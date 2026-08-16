@@ -1,0 +1,45 @@
+# Decision Log
+
+Decisions that shape the project, most recent last. A decision is recorded
+here once the user has agreed to it. "Provisional" means we're proceeding on
+it but expect to revisit at a named trigger.
+
+---
+
+## D-1 — Design docs are approved before implementation
+**Date:** 2026-08-16 · **Status:** Accepted
+
+Each subsystem gets a short design doc in `plan/designs/`, and the user
+explicitly approves it before implementation code is written. The workflow is
+encoded in `.claude/skills/design-doc/SKILL.md`. Rationale: this is a
+prototype in *platform fidelity* only; the engineering process is deliberate
+and collaborative, not one-shot.
+
+## D-2 — Vello-first, behind a renderer abstraction
+**Date:** 2026-08-16 · **Status:** Accepted
+
+The prototype renders with Vello (actively developed; best trajectory for
+effects). The renderer sits behind a narrow abstraction so that Forma — live
+in the Fuchsia tree as Carnelian's renderer, and required *unmodified* for a
+Fuchsia port — could plausibly sit behind the same interface. Damage-rect
+computation is a scene-graph responsibility, not a renderer feature, keeping
+it renderer-portable.
+
+## D-3 — Workflow: direct commits to master, with CI
+**Date:** 2026-08-16 · **Status:** Provisional (revisit trigger: OQ-13)
+
+Solo repo, and design review already happens in-chat before implementation
+(D-1), so mandatory PRs add ceremony without adding review. Instead: CI
+(GitHub Actions: fmt, clippy, tests) runs on every push to master, and a
+local presubmit script runs the same checks before committing. Switch to
+PR-based flow with branch protection when parallel multi-agent work begins —
+branch isolation and merge gating is where PRs start paying rent.
+
+## D-4 — First implementation track: rendering harness
+**Date:** 2026-08-16 · **Status:** Accepted (parallelization option open)
+
+M1 (rendering harness: window + Vello + double-buffer blit loop +
+`PixelsMatch` tooling) proceeds before M2 (toy platform). It derisks the
+core efficiency thesis and builds the test tooling everything else leans on.
+M1 and M2 are genuinely independent, so the user may later choose to run
+them in parallel (also as an exercise in multi-agent orchestration).

@@ -1,0 +1,41 @@
+# Shapeland (repo: sketchy-rs)
+
+A prototype vector scene graph shaped like Fuchsia's Flatland2, on
+Rust/macOS with toy versions of Fuchsia platform primitives. Start with
+[plan/background.md](plan/background.md); it links to everything else.
+
+## Collaboration rules
+
+- **No implementation before an approved design.** Every subsystem gets a
+  design doc in `plan/designs/`, explicitly approved by the user first. Use
+  the `design-doc` skill for the workflow and template. (Decision D-1.)
+- The `plan/` directory is the shared working memory:
+  - `background.md` — vision and architecture (living doc; wins over
+    `initial-prompt.md`, which is the frozen historical record).
+  - `roadmap.md` — milestone sequencing; keep checkboxes current.
+  - `decisions.md` — append-only decision log; record decisions when the
+    user agrees to them, not before.
+  - `open-questions.md` — stable-numbered OQ list; mark resolved with a
+    pointer to the decision instead of deleting.
+  - `designs/` — one doc per design, numbered `NNN-name.md`.
+- When a conversation resolves an open question or makes a decision, update
+  these files in the same session — don't let chat outrun the docs.
+
+## Workflow (provisional — D-3, revisit at OQ-13)
+
+- Direct commits to `master`; no PRs while the repo is effectively solo.
+- CI (GitHub Actions) runs fmt/clippy/tests on push; run the local presubmit
+  script (once it exists: `scripts/presubmit.sh`) before committing.
+- Commit only when the user asks, or when a task explicitly includes landing.
+
+## Engineering conventions
+
+- Renderer access goes through a narrow abstraction; nothing outside the
+  renderer crate may depend on Vello types. Forma (in the Fuchsia tree, via
+  Carnelian) must remain a plausible drop-in — and must never require
+  modification (no lighting/shadow logic inside the renderer boundary).
+- Keep the core-portable subset (scene graph, sessions, linking, damage
+  rects) modular and free of prototype-only features (2.5D lighting,
+  effects), per plan/background.md "Portability to Fuchsia".
+- Sub-crates are testable and orthogonal; pure-logic crates (toy kernel,
+  scene graph) must not depend on graphics crates.
