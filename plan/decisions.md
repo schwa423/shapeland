@@ -58,3 +58,12 @@ stays consume-hints-only — **seam, not mode**: `frameloop` isolates
 blit-forward-plus-invariant as one replaceable stage, and self-healing
 renderers (Forma) are a port adaptation through that seam, specified in
 002's portability notes. Refines D-2.
+
+## D-6 — The project and repo are named `shapeland`
+**Date:** 2026-08-17 · **Status:** Accepted
+
+Resolves OQ-12: `shapeland` everywhere. The GitHub repo
+(`schwa423/sketchy-rs`) is to be renamed in place — GitHub auto-redirects
+old web and git URLs after a rename, preserving history, issues, and
+links — rather than recreated under a new name. Designs 001 and 002 were
+approved the same day, unblocking M1 implementation.

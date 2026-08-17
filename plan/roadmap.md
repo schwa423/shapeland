@@ -10,7 +10,7 @@ implementable designs.
 - [x] Distill the initial brain dump into structured planning docs
       (`background.md`, `open-questions.md`, `decisions.md`, this file).
 - [x] Collaboration conventions: `CLAUDE.md`, `.claude/skills/design-doc/`.
-- [ ] Resolve repo naming (OQ-12).
+- [x] Resolve repo naming (OQ-12) — `shapeland` (D-6).
 - [ ] Cargo workspace skeleton (empty crates with names/boundaries agreed).
 - [ ] CI: GitHub Actions running fmt/clippy/tests; local presubmit script.
 

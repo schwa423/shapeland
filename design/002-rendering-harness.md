@@ -1,6 +1,6 @@
 # 002 — Rendering harness (M1)
-Status: Draft
-Answers: OQ-9, OQ-14 (proposed) · Depends on: 001
+Status: Approved (2026-08-17)
+Answers: OQ-9, OQ-14 · Depends on: 001
 
 ## Context
 

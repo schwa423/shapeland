@@ -47,9 +47,9 @@ section.
 
 - **OQ-5 — Full-render reset bookkeeping.** After a full-screen render, naive
   history-nulling causes an endless full-render loop (see
-  [background.md](background.md)). Status: **Open** — proposed answer
-  (buffer-age model over a ring of per-frame damage) in
-  [design/001](../design/001-damage.md).
+  [background.md](background.md)). Status: **Resolved** (2026-08-17) —
+  buffer-age model over a ring of per-frame damage;
+  [design/001](../design/001-damage.md), approved.
 - **OQ-6 — Full-render threshold heuristic.** At what damage coverage (and
   overlap profile) is regenerating the frame cheaper than fixup-blits?
   Related: merging/decimating overlapping damage rects. The cost model must
@@ -69,11 +69,10 @@ section.
   task**.
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
-  scheme? Status: **Open** — proposed answer in
-  [design/002](../design/002-rendering-harness.md): own the A/B textures
-  outright (ages deterministic, swapchain depth decoupled), copy to the
-  surface each frame; the 001 age model generalizes to triple buffering for
-  free if ever needed.
+  scheme? Status: **Resolved** (2026-08-17) — own the A/B textures outright
+  (ages deterministic, swapchain depth decoupled), copy to the surface each
+  frame; the 001 age model generalizes to triple buffering for free if ever
+  needed. [design/002](../design/002-rendering-harness.md), approved.
 
 ## Future directions
 
@@ -99,15 +98,18 @@ section.
 
 - **OQ-12 — Repo naming.** The directory is `sketchy-rs`; the README says
   `shapeland`. Rename the repo, or treat `shapeland` as the project name
-  inside `sketchy-rs`? Status: **Open** (user call).
+  inside `sketchy-rs`? Status: **Resolved** (2026-08-17, D-6) — the name is
+  `shapeland`; GitHub repo to be renamed in place.
 - **OQ-13 — When to switch to PR-based workflow.** Current workflow is
   direct commits + CI ([D-3](decisions.md), provisional). The strongest
   argument for PRs is parallel multi-agent work (branch isolation + CI
   gating); revisit when that starts. Status: **Open**.
 - **OQ-14 — Golden-image testing on CI.** Pixel-exact tests may be
   GPU/driver-sensitive; decide whether goldens run on CI (software rendering?
-  vello_cpu?) or locally only. Status: **Open** — proposed answer in
-  [design/002](../design/002-rendering-harness.md).
+  vello_cpu?) or locally only. Status: **Resolved** (2026-08-17) — logic
+  tests always on CI; GPU tests probe for an adapter and skip loudly;
+  goldens generated/verified locally; revisit with vello_cpu if drift
+  appears. [design/002](../design/002-rendering-harness.md), approved.
 - **OQ-17 — Damage coalescing policy under overflow.** When the inline rect
   list is full: min-area-growth pairwise merge vs. global bbox vs. collapse
   to Full; and what the capacity should be. See
@@ -134,5 +136,6 @@ section.
   [research/renderer-damage-findings.md](../research/renderer-damage-findings.md)
   (headline: vello_hybrid PR #1737 is the wished-for damage API; Forma
   heals targets in place and never reports damage outward; advocacy flips
-  to supporting #1737). Survey conclusions folded into design/002; close
-  when 002 is approved.
+  to supporting #1737). Status: **Resolved** (2026-08-17) — survey
+  conclusions folded into [design/002](../design/002-rendering-harness.md),
+  approved.

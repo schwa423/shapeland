@@ -1,6 +1,6 @@
 # 001 — Damage representation & frame damage history
-Status: Draft
-Answers: OQ-5 (proposed); groundwork for OQ-6; partial OQ-9
+Status: Approved (2026-08-17)
+Answers: OQ-5; groundwork for OQ-6; partial OQ-9
 
 ## Context
 
