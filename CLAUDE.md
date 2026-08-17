@@ -7,7 +7,7 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
 ## Collaboration rules
 
 - **No implementation before an approved design.** Every subsystem gets a
-  design doc in `plan/designs/`, explicitly approved by the user first. Use
+  design doc in `design/`, explicitly approved by the user first. Use
   the `design-doc` skill for the workflow and template. (Decision D-1.)
 - The `plan/` directory is the shared working memory:
   - `background.md` — vision and architecture (living doc; wins over
@@ -17,7 +17,9 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
     user agrees to them, not before.
   - `open-questions.md` — stable-numbered OQ list; mark resolved with a
     pointer to the decision instead of deleting.
-  - `designs/` — one doc per design, numbered `NNN-name.md`.
+- The `design/` directory holds one doc per design, numbered `NNN-name.md`.
+- The `research/` directory holds deeper investigations (renderer
+  characterization, etc.): a charter doc first, findings doc when run.
 - When a conversation resolves an open question or makes a decision, update
   these files in the same session — don't let chat outrun the docs.
 

@@ -1,7 +1,7 @@
 # Roadmap
 
 High-level sequencing. Every milestone begins with one or more design docs in
-`plan/designs/`, each approved per [D-1](decisions.md) before implementation.
+`design/`, each approved per [D-1](decisions.md) before implementation.
 This file tracks *what* and *in which order*; it deliberately stops short of
 implementable designs.
 
@@ -19,8 +19,9 @@ implementable designs.
 Goal: prove the double-buffered blit/damage scheme end-to-end with hardcoded
 damage, and build the pixel-testing tooling.
 
-- Design doc: presentation stack (winit + wgpu + Vello expected), image
-  lifecycle, blit path, damage-history bookkeeping (answers OQ-5, OQ-9).
+- Design doc: presentation stack (winit + wgpu + vendored vello_hybrid
+  with the damage-rects PR; D-5), image lifecycle, blit path,
+  damage-history bookkeeping (answers OQ-5, OQ-9).
 - Windowed app rendering a Vello scene; offscreen headless harness for tests.
 - Double-buffer loop: blit-forward previous damage, vector-render current
   damage (hardcoded rects at this stage).
@@ -63,7 +64,8 @@ Goal: make "near-optimal" quantitative.
 
 - Instrumentation: pixels blitted / rendered / saved per frame.
 - Threshold heuristics and overlapping-rect handling (OQ-6).
-- Culling of fully-clipped subtrees even when internally dirty.
+- Culling of subtrees that are fully clipped or otherwise hidden (e.g.
+  fully occluded by an opaque layer above) even when internally dirty.
 
 ## M6+ — Explorations *(order TBD, chosen for visual impressiveness)*
 

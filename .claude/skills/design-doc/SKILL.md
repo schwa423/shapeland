@@ -13,7 +13,7 @@ lifecycle and template.
 
 1. **Scope.** Confirm with the user what the doc covers and which open
    questions (plan/open-questions.md) it is expected to answer.
-2. **Draft** `plan/designs/NNN-short-name.md` (next free number), using the
+2. **Draft** `design/NNN-short-name.md` (next free number), using the
    template below. Keep it short enough to review in one sitting; link out
    rather than restating background.
 3. **Review in chat.** Present a summary and the doc; the user comments;
@@ -56,6 +56,34 @@ Each with the reason it lost.
 ## Open questions introduced
 New OQs to add to plan/open-questions.md, if any.
 ```
+
+## Revision coherence
+
+A doc is not its own history — git is. When new information arrives during
+drafting or review (research findings, user corrections), fold it in as
+though it had been known when the doc was first written. Never narrate the
+editing process ("this turned out to be wrong", "the earlier draft
+assumed…") or argue with statements that will never exist in any commit —
+each commit should read as one coherent viewpoint. This rule is absolute
+for anything not yet committed, including successive staging sub-rounds
+within a review round; that coherence is much of the point of polishing
+before committing. Citing real artifacts (research docs, upstream PRs,
+code) as *sources* is good and encouraged; citing the doc's own drafting
+history is not.
+
+Revising already-*committed* text is a judgment call: default to the same
+coherent rewrite, but if the old statement is load-bearing — other docs or
+decisions cite it — an explicit revision note (and updates to the citing
+docs) may be warranted.
+
+## Responding to review comments
+
+Not every inline comment maps to a text edit. Some are questions or
+discussion-openers, and the right response is to engage in chat: sometimes
+the answer alone resolves it, sometimes the conversation's outcome then
+informs the edit. Don't force a premature "fix" into the doc just to clear
+a comment — carry the question into chat, and leave a neutral placeholder
+in the doc only if the pending decision affects surrounding text.
 
 ## Notes
 

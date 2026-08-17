@@ -47,12 +47,16 @@ section.
 
 - **OQ-5 — Full-render reset bookkeeping.** After a full-screen render, naive
   history-nulling causes an endless full-render loop (see
-  [background.md](background.md)). Likely needs per-image validity + damage
-  history. Status: **Open** — address in the M1 (rendering harness) design doc.
+  [background.md](background.md)). Status: **Open** — proposed answer
+  (buffer-age model over a ring of per-frame damage) in
+  [design/001](../design/001-damage.md).
 - **OQ-6 — Full-render threshold heuristic.** At what damage coverage (and
   overlap profile) is regenerating the frame cheaper than fixup-blits?
-  Related: merging/decimating overlapping damage rects to avoid re-blitting
-  the same pixels. Status: **Open** — needs measurement infrastructure first.
+  Related: merging/decimating overlapping damage rects. The cost model must
+  cover *both* consumers of the rect list — blit bandwidth on the
+  blit-forward path, and disjointification over-coverage on the render path
+  (see design/001 "Overlap policy"). Status: **Open** — needs measurement
+  infrastructure first.
 - **OQ-7 — Explicit vs. derived damage.** Are damage rects explicit API, or
   derived (e.g. cached path bounds + transform/clip propagation)? Interacts
   with the culling goal: seldom-changing properties should enable cheap
@@ -65,7 +69,11 @@ section.
   task**.
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
-  scheme? Status: **Open** — expect M1 to answer.
+  scheme? Status: **Open** — proposed answer in
+  [design/002](../design/002-rendering-harness.md): own the A/B textures
+  outright (ages deterministic, swapchain depth decoupled), copy to the
+  surface each frame; the 001 age model generalizes to triple buffering for
+  free if ever needed.
 
 ## Future directions
 
@@ -98,4 +106,33 @@ section.
   gating); revisit when that starts. Status: **Open**.
 - **OQ-14 — Golden-image testing on CI.** Pixel-exact tests may be
   GPU/driver-sensitive; decide whether goldens run on CI (software rendering?
-  vello_cpu?) or locally only. Status: **Open** — decide during M1.
+  vello_cpu?) or locally only. Status: **Open** — proposed answer in
+  [design/002](../design/002-rendering-harness.md).
+- **OQ-17 — Damage coalescing policy under overflow.** When the inline rect
+  list is full: min-area-growth pairwise merge vs. global bbox vs. collapse
+  to Full; and what the capacity should be. See
+  [design/001](../design/001-damage.md). Theory/practice notes:
+  [research/region-representations.md](../research/region-representations.md)
+  (count-optimal disjoint partition is poly-time; bounded-count min-waste
+  cover is the real objective; tile-bitmask disjointification candidate for
+  the disjoint view vello PR #1737 would require). Status: **Open** —
+  measure in M5.
+- **OQ-18 — Native damage-render cost validation.** Does the vendored
+  damage-rects render (vello_hybrid + PR #1737) actually concentrate cost
+  on damaged area (strip-culling effectiveness), and how large is the
+  per-frame fixed cost of whole-scene CPU-side processing? Relates to
+  OQ-6's threshold model. See
+  [design/002](../design/002-rendering-harness.md). Status: **Open** —
+  instrument in M5.
+- **OQ-19 — Renderer damage/retained-scene survey.** How do Vello, Forma,
+  Spinel (and Impeller, as a comparative reference) handle retained scenes,
+  incremental mutation, partial rendering, and target interop — and is
+  Vello's lack of a damage API intrinsic or massage-able (upstream
+  advocacy)? Chartered in
+  [research/renderer-damage.md](../research/renderer-damage.md). Status:
+  **Findings drafted** —
+  [research/renderer-damage-findings.md](../research/renderer-damage-findings.md)
+  (headline: vello_hybrid PR #1737 is the wished-for damage API; Forma
+  heals targets in place and never reports damage outward; advocacy flips
+  to supporting #1737). Survey conclusions folded into design/002; close
+  when 002 is approved.

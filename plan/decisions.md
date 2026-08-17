@@ -9,7 +9,7 @@ it but expect to revisit at a named trigger.
 ## D-1 — Design docs are approved before implementation
 **Date:** 2026-08-16 · **Status:** Accepted
 
-Each subsystem gets a short design doc in `plan/designs/`, and the user
+Each subsystem gets a short design doc in `design/`, and the user
 explicitly approves it before implementation code is written. The workflow is
 encoded in `.claude/skills/design-doc/SKILL.md`. Rationale: this is a
 prototype in *platform fidelity* only; the engineering process is deliberate
@@ -43,3 +43,18 @@ M1 (rendering harness: window + Vello + double-buffer blit loop +
 core efficiency thesis and builds the test tooling everything else leans on.
 M1 and M2 are genuinely independent, so the user may later choose to run
 them in parallel (also as an exercise in multi-agent orchestration).
+
+## D-5 — M1 renders via vendored vello_hybrid + damage-rects PR; seam, not mode
+**Date:** 2026-08-17 · **Status:** Accepted
+
+M1 aims directly at meaningful near-optimality: the renderer is
+vello_hybrid consumed as a pinned git fork with upstream damage-rects PR
+#1737 (plus companions as needed) merged — vendoring a PR branch is
+acceptable for this prototype, and the fallback mode (full-size offscreen
+render + damage-rect copies) doubles as correctness oracle and safety net.
+The per-rect translated-scratch strategy is rejected outright (recorded as
+a "never do this" lesson in design/002's Alternatives). The renderer trait
+stays consume-hints-only — **seam, not mode**: `frameloop` isolates
+blit-forward-plus-invariant as one replaceable stage, and self-healing
+renderers (Forma) are a port adaptation through that seam, specified in
+002's portability notes. Refines D-2.

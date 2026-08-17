@@ -36,7 +36,9 @@ The index is used as a review handshake between Claude and the user:
 
 ## When the user says they're ready (Claude)
 
-1. Read the notes: `git diff` (working tree vs. index).
+1. Read the notes: `git --no-pager diff --no-ext-diff` (working tree vs.
+   index). The flags matter: Josh has git configured with an external diff
+   tool, so a bare `git diff` produces no terminal output.
 2. Interpret, reorganize, and follow up: answer questions in chat; promote
    ideas into the proper homes (open-questions.md, roadmap.md, decisions.md,
    design docs); fix what's fixable immediately.
