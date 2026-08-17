@@ -26,8 +26,8 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
 ## Workflow (provisional — D-3, revisit at OQ-13)
 
 - Direct commits to `master`; no PRs while the repo is effectively solo.
-- CI (GitHub Actions) runs fmt/clippy/tests on push; run the local presubmit
-  script (once it exists: `scripts/presubmit.sh`) before committing.
+- CI (GitHub Actions) runs fmt/clippy/tests on push; run
+  `scripts/presubmit.sh` before committing.
 - Commit only when the user asks, or when a task explicitly includes landing.
 
 ## Engineering conventions

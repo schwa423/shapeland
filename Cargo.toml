@@ -1,0 +1,24 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/schwa423/shapeland"
+authors = ["the Shapeland Authors"]
+
+[workspace.dependencies]
+shapeland-damage = { path = "crates/damage", version = "0.0.1" }
+shapeland-frameloop = { path = "crates/frameloop", version = "0.0.1" }
+shapeland-render = { path = "crates/render", version = "0.0.1" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

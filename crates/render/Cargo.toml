@@ -1,0 +1,19 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "shapeland-render"
+description = "Renderer abstraction for shapeland: vello_hybrid behind a narrow trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+shapeland-damage.workspace = true
+# wgpu and the vendored vello_hybrid fork (design/002) are added when this
+# crate's implementation starts — not before.
+
+[lints]
+workspace = true

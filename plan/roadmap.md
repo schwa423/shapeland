@@ -11,7 +11,9 @@ implementable designs.
       (`background.md`, `open-questions.md`, `decisions.md`, this file).
 - [x] Collaboration conventions: `CLAUDE.md`, `.claude/skills/design-doc/`.
 - [x] Resolve repo naming (OQ-12) — `shapeland` (D-6).
-- [ ] Cargo workspace skeleton (empty crates with names/boundaries agreed).
+- [x] Cargo workspace skeleton — `shapeland` umbrella + `shapeland-damage`
+      / `-frameloop` / `-render` / `-harness`, boundaries per design/002;
+      dual Apache-2.0/MIT licensing; `scripts/presubmit.sh`.
 - [ ] CI: GitHub Actions running fmt/clippy/tests; local presubmit script.
 
 ## M1 — Rendering harness *(first implementation track, per D-4)*

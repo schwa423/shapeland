@@ -1,0 +1,17 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "shapeland"
+description = "A prototype vector scene graph in the shape of Fuchsia's Flatland2: multi-component composition with damage-rect incremental rendering"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

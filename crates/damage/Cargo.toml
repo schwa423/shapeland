@@ -1,0 +1,19 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "shapeland-damage"
+description = "Allocation-free damage-rect representation and frame damage history for shapeland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Deliberately none — this crate is pure logic (design/001). Even
+# dev-dependencies are avoided until hand-rolled property tests prove
+# insufficient.
+
+[lints]
+workspace = true

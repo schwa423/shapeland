@@ -1,0 +1,21 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "shapeland-harness"
+description = "Windowed demo harness for shapeland"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+shapeland-damage.workspace = true
+shapeland-frameloop.workspace = true
+shapeland-render.workspace = true
+# winit is added when the windowed shell is implemented.
+
+[lints]
+workspace = true
