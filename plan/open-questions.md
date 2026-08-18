@@ -103,7 +103,16 @@ section.
 - **OQ-13 — When to switch to PR-based workflow.** Current workflow is
   direct commits + CI ([D-3](decisions.md), provisional). The strongest
   argument for PRs is parallel multi-agent work (branch isolation + CI
-  gating); revisit when that starts. Status: **Open**.
+  gating); revisit when that starts. Candidate intermediate step
+  (2026-08-18): commit Claude's one-shot implementation of an approved
+  design *first*, then review and suggest changes as follow-up commits,
+  reifying the collaboration in git history rather than squashing it into
+  the staged-review index dance. Known downside: review discipline — when
+  review gates the commit it cannot be skipped, but reviewing already-landed
+  code relies on willpower, and landed code *feels* done. A branch variant
+  would keep both properties (commit the one-shot to a branch immediately,
+  merge to master only after review), but that is most of the way to PRs,
+  i.e. this question's endpoint. Status: **Open**.
 - **OQ-14 — Golden-image testing on CI.** Pixel-exact tests may be
   GPU/driver-sensitive; decide whether goldens run on CI (software rendering?
   vello_cpu?) or locally only. Status: **Resolved** (2026-08-17) — logic

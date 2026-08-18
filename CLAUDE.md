@@ -1,4 +1,4 @@
-# Shapeland (repo: sketchy-rs)
+# Shapeland
 
 A prototype vector scene graph shaped like Fuchsia's Flatland2, on
 Rust/macOS with toy versions of Fuchsia platform primitives. Start with
