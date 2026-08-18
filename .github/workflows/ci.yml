@@ -27,7 +27,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Runner images preinstall rustup with a recent stable, but the image
       # can lag a release; update so edition 2024 and current clippy lints
       # are always available.
