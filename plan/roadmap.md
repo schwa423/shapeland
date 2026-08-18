@@ -5,7 +5,7 @@ High-level sequencing. Every milestone begins with one or more design docs in
 This file tracks *what* and *in which order*; it deliberately stops short of
 implementable designs.
 
-## M0 — Planning & scaffolding *(in progress)*
+## M0 — Planning & scaffolding *(complete)*
 
 - [x] Distill the initial brain dump into structured planning docs
       (`background.md`, `open-questions.md`, `decisions.md`, this file).
@@ -14,7 +14,10 @@ implementable designs.
 - [x] Cargo workspace skeleton — `shapeland` umbrella + `shapeland-damage`
       / `-frameloop` / `-render` / `-harness`, boundaries per design/002;
       dual Apache-2.0/MIT licensing; `scripts/presubmit.sh`.
-- [ ] CI: GitHub Actions running fmt/clippy/tests; local presubmit script.
+- [x] CI: GitHub Actions running fmt/clippy/tests; local presubmit script.
+      Both `ubuntu-latest` and `macos-latest`; first green run 2026-08-18.
+      Crate names staked on crates.io (`shapeland`, `-damage`, `-frameloop`,
+      `-render` at 0.0.1).
 
 ## M1 — Rendering harness *(first implementation track, per D-4)*
 
