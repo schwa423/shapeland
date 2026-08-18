@@ -1,0 +1,35 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# CI runs exactly what local presubmit runs (scripts/presubmit.sh), so the
+# two cannot drift apart: one definition, two triggers. Both runners are
+# free on a public repo; ubuntu is the fast gate, macos is the platform we
+# actually target. Note macos runners have no usable GPU, so when rendering
+# tests arrive they must be software-rendered or local-only.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  presubmit:
+    strategy:
+      # The default (true) cancels sibling matrix jobs on the first failure,
+      # a quota-saving trade for big homogeneous matrices. Our two cells are
+      # independent signal: the interesting outcome is whether the platforms
+      # disagree, and a cancelled job yields no log at all. Nothing is
+      # metered on a public repo, so let both run to completion.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Runner images preinstall rustup with a recent stable, but the image
+      # can lag a release; update so edition 2024 and current clippy lints
+      # are always available.
+      - run: rustup update stable && rustup default stable
+      - run: scripts/presubmit.sh
