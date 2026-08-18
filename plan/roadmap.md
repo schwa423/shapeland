@@ -24,6 +24,9 @@ damage, and build the pixel-testing tooling.
 - Design doc: presentation stack (winit + wgpu + vendored vello_hybrid
   with the damage-rects PR; D-5), image lifecycle, blit path,
   damage-history bookkeeping (answers OQ-5, OQ-9).
+- [x] `shapeland-damage` implements design/001: `DamageRect`, `Damage` with
+      inline coalescing storage, disjoint tile-bitmask view, buffer-age
+      `DamageHistory`; bitmask-oracle model tests, zero deps, `no_std`.
 - Windowed app rendering a Vello scene; offscreen headless harness for tests.
 - Double-buffer loop: blit-forward previous damage, vector-render current
   damage (hardcoded rects at this stage).

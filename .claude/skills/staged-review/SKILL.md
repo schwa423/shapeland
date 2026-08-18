@@ -49,6 +49,27 @@ The index is used as a review handshake between Claude and the user:
    over it destroys it. That's by design (notes are ephemeral commentary),
    but quote anything worth preserving verbatim in chat before rewriting it.
 
+## Where answers belong (comment vs. chat)
+
+Not every review question is answered by adding a code comment. Classify
+first:
+
+- **Language/tooling education** ("what does `debug_assert!` do in release
+  mode?"): answer in chat. An experienced practitioner of the language would
+  already know, even knowing nothing about this problem domain, so a comment
+  would be noise to the code's real audience. Ask whether to also record it
+  in a comment; the default answer is no.
+- **Domain/algorithm intent** (why this criterion, what invariant holds,
+  what a step accomplishes): comments are welcome — this is what comments
+  are for. Write them as though the code was always that way (revision
+  coherence).
+- **Design policy**: belongs in design docs / open-questions / decisions,
+  with at most a pointer from the code.
+
+For any review question, even ones that deserve modification of the code/docs,
+feel free to ask questions to e.g. clarify the source of confusion, if you
+deem it helpful.
+
 ## Closing a round
 
 After processing, **leave the integration edits unstaged** and summarize what

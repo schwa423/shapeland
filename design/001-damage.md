@@ -23,7 +23,7 @@ full-render-vs-blit threshold policy (M5, OQ-6); disjoint region algebra.
 
 ## Design
 
-### `DamageRect`
+### `PixelRect`
 
 An axis-aligned rect in integer device pixels: `{ x0, y0, x1, y1 }: i32`,
 half-open, empty iff `x1 <= x0 || y1 <= y0`. `Copy + Eq + Hash`.
@@ -48,26 +48,32 @@ pub enum Damage {
 }
 ```
 
-`InlineRects` is a fixed-capacity inline vector (`[DamageRect; CAP]` + len).
+`InlineRects` is a fixed-capacity inline vector (`[PixelRect; CAPACITY]` + len).
 Hand-rolled (~40 lines) rather than a dependency, so we can guarantee
 `Copy` and keep the dependency tree minimal; swapping in `arrayvec` later is
-trivial if we grow out of it. With `CAP = 15`, `Damage` is ~256 bytes,
+trivial if we grow out of it. With `CAPACITY = 15`, `Damage` is ~256 bytes,
 passed and stored by value, never allocating.
 
 Operations:
 
 - `add(rect)` — append; on overflow, **coalesce**: merge the incoming rect
   into the existing rect whose union grows total area least (v1 policy —
-  simple O(CAP) scan). If coalescing degenerates (coverage approaching the
-  full target), collapse to `Full`. Policy is a pluggable detail to be
+  simple O(CAPACITY) scan). `add` never self-collapses to `Full`: `Damage`
+  is target-agnostic, so "coverage approaching the full target" isn't its
+  question to ask. That collapse is the frameloop's call via
+  `coverage_of(target_bounds)` against the OQ-6 threshold — the layer that both
+  knows the target and owns the cost model — and a degenerate list costs
+  about the same as `Full` at the consumers anyway (near-full-screen
+  clamped blits, one disjoint band). Deferring also avoids `Full`'s
+  irreversible information loss. Policy is a pluggable detail to be
   measured in M5 (new OQ-17).
 - `union(&other)` — used to accumulate multi-frame damage.
-- `area()`, `coverage_of(target) -> f32` — inputs for the OQ-6 threshold.
-- `iter_clamped(target)` — rects clamped to target bounds, empties skipped.
-- `disjoint(target)` — a **pairwise-disjoint view** of the rect list, for
+- `area()`, `coverage_of(target_bounds) -> f32` — inputs for the OQ-6 threshold.
+- `iter_clamped(target_bounds)` — rects clamped to target bounds, empties skipped.
+- `disjoint(target_bounds)` — a **pairwise-disjoint view** of the rect list, for
   consumers that require it (vello_hybrid's proposed scissored-render API,
   [PR #1737](https://github.com/linebender/vello/pull/1737), demands
-  disjoint rects). Implementation: rasterize the ≤ CAP rects into a coarse
+  disjoint rects). Implementation: rasterize the ≤ CAPACITY rects into a coarse
   stack-allocated tile bitmask (e.g. 64×64 ⇒ 512 bytes) and extract rects
   by row-run + vertical merging — zero heap, near-minimal counts on
   realistic damage shapes. The polynomial exact-minimal partition
@@ -176,8 +182,17 @@ platform dependencies. Usable as-is in a Fuchsia port.
 
 ## Alternatives considered
 
-- `Vec<DamageRect>` with capacity reuse — heap, not `Copy`, allocation churn
+- `Vec<PixelRect>` with capacity reuse — heap, not `Copy`, allocation churn
   in exactly the per-frame hot path Josh flagged.
+- `(origin, extent)` rect representation — the placement/submission form
+  (Vulkan `VkRect2D`, wgpu scissor, Metal regions) rather than the algebra
+  form. Intersection there needs additions (overflowable) and produces
+  negative extents on a miss (unrepresentable unsigned ⇒ branch/saturate),
+  whereas min/max corners make every set op pure comparisons with
+  inverted-as-empty falling out free. Algebra-heavy libraries (pixman/X11
+  boxes, Skia `SkIRect`, kurbo) all pick corners; conversion to
+  origin+extent is two adds at the consumer boundary where per-target
+  clamping already happens.
 - `SmallVec` — silently spills to heap on overflow, which defeats the
   predictability goal; bounded-cap-with-coalesce matches compositor practice.
 - Disjoint region algebra — rejected for v1 (see overlap policy).
@@ -187,5 +202,5 @@ platform dependencies. Usable as-is in a Fuchsia port.
 ## Open questions introduced
 
 - **OQ-17 — Coalescing policy under overflow.** Min-area-growth pairwise
-  merge vs. global bbox vs. collapse-to-Full; and what `CAP` should be.
+  merge vs. global bbox vs. collapse-to-Full; and what `CAPACITY` should be.
   Measure in M5.

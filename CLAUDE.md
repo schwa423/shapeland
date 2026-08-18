@@ -41,3 +41,7 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
   effects), per plan/background.md "Portability to Fuchsia".
 - Sub-crates are testable and orthogonal; pure-logic crates (toy kernel,
   scene graph) must not depend on graphics crates.
+- Code-comment style: no em-dashes (—) or Unicode ellipsis (…); ASCII `...`
+  is fine, as are commas, colons, semicolons, parentheses. Math notation
+  (superscripts like O(n²), ≤, ×) is welcome — it reads better than ASCII
+  spelling.

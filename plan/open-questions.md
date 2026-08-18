@@ -117,8 +117,13 @@ section.
   [research/region-representations.md](../research/region-representations.md)
   (count-optimal disjoint partition is poly-time; bounded-count min-waste
   cover is the real objective; tile-bitmask disjointification candidate for
-  the disjoint view vello PR #1737 would require). Status: **Open** —
-  measure in M5.
+  the disjoint view vello PR #1737 would require). The v1 merge picks the
+  candidate minimizing growth (= the pair's exact footprint delta, so
+  overlap with the candidate is credited 1:1 — pairwise-optimal); it ignores
+  overlap with *other* stored rects, which exact accounting could credit via
+  a union-area sweep per candidate at ~CAPACITY× the per-add cost. First
+  data: random-workload over-coverage avg ~1.3×, worst ~1.8× (model tests).
+  Status: **Open** — measure in M5.
 - **OQ-18 — Native damage-render cost validation.** Does the vendored
   damage-rects render (vello_hybrid + PR #1737) actually concentrate cost
   on damaged area (strip-culling effectiveness), and how large is the
