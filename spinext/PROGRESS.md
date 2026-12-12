@@ -16,7 +16,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-3 | resvg corpus: fetch script, loader, manifest | opus | done | 0998725 |
 | s0-4 | `spinext-core`: scene types, limits, validation, the implementation trait | opus | done | 2d25b23 |
 | s0-5 | test kit: conformance suite, fixtures from the prototype, comparison tools | opus | building | |
-| s0-6 | test kit: scene generators (random, sequences, multi-app), corpus conversion | | todo | |
+| s0-6 | test kit: scene descriptions, corpus conversion, random scenes, sequences, corpus and sequence checks | | todo | |
+| s0-7 | test kit: multi-app scenes (text at three granularities, interactions) and workload statistics | | todo | |
 | s0-review | panel review, fixes, report, tag `spinext-s0` | | todo | |
 
 ## Log
