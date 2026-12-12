@@ -2365,6 +2365,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spinext-core",
+ "ttf-parser",
  "usvg",
 ]
 

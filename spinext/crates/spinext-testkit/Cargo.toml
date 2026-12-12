@@ -21,6 +21,7 @@ spinext-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true
+ttf-parser.workspace = true
 
 [lints]
 workspace = true

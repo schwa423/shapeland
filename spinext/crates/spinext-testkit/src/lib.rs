@@ -14,6 +14,10 @@
 //! where frames name rasters; [`generate`] makes seeded fills, frames and
 //! frame sequences; [`play`] renders a sequence with or without raster
 //! reuse and with full or minimal damage.
+//!
+//! [`multiapp`] makes plausible desktop content (a system UI, a launcher
+//! and app windows with text) and sequences of typical interactions on
+//! it; [`workload`] classifies what changes from frame to frame.
 
 pub mod compare;
 pub mod conformance;
@@ -21,5 +25,7 @@ pub mod corpus;
 pub mod exact_area;
 pub mod fixtures;
 pub mod generate;
+pub mod multiapp;
 pub mod play;
 pub mod scene;
+pub mod workload;

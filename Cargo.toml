@@ -55,6 +55,10 @@ spinext-core = { path = "spinext/crates/spinext-core", version = "0.0.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Spinext multi-app test scenes (design/003): glyph outlines from TrueType
+# fonts. The version matches the one resvg already pulls in.
+ttf-parser = "0.25.1"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 

@@ -1,0 +1,571 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Workload statistics: each interaction of the multi-app generator
+//! produces the changes it should, and a hand-built sequence gives the
+//! values written out below.
+
+use std::collections::BTreeMap;
+
+use spinext_core::{
+    Color, Error, Fill, FillRule, Group, Path, PathCommand, PreparedFill, Rect, Segment,
+    SurfaceSize, Transform,
+};
+use spinext_testkit::generate::{Sequence, Step, StepKind};
+use spinext_testkit::multiapp::{
+    Config, Granularity, Interaction, MultiApp, Phase, Recording, TextSource, WindowKind,
+};
+use spinext_testkit::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc};
+use spinext_testkit::workload::{
+    FrameStats, InstanceKey, Tally, Workload, WorkloadError, analyze, format_table,
+};
+
+/// A stand-in for preparation, enough to weight by segments: each fill's
+/// control polygon (one segment per line, two per quadratic, three per
+/// cubic) plus a closing segment per open subpath, in subpixels. Not R19
+/// or R20.
+fn prepare_control_polygon(fill: &Fill) -> Result<PreparedFill, Error> {
+    let m = fill.transform;
+    let sp = |p: spinext_core::Point| {
+        let x = m.m00 * p.x + m.m01 * p.y;
+        let y = m.m10 * p.x + m.m11 * p.y;
+        ((32.0 * x).round() as i32, (32.0 * y).round() as i32)
+    };
+    // Each subpath as its list of control points, first to last.
+    let mut subpaths: Vec<Vec<(i32, i32)>> = Vec::new();
+    for cmd in &fill.path.commands {
+        match *cmd {
+            PathCommand::MoveTo(p) => subpaths.push(vec![sp(p)]),
+            PathCommand::LineTo(p) => subpaths.last_mut().unwrap().push(sp(p)),
+            PathCommand::QuadTo(c, p) => subpaths.last_mut().unwrap().extend([sp(c), sp(p)]),
+            PathCommand::CubicTo(c1, c2, p) => {
+                subpaths.last_mut().unwrap().extend([sp(c1), sp(c2), sp(p)]);
+            }
+            PathCommand::Close => {}
+        }
+    }
+    let mut segments = Vec::new();
+    for pts in subpaths {
+        for w in pts.windows(2) {
+            segments.push(Segment::new(w[0].0, w[0].1, w[1].0, w[1].1));
+        }
+        let (first, last) = (pts[0], pts[pts.len() - 1]);
+        if first != last {
+            segments.push(Segment::new(last.0, last.1, first.0, first.1));
+        }
+    }
+    Ok(PreparedFill {
+        segments,
+        rule: fill.rule,
+    })
+}
+
+fn app(granularity: Granularity) -> MultiApp {
+    MultiApp::new(Config {
+        size: SurfaceSize::new(640, 400),
+        windows: 3,
+        text_density: 1.0,
+        text: TextSource::Synthetic,
+        granularity,
+        seed: 5,
+    })
+    .unwrap()
+}
+
+fn stats(rec: &Recording) -> Workload {
+    analyze(&rec.sequence, &rec.keys, prepare_control_polygon).unwrap()
+}
+
+/// The frames after frame 0.
+fn steps(w: &Workload) -> &[FrameStats] {
+    &w.frames[1..]
+}
+
+const ZERO: Tally = Tally::new(0, 0);
+
+#[track_caller]
+fn assert_only_moves(st: &FrameStats) {
+    assert_eq!(st.new_fill_content, ZERO, "{st:?}");
+    assert_eq!(st.restyled, ZERO, "{st:?}");
+    assert_eq!(st.new_fill_fractional, ZERO, "{st:?}");
+}
+
+#[test]
+fn whole_pixel_scroll_moves_without_new_fills() {
+    for g in Granularity::ALL {
+        let mut a = app(g);
+        let doc = a.window_of(WindowKind::Document).unwrap();
+        let rec = a.interact(
+            Interaction::Scroll {
+                window: doc,
+                pixels: 3,
+            },
+            4,
+        );
+        let w = stats(&rec);
+        for st in steps(&w) {
+            assert!(st.moved_whole.instances > 0, "{g:?}: {st:?}");
+            assert_only_moves(st);
+            assert_eq!(st.new_fills, 0, "{g:?}: {st:?}");
+            assert_eq!(st.moved_at_window, ZERO, "{g:?}: scrolling is inside");
+            assert_eq!(st.moved_inside, st.moved_whole);
+            assert!(st.damaged_pixels > 0);
+        }
+    }
+}
+
+#[test]
+fn eased_scroll_steps_vary() {
+    let mut a = app(Granularity::Line);
+    let list = a.window_of(WindowKind::List).unwrap();
+    let rec = a.record(&[Phase::new(
+        Interaction::ScrollEased {
+            window: list,
+            distance: 60,
+        },
+        6,
+    )]);
+    let w = stats(&rec);
+    // Follow one row's separator, present in every frame, by its key.
+    let frames: Vec<&SceneDesc> = rec.sequence.scenes().collect();
+    let key = rec.keys[0].iter().copied().find(|k| {
+        rec.keys.iter().all(|ks| ks.contains(k)) && {
+            let i = rec.keys[0].iter().position(|x| x == k).unwrap();
+            frames[0].frame.instances[i].group == list as u32 + 2
+                && frames[0].frame.instances[i].dy > frames[0].frame.instances[0].dy
+        }
+    });
+    let key = key.expect("an instance present throughout");
+    let ys: Vec<i32> = frames
+        .iter()
+        .zip(&rec.keys)
+        .map(|(s, ks)| s.frame.instances[ks.iter().position(|k| *k == key).unwrap()].dy)
+        .collect();
+    let deltas: Vec<i32> = ys.windows(2).map(|p| p[0] - p[1]).collect();
+    assert_eq!(deltas.iter().sum::<i32>(), 60, "{deltas:?}");
+    assert!(deltas.iter().any(|&d| d != deltas[0]), "{deltas:?}");
+    for st in steps(&w) {
+        assert_only_moves(st);
+    }
+}
+
+#[test]
+fn fractional_scroll_makes_new_fills() {
+    let mut a = app(Granularity::Glyph);
+    let list = a.window_of(WindowKind::List).unwrap();
+    let rec = a.interact(
+        Interaction::ScrollFractional {
+            window: list,
+            pixels: 1.25,
+        },
+        4,
+    );
+    let w = stats(&rec);
+    for st in steps(&w) {
+        assert!(st.new_fill_fractional.instances > 0, "{st:?}");
+        assert!(st.new_fills > 0, "{st:?}");
+        assert_eq!(st.new_fill_content, ZERO);
+        assert_eq!(st.restyled, ZERO);
+    }
+}
+
+#[test]
+fn drag_moves_a_window() {
+    let mut a = app(Granularity::Glyph);
+    let form = a.window_of(WindowKind::Form).unwrap();
+    let rec = a.interact(
+        Interaction::Drag {
+            window: form,
+            dx: 8,
+            dy: 0,
+        },
+        3,
+    );
+    let w = stats(&rec);
+    for st in steps(&w) {
+        assert!(st.moved_whole.instances > 20, "{st:?}");
+        assert_only_moves(st);
+        assert_eq!(st.moved_at_window, st.moved_whole);
+        assert_eq!(st.moved_inside, ZERO);
+        assert_eq!(st.moved_tiles[0], st.moved_whole);
+        assert_eq!(st.moved_tiles[1], st.moved_whole);
+        assert_eq!(st.moved_tiles[2], ZERO);
+        assert_eq!(st.new_fills, 0);
+    }
+}
+
+#[test]
+fn cursor_blink_changes_one_instance() {
+    let mut a = app(Granularity::Glyph);
+    let rec = a.interact(Interaction::BlinkCursor, 3);
+    let w = stats(&rec);
+    for st in steps(&w) {
+        assert_eq!(st.restyled.instances, 1, "{st:?}");
+        assert_eq!(st.unchanged.instances, st.instances.instances - 1);
+        assert_eq!(st.removed, ZERO);
+        assert!(st.damaged_pixels > 0 && st.damaged_pixels < 200, "{st:?}");
+    }
+}
+
+#[test]
+fn idle_changes_nothing() {
+    let mut a = app(Granularity::Paragraph);
+    let rec = a.interact(Interaction::Idle, 3);
+    for step in &rec.sequence.steps {
+        assert!(step.damage.is_empty());
+    }
+    let w = stats(&rec);
+    for st in steps(&w) {
+        assert_eq!(st.unchanged, st.instances);
+        assert_eq!(st.removed, ZERO);
+        assert_eq!(st.damaged_pixels, 0);
+        assert_eq!(st.in_damage, ZERO);
+        assert_eq!(st.new_fills, 0);
+    }
+}
+
+#[test]
+fn typing_replaces_one_paragraph_fill() {
+    let mut a = app(Granularity::Paragraph);
+    let doc = a.window_of(WindowKind::Document).unwrap();
+    let rec = a.interact(
+        Interaction::Type {
+            window: doc,
+            chars: 1,
+        },
+        3,
+    );
+    let w = stats(&rec);
+    for (i, st) in steps(&w).iter().enumerate() {
+        assert_eq!(st.new_fill_content.instances, 1, "{st:?}");
+        assert_eq!(st.new_fills, 1, "{st:?}");
+        // The first step moves the focus, and the cursor with it, from
+        // the form to the document.
+        let moved_focus = u64::from(i == 0);
+        assert_eq!(st.added.instances, moved_focus, "{st:?}");
+        assert_eq!(st.removed.instances, moved_focus, "{st:?}");
+        assert_eq!(st.restyled, ZERO);
+    }
+}
+
+#[test]
+fn typing_adds_glyph_instances() {
+    let mut a = app(Granularity::Glyph);
+    let form = a.window_of(WindowKind::Form).unwrap();
+    let rec = a.interact(
+        Interaction::Type {
+            window: form,
+            chars: 1,
+        },
+        3,
+    );
+    let w = stats(&rec);
+    // The first step moves the focus (and cursor) from the document to
+    // the form.
+    for st in &steps(&w)[1..] {
+        assert_eq!(st.added.instances, 1, "{st:?}");
+        assert_eq!(st.new_fill_content, ZERO, "{st:?}");
+        assert_eq!(st.moved_whole.instances, 1, "the cursor: {st:?}");
+    }
+}
+
+#[test]
+fn highlight_is_colour_only() {
+    for (kind, g) in [
+        (WindowKind::List, Granularity::Glyph),
+        (WindowKind::Form, Granularity::Line),
+    ] {
+        let mut a = app(g);
+        let window = a.window_of(kind).unwrap();
+        // Scroll the form's buttons into view first.
+        let rec = a.record(&[
+            Phase::new(
+                Interaction::Scroll {
+                    window,
+                    pixels: 400,
+                },
+                1,
+            ),
+            Phase::new(Interaction::Highlight { window }, 3),
+        ]);
+        let w = stats(&rec);
+        for (i, st) in steps(&w)[1..].iter().enumerate() {
+            let expected = if i == 0 { 1 } else { 2 };
+            assert_eq!(st.restyled.instances, expected, "{kind:?}: {st:?}");
+            assert_eq!(st.unchanged.instances + expected, st.instances.instances);
+            assert_eq!(st.new_fills, 0);
+        }
+    }
+}
+
+#[test]
+fn fade_changes_group_opacity_only() {
+    let mut a = app(Granularity::Line);
+    let list = a.window_of(WindowKind::List).unwrap();
+    let rec = a.interact(
+        Interaction::Fade {
+            window: list,
+            to: 0,
+        },
+        5,
+    );
+    let w = stats(&rec);
+    let opacities: Vec<u8> = rec
+        .sequence
+        .scenes()
+        .map(|s| s.frame.groups[list + 1].opacity)
+        .collect();
+    assert_eq!(opacities, vec![255, 191, 128, 64, 0]);
+    for st in steps(&w) {
+        assert!(st.restyled.instances > 10, "{st:?}");
+        assert_eq!(
+            st.restyled.instances + st.unchanged.instances,
+            st.instances.instances
+        );
+    }
+}
+
+#[test]
+fn clock_changes_a_few_glyphs() {
+    let mut a = app(Granularity::Glyph);
+    let rec = a.interact(Interaction::Clock, 3);
+    let w = stats(&rec);
+    for st in steps(&w) {
+        let changed = st.new_fill_content.instances + st.new_fill_fractional.instances;
+        assert!((1..=4).contains(&changed), "{st:?}");
+        assert_eq!(st.added, st.removed);
+    }
+}
+
+// ------------------------------------------------------------ hand-built
+
+fn rect_path(w: f64, h: f64, x: f64) -> Path {
+    let mut p = Path::new();
+    p.move_to(x, 0.0)
+        .line_to(x + w, 0.0)
+        .line_to(x + w, h)
+        .line_to(x, h)
+        .close();
+    p
+}
+
+fn fill(path: Path) -> Fill {
+    Fill {
+        path,
+        rule: FillRule::NonZero,
+        transform: Transform::IDENTITY,
+    }
+}
+
+const SIZE: SurfaceSize = SurfaceSize::new(32, 16);
+
+fn inst(fill: u32, dx: i32, dy: i32, color: Color, group: u32) -> InstanceDesc {
+    InstanceDesc {
+        fill: FillId(fill),
+        dx,
+        dy,
+        color,
+        opacity: 255,
+        clip: Rect::of_surface(SIZE),
+        group,
+    }
+}
+
+/// Fills: A a 4×4 square (4 segments), B a triangle (3), C the square
+/// moved half a pixel right (4), D a 2×2 square (4).
+///
+/// - Frame 0: k1 = A at (0, 0) and k2 = A at (8, 0) in group 1; k3 = B at
+///   (16, 0); k4 = D at (20, 8).
+/// - Frame 1: group 1 moves by (4, 0); k3 turns red.
+/// - Frame 2: k1 becomes C (a fractional move); k2 is removed; k5 = D at
+///   (0, 8) is added.
+fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
+    let mut tri = Path::new();
+    tri.move_to(0.0, 0.0)
+        .line_to(4.0, 0.0)
+        .line_to(0.0, 4.0)
+        .close();
+    let all = BTreeMap::from([
+        (FillId(0), fill(rect_path(4.0, 4.0, 0.0))),
+        (FillId(1), fill(tri)),
+        (FillId(2), fill(rect_path(4.0, 4.0, 0.5))),
+        (FillId(3), fill(rect_path(2.0, 2.0, 0.0))),
+    ]);
+    let scene = |instances: Vec<InstanceDesc>, damage: Vec<Rect>| {
+        let mut frame = FrameDesc::new(SIZE, Color::TRANSPARENT);
+        frame.groups = vec![Group {
+            parent: 0,
+            opacity: 255,
+        }];
+        frame.instances = instances;
+        frame.damage = damage;
+        let used = frame.used_fills();
+        let fills = all
+            .iter()
+            .filter(|(id, _)| used.contains(id))
+            .map(|(id, f)| (*id, f.clone()))
+            .collect();
+        SceneDesc { fills, frame }
+    };
+    let (white, red) = (Color::WHITE, Color::new(255, 0, 0, 255));
+    let f0 = scene(
+        vec![
+            inst(0, 0, 0, white, 1),
+            inst(0, 8, 0, white, 1),
+            inst(1, 16, 0, white, 0),
+            inst(3, 20, 8, white, 0),
+        ],
+        vec![Rect::of_surface(SIZE)],
+    );
+    let d1 = vec![Rect::new(0, 0, 10, 6), Rect::new(8, 2, 20, 6)];
+    let f1 = scene(
+        vec![
+            inst(0, 4, 0, white, 1),
+            inst(0, 12, 0, white, 1),
+            inst(1, 16, 0, red, 0),
+            inst(3, 20, 8, white, 0),
+        ],
+        d1.clone(),
+    );
+    let d2 = vec![Rect::new(-10, -10, 4, 4)];
+    let f2 = scene(
+        vec![
+            inst(2, 4, 0, white, 1),
+            inst(1, 16, 0, red, 0),
+            inst(3, 20, 8, white, 0),
+            inst(3, 0, 8, white, 0),
+        ],
+        d2.clone(),
+    );
+    let k = InstanceKey;
+    let keys = vec![
+        vec![k(1), k(2), k(3), k(4)],
+        vec![k(1), k(2), k(3), k(4)],
+        vec![k(1), k(3), k(4), k(5)],
+    ];
+    let seq = Sequence {
+        initial: f0,
+        steps: vec![
+            Step {
+                kind: StepKind::MoveWhole,
+                scene: f1,
+                damage: d1,
+            },
+            Step {
+                kind: StepKind::MoveFraction,
+                scene: f2,
+                damage: d2,
+            },
+        ],
+    };
+    (seq, keys)
+}
+
+#[test]
+fn hand_built_sequence_matches_written_values() {
+    let (seq, keys) = hand_built();
+    let w = analyze(&seq, &keys, prepare_control_polygon).unwrap();
+    let t = Tally::new;
+    let tiles = |a, b, c| [a, b, c];
+
+    let frame0 = FrameStats {
+        instances: t(4, 15),
+        added: t(4, 15),
+        fills_in_use: 3,
+        segments_in_use: 11,
+        new_fills: 3,
+        new_fill_segments: 11,
+        damaged_pixels: 512,
+        surface_pixels: 512,
+        in_damage: t(4, 15),
+        ..FrameStats::default()
+    };
+    // Bounds (fill box grown by a pixel): k1 (3, 0)-(9, 5), k2 (11, 0)-(17,
+    // 5), k3 (15, 0)-(21, 5) meet the damage; k4 (19, 7)-(23, 11) does not.
+    // Damage union: 60 + 48 - 8 = 100 pixels.
+    let frame1 = FrameStats {
+        instances: t(4, 15),
+        unchanged: t(1, 4),
+        moved_whole: t(2, 8),
+        moved_tiles: tiles(t(2, 8), t(0, 0), t(0, 0)),
+        restyled: t(1, 3),
+        moved_at_window: t(2, 8),
+        fills_in_use: 3,
+        segments_in_use: 11,
+        damaged_pixels: 100,
+        surface_pixels: 512,
+        in_damage: t(3, 11),
+        ..FrameStats::default()
+    };
+    // k1 alone in group 1 moved half a pixel: the whole group moved. The
+    // damage clips to (0, 0)-(4, 4), 16 pixels, which only k1 meets.
+    let frame2 = FrameStats {
+        instances: t(4, 15),
+        unchanged: t(2, 7),
+        new_fill_fractional: t(1, 4),
+        added: t(1, 4),
+        removed: t(1, 4),
+        moved_at_window: t(1, 4),
+        fills_in_use: 3,
+        segments_in_use: 11,
+        new_fills: 1,
+        new_fill_segments: 4,
+        damaged_pixels: 16,
+        surface_pixels: 512,
+        in_damage: t(1, 4),
+        ..FrameStats::default()
+    };
+    assert_eq!(w.frames, vec![frame0, frame1, frame2]);
+    let total = FrameStats {
+        instances: t(8, 30),
+        unchanged: t(3, 11),
+        moved_whole: t(2, 8),
+        moved_tiles: tiles(t(2, 8), t(0, 0), t(0, 0)),
+        new_fill_fractional: t(1, 4),
+        restyled: t(1, 3),
+        added: t(1, 4),
+        removed: t(1, 4),
+        moved_at_window: t(3, 12),
+        fills_in_use: 6,
+        segments_in_use: 22,
+        new_fills: 1,
+        new_fill_segments: 4,
+        damaged_pixels: 116,
+        surface_pixels: 1024,
+        in_damage: t(4, 15),
+        ..FrameStats::default()
+    };
+    assert_eq!(w.steps_total, total);
+    assert_eq!(w.frames[1].damage_fraction(), 100.0 / 512.0);
+
+    let table = format_table(&w);
+    assert!(table.contains("weighted by instances"), "{table}");
+    assert!(table.contains("weighted by segments"), "{table}");
+    assert!(
+        table.lines().any(|l| l.trim_start().starts_with("steps")),
+        "{table}"
+    );
+}
+
+#[test]
+fn mismatched_keys_are_reported() {
+    let (seq, mut keys) = hand_built();
+    keys[1].pop();
+    assert_eq!(
+        analyze(&seq, &keys, prepare_control_polygon),
+        Err(WorkloadError::KeyCount {
+            frame: 1,
+            expected: 4,
+            got: 3
+        })
+    );
+    let (seq, mut keys) = hand_built();
+    keys[2][1] = InstanceKey(1);
+    assert_eq!(
+        analyze(&seq, &keys, prepare_control_polygon),
+        Err(WorkloadError::DuplicateKey {
+            frame: 2,
+            key: InstanceKey(1)
+        })
+    );
+}
