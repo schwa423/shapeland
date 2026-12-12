@@ -57,6 +57,14 @@ damage, and build the pixel-testing tooling.
       tile-granular disjoint view (OQ-17). The August PR stack the pin
       carries was closed unmerged; see the survey's 2026-12-12 update.
 
+## Side track — Spinext *(branch `spinext`, per D-8)*
+
+A Spinel-like renderer built for subgraph reuse, in three
+implementations (CPU, SIMD, Metal), developed unattended on the
+`spinext` branch per design/003. Progress is tracked on that branch in
+`spinext/PROGRESS.md`, not here. Not on the path of M2 to M5; its S2
+measurements feed OQ-23.
+
 ## M2 — Toy platform
 
 Goal: the Fuchsia-shaped substrate, pure logic, heavily unit-tested, no

@@ -80,3 +80,21 @@ nested inside the public working tree; the public repo gitignores
 never committed or quoted verbatim without an explicit decision. Should
 the methodology deserve publication, the vehicle is a snapshot essay about
 the instruments, not the instruments themselves.
+
+## D-8 — Spinext is built unattended on a branch, per design/003
+**Date:** 2026-12-12 · **Status:** Accepted
+
+Josh approved [design/003](../design/003-spinext.md) (on the `spinext`
+branch): a Spinel-like renderer as three implementations of one
+specification (plain CPU, SIMD, Metal), built step by step by subagents
+with the main session as evaluator, and reviewed at each milestone by
+Josh's `review-panel` skill on Opus 5.5. The design carries a standing
+authorization: commits on the `spinext` branch, pushes of that branch at
+milestone completion, and fixing review findings without a decision turn,
+within the limits the design states. Settings chosen at approval: before
+S4 (Metal) the main session re-evaluates what is worth building from S2's
+measurements, amends the plan if they change it, and continues; review
+records live under `//private/reviews/`; the resvg corpus is downloaded
+at a pinned commit; the run stops when weekly usage passes 80%. D-1 still
+holds: the design was approved before implementation, and changes of
+scope beyond the S4 re-evaluation need re-approval.

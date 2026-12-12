@@ -115,6 +115,15 @@ section.
   programming model (share data layouts, not kernels; plain Metal).
   Status: **Open** — design in M3, measure in M5.
 
+- **OQ-24 — Spinext behind the `Renderer` trait.** How would Spinext
+  (design/003, branch `spinext`) connect to Shapeland: handing a Metal
+  texture to wgpu, and mapping the scene to rasters and instances?
+  Status: **Open** — after design/003's milestones.
+
+- **OQ-25 — Gradients with byte-exact agreement.** Can gradients be
+  specified so that Spinext's three implementations still agree byte for
+  byte, or do they need a tolerance? Status: **Open**.
+
 ## Future directions
 
 - **OQ-10 — 2.5D lighting model.** Diffuse/specular/ambient formulation,
