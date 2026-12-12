@@ -1,0 +1,320 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The seeded generators and the corpus conversion.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use spinext_core::{
+    Color, Fill, PathCommand, RasterId, Rect, SurfaceSize, limits, validate_frame, validate_path,
+};
+use spinext_testkit::conformance::Rng;
+use spinext_testkit::corpus::{self, CorpusScene};
+use spinext_testkit::generate::{self, FillKind, StepKind};
+use spinext_testkit::scene::{self, FillId, InstanceDesc, SceneDesc};
+
+const SIZE: SurfaceSize = SurfaceSize::new(37, 29);
+
+/// Every fill id maps to the raster of the same number.
+fn identity_map(scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
+    scene.fills.keys().map(|&id| (id, RasterId(id.0))).collect()
+}
+
+/// The scene is valid once every fill has a raster, every fill is within
+/// R7's limits and the grammar of R9, and every fill is used.
+#[track_caller]
+fn assert_valid(scene: &SceneDesc, what: &str) {
+    let frame = scene
+        .to_frame(&identity_map(scene))
+        .unwrap_or_else(|id| panic!("{what}: {id} missing"));
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()), "{what}");
+    assert_eq!(
+        scene.frame.used_fills(),
+        scene.fills.keys().copied().collect()
+    );
+    for (id, fill) in &scene.fills {
+        assert_fill_in_limits(fill, &format!("{what}, {id}"));
+    }
+}
+
+#[track_caller]
+fn assert_fill_in_limits(fill: &Fill, what: &str) {
+    assert_eq!(validate_path(&fill.path), Ok(()), "{what}");
+    let m = fill.transform;
+    assert!(
+        [m.m00, m.m01, m.m10, m.m11].iter().all(|v| v.is_finite()),
+        "{what}"
+    );
+    for (x, y) in scene::transformed_points(fill) {
+        assert!(
+            (32.0 * x).abs() <= limits::MAX_CONTROL_POINT_SUBPIXELS
+                && (32.0 * y).abs() <= limits::MAX_CONTROL_POINT_SUBPIXELS,
+            "{what}: ({x}, {y})"
+        );
+    }
+}
+
+#[test]
+fn fills_are_seeded() {
+    assert_eq!(generate::fills(7, SIZE, 40), generate::fills(7, SIZE, 40));
+    assert_ne!(generate::fills(7, SIZE, 40), generate::fills(8, SIZE, 40));
+}
+
+#[test]
+fn fills_are_varied_and_within_limits() {
+    let mut rng = Rng::new(99);
+    let (mut quads, mut cubics, mut multi, mut empty, mut tiny, mut huge, mut off) =
+        (0, 0, 0, 0, 0, 0, 0);
+    let mut singular = 0;
+    let surface = Rect::of_surface(SIZE);
+    for kind in FillKind::ALL {
+        for n in 0..300 {
+            let fill = generate::fill_of_kind(&mut rng, kind, SIZE);
+            assert_fill_in_limits(&fill, &format!("{kind:?} {n}"));
+            let cmds = &fill.path.commands;
+            quads += usize::from(cmds.iter().any(|c| matches!(c, PathCommand::QuadTo(..))));
+            cubics += usize::from(cmds.iter().any(|c| matches!(c, PathCommand::CubicTo(..))));
+            let moves = cmds
+                .iter()
+                .filter(|c| matches!(c, PathCommand::MoveTo(_)))
+                .count();
+            multi += usize::from(moves > 1);
+            empty += usize::from(cmds.is_empty());
+            let m = fill.transform;
+            singular += usize::from(m.m00 * m.m11 - m.m01 * m.m10 == 0.0);
+            if let Some(b) = scene::fill_bounds(&fill) {
+                let (w, h) = (b.x1 - b.x0, b.y1 - b.y0);
+                tiny += usize::from(kind == FillKind::Tiny && w <= 3 && h <= 3);
+                huge += usize::from(w > 10 * SIZE.width as i32 || h > 10 * SIZE.height as i32);
+                off += usize::from(scene::intersect(b, surface).is_empty());
+            }
+        }
+    }
+    for (what, n) in [
+        ("quadratic", quads),
+        ("cubic", cubics),
+        ("several subpaths", multi),
+        ("empty", empty),
+        ("tiny", tiny),
+        ("huge", huge),
+        ("wholly off-surface", off),
+        ("singular transform", singular),
+    ] {
+        assert!(n >= 5, "only {n} {what} fills");
+    }
+}
+
+#[test]
+fn scenes_are_seeded_and_valid() {
+    assert_eq!(generate::scene(5, SIZE), generate::scene(5, SIZE));
+    assert_ne!(generate::scene(5, SIZE), generate::scene(6, SIZE));
+    let (mut deep, mut shared, mut zero_opacity, mut empty_clip) = (0, 0, 0, 0);
+    for seed in 0..400 {
+        let s = generate::scene(seed, SIZE);
+        assert_valid(&s, &format!("scene {seed}"));
+        let depth = (1..=s.frame.groups.len() as u32)
+            .map(|g| s.frame.chain(g).len())
+            .max()
+            .unwrap_or(0);
+        deep += usize::from(depth > 8);
+        shared += usize::from(s.frame.used_fills().len() < s.frame.instances.len());
+        zero_opacity += usize::from(s.frame.instances.iter().any(|i| i.opacity == 0));
+        empty_clip += usize::from(s.frame.instances.iter().any(|i| i.clip.is_empty()));
+    }
+    for (what, n) in [
+        ("deep groups", deep),
+        ("shared fills", shared),
+        ("opacity 0", zero_opacity),
+        ("empty clips", empty_clip),
+    ] {
+        assert!(n >= 10, "only {n} scenes with {what}");
+    }
+}
+
+#[test]
+fn sequences_are_seeded_and_valid_at_every_step() {
+    assert_eq!(
+        generate::sequence(3, SIZE, 30),
+        generate::sequence(3, SIZE, 30)
+    );
+    assert_ne!(
+        generate::sequence(3, SIZE, 30),
+        generate::sequence(4, SIZE, 30)
+    );
+    let mut kinds = BTreeSet::new();
+    for seed in 0..60 {
+        let seq = generate::sequence(seed, SIZE, 40);
+        assert_eq!(seq.frame_count(), 41);
+        assert_eq!(seq.initial.frame.damage, vec![Rect::of_surface(SIZE)]);
+        // A fill id names the same content wherever it appears.
+        let mut content: BTreeMap<FillId, &Fill> = BTreeMap::new();
+        for (k, s) in seq.scenes().enumerate() {
+            assert_valid(s, &format!("sequence {seed} frame {k}"));
+            for (id, fill) in &s.fills {
+                assert_eq!(
+                    *content.entry(*id).or_insert(fill),
+                    fill,
+                    "sequence {seed} frame {k}: {id} changed"
+                );
+            }
+        }
+        for (k, step) in seq.steps.iter().enumerate() {
+            kinds.insert(step.kind);
+            assert_eq!(step.scene.frame.damage, step.damage);
+            assert!(step.damage.len() <= limits::MAX_DAMAGE_RECTS);
+            for r in &step.damage {
+                assert!(!r.is_empty(), "sequence {seed} step {k}: empty damage");
+                assert_eq!(scene::intersect(*r, Rect::of_surface(SIZE)), *r);
+            }
+            if step.kind == StepKind::Nothing {
+                assert!(step.damage.is_empty());
+                let before = if k == 0 {
+                    &seq.initial
+                } else {
+                    &seq.steps[k - 1].scene
+                };
+                assert_eq!(before.frame.instances, step.scene.frame.instances);
+                assert_eq!(before.frame.groups, step.scene.frame.groups);
+            }
+        }
+    }
+    assert_eq!(kinds, StepKind::ALL.into_iter().collect());
+}
+
+/// Damage covers the before and after bounds of every instance that
+/// differs between two consecutive scenes, matched by position and fill
+/// where z-order is unchanged.
+#[test]
+fn step_damage_covers_changed_instances() {
+    let covered = |damage: &[Rect], r: Rect| {
+        let r = scene::intersect(r, Rect::of_surface(SIZE));
+        r.is_empty()
+            || (r.y0..r.y1).all(|y| (r.x0..r.x1).all(|x| damage.iter().any(|d| d.contains(x, y))))
+    };
+    for seed in 0..40 {
+        let seq = generate::sequence(seed, SIZE, 30);
+        let mut before = &seq.initial;
+        for step in &seq.steps {
+            let after = &step.scene;
+            let (a, b) = (&before.frame.instances, &after.frame.instances);
+            if a.len() == b.len() && step.kind != StepKind::Reorder {
+                for k in 0..a.len() {
+                    if a[k] != b[k] || before.fills[&a[k].fill] != after.fills[&b[k].fill] {
+                        assert!(covered(&step.damage, before.instance_bounds(k)));
+                        assert!(covered(&step.damage, after.instance_bounds(k)));
+                    }
+                }
+            }
+            before = after;
+        }
+    }
+}
+
+// ------------------------------------------------------- corpus conversion
+
+const SVG_NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
+
+fn convert(body: &str) -> SceneDesc {
+    let scene = corpus::load_svg_str(
+        &format!(r#"<svg {SVG_NS} width="20" height="10">{body}</svg>"#),
+        None,
+    )
+    .unwrap();
+    scene::from_corpus(&scene)
+}
+
+#[test]
+fn corpus_premultiplies_colours() {
+    let mut scene = CorpusScene {
+        width: 4,
+        height: 3,
+        root: corpus::Group {
+            opacity: 1.0,
+            children: Vec::new(),
+        },
+    };
+    let mut path = kurbo::BezPath::new();
+    path.move_to((0.0, 0.0));
+    path.line_to((2.0, 0.0));
+    path.line_to((2.0, 2.0));
+    path.close_path();
+    for color in [[200, 100, 50, 128], [255, 255, 255, 255], [9, 0, 255, 0]] {
+        scene.root.children.push(corpus::Item::Fill(corpus::Fill {
+            path: path.clone(),
+            rule: corpus::FillRule::EvenOdd,
+            color,
+            opacity: 1.0,
+        }));
+    }
+    let desc = scene::from_corpus(&scene);
+    let colors: Vec<Color> = desc.frame.instances.iter().map(|i| i.color).collect();
+    // div255(200·128) = div255(25600) = 100 (100.39); 12800 → 50 (50.20);
+    // 6400 → 25 (25.10).
+    assert_eq!(
+        colors,
+        vec![
+            Color::new(100, 50, 25, 128),
+            Color::WHITE,
+            Color::TRANSPARENT
+        ]
+    );
+    let fill = &desc.fills[&FillId(0)];
+    assert_eq!(fill.rule, spinext_core::FillRule::EvenOdd);
+    assert_eq!(fill.transform, spinext_core::Transform::IDENTITY);
+    assert_eq!(desc.frame.size, SurfaceSize::new(4, 3));
+    assert_eq!(desc.frame.background, Color::TRANSPARENT);
+    assert_eq!(desc.frame.damage, vec![Rect::new(0, 0, 4, 3)]);
+}
+
+#[test]
+fn corpus_opacity_rounds_to_nearest() {
+    let desc = convert(
+        r##"<rect width="4" height="4" fill="#ff8000" fill-opacity="0.5"/>
+           <rect width="4" height="4" fill="#ff8000" fill-opacity="0.25"/>
+           <rect width="4" height="4" fill="#ff8000" fill-opacity="0.1"/>
+           <rect width="4" height="4" fill="#ff8000"/>"##,
+    );
+    let opacities: Vec<u8> = desc.frame.instances.iter().map(|i| i.opacity).collect();
+    // 127.5 → 128; 63.75 → 64; 25.5 (0.1 as f32 is slightly above) → 26.
+    assert_eq!(opacities, vec![128, 64, 26, 255]);
+    let i: &InstanceDesc = &desc.frame.instances[0];
+    assert_eq!(i.color, Color::new(255, 128, 0, 255));
+    assert_eq!((i.dx, i.dy, i.group), (0, 0, 0));
+    assert_eq!(i.clip, Rect::new(0, 0, 20, 10));
+}
+
+#[test]
+fn corpus_groups_keep_nesting() {
+    let desc = convert(
+        r#"<rect width="1" height="1"/>
+           <g opacity="0.5">
+             <g opacity="0.25"><rect width="1" height="1"/></g>
+             <rect x="2" width="1" height="1"/>
+           </g>
+           <rect x="5" width="1" height="1"/>"#,
+    );
+    let groups: Vec<(u32, u8)> = desc
+        .frame
+        .groups
+        .iter()
+        .map(|g| (g.parent, g.opacity))
+        .collect();
+    assert_eq!(groups, vec![(0, 128), (1, 64)]);
+    let placed: Vec<(FillId, u32)> = desc
+        .frame
+        .instances
+        .iter()
+        .map(|i| (i.fill, i.group))
+        .collect();
+    assert_eq!(
+        placed,
+        vec![
+            (FillId(0), 0),
+            (FillId(1), 2),
+            (FillId(2), 1),
+            (FillId(3), 0)
+        ]
+    );
+    let frame = desc.to_frame(&identity_map(&desc)).unwrap();
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()));
+}

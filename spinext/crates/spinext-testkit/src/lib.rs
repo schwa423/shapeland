@@ -9,9 +9,17 @@
 //! [`conformance`] is the suite every implementation must pass, with
 //! expected data from [`fixtures`]. [`compare`] compares rendered targets
 //! exactly or against a reference renderer.
+//!
+//! [`scene`] describes scenes independently of any renderer, naming fills
+//! where frames name rasters; [`generate`] makes seeded fills, frames and
+//! frame sequences; [`play`] renders a sequence with or without raster
+//! reuse and with full or minimal damage.
 
 pub mod compare;
 pub mod conformance;
 pub mod corpus;
 pub mod exact_area;
 pub mod fixtures;
+pub mod generate;
+pub mod play;
+pub mod scene;

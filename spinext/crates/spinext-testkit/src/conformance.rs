@@ -30,10 +30,12 @@
 //! renderer holds nothing between checks.
 
 mod accuracy;
+mod corpus;
 mod frames;
 mod geometry;
 mod preparation;
 mod rasters;
+mod sequences;
 
 use std::fmt;
 
@@ -43,17 +45,20 @@ use spinext_core::{
 };
 
 pub use accuracy::check_r36_accuracy;
+pub use corpus::check_corpus;
 pub use frames::{check_damage, check_frames, check_reuse};
 pub use preparation::check_preparation;
 pub use rasters::{
     check_p1_order, check_p2_translation, check_p3_r35_coverage, check_p4_shared_edges,
     check_raster_values,
 };
+pub use sequences::{SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE, check_sequences};
 
 /// A preparation function under test (section 3).
 pub type PrepareFn = fn(&Fill) -> Result<PreparedFill, Error>;
 
-/// The ten checks, numbered as in R47.
+/// The checks: R47's ten, numbered as there, then the sequence check and
+/// the corpus check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Check {
     /// 1. Preparation: fixtures bit for bit, worked examples, errors.
@@ -77,11 +82,16 @@ pub enum Check {
     Damage,
     /// 10. Reuse (R46).
     Reuse,
+    /// 11. Seeded frame sequences: incremental equals fresh (R44, R46,
+    ///     P2).
+    Sequences,
+    /// 12. resvg's corpus against resvg, with a tolerance.
+    Corpus,
 }
 
 impl Check {
-    /// Every check, in R47's order.
-    pub const ALL: [Self; 10] = [
+    /// Every check, in R47's order, then 11 and 12.
+    pub const ALL: [Self; 12] = [
         Self::Preparation,
         Self::RasterValues,
         Self::P1Order,
@@ -92,9 +102,11 @@ impl Check {
         Self::Frames,
         Self::Damage,
         Self::Reuse,
+        Self::Sequences,
+        Self::Corpus,
     ];
 
-    /// The check's number in R47's list.
+    /// The check's number: its place in R47's list, or 11 and 12.
     pub fn number(self) -> usize {
         Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1
     }
@@ -112,6 +124,8 @@ impl Check {
             Self::Frames => "frames",
             Self::Damage => "damage",
             Self::Reuse => "reuse",
+            Self::Sequences => "sequences",
+            Self::Corpus => "corpus",
         }
     }
 }
@@ -151,6 +165,9 @@ pub struct CheckSummary {
     /// The number of failures it found, including any not kept in
     /// [`Report::failures`].
     pub failures: usize,
+    /// The check could not run (check 12 without the corpus). A skipped
+    /// check has no cases and no failures, and is not a pass.
+    pub skipped: bool,
 }
 
 /// The result of one or more checks.
@@ -167,7 +184,8 @@ pub struct Report {
 pub const KEPT_FAILURES: usize = 50;
 
 impl Report {
-    /// True when no check found a failure.
+    /// True when no check found a failure. Skipped checks found none;
+    /// see [`Report::skipped`].
     pub fn is_ok(&self) -> bool {
         self.summaries.iter().all(|s| s.failures == 0)
     }
@@ -175,6 +193,11 @@ impl Report {
     /// The summary of `check`, if it ran.
     pub fn summary(&self, check: Check) -> Option<&CheckSummary> {
         self.summaries.iter().find(|s| s.check == check)
+    }
+
+    /// The checks that were skipped.
+    pub fn skipped(&self) -> impl Iterator<Item = Check> + '_ {
+        self.summaries.iter().filter(|s| s.skipped).map(|s| s.check)
     }
 
     /// The kept failures of `check`.
@@ -193,6 +216,15 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const SHOWN: usize = 5;
         for s in &self.summaries {
+            if s.skipped {
+                writeln!(
+                    f,
+                    "check {} ({}): SKIPPED",
+                    s.check.number(),
+                    s.check.title()
+                )?;
+                continue;
+            }
             writeln!(
                 f,
                 "check {} ({}): {} cases, {} failures",
@@ -212,7 +244,7 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs all ten checks.
+/// Runs every check.
 pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     let mut report = Report::default();
     report.merge(check_preparation(prepare));
@@ -225,6 +257,8 @@ pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     report.merge(check_frames(renderer));
     report.merge(check_damage(renderer));
     report.merge(check_reuse(renderer));
+    report.merge(check_sequences(prepare, renderer));
+    report.merge(check_corpus(prepare, renderer));
     report
 }
 
@@ -244,6 +278,7 @@ pub(crate) struct Recorder {
     check: Check,
     cases: usize,
     failed: usize,
+    skipped: bool,
     failures: Vec<Failure>,
 }
 
@@ -253,6 +288,7 @@ impl Recorder {
             check,
             cases: 0,
             failed: 0,
+            skipped: false,
             failures: Vec::new(),
         }
     }
@@ -260,6 +296,11 @@ impl Recorder {
     /// Counts one case.
     pub(crate) fn case(&mut self) {
         self.cases += 1;
+    }
+
+    /// Marks the check skipped: it could not run.
+    pub(crate) fn skip(&mut self) {
+        self.skipped = true;
     }
 
     /// Records a failure.
@@ -305,6 +346,7 @@ impl Recorder {
                 check: self.check,
                 cases: self.cases,
                 failures: self.failed,
+                skipped: self.skipped,
             }],
             failures: self.failures,
         }
