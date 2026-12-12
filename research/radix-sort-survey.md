@@ -40,15 +40,16 @@ keys.
   (360 to 370 GB/s); on a V100 the same code reaches 28% to 38% of copy,
   and in-tile ranking and staging take as much time as moving the bytes.
   [V, Gridwise documentation; not peer reviewed]
-- Chained scan with look-back needs forward progress between
-  threadgroups. Metal's specification guarantees independent forward
-  progress only between SIMD-groups of one threadgroup, and a published
-  test campaign found that Apple GPUs do not support the occupancy-bound
-  progress model. Gridwise reports that a look-back scan without a
-  fallback locked up Apple machines. A "decoupled fallback" technique
-  (Smith, Levien, Owens, SPAA 2025) is reported to fix this; its paper
-  could not be opened. [V spec, Sorensen et al. abstract, Gridwise; paper
-  unverified]
+- Chained scan with plain look-back needs forward progress between
+  threadgroups. Metal guarantees it only between SIMD-groups of one
+  threadgroup; Apple GPUs fail the occupancy-bound progress model; plain
+  look-back on an M1 Max ran slower than reduce-then-scan and often hit
+  the GPU timeout. Decoupled Fallback (Smith, Levien, Owens, SPAA 2025)
+  removes the dependence: after a bounded wait, the waiting workgroup
+  reduces the stalled tile's input itself. Its prefix sum of 2²⁵ 32-bit
+  values ran at 98.4% of memcpy and 1.43× reduce-then-scan on an M1 Max
+  (WebGPU through Dawn). It is a scan result only; the paper leaves sort
+  as future work. [V]
 - M1 is GPU family Apple7: 1024 threads and 32 KB of threadgroup memory
   per threadgroup, SIMD width 32, no 64-bit atomics (full 64-bit atomics
   start at Apple9). [V, Metal Feature Set Tables; WWDC22]
@@ -200,7 +201,7 @@ https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s
   sort per a 2026 third-party benchmark README (see vulkan_radix_sort
   below). [V for each statement in its source]
 
-### Related: decoupled look-back and decoupled fallback (prefix scan, not sort)
+### Related: decoupled look-back (prefix scan, not sort)
 
 - Merrill and Garland, "Single-pass Parallel Prefix Scan with Decoupled
   Look-back", NVIDIA technical report NVR-2016-002,
@@ -208,16 +209,199 @@ https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s
   Not opened; its data-movement figures (about 2n for chained scan, about
   3n for reduce-then-scan) are reproduced on GTC 2020 slide 6 and in the
   Onesweep paper. [V via those sources]
-- Smith, Levien, Owens, "Decoupled Fallback: A Portable Single-Pass GPU
-  Scan", Proceedings of SPAA 2025, DOI 10.1145/3694906.3743326 (title,
-  authors and venue [V] from the Crossref record
-  https://api.crossref.org/works/10.1145/3694906.3743326). The paper
-  (https://escholarship.org/uc/item/0bk9z4bt) returned HTTP 403. Search
-  snippets of its abstract say that it lets chained scan run without
-  forward-progress guarantees by having stalled tiles recompute
-  predecessor reductions, and that it reaches near-memcpy speed for
-  inclusive prefix sum on Apple M1 Max and M3 under Dawn's WebGPU. [not
-  verified]
+- Smith, Levien, Owens, Decoupled Fallback (SPAA 2025): see the next
+  subsection.
+
+### Smith, Levien, Owens, Decoupled Fallback (SPAA 2025)
+
+Source: "Decoupled Fallback: A Portable Single-Pass GPU Scan", Proceedings
+of the 37th ACM Symposium on Parallelism in Algorithms and Architectures
+(SPAA '25), pages 255 to 268, DOI 10.1145/3694906.3743326
+(https://dl.acm.org/doi/abs/10.1145/3694906.3743326, which refused
+automated access). Full text read from the open-access copy on
+eScholarship, CC BY 4.0:
+https://escholarship.org/content/qt0bk9z4bt/qt0bk9z4bt.pdf. Section
+numbers below are the paper's.
+
+It is a prefix scan, not a sort. It is the technique the Gridwise sort
+uses for its look-back (Gridwise docs, above).
+
+**The problem (§2.4, §2.5).** In a chained scan each workgroup takes the
+next tile index from an atomic counter, posts its tile's reduction, then
+walks back over earlier tiles' posted values. If an earlier tile has not
+posted, plain decoupled look-back spins until it does. With tile ranks
+taken from an atomic counter, termination then needs the
+occupancy-bound execution model (progress for every workgroup once it
+has started); Sorensen et al.'s data show Apple and ARM GPUs do not give
+it. On an M1 Max, plain look-back "at best" ran slower than
+reduce-then-scan and "frequently" ran into the GPU timeout (Figure 2,
+500 runs, 2²⁵ 32-bit elements). [V]
+
+**The technique (§3, §4.2), in prose** [V unless marked]:
+
+1. Each tile has a status word in a global "spine" array: Not Ready,
+   Ready (holds the tile's own reduction) or Inclusive (holds the
+   reduction of all tiles up to and including it). States only move
+   forward. All start Not Ready, values at the identity.
+2. A workgroup takes its tile index from a global atomic counter, so
+   tiles are started in index order. It loads and scans its tile in
+   registers and shared memory, then posts its tile reduction with state
+   Ready (tile 0 posts Inclusive directly and skips the next steps).
+3. One thread (in the implementation, the first SIMD-group) walks back
+   from the immediate predecessor, keeping a running sum. A Ready tile:
+   add its value and step back. An Inclusive tile: add its value and stop.
+   A Not Ready tile: re-read it up to a maximum spin count (4 in their
+   tests, §5.1). If it is still Not Ready, set a shared-memory flag and
+   broadcast that tile's index to the whole workgroup.
+4. Fallback: the whole workgroup reads the stalled tile's input elements
+   from global memory and reduces them itself (a workgroup-wide
+   reduction, using a little extra shared memory). It then tries to post
+   that value as the stalled tile's Ready state, with an atomic that
+   cannot move a state backward, and reads the tile's latest state in
+   the same operation. If the tile had meanwhile become Inclusive, the
+   workgroup uses that inclusive value and stops. Otherwise it adds its
+   computed value and, unless the stalled tile was tile 0, continues the
+   walk from the tile before it (step 3).
+5. Finalisation: add the own tile reduction to the running sum, post it
+   as Inclusive at once (to unblock successors), share the running sum
+   through shared memory, release the flag, and let every thread write
+   its output.
+
+**Why it needs no progress between threadgroups** [V §2.6, §3, §6.4; I
+for the argument]: every wait is bounded by the spin count, and the
+value being waited for is a pure function of the stalled tile's input,
+which the waiting workgroup can read and reduce itself. The walk visits
+each earlier tile at most once, so a workgroup finishes after a bounded
+amount of its own work whether or not any other workgroup is ever
+scheduled. A false positive (a tile that was merely late) costs only
+redundant work, since both computations give the same value.
+
+**What it assumes** [V §4.3, §6.1 unless marked]:
+
+- Only relaxed atomics: atomic add for the tile counter, atomic load to
+  read a status, and atomic max to post. No memory barrier and no
+  acquire/release ordering are needed, because each status and its value
+  share one 32-bit word: 2 high bits of state (ordered so that a larger
+  number is a later state) and 30 bits of value. For wider values it
+  splits the value into 16-bit pieces, each in its own 32-bit word with
+  its own copy of the state, and accepts the message only when all
+  pieces show the same state; this gives 32-bit and 64-bit sums without
+  64-bit atomics. Atomic max replaces compare-and-swap, which WebGPU
+  lacks, and prevents a fallback from overwriting an Inclusive value.
+- The scan must be out of place: without a memory barrier the input of a
+  stalled tile could otherwise already be overwritten when a fallback
+  reads it.
+- Workgroup barriers inside the look-back loop (all threads join the
+  fallback), and SIMD-group ballot and shuffle for the split words.
+- An associative operator; the fallback must reproduce the stalled
+  tile's reduction exactly. For integer sums that holds [I]; for
+  floating-point sums with a different reduction order the split-word
+  pieces from two writers could disagree [I, not discussed in the paper].
+- No assumption about scheduling beyond each workgroup running once
+  started. The paper claims "SOL performance across all progress models"
+  (§6.4); correctness under starvation is argued, not formally verified;
+  the stress test only simulates blocking (below).
+
+**Cost** [V unless marked]:
+
+- Traffic: reduce-then-scan moves about 3n, plain look-back and Decoupled
+  Fallback about 2n; fallbacks add about f·n, where f is the fallback
+  rate (§3). The authors argue fallback reads are mostly cache hits
+  because tiles in flight are close together in the input (§3).
+- Measured fallback rates (Table 2, 2²⁵ elements, tiles of 4096, so 8192
+  tiles [I]): fallbacks initiated 1046 on the M1 Max (about 13% of tiles
+  [I]), 450 on the M3 (about 5.5% [I]), 333 on an RTX 2080 Super; the
+  Mali-G78 reached 57.8% of workgroups. Successful insertions, an upper
+  bound on real stalls: 4.8 on the M1 Max, 23.9 on the M3. Mean spins
+  per workgroup under 1 on Apple GPUs; mean look-back length 10.7 tiles
+  on the M1 Max.
+- Simulated blocking (§5.4): dropping tile posts at rates from 1 in 512
+  to 1 in 2 kept throughput above 85% of the unblocked run on all
+  devices except one, against 66% for reduce-then-scan.
+- Stated limits (§6.1, §6.2): look-back latency is not hidden by other
+  work because the loop has barriers; on compute-poor GPUs and slow
+  atomics the extra work shows.
+
+**Results** (§5, Table 2; inclusive prefix sum of 2²⁵ 32-bit elements;
+workgroups of 256 threads, 16 elements per thread; WebGPU through Dawn,
+Chrome's native implementation, chosen as fastest; Dawn's 128 MB buffer
+limit capped the size) [V]:
+
+| Device | Memcpy (10⁹ elements/s) | Decoupled Fallback | Reduce-then-scan | DF / memcpy | DF / RTS |
+|---|---|---|---|---|---|
+| Apple M1 Max (32 cores) | 37.42 | 36.85 | 25.75 | 98.4% | 143.1% |
+| Apple M3 (10 cores) | 10.82 | 10.87 | 7.46 | 100.5% | 145.7% |
+| NVIDIA RTX 2080 Super | 50.95 | 51.25 | 34.36 | 100.6% | 149.1% |
+| AMD RX 7900 XT | 73.68 | 83.27 | 62.57 | 113.0% | 133.1% |
+| ARM Mali-G78 MP20 | 2.626 | 2.725 | 2.025 | 103.8% | 134.6% |
+| Intel HD 620 | 1.481 | 1.511 | 1.06 | 102.0% | 142.6% |
+
+The memcpy column corresponds to about 299 GB/s on the M1 Max (8 bytes
+moved per element) [I]. The base M1 was not tested. The paper also has a
+CUDA version, at parity with CUB above cache-resident sizes on the 2080
+Super (Figure 6). Memcpy here is the authors' own kernel.
+
+**Sort** (§6.3) [V]: the authors name Onesweep as the main beneficiary
+but state it is "unclear" whether the technique maps well to sorting,
+given the sort's compute load and its 256-entry per-tile value. The
+Gridwise documentation reports that its Onesweep does use look-back with
+fallback over the full 256-entry histogram, the whole workgroup falling
+back when any digit's look-back fails, with fallbacks on 4% to 6% of
+tiles on a V100. [V, Gridwise docs/sort.md]
+
+**What a stable 8-bit LSD scatter would need** [I]: the per-tile value
+becomes the tile's 256 digit counts for the current digit; a fallback
+reads the stalled tile's keys from the pass's input buffer (unchanged
+during the pass, since passes ping-pong) and counts their digits, about
+w·T bytes plus a 256-bin histogram; with fewer than 2³⁰ keys each count
+fits the 30-bit value, so no word splitting is needed; 256 status words
+per tile, one per digit, posted with atomic max. Stability is
+unaffected: counts do not depend on order, a tile's own ranks come from
+its in-order stable ranking, and tile order comes from the atomic tile
+counter.
+
+**Implementations** [V]: the paper's artifact
+(https://github.com/b0nes164/Decoupled-Fallback-Paper; MIT, Thomas
+Smith; WGSL under Dawn, and CUDA) and Gridwise (Apache-2.0, scan and
+sort). Neither mentions Fuchsia (artifact README and licence header,
+Gridwise docs); the paper builds on Merrill and Garland's look-back, and
+Gridwise's sort on Onesweep. Derived from Fuchsia's radix_sort: no.
+
+### Other recent papers considered
+
+- Ala'anzy et al., "Performance evaluation of GPU-based parallel sorting
+  algorithms", PLOS ONE 21(2): e0342167, 2026,
+  https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0342167:
+  textbook CUDA merge, quick, bubble sorts, a radix top-k selection and a
+  bitmap integer sort, global memory only, on a GTX 1660 SUPER, 10M
+  integers; no radix sort in the sense used here. Not relevant. [V]
+- Its cited single-GPU sorting work, apart from Onesweep and Stehle and
+  Jacobsen (above):
+  - Liu, "Study on the Particle Sorting Performance for Reactor Monte
+    Carlo Neutron Transport on Apple Unified Memory GPUs", EPJ Web of
+    Conferences 302, 04001 (2024); preprint
+    https://arxiv.org/html/2401.11455v2: a Metal bitonic sort (power-of-two
+    sizes, O(n log² n)) on an M2 Max, against the C++ standard sort and
+    TBB; the CPU wins on nearly sorted input; numbers only in figures.
+    The only cited work on Apple GPUs, but it has no radix sort and no
+    numbers usable here. [V preprint]
+  - Li et al., RadiK, ICS 2024: radix top-k selection, not a full sort.
+    [second-hand, from the PLOS paper]
+  - Schmid et al. 2022 and Schmid and Cáceres 2019: segmented sorting of
+    many small arrays. [second-hand]
+  - Blanchard et al. 2016: selecting multiple order statistics. [second-hand]
+  - Gowanlock and Karsin 2019: hybrid CPU and GPU sorting. [second-hand]
+  - Casanova, Iacono, Karsin 2017: multiway merge sort that reduces global
+    memory traffic; comparison-based, not stable LSD. [second-hand]
+  - Singh, Joshi, Choudhary 2017: survey of GPU sorting. [second-hand]
+  - Yoshida et al. 2024 (CUDA version effects), Faujdar and Ghrera 2015
+    (twice), Kumari and Singh 2014, Mujić et al. 2023, Wang and He 2025
+    (SlowSort): CUDA-specific or simple sorts. [second-hand]
+- IEEE Xplore document 11621826
+  (https://ieeexplore.ieee.org/abstract/document/11621826): the page
+  refused automated access (HTTP 418), and no search found its title, so
+  what it contains is unknown. Reported to concern sorting float32 keys
+  [not verified].
 
 ### Comparison table
 
@@ -251,6 +435,7 @@ here; another researcher covers it.
 | wgpu-3dgs-viewer (radix_sorter) | https://docs.rs/crate/wgpu-3dgs-viewer/0.7.0/source/src/radix_sorter.rs | WGSL (Rust) | BSD-2-Clause notice per snippet | not checked | modified wgpu_sort | **yes**, per a search-result snippet stating it uses a modified wgpu_sort; page not opened [not verified] |
 | cuneus (radix_sort) | https://docs.rs/crate/cuneus/0.5.0/source/src/radix_sort/mod.rs | WGSL (Rust) | BSD-2-Clause notice per snippet | adds a 16-bit key mode per snippet | extends wgpu_sort per snippet | **yes**, per search-result snippet only [not verified] |
 | Gridwise OneSweepSort | https://github.com/gridwise-webgpu/gridwise (docs: https://gridwise-webgpu.github.io/gridwise/sort) | WGSL (WebGPU, JavaScript host) | Apache-2.0 [V] | u32, i32, f32, u64; u32 payloads [V] | Onesweep, 8-bit digits, 4 or 8 passes, decoupled look-back plus fallback, ≤ 2³⁰ items, ascending key-value sort stable [V] | **no**: docs cite Onesweep and CUB's DoubleBuffer convention; no mention of Fuchsia [V absence in docs/sort.md and README] |
+| Decoupled Fallback paper artifact (Thomas Smith) | https://github.com/b0nes164/Decoupled-Fallback-Paper | WGSL (Dawn), CUDA | MIT (LICENSE file) [V] | prefix scan of 32-bit values (64-bit via split words, per the paper) [V] | chained scan with decoupled look-back and fallback; no sort [V] | **no**: builds on Merrill and Garland's look-back; no Fuchsia mention [V absence in README] |
 | GPUSorting (Thomas Smith, b0nes164) | https://github.com/b0nes164/GPUSorting | CUDA, HLSL (D3D12), Unity compute | MIT (LICENSE file) [V] | 32-bit keys; 16-bit mentioned; 64-bit keys not mentioned [V] | DeviceRadixSort (reduce-then-scan) and OneSweep (chained scan); README warns OneSweep needs forward-progress guarantees and recommends DeviceRadixSort for portability [V] | **no**: states both are "based on those found in the CUB library" [V] |
 | FidelityFX Parallel Sort (AMD) | https://gpuopen.com/fidelityfx-parallel-sort/ ; https://github.com/GPUOpen-Effects/FidelityFX-ParallelSort | HLSL (SM 6.0 wave ops), D3D12 and Vulkan | MIT [V] | 32-bit keys, optional 32-bit payload [V] | reduce-then-scan, 4-bit digits, 8 passes for 32-bit; count, reduce, scan, scan-add, scatter; indirect dispatch supported; stability not stated [V] | **no**: AMD's own RDNA-optimised implementation; no Fuchsia mention [V absence] |
 | vk3dGaussianSplatting (SiTronXD) | https://github.com/SiTronXD/vk3dGaussianSplatting | GLSL (Vulkan) | none declared (GitHub metadata) [V] | 64-bit keys with 32-bit payload [V] | FidelityFX-based, 4 bits per pass, indirect dispatch; 10.0M elements sorted in 14.141 ms on an RTX 3080 Ti [V] (≈ 0.71 G elements/s [I]) | **no**: README says "based on AMD FidelityFX Parallel Sort" [V] |
@@ -375,6 +560,13 @@ Independent findings on Apple GPUs:
   without a forward-progress guarantee a look-back scan can stall, and
   "On Apple hardware, as we found during the development of our scan
   primitive, this locks up the entire machine." [V]
+- Smith, Levien, Owens (SPAA 2025, above): plain decoupled look-back on
+  an M1 Max ran slower than reduce-then-scan at best and often hit the
+  GPU timeout; with Decoupled Fallback the same scan ran at 98.4% of
+  memcpy. The paper treats the M3 as fair in scheduling yet still
+  lacking the guarantee (§5.3), and notes that the device-scope memory
+  barrier is missing in Metal before 3.2 and is usually a cache flush
+  where present (§2.1.1). [V]
 - Raph Levien, "Prefix sum on portable compute shaders" (2021),
   https://raphlinus.github.io/gpu/2021/11/17/prefix-sum-portable.html:
   at that time Metal lacked the device-scope barrier and acquire/release
@@ -429,8 +621,11 @@ Memory bandwidth of M1:
   found GT200 sorts compute-bound; Gridwise finds in-tile work as large as
   the data movement on V100 and reaches 29% of copy rate on M1 Max. [V]
 - Inter-block communication. Look-back latency is hidden on NVIDIA (≤ 5%
-  of a pass in Gridwise's V100 measurement); its correctness needs forward
-  progress between threadgroups, which Metal does not document. [V]
+  of a pass in Gridwise's V100 measurement); plain look-back needs
+  forward progress between threadgroups, which Metal does not document;
+  Decoupled Fallback removes that need at the cost of occasional
+  redundant tile reductions, and its look-back loop contains barriers, so
+  its latency is not overlapped with other work (Smith et al. §6.1). [V]
 - Fixed costs for small N: dispatch ramp-up and serial dispatches (WWDC22),
   and the per-pass histogram and scan kernels. Onesweep's plots show
   throughput rising with N until resources saturate. [V]
@@ -447,6 +642,7 @@ GTC 2020 slides and Merrill and Grimshaw]
 |---|---|---|
 | Reduce-then-scan, histogram per pass (upsweep reads w; downsweep reads w, writes w) | 3wP | 192 |
 | Onesweep, all histograms in one up-front sweep, single-pass digit binning | w + 2wP | 136 |
+| Onesweep with Decoupled Fallback, fallback on a fraction f of tiles (each fallback rereads one tile of keys) | w + (2 + f)wP | 136 + 8·8f, e.g. 144 at f = 0.13 (DRAM upper bound; fallback reads are often cache hits) |
 | Floor for any out-of-place pass structure (read and write once per pass, histograms free) | 2wP | 128 |
 | One copy of the data (lower bound of any out-of-place sort) | 2w | 16 |
 
@@ -510,11 +706,14 @@ sizes were not verified in this survey.
   arithmetic]
 - For older GPUs: no. Merrill and Grimshaw measured their GT200 sorts as
   compute-bound. [V]
-- For portable compute shaders and Apple GPUs: not yet shown. The only
-  measurements found (Gridwise, WebGPU through Dawn) run at 28% to 38% of
-  copy rate, limited mainly by in-tile work. Native Metal with SIMD-group
-  functions may do better; no published Metal LSD sort with a measured
-  fraction of copy rate was found. [V Gridwise; rest I]
+- For portable compute shaders and Apple GPUs: shown for prefix scan,
+  not for sort. Decoupled Fallback's scan reaches 98.4% of memcpy on an
+  M1 Max and 100.5% on an M3 under Dawn, so a light 2n-traffic kernel can
+  run at the memory bound on Apple GPUs (Smith et al. Table 2). The only
+  sort measurements found (Gridwise, WebGPU through Dawn) run at 28% to
+  38% of copy rate, limited mainly by in-tile work. No published Metal
+  LSD sort with a measured fraction of copy rate was found. [V; last
+  sentence I from search]
 - Factors specific to a tile-based integrated GPU with shared memory [I
   unless marked]: DRAM bandwidth is shared with the CPU and display
   (Apple doc, V); 32 KB of threadgroup memory caps tile size and the
@@ -557,10 +756,11 @@ sizes were not verified in this survey.
 
 Sources that could not be opened:
 
-- "Decoupled Fallback: A Portable Single-Pass GPU Scan" (SPAA 2025):
-  https://escholarship.org/uc/item/0bk9z4bt returned HTTP 403 (also to
-  direct PDF requests). Its abstract claims (near-memcpy prefix sum on M1
-  Max and M3 under Dawn) are unverified.
+- IEEE Xplore document 11621826: refused automated access (HTTP 418);
+  title and content unknown.
+- The ACM Digital Library page of the Decoupled Fallback paper refused
+  automated access (HTTP 403); the open-access eScholarship PDF was read
+  instead.
 - Merrill and Grimshaw, Parallel Processing Letters 2011 full text: the
   University of Virginia copy
   (https://libraopen.lib.virginia.edu/downloads/t148fh143) returned HTTP
@@ -594,6 +794,11 @@ Not verified or not found:
   and were taken under WebGPU (Dawn), not native Metal.
 - A published, native-Metal LSD sort with throughput on a base M1 was not
   found.
+- Decoupled Fallback: no results on a base M1, none under native Metal
+  (only Dawn, which translates to Metal on macOS [I]), and no published
+  measurement of it inside a sort apart from Gridwise's fallback rate on a
+  V100. Its starvation-freedom is argued in prose and stress-tested by
+  simulated blocking, not by real starvation or formal proof.
 
 ## Recommendations (inference, kept apart from the findings)
 
@@ -601,13 +806,46 @@ Not verified or not found:
    in one up-front read (the Onesweep observation). This is the most
    studied design, and it is the cheapest in memory traffic of the LSD
    options (136 against 192 bytes per 64-bit key).
-2. Offsets: implement the per-pass prefix sum first as a separate small
-   kernel (reduce-then-scan style per pass, or the up-front histograms
-   plus a per-tile count pass), which needs no progress between
-   threadgroups. Add chained scan with look-back only with a fallback path
-   that does not wait on other threadgroups, and with a hang test,
-   because Metal documents no cross-threadgroup progress and Apple GPUs
-   have been observed to fail the occupancy-bound model.
+2. Offsets, and Decoupled Fallback in the plan of design/004 (draft,
+   which chooses count, scan and scatter per pass, 24 bytes per key per
+   pass, so as not to depend on progress between threadgroups): make
+   Decoupled Fallback a planned later step, not the first version, and
+   not dropped.
+   - For: it removes the progress dependence that made look-back
+     unacceptable, using only relaxed 32-bit atomics (load, add, max),
+     which M1 has. For Spinel-like keys (P = 5) it cuts modelled traffic
+     from 120 to about 88 to 93 bytes per key (24% to 27%); for P = 8,
+     from 192 to about 136 to 144. On an M1 Max its scan reached 98.4% of
+     memcpy and 1.43× reduce-then-scan. Its loops are bounded by
+     construction (spin count, and a walk no longer than the tile index),
+     which fits design/003's bounded-loop rule.
+   - Against: the saving appears only once a pass is memory-bound. The
+     first version ranks each block with one thread, and the only sort
+     measured on an Apple GPU ran at 29% of copy, so the first
+     measurements will probably be limited by compute, not traffic. It
+     adds a status array with 256 words per tile, a tile counter, a
+     look-back loop with workgroup barriers inside, a workgroup-wide
+     recount of a stalled tile, and atomic-max posting; a mistake there
+     can hang the GPU or give wrong offsets only under rare timing. The
+     evidence is one peer-reviewed paper on scan (WebGPU through Dawn, no
+     base M1, no native Metal), its MIT artifact, and Gridwise's
+     unreviewed sort; the authors themselves call its fit to sorting
+     unclear.
+   - What would show it is safe: (a) a forced-fallback mode with the spin
+     limit at zero, so every look-back that meets a Not Ready tile
+     recomputes it, which must still match the oracle byte for byte;
+     (b) simulated blocking as in §5.4: a test-only switch that withholds
+     the post of chosen tiles (every k-th, random, and the first tile), so
+     successors must fall back; (c) delayed tiles: a test-only bounded
+     busy loop before chosen tiles post, to produce false positives and
+     racing fallback posts; (d) counters for fallbacks and insertions,
+     reported with each run; (e) many repetitions at 2²⁰ to 2²⁴ keys under
+     the child-process timeout. A version that passes (a) to (c) on the
+     M1 without a timeout, and whose measured pass rate is close to the
+     scatter bound, is the point at which to replace count-and-scan.
+   - Order: after the sort-4 measurements and after faster in-block
+     ranking, and only if the measurements show the count pass costs a
+     share of the time close to its share of the traffic.
 3. Measure the bound before tuning: the read, copy and 256-way scatter
    kernels described above, on the M1, at the sizes the renderer will use.
    State the sort's result as a fraction of that bound; the expected

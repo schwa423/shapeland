@@ -32,6 +32,12 @@ Three findings shape the design:
    promises that only within a threadgroup, a published test campaign
    found Apple GPUs do not provide it across threadgroups, and a WebGPU
    implementation reports lock-ups on Apple machines without a fallback.
+   A 2025 paper (Smith, Levien, Owens, "Decoupled Fallback") supplies
+   that fallback for prefix scans: a block that finds an earlier block
+   unfinished after a few re-reads recomputes that block's total from
+   the input itself. On an M1 Max it measured 98% of copy rate, where
+   plain look-back often timed out. It has not been published for a
+   radix sort's scatter.
 3. **Fuchsia's sort compares whole bytes.** Asked for 36 bits it sorts
    40, so ties on the requested bits are ordered by 4 payload bits.
 
@@ -49,9 +55,10 @@ Three findings shape the design:
 
 ## Non-goals
 
-- **Tuning.** The first version aims at correct and measured. Faster
-  in-block ranking, and look-back with a fallback, are follow-ups
-  decided from the measurements.
+- **Tuning.** The first version aims at correct and measured. A second
+  version with faster in-block ranking and look-back with a fallback is
+  planned ("Second version"), and is built only if the measurements
+  call for it and Josh agrees.
 - **32-bit keys, separate payload buffers, descending order.** A 64-bit
   key sorted on its top bits carries its payload in its low bits.
 - **Wiring into Spinext.** That is S4, after the re-evaluation that
@@ -141,8 +148,56 @@ threadgroups, and the measurements say whether it matters.
 **Within a block,** the first version has one GPU thread own one
 block and process its keys in order. That is stable by construction,
 uses no threadgroup memory, and needs no atomics. Block size is a
-parameter. Ranking a block's keys across the threads of a threadgroup
-is faster in the published designs and is the first follow-up.
+parameter.
+
+### Second version
+
+Planned, and not part of the first build. It replaces the count and
+scan dispatches of each pass, and it is one change because both of its
+parts restructure the scatter kernel around a block owned by a whole
+threadgroup:
+
+- **In-block ranking by the threadgroup.** The block's keys are ranked
+  across the threadgroup's threads, as in the published designs,
+  instead of by one thread in sequence.
+- **Look-back with Decoupled Fallback.** Every pass's histogram is
+  built in one read before the first pass. In the scatter, a block
+  posts its 256 digit counts and reads the running totals of the blocks
+  before it. If an earlier block has not posted after a fixed number of
+  re-reads, the waiting block counts that block's keys from the pass's
+  input, which does not change during the pass, and posts the result
+  for it. Every wait is bounded and nothing depends on another
+  threadgroup being scheduled. It needs only 32-bit atomic load, add
+  and max, which the M1 has.
+
+It moves about 88 to 93 bytes per key at 5 passes, against 120.
+
+It is built only when all of these hold:
+
+1. The first version's table (sort-4) shows the count pass costs a
+   share of the time close to its share of the memory traffic. If the
+   first version is limited by ranking work, the ranking part may be
+   proposed alone.
+2. Josh agrees, having seen the table.
+3. Its brief carries the tests below, and the first version stays in
+   the crate, selectable, as the fallback if the second misbehaves.
+
+Tests it must pass on the M1, each under the child-process timeout and
+each compared with the oracle byte for byte:
+
+- **Forced fallback:** the re-read limit set to zero, so every
+  look-back that meets an unposted block recomputes it.
+- **Withheld posts:** a test-only switch that stops chosen blocks from
+  posting (every k-th, random, and the first), so their successors must
+  fall back.
+- **Delayed blocks:** a test-only bounded busy loop before chosen
+  blocks post, so that fallbacks race with the real post.
+- **Counters** for fallbacks started and completed, reported with each
+  run, and many repetitions at 2²⁰ to 2²⁴ keys.
+
+The evidence for the technique is one paper on prefix sums, measured
+through WebGPU and not on a base M1, with the guarantee argued in prose
+and not proved. That is the reason it is second and not first.
 
 ### Protecting the machine
 
@@ -245,12 +300,19 @@ copy rate on an M1 Max.
 
 ## Alternatives considered
 
-- **Onesweep with look-back, as Fuchsia does.** Least memory traffic,
-  but it depends on progress between threadgroups, which Metal does not
-  promise and Apple GPUs have been observed not to give. A lock-up on
-  the development machine is the failure design/003 works hardest to
-  avoid. It returns as a follow-up, with a fallback and a hang test, if
-  the measurements show the traffic matters.
+- **Onesweep with plain look-back, as Fuchsia does.** Least memory
+  traffic, but it depends on progress between threadgroups, which Metal
+  does not promise and Apple GPUs have been observed not to give. A
+  lock-up on the development machine is the failure design/003 works
+  hardest to avoid.
+- **Look-back with Decoupled Fallback as the first version.** It
+  targets exactly this hardware and removes the progress dependence.
+  It loses to the staged plan on three counts: the first version would
+  then meet Metal setup, a new ranking scheme and a concurrent protocol
+  at once; a first version is expected to be limited by ranking work,
+  where the technique saves nothing; and with count, scan and scatter
+  built first, the second version has a known-correct sort beside it to
+  compare against and fall back to.
 - **Read Fuchsia's source and port it.** Fastest to a working sort, and
   the licence allows it. Josh chose the partly clean room: requirements
   from notes, comparison afterwards.
@@ -271,6 +333,6 @@ None for `plan/open-questions.md`. Three choices in this doc are mine
 and are the ones most worth a second look:
 
 1. Builders read no implementation at all, only the notes.
-2. The first version takes the 120-byte design over the 88-byte one, to
-   avoid look-back.
+2. The first version takes the 120-byte design, and look-back with
+   Decoupled Fallback waits for the second version and the measurements.
 3. The count limit of 2²⁸ and the largest tested size of 2²⁴.
