@@ -60,20 +60,34 @@ pub fn check_corpus(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
         }
     };
     let entries = corpus::manifest_entries(&manifest);
-    for &rel in &entries {
+    check_entries(&mut rec, prepare, r, &dir, &entries, &exceptions);
+    rec.finish()
+}
+
+/// Check 12 on the manifest `entries`, read from the corpus directory
+/// `dir`: one case per entry ([`check_entry`]), then an R36 failure for
+/// every exception that is not an entry ([`unlisted_exceptions`]).
+fn check_entries(
+    rec: &mut Recorder,
+    prepare: PrepareFn,
+    r: &mut dyn Renderer,
+    dir: &Path,
+    entries: &[&str],
+    exceptions: &Exceptions,
+) {
+    for &rel in entries {
         rec.case();
         let path = dir.join(rel);
         let loaded = corpus::load_svg(&path)
             .and_then(|scene| corpus::render_reference(&path).map(|reference| (scene, reference)));
         match loaded {
             Ok((scene, reference)) => {
-                check_entry(&mut rec, prepare, r, rel, &scene, &reference, &exceptions);
+                check_entry(rec, prepare, r, rel, &scene, &reference, exceptions, true);
             }
             Err(e) => rec.fail("R36", rel, "the SVG loads and renders with resvg", e),
         }
     }
-    unlisted_exceptions(&mut rec, &entries, &exceptions);
-    rec.finish()
+    unlisted_exceptions(rec, entries, exceptions);
 }
 
 /// Records an R36 failure for every path in `exceptions` that is not
@@ -120,7 +134,10 @@ fn corpus_absent(rec: &mut Recorder, dir: &Path, required: bool) {
 }
 
 /// Check 12 on one loaded manifest entry `rel`: prepares, rasterizes and
-/// renders `scene`, and compares the result with `reference`.
+/// renders `scene`, and compares the result with `reference`. When `dump`
+/// is set, a failed comparison writes its images with
+/// [`dump_on_failure`].
+#[allow(clippy::too_many_arguments)]
 fn check_entry(
     rec: &mut Recorder,
     prepare: PrepareFn,
@@ -129,6 +146,7 @@ fn check_entry(
     scene: &CorpusScene,
     reference: &PremulImage,
     exceptions: &Exceptions,
+    dump: bool,
 ) {
     let desc = scene::from_corpus(scene);
 
@@ -156,7 +174,7 @@ fn check_entry(
             Ok(frame) => {
                 if render(rec, r, "R7", rel, &frame, TileSize::T8, &mut target) {
                     let cmp = compare_tolerant(&target, reference);
-                    if judge(rec, rel, &cmp, exceptions) == Outcome::Failed {
+                    if judge(rec, rel, &cmp, exceptions) == Outcome::Failed && dump {
                         let _ = dump_on_failure(rel, &target, reference);
                     }
                 }
@@ -289,11 +307,17 @@ mod tests {
         <rect width="2" height="2" fill="red"/>
         <rect x="2" y="2" width="2" height="2" fill="red"/></svg>"#;
 
-    /// Runs `check_entry()` on [`TWO_RECTS`], not excepted, and returns
-    /// the rules of its failures.
-    fn check_two_rects(r: &mut Recording) -> Vec<&'static str> {
-        let scene = corpus::load_svg_str(TWO_RECTS, None).expect("loads");
-        let reference = corpus::render_reference_str(TWO_RECTS, None).expect("renders");
+    /// Three red rectangles, as fills that are not the background.
+    const THREE_RECTS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="6">
+        <rect width="2" height="2" fill="red"/>
+        <rect x="2" y="2" width="2" height="2" fill="red"/>
+        <rect x="4" y="4" width="2" height="2" fill="red"/></svg>"#;
+
+    /// Runs `check_entry()` on `svg`, not excepted, and returns the rules
+    /// of its failures.
+    fn check_rects(r: &mut Recording, svg: &str) -> Vec<&'static str> {
+        let scene = corpus::load_svg_str(svg, None).expect("loads");
+        let reference = corpus::render_reference_str(svg, None).expect("renders");
         let exceptions = Exceptions::parse("").expect("parses");
         let mut rec = Recorder::new(Check::Corpus);
         rec.case();
@@ -301,10 +325,11 @@ mod tests {
             &mut rec,
             prepare_empty,
             r,
-            "two-rects.svg",
+            "rects.svg",
             &scene,
             &reference,
             &exceptions,
+            false,
         );
         let report = rec.finish();
         report.failures.iter().map(|f| f.rule).collect()
@@ -316,18 +341,20 @@ mod tests {
             fail_render: true,
             ..Recording::default()
         };
-        assert_eq!(check_two_rects(&mut r), vec!["R7"]);
+        assert_eq!(check_rects(&mut r, TWO_RECTS), vec!["R7"]);
         assert_eq!(r.made.len(), 2);
         assert_eq!(r.released, r.made);
     }
 
     #[test]
     fn check_entry_releases_its_rasters_when_a_rasterization_fails() {
+        // The second of three rasterizations fails: the first raster is
+        // made and released, and the third is never attempted.
         let mut r = Recording {
             fail_rasterize: Some(1),
             ..Recording::default()
         };
-        assert_eq!(check_two_rects(&mut r), vec!["R7"]);
+        assert_eq!(check_rects(&mut r, THREE_RECTS), vec!["R7"]);
         assert_eq!(r.rasterize_calls, 2);
         assert_eq!(r.made.len(), 1);
         assert_eq!(r.released, r.made);
@@ -336,7 +363,7 @@ mod tests {
     #[test]
     fn check_entry_compares_the_render_with_the_reference() {
         let mut r = Recording::default();
-        assert_eq!(check_two_rects(&mut r), vec!["R36"]);
+        assert_eq!(check_rects(&mut r, TWO_RECTS), vec!["R36"]);
         assert_eq!(r.made.len(), 2);
         assert_eq!(r.released, r.made);
     }
@@ -434,6 +461,24 @@ mod tests {
     }
 
     #[test]
+    fn check_entries_reports_an_exception_not_in_the_manifest() {
+        let exceptions = Exceptions::parse("gone.svg reason").expect("parses");
+        let mut rec = Recorder::new(Check::Corpus);
+        check_entries(
+            &mut rec,
+            prepare_fails,
+            &mut Unreachable,
+            Path::new("/nonexistent"),
+            &[],
+            &exceptions,
+        );
+        let report = rec.finish();
+        assert_eq!(report.failures.len(), 1, "{report}");
+        assert_eq!(report.failures[0].rule, "R36");
+        assert_eq!(report.failures[0].case, "gone.svg");
+    }
+
+    #[test]
     fn an_exception_does_not_hide_a_preparation_error() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
             <rect width="2" height="2" fill="red"/></svg>"#;
@@ -450,6 +495,7 @@ mod tests {
             &scene,
             &reference,
             &exceptions,
+            false,
         );
         let report = rec.finish();
         let rules: Vec<_> = report.failures.iter().map(|f| f.rule).collect();

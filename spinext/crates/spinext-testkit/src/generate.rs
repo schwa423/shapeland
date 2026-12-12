@@ -94,8 +94,8 @@ pub enum Placement {
     /// Centred on a random point of the surface's edge.
     PartlyOff,
     /// Beside the surface: [`fill_bounds`] does not meet it. A singular
-    /// transform is mostly replaced by the identity on the way (see
-    /// `clear_of_surface()`).
+    /// transform whose bounds meet the surface is replaced by the
+    /// identity on the way (see `clear_of_surface()`).
     WhollyOff,
 }
 
@@ -430,12 +430,14 @@ fn placed_fill(
 /// times its nominal size from its centre (curve control points, subpath
 /// offsets, rotation), so placing the centre alone is not enough.
 ///
-/// A fill with a singular transform whose bounds meet the surface is
-/// moved by [`translated_fill`], which rewrites it with the identity
-/// transform. So a wholly-off fill keeps a singular transform only when
-/// its bounds already miss the surface, never with the zero transform
-/// (whose bounds, around the origin, always meet it); singular transforms
-/// still come from the other placements.
+/// A fill with no points has no bounds and is returned unchanged,
+/// whatever its transform. A fill with a singular transform whose bounds
+/// meet the surface is moved by [`translated_fill`], which rewrites it
+/// with the identity transform. So a wholly-off fill with at least one
+/// point keeps a singular transform only when its bounds already miss
+/// the surface, never with the zero transform (whose bounds, around the
+/// origin, always meet it); singular transforms still come from the
+/// other placements.
 fn clear_of_surface(fill: Fill, side: usize, margin: f64, size: SurfaceSize) -> Fill {
     let Some(b) = fill_bounds(&fill) else {
         return fill;

@@ -6,14 +6,11 @@
 //! It must also be able to pass: fakes that are right as far as a check
 //! can see pass it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use spinext_core::limits::{
     MAX_CONTROL_POINT_SUBPIXELS, MAX_SEGMENTS_PER_FILL, SUBPIXELS_PER_PIXEL,
 };
-
-/// Subpixels per pixel, as a float.
-const SUB: f64 = SUBPIXELS_PER_PIXEL as f64;
 use spinext_core::{
     Color, Error, Fill, FillRule, Frame, PathCommand, Point, PreparedFill, RasterId, RasterValue,
     Rect, Renderer, Segment, Target, TileSize, in_written_set, validate_path,
@@ -22,6 +19,9 @@ use spinext_core::{
 use spinext_testkit::conformance::{self, Check, Report};
 use spinext_testkit::exact_area;
 use spinext_testkit::fixtures::{self, examples};
+
+/// Subpixels per pixel, as a float.
+const SUB: f64 = SUBPIXELS_PER_PIXEL as f64;
 
 /// Validates everything, keeps a wrong raster value (one unit of cover at
 /// each segment's start pixel) and renders the background over the whole
@@ -308,14 +308,16 @@ fn check_8_frames_fails_on_a_renderer_that_writes_before_failing() {
 #[test]
 fn check_8_frames_fails_on_a_renderer_that_reuses_ids() {
     const CASE: &str = "a raster made after a release";
-    let report = conformance::check_frames(&mut BoxPainter::new(BoxFault::ReusesIds));
-    assert_fails(&report, Check::Frames, &["R16"], &["R40", "R41"]);
-    assert!(
-        report
-            .failures_of(Check::Frames)
-            .any(|f| f.rule == "R16" && f.case == CASE),
-        "{report}"
-    );
+    for fault in [BoxFault::ReusesIds, BoxFault::ReusesOldestId] {
+        let report = conformance::check_frames(&mut BoxPainter::new(fault));
+        assert_fails(&report, Check::Frames, &["R16"], &["R40", "R41"]);
+        assert!(
+            report
+                .failures_of(Check::Frames)
+                .any(|f| f.rule == "R16" && f.case == CASE),
+            "{fault:?}: {report}"
+        );
+    }
     // The same fake with fresh ids passes that case.
     let mut r = BoxPainter::new(BoxFault::None);
     let report = conformance::check_frames(&mut r);
@@ -682,6 +684,9 @@ enum BoxFault {
     OffNearEdges,
     /// Hands out the lowest id not held, so a released id is reused.
     ReusesIds,
+    /// Hands out the id released longest ago, if any, so released ids
+    /// are reused first in, first out.
+    ReusesOldestId,
     /// As [`BoxFault::WholeSurfaceCulled`], and every render after the
     /// first n fails.
     CulledThenFails(usize),
@@ -718,6 +723,8 @@ struct BoxPainter {
     fault: BoxFault,
     made: u32,
     renders: usize,
+    /// For [`BoxFault::ReusesOldestId`]: the released ids, oldest first.
+    freed: VecDeque<RasterId>,
     /// For [`BoxFault::AlternateRasterizations`]: each fill rasterized,
     /// with how many times.
     rasterized: Vec<(PreparedFill, usize)>,
@@ -730,6 +737,7 @@ impl BoxPainter {
             fault,
             made: 0,
             renders: 0,
+            freed: VecDeque::new(),
             rasterized: Vec::new(),
             boxes: BTreeMap::new(),
         }
@@ -864,13 +872,13 @@ impl Renderer for BoxPainter {
             _ => {}
         }
         self.made += 1;
-        let id = if self.fault == BoxFault::ReusesIds {
-            (1..)
+        let id = match self.fault {
+            BoxFault::ReusesIds => (1..)
                 .map(RasterId)
                 .find(|id| !self.boxes.contains_key(id))
-                .expect("a free id")
-        } else {
-            RasterId(self.made)
+                .expect("a free id"),
+            BoxFault::ReusesOldestId => self.freed.pop_front().unwrap_or(RasterId(self.made)),
+            _ => RasterId(self.made),
         };
         self.boxes.insert(
             id,
@@ -886,7 +894,7 @@ impl Renderer for BoxPainter {
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         self.boxes
             .remove(&raster)
-            .map(|_| ())
+            .map(|_| self.freed.push_back(raster))
             .ok_or(Error::UnknownRaster {
                 raster,
                 instance: None,

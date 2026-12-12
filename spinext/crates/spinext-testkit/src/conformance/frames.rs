@@ -3,6 +3,8 @@
 
 //! Checks 8 to 10: frames, damage and reuse (R47 items 8 to 10).
 
+use std::collections::BTreeSet;
+
 use spinext_core::{
     Color, Error, Frame, Group, Instance, PreparedFill, RasterId, Rect, Renderer, SurfaceSize,
     Target, TileSize,
@@ -111,13 +113,16 @@ fn instance(raster: RasterId, color: Color, group: u32, size: SurfaceSize) -> In
 }
 
 /// Check 8: every frame fixture with each tile size, byte for byte;
-/// examples 9.4 and 9.5; groups nested to depth 32; and errors: a frame
-/// breaking R5, R7, R12 to R15, or naming an unknown or released raster,
-/// fails with the expected error and leaves the target unchanged (R7).
-/// A raster made after a release does not reuse the released id, which
-/// stays unknown (R16), as the [`Renderer`] contract promises.
+/// examples 9.4 and 9.5; groups nested to the depth limit
+/// ([`MAX_GROUP_DEPTH`]); and errors: a frame breaking R5, R7, R12 to
+/// R15, or naming an unknown or released raster, fails with the expected
+/// error and leaves the target unchanged (R7). A raster made after the
+/// releases reuses no id the check has released, and a released id stays
+/// unknown (R16), as the [`Renderer`] contract promises.
 pub fn check_frames(r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Frames);
+    // Every id this check has released, for R16's reuse case.
+    let mut released = BTreeSet::new();
 
     for case in fixtures::frame_cases() {
         let name = format!("frame fixture {}", case.name);
@@ -140,6 +145,7 @@ pub fn check_frames(r: &mut dyn Renderer) -> Report {
             );
         }
         release_all(&mut rec, r, "R40", &name, &ids);
+        released.extend(ids);
     }
 
     for ex in examples::frame_examples() {
@@ -162,43 +168,47 @@ pub fn check_frames(r: &mut dyn Renderer) -> Report {
             &expected,
         );
         release_all(&mut rec, r, "R40", &name, &ids);
+        released.extend(ids);
     }
 
-    // Depth 32 (R13, R40, R41): groups 1 ← 2 ← ... ← 32 of opacity 255
-    // with one instance in group 32. A group of opacity 255 holding one
+    // The depth limit (R13, R40, R41): groups 1 ← 2 ← ... ← MAX_GROUP_DEPTH
+    // of opacity 255 with one instance in the deepest. A group of opacity
+    // 255 holding one
     // instance passes it through unchanged (R41), so the result is the
     // instance composited onto the background: for (128, 0, 0, 128) over
     // white, (255, 127, 127, 255) as in example 9.4; for opaque red, red.
     let size = SurfaceSize::new(3, 2);
-    if let Some(ids) = rasterize_all(&mut rec, r, "R41", "depth 32", &[rect_fill(3, 2)]) {
+    let depth_name = format!("depth {MAX_GROUP_DEPTH}");
+    if let Some(ids) = rasterize_all(&mut rec, r, "R41", &depth_name, &[rect_fill(3, 2)]) {
         for (color, result) in [
             (Color::new(128, 0, 0, 128), Color::new(255, 127, 127, 255)),
             (Color::new(255, 0, 0, 255), Color::new(255, 0, 0, 255)),
         ] {
             rec.case();
             let mut frame = Frame::new(size, Color::WHITE);
-            frame.groups = (0..32)
+            frame.groups = (0..MAX_GROUP_DEPTH as u32)
                 .map(|parent| Group {
                     parent,
                     opacity: 255,
                 })
                 .collect();
-            frame.instances = vec![instance(ids[0], color, 32, size)];
+            frame.instances = vec![instance(ids[0], color, MAX_GROUP_DEPTH as u32, size)];
             render_and_compare(
                 &mut rec,
                 r,
                 "R41",
-                &format!("depth 32, colour {:?}", color.to_bytes()),
+                &format!("{depth_name}, colour {:?}", color.to_bytes()),
                 &frame,
                 TileSize::T8,
                 &noise(size, 0x5EED_0802),
                 &Target::filled(size, result),
             );
         }
-        release_all(&mut rec, r, "R41", "depth 32", &ids);
+        release_all(&mut rec, r, "R41", &depth_name, &ids);
+        released.extend(ids);
     }
 
-    frame_errors(&mut rec, r);
+    frame_errors(&mut rec, r, &mut released);
     rec.finish()
 }
 
@@ -232,7 +242,9 @@ fn expect_render_error(
     }
 }
 
-fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
+/// The error cases of check 8. `all_released` holds the ids the check has
+/// released before; the id released here is added to it.
+fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer, all_released: &mut BTreeSet<RasterId>) {
     let size = SurfaceSize::new(4, 4);
     let Some(ids) = rasterize_all(
         rec,
@@ -245,6 +257,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
     };
     let (held, released) = (ids[0], ids[1]);
     release(rec, r, "R7", "frame errors", released);
+    all_released.insert(released);
     let base = {
         let mut f = Frame::new(size, Color::WHITE);
         f.instances = vec![
@@ -436,8 +449,8 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         expect_render_error(rec, r, rule, name, frame, *target_size, *error);
     }
 
-    // A raster made after the release gets a new id; the released id
-    // stays unknown, as the checks below require.
+    // A raster made after the releases gets an id none of them had; the
+    // released id stays unknown, as the checks below require.
     rec.case();
     let later = rasterize(
         rec,
@@ -446,12 +459,13 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         "a raster made after a release",
         &rect_fill(3, 1),
     );
-    if later == Some(released) {
+    let reused = later.filter(|id| all_released.contains(id));
+    if let Some(id) = reused {
         rec.fail(
             "R16",
             "a raster made after a release",
-            format!("an id other than the released {released:?}"),
-            format!("{released:?} again"),
+            "an id other than those released",
+            format!("{id:?}, released earlier, again"),
         );
     }
 
@@ -485,6 +499,8 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         ),
     }
     release(rec, r, "R16", "frame errors", held);
+    // A renderer that handed `released` out again has had it released
+    // by the double-release case above.
     if let Some(later) = later.filter(|&id| id != released) {
         release(rec, r, "R16", "a raster made after a release", later);
     }

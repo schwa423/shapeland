@@ -202,6 +202,44 @@ fn sequences_are_seeded_and_valid_at_every_step() {
     assert_eq!(kinds, StepKind::ALL.into_iter().collect());
 }
 
+/// A `MoveFraction` step moves a fill by whole subpixels in y and, in
+/// some steps, by a part of a subpixel in x: measured on the first
+/// transformed point of the instance whose fill changed.
+#[test]
+fn move_fraction_moves_on_and_off_the_subpixel_grid() {
+    let sub = f64::from(limits::SUBPIXELS_PER_PIXEL);
+    // The distance, in pixels, from `d` to the nearest multiple of a
+    // subpixel.
+    let off_grid = |d: f64| (d * sub - (d * sub).round()).abs() / sub;
+    let (mut moves, mut off_x) = (0, 0);
+    for seed in 0..20 {
+        let seq = generate::sequence(seed, SIZE, 40);
+        let mut before = &seq.initial;
+        for (n, step) in seq.steps.iter().enumerate() {
+            let after = &step.scene;
+            if step.kind == StepKind::MoveFraction {
+                let (a, b) = (&before.frame.instances, &after.frame.instances);
+                let k = (0..a.len())
+                    .find(|&k| a[k].fill != b[k].fill)
+                    .expect("a fill changed");
+                let old = scene::transformed_points(&before.fills[&a[k].fill]);
+                let new = scene::transformed_points(&after.fills[&b[k].fill]);
+                if let (Some(p), Some(q)) = (old.first(), new.first()) {
+                    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+                    moves += 1;
+                    assert!(off_grid(dy) < 1e-6, "seed {seed} step {n}: dy {dy}");
+                    if off_grid(dx) >= 1e-6 {
+                        off_x += 1;
+                    }
+                }
+            }
+            before = after;
+        }
+    }
+    assert!(moves >= 10, "only {moves} moves");
+    assert!(off_x > 0, "no move off the grid in x among {moves}");
+}
+
 /// Damage covers the before and after bounds of every instance that
 /// differs between two consecutive scenes, matched by position and fill
 /// where z-order is unchanged, and of every member of a group whose

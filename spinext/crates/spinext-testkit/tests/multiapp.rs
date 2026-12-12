@@ -278,6 +278,13 @@ fn default_scene_summary() {
 /// FNV-1a (64-bit) over everything written to it. Written here rather
 /// than taken from `std`, whose hashers are not guaranteed stable across
 /// Rust releases.
+///
+/// For the same reason the hashed scene must come only from arithmetic
+/// that IEEE 754 fixes: `+ - × ÷`, `sqrt`, `floor`, `ceil`, `round` and
+/// casts. Rust neither contracts `a * b + c` into a fused multiply-add nor
+/// has a fast-math mode, so these give the same bits on x86_64 and
+/// aarch64. Functions `std` documents with unspecified precision, such as
+/// `sin` and `cos`, vary by platform and Rust version and must not feed it.
 struct Fnv1a(u64);
 
 impl std::fmt::Write for Fnv1a {
@@ -352,9 +359,9 @@ fn content_hash(rec: &Recording) -> u64 {
 #[test]
 fn scene_content_is_pinned() {
     let expected = [
-        (Granularity::Glyph, 0x94c64bc3bdc7b4eb),
-        (Granularity::Line, 0x7cc60d2406219f09),
-        (Granularity::Paragraph, 0x3aca518afca9c4c9),
+        (Granularity::Glyph, 0xa2ea6f9010713aae),
+        (Granularity::Line, 0xc505cf5c2e8718f0),
+        (Granularity::Paragraph, 0xbadca7e166e23740),
     ];
     assert_eq!(expected.map(|(g, _)| g), Granularity::ALL);
     for (g, want) in expected {

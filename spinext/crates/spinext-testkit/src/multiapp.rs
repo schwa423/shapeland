@@ -305,7 +305,7 @@ const PALETTE: [Color; 6] = [
 struct Blob {
     cx: f64,
     cy: f64,
-    radii: Vec<f64>,
+    radii: [f64; 6],
     color: Color,
 }
 
@@ -435,7 +435,7 @@ fn build_model(config: &Config, glyphs: &GlyphSet) -> Model {
         .map(|_| Blob {
             cx: rng.uniform(0.0, w),
             cy: rng.uniform(0.0, h),
-            radii: (0..6).map(|_| rng.uniform(0.2, 0.45) * w.max(h)).collect(),
+            radii: std::array::from_fn(|_| rng.uniform(0.2, 0.45) * w.max(h)),
             color: premultiply([
                 rng.range(40, 120) as u8,
                 rng.range(60, 140) as u8,
@@ -695,17 +695,31 @@ fn symbol(kind: u8, s: f64) -> Path {
     p
 }
 
+/// √3/2, the sine of 60°. Equal to `3f64.sqrt() / 2.0`: `sqrt` is
+/// correctly rounded and halving is exact.
+const SIN_60: f64 = 0.866_025_403_784_438_6;
+
+/// The unit vectors at multiples of 60°, counterclockwise from (1, 0).
+/// They replace `cos` and `sin`, whose results vary by platform and Rust
+/// version, because `scene_content_is_pinned` hashes the points of
+/// [`blob`].
+const HEXAGON: [(f64, f64); 6] = [
+    (1.0, 0.0),
+    (0.5, SIN_60),
+    (-0.5, SIN_60),
+    (-1.0, 0.0),
+    (-0.5, -SIN_60),
+    (0.5, -SIN_60),
+];
+
 /// A smooth closed curve through points at the given radii around the
-/// origin, as quadratic curves between midpoints.
-fn blob(radii: &[f64]) -> Path {
+/// origin, at multiples of 60°, as quadratic curves between midpoints.
+fn blob(radii: &[f64; 6]) -> Path {
     let n = radii.len();
     let pts: Vec<Point> = radii
         .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let a = std::f64::consts::TAU * i as f64 / n as f64;
-            Point::new(r * a.cos(), r * a.sin())
-        })
+        .zip(HEXAGON)
+        .map(|(r, (c, s))| Point::new(r * c, r * s))
         .collect();
     let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     let mut p = Path::new();
@@ -1745,4 +1759,12 @@ fn emit_cursor(
             group: paint.group,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sin_60_is_the_correctly_rounded_root() {
+        assert_eq!(super::SIN_60, 3f64.sqrt() / 2.0);
+    }
 }

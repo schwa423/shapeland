@@ -8,8 +8,10 @@
 # files differ. It refuses to run when the fixtures directory has
 # uncommitted changes, so it never overwrites a hand edit. It deletes the
 # directory's JSON files before regenerating, so a committed file the
-# generator no longer writes shows as a deletion. On failure the
-# regenerated files are left in the working tree for inspection.
+# generator no longer writes shows as a deletion. If the generator itself
+# fails, the fixtures are restored from HEAD and the script exits 1. On a
+# difference the regenerated files are left in the working tree for
+# inspection.
 
 set -euo pipefail
 
@@ -23,7 +25,12 @@ if [ -n "$(git -C "$ROOT" status --porcelain -- "$FIXTURES")" ]; then
 fi
 
 rm -f "$ROOT/$FIXTURES"/*.json
-python3 "$ROOT/spinext/spec-check/gen_fixtures.py"
+if ! python3 "$ROOT/spinext/spec-check/gen_fixtures.py"; then
+    rm -f "$ROOT/$FIXTURES"/*.json
+    git -C "$ROOT" checkout HEAD -- "$FIXTURES"
+    echo "check-fixtures: the generator failed; fixtures restored from HEAD" >&2
+    exit 1
+fi
 
 status=0
 if ! git -C "$ROOT" diff --no-ext-diff --quiet HEAD -- "$FIXTURES"; then
