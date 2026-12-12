@@ -379,6 +379,20 @@ subpixel anti-aliasing, and colour glyphs (layers with gradients or
 bitmaps; OQ-25). S2's multi-app scenes model text this way so its
 counters measure it.
 
+**Granularity.** One raster per glyph shares rasterization between
+repeats but makes every glyph an instance: more per-frame instance
+data, more keys per tile, and one blend per glyph per pixel. One raster
+per line or paragraph is one instance, one key per tile and one blend,
+and overlapping glyphs union correctly; it costs memory in proportion
+to the text on screen, re-rasterizes the whole unit on an edit, needs
+one raster per colour run, and makes a row index for partly damaged
+rasters important. A possible middle path, not in design/003: raster
+values add exactly (SPEC.md R30, P4), so a line or paragraph raster
+could be defined as the sum of glyph rasters placed at whole-pixel
+offsets and built by re-binning their records, with no re-rasterizing.
+Spinel's equivalent was placing many rasters on one layer. S2 compares
+per-glyph, per-line and per-paragraph rasters on the multi-app scenes.
+
 ## 8. GPU programming model: NoGraphicsAPI and plain Metal
 
 Researched 2026-12-12 from [the blog

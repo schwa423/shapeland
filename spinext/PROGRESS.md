@@ -27,3 +27,4 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 - 2026-12-12: s0-1 done. The main session read SPEC.md in full and rechecked the section 9 arithmetic for 9.2, 9.4, 9.5 and 9.6 by hand. The author's prototype is kept in `spinext/spec-check/`. Plan change within S0: the shared preparation function moves to S1 (it is implementation, and its tests are written first in s0-5); s0-5 is split in two.
 - 2026-12-12: s0-4 started.
 - 2026-12-12: note for the s0-6 brief: the multi-app generator must draw text as per-glyph instances that share rasters through a glyph cache keyed by (glyph, size, 4 horizontal phases), so S2 measures text on cached rasters.
+- 2026-12-12: note for the s0-6 brief: text granularity is a generator option (one raster per glyph, per line, or per paragraph) so S2 can compare them.
