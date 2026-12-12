@@ -20,8 +20,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-7 | test kit: multi-app scenes (text at three granularities, interactions) and workload statistics | opus | done | 1cee9ca |
 | s0-review | panel review round 1 (54 ledger items, no must-fix) | opus | done | |
 | s0-f1 | review fixes: core, scripts, small test kit items | opus | done | 3c23da8 |
-| s0-f2 | review fixes: the conformance checks and their tests | opus | building | |
-| s0-f3 | review fixes: generators, player, workload, multi-app | | todo | |
+| s0-f2 | review fixes: the conformance checks and their tests | opus | done | `500e7e8` |
+| s0-f3 | review fixes: generators, player, workload, multi-app | opus | building | |
 | s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | | todo | |
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | todo | |
 
@@ -71,3 +71,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: s0-f1 done (19 ledger items; checks rerun by the main session; fixtures regenerate byte-identically after the header change). Differences from the ledger: D6's note about the oracle's own `FillRule` sits at the conversion in `conformance/accuracy.rs`, since `exact_area.rs` may not be edited; the spec-check README now says `result.txt` is reproduced with `python3 validate.py 4000` (the main session's edit).
 - 2026-12-12: Josh decided four waiting items: D3 option 1, C25 and C28 as recommended, E4 option 1 (an added corpus exception stops the run; he wants this revisited later, and design/003 now has the stop rule and an "Amendments" entry). They are step s0-f4, after s0-f3. Still waiting: E3 (he asked what "stops the run" means), E5 and E6 (he is reading).
 - 2026-12-12: Josh decided the last three waiting items. E3: the builder tries to make `cpu` agree with a fixture; failing that the main session investigates and resolves it when a clear best resolution exists (including a SPEC amendment that is right on its merits), in its own step and listed in the report; otherwise the run stops (design/003, "Fixtures from the prototype"). E5: S2 measures with Noto Sans. E6: the granularity comparison is in design/003's S2 paragraph. No ledger item is pending. E5's doc sentence joins s0-f3; E3's script and wording join s0-f4.
+- 2026-12-12: s0-f2 done (`500e7e8`): B1 to B7, C2, D2. My rerun: core 39, testkit lib 44, conformance 27, corpus 3, exact_area 1, others unchanged; clippy, fmt, the no_std build and the workspace pass; protected files untouched. Differences from the ledger, accepted: check 10 gained a public `check_reuse_seeded()` because the 50-failures-per-rule cap hid the seeded failures behind a fake's fixture failures; the duplicate-raster fault is shown by a render error, not a rule name; no tests for mutations M5 and M7 (no fault listed); mutation E1 not tried (it needs an edit to the oracle). `SPINEXT_REQUIRE_CORPUS` exists now: S1's entry points and the milestone check must set it. I reworded one doc comment.
