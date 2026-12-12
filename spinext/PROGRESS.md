@@ -23,7 +23,9 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f2 | review fixes: the conformance checks and their tests | opus | done | `500e7e8` |
 | s0-f3 | review fixes: generators, player, workload, multi-app | opus | done | `9c35d02` |
 | s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | opus | done | `2b2ea70` |
-| s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | running | |
+| s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | done (round 2) | |
+| s0-f5 | fixes from review round 2 (B8 to B17, C30 to C35) | opus | building | |
+| s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 range; report; tag `spinext-s0`; push | | todo | |
 
 ## Planned steps (provisional)
 
@@ -78,3 +80,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: round 2 panel (LS, TE, CT, Opus 5.5) spawned on `c329167..3223a31`; packet and run record in `private/reviews/spinext-s0/round2/`. After they reply: synthesizer, decisions, fixes if any, then the S0 report, tag and push.
 - 2026-12-12: side track, a GPU radix sort ahead of S4. Josh: 64-bit keys only; partly clean room (a researcher reads Fuchsia's `radix_sort` and writes prose notes, the builder never reads that source, compare afterwards); survey other work for a performance bound. Charter: `research/radix-sort.md`. Two researchers are writing `research/radix-sort-fuchsia.md` and `research/radix-sort-survey.md` in this worktree (uncommitted until they reply). Nothing is built before Josh approves a `design/004`.
 - 2026-12-12: both radix sort findings docs are committed (`research/radix-sort-fuchsia.md`, `research/radix-sort-survey.md`). Main points for `design/004`: Fuchsia sorts whole bytes (stable on 40 bits when asked for 36) and uses look-back between workgroups in its scatter; the survey reports that look-back without a fallback has locked up Apple GPUs, and that Metal promises no progress between threadgroups. Bound at 60 GB/s (a published M1 figure, to be measured here): 8 bytes × (1 + 2P) per key. Waiting for Josh on whether to draft `design/004`.
+- 2026-12-12: S0 review round 2 done. The synthesizer confirmed all 49 round 1 fixes present and wrote 18 new items (B8 to B17, C30 to C36, D10; no must-fix). Decisions under the standing authorization: 16 fix in s0-f5; C36 and D10 wait for Josh because they edit `compare.rs`, and neither blocks S1. Round 2 produced settled B items, so design/003 requires this fix step and a third round. The third round is the last: if it produces a settled A or B item, the run stops and asks Josh.
