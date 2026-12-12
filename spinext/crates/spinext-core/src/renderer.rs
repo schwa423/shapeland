@@ -1,0 +1,170 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The trait every implementation (`cpu`, `simd`, `metal`) implements, so
+//! that one conformance suite runs against all of them (R46, R47).
+
+use crate::damage::TileSize;
+use crate::error::Error;
+use crate::frame::{Frame, RasterId, validate_frame};
+use crate::prepared::PreparedFill;
+use crate::raster::RasterValue;
+use crate::target::Target;
+
+/// A Spinext implementation. It owns the rasters it makes and hands out
+/// [`RasterId`]s for them; frames refer to rasters by those ids. Methods
+/// take `&mut self` so that an implementation may hold and update GPU
+/// resources. The trait is object safe, so a test body can take
+/// `&mut dyn Renderer`.
+pub trait Renderer {
+    /// A short name for test reports, such as `"cpu"`.
+    fn name(&self) -> &str;
+
+    /// Rasterizes a prepared fill (section 4) and retains the raster (R11).
+    /// Fails with [`Error::TooManySegments`] or
+    /// [`Error::PreparedVertexOutOfRange`] as [`crate::validate_prepared_fill`]
+    /// checks.
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error>;
+
+    /// Releases a raster. Its id becomes unknown. Fails with
+    /// [`Error::UnknownRaster`] if the id is not held.
+    fn release(&mut self, raster: RasterId) -> Result<(), Error>;
+
+    /// The raster value of a held raster in canonical form (R29, R30).
+    /// Fails with [`Error::UnknownRaster`] if the id is not held.
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error>;
+
+    /// Renders `frame` into `target` with tile size `tile` (R44): writes
+    /// exactly the pixels of D_T with their full-frame values and leaves
+    /// every other pixel unchanged. On error the target is unchanged (R7).
+    /// Errors are those of [`validate_render`], in its order.
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error>;
+}
+
+/// Checks a render's inputs before any pixel is written: first
+/// [`validate_frame`] with `is_known` resolving raster ids, then that the
+/// target's size equals the frame's surface size.
+pub fn validate_render(
+    frame: &Frame,
+    target: &Target,
+    is_known: impl FnMut(RasterId) -> bool,
+) -> Result<(), Error> {
+    validate_frame(frame, is_known)?;
+    if target.size() != frame.size {
+        return Err(Error::TargetSizeMismatch {
+            target: target.size(),
+            frame: frame.size,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::Color;
+    use crate::frame::{Instance, Rect, SurfaceSize};
+    use crate::prepared::validate_prepared_fill;
+    use alloc::collections::BTreeMap;
+
+    /// A renderer that keeps raster values but draws nothing, to show the
+    /// trait can be implemented and used through `dyn`.
+    #[derive(Default)]
+    struct Stub {
+        next: u32,
+        rasters: BTreeMap<RasterId, RasterValue>,
+    }
+
+    impl Renderer for Stub {
+        fn name(&self) -> &str {
+            "stub"
+        }
+
+        fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+            validate_prepared_fill(fill)?;
+            let id = RasterId(self.next);
+            self.next += 1;
+            self.rasters.insert(id, RasterValue::new());
+            Ok(id)
+        }
+
+        fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+            self.rasters
+                .remove(&raster)
+                .map(|_| ())
+                .ok_or(Error::UnknownRaster {
+                    raster,
+                    instance: None,
+                })
+        }
+
+        fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+            self.rasters
+                .get(&raster)
+                .cloned()
+                .ok_or(Error::UnknownRaster {
+                    raster,
+                    instance: None,
+                })
+        }
+
+        fn render(
+            &mut self,
+            frame: &Frame,
+            _tile: TileSize,
+            target: &mut Target,
+        ) -> Result<(), Error> {
+            validate_render(frame, target, |id| self.rasters.contains_key(&id))
+        }
+    }
+
+    fn exercise(r: &mut dyn Renderer) {
+        let id = r.rasterize(&PreparedFill::default()).unwrap();
+        assert_eq!(r.raster_value(id), Ok(RasterValue::new()));
+
+        let size = SurfaceSize::new(4, 4);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.instances.push(Instance {
+            raster: id,
+            dx: 0,
+            dy: 0,
+            color: Color::WHITE,
+            opacity: 255,
+            clip: Rect::of_surface(size),
+            group: 0,
+        });
+        let mut target = Target::new(size);
+        assert_eq!(r.render(&frame, TileSize::T4, &mut target), Ok(()));
+
+        let mut small = Target::new(SurfaceSize::new(2, 4));
+        assert_eq!(
+            r.render(&frame, TileSize::T4, &mut small),
+            Err(Error::TargetSizeMismatch {
+                target: SurfaceSize::new(2, 4),
+                frame: size
+            })
+        );
+
+        r.release(id).unwrap();
+        let unknown = Err(Error::UnknownRaster {
+            raster: id,
+            instance: None,
+        });
+        assert_eq!(r.release(id), unknown);
+        assert_eq!(r.raster_value(id), unknown.map(|()| RasterValue::new()));
+        assert_eq!(
+            r.render(&frame, TileSize::T8, &mut target),
+            Err(Error::UnknownRaster {
+                raster: id,
+                instance: Some(0)
+            })
+        );
+    }
+
+    #[test]
+    fn trait_is_usable_through_dyn() {
+        let mut stub = Stub::default();
+        assert_eq!(stub.name(), "stub");
+        exercise(&mut stub);
+    }
+}

@@ -1,0 +1,41 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Shared definitions for every Spinext implementation.
+//!
+//! This crate holds the data of `spinext/SPEC.md` sections 1 and 2, the
+//! limits of R7, the checks that need no rasterizing, the canonical raster
+//! value of R29 and R30, the damage growth of R43, and the [`Renderer`]
+//! trait that the `cpu`, `simd` and `metal` implementations share so that
+//! one conformance suite can test all of them.
+//!
+//! It contains no preparation and no rendering code. It is `no_std` and
+//! needs only `alloc`.
+
+#![no_std]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
+
+pub mod color;
+pub mod damage;
+pub mod error;
+pub mod frame;
+pub mod limits;
+pub mod path;
+pub mod prepared;
+pub mod raster;
+pub mod renderer;
+pub mod target;
+
+pub use color::{Color, validate_color};
+pub use damage::{TileSize, grow_damage, in_written_set};
+pub use error::{ColorSite, Error, PathGrammarError};
+pub use frame::{Frame, Group, Instance, RasterId, Rect, SurfaceSize, validate_frame};
+pub use path::{Fill, FillRule, Path, PathCommand, Point, Transform, validate_path};
+pub use prepared::{PreparedFill, Segment, validate_prepared_fill};
+pub use raster::RasterValue;
+pub use renderer::{Renderer, validate_render};
+pub use target::Target;

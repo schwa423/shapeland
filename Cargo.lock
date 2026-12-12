@@ -2330,6 +2330,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "spinext-core"
+version = "0.0.1"
+
+[[package]]
 name = "spinext-testkit"
 version = "0.0.1"
 dependencies = [

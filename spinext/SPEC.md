@@ -85,8 +85,9 @@ satisfies |V| < 2^32 (i64). Section 6 needs only values ≤ 65025 + 255.
 `MoveTo(p)`, `LineTo(p)`, `QuadTo(c, p)`, `CubicTo(c1, c2, p)`,
 `Close`. `MoveTo` starts a subpath. A drawing command (`LineTo`,
 `QuadTo`, `CubicTo`) must follow a `MoveTo` or another drawing command;
-after `Close` the next command must be `MoveTo`. Otherwise the path is
-invalid. Every subpath is closed implicitly (R20), whether or not it
+`Close` must follow a `MoveTo` or a drawing command; after `Close` the
+next command must be `MoveTo`. Otherwise the path is invalid (so a path
+may not start with `Close` or a drawing command). Every subpath is closed implicitly (R20), whether or not it
 ends with `Close`.
 
 **R10 (fill).** A fill is a path, a fill rule (`NonZero` or `EvenOdd`)

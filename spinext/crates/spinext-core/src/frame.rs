@@ -1,0 +1,663 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Instances, groups and frames (R12 to R16), and frame validation.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::color::{Color, validate_color};
+use crate::error::{ColorSite, Error};
+use crate::limits::{
+    MAX_DAMAGE_RECTS, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_INSTANCE_OFFSET, MAX_INSTANCES,
+    MAX_RECT_COORDINATE, MAX_SURFACE_DIMENSION, MIN_SURFACE_DIMENSION,
+};
+
+/// R16: a handle to a raster that an implementation holds. Handles are
+/// plain ids, so a frame can name rasters of any implementation; only the
+/// implementation that returned a handle can resolve it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RasterId(pub u32);
+
+/// R12, R14: a rectangle [x0, x1) × [y0, y1) of whole pixels. It is empty
+/// when x0 ≥ x1 or y0 ≥ y1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Rect {
+    /// Left edge, inclusive.
+    pub x0: i32,
+    /// Top edge, inclusive.
+    pub y0: i32,
+    /// Right edge, exclusive.
+    pub x1: i32,
+    /// Bottom edge, exclusive.
+    pub y1: i32,
+}
+
+impl Rect {
+    /// The rectangle [x0, x1) × [y0, y1). Note the argument order: both
+    /// corners, top-left first.
+    pub const fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self {
+        Self { x0, y0, x1, y1 }
+    }
+
+    /// [0, size.width) × [0, size.height).
+    pub const fn of_surface(size: SurfaceSize) -> Self {
+        Self::new(0, 0, size.width as i32, size.height as i32)
+    }
+
+    /// True when x0 ≥ x1 or y0 ≥ y1.
+    pub const fn is_empty(&self) -> bool {
+        self.x0 >= self.x1 || self.y0 >= self.y1
+    }
+
+    /// True when pixel (x, y) lies in the rectangle.
+    pub const fn contains(&self, x: i32, y: i32) -> bool {
+        self.x0 <= x && x < self.x1 && self.y0 <= y && y < self.y1
+    }
+
+    /// The number of pixels, 0 when empty.
+    pub const fn area(&self) -> u64 {
+        if self.is_empty() {
+            0
+        } else {
+            (self.x1 as i64 - self.x0 as i64) as u64 * (self.y1 as i64 - self.y0 as i64) as u64
+        }
+    }
+
+    /// R7: true when every coordinate has |v| ≤ 2^30.
+    pub const fn in_range(&self) -> bool {
+        self.x0.unsigned_abs() <= MAX_RECT_COORDINATE as u32
+            && self.y0.unsigned_abs() <= MAX_RECT_COORDINATE as u32
+            && self.x1.unsigned_abs() <= MAX_RECT_COORDINATE as u32
+            && self.y1.unsigned_abs() <= MAX_RECT_COORDINATE as u32
+    }
+}
+
+/// R7, R14: a surface size W × H in pixels; valid when 1 ≤ W, H ≤ 8192.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SurfaceSize {
+    /// Width W.
+    pub width: u32,
+    /// Height H.
+    pub height: u32,
+}
+
+impl SurfaceSize {
+    /// A size from width and height. Does not validate.
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    /// R7: checks 1 ≤ W, H ≤ 8192.
+    pub fn validate(self) -> Result<(), Error> {
+        let ok = |v: u32| (MIN_SURFACE_DIMENSION..=MAX_SURFACE_DIMENSION).contains(&v);
+        if ok(self.width) && ok(self.height) {
+            Ok(())
+        } else {
+            Err(Error::SurfaceSize {
+                width: self.width,
+                height: self.height,
+            })
+        }
+    }
+}
+
+/// R12: one placement of a raster in a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Instance {
+    /// The raster placed.
+    pub raster: RasterId,
+    /// Offset x in whole pixels: raster pixel (i, j) lands on surface pixel
+    /// (i + dx, j + dy). R7: |dx| ≤ 2^20.
+    pub dx: i32,
+    /// Offset y in whole pixels. R7: |dy| ≤ 2^20.
+    pub dy: i32,
+    /// Colour (R5).
+    pub color: Color,
+    /// Opacity 0..255 (R7, R38).
+    pub opacity: u8,
+    /// Clip rectangle in surface coordinates; may be empty or extend past
+    /// the surface. R7: every coordinate has |v| ≤ 2^30.
+    pub clip: Rect,
+    /// The group: 0 for the root, else a group number 1..=G (R13).
+    pub group: u32,
+}
+
+/// R13: a group. Groups of a frame are numbered from 1; group g is
+/// `Frame::groups[g - 1]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Group {
+    /// Parent p(g), with 0 ≤ p(g) < g; 0 is the root.
+    pub parent: u32,
+    /// Opacity 0..255, applied when the group closes (R40).
+    pub opacity: u8,
+}
+
+/// R14: a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// Surface size W × H.
+    pub size: SurfaceSize,
+    /// Background colour (R5).
+    pub background: Color,
+    /// Instances in z-order, first is bottom-most.
+    pub instances: Vec<Instance>,
+    /// Groups 1..=G; group g is `groups[g - 1]`.
+    pub groups: Vec<Group>,
+    /// Damage rectangles in surface coordinates (R43).
+    pub damage: Vec<Rect>,
+}
+
+impl Frame {
+    /// A frame with no instances or groups and one damage rectangle
+    /// covering the surface, which makes a render a full-frame render
+    /// (R44).
+    pub fn new(size: SurfaceSize, background: Color) -> Self {
+        Self {
+            size,
+            background,
+            instances: Vec::new(),
+            groups: Vec::new(),
+            damage: vec![Rect::of_surface(size)],
+        }
+    }
+
+    /// The group of number `g` (1-based), or `None` for the root and for
+    /// numbers beyond G.
+    pub fn group(&self, g: u32) -> Option<&Group> {
+        (g as usize).checked_sub(1).and_then(|i| self.groups.get(i))
+    }
+}
+
+/// Checks everything about a frame that can be checked without
+/// rasterizing. `is_known` says whether a raster handle is held by the
+/// implementation. Returns the first error found, checking in this order:
+///
+/// 1. surface size (R7);
+/// 2. background colour (R5);
+/// 3. counts: instances, then groups, then damage rectangles (R7);
+/// 4. groups in ascending number: parent less than the group (R13), then
+///    depth at most 32 (R7, R13);
+/// 5. instances in z-order, each: group exists (R12), raster known,
+///    offset range (R7), colour (R5), clip range (R7);
+/// 6. contiguity (R15), scanning instances in z-order; the error names
+///    the first instance that reopens a group and the outermost such
+///    group;
+/// 7. damage rectangles in order, range (R7).
+pub fn validate_frame(
+    frame: &Frame,
+    mut is_known: impl FnMut(RasterId) -> bool,
+) -> Result<(), Error> {
+    frame.size.validate()?;
+    validate_color(frame.background, ColorSite::Background)?;
+
+    if frame.instances.len() > MAX_INSTANCES {
+        return Err(Error::TooManyInstances {
+            count: frame.instances.len(),
+        });
+    }
+    if frame.groups.len() > MAX_GROUPS {
+        return Err(Error::TooManyGroups {
+            count: frame.groups.len(),
+        });
+    }
+    if frame.damage.len() > MAX_DAMAGE_RECTS {
+        return Err(Error::TooManyDamageRects {
+            count: frame.damage.len(),
+        });
+    }
+
+    // depth[g] is the chain length of group g; depth[0] = 0 is the root.
+    let mut depth = vec![0usize; frame.groups.len() + 1];
+    for (i, group) in frame.groups.iter().enumerate() {
+        let g = i as u32 + 1;
+        if group.parent >= g {
+            return Err(Error::InvalidParent {
+                group: g,
+                parent: group.parent,
+            });
+        }
+        let d = depth[group.parent as usize] + 1;
+        if d > MAX_GROUP_DEPTH {
+            return Err(Error::GroupTooDeep { group: g, depth: d });
+        }
+        depth[g as usize] = d;
+    }
+
+    for (k, inst) in frame.instances.iter().enumerate() {
+        if inst.group as usize > frame.groups.len() {
+            return Err(Error::UnknownGroup {
+                instance: k,
+                group: inst.group,
+            });
+        }
+        if !is_known(inst.raster) {
+            return Err(Error::UnknownRaster {
+                raster: inst.raster,
+                instance: Some(k),
+            });
+        }
+        if inst.dx.unsigned_abs() > MAX_INSTANCE_OFFSET as u32
+            || inst.dy.unsigned_abs() > MAX_INSTANCE_OFFSET as u32
+        {
+            return Err(Error::InstanceOffsetOutOfRange {
+                instance: k,
+                dx: inst.dx,
+                dy: inst.dy,
+            });
+        }
+        validate_color(inst.color, ColorSite::Instance(k))?;
+        if !inst.clip.in_range() {
+            return Err(Error::ClipOutOfRange {
+                instance: k,
+                rect: inst.clip,
+            });
+        }
+    }
+
+    check_contiguity(frame)?;
+
+    for (index, rect) in frame.damage.iter().enumerate() {
+        if !rect.in_range() {
+            return Err(Error::DamageOutOfRange { index, rect: *rect });
+        }
+    }
+    Ok(())
+}
+
+/// R15: walks the instances in z-order keeping the chain of open groups,
+/// as R40 does. A group that has been closed must never be opened again.
+/// Assumes the group structure and instance group numbers are valid.
+fn check_contiguity(frame: &Frame) -> Result<(), Error> {
+    let mut closed = vec![false; frame.groups.len() + 1];
+    let mut open: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
+    let mut chain: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
+    for (k, inst) in frame.instances.iter().enumerate() {
+        chain.clear();
+        let mut g = inst.group;
+        while g != 0 {
+            chain.push(g);
+            g = frame.groups[g as usize - 1].parent;
+        }
+        chain.reverse();
+
+        let common = open
+            .iter()
+            .zip(chain.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        for g in open.drain(common..) {
+            closed[g as usize] = true;
+        }
+        for &g in &chain[common..] {
+            if closed[g as usize] {
+                return Err(Error::NotContiguous {
+                    group: g,
+                    instance: k,
+                });
+            }
+            open.push(g);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: Color = Color::new(255, 0, 0, 255);
+
+    fn instance(group: u32) -> Instance {
+        Instance {
+            raster: RasterId(0),
+            dx: 0,
+            dy: 0,
+            color: RED,
+            opacity: 255,
+            clip: Rect::new(0, 0, 10, 10),
+            group,
+        }
+    }
+
+    fn frame(groups: &[u32], instance_groups: &[u32]) -> Frame {
+        let mut f = Frame::new(SurfaceSize::new(10, 10), Color::WHITE);
+        f.groups = groups
+            .iter()
+            .map(|&parent| Group {
+                parent,
+                opacity: 128,
+            })
+            .collect();
+        f.instances = instance_groups.iter().map(|&g| instance(g)).collect();
+        f
+    }
+
+    fn check(f: &Frame) -> Result<(), Error> {
+        validate_frame(f, |id| id == RasterId(0))
+    }
+
+    #[test]
+    fn empty_frame_is_valid() {
+        assert_eq!(check(&frame(&[], &[])), Ok(()));
+    }
+
+    #[test]
+    fn surface_size_limits() {
+        for (w, h, ok) in [
+            (1, 1, true),
+            (8192, 8192, true),
+            (8192, 1, true),
+            (0, 1, false),
+            (1, 0, false),
+            (8193, 1, false),
+            (1, 8193, false),
+        ] {
+            let mut f = frame(&[], &[]);
+            f.size = SurfaceSize::new(w, h);
+            let expected = if ok {
+                Ok(())
+            } else {
+                Err(Error::SurfaceSize {
+                    width: w,
+                    height: h,
+                })
+            };
+            assert_eq!(check(&f), expected, "{w}×{h}");
+        }
+    }
+
+    #[test]
+    fn instance_count_limit() {
+        let mut f = frame(&[], &[]);
+        f.instances = vec![instance(0); MAX_INSTANCES];
+        assert_eq!(check(&f), Ok(()));
+        f.instances.push(instance(0));
+        assert_eq!(
+            check(&f),
+            Err(Error::TooManyInstances {
+                count: MAX_INSTANCES + 1
+            })
+        );
+    }
+
+    #[test]
+    fn group_count_limit() {
+        let mut f = frame(&[], &[]);
+        f.groups = vec![
+            Group {
+                parent: 0,
+                opacity: 255
+            };
+            MAX_GROUPS
+        ];
+        assert_eq!(check(&f), Ok(()));
+        f.groups.push(Group {
+            parent: 0,
+            opacity: 255,
+        });
+        assert_eq!(
+            check(&f),
+            Err(Error::TooManyGroups {
+                count: MAX_GROUPS + 1
+            })
+        );
+    }
+
+    #[test]
+    fn damage_count_limit() {
+        let mut f = frame(&[], &[]);
+        f.damage = vec![Rect::new(0, 0, 1, 1); MAX_DAMAGE_RECTS];
+        assert_eq!(check(&f), Ok(()));
+        f.damage.push(Rect::new(0, 0, 1, 1));
+        assert_eq!(
+            check(&f),
+            Err(Error::TooManyDamageRects {
+                count: MAX_DAMAGE_RECTS + 1
+            })
+        );
+    }
+
+    /// A chain 1 ← 2 ← ... ← n.
+    fn chain_groups(n: u32) -> Vec<u32> {
+        (0..n).collect()
+    }
+
+    #[test]
+    fn group_depth_limit() {
+        let f = frame(&chain_groups(32), &[32, 32, 5]);
+        assert_eq!(check(&f), Ok(()), "depth 32 with an instance at depth 32");
+        let f = frame(&chain_groups(33), &[]);
+        assert_eq!(
+            check(&f),
+            Err(Error::GroupTooDeep {
+                group: 33,
+                depth: 33
+            })
+        );
+    }
+
+    #[test]
+    fn instance_offset_limit() {
+        let m = MAX_INSTANCE_OFFSET;
+        for (dx, dy) in [(m, m), (-m, -m), (m, -m)] {
+            let mut f = frame(&[], &[0]);
+            f.instances[0].dx = dx;
+            f.instances[0].dy = dy;
+            assert_eq!(check(&f), Ok(()), "({dx}, {dy})");
+        }
+        for (dx, dy) in [
+            (m + 1, 0),
+            (0, m + 1),
+            (-m - 1, 0),
+            (0, -m - 1),
+            (i32::MIN, 0),
+        ] {
+            let mut f = frame(&[], &[0, 0]);
+            f.instances[1].dx = dx;
+            f.instances[1].dy = dy;
+            assert_eq!(
+                check(&f),
+                Err(Error::InstanceOffsetOutOfRange {
+                    instance: 1,
+                    dx,
+                    dy
+                }),
+                "({dx}, {dy})"
+            );
+        }
+    }
+
+    fn rects_at_limit() -> [Rect; 2] {
+        let m = MAX_RECT_COORDINATE;
+        [Rect::new(-m, -m, m, m), Rect::new(m, m, -m, -m)]
+    }
+
+    fn rects_past_limit() -> [Rect; 5] {
+        let m = MAX_RECT_COORDINATE;
+        [
+            Rect::new(-m - 1, 0, 1, 1),
+            Rect::new(0, -m - 1, 1, 1),
+            Rect::new(0, 0, m + 1, 1),
+            Rect::new(0, 0, 1, m + 1),
+            Rect::new(0, 0, i32::MAX, 1),
+        ]
+    }
+
+    #[test]
+    fn clip_rect_limit() {
+        for rect in rects_at_limit() {
+            let mut f = frame(&[], &[0]);
+            f.instances[0].clip = rect;
+            assert_eq!(check(&f), Ok(()), "{rect:?}");
+        }
+        for rect in rects_past_limit() {
+            let mut f = frame(&[], &[0, 0]);
+            f.instances[1].clip = rect;
+            assert_eq!(
+                check(&f),
+                Err(Error::ClipOutOfRange { instance: 1, rect }),
+                "{rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn damage_rect_limit() {
+        for rect in rects_at_limit() {
+            let mut f = frame(&[], &[]);
+            f.damage = vec![rect];
+            assert_eq!(check(&f), Ok(()), "{rect:?}");
+        }
+        for rect in rects_past_limit() {
+            let mut f = frame(&[], &[]);
+            f.damage.push(rect);
+            assert_eq!(
+                check(&f),
+                Err(Error::DamageOutOfRange { index: 1, rect }),
+                "{rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_colours_in_frame() {
+        let mut f = frame(&[], &[0]);
+        f.background = Color::new(10, 0, 0, 9);
+        assert_eq!(
+            check(&f),
+            Err(Error::InvalidColor {
+                site: ColorSite::Background,
+                color: f.background
+            })
+        );
+        let mut f = frame(&[], &[0, 0]);
+        f.instances[1].color = Color::new(0, 0, 3, 2);
+        assert_eq!(
+            check(&f),
+            Err(Error::InvalidColor {
+                site: ColorSite::Instance(1),
+                color: Color::new(0, 0, 3, 2)
+            })
+        );
+    }
+
+    #[test]
+    fn valid_nested_chains() {
+        // 1 and 4 are top level; 2 and 3 nest in 1; 5 nests in 4.
+        let groups = [0, 1, 1, 0, 4];
+        for order in [
+            &[0, 1, 2, 2, 1, 3, 0, 5, 4, 0][..],
+            &[2, 3, 1, 4, 5],
+            &[1, 1, 1],
+            &[5],
+            &[],
+        ] {
+            assert_eq!(check(&frame(&groups, order)), Ok(()), "{order:?}");
+        }
+        assert_eq!(check(&frame(&chain_groups(32), &[0, 1, 32, 10, 0])), Ok(()));
+    }
+
+    #[test]
+    fn empty_group_is_allowed() {
+        assert_eq!(check(&frame(&[0, 0, 2], &[1, 1, 0])), Ok(()));
+    }
+
+    #[test]
+    fn parent_not_less_than_group() {
+        assert_eq!(
+            check(&frame(&[0, 2], &[])),
+            Err(Error::InvalidParent {
+                group: 2,
+                parent: 2
+            })
+        );
+        assert_eq!(
+            check(&frame(&[0, 0, 7], &[])),
+            Err(Error::InvalidParent {
+                group: 3,
+                parent: 7
+            })
+        );
+        assert_eq!(
+            check(&frame(&[1], &[])),
+            Err(Error::InvalidParent {
+                group: 1,
+                parent: 1
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_group() {
+        assert_eq!(
+            check(&frame(&[0], &[1, 2])),
+            Err(Error::UnknownGroup {
+                instance: 1,
+                group: 2
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_raster() {
+        let mut f = frame(&[], &[0, 0]);
+        f.instances[1].raster = RasterId(9);
+        assert_eq!(
+            check(&f),
+            Err(Error::UnknownRaster {
+                raster: RasterId(9),
+                instance: Some(1)
+            })
+        );
+    }
+
+    #[test]
+    fn broken_contiguity() {
+        // Group 1's instances separated by group 2's.
+        assert_eq!(
+            check(&frame(&[0, 0], &[1, 2, 1])),
+            Err(Error::NotContiguous {
+                group: 1,
+                instance: 2
+            })
+        );
+        // Separated by a root instance.
+        assert_eq!(
+            check(&frame(&[0], &[1, 0, 1])),
+            Err(Error::NotContiguous {
+                group: 1,
+                instance: 2
+            })
+        );
+        // Group 1 holds 2 and 3; an instance of 3 between two of 2 breaks 2
+        // but not 1.
+        assert_eq!(
+            check(&frame(&[0, 1, 1], &[2, 3, 2])),
+            Err(Error::NotContiguous {
+                group: 2,
+                instance: 2
+            })
+        );
+        // Instances of nested group 2 count as instances of group 1.
+        assert_eq!(
+            check(&frame(&[0, 1, 0], &[2, 3, 1])),
+            Err(Error::NotContiguous {
+                group: 1,
+                instance: 2
+            })
+        );
+    }
+
+    #[test]
+    fn validation_order() {
+        // An invalid parent is reported before a bad instance offset.
+        let mut f = frame(&[0, 5], &[0]);
+        f.instances[0].dx = i32::MAX;
+        assert!(matches!(check(&f), Err(Error::InvalidParent { .. })));
+        // Contiguity is reported before damage range.
+        let mut f = frame(&[0, 0], &[1, 2, 1]);
+        f.damage.push(Rect::new(i32::MIN, 0, 0, 0));
+        assert!(matches!(check(&f), Err(Error::NotContiguous { .. })));
+    }
+}

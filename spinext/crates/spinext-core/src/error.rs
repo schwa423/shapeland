@@ -1,0 +1,253 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The one error type for every failure `SPEC.md` defines (R7).
+
+use core::fmt;
+
+use crate::color::Color;
+use crate::frame::{RasterId, Rect, SurfaceSize};
+
+/// Where a colour that failed R5 came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorSite {
+    /// A colour checked on its own, outside any frame.
+    Standalone,
+    /// The frame's background colour (R14).
+    Background,
+    /// The colour of the instance at this index in the frame (R12).
+    Instance(usize),
+}
+
+/// R9: the ways a path's command sequence can be malformed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PathGrammarError {
+    /// A drawing command (`LineTo`, `QuadTo`, `CubicTo`) is the first
+    /// command, so no `MoveTo` started its subpath.
+    DrawingWithoutMoveTo,
+    /// A command other than `MoveTo` follows `Close`.
+    CommandAfterClose,
+    /// `Close` is the first command, so there is no subpath to close.
+    CloseWithoutMoveTo,
+}
+
+/// Every error the specification defines. An error in preparing or
+/// rasterizing a fill fails that fill; an error in a frame fails the whole
+/// frame and leaves the target unchanged (R7).
+///
+/// Indices name positions in the input: `command` in a path's command
+/// list, `segment` in a prepared fill, `instance` in a frame's instance
+/// list, `index` in its damage list. Groups are numbered from 1 (R13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Error {
+    /// R7: surface width or height outside 1..=8192.
+    SurfaceSize {
+        /// The surface width.
+        width: u32,
+        /// The surface height.
+        height: u32,
+    },
+    /// R5: a colour with r, g or b greater than a.
+    InvalidColor {
+        /// Where the colour came from.
+        site: ColorSite,
+        /// The colour.
+        color: Color,
+    },
+    /// R9: a malformed command sequence.
+    PathGrammar {
+        /// Index of the first offending command.
+        command: usize,
+        /// What is wrong with it.
+        error: PathGrammarError,
+    },
+    /// R17: a transform entry is not finite.
+    NonFiniteTransform,
+    /// R7, R17: a transformed control point is not finite, or has
+    /// |32·x| or |32·y| greater than 2^20.
+    ControlPointOutOfRange {
+        /// Index of the path command holding the point.
+        command: usize,
+    },
+    /// R7, R20: a prepared vertex has |X| or |Y| greater than 2^20.
+    PreparedVertexOutOfRange {
+        /// The vertex's x, in subpixels.
+        x: i64,
+        /// The vertex's y, in subpixels.
+        y: i64,
+    },
+    /// R7, R21: a prepared fill has more than 2^20 segments.
+    TooManySegments {
+        /// The number of segments.
+        count: usize,
+    },
+    /// R7: a frame has more than 2^20 instances.
+    TooManyInstances {
+        /// The number of instances.
+        count: usize,
+    },
+    /// R7: a frame has more than 2^16 groups.
+    TooManyGroups {
+        /// The number of groups.
+        count: usize,
+    },
+    /// R7: a frame has more than 2^16 damage rectangles.
+    TooManyDamageRects {
+        /// The number of damage rectangles.
+        count: usize,
+    },
+    /// R13: group `group` has a parent that is not less than `group`.
+    InvalidParent {
+        /// The group, numbered from 1.
+        group: u32,
+        /// Its parent.
+        parent: u32,
+    },
+    /// R7, R13: group `group` is nested deeper than 32.
+    GroupTooDeep {
+        /// The group, numbered from 1.
+        group: u32,
+        /// The length of its chain.
+        depth: usize,
+    },
+    /// R12, R13: an instance names a group that the frame does not have.
+    UnknownGroup {
+        /// The instance's index.
+        instance: usize,
+        /// The group it names.
+        group: u32,
+    },
+    /// R7, R12: an instance offset with |dx| or |dy| greater than 2^20.
+    InstanceOffsetOutOfRange {
+        /// The instance's index.
+        instance: usize,
+        /// The offset's x.
+        dx: i32,
+        /// The offset's y.
+        dy: i32,
+    },
+    /// R7, R12: a clip rectangle coordinate with |v| greater than 2^30.
+    ClipOutOfRange {
+        /// The instance's index.
+        instance: usize,
+        /// The clip rectangle.
+        rect: Rect,
+    },
+    /// R7, R14: a damage rectangle coordinate with |v| greater than 2^30.
+    DamageOutOfRange {
+        /// The damage rectangle's index.
+        index: usize,
+        /// The damage rectangle.
+        rect: Rect,
+    },
+    /// R15: the instances of group `group` are not consecutive; instance
+    /// `instance` reopens it after another group's instance closed it.
+    NotContiguous {
+        /// The group, numbered from 1.
+        group: u32,
+        /// The instance that reopens it.
+        instance: usize,
+    },
+    /// A raster handle the implementation does not hold (released, or
+    /// never returned by it).
+    UnknownRaster {
+        /// The handle.
+        raster: RasterId,
+        /// The instance that refers to it, when the handle came from a
+        /// frame.
+        instance: Option<usize>,
+    },
+    /// R44: the target's size differs from the frame's surface size.
+    TargetSizeMismatch {
+        /// The target's size.
+        target: SurfaceSize,
+        /// The frame's surface size.
+        frame: SurfaceSize,
+    },
+}
+
+impl fmt::Display for PathGrammarError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::DrawingWithoutMoveTo => "drawing command before any MoveTo",
+            Self::CommandAfterClose => "command other than MoveTo after Close",
+            Self::CloseWithoutMoveTo => "Close before any MoveTo",
+        })
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::SurfaceSize { width, height } => {
+                write!(f, "surface size {width}×{height} outside 1..=8192 (R7)")
+            }
+            Self::InvalidColor { site, color } => write!(
+                f,
+                "invalid colour {:?} at {site:?}: a colour byte exceeds alpha (R5)",
+                color.to_bytes()
+            ),
+            Self::PathGrammar { command, error } => {
+                write!(f, "path command {command}: {error} (R9)")
+            }
+            Self::NonFiniteTransform => f.write_str("transform entry not finite (R17)"),
+            Self::ControlPointOutOfRange { command } => write!(
+                f,
+                "path command {command}: transformed point not finite or beyond 2^20 subpixels (R17)"
+            ),
+            Self::PreparedVertexOutOfRange { x, y } => {
+                write!(f, "prepared vertex ({x}, {y}) beyond 2^20 subpixels (R20)")
+            }
+            Self::TooManySegments { count } => {
+                write!(f, "{count} prepared segments, more than 2^20 (R21)")
+            }
+            Self::TooManyInstances { count } => {
+                write!(f, "{count} instances, more than 2^20 (R7)")
+            }
+            Self::TooManyGroups { count } => write!(f, "{count} groups, more than 2^16 (R7)"),
+            Self::TooManyDamageRects { count } => {
+                write!(f, "{count} damage rectangles, more than 2^16 (R7)")
+            }
+            Self::InvalidParent { group, parent } => write!(
+                f,
+                "group {group} has parent {parent}, which is not less than it (R13)"
+            ),
+            Self::GroupTooDeep { group, depth } => {
+                write!(
+                    f,
+                    "group {group} nested at depth {depth}, more than 32 (R13)"
+                )
+            }
+            Self::UnknownGroup { instance, group } => {
+                write!(f, "instance {instance} names unknown group {group} (R12)")
+            }
+            Self::InstanceOffsetOutOfRange { instance, dx, dy } => write!(
+                f,
+                "instance {instance} offset ({dx}, {dy}) beyond 2^20 pixels (R7)"
+            ),
+            Self::ClipOutOfRange { instance, rect } => write!(
+                f,
+                "instance {instance} clip {rect:?} has a coordinate beyond 2^30 (R7)"
+            ),
+            Self::DamageOutOfRange { index, rect } => write!(
+                f,
+                "damage rectangle {index} {rect:?} has a coordinate beyond 2^30 (R7)"
+            ),
+            Self::NotContiguous { group, instance } => write!(
+                f,
+                "instances of group {group} are not consecutive: instance {instance} reopens it (R15)"
+            ),
+            Self::UnknownRaster { raster, instance } => match instance {
+                Some(k) => write!(f, "instance {k} refers to unknown raster {}", raster.0),
+                None => write!(f, "unknown raster {}", raster.0),
+            },
+            Self::TargetSizeMismatch { target, frame } => write!(
+                f,
+                "target is {}×{} but the frame surface is {}×{}",
+                target.width, target.height, frame.width, frame.height
+            ),
+        }
+    }
+}
+
+impl core::error::Error for Error {}

@@ -1,0 +1,17 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-core"
+description = "Spinext scene types, limits, validation, canonical raster values and the implementation trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# None: the types are plain data, usable with no_std plus alloc.
+
+[lints]
+workspace = true
