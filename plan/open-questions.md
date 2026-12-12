@@ -130,8 +130,14 @@ section.
   texel reads with integer arithmetic in the kernel (byte-exact, and no
   samplers needed). Neither should change rasters, instances or damage;
   both extend the paint evaluated per pixel. Video and protected content
-  may be better served by display layers than by the renderer. Status:
-  **Open**.
+  may be better served by display layers than by the renderer.
+  Proposed split for minification: the renderer only filters bilinearly
+  (loading each tile's source footprint once, so reads per pixel fall
+  well below four), and the caller supplies an image already downscaled
+  to within a factor of two, from a cached pyramid. That pyramid is the
+  same kind of object as the blur pyramids cached by Flatland's effects
+  work (fxr/2025542), so one cache of derived images could serve both.
+  Status: **Open**.
 
 ## Future directions
 
