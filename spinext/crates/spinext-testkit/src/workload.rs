@@ -361,14 +361,13 @@ const MAX_RECTS_PER_CLIP: usize = 8;
 /// than eight. Empty when nothing changed.
 ///
 /// The rule covers no change of z-order: instances present in both
-/// frames must keep their relative order, which is checked when debug
-/// assertions are on.
+/// frames must keep their relative order, which is checked.
 ///
 /// # Panics
 ///
-/// If a key list's length differs from its frame's instance count, or an
-/// instance names a missing fill; with debug assertions, if two instances
-/// present in both frames swap order.
+/// If a key list's length differs from its frame's instance count, an
+/// instance names a missing fill, or two instances present in both frames
+/// swap order.
 pub fn keyed_damage(
     before: &SceneDesc,
     before_keys: &[InstanceKey],
@@ -390,16 +389,14 @@ pub fn keyed_damage(
     };
     let after_map = key_map(after_keys);
     let before_map = key_map(before_keys);
-    if cfg!(debug_assertions) {
-        let mut last: Option<usize> = None;
-        for key in before_keys {
-            if let Some(&j) = after_map.get(key) {
-                assert!(
-                    last.is_none_or(|l| l < j),
-                    "keyed_damage: {key} changed z-order relative to the instance before it"
-                );
-                last = Some(j);
-            }
+    let mut last: Option<usize> = None;
+    for key in before_keys {
+        if let Some(&j) = after_map.get(key) {
+            assert!(
+                last.is_none_or(|l| l < j),
+                "keyed_damage: {key} changed z-order relative to the instance before it"
+            );
+            last = Some(j);
         }
     }
     for (k, inst) in before.frame.instances.iter().enumerate() {

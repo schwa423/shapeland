@@ -93,7 +93,9 @@ pub enum Placement {
     Inside,
     /// Centred on a random point of the surface's edge.
     PartlyOff,
-    /// Beside the surface: [`fill_bounds`] does not meet it.
+    /// Beside the surface: [`fill_bounds`] does not meet it. A singular
+    /// transform is mostly replaced by the identity on the way (see
+    /// `clear_of_surface()`).
     WhollyOff,
 }
 
@@ -422,9 +424,18 @@ fn placed_fill(
 
 /// The fill moved away from the surface across side `side` (0 left, 1
 /// right, 2 top, 3 bottom), if it must be, so that its [`fill_bounds`]
-/// end at least `margin` (≥ 1) pixels beyond that edge. A shape can reach
-/// several times its nominal size from its centre (curve control points,
-/// subpath offsets, rotation), so placing the centre alone is not enough.
+/// end at least ⌊`margin`⌋ pixels (so at least one, for `margin` ≥ 1)
+/// beyond that edge; the bounds are rounded outward before and after the
+/// move, so the full `margin` is not kept. A shape can reach several
+/// times its nominal size from its centre (curve control points, subpath
+/// offsets, rotation), so placing the centre alone is not enough.
+///
+/// A fill with a singular transform whose bounds meet the surface is
+/// moved by [`translated_fill`], which rewrites it with the identity
+/// transform. So a wholly-off fill keeps a singular transform only when
+/// its bounds already miss the surface, never with the zero transform
+/// (whose bounds, around the origin, always meet it); singular transforms
+/// still come from the other placements.
 fn clear_of_surface(fill: Fill, side: usize, margin: f64, size: SurfaceSize) -> Fill {
     let Some(b) = fill_bounds(&fill) else {
         return fill;
@@ -803,9 +814,12 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
             let k = rng.below(n);
             damage.add(scene.instance_bounds(k));
             let old = &scene.fills[&scene.frame.instances[k].fill];
+            // Whole subpixels, plus in x a part of a subpixel, so that
+            // moves both on and off the subpixel grid occur.
+            let sub = f64::from(spinext_core::limits::SUBPIXELS_PER_PIXEL);
             let (fx, fy) = (
-                rng.range(1, 31) as f64 / 32.0 + rng.range(0, 99) as f64 / 3200.0,
-                rng.range(-31, 31) as f64 / 32.0,
+                rng.range(1, 31) as f64 / sub + rng.range(0, 99) as f64 / (100.0 * sub),
+                rng.range(-31, 31) as f64 / sub,
             );
             let moved = translated_fill(old, fx, fy);
             let id = new_fill(scene, moved);

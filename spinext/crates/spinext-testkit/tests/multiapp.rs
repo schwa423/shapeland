@@ -246,8 +246,14 @@ fn glyph_fills_are_shared() {
 #[test]
 fn default_scene_summary() {
     let mut sources = vec![("synthetic", TextSource::Synthetic)];
-    if let Some(font) = noto_sans() {
-        sources.push(("noto", TextSource::Font(font)));
+    match noto_sans() {
+        Some(font) => sources.push(("noto", TextSource::Font(font))),
+        None => assert!(
+            !spinext_testkit::conformance::corpus_required(),
+            "default_scene_summary: resvg corpus absent and {} is set; \
+             run spinext/scripts/fetch-corpus.sh",
+            spinext_testkit::conformance::REQUIRE_CORPUS_VAR
+        ),
     }
     for (name, source) in sources {
         for g in Granularity::ALL {
@@ -266,5 +272,93 @@ fn default_scene_summary() {
             );
             assert!(!scene.frame.instances.is_empty());
         }
+    }
+}
+
+/// FNV-1a (64-bit) over everything written to it. Written here rather
+/// than taken from `std`, whose hashers are not guaranteed stable across
+/// Rust releases.
+struct Fnv1a(u64);
+
+impl std::fmt::Write for Fnv1a {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for &b in s.as_bytes() {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Ok(())
+    }
+}
+
+/// A hash of a recording's keys, frames, damage and fills, with every
+/// float written as its bits.
+fn content_hash(rec: &Recording) -> u64 {
+    use spinext_core::PathCommand;
+    use std::fmt::Write as _;
+    let mut h = Fnv1a(0xcbf2_9ce4_8422_2325);
+    let p = |p: spinext_core::Point| format!("{:x},{:x}", p.x.to_bits(), p.y.to_bits());
+    let kinds = std::iter::once(None).chain(rec.sequence.steps.iter().map(|s| Some(s.kind)));
+    for ((scene, keys), kind) in rec.sequence.scenes().zip(&rec.keys).zip(kinds) {
+        let f = &scene.frame;
+        let c = f.background;
+        writeln!(h, "frame {kind:?} {}x{}", f.size.width, f.size.height).unwrap();
+        writeln!(h, "background {} {} {} {}", c.r, c.g, c.b, c.a).unwrap();
+        for g in &f.groups {
+            writeln!(h, "group {} {}", g.parent, g.opacity).unwrap();
+        }
+        for (i, key) in f.instances.iter().zip(keys) {
+            let (c, r) = (i.color, i.clip);
+            writeln!(
+                h,
+                "instance {} fill {} at {},{} color {} {} {} {} opacity {} clip {} {} {} {} group {}",
+                key.0, i.fill.0, i.dx, i.dy, c.r, c.g, c.b, c.a, i.opacity, r.x0, r.y0, r.x1, r.y1,
+                i.group
+            )
+            .unwrap();
+        }
+        for r in &f.damage {
+            writeln!(h, "damage {} {} {} {}", r.x0, r.y0, r.x1, r.y1).unwrap();
+        }
+        for (id, fill) in &scene.fills {
+            let m = fill.transform;
+            writeln!(
+                h,
+                "fill {} {:?} {:x} {:x} {:x} {:x}",
+                id.0,
+                fill.rule,
+                m.m00.to_bits(),
+                m.m01.to_bits(),
+                m.m10.to_bits(),
+                m.m11.to_bits()
+            )
+            .unwrap();
+            for cmd in &fill.path.commands {
+                match *cmd {
+                    PathCommand::MoveTo(a) => writeln!(h, "M {}", p(a)),
+                    PathCommand::LineTo(a) => writeln!(h, "L {}", p(a)),
+                    PathCommand::QuadTo(a, b) => writeln!(h, "Q {} {}", p(a), p(b)),
+                    PathCommand::CubicTo(a, b, e) => writeln!(h, "C {} {} {}", p(a), p(b), p(e)),
+                    PathCommand::Close => writeln!(h, "Z"),
+                }
+                .unwrap();
+            }
+        }
+    }
+    h.0
+}
+
+/// Pins the content of one small recording per granularity. When a change
+/// to the generator is meant to change the scenes, update these values on
+/// purpose, after checking the new scenes.
+#[test]
+fn scene_content_is_pinned() {
+    let expected = [
+        (Granularity::Glyph, 0x94c64bc3bdc7b4eb),
+        (Granularity::Line, 0x7cc60d2406219f09),
+        (Granularity::Paragraph, 0x3aca518afca9c4c9),
+    ];
+    assert_eq!(expected.map(|(g, _)| g), Granularity::ALL);
+    for (g, want) in expected {
+        let got = content_hash(&record(small(g, TextSource::Synthetic)));
+        assert_eq!(got, want, "{g:?}: {got:#018x}");
     }
 }

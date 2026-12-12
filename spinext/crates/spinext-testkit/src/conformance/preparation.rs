@@ -228,11 +228,13 @@ fn error_cases() -> Vec<(String, Fill, Error)> {
 
 /// A single subpath with `n` vertices, all distinct from their neighbours
 /// and the last distinct from the first, so it prepares to exactly `n`
-/// segments: vertex k is ((k mod 1000) / 32, ⌊k / 1000⌋ / 32) px.
+/// segments: vertex k is ((k mod 1000) / s, ⌊k / 1000⌋ / s) px, where s
+/// is the number of subpixels per pixel.
 fn many_segments(n: usize) -> Fill {
+    let sub = f64::from(spinext_core::limits::SUBPIXELS_PER_PIXEL);
     let mut commands = Vec::with_capacity(n);
     for k in 0..n {
-        let p = Point::new((k % 1000) as f64 / 32.0, (k / 1000) as f64 / 32.0);
+        let p = Point::new((k % 1000) as f64 / sub, (k / 1000) as f64 / sub);
         commands.push(if k == 0 {
             PathCommand::MoveTo(p)
         } else {

@@ -24,9 +24,13 @@ use crate::scene::{self, FillId};
 /// failure, since its exception is no longer needed ([`judge`]);
 /// exceptions cover comparisons only. Preparation,
 /// rasterization and render errors are R7 failures whether or not the
-/// path is listed (the input is valid: the test kit's corpus test
-/// `manifest_entries_are_within_r7` checks that every manifest entry,
-/// converted, is within R7's limits). Comparisons and corpus files that
+/// path is listed, since the input is taken to be valid. The test kit's
+/// corpus test `manifest_entries_are_within_r7` checks the limits that
+/// can be checked before preparation: every manifest entry, converted, is
+/// within R7's surface, group, depth and instance limits, and every
+/// control point, transformed, is within range. The preparation limits
+/// (R21's segment count and the prepared-vertex range) are checked once
+/// S1's shared preparation exists. Comparisons and corpus files that
 /// cannot be read are R36 failures.
 ///
 /// When the corpus has not been fetched the check prints a `SKIPPED:`
@@ -205,6 +209,119 @@ mod tests {
         Err(Error::NonFiniteTransform)
     }
 
+    fn prepare_empty(fill: &Fill) -> Result<PreparedFill, Error> {
+        Ok(PreparedFill {
+            segments: Vec::new(),
+            rule: fill.rule,
+        })
+    }
+
+    /// Records the rasters it makes and releases. Its rasters cover
+    /// nothing: a render writes the background everywhere.
+    #[derive(Default)]
+    struct Recording {
+        rasterize_calls: usize,
+        made: Vec<RasterId>,
+        released: Vec<RasterId>,
+        /// Fail the rasterize call with this index.
+        fail_rasterize: Option<usize>,
+        fail_render: bool,
+    }
+
+    impl Renderer for Recording {
+        fn name(&self) -> &str {
+            "recording"
+        }
+        fn rasterize(&mut self, _: &PreparedFill) -> Result<RasterId, Error> {
+            let n = self.rasterize_calls;
+            self.rasterize_calls += 1;
+            if self.fail_rasterize == Some(n) {
+                return Err(Error::TooManySegments { count: 0 });
+            }
+            let id = RasterId(n as u32);
+            self.made.push(id);
+            Ok(id)
+        }
+        fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+            self.released.push(raster);
+            Ok(())
+        }
+        fn raster_value(&mut self, _: RasterId) -> Result<RasterValue, Error> {
+            unreachable!("raster_value")
+        }
+        fn render(&mut self, frame: &Frame, _: TileSize, target: &mut Target) -> Result<(), Error> {
+            if self.fail_render {
+                return Err(Error::TargetSizeMismatch {
+                    target: target.size(),
+                    frame: frame.size,
+                });
+            }
+            for y in 0..frame.size.height {
+                for x in 0..frame.size.width {
+                    target.set_pixel(x, y, frame.background);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Two red rectangles, as fills that are not the background.
+    const TWO_RECTS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+        <rect width="2" height="2" fill="red"/>
+        <rect x="2" y="2" width="2" height="2" fill="red"/></svg>"#;
+
+    /// Runs `check_entry()` on [`TWO_RECTS`], not excepted, and returns
+    /// the rules of its failures.
+    fn check_two_rects(r: &mut Recording) -> Vec<&'static str> {
+        let scene = corpus::load_svg_str(TWO_RECTS, None).expect("loads");
+        let reference = corpus::render_reference_str(TWO_RECTS, None).expect("renders");
+        let exceptions = Exceptions::parse("").expect("parses");
+        let mut rec = Recorder::new(Check::Corpus);
+        rec.case();
+        check_entry(
+            &mut rec,
+            prepare_empty,
+            r,
+            "two-rects.svg",
+            &scene,
+            &reference,
+            &exceptions,
+        );
+        let report = rec.finish();
+        report.failures.iter().map(|f| f.rule).collect()
+    }
+
+    #[test]
+    fn check_entry_releases_its_rasters_when_the_render_fails() {
+        let mut r = Recording {
+            fail_render: true,
+            ..Recording::default()
+        };
+        assert_eq!(check_two_rects(&mut r), vec!["R7"]);
+        assert_eq!(r.made.len(), 2);
+        assert_eq!(r.released, r.made);
+    }
+
+    #[test]
+    fn check_entry_releases_its_rasters_when_a_rasterization_fails() {
+        let mut r = Recording {
+            fail_rasterize: Some(1),
+            ..Recording::default()
+        };
+        assert_eq!(check_two_rects(&mut r), vec!["R7"]);
+        assert_eq!(r.rasterize_calls, 2);
+        assert_eq!(r.made.len(), 1);
+        assert_eq!(r.released, r.made);
+    }
+
+    #[test]
+    fn check_entry_compares_the_render_with_the_reference() {
+        let mut r = Recording::default();
+        assert_eq!(check_two_rects(&mut r), vec!["R36"]);
+        assert_eq!(r.made.len(), 2);
+        assert_eq!(r.released, r.made);
+    }
+
     #[test]
     fn corpus_required_fails_without_corpus() {
         let dir = Path::new("/nonexistent/resvg/tests");
@@ -263,20 +380,21 @@ mod tests {
             ),
         ];
         for (rel, cmp, outcome, failure) in cases {
+            let name = format!("{rel} passes={}", cmp.passes());
             let mut rec = Recorder::new(Check::Corpus);
             rec.case();
-            assert_eq!(judge(&mut rec, rel, cmp, &exceptions), outcome, "{rel}");
+            assert_eq!(judge(&mut rec, rel, cmp, &exceptions), outcome, "{name}");
             let report = rec.finish();
             match failure {
-                None => assert!(report.failures.is_empty(), "{rel}: {report}"),
+                None => assert!(report.failures.is_empty(), "{name}: {report}"),
                 Some(text) => {
-                    assert_eq!(report.failures.len(), 1, "{rel}: {report}");
-                    assert_eq!(report.failures[0].rule, "R36");
-                    assert_eq!(report.failures[0].case, rel);
+                    assert_eq!(report.failures.len(), 1, "{name}: {report}");
+                    assert_eq!(report.failures[0].rule, "R36", "{name}");
+                    assert_eq!(report.failures[0].case, rel, "{name}");
                     let f = &report.failures[0];
                     assert!(
                         f.expected.contains(text) || f.actual.contains(text),
-                        "{rel}: {report}"
+                        "{name}: {report}"
                     );
                 }
             }

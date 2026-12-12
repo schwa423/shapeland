@@ -630,7 +630,46 @@ fn keyed_damage_covers_a_move_to_another_group() {
     assert!(damage.iter().any(|d| !scene::intersect(*d, b2).is_empty()));
 }
 
-#[cfg(debug_assertions)]
+#[test]
+fn keyed_damage_covers_an_instance_whose_group_numbers_were_reused() {
+    let white = Color::WHITE;
+    // Key 1 stays in group 1, whose chain is [(1, 255)] in both frames,
+    // but group 2 moves under group 1, so the structure changed and the
+    // group numbers cannot be compared.
+    let before = two_group_scene(vec![inst(0, 2, 2, white, 1), inst(0, 20, 2, white, 2)]);
+    let mut after = before.clone();
+    after.frame.groups[1].parent = 1;
+    let keys = [InstanceKey(1), InstanceKey(2)];
+    let damage = keyed_damage(&before, &keys, &after, &keys);
+    let b1 = scene::instance_bounds(&after.fills[&FillId(0)], &after.frame.instances[0]);
+    assert!(!b1.is_empty());
+    assert!(
+        (b1.y0..b1.y1).all(|y| (b1.x0..b1.x1).all(|x| damage.iter().any(|d| d.contains(x, y)))),
+        "{damage:?} misses {b1:?}"
+    );
+}
+
+#[test]
+fn a_change_of_group_alone_is_restyled() {
+    let white = Color::WHITE;
+    // Groups 1 and 2 have the same opacity; key 1 moves from one to the
+    // other and nothing else changes.
+    let before = two_group_scene(vec![inst(0, 2, 2, white, 1), inst(0, 20, 2, white, 2)]);
+    let after = two_group_scene(vec![inst(0, 2, 2, white, 2), inst(0, 20, 2, white, 2)]);
+    let seq = Sequence {
+        initial: before,
+        steps: vec![Step {
+            kind: StepKind::Reorder,
+            scene: after,
+        }],
+    };
+    let keys = vec![vec![InstanceKey(1), InstanceKey(2)]; 2];
+    let w = analyze(&seq, &keys, prepare_control_polygon).unwrap();
+    let st = &w.frames[1];
+    assert_eq!(st.restyled, Tally::new(1, 4), "{st:?}");
+    assert_eq!(st.unchanged, Tally::new(1, 4), "{st:?}");
+}
+
 #[test]
 #[should_panic(expected = "changed z-order")]
 fn keyed_damage_refuses_a_z_order_swap() {

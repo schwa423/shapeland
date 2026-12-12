@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use kurbo::Shape;
 use spinext_core::limits::{
     MAX_CONTROL_POINT_SUBPIXELS, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_INSTANCES, MAX_SURFACE_DIMENSION,
+    SUBPIXELS_PER_PIXEL,
 };
 use spinext_core::{RasterId, validate_frame};
 use spinext_testkit::conformance;
@@ -147,9 +148,10 @@ fn manifest_entries_are_within_r7() {
                 "{rel}: group {g} at depth {depth}"
             );
         }
+        let sub = f64::from(SUBPIXELS_PER_PIXEL);
         for (id, fill) in &desc.fills {
             for (x, y) in scene::transformed_points(fill) {
-                for v in [32.0 * x, 32.0 * y] {
+                for v in [sub * x, sub * y] {
                     assert!(
                         v.is_finite() && v.abs() <= MAX_CONTROL_POINT_SUBPIXELS,
                         "{rel}, {id}: control point ({x}, {y}) px"

@@ -5,14 +5,24 @@
 # Regenerates the conformance fixtures of spinext-testkit from the Python
 # prototype (spinext/spec-check/gen_fixtures.py), in place, and fails if
 # the result is not byte-identical to the committed files, printing which
-# files differ. On failure the regenerated files are left in the working
-# tree for inspection.
+# files differ. It refuses to run when the fixtures directory has
+# uncommitted changes, so it never overwrites a hand edit. It deletes the
+# directory's JSON files before regenerating, so a committed file the
+# generator no longer writes shows as a deletion. On failure the
+# regenerated files are left in the working tree for inspection.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURES=spinext/crates/spinext-testkit/fixtures
 
+if [ -n "$(git -C "$ROOT" status --porcelain -- "$FIXTURES")" ]; then
+    echo "check-fixtures: $FIXTURES has uncommitted changes; commit or restore them first:" >&2
+    git -C "$ROOT" status --short -- "$FIXTURES" >&2
+    exit 1
+fi
+
+rm -f "$ROOT/$FIXTURES"/*.json
 python3 "$ROOT/spinext/spec-check/gen_fixtures.py"
 
 status=0

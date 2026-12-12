@@ -114,6 +114,8 @@ fn instance(raster: RasterId, color: Color, group: u32, size: SurfaceSize) -> In
 /// examples 9.4 and 9.5; groups nested to depth 32; and errors: a frame
 /// breaking R5, R7, R12 to R15, or naming an unknown or released raster,
 /// fails with the expected error and leaves the target unchanged (R7).
+/// A raster made after a release does not reuse the released id, which
+/// stays unknown (R16), as the [`Renderer`] contract promises.
 pub fn check_frames(r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Frames);
 
@@ -251,6 +253,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         ];
         f
     };
+    let too_deep_name = format!("groups nested to depth {}", MAX_GROUP_DEPTH + 1);
     let mut cases: Vec<(&'static str, &str, Frame, SurfaceSize, Error)> = Vec::new();
 
     // A raster id never handed out: none is held but `held`.
@@ -313,7 +316,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         .collect();
     cases.push((
         "R13",
-        "groups nested to depth 33",
+        &too_deep_name,
         f,
         size,
         Error::GroupTooDeep {
@@ -433,6 +436,25 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         expect_render_error(rec, r, rule, name, frame, *target_size, *error);
     }
 
+    // A raster made after the release gets a new id; the released id
+    // stays unknown, as the checks below require.
+    rec.case();
+    let later = rasterize(
+        rec,
+        r,
+        "R7",
+        "a raster made after a release",
+        &rect_fill(3, 1),
+    );
+    if later == Some(released) {
+        rec.fail(
+            "R16",
+            "a raster made after a release",
+            format!("an id other than the released {released:?}"),
+            format!("{released:?} again"),
+        );
+    }
+
     // The released id is unknown to the other methods too.
     rec.case();
     let unknown_err = Error::UnknownRaster {
@@ -463,6 +485,9 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         ),
     }
     release(rec, r, "R16", "frame errors", held);
+    if let Some(later) = later.filter(|&id| id != released) {
+        release(rec, r, "R16", "a raster made after a release", later);
+    }
 }
 
 /// The frame with its damage replaced by the whole surface.

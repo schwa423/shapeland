@@ -271,6 +271,35 @@ fn changed_fill_content_is_refused() {
 }
 
 #[test]
+fn retain_accepts_equal_fills_in_distinct_arcs() {
+    let shared = sequence();
+    // The same sequence with every fill of every frame in its own Arc,
+    // as a caller that builds each scene itself would have it.
+    let mut copied = shared.clone();
+    for scene in
+        std::iter::once(&mut copied.initial).chain(copied.steps.iter_mut().map(|s| &mut s.scene))
+    {
+        for f in scene.fills.values_mut() {
+            *f = Arc::new((**f).clone());
+        }
+    }
+    let made = |seq: &Sequence| {
+        let mut r = Recorder::default();
+        play(
+            seq,
+            prepare_empty,
+            &mut r,
+            Reuse::Retain,
+            DamageMode::Full,
+            TileSize::T8,
+        )
+        .unwrap();
+        r.made.len()
+    };
+    assert_eq!(made(&copied), made(&shared));
+}
+
+#[test]
 fn retain_keeps_a_fill_across_frames_that_do_not_use_it() {
     use spinext_testkit::generate::{Step, StepKind};
     use spinext_testkit::scene::{FillId, SceneDesc};
