@@ -10,7 +10,7 @@ use spinext_core::{
 };
 use spinext_testkit::conformance::Rng;
 use spinext_testkit::corpus::{self, CorpusScene};
-use spinext_testkit::generate::{self, FillKind, StepKind};
+use spinext_testkit::generate::{self, FillKind, Placement, StepKind};
 use spinext_testkit::scene::{self, FillId, InstanceDesc, SceneDesc};
 
 const SIZE: SurfaceSize = SurfaceSize::new(37, 29);
@@ -104,6 +104,27 @@ fn fills_are_varied_and_within_limits() {
     }
 }
 
+/// Every wholly-off fill's bounds miss the surface, whatever its kind,
+/// transform and size, and it stays within R7's limits.
+#[test]
+fn wholly_off_fills_miss_the_surface() {
+    let mut rng = Rng::new(5);
+    for size in [SIZE, SurfaceSize::new(1024, 1024), SurfaceSize::new(1, 300)] {
+        let surface = Rect::of_surface(size);
+        for kind in FillKind::ALL {
+            for n in 0..400 {
+                let fill =
+                    generate::fill_with_placement(&mut rng, kind, Placement::WhollyOff, size);
+                let what = format!("{size:?} {kind:?} {n}");
+                assert_fill_in_limits(&fill, &what);
+                if let Some(b) = scene::fill_bounds(&fill) {
+                    assert!(scene::intersect(b, surface).is_empty(), "{what}: {b:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn scenes_are_seeded_and_valid() {
     assert_eq!(generate::scene(5, SIZE), generate::scene(5, SIZE));
@@ -152,22 +173,22 @@ fn sequences_are_seeded_and_valid_at_every_step() {
             assert_valid(s, &format!("sequence {seed} frame {k}"));
             for (id, fill) in &s.fills {
                 assert_eq!(
-                    *content.entry(*id).or_insert(fill),
-                    fill,
+                    **content.entry(*id).or_insert(fill),
+                    **fill,
                     "sequence {seed} frame {k}: {id} changed"
                 );
             }
         }
         for (k, step) in seq.steps.iter().enumerate() {
             kinds.insert(step.kind);
-            assert_eq!(step.scene.frame.damage, step.damage);
-            assert!(step.damage.len() <= limits::MAX_DAMAGE_RECTS);
-            for r in &step.damage {
+            let damage = &step.scene.frame.damage;
+            assert!(damage.len() <= limits::MAX_DAMAGE_RECTS);
+            for r in damage {
                 assert!(!r.is_empty(), "sequence {seed} step {k}: empty damage");
                 assert_eq!(scene::intersect(*r, Rect::of_surface(SIZE)), *r);
             }
             if step.kind == StepKind::Nothing {
-                assert!(step.damage.is_empty());
+                assert!(damage.is_empty());
                 let before = if k == 0 {
                     &seq.initial
                 } else {
@@ -204,7 +225,7 @@ fn step_damage_covers_changed_instances() {
                     if a[k] != b[k] || before.fills[&a[k].fill] != after.fills[&b[k].fill] {
                         for (when, scene) in [("before", before), ("after", after)] {
                             assert!(
-                                covered(&step.damage, scene.instance_bounds(k)),
+                                covered(&step.scene.frame.damage, scene.instance_bounds(k)),
                                 "seed {seed} step {n} ({}): instance {k} {when}",
                                 step.kind
                             );
@@ -223,7 +244,7 @@ fn step_damage_covers_changed_instances() {
                     for (k, inst) in b.iter().enumerate() {
                         if after.frame.chain(inst.group).contains(&g) {
                             assert!(
-                                covered(&step.damage, after.instance_bounds(k)),
+                                covered(&step.scene.frame.damage, after.instance_bounds(k)),
                                 "seed {seed} step {n} ({}): instance {k} in group {g}",
                                 step.kind
                             );

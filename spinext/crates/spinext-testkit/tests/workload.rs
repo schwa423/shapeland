@@ -6,6 +6,7 @@
 //! values written out below.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use spinext_core::{
     Color, Error, Fill, FillRule, Group, Path, PathCommand, PreparedFill, Rect, Segment,
@@ -15,9 +16,9 @@ use spinext_testkit::generate::{Sequence, Step, StepKind};
 use spinext_testkit::multiapp::{
     Config, Granularity, Interaction, MultiApp, Phase, Recording, TextSource, WindowKind,
 };
-use spinext_testkit::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc};
+use spinext_testkit::scene::{self, FillId, FrameDesc, InstanceDesc, SceneDesc};
 use spinext_testkit::workload::{
-    FrameStats, InstanceKey, Tally, Workload, WorkloadError, analyze, format_table,
+    FrameStats, InstanceKey, Tally, Workload, WorkloadError, analyze, format_table, keyed_damage,
 };
 
 /// A stand-in for preparation, enough to weight by segments: each fill's
@@ -212,7 +213,7 @@ fn idle_changes_nothing() {
     let mut a = app(Granularity::Paragraph);
     let rec = a.interact(Interaction::Idle, 3);
     for step in &rec.sequence.steps {
-        assert!(step.damage.is_empty());
+        assert!(step.scene.frame.damage.is_empty());
     }
     let w = stats(&rec);
     for st in steps(&w) {
@@ -403,7 +404,7 @@ fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
         let fills = all
             .iter()
             .filter(|(id, _)| used.contains(id))
-            .map(|(id, f)| (*id, f.clone()))
+            .map(|(id, f)| (*id, Arc::new(f.clone())))
             .collect();
         SceneDesc { fills, frame }
     };
@@ -425,7 +426,7 @@ fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
             inst(1, 16, 0, red, 0),
             inst(3, 20, 8, white, 0),
         ],
-        d1.clone(),
+        d1,
     );
     let d2 = vec![Rect::new(-10, -10, 4, 4)];
     let f2 = scene(
@@ -435,7 +436,7 @@ fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
             inst(3, 20, 8, white, 0),
             inst(3, 0, 8, white, 0),
         ],
-        d2.clone(),
+        d2,
     );
     let k = InstanceKey;
     let keys = vec![
@@ -449,12 +450,10 @@ fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
             Step {
                 kind: StepKind::MoveWhole,
                 scene: f1,
-                damage: d1,
             },
             Step {
                 kind: StepKind::MoveFraction,
                 scene: f2,
-                damage: d2,
             },
         ],
     };
@@ -560,6 +559,17 @@ fn mismatched_keys_are_reported() {
         })
     );
     let (seq, mut keys) = hand_built();
+    keys.pop();
+    let e = analyze(&seq, &keys, prepare_control_polygon).unwrap_err();
+    assert_eq!(
+        e,
+        WorkloadError::FrameCount {
+            expected: 3,
+            got: 2
+        }
+    );
+    assert_eq!(e.to_string(), "3 frames but 2 key lists");
+    let (seq, mut keys) = hand_built();
     keys[2][1] = InstanceKey(1);
     assert_eq!(
         analyze(&seq, &keys, prepare_control_polygon),
@@ -567,5 +577,70 @@ fn mismatched_keys_are_reported() {
             frame: 2,
             key: InstanceKey(1)
         })
+    );
+}
+
+// ---------------------------------------------------------- keyed damage
+
+/// A scene of two root-level groups of opacity 255 holding `instances`.
+fn two_group_scene(instances: Vec<InstanceDesc>) -> SceneDesc {
+    let mut frame = FrameDesc::new(SIZE, Color::TRANSPARENT);
+    frame.groups = vec![
+        Group {
+            parent: 0,
+            opacity: 255,
+        };
+        2
+    ];
+    frame.instances = instances;
+    let fills = frame
+        .used_fills()
+        .into_iter()
+        .map(|id| (id, Arc::new(fill(rect_path(4.0, 4.0, 0.0)))))
+        .collect();
+    SceneDesc { fills, frame }
+}
+
+#[test]
+fn keyed_damage_covers_a_move_to_another_group() {
+    let white = Color::WHITE;
+    // The same group structure; key 1 moves from group 1 to group 2,
+    // keeping its place in z-order.
+    let before = two_group_scene(vec![inst(0, 2, 2, white, 1), inst(0, 20, 2, white, 2)]);
+    let after = two_group_scene(vec![inst(0, 2, 2, white, 2), inst(0, 20, 2, white, 2)]);
+    let (kb, ka) = (
+        [InstanceKey(1), InstanceKey(2)],
+        [InstanceKey(1), InstanceKey(2)],
+    );
+    let damage = keyed_damage(&before, &kb, &after, &ka);
+    let b = scene::instance_bounds(&after.fills[&FillId(0)], &after.frame.instances[0]);
+    assert!(!b.is_empty());
+    assert!(
+        (b.y0..b.y1).all(|y| (b.x0..b.x1).all(|x| damage.iter().any(|d| d.contains(x, y)))),
+        "{damage:?} misses {b:?}"
+    );
+    // Key 2 did not change, and its bounds are disjoint from key 1's.
+    let b2 = scene::instance_bounds(&after.fills[&FillId(0)], &after.frame.instances[1]);
+    assert!(damage.iter().all(|d| scene::intersect(*d, b2).is_empty()));
+
+    // A change of group structure damages every instance in a group.
+    let mut nested = after.clone();
+    nested.frame.groups[1].parent = 1;
+    let damage = keyed_damage(&after, &ka, &nested, &ka);
+    assert!(damage.iter().any(|d| !scene::intersect(*d, b2).is_empty()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "changed z-order")]
+fn keyed_damage_refuses_a_z_order_swap() {
+    let white = Color::WHITE;
+    let before = two_group_scene(vec![inst(0, 2, 2, white, 0), inst(0, 4, 2, white, 0)]);
+    let after = two_group_scene(vec![inst(0, 4, 2, white, 0), inst(0, 2, 2, white, 0)]);
+    let _ = keyed_damage(
+        &before,
+        &[InstanceKey(1), InstanceKey(2)],
+        &after,
+        &[InstanceKey(2), InstanceKey(1)],
     );
 }

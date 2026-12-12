@@ -49,8 +49,7 @@ mod sequences;
 use std::fmt;
 
 use spinext_core::{
-    Color, Error, Fill, Frame, Instance, PreparedFill, RasterId, Rect, Renderer, SurfaceSize,
-    Target, TileSize,
+    Color, Frame, Instance, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
 };
 
 pub use accuracy::check_r36_accuracy;
@@ -63,10 +62,8 @@ pub use rasters::{
 };
 pub use sequences::{SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE, check_sequences};
 
-/// A preparation function under test (section 3). Implementations pass
-/// `spinext-core`'s shared preparation function; the parameter exists so
-/// that the suite can also run against deliberately wrong fakes.
-pub type PrepareFn = fn(&Fill) -> Result<PreparedFill, Error>;
+pub use crate::PrepareFn;
+pub use crate::rng::Rng;
 
 /// The checks: R47's ten, numbered as there, then the sequence check and
 /// the corpus check.
@@ -391,43 +388,6 @@ impl Recorder {
                 skipped: self.skipped,
             }],
             failures: self.failures,
-        }
-    }
-}
-
-/// Deterministic xorshift64* generator, the same as `gen_fixtures.py`'s.
-#[derive(Clone, Debug)]
-pub struct Rng(u64);
-
-impl Rng {
-    /// A generator from a seed (0 is replaced by 1).
-    pub fn new(seed: u64) -> Self {
-        Self(if seed == 0 { 1 } else { seed })
-    }
-
-    /// The next 64 random bits.
-    pub fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// An integer in [lo, hi].
-    pub fn range(&mut self, lo: i64, hi: i64) -> i64 {
-        debug_assert!(lo <= hi);
-        lo + (self.next_u64() % (hi - lo + 1) as u64) as i64
-    }
-
-    /// An index below `n` (n > 0).
-    pub fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
-    }
-
-    /// Shuffles a slice (Fisher-Yates).
-    pub fn shuffle<T>(&mut self, items: &mut [T]) {
-        for i in (1..items.len()).rev() {
-            items.swap(i, self.below(i + 1));
         }
     }
 }

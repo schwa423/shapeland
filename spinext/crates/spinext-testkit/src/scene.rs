@@ -10,11 +10,14 @@
 //! the frame once the fills have been rasterized. [`from_corpus`] turns a
 //! [`CorpusScene`] into a scene description.
 //!
-//! [`fill_bounds`] and [`instance_bounds`] give the conservative boxes
-//! that the sequence generator uses for damage.
+//! [`fill_bounds`] and [`instance_bounds`] (or [`bounds_at`], from cached
+//! fill bounds) give the conservative boxes that the sequence generator,
+//! the workload statistics and the multi-app generator use for damage and
+//! culling. [`map_points`] maps every point of a path.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use kurbo::PathEl;
 use spinext_core::{
@@ -143,8 +146,10 @@ impl FrameDesc {
 /// that names them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDesc {
-    /// The fills. Every fill an instance names is here.
-    pub fills: BTreeMap<FillId, Fill>,
+    /// The fills. Every fill an instance names is here. Fills are shared,
+    /// so that the scenes of a sequence, which mostly use the same fills,
+    /// hold one copy of each path between them.
+    pub fills: BTreeMap<FillId, Arc<Fill>>,
     /// The frame.
     pub frame: FrameDesc,
 }
@@ -168,6 +173,23 @@ impl SceneDesc {
 }
 
 // ------------------------------------------------------------------ bounds
+
+/// The path with every point, control points included, replaced by
+/// `f(point)`.
+pub fn map_points(path: &Path, f: impl Fn(Point) -> Point) -> Path {
+    let commands = path
+        .commands
+        .iter()
+        .map(|cmd| match *cmd {
+            PathCommand::MoveTo(p) => PathCommand::MoveTo(f(p)),
+            PathCommand::LineTo(p) => PathCommand::LineTo(f(p)),
+            PathCommand::QuadTo(c, p) => PathCommand::QuadTo(f(c), f(p)),
+            PathCommand::CubicTo(c1, c2, p) => PathCommand::CubicTo(f(c1), f(c2), f(p)),
+            PathCommand::Close => PathCommand::Close,
+        })
+        .collect();
+    Path { commands }
+}
 
 /// The control points of `fill` transformed as R18 does, in pixels.
 pub fn transformed_points(fill: &Fill) -> Vec<(f64, f64)> {
@@ -225,16 +247,23 @@ pub fn intersect(a: Rect, b: Rect) -> Rect {
 /// it the instance's coverage is 0 (R37), so it changes no pixel there.
 /// May be empty.
 pub fn instance_bounds(fill: &Fill, inst: &InstanceDesc) -> Rect {
-    let Some(b) = fill_bounds(fill) else {
+    bounds_at(fill_bounds(fill), inst.dx, inst.dy, inst.clip)
+}
+
+/// [`instance_bounds`] from the fill's precomputed [`fill_bounds`], for
+/// callers that cache them: `bounds` moved by (dx, dy), saturating, and
+/// intersected with `clip`. Empty for `None`.
+pub fn bounds_at(bounds: Option<Rect>, dx: i32, dy: i32, clip: Rect) -> Rect {
+    let Some(b) = bounds else {
         return Rect::default();
     };
     let moved = Rect::new(
-        b.x0.saturating_add(inst.dx),
-        b.y0.saturating_add(inst.dy),
-        b.x1.saturating_add(inst.dx),
-        b.y1.saturating_add(inst.dy),
+        b.x0.saturating_add(dx),
+        b.y0.saturating_add(dy),
+        b.x1.saturating_add(dx),
+        b.y1.saturating_add(dy),
     );
-    intersect(moved, inst.clip)
+    intersect(moved, clip)
 }
 
 // ------------------------------------------------------- corpus conversion
@@ -331,11 +360,11 @@ fn add_corpus_group(group: &corpus::SvgGroup, number: u32, desc: &mut SceneDesc)
                 let id = FillId(desc.fills.len() as u32);
                 desc.fills.insert(
                     id,
-                    Fill {
+                    Arc::new(Fill {
                         path: path_from_bezpath(&fill.path),
                         rule: fill.rule,
                         transform: Transform::IDENTITY,
-                    },
+                    }),
                 );
                 desc.frame.instances.push(InstanceDesc {
                     fill: id,

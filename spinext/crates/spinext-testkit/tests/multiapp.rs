@@ -126,11 +126,12 @@ fn assert_recording_valid(rec: &Recording, what: &str) {
         assert_eq!(scene.frame.instances.len(), rec.keys[f].len());
         // A fill id names the same content in every frame.
         for (id, fill) in &scene.fills {
-            assert_eq!(*contents.entry(*id).or_insert(fill), fill, "{what}, {id}");
+            assert_eq!(
+                **contents.entry(*id).or_insert(fill),
+                **fill,
+                "{what}, {id}"
+            );
         }
-    }
-    for step in &rec.sequence.steps {
-        assert_eq!(step.scene.frame.damage, step.damage);
     }
 }
 

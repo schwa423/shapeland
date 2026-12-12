@@ -19,6 +19,8 @@
 //! and app windows with text) and sequences of typical interactions on
 //! it; [`workload`] classifies what changes from frame to frame.
 //!
+//! [`rng`] is the seeded random source every generator uses.
+//!
 //! Implementation crates may depend on this crate only as a
 //! dev-dependency: it pulls in `usvg` and `resvg`, which are for tests and
 //! baselines only and must not reach an implementation.
@@ -31,5 +33,14 @@ pub mod fixtures;
 pub mod generate;
 pub mod multiapp;
 pub mod play;
+pub mod rng;
 pub mod scene;
 pub mod workload;
+
+use spinext_core::{Error, Fill, PreparedFill};
+
+/// A preparation function under test (section 3). Implementations pass
+/// `spinext-core`'s shared preparation function; the parameter exists so
+/// that the conformance suite can also run against deliberately wrong
+/// fakes.
+pub type PrepareFn = fn(&Fill) -> Result<PreparedFill, Error>;

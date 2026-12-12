@@ -10,7 +10,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use spinext_core::{Path, PathCommand, Point};
 
-use crate::conformance::Rng;
+use crate::rng::Rng;
 
 /// The characters text is made of, besides the space. Any other character
 /// is drawn as `?`.
@@ -182,8 +182,8 @@ impl ttf_parser::OutlineBuilder for Outline {
 
 // ------------------------------------------------------- synthetic glyphs
 
-/// The cubic control distance for a quarter ellipse.
-const KAPPA: f64 = 0.552_284_749_8;
+/// The cubic control distance for a quarter ellipse, per unit radius.
+pub(crate) const KAPPA: f64 = 0.552_284_749_8;
 
 /// Appends an ellipse around (cx, cy) as a closed subpath of four cubics,
 /// clockwise on screen (y down) or counterclockwise.
@@ -254,10 +254,6 @@ fn dot(path: &mut Path, cx: f64, cy: f64) {
     ellipse(path, cx, cy, 0.06, 0.06, true);
 }
 
-fn uniform(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
-    lo + (hi - lo) * ((rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64)
-}
-
 /// Glyph `i` of [`CHARSET`], character `c`: one to three strokes (stems,
 /// bowls, diagonals, arches, bars, dots) inside the glyph's box, seeded
 /// by `i` alone.
@@ -266,16 +262,13 @@ fn synthetic_glyph(i: usize, c: char) -> Glyph {
     let mut path = Path::new();
     let (advance, top) = if c.is_ascii_lowercase() {
         let tall = rng.below(3) == 0;
-        (
-            uniform(&mut rng, 0.40, 0.66),
-            if tall { -0.74 } else { -0.52 },
-        )
+        (rng.uniform(0.40, 0.66), if tall { -0.74 } else { -0.52 })
     } else if c.is_ascii_uppercase() {
-        (uniform(&mut rng, 0.56, 0.80), -0.70)
+        (rng.uniform(0.56, 0.80), -0.70)
     } else if c.is_ascii_digit() {
-        (uniform(&mut rng, 0.50, 0.62), -0.70)
+        (rng.uniform(0.50, 0.62), -0.70)
     } else {
-        (uniform(&mut rng, 0.24, 0.34), -0.70)
+        (rng.uniform(0.24, 0.34), -0.70)
     };
     let (x0, x1, bottom) = (0.07, advance - 0.07, 0.0);
     match c {
@@ -303,7 +296,7 @@ fn synthetic_glyph(i: usize, c: char) -> Glyph {
             for _ in 0..strokes {
                 match rng.below(6) {
                     0 => {
-                        let x = uniform(&mut rng, x0, x1 - STROKE);
+                        let x = rng.uniform(x0, x1 - STROKE);
                         stem(&mut path, x, top, bottom);
                     }
                     1 => {
@@ -319,10 +312,10 @@ fn synthetic_glyph(i: usize, c: char) -> Glyph {
                     }
                     3 => arch(&mut path, x0, x1, top.max(-0.6), bottom),
                     4 => {
-                        let y = uniform(&mut rng, top, bottom - STROKE);
+                        let y = rng.uniform(top, bottom - STROKE);
                         rect(&mut path, x0, y, x1, y + STROKE);
                     }
-                    _ => dot(&mut path, uniform(&mut rng, x0, x1), top - 0.1),
+                    _ => dot(&mut path, rng.uniform(x0, x1), top - 0.1),
                 }
             }
         }
@@ -341,25 +334,31 @@ pub(crate) struct Placed {
     pub char_index: usize,
     /// Whole pixels from the run's origin, rounded down.
     pub x: i32,
-    /// The fractional position in quarters of a pixel, 0..4.
+    /// The fractional position in 1/[`GLYPH_PHASES`] of a pixel, 0 to
+    /// `GLYPH_PHASES - 1`.
     pub phase: u8,
 }
 
-/// Lays `text` out at `size` pixels per em, starting at `phase0` quarter
-/// pixels from a whole-pixel origin: each glyph's pen position is
-/// rounded to the nearest quarter pixel. Spaces advance the pen but place
+/// Horizontal positions a glyph can take within a pixel: [`layout`]
+/// rounds each pen position to the nearest 1/`GLYPH_PHASES` of a pixel.
+pub(crate) const GLYPH_PHASES: u8 = 4;
+
+/// Lays `text` out at `size` pixels per em, starting at `phase0` phases
+/// ([`GLYPH_PHASES`] to a pixel) from a whole-pixel origin: each glyph's
+/// pen position is rounded to the nearest phase. Spaces advance the pen but place
 /// nothing. Returns the glyphs and the final pen position in pixels.
 pub(crate) fn layout(set: &GlyphSet, text: &str, size: f64, phase0: u8) -> (Vec<Placed>, f64) {
-    let mut pen = f64::from(phase0) / 4.0;
+    let phases = f64::from(GLYPH_PHASES);
+    let mut pen = f64::from(phase0) / phases;
     let mut out = Vec::new();
     for (char_index, c) in text.chars().enumerate() {
         if let Some(glyph) = set.glyph_of(c) {
-            let q = (pen * 4.0).round() as i64;
+            let q = (pen * phases).round() as i64;
             out.push(Placed {
                 glyph,
                 char_index,
-                x: q.div_euclid(4) as i32,
-                phase: q.rem_euclid(4) as u8,
+                x: q.div_euclid(i64::from(GLYPH_PHASES)) as i32,
+                phase: q.rem_euclid(i64::from(GLYPH_PHASES)) as u8,
             });
         }
         pen += set.advance(c) * size;

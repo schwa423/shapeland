@@ -10,10 +10,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use spinext_core::{Error, Fill, RasterId, Rect, Renderer, Target, TileSize};
 
-use crate::conformance::PrepareFn;
+use crate::PrepareFn;
 use crate::generate::Sequence;
 use crate::scene::FillId;
 
@@ -119,10 +120,11 @@ impl fmt::Display for PlayError {
 
 impl std::error::Error for PlayError {}
 
-/// The rasters [`play`] holds, so that every exit releases them.
+/// The rasters [`play`] holds, so that every exit releases them, each
+/// with the fill it was made from.
 struct Held<'r> {
     renderer: &'r mut dyn Renderer,
-    rasters: BTreeMap<FillId, (RasterId, Fill)>,
+    rasters: BTreeMap<FillId, (RasterId, Arc<Fill>)>,
 }
 
 impl Held<'_> {
@@ -131,7 +133,7 @@ impl Held<'_> {
         prepare: PrepareFn,
         frame: usize,
         id: FillId,
-        fill: &Fill,
+        fill: &Arc<Fill>,
     ) -> Result<(), PlayError> {
         let prepared = prepare(fill).map_err(|error| PlayError::Prepare {
             frame,
@@ -146,7 +148,7 @@ impl Held<'_> {
                 fill: id,
                 error,
             })?;
-        self.rasters.insert(id, (raster, fill.clone()));
+        self.rasters.insert(id, (raster, Arc::clone(fill)));
         Ok(())
     }
 
@@ -218,8 +220,10 @@ pub fn play(
                 .fills
                 .get(&id)
                 .ok_or(PlayError::MissingFill { frame: k, fill: id })?;
+            // Scenes of one sequence usually share a fill's `Arc`; comparing
+            // pointers first skips comparing whole paths.
             match held.rasters.get(&id) {
-                Some((_, made_from)) if made_from == fill => {}
+                Some((_, made_from)) if Arc::ptr_eq(made_from, fill) || made_from == fill => {}
                 Some(_) => return Err(PlayError::FillChanged { frame: k, fill: id }),
                 None => held.make(prepare, k, id, fill)?,
             }
@@ -229,7 +233,7 @@ pub fn play(
             .to_frame(&held.map())
             .map_err(|fill| PlayError::MissingFill { frame: k, fill })?;
         frame.damage = match (damage, k) {
-            (DamageMode::Minimal, k) if k > 0 => sequence.steps[k - 1].damage.clone(),
+            (DamageMode::Minimal, k) if k > 0 => scene.frame.damage.clone(),
             _ => vec![Rect::of_surface(size)],
         };
         held.renderer

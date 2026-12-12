@@ -32,18 +32,20 @@ mod text;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use spinext_core::{
     Color, Fill, FillRule, Group, Path, PathCommand, Point, Rect, SurfaceSize, Transform,
 };
 
 pub use text::{CHARSET, FontError, TextSource};
-use text::{GlyphSet, ellipse, layout, rect as rect_path, wrap};
+use text::{GLYPH_PHASES, GlyphSet, KAPPA, ellipse, layout, rect as rect_path, wrap};
 
-use crate::conformance::Rng;
 use crate::generate::{Sequence, Step, StepKind};
+use crate::rng::Rng;
 use crate::scene::{
-    FillId, FrameDesc, InstanceDesc, SceneDesc, fill_bounds, intersect, premultiply,
+    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, fill_bounds, intersect, map_points,
+    premultiply,
 };
 use crate::workload::{InstanceKey, keyed_damage};
 
@@ -92,6 +94,10 @@ pub enum FillRole {
 }
 
 /// What [`MultiApp::new`] builds.
+///
+/// S2's workload measurements use [`TextSource::Font`] with Noto Sans
+/// from the pinned corpus ([`noto_sans`]); the default synthetic glyphs
+/// are for tests that must run without the corpus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// The surface size.
@@ -368,10 +374,6 @@ struct Model {
 
 // ------------------------------------------------------------ random text
 
-fn uniform(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
-    lo + (hi - lo) * ((rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64)
-}
-
 fn word(rng: &mut Rng) -> String {
     const C: &[u8] = b"bcdfghklmnprstvwz";
     const V: &[u8] = b"aeiou";
@@ -431,11 +433,9 @@ fn build_model(config: &Config, glyphs: &GlyphSet) -> Model {
     let background = Color::new(24, 40, 72, 255);
     let wallpaper = (0..4)
         .map(|_| Blob {
-            cx: uniform(&mut rng, 0.0, w),
-            cy: uniform(&mut rng, 0.0, h),
-            radii: (0..6)
-                .map(|_| uniform(&mut rng, 0.2, 0.45) * w.max(h))
-                .collect(),
+            cx: rng.uniform(0.0, w),
+            cy: rng.uniform(0.0, h),
+            radii: (0..6).map(|_| rng.uniform(0.2, 0.45) * w.max(h)).collect(),
             color: premultiply([
                 rng.range(40, 120) as u8,
                 rng.range(60, 140) as u8,
@@ -587,7 +587,7 @@ fn build_model(config: &Config, glyphs: &GlyphSet) -> Model {
 
 /// A rounded rectangle [x0, x1] × [y0, y1] with corner radius r.
 fn rounded(path: &mut Path, x0: f64, y0: f64, x1: f64, y1: f64, r: f64, clockwise: bool) {
-    let k = 0.552_284_749_8 * r;
+    let k = KAPPA * r;
     let p = Point::new;
     if clockwise {
         path.move_to(x0 + r, y0).line_to(x1 - r, y0);
@@ -720,32 +720,13 @@ fn blob(radii: &[f64]) -> Path {
 
 /// The path moved by (fx, fy).
 fn translated(path: &Path, fx: f64, fy: f64) -> Path {
-    let m = |p: Point| Point::new(p.x + fx, p.y + fy);
-    Path {
-        commands: path
-            .commands
-            .iter()
-            .map(|c| match *c {
-                PathCommand::MoveTo(p) => PathCommand::MoveTo(m(p)),
-                PathCommand::LineTo(p) => PathCommand::LineTo(m(p)),
-                PathCommand::QuadTo(c, p) => PathCommand::QuadTo(m(c), m(p)),
-                PathCommand::CubicTo(c1, c2, p) => PathCommand::CubicTo(m(c1), m(c2), m(p)),
-                PathCommand::Close => PathCommand::Close,
-            })
-            .collect(),
-    }
+    map_points(path, |p| Point::new(p.x + fx, p.y + fy))
 }
 
 /// Appends `glyph` scaled by `size` and moved by (dx, dy).
 fn push_glyph(out: &mut Path, glyph: &Path, size: f64, dx: f64, dy: f64) {
-    let m = |p: Point| Point::new(p.x * size + dx, p.y * size + dy);
-    out.commands.extend(glyph.commands.iter().map(|c| match *c {
-        PathCommand::MoveTo(p) => PathCommand::MoveTo(m(p)),
-        PathCommand::LineTo(p) => PathCommand::LineTo(m(p)),
-        PathCommand::QuadTo(c, p) => PathCommand::QuadTo(m(c), m(p)),
-        PathCommand::CubicTo(c1, c2, p) => PathCommand::CubicTo(m(c1), m(c2), m(p)),
-        PathCommand::Close => PathCommand::Close,
-    }));
+    let placed = map_points(glyph, |p| Point::new(p.x * size + dx, p.y * size + dy));
+    out.commands.extend(placed.commands);
 }
 
 // ------------------------------------------------------------- fill table
@@ -761,7 +742,7 @@ enum TextKey {
 /// names the same content and the same content always gets the same id.
 #[derive(Clone, Debug, Default)]
 struct FillTable {
-    fills: BTreeMap<FillId, Fill>,
+    fills: BTreeMap<FillId, Arc<Fill>>,
     roles: BTreeMap<FillId, FillRole>,
     bounds: HashMap<FillId, Option<Rect>>,
     by_content: HashMap<Vec<u64>, FillId>,
@@ -823,16 +804,14 @@ impl FillTable {
         let id = FillId(self.fills.len() as u32);
         self.by_content.insert(key, id);
         self.bounds.insert(id, fill_bounds(&fill));
-        self.fills.insert(id, fill);
+        self.fills.insert(id, Arc::new(fill));
         self.roles.insert(id, role);
         id
     }
 
-    fn bounds(&self, id: FillId, dx: i32, dy: i32, clip: Rect) -> Rect {
-        match self.bounds[&id] {
-            None => Rect::default(),
-            Some(b) => intersect(Rect::new(b.x0 + dx, b.y0 + dy, b.x1 + dx, b.y1 + dy), clip),
-        }
+    /// [`crate::scene::instance_bounds`] of `inst`, from cached bounds.
+    fn bounds(&self, inst: &InstanceDesc) -> Rect {
+        bounds_at(self.bounds[&inst.fill], inst.dx, inst.dy, inst.clip)
     }
 }
 
@@ -850,10 +829,61 @@ fn key(parts: &[u64]) -> InstanceKey {
     InstanceKey(h)
 }
 
+// An instance's key is hashed from a list of parts: one of the K_ prefixes
+// below, then numbers naming the element within it. Keys must be stable:
+// `keyed_damage()` and `workload::analyze()` follow an instance from frame
+// to frame by its key, so each part number must name the same element in
+// every frame and no two elements may share one.
+
 const K_WALLPAPER: u64 = 1;
 const K_LAUNCHER: u64 = 2;
 const K_WINDOW: u64 = 3;
 const K_SYSTEM: u64 = 4;
+
+// Parts under K_WINDOW, after the window's index.
+/// The window's background.
+const KW_BACKGROUND: u64 = 0;
+/// The title bar.
+const KW_TITLE_BAR: u64 = 1;
+/// A title-bar button, then its index.
+const KW_TITLE_BUTTON: u64 = 2;
+/// The title text.
+const KW_TITLE: u64 = 3;
+/// A document paragraph, then its index.
+const KW_PARAGRAPH: u64 = 10;
+/// A list row, then its index and a part of the row.
+const KW_ROW: u64 = 20;
+/// A form field, then its index and a part of the field.
+const KW_FIELD: u64 = 30;
+/// A form button, then its index and 0 (shape) or 1 (label).
+const KW_FORM_BUTTON: u64 = 40;
+/// The text cursor.
+const KW_CURSOR: u64 = 50;
+
+// Parts under K_SYSTEM.
+/// The status bar.
+const KS_STATUS_BAR: u64 = 0;
+/// The clock.
+const KS_CLOCK: u64 = 1;
+/// A signal-strength bar, then its index.
+const KS_SIGNAL: u64 = 2;
+/// The wireless icon.
+const KS_WIRELESS: u64 = 3;
+/// The battery outline.
+const KS_BATTERY: u64 = 4;
+/// The battery level.
+const KS_BATTERY_LEVEL: u64 = 5;
+/// The dock's plate.
+const KS_DOCK: u64 = 6;
+/// A dock icon, then its index.
+const KS_DOCK_ICON: u64 = 7;
+
+/// The key parts of an element of window `wi`.
+fn window_parts(wi: usize, parts: &[u64]) -> Vec<u64> {
+    let mut k = vec![K_WINDOW, wi as u64];
+    k.extend_from_slice(parts);
+    k
+}
 
 // ------------------------------------------------------------ the emitter
 
@@ -868,6 +898,22 @@ struct Emit<'a> {
     seen: HashSet<InstanceKey>,
 }
 
+/// How an emitted element is drawn: its colour, its clip and its group.
+/// Emitted instances have opacity 255 unless said otherwise.
+#[derive(Clone, Copy, Debug)]
+struct Paint {
+    color: Color,
+    clip: Rect,
+    group: u32,
+}
+
+impl Paint {
+    /// The same clip and group in another colour.
+    fn color(self, color: Color) -> Self {
+        Self { color, ..self }
+    }
+}
+
 impl Emit<'_> {
     fn group(&mut self, opacity: u8) -> u32 {
         self.frame.groups.push(Group { parent: 0, opacity });
@@ -875,47 +921,34 @@ impl Emit<'_> {
     }
 
     /// Adds an instance unless its bounds miss the surface.
-    #[allow(clippy::too_many_arguments)]
-    fn push(
-        &mut self,
-        key: InstanceKey,
-        fill: FillId,
-        dx: i32,
-        dy: i32,
-        color: Color,
-        opacity: u8,
-        clip: Rect,
-        group: u32,
-    ) {
-        if intersect(self.table.bounds(fill, dx, dy, clip), self.surface).is_empty() {
+    fn push(&mut self, key: InstanceKey, inst: InstanceDesc) {
+        if intersect(self.table.bounds(&inst), self.surface).is_empty() {
             return;
         }
         assert!(self.seen.insert(key), "{key} repeated");
-        self.frame.instances.push(InstanceDesc {
-            fill,
-            dx,
-            dy,
-            color,
-            opacity,
-            clip,
-            group,
-        });
+        self.frame.instances.push(inst);
         self.keys.push(key);
+    }
+
+    /// An instance of `fill` at (dx, dy) with opacity 255.
+    fn push_fill(&mut self, key: InstanceKey, fill: FillId, dx: i32, dy: i32, paint: Paint) {
+        self.push(
+            key,
+            InstanceDesc {
+                fill,
+                dx,
+                dy,
+                color: paint.color,
+                opacity: 255,
+                clip: paint.clip,
+                group: paint.group,
+            },
+        );
     }
 
     /// A shape whose local origin lands at (x, y): whole pixels become
     /// the offset, the fraction (rounded to 1/64) is folded into the path.
-    #[allow(clippy::too_many_arguments)]
-    fn shape(
-        &mut self,
-        key: InstanceKey,
-        path: &Path,
-        x: f64,
-        y: f64,
-        color: Color,
-        clip: Rect,
-        group: u32,
-    ) {
+    fn shape(&mut self, key: InstanceKey, path: &Path, x: f64, y: f64, paint: Paint) {
         let split = |v: f64| {
             let q = (v * 64.0).round();
             let whole = (q / 64.0).floor();
@@ -927,7 +960,7 @@ impl Emit<'_> {
         } else {
             self.table.intern(translated(path, fx, fy), FillRole::Shape)
         };
-        self.push(key, id, dx, dy, color, 255, clip, group);
+        self.push_fill(key, id, dx, dy, paint);
     }
 
     fn glyph_fill(&mut self, glyph: usize, size: u32, phase: u8) -> FillId {
@@ -940,7 +973,7 @@ impl Emit<'_> {
             &mut p,
             &self.glyphs.glyph(glyph).path,
             f64::from(size),
-            f64::from(phase) / 4.0,
+            f64::from(phase) / f64::from(GLYPH_PHASES),
             0.0,
         );
         let id = self.table.intern(p, FillRole::Glyph);
@@ -955,7 +988,7 @@ impl Emit<'_> {
         for (l, line) in lines.iter().enumerate() {
             let (placed, _) = layout(self.glyphs, line, size, 0);
             for g in placed {
-                let dx = f64::from(g.x) + f64::from(g.phase) / 4.0;
+                let dx = f64::from(g.x) + f64::from(g.phase) / f64::from(GLYPH_PHASES);
                 let dy = f64::from(l as i32 * style.line_height);
                 push_glyph(&mut p, &self.glyphs.glyph(g.glyph).path, size, dx, dy);
             }
@@ -992,11 +1025,10 @@ impl Emit<'_> {
         id
     }
 
-    /// A run of text of one colour: `lines` (each with the index of its
-    /// first character) from whole-pixel x, first baseline at `baseline`
-    /// rounded to whole pixels. Key parts are `base` plus a glyph, line or
-    /// no index, by granularity.
-    #[allow(clippy::too_many_arguments)]
+    /// A run of text in `paint`: `lines` (each with the index of its first
+    /// character) from whole-pixel x, first baseline at `baseline` rounded
+    /// to whole pixels. Key parts are `base` plus a glyph, line or no
+    /// index, by granularity.
     fn text(
         &mut self,
         base: &[u64],
@@ -1004,10 +1036,9 @@ impl Emit<'_> {
         style: TextStyle,
         x: i32,
         baseline: f64,
-        color: Color,
-        clip: Rect,
-        group: u32,
+        paint: Paint,
     ) {
+        let clip = paint.clip;
         let y0 = baseline.round() as i32;
         let lh = style.line_height;
         let size = f64::from(style.size);
@@ -1027,16 +1058,7 @@ impl Emit<'_> {
                     let (placed, _) = layout(self.glyphs, line, size, 0);
                     for g in placed {
                         let id = self.glyph_fill(g.glyph, style.size, g.phase);
-                        self.push(
-                            sub(start + g.char_index),
-                            id,
-                            x + g.x,
-                            y,
-                            color,
-                            255,
-                            clip,
-                            group,
-                        );
+                        self.push_fill(sub(start + g.char_index), id, x + g.x, y, paint);
                     }
                 }
             }
@@ -1047,7 +1069,7 @@ impl Emit<'_> {
                         continue;
                     }
                     let id = self.line_fill(line, style);
-                    self.push(sub(l), id, x, y, color, 255, clip, group);
+                    self.push_fill(sub(l), id, x, y, paint);
                 }
             }
             Granularity::Paragraph => {
@@ -1056,33 +1078,20 @@ impl Emit<'_> {
                     return;
                 }
                 let id = self.paragraph_fill(lines, style);
-                self.push(sub(0), id, x, y0, color, 255, clip, group);
+                self.push_fill(sub(0), id, x, y0, paint);
             }
         }
     }
 
     /// One line of text.
-    #[allow(clippy::too_many_arguments)]
-    fn label(
-        &mut self,
-        base: &[u64],
-        text: &str,
-        size: u32,
-        x: i32,
-        baseline: f64,
-        color: Color,
-        clip: Rect,
-        group: u32,
-    ) {
+    fn label(&mut self, base: &[u64], text: &str, size: u32, x: i32, baseline: f64, paint: Paint) {
         self.text(
             base,
             &[(0, text.to_string())],
             TextStyle::single(size),
             x,
             baseline,
-            color,
-            clip,
-            group,
+            paint,
         );
     }
 }
@@ -1186,362 +1195,31 @@ impl MultiApp {
             keys: Vec::new(),
             seen: HashSet::new(),
         };
-        let surface = e.surface;
 
-        // Wallpaper.
-        for (i, b) in model.wallpaper.iter().enumerate() {
-            let p = blob(&b.radii);
-            e.shape(
-                key(&[K_WALLPAPER, i as u64]),
-                &p,
-                b.cx.round(),
-                b.cy.round(),
-                b.color,
-                surface,
-                0,
-            );
-        }
-
-        // Launcher.
-        let g = e.group(255);
-        for (i, icon) in model.launcher.iter().enumerate() {
-            emit_icon(&mut e, &[K_LAUNCHER, i as u64], icon, surface, g);
-        }
-
-        // Windows.
+        emit_wallpaper(&mut e, &model.wallpaper);
+        emit_launcher(&mut e, &model.launcher);
         for (wi, win) in model.windows.iter().enumerate() {
             let g = e.group(win.opacity);
-            let wk = |parts: &[u64]| {
-                let mut k = vec![K_WINDOW, wi as u64];
-                k.extend_from_slice(parts);
-                k
-            };
-            let (wrect, content) = (win.rect(), win.content());
-            let (x, y) = (f64::from(win.x), f64::from(win.y));
-            e.shape(
-                key(&wk(&[0])),
-                &solid_rect(f64::from(win.w), f64::from(win.h)),
-                x,
-                y,
-                PAPER,
-                wrect,
-                g,
-            );
-            e.shape(
-                key(&wk(&[1])),
-                &solid_rect(f64::from(win.w), f64::from(TITLE_H)),
-                x,
-                y,
-                BAR,
-                wrect,
-                g,
-            );
-            for (b, &normal) in PALETTE[..3].iter().enumerate() {
-                let color = if win.highlight == Some(b) && win.kind == WindowKind::Document {
-                    HIGHLIGHT
-                } else {
-                    normal
-                };
-                let bx = x + 10.0 + 18.0 * b as f64;
-                e.shape(
-                    key(&wk(&[2, b as u64])),
-                    &circle(6.0),
-                    bx,
-                    y + 8.0,
-                    color,
-                    wrect,
-                    g,
-                );
-            }
-            let title_w = self.glyphs.width(&win.title, 13.0);
-            let tx = win.x + ((f64::from(win.w) - title_w) / 2.0).round() as i32;
-            e.label(&wk(&[3]), &win.title, 13, tx, y + 19.0, INK, wrect, g);
-
-            let top = f64::from(content.y0) - win.scroll;
+            emit_window_chrome(&mut e, wi, win, g);
+            // The cursor's state, in the focused window only.
+            let cursor = (model.focus == Some(wi)).then_some(model.cursor_on);
             match win.kind {
                 WindowKind::Document => {
                     let (paras, _) = docs[wi].as_ref().expect("document layout");
-                    for (pi, para) in paras.iter().enumerate() {
-                        let baseline = top + f64::from(para.top + para.style.ascent());
-                        e.text(
-                            &wk(&[10, pi as u64]),
-                            &para.lines,
-                            para.style,
-                            win.x + MARGIN,
-                            baseline,
-                            INK,
-                            content,
-                            g,
-                        );
-                    }
-                    if model.focus == Some(wi) {
-                        let para = &paras[win.typing_para];
-                        let (_, last) = para.lines.last().expect("a line");
-                        let (_, pen) = layout(&self.glyphs, last, f64::from(para.style.size), 0);
-                        let baseline = (top + f64::from(para.top + para.style.ascent())).round()
-                            as i32
-                            + (para.lines.len() as i32 - 1) * para.style.line_height;
-                        emit_cursor(
-                            &mut e,
-                            &wk(&[50]),
-                            win.x + MARGIN + pen.round() as i32,
-                            baseline,
-                            para.style.size,
-                            model.cursor_on,
-                            content,
-                            g,
-                        );
-                    }
+                    emit_document(&mut e, wi, win, paras, cursor, g);
                 }
-                WindowKind::List => {
-                    for (ri, row) in win.rows.iter().enumerate() {
-                        let ry = top + f64::from(ri as i32 * ROW_H);
-                        if ry + f64::from(ROW_H) < f64::from(content.y0)
-                            || ry > f64::from(content.y1)
-                        {
-                            continue;
-                        }
-                        let rk = |part: u64| wk(&[20, ri as u64, part]);
-                        let bg = if win.highlight == Some(ri) {
-                            HIGHLIGHT
-                        } else {
-                            PAPER
-                        };
-                        e.shape(
-                            key(&rk(0)),
-                            &solid_rect(f64::from(win.w), f64::from(ROW_H)),
-                            x,
-                            ry,
-                            bg,
-                            content,
-                            g,
-                        );
-                        e.shape(
-                            key(&rk(1)),
-                            &circle(18.0),
-                            x + 14.0,
-                            ry + 10.0,
-                            row.color,
-                            content,
-                            g,
-                        );
-                        e.shape(
-                            key(&rk(2)),
-                            &symbol(row.symbol, 36.0),
-                            x + 14.0,
-                            ry + 10.0,
-                            Color::WHITE,
-                            content,
-                            g,
-                        );
-                        e.label(
-                            &rk(3),
-                            &row.primary,
-                            15,
-                            win.x + 64,
-                            ry + 24.0,
-                            INK,
-                            content,
-                            g,
-                        );
-                        e.label(
-                            &rk(4),
-                            &row.secondary,
-                            12,
-                            win.x + 64,
-                            ry + 44.0,
-                            GREY,
-                            content,
-                            g,
-                        );
-                        e.shape(
-                            key(&rk(5)),
-                            &solid_rect(f64::from(win.w - 64), 1.0),
-                            x + 64.0,
-                            ry + f64::from(ROW_H - 1),
-                            RULE,
-                            content,
-                            g,
-                        );
-                    }
-                }
-                WindowKind::Form => {
-                    let fw = f64::from(win.w - 2 * MARGIN);
-                    for (fi, (label, value)) in win.fields.iter().enumerate() {
-                        let fy = top + f64::from(MARGIN + fi as i32 * FIELD_H);
-                        let fk = |part: u64| wk(&[30, fi as u64, part]);
-                        e.label(
-                            &fk(0),
-                            label,
-                            12,
-                            win.x + MARGIN,
-                            fy + 12.0,
-                            GREY,
-                            content,
-                            g,
-                        );
-                        e.shape(
-                            key(&fk(1)),
-                            &rounded_ring(fw, 32.0, 6.0, 1.0),
-                            x + f64::from(MARGIN),
-                            fy + 18.0,
-                            RULE,
-                            content,
-                            g,
-                        );
-                        e.label(
-                            &fk(2),
-                            value,
-                            14,
-                            win.x + MARGIN + 8,
-                            fy + 39.0,
-                            INK,
-                            content,
-                            g,
-                        );
-                        if model.focus == Some(wi) && fi == 0 {
-                            let (_, pen) = layout(&self.glyphs, value, 14.0, 0);
-                            let baseline = (fy + 39.0).round() as i32;
-                            emit_cursor(
-                                &mut e,
-                                &wk(&[50]),
-                                win.x + MARGIN + 8 + pen.round() as i32,
-                                baseline,
-                                14,
-                                model.cursor_on,
-                                content,
-                                g,
-                            );
-                        }
-                    }
-                    let by = top + f64::from(MARGIN + win.fields.len() as i32 * FIELD_H + 8);
-                    let mut bx = f64::from(win.x + MARGIN);
-                    for (bi, text) in win.buttons.iter().enumerate() {
-                        let tw = self.glyphs.width(text, 14.0).round();
-                        let bw = tw + 32.0;
-                        let color = if win.highlight == Some(bi) {
-                            HIGHLIGHT
-                        } else {
-                            win.accent
-                        };
-                        e.shape(
-                            key(&wk(&[40, bi as u64, 0])),
-                            &rounded_rect(bw, 32.0, 8.0),
-                            bx,
-                            by,
-                            color,
-                            content,
-                            g,
-                        );
-                        e.label(
-                            &wk(&[40, bi as u64, 1]),
-                            text,
-                            14,
-                            bx as i32 + 16,
-                            by + 21.0,
-                            Color::WHITE,
-                            content,
-                            g,
-                        );
-                        bx += bw + 12.0;
-                    }
-                }
+                WindowKind::List => emit_list(&mut e, wi, win, g),
+                WindowKind::Form => emit_form(&mut e, wi, win, cursor, g),
             }
         }
-
-        // System UI.
-        let g = e.group(255);
-        let sw = f64::from(size.width);
-        let status = premultiply([0, 0, 0, 150]);
-        e.shape(
-            key(&[K_SYSTEM, 0]),
-            &solid_rect(sw, 28.0),
-            0.0,
-            0.0,
-            status,
-            surface,
-            g,
-        );
-        let clock = format!("{}:{:02}", model.clock / 60 % 24, model.clock % 60);
-        let cw = self.glyphs.width(&clock, 13.0);
-        let cx = ((sw - cw) / 2.0).round() as i32;
-        e.label(
-            &[K_SYSTEM, 1],
-            &clock,
-            13,
-            cx,
-            19.0,
-            Color::WHITE,
-            surface,
-            g,
-        );
-        for b in 0..4 {
-            let h = 4.0 + 3.0 * b as f64;
-            e.shape(
-                key(&[K_SYSTEM, 2, b]),
-                &solid_rect(3.0, h),
-                sw - 120.0 + 5.0 * b as f64,
-                20.0 - h,
-                Color::WHITE,
-                surface,
-                g,
-            );
-        }
-        let mut wifi = Path::new();
-        wifi.move_to(8.0, 14.0).line_to(0.0, 5.0);
-        wifi.quad_to(Point::new(8.0, -2.0), Point::new(16.0, 5.0));
-        wifi.close();
-        e.shape(
-            key(&[K_SYSTEM, 3]),
-            &wifi,
-            sw - 90.0,
-            6.0,
-            Color::WHITE,
-            surface,
-            g,
-        );
-        e.shape(
-            key(&[K_SYSTEM, 4]),
-            &rounded_ring(24.0, 12.0, 3.0, 1.5),
-            sw - 60.0,
-            8.0,
-            Color::WHITE,
-            surface,
-            g,
-        );
-        e.shape(
-            key(&[K_SYSTEM, 5]),
-            &solid_rect(15.0, 7.0),
-            sw - 57.0,
-            10.5,
-            Color::WHITE,
-            surface,
-            g,
-        );
-        if let (Some(first), Some(last)) = (model.dock.first(), model.dock.last()) {
-            let (x0, x1) = (first.x - 8, last.x + last.size + 8);
-            let plate = rounded_rect(f64::from(x1 - x0), 64.0, 16.0);
-            let y0 = f64::from(first.y - 8);
-            e.shape(
-                key(&[K_SYSTEM, 6]),
-                &plate,
-                f64::from(x0),
-                y0,
-                premultiply([255, 255, 255, 90]),
-                surface,
-                g,
-            );
-        }
-        for (i, icon) in model.dock.iter().enumerate() {
-            emit_icon(&mut e, &[K_SYSTEM, 7, i as u64], icon, surface, g);
-        }
+        emit_system_ui(&mut e, &model);
 
         let mut frame = e.frame;
         let keys = e.keys;
         let used = frame.used_fills();
         let fills = used
             .iter()
-            .map(|id| (*id, self.table.fills[id].clone()))
+            .map(|id| (*id, Arc::clone(&self.table.fills[id])))
             .collect();
         frame.damage = vec![Rect::of_surface(size)];
         (SceneDesc { fills, frame }, keys)
@@ -1635,8 +1313,7 @@ impl MultiApp {
     pub fn record(&mut self, phases: &[Phase]) -> Recording {
         let (initial, k0) = self.scene();
         let mut keys = vec![k0];
-        let mut steps = Vec::new();
-        let mut prev = initial.clone();
+        let mut steps: Vec<Step> = Vec::new();
         for phase in phases {
             let start = self.model.clone();
             let kind = phase
@@ -1648,14 +1325,9 @@ impl MultiApp {
                     self.apply(it, &start, i, phase.frames);
                 }
                 let (mut scene, k) = self.scene();
-                let damage = keyed_damage(&prev, keys.last().expect("keys"), &scene, &k);
-                scene.frame.damage = damage.clone();
-                steps.push(Step {
-                    kind,
-                    scene: scene.clone(),
-                    damage,
-                });
-                prev = scene;
+                let prev = steps.last().map_or(&initial, |s| &s.scene);
+                scene.frame.damage = keyed_damage(prev, keys.last().expect("keys"), &scene, &k);
+                steps.push(Step { kind, scene });
                 keys.push(k);
             }
         }
@@ -1672,6 +1344,347 @@ impl MultiApp {
     }
 }
 
+/// The wallpaper's blobs, in the root group.
+fn emit_wallpaper(e: &mut Emit<'_>, wallpaper: &[Blob]) {
+    let surface = e.surface;
+    for (i, b) in wallpaper.iter().enumerate() {
+        let p = blob(&b.radii);
+        let paint = Paint {
+            color: b.color,
+            clip: surface,
+            group: 0,
+        };
+        e.shape(
+            key(&[K_WALLPAPER, i as u64]),
+            &p,
+            b.cx.round(),
+            b.cy.round(),
+            paint,
+        );
+    }
+}
+
+/// The launcher's icons, in a group of their own.
+fn emit_launcher(e: &mut Emit<'_>, launcher: &[Icon]) {
+    let g = e.group(255);
+    let surface = e.surface;
+    for (i, icon) in launcher.iter().enumerate() {
+        emit_icon(e, &[K_LAUNCHER, i as u64], icon, surface, g);
+    }
+}
+
+/// A window's background, title bar, title-bar buttons and title, in
+/// group `g`.
+fn emit_window_chrome(e: &mut Emit<'_>, wi: usize, win: &Window, g: u32) {
+    let wk = |parts: &[u64]| window_parts(wi, parts);
+    let (x, y) = (f64::from(win.x), f64::from(win.y));
+    let paint = Paint {
+        color: PAPER,
+        clip: win.rect(),
+        group: g,
+    };
+    e.shape(
+        key(&wk(&[KW_BACKGROUND])),
+        &solid_rect(f64::from(win.w), f64::from(win.h)),
+        x,
+        y,
+        paint,
+    );
+    e.shape(
+        key(&wk(&[KW_TITLE_BAR])),
+        &solid_rect(f64::from(win.w), f64::from(TITLE_H)),
+        x,
+        y,
+        paint.color(BAR),
+    );
+    for (b, &normal) in PALETTE[..3].iter().enumerate() {
+        let color = if win.highlight == Some(b) && win.kind == WindowKind::Document {
+            HIGHLIGHT
+        } else {
+            normal
+        };
+        let bx = x + 10.0 + 18.0 * b as f64;
+        e.shape(
+            key(&wk(&[KW_TITLE_BUTTON, b as u64])),
+            &circle(6.0),
+            bx,
+            y + 8.0,
+            paint.color(color),
+        );
+    }
+    let title_w = e.glyphs.width(&win.title, 13.0);
+    let tx = win.x + ((f64::from(win.w) - title_w) / 2.0).round() as i32;
+    e.label(
+        &wk(&[KW_TITLE]),
+        &win.title,
+        13,
+        tx,
+        y + 19.0,
+        paint.color(INK),
+    );
+}
+
+/// The top of a window's content in surface pixels after scrolling.
+fn content_top(win: &Window) -> f64 {
+    f64::from(win.content().y0) - win.scroll
+}
+
+/// A document window's paragraphs and, if `cursor` is set, the text
+/// cursor (shown when `cursor` is `Some(true)`) at the end of the typing
+/// paragraph, in group `g`.
+fn emit_document(
+    e: &mut Emit<'_>,
+    wi: usize,
+    win: &Window,
+    paras: &[ParaLayout],
+    cursor: Option<bool>,
+    g: u32,
+) {
+    let top = content_top(win);
+    let ink = Paint {
+        color: INK,
+        clip: win.content(),
+        group: g,
+    };
+    for (pi, para) in paras.iter().enumerate() {
+        let baseline = top + f64::from(para.top + para.style.ascent());
+        e.text(
+            &window_parts(wi, &[KW_PARAGRAPH, pi as u64]),
+            &para.lines,
+            para.style,
+            win.x + MARGIN,
+            baseline,
+            ink,
+        );
+    }
+    if let Some(on) = cursor {
+        let para = &paras[win.typing_para];
+        let (_, last) = para.lines.last().expect("a line");
+        let (_, pen) = layout(e.glyphs, last, f64::from(para.style.size), 0);
+        let baseline = (top + f64::from(para.top + para.style.ascent())).round() as i32
+            + (para.lines.len() as i32 - 1) * para.style.line_height;
+        emit_cursor(
+            e,
+            &window_parts(wi, &[KW_CURSOR]),
+            win.x + MARGIN + pen.round() as i32,
+            baseline,
+            para.style.size,
+            on,
+            ink,
+        );
+    }
+}
+
+/// A list window's visible rows, in group `g`.
+fn emit_list(e: &mut Emit<'_>, wi: usize, win: &Window, g: u32) {
+    let content = win.content();
+    let top = content_top(win);
+    let x = f64::from(win.x);
+    let paint = Paint {
+        color: PAPER,
+        clip: content,
+        group: g,
+    };
+    for (ri, row) in win.rows.iter().enumerate() {
+        let ry = top + f64::from(ri as i32 * ROW_H);
+        if ry + f64::from(ROW_H) < f64::from(content.y0) || ry > f64::from(content.y1) {
+            continue;
+        }
+        let rk = |part: u64| window_parts(wi, &[KW_ROW, ri as u64, part]);
+        let bg = if win.highlight == Some(ri) {
+            HIGHLIGHT
+        } else {
+            PAPER
+        };
+        e.shape(
+            key(&rk(0)),
+            &solid_rect(f64::from(win.w), f64::from(ROW_H)),
+            x,
+            ry,
+            paint.color(bg),
+        );
+        e.shape(
+            key(&rk(1)),
+            &circle(18.0),
+            x + 14.0,
+            ry + 10.0,
+            paint.color(row.color),
+        );
+        e.shape(
+            key(&rk(2)),
+            &symbol(row.symbol, 36.0),
+            x + 14.0,
+            ry + 10.0,
+            paint.color(Color::WHITE),
+        );
+        e.label(
+            &rk(3),
+            &row.primary,
+            15,
+            win.x + 64,
+            ry + 24.0,
+            paint.color(INK),
+        );
+        e.label(
+            &rk(4),
+            &row.secondary,
+            12,
+            win.x + 64,
+            ry + 44.0,
+            paint.color(GREY),
+        );
+        e.shape(
+            key(&rk(5)),
+            &solid_rect(f64::from(win.w - 64), 1.0),
+            x + 64.0,
+            ry + f64::from(ROW_H - 1),
+            paint.color(RULE),
+        );
+    }
+}
+
+/// A form window's fields and buttons and, if `cursor` is set, the text
+/// cursor at the end of the first field, in group `g`.
+fn emit_form(e: &mut Emit<'_>, wi: usize, win: &Window, cursor: Option<bool>, g: u32) {
+    let top = content_top(win);
+    let x = f64::from(win.x);
+    let paint = Paint {
+        color: INK,
+        clip: win.content(),
+        group: g,
+    };
+    let fw = f64::from(win.w - 2 * MARGIN);
+    for (fi, (label, value)) in win.fields.iter().enumerate() {
+        let fy = top + f64::from(MARGIN + fi as i32 * FIELD_H);
+        let fk = |part: u64| window_parts(wi, &[KW_FIELD, fi as u64, part]);
+        e.label(
+            &fk(0),
+            label,
+            12,
+            win.x + MARGIN,
+            fy + 12.0,
+            paint.color(GREY),
+        );
+        e.shape(
+            key(&fk(1)),
+            &rounded_ring(fw, 32.0, 6.0, 1.0),
+            x + f64::from(MARGIN),
+            fy + 18.0,
+            paint.color(RULE),
+        );
+        e.label(&fk(2), value, 14, win.x + MARGIN + 8, fy + 39.0, paint);
+        if let (Some(on), 0) = (cursor, fi) {
+            let (_, pen) = layout(e.glyphs, value, 14.0, 0);
+            let baseline = (fy + 39.0).round() as i32;
+            emit_cursor(
+                e,
+                &window_parts(wi, &[KW_CURSOR]),
+                win.x + MARGIN + 8 + pen.round() as i32,
+                baseline,
+                14,
+                on,
+                paint,
+            );
+        }
+    }
+    let by = top + f64::from(MARGIN + win.fields.len() as i32 * FIELD_H + 8);
+    let mut bx = f64::from(win.x + MARGIN);
+    for (bi, text) in win.buttons.iter().enumerate() {
+        let tw = e.glyphs.width(text, 14.0).round();
+        let bw = tw + 32.0;
+        let color = if win.highlight == Some(bi) {
+            HIGHLIGHT
+        } else {
+            win.accent
+        };
+        e.shape(
+            key(&window_parts(wi, &[KW_FORM_BUTTON, bi as u64, 0])),
+            &rounded_rect(bw, 32.0, 8.0),
+            bx,
+            by,
+            paint.color(color),
+        );
+        e.label(
+            &window_parts(wi, &[KW_FORM_BUTTON, bi as u64, 1]),
+            text,
+            14,
+            bx as i32 + 16,
+            by + 21.0,
+            paint.color(Color::WHITE),
+        );
+        bx += bw + 12.0;
+    }
+}
+
+/// The status bar (clock, signal, wireless and battery) and the dock, in
+/// a group of their own.
+fn emit_system_ui(e: &mut Emit<'_>, model: &Model) {
+    let g = e.group(255);
+    let sw = f64::from(e.frame.size.width);
+    let white = Paint {
+        color: Color::WHITE,
+        clip: e.surface,
+        group: g,
+    };
+    let status = premultiply([0, 0, 0, 150]);
+    e.shape(
+        key(&[K_SYSTEM, KS_STATUS_BAR]),
+        &solid_rect(sw, 28.0),
+        0.0,
+        0.0,
+        white.color(status),
+    );
+    let clock = format!("{}:{:02}", model.clock / 60 % 24, model.clock % 60);
+    let cw = e.glyphs.width(&clock, 13.0);
+    let cx = ((sw - cw) / 2.0).round() as i32;
+    e.label(&[K_SYSTEM, KS_CLOCK], &clock, 13, cx, 19.0, white);
+    for b in 0..4 {
+        let h = 4.0 + 3.0 * b as f64;
+        e.shape(
+            key(&[K_SYSTEM, KS_SIGNAL, b]),
+            &solid_rect(3.0, h),
+            sw - 120.0 + 5.0 * b as f64,
+            20.0 - h,
+            white,
+        );
+    }
+    let mut wifi = Path::new();
+    wifi.move_to(8.0, 14.0).line_to(0.0, 5.0);
+    wifi.quad_to(Point::new(8.0, -2.0), Point::new(16.0, 5.0));
+    wifi.close();
+    e.shape(key(&[K_SYSTEM, KS_WIRELESS]), &wifi, sw - 90.0, 6.0, white);
+    e.shape(
+        key(&[K_SYSTEM, KS_BATTERY]),
+        &rounded_ring(24.0, 12.0, 3.0, 1.5),
+        sw - 60.0,
+        8.0,
+        white,
+    );
+    e.shape(
+        key(&[K_SYSTEM, KS_BATTERY_LEVEL]),
+        &solid_rect(15.0, 7.0),
+        sw - 57.0,
+        10.5,
+        white,
+    );
+    if let (Some(first), Some(last)) = (model.dock.first(), model.dock.last()) {
+        let (x0, x1) = (first.x - 8, last.x + last.size + 8);
+        let plate = rounded_rect(f64::from(x1 - x0), 64.0, 16.0);
+        let y0 = f64::from(first.y - 8);
+        e.shape(
+            key(&[K_SYSTEM, KS_DOCK]),
+            &plate,
+            f64::from(x0),
+            y0,
+            white.color(premultiply([255, 255, 255, 90])),
+        );
+    }
+    let surface = e.surface;
+    for (i, icon) in model.dock.iter().enumerate() {
+        emit_icon(e, &[K_SYSTEM, KS_DOCK_ICON, i as u64], icon, surface, g);
+    }
+}
+
 fn emit_icon(e: &mut Emit<'_>, base: &[u64], icon: &Icon, clip: Rect, group: u32) {
     let s = f64::from(icon.size);
     let (x, y) = (f64::from(icon.x), f64::from(icon.y));
@@ -1680,23 +1693,18 @@ fn emit_icon(e: &mut Emit<'_>, base: &[u64], icon: &Icon, clip: Rect, group: u32
         v.push(part);
         v
     };
-    e.shape(
-        key(&k(0)),
-        &rounded_rect(s, s, s * 0.22),
-        x,
-        y,
-        icon.color,
+    let paint = Paint {
+        color: icon.color,
         clip,
         group,
-    );
+    };
+    e.shape(key(&k(0)), &rounded_rect(s, s, s * 0.22), x, y, paint);
     e.shape(
         key(&k(1)),
         &symbol(icon.symbol, s),
         x,
         y,
-        Color::new(245, 245, 245, 255),
-        clip,
-        group,
+        paint.color(Color::new(245, 245, 245, 255)),
     );
     if let Some(label) = &icon.label {
         let w = e.glyphs.width(label, 12.0);
@@ -1707,14 +1715,12 @@ fn emit_icon(e: &mut Emit<'_>, base: &[u64], icon: &Icon, clip: Rect, group: u32
             12,
             lx,
             y + s + 16.0,
-            Color::WHITE,
-            clip,
-            group,
+            paint.color(Color::WHITE),
         );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The text cursor in `paint`, with opacity 255 when `on` and 0 when not.
 fn emit_cursor(
     e: &mut Emit<'_>,
     base: &[u64],
@@ -1722,20 +1728,21 @@ fn emit_cursor(
     baseline: i32,
     size: u32,
     on: bool,
-    clip: Rect,
-    group: u32,
+    paint: Paint,
 ) {
     let h = f64::from(size) * 1.15;
     let id = e.table.intern(solid_rect(2.0, h.round()), FillRole::Shape);
     let top = baseline - (f64::from(size) * 0.9).round() as i32;
     e.push(
         key(base),
-        id,
-        x,
-        top,
-        INK,
-        if on { 255 } else { 0 },
-        clip,
-        group,
+        InstanceDesc {
+            fill: id,
+            dx: x,
+            dy: top,
+            color: paint.color,
+            opacity: if on { 255 } else { 0 },
+            clip: paint.clip,
+            group: paint.group,
+        },
     );
 }

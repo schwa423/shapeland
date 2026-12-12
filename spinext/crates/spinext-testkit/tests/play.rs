@@ -4,6 +4,7 @@
 //! `play` against a fake renderer that only records calls.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use spinext_core::{
     Error, Fill, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
@@ -177,9 +178,14 @@ fn damage_matches_the_mode() {
         assert_eq!(r.renders.len(), seq.frame_count());
         assert_eq!(r.renders[0].0, whole);
         for (k, step) in seq.steps.iter().enumerate() {
-            assert_eq!(r.renders[k + 1].0, step.damage, "{reuse:?} frame {}", k + 1);
+            assert_eq!(
+                r.renders[k + 1].0,
+                step.scene.frame.damage,
+                "{reuse:?} frame {}",
+                k + 1
+            );
         }
-        assert!(seq.steps.iter().any(|s| s.damage != whole));
+        assert!(seq.steps.iter().any(|s| s.scene.frame.damage != whole));
 
         let mut r = Recorder::default();
         play(
@@ -236,10 +242,10 @@ fn changed_fill_content_is_refused() {
     // Give a fill that frame 0 uses new content in frame 1, under the
     // same id.
     let first = seq.initial.frame.instances[0];
-    let mut fill = seq.initial.fills[&first.fill].clone();
+    let mut fill = (*seq.initial.fills[&first.fill]).clone();
     fill.path.move_to(1.0, 1.0);
     let next = &mut seq.steps[0].scene;
-    next.fills.insert(first.fill, fill);
+    next.fills.insert(first.fill, Arc::new(fill));
     next.frame
         .instances
         .push(spinext_testkit::scene::InstanceDesc { group: 0, ..first });
@@ -286,7 +292,6 @@ fn retain_keeps_a_fill_across_frames_that_do_not_use_it() {
     let step = |scene: &SceneDesc| Step {
         kind: StepKind::ReplaceFill,
         scene: scene.clone(),
-        damage: vec![Rect::of_surface(SIZE)],
     };
     let seq = Sequence {
         initial: a.clone(),

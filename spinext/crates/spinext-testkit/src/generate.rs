@@ -20,13 +20,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use spinext_core::{
     Color, Fill, FillRule, Group, Path, PathCommand, Point, Rect, SurfaceSize, Transform,
 };
 
-use crate::conformance::Rng;
-use crate::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc, instance_bounds, intersect};
+use crate::rng::Rng;
+use crate::scene::{
+    FillId, FrameDesc, InstanceDesc, SceneDesc, fill_bounds, instance_bounds, intersect, map_points,
+};
 
 /// The deepest group nesting R7 allows.
 const MAX_DEPTH: usize = spinext_core::limits::MAX_GROUP_DEPTH;
@@ -35,16 +38,6 @@ const MAX_DEPTH: usize = spinext_core::limits::MAX_GROUP_DEPTH;
 const MAX_SEQUENCE_INSTANCES: usize = 24;
 
 // ------------------------------------------------------------------ numbers
-
-/// A float in [0, 1).
-fn unit(rng: &mut Rng) -> f64 {
-    (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64
-}
-
-/// A float in [lo, hi).
-fn uniform(rng: &mut Rng, lo: f64, hi: f64) -> f64 {
-    lo + (hi - lo) * unit(rng)
-}
 
 /// True with probability 1/n.
 fn one_in(rng: &mut Rng, n: usize) -> bool {
@@ -94,10 +87,13 @@ impl FillKind {
 }
 
 /// Where [`fill`] puts a shape relative to the surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Placement {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Placement {
+    /// Centred on a random point of the surface.
     Inside,
+    /// Centred on a random point of the surface's edge.
     PartlyOff,
+    /// Beside the surface: [`fill_bounds`] does not meet it.
     WhollyOff,
 }
 
@@ -106,23 +102,23 @@ enum Placement {
 fn transform(rng: &mut Rng) -> Transform {
     match rng.below(8) {
         0 => Transform::IDENTITY,
-        1 => Transform::scale(uniform(rng, 0.25, 3.0)),
-        2 => Transform::new(uniform(rng, 0.25, 3.0), 0.0, 0.0, uniform(rng, 0.25, 3.0)),
+        1 => Transform::scale(rng.uniform(0.25, 3.0)),
+        2 => Transform::new(rng.uniform(0.25, 3.0), 0.0, 0.0, rng.uniform(0.25, 3.0)),
         3 => {
-            let a = uniform(rng, 0.0, std::f64::consts::TAU);
-            let s = uniform(rng, 0.5, 2.0);
+            let a = rng.uniform(0.0, std::f64::consts::TAU);
+            let s = rng.uniform(0.5, 2.0);
             Transform::new(s * a.cos(), -s * a.sin(), s * a.sin(), s * a.cos())
         }
-        4 => Transform::new(1.0, uniform(rng, -1.5, 1.5), uniform(rng, -0.5, 0.5), 1.0),
-        5 => Transform::new(-uniform(rng, 0.5, 2.0), 0.0, 0.0, uniform(rng, 0.5, 2.0)),
+        4 => Transform::new(1.0, rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), 1.0),
+        5 => Transform::new(-rng.uniform(0.5, 2.0), 0.0, 0.0, rng.uniform(0.5, 2.0)),
         6 => {
             let mut m;
             loop {
                 m = Transform::new(
-                    uniform(rng, -2.0, 2.0),
-                    uniform(rng, -2.0, 2.0),
-                    uniform(rng, -2.0, 2.0),
-                    uniform(rng, -2.0, 2.0),
+                    rng.uniform(-2.0, 2.0),
+                    rng.uniform(-2.0, 2.0),
+                    rng.uniform(-2.0, 2.0),
+                    rng.uniform(-2.0, 2.0),
                 );
                 if determinant(m).abs() > 0.1 {
                     break m;
@@ -133,13 +129,21 @@ fn transform(rng: &mut Rng) -> Transform {
             if one_in(rng, 4) {
                 Transform::new(0.0, 0.0, 0.0, 0.0)
             } else {
-                let (a, b) = (uniform(rng, -2.0, 2.0), uniform(rng, -2.0, 2.0));
-                let k = uniform(rng, -1.5, 1.5);
+                let (a, b) = (rng.uniform(-2.0, 2.0), rng.uniform(-2.0, 2.0));
+                let k = rng.uniform(-1.5, 1.5);
                 Transform::new(a, b, k * a, k * b)
             }
         }
     }
 }
+
+/// Below this |determinant| a transform counts as singular: [`units_for`]
+/// and [`translated_fill`] do not invert it. [`transform`]'s singular
+/// transforms (zero, or rank one) have determinants of 0 up to rounding,
+/// a few times 10⁻¹⁵ at most, and its invertible ones have determinants
+/// of at least 1/16, so any threshold between the two separates them;
+/// this one leaves a wide margin on both sides.
+const SINGULAR_DETERMINANT: f64 = 1e-9;
 
 fn determinant(m: Transform) -> f64 {
     m.m00 * m.m11 - m.m01 * m.m10
@@ -158,7 +162,7 @@ fn norm(m: Transform) -> f64 {
 /// farther from the origin than (cx, cy) along either axis.
 fn units_for(m: Transform, cx: f64, cy: f64) -> (f64, f64) {
     let det = determinant(m);
-    if det.abs() < 1e-9 {
+    if det.abs() < SINGULAR_DETERMINANT {
         let s = 2.0 * norm(m).max(1.0);
         (cx / s, cy / s)
     } else {
@@ -171,7 +175,7 @@ fn units_for(m: Transform, cx: f64, cy: f64) -> (f64, f64) {
 
 /// `n` points on a circle of radius `r` around `c`, from a random angle.
 fn circle(rng: &mut Rng, n: usize, r: f64, c: (f64, f64)) -> Vec<Point> {
-    let a0 = uniform(rng, 0.0, std::f64::consts::TAU);
+    let a0 = rng.uniform(0.0, std::f64::consts::TAU);
     (0..n)
         .map(|i| {
             let a = a0 + std::f64::consts::TAU * i as f64 / n as f64;
@@ -212,7 +216,7 @@ fn subpath(rng: &mut Rng, kind: FillKind, r: f64, c: (f64, f64), path: &mut Path
             path.commands.push(PathCommand::MoveTo(points[0]));
             for i in 0..n {
                 let (a, b) = (points[i], points[(i + 1) % n]);
-                let bulge = uniform(rng, -1.0, 1.5);
+                let bulge = rng.uniform(-1.0, 1.5);
                 let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
                 let ctrl = Point::new(mid.x + bulge * (mid.x - c.0), mid.y + bulge * (mid.y - c.1));
                 path.quad_to(ctrl, b);
@@ -229,8 +233,8 @@ fn subpath(rng: &mut Rng, kind: FillKind, r: f64, c: (f64, f64), path: &mut Path
                 let b = points[(i + 1) % points.len()];
                 let mut ctrl = || {
                     Point::new(
-                        c.0 + uniform(rng, -1.5, 1.5) * r,
-                        c.1 + uniform(rng, -1.5, 1.5) * r,
+                        c.0 + rng.uniform(-1.5, 1.5) * r,
+                        c.1 + rng.uniform(-1.5, 1.5) * r,
                     )
                 };
                 let (c1, c2) = (ctrl(), ctrl());
@@ -267,7 +271,7 @@ fn degenerate(rng: &mut Rng, c: (f64, f64)) -> Path {
         }
         4 => {
             // Collinear points along a random direction.
-            let (dx, dy) = (uniform(rng, -3.0, 3.0), uniform(rng, -3.0, 3.0));
+            let (dx, dy) = (rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0));
             path.move_to(c.0, c.1);
             for i in 1..rng.range(2, 5) {
                 let t = i as f64 * if one_in(rng, 3) { -1.0 } else { 1.0 };
@@ -295,9 +299,30 @@ pub fn fill(rng: &mut Rng, size: SurfaceSize) -> Fill {
 
 /// One random fill of the given kind for a surface of `size`.
 pub fn fill_of_kind(rng: &mut Rng, kind: FillKind, size: SurfaceSize) -> Fill {
+    placed_fill(rng, kind, None, size)
+}
+
+/// One random fill of the given kind and placement for a surface of
+/// `size`.
+pub fn fill_with_placement(
+    rng: &mut Rng,
+    kind: FillKind,
+    placement: Placement,
+    size: SurfaceSize,
+) -> Fill {
+    placed_fill(rng, kind, Some(placement), size)
+}
+
+/// One random fill of the given kind; the placement is random if `None`.
+fn placed_fill(
+    rng: &mut Rng,
+    kind: FillKind,
+    placement: Option<Placement>,
+    size: SurfaceSize,
+) -> Fill {
     let (w, h) = (f64::from(size.width), f64::from(size.height));
     let m = match kind {
-        FillKind::Tiny => Transform::scale(uniform(rng, 0.5, 1.5)),
+        FillKind::Tiny => Transform::scale(rng.uniform(0.5, 1.5)),
         _ => transform(rng),
     };
     let rule = if one_in(rng, 2) {
@@ -308,33 +333,39 @@ pub fn fill_of_kind(rng: &mut Rng, kind: FillKind, size: SurfaceSize) -> Fill {
     let scale = norm(m).max(0.25);
     // Size of the shape in pixels, then in path units.
     let r_px = match kind {
-        FillKind::Tiny => uniform(rng, 0.01, 0.2),
-        FillKind::Huge => (uniform(rng, 2.0, 40.0) * w.max(h)).min(2500.0),
-        _ => uniform(rng, 1.0, w.max(h) / 2.0),
+        FillKind::Tiny => rng.uniform(0.01, 0.2),
+        FillKind::Huge => (rng.uniform(2.0, 40.0) * w.max(h)).min(2500.0),
+        _ => rng.uniform(1.0, w.max(h) / 2.0),
     };
     let r = r_px / scale;
-    let placement = match rng.below(6) {
+    let placement = placement.unwrap_or_else(|| match rng.below(6) {
         0 => Placement::PartlyOff,
         1 => Placement::WhollyOff,
         _ => Placement::Inside,
-    };
+    });
+    // A wholly-off shape starts with its centre this far beyond the edge,
+    // which clears most shapes; `clear_of_surface()` moves the rest.
     let reach = 2.0 * r_px;
+    let mut side = 0;
+    let mut margin = 0.0;
     let (cx, cy) = match placement {
-        Placement::Inside => (uniform(rng, 0.0, w), uniform(rng, 0.0, h)),
+        Placement::Inside => (rng.uniform(0.0, w), rng.uniform(0.0, h)),
         Placement::PartlyOff => {
             if one_in(rng, 2) {
-                (pick(rng, &[0.0, w]), uniform(rng, 0.0, h))
+                (pick(rng, &[0.0, w]), rng.uniform(0.0, h))
             } else {
-                (uniform(rng, 0.0, w), pick(rng, &[0.0, h]))
+                (rng.uniform(0.0, w), pick(rng, &[0.0, h]))
             }
         }
         Placement::WhollyOff => {
-            let gap = reach + uniform(rng, 1.0, 50.0);
-            match rng.below(4) {
-                0 => (-gap, uniform(rng, -h, 2.0 * h)),
-                1 => (w + gap, uniform(rng, -h, 2.0 * h)),
-                2 => (uniform(rng, -w, 2.0 * w), -gap),
-                _ => (uniform(rng, -w, 2.0 * w), h + gap),
+            margin = rng.uniform(1.0, 50.0);
+            let gap = reach + margin;
+            side = rng.below(4);
+            match side {
+                0 => (-gap, rng.uniform(-h, 2.0 * h)),
+                1 => (w + gap, rng.uniform(-h, 2.0 * h)),
+                2 => (rng.uniform(-w, 2.0 * w), -gap),
+                _ => (rng.uniform(-w, 2.0 * w), h + gap),
             }
         }
     };
@@ -353,8 +384,8 @@ pub fn fill_of_kind(rng: &mut Rng, kind: FillKind, size: SurfaceSize) -> Fill {
                         FillKind::Cubic,
                     ],
                 );
-                let rs = r * uniform(rng, 0.2, 1.0);
-                let off = (c.0 + uniform(rng, -r, r), c.1 + uniform(rng, -r, r));
+                let rs = r * rng.uniform(0.2, 1.0);
+                let off = (c.0 + rng.uniform(-r, r), c.1 + rng.uniform(-r, r));
                 subpath(rng, sub, rs, off, &mut path);
             }
             if one_in(rng, 3) {
@@ -377,10 +408,38 @@ pub fn fill_of_kind(rng: &mut Rng, kind: FillKind, size: SurfaceSize) -> Fill {
             path
         }
     };
-    Fill {
+    let fill = Fill {
         path,
         rule,
         transform: m,
+    };
+    if placement == Placement::WhollyOff {
+        clear_of_surface(fill, side, margin, size)
+    } else {
+        fill
+    }
+}
+
+/// The fill moved away from the surface across side `side` (0 left, 1
+/// right, 2 top, 3 bottom), if it must be, so that its [`fill_bounds`]
+/// end at least `margin` (≥ 1) pixels beyond that edge. A shape can reach
+/// several times its nominal size from its centre (curve control points,
+/// subpath offsets, rotation), so placing the centre alone is not enough.
+fn clear_of_surface(fill: Fill, side: usize, margin: f64, size: SurfaceSize) -> Fill {
+    let Some(b) = fill_bounds(&fill) else {
+        return fill;
+    };
+    let (w, h) = (f64::from(size.width), f64::from(size.height));
+    let (tx, ty) = match side {
+        0 => ((-margin - f64::from(b.x1)).min(0.0), 0.0),
+        1 => ((w + margin - f64::from(b.x0)).max(0.0), 0.0),
+        2 => (0.0, (-margin - f64::from(b.y1)).min(0.0)),
+        _ => (0.0, (h + margin - f64::from(b.y0)).max(0.0)),
+    };
+    if tx == 0.0 && ty == 0.0 {
+        fill
+    } else {
+        translated_fill(&fill, tx, ty)
     }
 }
 
@@ -547,8 +606,8 @@ pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
 pub fn scene(seed: u64, size: SurfaceSize) -> SceneDesc {
     let mut rng = Rng::new(seed);
     let n = rng.range(1, 8) as usize;
-    let fills: BTreeMap<FillId, Fill> = (0..n)
-        .map(|i| (FillId(i as u32), fill(&mut rng, size)))
+    let fills: BTreeMap<FillId, Arc<Fill>> = (0..n)
+        .map(|i| (FillId(i as u32), Arc::new(fill(&mut rng, size))))
         .collect();
     let ids: Vec<FillId> = fills.keys().copied().collect();
     let frame = frame(&mut rng, size, &ids);
@@ -622,13 +681,13 @@ impl fmt::Display for StepKind {
 pub struct Step {
     /// What the step changed.
     pub kind: StepKind,
-    /// The scene after the step. Its frame's damage equals `damage`.
+    /// The scene after the step. Its frame's damage is the step's
+    /// damage: rectangles covering every pixel whose full-frame value
+    /// (R40) can differ between the scene before the step and this one,
+    /// the before and after bounds ([`instance_bounds`]) of every
+    /// instance the step touched, clipped to the surface. Empty when
+    /// nothing changed.
     pub scene: SceneDesc,
-    /// Rectangles covering every pixel whose full-frame value (R40) can
-    /// differ between the scene before the step and `scene`: the before
-    /// and after bounds ([`instance_bounds`]) of every instance the step
-    /// touched, clipped to the surface. Empty when nothing changed.
-    pub damage: Vec<Rect>,
 }
 
 /// A seeded frame sequence: an initial scene and steps that change it.
@@ -679,37 +738,25 @@ fn members(frame: &FrameDesc, g: u32) -> Vec<usize> {
 /// mapping the path to pixels and using the identity.
 fn translated_fill(fill: &Fill, fx: f64, fy: f64) -> Fill {
     let m = fill.transform;
-    let map: Box<dyn Fn(Point) -> Point> = if determinant(m).abs() > 1e-3 {
+    if determinant(m).abs() >= SINGULAR_DETERMINANT {
         let (ux, uy) = units_for(m, fx, fy);
-        Box::new(move |p: Point| Point::new(p.x + ux, p.y + uy))
+        Fill {
+            path: map_points(&fill.path, |p| Point::new(p.x + ux, p.y + uy)),
+            rule: fill.rule,
+            transform: m,
+        }
     } else {
-        Box::new(move |p: Point| {
+        let path = map_points(&fill.path, |p| {
             Point::new(
                 ((m.m00 * p.x) + (m.m01 * p.y)) + fx,
                 ((m.m10 * p.x) + (m.m11 * p.y)) + fy,
             )
-        })
-    };
-    let commands = fill
-        .path
-        .commands
-        .iter()
-        .map(|cmd| match *cmd {
-            PathCommand::MoveTo(p) => PathCommand::MoveTo(map(p)),
-            PathCommand::LineTo(p) => PathCommand::LineTo(map(p)),
-            PathCommand::QuadTo(c, p) => PathCommand::QuadTo(map(c), map(p)),
-            PathCommand::CubicTo(c1, c2, p) => PathCommand::CubicTo(map(c1), map(c2), map(p)),
-            PathCommand::Close => PathCommand::Close,
-        })
-        .collect();
-    Fill {
-        path: Path { commands },
-        rule: fill.rule,
-        transform: if determinant(m).abs() > 1e-3 {
-            m
-        } else {
-            Transform::IDENTITY
-        },
+        });
+        Fill {
+            path,
+            rule: fill.rule,
+            transform: Transform::IDENTITY,
+        }
     }
 }
 
@@ -727,8 +774,9 @@ fn applicable(scene: &SceneDesc) -> Vec<StepKind> {
         .collect()
 }
 
-/// Applies one random step to `scene`, returning its kind and damage.
-fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> (StepKind, Vec<Rect>) {
+/// Applies one random step to `scene`, setting its frame's damage, and
+/// returns the step's kind.
+fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
     let size = scene.frame.size;
     let mut damage = Damage {
         size,
@@ -737,7 +785,7 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> (StepKind,
     let mut new_fill = |scene: &mut SceneDesc, fill: Fill| {
         let id = FillId(*next_fill);
         *next_fill += 1;
-        scene.fills.insert(id, fill);
+        scene.fills.insert(id, Arc::new(fill));
         id
     };
     let kind = pick(rng, &applicable(scene));
@@ -845,8 +893,8 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> (StepKind,
         StepKind::Nothing => {}
     }
     prune(scene);
-    scene.frame.damage = damage.rects.clone();
-    (kind, damage.rects)
+    scene.frame.damage = damage.rects;
+    kind
 }
 
 /// A seeded sequence of `steps` steps on a surface of `size`, starting
@@ -859,11 +907,10 @@ pub fn sequence(seed: u64, size: SurfaceSize, steps: usize) -> Sequence {
     let mut scene = initial.clone();
     let mut out = Vec::with_capacity(steps);
     for _ in 0..steps {
-        let (kind, damage) = step(&mut rng, &mut scene, &mut next_fill);
+        let kind = step(&mut rng, &mut scene, &mut next_fill);
         out.push(Step {
             kind,
             scene: scene.clone(),
-            damage,
         });
     }
     Sequence {

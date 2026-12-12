@@ -30,9 +30,11 @@ use std::ops::AddAssign;
 
 use spinext_core::{Error, Fill, Rect, TileSize};
 
-use crate::conformance::PrepareFn;
+use crate::PrepareFn;
 use crate::generate::Sequence;
-use crate::scene::{FillId, InstanceDesc, SceneDesc, fill_bounds, intersect, transformed_points};
+use crate::scene::{
+    FillId, InstanceDesc, SceneDesc, bounds_at, fill_bounds, intersect, transformed_points,
+};
 
 /// A stable name for an instance across the frames of a sequence: the
 /// instance with key k in one frame is the same element of the scene as
@@ -89,7 +91,8 @@ impl AddAssign for Tally {
 pub struct FrameStats {
     /// Every instance of the frame.
     pub instances: Tally,
-    /// Same fill, offset, colour, opacity, clip and group opacities.
+    /// Same fill, offset, colour, opacity, clip, group and group
+    /// opacities.
     pub unchanged: Tally,
     /// Same fill at a different whole-pixel offset.
     pub moved_whole: Tally,
@@ -101,8 +104,8 @@ pub struct FrameStats {
     pub new_fill_fractional: Tally,
     /// A new fill for any other reason: its content changed.
     pub new_fill_content: Tally,
-    /// Same fill and offset; only colour, opacity, clip or the opacity of
-    /// a group in its chain changed.
+    /// Same fill and offset; only colour, opacity, clip, group or the
+    /// opacity of a group in its chain changed.
     pub restyled: Tally,
     /// A key the previous frame lacks.
     pub added: Tally,
@@ -189,12 +192,18 @@ pub struct Workload {
 /// Why [`analyze`] failed. Frames are numbered from 0.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkloadError {
-    /// The keys do not match the sequence: a frame count or an instance
-    /// count differs.
+    /// The number of key lists differs from the number of frames.
+    FrameCount {
+        /// Frames in the sequence.
+        expected: usize,
+        /// Key lists given.
+        got: usize,
+    },
+    /// A frame's key list differs in length from its instance count.
     KeyCount {
-        /// The frame, or the number of frames for a frame count mismatch.
+        /// The frame.
         frame: usize,
-        /// Instances (or frames) in the sequence.
+        /// Instances in the frame.
         expected: usize,
         /// Keys given.
         got: usize,
@@ -225,6 +234,9 @@ pub enum WorkloadError {
 impl fmt::Display for WorkloadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FrameCount { expected, got } => {
+                write!(f, "{expected} frames but {got} key lists")
+            }
             Self::KeyCount {
                 frame,
                 expected,
@@ -248,39 +260,31 @@ impl std::error::Error for WorkloadError {}
 struct BoundsCache(HashMap<FillId, Option<Rect>>);
 
 impl BoundsCache {
+    /// [`crate::scene::instance_bounds`], with the fill's bounds cached.
     fn instance(&mut self, fill: &Fill, inst: &InstanceDesc) -> Rect {
         let b = *self.0.entry(inst.fill).or_insert_with(|| fill_bounds(fill));
-        let Some(b) = b else {
-            return Rect::default();
-        };
-        let moved = Rect::new(
-            b.x0.saturating_add(inst.dx),
-            b.y0.saturating_add(inst.dy),
-            b.x1.saturating_add(inst.dx),
-            b.y1.saturating_add(inst.dy),
-        );
-        intersect(moved, inst.clip)
+        bounds_at(b, inst.dx, inst.dy, inst.clip)
     }
 }
 
-/// The opacities of the groups in each group's chain, outermost first;
+/// Each group's chain (R13), outermost first, as (group, opacity) pairs;
 /// entry g - 1 for group g. Assumes a valid group structure.
-fn chain_opacities(scene: &SceneDesc) -> Vec<Vec<u8>> {
+fn group_chains(scene: &SceneDesc) -> Vec<Vec<(u32, u8)>> {
     let groups = &scene.frame.groups;
-    let mut out: Vec<Vec<u8>> = Vec::with_capacity(groups.len());
-    for g in groups {
+    let mut out: Vec<Vec<(u32, u8)>> = Vec::with_capacity(groups.len());
+    for (i, g) in groups.iter().enumerate() {
         let mut chain = if g.parent == 0 {
             Vec::new()
         } else {
             out[g.parent as usize - 1].clone()
         };
-        chain.push(g.opacity);
+        chain.push((i as u32 + 1, g.opacity));
         out.push(chain);
     }
     out
 }
 
-fn chain_of(chains: &[Vec<u8>], group: u32) -> &[u8] {
+fn chain_of(chains: &[Vec<(u32, u8)>], group: u32) -> &[(u32, u8)] {
     if group == 0 {
         &[]
     } else {
@@ -288,16 +292,52 @@ fn chain_of(chains: &[Vec<u8>], group: u32) -> &[u8] {
     }
 }
 
-/// True when two instances, with their group opacities, draw the same
-/// pixels given the same fill content.
-fn same_instance(a: &InstanceDesc, ca: &[u8], b: &InstanceDesc, cb: &[u8]) -> bool {
+/// The groups of two frames, for comparing instances' chains. Group
+/// numbers are frame-local: a number names the same group in both frames
+/// only when the two frames have the same group structure (the same
+/// parents, in order).
+struct GroupPair {
+    before: Vec<Vec<(u32, u8)>>,
+    after: Vec<Vec<(u32, u8)>>,
+    same_structure: bool,
+}
+
+impl GroupPair {
+    fn new(before: &SceneDesc, after: &SceneDesc) -> Self {
+        let parents = |s: &SceneDesc| s.frame.groups.iter().map(|g| g.parent).collect::<Vec<_>>();
+        Self {
+            before: group_chains(before),
+            after: group_chains(after),
+            same_structure: parents(before) == parents(after),
+        }
+    }
+
+    /// True when instance `a` of the before frame and `b` of the after
+    /// frame are in the same chain of groups with the same opacities.
+    /// When the group structure changed, only two root instances are.
+    fn same_chain(&self, a: &InstanceDesc, b: &InstanceDesc) -> bool {
+        let (ca, cb) = (
+            chain_of(&self.before, a.group),
+            chain_of(&self.after, b.group),
+        );
+        if self.same_structure {
+            ca == cb
+        } else {
+            ca.is_empty() && cb.is_empty()
+        }
+    }
+}
+
+/// True when two instances, in chains compared by [`GroupPair`], draw the
+/// same pixels given the same fill content.
+fn same_instance(a: &InstanceDesc, b: &InstanceDesc, groups: &GroupPair) -> bool {
     a.fill == b.fill
         && a.dx == b.dx
         && a.dy == b.dy
         && a.color == b.color
         && a.opacity == b.opacity
         && a.clip == b.clip
-        && ca == cb
+        && groups.same_chain(a, b)
 }
 
 fn key_map(keys: &[InstanceKey]) -> HashMap<InstanceKey, usize> {
@@ -311,18 +351,24 @@ const MAX_RECTS_PER_CLIP: usize = 8;
 /// The damage of the change from `before` to `after`, with instances
 /// matched by key: the bounds ([`crate::scene::instance_bounds`]) before
 /// and after of every instance that was added, removed, or changed in
-/// fill, offset, colour, opacity, clip or group opacities, clipped to the
-/// surface. This is the rule of [`crate::generate`] applied to keyed
-/// instances; it assumes the relative z-order of instances present in
-/// both frames is unchanged. To keep the list short, the rectangles of
-/// instances that share a clip are replaced by their bounding box (which
-/// lies within the clip) when there are more than eight. Empty when
-/// nothing changed.
+/// fill, offset, colour, opacity, clip, group or the opacity of a group in
+/// its chain, clipped to the surface. Group numbers are frame-local, so
+/// when the group structure (the groups' parents) differs between the
+/// frames, every instance in a group counts as changed. This is the rule
+/// of [`crate::generate`] applied to keyed instances. To keep the list
+/// short, the rectangles of instances that share a clip are replaced by
+/// their bounding box (which lies within the clip) when there are more
+/// than eight. Empty when nothing changed.
+///
+/// The rule covers no change of z-order: instances present in both
+/// frames must keep their relative order, which is checked when debug
+/// assertions are on.
 ///
 /// # Panics
 ///
 /// If a key list's length differs from its frame's instance count, or an
-/// instance names a missing fill.
+/// instance names a missing fill; with debug assertions, if two instances
+/// present in both frames swap order.
 pub fn keyed_damage(
     before: &SceneDesc,
     before_keys: &[InstanceKey],
@@ -332,7 +378,7 @@ pub fn keyed_damage(
     assert_eq!(before.frame.instances.len(), before_keys.len());
     assert_eq!(after.frame.instances.len(), after_keys.len());
     let surface = Rect::of_surface(after.frame.size);
-    let (cb, ca) = (chain_opacities(before), chain_opacities(after));
+    let groups = GroupPair::new(before, after);
     let mut bounds = BoundsCache::default();
     let mut by_clip: BTreeMap<(i32, i32, i32, i32), Vec<Rect>> = BTreeMap::new();
     let mut add = |inst: &InstanceDesc, scene: &SceneDesc, bounds: &mut BoundsCache| {
@@ -344,18 +390,22 @@ pub fn keyed_damage(
     };
     let after_map = key_map(after_keys);
     let before_map = key_map(before_keys);
+    if cfg!(debug_assertions) {
+        let mut last: Option<usize> = None;
+        for key in before_keys {
+            if let Some(&j) = after_map.get(key) {
+                assert!(
+                    last.is_none_or(|l| l < j),
+                    "keyed_damage: {key} changed z-order relative to the instance before it"
+                );
+                last = Some(j);
+            }
+        }
+    }
     for (k, inst) in before.frame.instances.iter().enumerate() {
         let changed = match after_map.get(&before_keys[k]) {
             None => true,
-            Some(&j) => {
-                let other = &after.frame.instances[j];
-                !same_instance(
-                    inst,
-                    chain_of(&cb, inst.group),
-                    other,
-                    chain_of(&ca, other.group),
-                )
-            }
+            Some(&j) => !same_instance(inst, &after.frame.instances[j], &groups),
         };
         if changed {
             add(inst, before, &mut bounds);
@@ -447,18 +497,38 @@ fn translation(a: &Fill, b: &Fill) -> Option<(f64, f64)> {
     let (pa, pb) = (transformed_points(a), transformed_points(b));
     let (&a0, &b0) = (pa.first()?, pb.first()?);
     let d = (b0.0 - a0.0, b0.1 - a0.1);
-    let close = |u: f64, v: f64| (u - v).abs() <= 1e-6;
     pa.iter()
         .zip(&pb)
-        .all(|(p, q)| close(q.0 - p.0, d.0) && close(q.1 - p.1, d.1))
+        .all(|(p, q)| same_pixels(q.0 - p.0, d.0) && same_pixels(q.1 - p.1, d.1))
         .then_some(d)
 }
 
+/// Two pixel distances closer than this are the same. Distances come
+/// from fill coordinates transformed in f64, whose rounding is far
+/// smaller; distinct moves the generators make differ by at least 1/3200
+/// pixel, far more.
+const PIXEL_TOLERANCE: f64 = 1e-6;
+
+fn same_pixels(u: f64, v: f64) -> bool {
+    (u - v).abs() <= PIXEL_TOLERANCE
+}
+
 fn is_integer(v: f64) -> bool {
-    (v - v.round()).abs() <= 1e-6
+    same_pixels(v, v.round())
 }
 
 // ------------------------------------------------------------------ analyze
+
+/// What the instances of a group, in its chain, did this frame.
+#[derive(Clone, Copy)]
+enum GroupMove {
+    /// No instance of the group seen yet.
+    Unseen,
+    /// Some instance did not move, or two moved by different amounts.
+    Mixed,
+    /// Every instance seen so far moved by this many pixels.
+    AllMoved((f64, f64)),
+}
 
 /// How one instance changed.
 #[derive(Clone, Copy, PartialEq)]
@@ -485,8 +555,7 @@ pub fn analyze(
 ) -> Result<Workload, WorkloadError> {
     let scenes: Vec<&SceneDesc> = sequence.scenes().collect();
     if keys.len() != scenes.len() {
-        return Err(WorkloadError::KeyCount {
-            frame: scenes.len(),
+        return Err(WorkloadError::FrameCount {
             expected: scenes.len(),
             got: keys.len(),
         });
@@ -534,11 +603,10 @@ pub fn analyze(
     for (f, scene) in scenes.iter().enumerate() {
         let mut st = FrameStats::default();
         let frame = &scene.frame;
-        let chains = chain_opacities(scene);
         let prev = f.checked_sub(1).map(|p| {
             (
                 scenes[p],
-                chain_opacities(scenes[p]),
+                GroupPair::new(scenes[p], scene),
                 key_map(&keys[p]),
                 keys[p].as_slice(),
             )
@@ -553,10 +621,10 @@ pub fn analyze(
             inst_segments.push(n);
             let found = prev
                 .as_ref()
-                .and_then(|(ps, pc, pm, _)| pm.get(&keys[f][k]).map(|&j| (ps, pc, j)));
+                .and_then(|(ps, pg, pm, _)| pm.get(&keys[f][k]).map(|&j| (ps, pg, j)));
             let change = match found {
                 None => Change::Added,
-                Some((ps, pc, j)) => {
+                Some((ps, pg, j)) => {
                     let old = &ps.frame.instances[j];
                     let old_fill = &ps.fills[&old.fill];
                     let dd = (f64::from(inst.dx - old.dx), f64::from(inst.dy - old.dy));
@@ -566,12 +634,7 @@ pub fn analyze(
                                 delta: dd,
                                 fractional: false,
                             }
-                        } else if same_instance(
-                            old,
-                            chain_of(pc, old.group),
-                            inst,
-                            chain_of(&chains, inst.group),
-                        ) {
+                        } else if same_instance(old, inst, pg) {
                             Change::Unchanged
                         } else {
                             Change::Restyled
@@ -591,24 +654,26 @@ pub fn analyze(
         }
 
         // Groups every one of whose instances moved by the same amount.
-        let mut group_delta: Vec<Option<Option<(f64, f64)>>> = vec![None; frame.groups.len()];
+        let mut group_moves = vec![GroupMove::Unseen; frame.groups.len()];
         for (k, inst) in frame.instances.iter().enumerate() {
             let d = match changes[k] {
                 Change::Moved { delta, .. } => Some(delta),
                 _ => None,
             };
             for g in frame.chain(inst.group) {
-                let slot = &mut group_delta[g as usize - 1];
-                *slot = Some(match *slot {
-                    None => d,
-                    Some(Some(e)) => {
-                        d.filter(|d| (d.0 - e.0).abs() < 1e-9 && (d.1 - e.1).abs() < 1e-9)
+                let slot = &mut group_moves[g as usize - 1];
+                *slot = match (*slot, d) {
+                    (GroupMove::Unseen, Some(d)) => GroupMove::AllMoved(d),
+                    (GroupMove::AllMoved(e), Some(d))
+                        if same_pixels(d.0, e.0) && same_pixels(d.1, e.1) =>
+                    {
+                        GroupMove::AllMoved(e)
                     }
-                    Some(None) => None,
-                });
+                    _ => GroupMove::Mixed,
+                };
             }
         }
-        let window_moved = |g: u32| matches!(group_delta[g as usize - 1], Some(Some(_)));
+        let window_moved = |g: u32| matches!(group_moves[g as usize - 1], GroupMove::AllMoved(_));
 
         for (k, inst) in frame.instances.iter().enumerate() {
             let n = inst_segments[k];
