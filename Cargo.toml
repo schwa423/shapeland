@@ -3,7 +3,7 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "spinext/crates/*"]
 
 [workspace.package]
 version = "0.0.1"
@@ -36,6 +36,11 @@ winit = "0.30.13"
 raw-window-handle = "0.6"
 pollster = "0.4"
 png = "0.18"
+
+# Spinext (design/003): exact rational arithmetic for the coverage oracle.
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
 
 [workspace.lints.rust]
 missing_docs = "warn"

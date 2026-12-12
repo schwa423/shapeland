@@ -1,0 +1,19 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-testkit"
+description = "Test oracles for Spinext, starting with exact per-pixel coverage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+num-rational.workspace = true
+num-traits.workspace = true
+
+[lints]
+workspace = true
