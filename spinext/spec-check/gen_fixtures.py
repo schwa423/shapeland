@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
 """Writes the conformance fixtures of spinext-testkit from proto.py.
 
 Run from anywhere: python3 spinext/spec-check/gen_fixtures.py

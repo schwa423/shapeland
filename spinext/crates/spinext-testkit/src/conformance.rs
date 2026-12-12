@@ -28,6 +28,10 @@
 //!
 //! Every check releases the rasters it makes before returning, so the
 //! renderer holds nothing between checks.
+//!
+//! [`run_all`] takes one renderer, so it does not test R47 item 10's
+//! clause on identical bytes across thread counts; each multithreaded
+//! implementation crate tests that clause itself (S3's gate).
 
 mod accuracy;
 mod corpus;
@@ -54,7 +58,9 @@ pub use rasters::{
 };
 pub use sequences::{SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE, check_sequences};
 
-/// A preparation function under test (section 3).
+/// A preparation function under test (section 3). Implementations pass
+/// `spinext-core`'s shared preparation function; the parameter exists so
+/// that the suite can also run against deliberately wrong fakes.
 pub type PrepareFn = fn(&Fill) -> Result<PreparedFill, Error>;
 
 /// The checks: R47's ten, numbered as there, then the sequence check and

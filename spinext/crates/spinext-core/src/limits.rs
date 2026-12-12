@@ -1,9 +1,14 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The limits of R7, one constant per row of its table.
+//! The limits of R7, one constant per row of its table, and the subpixel
+//! scale of R2 that the subpixel limits are measured in.
 //!
 //! Every bound is inclusive: a value equal to the constant is allowed.
+
+/// R2: subpixels per pixel along each axis. Prepared coordinates are in
+/// units of 1/32 pixel.
+pub const SUBPIXELS_PER_PIXEL: i32 = 32;
 
 /// R7: smallest surface width or height, in pixels.
 pub const MIN_SURFACE_DIMENSION: u32 = 1;
@@ -42,5 +47,6 @@ pub const MAX_GROUP_DEPTH: usize = 32;
 pub const MAX_DAMAGE_RECTS: usize = 1 << 16;
 
 /// R7: largest opacity. Opacities are `u8`, so the type enforces the range
-/// 0..255 and no check is needed.
+/// 0..=255 and no check is needed; the constant exists so that every row
+/// of R7's table has one here.
 pub const MAX_OPACITY: u8 = 255;

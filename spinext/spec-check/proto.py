@@ -1,3 +1,5 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
 """Throwaway prototype of SPEC.md sections 3 to 7."""
 import math
 from fractions import Fraction as F

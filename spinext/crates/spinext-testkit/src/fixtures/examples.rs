@@ -184,6 +184,8 @@ pub fn raster_examples() -> Vec<RasterExample> {
 pub struct PrepareExample {
     /// Where in `SPEC.md` the example is.
     pub name: &'static str,
+    /// The rule a failure of the example is reported under.
+    pub rule: &'static str,
     /// The fill.
     pub fill: Fill,
     /// The prepared segments, as a set.
@@ -234,6 +236,7 @@ pub fn prepare_examples() -> Vec<PrepareExample> {
     path.move_to(0.0, 0.0).line_to(1.5, 2.0).line_to(0.0, 2.0);
     out.push(PrepareExample {
         name: "R18",
+        rule: "R18",
         fill: Fill {
             path,
             rule: FillRule::NonZero,
@@ -247,6 +250,7 @@ pub fn prepare_examples() -> Vec<PrepareExample> {
         .quad_to(Point::new(2.0, 4.0), Point::new(4.0, 0.0));
     out.push(PrepareExample {
         name: "R19 quadratic",
+        rule: "R19",
         fill: identity_fill(path, FillRule::NonZero),
         segments: r19_quadratic_segments(),
     });
@@ -258,6 +262,7 @@ pub fn prepare_examples() -> Vec<PrepareExample> {
         .line_to(-0.015625, 1.0);
     out.push(PrepareExample {
         name: "R20",
+        rule: "R20",
         fill: identity_fill(path, FillRule::EvenOdd),
         segments: vec![s(0, 0, 147, 1), s(147, 1, 0, 32), s(0, 32, 0, 0)],
     });
@@ -265,6 +270,7 @@ pub fn prepare_examples() -> Vec<PrepareExample> {
     // R22: degenerate input produces no segments.
     let none = |name, path: Path, transform| PrepareExample {
         name,
+        rule: "R22",
         fill: Fill {
             path,
             rule: FillRule::NonZero,
@@ -294,8 +300,10 @@ pub fn prepare_examples() -> Vec<PrepareExample> {
     ));
 
     for ex in raster_examples() {
+        // Section 9's examples are polygons, prepared by R20 alone.
         out.push(PrepareExample {
             name: ex.name,
+            rule: "R20",
             fill: ex.fill,
             segments: ex.segments,
         });

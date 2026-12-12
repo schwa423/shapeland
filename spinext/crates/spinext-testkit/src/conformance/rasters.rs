@@ -4,7 +4,7 @@
 //! Checks 2 to 6: raster values, P1, P2, P3 with R35, and P4 (R47 items
 //! 2 to 6).
 
-use spinext_core::limits::{MAX_PREPARED_COORDINATE, MAX_SEGMENTS_PER_FILL};
+use spinext_core::limits::{MAX_PREPARED_COORDINATE, MAX_SEGMENTS_PER_FILL, SUBPIXELS_PER_PIXEL};
 use spinext_core::{Error, FillRule, PreparedFill, RasterValue, Renderer, Segment, SurfaceSize};
 
 use super::geometry::{self, Box2, Seg};
@@ -208,14 +208,17 @@ pub fn check_p1_order(r: &mut dyn Renderer) -> Report {
     rec.finish()
 }
 
+/// Subpixels per pixel (R2), at the width of [`Seg`]'s coordinates.
+const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
+
 /// The range of whole-pixel offsets d with lo + 32·d ≥ −2^20 and
 /// hi + 32·d ≤ 2^20, intersected with [−limit, limit].
 fn offset_range(lo: i64, hi: i64, limit: i64) -> (i64, i64) {
     let m = i64::from(MAX_PREPARED_COORDINATE);
-    let ceil_div = |a: i64| -(-a).div_euclid(32);
+    let ceil_div = |a: i64| -(-a).div_euclid(SUB);
     (
         ceil_div(-m - lo).max(-limit),
-        (m - hi).div_euclid(32).min(limit),
+        (m - hi).div_euclid(SUB).min(limit),
     )
 }
 
@@ -279,8 +282,11 @@ pub fn check_p3_r35_coverage(r: &mut dyn Renderer) -> Report {
             continue;
         };
         // Pixel range touched by the bounding box, plus a margin of one.
-        let (px0, py0) = (bx0.div_euclid(32) - 1, by0.div_euclid(32) - 1);
-        let (px1, py1) = ((bx1 + 31).div_euclid(32) + 1, (by1 + 31).div_euclid(32) + 1);
+        let (px0, py0) = (bx0.div_euclid(SUB) - 1, by0.div_euclid(SUB) - 1);
+        let (px1, py1) = (
+            (bx1 + SUB - 1).div_euclid(SUB) + 1,
+            (by1 + SUB - 1).div_euclid(SUB) + 1,
+        );
         let (w, h) = (px1 - px0, py1 - py0);
         if w > MAX_OBSERVED_SIDE || h > MAX_OBSERVED_SIDE {
             continue;
@@ -316,15 +322,21 @@ pub fn check_p3_r35_coverage(r: &mut dyn Renderer) -> Report {
 
         let mut met = vec![false; (w * h) as usize];
         for s in &segs {
-            let (i0, i1) = (s.x0.min(s.x1).div_euclid(32), s.x0.max(s.x1).div_euclid(32));
-            let (j0, j1) = (s.y0.min(s.y1).div_euclid(32), s.y0.max(s.y1).div_euclid(32));
+            let (i0, i1) = (
+                s.x0.min(s.x1).div_euclid(SUB),
+                s.x0.max(s.x1).div_euclid(SUB),
+            );
+            let (j0, j1) = (
+                s.y0.min(s.y1).div_euclid(SUB),
+                s.y0.max(s.y1).div_euclid(SUB),
+            );
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let open = Box2 {
-                        x0: 32 * i,
-                        y0: 32 * j,
-                        x1: 32 * i + 32,
-                        y1: 32 * j + 32,
+                        x0: SUB * i,
+                        y0: SUB * j,
+                        x1: SUB * i + SUB,
+                        y1: SUB * j + SUB,
                         open: true,
                     };
                     if geometry::meets(*s, open) {
@@ -338,13 +350,15 @@ pub fn check_p3_r35_coverage(r: &mut dyn Renderer) -> Report {
             for x in 0..w {
                 let (i, j) = (x + px0, y + py0);
                 let got = cov[(y * w + x) as usize];
-                let outside =
-                    32 * (i + 1) <= bx0 || 32 * i >= bx1 || 32 * (j + 1) <= by0 || 32 * j >= by1;
+                let outside = SUB * (i + 1) <= bx0
+                    || SUB * i >= bx1
+                    || SUB * (j + 1) <= by0
+                    || SUB * j >= by1;
                 if outside && got != 0 {
                     p3_bad.push((i, j, got));
                 }
                 if !met[(y * w + x) as usize] {
-                    let wn = geometry::winding(&segs, 32 * i + 16, 32 * j + 16);
+                    let wn = geometry::winding(&segs, SUB * i + SUB / 2, SUB * j + SUB / 2);
                     let filled = match fill.rule {
                         FillRule::NonZero => wn != 0,
                         FillRule::EvenOdd => wn % 2 != 0,

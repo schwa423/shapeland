@@ -170,11 +170,12 @@ mod tests {
     }
 
     fn open_pixel(i: i64, j: i64) -> Box2 {
+        const SUB: i64 = spinext_core::limits::SUBPIXELS_PER_PIXEL as i64;
         Box2 {
-            x0: 32 * i,
-            y0: 32 * j,
-            x1: 32 * i + 32,
-            y1: 32 * j + 32,
+            x0: SUB * i,
+            y0: SUB * j,
+            x1: SUB * i + SUB,
+            y1: SUB * j + SUB,
             open: true,
         }
     }

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use kurbo::Shape;
-use spinext_testkit::corpus::{self, CorpusScene, Group, Item};
+use spinext_testkit::corpus::{self, CorpusScene, Item, SvgGroup};
 
 fn tests_dir_or_skip(test: &str) -> Option<PathBuf> {
     let dir = corpus::corpus_tests_dir();
@@ -34,7 +34,7 @@ fn committed_manifest() -> String {
 /// still render nothing when they all lie outside it (as in
 /// `structure/svg/preserveAspectRatio=xMaxYMax-slice.svg`).
 fn visible_fills(scene: &CorpusScene) -> usize {
-    fn walk(group: &Group, opacity: f32, scene: &CorpusScene) -> usize {
+    fn walk(group: &SvgGroup, opacity: f32, scene: &CorpusScene) -> usize {
         let opacity = opacity * group.opacity;
         group
             .children

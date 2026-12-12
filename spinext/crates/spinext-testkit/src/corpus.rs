@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use kurbo::{Affine, BezPath, Cap, Join, Stroke, StrokeOpts};
 use usvg::tiny_skia_path::PathSegment;
 
-pub use crate::exact_area::FillRule;
+pub use spinext_core::FillRule;
 
 /// Largest distance, in surface pixels, between a curve and the stroke
 /// outline that [`kurbo::stroke`] may produce for it.
@@ -36,7 +36,7 @@ pub struct CorpusScene {
     /// Surface height in pixels.
     pub height: u32,
     /// The outermost group. Its opacity is 1.
-    pub root: Group,
+    pub root: SvgGroup,
 }
 
 impl CorpusScene {
@@ -47,16 +47,16 @@ impl CorpusScene {
 }
 
 /// A group of items composited together, then onto its parent with
-/// [`Group::opacity`].
+/// [`SvgGroup::opacity`].
 #[derive(Clone, Debug, Default)]
-pub struct Group {
+pub struct SvgGroup {
     /// Opacity in [0, 1] applied to the group as a whole.
     pub opacity: f32,
     /// Contents in paint order, back to front.
     pub children: Vec<Item>,
 }
 
-impl Group {
+impl SvgGroup {
     fn fill_count(&self) -> usize {
         self.children
             .iter()
@@ -68,18 +68,18 @@ impl Group {
     }
 }
 
-/// One entry in a [`Group`].
+/// One entry in a [`SvgGroup`].
 #[derive(Clone, Debug)]
 pub enum Item {
     /// A nested group.
-    Group(Group),
+    Group(SvgGroup),
     /// A filled path.
-    Fill(Fill),
+    Fill(SvgFill),
 }
 
 /// A path filled with a solid colour.
 #[derive(Clone, Debug)]
-pub struct Fill {
+pub struct SvgFill {
     /// The outline in surface pixels.
     pub path: BezPath,
     /// Which regions of the outline are filled.
@@ -251,7 +251,7 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
     }))
 }
 
-fn convert_group(group: &usvg::Group) -> Result<Group, Unsupported> {
+fn convert_group(group: &usvg::Group) -> Result<SvgGroup, Unsupported> {
     if group.clip_path().is_some() {
         return Err(Unsupported::ClipPath);
     }
@@ -276,7 +276,7 @@ fn convert_group(group: &usvg::Group) -> Result<Group, Unsupported> {
             usvg::Node::Text(_) => return Err(Unsupported::Text),
         }
     }
-    Ok(Group {
+    Ok(SvgGroup {
         opacity: group.opacity().get(),
         children,
     })
@@ -307,8 +307,12 @@ fn convert_path(path: &usvg::Path, out: &mut Vec<Item>) -> Result<(), Unsupporte
     Ok(())
 }
 
-fn fill_item(fill: &usvg::Fill, local: &BezPath, transform: Affine) -> Result<Fill, Unsupported> {
-    Ok(Fill {
+fn fill_item(
+    fill: &usvg::Fill,
+    local: &BezPath,
+    transform: Affine,
+) -> Result<SvgFill, Unsupported> {
+    Ok(SvgFill {
         path: transform * local.clone(),
         rule: match fill.rule() {
             usvg::FillRule::NonZero => FillRule::NonZero,
@@ -323,7 +327,7 @@ fn stroke_item(
     stroke: &usvg::Stroke,
     local: &BezPath,
     transform: Affine,
-) -> Result<Fill, Unsupported> {
+) -> Result<SvgFill, Unsupported> {
     let color = solid_color(stroke.paint())?;
     let join = match stroke.linejoin() {
         usvg::LineJoin::Miter => Join::Miter,
@@ -356,7 +360,7 @@ fn stroke_item(
     } else {
         BezPath::new()
     };
-    Ok(Fill {
+    Ok(SvgFill {
         path: outline,
         rule: FillRule::NonZero,
         color,
@@ -481,11 +485,13 @@ pub fn manifest_text(tests_dir: &Path) -> std::io::Result<String> {
     Ok(text)
 }
 
-/// Reads the committed manifest's test paths, skipping comments and
-/// blank lines.
+/// Reads the committed manifest's test paths, trimmed of surrounding
+/// whitespace (including a `\r` from CRLF line ends), skipping comments
+/// and blank lines.
 pub fn manifest_entries(manifest: &str) -> Vec<&str> {
     manifest
         .lines()
+        .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect()
 }
@@ -504,7 +510,7 @@ mod tests {
         )
     }
 
-    fn only_fill(group: &Group) -> &Fill {
+    fn only_fill(group: &SvgGroup) -> &SvgFill {
         match group.children.as_slice() {
             [Item::Fill(fill)] => fill,
             [Item::Group(inner)] => only_fill(inner),
@@ -512,7 +518,7 @@ mod tests {
         }
     }
 
-    fn bbox(fill: &Fill) -> [f64; 4] {
+    fn bbox(fill: &SvgFill) -> [f64; 4] {
         let r = fill.path.bounding_box();
         [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 1e4).round() / 1e4)
     }
@@ -588,7 +594,7 @@ mod tests {
                  stroke-dasharray="4 2" style="paint-order: stroke"/>"#,
         )
         .unwrap();
-        let fills: Vec<&Fill> = scene
+        let fills: Vec<&SvgFill> = scene
             .root
             .children
             .iter()
@@ -747,5 +753,13 @@ mod tests {
         assert_eq!(image.data.len(), 7 * 3 * 4);
         assert_eq!(&image.data[..4], &[255, 0, 0, 255]);
         assert_eq!(&image.data[4 * 3..4 * 4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn manifest_entries_are_trimmed() {
+        assert_eq!(
+            manifest_entries("a.svg\r\n# c\r\n\r\nb.svg \n"),
+            ["a.svg", "b.svg"]
+        );
     }
 }

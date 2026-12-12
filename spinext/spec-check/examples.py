@@ -1,5 +1,8 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+import os
 import sys
-sys.path.insert(0, '/private/tmp/claude-501/s/906239294603/scratchpad/s0-1')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from proto import *  # noqa
 
 

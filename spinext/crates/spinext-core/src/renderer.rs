@@ -16,6 +16,15 @@ use crate::target::Target;
 /// take `&mut self` so that an implementation may hold and update GPU
 /// resources. The trait is object safe, so a test body can take
 /// `&mut dyn Renderer`.
+///
+/// A raster id is never reused within a renderer's lifetime: after
+/// [`Renderer::release`], no later [`Renderer::rasterize`] returns that id
+/// again. Failures outside those `SPEC.md` defines, such as device loss or
+/// allocation failure, panic; [`Error`] has no variant for them.
+///
+/// This trait is unrelated to Shapeland's own `Renderer` trait. It has no
+/// per-stage interfaces; those that S4 needs to compare each Metal stage
+/// with `cpu` are yet to be designed.
 pub trait Renderer {
     /// A short name for test reports, such as `"cpu"`.
     fn name(&self) -> &str;

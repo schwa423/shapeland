@@ -18,6 +18,10 @@
 //! [`multiapp`] makes plausible desktop content (a system UI, a launcher
 //! and app windows with text) and sequences of typical interactions on
 //! it; [`workload`] classifies what changes from frame to frame.
+//!
+//! Implementation crates may depend on this crate only as a
+//! dev-dependency: it pulls in `usvg` and `resvg`, which are for tests and
+//! baselines only and must not reach an implementation.
 
 pub mod compare;
 pub mod conformance;

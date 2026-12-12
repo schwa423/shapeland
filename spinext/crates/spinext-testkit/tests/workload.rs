@@ -270,7 +270,7 @@ fn typing_adds_glyph_instances() {
 }
 
 #[test]
-fn highlight_is_colour_only() {
+fn highlight_is_color_only() {
     for (kind, g) in [
         (WindowKind::List, Granularity::Glyph),
         (WindowKind::Form, Granularity::Line),

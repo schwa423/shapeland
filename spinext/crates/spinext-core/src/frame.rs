@@ -114,7 +114,7 @@ pub struct Instance {
     pub dy: i32,
     /// Colour (R5).
     pub color: Color,
-    /// Opacity 0..255 (R7, R38).
+    /// Opacity 0..=255 (R7, R38).
     pub opacity: u8,
     /// Clip rectangle in surface coordinates; may be empty or extend past
     /// the surface. R7: every coordinate has |v| ≤ 2^30.
@@ -129,7 +129,7 @@ pub struct Instance {
 pub struct Group {
     /// Parent p(g), with 0 ≤ p(g) < g; 0 is the root.
     pub parent: u32,
-    /// Opacity 0..255, applied when the group closes (R40).
+    /// Opacity 0..=255, applied when the group closes (R40).
     pub opacity: u8,
 }
 
@@ -521,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_colours_in_frame() {
+    fn invalid_colors_in_frame() {
         let mut f = frame(&[], &[0]);
         f.background = Color::new(10, 0, 0, 9);
         assert_eq!(

@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 
 use crate::error::Error;
-use crate::limits::{MAX_PREPARED_COORDINATE, MAX_SEGMENTS_PER_FILL};
+use crate::limits::{MAX_PREPARED_COORDINATE, MAX_SEGMENTS_PER_FILL, SUBPIXELS_PER_PIXEL};
 use crate::path::FillRule;
 
 /// R20, R21: a directed line segment (x0, y0) → (x1, y1) in subpixels
@@ -37,13 +37,15 @@ impl Segment {
 
     /// The segment moved by (32·dx, 32·dy) subpixels, that is by (dx, dy)
     /// whole pixels (P2).
+    ///
+    /// Precondition: the inputs are within R7, that is every vertex within
+    /// [`MAX_PREPARED_COORDINATE`] and the offset small enough that every
+    /// moved vertex is too, so the arithmetic cannot overflow. The caller is
+    /// responsible; the result is not checked (it overflows outside that
+    /// range: a panic in debug builds, a wrapped value in release builds).
     pub const fn translated_pixels(self, dx: i32, dy: i32) -> Self {
-        Self::new(
-            self.x0 + 32 * dx,
-            self.y0 + 32 * dy,
-            self.x1 + 32 * dx,
-            self.y1 + 32 * dy,
-        )
+        let (sx, sy) = (SUBPIXELS_PER_PIXEL * dx, SUBPIXELS_PER_PIXEL * dy);
+        Self::new(self.x0 + sx, self.y0 + sy, self.x1 + sx, self.y1 + sy)
     }
 }
 

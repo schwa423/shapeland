@@ -8,6 +8,11 @@ use spinext_core::{
     Target, TileSize,
 };
 
+use spinext_core::limits::{
+    MAX_GROUP_DEPTH, MAX_INSTANCE_OFFSET, MAX_RECT_COORDINATE, MAX_SURFACE_DIMENSION,
+    SUBPIXELS_PER_PIXEL,
+};
+
 use super::{Check, Recorder, Report, Rng, in_d_t, rasterize, release, render};
 use crate::compare::compare_exact;
 use crate::fixtures::{self, FrameCase, examples};
@@ -72,7 +77,7 @@ fn render_and_compare(
 
 /// A clockwise rectangle covering pixels [0, w) × [0, h): coverage 255.
 fn rect_fill(w: i32, h: i32) -> PreparedFill {
-    let (x1, y1) = (32 * w, 32 * h);
+    let (x1, y1) = (SUBPIXELS_PER_PIXEL * w, SUBPIXELS_PER_PIXEL * h);
     PreparedFill {
         segments: vec![
             spinext_core::Segment::new(0, 0, x1, 0),
@@ -141,10 +146,7 @@ pub fn check_frames(r: &mut dyn Renderer) -> Report {
         let Some(ids) = rasterize_all(&mut rec, r, "R40", &name, &ex.rasters) else {
             continue;
         };
-        let mut frame = ex.frame.clone();
-        for inst in &mut frame.instances {
-            inst.raster = ids[inst.raster.0 as usize];
-        }
+        let frame = fixtures::with_rasters(&ex.frame, &ids);
         let previous = noise(frame.size, 0x5EED_0801);
         let expected = Target::filled(frame.size, ex.expected);
         render_and_compare(
@@ -301,8 +303,9 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
             color: Color::new(0, 200, 0, 199),
         },
     ));
+    let too_deep = MAX_GROUP_DEPTH + 1;
     let mut f = base.clone();
-    f.groups = (0..33)
+    f.groups = (0..too_deep as u32)
         .map(|parent| Group {
             parent,
             opacity: 255,
@@ -314,8 +317,8 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         f,
         size,
         Error::GroupTooDeep {
-            group: 33,
-            depth: 33,
+            group: too_deep as u32,
+            depth: too_deep,
         },
     ));
     let mut f = base.clone();
@@ -367,7 +370,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         },
     ));
     let mut f = base.clone();
-    f.instances[0].dx = (1 << 20) + 1;
+    f.instances[0].dx = MAX_INSTANCE_OFFSET + 1;
     cases.push((
         "R7",
         "instance offset beyond 2^20",
@@ -375,11 +378,11 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         size,
         Error::InstanceOffsetOutOfRange {
             instance: 0,
-            dx: (1 << 20) + 1,
+            dx: MAX_INSTANCE_OFFSET + 1,
             dy: 0,
         },
     ));
-    let bad = Rect::new(0, 0, (1 << 30) + 1, 4);
+    let bad = Rect::new(0, 0, MAX_RECT_COORDINATE + 1, 4);
     let mut f = base.clone();
     f.instances[1].clip = bad;
     cases.push((
@@ -415,14 +418,14 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         },
     ));
     let mut f = base.clone();
-    f.size = SurfaceSize::new(8193, 4);
+    f.size = SurfaceSize::new(MAX_SURFACE_DIMENSION + 1, 4);
     cases.push((
         "R7",
         "surface wider than 8192",
         f,
         size,
         Error::SurfaceSize {
-            width: 8193,
+            width: MAX_SURFACE_DIMENSION + 1,
             height: 4,
         },
     ));
@@ -801,10 +804,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
         let mut target = Target::new(SurfaceSize::new(16, 16));
         let mut out = Vec::new();
         for (n, (frame, tile)) in sequence.iter().enumerate() {
-            let mut frame = frame.clone();
-            for inst in &mut frame.instances {
-                inst.raster = ids[inst.raster.0 as usize];
-            }
+            let frame = fixtures::with_rasters(frame, &ids);
             if !render(
                 rec,
                 r,
@@ -831,10 +831,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
             rebuilt = None;
             break;
         };
-        let mut frame = frame.clone();
-        for inst in &mut frame.instances {
-            inst.raster = ids[inst.raster.0 as usize];
-        }
+        let frame = fixtures::with_rasters(frame, &ids);
         let ok = render(&mut rec, r, "R46", &name, &frame, *tile, &mut target);
         release_all(&mut rec, r, "R46", &name, &ids);
         if !ok {

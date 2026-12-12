@@ -75,6 +75,13 @@ impl RasterValue {
 
     /// P2: the value moved by whole pixels, new(i + dx, j + dy) =
     /// old(i, j).
+    ///
+    /// Precondition: the inputs are within R7, that is every pixel index
+    /// is that of a vertex within [`crate::limits::MAX_PREPARED_COORDINATE`]
+    /// and the offset small enough that every moved index is too, so the
+    /// arithmetic cannot overflow. The caller is responsible; the result is
+    /// not checked (it overflows outside that range: a panic in debug
+    /// builds, a wrapped value in release builds).
     pub fn translated(&self, dx: i32, dy: i32) -> Self {
         Self {
             entries: self

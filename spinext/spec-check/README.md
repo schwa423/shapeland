@@ -12,7 +12,9 @@ and the prototype is wrong.
   division by 255). `result.txt` is its output from 2026-12-12.
 - `examples.py`: prints the numbers used in `SPEC.md` section 9.
 
-Run with `python3 validate.py` from this directory; it needs only the
+Run with `python3 validate.py 4000` from this directory to reproduce
+`result.txt` (the argument is the number of random cases per check;
+the default is 3000, which gives different counts). It needs only the
 standard library.
 
 Because it was written independently of the Rust implementations, its

@@ -99,6 +99,10 @@ pub fn check_corpus(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
                         }
                     }
                 }
+                // Unreachable: `from_corpus()` names only fills it holds and
+                // `made` means every one was rasterized. Kept so that the
+                // check records a failure rather than panicking if that
+                // changes.
                 Err(id) => rec.fail("R36", rel, "every fill converted", format!("{id} missing")),
             }
         }

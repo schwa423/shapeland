@@ -76,14 +76,10 @@ pub struct FrameCase {
 }
 
 impl FrameCase {
-    /// The frame with instance `k`'s raster replaced by `ids[index]`,
-    /// where `index` is its placeholder.
+    /// The frame with real raster ids substituted, as [`with_rasters`]
+    /// does.
     pub fn frame_with(&self, ids: &[RasterId]) -> Frame {
-        let mut frame = self.frame.clone();
-        for inst in &mut frame.instances {
-            inst.raster = ids[inst.raster.0 as usize];
-        }
-        frame
+        with_rasters(&self.frame, ids)
     }
 
     /// The expected target for tile size `tile`.
@@ -95,6 +91,17 @@ impl FrameCase {
             .expect("every tile size has an expected target")
             .1
     }
+}
+
+/// A copy of `frame` with each instance's placeholder raster id
+/// `RasterId(index)` replaced by `ids[index]`. Fixture and example frames
+/// name rasters this way, by index into the list of fills they come with.
+pub fn with_rasters(frame: &Frame, ids: &[RasterId]) -> Frame {
+    let mut frame = frame.clone();
+    for inst in &mut frame.instances {
+        inst.raster = ids[inst.raster.0 as usize];
+    }
+    frame
 }
 
 /// Every preparation fixture, parsed once.
@@ -133,7 +140,7 @@ pub fn frame_cases() -> &'static [FrameCase] {
 // ------------------------------------------------------------------ parsing
 //
 // The files are part of this crate and checked by its tests, so a
-// malformed file is a bug in the crate and panics with the case's name.
+// malformed file is a bug in the crate and panics.
 
 #[derive(Deserialize)]
 struct RawFile<T> {

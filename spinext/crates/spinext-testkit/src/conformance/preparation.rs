@@ -269,16 +269,9 @@ pub fn check_preparation(prepare: PrepareFn) -> Report {
     for ex in examples::prepare_examples() {
         rec.case();
         let expected = Ok(ex.segments.clone());
-        let rule = if ex.name.starts_with("R22") {
-            "R22"
-        } else if ex.name == "R18" {
-            "R18"
-        } else {
-            rule_of(&ex.fill, &expected)
-        };
         compare(
             &mut rec,
-            rule,
+            ex.rule,
             &format!("example {}", ex.name),
             &ex.fill,
             &expected,

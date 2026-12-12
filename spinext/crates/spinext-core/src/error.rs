@@ -36,8 +36,8 @@ pub enum PathGrammarError {
 /// frame and leaves the target unchanged (R7).
 ///
 /// Indices name positions in the input: `command` in a path's command
-/// list, `segment` in a prepared fill, `instance` in a frame's instance
-/// list, `index` in its damage list. Groups are numbered from 1 (R13).
+/// list, `instance` in a frame's instance list, `index` in its damage
+/// list. Groups are numbered from 1 (R13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Error {
     /// R7: surface width or height outside 1..=8192.

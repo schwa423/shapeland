@@ -63,7 +63,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_colours() {
+    fn valid_colors() {
         for c in [
             Color::TRANSPARENT,
             Color::WHITE,
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_colours() {
+    fn invalid_colors() {
         for c in [
             Color::new(1, 0, 0, 0),
             Color::new(0, 1, 0, 0),

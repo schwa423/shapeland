@@ -7,6 +7,7 @@
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::Signed;
+use spinext_core::limits::SUBPIXELS_PER_PIXEL;
 use spinext_core::{Fill, FillRule, Path, Renderer, SurfaceSize, Transform};
 
 use super::geometry::{self, Box2, Seg};
@@ -16,7 +17,9 @@ use crate::exact_area::{self, exact_area};
 /// The polygons' vertices are integers at this many units per pixel.
 const SCALE: i64 = 1024;
 /// One subpixel (1/32 px) in those units.
-const SUBPIXEL: i64 = SCALE / 32;
+const SUBPIXEL: i64 = SCALE / SUBPIXELS_PER_PIXEL as i64;
+/// Subpixels per pixel (R2), at the width of prepared [`Seg`]s.
+const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
 /// The surface side, in pixels.
 const SIDE: u32 = 10;
 /// The number of seeded polygons; each is checked under both rules.
@@ -107,6 +110,8 @@ pub fn check_r36_accuracy(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
             let Some(cov) = cov else {
                 continue;
             };
+            // The oracle keeps its own fill rule type so that it stays
+            // independent of `spinext-core`.
             let oracle_rule = match rule {
                 FillRule::NonZero => exact_area::FillRule::NonZero,
                 FillRule::EvenOdd => exact_area::FillRule::EvenOdd,
@@ -154,10 +159,10 @@ pub fn check_r36_accuracy(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
                             geometry::meets(
                                 **s,
                                 Box2 {
-                                    x0: 32 * i,
-                                    y0: 32 * j,
-                                    x1: 32 * i + 32,
-                                    y1: 32 * j + 32,
+                                    x0: SUB * i,
+                                    y0: SUB * j,
+                                    x1: SUB * i + SUB,
+                                    y1: SUB * j + SUB,
                                     open: false,
                                 },
                             )

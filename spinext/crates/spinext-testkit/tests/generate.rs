@@ -224,11 +224,11 @@ fn convert(body: &str) -> SceneDesc {
 }
 
 #[test]
-fn corpus_premultiplies_colours() {
+fn corpus_premultiplies_colors() {
     let mut scene = CorpusScene {
         width: 4,
         height: 3,
-        root: corpus::Group {
+        root: corpus::SvgGroup {
             opacity: 1.0,
             children: Vec::new(),
         },
@@ -239,12 +239,15 @@ fn corpus_premultiplies_colours() {
     path.line_to((2.0, 2.0));
     path.close_path();
     for color in [[200, 100, 50, 128], [255, 255, 255, 255], [9, 0, 255, 0]] {
-        scene.root.children.push(corpus::Item::Fill(corpus::Fill {
-            path: path.clone(),
-            rule: corpus::FillRule::EvenOdd,
-            color,
-            opacity: 1.0,
-        }));
+        scene
+            .root
+            .children
+            .push(corpus::Item::Fill(corpus::SvgFill {
+                path: path.clone(),
+                rule: corpus::FillRule::EvenOdd,
+                color,
+                opacity: 1.0,
+            }));
     }
     let desc = scene::from_corpus(&scene);
     let colors: Vec<Color> = desc.frame.instances.iter().map(|i| i.color).collect();

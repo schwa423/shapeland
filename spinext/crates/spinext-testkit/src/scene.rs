@@ -18,8 +18,8 @@ use std::fmt;
 
 use kurbo::PathEl;
 use spinext_core::{
-    Color, Fill, FillRule, Frame, Group, Instance, Path, PathCommand, Point, RasterId, Rect,
-    SurfaceSize, Transform,
+    Color, Fill, Frame, Group, Instance, Path, PathCommand, Point, RasterId, Rect, SurfaceSize,
+    Transform,
 };
 
 use crate::corpus::{self, CorpusScene};
@@ -47,7 +47,7 @@ pub struct InstanceDesc {
     pub dy: i32,
     /// Colour (R5).
     pub color: Color,
-    /// Opacity 0..255.
+    /// Opacity 0..=255.
     pub opacity: u8,
     /// Clip rectangle in surface coordinates.
     pub clip: Rect,
@@ -244,7 +244,7 @@ pub fn div255(v: u32) -> u32 {
     (v + 128 + ((v + 128) >> 8)) >> 8
 }
 
-/// The integer nearest to `opacity`·255, clamped to 0..255.
+/// The integer nearest to `opacity`·255, clamped to 0..=255.
 fn opacity_byte(opacity: f32) -> u8 {
     (f64::from(opacity) * 255.0).round().clamp(0.0, 255.0) as u8
 }
@@ -316,7 +316,7 @@ pub fn from_corpus(scene: &CorpusScene) -> SceneDesc {
     desc
 }
 
-fn add_corpus_group(group: &corpus::Group, number: u32, desc: &mut SceneDesc) {
+fn add_corpus_group(group: &corpus::SvgGroup, number: u32, desc: &mut SceneDesc) {
     for item in &group.children {
         match item {
             corpus::Item::Group(child) => {
@@ -333,10 +333,7 @@ fn add_corpus_group(group: &corpus::Group, number: u32, desc: &mut SceneDesc) {
                     id,
                     Fill {
                         path: path_from_bezpath(&fill.path),
-                        rule: match fill.rule {
-                            corpus::FillRule::NonZero => FillRule::NonZero,
-                            corpus::FillRule::EvenOdd => FillRule::EvenOdd,
-                        },
+                        rule: fill.rule,
                         transform: Transform::IDENTITY,
                     },
                 );
@@ -357,6 +354,7 @@ fn add_corpus_group(group: &corpus::Group, number: u32, desc: &mut SceneDesc) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spinext_core::FillRule;
 
     fn rect_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
         let mut p = Path::new();

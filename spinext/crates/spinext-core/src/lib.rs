@@ -9,7 +9,9 @@
 //! trait that the `cpu`, `simd` and `metal` implementations share so that
 //! one conformance suite can test all of them.
 //!
-//! It contains no preparation and no rendering code. It is `no_std` and
+//! It contains no rendering code. The shared preparation function of
+//! SPEC section 3, which every implementation calls rather than writing
+//! its own, belongs in this crate and arrives in S1. It is `no_std` and
 //! needs only `alloc`.
 
 #![no_std]
