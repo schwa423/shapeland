@@ -1,0 +1,11 @@
+div255: exact rounding for all v in [0, 65025]
+simple polygons 4000 random polygons 4000
+interior/exterior pixel checks: 37994 interior, 1326278 exterior (x2 rules counted separately)
+bound checks (pixels): 64625
+max coverage error (levels): 9.02605449361797
+worst (seed,i,j,nc,nv,err,bound): (3328, 0, 2, 3, 3, 9.02605449361797, 38.1336669921875)
+max error on grid-vertex polygons: 7.306573275862069
+max err/bound ratio: 0.9654240220594199
+shared-edge cases: 3626 pixels 708942 max |covA+covB-covU|: 3
+translation cases: 4000 shuffle cases: 4000
+failures: 0

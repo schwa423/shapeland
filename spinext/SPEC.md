@@ -1,0 +1,753 @@
+# Spinext specification
+
+Status: normative. Plan: [design/003](../design/003-spinext.md).
+
+This document defines, exactly, the pixels Spinext produces for a scene.
+Every implementation (`cpu`, `simd`, `metal`) must produce the same bytes
+for the same input. Rules are numbered R1, R2, ... and properties P1,
+P2, ... so that tests and reviews can cite them. "Must" marks a
+requirement. Sections marked *informative* explain or illustrate and add
+no requirement.
+
+Only section 3 uses floating point. Every later result is defined with
+integer arithmetic and stated rounding, so it is fully determined by the
+integers that section 3 produces.
+
+## 1. Conventions
+
+**R1 (pixel grid).** Pixel (i, j), for integers i and j, is the square
+[i, i+1) × [j, j+1) in pixel units. x grows to the right and y grows
+downward. "The closed square of pixel (i, j)" is [i, i+1] × [j, j+1];
+"the open square" is (i, i+1) × (j, j+1).
+
+**R2 (subpixel unit).** A subpixel is 1/32 pixel. After preparation
+(section 3) every coordinate is an integer number of subpixels. Subpixel
+coordinate X lies in pixel column ⌊X / 32⌋.
+
+**R3 (integer notation).** ⌊a / b⌋ for integers a and b > 0 is floor
+division (rounds toward −∞; ⌊−1 / 32⌋ = −1). For integers n and d ≠ 0,
+rhu(n, d) is the integer nearest to the rational n / d, with ties
+rounded toward +∞. It must be computed exactly; with d > 0 it equals
+⌊(2n + d) / (2d)⌋, and with d < 0 it equals rhu(−n, −d).
+
+Examples: rhu(1184, 100) = ⌊2468 / 200⌋ = 12 (11.84 rounds to 12);
+rhu(32, 64) = ⌊128 / 128⌋ = 1 (0.5 ties up); rhu(−32, 64) =
+⌊0 / 128⌋ = 0 (−0.5 ties up to 0); rhu(−32, −64) = rhu(32, 64) = 1.
+
+**R4 (div255).** For an integer v ≥ 0, div255(v) is the integer nearest
+to v / 255. Since 255 is odd, v / 255 is never exactly halfway between
+two integers, so there is no tie. For 0 ≤ v ≤ 65025 it equals
+`(v + 128 + ((v + 128) >> 8)) >> 8`, and implementations may use that
+formula. Example: div255(16384) = (16512 + 64) >> 8 = 64 (16384 / 255 =
+64.25).
+
+**R5 (colours).** A colour is four bytes (r, g, b, a), each 0..255,
+premultiplied by alpha, with r, g, b sRGB-encoded. All arithmetic in
+section 6 is on these encoded bytes; there is no conversion to linear
+light. A colour with r > a, g > a or b > a is invalid.
+
+**R6 (target format).** A target surface of width W and height H stores
+pixel (x, y) at byte offset 4·(y·W + x) as r, g, b, a in that order, for
+0 ≤ x < W and 0 ≤ y < H.
+
+**R7 (limits).** An implementation must report an error, and must not
+produce output, for any input that exceeds one of these limits:
+
+| Quantity | Limit |
+|---|---|
+| surface width W and height H | 1 ≤ W, H ≤ 8192 |
+| prepared vertex coordinate (subpixels) | \|X\|, \|Y\| ≤ 2^20 (32768 px) |
+| transformed control point coordinate (subpixels) | \|32·x\|, \|32·y\| ≤ 2^20, finite |
+| prepared segments per fill | ≤ 2^20 |
+| instance offset (pixels) | \|dx\|, \|dy\| ≤ 2^20 |
+| clip and damage rectangle coordinates (pixels) | \|v\| ≤ 2^30 |
+| instances per frame | ≤ 2^20 |
+| groups per frame | ≤ 2^16 |
+| group nesting depth | ≤ 32 |
+| damage rectangles per frame | ≤ 2^16 |
+| opacity | 0..255 |
+
+Every other malformed input named in sections 2 and 3 (non-finite
+numbers, invalid colours, invalid group structure, path grammar errors)
+is also an error. An error in preparing a fill fails that fill; an error
+in a frame fails the whole frame, and the target must then be left
+unchanged.
+
+**R8 (integer ranges, informative consequence of R7).** Within the
+limits, every quantity in sections 4 and 5 fits as follows: crossing
+numerators |2n + d| < 2^44 (i64); per-pixel cover |c| ≤ 2^25 and area
+|a| ≤ 2016·2^20 < 2^31 (i32); the coverage accumulator V of section 5
+satisfies |V| < 2^32 (i64). Section 6 needs only values ≤ 65025 + 255.
+
+## 2. Scene model
+
+**R9 (path).** A path is a sequence of commands with f64 coordinates:
+`MoveTo(p)`, `LineTo(p)`, `QuadTo(c, p)`, `CubicTo(c1, c2, p)`,
+`Close`. `MoveTo` starts a subpath. A drawing command (`LineTo`,
+`QuadTo`, `CubicTo`) must follow a `MoveTo` or another drawing command;
+after `Close` the next command must be `MoveTo`. Otherwise the path is
+invalid. Every subpath is closed implicitly (R20), whether or not it
+ends with `Close`.
+
+**R10 (fill).** A fill is a path, a fill rule (`NonZero` or `EvenOdd`)
+and a 2×2 linear transform M = [[m00, m01], [m10, m11]] of f64, mapping
+path units to pixels. A fill has no translation; whole-pixel placement
+is the instance offset (R12), and a fractional translation must be
+folded into the path's coordinates by the caller.
+
+**R11 (raster).** A raster is the result of rasterizing one fill: its
+raster value (R30) together with its fill rule. A raster lives in its own
+pixel grid, the grid in which its prepared vertices are expressed.
+Placing it in a frame never changes it.
+
+**R12 (instance).** An instance has: a raster; an offset (dx, dy) of
+whole pixels; a colour (R5); an opacity 0..255; a clip rectangle
+[cx0, cx1) × [cy0, cy1) of whole pixels in surface coordinates; and a
+group (0 for the root, or a group index). Raster pixel (i, j) lands on
+surface pixel (i + dx, j + dy). The clip may extend past the surface or
+be empty (cx0 ≥ cx1 or cy0 ≥ cy1).
+
+**R13 (groups).** A frame has groups numbered 1..G. Group g has a parent
+p(g) with 0 ≤ p(g) < g (0 is the root) and an opacity 0..255. The
+chain of an instance in group g is the sequence of groups from the
+outermost to g: (g_1, ..., g_k = g) with p(g_1) = 0 and p(g_{m+1}) =
+g_m; for the root, the chain is empty. Its length k is the nesting
+depth and must be ≤ 32.
+
+**R14 (frame).** A frame has: a surface size W × H; a background colour
+(R5); a z-ordered list of instances, first is bottom-most; the groups;
+and a list of damage rectangles [x0, x1) × [y0, y1) of whole pixels in
+surface coordinates.
+
+**R15 (contiguity).** For every group g, the instances whose chain
+contains g must occupy consecutive positions in the instance list (or
+none). A frame that breaks this is invalid. A group with no instances is
+allowed and has no effect.
+
+**R16 (scene).** A scene is a set of rasters and one frame whose
+instances refer to them.
+
+## 3. Preparation
+
+Preparation turns a fill into a list of directed integer line segments.
+It is one shared function. It must use only IEEE 754 binary64 (never extended precision) addition,
+subtraction, multiplication, division and square root, each correctly
+rounded to nearest-even, evaluated in exactly the order written
+(parentheses are explicit), with no fused multiply-add and no other
+library function, plus the exact operations comparison, `floor`,
+`ceil` and conversion between integers and f64. Under these conditions
+it gives identical results on every IEEE 754 platform.
+
+**R17 (validation).** The four transform entries must be finite. Every
+transformed control point (R18) must have finite coordinates with
+|32·x| ≤ 2^20 and |32·y| ≤ 2^20 (each product computed in f64).
+Otherwise the fill is in error.
+
+**R18 (transform).** Every point q = (x, y) of the path (end points and
+control points) is transformed as
+
+    x' = (m00·x) + (m01·y)
+    y' = (m10·x) + (m11·y)
+
+Curves are flattened after transforming their control points, so the
+flattening tolerance is in pixels.
+
+Example: M = [[2, 0], [0, 1]], q = (1.5, 2): x' = 3 + 0 = 3, y' = 0 + 2 = 2.
+
+**R19 (flattening).** Let tol = 1/16 pixel. A curve segment from the
+current point with transformed control points is replaced by n line
+segments through points P_0 (the current point), P_1, ..., P_n (the
+segment's end point), where:
+
+- Quadratic, control points (x0, y0), (x1, y1), (x2, y2):
+
+      ux = (x0 − (2·x1)) + x2;  uy = (y0 − (2·y1)) + y2
+      m  = sqrt((ux·ux) + (uy·uy))
+      n  = max(1, ceil(sqrt(m·4)))
+
+  (Wang's formula for degree 2, sqrt(m / (4·tol)), with 1/(4·tol) = 4.)
+
+- Cubic, control points (x0, y0) ... (x3, y3):
+
+      ux = (x0 − (2·x1)) + x2;  uy = (y0 − (2·y1)) + y2
+      vx = (x1 − (2·x2)) + x3;  vy = (y1 − (2·y2)) + y3
+      m  = max(sqrt((ux·ux) + (uy·uy)), sqrt((vx·vx) + (vy·vy)))
+      n  = max(1, ceil(sqrt(m·12)))
+
+  (degree 3: sqrt(3·m / (4·tol)), with 3/(4·tol) = 12.)
+
+- For 0 < i < n, t = f64(i) / f64(n) and mt = 1 − t. P_i is
+
+  quadratic: with a = mt·mt, b = (2·mt)·t, c = t·t,
+  P_i = ((a·x0) + (b·x1)) + (c·x2), and likewise for y;
+
+  cubic: with a = (mt·mt)·mt, b = ((3·mt)·mt)·t, c = ((3·mt)·t)·t,
+  d = (t·t)·t, P_i = (((a·x0) + (b·x1)) + (c·x2)) + (d·x3), and likewise
+  for y.
+
+- P_0 and P_n are the curve's transformed end points, not evaluated.
+
+Within R17's limits every coordinate is at most 2^15 px in magnitude,
+so m ≤ 2^17·√2 < 185365 and n ≤ ceil(sqrt(12·185365)) = 1492.
+
+Example: the quadratic (0, 0), (2, 4), (4, 0) has ux = 0, uy = −8, m = 8,
+n = ceil(sqrt(32)) = ceil(5.657) = 6, and P_1 ... P_5 =
+(0.6667, 1.1111), (1.3333, 1.7778), (2, 2), (2.6667, 1.7778),
+(3.3333, 1.1111) (shown rounded to 4 places; the exact f64 values are
+what R20 rounds). A cubic (0, 0), (0, 2), (6, 2), (6, 0) has
+u = (6, −2), v = (−6, −2), m = sqrt(40) = 6.3246,
+n = ceil(sqrt(75.89)) = 9.
+
+**R20 (vertices and segments).** Every point of a subpath (the `MoveTo`
+point, each `LineTo` point, and P_1 ... P_n of each curve) is rounded to
+the subpixel grid: for a coordinate v (pixels, f64), let s = v·32 (exact
+in f64); the vertex coordinate is the integer nearest to s, ties toward
++∞. It must be computed exactly, for example as r = floor(s), f = s − r
+(exact), result r + 1 if f ≥ 0.5 else r. (Computing floor(s + 0.5) is
+not exact for every s and must not be used.) Each resulting coordinate
+must satisfy |X|, |Y| ≤ 2^20, else the fill is in error.
+
+A subpath with rounded vertices v_0, ..., v_{k−1} yields the closed
+polygon v_0 → v_1 → ... → v_{k−1} → v_0: one directed segment for each
+consecutive pair, including the closing pair (v_{k−1}, v_0). Segments
+whose two end points are equal are dropped.
+
+Examples: 4.6 px: s = 147.19999999999998863, rounds to 147. 0.015625 px:
+s = 0.5, rounds to 1. −0.015625 px: s = −0.5, rounds to 0.
+
+**R21 (output).** The prepared fill is the list of directed segments of
+all subpaths. Its order carries no meaning (P1). It must hold at most
+2^20 segments, else the fill is in error.
+
+**R22 (degenerate input).** An empty path, a subpath with a single
+vertex, and a subpath whose vertices round to one point produce no
+segments; the raster is then empty (all zero). A singular transform is
+allowed. Coincident, collinear or self-intersecting segments are
+allowed and need no special treatment.
+
+## 4. Rasterization
+
+From here on everything is integer. A prepared segment is
+(x0, y0) → (x1, y1) in subpixels.
+
+**R23 (horizontal segments).** A segment with y0 = y1 contributes
+nothing.
+
+**R24 (cuts).** For a segment with y0 ≠ y1, its cut points are:
+
+- *Row cuts:* for every multiple of 32, Y, with min(y0, y1) < Y <
+  max(y0, y1): the point (rhu(x0·(y1 − Y) + x1·(Y − y0), y1 − y0), Y)
+  at parameter t = (Y − y0) / (y1 − y0).
+- *Column cuts:* if x0 ≠ x1, for every multiple of 32, X, with
+  min(x0, x1) < X < max(x0, x1): the point
+  (X, rhu(y0·(x1 − X) + y1·(X − x0), x1 − x0)) at parameter
+  t = (X − x0) / (x1 − x0).
+
+Each cut point is the exact intersection of the segment with a grid
+line, with its one non-grid coordinate rounded by rhu. The parameters
+are exact rationals in (0, 1); a row cut and a column cut with equal
+parameter are the same lattice point (X, Y), which is exact in both
+coordinates, and it is counted once.
+
+**R25 (pieces).** Order the cut points by parameter (compare
+(Y − y0)·(x1 − x0) with (X − x0)·(y1 − y0), taking the signs of the
+denominators into account). With q_0 = (x0, y0), the cut points
+q_1 ... q_m in that order, and q_{m+1} = (x1, y1), the segment's pieces
+are q_k → q_{k+1} for 0 ≤ k ≤ m. Two pieces on either side of a cut
+share the cut point exactly. An implementation may find the cut points
+any way it likes (for example stepping row by row) if it produces the
+same integers.
+
+*Why each piece lies in one pixel (informative).* Between consecutive
+parameters the exact segment crosses no grid line, so it lies in one
+closed pixel square C. Each coordinate of a cut point is either exact or
+rhu of an exact value lying between two grid lines that are integers,
+and rounding a value in [L, R] with integer L, R stays in [L, R]; so the
+rounded piece also lies in C. Rounding is monotone, so the pieces of a
+segment still advance monotonically in x and in y.
+
+**R26 (contribution of a piece).** A piece (xa, ya) → (xb, yb) with
+ya = yb contributes nothing. Otherwise it contributes to pixel (px, py)
+with
+
+    px = ⌊(xa + xb) / 64⌋,   py = ⌊(ya + yb) / 64⌋
+    la = xa − 32·px,         lb = xb − 32·px        (both in 0..32, la + lb ≤ 63)
+    cover = yb − ya
+    area  = cover·(la + lb)
+
+A piece lies in one closed pixel square; the formula for px places a
+vertical piece lying exactly on a pixel's left edge x = 32·i in pixel i
+with la = lb = 0 (both choices give the same coverage, section 5, but
+the raster value must use this one). |cover| ≤ 32 and |area| ≤ 2016.
+
+**R27 (segment contribution).** A segment contributes the sum of the
+contributions of its pieces. Covers and areas are added per pixel.
+
+**R28 (no piece crosses its pixel's row).** For a non-horizontal piece,
+ya and yb lie in [32·py, 32·py + 32] and their sum is strictly between
+64·py and 64·py + 64, so py is that row.
+
+**R29 (raster value).** The raster value of a prepared fill is the
+function on all pixels (i, j) of the raster's grid giving the pair
+(cover(i, j), area(i, j)): the sums of the covers and areas of all
+pieces of all segments contributing to that pixel. Pixels with no
+contribution have (0, 0).
+
+**R30 (canonical content).** The raster value is the canonical content
+of a raster. How it is stored (tiles, blocks, segment records, sorting,
+merged or unmerged entries) is not specified and must not affect any
+output. Two rasters are equal iff their raster values and fill rules
+are equal. A raster stored as unmerged per-piece records is equal to
+its summed form.
+
+### Properties
+
+**P1 (order independence).** The raster value does not depend on the
+order of the segments, nor on the order in which pieces are added. Each
+piece's contribution depends only on its own segment, and the raster
+value is a sum of integers, which is commutative and associative and
+exact.
+
+**P2 (whole-pixel translation).** Adding (32·dx, 32·dy) to every vertex,
+for integers dx and dy, changes the raster value only by moving it:
+new(i + dx, j + dy) = old(i, j). Reason: the row and column lines a
+segment crosses shift by whole multiples of 32 with it, so the same cuts
+occur at the same parameters; each rounded coordinate is rhu of an exact
+value shifted by an integer multiple of 32, and rhu(n + k·d, d) =
+rhu(n, d) + k because ties are broken toward +∞ for every value (it
+commutes with integer shifts; round-half-to-even or half-away-from-zero
+would not); so every piece moves by exactly (32·dx, 32·dy), its px, py
+by (dx, dy), and la, lb and cover are unchanged.
+
+Consequence: placing a retained raster at offset (dx, dy) (R12) gives
+exactly the result of rasterizing the fill whose prepared vertices are
+moved by (32·dx, 32·dy).
+
+**P3 (closed paths cancel).** For each pixel row j, the covers of a
+prepared fill sum to zero across the row: Σ_i cover(i, j) = 0. Reason:
+the pieces form closed polygons (consecutive pieces share points, the
+end of a segment is the start of the next, and every subpath is closed
+by R20); every piece with nonzero cover lies within the strip
+32·j ≤ y ≤ 32·j + 32 of the row it contributes to (R28), and horizontal
+pieces contribute 0; and for any closed polygon the sum of its y
+displacements restricted to a horizontal strip is zero, because each
+crossing into the strip is matched by a crossing out. Combined with
+section 5 this gives: every pixel to the right of all of a row's
+contributions, every pixel to the left of them and every row with no
+contributions has V = 0 and so coverage 0. In particular coverage is
+zero outside the bounding box of the prepared vertices.
+
+**P4 (shared edges).** A segment traversed in the opposite direction,
+b → a instead of a → b, has the same cut points (R24 defines them from
+the line and the grid, independent of direction, and rhu of the same
+exact value is the same integer) and therefore the same pieces
+reversed, each with negated cover and area. So two polygons that share
+an edge with opposite orientation have a raster value whose sum equals
+that of the polygon with the shared edge removed: no gap and no overlap
+along the edge, at the level of raster values and of V (section 5).
+
+## 5. Coverage
+
+**R31 (accumulation).** For a raster with raster value (cover, area),
+the accumulated value of pixel (i, j) is
+
+    V(i, j) = 64·Σ_{i' ≤ i} cover(i', j) − area(i, j)
+
+where the sum runs over all pixels of row j at or to the left of i in
+the raster's grid (finitely many are nonzero). V/2048 is the integral,
+over the pixel in square pixels, of the winding number of the polygon
+formed by the pieces (see below); a fully covered pixel with winding ±1
+has V = ±2048.
+
+**R32 (NonZero).** v = min(|V|, 2048); coverage = ⌊(255·v + 1024) /
+2048⌋ (the nearest integer to 255·v / 2048, ties up).
+
+**R33 (EvenOdd).** v = |V| mod 4096; if v > 2048 then v = 4096 − v;
+coverage = ⌊(255·v + 1024) / 2048⌋.
+
+Examples: V = −2048 gives 255 under both rules. V = −1024 (half a
+pixel) gives 255·1024/2048 = 127.5, rounded up to 128. V = −3072 (one
+layer over the whole pixel and a second over half of it) gives 255
+under NonZero, and under EvenOdd v = 3072, then 4096 − 3072 = 1024, so
+128. V = −672 gives ⌊(171360 + 1024) / 2048⌋ = 84.
+
+**R34 (winding convention).** The winding number w(p) of a set of
+directed segments at point p is the sum, over the segments crossing
+the horizontal line through p strictly to the left of p, of +1 for a
+segment going down (increasing y) and −1 for one going up. With this
+convention V(i, j) = 2048·∫ w' over pixel (i, j), where w' is the
+winding number of the pieces: a piece in pixel i contributes cover·32 −
+area/2 subpixel² (the part of the pixel to its right), and every piece
+to the left in the same row contributes its full cover·32; doubling
+gives R31. A clockwise rectangle on screen (y down) has winding −1
+inside, as in example 9.1.
+
+**R35 (exact interior and exterior).** If no prepared segment meets the
+open square of a pixel, then V = 2048·w, where w is the winding number
+of the prepared polygon anywhere in that open square, and so the
+coverage is exactly 255 or 0: 255 under NonZero iff w ≠ 0, 255 under
+EvenOdd iff w is odd. In particular a pixel fully inside a simple shape
+gets 255 and a pixel fully outside gets 0. Reason: pieces stay in the
+closed pixel square of the exact sub-segment they round (R25), so no
+piece enters the open square, and the polygon formed by the pieces
+differs from the prepared polygon only inside other pixels; R26's
+placement of boundary pieces gives them area 0 or puts them in the
+neighbour.
+
+For a fill made of lines only: rounding moves every vertex by at most
+1/64 px in each coordinate, so if the transformed, unrounded polygon
+does not meet the open square (i − 1/64, i + 1 + 1/64) ×
+(j − 1/64, j + 1 + 1/64), the prepared polygon does not meet the open
+square of pixel (i, j) and R35 applies with the unrounded polygon's
+winding number.
+
+### Accuracy bound
+
+Let δ = 1/64 px (half a subpixel). For a fill made of lines only, call
+the transformed points (exact real values of the f64 results of R18,
+before R20's rounding) the *original polygon*, and its winding number
+w. For a pixel P let:
+
+- A(P) be the exact covered fraction of P: the area of
+  {p ∈ P : w(p) ≠ 0} under NonZero, or {p ∈ P : w(p) odd} under
+  EvenOdd;
+- n_c(P) be the number of non-horizontal prepared segments meeting the
+  closed square of P;
+- n_v(P) be the number of edges of the original polygon that have at
+  least one end point off the 1/32 grid and that meet the closed square
+  of P grown by 1/32 px on every side.
+
+**R36 (bound).** If, within P (except on a set of zero area), w takes at
+most two values and those are consecutive integers, then
+
+    |coverage(P) − 255·A(P)| ≤ 1/2 + 255·( n_c(P)·129/8192 + n_v(P)·137/4096 )
+
+in units of coverage levels (1/255). Per segment this is about 4.02
+levels for crossing rounding and 8.53 for vertex rounding. For a
+polygon whose vertices are already on the 1/32 grid, n_v = 0 and a
+pixel crossed by one edge is within 4.52 levels.
+
+*Derivation (informative).*
+
+1. *Final rounding.* R32 and R33 round 255·v/2048 to the nearest
+   integer: at most 1/2.
+2. *Fill-rule mapping.* Write f_NZ(x) = min(1, |x|) and f_EO(x) for the
+   triangle wave with f_EO(x) = |x| on [−1, 1] and period 2. R32 and R33
+   compute f(V/2048). Both are 1-Lipschitz. If w takes only the values
+   k and k+1 in P, then ∫_P w = k + (area where w = k+1) and
+   A(P) = f(∫_P w) exactly (for NonZero both values are ≥ 0 or both ≤ 0;
+   for EvenOdd the triangle wave picks the odd part). So the error is at
+   most 1/2 + 255·|∫_P w' − ∫_P w|, where w' is the winding number of
+   the pieces (R34).
+3. *Split.* Let w_r be the winding number of the prepared polygon. Then
+   ∫_P (w' − w) = ∫_P (w' − w_r) + ∫_P (w_r − w).
+4. *Crossing rounding.* Consider one sub-segment between consecutive
+   exact cut points c_a, c_b of a prepared segment and its rounded piece
+   c'_a, c'_b. The difference w' − w_r is the sum, over all such
+   sub-segments, of the winding number of the quadrilateral
+   c_a → c_b → c'_b → c'_a (the shared cut points telescope). Each
+   quadrilateral lies in the closed square of one pixel, so it only
+   affects that pixel, and a segment has at most one such
+   quadrilateral with nonzero area in a given pixel. Its signed area is
+   ½·((c_b − c_a)×(d_a + d_b) + d_b×d_a), where d_a, d_b are the
+   rounding displacements, each along one axis with length ≤ δ. Since
+   c_b − c_a fits in one pixel, |(c_b − c_a)×d| ≤ δ, and |d_b×d_a| ≤ δ².
+   So each contributes at most δ + δ²/2 = 129/8192 px².
+5. *Vertex rounding.* w_r − w is the sum, over edges a → b of the
+   original polygon, of the winding number of the region swept between
+   a → b and its rounded version a_r → b_r. Each point of the edge moves
+   by d(t) with |d(t)| ≤ √2·δ, so the swept region meets P only where
+   the edge passes within √2·δ < 1/32 px of P. Parametrizing the region
+   as e(t) + s·d(t), its area in P is at most |d|·L + δ², where L ≤
+   √2·(1 + 4δ) is the length of the edge inside P grown by 1/32 px, and
+   |d_b×d_a| ≤ 2δ² bounds the second term; this gives at most
+   2δ + 9δ² = 137/4096 px² per edge. Edges with both end points on the
+   grid do not move.
+6. Sum and multiply by 255.
+
+For fills with curves, R36 applies to the flattened polygon (the points
+P_i of R19 taken as exact); Wang's formula keeps that polygon within
+1/16 px of the curve, up to f64 evaluation error.
+
+*Observed (informative).* On 4000 random simple polygons (64,625
+pixels where an edge was near), the largest error was 9.03 levels
+(bound there 38.1), the largest ratio of error to bound was 0.965, and
+the largest error on grid-vertex polygons was 7.31 levels.
+
+## 6. Compositing
+
+**R37 (instance coverage).** The coverage of instance k at surface
+pixel (x, y) is the coverage (section 5, with the raster's fill rule) of
+raster pixel (x − dx, y − dy) if cx0 ≤ x < cx1 and cy0 ≤ y < cy1, and 0
+otherwise. It depends on the raster's covers anywhere to the left in
+that raster row, including pixels outside the surface, the clip or the
+damage.
+
+**R38 (source colour).** With coverage cov, instance opacity o and
+instance colour (r, g, b, a):
+
+    s   = div255(cov·o)
+    src = (div255(r·s), div255(g·s), div255(b·s), div255(a·s))
+
+src is premultiplied: each colour byte is ≤ its alpha, since div255 is
+monotone.
+
+**R39 (source-over).** Compositing src onto dst gives, for each of the
+four channels c:
+
+    out_c = src_c + div255(dst_c·(255 − src_a))
+
+Each result is ≤ 255 and the result is premultiplied when src and dst
+are.
+
+**R40 (per-pixel procedure).** The full-frame value F(x, y) of a surface
+pixel is computed with a stack of colours and a list of open groups:
+
+1. The stack holds the background colour; no groups are open.
+2. For each instance k in z-order, with chain C_k (R13):
+   a. While the open groups are not a prefix of C_k, close the
+      innermost open group (step 4).
+   b. While the open groups are a proper prefix of C_k, open the next
+      group of C_k: push (0, 0, 0, 0).
+   c. Composite instance k's src (R38) onto the top of the stack (R39).
+3. After the last instance, close all open groups, innermost first.
+4. Closing group g with opacity o_g: pop the top colour t, scale it to
+   t' = (div255(t_r·o_g), div255(t_g·o_g), div255(t_b·o_g),
+   div255(t_a·o_g)), and composite t' onto the new top (R39).
+
+F(x, y) is the single colour left on the stack. R15 guarantees that each
+group is opened at most once. Nested groups compose: a group's buffer
+is composited, scaled by its opacity, into its parent's buffer.
+
+**R41 (allowed optimizations).** An implementation may compute F any
+way that gives the same bytes. Examples that do (each is exact):
+
+- Skipping an instance whose s is 0 at a pixel: src is (0, 0, 0, 0)
+  and R39 gives 0 + div255(dst_c·255) = dst_c.
+- Stopping the search downward (front-to-back) below an instance whose
+  src_a is 255, within the same stack level: R39 gives out = src
+  regardless of dst.
+- Skipping a group that no instance covers at that pixel: its buffer
+  stays (0, 0, 0, 0) and closing it changes nothing.
+- Treating a group with opacity 255 and exactly one instance (and no
+  subgroups) as if the instance were in the parent: its buffer equals
+  src and div255(v·255) = v.
+- Skipping pixels outside the clip or where no raster contributes.
+
+Examples that do not, and must not be used: re-associating blends
+(compositing two instances together first), applying a group's opacity
+to its children instead of its buffer, merging groups, or any other
+rounding. Integer source-over is not associative (example 9.5).
+
+## 7. Damage
+
+**R42 (tile size).** A render uses a tile size T ∈ {4, 8, 16}.
+
+**R43 (growth).** A damage rectangle [x0, x1) × [y0, y1) with x0 ≥ x1 or
+y0 ≥ y1 is empty and ignored. Otherwise it grows to
+
+    [T·⌊x0/T⌋, T·⌈x1/T⌉) × [T·⌊y0/T⌋, T·⌈y1/T⌉)
+
+and is then intersected with [0, W) × [0, H). The written set D_T is the
+union of the grown rectangles.
+
+**R44 (writes).** A render with tile size T must write exactly the
+pixels of D_T, each with its full-frame value F(x, y) (R40). A pixel of
+D_T that no instance covers gets the background colour, as R40 gives.
+Every pixel of the target outside D_T must keep its previous bytes.
+A full-frame render is a render with one damage rectangle [0, W) ×
+[0, H).
+
+**R45 (tile-size independence).** D_4 ⊆ D_8 ⊆ D_16, because every
+multiple of 16 is a multiple of 8 and every multiple of 8 a multiple of
+4, so growing to a coarser tile contains growing to a finer one.
+Renders of the same frame onto the same previous target with different
+tile sizes must agree on every pixel of D_4, and every pixel any of them writes must equal F. They may
+differ on pixels written by one and not another; there they hold F in
+one and the previous bytes in the other.
+
+## 8. Invariances and conformance
+
+**R46 (invariance).** For a given scene, previous target and tile size,
+the output bytes must not depend on: block or storage layout of
+rasters; thread count or scheduling; the order in which memory blocks
+are allocated; whether a raster was retained from an earlier frame or
+rebuilt; whether instances refer to the same or to equal rasters; the
+order of segments within a fill; or the implementation (`cpu`, `simd`,
+`metal`). Across tile sizes they may differ only as R45 allows.
+
+**R47 (conformance properties).** Implementations will be tested for:
+
+1. Preparation: the worked examples of section 9 and R19 to R20 bit for
+   bit; errors for every limit of R7 and every malformed input.
+2. Raster value equality with the `cpu` reference, compared in
+   canonical form (R30), for every raster.
+3. P1: shuffled segment order gives an equal raster value.
+4. P2: moving prepared vertices by whole pixels moves the raster value;
+   placing a retained raster at an offset equals rasterizing the moved
+   fill.
+5. P3 and R35: coverage 0 outside the prepared bounding box; exactly 0
+   or 255 where R35 applies.
+6. P4: a polygon split along a chord gives raster values that sum to
+   the whole polygon's.
+7. R36: coverage of polygons against an exact-area oracle, within the
+   bound.
+8. R40 and R41: whole frames, including groups nested to depth 32,
+   byte-identical to `cpu`.
+9. R44 and R45: damage-only renders equal the full render on D_T and
+   leave every other pixel untouched; tile sizes 4, 8 and 16 agree as
+   R45 states.
+10. R46: identical bytes across thread counts, repeated runs, and
+    frame sequences rendered with and without raster reuse.
+
+## 9. Worked examples
+
+All numbers below are output of a reference prototype of sections 3 to
+7. Coordinates in segment lists are subpixels; "(px, py, cover, area)"
+is a piece's contribution.
+
+### 9.1 Pixel-aligned rectangle
+
+Path `MoveTo(1, 1) LineTo(3, 1) LineTo(3, 2) LineTo(1, 2) Close`,
+identity transform, NonZero.
+
+Prepared segments: (32, 32)→(96, 32), (96, 32)→(96, 64),
+(96, 64)→(32, 64), (32, 64)→(32, 32).
+
+- (32, 32)→(96, 32) and (96, 64)→(32, 64) are horizontal: nothing.
+- (96, 32)→(96, 64): no cuts (y = 32 and 64 are end points, not
+  strictly inside). One piece: px = ⌊192/64⌋ = 3, py = ⌊96/64⌋ = 1,
+  la = lb = 0, cover 32, area 0. Contribution (3, 1, 32, 0).
+- (32, 64)→(32, 32): (1, 1, −32, 0).
+
+Raster value: (1, 1) = (−32, 0), (3, 1) = (32, 0).
+
+Row 1, pixels 0..4: V = 0, −2048, −2048, 0, 0; coverage 0, 255, 255, 0,
+0. Rows 0 and 2: V = 0 everywhere. The rectangle is clockwise on
+screen, so its winding is −1 (R34).
+
+### 9.2 Triangle with a slanted edge
+
+Path `MoveTo(0.5, 0.25) LineTo(4.6, 1.8) LineTo(0.5, 1.8) Close`,
+identity, NonZero.
+
+Vertices: 0.5·32 = 16, 0.25·32 = 8, 4.6·32 = 147.2 → 147,
+1.8·32 = 57.6 → 58. Segments: (16, 8)→(147, 58), (147, 58)→(16, 58),
+(16, 58)→(16, 8).
+
+Segment (16, 8)→(147, 58), dx = 131, dy = 50:
+
+- Row cut Y = 32: t = 24/50, x = rhu(16·26 + 147·24, 50) =
+  rhu(3944, 50) = 79 (78.88).
+- Column cuts: X = 32: t = 16/131, y = rhu(8·115 + 58·16, 131) =
+  rhu(1848, 131) = 14 (14.11). X = 64: t = 48/131,
+  y = rhu(8·83 + 58·48, 131) = rhu(3448, 131) = 26 (26.32). X = 96:
+  t = 80/131, y = rhu(8·51 + 58·80, 131) = rhu(5048, 131) = 39 (38.53).
+  X = 128: t = 112/131, y = rhu(8·19 + 58·112, 131) = rhu(6648, 131) =
+  51 (50.75).
+- Order by t: col 32 (0.122), col 64 (0.366), row 32 (0.48),
+  col 96 (0.611), col 128 (0.855).
+
+| Piece | px, py | la, lb | cover | area |
+|---|---|---|---|---|
+| (16, 8)→(32, 14) | 0, 0 | 16, 32 | 6 | 6·48 = 288 |
+| (32, 14)→(64, 26) | 1, 0 | 0, 32 | 12 | 384 |
+| (64, 26)→(79, 32) | 2, 0 | 0, 15 | 6 | 90 |
+| (79, 32)→(96, 39) | 2, 1 | 15, 32 | 7 | 329 |
+| (96, 39)→(128, 51) | 3, 1 | 0, 32 | 12 | 384 |
+| (128, 51)→(147, 58) | 4, 1 | 0, 19 | 7 | 133 |
+
+Segment (147, 58)→(16, 58): horizontal, nothing.
+
+Segment (16, 58)→(16, 8): row cut Y = 32 at x = rhu(16·(8 − 32) +
+16·(32 − 58), −50) = rhu(−800, −50) = 16. Pieces (16, 58)→(16, 32):
+(0, 1, −26, −26·32 = −832); (16, 32)→(16, 8): (0, 0, −24, −768).
+
+Raster value: (0, 0) = (−18, −480), (1, 0) = (12, 384),
+(2, 0) = (6, 90), (0, 1) = (−26, −832), (2, 1) = (7, 329),
+(3, 1) = (12, 384), (4, 1) = (7, 133).
+
+| Row | V for pixels 0..5 | Coverage |
+|---|---|---|
+| 0 | −672, −768, −90, 0, 0, 0 | 84, 96, 11, 0, 0, 0 |
+| 1 | −832, −1664, −1545, −832, −133, 0 | 104, 207, 192, 104, 17, 0 |
+
+For example V(0, 0) = 64·(−18) − (−480) = −672, and V(1, 1) =
+64·(−26 + 0) − 0 = −1664. Row sums of covers are −18 + 12 + 6 = 0 and
+−26 + 7 + 12 + 7 = 0 (P3).
+
+### 9.3 Overlapping subpaths under each fill rule
+
+Two subpaths, both clockwise: `MoveTo(0, 0) LineTo(2, 0) LineTo(2, 1)
+LineTo(0, 1) Close MoveTo(1.5, 0) LineTo(3.5, 0) LineTo(3.5, 1)
+LineTo(1.5, 1) Close`.
+
+Contributions: (64, 0)→(64, 32): (2, 0, 32, 0); (0, 32)→(0, 0):
+(0, 0, −32, 0); (112, 0)→(112, 32): px = 3, la = lb = 16,
+(3, 0, 32, 1024); (48, 32)→(48, 0): (1, 0, −32, −1024).
+
+Row 0, pixels 0..4: V = −2048, −3072, −2048, −1024, 0.
+
+- NonZero: 255, 255, 255, 128, 0.
+- EvenOdd: 255, 128, 255, 128, 0. In pixel 1 the left half has winding
+  −1 and the right half −2: |V| = 3072, folded to 1024, so 128.
+
+### 9.4 Two overlapping semi-transparent instances
+
+Surface 1 × 1, background (255, 255, 255, 255), root group.
+
+1. Instance A: a raster covering the pixel (coverage 255), colour
+   (128, 0, 0, 128) (half-transparent red), opacity 255.
+   s = div255(255·255) = 255; src = (128, 0, 0, 128).
+   out = (128 + div255(255·127), 0 + div255(255·127),
+   0 + div255(255·127), 128 + div255(255·127)) = (255, 127, 127, 255).
+2. Instance B: a raster covering the left half (V = −1024, coverage
+   128), colour (0, 0, 200, 200), opacity 128.
+   s = div255(128·128) = div255(16384) = 64;
+   src = (0, 0, div255(12800), div255(12800)) = (0, 0, 50, 50).
+   out = (div255(255·205), div255(127·205), 50 + div255(127·205),
+   50 + div255(255·205)) = (205, 102, 152, 255)
+   (div255(26035) = 102 since 26035/255 = 102.10).
+
+F = (205, 102, 152, 255).
+
+### 9.5 A group with opacity
+
+Background (255, 255, 255, 255). Group 1: parent 0, opacity 128.
+Instances, both covering the pixel fully, opacity 255, in group 1:
+red (255, 0, 0, 255), then blue (0, 0, 255, 255).
+
+- Open group 1: stack [bg, (0, 0, 0, 0)].
+- Red onto (0, 0, 0, 0): (255, 0, 0, 255).
+- Blue onto that: (0, 0, 255, 255).
+- Close group 1: scale by 128: (0, 0, div255(255·128),
+  div255(255·128)) = (0, 0, 128, 128); onto bg:
+  (div255(255·127), div255(255·127), 128 + 127, 128 + 127) =
+  (127, 127, 255, 255).
+
+F = (127, 127, 255, 255). Putting both instances in the root with
+opacity 128 each instead gives (127, 63, 191, 255): red shows through
+blue. The group composites its children first, so only blue is visible
+through the group's opacity.
+
+Nested: group 1 (parent 0, opacity 200) holds red; group 2 (parent 1,
+opacity 100) holds blue, after red. Group 2's buffer (0, 0, 255, 255)
+scales to (0, 0, 100, 100) and composites onto group 1's (255, 0, 0,
+255), giving (155, 0, 100, 255); scaled by 200 that is (122, 0, 78,
+200); onto white: F = (177, 55, 133, 255).
+
+### 9.6 Damage not aligned to tiles
+
+Surface 20 × 12. Damage: [5, 13) × [3, 4); [18, 30) × [10, 11) (extends
+past the surface); [7, 7) × [7, 9) (empty, ignored).
+
+| T | Grown rectangles (after clipping to the surface) | Pixels written |
+|---|---|---|
+| 4 | [4, 16) × [0, 4); [16, 20) × [8, 12) | 64 |
+| 8 | [0, 16) × [0, 8); [16, 20) × [8, 12) | 144 |
+| 16 | [0, 16) × [0, 12); [16, 20) × [0, 12) | 240 (all) |
+
+For T = 8 the first rectangle grows to [8·⌊5/8⌋, 8·⌈13/8⌉) ×
+[8·⌊3/8⌋, 8·⌈4/8⌉) = [0, 16) × [0, 8). Every written pixel gets F;
+pixel (2, 2), for example, is written with T = 8 and T = 16 but keeps
+its previous bytes with T = 4. Where both write, they agree (R45).
