@@ -120,9 +120,18 @@ section.
   texture to wgpu, and mapping the scene to rasters and instances?
   Status: **Open** — after design/003's milestones.
 
-- **OQ-25 — Gradients with byte-exact agreement.** Can gradients be
+- **OQ-25 — Gradients and images in Spinext.** Can gradients be
   specified so that Spinext's three implementations still agree byte for
-  byte, or do they need a tolerance? Status: **Open**.
+  byte, or do they need a tolerance? Images raise the same question plus
+  two more: how the tile kernel reaches an unbounded set of client
+  textures (Metal argument buffers; descriptor indexing and its sampler
+  limits on Vulkan, which are tightest for YCbCr samplers), and whether
+  filtering is done by hardware samplers (not bit-specified) or by
+  texel reads with integer arithmetic in the kernel (byte-exact, and no
+  samplers needed). Neither should change rasters, instances or damage;
+  both extend the paint evaluated per pixel. Video and protected content
+  may be better served by display layers than by the renderer. Status:
+  **Open**.
 
 ## Future directions
 
