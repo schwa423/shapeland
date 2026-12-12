@@ -359,6 +359,26 @@ holds by construction.
   could hang the GPU), which may cost as much as rasterizing. Never an
   interchange format between machines or versions.
 
+### Text as cached rasters
+
+Text needs no special path in the renderer if the layer above keeps a
+glyph cache of raster handles: one raster per (font, glyph, size,
+linear transform, horizontal subpixel phase), each glyph drawn as an
+instance at a whole-pixel offset. That is the raster cache key of
+section 3 with the phase in use. Upstream Vello does the equivalent
+with bitmaps: its `glifo` crate (checked 2026-12-12) rasterizes each
+glyph once into atlas pages (shelf packing, age-based eviction), keyed
+by font, glyph id, exact size, hinting, 4 horizontal subpixel buckets,
+embolden settings and variation coordinates, and then draws glyphs as
+image blits. Differences for Spinext: a glyph's raster is about the
+size of its 8-bit bitmap but costs coverage accumulation per tile where
+a bitmap costs one read per pixel; in exchange there is one pipeline, no
+atlas, and exact coverage. Not covered by cached rasters: animated
+scale or rotation (every glyph re-rasterizes, as in an atlas), LCD
+subpixel anti-aliasing, and colour glyphs (layers with gradients or
+bitmaps; OQ-25). S2's multi-app scenes model text this way so its
+counters measure it.
+
 ## 8. GPU programming model: NoGraphicsAPI and plain Metal
 
 Researched 2026-12-12 from [the blog
