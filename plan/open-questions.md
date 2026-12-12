@@ -84,8 +84,9 @@ section.
   transforms (OQ-15), bounds, culling decisions (OQ-7); (2) renderer-side
   geometry retained per subgraph across frames: Forma keeps flattened
   lines (but re-transforms and re-rasterizes all of them every frame),
-  Spinel kept GPU-resident rasters re-placed under translation (now
-  deleted), and `vello_gpu` keeps nothing (it rebuilds its recording every
+  Spinel kept GPU-resident rasters but could only re-place them where they
+  were rasterized (translated placement was planned, never implemented;
+  now deleted), and `vello_gpu` keeps nothing (it rebuilds its recording every
   frame; an upstream ask, see the survey's ask 5); (3) raster caches:
   render a stable subgraph to a texture we own and draw it back through
   `vello_gpu` external textures
@@ -94,7 +95,16 @@ section.
   renderer survey ([research/renderer-damage-findings.md](../research/renderer-damage-findings.md),
   update 2026-12-12) found no live GPU renderer that retains rasterized
   geometry across frames, so any reuse beyond (1) is likely ours to
-  build. Status: **Open** — design in M3, measure in M5.
+  build. Working notes (2026-12-12):
+  [research/subgraph-reuse.md](../research/subgraph-reuse.md), covering
+  the savings model and a measurement plan (stage split, workload
+  characterization on representative multi-app content, an ablation in a
+  `vello_gpu` fork, with a decision gate before building anything);
+  Spinel's retained raster format, which should allow exact re-placement
+  at 1/32-pixel offsets; how a Spinel-like Metal renderer could be built
+  by gated hill-climbing; and the GPU programming model (share data
+  layouts, not kernels; NoGraphicsAPI versus plain Metal). Status:
+  **Open** — design in M3, measure in M5.
 
 ## Future directions
 

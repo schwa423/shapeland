@@ -348,10 +348,12 @@ The most retained of all four. From
 [spinel.h](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/spinel/include/spinel/spinel.h):
 paths and **rasters** (rasterized paths) are GPU-resident, refcounted
 handles reusable across frames; `spinel_composition_place(rasters,
-layer_ids, txtys, count)` re-places retained rasters each frame with
-per-place integer translation; compositions and stylings have
-`seal`/`unseal`/`reset` lifecycles. Rasterization cost is amortized: only
-transform changes (beyond txty translation) force re-rasterizing.
+layer_ids, txtys, count)` places retained rasters each frame (the API
+takes a per-place integer translation, but no shader ever applied it;
+corrected 2026-12-12, see [subgraph-reuse.md](subgraph-reuse.md));
+compositions and stylings have `seal`/`unseal`/`reset` lifecycles.
+Rasterization cost is amortized only for rasters re-placed where they
+were rasterized; any movement forces re-rasterizing.
 
 ### 2. Damage support
 
