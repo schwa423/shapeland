@@ -19,23 +19,37 @@ implementable designs.
       Crate names staked on crates.io (`shapeland`, `-damage`, `-frameloop`,
       `-render` at 0.0.1).
 
-## M1 — Rendering harness *(first implementation track, per D-4)*
+## M1 — Rendering harness *(complete; first implementation track, per D-4)*
 
 Goal: prove the double-buffered blit/damage scheme end-to-end with hardcoded
 damage, and build the pixel-testing tooling.
 
-- Design doc: presentation stack (winit + wgpu + vendored vello_hybrid
-  with the damage-rects PR; D-5), image lifecycle, blit path,
-  damage-history bookkeeping (answers OQ-5, OQ-9).
+- [x] Design doc: presentation stack (winit + wgpu + vendored vello_hybrid
+      with the damage-rects PR; D-5), image lifecycle, blit path,
+      damage-history bookkeeping (answers OQ-5, OQ-9) —
+      [design/002](../design/002-rendering-harness.md), approved 2026-08-17.
 - [x] `shapeland-damage` implements design/001: `DamageRect`, `Damage` with
       inline coalescing storage, disjoint tile-bitmask view, buffer-age
       `DamageHistory`; bitmask-oracle model tests, zero deps, `no_std`.
-- Windowed app rendering a Vello scene; offscreen headless harness for tests.
-- Double-buffer loop: blit-forward previous damage, vector-render current
-  damage (hardcoded rects at this stage).
-- `PixelsMatch` tooling + the `DCHECK`-style invariant check; decide
-  golden-image strategy (OQ-14).
-- Perf counters sufficient to later evaluate OQ-6 (full-render threshold).
+- [x] Vendored renderer: cargo git dependency on upstream vello at the PR
+      #1786 head (which carries #1737 stacked beneath it, plus its own
+      `ClearSettings`, so #1783 was not needed); rev pinned in Cargo.toml.
+      Validated 2026-08-18: builds on wgpu/Metal, upstream's 5
+      `partial_render` byte-exactness tests pass locally.
+- [x] Windowed app rendering a Vello scene (`shapeland-harness`: bouncing
+      shapes with a-priori damage, F forces a Full frame); headless
+      offscreen path for tests (`Engine::headless`).
+- [x] Double-buffer loop: `shapeland-frameloop` state machine (blit-forward
+      seam + render + history), CPU-grid model tests against a full-render
+      oracle at K=2 and K=3; GPU execution in `shapeland-render`.
+- [x] `PixelsMatch` tooling (readback, byte-exact compare, PNG diff dumps),
+      `SHAPELAND_CHECK_BLITS=1` runtime invariant check, golden-image tests
+      per OQ-14 (bless locally with `SHAPELAND_BLESS=1`; GPU tests skip
+      loudly without an adapter).
+- [x] Perf counters sufficient to later evaluate OQ-6: pixels/rects
+      blitted, rendered, copied out, reported by the harness. First
+      real numbers (960x640 logical window, retina): ~2.5% of pixels
+      touched per frame vs. the full-frame copy-out.
 
 ## M2 — Toy platform
 
@@ -71,6 +85,11 @@ global vector scene.
 Goal: make "near-optimal" quantitative.
 
 - Instrumentation: pixels blitted / rendered / saved per frame.
+- Tracing: Perfetto trace generation for the frame loop — CPU spans via a
+  `tracing`-style facade (may land earlier; core-portable crates keep it
+  feature-gated), GPU timestamp spans via wgpu-profiler; document the macOS
+  Instruments (os_signpost, Metal System Trace) and Xcode Metal GPU capture
+  workflow (OQ-20).
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.
@@ -90,6 +109,8 @@ Goal: make "near-optimal" quantitative.
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).
+- Self-documenting shapeland: active-essay-style interactive docs rendered
+  by shapeland itself, someday a zoomable doc-browser (OQ-21).
 - Text as first-class vector content — text is ultimately paths (OQ-16).
   Demo idea: text as a 2.5D shadow caster — move the lights around while
   animating text properties (weight/italic first; morphing typefaces would be

@@ -78,3 +78,19 @@ shows the round's net change (baseline → integrated) for the user to inspect.
 The user closes the round explicitly — typically by asking to stage (making
 the processed state the next baseline) or to commit (which also makes review
 diffs meaningful once history exists). Commit only when the user asks.
+
+## Understanding ratings (at round close)
+
+When a round that touched crate code closes, ask Josh to (re)rate the
+crates the round covered, and record the answers in
+`private/understanding.md` (the nested private repo; commit there). Two
+independent axes, vibes not audits (scale in that file's header):
+
+- **Context** — how the crate functions in the broader system (interface,
+  performance characteristics).
+- **Implementation** — depth of grokking the code itself.
+
+Keep it lightweight: one question, all touched crates at once, skippable
+("later" is a fine answer — don't nag within a session). Doc-only rounds
+don't trigger this. Purpose (see OQ-21): the ledger aims the human-polish
+budget and makes any un-reviewed landings visible rather than silent.

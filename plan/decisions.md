@@ -67,3 +67,16 @@ Resolves OQ-12: `shapeland` everywhere. The GitHub repo
 old web and git URLs after a rename, preserving history, issues, and
 links — rather than recreated under a new name. Designs 001 and 002 were
 approved the same day, unblocking M1 implementation.
+
+## D-7 — Private material lives in a nested private repo
+**Date:** 2026-08-18 · **Status:** Accepted
+
+Resolves OQ-22. Josh's live self-instruments — the diary (verbatim
+reflections) and the understanding ledger (OQ-21) — stay out of the public
+repo, for candor and reversibility rather than secrecy. They live under
+`private/`, a checkout of the private repo `schwa423/shapeland-private`
+nested inside the public working tree; the public repo gitignores
+`/private/` wholesale. Diary content may be distilled into `plan/` but
+never committed or quoted verbatim without an explicit decision. Should
+the methodology deserve publication, the vehicle is a snapshot essay about
+the instruments, not the instruments themselves.

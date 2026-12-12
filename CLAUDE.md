@@ -17,6 +17,17 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
     user agrees to them, not before.
   - `open-questions.md` — stable-numbered OQ list; mark resolved with a
     pointer to the decision instead of deleting.
+- `//private/` (gitignored; its own repo, schwa423/shapeland-private,
+  nested in this checkout) holds Josh's private material:
+  - `//private/diary/` — dated, verbatim reflections on how the project
+    should be built. Distill actionable content into `plan/` and link
+    back, never paraphrase away the original.
+  - `//private/understanding.md` — Josh's per-crate understanding ledger
+    (context vs. implementation axes); ask him to re-rate crates touched
+    by a review round, and add a `—` row when a crate is created.
+  - Nothing under `//private/` may be committed or quoted verbatim into
+    this repo's tracked files without asking (D-7). Commit private/
+    changes in the nested repo as part of normal doc upkeep.
 - The `design/` directory holds one doc per design, numbered `NNN-name.md`.
 - The `research/` directory holds deeper investigations (renderer
   characterization, etc.): a charter doc first, findings doc when run.

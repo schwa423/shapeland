@@ -17,6 +17,21 @@ shapeland-damage = { path = "crates/damage", version = "0.0.1" }
 shapeland-frameloop = { path = "crates/frameloop", version = "0.0.1" }
 shapeland-render = { path = "crates/render", version = "0.0.1" }
 
+# Vendored renderer (design/002): vello_hybrid with the damage-region PR
+# stack applied. The rev is the head of upstream PR #1786, which is stacked
+# directly on #1737, so one commit carries both: RenderRegion damage-region
+# rendering, ClearSettings, and the rect-clip fast path. Pinned for
+# reproducibility; rebase deliberately, not implicitly.
+vello_hybrid = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
+vello_common = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
+
+# Must track the wgpu version vello_hybrid builds against.
+wgpu = "29.0.3"
+winit = "0.30.13"
+raw-window-handle = "0.6"
+pollster = "0.4"
+png = "0.18"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 

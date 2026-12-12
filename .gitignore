@@ -1,1 +1,6 @@
 /target
+
+# Everything under /private/ is Josh's private material (diary, understanding
+# ledger); it lives in its own repo (schwa423/shapeland-private) nested here,
+# and never enters this public repo. See OQ-22.
+/private/

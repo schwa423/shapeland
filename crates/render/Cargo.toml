@@ -12,8 +12,13 @@ authors.workspace = true
 
 [dependencies]
 shapeland-damage.workspace = true
-# wgpu and the vendored vello_hybrid fork (design/002) are added when this
-# crate's implementation starts — not before.
+shapeland-frameloop.workspace = true
+vello_hybrid.workspace = true
+vello_common.workspace = true
+wgpu.workspace = true
+raw-window-handle.workspace = true
+pollster.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true

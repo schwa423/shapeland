@@ -86,6 +86,17 @@ section.
 - **OQ-11 — Effects taxonomy.** Classify candidate effects (blur, group
   opacity, ...) by locality and sub-composition requirements to find the
   minimal general mechanism. Status: **Open**.
+- **OQ-21 — Self-documenting shapeland.** Track Josh's per-crate
+  understanding in a ledger, `private/understanding.md` (private repo,
+  per OQ-22/D-7; context vs.
+  implementation axes; vibes, updated at review rounds), and use it to aim
+  the human-polish budget: throwaway code gets none, elegantly load-bearing
+  long-lived code eventually gets documented beautifully. Far end of the
+  arc: shapeland documenting *itself* — active essays (Ted Kaehler; cf.
+  https://ciechanow.ski/) rendered by shapeland, maybe someday a zoomable
+  shapeland-browser interface to the docs. Origin: diary entry 2026-08-18
+  (private repo, per OQ-22/D-7). Status:
+  **Open** — ledger live; essay ideas parked in M6+.
 - **OQ-16 — Text as vector content.** Text is ultimately paths, so it belongs
   in the vector scene graph natively — but how to do so *efficiently*? Glyph
   outline caching vs. re-flattening; how text edits map to small damage rects;
@@ -100,6 +111,19 @@ section.
   `shapeland`. Rename the repo, or treat `shapeland` as the project name
   inside `sketchy-rs`? Status: **Resolved** (2026-08-17, D-6) — the name is
   `shapeland`; GitHub repo to be renamed in place.
+- **OQ-22 — Diary privacy: how public should the inner life be?** Josh's
+  diary (verbatim reflections) and understanding ledger are live
+  instruments pointed inward: publishing them would tax the candor that
+  makes them useful, and public→private is irreversible while
+  private→public is one push away. Weighed and dismissed: perceived
+  weirdness (working-in-public is a genre now, and Josh isn't worried),
+  and review-targeting (nobody should treat a self-proclaimed prototype
+  as load-bearing). Decision: keep the live instruments private, in the
+  `private/` directory — a nested checkout of schwa423/shapeland-private,
+  gitignored here. If the methodology is ever worth sharing, publish a
+  snapshot essay *about* it rather than the instruments themselves
+  (composes with OQ-21's active-essay arc). Status: **Resolved**
+  (2026-08-18, D-7).
 - **OQ-13 — When to switch to PR-based workflow.** Current workflow is
   direct commits + CI ([D-3](decisions.md), provisional). The strongest
   argument for PRs is parallel multi-agent work (branch isolation + CI
@@ -133,6 +157,28 @@ section.
   a union-area sweep per candidate at ~CAPACITY× the per-add cost. First
   data: random-workload over-coverage avg ~1.3×, worst ~1.8× (model tests).
   Status: **Open** — measure in M5.
+- **OQ-20 — Tracing and profiling toolchain.** Chosen direction
+  (2026-08-18): Perfetto as the trace sink — it is the standard for exactly
+  our problem shape (frame loops, cross-process timelines) and is what
+  Fuchsia's tracing feeds into, so instrumentation habits transfer to the
+  port. Plan: a `tracing`-style span/event facade in the crates early
+  (cheap to add while code is small; core-portable crates must not grow a
+  hard dependency — feature-gated or macro-shimmed), full trace
+  *generation* lands with M5's measurement work (wgpu-profiler for GPU
+  timestamp spans; its chrome-trace output loads in the Perfetto UI).
+  Complements, not competitors: Tracy for live frame profiling during
+  development; on macOS, Instruments via os_signpost bridging (our spans
+  visible in Metal System Trace) and Xcode's Metal GPU capture for
+  shader-level analysis — excellent and usable with wgpu, needs a
+  documented workflow rather than code. Verify the current crate landscape
+  (tracing-perfetto vs. chrome-JSON export, tracing-oslog, wgpu-profiler
+  status) fresh at M5 time, not from memory. Design constraint
+  (2026-08-18): traces must be easy for LLMs to parse and query — favor
+  stable, meaningful span names and structured args over free-text, and
+  lean on Perfetto's trace_processor SQL surface (a natural LLM interface).
+  Research item: evaluate what the Perfetto UI's built-in LLM assistant is
+  actually good at, and shape our trace vocabulary to play to it. Status:
+  **Open** — facade timing flexible; generation scheduled in M5.
 - **OQ-18 — Native damage-render cost validation.** Does the vendored
   damage-rects render (vello_hybrid + PR #1737) actually concentrate cost
   on damaged area (strip-culling effectiveness), and how large is the

@@ -15,7 +15,7 @@ authors.workspace = true
 shapeland-damage.workspace = true
 shapeland-frameloop.workspace = true
 shapeland-render.workspace = true
-# winit is added when the windowed shell is implemented.
+winit.workspace = true
 
 [lints]
 workspace = true
