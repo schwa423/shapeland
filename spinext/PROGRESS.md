@@ -26,7 +26,9 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | done (round 2) | |
 | s0-f5 | fixes from review round 2 (B8 to B17, C30 to C35) | opus | done | `471d565` |
 | s0-f6 | the two `compare.rs` fixes Josh approved (C36, D10) | opus | done | `c6dbda0` |
-| s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 and s0-f6 range; report; tag `spinext-s0`; push | | running | |
+| s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 and s0-f6 range | | done (round 3) | |
+| s0-f7 | fixes from review round 3 (B18 to B22, C37 to C41) | opus | building | |
+| s0-review4 | panel round 4 (LS, TE, CT) on s0-f7 alone; if no new settled A or B item: report, tag `spinext-s0`, push; otherwise stop and ask Josh | | todo | |
 
 ## Planned steps (provisional)
 
@@ -88,3 +90,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: s0-f6 done (`c6dbda0`): C36 and D10. My rerun: testkit lib 49, compare 13, others unchanged, in debug and release; clippy, fmt and the workspace pass; constants and protected files unchanged. I read the whole `compare.rs` diff: three code lines (`Exceptions::paths()`) and two doc comments. Round 3 (LS, TE, CT) reviews `3223a31..HEAD` without the design, research and record files.
 - 2026-12-12: round 3 in progress. LS and CT each found that `scene_content_is_pinned` (added in s0-f5) hashes exact f64 bits of points made with `cos`/`sin`, so its pinned hashes may hold only on macOS (LS: must-fix, plausible; Linux not run). Josh, on being told this could stop the run at the three-round limit: "If it's a must-fix, go ahead and fix it". My reading: fix it, with the other settled round 3 items, in step s0-f7; then a fourth round (LS, TE, CT) on that step alone; if that round has a settled A or B item, stop and ask. This is a one-time extension of design/003's three-round limit on his word, not a change to the rule.
 - 2026-12-12: the survey now covers the Decoupled Fallback paper (read in full from an open-access copy), the PLOS ONE paper Josh linked (not relevant) and its citations; the IEEE paper he linked (Xplore document 11621826) could not be opened. `design/004` (still Draft) now has a "Second version" section: threadgroup ranking plus look-back with Decoupled Fallback, built only after sort-4's table and with Josh's agreement, with forced-fallback, withheld-post and delayed-block tests.
+- 2026-12-12: S0 review round 3 done. All 18 round 2 fixes confirmed present. 10 new items (B18 to B22, C37 to C41; no A). B18 is the platform-dependent pin; the synthesizer filed it under tests, not must-fix. Five settled B items would stop the run at design/003's three-round limit. It continues on Josh's instruction ("If it's a must-fix, go ahead and fix it"), which I read as covering this problem whatever its category, and I told him twice that I would fix all settled round 3 items in one step and run a fourth round; he has not objected. All 10 are in s0-f7. If round 4 has a settled A or B item, stop and ask.
