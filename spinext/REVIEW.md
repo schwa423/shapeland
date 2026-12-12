@@ -24,3 +24,8 @@ The counterpart of the work machine's `HARNESS.md` for the
   `spinext/reports/sN.md`.
 - **Links:** code citations link to the revision worktree
   (`link_sites.py --worktree`).
+- **Git diffs:** this machine's git configuration sets `diff.external`
+  to a GUI tool. Every `git diff` in the packet build carries
+  `--no-ext-diff`; `change.md` tells reviewers to do the same, and the
+  control reviewer is told so in a follow-up message, since the stock
+  review runs its own `git diff`.

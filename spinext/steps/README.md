@@ -11,6 +11,10 @@ directory. These rules apply to every step.
    your reply.
 3. Do not commit, stash, switch branches or push. The main session
    commits your work after checking it.
+   Every `git diff` you run must carry `--no-ext-diff` (for example
+   `git --no-pager diff --no-ext-diff --stat HEAD`): this machine's git
+   configuration otherwise opens a GUI diff tool, which blocks your
+   command and prints nothing.
 4. Do not read Spinel's source (anything under `/Users/josh/fuchsia`).
    Work from `spinext/SPEC.md`, `design/003-spinext.md` and the research
    notes in `research/`.
