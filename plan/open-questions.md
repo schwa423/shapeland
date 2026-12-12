@@ -155,7 +155,17 @@ section.
   shadow of a shape on a parallel plane under a point light is the same
   path scaled uniformly and translated by an amount linear in the
   light's position, so moving a light sideways only translates a
-  retained shadow raster. Tension: lighting inside the renderer boundary
+  retained shadow raster. Sketch of the extension mechanism: a material
+  is a package of one shader function, one plain parameter struct
+  (shared Rust and shader layout) and optionally a Rust function for the
+  CPU implementations; a renderer is created with a set of materials and
+  composes its kernel source from them, generating the dispatch switch
+  (Metal compiles shader source at run time, so no fork or rebuild);
+  the API takes a paint as (material id, parameter bytes), with typed
+  wrappers. "Uniforms" are the parameter struct; "varyings" are affine
+  functions of pixel position, passed as coefficients in the parameters,
+  since any attribute interpolated linearly over a flat shape is one.
+  Tension: lighting inside the renderer boundary
   cannot run on Forma (CLAUDE.md engineering conventions). Status:
   **Open** — not part of design/003.
 
