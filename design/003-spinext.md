@@ -126,8 +126,11 @@ Fuchsia's copyright notice and BSD licence.
 S2's report covers how key and segment counts split between stages on
 the multi-app scenes, how often translations are whole-pixel or
 tile-aligned, and what render-time translation would cost in tile
-reads. It ends with a recommendation on whether options (d) and (e) are
-worth a later design.
+reads. It compares text drawn as one raster per glyph, per line and
+per paragraph on the same scenes, measured with Noto Sans outlines
+from the pinned corpus (the test kit's synthetic glyphs are for tests
+that must run without the corpus). It ends with a recommendation on
+whether options (d) and (e) are worth a later design.
 
 ### How the work is run
 
@@ -154,6 +157,19 @@ not change them. A test found to be wrong is fixed in its own step with
 the reason recorded, and every such change is listed in the milestone
 report. Changes to an oracle, a comparison tool or a tolerance stop the
 run (see below).
+
+**Fixtures from the prototype.** The Python prototype in
+`spinext/spec-check/` and the fixture files generated from it are part
+of the test kit: the conformance suite's expected values exist before
+`cpu` does. When `cpu` disagrees with a fixture, the builder first
+tries to make `cpu` agree. If it cannot, the main session investigates.
+Where it finds a clear best resolution it carries it out in its own
+step, with the reasoning recorded and the change listed in the
+milestone report: a fix to `cpu`, a fix to the prototype with the
+fixtures regenerated, or an amendment to `SPEC.md` when the amendment
+is right on its merits and not merely a way to proceed. Where the
+answer is not clear, the run stops and asks. After goldens are frozen
+the stop rule below about `SPEC.md` applies unchanged.
 
 **Milestone review.** When a milestone's checks pass, the main session
 runs Josh's `review-panel` skill (from
@@ -286,3 +302,7 @@ reasoning is in the renderer note's section 6. In summary:
   a corpus exception stops the run, as the stop list now says. Josh
   asked that this be revisited later; S1's report says how often the
   rule fired.
+- **2026-12-12, fixtures from the prototype (ledger item E3).** New
+  paragraph "Fixtures from the prototype" under "How the work is run".
+- **2026-12-12, S2 report (ledger items E5 and E6).** The S2 report
+  compares text granularities and measures with Noto Sans.
