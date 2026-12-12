@@ -1,8 +1,14 @@
 # Corpus tests excepted from the reference comparison (spinext-testkit
-# src/compare.rs, `Exceptions`). An excepted test is reported as
-# "excepted" instead of failed.
+# src/compare.rs, `Exceptions`). An excepted test that fails is reported
+# as "excepted" instead of failed; one that passes is reported as a
+# failure, since its exception is no longer needed.
+#
+# Adding an entry relaxes the corpus check as a tolerance change does:
+# it stops the run and is Josh's decision (design/003-spinext.md, "When
+# the run stops and asks"). A builder whose corpus test fails stops and
+# reports; it does not add an entry.
 #
 # Format: one entry per line: the corpus path, as in corpus-manifest.txt,
 # then whitespace, then a written reason. Blank lines and lines starting
-# with # are ignored. Every entry needs a reason; add one only when the
-# difference is understood and accepted, never to make a run pass.
+# with # are ignored. Every entry needs a reason: what differs and why
+# the difference is understood and accepted.

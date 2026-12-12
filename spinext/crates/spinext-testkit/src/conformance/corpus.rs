@@ -10,7 +10,7 @@ use std::path::Path;
 use spinext_core::{RasterId, Renderer, Target, TileSize};
 
 use super::{Check, PrepareFn, Recorder, Report, release, render};
-use crate::compare::{Exceptions, Outcome, compare_tolerant, dump_on_failure};
+use crate::compare::{Exceptions, Outcome, TolerantComparison, compare_tolerant, dump_on_failure};
 use crate::corpus::{self, CorpusScene, PremulImage};
 use crate::scene::{self, FillId};
 
@@ -20,7 +20,9 @@ use crate::scene::{self, FillId};
 /// whole frame onto a (0, 0, 0, 0) target, and compare with
 /// [`corpus::render_reference`] using [`compare_tolerant`]. A failed
 /// comparison of a path listed in `corpus-exceptions.txt` is excepted,
-/// not failed; exceptions cover comparisons only. Preparation,
+/// not failed, and a passing comparison of a listed path is an R36
+/// failure, since its exception is no longer needed ([`judge`]);
+/// exceptions cover comparisons only. Preparation,
 /// rasterization and render errors are R7 failures whether or not the
 /// path is listed (the input is valid: the test kit's corpus test
 /// `manifest_entries_are_within_r7` checks that every manifest entry,
@@ -131,9 +133,8 @@ fn check_entry(
             Ok(frame) => {
                 if render(rec, r, "R7", rel, &frame, TileSize::T8, &mut target) {
                     let cmp = compare_tolerant(&target, reference);
-                    if exceptions.outcome(rel, cmp.passes()) == Outcome::Failed {
+                    if judge(rec, rel, &cmp, exceptions) == Outcome::Failed {
                         let _ = dump_on_failure(rel, &target, reference);
-                        rec.fail("R36", rel, "within tolerance of resvg", cmp);
                     }
                 }
             }
@@ -147,6 +148,30 @@ fn check_entry(
     for (_, raster) in rasters {
         release(rec, r, "R7", rel, raster);
     }
+}
+
+/// Records the result of comparing manifest entry `rel` with resvg: an
+/// R36 failure when the comparison fails and `rel` is not excepted, or
+/// when it passes and `rel` is excepted (the exception is no longer
+/// needed). Returns the outcome.
+fn judge(
+    rec: &mut Recorder,
+    rel: &str,
+    cmp: &TolerantComparison,
+    exceptions: &Exceptions,
+) -> Outcome {
+    let outcome = exceptions.outcome(rel, cmp.passes());
+    match &outcome {
+        Outcome::Passed | Outcome::Excepted(_) => {}
+        Outcome::Failed => rec.fail("R36", rel, "within tolerance of resvg", cmp),
+        Outcome::UnexpectedPass => rec.fail(
+            "R36",
+            rel,
+            "a failed comparison, since corpus-exceptions.txt lists this path",
+            format_args!("passed ({cmp}); the exception is no longer needed"),
+        ),
+    }
+    outcome
 }
 
 #[cfg(test)]
@@ -197,6 +222,65 @@ mod tests {
         let report = rec.finish();
         assert_eq!(report.skipped().collect::<Vec<_>>(), vec![Check::Corpus]);
         assert!(report.is_ok());
+    }
+
+    /// A comparison of 1000 pixels with `bad` bad ones.
+    fn comparison(bad: u64) -> TolerantComparison {
+        TolerantComparison {
+            size_mismatch: None,
+            pixels: 1000,
+            bad_interior: 0,
+            bad_edge: bad,
+            max_difference: 0,
+            max_at: None,
+        }
+    }
+
+    #[test]
+    fn judge_reports_failures_and_stale_exceptions() {
+        let exceptions = Exceptions::parse("listed.svg excepted for this test").expect("parses");
+        let (pass, fail) = (comparison(0), comparison(1000));
+        assert!(pass.passes() && !fail.passes());
+        let cases = [
+            ("other.svg", &pass, Outcome::Passed, None),
+            (
+                "other.svg",
+                &fail,
+                Outcome::Failed,
+                Some("within tolerance"),
+            ),
+            (
+                "listed.svg",
+                &fail,
+                Outcome::Excepted("excepted for this test".to_owned()),
+                None,
+            ),
+            (
+                "listed.svg",
+                &pass,
+                Outcome::UnexpectedPass,
+                Some("no longer needed"),
+            ),
+        ];
+        for (rel, cmp, outcome, failure) in cases {
+            let mut rec = Recorder::new(Check::Corpus);
+            rec.case();
+            assert_eq!(judge(&mut rec, rel, cmp, &exceptions), outcome, "{rel}");
+            let report = rec.finish();
+            match failure {
+                None => assert!(report.failures.is_empty(), "{rel}: {report}"),
+                Some(text) => {
+                    assert_eq!(report.failures.len(), 1, "{rel}: {report}");
+                    assert_eq!(report.failures[0].rule, "R36");
+                    assert_eq!(report.failures[0].case, rel);
+                    let f = &report.failures[0];
+                    assert!(
+                        f.expected.contains(text) || f.actual.contains(text),
+                        "{rel}: {report}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -24,8 +24,37 @@ use crate::corpus::PremulImage;
 
 // The three numbers of the reference comparison. They are part of the
 // test regime, fixed before any renderer was compared, and are not to be
-// changed to make a test pass. Add a corpus exception instead, with a
-// written reason.
+// changed to make a test pass. Changing one stops the run and is Josh's
+// decision (design/003, "When the run stops and asks"). So is adding an
+// entry to `corpus-exceptions.txt`, which relaxes the comparison as a
+// tolerance change does: a builder whose corpus test fails does not add
+// one, but stops and reports.
+//
+// Why byte equality with resvg is not expected. resvg draws with
+// tiny-skia, which differs from SPEC.md in two ways:
+//
+// - Rounding. tiny-skia's low-precision pipeline divides by 255 as
+//   `(v + 255) >> 8` (tiny-skia 0.12.0, `src/pipeline/lowp.rs`,
+//   `div255()`), where SPEC.md R4 rounds to the nearest integer. Every
+//   blend (R38 to R40) applies such a division, so the two can disagree
+//   by a level or more even where coverage agrees.
+// - Anti-aliasing. tiny-skia supersamples: `src/scan/path_aa.rs` scales
+//   the path by `1 << SUPERSAMPLE_SHIFT` (4) and accumulates coverage
+//   over sub-scanlines. SPEC.md sections 4 and 5 instead compute each
+//   pixel's coverage from the signed area of the polygon cut at pixel
+//   boundaries on a 1/32 px grid (R31 to R33). Edge pixels can
+//   therefore get different coverage.
+//
+// What each number absorbs:
+//
+// - INTERIOR_TOLERANCE: a pixel whose reference 3×3 neighbourhood is
+//   one colour is away from any edge, where SPEC.md gives coverage 0 or
+//   255 (R35), so what remains is the blend rounding above; 3 levels
+//   lets it accumulate over a few divisions.
+// - EDGE_TOLERANCE: at other pixels the coverage models differ as well;
+//   32 levels is an eighth of full coverage.
+// - MAX_BAD_PER_MILLE: the few pixels where the coverage models differ
+//   by more than that, such as those of features thinner than a pixel.
 
 /// A pixel whose reference 3×3 neighbourhood is one colour is bad if any
 /// channel differs from the reference by more than this.
@@ -384,12 +413,11 @@ impl Exceptions {
 
     /// Classifies a corpus test's result.
     pub fn outcome(&self, path: &str, passed: bool) -> Outcome {
-        if passed {
-            Outcome::Passed
-        } else if let Some(reason) = self.reason(path) {
-            Outcome::Excepted(reason.to_owned())
-        } else {
-            Outcome::Failed
+        match (passed, self.reason(path)) {
+            (true, None) => Outcome::Passed,
+            (true, Some(_)) => Outcome::UnexpectedPass,
+            (false, Some(reason)) => Outcome::Excepted(reason.to_owned()),
+            (false, None) => Outcome::Failed,
         }
     }
 }
@@ -397,12 +425,16 @@ impl Exceptions {
 /// How a corpus test is reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The comparison passed.
+    /// The comparison passed and the path is not excepted.
     Passed,
     /// The comparison failed and the path is not excepted.
     Failed,
     /// The comparison failed and the path is excepted, for this reason.
     Excepted(String),
+    /// The comparison passed but the path is excepted: the exception is
+    /// no longer needed. Check 12 reports this as a failure so that the
+    /// exceptions file lists only tests that fail.
+    UnexpectedPass,
 }
 
 // ---------------------------------------------------------------- dumping
@@ -417,7 +449,7 @@ pub fn dump_on_failure<'a, 'b>(
     name: &str,
     actual: impl Into<Image<'a>>,
     expected: impl Into<Image<'b>>,
-) -> io::Result<Option<[PathBuf; 3]>> {
+) -> io::Result<Option<Vec<PathBuf>>> {
     match std::env::var_os(DUMP_DIR_VAR) {
         Some(dir) => dump_images(Path::new(&dir), name, actual, expected).map(Some),
         None => Ok(None),
@@ -431,13 +463,15 @@ pub fn dump_on_failure<'a, 'b>(
 /// difference image is opaque: black where the pixels are equal, and
 /// otherwise red with intensity growing with the largest channel
 /// difference (at least 64, so single-level differences are visible).
-/// When the sizes differ, the difference image covers the overlap.
+/// When the sizes differ, the difference image covers the overlap. An
+/// image with a zero width or height is not written, since PNG cannot
+/// hold it. Returns the paths written, in the order above.
 pub fn dump_images<'a, 'b>(
     dir: &Path,
     name: &str,
     actual: impl Into<Image<'a>>,
     expected: impl Into<Image<'b>>,
-) -> io::Result<[PathBuf; 3]> {
+) -> io::Result<Vec<PathBuf>> {
     let (a, e) = (actual.into(), expected.into());
     std::fs::create_dir_all(dir)?;
     let safe: String = name
@@ -450,13 +484,15 @@ pub fn dump_images<'a, 'b>(
             }
         })
         .collect();
-    let paths = [
-        dir.join(format!("{safe}.actual.png")),
-        dir.join(format!("{safe}.expected.png")),
-        dir.join(format!("{safe}.diff.png")),
-    ];
-    write_png(&paths[0], a.width, a.height, &unpremultiply(a.data))?;
-    write_png(&paths[1], e.width, e.height, &unpremultiply(e.data))?;
+    let mut written = Vec::with_capacity(3);
+    let actual_path = dir.join(format!("{safe}.actual.png"));
+    if write_png(&actual_path, a.width, a.height, &unpremultiply(a.data))? {
+        written.push(actual_path);
+    }
+    let expected_path = dir.join(format!("{safe}.expected.png"));
+    if write_png(&expected_path, e.width, e.height, &unpremultiply(e.data))? {
+        written.push(expected_path);
+    }
     let (w, h) = (a.width.min(e.width), a.height.min(e.height));
     let mut diff = Vec::with_capacity(w as usize * h as usize * 4);
     for y in 0..h {
@@ -471,8 +507,11 @@ pub fn dump_images<'a, 'b>(
             diff.extend_from_slice(&[red, 0, 0, 255]);
         }
     }
-    write_png(&paths[2], w, h, &diff)?;
-    Ok(paths)
+    let diff_path = dir.join(format!("{safe}.diff.png"));
+    if write_png(&diff_path, w, h, &diff)? {
+        written.push(diff_path);
+    }
+    Ok(written)
 }
 
 fn unpremultiply(data: &[u8]) -> Vec<u8> {
@@ -489,10 +528,12 @@ fn unpremultiply(data: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> io::Result<()> {
+/// Writes `rgba` as a PNG at `path` and returns true, or, for an image
+/// with a zero width or height, which PNG cannot hold, writes nothing and
+/// returns false.
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> io::Result<bool> {
     if width == 0 || height == 0 {
-        // PNG cannot hold an empty image; write nothing.
-        return Ok(());
+        return Ok(false);
     }
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut encoder = png::Encoder::new(file, width, height);
@@ -500,5 +541,6 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> io::Result<()
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(io::Error::other)?;
     writer.write_image_data(rgba).map_err(io::Error::other)?;
-    writer.finish().map_err(io::Error::other)
+    writer.finish().map_err(io::Error::other)?;
+    Ok(true)
 }

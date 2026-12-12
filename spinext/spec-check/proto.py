@@ -1,6 +1,9 @@
 # Copyright 2026 the Shapeland Authors
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Throwaway prototype of SPEC.md sections 3 to 7."""
+"""Prototype of SPEC.md sections 3 to 7: part of the test kit and the source
+of the conformance fixtures. Where it and SPEC.md disagree, SPEC.md wins;
+design/003-spinext.md, "Fixtures from the prototype", says what happens then.
+"""
 import math
 from fractions import Fraction as F
 

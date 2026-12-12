@@ -5,8 +5,8 @@
 
 use spinext_core::{Color, SurfaceSize, Target};
 use spinext_testkit::compare::{
-    EDGE_TOLERANCE, Exceptions, INTERIOR_TOLERANCE, MAX_BAD_PER_MILLE, Outcome, compare_exact,
-    compare_tolerant, dump_images,
+    EDGE_TOLERANCE, Exceptions, INTERIOR_TOLERANCE, Image, MAX_BAD_PER_MILLE, Outcome,
+    compare_exact, compare_tolerant, dump_images,
 };
 
 const GREY: Color = Color::new(100, 100, 100, 200);
@@ -148,7 +148,8 @@ shapes/b.svg\tstroke join differs at one pixel
         Some("stroke join differs at one pixel")
     );
     assert_eq!(e.reason("shapes/c.svg"), None);
-    assert_eq!(e.outcome("shapes/b.svg", true), Outcome::Passed);
+    assert_eq!(e.outcome("shapes/c.svg", true), Outcome::Passed);
+    assert_eq!(e.outcome("shapes/b.svg", true), Outcome::UnexpectedPass);
     assert_eq!(
         e.outcome("shapes/b.svg", false),
         Outcome::Excepted("stroke join differs at one pixel".to_owned())
@@ -181,6 +182,7 @@ fn dump_writes_three_pngs() {
     let reference = grey(6, 4);
     let actual = nudged(&reference, 2, 1, 40);
     let paths = dump_images(&dir, "case/with spaces", &actual, &reference).unwrap();
+    assert_eq!(paths.len(), 3);
     for p in &paths {
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("case_with_spaces."), "{name}");
@@ -203,4 +205,19 @@ fn dump_writes_three_pngs() {
             assert_eq!(buf[o + 3], 255);
         }
     }
+}
+
+#[test]
+fn dump_returns_only_the_paths_written() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compare-dump-empty");
+    let _ = std::fs::remove_dir_all(&dir);
+    let empty = Image::new(0, 4, &[]);
+    let reference = grey(6, 4);
+    // The actual image and the overlap (0×4) are empty: only the expected
+    // image is written.
+    let paths = dump_images(&dir, "empty", empty, &reference).unwrap();
+    assert_eq!(paths, vec![dir.join("empty.expected.png")]);
+    assert!(paths[0].is_file());
+    assert!(!dir.join("empty.actual.png").exists());
+    assert!(!dir.join("empty.diff.png").exists());
 }
