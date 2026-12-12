@@ -25,8 +25,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | opus | done | `2b2ea70` |
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | done (round 2) | |
 | s0-f5 | fixes from review round 2 (B8 to B17, C30 to C35) | opus | done | `471d565` |
-| s0-f6 | the two `compare.rs` fixes Josh approved (C36, D10) | opus | building | |
-| s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 and s0-f6 range; report; tag `spinext-s0`; push | | todo | |
+| s0-f6 | the two `compare.rs` fixes Josh approved (C36, D10) | opus | done | `c6dbda0` |
+| s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 and s0-f6 range; report; tag `spinext-s0`; push | | running | |
 
 ## Planned steps (provisional)
 
@@ -85,3 +85,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: `design/004-spinext-sort.md` drafted (Status: Draft), from the two radix sort findings docs. Nothing is built until Josh approves it. Its own choices flagged for him: builders read no implementation; reduce-then-scan (no look-back) first; count limit 2^28.
 - 2026-12-12: Josh decided C36 and D10: option 1 on both ("Your picks on the two compare.rs items"). Brief `s0-f6.md` written; it runs after s0-f5, and round 3 covers both. `spinext/REVIEW.md`'s rule stands: `compare.rs` changes only in s0-f4 and s0-f6.
 - 2026-12-12: s0-f5 done (`471d565`): B8 to B17, C30 to C35. My rerun: core 39; testkit lib 48, conformance 32, multiapp 8, play 7, workload 17, others unchanged, in debug and in release (the z-order test runs in release); clippy, fmt, the no_std build, the workspace and `check-fixtures.sh` pass; protected files untouched. The builder reported a mutation caught by each new test. Differences from the ledger, accepted: B8 and B15 use new fakes because the 50-failures-per-rule cap hid the failures the ledger named; B11's `OutsideBox` test now requires R35 as well as P3. Note for S1's briefs: check 8 now requires that a raster made after a release gets a new id.
+- 2026-12-12: s0-f6 done (`c6dbda0`): C36 and D10. My rerun: testkit lib 49, compare 13, others unchanged, in debug and release; clippy, fmt and the workspace pass; constants and protected files unchanged. I read the whole `compare.rs` diff: three code lines (`Exceptions::paths()`) and two doc comments. Round 3 (LS, TE, CT) reviews `3223a31..HEAD` without the design, research and record files.
