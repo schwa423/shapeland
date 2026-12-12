@@ -50,6 +50,11 @@ usvg = { version = "0.51.0", default-features = false }
 resvg = { version = "0.51.0", default-features = false }
 kurbo = "0.13"
 
+# Spinext conformance suite (design/003): shared types and fixture files.
+spinext-core = { path = "spinext/crates/spinext-core", version = "0.0.1" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 

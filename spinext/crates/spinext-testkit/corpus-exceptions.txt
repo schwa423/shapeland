@@ -1,0 +1,8 @@
+# Corpus tests excepted from the reference comparison (spinext-testkit
+# src/compare.rs, `Exceptions`). An excepted test is reported as
+# "excepted" instead of failed.
+#
+# Format: one entry per line: the corpus path, as in corpus-manifest.txt,
+# then whitespace, then a written reason. Blank lines and lines starting
+# with # are ignored. Every entry needs a reason; add one only when the
+# difference is understood and accepted, never to make a run pass.
