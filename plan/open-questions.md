@@ -96,15 +96,24 @@ section.
   update 2026-12-12) found no live GPU renderer that retains rasterized
   geometry across frames, so any reuse beyond (1) is likely ours to
   build. Working notes (2026-12-12):
-  [research/subgraph-reuse.md](../research/subgraph-reuse.md), covering
-  the savings model and a measurement plan (stage split, workload
+  [research/subgraph-reuse.md](../research/subgraph-reuse.md) has the
+  savings model, a measurement plan (stage split, workload
   characterization on representative multi-app content, an ablation in a
-  `vello_gpu` fork, with a decision gate before building anything);
-  Spinel's retained raster format, which should allow exact re-placement
-  at 1/32-pixel offsets; how a Spinel-like Metal renderer could be built
-  by gated hill-climbing; and the GPU programming model (share data
-  layouts, not kernels; NoGraphicsAPI versus plain Metal). Status:
-  **Open** — design in M3, measure in M5.
+  `vello_gpu` fork, Forma and `vello_cpu` baselines) with a decision gate
+  before building anything, and the snapping policy: re-placing a
+  retained raster is exact only for whole-device-pixel translations, so
+  snap to whole pixels and re-rasterize otherwise.
+  [research/spinel-like-renderer.md](../research/spinel-like-renderer.md)
+  covers what a renderer built for reuse would look like: Spinel's stages
+  and composition semantics as shipped; a critique concluding that its
+  paths and rasters fit but its single global composition does not
+  (proposed instead: damage-only compositions, then per-sub-scene key
+  indices combined in one render pass, with translation applied at render
+  time); building it by gated hill-climbing from a CPU reference; the
+  test plan (resvg corpus, analytic coverage oracle, generated
+  reuse-equivalence tests); raster format stability; and the GPU
+  programming model (share data layouts, not kernels; plain Metal).
+  Status: **Open** — design in M3, measure in M5.
 
 ## Future directions
 
