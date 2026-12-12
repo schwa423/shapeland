@@ -25,6 +25,34 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | | todo | |
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | todo | |
 
+## Planned steps (provisional)
+
+Milestones and their checks are in design/003, "Milestones". Briefs are
+written shortly before each step, because they name what earlier steps
+produced; this outline may change, and a brief wins where they differ.
+
+**S1, `cpu` whole frames:**
+
+1. s1-1: tests for the shared preparation function (SPEC section 3)
+   wired to conformance check 1, and the `spinext-cpu` crate's test
+   entry points: the whole conformance suite with
+   `SPINEXT_REQUIRE_CORPUS` set, the accuracy bound against the oracle,
+   the resvg manifest, tile-size invariance. Written before any
+   implementation, by a builder who writes none.
+2. s1-2: `prepare` in `spinext-core`; must pass check 1.
+3. s1-3: `spinext-cpu` rasterization and raster values (SPEC section
+   4); must pass the raster, geometry and accuracy checks.
+4. s1-4: `spinext-cpu` coverage, compositing, groups and damage (SPEC
+   sections 5 to 7); must pass the frame, tile-size, reuse, sequence and
+   corpus checks. Fixture disagreements follow design/003, "Fixtures
+   from the prototype"; no corpus exception may be added.
+5. s1-5: freeze goldens from `cpu` (files and the test that compares
+   against them), and a first timing table.
+6. s1-review: panel review, fixes, report, tag, push.
+
+**S2 to S5:** outlined when S1 completes. Notes already recorded for
+them are in the log below (search for "S2").
+
 ## Log
 
 - 2026-12-12: design/003 approved (D-8). Run started.
