@@ -22,8 +22,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f1 | review fixes: core, scripts, small test kit items | opus | done | 3c23da8 |
 | s0-f2 | review fixes: the conformance checks and their tests | opus | done | `500e7e8` |
 | s0-f3 | review fixes: generators, player, workload, multi-app | opus | done | `9c35d02` |
-| s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | opus | building | |
-| s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | todo | |
+| s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | opus | done | `2b2ea70` |
+| s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | running | |
 
 ## Planned steps (provisional)
 
@@ -74,3 +74,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: s0-f2 done (`500e7e8`): B1 to B7, C2, D2. My rerun: core 39, testkit lib 44, conformance 27, corpus 3, exact_area 1, others unchanged; clippy, fmt, the no_std build and the workspace pass; protected files untouched. Differences from the ledger, accepted: check 10 gained a public `check_reuse_seeded()` because the 50-failures-per-rule cap hid the seeded failures behind a fake's fixture failures; the duplicate-raster fault is shown by a render error, not a rule name; no tests for mutations M5 and M7 (no fault listed); mutation E1 not tried (it needs an edit to the oracle). `SPINEXT_REQUIRE_CORPUS` exists now: S1's entry points and the milestone check must set it. I reworded one doc comment.
 - 2026-12-12: Josh approved deleting `private/reviews/spinext-s0/round*/scratch` (reviewers' build output, 2.0 GB after round 1) once round 2 is done. Delete only those directories; the `wt/` checkouts are removed with `git worktree remove`.
 - 2026-12-12: s0-f3 done (`9c35d02`): C4, C5, C12 to C14, C17 to C20, D1, D4, D5, D7, D8, D9, E5's doc sentence. My rerun: core 39; testkit lib 44, conformance 27, generate 9, workload 15, others unchanged; clippy, fmt, the no_std build and the workspace pass; protected files untouched. Test assertions on `Step::damage` were replaced by the same assertions on `scene.frame.damage` (D5); no pinned key, count or seeded value changed. Differences from the ledger, accepted: C20 ended as one `SINGULAR_DETERMINANT` in `generate` and one `PIXEL_TOLERANCE` in `workload`; a new module `rng.rs` holds the shared generator (D7).
+- 2026-12-12: s0-f4 done (`2b2ea70`): D3, C25, C28, E4's comments, E3's README and docstring, and `spinext/scripts/check-fixtures.sh` (passes). My rerun: testkit lib 45, compare 12, others unchanged; clippy, fmt and the workspace pass; the tolerance constants, the oracle, the fixtures and the spec are unchanged. I read the whole `compare.rs` diff and checked both tiny-skia facts in its new comment against tiny-skia 0.12.0's source. One existing test changed as D3 requires: a listed path that passes is now `UnexpectedPass`.
