@@ -29,3 +29,14 @@ The counterpart of the work machine's `HARNESS.md` for the
   `--no-ext-diff`; `change.md` tells reviewers to do the same, and the
   control reviewer is told so in a follow-up message, since the stock
   review runs its own `git diff`.
+- **Stages run:** packet, panel, synthesis. The readability rewrite and
+  the fidelity check (the skill's stages 4 and 5) are not run: with no
+  decision turn nobody reads a recommendations file, fix builders work
+  from the ledger, and the milestone report presents the items that
+  wait for Josh (Josh, 2026-12-12).
+- **Files no fix may touch without Josh:** `exact_area.rs` (the oracle)
+  and `compare.rs` (the comparison tool), comments included. Ledger
+  items that need such an edit wait for him.
+- **Usage limits:** extra-usage credits are off (Josh, 2026-12-12). An
+  agent that fails because the 5-hour limit was reached is not a failed
+  step; the run waits for the window to reset and spawns it again.

@@ -18,7 +18,11 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-5 | test kit: conformance suite, fixtures from the prototype, comparison tools | opus | done | 0e4e261 |
 | s0-6 | test kit: scene descriptions, corpus conversion, random scenes, sequences, corpus and sequence checks | opus | done | 2097605 |
 | s0-7 | test kit: multi-app scenes (text at three granularities, interactions) and workload statistics | opus | done | 1cee9ca |
-| s0-review | panel review, fixes, report, tag `spinext-s0` | opus | reviewing (round 1) | |
+| s0-review | panel review round 1 (54 ledger items, no must-fix) | opus | done | |
+| s0-f1 | review fixes: core, scripts, small test kit items | opus | building | |
+| s0-f2 | review fixes: the conformance checks and their tests | | todo | |
+| s0-f3 | review fixes: generators, player, workload, multi-app | | todo | |
+| s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | todo | |
 
 ## Log
 
@@ -34,3 +38,4 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 - 2026-12-12: s0-6 done (82 tests in the test kit; checks rerun by the main session). The sequence check runs 8 seeded sequences of 24 steps at tile sizes 4, 8 and 16. Accepted changes to existing code: `CheckSummary` gained a `skipped` field; the run-everything test no longer requires failures from the sequence check against a fake that is consistent from frame to frame (new `BoxPainter` fakes fail it instead). Notes for the S1 briefs: the corpus check reports "skipped" when the corpus is absent, so S1 must require that it ran; the skipped branch itself has not been exercised; the generators never bring a released fill id back (one hand-built sequence covers that).
 - 2026-12-12: s0-7 done (102 tests in the test kit; checks rerun by the main session). Default 1280×800 scene with the synthetic glyphs, as instances / distinct fills / path commands: per glyph 2223 / 385 / 5406; per line 209 / 122 / 34831; per paragraph 194 / 107 / 36976. Notes for S2: `workload::analyze` needs the recording's per-instance keys; off-screen content is left out, so scrolling adds and removes instances; text baselines snap to whole pixels at every granularity, so a fractional vertical scroll makes new fills for shapes only (S2 should say so when it reports fractional-scroll costs); segment counts in tests use a control-polygon stand-in until S1 provides preparation.
 - 2026-12-12: S0 build steps complete; presubmit passes. Panel review round 1 started on `4840698..c329167`; review directory `private/reviews/spinext-s0/` (run record in `round1/run.md`). To resume: read that run record, then check which files exist under `round1/panel/`.
+- 2026-12-12: S0 review round 1 done: 54 ledger items in `private/reviews/spinext-s0/ledger.md` (7 tests, 29 nits, 9 improvements, 6 questions, 3 follow-ups; none must-fix). Decisions are recorded on each item. Waiting for Josh, none blocking S1: D3, C25 and C28 (each edits `compare.rs`), E3 to E6 (design/003 text). Until E3 and E4 are answered: a disagreement between `cpu` and a fixture stops the run, and builders may not add corpus exceptions. Fixes run as s0-f1, s0-f2, s0-f3, one after another. Extra-usage credits are off: an agent stopped by the 5-hour limit is spawned again after the reset and does not count as a failure.
