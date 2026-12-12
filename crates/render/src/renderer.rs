@@ -5,7 +5,7 @@
 //!
 //! The trait is consume-hints only (design/002, "Decision: seam, not mode"):
 //! the caller hands the backend a damage region, and the contract is that
-//! the backend *leaves the target containing the result* — pixels inside the
+//! the backend *leaves the target containing the result*: pixels inside the
 //! region byte-identical to a full render of the scene, pixels outside
 //! untouched. v1 makes no promise this trait is final; it exists to keep
 //! Vello types from leaking, not to be the forever abstraction.

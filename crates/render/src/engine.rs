@@ -85,8 +85,8 @@ impl Engine {
     }
 
     /// Enables the `SHAPELAND_CHECK_BLITS` mode: after every blit-forward,
-    /// read both images back and assert the blit-identity invariant (002
-    /// loop step 4). Synchronous readback per frame; debug only.
+    /// read both images back and assert the blit-identity invariant
+    /// (design/002 loop step 4). Synchronous readback per frame; debug only.
     pub fn set_check_blits(&mut self, on: bool) {
         self.check_blits = on;
     }

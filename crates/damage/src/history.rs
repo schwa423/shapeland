@@ -46,7 +46,10 @@ impl<const K: usize> DamageHistory<K> {
     ///
     /// An image whose content is frame `N − a` has age `a` while frame `N` is
     /// being prepared; its blit-forward region is the union of the last
-    /// `a − 1` frames' damage. Age 0 or 1 needs no blit. The union saturates
+    /// `a − 1` frames' damage. The union is copied in one pass from the
+    /// newest image (age 1), which is already correct for all of those
+    /// frames; no chain of intermediate repairs is needed. Age 0 or 1 needs
+    /// no blit. The union saturates
     /// to [`Damage::Full`] when the history can't answer: `a > K`, fewer than
     /// `a − 1` frames recorded, or any entry in range is `Full`. An image
     /// with unknown or garbage content should be given age `u32::MAX`.

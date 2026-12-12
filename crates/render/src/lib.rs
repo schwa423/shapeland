@@ -7,7 +7,7 @@
 //! Boundary rules (CLAUDE.md): this is the *only* crate that may depend on
 //! Vello/wgpu types; nothing renderer-specific may leak out. The trait
 //! contract is consume-hints, "backend leaves the target containing the
-//! result" — see `design/002-rendering-harness.md`. Forma must remain a
+//! result"; see `design/002-rendering-harness.md`. Forma must remain a
 //! plausible drop-in behind this boundary, unmodified.
 //!
 //! The pieces:
