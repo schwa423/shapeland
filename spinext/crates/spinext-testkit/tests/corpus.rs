@@ -2,18 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Checks against resvg's test suite. Each test passes after printing a
-//! `SKIPPED:` line when the corpus has not been fetched.
+//! `SKIPPED:` line when the corpus has not been fetched, unless
+//! `SPINEXT_REQUIRE_CORPUS` is set, when it fails instead.
 
 use std::io::Write;
 use std::path::PathBuf;
 
 use kurbo::Shape;
+use spinext_core::limits::{
+    MAX_CONTROL_POINT_SUBPIXELS, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_INSTANCES, MAX_SURFACE_DIMENSION,
+};
+use spinext_core::{RasterId, validate_frame};
+use spinext_testkit::conformance;
 use spinext_testkit::corpus::{self, CorpusScene, Item, SvgGroup};
+use spinext_testkit::scene;
 
 fn tests_dir_or_skip(test: &str) -> Option<PathBuf> {
     let dir = corpus::corpus_tests_dir();
     if dir.is_dir() {
         Some(dir)
+    } else if conformance::corpus_required() {
+        panic!(
+            "{test}: resvg corpus absent and {} is set; run spinext/scripts/fetch-corpus.sh",
+            conformance::REQUIRE_CORPUS_VAR
+        );
     } else {
         // Written to the stderr handle directly, not with eprintln!, so the
         // test harness does not capture it and the skip is always visible.
@@ -96,4 +108,59 @@ fn manifest_is_reproducible() {
         regenerated == committed_manifest(),
         "corpus-manifest.txt is stale; run `cargo run -p spinext-testkit --bin make-manifest`"
     );
+}
+
+/// Every manifest entry, converted, is within R7's limits, so that check
+/// 12 may report a preparation, rasterization or render error on it as a
+/// conformance failure.
+#[test]
+fn manifest_entries_are_within_r7() {
+    let Some(dir) = tests_dir_or_skip("manifest_entries_are_within_r7") else {
+        return;
+    };
+    let manifest = committed_manifest();
+    for rel in corpus::manifest_entries(&manifest) {
+        let scene = corpus::load_svg(&dir.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let desc = scene::from_corpus(&scene);
+        let frame = &desc.frame;
+        for side in [frame.size.width, frame.size.height] {
+            assert!(
+                (1..=MAX_SURFACE_DIMENSION).contains(&side),
+                "{rel}: surface {:?}",
+                frame.size
+            );
+        }
+        assert!(
+            frame.groups.len() <= MAX_GROUPS,
+            "{rel}: {} groups",
+            frame.groups.len()
+        );
+        assert!(
+            frame.instances.len() <= MAX_INSTANCES,
+            "{rel}: {} instances",
+            frame.instances.len()
+        );
+        for g in 1..=frame.groups.len() as u32 {
+            let depth = frame.chain(g).len();
+            assert!(
+                depth <= MAX_GROUP_DEPTH,
+                "{rel}: group {g} at depth {depth}"
+            );
+        }
+        for (id, fill) in &desc.fills {
+            for (x, y) in scene::transformed_points(fill) {
+                for v in [32.0 * x, 32.0 * y] {
+                    assert!(
+                        v.is_finite() && v.abs() <= MAX_CONTROL_POINT_SUBPIXELS,
+                        "{rel}, {id}: control point ({x}, {y}) px"
+                    );
+                }
+            }
+        }
+        let rasters = desc.fills.keys().map(|&id| (id, RasterId(id.0))).collect();
+        let frame = desc
+            .to_frame(&rasters)
+            .unwrap_or_else(|id| panic!("{rel}: {id} missing"));
+        assert_eq!(validate_frame(&frame, |_| true), Ok(()), "{rel}");
+    }
 }

@@ -162,6 +162,12 @@ fn frames_are_valid_synthetic() {
 #[test]
 fn frames_are_valid_font() {
     let Some(font) = noto_sans() else {
+        assert!(
+            !spinext_testkit::conformance::corpus_required(),
+            "frames_are_valid_font: resvg corpus absent and {} is set; \
+             run spinext/scripts/fetch-corpus.sh",
+            spinext_testkit::conformance::REQUIRE_CORPUS_VAR
+        );
         let _ = writeln!(
             std::io::stderr(),
             "SKIPPED: frames_are_valid_font: resvg corpus absent; run spinext/scripts/fetch-corpus.sh to fetch it"

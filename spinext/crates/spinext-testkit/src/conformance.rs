@@ -29,6 +29,11 @@
 //! Every check releases the rasters it makes before returning, so the
 //! renderer holds nothing between checks.
 //!
+//! Check 12 needs resvg's corpus, fetched by
+//! `spinext/scripts/fetch-corpus.sh`. Without it the check is skipped,
+//! and a skipped check passes [`assert_conforms`] unless the environment
+//! variable [`REQUIRE_CORPUS_VAR`] is set; see [`corpus_required`].
+//!
 //! [`run_all`] takes one renderer, so it does not test R47 item 10's
 //! clause on identical bytes across thread counts; each multithreaded
 //! implementation crate tests that clause itself (S3's gate).
@@ -50,7 +55,7 @@ use spinext_core::{
 
 pub use accuracy::check_r36_accuracy;
 pub use corpus::check_corpus;
-pub use frames::{check_damage, check_frames, check_reuse};
+pub use frames::{check_damage, check_frames, check_reuse, check_reuse_seeded};
 pub use preparation::check_preparation;
 pub use rasters::{
     check_p1_order, check_p2_translation, check_p3_r35_coverage, check_p4_shared_edges,
@@ -268,12 +273,43 @@ pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     report
 }
 
+/// The environment variable that makes a missing corpus a failure:
+/// `SPINEXT_REQUIRE_CORPUS`. Milestone checks set it with the corpus
+/// fetched.
+pub const REQUIRE_CORPUS_VAR: &str = "SPINEXT_REQUIRE_CORPUS";
+
+/// True when [`REQUIRE_CORPUS_VAR`] is set to a non-empty value. Then
+/// check 12 reports a missing corpus as a failure instead of skipping,
+/// [`assert_conforms`] panics on any skipped check, and the test kit's
+/// own corpus tests fail instead of skipping.
+pub fn corpus_required() -> bool {
+    std::env::var_os(REQUIRE_CORPUS_VAR).is_some_and(|v| !v.is_empty())
+}
+
 /// Panics with a summary of the report if it has failures.
+///
+/// A skipped check has no failures, so without [`REQUIRE_CORPUS_VAR`] it
+/// passes here: a report whose check 12 was skipped for want of the
+/// corpus does not panic. [`Report::skipped`] lists the skipped checks.
+/// With the variable set (see [`corpus_required`]), a skipped check
+/// panics too.
 #[track_caller]
 pub fn assert_conforms(report: &Report) {
+    assert_conforms_with(report, corpus_required());
+}
+
+/// [`assert_conforms`], with skipped checks failing when `require_all`.
+#[track_caller]
+fn assert_conforms_with(report: &Report, require_all: bool) {
+    let skipped: Vec<Check> = report.skipped().collect();
     if !report.is_ok() {
         let total: usize = report.summaries.iter().map(|s| s.failures).sum();
         panic!("Spinext conformance: {total} failures\n{report}");
+    }
+    if require_all && !skipped.is_empty() {
+        panic!(
+            "Spinext conformance: checks {skipped:?} skipped with {REQUIRE_CORPUS_VAR} set\n{report}"
+        );
     }
 }
 
@@ -585,6 +621,27 @@ mod tests {
             }
             assert_eq!(n, *count, "{tile:?}");
         }
+    }
+
+    fn skipped_corpus() -> Report {
+        let mut rec = Recorder::new(Check::Corpus);
+        rec.skip();
+        rec.finish()
+    }
+
+    #[test]
+    fn assert_conforms_passes_a_skipped_check_unless_required() {
+        let report = skipped_corpus();
+        assert!(report.is_ok());
+        assert_conforms_with(&report, false);
+        let panic = std::panic::catch_unwind(|| assert_conforms_with(&report, true))
+            .expect_err("a skipped check fails when required");
+        let message = panic
+            .downcast_ref::<String>()
+            .expect("panic message is a String");
+        assert!(message.contains("Corpus"), "{message}");
+        assert!(message.contains(REQUIRE_CORPUS_VAR), "{message}");
+        assert_conforms_with(&Report::default(), true);
     }
 
     #[test]

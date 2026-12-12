@@ -35,7 +35,9 @@ pub const SEQUENCE_SURFACE: SurfaceSize = SurfaceSize::new(37, 29);
 /// step's damage: if that differs from the retained play, retention is at
 /// fault (P2 when the step moved an instance by whole pixels, else R46);
 /// otherwise the damage render is (R44). A play that fails is an R46
-/// failure.
+/// failure. If the attributing play itself fails, nothing is learned
+/// about damage, so the difference is reported under R46 with
+/// "attribution play failed" in its expectation, not under R44.
 pub fn check_sequences(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Sequences);
     for seed in SEQUENCE_SEEDS {
@@ -75,20 +77,25 @@ pub fn check_sequences(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
                 };
                 let c = rebuilt_minimal
                     .get_or_insert_with(|| run(&mut rec, Reuse::Rebuild, DamageMode::Minimal));
-                let rule = match c {
+                let expected = "the frame rebuilt with full damage";
+                let (rule, expected) = match c {
                     Some(c) if !compare_exact(a, &c[k]).equal() => {
                         if k > 0 && sequence.steps[k - 1].kind == StepKind::MoveWhole {
-                            "P2"
+                            ("P2", expected.to_owned())
                         } else {
-                            "R46"
+                            ("R46", expected.to_owned())
                         }
                     }
-                    _ => "R44",
+                    Some(_) => ("R44", expected.to_owned()),
+                    None => (
+                        "R46",
+                        format!("{expected} (attribution play failed, so not attributed)"),
+                    ),
                 };
                 rec.fail(
                     rule,
                     format!("{name}, frame {k} ({kind}), retained with minimal damage"),
-                    "the frame rebuilt with full damage",
+                    expected,
                     cmp,
                 );
             }

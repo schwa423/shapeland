@@ -3,14 +3,20 @@
 
 //! The conformance suite must be able to fail: every check reports
 //! failures, naming the right rules, against deliberately wrong fakes.
+//! It must also be able to pass: fakes that are right as far as a check
+//! can see pass it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use spinext_core::limits::{MAX_CONTROL_POINT_SUBPIXELS, MAX_SEGMENTS_PER_FILL};
 use spinext_core::{
-    Color, Error, Fill, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, Segment,
-    Target, TileSize, in_written_set, validate_prepared_fill, validate_render,
+    Color, Error, Fill, FillRule, Frame, PathCommand, Point, PreparedFill, RasterId, RasterValue,
+    Rect, Renderer, Segment, Target, TileSize, in_written_set, validate_path,
+    validate_prepared_fill, validate_render,
 };
 use spinext_testkit::conformance::{self, Check, Report};
+use spinext_testkit::exact_area;
+use spinext_testkit::fixtures::{self, examples};
 
 /// Validates everything, keeps a wrong raster value (one unit of cover at
 /// each segment's start pixel) and renders the background over the whole
@@ -63,6 +69,35 @@ impl Renderer for BackgroundEverywhere {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
         *target = Target::filled(target.size(), frame.background);
         Ok(())
+    }
+}
+
+/// [`BackgroundEverywhere`], except that a render writes the background
+/// over the whole target before validating, so a frame in error leaves
+/// the target changed.
+#[derive(Default)]
+struct WritesBeforeFailing(BackgroundEverywhere);
+
+impl Renderer for WritesBeforeFailing {
+    fn name(&self) -> &str {
+        "writes-before-failing"
+    }
+
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        self.0.rasterize(fill)
+    }
+
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.0.release(raster)
+    }
+
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.0.raster_value(raster)
+    }
+
+    fn render(&mut self, frame: &Frame, _tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        *target = Target::filled(target.size(), frame.background);
+        validate_render(frame, target, |id| self.0.rasters.contains_key(&id))
     }
 }
 
@@ -218,6 +253,18 @@ fn check_8_frames_fails_on_fakes() {
 }
 
 #[test]
+fn check_8_frames_fails_on_a_renderer_that_writes_before_failing() {
+    let report = conformance::check_frames(&mut WritesBeforeFailing::default());
+    assert_fails(&report, Check::Frames, &["R7"], &["R40", "R41"]);
+    assert!(
+        report
+            .failures_of(Check::Frames)
+            .any(|f| f.rule == "R7" && f.expected == "target unchanged after an error"),
+        "{report}"
+    );
+}
+
+#[test]
 fn check_9_damage_fails_on_fakes() {
     let report = conformance::check_damage(&mut BackgroundEverywhere::default());
     assert_fails(&report, Check::Damage, &["R44", "R43"], &[]);
@@ -231,6 +278,228 @@ fn check_10_reuse_fails_on_fakes() {
     assert_fails(&report, Check::Reuse, &["R46", "P2"], &[]);
     let report = conformance::check_reuse(&mut EmptyRasters::default());
     assert_fails(&report, Check::Reuse, &["R46", "P2"], &[]);
+}
+
+/// Round to the subpixel grid as R20 does: nearest, ties toward +∞.
+fn round_subpixel(v: f64) -> i32 {
+    let s = v * 32.0;
+    let r = s.floor();
+    (if s - r >= 0.5 { r + 1.0 } else { r }) as i32
+}
+
+/// The point at `t` on the Bézier curve with control points `p`.
+fn bezier(p: &[(f64, f64)], t: f64) -> (f64, f64) {
+    let mut q = p.to_vec();
+    while q.len() > 1 {
+        q = q
+            .windows(2)
+            .map(|w| {
+                (
+                    w[0].0 + t * (w[1].0 - w[0].0),
+                    w[0].1 + t * (w[1].1 - w[0].1),
+                )
+            })
+            .collect();
+    }
+    q[0]
+}
+
+/// The number of pieces [`prepare_from_fixtures`] cuts a curve into: the
+/// n that R19 states for its example cubic.
+const CURVE_PIECES: usize = 9;
+
+/// Preparation that answers from the prepare fixtures and the worked
+/// examples where they have the fill, and otherwise validates as R9 and
+/// R17 say, cuts each curve into [`CURVE_PIECES`] equal steps of its
+/// parameter (not R19's n), rounds as R20 says, closes each subpath and
+/// applies R21's limit. Right for line-only paths and for check 1's
+/// cases, not for curves in general.
+fn prepare_from_fixtures(fill: &Fill) -> Result<PreparedFill, Error> {
+    let prepared = |segments| {
+        Ok(PreparedFill {
+            segments,
+            rule: fill.rule,
+        })
+    };
+    if let Some(case) = fixtures::prepare_cases().iter().find(|c| c.fill == *fill) {
+        return case.expected.clone().and_then(prepared);
+    }
+    if let Some(ex) = examples::prepare_examples()
+        .into_iter()
+        .find(|e| e.fill == *fill)
+    {
+        return prepared(ex.segments);
+    }
+    validate_path(&fill.path)?;
+    let m = fill.transform;
+    if ![m.m00, m.m01, m.m10, m.m11].iter().all(|v| v.is_finite()) {
+        return Err(Error::NonFiniteTransform);
+    }
+    let tr = |p: Point| ((m.m00 * p.x) + (m.m01 * p.y), (m.m10 * p.x) + (m.m11 * p.y));
+    let mut subpaths: Vec<Vec<(f64, f64)>> = Vec::new();
+    for (command, cmd) in fill.path.commands.iter().enumerate() {
+        let controls: Vec<(f64, f64)> = match *cmd {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => vec![tr(p)],
+            PathCommand::QuadTo(c, p) => vec![tr(c), tr(p)],
+            PathCommand::CubicTo(c1, c2, p) => vec![tr(c1), tr(c2), tr(p)],
+            PathCommand::Close => Vec::new(),
+        };
+        for &(x, y) in &controls {
+            let ok =
+                |v: f64| (32.0 * v).is_finite() && (32.0 * v).abs() <= MAX_CONTROL_POINT_SUBPIXELS;
+            if !ok(x) || !ok(y) {
+                return Err(Error::ControlPointOutOfRange { command });
+            }
+        }
+        match *cmd {
+            PathCommand::MoveTo(_) => subpaths.push(controls),
+            PathCommand::LineTo(_) => subpaths.last_mut().unwrap().extend(controls),
+            PathCommand::QuadTo(..) | PathCommand::CubicTo(..) => {
+                let path = subpaths.last_mut().unwrap();
+                let mut p = vec![*path.last().unwrap()];
+                p.extend(controls);
+                for k in 1..=CURVE_PIECES {
+                    path.push(bezier(&p, k as f64 / CURVE_PIECES as f64));
+                }
+            }
+            PathCommand::Close => {}
+        }
+    }
+    let mut segments = Vec::new();
+    for path in subpaths {
+        let v: Vec<(i32, i32)> = path
+            .iter()
+            .map(|&(x, y)| (round_subpixel(x), round_subpixel(y)))
+            .collect();
+        for k in 0..v.len() {
+            let (a, b) = (v[k], v[(k + 1) % v.len()]);
+            if a != b {
+                segments.push(Segment::new(a.0, a.1, b.0, b.1));
+            }
+        }
+    }
+    if segments.len() > MAX_SEGMENTS_PER_FILL {
+        return Err(Error::TooManySegments {
+            count: segments.len(),
+        });
+    }
+    prepared(segments)
+}
+
+#[test]
+fn check_1_passes_a_fixture_prepare() {
+    let report = conformance::check_preparation(prepare_from_fixtures);
+    assert!(report.summary(Check::Preparation).unwrap().cases > 0);
+    assert!(report.is_ok(), "{report}");
+}
+
+/// Whether two prepared fills have the same rule and the same segments,
+/// in any order.
+fn same_fill(a: &PreparedFill, b: &PreparedFill) -> bool {
+    let sorted = |f: &PreparedFill| {
+        let mut v: Vec<_> = f
+            .segments
+            .iter()
+            .map(|s| (s.x0, s.y0, s.x1, s.y1))
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    a.rule == b.rule && sorted(a) == sorted(b)
+}
+
+/// Answers from the fixtures and nothing else. A raster's value is the
+/// one the raster fixtures or section 9's examples give for its segments,
+/// in any order, or empty. A render validates as `spinext-core` does and
+/// then, for each instance, writes the coverage rows section 9's examples
+/// state for its fill and rule, at offset (0, 0), as the instance's
+/// colour times the coverage; nothing else.
+#[derive(Default)]
+struct FixtureRenderer {
+    next: u32,
+    rasters: BTreeMap<RasterId, PreparedFill>,
+}
+
+impl Renderer for FixtureRenderer {
+    fn name(&self) -> &str {
+        "fixture-renderer"
+    }
+
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        validate_prepared_fill(fill)?;
+        let id = RasterId(self.next);
+        self.next += 1;
+        self.rasters.insert(id, fill.clone());
+        Ok(id)
+    }
+
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.rasters
+            .remove(&raster)
+            .map(|_| ())
+            .ok_or(Error::UnknownRaster {
+                raster,
+                instance: None,
+            })
+    }
+
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        let fill = self.rasters.get(&raster).ok_or(Error::UnknownRaster {
+            raster,
+            instance: None,
+        })?;
+        if let Some(case) = fixtures::raster_cases()
+            .iter()
+            .find(|c| same_fill(&c.fill, fill))
+        {
+            return Ok(case.value.clone());
+        }
+        Ok(examples::raster_examples()
+            .into_iter()
+            .find(|ex| same_fill(&ex.prepared(fill.rule), fill))
+            .map_or_else(RasterValue::new, |ex| ex.value))
+    }
+
+    fn render(&mut self, frame: &Frame, _tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        let size = target.size();
+        for inst in &frame.instances {
+            let fill = &self.rasters[&inst.raster];
+            let Some(ex) = examples::raster_examples()
+                .into_iter()
+                .find(|ex| same_fill(&ex.prepared(fill.rule), fill))
+            else {
+                continue;
+            };
+            for row in ex.coverage.iter().filter(|row| row.rule == fill.rule) {
+                for (x, &c) in row.coverage.iter().enumerate() {
+                    let (x, y) = (x as u32, row.row as u32);
+                    if x < size.width && y < size.height {
+                        target.set_pixel(x, y, scale(inst.color, c));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A premultiplied colour times a coverage, rounded.
+fn scale(color: Color, coverage: u8) -> Color {
+    let s = |v: u8| ((u32::from(v) * u32::from(coverage) + 127) / 255) as u8;
+    Color::new(s(color.r), s(color.g), s(color.b), s(color.a))
+}
+
+#[test]
+fn checks_2_and_3_pass_a_fixture_fake() {
+    let mut r = FixtureRenderer::default();
+    let report = conformance::check_raster_values(&mut r);
+    assert!(report.summary(Check::RasterValues).unwrap().cases > 0);
+    assert!(report.is_ok(), "{report}");
+    let report = conformance::check_p1_order(&mut r);
+    assert!(report.summary(Check::P1Order).unwrap().cases > 0);
+    assert!(report.is_ok(), "{report}");
+    assert!(r.rasters.is_empty(), "still held: {:?}", r.rasters.keys());
 }
 
 #[test]
@@ -319,6 +588,51 @@ enum BoxFault {
     /// Moves each raster right by the number of rasters made before it,
     /// modulo 3, so a rebuilt raster differs from a retained one.
     DriftingRasters,
+    /// With tile size 4, draws every instance one pixel right of where
+    /// the other tile sizes draw it.
+    TileDependent,
+    /// Moves a raster right by one pixel when an equal fill has been
+    /// rasterized an odd number of times before, so a raster made a
+    /// second time differs from the first.
+    AlternateRasterizations,
+    /// Fails a render in which two instances name different rasters of
+    /// equal fills, so a duplicate raster cannot stand in for its
+    /// original.
+    RefusesDuplicates,
+    /// Writes the green channel one level lower than the others where an
+    /// instance is drawn, so white over transparent is not grey.
+    NonGrey,
+    /// Grows each raster's box by one pixel on every side, so coverage
+    /// appears outside the prepared bounding box.
+    OutsideBox,
+    /// Covers each pixel by the exact area of the prepared segments,
+    /// rounded, and then 10 levels toward 128 wherever that area is
+    /// strictly between 0 and 1: off by a few levels near edges.
+    OffNearEdges,
+    /// As [`BoxFault::WholeSurfaceCulled`], and every render after the
+    /// first n fails.
+    CulledThenFails(usize),
+}
+
+/// A raster of a [`BoxPainter`].
+struct BoxRaster {
+    /// The fill it was made from.
+    fill: PreparedFill,
+    /// The pixels it can cover.
+    bounds: Rect,
+    /// The coverage of each pixel of `bounds`, row-major; `None` for 255
+    /// everywhere.
+    cover: Option<Vec<u8>>,
+}
+
+impl BoxRaster {
+    fn coverage(&self, x: i32, y: i32) -> u8 {
+        let b = self.bounds;
+        match &self.cover {
+            None => 255,
+            Some(c) => c[((y - b.y0) * (b.x1 - b.x0) + (x - b.x0)) as usize],
+        }
+    }
 }
 
 /// A fake that is not Spinext but is consistent: a raster is the box of
@@ -330,7 +644,11 @@ enum BoxFault {
 struct BoxPainter {
     fault: BoxFault,
     made: u32,
-    boxes: BTreeMap<RasterId, Rect>,
+    renders: usize,
+    /// For [`BoxFault::AlternateRasterizations`]: each fill rasterized,
+    /// with how many times.
+    rasterized: Vec<(PreparedFill, usize)>,
+    boxes: BTreeMap<RasterId, BoxRaster>,
 }
 
 impl BoxPainter {
@@ -338,9 +656,72 @@ impl BoxPainter {
         Self {
             fault,
             made: 0,
+            renders: 0,
+            rasterized: Vec::new(),
             boxes: BTreeMap::new(),
         }
     }
+
+    fn culls(&self) -> bool {
+        matches!(
+            self.fault,
+            BoxFault::WholeSurfaceCulled | BoxFault::CulledThenFails(_)
+        )
+    }
+
+    /// How many times a fill equal to `fill` was rasterized before; counts
+    /// this time.
+    fn times_before(&mut self, fill: &PreparedFill) -> usize {
+        match self.rasterized.iter_mut().find(|(f, _)| f == fill) {
+            Some((_, n)) => {
+                *n += 1;
+                *n - 1
+            }
+            None => {
+                self.rasterized.push((fill.clone(), 1));
+                0
+            }
+        }
+    }
+}
+
+/// The coverage of every pixel of `bounds` by the exact area of `fill`'s
+/// segments, rounded to 0..=255. Each segment that is not horizontal is
+/// closed into a quadrilateral with a vertical edge left of `bounds`;
+/// those edges cancel, so the quadrilaterals' winding numbers add up to
+/// the segments' on `bounds`.
+fn exact_cover(fill: &PreparedFill, bounds: Rect) -> Vec<u8> {
+    let (w, h) = (
+        (bounds.x1 - bounds.x0) as u32,
+        (bounds.y1 - bounds.y0) as u32,
+    );
+    let p = |x: i32, y: i32| {
+        (
+            f64::from(x) / 32.0 - f64::from(bounds.x0),
+            f64::from(y) / 32.0 - f64::from(bounds.y0),
+        )
+    };
+    let quads: Vec<[(f64, f64); 4]> = fill
+        .segments
+        .iter()
+        .filter(|s| s.y0 != s.y1)
+        .map(|s| {
+            let (a, b) = (p(s.x0, s.y0), p(s.x1, s.y1));
+            [a, b, (-1.0, b.1), (-1.0, a.1)]
+        })
+        .collect();
+    let rule = match fill.rule {
+        FillRule::NonZero => exact_area::FillRule::NonZero,
+        FillRule::EvenOdd => exact_area::FillRule::EvenOdd,
+    };
+    let area = exact_area::exact_area(&quads, rule, w, h).expect("the oracle accepts the fill");
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            out.push((area.approx(x, y) * 255.0).round() as u8);
+        }
+    }
+    out
 }
 
 impl Renderer for BoxPainter {
@@ -365,13 +746,40 @@ impl Renderer for BoxPainter {
                 -(-b.y1).div_euclid(32),
             );
         }
-        if self.fault == BoxFault::DriftingRasters {
-            let d = (self.made % 3) as i32;
-            b = Rect::new(b.x0 + d, b.y0, b.x1 + d, b.y1);
+        let mut cover = None;
+        match self.fault {
+            BoxFault::DriftingRasters => {
+                let d = (self.made % 3) as i32;
+                b = Rect::new(b.x0 + d, b.y0, b.x1 + d, b.y1);
+            }
+            BoxFault::AlternateRasterizations => {
+                let d = (self.times_before(fill) % 2) as i32;
+                b = Rect::new(b.x0 + d, b.y0, b.x1 + d, b.y1);
+            }
+            BoxFault::OutsideBox if !b.is_empty() => {
+                b = Rect::new(b.x0 - 1, b.y0 - 1, b.x1 + 1, b.y1 + 1);
+            }
+            BoxFault::OffNearEdges if !b.is_empty() => {
+                let mut c = exact_cover(fill, b);
+                for v in &mut c {
+                    if (1..255).contains(v) {
+                        *v = if *v < 128 { *v + 10 } else { *v - 10 };
+                    }
+                }
+                cover = Some(c);
+            }
+            _ => {}
         }
         self.made += 1;
         let id = RasterId(self.made);
-        self.boxes.insert(id, b);
+        self.boxes.insert(
+            id,
+            BoxRaster {
+                fill: fill.clone(),
+                bounds: b,
+                cover,
+            },
+        );
         Ok(id)
     }
 
@@ -397,41 +805,72 @@ impl Renderer for BoxPainter {
 
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.boxes.contains_key(&id))?;
+        self.renders += 1;
+        if let BoxFault::CulledThenFails(n) = self.fault
+            && self.renders > n
+        {
+            return Err(Error::UnknownRaster {
+                raster: RasterId(u32::MAX),
+                instance: None,
+            });
+        }
+        if self.fault == BoxFault::RefusesDuplicates {
+            for (j, b) in frame.instances.iter().enumerate() {
+                let duplicate = frame.instances[..j].iter().any(|a| {
+                    a.raster != b.raster && self.boxes[&a.raster].fill == self.boxes[&b.raster].fill
+                });
+                if duplicate {
+                    return Err(Error::UnknownRaster {
+                        raster: b.raster,
+                        instance: Some(j),
+                    });
+                }
+            }
+        }
         let size = frame.size;
-        let placed: Vec<(Rect, Color)> = frame
+        let placed: Vec<(Rect, i32, i32, &BoxRaster, Color)> = frame
             .instances
             .iter()
             .map(|inst| {
-                let b = self.boxes[&inst.raster];
-                let (dx, dy) = match self.fault {
+                let raster = &self.boxes[&inst.raster];
+                let b = raster.bounds;
+                let (mut dx, dy) = match self.fault {
                     BoxFault::IgnoresOffsets => (0, 0),
                     _ => (inst.dx, inst.dy),
                 };
+                if self.fault == BoxFault::TileDependent && tile == TileSize::T4 {
+                    dx += 1;
+                }
                 let moved = Rect::new(b.x0 + dx, b.y0 + dy, b.x1 + dx, b.y1 + dy);
                 let r = spinext_testkit::scene::intersect(moved, inst.clip);
-                (r, inst.color)
+                (r, dx, dy, raster, inst.color)
             })
-            .filter(|(r, _)| match self.fault {
-                BoxFault::WholeSurfaceCulled => frame
-                    .damage
-                    .iter()
-                    .any(|d| !spinext_testkit::scene::intersect(*r, *d).is_empty()),
-                _ => true,
+            .filter(|(r, ..)| {
+                !self.culls()
+                    || frame
+                        .damage
+                        .iter()
+                        .any(|d| !spinext_testkit::scene::intersect(*r, *d).is_empty())
             })
             .collect();
         for y in 0..size.height {
             for x in 0..size.width {
                 let (xi, yi) = (x as i32, y as i32);
-                if self.fault != BoxFault::WholeSurfaceCulled
-                    && !in_written_set(&frame.damage, tile, size, xi, yi)
-                {
+                if !self.culls() && !in_written_set(&frame.damage, tile, size, xi, yi) {
                     continue;
                 }
-                let color = placed
+                let mut color = placed
                     .iter()
                     .rev()
-                    .find(|(r, _)| r.contains(xi, yi))
-                    .map_or(frame.background, |(_, c)| *c);
+                    .find(|(r, ..)| r.contains(xi, yi))
+                    .map_or(frame.background, |(_, dx, dy, raster, c)| {
+                        scale(*c, raster.coverage(xi - dx, yi - dy))
+                    });
+                if self.fault == BoxFault::NonGrey
+                    && placed.iter().any(|(r, ..)| r.contains(xi, yi))
+                {
+                    color.g = color.g.saturating_sub(1);
+                }
                 target.set_pixel(x, y, color);
             }
         }
@@ -449,7 +888,7 @@ fn check_11_sequences_passes_a_consistent_fake() {
         conformance::SEQUENCE_SEEDS.len() * 3 * (conformance::SEQUENCE_STEPS + 1)
     );
     assert!(report.is_ok(), "{report}");
-    assert!(r.boxes.is_empty(), "still held: {:?}", r.boxes);
+    assert!(r.boxes.is_empty(), "still held: {:?}", r.boxes.keys());
 }
 
 #[test]
@@ -480,4 +919,95 @@ fn check_12_corpus_fails_on_fakes_or_is_skipped() {
         assert_eq!(report.skipped().collect::<Vec<_>>(), vec![Check::Corpus]);
         assert!(report.to_string().contains("SKIPPED"), "{report}");
     }
+}
+
+#[test]
+fn check_9_passes_box_painter_none() {
+    let mut r = BoxPainter::new(BoxFault::None);
+    let report = conformance::check_damage(&mut r);
+    assert!(report.summary(Check::Damage).unwrap().cases > 0);
+    assert!(report.is_ok(), "{report}");
+    assert!(r.boxes.is_empty(), "still held: {:?}", r.boxes.keys());
+}
+
+#[test]
+fn check_10_seeded_passes_box_painter_none() {
+    let mut r = BoxPainter::new(BoxFault::None);
+    let report = conformance::check_reuse_seeded(&mut r);
+    assert!(report.summary(Check::Reuse).unwrap().cases > 0);
+    assert!(report.is_ok(), "{report}");
+    assert!(r.boxes.is_empty(), "still held: {:?}", r.boxes.keys());
+}
+
+#[test]
+fn check_9_fails_on_output_that_depends_on_the_tile_size() {
+    let report = conformance::check_damage(&mut BoxPainter::new(BoxFault::TileDependent));
+    assert_fails(&report, Check::Damage, &["R45"], &["R44"]);
+}
+
+#[test]
+fn check_10_seeded_fails_on_rasters_that_differ_when_made_again() {
+    let report =
+        conformance::check_reuse_seeded(&mut BoxPainter::new(BoxFault::AlternateRasterizations));
+    assert_fails(&report, Check::Reuse, &["R46"], &[]);
+    for part in ["rebuilt versus retained", "repeated run"] {
+        assert!(
+            report
+                .failures_of(Check::Reuse)
+                .any(|f| f.case.ends_with(part)),
+            "no failure of {part}\n{report}"
+        );
+    }
+}
+
+#[test]
+fn check_10_fails_on_a_renderer_that_refuses_duplicate_rasters() {
+    // The fake fails every fixture comparison anyway; what shows that the
+    // check uses duplicates is the render error in the retained-raster
+    // cases, which name each fixture's rasters at most once otherwise.
+    let report = conformance::check_reuse(&mut BoxPainter::new(BoxFault::RefusesDuplicates));
+    assert_fails(&report, Check::Reuse, &["R46"], &["P2"]);
+    assert!(
+        report.failures_of(Check::Reuse).any(|f| f.rule == "R46"
+            && f.case.starts_with("retained raster")
+            && f.actual.starts_with("error")),
+        "no render error in a retained-raster case\n{report}"
+    );
+}
+
+#[test]
+fn check_5_fails_on_unequal_channels() {
+    let report = conformance::check_p3_r35_coverage(&mut BoxPainter::new(BoxFault::NonGrey));
+    assert_fails(&report, Check::P3R35Coverage, &["R38"], &["R35"]);
+}
+
+#[test]
+fn check_5_fails_on_coverage_outside_the_box() {
+    let report = conformance::check_p3_r35_coverage(&mut BoxPainter::new(BoxFault::OutsideBox));
+    assert_fails(&report, Check::P3R35Coverage, &["P3"], &["R35"]);
+}
+
+#[test]
+fn check_7_fails_on_coverage_a_few_levels_off_near_edges() {
+    let mut r = BoxPainter::new(BoxFault::OffNearEdges);
+    let report = conformance::check_r36_accuracy(prepare_from_fixtures, &mut r);
+    assert_fails(&report, Check::R36Accuracy, &["R36"], &[]);
+    assert!(r.boxes.is_empty(), "still held: {:?}", r.boxes.keys());
+}
+
+#[test]
+fn check_11_does_not_blame_damage_when_attribution_fails() {
+    // The first seed and tile size play retained with minimal damage and
+    // then rebuilt with full damage; every later render fails, so the
+    // attributing play for that first pair fails too.
+    let first_two_plays = 2 * (conformance::SEQUENCE_STEPS + 1);
+    let mut r = BoxPainter::new(BoxFault::CulledThenFails(first_two_plays));
+    let report = conformance::check_sequences(prepare_box, &mut r);
+    assert_fails(&report, Check::Sequences, &["R46"], &[]);
+    assert!(
+        report
+            .failures_of(Check::Sequences)
+            .any(|f| f.expected.contains("attribution play failed")),
+        "{report}"
+    );
 }

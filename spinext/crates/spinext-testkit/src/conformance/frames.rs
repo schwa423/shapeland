@@ -712,12 +712,32 @@ fn seeded_sequence(pool: usize, frames: usize) -> Vec<(Frame, TileSize)> {
 ///   repeated run gives identical bytes.
 pub fn check_reuse(r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Reuse);
+    reuse_fixtures(&mut rec, r);
+    reuse_seeded(&mut rec, r);
+    rec.finish()
+}
+
+/// The seeded-sequence part of check 10 alone, reported under
+/// [`Check::Reuse`]: retained rasters, rebuilt rasters and a repeated
+/// retained run of the same seeded frames give identical bytes (R46).
+/// [`check_reuse`] runs it after the fixture parts. It exists so that the
+/// suite's own tests can show this part passing or failing on a fake that
+/// cannot render the fixtures.
+pub fn check_reuse_seeded(r: &mut dyn Renderer) -> Report {
+    let mut rec = Recorder::new(Check::Reuse);
+    reuse_seeded(&mut rec, r);
+    rec.finish()
+}
+
+/// Check 10's fixture parts: retained and duplicate rasters, and fills
+/// moved by the instance offset (P2).
+fn reuse_fixtures(rec: &mut Recorder, r: &mut dyn Renderer) {
     let cases = fixtures::frame_cases();
 
     // Retained across all fixtures, with equal duplicates.
     let fills: Vec<PreparedFill> = cases.iter().flat_map(|c| c.rasters.clone()).collect();
-    if let Some(ids) = rasterize_all(&mut rec, r, "R46", "retained fixtures", &fills) {
-        if let Some(dups) = rasterize_all(&mut rec, r, "R46", "retained fixtures", &fills) {
+    if let Some(ids) = rasterize_all(rec, r, "R46", "retained fixtures", &fills) {
+        if let Some(dups) = rasterize_all(rec, r, "R46", "retained fixtures", &fills) {
             let mut start = 0;
             for case in cases {
                 let n = case.rasters.len();
@@ -736,7 +756,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
                         tile.pixels()
                     );
                     render_and_compare(
-                        &mut rec,
+                        rec,
                         r,
                         "R46",
                         &name,
@@ -748,9 +768,9 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
                 }
                 start += n;
             }
-            release_all(&mut rec, r, "R46", "retained fixtures", &dups);
+            release_all(rec, r, "R46", "retained fixtures", &dups);
         }
-        release_all(&mut rec, r, "R46", "retained fixtures", &ids);
+        release_all(rec, r, "R46", "retained fixtures", &ids);
     }
 
     // Placement at an offset equals rasterizing the moved fill (P2).
@@ -770,7 +790,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
                 rule: case.rasters[inst.raster.0 as usize].rule,
             })
             .collect();
-        let Some(ids) = rasterize_all(&mut rec, r, "P2", &name, &moved) else {
+        let Some(ids) = rasterize_all(rec, r, "P2", &name, &moved) else {
             continue;
         };
         let mut frame = case.frame.clone();
@@ -780,7 +800,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
             inst.dy = 0;
         }
         render_and_compare(
-            &mut rec,
+            rec,
             r,
             "P2",
             &name,
@@ -789,10 +809,13 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
             &case.previous,
             case.expected_for(TileSize::T8),
         );
-        release_all(&mut rec, r, "P2", &name, &ids);
+        release_all(rec, r, "P2", &name, &ids);
     }
+}
 
-    // Seeded sequence: retained, rebuilt, retained again.
+/// Check 10's seeded sequence: retained, rebuilt, retained again.
+fn reuse_seeded(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let cases = fixtures::frame_cases();
     let pool: Vec<PreparedFill> = cases
         .iter()
         .flat_map(|c| c.rasters.clone())
@@ -822,18 +845,18 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
         release_all(rec, r, "R46", "seeded sequence", &ids);
         Some(out)
     };
-    let first = retained(&mut rec, r);
+    let first = retained(rec, r);
     let mut rebuilt = Some(Vec::new());
     let mut target = Target::new(SurfaceSize::new(16, 16));
     for (n, (frame, tile)) in sequence.iter().enumerate() {
         let name = format!("seeded sequence frame {n}, rebuilt");
-        let Some(ids) = rasterize_all(&mut rec, r, "R46", &name, &pool) else {
+        let Some(ids) = rasterize_all(rec, r, "R46", &name, &pool) else {
             rebuilt = None;
             break;
         };
         let frame = fixtures::with_rasters(frame, &ids);
-        let ok = render(&mut rec, r, "R46", &name, &frame, *tile, &mut target);
-        release_all(&mut rec, r, "R46", &name, &ids);
+        let ok = render(rec, r, "R46", &name, &frame, *tile, &mut target);
+        release_all(rec, r, "R46", &name, &ids);
         if !ok {
             rebuilt = None;
             break;
@@ -842,7 +865,7 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
             v.push(target.clone());
         }
     }
-    let second = retained(&mut rec, r);
+    let second = retained(rec, r);
     if let (Some(first), Some(rebuilt), Some(second)) = (first, rebuilt, second) {
         for (n, ((a, b), c)) in first.iter().zip(&rebuilt).zip(&second).enumerate() {
             rec.case();
@@ -862,5 +885,4 @@ pub fn check_reuse(r: &mut dyn Renderer) -> Report {
             }
         }
     }
-    rec.finish()
 }

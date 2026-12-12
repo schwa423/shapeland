@@ -183,7 +183,8 @@ fn sequences_are_seeded_and_valid_at_every_step() {
 
 /// Damage covers the before and after bounds of every instance that
 /// differs between two consecutive scenes, matched by position and fill
-/// where z-order is unchanged.
+/// where z-order is unchanged, and of every member of a group whose
+/// opacity changed.
 #[test]
 fn step_damage_covers_changed_instances() {
     let covered = |damage: &[Rect], r: Rect| {
@@ -191,23 +192,49 @@ fn step_damage_covers_changed_instances() {
         r.is_empty()
             || (r.y0..r.y1).all(|y| (r.x0..r.x1).all(|x| damage.iter().any(|d| d.contains(x, y))))
     };
+    let mut group_changes = 0;
     for seed in 0..40 {
         let seq = generate::sequence(seed, SIZE, 30);
         let mut before = &seq.initial;
-        for step in &seq.steps {
+        for (n, step) in seq.steps.iter().enumerate() {
             let after = &step.scene;
             let (a, b) = (&before.frame.instances, &after.frame.instances);
             if a.len() == b.len() && step.kind != StepKind::Reorder {
                 for k in 0..a.len() {
                     if a[k] != b[k] || before.fills[&a[k].fill] != after.fills[&b[k].fill] {
-                        assert!(covered(&step.damage, before.instance_bounds(k)));
-                        assert!(covered(&step.damage, after.instance_bounds(k)));
+                        for (when, scene) in [("before", before), ("after", after)] {
+                            assert!(
+                                covered(&step.damage, scene.instance_bounds(k)),
+                                "seed {seed} step {n} ({}): instance {k} {when}",
+                                step.kind
+                            );
+                        }
+                    }
+                }
+            }
+            let (ga, gb) = (&before.frame.groups, &after.frame.groups);
+            if ga.len() == gb.len() && a == b {
+                for g in 1..=ga.len() as u32 {
+                    let i = g as usize - 1;
+                    if ga[i].opacity == gb[i].opacity {
+                        continue;
+                    }
+                    group_changes += 1;
+                    for (k, inst) in b.iter().enumerate() {
+                        if after.frame.chain(inst.group).contains(&g) {
+                            assert!(
+                                covered(&step.damage, after.instance_bounds(k)),
+                                "seed {seed} step {n} ({}): instance {k} in group {g}",
+                                step.kind
+                            );
+                        }
                     }
                 }
             }
             before = after;
         }
     }
+    assert!(group_changes > 0, "no step changed a group's opacity");
 }
 
 // ------------------------------------------------------- corpus conversion
