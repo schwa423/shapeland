@@ -3,7 +3,9 @@
 
 //! Test oracles for Spinext.
 //!
-//! Nothing here depends on a renderer; the oracles are ground truth that
-//! renderers are checked against.
+//! [`exact_area`] depends on no renderer; it is ground truth that
+//! renderers are checked against. [`corpus`] loads resvg's SVG test suite
+//! as renderer-neutral scenes and renders resvg's own reference images.
 
+pub mod corpus;
 pub mod exact_area;

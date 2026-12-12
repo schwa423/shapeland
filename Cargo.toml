@@ -42,6 +42,14 @@ num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
 
+# Spinext corpus (design/003): resvg's test suite, loaded with usvg and
+# rendered for reference with resvg. Versions match the commit pinned in
+# spinext/scripts/fetch-corpus.sh. Text and raster images are out of scope,
+# so their features stay off.
+usvg = { version = "0.51.0", default-features = false }
+resvg = { version = "0.51.0", default-features = false }
+kurbo = "0.13"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 
