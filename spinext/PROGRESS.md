@@ -24,8 +24,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f3 | review fixes: generators, player, workload, multi-app | opus | done | `9c35d02` |
 | s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | opus | done | `2b2ea70` |
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | done (round 2) | |
-| s0-f5 | fixes from review round 2 (B8 to B17, C30 to C35) | opus | building | |
-| s0-f6 | the two `compare.rs` fixes Josh approved (C36, D10) | | todo, after s0-f5 | |
+| s0-f5 | fixes from review round 2 (B8 to B17, C30 to C35) | opus | done | `471d565` |
+| s0-f6 | the two `compare.rs` fixes Josh approved (C36, D10) | opus | building | |
 | s0-review3 | panel round 3 (LS, TE, CT) on the s0-f5 and s0-f6 range; report; tag `spinext-s0`; push | | todo | |
 
 ## Planned steps (provisional)
@@ -84,3 +84,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: S0 review round 2 done. The synthesizer confirmed all 49 round 1 fixes present and wrote 18 new items (B8 to B17, C30 to C36, D10; no must-fix). Decisions under the standing authorization: 16 fix in s0-f5; C36 and D10 wait for Josh because they edit `compare.rs`, and neither blocks S1. Round 2 produced settled B items, so design/003 requires this fix step and a third round. The third round is the last: if it produces a settled A or B item, the run stops and asks Josh.
 - 2026-12-12: `design/004-spinext-sort.md` drafted (Status: Draft), from the two radix sort findings docs. Nothing is built until Josh approves it. Its own choices flagged for him: builders read no implementation; reduce-then-scan (no look-back) first; count limit 2^28.
 - 2026-12-12: Josh decided C36 and D10: option 1 on both ("Your picks on the two compare.rs items"). Brief `s0-f6.md` written; it runs after s0-f5, and round 3 covers both. `spinext/REVIEW.md`'s rule stands: `compare.rs` changes only in s0-f4 and s0-f6.
+- 2026-12-12: s0-f5 done (`471d565`): B8 to B17, C30 to C35. My rerun: core 39; testkit lib 48, conformance 32, multiapp 8, play 7, workload 17, others unchanged, in debug and in release (the z-order test runs in release); clippy, fmt, the no_std build, the workspace and `check-fixtures.sh` pass; protected files untouched. The builder reported a mutation caught by each new test. Differences from the ledger, accepted: B8 and B15 use new fakes because the 50-failures-per-rule cap hid the failures the ledger named; B11's `OutsideBox` test now requires R35 as well as P3. Note for S1's briefs: check 8 now requires that a raster made after a release gets a new id.
