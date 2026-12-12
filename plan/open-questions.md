@@ -169,6 +169,27 @@ section.
   cannot run on Forma (CLAUDE.md engineering conventions). Status:
   **Open** — not part of design/003.
 
+- **OQ-27 — Damage from changes that move nothing (lights, time,
+  external images).** A moving light dirties every tile whose visible
+  result depends on it, though no geometry changed; the same holds for
+  time-driven materials and for an external image whose content
+  updates. Where is that computed? Candidates: (A) in the scene layer,
+  conservatively: paints declare which environment inputs they read, and
+  a change damages the bounds of every instance reading it, less the
+  rectangles covered by opaque occluders above (the occlusion knowledge
+  OQ-7 already wants). (B) with feedback from the renderer: while
+  compositing a tile the kernel knows which layers were actually
+  visible, so it can store one small dependency mask per tile (which
+  input classes the tile's result used; hashed bits when there are
+  many); the scene layer reads the masks and damages only tiles whose
+  mask intersects what changed. (B) is exact per tile and keeps damage
+  decided in one place, but adds a query to the consume-hints-only
+  renderer trait, needs the mask back on the CPU before the next frame's
+  damage is computed, and must not let the renderer skip tiles on its
+  own, since blit-forward relies on knowing what was rendered
+  (design/002). Start with (A); measure before (B). Status: **Open** —
+  not part of design/003.
+
 ## Future directions
 
 - **OQ-10 — 2.5D lighting model.** Diffuse/specular/ambient formulation,
