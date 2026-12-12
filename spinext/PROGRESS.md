@@ -14,8 +14,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-1 | `SPEC.md` | opus | done | e098ad7 |
 | s0-2 | test kit crate with the exact-area oracle | opus | done | 32e34ef |
 | s0-3 | resvg corpus: fetch script, loader, manifest | opus | done | 0998725 |
-| s0-4 | `spinext-core`: scene types, limits, validation, the implementation trait | opus | building | |
-| s0-5 | test kit: conformance suite, fixtures from the prototype, comparison tools | | todo | |
+| s0-4 | `spinext-core`: scene types, limits, validation, the implementation trait | opus | done | 2d25b23 |
+| s0-5 | test kit: conformance suite, fixtures from the prototype, comparison tools | opus | building | |
 | s0-6 | test kit: scene generators (random, sequences, multi-app), corpus conversion | | todo | |
 | s0-review | panel review, fixes, report, tag `spinext-s0` | | todo | |
 
@@ -28,3 +28,4 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 - 2026-12-12: s0-4 started.
 - 2026-12-12: note for the s0-6 brief: the multi-app generator must draw text as per-glyph instances that share rasters through a glyph cache keyed by (glyph, size, 4 horizontal phases), so S2 measures text on cached rasters.
 - 2026-12-12: note for the s0-6 brief: text granularity is a generator option (one raster per glyph, per line, or per paragraph) so S2 can compare them.
+- 2026-12-12: s0-4 done (39 tests; checks rerun by the main session). SPEC.md R9 clarified: `Close` must follow a `MoveTo` or a drawing command.
