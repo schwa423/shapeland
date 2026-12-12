@@ -22,6 +22,7 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-f1 | review fixes: core, scripts, small test kit items | opus | done | 3c23da8 |
 | s0-f2 | review fixes: the conformance checks and their tests | opus | building | |
 | s0-f3 | review fixes: generators, player, workload, multi-app | | todo | |
+| s0-f4 | review fixes Josh approved in `compare.rs` (D3, C25, C28) and the exceptions rule (E4) | | todo | |
 | s0-review2 | panel round 2 on the fix range (LS, TE, CT), report, tag `spinext-s0`, push | | todo | |
 
 ## Log
@@ -40,3 +41,4 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 - 2026-12-12: S0 build steps complete; presubmit passes. Panel review round 1 started on `4840698..c329167`; review directory `private/reviews/spinext-s0/` (run record in `round1/run.md`). To resume: read that run record, then check which files exist under `round1/panel/`.
 - 2026-12-12: S0 review round 1 done: 54 ledger items in `private/reviews/spinext-s0/ledger.md` (7 tests, 29 nits, 9 improvements, 6 questions, 3 follow-ups; none must-fix). Decisions are recorded on each item. Waiting for Josh, none blocking S1: D3, C25 and C28 (each edits `compare.rs`), E3 to E6 (design/003 text). Until E3 and E4 are answered: a disagreement between `cpu` and a fixture stops the run, and builders may not add corpus exceptions. Fixes run as s0-f1, s0-f2, s0-f3, one after another. Extra-usage credits are off: an agent stopped by the 5-hour limit is spawned again after the reset and does not count as a failure.
 - 2026-12-12: s0-f1 done (19 ledger items; checks rerun by the main session; fixtures regenerate byte-identically after the header change). Differences from the ledger: D6's note about the oracle's own `FillRule` sits at the conversion in `conformance/accuracy.rs`, since `exact_area.rs` may not be edited; the spec-check README now says `result.txt` is reproduced with `python3 validate.py 4000` (the main session's edit).
+- 2026-12-12: Josh decided four waiting items: D3 option 1, C25 and C28 as recommended, E4 option 1 (an added corpus exception stops the run; he wants this revisited later, and design/003 now has the stop rule and an "Amendments" entry). They are step s0-f4, after s0-f3. Still waiting: E3 (he asked what "stops the run" means), E5 and E6 (he is reading).

@@ -36,7 +36,8 @@ The counterpart of the work machine's `HARNESS.md` for the
   wait for Josh (Josh, 2026-12-12).
 - **Files no fix may touch without Josh:** `exact_area.rs` (the oracle)
   and `compare.rs` (the comparison tool), comments included. Ledger
-  items that need such an edit wait for him.
+  items that need such an edit wait for him. (For S0, Josh approved
+  three `compare.rs` edits on 2026-12-12; they are step s0-f4.)
 - **Usage limits:** extra-usage credits are off (Josh, 2026-12-12). An
   agent that fails because the 5-hour limit was reached is not a failed
   step; the run waits for the window to reset and spawns it again.

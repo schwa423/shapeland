@@ -191,6 +191,9 @@ item.
 
 - a step fails three times, or a milestone's review does not converge;
 - a check, oracle, comparison tool or tolerance would have to change;
+- an entry would have to be added to the test kit's
+  `corpus-exceptions.txt`, which relaxes the corpus check as a
+  tolerance change does;
 - `SPEC.md` is ambiguous in a way that changes pixels after goldens are
   frozen;
 - the scope or non-goals of this doc would have to change;
@@ -276,3 +279,10 @@ reasoning is in the renderer note's section 6. In summary:
    (about 26 MB) into a gitignored directory; tests that need it skip
    loudly when it is absent.
 5. **Usage limit.** The run stops when weekly usage passes 80%.
+
+## Amendments
+
+- **2026-12-12, corpus exceptions (S0 review, ledger item E4).** Adding
+  a corpus exception stops the run, as the stop list now says. Josh
+  asked that this be revisited later; S1's report says how often the
+  rule fired.
