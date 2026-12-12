@@ -139,6 +139,23 @@ section.
   work (fxr/2025542), so one cache of derived images could serve both.
   Status: **Open**.
 
+- **OQ-26 — Experimental paint stages in Spinext (lighting, materials).**
+  Spinext's stages before compositing produce, per pixel, an ordered
+  list of layers with coverage; everything about colour happens after.
+  Could some instances be shaded by an experimental stage (per-pixel
+  lighting, PBR materials) while others use standard paints, in one
+  pass and with coverage still providing the anti-aliasing? Needs: a
+  defined interface for a paint (pixel position, coverage, instance
+  parameters, and coverage of other rasters as masks); a way to link
+  shader functions into the tile kernel; a tolerance-based test regime,
+  since floating-point shading cannot be byte-exact. Fits OQ-10: the
+  shadow of a shape on a parallel plane under a point light is the same
+  path scaled uniformly and translated by an amount linear in the
+  light's position, so moving a light sideways only translates a
+  retained shadow raster. Tension: lighting inside the renderer boundary
+  cannot run on Forma (CLAUDE.md engineering conventions). Status:
+  **Open** — not part of design/003.
+
 ## Future directions
 
 - **OQ-10 — 2.5D lighting model.** Diffuse/specular/ambient formulation,
