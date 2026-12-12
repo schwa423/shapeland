@@ -144,7 +144,10 @@ section.
   list of layers with coverage; everything about colour happens after.
   Could some instances be shaded by an experimental stage (per-pixel
   lighting, PBR materials) while others use standard paints, in one
-  pass and with coverage still providing the anti-aliasing? Needs: a
+  pass and with coverage still providing the anti-aliasing? The intended
+  mechanism is a paint kind dispatched per layer inside the tile kernel,
+  as cheap to switch as solid versus gradient versus image, not a
+  hand-off to a separate dispatch or render pass. Needs: a
   defined interface for a paint (pixel position, coverage, instance
   parameters, and coverage of other rasters as masks); a way to link
   shader functions into the tile kernel; a tolerance-based test regime,
