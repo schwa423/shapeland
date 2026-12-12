@@ -16,8 +16,8 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-3 | resvg corpus: fetch script, loader, manifest | opus | done | 0998725 |
 | s0-4 | `spinext-core`: scene types, limits, validation, the implementation trait | opus | done | 2d25b23 |
 | s0-5 | test kit: conformance suite, fixtures from the prototype, comparison tools | opus | done | 0e4e261 |
-| s0-6 | test kit: scene descriptions, corpus conversion, random scenes, sequences, corpus and sequence checks | opus | building | |
-| s0-7 | test kit: multi-app scenes (text at three granularities, interactions) and workload statistics | | todo | |
+| s0-6 | test kit: scene descriptions, corpus conversion, random scenes, sequences, corpus and sequence checks | opus | done | 2097605 |
+| s0-7 | test kit: multi-app scenes (text at three granularities, interactions) and workload statistics | opus | building | |
 | s0-review | panel review, fixes, report, tag `spinext-s0` | | todo | |
 
 ## Log
@@ -31,3 +31,4 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 - 2026-12-12: note for the s0-6 brief: text granularity is a generator option (one raster per glyph, per line, or per paragraph) so S2 can compare them.
 - 2026-12-12: s0-4 done (39 tests; checks rerun by the main session). SPEC.md R9 clarified: `Close` must follow a `MoveTo` or a drawing command.
 - 2026-12-12: s0-5 done (61 tests in the test kit; checks rerun by the main session; fixtures regenerate byte-identically, 776 KB: 164 prepare, 171 raster and 52 frame cases). Known limits, for the S0 review: no correct Rust renderer exists yet, so the suite has only been shown to fail wrong fakes (the builder checked the R35 and R36 logic against the prototype in a throwaway script); each error fixture has a single fault, so the order in which an implementation checks faults is untested; prepared segments are compared as a multiset (R21). Text notes above were split out into step s0-7.
+- 2026-12-12: s0-6 done (82 tests in the test kit; checks rerun by the main session). The sequence check runs 8 seeded sequences of 24 steps at tile sizes 4, 8 and 16. Accepted changes to existing code: `CheckSummary` gained a `skipped` field; the run-everything test no longer requires failures from the sequence check against a fake that is consistent from frame to frame (new `BoxPainter` fakes fail it instead). Notes for the S1 briefs: the corpus check reports "skipped" when the corpus is absent, so S1 must require that it ran; the skipped branch itself has not been exercised; the generators never bring a released fill id back (one hand-built sequence covers that).
