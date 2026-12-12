@@ -10,6 +10,93 @@ adds `RenderRegion` damage-rect rendering to `vello_hybrid` (open since
 2026-07-09, maintainers engaged) — so the advocacy posture flips from
 "propose" to "support, land, and consume".
 
+## Update (2026-12-12)
+
+Re-checked against primary sources: the GitHub PR threads, crates.io, the
+upstream `main` README, ARCHITECTURE.md and source, and a local Fuchsia
+checkout. The August sections below are kept as the snapshot they were;
+this section records what has changed since.
+
+**`vello_hybrid` is now `vello_gpu`, and it is upstream's main GPU path.**
+The crate continues under the new name: `vello_gpu` 0.3.0 (2026-10-02)
+follows `vello_hybrid` 0.2.0 (`vello_gpu` 0.1.0 was an empty name
+reservation), and 0.5.0 shipped 2026-12-07. The `sparse_strips/`
+directory is gone; the crates sit at the repo top level. The upstream
+README now presents three renderers: `vello_cpu` ("currently overall more
+mature"), `vello_gpu` ("intended to become the primary renderer for
+production GPU use cases as it matures"), and the original compute
+renderer `vello`, now described as experimental, with its source moved
+under `research/` (still released; 0.12.1 on 2026-12-07).
+
+**The August PR stack closed unmerged; most of it landed in other forms.**
+
+| August PR | Outcome |
+|---|---|
+| #1737 region rendering, with strip culling | Closed 2026-12-11, superseded by [#2162](https://github.com/linebender/vello/pull/2162) "vello_gpu: Add RenderOptions::region": **open**, no merge conflicts |
+| #1783 `ClearSettings` | Superseded by [#1869](https://github.com/linebender/vello/pull/1869), merged 2026-09-09 |
+| #1786 rect-clip fast path, encode-time culling | Superseded by [#1916](https://github.com/linebender/vello/pull/1916) (`push_clip_rect`) and [#1926](https://github.com/linebender/vello/pull/1926) (rects under rect clips stay on the GPU fast path), merged September; [#1954](https://github.com/linebender/vello/pull/1954) (cull line segments outside the clip during flattening), merged 2026-10-30 |
+| #1784 rect-quad edge coverage matching the strip rasterizer (#1785 for glyphs) | Still **open** |
+
+**The damage-region API is not in `main` yet, and its successor drops
+culling.** #2162 keeps only the confinement: every draw into the root
+target is issued once per rectangle under its scissor, after overlapping
+rectangles are split into disjoint ones, and pixels inside the rectangles
+match a full render byte for byte (except a viewport clear on float
+targets). Its description is explicit that "a non-empty region saves no
+scene preparation, and draws into the target repeat per rectangle, so
+with several rectangles the GPU time can exceed a full render's", and
+that to skip work you should "record only what's needed". The maintainers
+steered this way in the #1737 review, preferring to fix the rasterizer
+divergences rather than add a culling concept next to clipping.
+
+**Recording is per frame.** `vello_common::record` is a shared
+intermediate representation ("record, then plan, then execute") that both
+sparse-strips renderers rebuild every frame; neither exposes a way to
+retain or replay a recording, or a subgraph's strips, across frames.
+`vello_gpu` still renders every layer into its own intermediate texture
+each frame. What *has* landed is external textures as paints
+([#1824](https://github.com/linebender/vello/pull/1824)): a texture we
+own can be drawn into a scene, which is the hook for caching at the
+raster level.
+
+**Spinel was deleted from the Fuchsia tree** on 2026-10-15 in commit
+`a5fc72a2b3140ca1cffd6bdc777509a49cba8701` ("[graphics][compute] Remove
+spinel and C compute"), together with `spinel-vk-rs`, `radix_sort` and
+the rest of the C/Vulkan compute directory, and the remaining Spinel
+backend code in Carnelian. The last commit containing it is its parent,
+`e6d45db4f47ad782e436af136eeead11dbfa268a`; the Spinel links below now
+point there. Forma and `surpass` remain at
+`src/graphics/lib/compute/`, alongside `rive-rs`.
+
+### What this means for Shapeland
+
+1. **Cost that tracks damage now has to be produced above the renderer.**
+   With #1737's strip culling gone, a region render confines *pixels*,
+   not *work*: scene preparation tracks whatever we record, and draw
+   submission repeats per rect. The levers are ours: record only the
+   subgraphs whose bounds intersect the damage (the scene-side culling of
+   OQ-7, now required rather than optional), and record under a
+   `push_clip_rect` of the damage bounds so #1954 culls flattening work
+   outside it. OQ-18's question changes accordingly.
+2. **Fewer, larger rects.** Per-rect draw repetition makes the rect count
+   a GPU cost, which adds a term to OQ-6 and OQ-17: the backend adapter
+   should hand `vello_gpu` a small merged set (or a bounding box) rather
+   than a fine tile-granular disjoint view, since #2162 splits overlaps
+   itself.
+3. **Cross-frame reuse was never Vello's, and still isn't.** Reusing
+   unchanged subgraphs between frames (OQ-23) is a layer we build: cached
+   transforms and bounds on the scene side, and, where a subgraph is
+   stable under translation, a rasterized cache drawn back through
+   external textures. Retained, reusable strips would be the
+   renderer-level version; it remains the speculative upstream ask 5
+   below, now with a natural place to hang it (the recording stage).
+4. **No change of renderer, one migration.** The pinned build (the #1786
+   head, carrying the old #1737) still builds and passes our byte-exact
+   oracle. Plan: stay pinned until #2162 merges, then migrate once to
+   upstream `vello_gpu` (rename, `RenderOptions`, re-check byte-exactness
+   against #1784's status). Don't take M5 cost measurements on the old
+   pin, since its culling won't exist upstream.
+
 ## Provenance and method
 
 Everything below was verified against primary sources during this run
@@ -249,15 +336,16 @@ shape our `render` trait needs to accommodate.
 
 ## Spinel (Fuchsia tree)
 
-Lives at
-[`src/graphics/lib/compute/spinel`](https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/src/graphics/lib/compute/spinel/)
+*Deleted from the tree 2026-10-15 (see the Update section); links below
+are pinned to the last commit containing it.* Lived at
+[`src/graphics/lib/compute/spinel`](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/spinel/)
 (C, Vulkan compute), with Rust bindings in `spinel-vk-rs`. No longer used
 by Carnelian.
 
 ### 1. Scene model
 
 The most retained of all four. From
-[spinel.h](https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/src/graphics/lib/compute/spinel/include/spinel/spinel.h):
+[spinel.h](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/spinel/include/spinel/spinel.h):
 paths and **rasters** (rasterized paths) are GPU-resident, refcounted
 handles reusable across frames; `spinel_composition_place(rasters,
 layer_ids, txtys, count)` re-places retained rasters each frame with
@@ -269,11 +357,11 @@ transform changes (beyond txty translation) force re-rasterizing.
 
 No diffing, but a **native tile-aligned render clip**: the Vulkan
 swapchain-submit extension chain
-([spinel_vk_types.h](https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/src/graphics/lib/compute/spinel/platforms/vk/include/spinel/platforms/vk/spinel_vk_types.h))
+([spinel_vk_types.h](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/spinel/platforms/vk/include/spinel/platforms/vk/spinel_vk_types.h))
 includes `compute_render` with a `spinel_pixel_clip_t` ("clip is dilated
 to tile boundaries"), which becomes a `tile_clip` push constant limiting
 the render dispatch
-([swapchain_impl.c](https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/src/graphics/lib/compute/spinel/platforms/vk/swapchain_impl.c)).
+([swapchain_impl.c](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/spinel/platforms/vk/swapchain_impl.c)).
 So fine-raster/shade cost tracks clip area; composition sort (TTCK keys)
 tracks whole-composition size. Single rect only — a damage *list* would
 need one composition submit per rect or a bounding box.
@@ -313,7 +401,7 @@ your image.
 ### 5. Trajectory
 
 Compute-heavy Vulkan design, benchmarked via `spinel-vk-bench`
-([compute README](https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/src/graphics/lib/compute/)).
+([compute README](https://fuchsia.googlesource.com/fuchsia/+/e6d45db4f47ad782e436af136eeead11dbfa268a/src/graphics/lib/compute/README.md)).
 Investment level unclear (uncertainty flag); with Carnelian off Spinel,
 Forma is the realistic port target, as plan/background.md already
 assumes.
@@ -356,6 +444,10 @@ assumes.
 ---
 
 ## Impedance-mismatch matrix
+
+*August snapshot. For `vello_gpu` (formerly hybrid) after #2162, "Render
+cost tracks damaged area" is weaker than shown: no strip culling, draws
+repeat per rect. See the Update section.*
 
 Scoring against Shapeland's needs. ✓ = good fit, ~ = partial/with
 caveats, ✗ = absent. "hybrid+1737" = vello_hybrid assuming PR #1737 (+
@@ -423,6 +515,10 @@ terms — which is precisely design 002's stated thesis scope
    than an oracle — it is the industry-proven fallback.
 
 ## Upstream asks for Vello (shortlist)
+
+*Status 2026-12-12: ask 1 now means #2162 and #1784 (#1783's clears
+landed as #1869); ask 2 landed as #1916, #1926 and #1954. Asks 3 to 5 are
+unchanged.*
 
 In priority order; venues are the linked PRs and the
 [#vello Zulip channel](https://xi.zulipchat.com/#narrow/channel/197075-vello):

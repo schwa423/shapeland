@@ -65,7 +65,11 @@ section.
   timeline of Vello's blur/filter/layer support, and how would Vello
   materialize a subtree for a node-attached effect? Needs fresh research
   (web), not training-data recall. Also: status of vello_cpu / hybrid
-  renderers as they bear on testing without a GPU. Status: **Open — research
+  renderers as they bear on testing without a GPU. Update (2026-12-12):
+  `vello_hybrid` is now `vello_gpu`, upstream's intended primary GPU
+  renderer; it renders every layer into its own intermediate texture each
+  frame, with nothing retained across frames. Filters/blur status not
+  re-researched; see [research/renderer-damage-findings.md](../research/renderer-damage-findings.md). Status: **Open — research
   task**.
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
@@ -73,6 +77,24 @@ section.
   (ages deterministic, swapchain depth decoupled), copy to the surface each
   frame; the 001 age model generalizes to triple buffering for free if ever
   needed. [design/002](../design/002-rendering-harness.md), approved.
+- **OQ-23 — Cross-frame reuse of unchanged subgraphs.** In a stitched
+  global scene most subgraphs are unchanged from frame to frame. What can
+  be reused rather than recomputed, and at what level? Candidates, from
+  cheapest to most invasive: (1) scene-side caches we own: global
+  transforms (OQ-15), bounds, culling decisions (OQ-7); (2) renderer-side
+  geometry retained per subgraph across frames: Forma keeps flattened
+  lines (but re-transforms and re-rasterizes all of them every frame),
+  Spinel kept GPU-resident rasters re-placed under translation (now
+  deleted), and `vello_gpu` keeps nothing (it rebuilds its recording every
+  frame; an upstream ask, see the survey's ask 5); (3) raster caches:
+  render a stable subgraph to a texture we own and draw it back through
+  `vello_gpu` external textures
+  (PR #1824), exact only under integer translation and in tension with
+  background.md's "flattened without intermediate rasterization". The
+  renderer survey ([research/renderer-damage-findings.md](../research/renderer-damage-findings.md),
+  update 2026-12-12) found no live GPU renderer that retains rasterized
+  geometry across frames, so any reuse beyond (1) is likely ours to
+  build. Status: **Open** — design in M3, measure in M5.
 
 ## Future directions
 
@@ -156,6 +178,10 @@ section.
   overlap with *other* stored rects, which exact accounting could credit via
   a union-area sweep per candidate at ~CAPACITY× the per-add cost. First
   data: random-workload over-coverage avg ~1.3×, worst ~1.8× (model tests).
+  New cost term (2026-12-12): `vello_gpu`'s region render (PR #2162)
+  repeats draws per rect, so rect *count* costs GPU time too; the policy
+  should favor few rects for that consumer, and it splits overlaps itself,
+  so a fine tile-granular disjoint view is the wrong shape to hand it.
   Status: **Open** — measure in M5.
 - **OQ-20 — Tracing and profiling toolchain.** Chosen direction
   (2026-08-18): Perfetto as the trace sink — it is the standard for exactly
@@ -179,12 +205,17 @@ section.
   Research item: evaluate what the Perfetto UI's built-in LLM assistant is
   actually good at, and shape our trace vocabulary to play to it. Status:
   **Open** — facade timing flexible; generation scheduled in M5.
-- **OQ-18 — Native damage-render cost validation.** Does the vendored
-  damage-rects render (vello_hybrid + PR #1737) actually concentrate cost
-  on damaged area (strip-culling effectiveness), and how large is the
+- **OQ-18 — Native damage-render cost validation.** Does the damage-region
+  render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
   OQ-6's threshold model. See
-  [design/002](../design/002-rendering-harness.md). Status: **Open** —
+  [design/002](../design/002-rendering-harness.md). Reframed 2026-12-12:
+  upstream's region API (PR #2162) has no strip culling, so the renderer
+  confines pixels only; the question becomes how much *caller-side*
+  culling recovers (recording only subgraphs that intersect the damage,
+  plus `push_clip_rect` so flattening culls outside it, PR #1954), and
+  what per-rect draw repetition costs. Measure on upstream `vello_gpu`,
+  not the old pin, whose culling won't exist upstream. Status: **Open** —
   instrument in M5.
 - **OQ-19 — Renderer damage/retained-scene survey.** How do Vello, Forma,
   Spinel (and Impeller, as a comparative reference) handle retained scenes,

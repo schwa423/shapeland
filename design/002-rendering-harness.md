@@ -1,6 +1,16 @@
 # 002 — Rendering harness (M1)
-Status: Approved (2026-08-17)
+Status: Approved (2026-08-17); implemented in M1
 Answers: OQ-9, OQ-14 · Depends on: 001
+
+> **Upstream update (2026-12-12).** The PR stack this design vendors was
+> closed unmerged and superseded. `vello_hybrid` is now `vello_gpu`,
+> upstream's main GPU renderer; the damage-region API is now PR #2162,
+> still open, and it **drops #1737's strip culling**, so a region render
+> confines pixels but not work. The pinned M1 build is unaffected. Where
+> this doc credits the renderer with culling, read it as caller-side
+> culling we must provide. Details:
+> [the survey's update section](../research/renderer-damage-findings.md),
+> OQ-18 and OQ-23.
 
 ## Context
 

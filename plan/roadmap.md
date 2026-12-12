@@ -50,6 +50,12 @@ damage, and build the pixel-testing tooling.
       blitted, rendered, copied out, reported by the harness. First
       real numbers (960x640 logical window, retina): ~2.5% of pixels
       touched per frame vs. the full-frame copy-out.
+- [ ] Follow-up: migrate the vendored renderer to upstream `vello_gpu`
+      (the renamed `vello_hybrid`) once PR #2162 (`RenderOptions::region`)
+      merges: rename, adapt to `RenderOptions`, re-check byte-exactness
+      (PR #1784 status), and hand it few merged rects rather than the
+      tile-granular disjoint view (OQ-17). The August PR stack the pin
+      carries was closed unmerged; see the survey's 2026-12-12 update.
 
 ## M2 — Toy platform
 

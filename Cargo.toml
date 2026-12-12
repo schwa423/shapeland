@@ -22,6 +22,11 @@ shapeland-render = { path = "crates/render", version = "0.0.1" }
 # directly on #1737, so one commit carries both: RenderRegion damage-region
 # rendering, ClearSettings, and the rect-clip fast path. Pinned for
 # reproducibility; rebase deliberately, not implicitly.
+#
+# As of 2026-12-12 that stack was closed unmerged: vello_hybrid is now
+# vello_gpu, and the region API is upstream PR #2162 (open). Plan: stay on
+# this pin until #2162 merges, then migrate once. See the roadmap's M1
+# follow-up and research/renderer-damage-findings.md.
 vello_hybrid = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
 vello_common = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
 
