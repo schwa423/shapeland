@@ -3,7 +3,7 @@
 
 //! Check 12: resvg's corpus against resvg's own rendering.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -21,7 +21,8 @@ use crate::scene::{self, FillId};
 /// [`corpus::render_reference`] using [`compare_tolerant`]. A failed
 /// comparison of a path listed in `corpus-exceptions.txt` is excepted,
 /// not failed, and a passing comparison of a listed path is an R36
-/// failure, since its exception is no longer needed ([`judge`]);
+/// failure, since its exception is no longer needed ([`judge`]), as is
+/// a listed path that is not a manifest entry ([`unlisted_exceptions`]);
 /// exceptions cover comparisons only. Preparation,
 /// rasterization and render errors are R7 failures whether or not the
 /// path is listed, since the input is taken to be valid. The test kit's
@@ -58,7 +59,8 @@ pub fn check_corpus(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
             return rec.finish();
         }
     };
-    for rel in corpus::manifest_entries(&manifest) {
+    let entries = corpus::manifest_entries(&manifest);
+    for &rel in &entries {
         rec.case();
         let path = dir.join(rel);
         let loaded = corpus::load_svg(&path)
@@ -70,7 +72,24 @@ pub fn check_corpus(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
             Err(e) => rec.fail("R36", rel, "the SVG loads and renders with resvg", e),
         }
     }
+    unlisted_exceptions(&mut rec, &entries, &exceptions);
     rec.finish()
+}
+
+/// Records an R36 failure for every path in `exceptions` that is not
+/// among the manifest `entries`: such an exception excepts nothing.
+fn unlisted_exceptions(rec: &mut Recorder, entries: &[&str], exceptions: &Exceptions) {
+    let manifest: BTreeSet<&str> = entries.iter().copied().collect();
+    for path in exceptions.paths() {
+        if !manifest.contains(path) {
+            rec.fail(
+                "R36",
+                path,
+                "a manifest entry, since corpus-exceptions.txt lists this path",
+                "not in corpus-manifest.txt; the exception excepts nothing",
+            );
+        }
+    }
 }
 
 /// Records that the corpus is absent: a skip, or an R47 failure when the
@@ -399,6 +418,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_exception_not_in_the_manifest_is_a_failure() {
+        let exceptions = Exceptions::parse("gone.svg reason\nkept.svg reason").expect("parses");
+        let mut rec = Recorder::new(Check::Corpus);
+        rec.case();
+        unlisted_exceptions(&mut rec, &["kept.svg", "other.svg"], &exceptions);
+        let report = rec.finish();
+        assert_eq!(report.failures.len(), 1, "{report}");
+        assert_eq!(report.failures[0].rule, "R36");
+        assert_eq!(report.failures[0].case, "gone.svg");
+        assert!(report.failures[0].expected.contains("a manifest entry"));
     }
 
     #[test]

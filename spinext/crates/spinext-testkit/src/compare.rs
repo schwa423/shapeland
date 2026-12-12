@@ -401,6 +401,11 @@ impl Exceptions {
         self.entries.get(path).map(String::as_str)
     }
 
+    /// The listed corpus paths, in sorted order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
     /// The number of entries.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -440,7 +445,8 @@ pub enum Outcome {
 // ---------------------------------------------------------------- dumping
 
 /// The environment variable naming a directory for images of failed
-/// comparisons.
+/// comparisons. Files there are overwritten, never removed, so the
+/// directory may hold images from earlier runs.
 pub const DUMP_DIR_VAR: &str = "SPINEXT_DUMP_DIR";
 
 /// If `SPINEXT_DUMP_DIR` is set, writes [`dump_images`] there and returns
@@ -465,7 +471,9 @@ pub fn dump_on_failure<'a, 'b>(
 /// difference (at least 64, so single-level differences are visible).
 /// When the sizes differ, the difference image covers the overlap. An
 /// image with a zero width or height is not written, since PNG cannot
-/// hold it. Returns the paths written, in the order above.
+/// hold it. Returns the paths written, in the order above. Files are
+/// overwritten, never removed, so `dir` may hold images from earlier
+/// runs; the returned list is what this call wrote.
 pub fn dump_images<'a, 'b>(
     dir: &Path,
     name: &str,

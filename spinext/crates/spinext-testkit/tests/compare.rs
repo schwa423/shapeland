@@ -166,6 +166,16 @@ shapes/b.svg\tstroke join differs at one pixel
 }
 
 #[test]
+fn exceptions_list_their_paths_in_order() {
+    let e = Exceptions::parse("# c\nshapes/b.svg two\n\nshapes/a.svg one\n").unwrap();
+    assert_eq!(
+        e.paths().collect::<Vec<_>>(),
+        vec!["shapes/a.svg", "shapes/b.svg"]
+    );
+    assert_eq!(Exceptions::parse("").unwrap().paths().count(), 0);
+}
+
+#[test]
 fn committed_exceptions_file_is_empty() {
     let e = Exceptions::load().expect("corpus-exceptions.txt parses");
     assert!(e.is_empty());
