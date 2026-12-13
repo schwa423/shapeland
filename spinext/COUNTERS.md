@@ -117,8 +117,9 @@ several of the raster's tiles. For an instance and a surface tile
 (tx, ty) in D_T that meets the instance's clip, its *source tiles* are
 the raster's tiles under shift (0, 0) that are an edge tile or a span
 tile and that overlap the surface tile's pixels moved back by
-(dx, dy). There are at most 1 when the instance is tile-aligned in
-both axes, 2 when in one, and 4 when in neither.
+(dx, dy). For one (instance, surface tile) pair there are at most 1
+when the instance is tile-aligned in both axes, 2 when in one, and 4
+when in neither.
 
 - `source_reads`: the sum, over instances and the surface tiles of D_T,
   of the number of source tiles.
@@ -134,9 +135,58 @@ both axes, 2 when in one, and 4 when in neither.
   surface tile; a design that stores a cover prefix per raster tile
   reads none of them, so the report gives both.
 
-The read amplification of render-time translation is
-`source_reads` / `keys_damage`, and for entries
-`source_entries_read` / `entries_read`.
+The source reads per damaged key of render-time translation are
+`source_reads` / `keys_damage`, and the entries read per entry
+`source_entries_read` / `entries_read`. The 1, 2, 4 bound above is per
+(instance, surface tile) pair, not per key: `source_reads` counts every
+surface tile of D_T that meets the instance's clip, whether or not the
+instance has a key there, while `keys_damage` counts only the tiles
+where it has one, so the ratio can exceed 4.
+
+## Motion classes and the moved-only model
+
+The measurement harness (`spinext-cpu/examples/measure/harness.rs`,
+`motion_classes()`) puts each instance of frame k of a recording in one
+motion class against frame k − 1, instances matched by their key in the
+recording. Every instance of frame 0 is `new`.
+
+- `rest`: present in frame k − 1 with the same fill at the same offset.
+  Colour, opacity, clip and group opacity may differ.
+- `moved_window`: present in frame k − 1 with the same fill at another
+  offset, and some group of its chain (R13) is a moved window. A group
+  is a moved window when every instance of that group or of a group
+  below it that is present in both frames kept its fill and moved by
+  the same nonzero amount. Instances absent from frame k − 1 do not
+  count for or against a group. The whole chain is looked at so that
+  content moved with an enclosing group counts as a rigid group move;
+  with nested groups this includes a child group moved as a whole
+  inside its window, such as a scrolled view. An instance of the root,
+  whose chain is empty, is never `moved_window`. Every recording S2
+  measures has groups of depth 1 only, so this reading changes no
+  number.
+- `moved_inside`: present in frame k − 1 with the same fill at another
+  offset, and not `moved_window`.
+- `new`: absent from frame k − 1, or present with a different fill.
+
+A class's counts are those of the frame restricted to that class's
+instances, groups unchanged, with the step's damage; the four classes
+sum to the frame's counts.
+
+Two models of render-time translation are counted from them.
+*Translate everything* is the one defined in the previous section:
+every instance is read from its raster's own tiling at every render.
+*Moved-only* translates only what moved this step and tiles every other
+instance at the shift where it sits:
+
+- reads: `keys_damage` of `rest` and `new` instances (one read per key)
+  plus `source_reads` of `moved_window` and `moved_inside` instances;
+- entries: `entries_read` of `rest` and `new` plus
+  `source_entries_read` of the two moved classes;
+- carry reads: `carry_reads` of the two moved classes; `rest` and `new`
+  instances, read through their placed keys, have none.
+
+Moved-only counts nothing for tiling an instance again at its new shift
+when it comes to rest (re-binning).
 
 ## What the counters do not model
 

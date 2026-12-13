@@ -178,6 +178,7 @@ fn harness_on_a_short_recording() {
         };
         assert_eq!(classes("keys_damage"), v("d_keys_damage"));
         assert_eq!(classes("source_reads"), v("d_source_reads"));
+        assert_eq!(classes("carry_reads"), v("d_carry_reads"));
         assert_eq!(
             v("d_keys_damage_aligned2"),
             v("d_source_reads_aligned2"),
@@ -206,6 +207,7 @@ fn harness_on_a_short_recording() {
             "blends",
             "source_reads",
             "source_entries_read",
+            "carry_reads",
         ] {
             let parts: u64 = harness::MOTIONS
                 .iter()

@@ -67,7 +67,7 @@ The renderer note's options (section 3 there) that this report weighs:
 - (a): placing and sorting the damaged keys is small next to compositing them: per damaged key, 50.9 to 54.6 blends and 2.43 to 2.63 entries read (T = 8, pooled, by granularity, 1d).
 - (e): 0.681 to 1.000 of damaged keys belong to instances at rest (T = 8, every recording and granularity, 1g), but they hold few of the entries: in scroll with per-line text, 0.881 of keys and 0.259 of entries.
 - (d): translating everything reads 3.50 to 3.88 source tiles per damaged key (pooled, 3a); translating only what moved reads 1.297 to 1.347 (T = 8, pooled, 3h), leaving re-binning at rest unpriced (section 3).
-- Without a cover prefix, carry reads add 6.03 to 9.62 per damaged key for line and paragraph rasters and 1.64 to 2.22 for glyph rasters (translate everything, pooled, 3a).
+- Without a cover prefix, carry reads add 6.03 to 9.62 per damaged key for line and paragraph rasters and 1.64 to 2.22 for glyph rasters when translating everything, and 2.30 to 4.26 and 0.10 to 0.18 when translating only what moved (pooled, 3j).
 - (b): tile-multiple moves occur only where the generator's step is a multiple of T (section 2); these recordings cannot support it.
 - From T = 8 to 16 whole-surface keys fall 3.15 (glyph) and 3.52 (line) times at idle while entries read barely move; median keys per tile is 3 at every T (4a to 4c).
 - Per-line text has 10.72 times fewer instances than per-glyph and nearly the same keys, renders byte-identically to per-paragraph, differs from per-glyph on at most 8 pixels per frame at 1280 × 800 and 30 at 3840 × 2160, by at most 7 levels, and re-rasterizes its line per keystroke (1166.9 segments per step, typing).
@@ -220,9 +220,10 @@ entries; coarser tiles do not reduce the ratio. Moved-only translates
 only what moved this step and tiles every other instance at the shift
 where it sits, read once per key; it is the one a design would build,
 and reads 1.257 to 1.497 per damaged key pooled, and 1.093 to 1.793 per
-recording at T = 8 where something moves. Carry reads (first model
-only) add 1.64 to 2.22 per key for glyph rasters and 6.03 to 9.62 for
-line and paragraph rasters.
+recording at T = 8 where something moves. Carry reads add 1.64 to 2.22
+per key for glyph rasters and 6.03 to 9.62 for line and paragraph
+rasters under the first model, and 0.10 to 0.18 and 2.30 to 4.26 under
+the second (3j).
 
 Translate everything, pooled over every step (3a):
 
@@ -288,6 +289,15 @@ ratio of 4.74 (3c, 3d). `source_entries_read` is what a kernel scans,
 not what it uses. The carry gap between glyph and line is inferred to
 come from raster width (a line raster has many edge tiles to the left of
 any tile in its rows); no column splits carry reads by raster.
+
+Carry reads under moved-only are those of the moved instances; rest and
+new instances, read once per placed key, are counted with none. At
+T = 8 per line, translating everything against only what moved: scroll
+8.52 and 5.92 per damaged key, drag 7.74 and 5.32, mixed 6.91 and 1.90
+(3k). The moved line instances read 18.57 (window) and 25.85 (inside)
+carry tiles per key of their own, glyph instances 1.03 and 0.71 (3j).
+Alignment does not remove carry reads: at T = 8 aligned2 instances read
+0.94 (glyph) and 0.96 (line) per key in the first model (3j).
 
 ## 4. Tile size
 
@@ -421,9 +431,7 @@ line: the glyph cache grows with distinct glyphs, not with text.
 - Re-binning under the moved-only model is unpriced (section 3), and the
   motion classes, which compare each step with the previous frame only,
   do not price building or updating a persistent index.
-- Still missing: `carry_reads` by alignment class or motion class
-  (carry reads are known only for the translate-everything model), and
-  keys per group or sub-scene.
+- Still missing: keys per group or sub-scene.
 
 ## 8. What this suggests for S4 (inference)
 
@@ -449,11 +457,12 @@ would not do that. Translating only what moved this step costs 1.093 to
 1.000 elsewhere; the moved instances themselves read 3.11 to 3.27 tiles
 per key and their entries stay amplified (3h, 3i). Supported: (d) as a
 path for content in motion, against re-placing and re-sorting its keys
-each step. Not shown: re-binning (section 3), carry reads under this
-model (the first model's 6.03 to 9.62 per key for line and paragraph
-rasters argue for a stored cover prefix), and any time. Settled by
-counting re-bins per recording, adding carry reads by motion class, and
-timing a 4-source-tile composite against a 1-tile one.
+each step. Without a cover prefix it adds 1.24 to 5.92 carry reads per
+damaged key for line text at T = 8 where something moves (3k), 18.57 to
+25.85 per moved key (3j), which argues for a stored cover prefix on
+rasters that move. Not shown: re-binning (section 3) and any time.
+Settled by counting re-bins per recording and timing a 4-source-tile
+composite against a 1-tile one.
 
 Option (e). Supported: 0.681 to 1.000 of damaged keys at T = 8 belong to
 instances at rest in every recording and granularity (1g), and 0.774

@@ -224,7 +224,6 @@ fn committed_exceptions_file_lists_the_approved_entries() {
         "structure/transform/skewY.svg",
         "structure/transform/transform-list.svg",
     ];
-    assert_eq!(e.paths().count(), 39);
     assert_eq!(e.paths().collect::<Vec<_>>(), APPROVED);
     let text = std::fs::read_to_string(spinext_testkit::compare::exceptions_path()).unwrap();
     assert!(

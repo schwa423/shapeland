@@ -63,12 +63,12 @@ named after its field: `keys_all`, `keys_damage`, `instances_all`,
 `tiles_touched`, `edge_keys`, `span_keys`, `entries_read`,
 `max_keys_per_tile`, `blends`, `max_depth`, `source_reads`,
 `source_entries_read`, `carry_reads`; the histogram `keys_per_tile` is
-at the end of the row. The next nine columns split three `FrameCounts` fields
+at the end of the row. The next twelve columns split four `FrameCounts` fields
 with the step's damage by the instance's alignment with T (COUNTERS.md
 "Tiles": tile-aligned in x when T divides dx): `d_keys_damage_aligned2`,
 `_aligned1`, `_aligned0` for instances aligned in both axes, in one, in
-neither, then the same for `d_source_reads_` and
-`d_source_entries_read_`. The two final columns compare the frame's
+neither, then the same for `d_source_reads_`,
+`d_source_entries_read_` and `d_carry_reads_`. The two final columns compare the frame's
 whole-surface render (which does not depend on T) at the glyph
 granularity with the line granularity's: `glyph_line_diff_pixels` is the
 number of pixels whose bytes differ and `glyph_line_diff_max` the largest
@@ -80,18 +80,21 @@ class against frame k − 1, instances matched by `InstanceKey` (in frame
 0 every instance is `new`): `rest`, the same fill at the same offset
 (colour, opacity, clip or group opacity may have changed); `moved_window`,
 the same fill at another offset, where some group of its chain is a moved
-window: every instance of that group present in both frames kept its
-fill and moved by the same amount; `moved_inside`, the same fill at
+window: every instance of that group or of a group below it that is
+present in both frames kept its fill and moved by the same nonzero
+amount (an instance of the root, whose chain is empty, is never
+`moved_window`; `spinext/COUNTERS.md` has the full definition);
+`moved_inside`, the same fill at
 another offset otherwise; `new`, absent from frame k − 1 or with a
 changed fill. `instances_rest`, `instances_moved_window`,
 `instances_moved_inside` and `instances_new` are the class sizes. Then
 for each of the `FrameCounts` fields `instances_damage`, `keys_damage`,
-`entries_read`, `blends`, `source_reads` and `source_entries_read`, in
-that order, one column per class in the order above, named
+`entries_read`, `blends`, `source_reads`, `source_entries_read` and
+`carry_reads`, in that order, one column per class in the order above, named
 `d_<field>_<class>`: the field from `frame_counts` on the frame
 restricted to that class's instances, groups unchanged, with the step's
 damage. The program fails unless the four classes sum to the frame's
-`d_` value of each of these six fields. Against `workload::FrameStats`:
+`d_` value of each of these seven fields. Against `workload::FrameStats`:
 `rest` is `unchanged` + `restyled`, `moved_window` + `moved_inside` is
 `moved_whole`, and `new` is `added` + `new_fill_content` +
 `new_fill_fractional`, which the program checks. The workload's

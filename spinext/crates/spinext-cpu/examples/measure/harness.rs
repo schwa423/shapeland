@@ -143,10 +143,11 @@ pub fn alignment_class(dx: i32, dy: i32, tile: TileSize) -> usize {
 type ClassColumn = (&'static str, fn(&FrameCounts) -> u64);
 
 /// The per-class columns, all with the step's damage.
-const CLASS_COLUMNS: [ClassColumn; 3] = [
+const CLASS_COLUMNS: [ClassColumn; 4] = [
     ("keys_damage", |c| c.keys_damage),
     ("source_reads", |c| c.source_reads),
     ("source_entries_read", |c| c.source_entries_read),
+    ("carry_reads", |c| c.carry_reads),
 ];
 
 /// The motion classes of an instance at a step, in column order; see
@@ -154,13 +155,14 @@ const CLASS_COLUMNS: [ClassColumn; 3] = [
 pub const MOTIONS: [&str; 4] = ["rest", "moved_window", "moved_inside", "new"];
 
 /// The per-motion-class columns, all with the step's damage.
-const MOTION_COLUMNS: [ClassColumn; 6] = [
+const MOTION_COLUMNS: [ClassColumn; 7] = [
     ("instances_damage", |c| c.instances_damage),
     ("keys_damage", |c| c.keys_damage),
     ("entries_read", |c| c.entries_read),
     ("blends", |c| c.blends),
     ("source_reads", |c| c.source_reads),
     ("source_entries_read", |c| c.source_entries_read),
+    ("carry_reads", |c| c.carry_reads),
 ];
 
 /// Every numeric column of `frames.tsv`, in order, with its summary

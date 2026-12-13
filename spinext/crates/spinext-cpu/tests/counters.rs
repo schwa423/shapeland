@@ -183,7 +183,7 @@ fn frame_of(
 }
 
 /// The counts of `frame` with its own damage list, which the tests always
-/// pass as `frame_counts`' damage too.
+/// pass as `frame_counts()`' damage too.
 fn counts(r: &CpuRenderer, frame: &Frame, tile: TileSize) -> FrameCounts {
     r.frame_counts(frame, &frame.damage, tile).unwrap()
 }
@@ -375,7 +375,7 @@ fn unknown_rasters_have_no_counts() {
 /// (T, sx, sy, edge tiles, span tiles).
 type TileCase = (TileSize, u32, u32, u64, u64);
 
-/// Checks `raster_tiles` of `f` against `cases`, and that `keys` is their
+/// Checks `raster_tiles()` of `f` against `cases`, and that `keys` is their
 /// sum.
 #[track_caller]
 fn check_tiles(name: &str, f: PreparedFill, cases: &[TileCase]) {
@@ -481,7 +481,7 @@ fn tiles_of_triangle_9_2() {
         // holds only (4, 0), V = 0 there and no entry: not a key.
         (T4, 0, 3, 3, 0),
         // f(i) = ⌊(i + 3)/4⌋: 0 → 0, 1..=4 → 1; g: 0 → 0, 1 → 1. All
-        // four tiles hold entries: (0, 0), (1, 0), (0, 1), (2, 1).
+        // four tiles hold entries: (0, 0), (1, 0), (0, 1), (1, 1).
         (T4, 3, 3, 4, 0),
         // Everything in tile (0, 0).
         (T8, 0, 0, 1, 0),

@@ -49,6 +49,7 @@ MOTION_FIELDS = [
     "blends",
     "source_reads",
     "source_entries_read",
+    "carry_reads",
 ]
 
 
@@ -173,6 +174,7 @@ def check_inputs():
             assert r[f"{p}_sorted_damage"] == r[f"{p}_keys_damage"]
         assert sum(r[f"d_keys_damage_{c}"] for c in CLASSES) == r["d_keys_damage"]
         assert sum(r[f"d_source_reads_{c}"] for c in CLASSES) == r["d_source_reads"]
+        assert sum(r[f"d_carry_reads_{c}"] for c in CLASSES) == r["d_carry_reads"]
         for f in MOTION_FIELDS:
             assert sum(r[f"d_{f}_{c}"] for c in MOTION) == r[f"d_{f}"], (f, r["frame"])
         assert sum(r[f"instances_{c}"] for c in MOTION) == r["instances"]
@@ -336,6 +338,14 @@ def moved_only_entries(rows):
         + total(rows, "d_entries_read_new")
         + total(rows, "d_source_entries_read_moved_window")
         + total(rows, "d_source_entries_read_moved_inside")
+    )
+
+
+def moved_only_carry(rows):
+    """Carry reads under the same model: those of moved instances only, as
+    rest and new instances are read once per placed key."""
+    return total(rows, "d_carry_reads_moved_window") + total(
+        rows, "d_carry_reads_moved_inside"
     )
 
 
@@ -706,6 +716,56 @@ def section3_models():
     )
 
 
+def section3_carry():
+    print()
+    print("# 3j. Carry reads under both models, steps 1 to 29")
+    rows = []
+    for t in TILES:
+        for g in GRANS:
+            s = [r for rec in RECORDINGS for r in steps(rec, g, t)]
+            kd = total(s, "d_keys_damage")
+            row = [
+                t,
+                g,
+                f2(ratio(total(s, "d_carry_reads"), kd)),
+                f2(ratio(moved_only_carry(s), kd)),
+            ]
+            for c in CLASSES + ["moved_window", "moved_inside"]:
+                k = total(s, f"d_keys_damage_{c}")
+                row.append(f2(ratio(total(s, f"d_carry_reads_{c}"), k)) if k else "-")
+            rows.append(row)
+    table(
+        "3j. Pooled over every step of the nine 1280x800 recordings: carry reads per "
+        "damaged key, translate everything (all) and moved-only; carry reads per key "
+        "of each alignment class and of the moved classes",
+        ["T", "gran", "carry/key all", "carry/key moved-only", "aligned2", "aligned1",
+         "aligned0", "moved_window", "moved_inside"],
+        rows,
+    )
+    rows = []
+    for rec in RECORDINGS:
+        for g in GRANS:
+            s = steps(rec, g, 8)
+            kd = total(s, "d_keys_damage")
+            row = [
+                rec,
+                g,
+                f2(ratio(total(s, "d_carry_reads"), kd)),
+                f2(ratio(moved_only_carry(s), kd)),
+            ]
+            for c in ("moved_window", "moved_inside"):
+                k = total(s, f"d_keys_damage_{c}")
+                row.append(f2(ratio(total(s, f"d_carry_reads_{c}"), k)) if k else "-")
+            rows.append(row)
+    table(
+        "3k. T = 8, carry reads per damaged key under both models, and per key of "
+        "the moved classes",
+        ["recording", "gran", "carry/key all", "carry/key moved-only",
+         "window carry/key", "inside carry/key"],
+        rows,
+    )
+
+
 def section4():
     print()
     print("# 4. Tile size")
@@ -1002,6 +1062,7 @@ def main():
     section2()
     section3()
     section3_models()
+    section3_carry()
     section4()
     section5()
     section6()

@@ -494,11 +494,11 @@ pub fn dump_images<'a, 'b>(
         .collect();
     let mut written = Vec::with_capacity(3);
     let actual_path = dir.join(format!("{safe}.actual.png"));
-    if write_png(&actual_path, a.width, a.height, &unpremultiply(a.data))? {
+    if write_image_png(&actual_path, a)? {
         written.push(actual_path);
     }
     let expected_path = dir.join(format!("{safe}.expected.png"));
-    if write_png(&expected_path, e.width, e.height, &unpremultiply(e.data))? {
+    if write_image_png(&expected_path, e)? {
         written.push(expected_path);
     }
     let (w, h) = (a.width.min(e.width), a.height.min(e.height));
