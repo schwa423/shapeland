@@ -571,3 +571,269 @@ fn alignment_classes_of_the_square_p() {
         [("aligned2", 6, 6), ("aligned1", 6, 10), ("aligned0", 9, 20)]
     );
 }
+
+/// The corner radius of the rounded-window tests.
+const RADIUS: u32 = 12;
+
+/// Six frames of the desktop at granularity `g` with windows rounded by
+/// `radius`: the first state, two of dragging the form, two of fading
+/// the document while typing into it, one of scrolling the list.
+fn rounded_recording(g: Granularity, radius: Option<u32>) -> Recording {
+    let mut app = MultiApp::new(Config {
+        size: SurfaceSize::new(640, 400),
+        granularity: g,
+        ..Config::default()
+    })
+    .expect("synthetic glyphs need no font file");
+    app.set_window_radius(radius);
+    let doc = app.window_of(WindowKind::Document).expect("a document");
+    let list = app.window_of(WindowKind::List).expect("a list");
+    let form = app.window_of(WindowKind::Form).expect("a form");
+    let rec = app.record(&[
+        Phase::new(
+            Interaction::Drag {
+                window: form,
+                dx: -3,
+                dy: 2,
+            },
+            2,
+        ),
+        Phase {
+            interactions: vec![
+                Interaction::Fade {
+                    window: doc,
+                    to: 100,
+                },
+                Interaction::Type {
+                    window: doc,
+                    chars: 1,
+                },
+            ],
+            frames: 2,
+        },
+        Phase::new(
+            Interaction::Scroll {
+                window: list,
+                pixels: 4,
+            },
+            1,
+        ),
+    ]);
+    assert_eq!(rec.keys.len(), 6);
+    rec
+}
+
+/// Every fill of `scene` rasterized on `r`.
+fn rasterize_all(r: &mut CpuRenderer, scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
+    scene
+        .frame
+        .used_fills()
+        .into_iter()
+        .map(|id| {
+            (
+                id,
+                r.rasterize(&prepare(&scene.fills[&id]).unwrap()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn rounded_window_frames_validate_and_render_the_same_at_every_tile_size() {
+    for g in [Granularity::Glyph, Granularity::Line] {
+        let rec = rounded_recording(g, Some(RADIUS));
+        let plain = rounded_recording(g, None);
+        for (k, (scene, plain_scene)) in rec
+            .sequence
+            .scenes()
+            .zip(plain.sequence.scenes())
+            .enumerate()
+        {
+            let mut r = CpuRenderer::new();
+            let rasters = rasterize_all(&mut r, scene);
+            let mut frame = scene.to_frame(&rasters).unwrap();
+            frame.damage = vec![Rect::of_surface(frame.size)];
+            assert_eq!(
+                spinext_core::validate_frame(&frame, |id| rasters.values().any(|&h| h == id)),
+                Ok(()),
+                "{g:?} frame {k}"
+            );
+            let renders: Vec<Target> = TileSize::ALL
+                .iter()
+                .map(|&t| {
+                    let mut target = Target::new(frame.size);
+                    r.render(&frame, t, &mut target).unwrap();
+                    target
+                })
+                .collect();
+            assert!(
+                renders.windows(2).all(|w| w[0] == w[1]),
+                "{g:?} frame {k}: renders differ by tile size"
+            );
+
+            // Against the unclipped desktop, only pixels near a window's
+            // corner differ: within the radius of two of its sides.
+            let mut pr = CpuRenderer::new();
+            let prasters = rasterize_all(&mut pr, plain_scene);
+            let mut pframe = plain_scene.to_frame(&prasters).unwrap();
+            pframe.damage = frame.damage.clone();
+            let mut ptarget = Target::new(pframe.size);
+            pr.render(&pframe, TileSize::T8, &mut ptarget).unwrap();
+            let windows: Vec<Rect> = scene
+                .frame
+                .groups
+                .iter()
+                .filter_map(|grp| {
+                    let c = grp.clip?;
+                    let b = spinext_testkit::scene::fill_bounds(
+                        &scene.fills[&spinext_testkit::scene::clip_fill(grp)?],
+                    )?;
+                    // fill_bounds pads by one pixel.
+                    Some(Rect::new(c.dx, c.dy, c.dx + b.x1 - 1, c.dy + b.y1 - 1))
+                })
+                .collect();
+            assert_eq!(windows.len(), 3);
+            let r = RADIUS as i32;
+            let near_corner = |x: i32, y: i32| {
+                windows.iter().any(|w| {
+                    let nx = x < w.x0 + r || x >= w.x1 - r;
+                    let ny = y < w.y0 + r || y >= w.y1 - r;
+                    nx && ny && w.contains(x, y)
+                })
+            };
+            let (a, b) = (renders[1].as_bytes(), ptarget.as_bytes());
+            let width = frame.size.width as usize;
+            let mut differing = 0;
+            for (p, (u, v)) in a.chunks(4).zip(b.chunks(4)).enumerate() {
+                if u != v {
+                    let (x, y) = ((p % width) as i32, (p / width) as i32);
+                    assert!(
+                        near_corner(x, y),
+                        "{g:?} frame {k}: ({x}, {y}) differs away from a corner"
+                    );
+                    differing += 1;
+                }
+            }
+            assert!(differing > 0, "{g:?} frame {k}: the corners change nothing");
+        }
+    }
+}
+
+#[test]
+fn harness_clip_columns_equal_frame_counts() {
+    let rec = rounded_recording(Granularity::Line, Some(RADIUS));
+    let m = harness::measure_with("rounded", "line", &rec, &[TileSize::T8], false, true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let columns = harness::columns_for(true);
+    assert_eq!(
+        columns.len(),
+        harness::columns().len() + harness::clip_columns().len()
+    );
+    assert_eq!(harness::clip_columns().len(), 2 * 10 + 4);
+    let mut frames = harness::frames_header_for(true) + "\n";
+    for row in &m.rows {
+        assert_eq!(row.values.len(), columns.len());
+        frames += &(harness::frame_line(row) + "\n");
+    }
+    let (fh, frows) = split(&frames);
+    assert_eq!(fh.len(), 4 + columns.len() + 2);
+    assert_eq!(frows.len(), 6);
+    let col = |name: &str| {
+        fh.iter()
+            .position(|h| *h == name)
+            .unwrap_or_else(|| panic!("no column {name}"))
+    };
+
+    // The ten "Group clips" counters with the step's damage and the whole
+    // surface, counted afresh for every frame. Names are matched to fields
+    // here, not read from the harness's column tables.
+    let field = |c: &FrameCounts, name: &str| -> Option<u64> {
+        Some(match name {
+            "clip_keys_all" => c.clip_keys_all,
+            "clip_keys_damage" => c.clip_keys_damage,
+            "clip_edge_keys" => c.clip_edge_keys,
+            "clip_span_keys" => c.clip_span_keys,
+            "clip_entries_read" => c.clip_entries_read,
+            "group_tiles_skipped" => c.group_tiles_skipped,
+            "group_tiles_passed" => c.group_tiles_passed,
+            "group_tiles_isolated" => c.group_tiles_isolated,
+            "keys_skipped" => c.keys_skipped,
+            "max_levels" => c.max_levels,
+            _ => return None,
+        })
+    };
+    let (mut isolated, mut levels) = (0, 0);
+    for (k, scene) in rec.sequence.scenes().enumerate() {
+        let mut r = CpuRenderer::new();
+        let rasters = rasterize_all(&mut r, scene);
+        let frame = scene.to_frame(&rasters).unwrap();
+        let damage = if k == 0 {
+            vec![Rect::of_surface(frame.size)]
+        } else {
+            frame.damage.clone()
+        };
+        let d = r.frame_counts(&frame, &damage, TileSize::T8).unwrap();
+        let w = r
+            .frame_counts(&frame, &[Rect::of_surface(frame.size)], TileSize::T8)
+            .unwrap();
+        let mut matched = 0;
+        for (c, name) in fh.iter().enumerate().take(4 + columns.len()).skip(4) {
+            for (prefix, counts) in [("d_", &d), ("w_", &w)] {
+                if let Some(want) = name.strip_prefix(prefix).and_then(|n| field(counts, n)) {
+                    assert_eq!(number(frows[k][c]), want, "column {name}, frame {k}");
+                    matched += 1;
+                }
+            }
+        }
+        assert_eq!(matched, 2 * 10, "frame {k}");
+        isolated += w.group_tiles_isolated;
+        levels = levels.max(w.max_levels);
+
+        // The clip fills' rasterization: in frame 0 the one shared clip
+        // fill, afterwards nothing, as windows only move.
+        let clip_ids: std::collections::BTreeSet<FillId> = scene
+            .frame
+            .groups
+            .iter()
+            .filter_map(spinext_testkit::scene::clip_fill)
+            .collect();
+        assert_eq!(clip_ids.len(), 1);
+        let v = |name: &str| number(frows[k][col(name)]);
+        let got = [
+            v("clip_raster_segments"),
+            v("clip_raster_pieces"),
+            v("clip_raster_entries"),
+            v("clip_raster_keys"),
+        ];
+        if k == 0 {
+            let id = rasters[clip_ids.first().unwrap()];
+            let c = r.raster_counts(id).unwrap();
+            let keys = r.raster_tiles(id, TileSize::T8, 0, 0).unwrap().keys();
+            assert_eq!(got, [c.segments, c.pieces, c.entries, keys]);
+            assert!(got[0] > 0 && got[0] <= v("raster_segments"));
+        } else {
+            assert_eq!(got, [0; 4], "frame {k}");
+        }
+    }
+    // Clip edges isolate the windows in some tiles.
+    assert!(isolated > 0 && levels == 1, "{isolated} {levels}");
+
+    // The summary of the clipped layout sums and maximizes the extra
+    // columns as their aggregation says.
+    let mut summary = harness::summary_header_for(true) + "\n";
+    for row in harness::summarize_for(&m.rows, true) {
+        summary += &(harness::summary_line(&row) + "\n");
+    }
+    let (sh, srows) = split(&summary);
+    assert_eq!(srows.len(), 1);
+    assert_eq!(sh.len(), fh.len());
+    for (name, agg) in harness::clip_columns() {
+        let values = frows.iter().map(|r| number(r[col(&name)]));
+        let expected = match agg {
+            Agg::Sum => values.sum(),
+            Agg::Max => values.max().unwrap(),
+        };
+        let at = sh.iter().position(|h| *h == name).unwrap();
+        assert_eq!(number(srows[0][at]), expected, "summary column {name}");
+    }
+}

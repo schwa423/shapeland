@@ -2,8 +2,9 @@
 
 Counts for S2's report, written by
 `spinext/crates/spinext-cpu/examples/measure.rs` (its core is
-`examples/measure/harness.rs`). Regenerate both files from the worktree
-root with
+`examples/measure/harness.rs`). Regenerate the files (`frames.tsv`,
+`summary.tsv`, and the clipped variant's `clipped-frames.tsv` and
+`clipped-summary.tsv`, below) from the worktree root with
 
 ```text
 cargo run --release -p spinext-cpu --example measure
@@ -132,3 +133,39 @@ measurement: in both prefixes `sorted_all` equals `keys_all` and
 `w_` column; and with whole-surface damage `w_keys_damage` and
 `w_sorted_damage` equal `w_keys_all`, and `w_instances_damage` equals
 `w_instances_all`. Every row of both files agrees.
+
+**The clipped variant.** `clipped-frames.tsv` and `clipped-summary.tsv`
+hold the same recordings, granularities, tile sizes and checks as the two
+files above, made from the same desktop with rounded windows
+(`MultiApp::set_window_radius`, radius 12 pixels, `WINDOW_RADIUS` in
+`measure.rs`): each window's group has a clip (R13), a rounded rectangle
+of the window's size made of lines and cubic curves, at the window's
+position. The three windows have the same size, so they share one clip
+fill; dragging a window moves its clip's offset and makes no fill; fading
+keeps the clip. The step's damage also covers the union of a clip's
+bounds before and after when a group's clip changes
+(`workload::keyed_damage`), which happens in `drag` only. Rows have
+every column of the files above, in the same order and with the same
+meaning, and after the motion-class columns 24 more (in
+`clipped-frames.tsv` before the two histograms, in `clipped-summary.tsv`
+at the end):
+
+- `d_` then `w_` of the ten counters of `spinext/COUNTERS.md` "Group
+  clips", from `counters::FrameCounts` with the step's damage and with
+  whole-surface damage: `clip_keys_all`, `clip_keys_damage`,
+  `clip_edge_keys`, `clip_span_keys`, `clip_entries_read`,
+  `group_tiles_skipped`, `group_tiles_passed`, `group_tiles_isolated`,
+  `keys_skipped`, `max_levels`. The summary sums them, except
+  `d_max_levels` and `w_max_levels`, which are the largest value over the
+  frames;
+- `clip_raster_segments`, `clip_raster_pieces`, `clip_raster_entries` and
+  `clip_raster_keys`: the `raster_` columns restricted to the new fills
+  that a group clip of the frame names (so they are part of the
+  `raster_` columns, and of `new_fills` and `new_fill_segments`, which
+  count clip fills with the others). A fill named both by a clip and by
+  an instance would count here; none is.
+
+The motion classes, the alignment classes and every column of the files
+above count instances only: a clip belongs to no class, and its keys are
+only in the `clip_` columns. Group 1 (the launcher) and the system UI's
+group have no clip.

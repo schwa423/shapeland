@@ -358,3 +358,195 @@ fn scene_content_is_pinned() {
         assert_eq!(got, want, "{g:?}: {got:#018x}");
     }
 }
+
+// ------------------------------------------------------- rounded windows
+
+/// The corner radius the rounded-window tests use.
+const RADIUS: u32 = 12;
+
+/// [`record`] with rounded windows of radius `radius`.
+fn record_rounded(config: Config, radius: Option<u32>) -> Recording {
+    let mut app = MultiApp::new(config).unwrap();
+    app.set_window_radius(radius);
+    let phases = script(&app);
+    app.record(&phases)
+}
+
+/// The groups of the windows: group 1 is the launcher, then one per
+/// window, then the system UI.
+fn window_groups(scene: &SceneDesc) -> std::ops::RangeInclusive<usize> {
+    2..=scene.frame.groups.len() - 1
+}
+
+#[test]
+fn rounded_windows_are_seeded_and_reproducible() {
+    let config = small(Granularity::Glyph, TextSource::Synthetic);
+    let a = record_rounded(config.clone(), Some(RADIUS));
+    assert_eq!(a, record_rounded(config.clone(), Some(RADIUS)));
+    assert_ne!(content_hash(&a), content_hash(&record(config.clone())));
+    let mut other = config.clone();
+    other.seed = 12;
+    assert_ne!(
+        a.sequence.initial,
+        record_rounded(other, Some(RADIUS)).sequence.initial
+    );
+    // Off is the default, and off gives the recording without the setting.
+    let app = MultiApp::new(config.clone()).unwrap();
+    assert_eq!(app.window_radius(), None);
+    assert_eq!(record_rounded(config.clone(), None), record(config));
+}
+
+#[test]
+fn rounded_window_frames_are_valid() {
+    for g in Granularity::ALL {
+        let rec = record_rounded(small(g, TextSource::Synthetic), Some(RADIUS));
+        assert_recording_valid(&rec, &format!("rounded {g:?}"));
+    }
+}
+
+#[test]
+fn every_window_group_has_a_rounded_clip() {
+    let config = small(Granularity::Line, TextSource::Synthetic);
+    let mut app = MultiApp::new(config).unwrap();
+    app.set_window_radius(Some(RADIUS));
+    let phases = script(&app);
+    let rec = app.record(&phases);
+    for (f, scene) in rec.sequence.scenes().enumerate() {
+        let groups = &scene.frame.groups;
+        assert_eq!(groups.len(), 2 + 3, "frame {f}");
+        for g in 1..=groups.len() {
+            let clip = scene::clip_fill(&groups[g - 1]);
+            if !window_groups(scene).contains(&g) {
+                assert_eq!(clip, None, "frame {f}, group {g}");
+                continue;
+            }
+            let id = clip.unwrap_or_else(|| panic!("frame {f}: window group {g} has no clip"));
+            assert_eq!(app.role(id), Some(FillRole::Clip), "frame {f}, group {g}");
+            // A rounded rectangle of lines and cubics only.
+            let fill = &scene.fills[&id];
+            use spinext_core::PathCommand::*;
+            let kinds: Vec<&str> = fill
+                .path
+                .commands
+                .iter()
+                .map(|c| match c {
+                    MoveTo(_) => "M",
+                    LineTo(_) => "L",
+                    CubicTo(..) => "C",
+                    Close => "Z",
+                    QuadTo(..) => "Q",
+                })
+                .collect();
+            assert_eq!(
+                kinds,
+                ["M", "L", "C", "L", "C", "L", "C", "L", "C", "Z"],
+                "frame {f}, group {g}"
+            );
+            // The window's first instance is its background, a rectangle
+            // of the window's size at the window's position: the clip has
+            // the same bounds and the same offset.
+            let k = scene
+                .frame
+                .instances
+                .iter()
+                .position(|i| i.group == g as u32)
+                .expect("a background");
+            let bg = &scene.frame.instances[k];
+            let c = groups[g - 1].clip.unwrap();
+            assert_eq!((c.dx, c.dy), (bg.dx, bg.dy), "frame {f}, group {g}");
+            assert_eq!(
+                scene::fill_bounds(fill),
+                scene::fill_bounds(&scene.fills[&bg.fill]),
+                "frame {f}, group {g}"
+            );
+        }
+    }
+}
+
+#[test]
+fn same_size_windows_share_one_clip_fill() {
+    let mut app = MultiApp::new(small(Granularity::Glyph, TextSource::Synthetic)).unwrap();
+    app.set_window_radius(Some(RADIUS));
+    let (scene, _) = app.scene();
+    // Every window of a desktop has the same size.
+    let clips: BTreeSet<FillId> = scene
+        .frame
+        .groups
+        .iter()
+        .filter_map(scene::clip_fill)
+        .collect();
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    let offsets: BTreeSet<(i32, i32)> = scene
+        .frame
+        .groups
+        .iter()
+        .filter_map(|g| g.clip.map(|c| (c.dx, c.dy)))
+        .collect();
+    assert_eq!(offsets.len(), 3, "three windows at three positions");
+    // Another radius is another fill.
+    let mut other = MultiApp::new(small(Granularity::Glyph, TextSource::Synthetic)).unwrap();
+    other.set_window_radius(Some(RADIUS + 1));
+    let (o, _) = other.scene();
+    let a = &scene.fills[clips.first().unwrap()];
+    let b = &o.fills[&scene::clip_fill(&o.frame.groups[1]).unwrap()];
+    assert_ne!(a, b);
+}
+
+#[test]
+fn a_window_move_changes_only_its_clip_offset() {
+    let mut app = MultiApp::new(small(Granularity::Line, TextSource::Synthetic)).unwrap();
+    app.set_window_radius(Some(RADIUS));
+    let form = app.window_of(WindowKind::Form).unwrap();
+    let doc = app.window_of(WindowKind::Document).unwrap();
+    let rec = app.record(&[
+        Phase::new(
+            Interaction::Drag {
+                window: form,
+                dx: -5,
+                dy: 3,
+            },
+            3,
+        ),
+        Phase::new(Interaction::Fade { window: doc, to: 0 }, 2),
+    ]);
+    let scenes: Vec<&SceneDesc> = rec.sequence.scenes().collect();
+    let g = 2 + form;
+    for (k, w) in scenes.windows(2).enumerate() {
+        let (a, b) = (&w[0].frame.groups, &w[1].frame.groups);
+        for h in 1..=a.len() {
+            let (ca, cb) = (a[h - 1].clip, b[h - 1].clip);
+            if k < 3 && h == g {
+                let (ca, cb) = (ca.unwrap(), cb.unwrap());
+                assert_eq!(ca.raster, cb.raster, "step {}: same fill", k + 1);
+                assert_eq!((cb.dx - ca.dx, cb.dy - ca.dy), (-5, 3), "step {}", k + 1);
+            } else {
+                // Other windows, and a fading window, keep their clips.
+                assert_eq!(ca, cb, "step {}, group {h}", k + 1);
+            }
+        }
+        // No fill is new: the moved clip keeps its fill.
+        let before = w[0].frame.used_fills();
+        assert!(
+            w[1].frame.used_fills().is_subset(&before),
+            "step {}: a new fill",
+            k + 1
+        );
+        // The step's damage covers the clip's bounds before and after.
+        if k < 3 {
+            let damage = &w[1].frame.damage;
+            let surface = spinext_core::Rect::of_surface(w[1].frame.size);
+            for s in [w[0], w[1]] {
+                let b = scene::intersect(
+                    spinext_testkit::generate::clip_bounds(s, g as u32).unwrap(),
+                    surface,
+                );
+                assert!(
+                    (b.y0..b.y1)
+                        .all(|y| (b.x0..b.x1).all(|x| damage.iter().any(|d| d.contains(x, y)))),
+                    "step {}: {damage:?} misses {b:?}",
+                    k + 1
+                );
+            }
+        }
+    }
+}

@@ -34,6 +34,13 @@
 //! hashes of the whole-surface renders, and on request the renders
 //! themselves, are returned for [`check_same_renders`] and
 //! [`glyph_line_diffs`].
+//!
+//! [`measure_with`] with `clips` set adds, after every column of
+//! [`columns`], the columns of [`clip_columns`]: the counters of
+//! COUNTERS.md's "Group clips" with the step's damage and with
+//! whole-surface damage, and the rasterization counts of the new fills
+//! that a group clip of the frame names. The motion and alignment classes
+//! are counted as without it: a clip belongs to no class.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,7 +53,7 @@ use spinext_cpu::counters::FrameCounts;
 use spinext_testkit::hash::fnv1a64;
 use spinext_testkit::multiapp::Recording;
 use spinext_testkit::play::{DamageMode, Reuse, play};
-use spinext_testkit::scene::FillId;
+use spinext_testkit::scene::{FillId, clip_fill};
 use spinext_testkit::workload::{self, FrameStats};
 
 /// How a column's frame values combine into its summary value.
@@ -114,6 +121,30 @@ const WORKLOAD_COLUMNS: [WorkloadColumn; 19] = [
     ("instance_segments", |st, _| st.instances.segments),
 ];
 
+/// The counters of COUNTERS.md's "Group clips" as columns, in order;
+/// prefixed `d_` and `w_` as [`COUNT_COLUMNS`] are.
+const CLIP_COUNT_COLUMNS: [CountColumn; 10] = [
+    ("clip_keys_all", Agg::Sum, |c| c.clip_keys_all),
+    ("clip_keys_damage", Agg::Sum, |c| c.clip_keys_damage),
+    ("clip_edge_keys", Agg::Sum, |c| c.clip_edge_keys),
+    ("clip_span_keys", Agg::Sum, |c| c.clip_span_keys),
+    ("clip_entries_read", Agg::Sum, |c| c.clip_entries_read),
+    ("group_tiles_skipped", Agg::Sum, |c| c.group_tiles_skipped),
+    ("group_tiles_passed", Agg::Sum, |c| c.group_tiles_passed),
+    ("group_tiles_isolated", Agg::Sum, |c| c.group_tiles_isolated),
+    ("keys_skipped", Agg::Sum, |c| c.keys_skipped),
+    ("max_levels", Agg::Max, |c| c.max_levels),
+];
+
+/// The rasterization columns of the clip fills alone: sums over the
+/// fills new this frame that a group clip of the frame names.
+const CLIP_RASTER_FIELDS: [&str; 4] = [
+    "clip_raster_segments",
+    "clip_raster_pieces",
+    "clip_raster_entries",
+    "clip_raster_keys",
+];
+
 /// The rasterization columns: sums over the fills new this frame.
 const RASTER_FIELDS: [&str; 4] = [
     "raster_segments",
@@ -174,6 +205,36 @@ pub fn columns() -> Vec<(String, Agg)> {
         for c in MOTIONS {
             out.push((format!("d_{field}_{c}"), Agg::Sum));
         }
+    }
+    out
+}
+
+/// The columns [`measure_with`] adds after [`columns`] when asked for
+/// clips: [`CLIP_COUNT_COLUMNS`] prefixed `d_`, then `w_`, then the clip
+/// fills' rasterization counts.
+pub fn clip_columns() -> Vec<(String, Agg)> {
+    let mut out = Vec::new();
+    for prefix in ["d", "w"] {
+        out.extend(
+            CLIP_COUNT_COLUMNS
+                .iter()
+                .map(|(n, a, _)| (format!("{prefix}_{n}"), *a)),
+        );
+    }
+    out.extend(
+        CLIP_RASTER_FIELDS
+            .iter()
+            .map(|n| ((*n).to_string(), Agg::Sum)),
+    );
+    out
+}
+
+/// Every numeric column of a row: [`columns`], then, when `clips` is set,
+/// [`clip_columns`].
+pub fn columns_for(clips: bool) -> Vec<(String, Agg)> {
+    let mut out = columns();
+    if clips {
+        out.extend(clip_columns());
     }
     out
 }
@@ -284,13 +345,26 @@ macro_rules! check {
 /// Measures `rec` at each tile size of `tiles`; `recording` and
 /// `granularity` name it in the rows and in error messages. The
 /// whole-surface renders are returned when `keep_renders` is set. The
-/// [`DIFF_PIXELS`] and [`DIFF_MAX`] columns are left 0.
+/// [`DIFF_PIXELS`] and [`DIFF_MAX`] columns are left 0. Rows have the
+/// values of [`columns`].
 pub fn measure(
     recording: &str,
     granularity: &str,
     rec: &Recording,
     tiles: &[TileSize],
     keep_renders: bool,
+) -> Result<Measured, String> {
+    measure_with(recording, granularity, rec, tiles, keep_renders, false)
+}
+
+/// [`measure`], with the values of [`columns_for`]`(clips)` in each row.
+pub fn measure_with(
+    recording: &str,
+    granularity: &str,
+    rec: &Recording,
+    tiles: &[TileSize],
+    keep_renders: bool,
+    clips: bool,
 ) -> Result<Measured, String> {
     let at = |k: usize, tile: Option<TileSize>| match tile {
         Some(t) => format!("{recording} {granularity} T{} frame {k}", t.pixels()),
@@ -354,7 +428,11 @@ pub fn measure(
     let mut per_tile: Vec<Vec<FrameRow>> = vec![Vec::new(); tiles.len()];
     for (k, scene) in scenes.iter().enumerate() {
         let used = scene.frame.used_fills();
+        let clip_fills: BTreeSet<FillId> =
+            scene.frame.groups.iter().filter_map(clip_fill).collect();
         let mut new: Vec<RasterId> = Vec::new();
+        // The new rasters whose fill a group clip names.
+        let mut new_clips: Vec<RasterId> = Vec::new();
         let mut new_segments = 0;
         for &id in &used {
             if held.contains_key(&id) {
@@ -367,6 +445,9 @@ pub fn measure(
                 .map_err(|e| format!("{}: rasterizing {id}: {e}", at(k, None)))?;
             held.insert(id, raster);
             new.push(raster);
+            if clip_fills.contains(&id) {
+                new_clips.push(raster);
+            }
             new_segments += prepared.segments.len() as u64;
         }
         let st = &stats.frames[k];
@@ -390,6 +471,13 @@ pub fn measure(
             "{}: raster segment counts disagree with preparation",
             at(k, None)
         );
+        let (mut clip_segments, mut clip_pieces, mut clip_entries) = (0, 0, 0);
+        for &id in &new_clips {
+            let c = r.raster_counts(id).expect("held");
+            clip_segments += c.segments;
+            clip_pieces += c.pieces;
+            clip_entries += c.entries;
+        }
 
         let mut frame = scene
             .to_frame(&held)
@@ -414,10 +502,13 @@ pub fn measure(
                 .iter()
                 .position(|&t| t == tile)
                 .expect("a tile size");
-            let mut keys = 0;
+            let (mut keys, mut clip_keys) = (0, 0);
             for &id in &new {
                 let tc = r.raster_tiles(id, tile, 0, 0).expect("held");
                 keys += tc.keys();
+                if new_clips.contains(&id) {
+                    clip_keys += tc.keys();
+                }
                 check_lone_instance(&mut r, id, tile).map_err(|e| format!("{here}: {e}"))?;
             }
 
@@ -430,6 +521,9 @@ pub fn measure(
             check_counts(&d, &w, &frame, &damage, tile).map_err(|e| format!("{here}: {e}"))?;
             check_counts(&w, &w, &frame, &whole, tile)
                 .map_err(|e| format!("{here}, whole damage: {e}"))?;
+            if clips {
+                check_clip_counts(&d, &w).map_err(|e| format!("{here}: {e}"))?;
+            }
 
             if k == 0 {
                 // Counts do not change with rendering.
@@ -484,7 +578,7 @@ pub fn measure(
                 "{here}: the alignment classes do not sum to the frame"
             );
 
-            let mut values = Vec::with_capacity(columns().len());
+            let mut values = Vec::with_capacity(columns_for(clips).len());
             values.extend(WORKLOAD_COLUMNS.iter().map(|(_, f)| f(st, tile_index)));
             values.extend([segments, pieces, entries, keys]);
             values.extend(COUNT_COLUMNS.iter().map(|(_, _, f)| f(&d)));
@@ -518,6 +612,11 @@ pub fn measure(
             values.extend(motion_sizes);
             for (_, f) in MOTION_COLUMNS {
                 values.extend(motion_counts.iter().map(f));
+            }
+            if clips {
+                values.extend(CLIP_COUNT_COLUMNS.iter().map(|(_, _, f)| f(&d)));
+                values.extend(CLIP_COUNT_COLUMNS.iter().map(|(_, _, f)| f(&w)));
+                values.extend([clip_segments, clip_pieces, clip_entries, clip_keys]);
             }
             per_tile[ti].push(FrameRow {
                 recording: recording.to_string(),
@@ -758,6 +857,27 @@ fn check_counts(
     Ok(())
 }
 
+/// Relations between the "Group clips" counters of COUNTERS.md, for
+/// counts `c` with the step's damage and `w` with whole-surface damage.
+fn check_clip_counts(c: &FrameCounts, w: &FrameCounts) -> Result<(), String> {
+    check!(
+        c.clip_keys_all == w.clip_keys_all && w.clip_keys_damage == w.clip_keys_all,
+        "clip_keys_all depends on the damage, or whole-surface clip_keys_damage differs from it"
+    );
+    for (name, x) in [("step", c), ("whole", w)] {
+        check!(
+            x.clip_keys_damage <= x.clip_keys_all
+                && x.clip_edge_keys + x.clip_span_keys == x.clip_keys_damage,
+            "{name} damage: clip key counts disagree"
+        );
+        check!(
+            x.keys_skipped <= x.keys_damage && x.max_levels <= x.max_depth,
+            "{name} damage: keys_skipped exceeds keys_damage or max_levels max_depth"
+        );
+    }
+    Ok(())
+}
+
 /// `invariant_lone_instance_keys_equal_raster_keys` for raster `id` at
 /// tile size `tile`, shifts (0, 0) and (T − 1, 1): a lone unclipped
 /// instance at an offset with that remainder, on a surface that holds the
@@ -926,9 +1046,15 @@ pub fn histogram_string(h: &[u64]) -> String {
 
 /// The header line of `frames.tsv`.
 pub fn frames_header() -> String {
+    frames_header_for(false)
+}
+
+/// The header line of a frames file whose rows have the values of
+/// [`columns_for`]`(clips)`.
+pub fn frames_header_for(clips: bool) -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frame".into());
-    cols.extend(columns().into_iter().map(|(n, _)| n));
+    cols.extend(columns_for(clips).into_iter().map(|(n, _)| n));
     cols.push("d_keys_per_tile".into());
     cols.push("w_keys_per_tile".into());
     cols.join("\t")
@@ -951,9 +1077,15 @@ pub fn frame_line(row: &FrameRow) -> String {
 /// The header line of `summary.tsv`: the key columns, `frames`,
 /// [`base_columns`], the two histograms, then the other columns.
 pub fn summary_header() -> String {
+    summary_header_for(false)
+}
+
+/// The header line of a summary file whose rows have the values of
+/// [`columns_for`]`(clips)`, laid out as [`summary_header`] says.
+pub fn summary_header_for(clips: bool) -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frames".into());
-    let names: Vec<String> = columns().into_iter().map(|(n, _)| n).collect();
+    let names: Vec<String> = columns_for(clips).into_iter().map(|(n, _)| n).collect();
     let base = base_columns().len();
     cols.extend(names[..base].iter().cloned());
     cols.push("d_keys_per_tile".into());
@@ -990,11 +1122,17 @@ fn merge(into: &mut Vec<u64>, h: &[u64]) {
 /// One summary row per (recording, granularity, T) of `rows`, in the
 /// order of their first rows.
 pub fn summarize(rows: &[FrameRow]) -> Vec<SummaryRow> {
-    let aggs: Vec<Agg> = columns().into_iter().map(|(_, a)| a).collect();
+    summarize_for(rows, false)
+}
+
+/// [`summarize`] for rows with the values of [`columns_for`]`(clips)`.
+pub fn summarize_for(rows: &[FrameRow], clips: bool) -> Vec<SummaryRow> {
+    let aggs: Vec<Agg> = columns_for(clips).into_iter().map(|(_, a)| a).collect();
     let mut order: Vec<(String, String, u32)> = Vec::new();
     let mut groups: BTreeMap<(String, String, u32), SummaryRow> = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for row in rows {
+        assert_eq!(row.values.len(), aggs.len(), "a row of another layout");
         let key = (row.recording.clone(), row.granularity.clone(), row.tile);
         if seen.insert(key.clone()) {
             order.push(key.clone());

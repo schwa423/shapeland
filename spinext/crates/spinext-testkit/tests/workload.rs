@@ -685,3 +685,138 @@ fn keyed_damage_refuses_a_z_order_swap() {
         &[InstanceKey(2), InstanceKey(1)],
     );
 }
+
+// ----------------------------------------------------------- group clips
+
+/// Fills of [`clip_steps`]: 0, the 4×4 square of the instances; 1, a 6×6
+/// square; 2, an 8×4 rectangle. 1 and 2 are named only by group clips.
+fn clip_fills() -> BTreeMap<FillId, Arc<Fill>> {
+    BTreeMap::from([
+        (FillId(0), Arc::new(fill(rect_path(4.0, 4.0, 0.0)))),
+        (FillId(1), Arc::new(fill(rect_path(6.0, 6.0, 0.0)))),
+        (FillId(2), Arc::new(fill(rect_path(8.0, 4.0, 0.0)))),
+    ])
+}
+
+/// [`two_group_scene`] with key 1 = fill 0 at (2, 2) in group 1, key 2 =
+/// fill 0 at (20, 2) in group 2, and group 1's clip `clip` (fill, dx,
+/// dy). The scene holds the fills it uses.
+fn clip_scene(clip: Option<(u32, i32, i32)>) -> SceneDesc {
+    let white = Color::WHITE;
+    let mut s = two_group_scene(vec![inst(0, 2, 2, white, 1), inst(0, 20, 2, white, 2)]);
+    s.frame.groups[0].clip = clip.map(|(f, dx, dy)| scene::clip_of(FillId(f), dx, dy));
+    let all = clip_fills();
+    s.fills = s
+        .frame
+        .used_fills()
+        .into_iter()
+        .map(|id| (id, Arc::clone(&all[&id])))
+        .collect();
+    s
+}
+
+/// Group 1's clip over five frames: none; added (fill 1 at (1, 1));
+/// moved (fill 1 at (3, 2)); replaced (fill 2 at (3, 2)); removed.
+fn clip_steps() -> Vec<SceneDesc> {
+    [
+        None,
+        Some((1, 1, 1)),
+        Some((1, 3, 2)),
+        Some((2, 3, 2)),
+        None,
+    ]
+    .map(clip_scene)
+    .to_vec()
+}
+
+const CLIP_KEYS: [InstanceKey; 2] = [InstanceKey(1), InstanceKey(2)];
+
+#[test]
+fn keyed_damage_of_a_clip_added_moved_replaced_and_removed() {
+    let scenes = clip_steps();
+    let damage: Vec<Vec<Rect>> = scenes
+        .windows(2)
+        .map(|w| keyed_damage(&w[0], &CLIP_KEYS, &w[1], &CLIP_KEYS))
+        .collect();
+    // Bounds by hand (`fill_bounds` pads the points' box by one pixel):
+    // key 1's instance, the 4×4 square at (2, 2), is [1, 7) × [1, 7);
+    // fill 1 at (1, 1) is [0, 8) × [0, 8), at (3, 2) [2, 10) × [1, 9);
+    // fill 2 at (3, 2) is [2, 12) × [1, 7). Each step damages the clip's
+    // bounds in the frames that have a clip, then key 1's bounds, whose
+    // chain changed, once (before and after are equal). Key 2, in group
+    // 2, is never damaged.
+    let inst1 = Rect::new(1, 1, 7, 7);
+    assert_eq!(
+        damage,
+        [
+            vec![Rect::new(0, 0, 8, 8), inst1],
+            vec![Rect::new(0, 0, 8, 8), Rect::new(2, 1, 10, 9), inst1],
+            vec![Rect::new(2, 1, 10, 9), Rect::new(2, 1, 12, 7), inst1],
+            vec![Rect::new(2, 1, 12, 7), inst1],
+        ]
+    );
+}
+
+#[test]
+fn analyze_counts_clip_fills_and_clip_damage() {
+    let scenes = clip_steps();
+    let mut steps = Vec::new();
+    for w in scenes.windows(2) {
+        let mut after = w[1].clone();
+        after.frame.damage = keyed_damage(&w[0], &CLIP_KEYS, &w[1], &CLIP_KEYS);
+        steps.push(Step {
+            kind: StepKind::ClipMove,
+            scene: after,
+        });
+    }
+    let seq = Sequence {
+        initial: scenes[0].clone(),
+        steps,
+    };
+    let keys = vec![CLIP_KEYS.to_vec(); 5];
+    let w = analyze(&seq, &keys, prepare_control_polygon).unwrap();
+    // Every fill is a 4-segment rectangle. Fill 1 is new when the clip
+    // is added, nothing is new when it moves, fill 2 is new when it is
+    // replaced, and nothing when it is removed.
+    let new: Vec<(u64, u64)> = w
+        .frames
+        .iter()
+        .map(|f| (f.new_fills, f.new_fill_segments))
+        .collect();
+    assert_eq!(new, [(1, 4), (1, 4), (0, 0), (1, 4), (0, 0)]);
+    let in_use: Vec<u64> = w.frames.iter().map(|f| f.fills_in_use).collect();
+    assert_eq!(in_use, [1, 2, 2, 2, 1]);
+    // Damaged pixels, the union of each step's rectangles above: 64;
+    // 64 + 64 − 42 (the overlap [2, 8) × [1, 8)) = 86; 64 + 60 − 48 = 76
+    // plus key 1's column x = 1, 6 pixels, = 82; 60 + 36 − 30 = 66.
+    let pixels: Vec<u64> = w.frames.iter().map(|f| f.damaged_pixels).collect();
+    assert_eq!(pixels, [32 * 16, 64, 86, 82, 66]);
+    // Key 1's group clip changed in every step: restyled; key 2 is not.
+    for (k, st) in w.frames.iter().enumerate().skip(1) {
+        assert_eq!(st.restyled, Tally::new(1, 4), "frame {k}");
+        assert_eq!(st.unchanged, Tally::new(1, 4), "frame {k}");
+        assert_eq!(st.in_damage, Tally::new(1, 4), "frame {k}");
+    }
+
+    // A clip naming a fill the scene lacks is reported.
+    let mut missing = seq.clone();
+    missing.steps[1].scene.fills.remove(&FillId(1));
+    assert_eq!(
+        analyze(&missing, &keys, prepare_control_polygon),
+        Err(WorkloadError::MissingFill {
+            frame: 2,
+            fill: FillId(1)
+        })
+    );
+}
+
+#[test]
+fn clips_change_nothing_without_a_clip_change() {
+    // The same clip in both frames: only key 1's move is damaged, and no
+    // clip bounds.
+    let before = clip_scene(Some((1, 1, 1)));
+    let mut after = before.clone();
+    after.frame.instances[0].dx += 1;
+    let damage = keyed_damage(&before, &CLIP_KEYS, &after, &CLIP_KEYS);
+    assert_eq!(damage, [Rect::new(1, 1, 7, 7), Rect::new(2, 1, 8, 7)]);
+}

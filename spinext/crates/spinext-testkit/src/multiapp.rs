@@ -14,7 +14,10 @@
 //! - app windows (one group each), overlapping: an opaque background
 //!   rectangle whose bounds clip everything in the window, a title bar
 //!   with text and three buttons, and content of a [`WindowKind`]: a
-//!   scrolling document, a scrolling list, or a form;
+//!   scrolling document, a scrolling list, or a form. With rounded
+//!   windows on ([`MultiApp::set_window_radius`], off by default) each
+//!   window's group also has a clip (R13): a rounded rectangle of the
+//!   window's size placed at the window's position;
 //! - a system UI (one group): a status bar with a clock and small icons,
 //!   and a dock.
 //!
@@ -45,8 +48,8 @@ use crate::generate::{Sequence, Step, StepKind};
 use crate::hash::Fnv1a64;
 use crate::rng::Rng;
 use crate::scene::{
-    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, fill_bounds, intersect, map_points,
-    premultiply,
+    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, clip_of, fill_bounds, intersect,
+    map_points, premultiply,
 };
 use crate::workload::{InstanceKey, keyed_damage};
 
@@ -92,6 +95,10 @@ pub enum FillRole {
     Line,
     /// A paragraph of several lines ([`Granularity::Paragraph`]).
     Paragraph,
+    /// A window's clip: a rounded rectangle of the window's size with its
+    /// top-left corner at (0, 0), named by a group clip
+    /// ([`MultiApp::set_window_radius`]).
+    Clip,
 }
 
 /// What [`MultiApp::new`] builds.
@@ -1123,6 +1130,8 @@ pub struct MultiApp {
     glyphs: GlyphSet,
     model: Model,
     table: FillTable,
+    /// The corner radius of the windows' clips; `None` for no clips.
+    window_radius: Option<u32>,
 }
 
 /// One laid-out document paragraph, in content coordinates before
@@ -1143,12 +1152,36 @@ impl MultiApp {
             glyphs,
             model,
             table: FillTable::default(),
+            window_radius: None,
         })
     }
 
     /// The configuration.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Rounded windows: with `Some(r)`, every scene made from now on gives
+    /// each window's group a clip (R13), a rounded rectangle of the
+    /// window's size with corner radius r pixels (at most half the
+    /// window's shorter side), made of lines and cubic curves, at offset
+    /// (x, y), the window's position. Windows of the same size share one
+    /// clip fill; a window that moves keeps its fill and changes the
+    /// clip's offset; a window of another size gets another fill. The
+    /// window's content is unchanged: it already fills the window's
+    /// rectangle, so the clip alone makes the corners. `None`, the
+    /// default, gives no clips, and scenes are as they were without this
+    /// setting.
+    ///
+    /// The setting is not part of [`Config`], so that code building a
+    /// [`Config`] field by field is unchanged.
+    pub fn set_window_radius(&mut self, radius: Option<u32>) {
+        self.window_radius = radius;
+    }
+
+    /// The corner radius set by [`MultiApp::set_window_radius`].
+    pub fn window_radius(&self) -> Option<u32> {
+        self.window_radius
     }
 
     /// The kind of each window, bottom to top.
@@ -1217,6 +1250,12 @@ impl MultiApp {
         emit_launcher(&mut e, &model.launcher);
         for (wi, win) in model.windows.iter().enumerate() {
             let g = e.group(win.opacity);
+            if let Some(r) = self.window_radius {
+                let r = f64::from(r).min(f64::from(win.w.min(win.h)) / 2.0);
+                let path = rounded_rect(f64::from(win.w), f64::from(win.h), r);
+                let id = e.table.intern(path, FillRole::Clip);
+                e.frame.groups[g as usize - 1].clip = Some(clip_of(id, win.x, win.y));
+            }
             emit_window_chrome(&mut e, wi, win, g);
             // The cursor's state, in the focused window only.
             let cursor = (model.focus == Some(wi)).then_some(model.cursor_on);

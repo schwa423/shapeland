@@ -4,8 +4,10 @@
 """Every table and derived number of spinext/reports/s2-measurements.md.
 
 Reads frames.tsv and summary.tsv from this script's directory and prints
-labelled tables. Python 3 standard library only. Run from the worktree
-root as
+labelled tables; then, from clipped-frames.tsv and clipped-summary.tsv
+(the same recordings with rounded window clips), the tables labelled 8,
+printed after every other so that the output for the first two files is
+unchanged. Python 3 standard library only. Run from the worktree root as
 
     python3 -I spinext/reports/s2-data/tables.py
 
@@ -1052,6 +1054,242 @@ def section7():
     )
 
 
+# --------------------------------------------------- rounded window clips
+
+CLIPPED_FRAMES = load("clipped-frames.tsv")
+CLIPPED_SUMMARY = load("clipped-summary.tsv")
+CLIP_COUNTERS = [
+    "clip_keys_all",
+    "clip_keys_damage",
+    "clip_edge_keys",
+    "clip_span_keys",
+    "clip_entries_read",
+    "group_tiles_skipped",
+    "group_tiles_passed",
+    "group_tiles_isolated",
+    "keys_skipped",
+    "max_levels",
+]
+CLIP_RASTER = [
+    "clip_raster_segments",
+    "clip_raster_pieces",
+    "clip_raster_entries",
+    "clip_raster_keys",
+]
+
+CLIPPED_BY_KEY = {}
+for _r in CLIPPED_FRAMES:
+    CLIPPED_BY_KEY.setdefault((_r["recording"], _r["granularity"], _r["tile"]), []).append(_r)
+
+
+def csteps(rec, gran, tile):
+    return [r for r in CLIPPED_BY_KEY[(rec, gran, tile)] if r["frame"] >= 1]
+
+
+def cframe0(rec, gran, tile):
+    return CLIPPED_BY_KEY[(rec, gran, tile)][0]
+
+
+def check_clipped_inputs():
+    """Fails loudly if the clipped files are not what section 8 assumes."""
+    assert set(CLIPPED_BY_KEY) == set(BY_KEY)
+    plain_cols = list(FRAMES[0].keys())
+    clipped_cols = list(CLIPPED_FRAMES[0].keys())
+    extra = [f"{p}_{c}" for p in ("d", "w") for c in CLIP_COUNTERS] + CLIP_RASTER
+    # Every column of frames.tsv, in order, then the clip columns before the
+    # two histograms.
+    assert clipped_cols == plain_cols[:-2] + extra + plain_cols[-2:], clipped_cols
+    for key, rows in CLIPPED_BY_KEY.items():
+        plain = BY_KEY[key]
+        assert [r["frame"] for r in rows] == [r["frame"] for r in plain]
+        for a, b in zip(plain, rows):
+            # Clips change no instance.
+            assert a["instances"] == b["instances"], key
+    for r in CLIPPED_FRAMES:
+        for p in ("d", "w"):
+            assert r[f"{p}_clip_edge_keys"] + r[f"{p}_clip_span_keys"] == r[f"{p}_clip_keys_damage"]
+            assert r[f"{p}_keys_skipped"] <= r[f"{p}_keys_damage"]
+        for c in ("segments", "pieces", "entries", "keys"):
+            assert r[f"clip_raster_{c}"] <= r[f"raster_{c}"]
+
+
+def section8():
+    print()
+    print("# 8. Rounded window clips (clipped-frames.tsv against frames.tsv), radius 12")
+    t, g = 8, "line"
+    rows = []
+    for rec in RECORDINGS:
+        p, c = steps(rec, g, t), csteps(rec, g, t)
+        rows.append(
+            [
+                rec,
+                total(p, "d_keys_damage"),
+                total(c, "d_keys_damage"),
+                total(c, "d_clip_keys_damage"),
+                total(c, "d_keys_skipped"),
+                total(c, "d_group_tiles_skipped"),
+                total(c, "d_group_tiles_passed"),
+                total(c, "d_group_tiles_isolated"),
+                max(r["d_max_levels"] for r in c),
+                total(p, "d_blends"),
+                total(c, "d_blends"),
+                total(c, "clip_raster_segments"),
+                total(c, "raster_segments"),
+            ]
+        )
+    table(
+        "8a. T = 8, line, sums over steps 1 to 29 (max_levels the largest): "
+        "unclipped against clipped",
+        ["recording", "keys_damage plain", "keys_damage clipped", "clip_keys_damage",
+         "keys_skipped", "skipped", "passed", "isolated", "max_levels", "blends plain",
+         "blends clipped", "clip segments", "all new segments"],
+        rows,
+    )
+    rows = []
+    for rec in RECORDINGS:
+        for g2 in GRANS:
+            for t2 in TILES:
+                p, c = steps(rec, g2, t2), csteps(rec, g2, t2)
+                kd = total(c, "d_keys_damage")
+                wanted = sum(
+                    total(c, f"d_group_tiles_{k}") for k in ("skipped", "passed", "isolated")
+                )
+                rows.append(
+                    [
+                        rec,
+                        g2,
+                        t2,
+                        total(p, "d_keys_damage"),
+                        kd,
+                        total(c, "d_clip_keys_damage"),
+                        f"{ratio(total(c, 'd_clip_keys_damage'), kd):.3f}",
+                        total(c, "d_keys_skipped"),
+                        wanted,
+                        f"{ratio(total(c, 'd_group_tiles_isolated'), wanted):.3f}",
+                        max(r["d_max_levels"] for r in c),
+                        total(p, "d_blends"),
+                        total(c, "d_blends"),
+                        total(c, "damaged_pixels") - total(p, "damaged_pixels"),
+                    ]
+                )
+    table(
+        "8b. Every recording, granularity and T, sums over steps 1 to 29: "
+        "keys_damage plain and clipped, clip keys and their share of clipped "
+        "keys_damage, keys_skipped, wanted group-tiles and the isolated share, "
+        "max_levels, blends, and damaged pixels added by the clips",
+        ["recording", "gran", "T", "keys_damage plain", "keys_damage clipped",
+         "clip_keys_damage", "clip/keys", "keys_skipped", "wanted", "isolated share",
+         "max_levels", "blends plain", "blends clipped", "extra damaged pixels"],
+        rows,
+    )
+    rows = []
+    for rec in RECORDINGS:
+        for g2 in GRANS:
+            c = csteps(rec, g2, t)
+            z = cframe0(rec, g2, t)
+            rows.append(
+                [
+                    rec,
+                    g2,
+                    z["clip_raster_segments"],
+                    z["raster_segments"],
+                    total(c, "clip_raster_segments"),
+                    total(c, "raster_segments"),
+                    z["clip_raster_pieces"],
+                    z["clip_raster_entries"],
+                    z["clip_raster_keys"],
+                    total(c, "new_fills") - total(steps(rec, g2, t), "new_fills"),
+                ]
+            )
+    table(
+        "8c. Rasterization of clip fills, T = 8: frame 0 and the sum over steps "
+        "1 to 29, against every new fill; frame 0's clip pieces, entries and keys; "
+        "new fills over the steps beyond the unclipped desktop's",
+        ["recording", "gran", "clip segments f0", "all segments f0", "clip segments steps",
+         "all segments steps", "clip pieces f0", "clip entries f0", "clip keys f0",
+         "extra new fills steps"],
+        rows,
+    )
+    rows = []
+    for rec in ("idle", STATIC):
+        for g2 in ("glyph", "line"):
+            for t2 in TILES:
+                a, b = frame0(rec, g2, t2), cframe0(rec, g2, t2)
+                rows.append(
+                    [
+                        rec,
+                        g2,
+                        t2,
+                        a["w_keys_all"],
+                        b["w_keys_all"],
+                        b["w_clip_keys_all"],
+                        b["w_clip_edge_keys"],
+                        b["w_clip_span_keys"],
+                        b["w_clip_entries_read"],
+                        b["w_keys_skipped"],
+                        b["w_group_tiles_skipped"],
+                        b["w_group_tiles_passed"],
+                        b["w_group_tiles_isolated"],
+                        b["w_max_levels"],
+                        a["w_blends"],
+                        b["w_blends"],
+                    ]
+                )
+    table(
+        "8d. Frame 0, whole surface: unclipped against clipped",
+        ["recording", "gran", "T", "keys_all plain", "keys_all clipped", "clip_keys_all",
+         "clip edge", "clip span", "clip entries", "keys_skipped", "skipped", "passed",
+         "isolated", "max_levels", "blends plain", "blends clipped"],
+        rows,
+    )
+    rows = []
+    for t2 in TILES:
+        for g2 in GRANS:
+            p = [r for rec in RECORDINGS for r in steps(rec, g2, t2)]
+            c = [r for rec in RECORDINGS for r in csteps(rec, g2, t2)]
+            kd = total(c, "d_keys_damage")
+            rows.append(
+                [
+                    t2,
+                    g2,
+                    f"{ratio(total(c, 'd_clip_keys_damage'), kd):.4f}",
+                    f"{ratio(total(c, 'd_keys_skipped'), kd):.4f}",
+                    f"{ratio(total(c, 'd_group_tiles_isolated') * t2 * t2, total(c, 'damaged_pixels')):.4f}",
+                    f"{ratio(total(c, 'd_blends'), total(p, 'd_blends')):.4f}",
+                    f"{ratio(total(c, 'd_keys_damage'), total(p, 'd_keys_damage')):.4f}",
+                ]
+            )
+    table(
+        "8e. Pooled over every step of the nine 1280x800 recordings: clip keys and "
+        "keys_skipped per clipped keys_damage, isolated group-tile pixels "
+        "(isolated times T squared) per damaged pixel, and clipped over plain blends "
+        "and keys_damage",
+        ["T", "gran", "clip keys/keys", "skipped/keys", "isolated px/damaged px",
+         "blends clipped/plain", "keys clipped/plain"],
+        rows,
+    )
+    diff = sum(
+        1
+        for key, rows in CLIPPED_BY_KEY.items()
+        for a, b in zip(BY_KEY[key], rows)
+        if a["damaged_pixels"] != b["damaged_pixels"]
+    )
+    by_rec = sorted({
+        key[0]
+        for key, rows in CLIPPED_BY_KEY.items()
+        for a, b in zip(BY_KEY[key], rows)
+        if a["damaged_pixels"] != b["damaged_pixels"]
+    })
+    print()
+    note(f"8f. frame rows whose damaged_pixels differ from the unclipped row: {diff}, "
+         f"in {', '.join(by_rec) if by_rec else 'none'}")
+    note(
+        "8f. largest d_max_levels and w_max_levels over the clipped rows: "
+        f"{max(r['d_max_levels'] for r in CLIPPED_FRAMES)}, "
+        f"{max(r['w_max_levels'] for r in CLIPPED_FRAMES)}"
+    )
+
+
 def main():
     check_inputs()
     print("# s2 tables: derived from frames.tsv and summary.tsv")
@@ -1067,6 +1305,8 @@ def main():
     section5()
     section6()
     section7()
+    check_clipped_inputs()
+    section8()
     return 0
 
 

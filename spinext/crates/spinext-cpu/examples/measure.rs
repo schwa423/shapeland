@@ -22,7 +22,13 @@
 //! larger than shared glyph edge pixels explain
 //! (`harness::glyph_line_diffs()`). Then the line and paragraph
 //! granularities of each recording must render identical bytes frame by
-//! frame. Only then are `frames.tsv` and `summary.tsv` written.
+//! frame.
+//!
+//! All of this is done twice: for the desktop as it is, and for the
+//! desktop with rounded windows ([`WINDOW_RADIUS`]), whose rows also have
+//! the columns of `harness::clip_columns()`. Only when both pass are the
+//! four files written: `frames.tsv` and `summary.tsv` for the first,
+//! `clipped-frames.tsv` and `clipped-summary.tsv` for the second.
 //! The files hold no times or paths; the wall-clock time goes to stderr.
 //!
 //! `cargo test` runs `measure/harness.rs` but not this file's own code
@@ -100,6 +106,38 @@ const LARGE: SurfaceSize = SurfaceSize::new(3840, 2160);
 const FRAMES: usize = 30;
 /// The seed of every desktop.
 const SEED: u64 = 1;
+/// The corner radius of the rounded windows of the clipped data set, in
+/// pixels: a typical desktop window's corner at 1×, about 10 to 12
+/// pixels, as macOS and GNOME draw them.
+const WINDOW_RADIUS: u32 = 12;
+
+/// The two data sets: the desktop as it is, and with rounded windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Variant {
+    /// No group clips: `frames.tsv` and `summary.tsv`.
+    Plain,
+    /// Rounded windows of radius [`WINDOW_RADIUS`]: `clipped-frames.tsv`
+    /// and `clipped-summary.tsv`, with the clip columns.
+    Rounded,
+}
+
+impl Variant {
+    /// The window radius the variant gives the desktop.
+    fn radius(self) -> Option<u32> {
+        match self {
+            Self::Plain => None,
+            Self::Rounded => Some(WINDOW_RADIUS),
+        }
+    }
+
+    /// The prefix of the variant's file names.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Rounded => "clipped-",
+        }
+    }
+}
 
 fn granularity_name(g: Granularity) -> &'static str {
     match g {
@@ -260,8 +298,8 @@ fn recordings() -> Vec<Spec> {
     ]
 }
 
-/// Records `spec` at granularity `g`.
-fn record(spec: &Spec, g: Granularity, font: &Path) -> Recording {
+/// Records `spec` at granularity `g`, with the windows of `variant`.
+fn record(spec: &Spec, g: Granularity, font: &Path, variant: Variant) -> Recording {
     let mut app = MultiApp::new(Config {
         size: spec.size,
         text: TextSource::Font(font.to_path_buf()),
@@ -270,6 +308,7 @@ fn record(spec: &Spec, g: Granularity, font: &Path) -> Recording {
         ..Config::default()
     })
     .expect("Noto Sans loads");
+    app.set_window_radius(variant.radius());
     let doc = app
         .window_of(WindowKind::Document)
         .expect("a document window");
@@ -286,6 +325,32 @@ fn main() {
     if cfg!(debug_assertions) {
         eprintln!("note: a debug build; run with --release");
     }
+    let mut files = Vec::new();
+    for variant in [Variant::Plain, Variant::Rounded] {
+        let Some(out) = run(variant, &font, start) else {
+            std::process::exit(1);
+        };
+        files.push((variant, out));
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reports/s2-data");
+    std::fs::create_dir_all(&dir).expect("creates the data directory");
+    for (variant, (rows, frames, summary)) in files {
+        let p = variant.prefix();
+        std::fs::write(dir.join(format!("{p}frames.tsv")), &frames).expect("writes frames");
+        std::fs::write(dir.join(format!("{p}summary.tsv")), &summary).expect("writes summary");
+        eprintln!(
+            "measure: wrote {rows} frame rows ({} bytes) to {p}frames.tsv in {:.1} s",
+            frames.len(),
+            start.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// Measures every recording at every granularity with the windows of
+/// `variant`, checks them, and returns the number of frame rows and the
+/// text of the frames and summary files; `None`, after printing why, when
+/// a check fails.
+fn run(variant: Variant, font: &Path, start: Instant) -> Option<(usize, String, String)> {
     let specs = recordings();
     let jobs: Vec<(usize, Granularity)> = (0..specs.len())
         .flat_map(|s| Granularity::ALL.map(|g| (s, g)))
@@ -303,21 +368,21 @@ fn main() {
                     let j = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&(s, g)) = jobs.get(j) else { break };
                     let spec = &specs[s];
-                    let rec = record(spec, g, &font);
+                    let rec = record(spec, g, font, variant);
                     let frames = rec.keys.len();
                     let instances = rec.keys[0].len();
                     // Glyph and line renders are kept for their comparison.
                     let keep = g != Granularity::Paragraph;
-                    let out = harness::measure(
-                        spec.name,
-                        granularity_name(g),
-                        &rec,
-                        &TileSize::ALL,
-                        keep,
-                    )
+                    let (name, gran) = (spec.name, granularity_name(g));
+                    let out = match variant {
+                        Variant::Plain => harness::measure(name, gran, &rec, &TileSize::ALL, keep),
+                        Variant::Rounded => {
+                            harness::measure_with(name, gran, &rec, &TileSize::ALL, keep, true)
+                        }
+                    }
                     .map(|m| (m, frames, instances));
                     eprintln!(
-                        "measure: {} {} done at {:.1} s",
+                        "measure: {variant:?} {} {} done at {:.1} s",
                         spec.name,
                         granularity_name(g),
                         start.elapsed().as_secs_f64()
@@ -349,7 +414,7 @@ fn main() {
             Err(e) => {
                 let (s, g) = jobs[j];
                 eprintln!(
-                    "measure: FAILED {} {}: {e}",
+                    "measure: FAILED {variant:?} {} {}: {e}",
                     specs[s].name,
                     granularity_name(g)
                 );
@@ -359,7 +424,7 @@ fn main() {
         }
     }
     if failed {
-        std::process::exit(1);
+        return None;
     }
     let by_job: Vec<(Measured, usize, usize)> = by_job.into_iter().flatten().collect();
 
@@ -375,14 +440,14 @@ fn main() {
             })
             .collect();
         if let Err(e) = harness::check_same_renders(spec.name, &hashes) {
-            eprintln!("measure: FAILED {e}");
+            eprintln!("measure: FAILED {variant:?} {e}");
             failed = true;
         }
         let compared = compared[s]
             .as_ref()
             .expect("compared when both jobs finished");
         if let Err(e) = compared {
-            eprintln!("measure: FAILED {e}");
+            eprintln!("measure: FAILED {variant:?} {e}");
             failed = true;
         }
         let of = |g: usize| &by_job[base + g];
@@ -392,7 +457,7 @@ fn main() {
             .map(|(i, &g)| format!("{} {}", granularity_name(g), of(i).2))
             .collect();
         eprintln!(
-            "measure: {}: {} frames, {}×{}, instances in frame 0: {}",
+            "measure: {variant:?} {}: {} frames, {}×{}, instances in frame 0: {}",
             spec.name,
             of(0).1,
             spec.size.width,
@@ -404,29 +469,32 @@ fn main() {
         }
     }
     if failed {
-        std::process::exit(1);
+        return None;
     }
 
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reports/s2-data");
-    std::fs::create_dir_all(&dir).expect("creates the data directory");
-    let mut frames = harness::frames_header();
+    // The plain data set goes through the functions that wrote it before
+    // clips existed.
+    let (mut frames, mut summary, summary_rows) = match variant {
+        Variant::Plain => (
+            harness::frames_header(),
+            harness::summary_header(),
+            harness::summarize(&rows),
+        ),
+        Variant::Rounded => (
+            harness::frames_header_for(true),
+            harness::summary_header_for(true),
+            harness::summarize_for(&rows, true),
+        ),
+    };
     frames.push('\n');
     for row in &rows {
         frames.push_str(&harness::frame_line(row));
         frames.push('\n');
     }
-    let mut summary = harness::summary_header();
     summary.push('\n');
-    for row in harness::summarize(&rows) {
+    for row in summary_rows {
         summary.push_str(&harness::summary_line(&row));
         summary.push('\n');
     }
-    std::fs::write(dir.join("frames.tsv"), &frames).expect("writes frames.tsv");
-    std::fs::write(dir.join("summary.tsv"), &summary).expect("writes summary.tsv");
-    eprintln!(
-        "measure: wrote {} frame rows ({} bytes) in {:.1} s",
-        rows.len(),
-        frames.len(),
-        start.elapsed().as_secs_f64()
-    );
+    Some((rows.len(), frames, summary))
 }

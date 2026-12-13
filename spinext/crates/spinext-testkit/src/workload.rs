@@ -21,6 +21,12 @@
 //! - whether each move happened at a window (every instance of a group
 //!   moved by the same amount) or inside one.
 //!
+//! Group clips (R13) count as part of a group: a fill a clip names is
+//! counted with the fills in use and, in the frame where it is first
+//! used, with the new fills, as an instance's fill is; and an instance
+//! whose chain has a group whose clip was added, removed, moved or given
+//! another fill counts as restyled (or moved, or new, if it is also that).
+//!
 //! [`format_table`] lays the result out for a report. [`keyed_damage`]
 //! computes a step's damage from the same keys.
 
@@ -28,12 +34,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::ops::AddAssign;
 
-use spinext_core::{Error, Fill, Rect, TileSize};
+use spinext_core::{Error, Fill, GroupClip, Rect, TileSize};
 
 use crate::PrepareFn;
-use crate::generate::Sequence;
+use crate::generate::{Sequence, clip_bounds};
 use crate::scene::{
-    FillId, InstanceDesc, SceneDesc, bounds_at, fill_bounds, intersect, transformed_points,
+    FillId, InstanceDesc, SceneDesc, bounds_at, clip_fill, fill_bounds, intersect,
+    transformed_points,
 };
 
 /// A stable name for an instance across the frames of a sequence: the
@@ -91,8 +98,8 @@ impl AddAssign for Tally {
 pub struct FrameStats {
     /// Every instance of the frame.
     pub instances: Tally,
-    /// Same fill, offset, colour, opacity, clip, group and group
-    /// opacities.
+    /// Same fill, offset, colour, opacity, clip, group, and opacities and
+    /// clips of the groups in its chain.
     pub unchanged: Tally,
     /// Same fill at a different whole-pixel offset.
     pub moved_whole: Tally,
@@ -104,8 +111,8 @@ pub struct FrameStats {
     pub new_fill_fractional: Tally,
     /// A new fill for any other reason: its content changed.
     pub new_fill_content: Tally,
-    /// Same fill and offset; only colour, opacity, clip, group or the
-    /// opacity of a group in its chain changed.
+    /// Same fill and offset; only colour, opacity, clip, group, or the
+    /// opacity or clip (R13) of a group in its chain changed.
     pub restyled: Tally,
     /// A key the previous frame lacks.
     pub added: Tally,
@@ -117,7 +124,8 @@ pub struct FrameStats {
     pub moved_at_window: Tally,
     /// The other moves: content moved inside a window.
     pub moved_inside: Tally,
-    /// Distinct fills the frame uses.
+    /// Distinct fills the frame uses, in instances or group clips
+    /// ([`crate::scene::FrameDesc::used_fills`]).
     pub fills_in_use: u64,
     /// Segments of the distinct fills the frame uses.
     pub segments_in_use: u64,
@@ -215,7 +223,7 @@ pub enum WorkloadError {
         /// The key.
         key: InstanceKey,
     },
-    /// An instance names a fill the scene lacks.
+    /// An instance or a group clip names a fill the scene lacks.
     MissingFill {
         /// The frame.
         frame: usize,
@@ -267,24 +275,29 @@ impl BoundsCache {
     }
 }
 
-/// Each group's chain (R13), outermost first, as (group, opacity) pairs;
-/// entry g - 1 for group g. Assumes a valid group structure.
-fn group_chains(scene: &SceneDesc) -> Vec<Vec<(u32, u8)>> {
+/// A group of an instance's chain as [`GroupPair`] compares it: its
+/// number, its opacity and its clip, whose `raster` names a fill
+/// ([`crate::scene::FrameDesc::groups`]).
+type ChainLink = (u32, u8, Option<GroupClip>);
+
+/// Each group's chain (R13), outermost first; entry g - 1 for group g.
+/// Assumes a valid group structure.
+fn group_chains(scene: &SceneDesc) -> Vec<Vec<ChainLink>> {
     let groups = &scene.frame.groups;
-    let mut out: Vec<Vec<(u32, u8)>> = Vec::with_capacity(groups.len());
+    let mut out: Vec<Vec<ChainLink>> = Vec::with_capacity(groups.len());
     for (i, g) in groups.iter().enumerate() {
         let mut chain = if g.parent == 0 {
             Vec::new()
         } else {
             out[g.parent as usize - 1].clone()
         };
-        chain.push((i as u32 + 1, g.opacity));
+        chain.push((i as u32 + 1, g.opacity, g.clip));
         out.push(chain);
     }
     out
 }
 
-fn chain_of(chains: &[Vec<(u32, u8)>], group: u32) -> &[(u32, u8)] {
+fn chain_of(chains: &[Vec<ChainLink>], group: u32) -> &[ChainLink] {
     if group == 0 {
         &[]
     } else {
@@ -297,8 +310,8 @@ fn chain_of(chains: &[Vec<(u32, u8)>], group: u32) -> &[(u32, u8)] {
 /// only when the two frames have the same group structure (the same
 /// parents, in order).
 struct GroupPair {
-    before: Vec<Vec<(u32, u8)>>,
-    after: Vec<Vec<(u32, u8)>>,
+    before: Vec<Vec<ChainLink>>,
+    after: Vec<Vec<ChainLink>>,
     same_structure: bool,
 }
 
@@ -313,8 +326,9 @@ impl GroupPair {
     }
 
     /// True when instance `a` of the before frame and `b` of the after
-    /// frame are in the same chain of groups with the same opacities.
-    /// When the group structure changed, only two root instances are.
+    /// frame are in the same chain of groups with the same opacities and
+    /// clips. When the group structure changed, only two root instances
+    /// are.
     fn same_chain(&self, a: &InstanceDesc, b: &InstanceDesc) -> bool {
         let (ca, cb) = (
             chain_of(&self.before, a.group),
@@ -351,14 +365,22 @@ const MAX_RECTS_PER_CLIP: usize = 8;
 /// The damage of the change from `before` to `after`, with instances
 /// matched by key: the bounds ([`crate::scene::instance_bounds`]) before
 /// and after of every instance that was added, removed, or changed in
-/// fill, offset, colour, opacity, clip, group or the opacity of a group in
-/// its chain, clipped to the surface. Group numbers are frame-local, so
-/// when the group structure (the groups' parents) differs between the
-/// frames, every instance in a group counts as changed. This is the rule
-/// of [`crate::generate`] applied to keyed instances. To keep the list
-/// short, the rectangles of instances that share a clip are replaced by
-/// their bounding box (which lies within the clip) when there are more
-/// than eight. Empty when nothing changed.
+/// fill, offset, colour, opacity, clip, group or the opacity or clip
+/// (R13) of a group in its chain, clipped to the surface. Group numbers
+/// are frame-local, so when the group structure (the groups' parents)
+/// differs between the frames, every instance in a group counts as
+/// changed. This is the rule of [`crate::generate`] applied to keyed
+/// instances. To keep the list short, the rectangles of instances that
+/// share a clip are replaced by their bounding box (which lies within the
+/// clip) when there are more than eight.
+///
+/// When the group structure is the same, a group whose clip was added,
+/// removed, moved or given another fill also damages the union of its
+/// clip's bounds ([`clip_bounds`]) before and after, clipped to the
+/// surface, one rectangle for each frame where it has a clip, as
+/// design/005 says for the scene layer. Its instances are damaged as
+/// above, which covers what a clip added or removed changes outside
+/// those bounds. Empty when nothing changed.
 ///
 /// The rule covers no change of z-order: instances present in both
 /// frames must keep their relative order, which is checked.
@@ -417,6 +439,22 @@ pub fn keyed_damage(
         }
     }
     let mut out: Vec<Rect> = Vec::new();
+    if groups.same_structure {
+        for g in 1..=after.frame.groups.len() as u32 {
+            let i = g as usize - 1;
+            if before.frame.groups[i].clip == after.frame.groups[i].clip {
+                continue;
+            }
+            for scene in [before, after] {
+                if let Some(b) = clip_bounds(scene, g) {
+                    let r = intersect(b, surface);
+                    if !r.is_empty() {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+    }
     for (_, rects) in by_clip {
         if rects.len() > MAX_RECTS_PER_CLIP {
             let mut b = rects[0];
@@ -571,12 +609,10 @@ pub fn analyze(
                 return Err(WorkloadError::DuplicateKey { frame: f, key });
             }
         }
-        for inst in &scene.frame.instances {
-            if !scene.fills.contains_key(&inst.fill) {
-                return Err(WorkloadError::MissingFill {
-                    frame: f,
-                    fill: inst.fill,
-                });
+        let named = scene.frame.instances.iter().map(|inst| inst.fill);
+        for fill in named.chain(scene.frame.groups.iter().filter_map(clip_fill)) {
+            if !scene.fills.contains_key(&fill) {
+                return Err(WorkloadError::MissingFill { frame: f, fill });
             }
         }
     }
