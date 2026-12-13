@@ -516,6 +516,27 @@ Findings, all at 2²⁴ keys unless a size is given:
   in 50.2 ms: 6.3 ms a pass, against about 0.7 ms for a copy of the
   same keys at the copy bound's rate.
 
+**Smaller sorts** (Table 7; `lo` 28, Spinel-like keys, medians in
+milliseconds). These are the sizes a Spinext frame would sort. The
+look-back medians' ranges here reach +130%, so read them as one run's
+medians and no more:
+
+| keys | block | first | ranked | look-back |
+|---|---|---|---|---|
+| 2¹⁶ | 256 | 3.14 | 2.69 | 1.40 |
+| 2¹⁶ | 1024 | 3.94 | 2.71 | 0.684 |
+| 2¹⁸ | 256 | 3.12 | 2.01 | 1.31 |
+| 2¹⁸ | 1024 | 9.14 | 4.60 | 0.648 |
+| 2²⁰ | 256 | 4.98 | 3.07 | 4.86 |
+| 2²⁰ | 1024 | 9.56 | 4.98 | 1.82 |
+| 2²² | 256 | 12.4 | 7.74 | 18.7 |
+| 2²² | 1024 | 17.6 | 9.19 | 6.91 |
+
+- At 2¹⁶ to 2²⁰ keys with blocks of 1024 the look-back path's median
+  is 2.7 to 7.1 times shorter than the ranking path's. It issues one
+  dispatch a pass after three at the start, where the other two paths
+  issue three a pass.
+
 **Reads of another threadgroup's words.** With the re-read done by
 `atomic_load_explicit` (with or without `coherent(device)` on the
 buffer), a re-read mostly returned the value first seen: at a re-read
