@@ -16,7 +16,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use kurbo::{Affine, BezPath, Cap, Join, Stroke, StrokeOpts};
+use kurbo::{
+    Affine, BezPath, Cap, Circle, Join, ParamCurve, ParamCurveDeriv, ParamCurveNearest, PathEl,
+    PathSeg, Point, Shape, Stroke, StrokeOpts, Vec2,
+};
 use usvg::tiny_skia_path::PathSegment;
 
 pub use spinext_core::FillRule;
@@ -164,7 +167,7 @@ pub fn load_svg(path: &Path) -> Result<CorpusScene, Unsupported> {
 pub fn load_svg_str(text: &str, resources_dir: Option<&Path>) -> Result<CorpusScene, Unsupported> {
     let tree = parse(text, resources_dir)?;
     let size = tree.size().to_int_size();
-    let root = convert_group(tree.root())?;
+    let root = convert_group(tree.root(), Affine::IDENTITY)?;
     // usvg drops `text` elements when built without its text feature, so
     // they are found in the XML instead, after everything else.
     if has_text_element(text)? {
@@ -251,7 +254,12 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
     }))
 }
 
-fn convert_group(group: &usvg::Group) -> Result<SvgGroup, Unsupported> {
+/// Converts `group`, whose parent maps to the surface by `parent`.
+///
+/// Transforms are composed down the tree, as resvg does when it renders,
+/// rather than read from `Path::abs_transform`: usvg leaves that at the
+/// identity on paths it synthesizes, such as the root background.
+fn convert_group(group: &usvg::Group, parent: Affine) -> Result<SvgGroup, Unsupported> {
     if group.clip_path().is_some() {
         return Err(Unsupported::ClipPath);
     }
@@ -267,11 +275,14 @@ fn convert_group(group: &usvg::Group) -> Result<SvgGroup, Unsupported> {
     if group.isolate() {
         return Err(Unsupported::Isolation);
     }
+    let transform = parent * to_affine(group.transform());
     let mut children = Vec::new();
     for node in group.children() {
         match node {
-            usvg::Node::Group(child) => children.push(Item::Group(convert_group(child)?)),
-            usvg::Node::Path(path) => convert_path(path, &mut children)?,
+            usvg::Node::Group(child) => {
+                children.push(Item::Group(convert_group(child, transform)?));
+            }
+            usvg::Node::Path(path) => convert_path(path, transform, &mut children)?,
             usvg::Node::Image(_) => return Err(Unsupported::Image),
             usvg::Node::Text(_) => return Err(Unsupported::Text),
         }
@@ -282,14 +293,18 @@ fn convert_group(group: &usvg::Group) -> Result<SvgGroup, Unsupported> {
     })
 }
 
-fn convert_path(path: &usvg::Path, out: &mut Vec<Item>) -> Result<(), Unsupported> {
+/// Converts `path`, which maps to the surface by `transform`.
+fn convert_path(
+    path: &usvg::Path,
+    transform: Affine,
+    out: &mut Vec<Item>,
+) -> Result<(), Unsupported> {
     if !path.is_visible() {
         return Ok(());
     }
     if !path.rendering_mode().use_shape_antialiasing() {
         return Err(Unsupported::ShapeRendering);
     }
-    let transform = to_affine(path.abs_transform());
     let local = to_bezpath(path.data());
     let fill = path
         .fill()
@@ -340,23 +355,36 @@ fn stroke_item(
         usvg::LineCap::Round => Cap::Round,
         usvg::LineCap::Square => Cap::Square,
     };
-    let mut style = Stroke::new(f64::from(stroke.width().get()))
+    let width = f64::from(stroke.width().get());
+    let style = Stroke::new(width)
         .with_join(join)
         .with_caps(cap)
         .with_miter_limit(f64::from(stroke.miterlimit().get()));
-    if let Some(dashes) = stroke.dasharray() {
-        style = style.with_dashes(
-            f64::from(stroke.dashoffset()),
-            dashes.iter().map(|&d| f64::from(d)),
-        );
-    }
+    // Dashing is done here, not by kurbo::stroke, so that zero-length
+    // dashes can be found: kurbo's stroker draws nothing for them.
+    let dashed: Option<BezPath> = stroke.dasharray().map(|dashes| {
+        let dashes: Vec<f64> = dashes.iter().map(|&d| f64::from(d)).collect();
+        kurbo::dash(local.iter(), f64::from(stroke.dashoffset()), &dashes).collect()
+    });
+    let (to_stroke, dots) = split_zero_length(dashed.as_ref().unwrap_or(local));
     // The outline is computed in the path's own coordinates, where the
     // stroke width is defined, then mapped to the surface; the tolerance
     // is scaled so that it is STROKE_TOLERANCE_PX after the mapping.
     let scale = max_scale(transform);
     let outline = if scale > 0.0 {
         let tolerance = STROKE_TOLERANCE_PX / scale;
-        transform * kurbo::stroke(local.iter(), &style, &StrokeOpts::default(), tolerance)
+        let mut outline =
+            kurbo::stroke(to_stroke.iter(), &style, &StrokeOpts::default(), tolerance);
+        for centre in dots {
+            // SVG 2 aligns the square of a zero-length subpath with the x
+            // axis, and that of a zero-length dash with the path there.
+            let direction = match &dashed {
+                Some(_) => path_direction_at(local, centre),
+                None => Vec2::new(1.0, 0.0),
+            };
+            push_cap_dot(&mut outline, cap, centre, direction, width / 2.0, tolerance);
+        }
+        transform * outline
     } else {
         BezPath::new()
     };
@@ -367,6 +395,149 @@ fn stroke_item(
         opacity: stroke.opacity().get(),
     })
 }
+
+/// Largest distance, in user units, between the points of a subpath for
+/// it to count as zero-length. kurbo's dasher can end a zero-length dash
+/// one ulp away from where it starts (at 120.00000000000001 for a dash at
+/// 120), so exact equality misses some. 1e-9 is many ulps at any
+/// coordinate the corpus uses and far below anything visible.
+const ZERO_LENGTH_EPS: f64 = 1e-9;
+
+/// Splits `path` into the subpaths of positive length and the points at
+/// which a subpath has zero length (all of its points within
+/// [`ZERO_LENGTH_EPS`] of its first). A lone move-to counts as having
+/// positive length; the stroker draws nothing for it.
+fn split_zero_length(path: &BezPath) -> (BezPath, Vec<Point>) {
+    let mut kept = BezPath::new();
+    let mut dots = Vec::new();
+    let mut flush = |subpath: &mut Vec<PathEl>| {
+        let mut ends = subpath.iter().filter_map(|el| el.end_point());
+        if let Some(first) = ends.next() {
+            let mut rest = ends.peekable();
+            let has_segment = rest.peek().is_some();
+            if has_segment && rest.all(|p| (p - first).hypot() <= ZERO_LENGTH_EPS) {
+                dots.push(first);
+            } else {
+                subpath.iter().for_each(|&el| kept.push(el));
+            }
+        }
+        subpath.clear();
+    };
+    let mut subpath = Vec::new();
+    for &el in path.elements() {
+        if matches!(el, PathEl::MoveTo(_)) {
+            flush(&mut subpath);
+        }
+        subpath.push(el);
+    }
+    flush(&mut subpath);
+    (kept, dots)
+}
+
+/// The direction in which `path` leaves `point`, for a point on it: the
+/// tangent of the first segment of positive length that starts there or
+/// passes through it, else of the first that ends there. Where a path
+/// crosses itself the first segment in path order is taken. The x axis if
+/// no segment of positive length meets `point`.
+fn path_direction_at(path: &BezPath, point: Point) -> Vec2 {
+    // Dash ends lie on the curve to about the accuracy of kurbo's
+    // arc-length inversion; this is far looser than that and far tighter
+    // than a pixel.
+    const ON_PATH: f64 = 1e-6;
+    let mut ending_here = None;
+    for seg in path.segments() {
+        let degenerate = std::iter::once(seg.end())
+            .chain(control_points(seg))
+            .all(|p| (p - seg.start()).hypot() <= ZERO_LENGTH_EPS);
+        if degenerate {
+            continue;
+        }
+        let nearest = seg.nearest(point, 1e-9);
+        if nearest.distance_sq.sqrt() > ON_PATH {
+            continue;
+        }
+        if (seg.end() - point).hypot() > ON_PATH {
+            return tangent(seg, nearest.t);
+        }
+        ending_here.get_or_insert(seg);
+    }
+    ending_here.map_or(Vec2::new(1.0, 0.0), |seg| tangent(seg, 1.0))
+}
+
+fn control_points(seg: PathSeg) -> Vec<Point> {
+    match seg {
+        PathSeg::Line(_) => Vec::new(),
+        PathSeg::Quad(q) => vec![q.p1],
+        PathSeg::Cubic(c) => vec![c.p1, c.p2],
+    }
+}
+
+/// The direction of `seg` at `t`, for a segment of positive length. Where
+/// the derivative vanishes (a control point on an end point) it is the
+/// direction just inside the segment.
+fn tangent(seg: PathSeg, t: f64) -> Vec2 {
+    let derivative = |t: f64| match seg {
+        PathSeg::Line(l) => l.p1 - l.p0,
+        PathSeg::Quad(q) => q.deriv().eval(t).to_vec2(),
+        PathSeg::Cubic(c) => c.deriv().eval(t).to_vec2(),
+    };
+    let d = derivative(t);
+    if d.hypot() > ZERO_LENGTH_EPS {
+        return d;
+    }
+    let inside = derivative(if t < 0.5 { t + 1e-3 } else { t - 1e-3 });
+    if inside.hypot() > ZERO_LENGTH_EPS {
+        inside
+    } else {
+        seg.end() - seg.start()
+    }
+}
+
+/// Appends the cap of a zero-length subpath or dash at `centre`: a circle
+/// of `radius` for round caps, a square of side `2 * radius` with one pair
+/// of sides along `direction` for square caps, nothing for butt caps.
+/// The dot winds the same way as kurbo's stroke outlines, so that where it
+/// overlaps one under the nonzero rule it adds to it.
+fn push_cap_dot(
+    outline: &mut BezPath,
+    cap: Cap,
+    centre: Point,
+    direction: Vec2,
+    radius: f64,
+    tolerance: f64,
+) {
+    let dot = match cap {
+        Cap::Butt => return,
+        // A tenth of the stroke tolerance. At the full tolerance kurbo
+        // draws a 10 px dot as four cubics whose radius errs by up to
+        // about 2e-4 of it; the corpus's dot edges sit so near the
+        // comparison's limit against resvg (research/
+        // spinext-corpus-failures.md, group D) that this tips them over.
+        Cap::Round => Circle::new(centre, radius).to_path(tolerance / 10.0),
+        Cap::Square => {
+            let u = direction.normalize() * radius;
+            let n = u.turn_90();
+            let mut square = BezPath::new();
+            square.move_to(centre - u - n);
+            square.line_to(centre + u - n);
+            square.line_to(centre + u + n);
+            square.line_to(centre - u + n);
+            square.close_path();
+            square
+        }
+    };
+    let dot = if (dot.area() > 0.0) == STROKE_WINDS_POSITIVE {
+        dot
+    } else {
+        dot.reverse_subpaths()
+    };
+    outline.extend(dot);
+}
+
+/// Whether kurbo's stroke outlines have positive signed area
+/// ([`Shape::area`]). Rotation and translation keep a winding direction,
+/// so this holds for every stroke; a unit test checks it.
+const STROKE_WINDS_POSITIVE: bool = true;
 
 fn solid_color(paint: &usvg::Paint) -> Result<[u8; 4], Unsupported> {
     match paint {
@@ -639,6 +810,90 @@ mod tests {
     fn hidden_paths_are_dropped() {
         let scene = load(r#"<rect width="2" height="2" visibility="hidden"/>"#).unwrap();
         assert_eq!(scene.fill_count(), 0);
+    }
+
+    fn stroke_dot(body: &str) -> SvgFill {
+        only_fill(&load(body).unwrap().root).clone()
+    }
+
+    #[test]
+    fn zero_length_subpaths_get_caps() {
+        let round = stroke_dot(
+            r#"<path d="M 5 5 L 5 5" fill="none" stroke="black" stroke-width="4"
+                 stroke-linecap="round"/>"#,
+        );
+        assert_eq!(bbox(&round), [3.0, 3.0, 7.0, 7.0]);
+        assert!((round.path.area() - 4.0 * std::f64::consts::PI).abs() < 0.01);
+        // The square of a zero-length subpath lies along the x axis even
+        // on a sloped path.
+        let square = stroke_dot(
+            r#"<path d="M 0 0 L 4 3 M 15 5 L 15 5" fill="none" stroke="black"
+                 stroke-width="4" stroke-linecap="square"/>"#,
+        );
+        let squares =
+            BezPath::from_vec(square.path.elements()[square.path.elements().len() - 5..].to_vec());
+        let r = squares.bounding_box();
+        assert_eq!([r.x0, r.y0, r.x1, r.y1], [13.0, 3.0, 17.0, 7.0]);
+        assert!((squares.area() - 16.0).abs() < 1e-9);
+        let butt =
+            stroke_dot(r#"<path d="M 5 5 L 5 5" fill="none" stroke="black" stroke-width="4"/>"#);
+        assert!(butt.path.elements().is_empty());
+    }
+
+    #[test]
+    fn zero_length_dashes_get_caps() {
+        // Length 15 with dashes 0 4 4 4: dots at x = 2 and 14, a dash from
+        // 6 to 10. The dots wind as the dash's outline does, so the
+        // signed area is the sum of the parts.
+        let round = stroke_dot(
+            r#"<path d="M 2 5 H 17" fill="none" stroke="black" stroke-width="2"
+                 stroke-linecap="round" stroke-dasharray="0 4 4 4"/>"#,
+        );
+        assert_eq!(bbox(&round), [1.0, 4.0, 15.0, 6.0]);
+        let expected = 4.0 * 2.0 + 3.0 * std::f64::consts::PI;
+        assert!(
+            (round.path.area() - expected).abs() < 0.01,
+            "{}",
+            round.path.area()
+        );
+        // A zero-length dash's square lies along the path: on a 45° line
+        // its corners are √2 from its centre along the axes.
+        let square = stroke_dot(
+            r#"<path d="M 5 5 L 15 15" fill="none" stroke="black" stroke-width="2"
+                 stroke-linecap="square" stroke-dasharray="0 100"/>"#,
+        );
+        let h = 2f64.sqrt();
+        assert_eq!(
+            bbox(&square),
+            [5.0 - h, 5.0 - h, 5.0 + h, 5.0 + h].map(|v| (v * 1e4).round() / 1e4)
+        );
+        assert!((square.path.area() - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn group_transforms_reach_synthesized_paths() {
+        // usvg draws the background colour as a path in the group that
+        // maps the viewBox; it must cover the whole surface.
+        let scene = load_svg_str(
+            &format!(
+                r#"<svg {SVG_NS} width="20" height="10" viewBox="0 0 10 5"
+                     style="background-color: red"/>"#
+            ),
+            None,
+        )
+        .unwrap();
+        let fill = only_fill(&scene.root);
+        assert_eq!(fill.color, [255, 0, 0, 255]);
+        assert_eq!(bbox(fill), [0.0, 0.0, 20.0, 10.0]);
+    }
+
+    #[test]
+    fn stroke_outlines_wind_as_dots_assume() {
+        let mut line = BezPath::new();
+        line.move_to((0.0, 0.0));
+        line.line_to((3.0, 1.0));
+        let outline = kurbo::stroke(line.iter(), &Stroke::new(1.0), &StrokeOpts::default(), 0.01);
+        assert_eq!(outline.area() > 0.0, STROKE_WINDS_POSITIVE);
     }
 
     /// Area where the winding number is nonzero, sampled at the centres of
