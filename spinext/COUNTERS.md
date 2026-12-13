@@ -1,0 +1,136 @@
+# Spinext counters
+
+Definitions of the counts that S2's measurement report uses
+([design/003](../design/003-spinext.md), milestone S2). They describe
+the work a tiled, key-sorting pipeline of the kind S4 plans (rasterize,
+place, sort, composite) would do on a frame. `cpu` stores rasters
+untiled and composites whole rows, so it does none of this work itself:
+the counters are computed from raster values and frames, beside the
+renderer, and change no pixel.
+
+Everything here is defined from `SPEC.md`'s terms: the raster value
+(R29), the accumulated value V (R31), an instance's offset and clip
+(R12) and its coverage (R37), the tile size T and the written set D_T
+(R42, R43).
+Where a definition below and SPEC disagree, SPEC wins and this file is
+wrong.
+
+## Tiles
+
+For tile size T, tile (tx, ty) is the pixel square
+[T·tx, T·tx + T) × [T·ty, T·ty + T). A raster's grid and the surface
+each have their own tiling, anchored at their own pixel (0, 0). An
+instance with offset (dx, dy) is *tile-aligned* in x when T divides dx,
+and in y when T divides dy.
+
+## Per raster
+
+For a raster with raster value (cover, area), an *entry* is a pixel
+whose pair is not (0, 0). The counts below depend on how the raster's
+pixels fall into tiles, so they take a shift (sx, sy) with
+0 ≤ sx, sy < T: pixel (i, j) is assigned to tile
+(⌊(i + sx)/T⌋, ⌊(j + sy)/T⌋). Shift (0, 0) is the raster's own tiling.
+
+- `segments`: the prepared fill's segment count (R21 counts the same).
+- `pieces`: the number of pieces (R25) over all segments. A piece whose
+  cover and area are both 0 still counts; a horizontal segment has
+  none (R23).
+- `entries`: the number of entries.
+- `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
+- `span_tiles(T, sx, sy)`: tiles that contain no entry, and in which
+  the accumulated value V (R31) of at least one pixel is not 0. These
+  are the interior tiles a pipeline must still visit, with nothing to
+  read but the cover carried in from the left.
+- `keys(T, sx, sy)` = `edge_tiles` + `span_tiles`: one key per tile the
+  raster contributes anything to.
+
+V depends only on the row to the left, so a tile that is neither an
+edge tile nor a span tile contributes coverage 0 everywhere under
+either fill rule and needs no key.
+
+## Per instance in a frame
+
+For an instance of raster R at offset (dx, dy) with clip rectangle C on
+a surface of W × H, at tile size T, the instance's *placed tiles* are
+the surface tiles (tx, ty) such that
+
+- the tile meets C ∩ [0, W) × [0, H), and
+- under the shift (dx mod T, dy mod T), with mod taken as a
+  non-negative remainder, the raster tile that lands on (tx, ty) is an
+  edge tile or a span tile.
+
+Each placed tile is one *key*. Its kind (edge or span) is the raster
+tile's kind. The clip is not applied to the raster's pixels when
+deciding the kind: a clipped edge tile is still an edge tile.
+
+A placed tile's `entries` is the number of the raster's entries that
+land in it (before the clip).
+
+## Per frame
+
+A frame is counted for one tile size T and one damage list, which give
+D_T. Instances are taken in the frame's draw order.
+
+| Stage | Counter | Definition |
+|---|---|---|
+| place | `keys_all` | keys of every instance, over the whole surface |
+| place | `keys_damage` | keys whose tile lies in D_T |
+| place | `instances_all`, `instances_damage` | instances with at least one key, anywhere and in D_T |
+| sort | `sorted_all`, `sorted_damage` | equal to `keys_all` and `keys_damage`: a sort handles each key once per pass |
+| composite | `tiles` | tiles of D_T |
+| composite | `tiles_touched` | tiles of D_T with at least one key |
+| composite | `edge_keys`, `span_keys` | the split of `keys_damage` by kind |
+| composite | `entries_read` | sum of `entries` over the edge keys in D_T |
+| composite | `max_keys_per_tile`, and the histogram of keys per tile | over the tiles of D_T |
+| composite | `blends` | pairs (instance, pixel of D_T) whose instance coverage (R37) is not 0 |
+| composite | `max_depth` | the largest number of open groups (R40) over the instances with a key in D_T |
+
+`keys_all` is what a pipeline that rebuilds the whole composition every
+frame places and sorts. `keys_damage` is what one that builds a
+composition over the damage only places and sorts (option (a) of the
+renderer note), and also what compositing reads in either case.
+
+Rasterization is counted per sequence step, not per frame: for the
+fills that are new in a step (the test kit's workload module decides
+which), the sums of `segments`, `pieces`, `entries` and
+`keys(T, 0, 0)`.
+
+## Render-time translation
+
+If rasters are binned once, in their own tiling, and an instance's
+offset is applied when a tile is composited (option (d) of the renderer
+note), a surface tile that is not tile-aligned with the raster reads
+several of the raster's tiles. For an instance and a surface tile
+(tx, ty) in D_T that meets the instance's clip, its *source tiles* are
+the raster's tiles under shift (0, 0) that are an edge tile or a span
+tile and that overlap the surface tile's pixels moved back by
+(dx, dy). There are at most 1 when the instance is tile-aligned in
+both axes, 2 when in one, and 4 when in neither.
+
+- `source_reads`: the sum, over instances and the surface tiles of D_T,
+  of the number of source tiles.
+- `source_entries_read`: the sum of the entries of the edge tiles
+  among them (a source tile's entries are all read, though only some
+  land in the surface tile).
+- `carry_reads`: for each (instance, surface tile) pair with at least
+  one source tile, the number of raster tiles to the left of the
+  surface tile's moved-back pixels, in the same raster tile rows, that
+  are edge tiles. These are what a kernel must also consult to get the
+  cover carried in from the left when span keys are not stored per
+  surface tile; a design that stores a cover prefix per raster tile
+  reads none of them, so the report gives both.
+
+The read amplification of render-time translation is
+`source_reads` / `keys_damage`, and for entries
+`source_entries_read` / `entries_read`.
+
+## What the counters do not model
+
+- Bytes per key or per entry, block sizes and block reuse: those are
+  S4 design choices. The report gives counts, and bytes only as a
+  stated multiple of them.
+- Groups as keys. A pipeline may need enter and leave records per tile
+  for each group; `max_depth` and the per-tile group count are reported
+  so that cost can be estimated, but no group keys are counted.
+- Time. Counts say how the work splits and scales; `s2-timing.md` has
+  `cpu`'s times, which are for a different structure.
