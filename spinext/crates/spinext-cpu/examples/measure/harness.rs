@@ -866,8 +866,10 @@ pub fn glyph_line_diffs(
         let (mut pixels, mut max) = (0u64, 0u64);
         for (p, q) in a
             .as_bytes()
-            .chunks_exact(4)
-            .zip(b.as_bytes().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_bytes().as_chunks::<4>().0)
         {
             if p != q {
                 pixels += 1;

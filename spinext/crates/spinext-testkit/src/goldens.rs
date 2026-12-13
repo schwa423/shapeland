@@ -578,19 +578,16 @@ pub fn tile_disagreements(renders: &[(TileSize, Target); 3]) -> Vec<TileDisagree
         };
         let pairs = base
             .as_bytes()
-            .chunks_exact(4)
-            .zip(other.as_bytes().chunks_exact(4));
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(other.as_bytes().as_chunks::<4>().0);
         for (i, (a, b)) in pairs.enumerate() {
             if a != b {
                 d.pixels += 1;
                 if d.first.len() < SHOWN_PIXELS {
                     let (x, y) = ((i % width) as u32, (i / width) as u32);
-                    d.first.push((
-                        x,
-                        y,
-                        a.try_into().expect("4 bytes"),
-                        b.try_into().expect("4 bytes"),
-                    ));
+                    d.first.push((x, y, *a, *b));
                 }
             }
         }

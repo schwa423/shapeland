@@ -529,7 +529,9 @@ pub(crate) fn observe_coverage(
     let mut mixed = 0;
     let cov = target
         .as_bytes()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             if p[1] != p[0] || p[2] != p[0] || p[3] != p[0] {
                 mixed += 1;

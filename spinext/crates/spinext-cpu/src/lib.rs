@@ -603,7 +603,13 @@ mod tests {
         frame.instances.push(instance(id, Color::WHITE, 255, size));
         let mut target = Target::new(size);
         r.render(&frame, TileSize::T8, &mut target).unwrap();
-        let red: Vec<u8> = target.as_bytes().chunks_exact(4).map(|p| p[0]).collect();
+        let red: Vec<u8> = target
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .collect();
         #[rustfmt::skip]
         assert_eq!(red, vec![
             0, 0, 0, 0, 0,
@@ -627,7 +633,13 @@ mod tests {
         frame.instances.push(k);
         let mut target = Target::new(size);
         r.render(&frame, TileSize::T4, &mut target).unwrap();
-        let red: Vec<u8> = target.as_bytes().chunks_exact(4).map(|p| p[0]).collect();
+        let red: Vec<u8> = target
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .collect();
         assert_eq!(red, vec![0, 255, 0, 0, 0, 0, 0, 0]);
     }
 
@@ -726,14 +738,14 @@ mod tests {
         ] {
             let mut target = Target::filled(size, previous);
             r.render(&frame, tile, &mut target).unwrap();
-            let px: Vec<&[u8]> = target.as_bytes().chunks_exact(4).collect();
+            let px: &[[u8; 4]] = target.as_bytes().as_chunks::<4>().0;
             let changed = px.iter().filter(|p| **p != previous.to_bytes()).count();
             assert_eq!(changed, written, "{tile:?}");
             // Pixel (0, 0) holds the instance where written; (2, 2) the
             // background where written. R43 grows the damage to whole
             // tiles: at T4, (5, 3)-(13, 4) becomes x 4..16, y 0..4, which
             // misses both pixels; at T8 and T16 it covers both.
-            let at = |x: usize, y: usize| px[y * 20 + x];
+            let at = |x: usize, y: usize| &px[y * 20 + x];
             if tile != TileSize::T4 {
                 assert_eq!(at(0, 0), &[255, 255, 255, 255]);
                 assert_eq!(at(2, 2), &[10, 20, 30, 40]);

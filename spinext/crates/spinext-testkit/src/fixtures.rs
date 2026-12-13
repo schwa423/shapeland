@@ -230,7 +230,9 @@ impl RawPrepareCase {
         let mut path = Path::new();
         for cmd in &self.path {
             let pts: Vec<Point> = cmd[1..]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|xy| Point::new(f64_from_hex(&xy[0]), f64_from_hex(&xy[1])))
                 .collect();
             let command = match (cmd[0].as_str(), pts.as_slice()) {

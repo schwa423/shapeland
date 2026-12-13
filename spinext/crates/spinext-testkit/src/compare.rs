@@ -533,7 +533,9 @@ pub fn write_image_png<'a>(path: &Path, image: impl Into<Image<'a>>) -> io::Resu
 }
 
 fn unpremultiply(data: &[u8]) -> Vec<u8> {
-    data.chunks_exact(4)
+    data.as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| {
             let a = u16::from(p[3]);
             let un = |c: u8| {
