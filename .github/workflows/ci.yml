@@ -11,7 +11,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, spinext]
   pull_request:
 
 jobs:
@@ -32,4 +32,19 @@ jobs:
       # can lag a release; update so edition 2024 and current clippy lints
       # are always available.
       - run: rustup update stable && rustup default stable
+      # Spinext's corpus checks need resvg's test suite at the commit
+      # pinned in fetch-corpus.sh. It is cached under that commit, so a
+      # new pin fetches afresh; on a cache hit the script finds the
+      # commit checked out and does nothing.
+      - id: corpus-pin
+        run: echo "sha=$(sed -n 's/^SHA=//p' spinext/scripts/fetch-corpus.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: spinext/corpus/resvg
+          key: resvg-corpus-${{ runner.os }}-${{ steps.corpus-pin.outputs.sha }}
+      - run: spinext/scripts/fetch-corpus.sh
+      # With the corpus fetched, a corpus check that cannot find it fails
+      # instead of skipping.
       - run: scripts/presubmit.sh
+        env:
+          SPINEXT_REQUIRE_CORPUS: "1"

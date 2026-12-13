@@ -522,6 +522,16 @@ pub fn dump_images<'a, 'b>(
     Ok(written)
 }
 
+/// Writes `image` as a PNG at `path`, converted from premultiplied to
+/// straight alpha as [`dump_images`] writes its first two images, and
+/// returns true; for an image with a zero width or height, which PNG
+/// cannot hold, writes nothing and returns false. A file already at
+/// `path` is overwritten. The directory must exist.
+pub fn write_image_png<'a>(path: &Path, image: impl Into<Image<'a>>) -> io::Result<bool> {
+    let image = image.into();
+    write_png(path, image.width, image.height, &unpremultiply(image.data))
+}
+
 fn unpremultiply(data: &[u8]) -> Vec<u8> {
     data.chunks_exact(4)
         .flat_map(|p| {

@@ -26,7 +26,7 @@
 //!   are comments.
 //! - `images/<name>.png`: the rendering of each scene in [`IMAGED`], with
 //!   `/` in the name replaced by `_`, written by
-//!   [`crate::compare::dump_images`] (straight alpha). They are for
+//!   [`crate::compare::write_image_png`] (straight alpha). They are for
 //!   looking at a failure and are not compared.
 //!
 //! [`check_goldens`] compares an implementation with the stored hashes
@@ -51,7 +51,7 @@ use spinext_core::{
 };
 
 use crate::PrepareFn;
-use crate::compare::dump_images;
+use crate::compare::write_image_png;
 use crate::conformance::{Check, Recorder, Report, corpus_absent, corpus_required};
 use crate::corpus;
 use crate::fixtures::{self, examples};
@@ -602,24 +602,16 @@ pub fn tile_disagreements(renders: &[(TileSize, Target); 3]) -> Vec<TileDisagree
 }
 
 /// Writes the rendering `target` of scene `name` as
-/// `dir/<image_file_name(name)>`, through [`dump_images`]. Returns the
-/// path. For implementation crates debugging a goldens failure, as
+/// `dir/<image_file_name(name)>`, through [`write_image_png`], creating
+/// `dir` if needed. Writes no other file. Returns the path. For
+/// implementation crates debugging a goldens failure, as
 /// [`render_scene`] is.
 pub fn write_image(dir: &Path, name: &str, target: &Target) -> std::io::Result<PathBuf> {
-    let safe = name.replace('/', "_");
-    let written = dump_images(dir, &safe, target, target)?;
-    let mut image = None;
-    for path in written {
-        let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-        if file.ends_with(".actual.png") {
-            image = Some(path);
-        } else {
-            std::fs::remove_file(&path)?;
-        }
-    }
-    let from = image.ok_or_else(|| std::io::Error::other(format!("{name}: no image written")))?;
+    std::fs::create_dir_all(dir)?;
     let to = dir.join(image_file_name(name));
-    std::fs::rename(from, &to)?;
+    if !write_image_png(&to, target)? {
+        return Err(std::io::Error::other(format!("{name}: no image written")));
+    }
     Ok(to)
 }
 

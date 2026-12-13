@@ -181,8 +181,51 @@ fn committed_exceptions_file_lists_the_approved_entries() {
     // Pinned so that adding or removing an exception fails this test and
     // is noticed: each change is Josh's decision (design/003-spinext.md,
     // "When the run stops and asks"). The evidence for each group of
-    // entries is in research/spinext-corpus-failures.md.
+    // entries is in research/spinext-corpus-failures.md. The list is in
+    // byte order, the order `paths()` yields.
+    const APPROVED: [&str; 39] = [
+        "painting/context/in-nested-use.svg",
+        "painting/context/in-use.svg",
+        "painting/stroke-dasharray/comma-ws-separator.svg",
+        "painting/stroke-dasharray/em-units.svg",
+        "painting/stroke-dasharray/even-count.svg",
+        "painting/stroke-dasharray/mm-units.svg",
+        "painting/stroke-dasharray/odd-count.svg",
+        "painting/stroke-dasharray/on-a-circle.svg",
+        "painting/stroke-dasharray/percent-units.svg",
+        "painting/stroke-dasharray/ws-separator.svg",
+        "painting/stroke-dashoffset/default.svg",
+        "painting/stroke-dashoffset/em-units.svg",
+        "painting/stroke-dashoffset/mm-units.svg",
+        "painting/stroke-dashoffset/negative-value.svg",
+        "painting/stroke-dashoffset/percent-units.svg",
+        "painting/stroke-dashoffset/px-units.svg",
+        "painting/stroke/line-as-curve-1.svg",
+        "painting/stroke/line-as-curve-2.svg",
+        "shapes/line/no-x1-and-y1-coordinates.svg",
+        "shapes/line/no-x1-coordinate.svg",
+        "shapes/line/no-x2-and-y2-coordinates.svg",
+        "shapes/line/no-y1-coordinate.svg",
+        "shapes/line/simple-case.svg",
+        "shapes/path/M-A-s.svg",
+        "shapes/path/M-C-S.svg",
+        "shapes/path/M-C.svg",
+        "shapes/path/invalid-transform.svg",
+        "shapes/polygon/ignore-odd-points.svg",
+        "shapes/polygon/simple-case.svg",
+        "shapes/polygon/stop-processing-on-invalid-data.svg",
+        "shapes/polyline/ignore-odd-points.svg",
+        "shapes/polyline/simple-case.svg",
+        "shapes/polyline/stop-processing-on-invalid-data.svg",
+        "structure/svg/preserveAspectRatio=none.svg",
+        "structure/transform/direct-transform.svg",
+        "structure/transform/nested-transforms-1.svg",
+        "structure/transform/skewX.svg",
+        "structure/transform/skewY.svg",
+        "structure/transform/transform-list.svg",
+    ];
     assert_eq!(e.paths().count(), 39);
+    assert_eq!(e.paths().collect::<Vec<_>>(), APPROVED);
     let text = std::fs::read_to_string(spinext_testkit::compare::exceptions_path()).unwrap();
     assert!(
         text.starts_with('#'),

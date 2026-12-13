@@ -387,6 +387,12 @@ edges where resvg's round caps are the less accurate side). No other of
 the 517 entries changes. Coverage gained: zero-length dashes and
 subpaths become real tests.
 
+The landed fix also flattens round dots at a tenth of the stroke
+tolerance and orients squares along the path. `0-n-with-round-caps.svg`
+depends on the tighter tolerance: it has 80 bad pixels of the 80
+allowed, and 200 at the normal tolerance. Josh's approval of the
+converter fixes covers this tolerance and the path-oriented squares.
+
 Without removing the near-zero subpaths first, the dot and kurbo's stroke
 of the same dash overlap, and the f(∫w) over-coverage at their edges
 gives 248 bad pixels; the removal is needed.

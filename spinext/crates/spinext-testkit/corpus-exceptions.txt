@@ -56,7 +56,7 @@ structure/transform/skewY.svg tiny-skia's 4x4 supersampling gives a 45 degree ed
 structure/transform/transform-list.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
 
 # Group C.
-shapes/path/M-A-s.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
+shapes/path/M-A-s.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px); with R19 flattening and R36 rounding tipping edge pixels over, exact area passes
 shapes/path/M-C-S.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
 shapes/path/M-C.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
 shapes/path/invalid-transform.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)

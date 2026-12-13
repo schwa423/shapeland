@@ -11,6 +11,12 @@
 //!
 //! The corpus itself is fetched by `spinext/scripts/fetch-corpus.sh` into
 //! the gitignored `spinext/corpus/resvg`; see [`corpus_tests_dir`].
+//!
+//! A stroked entry is a source of fill outlines for the renderer: the
+//! converter is fixed where it produces a wrong shape, not extended to
+//! match resvg's or SVG's stroking rules, and an entry that fails for
+//! such a reason is a candidate for an exception in
+//! `corpus-exceptions.txt`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -403,19 +409,34 @@ fn stroke_item(
 /// coordinate the corpus uses and far below anything visible.
 const ZERO_LENGTH_EPS: f64 = 1e-9;
 
+/// Whether `p` is within [`ZERO_LENGTH_EPS`] of `origin`: the test for
+/// each point of a zero-length subpath or segment.
+fn at_zero_length(p: Point, origin: Point) -> bool {
+    (p - origin).hypot() <= ZERO_LENGTH_EPS
+}
+
 /// Splits `path` into the subpaths of positive length and the points at
-/// which a subpath has zero length (all of its points within
-/// [`ZERO_LENGTH_EPS`] of its first). A lone move-to counts as having
-/// positive length; the stroker draws nothing for it.
+/// which a subpath has zero length (all of its points, control points
+/// included, within [`ZERO_LENGTH_EPS`] of its first). A lone move-to
+/// counts as having positive length; the stroker draws nothing for it.
+///
+/// A move-to followed directly by a close counts as a lone move-to, so
+/// it gets no cap. SVG 2 and tiny-skia cap it as a zero-length line;
+/// this is a known limit, under the module's policy for stroked entries.
 fn split_zero_length(path: &BezPath) -> (BezPath, Vec<Point>) {
     let mut kept = BezPath::new();
     let mut dots = Vec::new();
     let mut flush = |subpath: &mut Vec<PathEl>| {
         let mut ends = subpath.iter().filter_map(|el| el.end_point());
         if let Some(first) = ends.next() {
-            let mut rest = ends.peekable();
-            let has_segment = rest.peek().is_some();
-            if has_segment && rest.all(|p| (p - first).hypot() <= ZERO_LENGTH_EPS) {
+            let has_segment = ends.next().is_some();
+            let mut points = subpath.iter().flat_map(|&el| match el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => vec![p],
+                PathEl::QuadTo(p1, p2) => vec![p1, p2],
+                PathEl::CurveTo(p1, p2, p3) => vec![p1, p2, p3],
+                PathEl::ClosePath => Vec::new(),
+            });
+            if has_segment && points.all(|p| at_zero_length(p, first)) {
                 dots.push(first);
             } else {
                 subpath.iter().for_each(|&el| kept.push(el));
@@ -448,7 +469,7 @@ fn path_direction_at(path: &BezPath, point: Point) -> Vec2 {
     for seg in path.segments() {
         let degenerate = std::iter::once(seg.end())
             .chain(control_points(seg))
-            .all(|p| (p - seg.start()).hypot() <= ZERO_LENGTH_EPS);
+            .all(|p| at_zero_length(p, seg.start()));
         if degenerate {
             continue;
         }
@@ -518,7 +539,11 @@ fn push_cap_dot(
         // draws a 10 px dot as four cubics whose radius errs by up to
         // about 2e-4 of it; the corpus's dot edges sit so near the
         // comparison's limit against resvg (research/
-        // spinext-corpus-failures.md, group D) that this tips them over.
+        // spinext-corpus-failures.md, group D) that this tips them over:
+        // `painting/stroke-dasharray/0-n-with-round-caps.svg` depends on
+        // it, with 80 bad pixels of the 80 allowed here and 200 at the
+        // full tolerance. Josh's approval of the converter fixes covers
+        // this tolerance and the squares oriented along the path.
         Cap::Round => Circle::new(centre, radius).to_path(tolerance / 10.0),
         Cap::Square => {
             // `direction` is zero only for a curve that ends where it
@@ -869,6 +894,24 @@ mod tests {
         let butt =
             stroke_dot(r#"<path d="M 5 5 L 5 5" fill="none" stroke="black" stroke-width="4"/>"#);
         assert!(butt.path.elements().is_empty());
+    }
+
+    #[test]
+    fn a_curve_looping_to_its_start_is_stroked() {
+        // One cubic whose end is its start but whose control points are
+        // far from it: a loop reaching y = 23.75, not a dot.
+        let d = "M 5 5 C 30 30 -20 30 5 5";
+        let (kept, dots) = split_zero_length(&BezPath::from_svg(d).unwrap());
+        assert_eq!(kept.elements().len(), 2);
+        assert!(dots.is_empty());
+        for cap in ["round", "butt"] {
+            let fill = stroke_dot(&format!(
+                r#"<path d="{d}" fill="none" stroke="black" stroke-width="2"
+                     stroke-linecap="{cap}"/>"#
+            ));
+            let [_, y0, _, y1] = bbox(&fill);
+            assert!(y0 < 5.0 && y1 > 23.0, "{cap}: {:?}", bbox(&fill));
+        }
     }
 
     #[test]
