@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use spinext_core::{
     Error, FillRule, Frame, Instance, PreparedFill, RasterId, RasterValue, Rect, Renderer, Target,
-    TileSize, grow_damage, validate_prepared_fill, validate_render,
+    TileSize, grow_damage, validate_frame, validate_prepared_fill, validate_render,
 };
 
 use crate::arith::div255;
@@ -34,6 +34,10 @@ struct Raster {
     /// The value's nonzero rows, ascending j, each with its entries in
     /// ascending i ([`coverage::rows`]).
     rows: Vec<(i32, Row)>,
+    /// The prepared fill's segment count and its number of pieces (R25),
+    /// recorded for `COUNTERS.md`'s per-raster counts.
+    segments: u64,
+    pieces: u64,
 }
 
 /// The `cpu` renderer. It rasterizes prepared fills (section 4), retains
@@ -66,8 +70,11 @@ impl CpuRenderer {
     /// `COUNTERS.md` "Per raster": the segment, piece and entry counts of
     /// a held raster, or `None` if the id is not held.
     pub fn raster_counts(&self, raster: RasterId) -> Option<RasterCounts> {
-        let _ = raster;
-        unimplemented!("s2-3")
+        self.rasters.get(&raster).map(|r| RasterCounts {
+            segments: r.segments,
+            pieces: r.pieces,
+            entries: r.value.len() as u64,
+        })
     }
 
     /// `COUNTERS.md` "Per raster": the edge and span tiles of a held
@@ -84,8 +91,11 @@ impl CpuRenderer {
         sx: u32,
         sy: u32,
     ) -> Option<TileCounts> {
-        let _ = (raster, tile, sx, sy);
-        unimplemented!("s2-3")
+        let t = tile.pixels();
+        assert!(sx < t && sy < t, "shift ({sx}, {sy}) not less than T = {t}");
+        let r = self.rasters.get(&raster)?;
+        let map = counters::tile_map(&r.rows, t.into(), sx.into(), sy.into());
+        Some(counters::tile_counts(&map))
     }
 
     /// `COUNTERS.md` "Per frame" and "Render-time translation": the counts
@@ -99,8 +109,13 @@ impl CpuRenderer {
         damage: &[Rect],
         tile: TileSize,
     ) -> Result<FrameCounts, Error> {
-        let _ = (frame, damage, tile);
-        unimplemented!("s2-3")
+        validate_frame(frame, |id| self.rasters.contains_key(&id))?;
+        // The damage list used in place of the frame's is checked as the
+        // frame's own is (R7).
+        let mut checked = Frame::new(frame.size, frame.background);
+        checked.damage = damage.to_vec();
+        validate_frame(&checked, |_| true)?;
+        Ok(counters::frame_counts(&self.rasters, frame, damage, tile))
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -124,7 +139,7 @@ impl Renderer for CpuRenderer {
 
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         validate_prepared_fill(fill)?;
-        let value = rasterize::raster_value(&fill.segments);
+        let (value, pieces) = rasterize::raster_value_and_pieces(&fill.segments);
         let rows = coverage::rows(&value);
         let id = RasterId(self.next_id);
         self.next_id = self
@@ -137,6 +152,8 @@ impl Renderer for CpuRenderer {
                 value,
                 rule: fill.rule,
                 rows,
+                segments: fill.segments.len() as u64,
+                pieces,
             },
         );
         Ok(id)

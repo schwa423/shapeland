@@ -191,7 +191,6 @@ fn counts(r: &CpuRenderer, frame: &Frame, tile: TileSize) -> FrameCounts {
 // ------------------------------------------------------------- per raster
 
 #[test]
-#[ignore = "s2-3"]
 fn raster_counts_of_hand_counted_shapes() {
     let cases: [(&str, PreparedFill, RasterCounts); 13] = [
         // Rectangle [3, 40) × [2, 21): 4 segments. The right edge runs
@@ -363,7 +362,6 @@ fn raster_counts_of_hand_counted_shapes() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn unknown_rasters_have_no_counts() {
     let mut r = CpuRenderer::new();
     let id = r.rasterize(&narrow()).unwrap();
@@ -393,7 +391,6 @@ fn check_tiles(name: &str, f: PreparedFill, cases: &[TileCase]) {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_a_wide_rectangle() {
     // [3, 40) × [2, 21), with the module's formula: x0 = 3, x1 = 40,
     // y0 = 2, y1 − 1 = 20.
@@ -431,7 +428,6 @@ fn tiles_of_a_wide_rectangle() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_a_rectangle_narrower_than_a_tile() {
     // [5, 7) × [3, 5): x0 = 5, x1 = 7, y0 = 3, y1 − 1 = 4. Where
     // f(5) ≠ f(7) the tile holding only column 7 is an edge tile though
@@ -467,7 +463,6 @@ fn tiles_of_a_rectangle_narrower_than_a_tile() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_triangle_9_2() {
     // Entries (example 9.2): row 0 at columns 0, 1, 2; row 1 at 0, 2, 3, 4.
     // V ≠ 0 without an entry only at (1, 1) (V = −1664), and every tile
@@ -527,7 +522,6 @@ fn tiles_of_triangle_9_2() {
 // The fill rule does not enter the counts, so both rules give the same.
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_a_ring_wound_the_same_way() {
     #[rustfmt::skip]
     let cases = [
@@ -577,7 +571,6 @@ fn tiles_of_a_ring_wound_the_same_way() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_a_ring_with_a_hole() {
     // As the same-winding ring, less the hole tiles: span = (same-winding
     // span) − (hole columns) · (hole rows), edge unchanged. A tile row r
@@ -635,7 +628,6 @@ fn tiles_of_a_ring_with_a_hole() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn tiles_of_fills_without_entries() {
     // The cancelling fill has pieces but no entry, and V = 0 everywhere
     // (every cover is 0); the empty fill has nothing. Neither has a key.
@@ -699,7 +691,6 @@ fn placed(dx: i32, dy: i32, clip: Rect) -> Placed {
 // [4tx, 4tx + 3] × [4ty, 4ty + 3].
 
 #[test]
-#[ignore = "s2-3"]
 fn placed_tile_aligned() {
     // Offset (4, 4), shift (0, 0). Surface pixels [6, 14) × [5, 11);
     // entries in surface columns 6 and 14 of rows 5..=10. Tile columns:
@@ -719,7 +710,6 @@ fn placed_tile_aligned() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn placed_not_aligned() {
     // Offset (5, 2), shift (1, 2). Surface pixels [7, 15) × [3, 9);
     // entries in surface columns 7 and 15 of rows 3..=8. Tile columns:
@@ -740,7 +730,6 @@ fn placed_not_aligned() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn placed_at_a_negative_offset_partly_off_the_surface() {
     // Offset (−5, −3), shift (3, 1). Surface pixels [−3, 5) × [−2, 4);
     // entries in surface columns −3 and 5 of rows −2..=3. Tile column −1
@@ -761,7 +750,6 @@ fn placed_at_a_negative_offset_partly_off_the_surface() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn placed_with_a_clip_through_an_edge_tile() {
     // As `placed_tile_aligned` (keys in tile columns 1, 2, 3 of rows 1,
     // 2), with clips cutting tile column 3 (pixels 12..=15), whose entry
@@ -807,7 +795,6 @@ fn placed_with_a_clip_through_an_edge_tile() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn placed_with_an_empty_clip() {
     // x0 ≥ x1 and y0 ≥ y1: no tile meets an empty clip.
     for clip in [Rect::new(5, 0, 5, 16), Rect::new(0, 9, 24, 3)] {
@@ -895,7 +882,6 @@ fn check_all_fields(c: &FrameCounts) {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn frame_counts_with_whole_surface_damage() {
     let (r, frame) = per_frame(&[Rect::new(0, 0, 16, 12)]);
     let c = counts(&r, &frame, T4);
@@ -926,7 +912,6 @@ fn frame_counts_with_whole_surface_damage() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn frame_counts_with_small_damage() {
     // R43 at T = 4: [3, 10) × [4, 6) grows to [0, 12) × [4, 8), tiles
     // (0, 1), (1, 1), (2, 1); [13, 14) × [9, 10) grows to
@@ -961,7 +946,6 @@ fn frame_counts_with_small_damage() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn frame_counts_validates_the_frame_as_render_does() {
     let (mut r, frame) = per_frame(&[Rect::new(0, 0, 16, 12)]);
     // Releasing raster 1 (the speck) makes instance 2 name an unknown
@@ -1013,7 +997,6 @@ fn translation(dx: i32, dy: i32, clip: Rect) -> [u64; 5] {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn translation_aligned_in_both_axes() {
     // Offset (4, 4). Surface tile (tx, ty) covers raster tile
     // (tx − 1, ty − 1) exactly: 1 source where that is a key, for
@@ -1029,7 +1012,6 @@ fn translation_aligned_in_both_axes() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn translation_aligned_in_one_axis() {
     // Offset (6, 4). Keys (shift (2, 0)): surface pixels [6, 14) × [4, 12),
     // entries in columns 6 (tile 1) and 14 (tile 3), span tile 2; rows 1,
@@ -1052,7 +1034,6 @@ fn translation_aligned_in_one_axis() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn translation_aligned_in_neither_axis() {
     // Offset (6, 6). Keys (shift (2, 2)): surface pixels [6, 14) × [6, 14).
     // Tile columns 1 (edge), 2 (span), 3 (edge); tile rows 6, 7 → 1,
@@ -1081,7 +1062,6 @@ fn translation_aligned_in_neither_axis() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn translation_counts_only_tiles_meeting_the_clip() {
     // Offset (6, 6), clip [0, 8) × [0, 16): surface tile columns 0 and 1
     // meet it. Keys: tile column 1 only, edge, rows 1..=3: 3 keys,
@@ -1140,7 +1120,6 @@ fn tiles_of(damage: &[Rect], tile: TileSize, size: SurfaceSize) -> u64 {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn invariants_between_counters() {
     for seed in SEEDS {
         let mut r = CpuRenderer::new();
@@ -1185,7 +1164,6 @@ fn invariants_between_counters() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn invariant_lone_instance_keys_equal_raster_keys() {
     // keys(T, sx, sy) of a raster equals keys_all of a lone unclipped
     // instance of it at an offset with remainder (sx, sy), on a surface
@@ -1242,7 +1220,6 @@ fn invariant_lone_instance_keys_equal_raster_keys() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn invariant_tile_aligned_instances_read_one_source_tile_per_key() {
     for seed in SEEDS {
         let mut r = CpuRenderer::new();
@@ -1265,7 +1242,6 @@ fn invariant_tile_aligned_instances_read_one_source_tile_per_key() {
 }
 
 #[test]
-#[ignore = "s2-3"]
 fn invariant_counts_do_not_change_with_rendering() {
     for seed in SEEDS {
         let mut r = CpuRenderer::new();

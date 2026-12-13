@@ -11,6 +11,18 @@
 //! [`CpuRenderer::raster_counts`]: crate::CpuRenderer::raster_counts
 //! [`CpuRenderer::raster_tiles`]: crate::CpuRenderer::raster_tiles
 //! [`CpuRenderer::frame_counts`]: crate::CpuRenderer::frame_counts
+//!
+//! Tile coordinates are i64 throughout: a raster's pixel indices and an
+//! instance's offset each fit in i32 (R7), so their sums and floor
+//! quotients fit in i64 without care.
+
+use std::collections::BTreeMap;
+
+use spinext_core::{Frame, Instance, RasterId, Rect, TileSize, grow_damage};
+
+use crate::Raster;
+use crate::arith::floor_div;
+use crate::coverage::{self, Row};
 
 /// `COUNTERS.md` "Per raster": the counts of a raster that do not depend
 /// on tiling.
@@ -33,8 +45,9 @@ pub struct RasterCounts {
 pub struct TileCounts {
     /// Tiles that contain at least one entry.
     pub edge_tiles: u64,
-    /// Tiles that contain no entry and in which the accumulated value V
-    /// (R31) of at least one pixel is not 0.
+    /// Tiles that contain no entry and that contain a pixel whose
+    /// accumulated value V (R31) is not 0 and whose row has an entry to
+    /// its right.
     pub span_tiles: u64,
 }
 
@@ -42,7 +55,7 @@ impl TileCounts {
     /// `keys(T, sx, sy)`: `edge_tiles` + `span_tiles`, one key per tile
     /// the raster contributes anything to.
     pub fn keys(&self) -> u64 {
-        unimplemented!("s2-3")
+        self.edge_tiles + self.span_tiles
     }
 }
 
@@ -103,4 +116,651 @@ pub struct FrameCounts {
     /// raster tile rows the moved-back pixels overlap, wholly left of the
     /// leftmost raster tile column they overlap.
     pub carry_reads: u64,
+}
+
+/// The kind of a raster tile that holds a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The tile contains at least one entry.
+    Edge,
+    /// The tile contains no entry, and a pixel with V ≠ 0 that has an
+    /// entry to its right in its row.
+    Span,
+}
+
+/// A raster tile that is an edge or a span tile, with the number of the
+/// raster's entries in it (0 for a span tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyTile {
+    pub(crate) kind: Kind,
+    pub(crate) entries: u64,
+}
+
+/// A raster's edge and span tiles for one tile size and shift, keyed by
+/// (tile row, tile column) so that each tile row's tiles are consecutive
+/// and in ascending column. Tiles that are neither are absent.
+pub(crate) type TileMap = BTreeMap<(i64, i64), KeyTile>;
+
+/// `COUNTERS.md` "Per raster": the edge and span tiles of the raster whose
+/// rows are `rows` ([`coverage::rows`]) for tile size `t` and shift
+/// (`sx`, `sy`): raster pixel (i, j) is in tile (⌊(i + sx)/t⌋,
+/// ⌊(j + sy)/t⌋).
+pub(crate) fn tile_map(rows: &[(i32, Row)], t: i64, sx: i64, sy: i64) -> TileMap {
+    let mut map = TileMap::new();
+    // Edge tiles: every entry's tile, with its entries counted.
+    for (j, entries) in rows {
+        let ty = floor_div(i64::from(*j) + sy, t);
+        for e in entries {
+            let tx = floor_div(i64::from(e.i) + sx, t);
+            map.entry((ty, tx))
+                .or_insert(KeyTile {
+                    kind: Kind::Edge,
+                    entries: 0,
+                })
+                .entries += 1;
+        }
+    }
+    // Span tiles. Left of a row's first entry V is 0 (R31), and right of
+    // its last entry no entry lies to the right, so the pixels to look at
+    // are those between two consecutive entries a and b of the row. Such
+    // a pixel has area 0, so R31 gives it V = 64·(the sum of the covers of
+    // the row's entries up to a): one value for the whole gap. Entries'
+    // own pixels lie in edge tiles. A row without entries has V = 0.
+    for (j, entries) in rows {
+        let ty = floor_div(i64::from(*j) + sy, t);
+        let mut left = 0i64;
+        for pair in entries.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            left += a.cover;
+            if left == 0 || b.i - a.i < 2 {
+                continue;
+            }
+            let tx0 = floor_div(i64::from(a.i) + 1 + sx, t);
+            let tx1 = floor_div(i64::from(b.i) - 1 + sx, t);
+            for tx in tx0..=tx1 {
+                map.entry((ty, tx)).or_insert(KeyTile {
+                    kind: Kind::Span,
+                    entries: 0,
+                });
+            }
+        }
+    }
+    map
+}
+
+/// The edge and span tile counts of a tile map.
+pub(crate) fn tile_counts(map: &TileMap) -> TileCounts {
+    let mut c = TileCounts::default();
+    for tile in map.values() {
+        match tile.kind {
+            Kind::Edge => c.edge_tiles += 1,
+            Kind::Span => c.span_tiles += 1,
+        }
+    }
+    c
+}
+
+/// An offset d split by tile size t into (⌊d/t⌋, d mod t), the remainder
+/// non-negative: d = t·q + s with 0 ≤ s < t. Raster tile c under shift s
+/// lands on surface tile c + q, since ⌊(i + d)/t⌋ = ⌊(i + s)/t⌋ + q.
+pub(crate) fn split_offset(d: i32, t: i64) -> (i64, i64) {
+    let d = i64::from(d);
+    let q = floor_div(d, t);
+    (q, d - t * q)
+}
+
+/// The tiles of size t that meet the pixel range [lo, hi), as the
+/// inclusive range of tile indices, or `None` when the range is empty.
+pub(crate) fn tiles_meeting(lo: i64, hi: i64, t: i64) -> Option<(i64, i64)> {
+    (lo < hi).then(|| (floor_div(lo, t), floor_div(hi - 1, t)))
+}
+
+/// The instance's clip intersected with the surface [0, w) × [0, h), as
+/// (x0, y0, x1, y1); possibly empty.
+fn visible_clip(k: &Instance, w: i64, h: i64) -> (i64, i64, i64, i64) {
+    (
+        i64::from(k.clip.x0).max(0),
+        i64::from(k.clip.y0).max(0),
+        i64::from(k.clip.x1).min(w),
+        i64::from(k.clip.y1).min(h),
+    )
+}
+
+/// A raster's tiles under shift (0, 0), as render-time translation reads
+/// them.
+struct SourceTiles {
+    map: TileMap,
+    /// For each tile row with an edge tile, the columns of its edge tiles
+    /// in ascending order.
+    edge_columns: BTreeMap<i64, Vec<i64>>,
+    /// The smallest and largest tile column and row holding a key, as
+    /// (column min, column max, row min, row max); `None` when there is
+    /// none.
+    extent: Option<(i64, i64, i64, i64)>,
+}
+
+impl SourceTiles {
+    fn new(raster: &Raster, t: i64) -> Self {
+        let map = tile_map(&raster.rows, t, 0, 0);
+        let mut edge_columns: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        let mut extent: Option<(i64, i64, i64, i64)> = None;
+        for (&(ty, tx), tile) in &map {
+            if tile.kind == Kind::Edge {
+                // The map is in ascending (row, column), so each row's
+                // columns arrive sorted.
+                edge_columns.entry(ty).or_default().push(tx);
+            }
+            extent = Some(match extent {
+                None => (tx, tx, ty, ty),
+                Some((c0, c1, r0, r1)) => (c0.min(tx), c1.max(tx), r0.min(ty), r1.max(ty)),
+            });
+        }
+        Self {
+            map,
+            edge_columns,
+            extent,
+        }
+    }
+}
+
+/// The surface tile grid: the tiles of size t that meet [0, w) × [0, h),
+/// one slot per tile, row-major.
+struct Grid {
+    columns: i64,
+    rows: i64,
+}
+
+impl Grid {
+    fn index(&self, tx: i64, ty: i64) -> usize {
+        debug_assert!((0..self.columns).contains(&tx) && (0..self.rows).contains(&ty));
+        (ty * self.columns + tx) as usize
+    }
+}
+
+/// `COUNTERS.md` "Per frame" and "Render-time translation" for a valid
+/// frame whose rasters are all in `rasters`, with `damage` in place of
+/// the frame's damage list.
+pub(crate) fn frame_counts(
+    rasters: &BTreeMap<RasterId, Raster>,
+    frame: &Frame,
+    damage: &[Rect],
+    tile: TileSize,
+) -> FrameCounts {
+    let t = i64::from(tile.pixels());
+    let (w, h) = (i64::from(frame.size.width), i64::from(frame.size.height));
+    let grid = Grid {
+        columns: (w + t - 1) / t,
+        rows: (h + t - 1) / t,
+    };
+    let cells = (grid.columns * grid.rows) as usize;
+
+    // R43: D_T. The grown rectangles start on tile lines and are clipped
+    // to the surface, so a tile meets D_T iff it meets one of them.
+    let grown = grow_damage(damage, tile, frame.size);
+    let mut in_damage = vec![false; cells];
+    for r in &grown {
+        let (tx0, tx1) = tiles_meeting(r.x0.into(), r.x1.into(), t).expect("grown is not empty");
+        let (ty0, ty1) = tiles_meeting(r.y0.into(), r.y1.into(), t).expect("grown is not empty");
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                in_damage[grid.index(tx, ty)] = true;
+            }
+        }
+    }
+
+    let mut c = FrameCounts::default();
+    let mut keys_per_tile = vec![0u64; cells];
+    // Tile maps are the same for every instance of one raster at one
+    // shift; they are built once per frame.
+    let mut shifted: BTreeMap<(RasterId, i64, i64), TileMap> = BTreeMap::new();
+    let mut sources: BTreeMap<RasterId, SourceTiles> = BTreeMap::new();
+    let mut chain = Vec::new();
+    let mut values = Vec::new();
+
+    for k in &frame.instances {
+        let raster = &rasters[&k.raster];
+        let (qx, sx) = split_offset(k.dx, t);
+        let (qy, sy) = split_offset(k.dy, t);
+        let (cx0, cy0, cx1, cy1) = visible_clip(k, w, h);
+        let clip_tiles = tiles_meeting(cx0, cx1, t).zip(tiles_meeting(cy0, cy1, t));
+
+        // Place: the raster's tiles under the shift (dx mod T, dy mod T),
+        // moved to the surface, that meet the clip within the surface.
+        let map = shifted
+            .entry((k.raster, sx, sy))
+            .or_insert_with(|| tile_map(&raster.rows, t, sx, sy));
+        let (mut any_key, mut any_damage_key) = (false, false);
+        if let Some(((ctx0, ctx1), (cty0, cty1))) = clip_tiles {
+            for (&(rty, rtx), key) in map.iter() {
+                let (tx, ty) = (rtx + qx, rty + qy);
+                if !(ctx0..=ctx1).contains(&tx) || !(cty0..=cty1).contains(&ty) {
+                    continue;
+                }
+                c.keys_all += 1;
+                any_key = true;
+                let cell = grid.index(tx, ty);
+                if !in_damage[cell] {
+                    continue;
+                }
+                c.keys_damage += 1;
+                any_damage_key = true;
+                keys_per_tile[cell] += 1;
+                match key.kind {
+                    Kind::Edge => {
+                        c.edge_keys += 1;
+                        c.entries_read += key.entries;
+                    }
+                    Kind::Span => c.span_keys += 1,
+                }
+            }
+        }
+        c.instances_all += u64::from(any_key);
+        c.instances_damage += u64::from(any_damage_key);
+        if any_damage_key {
+            // R40 step 2: when instance k is composited the open groups are
+            // its chain.
+            frame.chain_into(k.group, &mut chain);
+            c.max_depth = c.max_depth.max(chain.len() as u64);
+        }
+
+        c.blends += blends(raster, k, t, (w, h), &grid, &in_damage, &mut values);
+
+        if let Some(((ctx0, ctx1), (cty0, cty1))) = clip_tiles {
+            let src = sources
+                .entry(k.raster)
+                .or_insert_with(|| SourceTiles::new(raster, t));
+            translation(
+                src,
+                k,
+                t,
+                (w, h),
+                (ctx0, ctx1, cty0, cty1),
+                &grid,
+                &in_damage,
+                &mut c,
+            );
+        }
+    }
+
+    c.sorted_all = c.keys_all;
+    c.sorted_damage = c.keys_damage;
+    let mut histogram = vec![0u64; 1];
+    for (cell, &n) in keys_per_tile.iter().enumerate() {
+        if !in_damage[cell] {
+            continue;
+        }
+        c.tiles += 1;
+        let n = n as usize;
+        if histogram.len() <= n {
+            histogram.resize(n + 1, 0);
+        }
+        histogram[n] += 1;
+    }
+    c.max_keys_per_tile = (histogram.len() - 1) as u64;
+    c.tiles_touched = c.tiles - histogram[0];
+    c.keys_per_tile = histogram;
+    c
+}
+
+/// `COUNTERS.md` "Render-time translation" for instance `k`: adds its
+/// `source_reads`, `source_entries_read` and `carry_reads` to `c`. The
+/// surface tiles considered are those of D_T that meet the clip within
+/// the surface, whose tile ranges are `clip_tiles` = (column min, column
+/// max, row min, row max). A tile's pixels are its pixels on the
+/// surface.
+#[allow(clippy::too_many_arguments)]
+fn translation(
+    src: &SourceTiles,
+    k: &Instance,
+    t: i64,
+    (w, h): (i64, i64),
+    (ctx0, ctx1, cty0, cty1): (i64, i64, i64, i64),
+    grid: &Grid,
+    in_damage: &[bool],
+    c: &mut FrameCounts,
+) {
+    let Some((kc0, kc1, kr0, kr1)) = src.extent else {
+        return;
+    };
+    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+    // Only surface tiles whose moved-back pixels overlap the raster's key
+    // tiles can have a source tile; the others add nothing. Those pixels
+    // span raster columns [t·kc0, t·kc1 + t), surface columns that plus
+    // dx; likewise for rows.
+    let (sx0, sx1) = tiles_meeting(t * kc0 + dx, t * kc1 + t + dx, t).expect("one tile wide");
+    let (sy0, sy1) = tiles_meeting(t * kr0 + dy, t * kr1 + t + dy, t).expect("one tile high");
+    for ty in sy0.max(cty0)..=sy1.min(cty1) {
+        // The tile's pixel rows on the surface, moved back by dy, and the
+        // raster tile rows they overlap.
+        let (r0, r1) = tiles_meeting(t * ty - dy, (t * ty + t).min(h) - dy, t)
+            .expect("a surface tile has a pixel");
+        for tx in sx0.max(ctx0)..=sx1.min(ctx1) {
+            if !in_damage[grid.index(tx, ty)] {
+                continue;
+            }
+            let (c0, c1) = tiles_meeting(t * tx - dx, (t * tx + t).min(w) - dx, t)
+                .expect("a surface tile has a pixel");
+            let mut reads = 0;
+            for row in r0..=r1 {
+                for (_, key) in src.map.range((row, c0)..=(row, c1)) {
+                    reads += 1;
+                    if key.kind == Kind::Edge {
+                        c.source_entries_read += key.entries;
+                    }
+                }
+            }
+            if reads == 0 {
+                continue;
+            }
+            c.source_reads += reads;
+            for row in r0..=r1 {
+                if let Some(columns) = src.edge_columns.get(&row) {
+                    c.carry_reads += columns.partition_point(|&col| col < c0) as u64;
+                }
+            }
+        }
+    }
+}
+
+/// `COUNTERS.md` `blends` for instance `k`: the pixels of D_T where the
+/// instance's coverage (R37) is not 0. D_T is a union of tiles cut to the
+/// surface, so a surface pixel is in it iff its tile is (`in_damage`).
+/// `values` is scratch space for one row of R31's values.
+fn blends(
+    raster: &Raster,
+    k: &Instance,
+    t: i64,
+    (w, h): (i64, i64),
+    grid: &Grid,
+    in_damage: &[bool],
+    values: &mut Vec<i64>,
+) -> u64 {
+    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+    // R37: coverage is 0 outside the clip; D_T lies inside the surface.
+    let (x0, y0, x1, y1) = visible_clip(k, w, h);
+    if x0 >= x1 || y0 >= y1 {
+        return 0;
+    }
+    let mut n = 0;
+    for (j, entries) in &raster.rows {
+        let y = i64::from(*j) + dy;
+        if y < y0 || y >= y1 {
+            continue;
+        }
+        let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
+            continue;
+        };
+        // R31: V is 0 left of the row's first entry, and right of its last
+        // it is 64 times the row's cover sum, constant out to the clip.
+        // Coverage 0 adds no blend, so only [first, last] and, when the
+        // sum is not 0, the pixels right of it can.
+        let sum: i64 = entries.iter().map(|e| e.cover).sum();
+        let lo = x0.max(i64::from(first.i) + dx);
+        let hi = if sum == 0 {
+            x1.min(i64::from(last.i) + 1 + dx)
+        } else {
+            x1
+        };
+        if lo >= hi {
+            continue;
+        }
+        // Within R7 raster columns fit in i32.
+        let i0 = i32::try_from(lo - dx).expect("raster column fits in i32");
+        let i1 = i32::try_from(hi - dx).expect("raster column fits in i32");
+        coverage::row_values_into(entries, i0, i1, values);
+        for (x, &v) in (lo..hi).zip(values.iter()) {
+            let cell = grid.index(floor_div(x, t), floor_div(y, t));
+            if in_damage[cell] && coverage::coverage(v, raster.rule) != 0 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CpuRenderer;
+    use spinext_core::{
+        Color, Error, FillRule, PreparedFill, Renderer, Segment, SurfaceSize, prepare,
+    };
+
+    /// `tile_map` computed pixel by pixel straight from the definition:
+    /// every pixel of every row from the row's first entry to its last,
+    /// with V from R31.
+    fn tile_map_per_pixel(rows: &[(i32, Row)], t: i64, sx: i64, sy: i64) -> TileMap {
+        let mut map = TileMap::new();
+        for (j, entries) in rows {
+            let ty = floor_div(i64::from(*j) + sy, t);
+            for e in entries {
+                let tx = floor_div(i64::from(e.i) + sx, t);
+                map.entry((ty, tx))
+                    .or_insert(KeyTile {
+                        kind: Kind::Edge,
+                        entries: 0,
+                    })
+                    .entries += 1;
+            }
+        }
+        let mut values = Vec::new();
+        for (j, entries) in rows {
+            let (first, last) = (entries[0].i, entries[entries.len() - 1].i);
+            let ty = floor_div(i64::from(*j) + sy, t);
+            coverage::row_values_into(entries, first, last, &mut values);
+            for (i, &v) in (first..last).zip(&values) {
+                // Every pixel left of `last` has an entry to its right.
+                if v != 0 {
+                    let tx = floor_div(i64::from(i) + sx, t);
+                    map.entry((ty, tx)).or_insert(KeyTile {
+                        kind: Kind::Span,
+                        entries: 0,
+                    });
+                }
+            }
+        }
+        map
+    }
+
+    fn fill(segments: Vec<Segment>) -> PreparedFill {
+        PreparedFill {
+            segments,
+            rule: FillRule::NonZero,
+        }
+    }
+
+    /// The clockwise rectangle [x0, x1) × [y0, y1) in pixels.
+    fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<Segment> {
+        let (x0, y0, x1, y1) = (x0 * 32, y0 * 32, x1 * 32, y1 * 32);
+        vec![
+            Segment::new(x0, y0, x1, y0),
+            Segment::new(x1, y0, x1, y1),
+            Segment::new(x1, y1, x0, y1),
+            Segment::new(x0, y1, x0, y0),
+        ]
+    }
+
+    #[test]
+    fn span_tiles_by_gap_equal_span_tiles_by_pixel() {
+        // Generated scenes' fills, a fixture of every raster test case,
+        // and hand-built fills that are not closed or whose covers cancel
+        // inside a row, at every tile size and a spread of shifts.
+        let mut r = CpuRenderer::new();
+        let mut fills: Vec<PreparedFill> = Vec::new();
+        for seed in [1, 2, 3, 5, 8] {
+            let scene = spinext_testkit::generate::scene(seed, SurfaceSize::new(64, 48));
+            fills.extend(scene.fills.values().map(|f| prepare(f).unwrap()));
+        }
+        fills.extend(
+            spinext_testkit::fixtures::raster_cases()
+                .iter()
+                .map(|c| c.fill.clone()),
+        );
+        fills.push(fill(vec![Segment::new(5, 70, 5, 0)]));
+        fills.push(fill(
+            [
+                rect(-9, -3, 3, 2),
+                rect(-5, -2, 1, 1)
+                    .into_iter()
+                    .rev()
+                    .map(Segment::reversed)
+                    .collect(),
+            ]
+            .concat(),
+        ));
+        let mut checked = 0;
+        for f in fills {
+            let id = r.rasterize(&f).unwrap();
+            let rows = &r.rasters[&id].rows;
+            for tile in TileSize::ALL {
+                let t = i64::from(tile.pixels());
+                for (sx, sy) in [(0, 0), (1, 2), (t - 1, 3), (t / 2, t - 1)] {
+                    assert_eq!(
+                        tile_map(rows, t, sx, sy),
+                        tile_map_per_pixel(rows, t, sx, sy),
+                        "{f:?} {tile:?} ({sx}, {sy})"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100);
+    }
+
+    #[test]
+    fn split_offset_is_floor_and_non_negative_remainder() {
+        for (d, t, expected) in [
+            (0, 4, (0, 0)),
+            (3, 4, (0, 3)),
+            (4, 4, (1, 0)),
+            (-1, 4, (-1, 3)),
+            (-4, 4, (-1, 0)),
+            (-5, 4, (-2, 3)),
+            (-1, 16, (-1, 15)),
+            (-17, 8, (-3, 7)),
+            (37, 16, (2, 5)),
+        ] {
+            assert_eq!(split_offset(d, t), expected, "d = {d}, t = {t}");
+        }
+        for t in [4, 8, 16] {
+            for d in -40..40 {
+                let (q, s) = split_offset(d, t);
+                assert!((0..t).contains(&s));
+                assert_eq!(t * q + s, i64::from(d));
+            }
+        }
+    }
+
+    #[test]
+    fn tiles_meeting_a_pixel_range() {
+        assert_eq!(tiles_meeting(0, 4, 4), Some((0, 0)));
+        assert_eq!(tiles_meeting(0, 5, 4), Some((0, 1)));
+        assert_eq!(tiles_meeting(3, 4, 4), Some((0, 0)));
+        assert_eq!(tiles_meeting(-1, 0, 4), Some((-1, -1)));
+        assert_eq!(tiles_meeting(-5, -3, 4), Some((-2, -1)));
+        assert_eq!(tiles_meeting(-16, 16, 16), Some((-1, 0)));
+        assert_eq!(tiles_meeting(4, 4, 4), None);
+        assert_eq!(tiles_meeting(5, 2, 8), None);
+    }
+
+    #[test]
+    fn tiles_of_a_raster_at_negative_pixels() {
+        // [−3, 5) × [−6, −1) at T = 4, shift (0, 0): entries in columns
+        // −3 (tile ⌊−3/4⌋ = −1) and 5 (tile 1); the gap −2..=4 lies in
+        // tiles −1, 0, 1, so tile 0 is a span tile. Rows −6..=−2: tile
+        // rows −2 (−6, −5) and −1 (−4..=−2). Edge 2·2, span 2·1.
+        let mut r = CpuRenderer::new();
+        let id = r.rasterize(&fill(rect(-3, -6, 5, -1))).unwrap();
+        assert_eq!(
+            r.raster_tiles(id, TileSize::T4, 0, 0),
+            Some(TileCounts {
+                edge_tiles: 4,
+                span_tiles: 2
+            })
+        );
+    }
+
+    #[test]
+    fn blends_of_an_unclosed_row_reach_the_clip() {
+        // One upward edge on x = 0 of row 0: entry (0, 0) = (−32, 0), and
+        // R31 gives V = −2048 at every pixel of row 0 from column 0 on,
+        // as the renderer draws it (`r31_unclosed_row_covers_right_of_its_
+        // last_entry`). On a 10 × 4 surface with whole-surface damage that
+        // is 10 blends, 4 with the clip [3, 7) × [0, 4).
+        let mut r = CpuRenderer::new();
+        let id = r.rasterize(&fill(vec![Segment::new(0, 32, 0, 0)])).unwrap();
+        let size = SurfaceSize::new(10, 4);
+        let mut frame = Frame::new(size, Color::TRANSPARENT);
+        let k = Instance {
+            raster: id,
+            dx: 0,
+            dy: 0,
+            color: Color::WHITE,
+            opacity: 255,
+            clip: Rect::of_surface(size),
+            group: 0,
+        };
+        frame.instances.push(k);
+        let whole = [Rect::of_surface(size)];
+        let c = r.frame_counts(&frame, &whole, TileSize::T4).unwrap();
+        assert_eq!(c.blends, 10);
+        // The one entry makes one edge tile and nothing lies to its right.
+        assert_eq!((c.keys_all, c.edge_keys), (1, 1));
+        frame.instances[0].clip = Rect::new(3, 0, 7, 4);
+        let c = r.frame_counts(&frame, &whole, TileSize::T4).unwrap();
+        assert_eq!(c.blends, 4);
+    }
+
+    #[test]
+    fn frame_counts_checks_the_damage_it_is_given() {
+        // The frame's own damage is valid; the list passed in is not.
+        let r = CpuRenderer::new();
+        let frame = Frame::new(SurfaceSize::new(8, 8), Color::TRANSPARENT);
+        let bad = [Rect::new(0, 0, 1, 1), Rect::new(i32::MIN, 0, 0, 0)];
+        assert!(matches!(
+            r.frame_counts(&frame, &bad, TileSize::T4),
+            Err(Error::DamageOutOfRange { index: 1, .. })
+        ));
+        assert!(r.frame_counts(&frame, &bad[..1], TileSize::T4).is_ok());
+    }
+
+    /// Times `frame_counts` on the multi-app scenes at T = 4 with
+    /// whole-surface damage. A note, not a check: it reads the clock, so
+    /// it is ignored by default.
+    ///
+    /// ```text
+    /// cargo test --release -p spinext-cpu --lib frame_counts_timing -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "timing note; reads the wall clock"]
+    fn frame_counts_timing() {
+        use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
+        for g in Granularity::ALL {
+            let mut app = MultiApp::new(Config {
+                granularity: g,
+                ..Config::default()
+            })
+            .expect("synthetic glyphs need no font file");
+            let (desc, _) = app.scene();
+            let mut r = CpuRenderer::new();
+            let rasters = desc
+                .fills
+                .iter()
+                .map(|(&id, f)| (id, r.rasterize(&prepare(f).unwrap()).unwrap()))
+                .collect();
+            let frame = desc.to_frame(&rasters).unwrap();
+            let damage = [Rect::of_surface(frame.size)];
+            let start = std::time::Instant::now();
+            let c = r.frame_counts(&frame, &damage, TileSize::T4).unwrap();
+            let elapsed = start.elapsed();
+            eprintln!(
+                "{g:?}: {} × {}, {} instances, keys {}, blends {}: {elapsed:?}",
+                frame.size.width,
+                frame.size.height,
+                frame.instances.len(),
+                c.keys_all,
+                c.blends
+            );
+        }
+    }
 }

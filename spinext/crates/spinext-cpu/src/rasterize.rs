@@ -164,10 +164,12 @@ fn piece_contribution((xa, ya): (i64, i64), (xb, yb): (i64, i64)) -> Option<(i64
 }
 
 /// R23 to R27: adds the contributions of every piece of `s` to `value`.
-fn add_segment(value: &mut RasterValue, s: &Segment) {
+/// Returns the number of pieces (R25), those with ya = yb included; a
+/// horizontal segment has none.
+fn add_segment(value: &mut RasterValue, s: &Segment) -> u64 {
     // R23: a horizontal segment contributes nothing.
     if s.y0 == s.y1 {
-        return;
+        return 0;
     }
     let points = piece_points(s);
     // R25: pieces q_k → q_{k+1}; R27: the segment's contribution is their
@@ -179,19 +181,28 @@ fn add_segment(value: &mut RasterValue, s: &Segment) {
             value.add(i, j, cover, area);
         }
     }
+    (points.len() - 1) as u64
 }
 
 fn to_i32(v: i64) -> i32 {
     i32::try_from(v).expect("pixel index within R7 fits in i32")
 }
 
-/// R29: the raster value of a list of prepared segments.
-pub(crate) fn raster_value(segments: &[Segment]) -> RasterValue {
+/// R29: the raster value of a list of prepared segments, with the number
+/// of pieces (R25) over all segments, which `COUNTERS.md` counts.
+pub(crate) fn raster_value_and_pieces(segments: &[Segment]) -> (RasterValue, u64) {
     let mut value = RasterValue::new();
+    let mut pieces = 0;
     for s in segments {
-        add_segment(&mut value, s);
+        pieces += add_segment(&mut value, s);
     }
-    value
+    (value, pieces)
+}
+
+/// R29: the raster value of a list of prepared segments.
+#[cfg(test)]
+pub(crate) fn raster_value(segments: &[Segment]) -> RasterValue {
+    raster_value_and_pieces(segments).0
 }
 
 #[cfg(test)]
