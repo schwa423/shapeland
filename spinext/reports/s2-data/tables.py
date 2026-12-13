@@ -39,6 +39,15 @@ STATIC = "static_3840x2160"
 GRANS = ["glyph", "line", "paragraph"]
 TILES = [4, 8, 16]
 CLASSES = ["aligned2", "aligned1", "aligned0"]
+MOTION = ["rest", "moved_window", "moved_inside", "new"]
+MOTION_FIELDS = [
+    "instances_damage",
+    "keys_damage",
+    "entries_read",
+    "blends",
+    "source_reads",
+    "source_entries_read",
+]
 
 
 def load(name):
@@ -157,6 +166,9 @@ def check_inputs():
             assert r[f"{p}_sorted_damage"] == r[f"{p}_keys_damage"]
         assert sum(r[f"d_keys_damage_{c}"] for c in CLASSES) == r["d_keys_damage"]
         assert sum(r[f"d_source_reads_{c}"] for c in CLASSES) == r["d_source_reads"]
+        for f in MOTION_FIELDS:
+            assert sum(r[f"d_{f}_{c}"] for c in MOTION) == r[f"d_{f}"], (f, r["frame"])
+        assert sum(r[f"instances_{c}"] for c in MOTION) == r["instances"]
 
 
 # --------------------------------------------------------------- sections
@@ -276,6 +288,14 @@ def section1():
             f"keys_damage {big['d_keys_damage']}; mean keys_damage of the other "
             f"28 steps {f1(mean(rest, 'd_keys_damage'))}"
         )
+        note(
+            f"typing {g}: frame {big['frame']} classes (instances): rest "
+            f"{big['instances_rest']}, moved_window {big['instances_moved_window']}, "
+            f"moved_inside {big['instances_moved_inside']}, new {big['instances_new']}; "
+            f"added {big['added']}, new_fill_content {big['new_fill_content']}; "
+            f"moved_tile at T = 8 {frames('typing', g, 8)[big['frame']]['moved_tile']}, "
+            f"at T = 16 {frames('typing', g, 16)[big['frame']]['moved_tile']}"
+        )
 
 
 def section1_static_geometry():
@@ -289,6 +309,93 @@ def section1_static_geometry():
             f"new_fill_fractional {total(s, 'new_fill_fractional')}, restyled "
             f"{total(s, 'restyled')}, keys_damage {total(s, 'd_keys_damage')}"
         )
+
+
+def moved_only_reads(rows):
+    """Reads under "translate only what moved this step": one read per key
+    of rest and new instances, source reads for moved instances."""
+    return (
+        total(rows, "d_keys_damage_rest")
+        + total(rows, "d_keys_damage_new")
+        + total(rows, "d_source_reads_moved_window")
+        + total(rows, "d_source_reads_moved_inside")
+    )
+
+
+def moved_only_entries(rows):
+    """Entries read under the same model."""
+    return (
+        total(rows, "d_entries_read_rest")
+        + total(rows, "d_entries_read_new")
+        + total(rows, "d_source_entries_read_moved_window")
+        + total(rows, "d_source_entries_read_moved_inside")
+    )
+
+
+def section1_motion():
+    print()
+    print("# 1g. Damaged work by motion class, steps 1 to 29")
+    rows = []
+    for rec in RECORDINGS:
+        for g in GRANS:
+            s = steps(rec, g, 8)
+            kd = total(s, "d_keys_damage")
+            rows.append(
+                [
+                    rec,
+                    g,
+                    kd,
+                    f"{ratio(total(s, 'd_keys_damage_rest'), kd):.3f}",
+                    f"{ratio(total(s, 'd_blends_rest'), total(s, 'd_blends')):.3f}",
+                    f"{ratio(total(s, 'd_entries_read_rest'), total(s, 'd_entries_read')):.3f}",
+                    f"{ratio(total(s, 'd_keys_damage_moved_window') + total(s, 'd_keys_damage_moved_inside'), kd):.3f}",
+                    f"{ratio(total(s, 'd_keys_damage_new'), kd):.3f}",
+                ]
+            )
+    table(
+        "1g. T = 8: keys_damage summed, and the share on rest instances of keys, "
+        "blends and entries_read; share of keys on moved and on new instances",
+        ["recording", "gran", "keys_damage", "rest keys", "rest blends",
+         "rest entries", "moved keys", "new keys"],
+        rows,
+    )
+    rows = []
+    for rec in RECORDINGS:
+        for g in GRANS:
+            row = [rec, g]
+            for t in TILES:
+                s = steps(rec, g, t)
+                row.append(
+                    f"{ratio(total(s, 'd_keys_damage_rest'), total(s, 'd_keys_damage')):.3f}"
+                )
+            rows.append(row)
+    table(
+        "1h. Share of keys_damage on rest instances by T",
+        ["recording", "gran", "T4", "T8", "T16"],
+        rows,
+    )
+    rows = []
+    for t in TILES:
+        for g in GRANS:
+            s = [r for rec in RECORDINGS for r in steps(rec, g, t)]
+            mov = [r for rec in RECORDINGS if rec not in ("idle", "fade", "highlight")
+                   for r in steps(rec, g, t)]
+            rows.append(
+                [
+                    t,
+                    g,
+                    f"{ratio(total(s, 'd_keys_damage_rest'), total(s, 'd_keys_damage')):.3f}",
+                    f"{ratio(total(mov, 'd_keys_damage_rest'), total(mov, 'd_keys_damage')):.3f}",
+                    f"{ratio(total(mov, 'd_blends_rest'), total(mov, 'd_blends')):.3f}",
+                ]
+            )
+    table(
+        "1i. Rest share of keys_damage pooled over the nine recordings, and over the "
+        "six with moving or new content (typing, scroll, scroll_eased, "
+        "scroll_fractional, drag, mixed), with that six's rest share of blends",
+        ["T", "gran", "rest keys, nine", "rest keys, six", "rest blends, six"],
+        rows,
+    )
 
 
 def section2():
@@ -502,6 +609,94 @@ def section3():
         if r["d_source_reads_aligned1"] > 2 * r["d_keys_damage_aligned1"]
     )
     note(f"3e. steps with aligned1 source_reads > 2 * aligned1 keys_damage: {over1}")
+
+
+def section3_models():
+    print()
+    print("# 3f. Two models of render-time translation, steps 1 to 29")
+    rows = []
+    for rec in RECORDINGS:
+        for g in GRANS:
+            s = steps(rec, g, 8)
+            kd = total(s, "d_keys_damage")
+            kw = total(s, "d_keys_damage_moved_window")
+            ki = total(s, "d_keys_damage_moved_inside")
+            rows.append(
+                [
+                    rec,
+                    g,
+                    f"{ratio(total(s, 'd_source_reads'), kd):.3f}",
+                    f"{ratio(moved_only_reads(s), kd):.3f}",
+                    f"{ratio(kw, kd):.3f}",
+                    f2(ratio(total(s, "d_source_reads_moved_window"), kw)) if kw else "-",
+                    f"{ratio(ki, kd):.3f}",
+                    f2(ratio(total(s, "d_source_reads_moved_inside"), ki)) if ki else "-",
+                ]
+            )
+    table(
+        "3f. T = 8, reads per damaged key: translate everything (all) and translate "
+        "only what moved this step (moved-only); share of keys and source reads per "
+        "key for moved_window and moved_inside instances",
+        ["recording", "gran", "all", "moved-only", "window keys", "window reads/key",
+         "inside keys", "inside reads/key"],
+        rows,
+    )
+    rows = []
+    for rec in RECORDINGS:
+        for g in GRANS:
+            row = [rec, g]
+            for t in TILES:
+                row.append(f"{ratio(moved_only_reads(steps(rec, g, t)), total(steps(rec, g, t), 'd_keys_damage')):.3f}")
+            rows.append(row)
+    table(
+        "3g. Moved-only reads per damaged key by T",
+        ["recording", "gran", "T4", "T8", "T16"],
+        rows,
+    )
+    rows = []
+    for t in TILES:
+        for g in GRANS:
+            s = [r for rec in RECORDINGS for r in steps(rec, g, t)]
+            kd = total(s, "d_keys_damage")
+            er = total(s, "d_entries_read")
+            rows.append(
+                [
+                    t,
+                    g,
+                    f"{ratio(total(s, 'd_source_reads'), kd):.3f}",
+                    f"{ratio(moved_only_reads(s), kd):.3f}",
+                    f"{ratio(total(s, 'd_source_entries_read'), er):.3f}",
+                    f"{ratio(moved_only_entries(s), er):.3f}",
+                ]
+            )
+    table(
+        "3h. Pooled over every step of the nine recordings: reads per damaged key "
+        "and entries read over entries_read, both models",
+        ["T", "gran", "reads all", "reads moved-only", "entries all",
+         "entries moved-only"],
+        rows,
+    )
+    rows = []
+    for t in TILES:
+        for c in ("moved_window", "moved_inside"):
+            s = [r for rec in RECORDINGS for g in GRANS for r in steps(rec, g, t)]
+            k = total(s, f"d_keys_damage_{c}")
+            rows.append(
+                [
+                    t,
+                    c,
+                    k,
+                    total(s, f"d_source_reads_{c}"),
+                    f2(ratio(total(s, f"d_source_reads_{c}"), k)),
+                    f2(ratio(total(s, f"d_source_entries_read_{c}"),
+                             total(s, f"d_entries_read_{c}"))),
+                ]
+            )
+    table(
+        "3i. Moved classes pooled over every granularity and step of the nine recordings",
+        ["T", "class", "keys_damage", "source_reads", "reads/key", "entries ratio"],
+        rows,
+    )
 
 
 def section4():
@@ -792,8 +987,10 @@ def main():
     print(f"# {len(FRAMES)} frame rows, {len(SUMMARY)} summary rows")
     section1()
     section1_static_geometry()
+    section1_motion()
     section2()
     section3()
+    section3_models()
     section4()
     section5()
     section6()

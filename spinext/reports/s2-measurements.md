@@ -17,9 +17,9 @@ Everything is a count; nothing here is a time.
 
 - Damage-only placement and sorting handles the same keys compositing reads; per damaged key, compositing does 50.9 to 54.6 blends and reads 2.43 to 2.63 entries (T = 8, pooled, by granularity).
 - Rebuilding the whole composition every step places 1.71 to 2.01 times the keys of damage-only placement in scroll, scroll_eased, scroll_fractional, drag, fade and mixed, whose damage is about a window's content, and 9.44 to 58.59 times in highlight and typing (T = 8).
-- In fade and highlight nothing moves and nothing is rasterized, yet damage-only placement re-places 824122 and 159140 keys over 29 steps (line, T = 8): the work a persistent key index (e) would skip.
-- Render-time translation as counted (rasters binned once in their own tiling) reads 3.50 to 3.88 source tiles per damaged key and 3.27 to 3.91 times the entries, pooled, at every T, because 94.0% to 96.6% of damaged keys at T = 8 and 16 belong to instances whose offsets are tile-aligned in neither axis, whether they move or not.
-- Without a cover prefix per raster tile, carry reads add 1.64 to 2.22 per damaged key for per-glyph text and 6.03 to 9.62 for per-line and per-paragraph.
+- Most damaged keys belong to instances at rest (same fill, same offset as the previous step), which a persistent key index (e) would not re-place: at T = 8, line, 0.881 in scroll, 0.713 in drag, 0.700 in mixed, 1.000 in fade and highlight. The moving content holds most of the entries, though: rest instances have 0.259 of entries read in scroll.
+- Render-time translation of every instance, binned once in its own tiling, reads 3.50 to 3.88 source tiles per damaged key (pooled), because nearly all keys come from instances whose offsets are not tile multiples. Translating only what moved this step, with everything else binned where it sits, reads 1.297 to 1.347 per damaged key at T = 8 (pooled) and 1.299 (scroll), 1.654 (drag) and 1.793 (mixed) for line; that model leaves the cost of re-binning a raster when it comes to rest unpriced.
+- Moved instances themselves read 3.11 (window moves) and 3.27 (moves inside a window) source tiles per key at T = 8; without a cover prefix per raster tile, carry reads add 1.64 to 2.22 per damaged key for per-glyph text and 6.03 to 9.62 for per-line and per-paragraph (translate-everything model).
 - Tile-multiple moves occur only where the generator's step is a multiple of T; these recordings say nothing for option (b) beyond that.
 - From T = 8 to 16 keys fall 3.15 to 3.52 times over the 1280 × 800 surface while entries read barely move (102976 to 103430, line); median keys per tile is 3 at every T.
 - Per-line text has 10.72 times fewer instances than per-glyph and nearly the same keys, renders byte-identically to per-paragraph, differs from per-glyph on at most 8 pixels per frame by at most 7 levels, and re-rasterizes its line on every keystroke (1166.9 segments per step).
@@ -32,7 +32,9 @@ T = 8, compositing does 50.9 (glyph), 54.6 (line) and 54.6 (paragraph)
 blends and reads 2.43, 2.62 and 2.63 entries per damaged key (1d).
 Rebuilding the whole composition places 1.71 to 2.01 times the keys of
 damage-only placement when a window's content is damaged, and more when
-the damage is small (1b).
+the damage is small (1b). Of the damaged keys, 0.681 to 1.000 belong to
+instances at rest in every recording and granularity at T = 8 (1g), so damage-only
+placement mostly re-places keys a persistent index would keep.
 
 T = 8 is used here: it is the middle of the three sizes measured and one
 of Spinel's per-target sizes (renderer note, section 1). Section 4 gives
@@ -91,11 +93,16 @@ What the ratios rest on:
   occlusion, and the 50.9 to 54.6 blends per key include hidden layers.
   That a span key usually blends all T² = 64 pixels of its tile is
   inferred, not counted.
-- Typing's means are dominated by one step. In frame 26 the document
-  content moves (1155 glyph instances, all by a multiple of 4 pixels),
-  damaging 251713 pixels; the other 28 steps average 53.2 damaged keys
-  for glyph, 633.8 for line and 1668.6 for paragraph (1e). Why the
-  content moved at that frame is not in the data.
+- Typing's means are dominated by one step. In frame 26, 1155 glyph
+  instances move inside the document window, by a multiple of 4 pixels
+  but not of 8 or 16, damaging 251713 pixels; the other 28 steps average
+  53.2 damaged keys for glyph, 633.8 for line and 1668.6 for paragraph
+  (1e). At line granularity the same step has 20 lines moved inside, 2
+  new (one added, one with a changed fill) and 1 removed. The reading
+  that fits: the typed paragraph wrapped onto one more line and the text
+  below it moved down one body line, 20 pixels in `multiapp.rs`, pushing
+  a line out of the window. The class columns are verified; the wrap and
+  the 20 pixels are inferred from them and the layout code.
 - Typing's damage depends on granularity (8850.0, 14133.5 and 25450.5
   pixels per step, 5c), because a step's damage is the bounds of the
   instances that changed and a replaced line or paragraph raster is
@@ -105,6 +112,41 @@ What the ratios rest on:
   moves content: `raster_keys` / `keys_damage` is 0.00 to 0.01 at T = 8
   outside idle and typing, and 0.06 (line) and 0.09 (paragraph) in
   typing (1c).
+
+What a persistent index would skip. Each instance of a step is in one
+class: `rest` (same fill and offset as the previous frame; colour,
+opacity or clip may differ), `moved_window`, `moved_inside` or `new`
+(s2-data README). Share of each step's damaged work on rest instances,
+T = 8, summed over steps 1 to 29 (1g; the glyph and paragraph rows are
+in the script's output):
+
+| recording | gran | keys_damage | rest keys | rest blends | rest entries | moved keys | new keys |
+|---|---|---|---|---|---|---|---|
+| typing | line | 41349 | 0.878 | 0.956 | 0.292 | 0.060 | 0.062 |
+| scroll | line | 758805 | 0.881 | 0.958 | 0.259 | 0.118 | 0.001 |
+| scroll | glyph | 825217 | 0.825 | 0.958 | 0.259 | 0.174 | 0.001 |
+| scroll_fractional | line | 751016 | 0.694 | 0.740 | 0.591 | 0.040 | 0.265 |
+| drag | line | 858766 | 0.713 | 0.753 | 0.322 | 0.287 | 0.000 |
+| drag | glyph | 924497 | 0.681 | 0.753 | 0.322 | 0.319 | 0.000 |
+| fade | line | 824122 | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 |
+| mixed | line | 769828 | 0.700 | 0.749 | 0.555 | 0.296 | 0.004 |
+
+By tile size (1h, 1i): pooled over typing, scroll, scroll_eased,
+scroll_fractional, drag and mixed, the rest share of damaged keys is
+0.796, 0.774 and 0.743 for line at T = 4, 8 and 16, and 0.787, 0.742
+and 0.658 for glyph. The rest share of blends in the same six stays
+between 0.828 and 0.837. The likely reason the key share falls with T,
+inferred and not counted, is that a moving instance's keys fall more
+slowly with T than the span keys of large resting fills.
+
+Two things the shares do not say. Rest keys are mostly span keys of
+large fills under the moving content, inferred from the low rest share
+of entries (in scroll, line, rest instances have 0.881 of the keys but
+0.259 of the entries), so what (e) skips may be cheap per key, and in
+scroll the moving text, which (e) still places, has most of the
+entries. And in typing and scroll_fractional the new keys (0.062 and
+0.265 of damaged keys, line) are re-rasterized content, which no index
+saves.
 
 ## 2. Where translations occur and how often they are aligned
 
@@ -167,12 +209,18 @@ recorded content.
 
 ## 3. What render-time translation would cost in tile reads
 
-Binned once in their own tiling, rasters read 3.50 to 3.88 source tiles
-per damaged key, pooled, and 3.27 to 3.91 times the entries; carry
-reads add 1.64 to 2.22 per key for glyph rasters and 6.03 to 9.62 for
-line and paragraph rasters. Coarser tiles do not reduce the ratio.
+Two models are counted. The first, translate everything, bins each
+raster once in its own tiling and translates every instance at every
+render; it reads 3.50 to 3.88 source tiles per damaged key, pooled, and
+3.27 to 3.91 times the entries, and coarser tiles do not reduce the
+ratio. The second, translate only what moved this step, bins every
+other instance at the shift where it sits (one read per key) and is
+the one a design would build; it reads 1.257 to 1.497 per damaged key
+pooled, and 1.093 to 1.793 per recording at T = 8 where something
+moves. Carry reads (first model only) add 1.64 to 2.22 per key for
+glyph rasters and 6.03 to 9.62 for line and paragraph rasters.
 
-Pooled over every step (3a):
+Translate everything, pooled over every step (3a):
 
 | T | gran | source_reads/keys | source_entries/entries | carry/keys | aligned1 reads/key | aligned0 reads/key |
 |---|---|---|---|---|---|---|
@@ -184,10 +232,51 @@ Pooled over every step (3a):
 | 16 | line | 3.88 | 3.91 | 6.78 | 1.93 | 3.96 |
 | 16 | paragraph | 3.82 | 3.91 | 6.03 | 1.92 | 3.89 |
 
-Instances aligned in both axes read exactly one source tile per key
-(3c), as the harness checks. Per recording at T = 8 (3b), fade reads
-3.63 (glyph) and 3.90 (line) source tiles per key with nothing moving:
-in this counting the cost falls on static content too.
+Translate only what moved: reads are the keys of rest and new
+instances plus the source reads of moved ones. T = 8, steps 1 to 29
+(3f; idle, fade and highlight read 1.000 per key, glyph and paragraph
+rows are in the script's output):
+
+| recording | gran | all | moved-only | window keys | window reads/key | inside keys | inside reads/key |
+|---|---|---|---|---|---|---|---|
+| typing | line | 3.958 | 1.159 | 0.000 | - | 0.060 | 3.65 |
+| scroll | glyph | 3.597 | 1.216 | 0.000 | - | 0.174 | 2.24 |
+| scroll | line | 3.898 | 1.299 | 0.000 | - | 0.118 | 3.52 |
+| scroll_eased | line | 3.885 | 1.284 | 0.000 | - | 0.117 | 3.42 |
+| scroll_fractional | line | 3.646 | 1.119 | 0.000 | - | 0.040 | 3.96 |
+| drag | glyph | 3.506 | 1.582 | 0.319 | 2.82 | 0.000 | - |
+| drag | line | 3.736 | 1.654 | 0.287 | 3.28 | 0.000 | - |
+| mixed | line | 3.672 | 1.793 | 0.000 | - | 0.296 | 3.68 |
+
+"Window keys" and "inside keys" are shares of `keys_damage`. Both
+models pooled (3h):
+
+| T | gran | reads all | reads moved-only | entries all | entries moved-only |
+|---|---|---|---|---|---|
+| 4 | glyph | 3.496 | 1.257 | 3.265 | 2.072 |
+| 4 | line | 3.560 | 1.271 | 3.530 | 2.196 |
+| 8 | glyph | 3.544 | 1.297 | 3.676 | 2.254 |
+| 8 | line | 3.786 | 1.347 | 3.816 | 2.312 |
+| 16 | glyph | 3.503 | 1.497 | 3.826 | 2.324 |
+| 16 | line | 3.885 | 1.485 | 3.908 | 2.345 |
+
+Under translate everything, fade reads 3.63 (glyph) and 3.90 (line)
+source tiles per key with nothing moving (3b); under moved-only it
+reads 1.000. Moved-only reads rise with T (scroll line 1.184, 1.299
+and 1.537 at T = 4, 8 and 16; drag line 1.477, 1.654 and 1.862; 3g),
+since the moving content's share of keys rises with T (1h). Moved
+instances themselves read, pooled (3i), 2.72, 3.11 and 3.46 source
+tiles per key for window moves and 3.37, 3.27 and 3.53 for moves inside
+a window at T = 4, 8 and 16. Entries stay amplified under moved-only
+(2.072 to 2.345 times, 3h) because the moving text holds most entries
+and every entry of a source tile is read; that link is inferred from
+1g's entry shares.
+
+The moved-only model takes re-binning as free: when an instance comes
+to rest, its raster must be binned at its new shift before it can be
+read once per key, and the counters do not price that, nor how often
+it happens. Instances aligned in both axes read exactly one source tile
+per key in either model (3c), as the harness checks.
 
 Three points about the definitions, checked against COUNTERS.md:
 
@@ -349,13 +438,17 @@ glyph cache grows with distinct glyphs, not with text.
 - Rasters are kept until the last frame that uses them, which no real
   cache can know; with eviction, scrolling back and fractional phases
   would rasterize more than 1a shows.
-- Columns that would have answered more and are missing:
-  `keys_damage` split by whether the instance changed since the last
-  frame (what (e) saves inside the damage); `source_reads` for moved
-  instances only, or with rasters re-binned at their current shift
-  (what (d) costs if static content is binned where it sits);
-  `carry_reads` by alignment class; per-frame `keys_per_tile`
-  histograms (only summary sums exist); keys per group or sub-scene.
+- The moved-only model of section 3 assumes re-binning a raster at its
+  new shift when it comes to rest is free; the counters price neither
+  that work nor how often it happens. It also takes "moved this step"
+  as the trigger, so content moving every step (scroll, drag) is
+  translated every step and never re-binned within these recordings.
+- The motion classes compare each step with the previous frame only;
+  the classes do not price building or updating a persistent index.
+- Still missing: `carry_reads` by alignment class or motion class
+  (carry reads are known only for the translate-everything model), and
+  keys per group or sub-scene. Per-frame `keys_per_tile` histograms now
+  exist in `frames.tsv`; section 4 still uses the summed ones.
 
 ## 8. What this suggests for S4 (inference)
 
@@ -375,26 +468,37 @@ tile-multiple moves appear only where the generator chose a step that is
 a multiple of T (2a). Settled by recorded scroll and drag traces, or a
 toolkit that snaps scroll steps to T.
 
-Option (d), render-time translation. As counted it costs 3.50 to 3.88
-tile reads per damaged key and 3.27 to 3.91 times the entries, at every
-T, mostly on content that does not move (2c, 3a, 3b). That argues
-against binning once and translating every frame, and for binning a
-raster at the shift where it sits and translating only while it moves;
-the counters do not measure that variant. Carry reads of 6.03 to 9.62
-per key for line and paragraph rasters argue for a stored cover prefix
-per raster tile if (d) is built. Settled by counting the moved-only variant and timing a
-4-source-tile composite against a 1-tile one.
+Option (d), render-time translation. Translating everything costs
+3.50 to 3.88 tile reads per damaged key, mostly on content that does
+not move (3a, 3b), so a design would not do that. Translating only what
+moved this step costs 1.093 to 1.793 reads per damaged key at T = 8 in
+the recordings where something moves (3f), and 1.000 elsewhere; the
+moved instances themselves read 3.11 to 3.27 tiles per key and their
+entries stay amplified (3h, 3i). Supported: (d) as a path for content
+in motion, against re-placing and re-sorting its keys each step. Not
+shown: the price of re-binning when content comes to rest, carry reads
+under this model (6.03 to 9.62 per key for line and paragraph rasters
+under the first model argue for a stored cover prefix per raster tile),
+and any time. Settled by counting re-bins per recording, adding carry
+reads by motion class, and timing a 4-source-tile composite against a
+1-tile one.
 
-Option (e), a persistent key index per sub-scene. Supported where damage
-is large and the geometry under it is unchanged: fade and highlight
-re-place 824122 and 159140 keys over 29 steps with nothing moved (1f),
-and scrolling damages a window whose background and siblings do not
-move. Not shown: how many damaged keys belong to unchanged instances in
-the moving recordings (missing column), the group logic it needs (depth
-1 only), and its per-frame cost, O(instances × damaged tiles), which
-with per-glyph text is 1841.9 damaged instances per scroll step against
-115.8 per line (5c). Settled by the missing column and by recordings
-with nested views.
+Option (e), a persistent key index per sub-scene. Supported: 0.681 to
+1.000 of damaged keys at T = 8 belong to instances at rest in every
+recording and granularity (1g), and
+0.774 pooled over the six recordings with moving or new content (line,
+1i), so damage-only placement mostly re-places keys an index would
+keep; fade and highlight re-place 824122 and 159140 keys over 29 steps
+with nothing moved (1f). Two qualifications: the rest keys are mostly
+span keys of large fills, with few entries (scroll: 0.881 of keys,
+0.259 of entries), so what (e) skips may be cheap per key; and its own
+per-frame cost, O(instances × damaged tiles), is 1841.9 damaged
+instances per scroll step per glyph against 115.8 per line (5c).
+Combined with moved-only (d), moving content would need no placement
+at all. Not shown: group logic (depth 1 only), the cost of maintaining
+the index, and times. Settled by timing placement and sort per key
+against the index's per-instance stitch, and by recordings with nested
+views.
 
 Tile size. T = 8 is a defensible start: at 1280 × 800, T = 4 has 3.57
 to 3.72 times its keys for little change in entries (4a, 4c), and
