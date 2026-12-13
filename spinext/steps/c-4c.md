@@ -114,3 +114,16 @@ other corpus files that would load; the new golden names and which is
 imaged; a mutation of your own for each new group of tests and the
 test that caught it; test counts; anything you stopped on or could
 not verify.
+
+## One more item, found when c-4b was checked
+
+6. **A test gap in c-4b's generator tests.** With `new_group` never
+   giving a clip (`choices.options.clips && false`), every test in
+   `tests/generate.rs` still passes: windows and the empty clipped
+   subgroups supply every category that
+   `clipped_scenes_are_seeded_valid_and_varied` counts. Add an
+   assertion that fails under that mutation, for example that over the
+   300 seeds the share of groups made by `new_group` that carry a clip
+   lies in a stated range around the half its doc comment promises,
+   or a count of clipped groups that hold instances and are not
+   windows. Show the mutation failing and restore it.
