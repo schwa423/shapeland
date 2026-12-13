@@ -215,8 +215,10 @@ the work.
 
 ### How the work is run
 
-- **Its own branch and worktree.** Branch `spinext-sort`, from the tag
-  `spinext-s0`, in `.claude/worktrees/spinext-sort`, so the main run's
+- **Its own branch and worktree.** Branch `spinext-sort`, from `spinext`
+  at the commit that approves this doc or later (the tag `spinext-s0`
+  predates this doc, its research notes' last updates and the lint
+  fixes Rust 1.100 needs), in `.claude/worktrees/spinext-sort`, so the main run's
   file checks are not disturbed. It merges into `spinext` after its
   review, at a milestone boundary of the main run.
 - **Same method as design/003:** one builder subagent per step, on
