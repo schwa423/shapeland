@@ -36,7 +36,7 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s1-3 | `cpu` rasterization and raster values from SPEC alone; checks 2 to 7 pass | opus | done | `a0dece2` |
 | s1-4 | `cpu` groups, the rest of compositing and damage; the whole suite passes with the corpus required | opus | done | `1c5a774`, `67be85a` |
 | s1-4b | converter fixes D and B in the test kit's `corpus.rs` (Josh approved) | opus | done | `4e23d1d` |
-| s1-5 | freeze goldens from `cpu`; first timing table | opus | todo | |
+| s1-5 | freeze goldens from `cpu`; first timing table | opus | building | |
 
 ## Planned steps (provisional)
 
