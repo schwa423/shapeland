@@ -197,9 +197,20 @@ recorded on each ledger item's `Decision:` line:
 
 Fixes are steps like any other. After them the checks run again and a
 second panel (LS, TE, control) reviews the fix range. A milestone is
-complete when a round produces no new settled A or B item, its report
-is written to `spinext/reports/sN.md`, and the commit is tagged
-`spinext-sN`. After three rounds without reaching that, the run stops.
+complete when a round produces no new settled A or B item that calls
+for another round, its report is written to `spinext/reports/sN.md`,
+and the commit is tagged `spinext-sN`. After three rounds without
+reaching that, the run stops.
+
+From the second round on, one kind of B item does not call for another
+round: a gap in a test that one of this milestone's own fix steps
+added. Such an item is fixed in a step, and the main session checks the
+fix itself by making the mutation the item names and seeing the new
+test fail. The same step may fix that round's nits and take the
+recommended default of its `needs decision` items, under the rules
+above. Settled A items, and B items about tests or code that predate
+the fix steps, still call for a round. The milestone report names any
+fix step that no panel reviewed.
 Josh can override any recorded decision later; the ledger keeps every
 item.
 
@@ -306,3 +317,10 @@ reasoning is in the renderer note's section 6. In summary:
   paragraph "Fixtures from the prototype" under "How the work is run".
 - **2026-12-12, S2 report (ledger items E5 and E6).** The S2 report
   compares text granularities and measures with Noto Sans.
+- **2026-12-12, review rounds (S0 review, rounds 3 and 4).** S0's
+  rounds produced 7, 10, 5 and 4 new test items, and all of round 4's
+  were gaps in tests that the previous fix step had added: each fix
+  step gave the next round new tests to probe. "Milestone review" now
+  says that such an item is fixed and checked by mutation without a
+  further round. S0 itself closed this way after its fourth round, on
+  Josh's decision.
