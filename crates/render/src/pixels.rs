@@ -104,7 +104,7 @@ impl Pixels {
             return self.clone();
         }
         let mut data = self.data.clone();
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         Pixels {
@@ -207,7 +207,7 @@ pub fn write_png(path: &Path, pixels: &Pixels) -> std::io::Result<()> {
     let mut rgba;
     let data = if pixels.bgra {
         rgba = pixels.data.clone();
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         &rgba
