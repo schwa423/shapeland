@@ -814,7 +814,7 @@ Not verified or not found:
    - For: it removes the progress dependence that made look-back
      unacceptable, using only relaxed 32-bit atomics (load, add, max),
      which M1 has. For Spinel-like keys (P = 5) it cuts modelled traffic
-     from 120 to about 88 to 93 bytes per key (24% to 27%); for P = 8,
+     from 120 to about 88 to 93 bytes per key (22% to 27%); for P = 8,
      from 192 to about 136 to 144. On an M1 Max its scan reached 98.4% of
      memcpy and 1.43× reduce-then-scan. Its loops are bounded by
      construction (spin count, and a walk no longer than the tile index),

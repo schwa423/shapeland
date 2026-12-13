@@ -56,9 +56,9 @@ Three findings shape the design:
 ## Non-goals
 
 - **Tuning.** The first version aims at correct and measured. A second
-  version with faster in-block ranking and look-back with a fallback is
-  planned ("Second version"), and is built only if the measurements
-  call for it and Josh agrees.
+  version is planned in two steps ("Second version"): faster in-block
+  ranking, then look-back with a fallback. Each is built only if the
+  measurements call for it and Josh agrees.
 - **32-bit keys, separate payload buffers, descending order.** A 64-bit
   key sorted on its top bits carries its payload in its low bits.
 - **Wiring into Spinext.** That is S4, after the re-evaluation that
@@ -152,15 +152,17 @@ parameter.
 
 ### Second version
 
-Planned, and not part of the first build. It replaces the count and
-scan dispatches of each pass, and it is one change because both of its
-parts restructure the scatter kernel around a block owned by a whole
-threadgroup:
+Planned, and not part of the first build. It is two steps, in this
+order, each measured before the next, as the survey recommends. Both
+restructure the scatter kernel around a block owned by a whole
+threadgroup, so the first prepares the ground for the second:
 
 - **In-block ranking by the threadgroup.** The block's keys are ranked
   across the threadgroup's threads, as in the published designs,
-  instead of by one thread in sequence.
-- **Look-back with Decoupled Fallback.** Every pass's histogram is
+  instead of by one thread in sequence. Count and scan stay as they
+  are.
+- **Look-back with Decoupled Fallback,** replacing the count and scan
+  dispatches of each pass. Every pass's histogram is
   built in one read before the first pass. In the scatter, a block
   posts its 256 digit counts and reads the running totals of the blocks
   before it. If an earlier block has not posted after a fixed number of
@@ -170,20 +172,23 @@ threadgroup:
   threadgroup being scheduled. It needs only 32-bit atomic load, add
   and max, which the M1 has.
 
-It moves about 88 to 93 bytes per key at 5 passes, against 120.
+The second step moves about 88 to 93 bytes per key at 5 passes,
+against 120.
 
-It is built only when all of these hold:
+Each step is built only when these hold:
 
-1. The first version's table (sort-4) shows the count pass costs a
-   share of the time close to its share of the memory traffic. If the
-   first version is limited by ranking work, the ranking part may be
-   proposed alone.
+1. The measurements call for it. For the ranking step, the first
+   version's table (sort-4) shows the sort well below the scatter
+   bound. For the look-back step, the table after the ranking step
+   shows the count pass costs a share of the time close to its share
+   of the memory traffic.
 2. Josh agrees, having seen the table.
-3. Its brief carries the tests below, and the first version stays in
-   the crate, selectable, as the fallback if the second misbehaves.
+3. The earlier version stays in the crate, selectable, to compare
+   against and to fall back to.
 
-Tests it must pass on the M1, each under the child-process timeout and
-each compared with the oracle byte for byte:
+The ranking step passes the first version's suite unchanged. The
+look-back step must also pass these on the M1, each under the
+child-process timeout and each compared with the oracle byte for byte:
 
 - **Forced fallback:** the re-read limit set to zero, so every
   look-back that meets an unposted block recomputes it.
@@ -334,5 +339,6 @@ and are the ones most worth a second look:
 
 1. Builders read no implementation at all, only the notes.
 2. The first version takes the 120-byte design, and look-back with
-   Decoupled Fallback waits for the second version and the measurements.
+   Decoupled Fallback is the last of the second version's two steps,
+   after the measurements.
 3. The count limit of 2²⁸ and the largest tested size of 2²⁴.
