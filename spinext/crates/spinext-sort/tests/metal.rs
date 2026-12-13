@@ -193,6 +193,31 @@ fn scatter_matches_model() {
 }
 
 #[test]
+fn setup_one_count() {
+    run_in_child("setup_one_count", SMALL);
+}
+
+#[test]
+fn setup_matches_cpu() {
+    run_in_child("setup", KERNEL);
+}
+
+#[test]
+fn sort_indirect_few_keys() {
+    run_in_child("sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn sort_indirect_leaves_count_buffer_unchanged() {
+    run_in_child("count_buffer_unchanged", SMALL);
+}
+
+#[test]
+fn sort_indirect_reads_count_written_by_earlier_dispatch() {
+    run_in_child("count_from_earlier_dispatch", SMALL);
+}
+
+#[test]
 fn suite_passes_with_blocks_of_7() {
     run_in_child("suite_block_7", SUITE);
 }
@@ -206,10 +231,15 @@ fn suite_passes_with_blocks_of_1024() {
 mod gpu {
     use super::{NO_DEVICE, PASSED};
     use objc2::rc::{Retained, autoreleasepool};
-    use objc2_metal::{MTLCommandQueue, MTLDevice};
+    use objc2_foundation::NSString;
+    use objc2_metal::{
+        MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder, MTLDevice,
+        MTLLibrary, MTLSize,
+    };
     use spinext_sort::metal::{
-        CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, SuiteSorter,
-        commit_and_wait, read_shared, shared_buffer,
+        Buffer, CONTROL_BLOCK_GROUPS, CONTROL_CHUNK_GROUPS, CONTROL_WORDS, CommandQueue, Device,
+        MTLCreateSystemDefaultDevice, MetalSorter, SCAN_CHUNK, SuiteSorter, commit_and_wait,
+        read_shared, shared_buffer,
     };
     use spinext_sort::model::{self, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
@@ -266,6 +296,26 @@ mod gpu {
             "scan" => kernel_case(&gpu, Kernel::Scan, &CONFIGS),
             "scatter" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS),
             "sort_few_keys" => sort_few_keys(&gpu),
+            "setup_one_count" => setup_case(&gpu, &[(8, 64)], &[5]),
+            "setup" => {
+                for (block_size, maximum) in [(7, 7 * 600 + 3), (1024, suite::LARGE_SIZE)] {
+                    let reads = [
+                        0,
+                        1,
+                        block_size - 1,
+                        block_size,
+                        block_size + 1,
+                        maximum,
+                        maximum + 1,
+                        u32::MAX as usize,
+                    ]
+                    .map(|n| u32::try_from(n).unwrap());
+                    setup_case(&gpu, &[(block_size, maximum)], &reads);
+                }
+            }
+            "sort_indirect_few_keys" => sort_indirect_few_keys(&gpu),
+            "count_buffer_unchanged" => count_buffer_unchanged(&gpu),
+            "count_from_earlier_dispatch" => count_from_earlier_dispatch(&gpu),
             "suite_block_7" => suite_case(&gpu, 7),
             "suite_block_1024" => suite_case(&gpu, 1024),
             other => panic!("unknown GPU case {other}"),
@@ -406,31 +456,320 @@ mod gpu {
         }
     }
 
-    /// The suite on the Metal sorter: every direct check passes, and the
-    /// only skips are the indirect cases and sizes above the maximum.
+    /// The suite on the Metal sorter: every check passes, indirect ones
+    /// included, and the only skips are sizes above the maximum.
     fn suite_case(gpu: &Gpu, block_size: usize) {
         let mut sorter =
             SuiteSorter::new(gpu.device.clone(), block_size, suite::LARGE_SIZE).expect("a sorter");
+        assert!(sorter.has_indirect());
         let report = suite::run(&mut sorter);
         println!("block size {block_size}: {report}");
         assert!(report.passed(), "block size {block_size}:\n{report}");
-        assert!(
-            report
-                .skipped
-                .get(&SkipReason::NoIndirectForm)
-                .is_some_and(|&n| n > 0),
-            "{report}"
-        );
         for reason in report.skipped.keys() {
             assert!(
-                matches!(
-                    reason,
-                    SkipReason::NoIndirectForm | SkipReason::AboveMaximum { .. }
-                ),
+                matches!(reason, SkipReason::AboveMaximum { .. }),
                 "unexpected skip {reason}\n{report}"
             );
         }
         assert!(report.cases_run > 400, "{report}");
-        assert!(!sorter.has_indirect());
+    }
+
+    /// A count buffer of eight words, each different, with `read` at word
+    /// `COUNT_WORD`, so that reading the wrong word shows.
+    const COUNT_WORD: usize = 5;
+
+    fn count_words(read: u32) -> Vec<u32> {
+        (0..8u32)
+            .map(|w| {
+                if w as usize == COUNT_WORD {
+                    read
+                } else {
+                    read.wrapping_add(7 * w + 3)
+                }
+            })
+            .collect()
+    }
+
+    fn as_bytes(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    fn read_words(buffer: &Buffer, n: usize) -> Vec<u32> {
+        let mut words = vec![0u32; n];
+        // SAFETY: every caller passes a buffer made by `shared_buffer`
+        // whose command buffers have completed.
+        unsafe { read_shared(buffer, &mut words) };
+        words
+    }
+
+    /// What the setup kernel writes, computed on the CPU from the
+    /// description in design/004 and `MetalSorter::encode_setup`.
+    fn expected_control(read: u32, max_count: usize, block_size: usize, width: usize) -> Vec<u32> {
+        let n = (read as usize).min(max_count);
+        let blocks = n.div_ceil(block_size);
+        let chunks = blocks.div_ceil(SCAN_CHUNK);
+        let mut words = vec![0u32; CONTROL_WORDS];
+        words[0] = n as u32;
+        words[1] = block_size as u32;
+        words[2] = blocks as u32;
+        words[3] = chunks as u32;
+        for (first, threads) in [
+            (CONTROL_BLOCK_GROUPS, blocks),
+            (CONTROL_CHUNK_GROUPS, chunks * RADIX),
+        ] {
+            words[first] = threads.div_ceil(width).max(1) as u32;
+            words[first + 1] = 1;
+            words[first + 2] = 1;
+        }
+        words
+    }
+
+    /// Runs the setup kernel alone for each (block size, maximum) and
+    /// count read, with the count at a nonzero offset, and compares the
+    /// control words, and the untouched words after them, with the CPU's.
+    fn setup_case(gpu: &Gpu, configs: &[(usize, usize)], reads: &[u32]) {
+        for &(block_size, maximum) in configs {
+            let sorter = MetalSorter::new(&gpu.device, block_size, maximum).expect("a sorter");
+            for &read in reads {
+                autoreleasepool(|_| {
+                    let what = format!("block size {block_size}, maximum {maximum}, read {read}");
+                    let source = count_words(read);
+                    let count_buffer = shared_buffer(&gpu.device, &source);
+                    let control = vec![UNTOUCHED; CONTROL_WORDS + 4];
+                    let control_buffer = shared_buffer(&gpu.device, &control);
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    sorter.encode_setup(
+                        &command_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        maximum,
+                        &control_buffer,
+                    );
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{what}: {e}");
+                    }
+                    let mut expected =
+                        expected_control(read, maximum, block_size, sorter.group_width());
+                    expected.extend([UNTOUCHED; 4]);
+                    assert_eq!(
+                        read_words(&control_buffer, control.len()),
+                        expected,
+                        "{what}"
+                    );
+                    assert_eq!(read_words(&count_buffer, source.len()), source, "{what}");
+                });
+            }
+        }
+    }
+
+    /// Key buffers for an indirect sort of up to `max_count` keys, with
+    /// guards after them, and the expected result for `read`.
+    struct IndirectKeys {
+        a: Vec<u64>,
+        b: Vec<u64>,
+        expected: Vec<u64>,
+        count: usize,
+    }
+
+    fn indirect_keys(max_count: usize, read: u32, lo: u32, seed: u64) -> IndirectKeys {
+        let a = random_keys(max_count + GUARDS, seed);
+        let b = random_keys(max_count + GUARDS, !seed);
+        let count = (read as usize).min(max_count);
+        let mut expected = a[..count].to_vec();
+        sort_reference(&mut expected, lo);
+        IndirectKeys {
+            a,
+            b,
+            expected,
+            count,
+        }
+    }
+
+    /// Checks the result of an indirect sort: the sorted keys in the
+    /// result buffer, and everything from the clamped count on in both
+    /// buffers unchanged.
+    fn check_indirect_result(
+        what: &str,
+        keys: &IndirectKeys,
+        lo: u32,
+        result: ResultBuffer,
+        a_buffer: &Buffer,
+        b_buffer: &Buffer,
+    ) {
+        let read_keys = |buffer: &Buffer| {
+            let mut out = vec![0u64; keys.a.len()];
+            // SAFETY: made by `shared_buffer`; its command buffer completed.
+            unsafe { read_shared(buffer, &mut out) };
+            out
+        };
+        let (a, b) = (read_keys(a_buffer), read_keys(b_buffer));
+        assert_eq!(
+            result,
+            SortedBits::new(lo).unwrap().result_buffer(),
+            "{what}"
+        );
+        let out = match result {
+            ResultBuffer::A => &a,
+            ResultBuffer::B => &b,
+        };
+        let count = keys.count;
+        assert_eq!(&out[..count], &keys.expected[..], "{what}");
+        assert_eq!(&a[count..], &keys.a[count..], "{what}: A after the count");
+        assert_eq!(&b[count..], &keys.b[count..], "{what}: B after the count");
+        if count == 0 {
+            assert_eq!(a, keys.a, "{what}: A");
+            assert_eq!(b, keys.b, "{what}: B");
+        }
+    }
+
+    /// Indirect sorts of a few keys on one sorter, the count read at a
+    /// nonzero offset: zero, a few, the caller's maximum and above it.
+    fn sort_indirect_few_keys(gpu: &Gpu) {
+        let sorter = MetalSorter::new(&gpu.device, 8, 64).expect("a sorter");
+        for (max_count, read, lo) in [
+            (5, 5, 0),
+            (64, 0, 0),
+            (64, 20, 28),
+            (64, 64, 63),
+            (40, 41, 1),
+            (64, u32::MAX, 56),
+            (17, 9, 8),
+        ] {
+            autoreleasepool(|_| {
+                let what = format!("maximum {max_count}, read {read}, lo {lo}");
+                let seed = 0x696e_6469 ^ ((read as u64) << 16) ^ lo as u64;
+                let keys = indirect_keys(max_count, read, lo, seed);
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let count_buffer = shared_buffer(&gpu.device, &count_words(read));
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = sorter
+                    .sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        max_count,
+                        lo,
+                    )
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                check_indirect_result(&what, &keys, lo, result, &a_buffer, &b_buffer);
+            });
+        }
+    }
+
+    /// Indirect sorts, with the count zero, ordinary and above the
+    /// maximum, leave every byte of the count buffer as it was.
+    fn count_buffer_unchanged(gpu: &Gpu) {
+        let max_count = 300;
+        let sorter = MetalSorter::new(&gpu.device, 16, max_count).expect("a sorter");
+        for read in [0, 1, 150, 300, 301, u32::MAX] {
+            autoreleasepool(|_| {
+                let bytes = as_bytes(&count_words(read));
+                let count_buffer = shared_buffer(&gpu.device, &bytes);
+                let keys = indirect_keys(max_count, read, 28, read as u64);
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                sorter
+                    .sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        max_count,
+                        28,
+                    )
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("read {read}: {e}");
+                }
+                let mut after = vec![0u8; bytes.len()];
+                // SAFETY: made by `shared_buffer`; its command buffer
+                // completed.
+                unsafe { read_shared(&count_buffer, &mut after) };
+                assert_eq!(after, bytes, "read {read}: the count buffer changed");
+            });
+        }
+    }
+
+    /// The test's own kernel, which stores a count where the sort reads it.
+    const STORE_SOURCE: &str = "
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void store_count(device uint *words [[buffer(0)]],
+                                uint id [[thread_position_in_grid]]) {
+            if (id == 0) {
+                words[5] = 37u;
+            }
+        }
+    ";
+
+    /// The count the test's kernel stores.
+    const STORED: u32 = 37;
+
+    /// The count buffer holds one count when the sort is encoded; a
+    /// dispatch of the test's own, earlier in the same command buffer,
+    /// stores another; the sort must sort the stored number of keys.
+    fn count_from_earlier_dispatch(gpu: &Gpu) {
+        let max_count = 100;
+        let sorter = MetalSorter::new(&gpu.device, 8, max_count).expect("a sorter");
+        let library = gpu
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(STORE_SOURCE), None)
+            .expect("the test kernel compiles");
+        let function = library
+            .newFunctionWithName(&NSString::from_str("store_count"))
+            .expect("the test kernel");
+        let pipeline = gpu
+            .device
+            .newComputePipelineStateWithFunction_error(&function)
+            .expect("the test kernel's pipeline");
+        for initial in [0, 80, u32::MAX] {
+            autoreleasepool(|_| {
+                let what = format!("count {initial} at encoding, {STORED} stored");
+                let count_buffer = shared_buffer(&gpu.device, &count_words(initial));
+                let keys = indirect_keys(max_count, STORED, 0, 0x7374 ^ initial as u64);
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let encoder = command_buffer
+                    .computeCommandEncoder()
+                    .expect("a compute encoder");
+                encoder.setComputePipelineState(&pipeline);
+                // SAFETY: the command buffer retains the buffer until it
+                // completes; offset 0, index 0, and the kernel writes word
+                // 5 of its eight.
+                unsafe { encoder.setBuffer_offset_atIndex(Some(&count_buffer), 0, 0) };
+                let one = MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                };
+                encoder.dispatchThreadgroups_threadsPerThreadgroup(one, one);
+                encoder.endEncoding();
+                let result = sorter
+                    .sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        max_count,
+                        0,
+                    )
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                check_indirect_result(&what, &keys, 0, result, &a_buffer, &b_buffer);
+                assert_eq!(read_words(&count_buffer, 8)[COUNT_WORD], STORED, "{what}");
+            });
+        }
     }
 }
