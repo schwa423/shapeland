@@ -9,12 +9,12 @@
 //! the SPEC states: 255 or 0 at a pixel no edge enters (R35), and 128 at
 //! a pixel whose left or right half is covered (V = −1024, R32, as in
 //! examples 9.4 and 9.7).
-//!
-//! The tests are ignored until `cpu` implements group clips (step c-3).
+
+use std::collections::BTreeMap;
 
 use spinext_core::{
     Color, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
-    Segment, SurfaceSize, Target, TileSize,
+    Segment, SurfaceSize, Target, TileSize, in_written_set,
 };
 use spinext_cpu::CpuRenderer;
 
@@ -134,7 +134,6 @@ fn example_9_7(r: &mut CpuRenderer, opacity: u8, clipped: bool) -> Frame {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_7_clipped_group() {
     let mut r = CpuRenderer::new();
     let f = example_9_7(&mut r, 255, true);
@@ -149,7 +148,6 @@ fn r48_example_9_7_clipped_group() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_7_clipped_group_of_opacity_128() {
     let mut r = CpuRenderer::new();
     let f = example_9_7(&mut r, 128, true);
@@ -164,7 +162,6 @@ fn r48_example_9_7_clipped_group_of_opacity_128() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_p6_example_9_7_without_clip_is_passed_through() {
     // f = 255 at every pixel, so no pixel is isolated; isolating would
     // give (113, 49, 177, 255).
@@ -174,7 +171,6 @@ fn r48_p6_example_9_7_without_clip_is_passed_through() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_7_without_clip_of_opacity_128() {
     // f = 128 at every pixel: each is example 9.7's pixel 1.
     let mut r = CpuRenderer::new();
@@ -203,7 +199,6 @@ fn example_9_8(r: &mut CpuRenderer, clip_1: &PreparedFill, opacity_2: u8) -> Fra
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_8_nested_clips() {
     let mut r = CpuRenderer::new();
     let f = example_9_8(&mut r, &left_half(), 200);
@@ -211,7 +206,6 @@ fn r48_example_9_8_nested_clips() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_8_outer_clip_covering_the_pixel() {
     // Group 1's clip coverage is 255, so it is passed through; group 2
     // has opacity 255 and f_2 = 128.
@@ -221,7 +215,6 @@ fn r48_example_9_8_outer_clip_covering_the_pixel() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r48_example_9_9_coverage_at_a_clip_edge() {
     // Three pixels on white; group 1 (opacity 255) is clipped to the left
     // half of each. Red in it covers the same half of pixel 0 (erosion),
@@ -265,7 +258,6 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn p5_whole_pixel_rectangular_clip_equals_clip_rectangles() {
     // Surface 8 × 6. Group 1 is clipped by the rectangle [1, 5) × [1, 4)
     // in its raster's grid, placed at (1, 1): Q = [2, 6) × [2, 5). It
@@ -346,7 +338,6 @@ fn remove_group(f: &Frame, g: u32) -> Frame {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn p6_opaque_group_without_clip_is_no_group() {
     // Group 2 (opacity 255) sits inside isolated group 1 and around
     // isolated group 3; group 4 (opacity 255) is at the top level around
@@ -392,7 +383,6 @@ fn p6_opaque_group_without_clip_is_no_group() {
 }
 
 #[test]
-#[ignore = "c-3"]
 fn r46_clip_raster_also_used_by_an_instance() {
     // Example 9.7's clip raster, also drawn by an instance inside the
     // clipped group and by one at the root, gives the bytes that an
@@ -425,5 +415,312 @@ fn r46_clip_raster_also_used_by_an_instance() {
             reference,
             "{opacity}"
         );
+    }
+}
+
+/// A closed polygon through `points` (subpixels), under `rule`.
+fn polygon(points: &[(i32, i32)], rule: FillRule) -> PreparedFill {
+    let segments = (0..points.len())
+        .map(|n| {
+            let (x0, y0) = points[n];
+            let (x1, y1) = points[(n + 1) % points.len()];
+            Segment::new(x0, y0, x1, y1)
+        })
+        .collect();
+    PreparedFill { segments, rule }
+}
+
+/// [`rects`] under EvenOdd.
+fn even_odd(rs: &[[i32; 4]]) -> PreparedFill {
+    PreparedFill {
+        rule: FillRule::EvenOdd,
+        ..rects(rs)
+    }
+}
+
+/// A raster's value and fill rule, as R31 to R33 read them.
+struct Coverage {
+    /// Row j's nonzero (i, cover, area), ascending i.
+    rows: BTreeMap<i32, Vec<(i32, i64, i64)>>,
+    rule: FillRule,
+}
+
+impl Coverage {
+    fn of(r: &mut CpuRenderer, id: RasterId, rule: FillRule) -> Self {
+        let mut rows: BTreeMap<i32, Vec<(i32, i64, i64)>> = BTreeMap::new();
+        for (i, j, cover, area) in r.raster_value(id).unwrap().iter() {
+            rows.entry(j).or_default().push((i, cover, area));
+        }
+        Self { rows, rule }
+    }
+
+    /// R31 to R33: the coverage of raster pixel (i, j).
+    fn at(&self, i: i64, j: i64) -> u32 {
+        let Some(row) = i32::try_from(j).ok().and_then(|j| self.rows.get(&j)) else {
+            return 0;
+        };
+        let mut v = 0i64;
+        for &(i2, cover, area) in row {
+            let i2 = i64::from(i2);
+            if i2 <= i {
+                v += 64 * cover;
+            }
+            if i2 == i {
+                v -= area;
+            }
+        }
+        let v = match self.rule {
+            FillRule::NonZero => v.unsigned_abs().min(2048),
+            FillRule::EvenOdd => {
+                let m = v.unsigned_abs() % 4096;
+                if m > 2048 { 4096 - m } else { m }
+            }
+        };
+        ((255 * v + 1024) / 2048) as u32
+    }
+}
+
+/// R4.
+fn div255(v: u32) -> u32 {
+    (v + 128 + ((v + 128) >> 8)) >> 8
+}
+
+/// R39.
+fn over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+    std::array::from_fn(|c| {
+        (u32::from(src[c]) + div255(u32::from(dst[c]) * (255 - u32::from(src[3])))) as u8
+    })
+}
+
+/// R40 and R48 at one surface pixel, step by step: a group passed
+/// through at the pixel pushes nothing, so the top of the stack is always
+/// the innermost level isolated there, or the root's.
+fn reference_pixel(f: &Frame, rasters: &BTreeMap<RasterId, Coverage>, x: i64, y: i64) -> [u8; 4] {
+    let factor = |g: u32| {
+        let group = f.group(g).unwrap();
+        let c = group.clip.map_or(255, |clip| {
+            rasters[&clip.raster].at(x - i64::from(clip.dx), y - i64::from(clip.dy))
+        });
+        div255(c * u32::from(group.opacity))
+    };
+    let mut stack = vec![f.background.to_bytes()];
+    // The open groups, each with its factor at the pixel.
+    let mut open: Vec<(u32, u32)> = Vec::new();
+    let close = |stack: &mut Vec<[u8; 4]>, fg: u32| {
+        if fg < 255 {
+            let t = stack.pop().unwrap();
+            let t = t.map(|c| div255(u32::from(c) * fg) as u8);
+            let top = stack.last_mut().unwrap();
+            *top = over(t, *top);
+        }
+    };
+    for k in &f.instances {
+        let chain = f.chain(k.group);
+        while !chain.starts_with(&open.iter().map(|o| o.0).collect::<Vec<_>>()) {
+            let (_, fg) = open.pop().unwrap();
+            close(&mut stack, fg);
+        }
+        while open.len() < chain.len() {
+            let g = chain[open.len()];
+            let fg = factor(g);
+            if fg < 255 {
+                stack.push([0; 4]);
+            }
+            open.push((g, fg));
+        }
+        let inside = i64::from(k.clip.x0) <= x
+            && x < i64::from(k.clip.x1)
+            && i64::from(k.clip.y0) <= y
+            && y < i64::from(k.clip.y1);
+        let cov = if inside {
+            rasters[&k.raster].at(x - i64::from(k.dx), y - i64::from(k.dy))
+        } else {
+            0
+        };
+        let s = div255(cov * u32::from(k.opacity));
+        let src = k.color.to_bytes().map(|c| div255(u32::from(c) * s) as u8);
+        let top = stack.last_mut().unwrap();
+        *top = over(src, *top);
+    }
+    while let Some((_, fg)) = open.pop() {
+        close(&mut stack, fg);
+    }
+    assert_eq!(stack.len(), 1);
+    stack[0]
+}
+
+/// A 37 × 29 frame (no side a multiple of a tile size) with groups whose
+/// clip edges cross tiles, whose clips cover whole tiles (clip A's square
+/// [0, 16) × [0, 16) at offset (0, 0)) and miss whole tiles, with
+/// isolated groups inside and around passed-through ones, and the
+/// coverage of every raster it uses.
+fn crossing_frame(r: &mut CpuRenderer) -> (Frame, BTreeMap<RasterId, Coverage>) {
+    let size = SurfaceSize::new(37, 29);
+    let fills = [
+        rect(0, 0, 37 * S, 29 * S),
+        polygon(&[(13, 7), (971, 301), (405, 843)], FillRule::NonZero),
+        rect(-37, 50, 30 * S + 11, 7 * S + 3),
+        even_odd(&[
+            [0, 0, 20 * S + 5, 18 * S + 9],
+            [4 * S + 16, 5 * S + 8, 12 * S, 11 * S + 20],
+        ]),
+        // Clip A: a square of whole tiles and a slanted triangle.
+        PreparedFill {
+            segments: [
+                rect(0, 0, 16 * S, 16 * S).segments,
+                polygon(&[(586, 67), (1142, 653), (646, 893)], FillRule::NonZero).segments,
+            ]
+            .concat(),
+            rule: FillRule::NonZero,
+        },
+        // Clip B: a ring with half-pixel edges.
+        even_odd(&[
+            [16, 16, 22 * S + 16, 19 * S + 16],
+            [6 * S, 6 * S + 16, 14 * S + 16, 12 * S],
+        ]),
+    ];
+    let ids: Vec<RasterId> = fills.iter().map(|f| r.rasterize(f).unwrap()).collect();
+    let coverage = ids
+        .iter()
+        .zip(&fills)
+        .map(|(&id, f)| (id, Coverage::of(r, id, f.rule)))
+        .collect();
+    let [all, tri, bar, ring, clip_a, clip_b] = ids[..] else {
+        unreachable!()
+    };
+    let clipped = |parent: u32, opacity: u8, raster: RasterId, dx: i32, dy: i32| Group {
+        parent,
+        opacity,
+        clip: Some(GroupClip { raster, dx, dy }),
+    };
+    let mut f = frame(
+        size,
+        [30, 40, 50, 200],
+        vec![
+            group(0, 210, None),
+            clipped(1, 255, clip_a, 0, 0),
+            group(2, 120, None),
+            group(2, 255, None),
+            clipped(4, 180, clip_b, 3, 5),
+            group(0, 255, None),
+            clipped(6, 90, clip_a, -7, 4),
+            clipped(0, 200, clip_b, -2, -1),
+            clipped(0, 255, clip_a, 2, 0),
+            clipped(9, 255, clip_b, 0, 0),
+            group(10, 150, None),
+        ],
+    );
+    let at = |raster: RasterId, dx: i32, dy: i32, color: [u8; 4], g: u32| Instance {
+        dy,
+        ..instance(raster, dx, color, g, size)
+    };
+    f.instances = vec![
+        at(all, 0, 0, [20, 40, 60, 120], 0),
+        at(tri, 3, 2, [200, 0, 0, 200], 1),
+        at(all, 0, 0, [0, 90, 0, 180], 2),
+        at(bar, 9, 14, [0, 0, 150, 150], 3),
+        at(tri, 12, -6, [0, 100, 100, 200], 3),
+        at(ring, 5, 3, [90, 90, 0, 120], 2),
+        at(all, 0, 0, [60, 0, 60, 120], 4),
+        at(tri, 0, 0, [0, 120, 120, 255], 5),
+        at(bar, 2, 3, HALF_RED, 5),
+        at(ring, 0, 0, [100, 0, 0, 130], 4),
+        at(tri, 6, 6, HALF_BLUE, 2),
+        at(bar, 0, 0, [30, 30, 0, 60], 1),
+        at(ring, 1, 1, [0, 60, 0, 90], 0),
+        at(all, 0, 0, [0, 0, 90, 180], 6),
+        at(tri, 2, 2, HALF_RED, 7),
+        at(bar, 5, 10, [0, 128, 0, 128], 6),
+        at(all, 0, 0, [50, 0, 100, 150], 8),
+        at(ring, -3, 2, HALF_RED, 8),
+        at(tri, 0, 3, [0, 50, 0, 100], 9),
+        at(all, 0, 0, [120, 0, 0, 240], 10),
+        at(bar, 1, 1, [0, 0, 128, 128], 11),
+        at(ring, 0, 0, [0, 128, 0, 200], 10),
+        Instance {
+            opacity: 60,
+            ..at(bar, 20, 3, WHITE, 0)
+        },
+    ];
+    f.instances[4].clip = Rect::new(5, 3, 33, 27);
+    f.instances[16].clip = Rect::new(-4, 2, 30, 40);
+    (f, coverage)
+}
+
+#[test]
+fn r40_r48_crossing_frame_matches_the_per_pixel_procedure() {
+    let mut r = CpuRenderer::new();
+    let (f, coverage) = crossing_frame(&mut r);
+    let got = render(&mut r, &f);
+    let (w, h) = (f.size.width as i64, f.size.height as i64);
+    for y in 0..h {
+        for x in 0..w {
+            assert_eq!(
+                got[(y * w + x) as usize],
+                reference_pixel(&f, &coverage, x, y),
+                "({x}, {y})"
+            );
+        }
+    }
+}
+
+/// A target whose every byte differs from its neighbours', so that a
+/// pixel written in the wrong place shows.
+fn patterned(size: SurfaceSize) -> Target {
+    let n = size.width as usize * size.height as usize * 4;
+    Target::from_bytes(size, (0..n).map(|b| (b * 7 % 251) as u8).collect())
+}
+
+#[test]
+fn r44_r45_crossing_frame_damage_and_tile_size() {
+    // Every tile size gives the same full render (R45); a damage-only
+    // render equals it on D_T and leaves every other pixel untouched
+    // (R44). The damages lie inside clip A's whole-tile square (group 2
+    // passed through at every pixel of the box), where clip A misses
+    // whole tiles, across clip edges, at the surface's edges, and in
+    // separate pieces.
+    let mut r = CpuRenderer::new();
+    let (frame, _) = crossing_frame(&mut r);
+    let size = frame.size;
+    let damages: [&[Rect]; 10] = [
+        &[Rect::new(2, 2, 5, 5)],
+        &[Rect::new(1, 20, 6, 27)],
+        &[Rect::new(9, 9, 10, 10)],
+        &[Rect::new(14, 14, 18, 18)],
+        &[Rect::new(-3, 10, 2, 13)],
+        &[Rect::new(35, 5, 40, 8)],
+        &[Rect::new(20, -2, 23, 1)],
+        &[Rect::new(5, 27, 9, 31)],
+        &[Rect::new(5, 5, 7, 6), Rect::new(30, 22, 33, 26)],
+        &[Rect::new(0, 0, 1, 1), Rect::new(36, 28, 37, 29)],
+    ];
+    let mut whole = frame.clone();
+    whole.damage = vec![Rect::of_surface(size)];
+    let mut first: Option<Target> = None;
+    for tile in TileSize::ALL {
+        let mut full = patterned(size);
+        r.render(&whole, tile, &mut full).unwrap();
+        match &first {
+            Some(t4) => assert_eq!(&full, t4, "{tile:?} differs from T4"),
+            None => first = Some(full.clone()),
+        }
+        for damage in damages {
+            let mut f = frame.clone();
+            f.damage = damage.to_vec();
+            let previous = patterned(size);
+            let mut target = previous.clone();
+            r.render(&f, tile, &mut target).unwrap();
+            for y in 0..size.height {
+                for x in 0..size.width {
+                    let inside = in_written_set(damage, tile, size, x as i32, y as i32);
+                    let expected = if inside { &full } else { &previous };
+                    assert_eq!(
+                        target.pixel(x, y),
+                        expected.pixel(x, y),
+                        "{tile:?} {damage:?} ({x}, {y}), inside D_T: {inside}"
+                    );
+                }
+            }
+        }
     }
 }

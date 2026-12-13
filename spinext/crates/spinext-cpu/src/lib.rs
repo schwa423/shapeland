@@ -110,8 +110,8 @@ impl CpuRenderer {
     ///
     /// # Panics
     ///
-    /// If a group of a valid `frame` has a clip, which `cpu` does not yet
-    /// implement (R48).
+    /// If a group of a valid `frame` has a clip: `COUNTERS.md` does not
+    /// yet count group clips (R48).
     pub fn frame_counts(
         &self,
         frame: &Frame,
@@ -183,16 +183,10 @@ impl Renderer for CpuRenderer {
             .ok_or(Self::unknown(raster))
     }
 
-    /// Renders a frame (R40, R44) after checking it (R7). On error the
-    /// target is unchanged.
-    ///
-    /// # Panics
-    ///
-    /// If a group of a valid `frame` has a clip, which `cpu` does not yet
-    /// implement (R48). The target is then unchanged.
+    /// Renders a frame (R40, R44, R48) after checking it (R7). On error
+    /// the target is unchanged.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        refuse_group_clips(frame);
         let allocated = render_frame(&self.rasters, frame, tile, target);
         #[cfg(test)]
         {
@@ -204,10 +198,8 @@ impl Renderer for CpuRenderer {
     }
 }
 
-/// `cpu` does not implement group clips (R48) yet, and isolates every
-/// group, so a frame with a clipped group would come out as if the clip
-/// were absent. Such a frame is refused instead, before any pixel is
-/// written.
+/// The counters of `COUNTERS.md` do not count group clips (R48) yet, so
+/// [`CpuRenderer::frame_counts`] refuses a frame with a clipped group.
 ///
 /// # Panics
 ///
@@ -287,16 +279,72 @@ fn written_set(grown: &[Rect], b: &Bounds) -> Vec<bool> {
     written
 }
 
+/// A level of R40's stack that holds a buffer: the root's, or that of a
+/// group isolated at some pixel of the box.
+struct Level {
+    /// The level's colour at every pixel of the box, indexed as
+    /// [`Bounds::index`].
+    buf: Vec<[u8; 4]>,
+    /// The group's factor f_g (R48); the root's is never read.
+    factor: Factor,
+}
+
+/// A group's factor f_g over the box (R48).
+enum Factor {
+    /// The same factor, below 255, at every pixel: the group is isolated
+    /// throughout the box.
+    Uniform(u8),
+    /// One factor per pixel of the box, indexed as [`Bounds::index`]; the
+    /// group is passed through where it is 255 and isolated elsewhere.
+    PerPixel(Vec<u8>),
+}
+
+impl Factor {
+    /// f_g at buffer index `p`.
+    fn at(&self, p: usize) -> u8 {
+        match self {
+            Factor::Uniform(f) => *f,
+            Factor::PerPixel(f) => f[p],
+        }
+    }
+}
+
+/// The level that receives what is composited at buffer index `p` (R40):
+/// the innermost level in `levels` whose group is isolated at `p`, or
+/// the root's. `base` is the innermost level that is the root's or
+/// isolated at every pixel; only levels above it are searched.
+fn receiving_level(levels: &[Level], base: usize, p: usize) -> usize {
+    (base + 1..levels.len())
+        .rev()
+        .find(|&l| levels[l].factor.at(p) < 255)
+        .unwrap_or(base)
+}
+
+/// The innermost level of `levels` that is the root's or isolated at
+/// every pixel: [`receiving_level`]'s `base`.
+fn uniform_base(levels: &[Level]) -> usize {
+    levels
+        .iter()
+        .rposition(|l| matches!(l.factor, Factor::Uniform(_)))
+        .expect("the root level is uniform")
+}
+
 /// R37 to R44 for a valid frame. Runs R40's per-pixel procedure for every
-/// pixel of D_T at once: each entry of the stack is a buffer over D_T's
+/// pixel of D_T at once: each level of the stack is a buffer over D_T's
 /// bounding box, and each step of R40 is applied to every written pixel.
 /// Writes exactly the pixels of D_T.
 ///
+/// A group gets a level when it is isolated (R48) at some pixel of the
+/// box; a group passed through at every pixel of the box gets none (R41).
+/// Where a group with a level is passed through, its buffer is left at
+/// (0, 0, 0, 0) and never composited: what R40 composites there goes to
+/// the innermost level isolated at that pixel ([`receiving_level`]).
+///
 /// Cost and memory per frame are therefore proportional to the size of
-/// D_T's bounding box times the number of groups open at once, plus, per
-/// instance, its raster rows that land in the box. A closed group's
-/// buffer is reused by the next group opened. Returns the number of
-/// pixels of compositing buffer allocated.
+/// D_T's bounding box times the number of levels at once, plus, per
+/// instance and per group clip, its raster rows that land in the box. A
+/// closed group's buffer is reused by the next level. Returns the number
+/// of pixels of compositing buffer allocated.
 fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
@@ -313,11 +361,17 @@ fn render_frame(
 
     // R40 step 1: the stack holds the background colour; no groups are
     // open.
-    let mut stack: Vec<Vec<[u8; 4]>> = vec![vec![frame.background.to_bytes(); n]];
+    let mut levels: Vec<Level> = vec![Level {
+        buf: vec![frame.background.to_bytes(); n],
+        factor: Factor::Uniform(0),
+    }];
     let mut allocated = n;
-    // Buffers of closed groups, kept for the next group opened.
+    // Buffers and factor maps of closed groups, kept for the next level.
     let mut spare: Vec<Vec<[u8; 4]>> = Vec::new();
+    let mut spare_factors: Vec<Vec<u8>> = Vec::new();
+    // The open groups, and for each whether it has a level.
     let mut open: Vec<u32> = Vec::new();
+    let mut has_level: Vec<bool> = Vec::new();
     // Instance k's chain C_k, and one row of R31's values; both reused.
     let mut c: Vec<u32> = Vec::new();
     let mut values: Vec<i64> = Vec::new();
@@ -328,38 +382,62 @@ fn render_frame(
         // R40 step 2a: while the open groups are not a prefix of C_k,
         // close the innermost open group.
         while !c.starts_with(&open) {
-            let g = open
-                .pop()
+            open.pop()
                 .expect("the empty list is a prefix of every chain");
-            spare.push(close_group(frame, g, &mut stack, &written));
+            if has_level.pop().expect("one flag per open group") {
+                let (buf, factor) = close_group(&mut levels, &written);
+                spare.push(buf);
+                if let Factor::PerPixel(f) = factor {
+                    spare_factors.push(f);
+                }
+            }
         }
         // R40 step 2b: while the open groups are a proper prefix of C_k,
-        // open the next group of C_k: push (0, 0, 0, 0).
+        // open the next group of C_k.
         while open.len() < c.len() {
-            open.push(c[open.len()]);
-            let buffer = match spare.pop() {
-                Some(mut buffer) => {
-                    buffer.fill([0; 4]);
-                    buffer
-                }
-                None => {
-                    allocated += n;
-                    vec![[0; 4]; n]
-                }
-            };
-            stack.push(buffer);
+            let g = c[open.len()];
+            open.push(g);
+            let mut f = spare_factors.pop().unwrap_or_default();
+            let factor = group_factor(rasters, frame, g, &b, &mut f, &mut values);
+            if f.capacity() > 0 {
+                spare_factors.push(f);
+            }
+            has_level.push(factor.is_some());
+            if let Some(factor) = factor {
+                // Isolated at some pixel: push (0, 0, 0, 0).
+                let buf = match spare.pop() {
+                    Some(mut buf) => {
+                        buf.fill([0; 4]);
+                        buf
+                    }
+                    None => {
+                        allocated += n;
+                        vec![[0; 4]; n]
+                    }
+                };
+                levels.push(Level { buf, factor });
+            }
         }
-        // R40 step 2c: composite instance k's src onto the top.
-        let top = stack.last_mut().expect("the stack holds the background");
-        composite_instance(&rasters[&k.raster], k, &b, top, &written, &mut values);
+        // R40 step 2c: composite instance k's src onto the top of the
+        // stack, at each pixel the innermost level isolated there.
+        composite_instance(
+            &rasters[&k.raster],
+            k,
+            &b,
+            &mut levels,
+            &written,
+            &mut values,
+        );
     }
     // R40 step 3: close all open groups, innermost first.
-    while let Some(g) = open.pop() {
-        close_group(frame, g, &mut stack, &written);
+    while let Some(level) = has_level.pop() {
+        if level {
+            close_group(&mut levels, &written);
+        }
     }
     // R40: F is the single colour left on the stack.
-    let out = stack.pop().expect("the stack holds the background");
-    debug_assert!(stack.is_empty());
+    let out = levels.pop().expect("the stack holds the background").buf;
+    debug_assert!(levels.is_empty());
 
     // R44: write exactly D_T; every other pixel keeps its bytes.
     let w = frame.size.width as usize;
@@ -376,42 +454,128 @@ fn render_frame(
     allocated
 }
 
-/// R40 step 4: closes group `g` at every written pixel. Pops the top
-/// colour t, scales it by the group's opacity and composites the result
-/// onto the new top. Returns the popped buffer, for reuse.
-fn close_group(
+/// R48: group `g`'s factor f_g = div255(c_g·o_g) over the box `b`, or
+/// None when it is 255 at every pixel of the box, where the group is
+/// passed through and needs no level (R41). `scratch` is a factor map to
+/// fill and return inside [`Factor::PerPixel`]; `values` is scratch
+/// space for one row of R31's values.
+fn group_factor(
+    rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
     g: u32,
-    stack: &mut Vec<Vec<[u8; 4]>>,
-    written: &[bool],
-) -> Vec<[u8; 4]> {
-    let o = frame.group(g).expect("an open group exists").opacity;
-    let t = stack.pop().expect("an open group has a buffer");
-    let top = stack.last_mut().expect("the stack holds the background");
-    for (p, (dst, &t)) in top.iter_mut().zip(&t).enumerate() {
-        if written[p] {
-            *dst = source_over(scale(t, o), *dst);
+    b: &Bounds,
+    scratch: &mut Vec<u8>,
+    values: &mut Vec<i64>,
+) -> Option<Factor> {
+    let group = frame.group(g).expect("an open group exists");
+    let o = group.opacity;
+    let Some(clip) = group.clip else {
+        // R48: without a clip c_g = 255, so f_g = o_g at every pixel.
+        return (o < 255).then_some(Factor::Uniform(o));
+    };
+    let raster = &rasters[&clip.raster];
+    let (dx, dy) = (i64::from(clip.dx), i64::from(clip.dy));
+    // Where the clip raster has no row, or V is 0, c_g = 0 and
+    // f_g = div255(0) = 0.
+    scratch.clear();
+    scratch.resize(b.len(), 0);
+    let first_row = raster
+        .rows
+        .partition_point(|(j, _)| i64::from(*j) + dy < b.y0);
+    for (j, entries) in &raster.rows[first_row..] {
+        let y = i64::from(*j) + dy;
+        if y >= b.y1 {
+            break;
+        }
+        let Some((x0, x1)) = row_span(entries, dx, b.x0, b.x1) else {
+            continue;
+        };
+        // R48: surface pixel x shows clip raster pixel x − dx.
+        let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
+        let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
+        coverage::row_values_into(entries, i0, i1, values);
+        let row = b.index(x0, y);
+        for (f, &v) in scratch[row..row + values.len()]
+            .iter_mut()
+            .zip(values.iter())
+        {
+            let c = coverage::coverage(v, raster.rule);
+            *f = div255(u32::from(c) * u32::from(o)) as u8;
         }
     }
-    t
+    if scratch.iter().all(|&f| f == 255) {
+        None
+    } else {
+        Some(Factor::PerPixel(std::mem::take(scratch)))
+    }
 }
 
-/// R40 step 4: t' = (div255(t_r·o_g), div255(t_g·o_g), div255(t_b·o_g),
-/// div255(t_a·o_g)).
-fn scale(t: [u8; 4], o: u8) -> [u8; 4] {
-    t.map(|c| div255(u32::from(c) * u32::from(o)) as u8)
+/// The surface columns [x0, x1) within [lo, hi) where a raster row with
+/// nonzero entries `entries`, placed at column offset `dx`, can have
+/// nonzero coverage, or None if there are none.
+///
+/// R31: left of the row's first entry V is 0. Right of its last entry V is
+/// 64 times the row's cover sum, which P3 makes 0 for every fill
+/// `prepare` gives; a prepared fill built otherwise need not be closed,
+/// so the sum is checked.
+fn row_span(entries: &[coverage::Entry], dx: i64, lo: i64, hi: i64) -> Option<(i64, i64)> {
+    let (first, last) = (entries.first()?.i, entries.last()?.i);
+    let closed = entries.iter().map(|e| e.cover).sum::<i64>() == 0;
+    let x0 = lo.max(i64::from(first) + dx);
+    let x1 = if closed {
+        hi.min(i64::from(last) + 1 + dx)
+    } else {
+        hi
+    };
+    (x0 < x1).then_some((x0, x1))
 }
 
-/// R37 to R39, R40 step 2c: composites instance `k`'s src onto `dst`, a
-/// buffer over the box `b`, at every written pixel. Pixels where the
-/// instance's coverage is 0 are skipped, which R41 allows: src is then
-/// (0, 0, 0, 0) and leaves dst unchanged. `values` is scratch space for
-/// one row of R31's values.
+/// R40 step 4: closes the group of the top level at every written pixel.
+/// Pops the level; where the group is isolated, scales its colour t by
+/// f_g and composites the result onto the innermost remaining level
+/// isolated there, or the root's. Where it is passed through nothing
+/// happens. Returns the popped buffer and factor, for reuse.
+fn close_group(levels: &mut Vec<Level>, written: &[bool]) -> (Vec<[u8; 4]>, Factor) {
+    let Level { buf: t, factor } = levels.pop().expect("an open group has a level");
+    let base = uniform_base(levels);
+    if base + 1 == levels.len() {
+        let dst = &mut levels[base].buf;
+        for (p, (dst, &t)) in dst.iter_mut().zip(&t).enumerate() {
+            let f = factor.at(p);
+            if written[p] && f < 255 {
+                *dst = source_over(scale(t, f), *dst);
+            }
+        }
+    } else {
+        for (p, &t) in t.iter().enumerate() {
+            let f = factor.at(p);
+            if written[p] && f < 255 {
+                let l = receiving_level(levels, base, p);
+                let dst = &mut levels[l].buf[p];
+                *dst = source_over(scale(t, f), *dst);
+            }
+        }
+    }
+    (t, factor)
+}
+
+/// R40 step 4: t' = (div255(t_r·f_g), div255(t_g·f_g), div255(t_b·f_g),
+/// div255(t_a·f_g)).
+fn scale(t: [u8; 4], f: u8) -> [u8; 4] {
+    t.map(|c| div255(u32::from(c) * u32::from(f)) as u8)
+}
+
+/// R37 to R39, R40 step 2c: composites instance `k`'s src, at every
+/// written pixel of the box `b`, onto the innermost level of `levels`
+/// isolated at that pixel, or the root's. Pixels where the instance's
+/// coverage is 0 are skipped, which R41 allows: src is then (0, 0, 0, 0)
+/// and leaves the level unchanged. `values` is scratch space for one row
+/// of R31's values.
 fn composite_instance(
     raster: &Raster,
     k: &Instance,
     b: &Bounds,
-    dst: &mut [[u8; 4]],
+    levels: &mut [Level],
     written: &[bool],
     values: &mut Vec<i64>,
 ) {
@@ -426,6 +590,10 @@ fn composite_instance(
         return;
     }
     let color = k.color.to_bytes();
+    // When the top level is isolated at every pixel it receives every
+    // pixel; otherwise each pixel looks up its level.
+    let base = uniform_base(levels);
+    let uniform = base + 1 == levels.len();
     // R12: raster row j lands on surface row j + dy. Rows are in
     // ascending j, so the rows landing in y0..y1 are consecutive.
     let first_row = raster
@@ -436,26 +604,11 @@ fn composite_instance(
         if y >= y1 {
             break;
         }
-        // R31: left of the row's first entry V is 0. Right of its last
-        // entry V is 64 times the row's cover sum, which P3 makes 0 for
-        // every fill `prepare` gives; a prepared fill built otherwise need
-        // not be closed, so the sum is checked. Where V is 0 the coverage
-        // is 0 and the pixel is skipped (R41), so only the span between
-        // can change dst.
-        let (first, last) = match (entries.first(), entries.last()) {
-            (Some(first), Some(last)) => (first.i, last.i),
-            _ => continue,
-        };
-        let closed = entries.iter().map(|e| e.cover).sum::<i64>() == 0;
-        let x0 = x0.max(i64::from(first) + dx);
-        let x1 = if closed {
-            x1.min(i64::from(last) + 1 + dx)
-        } else {
-            x1
-        };
-        if x0 >= x1 {
+        // Where V is 0 the coverage is 0 and the pixel is skipped (R41),
+        // so only the row's span can change a level.
+        let Some((x0, x1)) = row_span(entries, dx, x0, x1) else {
             continue;
-        }
+        };
         // R37: surface pixel x shows raster pixel x − dx. Within R7 these
         // indices fit in i32.
         let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
@@ -471,7 +624,13 @@ fn composite_instance(
                 continue;
             }
             let src = source_color(cov, k.opacity, color);
-            dst[p] = source_over(src, dst[p]);
+            let l = if uniform {
+                base
+            } else {
+                receiving_level(levels, base, p)
+            };
+            let dst = &mut levels[l].buf[p];
+            *dst = source_over(src, *dst);
         }
     }
 }
@@ -1102,31 +1261,6 @@ mod tests {
             }],
             &[(RED, 255, 1)],
         )
-    }
-
-    #[test]
-    #[should_panic(expected = "group clips (R48) are not implemented until step c-3")]
-    fn r48_render_refuses_a_clipped_group() {
-        let mut r = CpuRenderer::new();
-        let a = r.rasterize(&whole_pixel()).unwrap();
-        let c = r.rasterize(&left_half()).unwrap();
-        let mut target = Target::new(SurfaceSize::new(1, 1));
-        let _ = r.render(&clipped_frame(a, c), TileSize::T4, &mut target);
-    }
-
-    #[test]
-    fn r48_refused_render_leaves_target_unchanged() {
-        let mut r = CpuRenderer::new();
-        let a = r.rasterize(&whole_pixel()).unwrap();
-        let c = r.rasterize(&left_half()).unwrap();
-        let frame = clipped_frame(a, c);
-        let previous = Color::new(1, 2, 3, 4);
-        let mut target = Target::filled(frame.size, previous);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            r.render(&frame, TileSize::T4, &mut target)
-        }));
-        assert!(result.is_err(), "a clipped group must not render");
-        assert_eq!(target, Target::filled(frame.size, previous));
     }
 
     #[test]

@@ -70,7 +70,7 @@ corpus/painting/color/inherit.svg 200x200 435d3ab106d58785
 corpus/painting/color/recursive-nested-context-without-color.svg 200x200 ac6e582fbbc92785
 corpus/painting/color/recursive-nested-context.svg 200x200 98186190a4447b3d
 corpus/painting/color/simple-case.svg 200x200 435d3ab106d58785
-corpus/painting/context/in-nested-use.svg 200x200 c8f742188bc3ec91
+corpus/painting/context/in-nested-use.svg 200x200 8e6bbdbcbb35254b
 corpus/painting/context/in-use.svg 200x200 54798c78ff649a19
 corpus/painting/context/without-context-element.svg 200x200 ac6e582fbbc92785
 corpus/painting/display/none-on-rect.svg 200x200 435d3ab106d58785
@@ -579,6 +579,6 @@ fixture/random-32 5x15 345aecff5271ddc0
 fixture/random-33 17x6 98ebbb7da793b7e5
 fixture/random-34 6x6 ec32669a74fcae65
 fixture/random-35 13x5 72b365f97579c5f5
-multiapp/glyph 640x400 776b6072a5ca803f
-multiapp/line 640x400 776b6072a5ca803f
-multiapp/paragraph 640x400 776b6072a5ca803f
+multiapp/glyph 640x400 f977f21b977536e0
+multiapp/line 640x400 f977f21b977536e0
+multiapp/paragraph 640x400 f977f21b977536e0
