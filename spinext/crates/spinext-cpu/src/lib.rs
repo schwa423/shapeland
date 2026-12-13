@@ -10,6 +10,7 @@
 //! stored is not specified, and only D_T depends on the tile size.
 
 mod arith;
+pub mod counters;
 mod coverage;
 mod rasterize;
 
@@ -21,6 +22,7 @@ use spinext_core::{
 };
 
 use crate::arith::div255;
+use crate::counters::{FrameCounts, RasterCounts, TileCounts};
 use crate::coverage::Row;
 
 /// R11: a retained raster, its raster value with its fill rule, and the
@@ -59,6 +61,46 @@ impl CpuRenderer {
             #[cfg(test)]
             buffer_pixels: 0,
         }
+    }
+
+    /// `COUNTERS.md` "Per raster": the segment, piece and entry counts of
+    /// a held raster, or `None` if the id is not held.
+    pub fn raster_counts(&self, raster: RasterId) -> Option<RasterCounts> {
+        let _ = raster;
+        unimplemented!("s2-3")
+    }
+
+    /// `COUNTERS.md` "Per raster": the edge and span tiles of a held
+    /// raster for tile size `tile` and shift (`sx`, `sy`), or `None` if
+    /// the id is not held.
+    ///
+    /// # Panics
+    ///
+    /// If `sx` or `sy` is not less than T.
+    pub fn raster_tiles(
+        &self,
+        raster: RasterId,
+        tile: TileSize,
+        sx: u32,
+        sy: u32,
+    ) -> Option<TileCounts> {
+        let _ = (raster, tile, sx, sy);
+        unimplemented!("s2-3")
+    }
+
+    /// `COUNTERS.md` "Per frame" and "Render-time translation": the counts
+    /// of `frame` for tile size `tile` and the damage list `damage`, which
+    /// is used in place of `frame.damage`. Checks the frame as
+    /// [`Renderer::render`] does ([`spinext_core::validate_frame`]) and
+    /// fails with the same errors.
+    pub fn frame_counts(
+        &self,
+        frame: &Frame,
+        damage: &[Rect],
+        tile: TileSize,
+    ) -> Result<FrameCounts, Error> {
+        let _ = (frame, damage, tile);
+        unimplemented!("s2-3")
     }
 
     fn unknown(raster: RasterId) -> Error {

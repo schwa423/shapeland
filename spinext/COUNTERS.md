@@ -37,16 +37,24 @@ pixels fall into tiles, so they take a shift (sx, sy) with
   none (R23).
 - `entries`: the number of entries.
 - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
-- `span_tiles(T, sx, sy)`: tiles that contain no entry, and in which
-  the accumulated value V (R31) of at least one pixel is not 0. These
-  are the interior tiles a pipeline must still visit, with nothing to
-  read but the cover carried in from the left.
+- `span_tiles(T, sx, sy)`: tiles that contain no entry, and that
+  contain a pixel (i, j) whose accumulated value V (R31) is not 0 and
+  whose row j has an entry to its right. These are the interior tiles
+  a pipeline must still visit, with nothing to read but the cover
+  carried in from the left. The test is V, not coverage: under
+  `EvenOdd` a tile where V is ±4096 everywhere has coverage 0 and is
+  still a span tile, because a key is made before the fill rule is
+  applied.
 - `keys(T, sx, sy)` = `edge_tiles` + `span_tiles`: one key per tile the
   raster contributes anything to.
 
-V depends only on the row to the left, so a tile that is neither an
-edge tile nor a span tile contributes coverage 0 everywhere under
-either fill rule and needs no key.
+V depends only on the row to the left, so for a closed fill (every
+row's covers sum to 0, P3) a tile that is neither an edge tile nor a
+span tile contributes coverage 0 everywhere under either fill rule and
+needs no key. A hand-built prepared fill need not be closed; the
+"entry to its right" condition keeps its span tiles finite, and the
+counters do not model the coverage to the right of such a row's last
+entry.
 
 ## Per instance in a frame
 
@@ -69,7 +77,8 @@ land in it (before the clip).
 ## Per frame
 
 A frame is counted for one tile size T and one damage list, which give
-D_T. Instances are taken in the frame's draw order.
+D_T. The damage list is the one passed to the counting call, not the
+frame's own. Instances are taken in the frame's draw order.
 
 | Stage | Counter | Definition |
 |---|---|---|
@@ -77,13 +86,13 @@ D_T. Instances are taken in the frame's draw order.
 | place | `keys_damage` | keys whose tile lies in D_T |
 | place | `instances_all`, `instances_damage` | instances with at least one key, anywhere and in D_T |
 | sort | `sorted_all`, `sorted_damage` | equal to `keys_all` and `keys_damage`: a sort handles each key once per pass |
-| composite | `tiles` | tiles of D_T |
+| composite | `tiles` | surface tiles that meet D_T, including tiles the surface edge cuts |
 | composite | `tiles_touched` | tiles of D_T with at least one key |
 | composite | `edge_keys`, `span_keys` | the split of `keys_damage` by kind |
 | composite | `entries_read` | sum of `entries` over the edge keys in D_T |
-| composite | `max_keys_per_tile`, and the histogram of keys per tile | over the tiles of D_T |
+| composite | `max_keys_per_tile`, and the histogram of keys per tile | over the tiles of D_T; the histogram has `max_keys_per_tile + 1` buckets, so an empty damage gives one bucket holding 0 |
 | composite | `blends` | pairs (instance, pixel of D_T) whose instance coverage (R37) is not 0 |
-| composite | `max_depth` | the largest number of open groups (R40) over the instances with a key in D_T |
+| composite | `max_depth` | the largest number of open groups (R40) over the instances with a key in D_T; 0 when there is none |
 
 `keys_all` is what a pipeline that rebuilds the whole composition every
 frame places and sorts. `keys_damage` is what one that builds a
@@ -93,7 +102,8 @@ renderer note), and also what compositing reads in either case.
 Rasterization is counted per sequence step, not per frame: for the
 fills that are new in a step (the test kit's workload module decides
 which), the sums of `segments`, `pieces`, `entries` and
-`keys(T, 0, 0)`.
+`keys(T, 0, 0)`. The measurement harness forms these sums from the
+per-raster counts; there is no separate call for them.
 
 ## Render-time translation
 
@@ -113,9 +123,10 @@ both axes, 2 when in one, and 4 when in neither.
   among them (a source tile's entries are all read, though only some
   land in the surface tile).
 - `carry_reads`: for each (instance, surface tile) pair with at least
-  one source tile, the number of raster tiles to the left of the
-  surface tile's moved-back pixels, in the same raster tile rows, that
-  are edge tiles. These are what a kernel must also consult to get the
+  one source tile, the number of edge tiles of the raster that lie in
+  the raster tile rows the surface tile's moved-back pixels overlap,
+  and wholly to the left of the leftmost raster tile column those
+  pixels overlap. These are what a kernel must also consult to get the
   cover carried in from the left when span keys are not stored per
   surface tile; a design that stores a cover prefix per raster tile
   reads none of them, so the report gives both.
