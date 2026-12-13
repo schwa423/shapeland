@@ -75,6 +75,80 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   completed command buffer's GPU time (`GPUEndTime - GPUStartTime`), and
   a copy into a buffer of shared storage.
 
+## Ranking by the threadgroup (second version, first step)
+
+`MetalSorter::with_ranking(device, block size, maximum,
+Ranking::Threadgroup)` selects a second scatter kernel,
+`sort_scatter_ranked`; `MetalSorter::new` keeps the first version
+(`Ranking::OneThread`), which stays the default. Count and scan are the
+same kernels in both, so the table means the same: entry
+`table[block][digit]` is the output position of the block's first key
+with that digit. Both forms (`sort` and `sort_indirect`) use the
+selected scatter.
+
+**The scheme.** One threadgroup owns one block. It has `T` threads,
+the block size rounded up to a multiple of 32 and at most 256, so `T /
+32` SIMD-groups of 32 lanes. The block's `n` keys are taken in
+`ceil(n / T)` rounds; in round `r`, lane `l` of SIMD-group `s` takes the
+key at position `r * T + s * 32 + l` within the block, if that is below
+`n`. In each round:
+
+1. **Within a SIMD-group.** Each lane computes its key's digit. One
+   `simd_ballot` per digit bit (at most 8), each ANDed with the bit or
+   its complement, and with the ballot of lanes holding a key, gives
+   every lane the mask of lanes in its SIMD-group holding the same
+   digit. The lane's rank in the SIMD-group is the number of set bits
+   of that mask below its own lane; the SIMD-group's count for the
+   digit is the mask's population. The lowest lane with each digit
+   (rank 0) writes that count to a threadgroup array, one row of 256
+   counts per SIMD-group. Barrier.
+2. **Across SIMD-groups and rounds.** For each digit (threads take
+   digits `t, t + T, ...`), one thread turns that digit's column into
+   an exclusive prefix over SIMD-groups in SIMD-group order, starting
+   from the number of keys with the digit in the block's earlier
+   rounds, and adds the column's total to that number. The same
+   threads clear the other of two count arrays, which the next round
+   uses. Barrier.
+3. **Write.** Each key goes to `table[block][digit] + column entry for
+   its SIMD-group and digit + its rank in the SIMD-group`.
+
+**Why it is stable.** A key's rank in the block is the sum of three
+counts of keys with the same digit: those in earlier rounds, those in
+earlier SIMD-groups of its round, and those at lower lanes of its
+SIMD-group. Positions are ordered by round, then SIMD-group, then lane,
+so these three sets are exactly the block's earlier keys with that
+digit, each counted once. The rank is therefore the key's stable rank
+among the block's keys with its digit, and the destination is the one
+the first version computes. Nothing depends on the order in which
+threads run: no atomics, and every value a thread reads was written
+before a barrier it has passed.
+
+**Limits.** Blocks of at most 2¹⁶ keys (the column entries are 16-bit);
+10 KB of threadgroup memory (two arrays of 8 × 256 16-bit counts, and
+256 32-bit table positions and running counts); SIMD-groups of 32 lanes,
+checked when the sorter is created. Every loop has a bound fixed before
+it starts: the round count, 256 / `T`, the SIMD-group count, or the
+digit width. Barriers are inside one threadgroup only, and every thread
+of a threadgroup reaches each one, since the round count depends only
+on the block. The kernel does not change the table, unlike the first
+version's scatter, which advances each block's row.
+
+The model of the scheme is `model::rank_block` and
+`model::ranked_scatter`; `tests/ranking.rs` checks the model's ranks
+against the stable rank computed directly, and `tests/metal.rs` checks
+the kernel's output for one pass against the model on adversarial
+blocks.
+
+## Per-stage GPU timestamps
+
+`MetalSorter::sort_sampled` encodes the same sort as `sort`, with each
+stage of each pass (count, scan, scatter) in its own compute pass and a
+counter sample buffer attached, in one command buffer;
+`metal::timestamps` makes the sample buffer, reports what the device
+supports, and resolves the samples. The measurement program reports
+the per-stage times from these samples beside the stage times from
+separate command buffers.
+
 `tests/faulty.rs` holds faulty versions of the model, one fault each
 (unstable, comparing bits below `lo`, dropping the last partial block,
 the wrong result buffer, writing past the count, indirect counts not

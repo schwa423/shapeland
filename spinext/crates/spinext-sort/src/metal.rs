@@ -20,12 +20,18 @@
 //! `dispatchThreadgroupsWithIndirectBuffer`. Only each pass's digit is
 //! passed from the CPU.
 //!
+//! The scatter is selectable ([`Ranking`]): the first version's, in which
+//! one thread owns a block, or the second version's, in which one
+//! threadgroup owns a block and its threads rank the block's keys
+//! together. Count and scan are the same for both.
+//!
 //! [`SuiteSorter`] puts a [`MetalSorter`] behind the suite's
 //! [`SorterUnderTest`] seam. [`bounds`] holds the kernels the sort is
-//! measured against, and [`gpu_seconds`] reads a completed command
-//! buffer's GPU time.
+//! measured against, [`gpu_seconds`] reads a completed command buffer's
+//! GPU time, and [`timestamps`] samples GPU timestamps at the start and
+//! end of compute passes ([`MetalSorter::sort_sampled`]).
 
-use crate::model::block_count;
+use crate::model::{MAX_RANKED_BLOCK, SIMD_WIDTH, block_count, rank_threads};
 use crate::suite::SorterUnderTest;
 use crate::{
     Digit, RADIX, ResultBuffer, SortError, SortedBits, check_direct, check_indirect, check_maximum,
@@ -45,6 +51,7 @@ use objc2_metal::{
 pub use objc2_metal::MTLCreateSystemDefaultDevice;
 
 pub mod bounds;
+pub mod timestamps;
 
 /// A Metal device.
 pub type Device = ProtocolObject<dyn MTLDevice>;
@@ -70,10 +77,11 @@ const SHADER_SOURCE: &str = include_str!("sort.metal");
 /// The words of the control buffer the setup kernel writes for an
 /// indirect sort: the clamped count, the block size, the block count and
 /// the scan's chunk count (words 0 to 3, the kernels' `Sizes`), then the
-/// threadgroup counts of the dispatches over blocks (words 4 to 6) and
-/// over the scan's chunk columns (words 7 to 9), each laid out as
+/// threadgroup counts of the dispatches of one thread per block (words 4
+/// to 6), of one thread per scan chunk column (words 7 to 9) and of one
+/// threadgroup per block (words 10 to 12), each laid out as
 /// `MTLDispatchThreadgroupsIndirectArguments`.
-pub const CONTROL_WORDS: usize = 10;
+pub const CONTROL_WORDS: usize = 13;
 
 /// The first word of the indirect arguments for a dispatch of one thread
 /// per block (count and scatter).
@@ -83,6 +91,36 @@ pub const CONTROL_BLOCK_GROUPS: usize = 4;
 /// per table column of each scan chunk (the scan's first and last
 /// dispatches).
 pub const CONTROL_CHUNK_GROUPS: usize = 7;
+
+/// The first word of the indirect arguments for a dispatch of one
+/// threadgroup per block (the ranking scatter).
+pub const CONTROL_BLOCK_THREADGROUPS: usize = 10;
+
+/// Who ranks a block's keys in the scatter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Ranking {
+    /// The first version: one thread owns a block and writes its keys in
+    /// input order.
+    #[default]
+    OneThread,
+    /// The second version's first step: one threadgroup owns a block and
+    /// its threads rank the block's keys together (`sort_scatter_ranked`,
+    /// described in the crate's README). Blocks of at most 2^16 keys.
+    Threadgroup,
+}
+
+impl Ranking {
+    /// Both, the first version first.
+    pub const ALL: [Self; 2] = [Self::OneThread, Self::Threadgroup];
+
+    /// The ranking's name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OneThread => "one_thread",
+            Self::Threadgroup => "threadgroup",
+        }
+    }
+}
 
 /// The sizes that follow from a count; matches `Sizes` in
 /// `src/sort.metal`. The scan reads only `blocks` and `chunks`.
@@ -136,12 +174,14 @@ enum SizesFrom<'a> {
     Gpu(&'a Buffer),
 }
 
-/// The threads of a dispatch: one per block, or one per table column of
-/// each scan chunk.
+/// The threads of a dispatch: one per block, one per table column of
+/// each scan chunk, or one threadgroup of the ranking scatter's width per
+/// block.
 #[derive(Clone, Copy)]
 enum Grid {
     Blocks,
     ChunkColumns,
+    BlockThreadgroups,
 }
 
 /// Why a [`MetalSorter`] could not be created.
@@ -162,6 +202,10 @@ pub enum CreateError {
     /// A compute pipeline could not be created; the kernel and Metal's
     /// message.
     Pipeline(&'static str, String),
+    /// The ranking scatter cannot run with this block size on this
+    /// device: blocks above 2^16 keys, SIMD-groups not 32 wide, or fewer
+    /// threads per threadgroup than it needs.
+    Unsupported(String),
     /// An internal buffer could not be allocated.
     Allocation {
         /// Which buffer.
@@ -181,6 +225,7 @@ impl fmt::Display for CreateError {
             Self::Compile(message) => write!(f, "kernels did not compile: {message}"),
             Self::MissingFunction(name) => write!(f, "kernel {name} missing from the library"),
             Self::Pipeline(name, message) => write!(f, "pipeline {name}: {message}"),
+            Self::Unsupported(why) => write!(f, "ranking scatter unsupported: {why}"),
             Self::Allocation { what, bytes } => {
                 write!(f, "could not allocate {what} ({bytes} bytes)")
             }
@@ -200,6 +245,7 @@ struct Pipelines {
     scan_digits: Retained<Pipeline>,
     scan_down: Retained<Pipeline>,
     scatter: Retained<Pipeline>,
+    scatter_ranked: Retained<Pipeline>,
 }
 
 impl Pipelines {
@@ -224,11 +270,13 @@ impl Pipelines {
             scan_digits: pipeline("sort_scan_digits")?,
             scan_down: pipeline("sort_scan_down")?,
             scatter: pipeline("sort_scatter")?,
+            scatter_ranked: pipeline("sort_scatter_ranked")?,
         })
     }
 
-    /// The threads per threadgroup of every dispatch: the smallest of
-    /// the pipelines' limits, at most [`THREADGROUP_WIDTH`].
+    /// The threads per threadgroup of every dispatch but the ranking
+    /// scatter's: the smallest of the pipelines' limits, at most
+    /// [`THREADGROUP_WIDTH`].
     fn group_width(&self) -> usize {
         [
             &self.setup,
@@ -260,8 +308,12 @@ pub struct MetalSorter {
     block_size: usize,
     maximum: usize,
     max_blocks: usize,
-    /// Threads per threadgroup of every dispatch.
+    /// Threads per threadgroup of every dispatch but the ranking
+    /// scatter's.
     group_width: usize,
+    ranking: Ranking,
+    /// Threads per threadgroup of the ranking scatter.
+    rank_width: usize,
     /// One row of [`RADIX`] counts per block, then output positions.
     table: Retained<Buffer>,
     /// One row of [`RADIX`] column sums per scan chunk.
@@ -287,9 +339,23 @@ fn private_buffer(
 
 impl MetalSorter {
     /// A sorter on `device` with blocks of `block_size` keys, taking at
-    /// most `maximum` keys per sort. Compiles the kernels and allocates
-    /// the table: `ceil(maximum / block_size) * 256` words.
+    /// most `maximum` keys per sort, with the first version's scatter
+    /// ([`Ranking::OneThread`]). Compiles the kernels and allocates the
+    /// table: `ceil(maximum / block_size) * 256` words.
     pub fn new(device: &Device, block_size: usize, maximum: usize) -> Result<Self, CreateError> {
+        Self::with_ranking(device, block_size, maximum, Ranking::OneThread)
+    }
+
+    /// As [`new`](Self::new), with the scatter `ranking` selects. For
+    /// [`Ranking::Threadgroup`], blocks hold at most 2^16 keys, and the
+    /// device must run the ranking scatter with SIMD-groups of 32 and
+    /// threadgroups of [`rank_threads`] threads.
+    pub fn with_ranking(
+        device: &Device,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+    ) -> Result<Self, CreateError> {
         if block_size == 0 {
             return Err(CreateError::Argument(SortError::BlockSizeZero));
         }
@@ -298,10 +364,33 @@ impl MetalSorter {
         }
         check_maximum(maximum).map_err(CreateError::Argument)?;
         let pipelines = Pipelines::new(device)?;
+        let rank_width = rank_threads(block_size);
+        if ranking == Ranking::Threadgroup {
+            if block_size > MAX_RANKED_BLOCK {
+                return Err(CreateError::Unsupported(format!(
+                    "blocks of {block_size} keys, above {MAX_RANKED_BLOCK}"
+                )));
+            }
+            let p = &pipelines.scatter_ranked;
+            if p.threadExecutionWidth() != SIMD_WIDTH {
+                return Err(CreateError::Unsupported(format!(
+                    "SIMD-groups of {} threads, not {SIMD_WIDTH}",
+                    p.threadExecutionWidth()
+                )));
+            }
+            if p.maxTotalThreadsPerThreadgroup() < rank_width {
+                return Err(CreateError::Unsupported(format!(
+                    "at most {} threads per threadgroup, {rank_width} needed",
+                    p.maxTotalThreadsPerThreadgroup()
+                )));
+            }
+        }
         let max_blocks = block_count(maximum, block_size);
         let max_chunks = max_blocks.div_ceil(SCAN_CHUNK);
         Ok(Self {
             group_width: pipelines.group_width(),
+            ranking,
+            rank_width,
             pipelines,
             block_size,
             maximum,
@@ -323,9 +412,21 @@ impl MetalSorter {
         self.maximum
     }
 
-    /// The threads per threadgroup of every dispatch the sorter encodes.
+    /// The threads per threadgroup of every dispatch the sorter encodes
+    /// but the ranking scatter's.
     pub fn group_width(&self) -> usize {
         self.group_width
+    }
+
+    /// Which scatter the sorter runs.
+    pub fn ranking(&self) -> Ranking {
+        self.ranking
+    }
+
+    /// The threads per threadgroup of the ranking scatter, when it is
+    /// selected: [`rank_threads`] of the block size.
+    pub fn rank_width(&self) -> usize {
+        self.rank_width
     }
 
     /// Encodes a sort of the first `count` keys of `a` on bits `lo` to
@@ -419,14 +520,63 @@ impl MetalSorter {
         Ok(bits.result_buffer())
     }
 
+    /// Encodes the same sort as [`sort`](Self::sort), with each stage of
+    /// each pass (count, scan, scatter) in its own compute pass, all in
+    /// `command_buffer`. Stage `k` (pass `k / 3`; count, scan or scatter
+    /// for `k % 3` of 0, 1, 2) writes its pass's start and end GPU
+    /// timestamps to entries `2k` and `2k + 1` of `samples`.
+    ///
+    /// # Panics
+    ///
+    /// If `samples` holds fewer than 6 entries per pass, or as
+    /// [`sort`](Self::sort) panics.
+    pub fn sort_sampled(
+        &self,
+        command_buffer: &CommandBuffer,
+        a: &Buffer,
+        b: &Buffer,
+        count: usize,
+        lo: u32,
+        samples: &timestamps::StageSamples,
+    ) -> Result<ResultBuffer, SortError> {
+        let bits = check_direct(lo, count, self.maximum, keys_in(a), keys_in(b))?;
+        let needed = 6 * bits.passes() as usize;
+        assert!(
+            samples.len() >= needed,
+            "{} samples, {needed} needed",
+            samples.len()
+        );
+        if count == 0 {
+            return Ok(bits.result_buffer());
+        }
+        let sizes = SizesFrom::Cpu(self.sizes(count));
+        let (mut src, mut dst) = (a, b);
+        for (pass, digit) in bits.digits().enumerate() {
+            let digit = DigitParams::new(digit);
+            for stage in 0..3 {
+                let encoder =
+                    timestamps::sampled_encoder(command_buffer, samples, 2 * (3 * pass + stage));
+                match stage {
+                    0 => self.count_pass(&encoder, src, &self.table, sizes, digit),
+                    1 => self.scan(&encoder, &self.table, sizes),
+                    _ => self.scatter_pass(&encoder, src, dst, &self.table, sizes, digit),
+                }
+                encoder.endEncoding();
+            }
+            (src, dst) = (dst, src);
+        }
+        Ok(bits.result_buffer())
+    }
+
     /// Encodes the setup kernel alone: reads the `u32` at byte
     /// `count_offset` of `count_buffer`, clamps it to `max_count`, and
     /// writes the first [`CONTROL_WORDS`] words of `control`: the clamped
     /// count `n`, the block size, the block count `ceil(n / block size)`,
     /// the chunk count `ceil(blocks / SCAN_CHUNK)`, then
-    /// `max(1, ceil(blocks / group width)), 1, 1` and
-    /// `max(1, ceil(chunks * 256 / group width)), 1, 1`, with the group
-    /// width of [`group_width`](Self::group_width).
+    /// `max(1, ceil(blocks / group width)), 1, 1`,
+    /// `max(1, ceil(chunks * 256 / group width)), 1, 1` and
+    /// `max(1, blocks), 1, 1`, with the group width of
+    /// [`group_width`](Self::group_width).
     ///
     /// # Panics
     ///
@@ -503,8 +653,9 @@ impl MetalSorter {
 
     /// Encodes the scatter dispatch alone: writes the first `count` keys
     /// of `src` to `dst` at the positions in `table`, as
-    /// [`crate::model::scatter`] does. Advances each row of `table` past
-    /// its block's keys.
+    /// [`crate::model::scatter`] does. With [`Ranking::OneThread`] it
+    /// advances each row of `table` past its block's keys; with
+    /// [`Ranking::Threadgroup`] it leaves `table` unchanged.
     ///
     /// # Panics
     ///
@@ -677,13 +828,17 @@ impl MetalSorter {
         sizes: SizesFrom,
         digit: DigitParams,
     ) {
-        encoder.setComputePipelineState(&self.pipelines.scatter);
+        let (pipeline, grid) = match self.ranking {
+            Ranking::OneThread => (&self.pipelines.scatter, Grid::Blocks),
+            Ranking::Threadgroup => (&self.pipelines.scatter_ranked, Grid::BlockThreadgroups),
+        };
+        encoder.setComputePipelineState(pipeline);
         set_buffer(encoder, src, 0);
         set_buffer(encoder, dst, 1);
         set_buffer(encoder, table, 2);
         bind_sizes(encoder, sizes, 3);
         set_bytes(encoder, &digit, 4);
-        self.dispatch_over(encoder, sizes, Grid::Blocks);
+        self.dispatch_over(encoder, sizes, grid);
     }
 
     /// Dispatches at least `threads` threads, which must not be zero, in
@@ -706,18 +861,35 @@ impl MetalSorter {
     /// buffer's indirect arguments, at least one threadgroup, for the
     /// indirect form.
     fn dispatch_over(&self, encoder: &Encoder, sizes: SizesFrom, grid: Grid) {
+        let threadgroup = match grid {
+            Grid::Blocks | Grid::ChunkColumns => self.threadgroup(),
+            Grid::BlockThreadgroups => MTLSize {
+                width: self.rank_width,
+                height: 1,
+                depth: 1,
+            },
+        };
         match sizes {
-            SizesFrom::Cpu(s) => self.dispatch_threads(
-                encoder,
-                match grid {
-                    Grid::Blocks => s.blocks as usize,
-                    Grid::ChunkColumns => s.chunks as usize * RADIX,
-                },
-            ),
+            SizesFrom::Cpu(s) => match grid {
+                Grid::Blocks => self.dispatch_threads(encoder, s.blocks as usize),
+                Grid::ChunkColumns => self.dispatch_threads(encoder, s.chunks as usize * RADIX),
+                Grid::BlockThreadgroups => {
+                    assert!(s.blocks > 0, "a dispatch of no threadgroups");
+                    encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                        MTLSize {
+                            width: s.blocks as usize,
+                            height: 1,
+                            depth: 1,
+                        },
+                        threadgroup,
+                    );
+                }
+            },
             SizesFrom::Gpu(control) => {
                 let word = match grid {
                     Grid::Blocks => CONTROL_BLOCK_GROUPS,
                     Grid::ChunkColumns => CONTROL_CHUNK_GROUPS,
+                    Grid::BlockThreadgroups => CONTROL_BLOCK_THREADGROUPS,
                 };
                 debug_assert!(words_in(control) >= word + 3);
                 // SAFETY: `control` is the sorter's own buffer of
@@ -727,14 +899,15 @@ impl MetalSorter {
                 // there lie within it. The setup kernel, earlier in this
                 // serial encoder, wrote them as three threadgroup counts
                 // (`MTLDispatchThreadgroupsIndirectArguments`), each at
-                // least 1 and at most ceil(2^28 / group width), and the
-                // kernel returns early for threads past its work.
+                // least 1 and at most 2^28 (one threadgroup per block of
+                // at least one key), and the kernel returns early for
+                // threads and threadgroups past its work.
                 unsafe {
                     encoder
                         .dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             control,
                             word * size_of::<u32>(),
-                            self.threadgroup(),
+                            threadgroup,
                         )
                 };
             }
@@ -941,7 +1114,18 @@ impl SuiteSorter {
         block_size: usize,
         maximum: usize,
     ) -> Result<Self, CreateError> {
-        let sorter = MetalSorter::new(&device, block_size, maximum)?;
+        Self::with_ranking(device, block_size, maximum, Ranking::OneThread)
+    }
+
+    /// A suite sorter on `device` with the scatter `ranking` selects; see
+    /// [`MetalSorter::with_ranking`].
+    pub fn with_ranking(
+        device: Retained<Device>,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+    ) -> Result<Self, CreateError> {
+        let sorter = MetalSorter::with_ranking(&device, block_size, maximum, ranking)?;
         let queue = device.newCommandQueue().expect("a command queue");
         Ok(Self {
             device,

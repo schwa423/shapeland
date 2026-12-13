@@ -7,10 +7,16 @@
 // keys and processes them in input order, so no kernel needs atomics or
 // threadgroup memory, and no thread waits on another.
 //
+// `sort_scatter_ranked` is the second version's scatter: one threadgroup
+// owns one block and its threads rank the block's keys together (the
+// crate's README, "Ranking by the threadgroup"). It uses threadgroup
+// memory and barriers within its threadgroup, and no atomics.
+//
 // The table has one row of 256 counts per block: entry `block * 256 +
 // digit`. Every loop runs a number of times fixed before it starts: 256,
-// a block's key count, SCAN_CHUNK, or a chunk count. The setup kernel has
-// no loop.
+// a block's key count, SCAN_CHUNK, or a chunk count (and in the ranking
+// scatter a round count, a SIMD-group count or a digit width). The setup
+// kernel has no loop.
 //
 // `src/metal.rs` prepends `#define SCAN_CHUNK <rows>u` to this source.
 
@@ -45,11 +51,13 @@ struct SetupParams {
 };
 
 // The control buffer `sort_setup` writes, in 32-bit words: the `Sizes`,
-// then two `MTLDispatchThreadgroupsIndirectArguments` (three threadgroup
-// counts each): one thread per block, and one thread per table column of
-// each scan chunk. Matches the `CONTROL_*` constants in `src/metal.rs`.
+// then three `MTLDispatchThreadgroupsIndirectArguments` (three
+// threadgroup counts each): one thread per block, one thread per table
+// column of each scan chunk, and one threadgroup per block. Matches the
+// `CONTROL_*` constants in `src/metal.rs`.
 #define CONTROL_BLOCK_GROUPS 4u
 #define CONTROL_CHUNK_GROUPS 7u
+#define CONTROL_BLOCK_THREADGROUPS 10u
 
 // ceil(n / d) for d > 0, without forming n + d - 1, which can overflow.
 static uint div_ceil(uint n, uint d) {
@@ -80,6 +88,9 @@ kernel void sort_setup(device const uint *count [[buffer(0)]],
     control[CONTROL_CHUNK_GROUPS] = max(1u, div_ceil(chunks * RADIX, p.group_width));
     control[CONTROL_CHUNK_GROUPS + 1] = 1;
     control[CONTROL_CHUNK_GROUPS + 2] = 1;
+    control[CONTROL_BLOCK_THREADGROUPS] = max(1u, blocks);
+    control[CONTROL_BLOCK_THREADGROUPS + 1] = 1;
+    control[CONTROL_BLOCK_THREADGROUPS + 2] = 1;
 }
 
 // Count: thread `block` writes its block's row of 256 digit counts.
@@ -207,5 +218,112 @@ kernel void sort_scatter(device const ulong *src [[buffer(0)]],
             dst[position] = key;
         }
         next[d] = position + 1;
+    }
+}
+
+// Lanes in a SIMD-group, and the most SIMD-groups in a threadgroup of
+// the ranking scatter. Match `SIMD_WIDTH` and `MAX_RANK_THREADS / 32` in
+// `src/model.rs`; `src/metal.rs` checks that the pipeline's SIMD-groups
+// are this wide.
+#define RANK_SIMD 32u
+#define RANK_MAX_SIMDS 8u
+
+// The ranking scatter: threadgroup `block` writes its block's keys to
+// `table[block][digit] + rank`, where `rank` is the key's stable rank
+// among the block's keys with its digit. The threadgroup has a multiple
+// of RANK_SIMD threads, at most RANK_SIMD * RANK_MAX_SIMDS; blocks hold at
+// most 2^16 keys. Keys are taken in rounds of one per thread: in round
+// `r`, lane `lane` of SIMD-group `simd` takes the block's key
+// `r * threads + simd * RANK_SIMD + lane`.
+//
+// Per round: (1) SIMD-group ballots, one per digit bit, give each lane the
+// lanes of its SIMD-group with its digit; its rank there is how many of
+// them are below it, and the lowest of them writes their number to
+// `counts[simd][digit]`. (2) For each digit, one thread turns the column
+// `counts[.][digit]` into an exclusive prefix in SIMD-group order,
+// starting from `seen[digit]`, the keys with that digit in earlier
+// rounds, and adds the column's total to `seen[digit]`. (3) Each key is
+// written. Two count arrays alternate between rounds: the one the next
+// round uses is cleared in step (2), after every thread has passed the
+// barrier that follows the previous round's reads of it.
+kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
+                                device ulong *dst [[buffer(1)]],
+                                device const uint *table [[buffer(2)]],
+                                constant Sizes &p [[buffer(3)]],
+                                constant DigitParams &g [[buffer(4)]],
+                                uint block [[threadgroup_position_in_grid]],
+                                uint tid [[thread_index_in_threadgroup]],
+                                uint threads [[threads_per_threadgroup]],
+                                uint simd [[simdgroup_index_in_threadgroup]],
+                                uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup uint base[RADIX];
+    threadgroup uint seen[RADIX];
+    threadgroup ushort counts[2][RANK_MAX_SIMDS * RADIX];
+
+    // The same for every thread of the threadgroup, so either all return
+    // or none does.
+    if (block >= p.blocks) {
+        return;
+    }
+    uint simds = threads / RANK_SIMD;
+    uint start = block * p.block_size;
+    uint n = min(p.block_size, p.count - start);
+    device const uint *row = table + ulong(block) * RADIX;
+    for (uint d = tid; d < RADIX; d += threads) {
+        base[d] = row[d];
+        seen[d] = 0;
+    }
+    for (uint j = tid; j < simds * RADIX; j += threads) {
+        counts[0][j] = 0;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint rounds = div_ceil(n, threads);
+    uint width = popcount(g.mask);
+    uint below = (1u << lane) - 1u;
+    for (uint r = 0; r < rounds; ++r) {
+        threadgroup ushort *now = counts[r & 1u];
+        threadgroup ushort *next = counts[(r & 1u) ^ 1u];
+        uint i = r * threads + simd * RANK_SIMD + lane;
+        bool valid = i < n;
+        ulong key = valid ? src[start + i] : 0;
+        uint d = uint((key >> g.shift) & ulong(g.mask));
+
+        // (1) Lanes of this SIMD-group holding a key with digit `d`.
+        uint same = uint(ulong(simd_ballot(valid)));
+        for (uint b = 0; b < width; ++b) {
+            bool bit = ((d >> b) & 1u) != 0;
+            uint set = uint(ulong(simd_ballot(bit)));
+            same &= bit ? set : ~set;
+        }
+        uint rank = popcount(same & below);
+        if (valid && rank == 0) {
+            now[simd * RADIX + d] = ushort(popcount(same));
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        // (2) Each digit's column, in SIMD-group order.
+        for (uint e = tid; e < RADIX; e += threads) {
+            uint running = seen[e];
+            for (uint s = 0; s < simds; ++s) {
+                uint c = now[s * RADIX + e];
+                now[s * RADIX + e] = ushort(running);
+                running += c;
+            }
+            seen[e] = running;
+        }
+        for (uint j = tid; j < simds * RADIX; j += threads) {
+            next[j] = 0;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        // (3) A position at or past `count`, which a correct table never
+        // holds, is not written.
+        if (valid) {
+            uint position = base[d] + uint(now[simd * RADIX + d]) + rank;
+            if (position < p.count) {
+                dst[position] = key;
+            }
+        }
     }
 }

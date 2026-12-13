@@ -237,6 +237,56 @@ fn suite_passes_with_blocks_of_1024() {
     run_in_child("suite_block_1024", SUITE);
 }
 
+#[test]
+fn ranked_scatter_one_block() {
+    run_in_child("ranked_scatter_one_block", SMALL);
+}
+
+#[test]
+fn ranked_scatter_matches_model() {
+    run_in_child("ranked_scatter", KERNEL);
+}
+
+#[test]
+fn ranked_scatter_matches_model_on_adversarial_blocks() {
+    run_in_child("ranked_adversarial", KERNEL);
+}
+
+#[test]
+fn ranked_sort_few_keys() {
+    run_in_child("ranked_sort_few_keys", SMALL);
+}
+
+#[test]
+fn ranked_sort_indirect_few_keys() {
+    run_in_child("ranked_sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn ranked_sort_indirect_over_several_threadgroups() {
+    run_in_child("ranked_indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn ranked_suite_passes_with_blocks_of_7() {
+    run_in_child("ranked_suite_block_7", SUITE);
+}
+
+#[test]
+fn ranked_suite_passes_with_blocks_of_256() {
+    run_in_child("ranked_suite_block_256", SUITE);
+}
+
+#[test]
+fn ranked_suite_passes_with_blocks_of_1024() {
+    run_in_child("ranked_suite_block_1024", SUITE);
+}
+
+#[test]
+fn sampled_sort_matches_reference() {
+    run_in_child("sampled_sort", KERNEL);
+}
+
 #[cfg(target_os = "macos")]
 mod gpu {
     use super::{NO_DEVICE, PASSED};
@@ -247,10 +297,11 @@ mod gpu {
         MTLLibrary, MTLSize,
     };
     use spinext_sort::metal::bounds::{self, Bounds, Pattern};
+    use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
-        Buffer, CONTROL_BLOCK_GROUPS, CONTROL_CHUNK_GROUPS, CONTROL_WORDS, CommandQueue, Device,
-        MTLCreateSystemDefaultDevice, MetalSorter, SCAN_CHUNK, SuiteSorter, commit_and_wait,
-        read_shared, shared_buffer,
+        Buffer, CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS,
+        CONTROL_WORDS, CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, Ranking,
+        SCAN_CHUNK, SuiteSorter, commit_and_wait, read_shared, shared_buffer,
     };
     use spinext_sort::model::{self, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
@@ -300,13 +351,23 @@ mod gpu {
         let queue = device.newCommandQueue().expect("a command queue");
         let gpu = Gpu { device, queue };
         match case {
-            "count_one_block" => kernel_case(&gpu, Kernel::Count, &CONFIGS[..1]),
-            "scan_one_block" => kernel_case(&gpu, Kernel::Scan, &CONFIGS[..1]),
-            "scatter_one_block" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS[..1]),
-            "count" => kernel_case(&gpu, Kernel::Count, &CONFIGS),
-            "scan" => kernel_case(&gpu, Kernel::Scan, &CONFIGS),
-            "scatter" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS),
-            "sort_few_keys" => sort_few_keys(&gpu),
+            "count_one_block" => kernel_case(&gpu, Kernel::Count, &CONFIGS[..1], ONE),
+            "scan_one_block" => kernel_case(&gpu, Kernel::Scan, &CONFIGS[..1], ONE),
+            "scatter_one_block" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS[..1], ONE),
+            "count" => kernel_case(&gpu, Kernel::Count, &CONFIGS, ONE),
+            "scan" => kernel_case(&gpu, Kernel::Scan, &CONFIGS, ONE),
+            "scatter" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS, ONE),
+            "sort_few_keys" => sort_few_keys(&gpu, ONE),
+            "ranked_scatter_one_block" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS[..1], GROUP),
+            "ranked_scatter" => kernel_case(&gpu, Kernel::Scatter, &CONFIGS, GROUP),
+            "ranked_adversarial" => ranked_adversarial(&gpu),
+            "ranked_sort_few_keys" => sort_few_keys(&gpu, GROUP),
+            "ranked_sort_indirect_few_keys" => sort_indirect_few_keys(&gpu, GROUP),
+            "ranked_indirect_partial_group" => indirect_partial_group(&gpu, GROUP),
+            "ranked_suite_block_7" => suite_case(&gpu, 7, GROUP),
+            "ranked_suite_block_256" => suite_case(&gpu, 256, GROUP),
+            "ranked_suite_block_1024" => suite_case(&gpu, 1024, GROUP),
+            "sampled_sort" => sampled_sort(&gpu),
             "setup_one_count" => setup_case(&gpu, &[(8, 64)], &[5]),
             "setup" => {
                 for (block_size, maximum) in [(7, 7 * 600 + 3), (1024, suite::LARGE_SIZE)] {
@@ -324,17 +385,22 @@ mod gpu {
                     setup_case(&gpu, &[(block_size, maximum)], &reads);
                 }
             }
-            "sort_indirect_few_keys" => sort_indirect_few_keys(&gpu),
+            "sort_indirect_few_keys" => sort_indirect_few_keys(&gpu, ONE),
             "count_buffer_unchanged" => count_buffer_unchanged(&gpu),
             "count_from_earlier_dispatch" => count_from_earlier_dispatch(&gpu),
-            "indirect_partial_group" => indirect_partial_group(&gpu),
+            "indirect_partial_group" => indirect_partial_group(&gpu, ONE),
             "bounds" => bounds_case(&gpu),
-            "suite_block_7" => suite_case(&gpu, 7),
-            "suite_block_1024" => suite_case(&gpu, 1024),
+            "suite_block_7" => suite_case(&gpu, 7, ONE),
+            "suite_block_1024" => suite_case(&gpu, 1024, ONE),
             other => panic!("unknown GPU case {other}"),
         }
         println!("{PASSED}: {case}");
     }
+
+    /// The first version's scatter.
+    const ONE: Ranking = Ranking::OneThread;
+    /// The ranking scatter.
+    const GROUP: Ranking = Ranking::Threadgroup;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Kernel {
@@ -349,10 +415,12 @@ mod gpu {
     }
 
     /// Runs one kernel on each configuration and digit and compares its
-    /// output buffer, whole, with the model's.
-    fn kernel_case(gpu: &Gpu, kernel: Kernel, configs: &[(usize, usize)]) {
+    /// output buffer, whole, with the model's. `ranking` selects the
+    /// scatter.
+    fn kernel_case(gpu: &Gpu, kernel: Kernel, configs: &[(usize, usize)], ranking: Ranking) {
         for (c, &(block_size, count)) in configs.iter().enumerate() {
-            let sorter = MetalSorter::new(&gpu.device, block_size, count).expect("a sorter");
+            let sorter = MetalSorter::with_ranking(&gpu.device, block_size, count, ranking)
+                .expect("a sorter");
             for (d, digit) in digits().into_iter().enumerate() {
                 let seed = 0x6b65_726e_656c ^ ((c as u64) << 8) ^ d as u64;
                 autoreleasepool(|_| one_kernel(gpu, &sorter, kernel, count, digit, seed));
@@ -369,7 +437,10 @@ mod gpu {
         seed: u64,
     ) {
         let block_size = sorter.block_size();
-        let what = format!("{kernel:?}, block size {block_size}, count {count}, {digit:?}");
+        let what = format!(
+            "{kernel:?} {:?}, block size {block_size}, count {count}, {digit:?}",
+            sorter.ranking()
+        );
         // The source holds guard keys after the count, which change the
         // counts if read.
         let src = random_keys(count + GUARDS, seed);
@@ -402,7 +473,11 @@ mod gpu {
                 model::scan(&mut table[..rows], blocks);
                 let dst = random_keys(count + GUARDS, !seed);
                 let mut expected = dst.clone();
-                model::scatter(
+                let scatter = match sorter.ranking() {
+                    Ranking::OneThread => model::scatter,
+                    Ranking::Threadgroup => model::ranked_scatter,
+                };
+                scatter(
                     &src[..count],
                     &mut expected[..count],
                     digit,
@@ -446,8 +521,9 @@ mod gpu {
 
     /// Whole sorts of a few keys through the suite's adapter, before the
     /// suite itself.
-    fn sort_few_keys(gpu: &Gpu) {
-        let mut sorter = SuiteSorter::new(gpu.device.clone(), 8, 64).expect("a sorter");
+    fn sort_few_keys(gpu: &Gpu, ranking: Ranking) {
+        let mut sorter =
+            SuiteSorter::with_ranking(gpu.device.clone(), 8, 64, ranking).expect("a sorter");
         for (count, lo) in [(5, 0), (5, 28), (8, 63), (20, 1), (64, 56)] {
             let keys = random_keys(count, 0x0066_6577 ^ ((count as u64) << 8) ^ lo as u64);
             let mut a = keys.clone();
@@ -471,9 +547,10 @@ mod gpu {
 
     /// The suite on the Metal sorter: every check passes, indirect ones
     /// included, and the only skips are sizes above the maximum.
-    fn suite_case(gpu: &Gpu, block_size: usize) {
+    fn suite_case(gpu: &Gpu, block_size: usize, ranking: Ranking) {
         let mut sorter =
-            SuiteSorter::new(gpu.device.clone(), block_size, suite::LARGE_SIZE).expect("a sorter");
+            SuiteSorter::with_ranking(gpu.device.clone(), block_size, suite::LARGE_SIZE, ranking)
+                .expect("a sorter");
         assert!(sorter.has_indirect());
         let report = suite::run(&mut sorter);
         println!("block size {block_size}: {report}");
@@ -534,6 +611,9 @@ mod gpu {
             words[first + 1] = 1;
             words[first + 2] = 1;
         }
+        words[CONTROL_BLOCK_THREADGROUPS] = blocks.max(1) as u32;
+        words[CONTROL_BLOCK_THREADGROUPS + 1] = 1;
+        words[CONTROL_BLOCK_THREADGROUPS + 2] = 1;
         words
     }
 
@@ -637,8 +717,8 @@ mod gpu {
 
     /// Indirect sorts of a few keys on one sorter, the count read at a
     /// nonzero offset: zero, a few, the caller's maximum and above it.
-    fn sort_indirect_few_keys(gpu: &Gpu) {
-        let sorter = MetalSorter::new(&gpu.device, 8, 64).expect("a sorter");
+    fn sort_indirect_few_keys(gpu: &Gpu, ranking: Ranking) {
+        let sorter = MetalSorter::with_ranking(&gpu.device, 8, 64, ranking).expect("a sorter");
         for (max_count, read, lo) in [
             (5, 5, 0),
             (64, 0, 0),
@@ -790,7 +870,9 @@ mod gpu {
     /// count and scatter dispatches, with a partial last threadgroup:
     /// every block must be counted and scattered, so a setup kernel that
     /// rounds a threadgroup count down fails here.
-    fn indirect_partial_group(gpu: &Gpu) {
+    /// With the ranking scatter, one threadgroup runs per block, so the
+    /// same counts check that every block's threadgroup runs.
+    fn indirect_partial_group(gpu: &Gpu, ranking: Ranking) {
         let block_size = 4;
         let probe = MetalSorter::new(&gpu.device, block_size, 1).expect("a sorter");
         let width = probe.group_width();
@@ -798,7 +880,8 @@ mod gpu {
         // partial last block.
         let blocks = 2 * width + width / 3 + 1;
         let max_count = blocks * block_size;
-        let sorter = MetalSorter::new(&gpu.device, block_size, max_count).expect("a sorter");
+        let sorter = MetalSorter::with_ranking(&gpu.device, block_size, max_count, ranking)
+            .expect("a sorter");
         for (read, lo) in [
             (max_count - 1, 0),
             (max_count - block_size + 1, 28),
@@ -950,6 +1033,199 @@ mod gpu {
                                 "{name}, count {count}: the pattern moves no key"
                             );
                         }
+                    }
+                });
+            }
+        }
+    }
+
+    /// Blocks of digits below `2^width` that stress the ranking: all
+    /// equal, all distinct (as far as the width allows), two digits
+    /// alternating, runs, and random; `n` digits.
+    fn adversarial_digits(kind: usize, n: usize, width: u32, rng: &mut Rng) -> Vec<usize> {
+        let values = 1usize << width;
+        (0..n)
+            .map(|i| match kind {
+                0 => values - 1,
+                1 => values - 1 - i % values,
+                2 => {
+                    if i % 2 == 0 {
+                        0
+                    } else {
+                        values - 1
+                    }
+                }
+                3 => (i / 5) % values,
+                _ => rng.below(values as u64) as usize,
+            })
+            .collect()
+    }
+
+    /// The names of `adversarial_digits`' kinds.
+    const KINDS: [&str; 5] = [
+        "all equal",
+        "all distinct",
+        "two alternating",
+        "runs of 5",
+        "random",
+    ];
+
+    /// The ranking scatter alone against `model::ranked_scatter`, whole
+    /// destination buffer with guards, on buffers whose blocks each hold
+    /// one adversarial pattern of digits (the other bits random, so a
+    /// misplaced key shows): block sizes of one SIMD-group, of a partial
+    /// SIMD-group, of one threadgroup and of several rounds, counts with
+    /// a partial last block, and a count of one key.
+    fn ranked_adversarial(gpu: &Gpu) {
+        for (c, &(block_size, count)) in [
+            (1, 1),
+            (32, 32 * 5),
+            (7, 7 * 5 + 1),
+            (100, 100 * 5 + 1),
+            (256, 256 * 5 + 255),
+            (1024, 1024 * 5 + 33),
+            (1000, 1),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let sorter =
+                MetalSorter::with_ranking(&gpu.device, block_size, count, GROUP).expect("a sorter");
+            for (d, digit) in digits().into_iter().enumerate() {
+                autoreleasepool(|_| {
+                    let seed = 0x6164_7665 ^ ((c as u64) << 8) ^ d as u64;
+                    let mut rng = Rng::new(seed);
+                    let mut src = Vec::with_capacity(count + GUARDS);
+                    let mut kinds = Vec::new();
+                    for block in 0..block_count(count, block_size) {
+                        let n = block_size.min(count - block * block_size);
+                        let kind = block % KINDS.len();
+                        kinds.push(KINDS[kind]);
+                        let place = digit.mask() << digit.shift;
+                        for value in adversarial_digits(kind, n, digit.width, &mut rng) {
+                            let other = rng.next_u64() & !place;
+                            src.push(other | ((value as u64) << digit.shift));
+                        }
+                    }
+                    src.extend(random_keys(GUARDS, !seed));
+                    let blocks = block_count(count, block_size);
+                    let mut table = vec![UNTOUCHED; (blocks + 1) * RADIX];
+                    model::count(
+                        &src[..count],
+                        digit,
+                        block_size,
+                        &mut table[..blocks * RADIX],
+                    );
+                    model::scan(&mut table[..blocks * RADIX], blocks);
+                    let dst = random_keys(count + GUARDS, seed.rotate_left(17));
+                    let mut expected = dst.clone();
+                    model::ranked_scatter(
+                        &src[..count],
+                        &mut expected[..count],
+                        digit,
+                        block_size,
+                        &table,
+                    );
+                    let src_buffer = shared_buffer(&gpu.device, &src);
+                    let dst_buffer = shared_buffer(&gpu.device, &dst);
+                    let table_buffer = shared_buffer(&gpu.device, &table);
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    sorter.encode_scatter(
+                        &command_buffer,
+                        &src_buffer,
+                        &dst_buffer,
+                        count,
+                        digit,
+                        &table_buffer,
+                    );
+                    let what = format!(
+                        "block size {block_size}, count {count}, {digit:?}, blocks {kinds:?}"
+                    );
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{what}: {e}");
+                    }
+                    let mut actual = vec![0u64; dst.len()];
+                    // SAFETY: made by `shared_buffer`; its command buffer
+                    // completed.
+                    unsafe { read_shared(&dst_buffer, &mut actual) };
+                    if let Some(i) = (0..actual.len()).find(|&i| actual[i] != expected[i]) {
+                        panic!(
+                            "{what}: entry {i} is {:#x}, the model's is {:#x}",
+                            actual[i], expected[i]
+                        );
+                    }
+                    assert_eq!(
+                        read_words(&table_buffer, table.len()),
+                        table,
+                        "{what}: the table changed"
+                    );
+                });
+            }
+        }
+    }
+
+    /// The sort with each stage in its own sampled compute pass, for both
+    /// scatters: its result matches the oracle, and when the device
+    /// samples at stage boundaries, every timestamp is valid (neither
+    /// zero nor Metal's error value) and each pass ends no earlier than it
+    /// starts.
+    fn sampled_sort(gpu: &Gpu) {
+        let support = timestamps::support(&gpu.device);
+        println!("counter support: {support}");
+        if !support.stage_timestamps() {
+            println!("no stage timestamps on this device; only the result is checked");
+        }
+        for ranking in Ranking::ALL {
+            let sorter =
+                MetalSorter::with_ranking(&gpu.device, 256, 5000, ranking).expect("a sorter");
+            for (count, lo) in [(1, 0), (5000, 0), (4097, 28), (300, 63)] {
+                autoreleasepool(|_| {
+                    let what = format!("{ranking:?}, count {count}, lo {lo}");
+                    let keys = random_keys(count, 0x7361_6d70 ^ ((count as u64) << 8) ^ lo as u64);
+                    let mut expected = keys.clone();
+                    sort_reference(&mut expected, lo);
+                    let a_buffer = shared_buffer(&gpu.device, &keys);
+                    let b_buffer = shared_buffer(&gpu.device, &vec![0u64; count]);
+                    let bits = SortedBits::new(lo).unwrap();
+                    let n = 6 * bits.passes() as usize;
+                    let samples = StageSamples::new(&gpu.device, 48).ok();
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    let result = match &samples {
+                        Some(samples) => sorter.sort_sampled(
+                            &command_buffer,
+                            &a_buffer,
+                            &b_buffer,
+                            count,
+                            lo,
+                            samples,
+                        ),
+                        None => sorter.sort(&command_buffer, &a_buffer, &b_buffer, count, lo),
+                    }
+                    .expect("a sort");
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{what}: {e}");
+                    }
+                    let mut out = vec![0u64; count];
+                    let buffer = match result {
+                        ResultBuffer::A => &a_buffer,
+                        ResultBuffer::B => &b_buffer,
+                    };
+                    // SAFETY: made by `shared_buffer`; its command buffer
+                    // completed.
+                    unsafe { read_shared(buffer, &mut out) };
+                    assert_eq!(out, expected, "{what}");
+                    if let Some(samples) = &samples {
+                        let ticks = samples.resolve(n);
+                        println!("{what}: {ticks:?}");
+                        assert!(
+                            ticks.iter().all(Option::is_some),
+                            "{what}: invalid samples {ticks:?}"
+                        );
+                        for pair in ticks.as_chunks::<2>().0 {
+                            assert!(pair[1] >= pair[0], "{what}: a pass ends before it starts");
+                        }
+                    } else {
+                        assert!(!support.stage_timestamps(), "{what}: no sample buffer");
                     }
                 });
             }

@@ -19,7 +19,10 @@ authors.workspace = true
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "NSArray",
+    "NSData",
     "NSError",
+    "NSRange",
     "NSString",
 ] }
 objc2-metal = { version = "0.3", default-features = false, features = [
@@ -30,7 +33,9 @@ objc2-metal = { version = "0.3", default-features = false, features = [
     "MTLCommandEncoder",
     "MTLCommandQueue",
     "MTLComputeCommandEncoder",
+    "MTLComputePass",
     "MTLComputePipeline",
+    "MTLCounters",
     "MTLDevice",
     "MTLLibrary",
     "MTLResource",
