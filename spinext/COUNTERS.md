@@ -3,8 +3,11 @@
 Definitions of the counts that S2's measurement report uses
 ([design/003](../design/003-spinext.md), milestone S2). They describe
 the work a tiled, key-sorting pipeline of the kind S4 plans (rasterize,
-place, sort, composite) would do on a frame. `cpu` stores rasters
-untiled and composites whole rows, so it does none of this work itself:
+place, sort, composite) would do on a frame. Options (a) and (d) below
+are those of the renderer note,
+[research/spinel-like-renderer.md](../research/spinel-like-renderer.md),
+section 3. `cpu` stores rasters untiled and composites row by row over
+D_T's bounding box, so it does none of this work itself:
 the counters are computed from raster values and frames, beside the
 renderer, and change no pixel.
 
@@ -141,7 +144,7 @@ The read amplification of render-time translation is
   S4 design choices. The report gives counts, and bytes only as a
   stated multiple of them.
 - Groups as keys. A pipeline may need enter and leave records per tile
-  for each group; `max_depth` and the per-tile group count are reported
-  so that cost can be estimated, but no group keys are counted.
+  for each group; `max_depth` is reported, but no per-tile group count
+  and no group keys are counted.
 - Time. Counts say how the work splits and scales; `s2-timing.md` has
   `cpu`'s times, which are for a different structure.

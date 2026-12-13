@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
 """Every table and derived number of spinext/reports/s2-measurements.md.
 
 Reads frames.tsv and summary.tsv from this script's directory and prints
@@ -115,8 +117,13 @@ def histogram(text):
 
 
 def percentile(hist, p):
-    """The smallest n such that at least p percent of tiles have <= n keys."""
+    """The smallest n such that at least p percent of tiles have <= n keys.
+
+    None for an empty histogram (every bucket 0), which has no percentile.
+    """
     count = sum(hist)
+    if count == 0:
+        return None
     acc = 0
     for n, c in enumerate(hist):
         acc += c
@@ -731,6 +738,10 @@ def section4():
             for t in TILES:
                 h = histogram(summary_row(rec, g, t)["w_keys_per_tile"])
                 n = sum(h)
+                if n == 0:
+                    # No tile counted: "-" rather than a share or percentile.
+                    rows.append([rec, g, t, "-", "-", "-", "-", "-"])
+                    continue
                 rows.append(
                     [
                         rec,

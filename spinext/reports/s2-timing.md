@@ -9,13 +9,22 @@ Produced by `cargo run --release -p spinext-cpu --example timing`
 **Changed since `s1-timing.md`:** `cpu` now sizes its per-frame buffers
 and passes to the bounding box of D_T, visits only the raster rows that
 land in it, and builds each raster's rows once at rasterize time instead
-of per instance per frame. Whole-surface renders cost about what they
-did (36.8 to 39.6 ms against 38.2 to 39.2 ms: the same work, within
-run-to-run noise), rasterize costs 0.6 to 2 ms more on the multi-app
-scenes because it now also builds the rows, and partial damage now costs
-in proportion to its area: about 11 ms for a quarter of the surface and
-60 to 210 µs for 32 × 32, where every render took the whole-frame time
-before.
+of per instance per frame, so renders no longer build rows. Whole-surface
+renders measure 36.8 to 39.6 ms here against 38.2 to 39.2 ms in S1; the
+comparison is inconclusive, because the two tables come from separate
+sessions and a second run of this one moved whole-frame times by up to
+7 %, more than the differences. Rasterize costs 0.6 to 2 ms more on the
+multi-app scenes, inferred to be the row building that moved there. On
+the corpus scenes it rose 33 to 43 %, more than building rows for 2 to 7
+instances obviously explains; that rise is not analysed. Each retained
+raster now holds its rows beside its raster value, the same entries
+twice, so retained raster memory grows (not measured). Partial damage
+now costs in proportion to the area of D_T's bounding box plus a cost
+per instance, since every instance is visited once per frame: about
+11 ms for a quarter of the surface and 60 to 210 µs for 32 × 32, where
+every render took the whole-frame time before. Both timed damages are
+single rectangles, so their bounding box is their area; damage in
+separated places also pays for the pixels between them.
 
 **Machine:** Apple M1 Max (10 cores; `cpu` uses one), 64 GB, macOS
 26.6.2 (25G83), rustc 1.97.0, release profile.

@@ -116,3 +116,16 @@ as `n:count` pairs for the buckets that are not 0, comma separated (`n`
 keys on `count` tiles of D_T over the recording); `-` when every bucket
 is 0. After them come the motion-class columns of `frames.tsv`, in the
 same order, summed over all the frames.
+
+**Reading the files.** The two files share column names but not
+positions: the histogram columns are last in `frames.tsv` and come before
+the motion-class columns in `summary.tsv`. Read columns by name, as
+`tables.py` does.
+
+Some columns always equal others, by definition, and add no
+measurement: in both prefixes `sorted_all` equals `keys_all` and
+`sorted_damage` equals `keys_damage`; `keys_all`, `instances_all` and
+`sorted_all` do not depend on the damage, so each `d_` column equals its
+`w_` column; and with whole-surface damage `w_keys_damage` and
+`w_sorted_damage` equal `w_keys_all`, and `w_instances_damage` equals
+`w_instances_all`. Every row of both files agrees.
