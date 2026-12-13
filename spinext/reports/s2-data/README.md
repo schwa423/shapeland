@@ -1,0 +1,87 @@
+# S2 measurement data
+
+Counts for S2's report, written by
+`spinext/crates/spinext-cpu/examples/measure.rs` (its core is
+`examples/measure/harness.rs`). Regenerate both files from the worktree
+root with
+
+```text
+cargo run --release -p spinext-cpu --example measure
+```
+
+which needs Noto Sans from the pinned resvg corpus
+(`spinext/scripts/fetch-corpus.sh`) and writes the same bytes on every run.
+
+**Recordings.** Each is the multi-app desktop of the test kit's
+`multiapp` module (seed 1, three windows: document 0, list 1, form 2;
+density 1; Noto Sans), made once per text granularity (`glyph`, `line`,
+`paragraph`, `multiapp::Granularity`) and measured at tile sizes T = 4,
+8 and 16. All but the last are 30 frames at 1280 × 800: frame 0 is the
+starting state and frames 1 to 29 are steps. `idle`: nothing changes but
+a cursor blink every 8 frames and a clock tick at frame 15. `typing`: one
+character per frame into the document. `scroll`: the document scrolls 5
+whole pixels per frame. `scroll_eased`: the document scrolls 240 pixels
+over the recording, eased (`Interaction::ScrollEased`). `scroll_fractional`:
+the list scrolls 2.25 pixels per frame (`Interaction::ScrollFractional`).
+`drag`: the document window moves by (3, 2) pixels per frame. `fade`: the
+document window's opacity goes linearly to 0. `highlight`: the list's
+highlight moves one row per frame. `mixed`: typing into the document while
+the list scrolls 4 pixels per frame, with a cursor blink every 8 frames.
+`static_3840x2160`: one frame of the desktop at 3840 × 2160. The program
+checks, and stops without writing if one fails: the frame rendered with
+the step's damage equals the whole-surface render inside D_T; the
+invariants of `spinext-cpu/tests/counters.rs`; that the counts of the
+three alignment classes below sum to the frame's; that the line and
+paragraph granularities render the same bytes frame by frame; and that the
+glyph granularity's render of each frame differs from the line's by at
+most 16 levels in any channel, on at most 1% of the surface's pixels.
+
+**`frames.tsv`** has one row per (recording, granularity, T, frame), in
+the order of the recordings above, then granularity, then T, then frame.
+The key columns are `recording`, `granularity`, `tile` (T in pixels) and
+`frame` (from 0); every other column is an integer. The first group is
+`workload::FrameStats` of the frame against the one before (frame 0
+against nothing, so everything is `added`), counted in instances unless
+named otherwise: `instances`, `unchanged`, `moved_whole`, `moved_tile`
+(of `moved_whole`, those moved by a multiple of this row's T in both axes,
+`moved_tiles`), `new_fill_fractional`, `new_fill_content`, `restyled`,
+`added`, `removed`, `moved_at_window`, `moved_inside`, `in_damage`,
+`fills_in_use`, `segments_in_use`, `new_fills`, `new_fill_segments`,
+`damaged_pixels`, `surface_pixels`, and `instance_segments` (the
+`segments` of the `instances` tally). These do not depend on T except
+`moved_tile`. The `raster_` columns are COUNTERS.md's rasterization
+counts per step: over the fills new in the frame (the `new_fills` of the
+workload, each rasterized once and kept until the last frame that uses
+it, as `play` does with `Reuse::Retain`), the sums of `segments`
+(`raster_segments`), `pieces` (`raster_pieces`), `entries`
+(`raster_entries`) and `keys(T, 0, 0)` (`raster_keys`). The `d_` columns
+are `counters::FrameCounts` with the step's damage (frame 0: the whole
+surface) and the `w_` columns the same with whole-surface damage, each
+named after its field: `keys_all`, `keys_damage`, `instances_all`,
+`instances_damage`, `sorted_all`, `sorted_damage`, `tiles`,
+`tiles_touched`, `edge_keys`, `span_keys`, `entries_read`,
+`max_keys_per_tile`, `blends`, `max_depth`, `source_reads`,
+`source_entries_read`, `carry_reads`. The histogram `keys_per_tile` is
+not in this file. The last nine columns split three `FrameCounts` fields
+with the step's damage by the instance's alignment with T (COUNTERS.md
+"Tiles": tile-aligned in x when T divides dx): `d_keys_damage_aligned2`,
+`_aligned1`, `_aligned0` for instances aligned in both axes, in one, in
+neither, then the same for `d_source_reads_` and
+`d_source_entries_read_`. The two final columns compare the frame's
+whole-surface render (which does not depend on T) at the glyph
+granularity with the line granularity's: `glyph_line_diff_pixels` is the
+number of pixels whose bytes differ and `glyph_line_diff_max` the largest
+absolute difference of one channel over the frame. They are set on glyph
+rows, repeated for every T, and are 0 on line and paragraph rows.
+
+**`summary.tsv`** has one row per (recording, granularity, T), in the
+same order, with the key columns `recording`, `granularity`, `tile`, then
+`frames` (the number of frame rows) and every numeric column of
+`frames.tsv` in the same order, summed over all the frames, frame 0
+included; `d_max_keys_per_tile`, `w_max_keys_per_tile`, `d_max_depth`,
+`w_max_depth` and `glyph_line_diff_max` are instead the largest value
+over the frames. The two
+last columns, `d_keys_per_tile` and `w_keys_per_tile`, are the
+`keys_per_tile` histograms of the frames summed bucket by bucket, written
+as `n:count` pairs for the buckets that are not 0, comma separated (`n`
+keys on `count` tiles of D_T over the recording).
