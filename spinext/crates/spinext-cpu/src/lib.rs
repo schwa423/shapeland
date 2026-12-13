@@ -107,11 +107,6 @@ impl CpuRenderer {
     /// unused, then `damage`, with the same error variants, so that an
     /// error such as `DamageOutOfRange { index: 1, .. }` can come from
     /// either list.
-    ///
-    /// # Panics
-    ///
-    /// If a group of a valid `frame` has a clip: `COUNTERS.md` does not
-    /// yet count group clips (R48).
     pub fn frame_counts(
         &self,
         frame: &Frame,
@@ -124,7 +119,6 @@ impl CpuRenderer {
         let mut checked = Frame::new(frame.size, frame.background);
         checked.damage = damage.to_vec();
         validate_frame(&checked, |_| true)?;
-        refuse_group_clips(frame);
         Ok(counters::frame_counts(&self.rasters, frame, damage, tile))
     }
 
@@ -195,21 +189,6 @@ impl Renderer for CpuRenderer {
         #[cfg(not(test))]
         let _ = allocated;
         Ok(())
-    }
-}
-
-/// The counters of `COUNTERS.md` do not count group clips (R48) yet, so
-/// [`CpuRenderer::frame_counts`] refuses a frame with a clipped group.
-///
-/// # Panics
-///
-/// If any group of `frame` has a clip.
-fn refuse_group_clips(frame: &Frame) {
-    if let Some(i) = frame.groups.iter().position(|g| g.clip.is_some()) {
-        panic!(
-            "cpu: group {} has a clip; group clips (R48) are not implemented until step c-3",
-            i + 1
-        );
     }
 }
 
@@ -1264,17 +1243,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "group clips (R48) are not implemented until step c-3")]
-    fn r48_frame_counts_refuses_a_clipped_group() {
-        let mut r = CpuRenderer::new();
-        let a = r.rasterize(&whole_pixel()).unwrap();
-        let c = r.rasterize(&left_half()).unwrap();
-        let frame = clipped_frame(a, c);
-        let _ = r.frame_counts(&frame, &frame.damage, TileSize::T4);
-    }
-
-    #[test]
-    fn r13_group_clip_errors_come_before_the_refusal() {
+    fn r13_group_clip_errors_from_render_and_frame_counts() {
         // A clip naming a released raster is an error (R13), reported as
         // for any invalid frame, and the target is unchanged.
         let mut r = CpuRenderer::new();

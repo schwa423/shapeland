@@ -17,11 +17,13 @@
 //! quotients fit in i64 without care.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use spinext_core::{Frame, Instance, RasterId, Rect, TileSize, grow_damage};
 
 use crate::Raster;
-use crate::arith::floor_div;
+use crate::arith::{div255, floor_div};
 use crate::coverage::{self, Row};
 
 /// `COUNTERS.md` "Per raster": the counts of a raster that do not depend
@@ -59,10 +61,11 @@ impl TileCounts {
     }
 }
 
-/// `COUNTERS.md` "Per frame" and "Render-time translation": the counts of
-/// one frame for one tile size T and one damage list, which give the
-/// written set D_T (R43). Every count is over the frame's instances in
-/// draw order.
+/// `COUNTERS.md` "Per frame", "Render-time translation" and "Group
+/// clips": the counts of one frame for one tile size T and one damage
+/// list, which give the written set D_T (R43). Every count is over the
+/// frame's instances in draw order, except the clip keys, which are over
+/// its groups.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FrameCounts {
     /// Keys (placed tiles) of every instance, over the whole surface.
@@ -99,8 +102,9 @@ pub struct FrameCounts {
     /// Pairs (instance, pixel of D_T) whose instance coverage (R37) is not
     /// 0.
     pub blends: u64,
-    /// The largest number of open groups (R40) when an instance with a key
-    /// in D_T is composited; 0 when there is none.
+    /// The largest number of groups in the chain (R13) of an instance with
+    /// a key in D_T, whether R48 opens them or passes them through; 0 when
+    /// there is none.
     pub max_depth: u64,
     /// The sum, over instances and the surface tiles of D_T that meet the
     /// instance's clip, of the number of source tiles: the raster's tiles
@@ -116,6 +120,49 @@ pub struct FrameCounts {
     /// raster tile rows the moved-back pixels overlap, wholly left of the
     /// leftmost raster tile column they overlap.
     pub carry_reads: u64,
+    /// "Group clips": clip keys of every group, over the whole surface. A
+    /// clip's keys are the surface tiles on which an edge or span tile of
+    /// its raster lands under the shift of its offset, whether or not its
+    /// group has anything there.
+    pub clip_keys_all: u64,
+    /// Clip keys whose surface tile lies in D_T.
+    pub clip_keys_damage: u64,
+    /// Clip keys in D_T whose kind is edge.
+    pub clip_edge_keys: u64,
+    /// Clip keys in D_T whose kind is span.
+    pub clip_span_keys: u64,
+    /// The sum of `entries` (clip raster entries landing in the tile) over
+    /// the clip edge keys in D_T.
+    pub clip_entries_read: u64,
+    /// Pairs (group, tile of D_T) in which the group is wanted (some
+    /// instance whose chain contains it has a key in the tile) and its
+    /// factor f_g (R48) is 0 at every pixel of the tile on the surface.
+    pub group_tiles_skipped: u64,
+    /// Wanted pairs (group, tile of D_T) whose factor is 255 at every
+    /// pixel of the tile on the surface.
+    pub group_tiles_passed: u64,
+    /// Wanted pairs (group, tile of D_T) that are neither skipped nor
+    /// passed: the tile needs a buffer for the group.
+    pub group_tiles_isolated: u64,
+    /// Keys in D_T whose instance has, in its chain, a group that is
+    /// skipped in the key's tile.
+    pub keys_skipped: u64,
+    /// The largest number, over the keys in D_T, of groups in the key's
+    /// instance's chain that are isolated in the key's tile; 0 when there
+    /// is none.
+    pub max_levels: u64,
+}
+
+/// `COUNTERS.md` "Group clips": how a group's factor f_g (R48) behaves
+/// over the pixels of one surface tile that are on the surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupTile {
+    /// f_g is 0 at every pixel: nothing of the group is drawn there.
+    Skipped,
+    /// f_g is 255 at every pixel: the group is passed through.
+    Passed,
+    /// Otherwise: the tile needs a buffer for the group.
+    Isolated,
 }
 
 /// The kind of a raster tile that holds a key.
@@ -277,9 +324,10 @@ impl Grid {
     }
 }
 
-/// `COUNTERS.md` "Per frame" and "Render-time translation" for a valid
-/// frame whose rasters are all in `rasters`, with `damage` in place of
-/// the frame's damage list.
+/// `COUNTERS.md` "Per frame", "Render-time translation" and "Group
+/// clips" for a valid frame whose rasters, of instances and of group
+/// clips, are all in `rasters`, with `damage` in place of the frame's
+/// damage list.
 pub(crate) fn frame_counts(
     rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
@@ -316,6 +364,9 @@ pub(crate) fn frame_counts(
     let mut sources: BTreeMap<RasterId, SourceTiles> = BTreeMap::new();
     let mut chain = Vec::new();
     let mut values = Vec::new();
+    // "Group clips": the wanted pairs (group, cell of D_T) met so far, each
+    // with its case. A pair is counted when it is first met.
+    let mut group_tiles: HashMap<(u32, usize), GroupTile> = HashMap::new();
 
     for k in &frame.instances {
         let raster = &rasters[&k.raster];
@@ -323,6 +374,9 @@ pub(crate) fn frame_counts(
         let (qy, sy) = split_offset(k.dy, t);
         let (cx0, cy0, cx1, cy1) = visible_clip(k, w, h);
         let clip_tiles = tiles_meeting(cx0, cx1, t).zip(tiles_meeting(cy0, cy1, t));
+        // R40 step 2: when instance k is composited the open groups are
+        // its chain.
+        frame.chain_into(k.group, &mut chain);
 
         // Place: the raster's tiles under the shift (dx mod T, dy mod T),
         // moved to the surface, that meet the clip within the surface.
@@ -356,14 +410,36 @@ pub(crate) fn frame_counts(
                     }
                     Kind::Span => c.span_keys += 1,
                 }
+                // "Group clips": every group of the chain is wanted in this
+                // tile.
+                let (mut skipped, mut levels) = (false, 0u64);
+                for &g in &chain {
+                    let case = match group_tiles.entry((g, cell)) {
+                        Entry::Occupied(e) => *e.get(),
+                        Entry::Vacant(e) => {
+                            let case =
+                                group_tile(rasters, frame, g, (tx, ty), t, (w, h), &mut values);
+                            match case {
+                                GroupTile::Skipped => c.group_tiles_skipped += 1,
+                                GroupTile::Passed => c.group_tiles_passed += 1,
+                                GroupTile::Isolated => c.group_tiles_isolated += 1,
+                            }
+                            *e.insert(case)
+                        }
+                    };
+                    match case {
+                        GroupTile::Skipped => skipped = true,
+                        GroupTile::Passed => {}
+                        GroupTile::Isolated => levels += 1,
+                    }
+                }
+                c.keys_skipped += u64::from(skipped);
+                c.max_levels = c.max_levels.max(levels);
             }
         }
         c.instances_all += u64::from(any_key);
         c.instances_damage += u64::from(any_damage_key);
         if any_damage_key {
-            // R40 step 2: when instance k is composited the open groups are
-            // its chain.
-            frame.chain_into(k.group, &mut chain);
             c.max_depth = c.max_depth.max(chain.len() as u64);
         }
 
@@ -386,6 +462,38 @@ pub(crate) fn frame_counts(
         }
     }
 
+    // "Group clips": a clip's keys are placed as an instance of its raster
+    // at its offset whose clip rectangle covers the surface would be.
+    for group in &frame.groups {
+        let Some(clip) = group.clip else {
+            continue;
+        };
+        let raster = &rasters[&clip.raster];
+        let (qx, sx) = split_offset(clip.dx, t);
+        let (qy, sy) = split_offset(clip.dy, t);
+        let map = shifted
+            .entry((clip.raster, sx, sy))
+            .or_insert_with(|| tile_map(&raster.rows, t, sx, sy));
+        for (&(rty, rtx), key) in map.iter() {
+            let (tx, ty) = (rtx + qx, rty + qy);
+            if !(0..grid.columns).contains(&tx) || !(0..grid.rows).contains(&ty) {
+                continue;
+            }
+            c.clip_keys_all += 1;
+            if !in_damage[grid.index(tx, ty)] {
+                continue;
+            }
+            c.clip_keys_damage += 1;
+            match key.kind {
+                Kind::Edge => {
+                    c.clip_edge_keys += 1;
+                    c.clip_entries_read += key.entries;
+                }
+                Kind::Span => c.clip_span_keys += 1,
+            }
+        }
+    }
+
     c.sorted_all = c.keys_all;
     c.sorted_damage = c.keys_damage;
     let mut histogram = vec![0u64; 1];
@@ -404,6 +512,71 @@ pub(crate) fn frame_counts(
     c.tiles_touched = c.tiles - histogram[0];
     c.keys_per_tile = histogram;
     c
+}
+
+/// `COUNTERS.md` "Group clips": the case of group `g` in surface tile
+/// (`tx`, `ty`) of size `t`, from its factor f_g = div255(c_g·o_g) (R48)
+/// at the tile's pixels on the surface of `w` × `h`. `values` is scratch
+/// space for one row of R31's values.
+fn group_tile(
+    rasters: &BTreeMap<RasterId, Raster>,
+    frame: &Frame,
+    g: u32,
+    (tx, ty): (i64, i64),
+    t: i64,
+    (w, h): (i64, i64),
+    values: &mut Vec<i64>,
+) -> GroupTile {
+    let group = frame.group(g).expect("a chain's group exists");
+    let o = u32::from(group.opacity);
+    let Some(clip) = group.clip else {
+        // R48: without a clip c_g = 255, so f_g = o_g at every pixel.
+        return match o {
+            0 => GroupTile::Skipped,
+            255 => GroupTile::Passed,
+            _ => GroupTile::Isolated,
+        };
+    };
+    let raster = &rasters[&clip.raster];
+    let (dx, dy) = (i64::from(clip.dx), i64::from(clip.dy));
+    let (x0, x1) = (t * tx, (t * tx + t).min(w));
+    let (y0, y1) = (t * ty, (t * ty + t).min(h));
+    // R48: surface pixel (x, y) shows clip raster pixel (x − dx, y − dy).
+    // Within R7 the raster columns of surface pixels fit in i32.
+    let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
+    let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
+    let (mut all_zero, mut all_full) = (true, true);
+    for y in y0..y1 {
+        let row = i32::try_from(y - dy).ok().and_then(|j| {
+            raster
+                .rows
+                .binary_search_by_key(&j, |(row, _)| *row)
+                .ok()
+                .map(|n| &raster.rows[n].1)
+        });
+        match row {
+            // A row without entries has V = 0 (R31), so c_g = 0 and
+            // f_g = div255(0) = 0 along it.
+            None => all_full = false,
+            Some(entries) => {
+                coverage::row_values_into(entries, i0, i1, values);
+                for &v in values.iter() {
+                    let c = u32::from(coverage::coverage(v, raster.rule));
+                    let f = div255(c * o);
+                    all_zero &= f == 0;
+                    all_full &= f == 255;
+                }
+            }
+        }
+        if !all_zero && !all_full {
+            return GroupTile::Isolated;
+        }
+    }
+    if all_zero {
+        GroupTile::Skipped
+    } else {
+        GroupTile::Passed
+    }
 }
 
 /// `COUNTERS.md` "Render-time translation" for instance `k`: adds its
@@ -890,6 +1063,25 @@ mod tests {
         Rect::new(x0, y0, x0 + w, y0 + h)
     }
 
+    /// `counts` with the counters of "Group clips" set to 0:
+    /// [`frame_counts_per_pixel`] computes the others only.
+    /// `tests/counters_clips_brute.rs` cross-checks the ones set to 0.
+    fn without_group_clips(counts: FrameCounts) -> FrameCounts {
+        FrameCounts {
+            clip_keys_all: 0,
+            clip_keys_damage: 0,
+            clip_edge_keys: 0,
+            clip_span_keys: 0,
+            clip_entries_read: 0,
+            group_tiles_skipped: 0,
+            group_tiles_passed: 0,
+            group_tiles_isolated: 0,
+            keys_skipped: 0,
+            max_levels: 0,
+            ..counts
+        }
+    }
+
     #[test]
     fn frame_counts_match_a_per_pixel_count() {
         // Seeded random frames: rings with holes, open and closed
@@ -952,7 +1144,7 @@ mod tests {
                     .collect(),
             };
             for tile in TileSize::ALL {
-                let got = r.frame_counts(&frame, &frame.damage, tile).unwrap();
+                let got = without_group_clips(r.frame_counts(&frame, &frame.damage, tile).unwrap());
                 let want = frame_counts_per_pixel(&rasters, &frame, &frame.damage, tile);
                 assert_eq!(got, want, "case {case}, {tile:?}, {frame:?}");
                 // Each instance's counts in a frame holding it alone.
