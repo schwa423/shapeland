@@ -348,6 +348,27 @@ fn check_10_reuse_fails_on_fakes() {
     assert_fails(&report, Check::Reuse, &["R46", "P2"], &[]);
 }
 
+/// Check 14 against the simple fakes. Its tests against wrong compositors
+/// are in `spinext-cpu/tests/conformance.rs`, since they need `cpu`'s
+/// rasters.
+#[test]
+fn check_14_clipped_frames_fails_on_fakes() {
+    let mut r = BackgroundEverywhere::default();
+    let report = conformance::check_clipped_frames(&mut r);
+    assert_fails(&report, Check::ClippedFrames, &["R48", "R44"], &[]);
+    assert!(r.rasters.is_empty(), "still held: {:?}", r.rasters.keys());
+    // Validates nothing: the clip errors are not returned.
+    let mut r = EmptyRasters::default();
+    let report = conformance::check_clipped_frames(&mut r);
+    assert_fails(
+        &report,
+        Check::ClippedFrames,
+        &["R48", "R44", "R13", "R7"],
+        &[],
+    );
+    assert!(r.held.is_empty(), "still held: {:?}", r.held);
+}
+
 /// Round to the subpixel grid as R20 does: nearest, ties toward +∞.
 fn round_subpixel(v: f64) -> i32 {
     let s = v * SUB;

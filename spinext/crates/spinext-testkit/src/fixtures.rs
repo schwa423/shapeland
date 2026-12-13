@@ -14,6 +14,9 @@
 //! In the files every f64 is the 16 hex digits of its bit pattern and
 //! target bytes are hex strings, row-major, 4 bytes per pixel (R6).
 //!
+//! The frames with group clips (R13, R48) are in `fixtures-clip/` and
+//! load with [`frame_clip_cases`].
+//!
 //! [`examples`] holds `SPEC.md` section 9 (and the examples of R18 to R20)
 //! as hand-written data taken from the specification text.
 
@@ -23,14 +26,15 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use spinext_core::{
-    Color, Error, Fill, FillRule, Frame, Group, Instance, Path, PathCommand, PathGrammarError,
-    Point, PreparedFill, RasterId, RasterValue, Rect, Segment, SurfaceSize, Target, TileSize,
-    Transform,
+    Color, Error, Fill, FillRule, Frame, Group, GroupClip, Instance, Path, PathCommand,
+    PathGrammarError, Point, PreparedFill, RasterId, RasterValue, Rect, Segment, SurfaceSize,
+    Target, TileSize, Transform,
 };
 
 const PREPARE_JSON: &str = include_str!("../fixtures/prepare.json");
 const RASTER_JSON: &str = include_str!("../fixtures/raster.json");
 const FRAME_JSON: &str = include_str!("../fixtures/frame.json");
+const FRAME_CLIP_JSON: &str = include_str!("../fixtures-clip/frame-clip.json");
 
 /// A fill and what preparation must produce for it: the prepared segments
 /// (in the prototype's order, which carries no meaning, R21) or an error.
@@ -133,6 +137,30 @@ pub fn frame_cases() -> &'static [FrameCase] {
         parse_file::<RawFrameCase>(FRAME_JSON)
             .into_iter()
             .map(RawFrameCase::convert)
+            .collect()
+    })
+}
+
+/// Every frame fixture with group clips (`fixtures-clip/frame-clip.json`),
+/// parsed once. Each group's clip is set from the file's `group_clips`.
+///
+/// A clip's `raster` is a placeholder too, `RasterId(index)` into
+/// [`FrameCase::rasters`], like an instance's. [`FrameCase::frame_with`]
+/// and [`with_rasters`] substitute instance rasters only, so a caller
+/// substitutes the clips' ids itself.
+pub fn frame_clip_cases() -> &'static [FrameCase] {
+    static CASES: OnceLock<Vec<FrameCase>> = OnceLock::new();
+    CASES.get_or_init(|| {
+        parse_file::<RawFrameCase>(FRAME_CLIP_JSON)
+            .into_iter()
+            .map(|c| {
+                assert!(
+                    c.group_clips.is_some(),
+                    "{}: a clip fixture has group_clips",
+                    c.name
+                );
+                c.convert()
+            })
             .collect()
     })
 }
@@ -305,6 +333,15 @@ struct RawInstance {
     group: u32,
 }
 
+/// A group's clip in `frame-clip.json`: `raster` indexes the case's
+/// `rasters`.
+#[derive(Deserialize)]
+struct RawGroupClip {
+    raster: u32,
+    dx: i32,
+    dy: i32,
+}
+
 #[derive(Deserialize)]
 struct RawExpected {
     #[serde(rename = "4")]
@@ -323,6 +360,10 @@ struct RawFrameCase {
     background: [u8; 4],
     rasters: Vec<RawFill>,
     groups: Vec<[u32; 2]>,
+    /// One entry per group, in the order of `groups`; only in
+    /// `frame-clip.json`. Absent, no group has a clip.
+    #[serde(default)]
+    group_clips: Option<Vec<Option<RawGroupClip>>>,
     instances: Vec<RawInstance>,
     damage: Vec<[i32; 4]>,
     previous: String,
@@ -334,13 +375,35 @@ impl RawFrameCase {
         let size = SurfaceSize::new(self.width, self.height);
         let target = |hex: &str| Target::from_bytes(size, bytes_from_hex(hex));
         let mut frame = Frame::new(size, color_from(self.background));
+        let clips: Vec<Option<GroupClip>> = match &self.group_clips {
+            None => vec![None; self.groups.len()],
+            Some(clips) => {
+                assert_eq!(
+                    clips.len(),
+                    self.groups.len(),
+                    "{}: one group_clips entry per group",
+                    self.name
+                );
+                clips
+                    .iter()
+                    .map(|c| {
+                        c.as_ref().map(|c| GroupClip {
+                            raster: RasterId(c.raster),
+                            dx: c.dx,
+                            dy: c.dy,
+                        })
+                    })
+                    .collect()
+            }
+        };
         frame.groups = self
             .groups
             .iter()
-            .map(|g| Group {
+            .zip(clips)
+            .map(|(g, clip)| Group {
                 parent: g[0],
                 opacity: u8::try_from(g[1]).expect("group opacity fits u8"),
-                clip: None,
+                clip,
             })
             .collect();
         frame.instances = self
@@ -402,6 +465,51 @@ mod tests {
                 assert_eq!(t.size(), case.frame.size, "{}", case.name);
             }
         }
+    }
+
+    #[test]
+    fn clip_fixtures_parse() {
+        let cases = frame_clip_cases();
+        assert!(cases.len() >= 20);
+        for case in cases {
+            for (_, t) in &case.expected {
+                assert_eq!(t.size(), case.frame.size, "{}", case.name);
+            }
+            for g in &case.frame.groups {
+                if let Some(clip) = g.clip {
+                    assert!(
+                        (clip.raster.0 as usize) < case.rasters.len(),
+                        "{}",
+                        case.name
+                    );
+                }
+            }
+        }
+        assert!(
+            cases
+                .iter()
+                .any(|c| c.frame.groups.iter().any(|g| g.clip.is_some()))
+        );
+        // Example 9.7's clipped group, as the file has it.
+        let ex = cases.iter().find(|c| c.name == "9.7-opacity-255").unwrap();
+        assert_eq!(
+            ex.frame.groups,
+            vec![Group {
+                parent: 0,
+                opacity: 255,
+                clip: Some(GroupClip {
+                    raster: RasterId(1),
+                    dx: 0,
+                    dy: 0,
+                }),
+            }]
+        );
+        // The frame fixtures have no clips.
+        assert!(
+            frame_cases()
+                .iter()
+                .all(|c| c.frame.groups.iter().all(|g| g.clip.is_none()))
+        );
     }
 
     #[test]

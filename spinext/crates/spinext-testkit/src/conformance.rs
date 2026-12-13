@@ -7,9 +7,9 @@
 //! ([`PrepareFn`]), a renderer (`&mut dyn Renderer`), or both. It returns
 //! a [`Report`]: the number of cases it ran and its failures, each naming
 //! the rule it tests, the case, and expected versus actual. A check never
-//! panics on a wrong answer. [`run_all`] runs the twelve conformance
-//! checks ([`Check::ALL`]), not the goldens check, which
-//! [`crate::goldens::check_goldens`] runs;
+//! panics on a wrong answer. [`run_all`] runs the conformance checks
+//! ([`Check::ALL`]: checks 1 to 12 and 14), not the goldens check (13),
+//! which [`crate::goldens::check_goldens`] runs;
 //! [`assert_conforms`] panics with a readable summary if a report has
 //! failures, for implementation crates to call from their tests:
 //!
@@ -41,6 +41,7 @@
 //! implementation crate tests that clause itself (S3's gate).
 
 mod accuracy;
+mod clips;
 mod corpus;
 mod frames;
 mod geometry;
@@ -55,6 +56,7 @@ use spinext_core::{
 };
 
 pub use accuracy::check_r36_accuracy;
+pub use clips::check_clipped_frames;
 pub use corpus::check_corpus;
 pub(crate) use corpus::corpus_absent;
 pub use frames::{check_damage, check_frames, check_reuse, check_reuse_seeded};
@@ -68,10 +70,11 @@ pub use sequences::{SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE, check_sequ
 pub use crate::PrepareFn;
 pub use crate::rng::Rng;
 
-/// The checks: R47's ten, numbered as there, then the sequence check and
-/// the corpus check, which make the twelve conformance checks; then the
-/// goldens check, run by [`crate::goldens::check_goldens`] rather than
-/// [`run_all`].
+/// The checks: R47's first ten, numbered as there, then the sequence
+/// check (11) and the corpus check (12); the goldens check (13), run by
+/// [`crate::goldens::check_goldens`] rather than [`run_all`]; and the
+/// clipped-frames check (14, R47 item 11). The conformance checks, those
+/// [`run_all`] runs, are 1 to 12 and 14.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Check {
     /// 1. Preparation: fixtures bit for bit, worked examples, errors.
@@ -104,13 +107,16 @@ pub enum Check {
     ///     ([`crate::goldens`]). Not in [`Check::ALL`] or [`run_all`]; run
     ///     it with [`crate::goldens::check_goldens`].
     Goldens,
+    /// 14. Frames with group clips (R47 item 11): clip fixtures, damage,
+    ///     P5, P6 and the clip errors.
+    ClippedFrames,
 }
 
 impl Check {
-    /// The twelve conformance checks, in R47's order, then 11 and 12: the
-    /// checks [`run_all`] runs. Not the goldens check; see
+    /// The conformance checks, 1 to 12 and 14, in that order: the checks
+    /// [`run_all`] runs. Not the goldens check (13); see
     /// [`crate::goldens::check_goldens`].
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Preparation,
         Self::RasterValues,
         Self::P1Order,
@@ -123,13 +129,15 @@ impl Check {
         Self::Reuse,
         Self::Sequences,
         Self::Corpus,
+        Self::ClippedFrames,
     ];
 
     /// The check's number: its place in R47's list, or 11 and 12, or 13
-    /// for the goldens.
+    /// for the goldens, or 14 for clipped frames.
     pub fn number(self) -> usize {
         match self {
             Self::Goldens => 13,
+            Self::ClippedFrames => 14,
             _ => Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1,
         }
     }
@@ -149,6 +157,7 @@ impl Check {
             Self::Reuse => "reuse",
             Self::Sequences => "sequences",
             Self::Corpus => "corpus",
+            Self::ClippedFrames => "clipped frames",
             Self::Goldens => "goldens",
         }
     }
@@ -268,8 +277,8 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs the twelve conformance checks of [`Check::ALL`]. The goldens
-/// check is run separately, by [`crate::goldens::check_goldens`].
+/// Runs the conformance checks of [`Check::ALL`], 1 to 12 and 14. The
+/// goldens check (13) is run separately, by [`crate::goldens::check_goldens`].
 pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     let mut report = Report::default();
     report.merge(check_preparation(prepare));
@@ -284,6 +293,7 @@ pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     report.merge(check_reuse(renderer));
     report.merge(check_sequences(prepare, renderer));
     report.merge(check_corpus(prepare, renderer));
+    report.merge(check_clipped_frames(renderer));
     report
 }
 
@@ -629,5 +639,6 @@ mod tests {
         assert_eq!(Check::Reuse.number(), 10);
         assert_eq!(Check::Corpus.number(), 12);
         assert_eq!(Check::Goldens.number(), 13);
+        assert_eq!(Check::ClippedFrames.number(), 14);
     }
 }
