@@ -14,14 +14,15 @@
 //! each text granularity; [`recordings`] lists them. A last one is a
 //! single static frame at 3840 × 2160. Each is measured at tile sizes 4,
 //! 8 and 16 by `measure/harness.rs`, which also checks renders and
-//! counter invariants and stops the program on the first failure. Then
-//! the line and paragraph granularities of each recording must render
-//! identical bytes frame by frame, and the glyph granularity's renders
-//! are compared with the line's: the differing pixels and the largest
-//! channel difference of each frame go into the glyph rows, and the
-//! program stops if they are larger than shared glyph edge pixels explain
-//! (`harness::glyph_line_diffs`). Only then are `frames.tsv` and
-//! `summary.tsv` written.
+//! counter invariants and stops the program on the first failure. As soon
+//! as both the glyph and the line granularity of a recording are
+//! measured, the glyph renders are compared with the line's and both are
+//! dropped: the differing pixels and the largest channel difference of
+//! each frame go into the glyph rows, and the program stops if they are
+//! larger than shared glyph edge pixels explain
+//! (`harness::glyph_line_diffs()`). Then the line and paragraph
+//! granularities of each recording must render identical bytes frame by
+//! frame. Only then are `frames.tsv` and `summary.tsv` written.
 //! The files hold no times or paths; the wall-clock time goes to stderr.
 
 #[path = "measure/harness.rs"]
@@ -43,6 +44,48 @@ use harness::{FrameRow, Measured};
 /// A job's measurement with its recording's frame count and the
 /// instances in its frame 0, or why it failed.
 type JobResult = Result<(Measured, usize, usize), String>;
+
+/// What the jobs have produced so far, under one lock.
+struct Done {
+    /// Each job's result once it has finished, by job index.
+    jobs: Vec<Option<JobResult>>,
+    /// Each recording's glyph-against-line comparison once it has been
+    /// made, by recording index: `Err` names the frame that failed it.
+    compared: Vec<Option<Result<(), String>>>,
+}
+
+/// The job index of recording `s` at granularity `g`: jobs are by
+/// recording, then by granularity in `Granularity::ALL` order.
+fn job_index(s: usize, g: Granularity) -> usize {
+    let gi = Granularity::ALL
+        .iter()
+        .position(|&h| h == g)
+        .expect("a granularity");
+    s * Granularity::ALL.len() + gi
+}
+
+/// Compares the glyph renders of recording `s` with its line renders
+/// (`harness::glyph_line_diffs()`) if both jobs have finished without
+/// error and the comparison is not yet made, sets the glyph rows'
+/// comparison columns, and drops both jobs' renders, so that only the
+/// renders of recordings still waiting for their pair stay in memory.
+fn compare_glyph_line(done: &mut Done, s: usize, name: &str) {
+    if done.compared[s].is_some() {
+        return;
+    }
+    let (gj, lj) = (
+        job_index(s, Granularity::Glyph),
+        job_index(s, Granularity::Line),
+    );
+    let Ok([Some(Ok(glyph)), Some(Ok(line))]) = done.jobs.get_disjoint_mut([gj, lj]) else {
+        return;
+    };
+    let glyph_renders = std::mem::take(&mut glyph.0.renders);
+    let line_renders = std::mem::take(&mut line.0.renders);
+    let result = harness::glyph_line_diffs(name, &glyph_renders, &line_renders)
+        .map(|diffs| harness::set_glyph_line_diffs(&mut glyph.0.rows, &diffs));
+    done.compared[s] = Some(result);
+}
 
 /// The desktop's surface for the recordings.
 const SIZE: SurfaceSize = SurfaceSize::new(1280, 800);
@@ -242,7 +285,10 @@ fn main() {
     let jobs: Vec<(usize, Granularity)> = (0..specs.len())
         .flat_map(|s| Granularity::ALL.map(|g| (s, g)))
         .collect();
-    let results: Vec<Mutex<Option<JobResult>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
+    let done = Mutex::new(Done {
+        jobs: jobs.iter().map(|_| None).collect(),
+        compared: specs.iter().map(|_| None).collect(),
+    });
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
@@ -271,7 +317,11 @@ fn main() {
                         granularity_name(g),
                         start.elapsed().as_secs_f64()
                     );
-                    *results[j].lock().expect("not poisoned") = Some(out);
+                    let mut done = done.lock().expect("not poisoned");
+                    done.jobs[j] = Some(out);
+                    if g != Granularity::Paragraph {
+                        compare_glyph_line(&mut done, s, spec.name);
+                    }
                 }
             });
         }
@@ -280,8 +330,12 @@ fn main() {
     let mut rows: Vec<FrameRow> = Vec::new();
     let mut failed = false;
     let mut by_job = Vec::with_capacity(jobs.len());
+    let Done {
+        jobs: results,
+        compared,
+    } = done.into_inner().expect("not poisoned");
     for (j, slot) in results.into_iter().enumerate() {
-        match slot.into_inner().expect("not poisoned").expect("job ran") {
+        match slot.expect("job ran") {
             Ok(m) => by_job.push(Some(m)),
             Err(e) => {
                 let (s, g) = jobs[j];
@@ -298,27 +352,16 @@ fn main() {
     if failed {
         std::process::exit(1);
     }
-    let mut by_job: Vec<(Measured, usize, usize)> = by_job.into_iter().flatten().collect();
+    let by_job: Vec<(Measured, usize, usize)> = by_job.into_iter().flatten().collect();
 
-    let index = |g: Granularity| {
-        Granularity::ALL
-            .iter()
-            .position(|&h| h == g)
-            .expect("a granularity")
-    };
-    let (glyph, line, paragraph) = (
-        index(Granularity::Glyph),
-        index(Granularity::Line),
-        index(Granularity::Paragraph),
-    );
     for (s, spec) in specs.iter().enumerate() {
         let base = s * Granularity::ALL.len();
-        let hashes: Vec<(&str, &[u64])> = [line, paragraph]
+        let hashes: Vec<(&str, &[u64])> = [Granularity::Line, Granularity::Paragraph]
             .iter()
-            .map(|&i| {
+            .map(|&g| {
                 (
-                    granularity_name(Granularity::ALL[i]),
-                    by_job[base + i].0.render_hashes.as_slice(),
+                    granularity_name(g),
+                    by_job[job_index(s, g)].0.render_hashes.as_slice(),
                 )
             })
             .collect();
@@ -326,16 +369,13 @@ fn main() {
             eprintln!("measure: FAILED {e}");
             failed = true;
         }
-        let line_renders = std::mem::take(&mut by_job[base + line].0.renders);
-        let glyph_renders = std::mem::take(&mut by_job[base + glyph].0.renders);
-        match harness::glyph_line_diffs(spec.name, &glyph_renders, &line_renders) {
-            Ok(diffs) => harness::set_glyph_line_diffs(&mut by_job[base + glyph].0.rows, &diffs),
-            Err(e) => {
-                eprintln!("measure: FAILED {e}");
-                failed = true;
-            }
+        let compared = compared[s]
+            .as_ref()
+            .expect("compared when both jobs finished");
+        if let Err(e) = compared {
+            eprintln!("measure: FAILED {e}");
+            failed = true;
         }
-        drop((line_renders, glyph_renders));
         let of = |g: usize| &by_job[base + g];
         let counts: Vec<String> = Granularity::ALL
             .iter()

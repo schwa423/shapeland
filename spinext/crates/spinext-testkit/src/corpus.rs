@@ -542,8 +542,7 @@ fn push_cap_dot(
         // spinext-corpus-failures.md, group D) that this tips them over:
         // `painting/stroke-dasharray/0-n-with-round-caps.svg` depends on
         // it, with 80 bad pixels of the 80 allowed here and 200 at the
-        // full tolerance. Josh's approval of the converter fixes covers
-        // this tolerance and the squares oriented along the path.
+        // full tolerance.
         Cap::Round => Circle::new(centre, radius).to_path(tolerance / 10.0),
         Cap::Square => {
             // `direction` is zero only for a curve that ends where it

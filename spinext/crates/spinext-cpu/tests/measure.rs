@@ -8,10 +8,19 @@
 #[path = "../examples/measure/harness.rs"]
 mod harness;
 
-use spinext_core::{SurfaceSize, Target, TileSize};
+use std::collections::BTreeMap;
+
+use spinext_core::{
+    Color, FillRule, Frame, Group, Instance, PreparedFill, Rect, Renderer, Segment, SurfaceSize,
+    Target, TileSize,
+};
+use spinext_cpu::CpuRenderer;
+use spinext_testkit::generate::{Sequence, Step, StepKind};
 use spinext_testkit::multiapp::{
     Config, Granularity, Interaction, MultiApp, Phase, Recording, WindowKind,
 };
+use spinext_testkit::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc};
+use spinext_testkit::workload::InstanceKey;
 
 use harness::{Agg, Measured};
 
@@ -284,4 +293,155 @@ fn harness_on_a_short_recording() {
         &[("first", &m.render_hashes), ("second", &m2.render_hashes)],
     )
     .unwrap();
+}
+
+/// An instance of fill `fill` at (dx, dy) in group `group`, for
+/// [`motion_classes_on_a_hand_built_step`].
+fn placed(fill: u32, dx: i32, dy: i32, color: Color, group: u32) -> InstanceDesc {
+    InstanceDesc {
+        fill: FillId(fill),
+        dx,
+        dy,
+        color,
+        opacity: 255,
+        clip: Rect::new(0, 0, 100, 100),
+        group,
+    }
+}
+
+#[test]
+fn motion_classes_on_a_hand_built_step() {
+    // Three top-level windows (groups 1, 2, 3) and instances at the root,
+    // over one step:
+    // - window 1 is dragged: both its instances move by (5, 3), so both
+    //   are moved_window;
+    // - window 2 scrolls: one instance moves by (0, −4), the other stays,
+    //   so the group is mixed: moved_inside and rest;
+    // - window 3 moves one instance by (2, 2) and restyles the other in
+    //   place (a new colour, the same fill), so the group is mixed:
+    //   moved_inside and rest;
+    // - at the root, one instance is unchanged (rest), one gets a new
+    //   fill at the same offset (new), and one is added (new).
+    let (white, red) = (Color::WHITE, Color::new(200, 0, 0, 255));
+    let groups = vec![
+        Group {
+            parent: 0,
+            opacity: 255,
+        };
+        3
+    ];
+    let before = [
+        (1, placed(1, 0, 0, white, 1)),
+        (2, placed(2, 10, 0, white, 1)),
+        (3, placed(3, 20, 20, white, 2)),
+        (4, placed(4, 20, 0, white, 2)),
+        (5, placed(5, 40, 40, white, 3)),
+        (6, placed(6, 40, 60, white, 3)),
+        (7, placed(7, 60, 0, white, 0)),
+        (8, placed(8, 70, 0, white, 0)),
+    ];
+    let after = [
+        (1, placed(1, 5, 3, white, 1)),
+        (2, placed(2, 15, 3, white, 1)),
+        (3, placed(3, 20, 16, white, 2)),
+        (4, placed(4, 20, 0, white, 2)),
+        (5, placed(5, 42, 42, white, 3)),
+        (6, placed(6, 40, 60, red, 3)),
+        (7, placed(7, 60, 0, white, 0)),
+        (8, placed(9, 70, 0, white, 0)),
+        (9, placed(10, 80, 0, white, 0)),
+    ];
+    let scene = |instances: &[(u64, InstanceDesc)]| SceneDesc {
+        fills: BTreeMap::new(),
+        frame: FrameDesc {
+            instances: instances.iter().map(|(_, i)| *i).collect(),
+            groups: groups.clone(),
+            ..FrameDesc::new(SurfaceSize::new(100, 100), Color::TRANSPARENT)
+        },
+    };
+    let keys = |instances: &[(u64, InstanceDesc)]| {
+        instances.iter().map(|(k, _)| InstanceKey(*k)).collect()
+    };
+    let rec = Recording {
+        sequence: Sequence {
+            initial: scene(&before),
+            steps: vec![Step {
+                kind: StepKind::MoveWhole,
+                scene: scene(&after),
+            }],
+        },
+        keys: vec![keys(&before), keys(&after)],
+    };
+    let named = |k: usize| -> Vec<&str> {
+        harness::motion_classes(&rec, k)
+            .into_iter()
+            .map(|c| harness::MOTIONS[c])
+            .collect()
+    };
+    assert_eq!(named(0), ["new"; 8]);
+    assert_eq!(
+        named(1),
+        [
+            "moved_window",
+            "moved_window",
+            "moved_inside",
+            "rest",
+            "moved_inside",
+            "rest",
+            "rest",
+            "new",
+            "new",
+        ]
+    );
+}
+
+#[test]
+fn alignment_classes_of_the_square_p() {
+    // The square P = [0, 8) × [0, 8) of `tests/counters.rs`'s translation
+    // cases on a 16 × 16 surface at T = 4 with whole-surface damage, at
+    // the offsets of those cases: (4, 4) is aligned in both axes, (6, 4)
+    // in one, (6, 6) in neither. Their hand counts there give each
+    // class's keys_damage and source_reads: (6, 6), (6, 10) and (9, 20).
+    let mut r = CpuRenderer::new();
+    let (x1, y1) = (8 * 32, 8 * 32);
+    let p = r
+        .rasterize(&PreparedFill {
+            segments: vec![
+                Segment::new(0, 0, x1, 0),
+                Segment::new(x1, 0, x1, y1),
+                Segment::new(x1, y1, 0, y1),
+                Segment::new(0, y1, 0, 0),
+            ],
+            rule: FillRule::NonZero,
+        })
+        .unwrap();
+    let size = SurfaceSize::new(16, 16);
+    let mut frame = Frame::new(size, Color::TRANSPARENT);
+    for (dx, dy) in [(4, 4), (6, 4), (6, 6)] {
+        frame.instances.push(Instance {
+            raster: p,
+            dx,
+            dy,
+            color: Color::WHITE,
+            opacity: 255,
+            clip: Rect::of_surface(size),
+            group: 0,
+        });
+    }
+    let tile = TileSize::T4;
+    let classes: Vec<(&str, u64, u64)> = harness::CLASSES
+        .iter()
+        .enumerate()
+        .map(|(class, (name, _))| {
+            let mut sub = frame.clone();
+            sub.instances
+                .retain(|i| harness::alignment_class(i.dx, i.dy, tile) == class);
+            let c = r.frame_counts(&sub, &frame.damage, tile).unwrap();
+            (*name, c.keys_damage, c.source_reads)
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        [("aligned2", 6, 6), ("aligned1", 6, 10), ("aligned0", 9, 20)]
+    );
 }

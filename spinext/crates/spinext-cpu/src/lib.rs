@@ -102,7 +102,11 @@ impl CpuRenderer {
     /// of `frame` for tile size `tile` and the damage list `damage`, which
     /// is used in place of `frame.damage`. Checks the frame as
     /// [`Renderer::render`] does ([`spinext_core::validate_frame`]) and
-    /// fails with the same errors.
+    /// fails with the same errors. Both damage lists are checked:
+    /// `frame.damage` first, as part of the frame, though it is otherwise
+    /// unused, then `damage`, with the same error variants, so that an
+    /// error such as `DamageOutOfRange { index: 1, .. }` can come from
+    /// either list.
     pub fn frame_counts(
         &self,
         frame: &Frame,
@@ -182,6 +186,7 @@ impl Renderer for CpuRenderer {
         {
             self.buffer_pixels = allocated;
         }
+        #[cfg(not(test))]
         let _ = allocated;
         Ok(())
     }
@@ -1131,9 +1136,26 @@ mod tests {
                 "{tile:?}: {} pixels allocated, box {box_pixels}",
                 r.buffer_pixels
             );
-            // Inside the damage the instances were composited.
-            assert_ne!(target.pixel(5010, 3010), Color::TRANSPARENT, "{tile:?}");
+            // Inside the damage the instances were composited: the pixel
+            // is not the background.
+            assert_ne!(target.pixel(5010, 3010), Color::WHITE, "{tile:?}");
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "not less than T")]
+    fn raster_tiles_panics_on_a_shift_x_of_t() {
+        let mut r = CpuRenderer::new();
+        let id = r.rasterize(&triangle()).unwrap();
+        r.raster_tiles(id, TileSize::T4, 4, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "not less than T")]
+    fn raster_tiles_panics_on_a_shift_y_of_t() {
+        let mut r = CpuRenderer::new();
+        let id = r.rasterize(&triangle()).unwrap();
+        r.raster_tiles(id, TileSize::T16, 0, 16);
     }
 
     /// A target whose every byte differs from its neighbours', so that a

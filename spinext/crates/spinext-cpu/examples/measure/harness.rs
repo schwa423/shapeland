@@ -9,7 +9,7 @@
 //! [`measure`] does the work for a list of tile sizes. For every frame it
 //! rasterizes the fills that are new in that frame on one `cpu` renderer
 //! and keeps each raster until the last frame that uses its fill, as
-//! `play` with `Reuse::Retain` does. It then counts the frame with the
+//! `play()` with `Reuse::Retain` does. It then counts the frame with the
 //! step's damage, with whole-surface damage, and once per alignment class
 //! of instances (tile-aligned in both axes, in one, in neither) and once
 //! per motion class ([`motion_classes`]: at rest, moved as a window, moved
@@ -18,7 +18,7 @@
 //! It fails, with a message naming the frame, when one of these does not
 //! hold:
 //!
-//! - the frame `play` renders with the step's damage equals the frame it
+//! - the frame `play()` renders with the step's damage equals the frame it
 //!   renders with whole-surface damage, inside D_T;
 //! - the invariants of `tests/counters.rs`: the relations between a
 //!   frame's counters, `tiles` against D_T counted pixel by pixel,
@@ -58,98 +58,61 @@ pub enum Agg {
     Max,
 }
 
-/// The `FrameCounts` fields as columns, in order, with their summary
-/// aggregation; prefixed `d_` (step's damage) and `w_` (whole surface).
-const COUNT_FIELDS: [(&str, Agg); 17] = [
-    ("keys_all", Agg::Sum),
-    ("keys_damage", Agg::Sum),
-    ("instances_all", Agg::Sum),
-    ("instances_damage", Agg::Sum),
-    ("sorted_all", Agg::Sum),
-    ("sorted_damage", Agg::Sum),
-    ("tiles", Agg::Sum),
-    ("tiles_touched", Agg::Sum),
-    ("edge_keys", Agg::Sum),
-    ("span_keys", Agg::Sum),
-    ("entries_read", Agg::Sum),
-    ("max_keys_per_tile", Agg::Max),
-    ("blends", Agg::Sum),
-    ("max_depth", Agg::Max),
-    ("source_reads", Agg::Sum),
-    ("source_entries_read", Agg::Sum),
-    ("carry_reads", Agg::Sum),
+/// A column of `FrameCounts` values: its name, its summary aggregation,
+/// and the field it shows.
+type CountColumn = (&'static str, Agg, fn(&FrameCounts) -> u64);
+
+/// The `FrameCounts` fields as columns, in order; prefixed `d_` (step's
+/// damage) and `w_` (whole surface).
+const COUNT_COLUMNS: [CountColumn; 17] = [
+    ("keys_all", Agg::Sum, |c| c.keys_all),
+    ("keys_damage", Agg::Sum, |c| c.keys_damage),
+    ("instances_all", Agg::Sum, |c| c.instances_all),
+    ("instances_damage", Agg::Sum, |c| c.instances_damage),
+    ("sorted_all", Agg::Sum, |c| c.sorted_all),
+    ("sorted_damage", Agg::Sum, |c| c.sorted_damage),
+    ("tiles", Agg::Sum, |c| c.tiles),
+    ("tiles_touched", Agg::Sum, |c| c.tiles_touched),
+    ("edge_keys", Agg::Sum, |c| c.edge_keys),
+    ("span_keys", Agg::Sum, |c| c.span_keys),
+    ("entries_read", Agg::Sum, |c| c.entries_read),
+    ("max_keys_per_tile", Agg::Max, |c| c.max_keys_per_tile),
+    ("blends", Agg::Sum, |c| c.blends),
+    ("max_depth", Agg::Max, |c| c.max_depth),
+    ("source_reads", Agg::Sum, |c| c.source_reads),
+    ("source_entries_read", Agg::Sum, |c| c.source_entries_read),
+    ("carry_reads", Agg::Sum, |c| c.carry_reads),
 ];
 
-fn count_values(c: &FrameCounts) -> [u64; 17] {
-    [
-        c.keys_all,
-        c.keys_damage,
-        c.instances_all,
-        c.instances_damage,
-        c.sorted_all,
-        c.sorted_damage,
-        c.tiles,
-        c.tiles_touched,
-        c.edge_keys,
-        c.span_keys,
-        c.entries_read,
-        c.max_keys_per_tile,
-        c.blends,
-        c.max_depth,
-        c.source_reads,
-        c.source_entries_read,
-        c.carry_reads,
-    ]
-}
+/// A workload column: its name and its value from a frame's
+/// `workload::FrameStats` and T's position in `TileSize::ALL` (for
+/// `moved_tiles`). Every workload column is summed.
+type WorkloadColumn = (&'static str, fn(&FrameStats, usize) -> u64);
 
-/// The workload columns, from `workload::FrameStats`; instance counts
-/// unless the name says segments.
-const WORKLOAD_FIELDS: [&str; 19] = [
-    "instances",
-    "unchanged",
-    "moved_whole",
-    "moved_tile",
-    "new_fill_fractional",
-    "new_fill_content",
-    "restyled",
-    "added",
-    "removed",
-    "moved_at_window",
-    "moved_inside",
-    "in_damage",
-    "fills_in_use",
-    "segments_in_use",
-    "new_fills",
-    "new_fill_segments",
-    "damaged_pixels",
-    "surface_pixels",
-    "instance_segments",
+/// The workload columns; instance counts unless the name says segments.
+const WORKLOAD_COLUMNS: [WorkloadColumn; 19] = [
+    ("instances", |st, _| st.instances.instances),
+    ("unchanged", |st, _| st.unchanged.instances),
+    ("moved_whole", |st, _| st.moved_whole.instances),
+    ("moved_tile", |st, t| st.moved_tiles[t].instances),
+    ("new_fill_fractional", |st, _| {
+        st.new_fill_fractional.instances
+    }),
+    ("new_fill_content", |st, _| st.new_fill_content.instances),
+    ("restyled", |st, _| st.restyled.instances),
+    ("added", |st, _| st.added.instances),
+    ("removed", |st, _| st.removed.instances),
+    ("moved_at_window", |st, _| st.moved_at_window.instances),
+    ("moved_inside", |st, _| st.moved_inside.instances),
+    ("in_damage", |st, _| st.in_damage.instances),
+    ("fills_in_use", |st, _| st.fills_in_use),
+    ("segments_in_use", |st, _| st.segments_in_use),
+    ("new_fills", |st, _| st.new_fills),
+    ("new_fill_segments", |st, _| st.new_fill_segments),
+    ("damaged_pixels", |st, _| st.damaged_pixels),
+    ("surface_pixels", |st, _| st.surface_pixels),
+    ("instance_segments", |st, _| st.instances.segments),
 ];
-
-/// `tile_index` is T's position in `TileSize::ALL`, for `moved_tiles`.
-fn workload_values(st: &FrameStats, tile_index: usize) -> [u64; 19] {
-    [
-        st.instances.instances,
-        st.unchanged.instances,
-        st.moved_whole.instances,
-        st.moved_tiles[tile_index].instances,
-        st.new_fill_fractional.instances,
-        st.new_fill_content.instances,
-        st.restyled.instances,
-        st.added.instances,
-        st.removed.instances,
-        st.moved_at_window.instances,
-        st.moved_inside.instances,
-        st.in_damage.instances,
-        st.fills_in_use,
-        st.segments_in_use,
-        st.new_fills,
-        st.new_fill_segments,
-        st.damaged_pixels,
-        st.surface_pixels,
-        st.instances.segments,
-    ]
-}
 
 /// The rasterization columns: sums over the fills new this frame.
 const RASTER_FIELDS: [&str; 4] = [
@@ -160,43 +123,52 @@ const RASTER_FIELDS: [&str; 4] = [
 ];
 
 /// The alignment classes, by the number of axes in which an instance's
-/// offset is a multiple of T.
-const CLASSES: [(&str, u8); 3] = [("aligned2", 2), ("aligned1", 1), ("aligned0", 0)];
+/// offset is a multiple of T; see [`alignment_class`].
+pub const CLASSES: [(&str, u8); 3] = [("aligned2", 2), ("aligned1", 1), ("aligned0", 0)];
+
+/// The alignment class of an instance with offset (`dx`, `dy`) at tile
+/// size `tile`, as an index into [`CLASSES`]: the class whose number of
+/// axes is the number of axes in which the offset is a multiple of T.
+pub fn alignment_class(dx: i32, dy: i32, tile: TileSize) -> usize {
+    let t = tile.pixels() as i32;
+    let axes = u8::from(dx.rem_euclid(t) == 0) + u8::from(dy.rem_euclid(t) == 0);
+    CLASSES
+        .iter()
+        .position(|&(_, a)| a == axes)
+        .expect("a class for 0, 1 and 2 axes")
+}
+
+/// A column of one `FrameCounts` field per class: the field's name and
+/// the field.
+type ClassColumn = (&'static str, fn(&FrameCounts) -> u64);
 
 /// The per-class columns, all with the step's damage.
-const CLASS_FIELDS: [&str; 3] = ["keys_damage", "source_reads", "source_entries_read"];
+const CLASS_COLUMNS: [ClassColumn; 3] = [
+    ("keys_damage", |c| c.keys_damage),
+    ("source_reads", |c| c.source_reads),
+    ("source_entries_read", |c| c.source_entries_read),
+];
 
 /// The motion classes of an instance at a step, in column order; see
 /// [`motion_classes`].
 pub const MOTIONS: [&str; 4] = ["rest", "moved_window", "moved_inside", "new"];
 
-/// The per-motion-class counters, all with the step's damage.
-const MOTION_FIELDS: [&str; 6] = [
-    "instances_damage",
-    "keys_damage",
-    "entries_read",
-    "blends",
-    "source_reads",
-    "source_entries_read",
+/// The per-motion-class columns, all with the step's damage.
+const MOTION_COLUMNS: [ClassColumn; 6] = [
+    ("instances_damage", |c| c.instances_damage),
+    ("keys_damage", |c| c.keys_damage),
+    ("entries_read", |c| c.entries_read),
+    ("blends", |c| c.blends),
+    ("source_reads", |c| c.source_reads),
+    ("source_entries_read", |c| c.source_entries_read),
 ];
-
-fn motion_values(c: &FrameCounts) -> [u64; 6] {
-    [
-        c.instances_damage,
-        c.keys_damage,
-        c.entries_read,
-        c.blends,
-        c.source_reads,
-        c.source_entries_read,
-    ]
-}
 
 /// Every numeric column of `frames.tsv`, in order, with its summary
 /// aggregation: [`base_columns`], then the motion-class columns.
 pub fn columns() -> Vec<(String, Agg)> {
     let mut out = base_columns();
     out.extend(MOTIONS.iter().map(|c| (format!("instances_{c}"), Agg::Sum)));
-    for field in MOTION_FIELDS {
+    for (field, _) in MOTION_COLUMNS {
         for c in MOTIONS {
             out.push((format!("d_{field}_{c}"), Agg::Sum));
         }
@@ -206,19 +178,19 @@ pub fn columns() -> Vec<(String, Agg)> {
 
 /// The numeric columns that come before the histograms in `summary.tsv`.
 pub fn base_columns() -> Vec<(String, Agg)> {
-    let mut out: Vec<(String, Agg)> = WORKLOAD_FIELDS
+    let mut out: Vec<(String, Agg)> = WORKLOAD_COLUMNS
         .iter()
-        .map(|n| ((*n).to_string(), Agg::Sum))
+        .map(|(n, _)| ((*n).to_string(), Agg::Sum))
         .collect();
     out.extend(RASTER_FIELDS.iter().map(|n| ((*n).to_string(), Agg::Sum)));
     for prefix in ["d", "w"] {
         out.extend(
-            COUNT_FIELDS
+            COUNT_COLUMNS
                 .iter()
-                .map(|(n, a)| (format!("{prefix}_{n}"), *a)),
+                .map(|(n, a, _)| (format!("{prefix}_{n}"), *a)),
         );
     }
-    for field in CLASS_FIELDS {
+    for (field, _) in CLASS_COLUMNS {
         for (class, _) in CLASSES {
             out.push((format!("d_{field}_{class}"), Agg::Sum));
         }
@@ -235,10 +207,14 @@ pub const DIFF_PIXELS: &str = "glyph_line_diff_pixels";
 /// glyph and line renders; as [`DIFF_PIXELS`].
 pub const DIFF_MAX: &str = "glyph_line_diff_max";
 
-/// The largest channel difference [`glyph_line_diffs`] accepts.
+/// The largest channel difference [`glyph_line_diffs`] accepts. A loose
+/// guard set with the measurement plan, well above the largest
+/// difference observed, 7 levels.
 pub const DIFF_MAX_LIMIT: u64 = 16;
 /// The largest share of the surface's pixels, in percent, that
-/// [`glyph_line_diffs`] accepts as differing.
+/// [`glyph_line_diffs`] accepts as differing. A loose guard set with the
+/// measurement plan, well above the most pixels observed to differ in
+/// one frame, 30.
 pub const DIFF_PIXELS_PERCENT_LIMIT: u64 = 1;
 
 /// The key columns that start every row of both files.
@@ -471,13 +447,11 @@ pub fn measure(
             }
 
             // The alignment classes.
-            let t = tile.pixels() as i32;
             let mut class_counts = Vec::with_capacity(CLASSES.len());
-            for (name, axes) in CLASSES {
+            for (class, (name, axes)) in CLASSES.into_iter().enumerate() {
                 let mut sub = frame.clone();
-                sub.instances.retain(|i| {
-                    u8::from(i.dx.rem_euclid(t) == 0) + u8::from(i.dy.rem_euclid(t) == 0) == axes
-                });
+                sub.instances
+                    .retain(|i| alignment_class(i.dx, i.dy, tile) == class);
                 let c = count(&r, &sub, &damage)?;
                 if axes == 2 {
                     check!(
@@ -509,15 +483,11 @@ pub fn measure(
             );
 
             let mut values = Vec::with_capacity(columns().len());
-            values.extend(workload_values(st, tile_index));
+            values.extend(WORKLOAD_COLUMNS.iter().map(|(_, f)| f(st, tile_index)));
             values.extend([segments, pieces, entries, keys]);
-            values.extend(count_values(&d));
-            values.extend(count_values(&w));
-            for f in [
-                (|c: &FrameCounts| c.keys_damage) as fn(&FrameCounts) -> u64,
-                |c| c.source_reads,
-                |c| c.source_entries_read,
-            ] {
+            values.extend(COUNT_COLUMNS.iter().map(|(_, _, f)| f(&d)));
+            values.extend(COUNT_COLUMNS.iter().map(|(_, _, f)| f(&w)));
+            for (_, f) in CLASS_COLUMNS {
                 values.extend(class_counts.iter().map(f));
             }
             values.extend([0, 0]);
@@ -535,17 +505,17 @@ pub fn measure(
                     .collect();
                 motion_counts.push(count(&r, &sub, &damage)?);
             }
-            for (f, total) in motion_values(&d).iter().enumerate() {
-                let parts: u64 = motion_counts.iter().map(|c| motion_values(c)[f]).sum();
+            for (field, f) in MOTION_COLUMNS {
+                let parts: u64 = motion_counts.iter().map(f).sum();
+                let total = f(&d);
                 check!(
-                    parts == *total,
-                    "{here}: the motion classes' {} sum to {parts}, the frame's is {total}",
-                    MOTION_FIELDS[f]
+                    parts == total,
+                    "{here}: the motion classes' {field} sum to {parts}, the frame's is {total}"
                 );
             }
             values.extend(motion_sizes);
-            for f in 0..MOTION_FIELDS.len() {
-                values.extend(motion_counts.iter().map(|c| motion_values(c)[f]));
+            for (_, f) in MOTION_COLUMNS {
+                values.extend(motion_counts.iter().map(f));
             }
             per_tile[ti].push(FrameRow {
                 recording: recording.to_string(),
@@ -579,7 +549,12 @@ pub fn measure(
 /// - `rest` (0): same fill and offset;
 /// - `moved_window` (1): same fill at another offset, and some group of
 ///   its chain is a moved window: every instance of that group present in
-///   both frames kept its fill and moved by the same nonzero amount;
+///   both frames kept its fill and moved by the same nonzero amount. The
+///   whole chain is looked at so that content moved with an enclosing
+///   group counts as a rigid group move; with nested groups that includes
+///   a child group moved as a whole inside its window, such as a scrolled
+///   view. Every recording measured here has groups of depth 1 only, so
+///   this reading changes no number;
 /// - `moved_inside` (2): same fill at another offset, otherwise;
 /// - `new` (3): absent from frame k − 1, or its fill changed.
 ///

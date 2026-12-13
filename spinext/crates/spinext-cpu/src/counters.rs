@@ -331,6 +331,10 @@ pub(crate) fn frame_counts(
             .or_insert_with(|| tile_map(&raster.rows, t, sx, sy));
         let (mut any_key, mut any_damage_key) = (false, false);
         if let Some(((ctx0, ctx1), (cty0, cty1))) = clip_tiles {
+            // As COUNTERS.md says, a key's kind is decided before the clip
+            // (a clipped edge tile is still an edge tile), and its
+            // `entries` are all the raster's entries in the tile, also
+            // counted before the clip.
             for (&(rty, rtx), key) in map.iter() {
                 let (tx, ty) = (rtx + qx, rty + qy);
                 if !(ctx0..=ctx1).contains(&tx) || !(cty0..=cty1).contains(&ty) {
@@ -522,11 +526,15 @@ fn blends(
 mod tests {
     use super::*;
     use crate::CpuRenderer;
-    use spinext_core::{
-        Color, Error, FillRule, PreparedFill, Renderer, Segment, SurfaceSize, prepare,
-    };
+    use std::collections::BTreeSet;
 
-    /// `tile_map` computed pixel by pixel straight from the definition:
+    use spinext_core::{
+        Color, Error, FillRule, Group, PreparedFill, Renderer, Segment, SurfaceSize,
+        in_written_set, prepare,
+    };
+    use spinext_testkit::rng::Rng;
+
+    /// `tile_map()` computed pixel by pixel straight from the definition:
     /// every pixel of every row from the row's first entry to its last,
     /// with V from R31.
     fn tile_map_per_pixel(rows: &[(i32, Row)], t: i64, sx: i64, sy: i64) -> TileMap {
@@ -571,7 +579,11 @@ mod tests {
 
     /// The clockwise rectangle [x0, x1) × [y0, y1) in pixels.
     fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<Segment> {
-        let (x0, y0, x1, y1) = (x0 * 32, y0 * 32, x1 * 32, y1 * 32);
+        rect_subpixels(x0 * 32, y0 * 32, x1 * 32, y1 * 32)
+    }
+
+    /// The clockwise rectangle [x0, x1) × [y0, y1) in subpixels.
+    fn rect_subpixels(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<Segment> {
         vec![
             Segment::new(x0, y0, x1, y0),
             Segment::new(x1, y0, x1, y1),
@@ -625,6 +637,331 @@ mod tests {
             }
         }
         assert!(checked > 100);
+    }
+
+    /// A raster as `COUNTERS.md` reads it, pixel by pixel.
+    struct PixelRaster {
+        /// The entries (R29): (j, i) to (cover, area).
+        value: BTreeMap<(i64, i64), (i64, i64)>,
+        rule: FillRule,
+    }
+
+    impl PixelRaster {
+        fn new(raster: &Raster) -> Self {
+            let value = raster
+                .value
+                .iter()
+                .map(|(i, j, cover, area)| ((i64::from(j), i64::from(i)), (cover, area)))
+                .collect();
+            Self {
+                value,
+                rule: raster.rule,
+            }
+        }
+
+        /// R31: V(i, j) = 64·Σ_{i' ≤ i} cover(i', j) − area(i, j).
+        fn v(&self, i: i64, j: i64) -> i64 {
+            let covers: i64 = self
+                .value
+                .range((j, i64::MIN)..=(j, i))
+                .map(|(_, &(cover, _))| cover)
+                .sum();
+            64 * covers - self.value.get(&(j, i)).map_or(0, |&(_, area)| area)
+        }
+
+        /// Whether row j has an entry right of column i.
+        fn entry_right_of(&self, i: i64, j: i64) -> bool {
+            self.value
+                .range((j, i + 1)..=(j, i64::MAX))
+                .next()
+                .is_some()
+        }
+
+        /// The kind of the tile of raster pixels [i0, i0 + t) × [j0, j0 + t)
+        /// and the number of entries in it, or `None` when it is neither an
+        /// edge nor a span tile.
+        fn tile(&self, i0: i64, j0: i64, t: i64) -> Option<(Kind, u64)> {
+            let pixels = || (j0..j0 + t).flat_map(move |j| (i0..i0 + t).map(move |i| (i, j)));
+            let entries = pixels()
+                .filter(|&(i, j)| self.value.contains_key(&(j, i)))
+                .count() as u64;
+            if entries > 0 {
+                return Some((Kind::Edge, entries));
+            }
+            pixels()
+                .any(|(i, j)| self.v(i, j) != 0 && self.entry_right_of(i, j))
+                .then_some((Kind::Span, 0))
+        }
+    }
+
+    /// `COUNTERS.md` "Per frame" and "Render-time translation" computed
+    /// from the definitions, pixel by pixel: every surface tile is tested
+    /// against every instance, and D_T and the clip pixel by pixel.
+    fn frame_counts_per_pixel(
+        rasters: &BTreeMap<RasterId, PixelRaster>,
+        frame: &Frame,
+        damage: &[Rect],
+        tile: TileSize,
+    ) -> FrameCounts {
+        let t = i64::from(tile.pixels());
+        let (w, h) = (i64::from(frame.size.width), i64::from(frame.size.height));
+        let in_d = |x: i64, y: i64| in_written_set(damage, tile, frame.size, x as i32, y as i32);
+        // Every surface tile meeting the surface, with its pixels on the
+        // surface as [x0, x1) × [y0, y1).
+        let mut tiles = Vec::new();
+        for ty in 0..(h + t - 1) / t {
+            for tx in 0..(w + t - 1) / t {
+                tiles.push((
+                    tx,
+                    ty,
+                    t * tx,
+                    t * ty,
+                    (t * tx + t).min(w),
+                    (t * ty + t).min(h),
+                ));
+            }
+        }
+        let pixels_of = |&(_, _, x0, y0, x1, y1): &(i64, i64, i64, i64, i64, i64)| {
+            (y0..y1).flat_map(move |y| (x0..x1).map(move |x| (x, y)))
+        };
+        let in_dt: Vec<bool> = tiles
+            .iter()
+            .map(|p| pixels_of(p).any(|(x, y)| in_d(x, y)))
+            .collect();
+
+        let mut c = FrameCounts::default();
+        let mut keys_on = vec![0u64; tiles.len()];
+        for k in &frame.instances {
+            let r = &rasters[&k.raster];
+            let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+            let in_clip = |x: i64, y: i64| {
+                (i64::from(k.clip.x0)..i64::from(k.clip.x1)).contains(&x)
+                    && (i64::from(k.clip.y0)..i64::from(k.clip.y1)).contains(&y)
+            };
+            // The raster's edge tiles under shift (0, 0).
+            let edge_tiles: BTreeSet<(i64, i64)> = r
+                .value
+                .keys()
+                .map(|&(j, i)| (floor_div(j, t), floor_div(i, t)))
+                .collect();
+            let (mut any_key, mut any_damage_key) = (false, false);
+            for (n, p) in tiles.iter().enumerate() {
+                let &(tx, ty, ..) = p;
+                if !pixels_of(p).any(|(x, y)| in_clip(x, y)) {
+                    continue;
+                }
+                // The raster tile that lands on (tx, ty) under the shift
+                // (dx mod T, dy mod T) holds the raster pixels of the whole
+                // surface tile moved back by the offset.
+                if let Some((kind, entries)) = r.tile(t * tx - dx, t * ty - dy, t) {
+                    c.keys_all += 1;
+                    any_key = true;
+                    if in_dt[n] {
+                        c.keys_damage += 1;
+                        any_damage_key = true;
+                        keys_on[n] += 1;
+                        match kind {
+                            Kind::Edge => {
+                                c.edge_keys += 1;
+                                c.entries_read += entries;
+                            }
+                            Kind::Span => c.span_keys += 1,
+                        }
+                    }
+                }
+                if !in_dt[n] {
+                    continue;
+                }
+                // Render-time translation: the raster tiles (shift (0, 0))
+                // the tile's surface pixels moved back by the offset overlap,
+                // as (row, column).
+                let overlapped: BTreeSet<(i64, i64)> = pixels_of(p)
+                    .map(|(x, y)| (floor_div(y - dy, t), floor_div(x - dx, t)))
+                    .collect();
+                let sources: Vec<(Kind, u64)> = overlapped
+                    .iter()
+                    .filter_map(|&(ry, rx)| r.tile(t * rx, t * ry, t))
+                    .collect();
+                if sources.is_empty() {
+                    continue;
+                }
+                c.source_reads += sources.len() as u64;
+                c.source_entries_read += sources
+                    .iter()
+                    .filter(|s| s.0 == Kind::Edge)
+                    .map(|s| s.1)
+                    .sum::<u64>();
+                let leftmost = overlapped.iter().map(|o| o.1).min().expect("a pixel");
+                let rows: BTreeSet<i64> = overlapped.iter().map(|o| o.0).collect();
+                c.carry_reads += edge_tiles
+                    .iter()
+                    .filter(|&&(ry, rx)| rows.contains(&ry) && rx < leftmost)
+                    .count() as u64;
+            }
+            c.instances_all += u64::from(any_key);
+            c.instances_damage += u64::from(any_damage_key);
+            if any_damage_key {
+                c.max_depth = c.max_depth.max(frame.chain(k.group).len() as u64);
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    if in_d(x, y)
+                        && in_clip(x, y)
+                        && coverage::coverage(r.v(x - dx, y - dy), r.rule) != 0
+                    {
+                        c.blends += 1;
+                    }
+                }
+            }
+        }
+        c.sorted_all = c.keys_all;
+        c.sorted_damage = c.keys_damage;
+        let max = (0..tiles.len())
+            .filter(|&n| in_dt[n])
+            .map(|n| keys_on[n])
+            .max()
+            .unwrap_or(0);
+        c.keys_per_tile = vec![0; max as usize + 1];
+        for n in (0..tiles.len()).filter(|&n| in_dt[n]) {
+            c.tiles += 1;
+            c.tiles_touched += u64::from(keys_on[n] > 0);
+            c.keys_per_tile[keys_on[n] as usize] += 1;
+        }
+        c.max_keys_per_tile = max;
+        c
+    }
+
+    /// A random prepared fill: a ring (two rectangles wound opposite ways,
+    /// leaving a hole) or a few polygons, small or large, at a random
+    /// place that may be negative; one in six drops its last segment, so
+    /// that it is not closed.
+    fn random_fill(g: &mut Rng) -> PreparedFill {
+        let rule = if g.below(2) == 0 {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        };
+        let mut segments = Vec::new();
+        if g.below(3) == 0 {
+            let (x0, y0) = (g.range(-8 * 32, 30 * 32), g.range(-8 * 32, 30 * 32));
+            let (sw, sh) = (g.range(12 * 32, 36 * 32), g.range(12 * 32, 36 * 32));
+            let inset = g.range(2 * 32, sw.min(sh) / 2 - 2 * 32);
+            let c = |v: i64| i32::try_from(v).expect("small");
+            segments.extend(rect_subpixels(c(x0), c(y0), c(x0 + sw), c(y0 + sh)));
+            segments.extend(
+                rect_subpixels(
+                    c(x0 + inset),
+                    c(y0 + inset),
+                    c(x0 + sw - inset),
+                    c(y0 + sh - inset),
+                )
+                .into_iter()
+                .rev()
+                .map(Segment::reversed),
+            );
+        } else {
+            for _ in 0..g.range(1, 3) {
+                let spread = if g.below(2) == 0 { 8 * 32 } else { 40 * 32 };
+                let (ox, oy) = (g.range(-10 * 32, 30 * 32), g.range(-10 * 32, 30 * 32));
+                let points: Vec<(i32, i32)> = (0..g.range(3, 6))
+                    .map(|_| {
+                        let x = ox + g.range(0, spread);
+                        let y = oy + g.range(0, spread);
+                        (x as i32, y as i32)
+                    })
+                    .collect();
+                for (n, &(x0, y0)) in points.iter().enumerate() {
+                    let (x1, y1) = points[(n + 1) % points.len()];
+                    segments.push(Segment::new(x0, y0, x1, y1));
+                }
+            }
+        }
+        if g.below(6) == 0 {
+            segments.pop();
+        }
+        PreparedFill { segments, rule }
+    }
+
+    /// A random rectangle with corners in [lo, hi) and sides up to `side`,
+    /// possibly empty.
+    fn random_rect(g: &mut Rng, lo: i64, hi: i64, side: i64) -> Rect {
+        let (x0, y0) = (g.range(lo, hi) as i32, g.range(lo, hi) as i32);
+        let (w, h) = (g.range(0, side) as i32, g.range(0, side) as i32);
+        Rect::new(x0, y0, x0 + w, y0 + h)
+    }
+
+    #[test]
+    fn frame_counts_match_a_per_pixel_count() {
+        // Seeded random frames: rings with holes, open and closed
+        // polygons under both fill rules, offsets that are negative and
+        // not tile-aligned, surfaces whose sides need not be multiples of
+        // T and that may be wider than a raster's extent, partial clips,
+        // group chains up to depth 4, and damage that is empty, the whole
+        // surface, or a few rectangles.
+        let mut g = Rng::new(0x005e_edb1);
+        // Frames where the deepest instance with a key in D_T has depth 3
+        // or more, where a deeper instance has keys only outside D_T, and
+        // where D_T is empty.
+        let (mut deep, mut deeper_outside, mut empty) = (0, 0, 0);
+        for case in 0..200 {
+            let mut r = CpuRenderer::new();
+            let mut rasters = BTreeMap::new();
+            let ids: Vec<RasterId> = (0..g.range(1, 3))
+                .map(|_| {
+                    let id = r.rasterize(&random_fill(&mut g)).unwrap();
+                    rasters.insert(id, PixelRaster::new(&r.rasters[&id]));
+                    id
+                })
+                .collect();
+            let size = SurfaceSize::new(g.range(5, 60) as u32, g.range(5, 50) as u32);
+            let mut frame = Frame::new(size, Color::TRANSPARENT);
+            // Groups 1 to 4 form a chain of depth 4; group 5 is top level.
+            frame.groups = [0, 1, 2, 3, 0]
+                .map(|parent| Group {
+                    parent,
+                    opacity: 255,
+                })
+                .to_vec();
+            let mut instances: Vec<Instance> = (0..g.range(1, 6))
+                .map(|_| Instance {
+                    raster: ids[g.below(ids.len())],
+                    dx: g.range(-40, 50) as i32,
+                    dy: g.range(-40, 50) as i32,
+                    color: Color::WHITE,
+                    opacity: 255,
+                    clip: if g.below(3) == 0 {
+                        Rect::of_surface(size)
+                    } else {
+                        random_rect(&mut g, -10, 50, 50)
+                    },
+                    group: g.range(0, 5) as u32,
+                })
+                .collect();
+            // R15: each group's instances are contiguous.
+            instances.sort_by_key(|k| frame.chain(k.group));
+            frame.instances = instances;
+            frame.damage = match g.below(6) {
+                0 => Vec::new(),
+                1 => vec![Rect::of_surface(size)],
+                _ => (0..g.range(1, 3))
+                    .map(|_| random_rect(&mut g, -8, 60, 20))
+                    .collect(),
+            };
+            for tile in TileSize::ALL {
+                let got = r.frame_counts(&frame, &frame.damage, tile).unwrap();
+                let want = frame_counts_per_pixel(&rasters, &frame, &frame.damage, tile);
+                assert_eq!(got, want, "case {case}, {tile:?}, {frame:?}");
+                deep += u64::from(want.max_depth >= 3);
+                deeper_outside += u64::from(
+                    frame
+                        .instances
+                        .iter()
+                        .any(|k| frame.chain(k.group).len() as u64 > want.max_depth),
+                );
+                empty += u64::from(want.tiles == 0);
+            }
+        }
+        assert!(deep > 0 && deeper_outside > 0 && empty > 0);
     }
 
     #[test]
@@ -724,7 +1061,7 @@ mod tests {
         assert!(r.frame_counts(&frame, &bad[..1], TileSize::T4).is_ok());
     }
 
-    /// Times `frame_counts` on the multi-app scenes at T = 4 with
+    /// Times `frame_counts()` on the multi-app scenes at T = 4 with
     /// whole-surface damage. A note, not a check: it reads the clock, so
     /// it is ignored by default.
     ///
