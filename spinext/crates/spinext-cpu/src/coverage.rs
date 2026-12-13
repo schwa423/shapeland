@@ -35,11 +35,12 @@ pub(crate) struct Entry {
 pub(crate) type Row = Vec<Entry>;
 
 /// R31: the accumulated values V of one raster row over the pixel columns
-/// `i0..i1`. `row` holds that row's nonzero entries in ascending i,
-/// including entries left of `i0`, whose covers count toward every V to
+/// `i0..i1`, written into `out`, which is cleared first so that one buffer
+/// serves every row. `row` holds that row's nonzero entries in ascending
+/// i, including entries left of `i0`, whose covers count toward every V to
 /// their right.
-pub(crate) fn row_values(row: &[Entry], i0: i32, i1: i32) -> Vec<i64> {
-    let mut out = Vec::with_capacity(i1.saturating_sub(i0).max(0) as usize);
+pub(crate) fn row_values_into(row: &[Entry], i0: i32, i1: i32, out: &mut Vec<i64>) {
+    out.clear();
     let mut next = 0;
     // Σ cover(i', j) over entries with i' < i.
     let mut left = 0i64;
@@ -55,12 +56,20 @@ pub(crate) fn row_values(row: &[Entry], i0: i32, i1: i32) -> Vec<i64> {
         };
         out.push(v);
     }
+}
+
+/// [`row_values_into`] into a new vector.
+#[cfg(test)]
+pub(crate) fn row_values(row: &[Entry], i0: i32, i1: i32) -> Vec<i64> {
+    let mut out = Vec::new();
+    row_values_into(row, i0, i1, &mut out);
     out
 }
 
-/// The rows of a raster value: for each row j with a nonzero entry, its
-/// entries in ascending i. `RasterValue::iter` is row-major, so each row
-/// arrives already sorted.
+/// The rows of a raster value: for each row j with a nonzero entry, in
+/// ascending j, its entries in ascending i. `RasterValue::iter` is
+/// row-major, so each row arrives already sorted. A raster's rows are
+/// built once, when it is rasterized.
 pub(crate) fn rows(value: &RasterValue) -> Vec<(i32, Row)> {
     let mut rows: Vec<(i32, Row)> = Vec::new();
     for (i, j, cover, area) in value.iter() {

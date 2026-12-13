@@ -16,17 +16,22 @@ mod rasterize;
 use std::collections::BTreeMap;
 
 use spinext_core::{
-    Error, FillRule, Frame, Instance, PreparedFill, RasterId, RasterValue, Renderer, Target,
+    Error, FillRule, Frame, Instance, PreparedFill, RasterId, RasterValue, Rect, Renderer, Target,
     TileSize, grow_damage, validate_prepared_fill, validate_render,
 };
 
 use crate::arith::div255;
+use crate::coverage::Row;
 
-/// R11: a retained raster, its raster value with its fill rule.
+/// R11: a retained raster, its raster value with its fill rule, and the
+/// value's rows as R31 reads them, built once when the raster is made.
 #[derive(Debug)]
 struct Raster {
     value: RasterValue,
     rule: FillRule,
+    /// The value's nonzero rows, ascending j, each with its entries in
+    /// ascending i ([`coverage::rows`]).
+    rows: Vec<(i32, Row)>,
 }
 
 /// The `cpu` renderer. It rasterizes prepared fills (section 4), retains
@@ -39,6 +44,10 @@ pub struct CpuRenderer {
     /// again.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
+    /// The pixels of compositing buffer (the background's and the open
+    /// groups') the last render allocated.
+    #[cfg(test)]
+    buffer_pixels: usize,
 }
 
 impl CpuRenderer {
@@ -47,6 +56,8 @@ impl CpuRenderer {
         Self {
             next_id: 0,
             rasters: BTreeMap::new(),
+            #[cfg(test)]
+            buffer_pixels: 0,
         }
     }
 
@@ -72,6 +83,7 @@ impl Renderer for CpuRenderer {
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         validate_prepared_fill(fill)?;
         let value = rasterize::raster_value(&fill.segments);
+        let rows = coverage::rows(&value);
         let id = RasterId(self.next_id);
         self.next_id = self
             .next_id
@@ -82,6 +94,7 @@ impl Renderer for CpuRenderer {
             Raster {
                 value,
                 rule: fill.rule,
+                rows,
             },
         );
         Ok(id)
@@ -105,19 +118,76 @@ impl Renderer for CpuRenderer {
     /// target is unchanged.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        render_frame(&self.rasters, frame, tile, target);
+        let allocated = render_frame(&self.rasters, frame, tile, target);
+        #[cfg(test)]
+        {
+            self.buffer_pixels = allocated;
+        }
+        let _ = allocated;
         Ok(())
     }
 }
 
-/// R43: the written set D_T as one flag per surface pixel, row-major.
-fn written_set(frame: &Frame, tile: TileSize) -> Vec<bool> {
-    let w = frame.size.width as usize;
-    let mut written = vec![false; w * frame.size.height as usize];
-    for r in grow_damage(&frame.damage, tile, frame.size) {
+/// The bounding box B of the written set D_T, inside the surface. Every
+/// per-frame buffer holds B's pixels row-major: surface pixel (x, y) of B
+/// is at index (y − y0)·(x1 − x0) + (x − x0).
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+}
+
+impl Bounds {
+    /// The bounding box of the grown damage rectangles `grown` (R43), or
+    /// None when D_T is empty. Where D_T is several separate rectangles
+    /// the box also holds pixels between them that are in no rectangle:
+    /// they are composited like the others but never written (R44).
+    fn of(grown: &[Rect]) -> Option<Self> {
+        grown.iter().fold(None, |b, r| {
+            let r = Self {
+                x0: r.x0.into(),
+                y0: r.y0.into(),
+                x1: r.x1.into(),
+                y1: r.y1.into(),
+            };
+            Some(match b {
+                None => r,
+                Some(b) => Self {
+                    x0: b.x0.min(r.x0),
+                    y0: b.y0.min(r.y0),
+                    x1: b.x1.max(r.x1),
+                    y1: b.y1.max(r.y1),
+                },
+            })
+        })
+    }
+
+    fn width(&self) -> usize {
+        (self.x1 - self.x0) as usize
+    }
+
+    /// The number of pixels in the box.
+    fn len(&self) -> usize {
+        self.width() * (self.y1 - self.y0) as usize
+    }
+
+    /// The buffer index of surface pixel (x, y), which must be in the box.
+    fn index(&self, x: i64, y: i64) -> usize {
+        debug_assert!(self.x0 <= x && x < self.x1 && self.y0 <= y && y < self.y1);
+        (y - self.y0) as usize * self.width() + (x - self.x0) as usize
+    }
+}
+
+/// R43: the written set D_T as one flag per pixel of its bounding box `b`,
+/// indexed as [`Bounds::index`].
+fn written_set(grown: &[Rect], b: &Bounds) -> Vec<bool> {
+    let mut written = vec![false; b.len()];
+    for r in grown {
         for y in r.y0..r.y1 {
             for x in r.x0..r.x1 {
-                written[y as usize * w + x as usize] = true;
+                written[b.index(x.into(), y.into())] = true;
             }
         }
     }
@@ -125,50 +195,70 @@ fn written_set(frame: &Frame, tile: TileSize) -> Vec<bool> {
 }
 
 /// R37 to R44 for a valid frame. Runs R40's per-pixel procedure for every
-/// pixel of D_T at once: each entry of the stack is a whole-surface
-/// buffer, and each step of R40 is applied to every written pixel. Writes
-/// exactly the pixels of D_T.
+/// pixel of D_T at once: each entry of the stack is a buffer over D_T's
+/// bounding box, and each step of R40 is applied to every written pixel.
+/// Writes exactly the pixels of D_T.
 ///
-/// Cost and memory per frame are therefore proportional to the surface
-/// size times the number of groups opened, whatever the size of D_T: a
-/// whole-surface buffer for the background and for each open group, a
-/// whole-surface flag per pixel for D_T, and a whole-surface pass per
-/// group closed and for the final write. Bounding these buffers is left
-/// to S2.
+/// Cost and memory per frame are therefore proportional to the size of
+/// D_T's bounding box times the number of groups open at once, plus, per
+/// instance, its raster rows that land in the box. A closed group's
+/// buffer is reused by the next group opened. Returns the number of
+/// pixels of compositing buffer allocated.
 fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
     tile: TileSize,
     target: &mut Target,
-) {
-    let n = frame.size.width as usize * frame.size.height as usize;
-    let written = written_set(frame, tile);
+) -> usize {
+    let grown = grow_damage(&frame.damage, tile, frame.size);
+    let Some(b) = Bounds::of(&grown) else {
+        // R44: D_T is empty, so nothing is written.
+        return 0;
+    };
+    let n = b.len();
+    let written = written_set(&grown, &b);
 
     // R40 step 1: the stack holds the background colour; no groups are
     // open.
     let mut stack: Vec<Vec<[u8; 4]>> = vec![vec![frame.background.to_bytes(); n]];
+    let mut allocated = n;
+    // Buffers of closed groups, kept for the next group opened.
+    let mut spare: Vec<Vec<[u8; 4]>> = Vec::new();
     let mut open: Vec<u32> = Vec::new();
+    // Instance k's chain C_k, and one row of R31's values; both reused.
+    let mut c: Vec<u32> = Vec::new();
+    let mut values: Vec<i64> = Vec::new();
 
     for k in &frame.instances {
         // R40 step 2, chain C_k (R13).
-        let c = frame.chain(k.group);
+        frame.chain_into(k.group, &mut c);
         // R40 step 2a: while the open groups are not a prefix of C_k,
         // close the innermost open group.
         while !c.starts_with(&open) {
             let g = open
                 .pop()
                 .expect("the empty list is a prefix of every chain");
-            close_group(frame, g, &mut stack, &written);
+            spare.push(close_group(frame, g, &mut stack, &written));
         }
         // R40 step 2b: while the open groups are a proper prefix of C_k,
         // open the next group of C_k: push (0, 0, 0, 0).
         while open.len() < c.len() {
             open.push(c[open.len()]);
-            stack.push(vec![[0; 4]; n]);
+            let buffer = match spare.pop() {
+                Some(mut buffer) => {
+                    buffer.fill([0; 4]);
+                    buffer
+                }
+                None => {
+                    allocated += n;
+                    vec![[0; 4]; n]
+                }
+            };
+            stack.push(buffer);
         }
         // R40 step 2c: composite instance k's src onto the top.
         let top = stack.last_mut().expect("the stack holds the background");
-        composite_instance(&rasters[&k.raster], k, frame, top, &written);
+        composite_instance(&rasters[&k.raster], k, &b, top, &written, &mut values);
     }
     // R40 step 3: close all open groups, innermost first.
     while let Some(g) = open.pop() {
@@ -179,18 +269,29 @@ fn render_frame(
     debug_assert!(stack.is_empty());
 
     // R44: write exactly D_T; every other pixel keeps its bytes.
+    let w = frame.size.width as usize;
     let bytes = target.as_bytes_mut();
-    for (p, px) in out.iter().enumerate() {
-        if written[p] {
-            bytes[4 * p..4 * p + 4].copy_from_slice(px);
+    for y in b.y0..b.y1 {
+        for x in b.x0..b.x1 {
+            let p = b.index(x, y);
+            if written[p] {
+                let q = y as usize * w + x as usize;
+                bytes[4 * q..4 * q + 4].copy_from_slice(&out[p]);
+            }
         }
     }
+    allocated
 }
 
 /// R40 step 4: closes group `g` at every written pixel. Pops the top
 /// colour t, scales it by the group's opacity and composites the result
-/// onto the new top.
-fn close_group(frame: &Frame, g: u32, stack: &mut Vec<Vec<[u8; 4]>>, written: &[bool]) {
+/// onto the new top. Returns the popped buffer, for reuse.
+fn close_group(
+    frame: &Frame,
+    g: u32,
+    stack: &mut Vec<Vec<[u8; 4]>>,
+    written: &[bool],
+) -> Vec<[u8; 4]> {
     let o = frame.group(g).expect("an open group exists").opacity;
     let t = stack.pop().expect("an open group has a buffer");
     let top = stack.last_mut().expect("the stack holds the background");
@@ -199,6 +300,7 @@ fn close_group(frame: &Frame, g: u32, stack: &mut Vec<Vec<[u8; 4]>>, written: &[
             *dst = source_over(scale(t, o), *dst);
         }
     }
+    t
 }
 
 /// R40 step 4: t' = (div255(t_r·o_g), div255(t_g·o_g), div255(t_b·o_g),
@@ -207,31 +309,39 @@ fn scale(t: [u8; 4], o: u8) -> [u8; 4] {
     t.map(|c| div255(u32::from(c) * u32::from(o)) as u8)
 }
 
-/// R37 to R39, R40 step 2c: composites instance `k`'s src onto `dst` at
-/// every written pixel. Pixels where the instance's coverage is 0 are
-/// skipped, which R41 allows: src is then (0, 0, 0, 0) and leaves dst
-/// unchanged.
+/// R37 to R39, R40 step 2c: composites instance `k`'s src onto `dst`, a
+/// buffer over the box `b`, at every written pixel. Pixels where the
+/// instance's coverage is 0 are skipped, which R41 allows: src is then
+/// (0, 0, 0, 0) and leaves dst unchanged. `values` is scratch space for
+/// one row of R31's values.
 fn composite_instance(
     raster: &Raster,
     k: &Instance,
-    frame: &Frame,
+    b: &Bounds,
     dst: &mut [[u8; 4]],
     written: &[bool],
+    values: &mut Vec<i64>,
 ) {
-    let (w, h) = (frame.size.width as usize, frame.size.height as usize);
     let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
-    // R37: surface columns inside both the clip and the surface.
-    let x0 = i64::from(k.clip.x0).max(0);
-    let x1 = i64::from(k.clip.x1).min(w as i64);
-    if x0 >= x1 {
+    // R37: surface pixels inside both the clip and the box, which lies
+    // inside the surface; R41 allows skipping the rest.
+    let x0 = i64::from(k.clip.x0).max(b.x0);
+    let x1 = i64::from(k.clip.x1).min(b.x1);
+    let y0 = i64::from(k.clip.y0).max(b.y0);
+    let y1 = i64::from(k.clip.y1).min(b.y1);
+    if x0 >= x1 || y0 >= y1 {
         return;
     }
     let color = k.color.to_bytes();
-    for (j, entries) in coverage::rows(&raster.value) {
-        // R12: raster row j lands on surface row j + dy.
-        let y = i64::from(j) + dy;
-        if y < 0 || y >= h as i64 || y < i64::from(k.clip.y0) || y >= i64::from(k.clip.y1) {
-            continue;
+    // R12: raster row j lands on surface row j + dy. Rows are in
+    // ascending j, so the rows landing in y0..y1 are consecutive.
+    let first_row = raster
+        .rows
+        .partition_point(|(j, _)| i64::from(*j) + dy < y0);
+    for (j, entries) in &raster.rows[first_row..] {
+        let y = i64::from(*j) + dy;
+        if y >= y1 {
+            break;
         }
         // R31: left of the row's first entry V is 0. Right of its last
         // entry V is 64 times the row's cover sum, which P3 makes 0 for
@@ -257,9 +367,9 @@ fn composite_instance(
         // indices fit in i32.
         let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
         let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
-        let values = coverage::row_values(&entries, i0, i1);
-        for (x, &v) in (x0..x1).zip(&values) {
-            let p = y as usize * w + x as usize;
+        coverage::row_values_into(entries, i0, i1, values);
+        for (x, &v) in (x0..x1).zip(values.iter()) {
+            let p = b.index(x, y);
             if !written[p] {
                 continue;
             }
@@ -292,7 +402,7 @@ fn source_over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spinext_core::{Color, Group, Rect, Segment, SurfaceSize};
+    use spinext_core::{Color, Group, Segment, SurfaceSize, in_written_set};
 
     fn fill(segments: Vec<Segment>, rule: FillRule) -> PreparedFill {
         PreparedFill { segments, rule }
@@ -851,6 +961,301 @@ mod tests {
             let mut target = Target::filled(frame.size, previous);
             assert_eq!(r.render(&frame, TileSize::T8, &mut target), Err(err));
             assert_eq!(target, Target::filled(frame.size, previous));
+        }
+    }
+
+    /// A clockwise rectangle with corners (x0, y0) and (x1, y1) in
+    /// subpixels.
+    fn rect_fill(x0: i32, y0: i32, x1: i32, y1: i32, rule: FillRule) -> PreparedFill {
+        fill(
+            vec![
+                Segment::new(x0, y0, x1, y0),
+                Segment::new(x1, y0, x1, y1),
+                Segment::new(x1, y1, x0, y1),
+                Segment::new(x0, y1, x0, y0),
+            ],
+            rule,
+        )
+    }
+
+    /// A triangle with slanted edges, about 30 × 26 px, corners off the
+    /// pixel grid.
+    fn triangle() -> PreparedFill {
+        fill(
+            vec![
+                Segment::new(13, 7, 971, 301),
+                Segment::new(971, 301, 405, 843),
+                Segment::new(405, 843, 13, 7),
+            ],
+            FillRule::NonZero,
+        )
+    }
+
+    #[test]
+    fn r44_buffers_follow_the_damage_not_the_surface() {
+        // R7's largest surface, one 16 × 16 damage rectangle away from
+        // the origin, and a chain of 4 groups, then a sibling chain of 2
+        // opened after the first closes.
+        let mut r = CpuRenderer::new();
+        let a = r
+            .rasterize(&rect_fill(
+                5,
+                9,
+                40 * 32 + 3,
+                30 * 32 + 17,
+                FillRule::NonZero,
+            ))
+            .unwrap();
+        let size = SurfaceSize::new(8192, 8192);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.groups = vec![
+            Group {
+                parent: 0,
+                opacity: 200,
+            },
+            Group {
+                parent: 1,
+                opacity: 150,
+            },
+            Group {
+                parent: 2,
+                opacity: 100,
+            },
+            Group {
+                parent: 3,
+                opacity: 50,
+            },
+            Group {
+                parent: 0,
+                opacity: 120,
+            },
+            Group {
+                parent: 5,
+                opacity: 220,
+            },
+        ];
+        let levels = 4;
+        for (group, dx, dy) in [
+            (4, 5000, 3000),
+            (3, 5010, 3010),
+            (6, 4990, 2995),
+            (0, 5005, 3005),
+        ] {
+            let mut k = instance(a, Color::new(0, 100, 200, 200), 255, size);
+            k.group = group;
+            k.dx = dx;
+            k.dy = dy;
+            frame.instances.push(k);
+        }
+        frame.damage = vec![Rect::new(5003, 3001, 5019, 3017)];
+        for tile in TileSize::ALL {
+            let mut target = Target::new(size);
+            r.render(&frame, tile, &mut target).unwrap();
+            let grown = grow_damage(&frame.damage, tile, size);
+            let box_pixels = Bounds::of(&grown).unwrap().len();
+            assert!(box_pixels <= 32 * 32, "{tile:?}");
+            assert!(r.buffer_pixels > 0, "{tile:?}");
+            assert!(
+                r.buffer_pixels <= (levels + 1) * box_pixels,
+                "{tile:?}: {} pixels allocated, box {box_pixels}",
+                r.buffer_pixels
+            );
+            // Inside the damage the instances were composited.
+            assert_ne!(target.pixel(5010, 3010), Color::TRANSPARENT, "{tile:?}");
+        }
+    }
+
+    /// A target whose every byte differs from its neighbours', so that a
+    /// pixel written in the wrong place shows.
+    fn patterned(size: SurfaceSize) -> Target {
+        let n = size.width as usize * size.height as usize * 4;
+        Target::from_bytes(size, (0..n).map(|b| (b * 7 % 251) as u8).collect())
+    }
+
+    #[test]
+    fn r44_small_damage_matches_whole_surface_inside_d_t() {
+        // A surface that is not a multiple of any tile size, instances and
+        // groups straddling the damage boxes' edges, and damages whose
+        // box does not start at the origin.
+        let mut r = CpuRenderer::new();
+        let tri = r.rasterize(&triangle()).unwrap();
+        let bar = r
+            .rasterize(&rect_fill(
+                -37,
+                50,
+                30 * 32 + 11,
+                7 * 32 + 3,
+                FillRule::NonZero,
+            ))
+            .unwrap();
+        let ring = r
+            .rasterize(&fill(
+                [
+                    rect_fill(0, 0, 20 * 32 + 5, 18 * 32 + 9, FillRule::EvenOdd).segments,
+                    rect_fill(
+                        4 * 32 + 16,
+                        5 * 32 + 8,
+                        12 * 32,
+                        11 * 32 + 20,
+                        FillRule::EvenOdd,
+                    )
+                    .segments,
+                ]
+                .concat(),
+                FillRule::EvenOdd,
+            ))
+            .unwrap();
+        let size = SurfaceSize::new(37, 29);
+        let mut frame = Frame::new(size, Color::new(30, 40, 50, 200));
+        frame.groups = vec![
+            Group {
+                parent: 0,
+                opacity: 180,
+            },
+            Group {
+                parent: 1,
+                opacity: 100,
+            },
+            Group {
+                parent: 0,
+                opacity: 77,
+            },
+        ];
+        // (raster, colour, opacity, group, dx, dy, clip) per instance.
+        type Item = (RasterId, [u8; 4], u8, u32, i32, i32, Rect);
+        let items: [Item; 7] = [
+            (tri, [200, 0, 0, 255], 255, 0, 3, 2, Rect::of_surface(size)),
+            (
+                bar,
+                [0, 150, 0, 150],
+                200,
+                1,
+                9,
+                14,
+                Rect::new(-50, -50, 100, 100),
+            ),
+            (
+                tri,
+                [0, 0, 220, 220],
+                128,
+                2,
+                12,
+                -6,
+                Rect::new(5, 3, 33, 27),
+            ),
+            (
+                ring,
+                [90, 90, 0, 120],
+                255,
+                2,
+                18,
+                9,
+                Rect::of_surface(size),
+            ),
+            (
+                bar,
+                [10, 20, 30, 40],
+                255,
+                1,
+                -4,
+                22,
+                Rect::new(2, 0, 35, 29),
+            ),
+            (
+                ring,
+                [0, 120, 120, 255],
+                90,
+                3,
+                -6,
+                13,
+                Rect::new(0, 15, 30, 29),
+            ),
+            (
+                bar,
+                [255, 255, 255, 255],
+                60,
+                0,
+                20,
+                3,
+                Rect::new(21, 0, 37, 20),
+            ),
+        ];
+        for (raster, [cr, cg, cb, ca], opacity, group, dx, dy, clip) in items {
+            frame.instances.push(Instance {
+                raster,
+                dx,
+                dy,
+                color: Color::new(cr, cg, cb, ca),
+                opacity,
+                clip,
+                group,
+            });
+        }
+        let damages: [&[Rect]; 9] = [
+            // Inside one tile.
+            &[Rect::new(9, 9, 10, 10)],
+            // Across a tile corner.
+            &[Rect::new(14, 14, 18, 18)],
+            // At each surface edge.
+            &[Rect::new(-3, 10, 2, 13)],
+            &[Rect::new(35, 5, 40, 8)],
+            &[Rect::new(20, -2, 23, 1)],
+            &[Rect::new(5, 27, 9, 31)],
+            // Two separate rectangles, and two in the far corners.
+            &[Rect::new(5, 5, 7, 6), Rect::new(30, 22, 33, 26)],
+            &[Rect::new(0, 0, 1, 1), Rect::new(36, 28, 37, 29)],
+            // No damage at all.
+            &[],
+        ];
+        for tile in TileSize::ALL {
+            let mut full = patterned(size);
+            let mut whole = frame.clone();
+            whole.damage = vec![Rect::of_surface(size)];
+            r.render(&whole, tile, &mut full).unwrap();
+            for damage in damages {
+                let mut f = frame.clone();
+                f.damage = damage.to_vec();
+                let previous = patterned(size);
+                let mut target = previous.clone();
+                r.render(&f, tile, &mut target).unwrap();
+                for y in 0..size.height {
+                    for x in 0..size.width {
+                        let inside = in_written_set(damage, tile, size, x as i32, y as i32);
+                        let expected = if inside { &full } else { &previous };
+                        assert_eq!(
+                            target.pixel(x, y),
+                            expected.pixel(x, y),
+                            "{tile:?} {damage:?} ({x}, {y}), inside D_T: {inside}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rows_built_at_rasterize_match_the_raster_value() {
+        // Every raster fixture: the rows kept in the raster are exactly
+        // the value's nonzero entries, grouped by row in ascending j, each
+        // row in ascending i.
+        let mut r = CpuRenderer::new();
+        let cases = spinext_testkit::fixtures::raster_cases();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let id = r.rasterize(&case.fill).unwrap();
+            let raster = &r.rasters[&id];
+            let mut expected: BTreeMap<i32, Vec<coverage::Entry>> = BTreeMap::new();
+            for (i, j, cover, area) in case.value.iter() {
+                expected
+                    .entry(j)
+                    .or_default()
+                    .push(coverage::Entry { i, cover, area });
+            }
+            for row in expected.values_mut() {
+                row.sort_by_key(|e| e.i);
+            }
+            let expected: Vec<(i32, Row)> = expected.into_iter().collect();
+            assert_eq!(raster.rows, expected, "{}", case.name);
         }
     }
 
