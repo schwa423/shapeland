@@ -118,16 +118,29 @@ fn harness_on_a_short_recording() {
     let columns = harness::columns();
 
     // Frames: one row per frame, every row as wide as the header, all
-    // numbers integers.
+    // numbers integers, then the frame's two histograms.
     let (fh, frows) = split(&frames);
-    assert_eq!(fh.len(), 4 + columns.len());
+    assert_eq!(fh.len(), 4 + columns.len() + 2);
+    assert_eq!(
+        &fh[4 + columns.len()..],
+        &["d_keys_per_tile", "w_keys_per_tile"]
+    );
     assert_eq!(frows.len(), 5);
     for (k, row) in frows.iter().enumerate() {
         assert_eq!(row.len(), fh.len(), "frame row {k}");
         assert_eq!(&row[..4], &["short", "glyph", "8", &k.to_string()]);
-        for cell in &row[4..] {
+        for cell in &row[4..4 + columns.len()] {
             number(cell);
         }
+        let r = &m.rows[k];
+        assert_eq!(
+            parse_histogram(row[4 + columns.len()]),
+            r.hist_damage[..parse_histogram(row[4 + columns.len()]).len()]
+        );
+        assert_eq!(
+            parse_histogram(row[5 + columns.len()]),
+            r.hist_whole[..parse_histogram(row[5 + columns.len()]).len()]
+        );
     }
 
     // Invariants, read back from the rows.
@@ -162,6 +175,42 @@ fn harness_on_a_short_recording() {
             "aligned instances read one source tile per key"
         );
     }
+    // The motion classes partition the instances and sum to the frame's
+    // counts with the step's damage; frame 0 is all new.
+    for (k, row) in frows.iter().enumerate() {
+        let v = |name: &str| number(row[col(name)]);
+        let sizes: Vec<u64> = harness::MOTIONS
+            .iter()
+            .map(|c| v(&format!("instances_{c}")))
+            .collect();
+        assert_eq!(sizes.iter().sum::<u64>(), v("instances"), "frame {k}");
+        if k == 0 {
+            assert_eq!(sizes[3], v("instances"));
+        } else {
+            assert_eq!(sizes[0], v("unchanged") + v("restyled"), "frame {k}");
+            assert_eq!(sizes[1] + sizes[2], v("moved_whole"), "frame {k}");
+        }
+        for field in [
+            "instances_damage",
+            "keys_damage",
+            "entries_read",
+            "blends",
+            "source_reads",
+            "source_entries_read",
+        ] {
+            let parts: u64 = harness::MOTIONS
+                .iter()
+                .map(|c| v(&format!("d_{field}_{c}")))
+                .sum();
+            assert_eq!(parts, v(&format!("d_{field}")), "frame {k} {field}");
+        }
+    }
+    // The list scrolls inside its window and the document's text is
+    // retyped, so some steps have instances moved inside and new.
+    let step_total = |name: &str| frows[1..].iter().map(|r| number(r[col(name)])).sum::<u64>();
+    assert!(step_total("instances_moved_inside") > 0);
+    assert!(step_total("instances_rest") > 0);
+
     // The synthetic glyphs share no pixel with their neighbours, so the
     // glyph and line renders are identical.
     for row in &frows {
@@ -180,9 +229,15 @@ fn harness_on_a_short_recording() {
     );
 
     // Summary: one row, its sums (or maxima) those of the frame rows, its
-    // histograms the frames' merged.
+    // histograms the frames' merged. The histograms follow the base
+    // columns.
+    let base = harness::base_columns().len();
     let (sh, srows) = split(&summary);
     assert_eq!(sh.len(), 4 + columns.len() + 2);
+    assert_eq!(
+        &sh[4 + base..6 + base],
+        &["d_keys_per_tile", "w_keys_per_tile"]
+    );
     assert_eq!(srows.len(), 1);
     let s = &srows[0];
     assert_eq!(s.len(), sh.len());
@@ -193,14 +248,16 @@ fn harness_on_a_short_recording() {
             Agg::Sum => values.sum(),
             Agg::Max => values.max().unwrap(),
         };
-        assert_eq!(number(s[4 + c]), expected, "summary column {name}");
+        let at = if c < base { 4 + c } else { 6 + c };
+        assert_eq!(sh[at], name.as_str());
+        assert_eq!(number(s[at]), expected, "summary column {name}");
     }
     for (cell, pick) in [
         (
-            s[4 + columns.len()],
+            s[4 + base],
             (|r: &harness::FrameRow| r.hist_damage.clone()) as fn(&harness::FrameRow) -> Vec<u64>,
         ),
-        (s[5 + columns.len()], |r| r.hist_whole.clone()),
+        (s[5 + base], |r| r.hist_whole.clone()),
     ] {
         let mut merged: Vec<u64> = Vec::new();
         for r in &m.rows {

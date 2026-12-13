@@ -62,8 +62,8 @@ named after its field: `keys_all`, `keys_damage`, `instances_all`,
 `instances_damage`, `sorted_all`, `sorted_damage`, `tiles`,
 `tiles_touched`, `edge_keys`, `span_keys`, `entries_read`,
 `max_keys_per_tile`, `blends`, `max_depth`, `source_reads`,
-`source_entries_read`, `carry_reads`. The histogram `keys_per_tile` is
-not in this file. The last nine columns split three `FrameCounts` fields
+`source_entries_read`, `carry_reads`; the histogram `keys_per_tile` is
+at the end of the row. The next nine columns split three `FrameCounts` fields
 with the step's damage by the instance's alignment with T (COUNTERS.md
 "Tiles": tile-aligned in x when T divides dx): `d_keys_damage_aligned2`,
 `_aligned1`, `_aligned0` for instances aligned in both axes, in one, in
@@ -75,14 +75,44 @@ number of pixels whose bytes differ and `glyph_line_diff_max` the largest
 absolute difference of one channel over the frame. They are set on glyph
 rows, repeated for every T, and are 0 on line and paragraph rows.
 
+The motion-class columns follow. Each instance of frame k is put in one
+class against frame k − 1, instances matched by `InstanceKey` (in frame
+0 every instance is `new`): `rest`, the same fill at the same offset
+(colour, opacity, clip or group opacity may have changed); `moved_window`,
+the same fill at another offset, where some group of its chain is a moved
+window: every instance of that group present in both frames kept its
+fill and moved by the same amount; `moved_inside`, the same fill at
+another offset otherwise; `new`, absent from frame k − 1 or with a
+changed fill. `instances_rest`, `instances_moved_window`,
+`instances_moved_inside` and `instances_new` are the class sizes. Then
+for each of the `FrameCounts` fields `instances_damage`, `keys_damage`,
+`entries_read`, `blends`, `source_reads` and `source_entries_read`, in
+that order, one column per class in the order above, named
+`d_<field>_<class>`: the field from `frame_counts` on the frame
+restricted to that class's instances, groups unchanged, with the step's
+damage. The program fails unless the four classes sum to the frame's
+`d_` value of each of these six fields. Against `workload::FrameStats`:
+`rest` is `unchanged` + `restyled`, `moved_window` + `moved_inside` is
+`moved_whole`, and `new` is `added` + `new_fill_content` +
+`new_fill_fractional`, which the program checks. The workload's
+`moved_at_window` and `moved_inside` are a different notion and are not
+checked against the classes: they include fractional moves (here `new`),
+and the workload's window test treats an added instance in the group as
+not moved, where the classes look only at instances present in both
+frames. The last two columns, `d_keys_per_tile` and `w_keys_per_tile`,
+are the frame's `keys_per_tile` histograms in the summary's `n:count`
+notation.
+
 **`summary.tsv`** has one row per (recording, granularity, T), in the
 same order, with the key columns `recording`, `granularity`, `tile`, then
-`frames` (the number of frame rows) and every numeric column of
-`frames.tsv` in the same order, summed over all the frames, frame 0
+`frames` (the number of frame rows) and the numeric columns of
+`frames.tsv` up to `glyph_line_diff_max` in the same order, summed over all the frames, frame 0
 included; `d_max_keys_per_tile`, `w_max_keys_per_tile`, `d_max_depth`,
 `w_max_depth` and `glyph_line_diff_max` are instead the largest value
 over the frames. The two
-last columns, `d_keys_per_tile` and `w_keys_per_tile`, are the
+columns after them, `d_keys_per_tile` and `w_keys_per_tile`, are the
 `keys_per_tile` histograms of the frames summed bucket by bucket, written
 as `n:count` pairs for the buckets that are not 0, comma separated (`n`
-keys on `count` tiles of D_T over the recording).
+keys on `count` tiles of D_T over the recording); `-` when every bucket
+is 0. After them come the motion-class columns of `frames.tsv`, in the
+same order, summed over all the frames.

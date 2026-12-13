@@ -11,8 +11,9 @@
 //! and keeps each raster until the last frame that uses its fill, as
 //! `play` with `Reuse::Retain` does. It then counts the frame with the
 //! step's damage, with whole-surface damage, and once per alignment class
-//! of instances (tile-aligned in both axes, in one, in neither) with the
-//! step's damage.
+//! of instances (tile-aligned in both axes, in one, in neither) and once
+//! per motion class ([`motion_classes`]: at rest, moved as a window, moved
+//! inside one, new) with the step's damage.
 //!
 //! It fails, with a message naming the frame, when one of these does not
 //! hold:
@@ -24,8 +25,10 @@
 //!   `keys(T, sx, sy)` of each new raster against a lone unclipped
 //!   instance of it, one source tile per key for instances aligned in both
 //!   axes, and counts unchanged by rendering (checked on frame 0);
-//! - the per-instance counts of the three alignment classes sum to the
-//!   frame's, and the new fills found here are the workload's.
+//! - the per-instance counts of the three alignment classes and of the
+//!   four motion classes sum to the frame's, the motion class sizes agree
+//!   with the workload's tallies of the same notions, and the new fills
+//!   found here are the workload's.
 //!
 //! Comparing renders across granularities needs several calls: the
 //! hashes of the whole-surface renders, and on request the renders
@@ -163,9 +166,46 @@ const CLASSES: [(&str, u8); 3] = [("aligned2", 2), ("aligned1", 1), ("aligned0",
 /// The per-class columns, all with the step's damage.
 const CLASS_FIELDS: [&str; 3] = ["keys_damage", "source_reads", "source_entries_read"];
 
+/// The motion classes of an instance at a step, in column order; see
+/// [`motion_classes`].
+pub const MOTIONS: [&str; 4] = ["rest", "moved_window", "moved_inside", "new"];
+
+/// The per-motion-class counters, all with the step's damage.
+const MOTION_FIELDS: [&str; 6] = [
+    "instances_damage",
+    "keys_damage",
+    "entries_read",
+    "blends",
+    "source_reads",
+    "source_entries_read",
+];
+
+fn motion_values(c: &FrameCounts) -> [u64; 6] {
+    [
+        c.instances_damage,
+        c.keys_damage,
+        c.entries_read,
+        c.blends,
+        c.source_reads,
+        c.source_entries_read,
+    ]
+}
+
 /// Every numeric column of `frames.tsv`, in order, with its summary
-/// aggregation.
+/// aggregation: [`base_columns`], then the motion-class columns.
 pub fn columns() -> Vec<(String, Agg)> {
+    let mut out = base_columns();
+    out.extend(MOTIONS.iter().map(|c| (format!("instances_{c}"), Agg::Sum)));
+    for field in MOTION_FIELDS {
+        for c in MOTIONS {
+            out.push((format!("d_{field}_{c}"), Agg::Sum));
+        }
+    }
+    out
+}
+
+/// The numeric columns that come before the histograms in `summary.tsv`.
+pub fn base_columns() -> Vec<(String, Agg)> {
     let mut out: Vec<(String, Agg)> = WORKLOAD_FIELDS
         .iter()
         .map(|n| ((*n).to_string(), Agg::Sum))
@@ -378,6 +418,17 @@ pub fn measure(
             .map_err(|id| format!("{}: {id} not rasterized", at(k, None)))?;
         let damage = step_damage(k);
         frame.damage = damage.clone();
+        check!(
+            frame.instances.len() == scene.frame.instances.len(),
+            "{}: the frame's instances differ from the scene's",
+            at(k, None)
+        );
+        let motions = motion_classes(rec, k);
+        let mut motion_sizes = [0u64; 4];
+        for &m in &motions {
+            motion_sizes[m] += 1;
+        }
+        check_motions(&motion_sizes, st).map_err(|e| format!("{}: {e}", at(k, None)))?;
 
         for (ti, &tile) in tiles.iter().enumerate() {
             let here = at(k, Some(tile));
@@ -470,6 +521,32 @@ pub fn measure(
                 values.extend(class_counts.iter().map(f));
             }
             values.extend([0, 0]);
+
+            // The motion classes.
+            let mut motion_counts = Vec::with_capacity(MOTIONS.len());
+            for m in 0..MOTIONS.len() {
+                let mut sub = frame.clone();
+                sub.instances = frame
+                    .instances
+                    .iter()
+                    .zip(&motions)
+                    .filter(|(_, c)| **c == m)
+                    .map(|(i, _)| *i)
+                    .collect();
+                motion_counts.push(count(&r, &sub, &damage)?);
+            }
+            for (f, total) in motion_values(&d).iter().enumerate() {
+                let parts: u64 = motion_counts.iter().map(|c| motion_values(c)[f]).sum();
+                check!(
+                    parts == *total,
+                    "{here}: the motion classes' {} sum to {parts}, the frame's is {total}",
+                    MOTION_FIELDS[f]
+                );
+            }
+            values.extend(motion_sizes);
+            for f in 0..MOTION_FIELDS.len() {
+                values.extend(motion_counts.iter().map(|c| motion_values(c)[f]));
+            }
             per_tile[ti].push(FrameRow {
                 recording: recording.to_string(),
                 granularity: granularity.to_string(),
@@ -494,6 +571,110 @@ pub fn measure(
         render_hashes,
         renders: if keep_renders { full } else { Vec::new() },
     })
+}
+
+/// The motion class of each instance of frame `k` of `rec`, as an index
+/// into [`MOTIONS`], against frame k − 1 with instances matched by key:
+///
+/// - `rest` (0): same fill and offset;
+/// - `moved_window` (1): same fill at another offset, and some group of
+///   its chain is a moved window: every instance of that group present in
+///   both frames kept its fill and moved by the same nonzero amount;
+/// - `moved_inside` (2): same fill at another offset, otherwise;
+/// - `new` (3): absent from frame k − 1, or its fill changed.
+///
+/// Every instance of frame 0 is `new`.
+pub fn motion_classes(rec: &Recording, k: usize) -> Vec<usize> {
+    let scenes: Vec<_> = rec.sequence.scenes().collect();
+    let frame = &scenes[k].frame;
+    let Some(p) = k.checked_sub(1) else {
+        return vec![3; frame.instances.len()];
+    };
+    let prev = &scenes[p].frame;
+    let prev_at: BTreeMap<_, usize> = rec.keys[p]
+        .iter()
+        .enumerate()
+        .map(|(j, key)| (*key, j))
+        .collect();
+    // For each instance: None when absent before; Some(None) when present
+    // but not moved (same offset, or fill changed); Some(Some(delta)) when
+    // moved with the same fill.
+    let moves: Vec<Option<Option<(i32, i32)>>> = frame
+        .instances
+        .iter()
+        .zip(&rec.keys[k])
+        .map(|(inst, key)| {
+            prev_at.get(key).map(|&j| {
+                let old = &prev.instances[j];
+                let delta = (inst.dx - old.dx, inst.dy - old.dy);
+                (old.fill == inst.fill && delta != (0, 0)).then_some(delta)
+            })
+        })
+        .collect();
+    // Per group (index g − 1): None unseen, Some(Some(d)) all moved by d,
+    // Some(None) mixed.
+    let mut groups: Vec<Option<Option<(i32, i32)>>> = vec![None; frame.groups.len()];
+    for (inst, m) in frame.instances.iter().zip(&moves) {
+        let Some(m) = m else { continue };
+        for g in frame.chain(inst.group) {
+            let slot = &mut groups[g as usize - 1];
+            *slot = match (*slot, m) {
+                (None, Some(d)) => Some(Some(*d)),
+                (Some(Some(e)), Some(d)) if e == *d => Some(Some(e)),
+                _ => Some(None),
+            };
+        }
+    }
+    frame
+        .instances
+        .iter()
+        .zip(&rec.keys[k])
+        .zip(&moves)
+        .map(|((inst, key), m)| match m {
+            None => 3,
+            Some(Some(_)) => {
+                let window = frame
+                    .chain(inst.group)
+                    .into_iter()
+                    .any(|g| matches!(groups[g as usize - 1], Some(Some(_))));
+                if window { 1 } else { 2 }
+            }
+            Some(None) => {
+                let old = &prev.instances[prev_at[key]];
+                if old.fill == inst.fill { 0 } else { 3 }
+            }
+        })
+        .collect()
+}
+
+/// The motion class sizes against the workload's tallies where the two
+/// are the same notion: `rest` is the sum of `unchanged` and `restyled`;
+/// the sum of `moved_window` and `moved_inside` is `moved_whole`; `new` is
+/// the sum of `added`, `new_fill_content` and `new_fill_fractional`.
+fn check_motions(sizes: &[u64; 4], st: &FrameStats) -> Result<(), String> {
+    check!(
+        sizes[0] == st.unchanged.instances + st.restyled.instances,
+        "rest {} != unchanged {} + restyled {}",
+        sizes[0],
+        st.unchanged.instances,
+        st.restyled.instances
+    );
+    check!(
+        sizes[1] + sizes[2] == st.moved_whole.instances,
+        "moved_window {} + moved_inside {} != moved_whole {}",
+        sizes[1],
+        sizes[2],
+        st.moved_whole.instances
+    );
+    check!(
+        sizes[3]
+            == st.added.instances
+                + st.new_fill_content.instances
+                + st.new_fill_fractional.instances,
+        "new {} != added + new_fill_content + new_fill_fractional",
+        sizes[3]
+    );
+    Ok(())
 }
 
 /// The first pixel of D_T (from `damage`) where `a` and `b` differ.
@@ -768,6 +949,8 @@ pub fn frames_header() -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frame".into());
     cols.extend(columns().into_iter().map(|(n, _)| n));
+    cols.push("d_keys_per_tile".into());
+    cols.push("w_keys_per_tile".into());
     cols.join("\t")
 }
 
@@ -780,16 +963,22 @@ pub fn frame_line(row: &FrameRow) -> String {
         row.frame.to_string(),
     ];
     cols.extend(row.values.iter().map(u64::to_string));
+    cols.push(histogram_string(&row.hist_damage));
+    cols.push(histogram_string(&row.hist_whole));
     cols.join("\t")
 }
 
-/// The header line of `summary.tsv`.
+/// The header line of `summary.tsv`: the key columns, `frames`,
+/// [`base_columns`], the two histograms, then the other columns.
 pub fn summary_header() -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frames".into());
-    cols.extend(columns().into_iter().map(|(n, _)| n));
+    let names: Vec<String> = columns().into_iter().map(|(n, _)| n).collect();
+    let base = base_columns().len();
+    cols.extend(names[..base].iter().cloned());
     cols.push("d_keys_per_tile".into());
     cols.push("w_keys_per_tile".into());
+    cols.extend(names[base..].iter().cloned());
     cols.join("\t")
 }
 
@@ -801,9 +990,11 @@ pub fn summary_line(row: &SummaryRow) -> String {
         row.tile.to_string(),
         row.frames.to_string(),
     ];
-    cols.extend(row.values.iter().map(u64::to_string));
+    let base = base_columns().len();
+    cols.extend(row.values[..base].iter().map(u64::to_string));
     cols.push(histogram_string(&row.hist_damage));
     cols.push(histogram_string(&row.hist_whole));
+    cols.extend(row.values[base..].iter().map(u64::to_string));
     cols.join("\t")
 }
 
