@@ -315,6 +315,37 @@ Medians of the second run outside the first run's range (minimum to maximum):
 
 215 medians inside the first run's range, 145 outside, of 360; of those outside, 100 within 5% of the first run's median.
 
+## Rerun without builds running
+
+The two runs above were taken while other cargo builds ran on the
+machine. The main session ran the program twice more at commit
+`c15d8f8` (the crate as at `e19234b`) with no build or test of its own running
+(`sort-data/rerun1.tsv`, `rerun2.tsv`; the tables below are still
+those of run 1). The machine was not idle then either: the one-minute
+load average was 5.7 when the first rerun started and 8.1 when it
+ended, from processes outside this work, and it did not fall below 3
+in four minutes of waiting. `pmset -g therm` recorded no warning.
+
+- **At 2²⁴ keys the reruns agree with run 1.** The eight sort medians
+  are 1.0% to 3.4% slower than run 1's (73.4 to 256 ms against 72.5 to
+  253 ms). The bounds: copy 370 GB/s (385 in run 1), 256-stream
+  scatter 105 (106), blocked copy 62.7 at blocks of 256 and 48.8 at
+  1024 (64.8 and 48.9).
+- **The ratios hold:** the sort's bytes per second are 0.034 to 0.074
+  of the copy bound's, 0.119 to 0.260 of the stream scatter's and
+  0.209 to 0.507 of the blocked copy's. The stage shares are the
+  same: scatter 70% to 87%, count 13% to 26%, scan 1% to 5%.
+- **Between the two reruns,** 297 of 360 medians of the second lie in
+  the first's range. Of the 63 outside, 54 are within 5% of the first
+  median. The other nine are all bounds: eight at 2¹⁷ keys, where the
+  second rerun was faster by 41% to 50%, and one more that
+  `measure compare rerun1.tsv rerun2.tsv` lists. Every sort and stage
+  median is within 5%.
+
+So the findings at 2²² keys and above do not depend on whether builds
+were running. The slowdowns of 10% to 55% that run 2 showed at small
+sizes did not recur between the reruns; their cause is still unknown.
+
 ## Tables
 
 The output of `measure table spinext/reports/sort-data/run1.tsv`, unchanged.
