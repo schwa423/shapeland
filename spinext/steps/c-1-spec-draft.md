@@ -1,44 +1,23 @@
 # Draft: SPEC.md amendment for path clips (design/005)
 
-**Superseded in part by D-11 (2026-12-13): Josh chose C′.** Rework
-before applying: the pass-through rule in R40 applies to every group
-with f_g = 255, with c_g = 255 for a group without a clip; P5 becomes
-one statement (no split at opacity 255); add the property that an
-unclipped group of opacity 255 equals its instances outside any group;
-example 9.5 and any other existing example or fixture with an
-opacity-255 group must be recomputed by the prototype and shown
-unchanged (the scratch measurement found none changes); the four
-goldens listed in design/005 item 6 are regenerated in step c-4 after
-the check it describes. The note at the end of this file on coverage
-at clip edges is now required by design/005.
+This is the text for step c-1, reworked for D-11 (C′): every group whose
+factor is 255 is passed through, clipped or not. Numbers come from the
+SPEC's own integer formulas (R4, R39), computed by hand and a throwaway
+script; the extended prototype must reproduce every one before the text
+is committed, and a number it disagrees with stops the step.
 
-Not in the tree. Apply after S2 closes (tag `spinext-s2`), as step c-1.
-Numbers below come from the SPEC's own integer formulas (R4, R39),
-computed by a throwaway script; the extended prototype must reproduce
-them before the text is committed.
+## Decisions the text fixes (design/005 as amended, D-11)
 
-## Decisions the text fixes (all follow from design/005)
-
-- Combined factor: f_g = div255(c_g · o_g), the same form as R38's s.
-  c = 255 gives exactly o_g; o_g = 255 gives exactly c; c = 0 or
-  o_g = 0 gives 0.
+- Factor: f_g = div255(c_g · o_g), the same form as R38's s, with
+  c_g = 255 at every pixel for a group without a clip (so f_g = o_g).
 - f_g = 255 exactly when c_g = 255 and o_g = 255 (checked for all
-  65536 pairs). So "c = 255 and opacity 255" is "f_g = 255".
-- The c = 0 case needs no separate procedure: f_g = 0 scales the
-  group's buffer to (0, 0, 0, 0), and compositing that changes nothing.
-- A group WITHOUT a clip is always isolated, as today, even at opacity
-  255. A group WITH a clip is passed through where f_g = 255. The two
-  differ by rounding only (source-over is associative in real
-  arithmetic), by at most a level or so; example below.
-- Consequence for the rectangle equivalence: it has two parts.
-  (a) opacity 255: a group with a whole-pixel rectangular clip equals
-      the scene in which the group is removed, its instances and
-      subgroups belong to its parent, and every instance in its subtree
-      has its clip rectangle intersected with the rectangle.
-  (b) opacity < 255: it equals the same group without the clip, with
-      every instance in its subtree clip-rectangle-intersected.
-  Part (a) is NOT "the same group without a clip": that one isolates.
-  Tell Josh: this refines what I said in chat.
+  65536 pairs).
+- A group is passed through at a pixel where f_g = 255, whether or not
+  it has a clip. A group without a clip is therefore passed through
+  everywhere when o_g = 255, and nowhere otherwise. This changes the
+  SPEC for frames without clips: such a group used to be isolated.
+- f_g = 0 needs no separate procedure: the buffer scales to
+  (0, 0, 0, 0), and compositing that changes nothing.
 
 ## R13, replace the first sentence block
 
@@ -61,10 +40,22 @@ No clip rectangle applies to it. The group's factor at the pixel is
 
     f_g = div255(c_g·o_g)
 
-For a group without a clip, f_g = o_g at every pixel. f_g = 255 with a
-clip exactly when c_g = 255 and o_g = 255. A group with a clip is
-*passed through* at a pixel where f_g = 255. A group without a clip is
-never passed through.
+For a group without a clip, c_g = 255 and so f_g = o_g at every pixel.
+f_g = 255 exactly when c_g = 255 and o_g = 255. A group is *passed
+through* at a pixel where f_g = 255, whether or not it has a clip. So a
+group without a clip is passed through at every pixel when o_g = 255,
+and at none otherwise.
+
+Note (not a rule). A clip acts on a pixel through one number, c_g, and
+an instance through its own coverage a, so the two combine as their
+product whatever the geometry inside the pixel. The true area of the
+intersection can be anywhere from max(0, a + c_g − 255) to min(a, c_g),
+so the result can be off by up to a quarter of a pixel's coverage, only
+at pixels that both an edge of the clip and an edge of the content
+cross (example 9.9). Content whose edge coincides with the clip's edge
+is eroded there; content inside a clipped group should extend past the
+clip's edge, so that the clip alone supplies the edge. A clip whose
+coverage is 0 or 255 everywhere has no such pixel (P5).
 
 ## R40, replace steps 2b and 4 and the closing paragraph
 
@@ -81,25 +72,27 @@ never passed through.
 Closing paragraph gains: An instance in a group that is passed through
 composites onto the buffer of the nearest enclosing group that is not
 passed through, or onto the root's. Where f_g = 0 the group and
-everything in it leave the pixel unchanged: t' is (0, 0, 0, 0). For a
-frame in which no group has a clip, this procedure is the one this rule
-defined before clips existed, step for step.
+everything in it leave the pixel unchanged: t' is (0, 0, 0, 0).
+
+Any sentence elsewhere in the SPEC that says every group is isolated,
+or that a group of opacity 255 has a buffer, is to be found by the
+builder and reported, not rewritten.
 
 ## R41, add to the exact examples
 
 - Skipping a group with a clip, and every instance and group inside
   it, in a tile where its clip coverage is 0 at every pixel: f_g = 0
   there (R48).
-- In a tile where a clipped group's coverage is 255 at every pixel:
-  compositing its contents directly if its opacity is 255, and treating
-  it as a group without a clip otherwise. Both are R48 and R40 read
-  literally.
+- In a tile where a group's factor is 255 at every pixel (a group of
+  opacity 255 with no clip, or with clip coverage 255 throughout the
+  tile): compositing its contents directly, with no buffer.
 - Lowering a clip whose raster has coverage 0 or 255 at every pixel
   (for example a rectangle on whole-pixel boundaries) to clip
   rectangles, as P5 states.
+- Removing a group of opacity 255 that has no clip, as P6 states.
 
-And to the "must not" list: passing through a group that has no clip,
-at any opacity (example 9.7 shows a byte that changes).
+And to the "must not" list: isolating a group at a pixel where its
+factor is 255 (example 9.7 shows a byte that changes).
 
 ## New property P5 (section 6, after R41)
 
@@ -107,28 +100,25 @@ at any opacity (example 9.7 shows a byte that changes).
 coverage is 255 at every pixel of a whole-pixel rectangle Q and 0 at
 every other surface pixel. Then F is the same as for the frame in which
 g has no clip and every instance whose chain contains g has its clip
-rectangle intersected with Q, with one further change when o_g = 255:
-g is removed, so that its instances and subgroups belong to p(g).
-Reason: inside Q, f_g = o_g, which is the group without a clip, or
-passed through when o_g = 255; outside Q, f_g = 0 and the intersected
-clip rectangles give every instance coverage 0 (R37), so in both frames
-the group's buffer contributes nothing.
+rectangle intersected with Q. Reason: inside Q, f_g = o_g in both
+frames. Outside Q the clipped frame has f_g = 0, and in the other frame
+every such instance has coverage 0 (R37), so the group's buffer, or the
+level it is passed through to, receives nothing from them.
 
-(Check before committing: with o_g = 255, outside Q the comparison
-frame has no group and instances with coverage 0: nothing. Inside Q:
-instances composite onto the parent's level directly in both. With
-o_g < 255: inside Q both isolate and scale by o_g. Outside Q the clipped
-frame scales by 0; the comparison frame's buffer is (0,0,0,0) scaled by
-o_g. Subgroups of g: in the comparison frame for o_g = 255 a subgroup
-h with p(h) = g gets p(h) = p(g); depth drops by one, so validity is
-kept. R15 contiguity is kept since removing a group from chains keeps
-runs contiguous.)
+**P6 (an opaque group is no group).** Let group g have opacity 255 and
+no clip. Then F is the same as for the frame in which g is removed and
+its instances and subgroups belong to p(g). Reason: g is passed through
+at every pixel (R48), which is R40 run on that frame. The frame stays
+valid: every chain that contained g is one shorter, and each remaining
+group's instances stay consecutive (R15).
 
 ## R47, add item 11
 
-11. R48, R40 and P5 on frames with clipped groups: byte-identical to
-    `cpu`; a whole-pixel rectangular clip against the frame P5 names;
-    and items 9 and 10 on such frames.
+11. R48, R40, P5 and P6: frames with clipped groups byte-identical to
+    `cpu`; a whole-pixel rectangular clip against the frame P5 names; a
+    group of opacity 255 without a clip against the frame P6 names,
+    nested inside an isolated group and around one; and items 9 and 10
+    on such frames.
 
 ## Worked example 9.7: a clipped group
 
@@ -151,11 +141,12 @@ then B (0, 0, 128, 128).
 
 F = (114, 50, 178, 255), (157, 125, 189, 255), (200, 200, 200, 255).
 
-The same group without a clip is isolated at pixel 0: its buffer
+Isolating group 1 at pixel 0 would give a different byte: its buffer
 (64, 0, 128, 192) composites onto the background as (64 + 49, 49,
 128 + 49, 255) = (113, 49, 177, 255), one level lower in three
-channels. So a group without a clip must not be passed through, and a
-group with one must be where f = 255.
+channels. So a group must not be isolated where f = 255. The same
+group with no clip is passed through at all three pixels, and F is
+(114, 50, 178, 255) three times (P6).
 
 With group opacity 128 instead: pixel 0 has f = div255(255·128) = 128
 and equals pixel 1 above, (157, 125, 189, 255); pixel 1 has
@@ -189,20 +180,21 @@ scales to (0, 0, 128, 128) and composites onto the root's buffer:
   pixel's value still depends on the scene at that pixel only.
 - R8: section 6 still needs only values ≤ 65025 + 255.
 
-## To add when this is applied (from Josh's question, 2026-12-13)
+## Worked example 9.9: coverage at a clip's edge
 
-A non-normative note under R48: a clip acts on a pixel through one
-number, its coverage c, and a pixel's content through its own coverage
-a, so the result is a·c/255 whatever the geometry inside the pixel. The
-true area of the intersection lies anywhere from max(0, a + c − 255) to
-min(a, c), so the result can be off by up to a quarter of a pixel's
-coverage, only at pixels that both an edge of the clip and an edge of
-the content cross. Two cases to name: content on the far side of the
-clip's edge leaks (a = c = 128, true 0, result 64); content whose edge
-coincides with the clip's edge is eroded (a = c = 128, true 128, result
-64). The second is the common one in a UI (a background the same
-rounded shape as its window's clip), and the note says how to avoid it:
-content inside a clipped group should extend past the clip's edge (a
-plain rectangle), so the clip alone supplies the edge. Rectangle clips
-on whole pixels are exact (R48's equivalence). Add a worked pixel for
-each case to example 9.7 or a new 9.9.
+One pixel, background (255, 255, 255, 255). Group 1: parent 0, opacity
+255, clip coverage 128. One instance in it, red (255, 0, 0, 255),
+opacity 255, coverage 128 at the pixel.
+
+- f_1 = 128, so group 1 is opened. The instance has s = div255(128·255)
+  = 128 and composites onto (0, 0, 0, 0) as (128, 0, 0, 128).
+- Close: scaled by 128, (64, 0, 0, 64); onto white (255 − 64 = 191):
+  (255, 191, 191, 255).
+
+The pixel shows red at 64 of 255, a quarter, wherever in the pixel the
+clip's half and the instance's half lie. If they are the same half, the
+true overlap is a half (128): the edge is eroded. If they are opposite
+halves, the true overlap is nothing: red leaks. If the instance covers
+the whole pixel (coverage 255), the buffer is (255, 0, 0, 255), scaled
+to (128, 0, 0, 128), and F = (255, 127, 127, 255): exactly the clip's
+half.
