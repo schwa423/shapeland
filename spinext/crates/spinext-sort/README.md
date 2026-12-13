@@ -40,10 +40,26 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   chunks, a prefix over digits, the positions), and a scatter. One GPU
   thread owns one block and processes its keys in order; every loop has
   a bound fixed before it starts, and nothing is read or written at or
-  after the count. `encode_count`, `encode_scan` and `encode_scatter`
-  encode one stage alone, for tests. There is no indirect form yet.
+  after the count.
+  `sort_indirect` takes the count from a GPU buffer instead: a `u32` at
+  a byte offset (a multiple of 4), read when the command buffer runs and
+  never on the CPU, clamped to the caller's maximum count, which `A`
+  and `B` must hold. Its first dispatch is a one-thread setup kernel
+  that reads and clamps the count and writes a control buffer of ten
+  words: the count, block size, block count and scan chunk count, then
+  the threadgroup counts of the dispatches over blocks and over the
+  scan's chunk columns. The later dispatches are the same kernels the
+  direct form runs; they read their sizes from the control buffer and
+  are dispatched with `dispatchThreadgroupsWithIndirectBuffer`, at least
+  one threadgroup each, with threads past the work returning at once.
+  Only each pass's digit comes from the CPU. A count of zero sorts
+  nothing and writes nothing; the count buffer is only read.
+  `encode_setup`, `encode_count`, `encode_scan` and `encode_scatter`
+  encode one stage alone, for tests.
 - **`metal::SuiteSorter`** (macOS): the Metal sorter behind the suite's
-  seam, copying the suite's slices into shared buffers and back.
+  seam, copying the suite's slices (and an indirect sort's count bytes)
+  into shared buffers and the keys back. It runs the suite's indirect
+  cases.
 
 `tests/faulty.rs` holds faulty versions of the model, one fault each
 (unstable, comparing bits below `lo`, dropping the last partial block,
@@ -77,8 +93,12 @@ stopping the child at its first error), kills the child when the case's
 timeout expires, and fails on a timeout, a crash, a validation message,
 or a command buffer that ends in an error. The cases run one at a time:
 each kernel alone on one block, then each against the model's function
-at several block sizes and digit widths, a few whole sorts, and the
-suite with blocks of 7 and of 1024 keys.
+at several block sizes and digit widths, a few whole sorts; the setup
+kernel alone against the CPU's control words for counts from zero to
+`u32::MAX`; a few indirect sorts; indirect sorts that must leave the
+count buffer's bytes unchanged; an indirect sort whose count an earlier
+dispatch in the same command buffer stores; and the suite, indirect
+cases included, with blocks of 7 and of 1024 keys.
 
 ```sh
 SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal
