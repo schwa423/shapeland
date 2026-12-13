@@ -119,7 +119,9 @@ the raster's tiles under shift (0, 0) that are an edge tile or a span
 tile and that overlap the surface tile's pixels moved back by
 (dx, dy). For one (instance, surface tile) pair there are at most 1
 when the instance is tile-aligned in both axes, 2 when in one, and 4
-when in neither.
+when in neither. Here a surface tile's pixels are those on the
+surface: a tile cut by the surface's right or bottom edge counts only
+the part inside it.
 
 - `source_reads`: the sum, over instances and the surface tiles of D_T,
   of the number of source tiles.
