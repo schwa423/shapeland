@@ -78,7 +78,9 @@ pub enum Error {
     },
     /// R7, R21: a prepared fill has more than 2^20 segments.
     TooManySegments {
-        /// The number of segments.
+        /// The number of segments. From [`crate::prepare`], the count at
+        /// which preparation stopped (2^20 + 1), a lower bound on the
+        /// fill's.
         count: usize,
     },
     /// R7: a frame has more than 2^20 instances.

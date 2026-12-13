@@ -49,9 +49,13 @@ pub(crate) fn sqrt(x: f64) -> f64 {
     (q as u64 as f64) * pow2((exp - shift) / 2)
 }
 
+/// 2^62, the bound on |v| below which `floor_i64` and `ceil_i64` are
+/// exact: `v as i64` cannot saturate, and t ± 1 cannot overflow.
+const INTEGER_BOUND: f64 = (1u64 << 62) as f64;
+
 /// ⌊v⌋ as an integer, for finite |v| < 2^62.
 pub(crate) fn floor_i64(v: f64) -> i64 {
-    debug_assert!(v.is_finite() && v.abs() < 4.611_686_018_427_388e18);
+    debug_assert!(v.is_finite() && v.abs() < INTEGER_BOUND);
     // `as` truncates toward zero, exactly for integers in range.
     let t = v as i64;
     if (t as f64) > v { t - 1 } else { t }
@@ -59,7 +63,7 @@ pub(crate) fn floor_i64(v: f64) -> i64 {
 
 /// ⌈v⌉ as an integer, for finite |v| < 2^62.
 pub(crate) fn ceil_i64(v: f64) -> i64 {
-    debug_assert!(v.is_finite() && v.abs() < 4.611_686_018_427_388e18);
+    debug_assert!(v.is_finite() && v.abs() < INTEGER_BOUND);
     let t = v as i64;
     if (t as f64) < v { t + 1 } else { t }
 }

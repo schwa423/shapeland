@@ -167,6 +167,26 @@ impl Frame {
     pub fn group(&self, g: u32) -> Option<&Group> {
         (g as usize).checked_sub(1).and_then(|i| self.groups.get(i))
     }
+
+    /// R13: the chain of group `g`, outermost first: the groups from the
+    /// top level down to `g` itself. Empty for the root, 0.
+    ///
+    /// # Panics
+    ///
+    /// If `g` or a group on its chain is not a group of the frame. Meant
+    /// for frames whose groups pass [`validate_frame`]'s R13 checks.
+    pub fn chain(&self, g: u32) -> Vec<u32> {
+        let mut chain = Vec::new();
+        let mut g = g;
+        while g != 0 {
+            chain.push(g);
+            let group = self.group(g).expect("every group on a chain exists");
+            debug_assert!(group.parent < g, "R13: p(g) < g");
+            g = group.parent;
+        }
+        chain.reverse();
+        chain
+    }
 }
 
 /// Checks everything about a frame that can be checked without
@@ -271,16 +291,8 @@ pub fn validate_frame(
 fn check_contiguity(frame: &Frame) -> Result<(), Error> {
     let mut closed = vec![false; frame.groups.len() + 1];
     let mut open: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
-    let mut chain: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
     for (k, inst) in frame.instances.iter().enumerate() {
-        chain.clear();
-        let mut g = inst.group;
-        while g != 0 {
-            chain.push(g);
-            g = frame.groups[g as usize - 1].parent;
-        }
-        chain.reverse();
-
+        let chain = frame.chain(inst.group);
         let common = open
             .iter()
             .zip(chain.iter())
@@ -556,6 +568,25 @@ mod tests {
             assert_eq!(check(&frame(&groups, order)), Ok(()), "{order:?}");
         }
         assert_eq!(check(&frame(&chain_groups(32), &[0, 1, 32, 10, 0])), Ok(()));
+    }
+
+    #[test]
+    fn r13_chain() {
+        // 1 and 3 are top level; 2 nests in 1; 4 nests in 2.
+        let f = frame(&[0, 1, 0, 2], &[]);
+        assert_eq!(f.chain(0), Vec::<u32>::new());
+        assert_eq!(f.chain(1), vec![1]);
+        assert_eq!(f.chain(2), vec![1, 2]);
+        assert_eq!(f.chain(3), vec![3]);
+        assert_eq!(f.chain(4), vec![1, 2, 4]);
+        let deep = frame(&chain_groups(32), &[]);
+        assert_eq!(deep.chain(32), (1..=32).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "every group on a chain exists")]
+    fn r13_chain_of_an_unknown_group_panics() {
+        frame(&[0, 1], &[]).chain(3);
     }
 
     #[test]

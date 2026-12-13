@@ -46,7 +46,7 @@ fn median(mut times: Vec<Duration>) -> Duration {
     times[times.len() / 2]
 }
 
-fn format(d: Duration) -> String {
+fn format_duration(d: Duration) -> String {
     let us = d.as_secs_f64() * 1e6;
     if us >= 1000.0 {
         format!("{:.2} ms", us / 1000.0)
@@ -92,7 +92,7 @@ fn measure(name: &str, desc: &SceneDesc) -> String {
             times.push(start.elapsed());
             black_box(&target);
         }
-        render.push(format(median(times)));
+        render.push(format_duration(median(times)));
     }
     let size = frame.size;
     format!(
@@ -100,7 +100,7 @@ fn measure(name: &str, desc: &SceneDesc) -> String {
         size.width,
         size.height,
         frame.instances.len(),
-        format(median(raster_times)),
+        format_duration(median(raster_times)),
         render[0],
         render[1],
         render[2],

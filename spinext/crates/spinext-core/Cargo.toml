@@ -3,7 +3,7 @@
 
 [package]
 name = "spinext-core"
-description = "Spinext scene types, limits, validation, canonical raster values and the implementation trait"
+description = "Spinext scene types, limits, validation, shared preparation, canonical raster values and the implementation trait"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

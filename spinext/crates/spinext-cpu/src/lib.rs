@@ -4,6 +4,10 @@
 //! `cpu`, Spinext's reference implementation of `spinext/SPEC.md`: a
 //! scalar, single-threaded [`Renderer`] that the faster implementations
 //! are compared against byte for byte.
+//!
+//! `cpu` keeps raster values untiled and applies the tile size only
+//! through the written set D_T, which R30 and R44 allow: how a raster is
+//! stored is not specified, and only D_T depends on the tile size.
 
 mod arith;
 mod coverage;
@@ -106,19 +110,6 @@ impl Renderer for CpuRenderer {
     }
 }
 
-/// R13: the chain of group `g`, outermost first; empty for the root.
-/// Assumes the frame's group structure is valid.
-fn chain(frame: &Frame, g: u32) -> Vec<u32> {
-    let mut chain = Vec::new();
-    let mut g = g;
-    while g != 0 {
-        chain.push(g);
-        g = frame.groups[g as usize - 1].parent;
-    }
-    chain.reverse();
-    chain
-}
-
 /// R43: the written set D_T as one flag per surface pixel, row-major.
 fn written_set(frame: &Frame, tile: TileSize) -> Vec<bool> {
     let w = frame.size.width as usize;
@@ -137,6 +128,13 @@ fn written_set(frame: &Frame, tile: TileSize) -> Vec<bool> {
 /// pixel of D_T at once: each entry of the stack is a whole-surface
 /// buffer, and each step of R40 is applied to every written pixel. Writes
 /// exactly the pixels of D_T.
+///
+/// Cost and memory per frame are therefore proportional to the surface
+/// size times the number of groups opened, whatever the size of D_T: a
+/// whole-surface buffer for the background and for each open group, a
+/// whole-surface flag per pixel for D_T, and a whole-surface pass per
+/// group closed and for the final write. Bounding these buffers is left
+/// to S2.
 fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
@@ -153,7 +151,7 @@ fn render_frame(
 
     for k in &frame.instances {
         // R40 step 2, chain C_k (R13).
-        let c = chain(frame, k.group);
+        let c = frame.chain(k.group);
         // R40 step 2a: while the open groups are not a prefix of C_k,
         // close the innermost open group.
         while !c.starts_with(&open) {
@@ -193,7 +191,7 @@ fn render_frame(
 /// colour t, scales it by the group's opacity and composites the result
 /// onto the new top.
 fn close_group(frame: &Frame, g: u32, stack: &mut Vec<Vec<[u8; 4]>>, written: &[bool]) {
-    let o = frame.groups[g as usize - 1].opacity;
+    let o = frame.group(g).expect("an open group exists").opacity;
     let t = stack.pop().expect("an open group has a buffer");
     let top = stack.last_mut().expect("the stack holds the background");
     for (p, (dst, &t)) in top.iter_mut().zip(&t).enumerate() {
@@ -235,6 +233,26 @@ fn composite_instance(
         if y < 0 || y >= h as i64 || y < i64::from(k.clip.y0) || y >= i64::from(k.clip.y1) {
             continue;
         }
+        // R31: left of the row's first entry V is 0. Right of its last
+        // entry V is 64 times the row's cover sum, which P3 makes 0 for
+        // every fill `prepare` gives; a prepared fill built otherwise need
+        // not be closed, so the sum is checked. Where V is 0 the coverage
+        // is 0 and the pixel is skipped (R41), so only the span between
+        // can change dst.
+        let (first, last) = match (entries.first(), entries.last()) {
+            (Some(first), Some(last)) => (first.i, last.i),
+            _ => continue,
+        };
+        let closed = entries.iter().map(|e| e.cover).sum::<i64>() == 0;
+        let x0 = x0.max(i64::from(first) + dx);
+        let x1 = if closed {
+            x1.min(i64::from(last) + 1 + dx)
+        } else {
+            x1
+        };
+        if x0 >= x1 {
+            continue;
+        }
         // R37: surface pixel x shows raster pixel x − dx. Within R7 these
         // indices fit in i32.
         let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
@@ -268,11 +286,7 @@ fn source_color(cov: u8, o: u8, color: [u8; 4]) -> [u8; 4] {
 /// out_c = src_c + div255(dst_c·(255 − src_a)).
 fn source_over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
     let inv = 255 - u32::from(src[3]);
-    let mut out = [0u8; 4];
-    for c in 0..4 {
-        out[c] = (u32::from(src[c]) + div255(u32::from(dst[c]) * inv)) as u8;
-    }
-    out
+    std::array::from_fn(|c| (u32::from(src[c]) + div255(u32::from(dst[c]) * inv)) as u8)
 }
 
 #[cfg(test)]
@@ -528,7 +542,9 @@ mod tests {
             let changed = px.iter().filter(|p| **p != previous.to_bytes()).count();
             assert_eq!(changed, written, "{tile:?}");
             // Pixel (0, 0) holds the instance where written; (2, 2) the
-            // background where written.
+            // background where written. R43 grows the damage to whole
+            // tiles: at T4, (5, 3)-(13, 4) becomes x 4..16, y 0..4, which
+            // misses both pixels; at T8 and T16 it covers both.
             let at = |x: usize, y: usize| px[y * 20 + x];
             if tile != TileSize::T4 {
                 assert_eq!(at(0, 0), &[255, 255, 255, 255]);
@@ -584,35 +600,6 @@ mod tests {
 
     const RED: [u8; 4] = [255, 0, 0, 255];
     const BLUE: [u8; 4] = [0, 0, 255, 255];
-
-    #[test]
-    fn r13_chain() {
-        let size = SurfaceSize::new(1, 1);
-        let mut frame = Frame::new(size, Color::WHITE);
-        frame.groups = vec![
-            Group {
-                parent: 0,
-                opacity: 1,
-            },
-            Group {
-                parent: 1,
-                opacity: 2,
-            },
-            Group {
-                parent: 0,
-                opacity: 3,
-            },
-            Group {
-                parent: 2,
-                opacity: 4,
-            },
-        ];
-        assert_eq!(chain(&frame, 0), Vec::<u32>::new());
-        assert_eq!(chain(&frame, 1), vec![1]);
-        assert_eq!(chain(&frame, 2), vec![1, 2]);
-        assert_eq!(chain(&frame, 3), vec![3]);
-        assert_eq!(chain(&frame, 4), vec![1, 2, 4]);
-    }
 
     #[test]
     fn r40_step_4_scale() {

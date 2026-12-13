@@ -6,12 +6,13 @@
 
 use core::cmp::Ordering;
 
+use spinext_core::limits::SUBPIXELS_PER_PIXEL;
 use spinext_core::{RasterValue, Segment};
 
 use crate::arith::{floor_div, rhu};
 
-/// Subpixels per pixel (R2).
-const SUB: i64 = 32;
+/// Subpixels per pixel (R2), widened for the i64 arithmetic below.
+const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
 
 /// A cut point of a segment (R24) with its parameter t = num / den,
 /// den > 0.
@@ -142,10 +143,7 @@ fn piece_points(s: &Segment) -> Vec<(i64, i64)> {
 
 /// R26: the contribution (px, py, cover, area) of the piece
 /// (xa, ya) → (xb, yb), or `None` when ya = yb.
-pub(crate) fn piece_contribution(
-    (xa, ya): (i64, i64),
-    (xb, yb): (i64, i64),
-) -> Option<(i64, i64, i64, i64)> {
+fn piece_contribution((xa, ya): (i64, i64), (xb, yb): (i64, i64)) -> Option<(i64, i64, i64, i64)> {
     if ya == yb {
         return None;
     }
@@ -166,7 +164,7 @@ pub(crate) fn piece_contribution(
 }
 
 /// R23 to R27: adds the contributions of every piece of `s` to `value`.
-pub(crate) fn add_segment(value: &mut RasterValue, s: &Segment) {
+fn add_segment(value: &mut RasterValue, s: &Segment) {
     // R23: a horizontal segment contributes nothing.
     if s.y0 == s.y1 {
         return;
@@ -199,6 +197,7 @@ pub(crate) fn raster_value(segments: &[Segment]) -> RasterValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spinext_testkit::rng::Rng;
 
     /// The contributions of one segment's pieces, in order.
     fn pieces(s: Segment) -> Vec<(i64, i64, i64, i64)> {
@@ -364,26 +363,16 @@ mod tests {
         assert_eq!(value, expected);
     }
 
-    /// A small deterministic generator for property tests.
-    struct Lcg(u64);
-
-    impl Lcg {
-        fn next(&mut self) -> u64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            self.0 >> 33
-        }
-
-        fn coord(&mut self, span: i64) -> i32 {
-            (self.next() as i64 % (2 * span + 1) - span) as i32
-        }
+    /// A coordinate in -`span`..=`span` subpixels.
+    fn coord(rng: &mut Rng, span: i64) -> i32 {
+        rng.range(-span, span) as i32
     }
 
     /// A closed random polygon of `n` vertices within ±`span` subpixels.
-    fn polygon(rng: &mut Lcg, n: usize, span: i64) -> Vec<Segment> {
-        let verts: Vec<(i32, i32)> = (0..n).map(|_| (rng.coord(span), rng.coord(span))).collect();
+    fn polygon(rng: &mut Rng, n: usize, span: i64) -> Vec<Segment> {
+        let verts: Vec<(i32, i32)> = (0..n)
+            .map(|_| (coord(rng, span), coord(rng, span)))
+            .collect();
         (0..n)
             .map(|k| {
                 let (a, b) = (verts[k], verts[(k + 1) % n]);
@@ -395,13 +384,13 @@ mod tests {
 
     #[test]
     fn r25_pieces_lie_in_one_closed_pixel_and_advance_monotonically() {
-        let mut rng = Lcg(0x5EED_0301);
+        let mut rng = Rng::new(0x5EED_0301);
         for _ in 0..2000 {
             let s = Segment::new(
-                rng.coord(400),
-                rng.coord(400),
-                rng.coord(400),
-                rng.coord(400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
             );
             if s.y0 == s.y1 {
                 continue;
@@ -424,7 +413,7 @@ mod tests {
 
     #[test]
     fn p1_order_independence() {
-        let mut rng = Lcg(0x5EED_0302);
+        let mut rng = Rng::new(0x5EED_0302);
         for _ in 0..50 {
             let segs = polygon(&mut rng, 7, 300);
             let mut reversed = segs.clone();
@@ -439,10 +428,10 @@ mod tests {
 
     #[test]
     fn p2_whole_pixel_translation() {
-        let mut rng = Lcg(0x5EED_0303);
+        let mut rng = Rng::new(0x5EED_0303);
         for _ in 0..50 {
             let segs = polygon(&mut rng, 6, 300);
-            let (dx, dy) = (rng.coord(40), rng.coord(40));
+            let (dx, dy) = (coord(&mut rng, 40), coord(&mut rng, 40));
             let moved: Vec<Segment> = segs.iter().map(|s| s.translated_pixels(dx, dy)).collect();
             assert_eq!(raster_value(&moved), raster_value(&segs).translated(dx, dy));
         }
@@ -450,7 +439,7 @@ mod tests {
 
     #[test]
     fn p3_row_covers_sum_to_zero() {
-        let mut rng = Lcg(0x5EED_0304);
+        let mut rng = Rng::new(0x5EED_0304);
         for _ in 0..50 {
             let segs = polygon(&mut rng, 9, 500);
             let v = raster_value(&segs);
@@ -464,13 +453,13 @@ mod tests {
 
     #[test]
     fn p4_reversed_segment_negates() {
-        let mut rng = Lcg(0x5EED_0305);
+        let mut rng = Rng::new(0x5EED_0305);
         for _ in 0..500 {
             let s = Segment::new(
-                rng.coord(400),
-                rng.coord(400),
-                rng.coord(400),
-                rng.coord(400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
+                coord(&mut rng, 400),
             );
             let both = raster_value(&[s, s.reversed()]);
             assert!(both.is_empty(), "{s:?}");

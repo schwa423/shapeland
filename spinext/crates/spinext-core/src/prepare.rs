@@ -42,13 +42,17 @@ use crate::prepared::{PreparedFill, Segment};
 ///   dropped.
 /// - R21: the result holds the segments of all subpaths, in no meaningful
 ///   order, at most 2^20 of them, else [`Error::TooManySegments`].
+///   Preparation stops as soon as the fill is certain to exceed the
+///   limit, so the error's count is where it stopped, 2^20 + 1, a lower
+///   bound on the fill's segment count.
 /// - R22: an empty path, a single-vertex subpath, and a subpath whose
 ///   vertices round to one point give no segments; a singular transform
 ///   is allowed.
 ///
 /// The checks run in that order: grammar, then the transform, then every
 /// transformed point in command order (so the error names the first
-/// offending command), and only then flattening and rounding.
+/// offending command), and only then flattening and rounding, with
+/// R20's range check on each vertex and R21's count as it grows.
 ///
 /// It uses only correctly rounded IEEE 754 binary64 arithmetic with no
 /// fused multiply-add, so it gives identical results on every platform.
@@ -82,44 +86,36 @@ pub fn prepare(fill: &Fill) -> Result<PreparedFill, Error> {
         });
     }
 
-    let mut segments = Vec::new();
-    let mut subpath = Subpath::default();
+    let mut builder = Builder::default();
     // The current point, as a transformed f64 point (R19's P_0).
     let mut current = (0.0, 0.0);
     for cmd in commands {
         match cmd {
             Cmd::Move(p) => {
-                subpath.finish(&mut segments);
-                subpath.vertex(p)?;
+                builder.finish()?;
+                builder.vertex(p)?;
                 current = p;
             }
             Cmd::Line(p) => {
-                subpath.vertex(p)?;
+                builder.vertex(p)?;
                 current = p;
             }
             Cmd::Quad(c, p) => {
-                flatten_quad(current, c, p, |v| subpath.vertex(v))?;
+                flatten_quad(current, c, p, |v| builder.vertex(v))?;
                 current = p;
             }
             Cmd::Cubic(c1, c2, p) => {
-                flatten_cubic(current, c1, c2, p, |v| subpath.vertex(v))?;
+                flatten_cubic(current, c1, c2, p, |v| builder.vertex(v))?;
                 current = p;
             }
             // R9 allows only `MoveTo` after `Close`, which finishes the
             // subpath; finishing it here as well changes nothing.
-            Cmd::Close => subpath.finish(&mut segments),
+            Cmd::Close => builder.finish()?,
         }
     }
-    subpath.finish(&mut segments);
-
-    // R21.
-    if segments.len() > MAX_SEGMENTS_PER_FILL {
-        return Err(Error::TooManySegments {
-            count: segments.len(),
-        });
-    }
+    builder.finish()?;
     Ok(PreparedFill {
-        segments,
+        segments: builder.segments,
         rule: fill.rule,
     })
 }
@@ -242,21 +238,36 @@ fn round_subpixel(v: f64) -> i64 {
     // R20: s = v·32, exact in f64 (a power-of-two scaling).
     let s = v * f64::from(SUBPIXELS_PER_PIXEL);
     let r = floor_i64(s);
-    // R20: f = s − r is exact, since r and s are within a unit of each
-    // other and s is small.
+    // R20: f = s − r. It is exact except for s in (−1/2, 0): elsewhere
+    // r = 0, or s and r are within a factor of two of each other
+    // (Sterbenz). For s in (−1/2, 0), r = −1 and s + 1 may need more bits
+    // than f64 holds, so f is rounded; but its true value exceeds 1/2,
+    // and 0.5 is representable, so the rounded f is still ≥ 0.5 and the
+    // comparison below is decided as with the exact f.
     let f = s - (r as f64);
     if f >= 0.5 { r + 1 } else { r }
 }
 
-/// The rounded vertices of the subpath being built (R20).
+/// The segments of the finished subpaths (R21) and the rounded vertices
+/// of the subpath being built (R20).
+///
+/// R21 is checked as the fill is built, not only at the end, so that a
+/// fill over the limit fails in memory bounded by the limit rather than
+/// after storing all of its segments. Consecutive equal vertices are
+/// stored once: the segment between them has zero length and R20 drops
+/// it, so the segments are the same. Then each stored vertex after the
+/// first adds a segment of nonzero length, and the subpath being built
+/// will give at least `vertices.len() − 1` segments.
 #[derive(Default)]
-struct Subpath {
+struct Builder {
+    segments: Vec<Segment>,
     vertices: Vec<(i32, i32)>,
 }
 
-impl Subpath {
+impl Builder {
     /// R20: rounds a point of the subpath to the subpixel grid and checks
-    /// it against |X|, |Y| ≤ 2^20.
+    /// it against |X|, |Y| ≤ 2^20; then R21 against the segments the fill
+    /// is now certain to have.
     fn vertex(&mut self, (x, y): (f64, f64)) -> Result<(), Error> {
         let (rx, ry) = (round_subpixel(x), round_subpixel(y));
         let limit = i64::from(MAX_PREPARED_COORDINATE);
@@ -264,23 +275,45 @@ impl Subpath {
             return Err(Error::PreparedVertexOutOfRange { x: rx, y: ry });
         }
         // In range, so the conversions are exact.
-        self.vertices.push((rx as i32, ry as i32));
+        let v = (rx as i32, ry as i32);
+        if self.vertices.last() == Some(&v) {
+            return Ok(());
+        }
+        self.vertices.push(v);
+        // R21: the bound grows by one per stored vertex, so it first
+        // exceeds the limit at exactly limit + 1. This can report R21
+        // before a later vertex's R20 range error, but that error cannot
+        // occur once R17 has passed: a flattened point is a convex
+        // combination of checked control points.
+        let at_least = self.segments.len() + (self.vertices.len() - 1);
+        if at_least > MAX_SEGMENTS_PER_FILL {
+            return Err(Error::TooManySegments { count: at_least });
+        }
         Ok(())
     }
 
     /// R20: appends the closed polygon v_0 → ... → v_{k−1} → v_0, dropping
     /// segments whose end points are equal, and empties the subpath. R22:
     /// no vertices, one vertex, or vertices all equal give no segments.
-    fn finish(&mut self, out: &mut Vec<Segment>) {
+    /// Then R21 on all segments so far.
+    fn finish(&mut self) -> Result<(), Error> {
         let k = self.vertices.len();
         for i in 0..k {
             let (x0, y0) = self.vertices[i];
             let (x1, y1) = self.vertices[(i + 1) % k];
             if (x0, y0) != (x1, y1) {
-                out.push(Segment::new(x0, y0, x1, y1));
+                self.segments.push(Segment::new(x0, y0, x1, y1));
             }
         }
         self.vertices.clear();
+        // R21: `vertex()` kept the open segments within the limit, so
+        // the closing segment takes the count to at most limit + 1.
+        if self.segments.len() > MAX_SEGMENTS_PER_FILL {
+            return Err(Error::TooManySegments {
+                count: self.segments.len(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -561,6 +594,123 @@ mod tests {
         assert_eq!(pts, vec![(x, y), p3]);
     }
 
+    /// Flattens a quadratic (three points) or a cubic (four) and returns
+    /// the bits of P_1 ... P_{n−1}, the evaluated points before rounding.
+    fn flattened_bits(pts: &[(f64, f64)]) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        let emit = |q: (f64, f64)| {
+            out.push((q.0.to_bits(), q.1.to_bits()));
+            Ok(())
+        };
+        match *pts {
+            [p0, p1, p2] => flatten_quad(p0, p1, p2, emit).unwrap(),
+            [p0, p1, p2, p3] => flatten_cubic(p0, p1, p2, p3, emit).unwrap(),
+            _ => unreachable!(),
+        }
+        let end = out.pop().expect("P_n is always passed");
+        assert_eq!(
+            end,
+            (
+                pts[pts.len() - 1].0.to_bits(),
+                pts[pts.len() - 1].1.to_bits()
+            )
+        );
+        out
+    }
+
+    #[test]
+    fn r19_evaluation_order_bit_for_bit() {
+        // Irregular control points with n = 11, 11, 18 and 20, so t is not
+        // dyadic and every weight and sum is rounded. The expected bits
+        // were computed in Python (whose floats are IEEE binary64), not by
+        // this file: R19's n, t = i/n, mt = 1 − t, the weights and the
+        // sums, each with the parenthesization the rule writes, e.g. for
+        // the quadratic `((a*x0) + (b*x1)) + (c*x2)` with `a = mt*mt`,
+        // `b = (2.0*mt)*t`, `c = t*t`. Re-associating a sum, or a weight
+        // such as `((3·mt)·mt)·t` as `3·(mt·(mt·t))`, changes some of
+        // these bits even where the rounded vertex would not move.
+        let quad = [(0.1, 0.7), (13.37, -2.9), (5.123, 9.81)];
+        assert_eq!(
+            flattened_bits(&quad),
+            [
+                (0x4002ade07c07ebd3, 0x3fc7125d429a313b),
+                (0x4010db49d0086525, 0xbfb1e61a92bec07c),
+                (0x4016f3731c73b41a, 0xbfa9da98294c6b50),
+                (0x401b9f6c2345e2c9, 0x3fce8792ffbf0170),
+                (0x401edf34e47ef12f, 0x3fe981e77535bd26),
+                (0x40205966b00f6fa8, 0x3ffa012f4e9e97d2),
+                (0x40208d1acb12d695, 0x4005c8d28e0185f7),
+                (0x40200ab6c349ad5e, 0x40105c9548b20eba),
+                (0x401da4753167e808, 0x4016e8cfd8bb8931),
+                (0x4019c74c96a3550e, 0x401e8918f71d325b),
+            ]
+        );
+        let quad = [(-3.3, 1.1), (7.77, 12.5), (20.2, -4.4)];
+        assert_eq!(
+            flattened_bits(&quad),
+            [
+                (0xbff46aa1a3c1600a, 0x400782c01b14bbe1),
+                (0x3fe8a739a1b96b96, 0x40113d5af9a723f7),
+                (0x4006b6f74886ba58, 0x4014da572abcb87d),
+                (0x4013b914e734372e, 0x40169854a0cb1b81),
+                (0x401c2db2fd09bb72, 0x401677535bd24d02),
+                (0x40225caaf2e1f4ff, 0x401477535bd24d04),
+                (0x4026adfed0b16168, 0x40109854a0cb1b81),
+                (0x402b0ad517f322f4, 0x4005b4ae557970f9),
+                (0x402f732dc8a739a3, 0x3fe9ead7cd391fb0),
+                (0x4031f3847166d2b8, 0xbff8fa7fc9d6883c),
+            ]
+        );
+        let cubic = [(0.3, 0.2), (4.1, 11.7), (9.9, -3.3), (14.6, 5.55)];
+        assert_eq!(
+            flattened_bits(&cubic),
+            [
+                (0x3fee71374605c254, 0x3ffe143129c9eb9f),
+                (0x3ffa2f0e65d68ff9, 0x4008f7a46a7938f5),
+                (0x4002d18a6dfc3518, 0x400fcc536fe1a8c5),
+                (0x4008c3cf660c8062, 0x4011f91dfd54c57f),
+                (0x400ee7cdfe747256, 0x4012e9ba302e12ad),
+                (0x40129b7f0d4629b8, 0x4012ed097b425ed1),
+                (0x4015d56bced63615, 0x4012381709574cc5),
+                (0x40191e693596827d, 0x4010ffee05327f68),
+                (0x401c733333333334, 0x400ef33333333333),
+                (0x401fd085b9586c72, 0x400bb449e2a47c74),
+                (0x4021998e5cd9293b, 0x4008ad366e44204e),
+                (0x40234bda12f684be, 0x4006480f2b9d6482),
+                (0x4024fd83f7da5ae2, 0x4004eeea703b8eca),
+                (0x4026acea045abdc6, 0x40050bde91a9e4e4),
+                (0x4028586a314dbf88, 0x40070901e573ac92),
+                (0x4029fe6277897245, 0x400b506ac1242b8b),
+                (0x402b9d30cfe3e81f, 0x40112617bd2353c9),
+            ]
+        );
+        let cubic = [(-7.1, 2.2), (3.3, -9.9), (12.12, 8.08), (1.01, 0.5)];
+        assert_eq!(
+            flattened_bits(&cubic),
+            [
+                (0xc0163771758e2194, 0x3fe3510f51ac9afc),
+                (0xc0102ed916872b03, 0xbfe2a9e6eeb70261),
+                (0xc004b56a161e4f74, 0xbff6702b40f66a55),
+                (0xbff32474538ef34d, 0xbffe540cc78e9f6e),
+                (0x3fbdf5c28f5c28fa, 0xc000d5c28f5c28f6),
+                (0x3ff5683e425aee62, 0xc00090c0ad03d9a7),
+                (0x40039ee978d4fdf2, 0xbffd60ee8d10f51c),
+                (0x400b93dd97f62b69, 0xbff714b9cb6848be),
+                (0x40113b65fd8adaba, 0xbfedcfa05143bf78),
+                (0x401415c28f5c28f5, 0xbfd6147ae147ae18),
+                (0x40164aecbfb15b57, 0x3fd1a1b5c7cd8985),
+                (0x4017cccccccccccd, 0x3fec6bce8533b107),
+                (0x40188d4af4f0d844, 0x3ff73861a60d4563),
+                (0x40187e4f765fd8ac, 0x3ffec4ef88b97783),
+                (0x401791c28f5c28f5, 0x40021851eb851eb8),
+                (0x4015b98c7e28240b, 0x40036848beb5b2d5),
+                (0x4012e795810624de, 0x4002fce5b4245f5b),
+                (0x400e1b8bac710cb2, 0x400080b242070b8d),
+                (0x40043c0b780346df, 0x3ff73c6fbd273d5f),
+            ]
+        );
+    }
+
     #[test]
     fn r20_rounding() {
         // R20's examples.
@@ -587,7 +737,7 @@ mod tests {
 
     #[test]
     fn r20_vertex_limit() {
-        let mut sp = Subpath::default();
+        let mut sp = Builder::default();
         assert_eq!(sp.vertex((32768.0, -32768.0)), Ok(()));
         // Past R17's bound, only to show R20's own check.
         let x = 32768.0 + 1.0 / 32.0;
@@ -730,6 +880,51 @@ mod tests {
                 count: MAX_SEGMENTS_PER_FILL + 1
             })
         );
+        // One vertex more: the open segments alone pass the limit.
+        assert_eq!(
+            prepare(&zigzag(MAX_SEGMENTS_PER_FILL + 2)),
+            Err(Error::TooManySegments {
+                count: MAX_SEGMENTS_PER_FILL + 1
+            })
+        );
+    }
+
+    #[test]
+    fn r21_stops_at_the_limit() {
+        // 2^11 cubics, each spanning R17's range and flattening to about
+        // 1492 segments, about 3·10^6 in all. Preparation stops at the
+        // first count past the limit instead of storing them all.
+        let e = 32768.0;
+        let mut path = Path::new();
+        path.move_to(-e, -e);
+        for k in 0..2048 {
+            let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+            path.cubic_to(p(s * e, s * e), p(-s * e, -s * e), p(s * e, s * e));
+        }
+        assert_eq!(
+            prepare(&fill(path, Transform::IDENTITY)),
+            Err(Error::TooManySegments {
+                count: MAX_SEGMENTS_PER_FILL + 1
+            })
+        );
+    }
+
+    #[test]
+    fn r21_repeated_vertices_do_not_count() {
+        // Many copies of one vertex give one zero-length segment each,
+        // which R20 drops, so they do not count toward R21.
+        let mut b = Builder::default();
+        for _ in 0..MAX_SEGMENTS_PER_FILL + 10 {
+            assert_eq!(b.vertex((0.0, 0.0)), Ok(()));
+        }
+        assert_eq!(b.vertex((1.0, 0.0)), Ok(()));
+        assert_eq!(b.finish(), Ok(()));
+        let s: Vec<_> = b
+            .segments
+            .iter()
+            .map(|s| (s.x0, s.y0, s.x1, s.y1))
+            .collect();
+        assert_eq!(s, vec![(0, 0, 32, 0), (32, 0, 0, 0)]);
     }
 
     #[test]

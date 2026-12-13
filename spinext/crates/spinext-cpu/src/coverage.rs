@@ -22,23 +22,35 @@ pub(crate) fn coverage(v: i64, rule: FillRule) -> u8 {
     ((255 * v + 1024) / 2048) as u8
 }
 
+/// A nonzero entry of a raster row: column `i` and its cover and area
+/// (R29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) i: i32,
+    pub(crate) cover: i64,
+    pub(crate) area: i64,
+}
+
+/// The nonzero entries of one raster row, ascending i.
+pub(crate) type Row = Vec<Entry>;
+
 /// R31: the accumulated values V of one raster row over the pixel columns
-/// `i0..i1`. `row` holds that row's nonzero entries (i, cover, area) in
-/// ascending i, including entries left of `i0`, whose covers count
-/// toward every V to their right.
-pub(crate) fn row_values(row: &[(i32, i64, i64)], i0: i32, i1: i32) -> Vec<i64> {
+/// `i0..i1`. `row` holds that row's nonzero entries in ascending i,
+/// including entries left of `i0`, whose covers count toward every V to
+/// their right.
+pub(crate) fn row_values(row: &[Entry], i0: i32, i1: i32) -> Vec<i64> {
     let mut out = Vec::with_capacity(i1.saturating_sub(i0).max(0) as usize);
     let mut next = 0;
     // Σ cover(i', j) over entries with i' < i.
     let mut left = 0i64;
     for i in i0..i1 {
-        while next < row.len() && row[next].0 < i {
-            left += row[next].1;
+        while next < row.len() && row[next].i < i {
+            left += row[next].cover;
             next += 1;
         }
         let v = match row.get(next) {
             // R31: V(i, j) = 64·Σ_{i' ≤ i} cover(i', j) − area(i, j).
-            Some(&(e, cover, area)) if e == i => 64 * (left + cover) - area,
+            Some(e) if e.i == i => 64 * (left + e.cover) - e.area,
             _ => 64 * left,
         };
         out.push(v);
@@ -46,18 +58,16 @@ pub(crate) fn row_values(row: &[(i32, i64, i64)], i0: i32, i1: i32) -> Vec<i64> 
     out
 }
 
-/// The nonzero entries (i, cover, area) of one raster row, ascending i.
-pub(crate) type Row = Vec<(i32, i64, i64)>;
-
 /// The rows of a raster value: for each row j with a nonzero entry, its
-/// entries (i, cover, area) in ascending i. `RasterValue::iter` is
-/// row-major, so each row arrives already sorted.
+/// entries in ascending i. `RasterValue::iter` is row-major, so each row
+/// arrives already sorted.
 pub(crate) fn rows(value: &RasterValue) -> Vec<(i32, Row)> {
     let mut rows: Vec<(i32, Row)> = Vec::new();
     for (i, j, cover, area) in value.iter() {
+        let e = Entry { i, cover, area };
         match rows.last_mut() {
-            Some((row, entries)) if *row == j => entries.push((i, cover, area)),
-            _ => rows.push((j, vec![(i, cover, area)])),
+            Some((row, entries)) if *row == j => entries.push(e),
+            _ => rows.push((j, vec![e])),
         }
     }
     rows
