@@ -1,5 +1,5 @@
 # 004 — A GPU radix sort for Spinext
-Status: Draft
+Status: Approved (2026-12-13)
 Answers: none; supplies the sort stage of [design/003](003-spinext.md), milestone S4
 
 ## Context
@@ -334,8 +334,8 @@ copy rate on an M1 Max.
 
 ## Open questions introduced
 
-None for `plan/open-questions.md`. Three choices in this doc are mine
-and are the ones most worth a second look:
+None for `plan/open-questions.md`. Josh approved these three choices
+with the doc:
 
 1. Builders read no implementation at all, only the notes.
 2. The first version takes the 120-byte design, and look-back with

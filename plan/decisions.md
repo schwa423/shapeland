@@ -112,3 +112,17 @@ milestone of the Spinext run after S2 and before S3, under D-8's
 standing authorization and design/003's rules. Inverse clips, masks and
 corner decomposition are left for later.
 
+## D-10 — A GPU radix sort is built ahead of S4, per design/004
+
+*2026-12-13.* Josh approved [design/004](../design/004-spinext-sort.md): a
+stable 64-bit radix sort in Metal compute, as a crate of its own on the
+branch `spinext-sort`, with its tests and measurements, wired into
+nothing until S4. Partly clean room: builders read the design, the
+charter and the two research notes, and no sort implementation; the
+result is compared with Fuchsia's `radix_sort` afterwards. The first
+version is count, scan and scatter; look-back with Decoupled Fallback
+comes later, after measurements, with a count of how often the fallback
+fires. Approval extends D-8 to that branch: commits there, review fixes
+without a decision turn, and its merge into `spinext`. The main run has
+priority for usage.
+
