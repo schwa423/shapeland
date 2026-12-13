@@ -31,6 +31,7 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s0-review4 | panel round 4 (LS, TE, CT) on s0-f7 alone; if no new settled A or B item: report, tag `spinext-s0`, push; otherwise stop and ask Josh | | done (round 4) | |
 | s0-f8 | fixes from review round 4 (B23 to B26, C42 to C44); checked by the main session, no fifth round | opus | done | `60b89e4` |
 | s0-close | S0 report, ledger statuses, tag `spinext-s0`, push `spinext`, clean up review scratch and worktrees | | done | tag `spinext-s0` |
+| s1-1 | tests for preparation and `cpu`, with unimplemented signatures; new tests ignored until s1-2 to s1-4 | opus | building | |
 
 ## Planned steps (provisional)
 
@@ -102,3 +103,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: **S0 complete.** Report: `spinext/reports/s0.md` (drafted by a subagent, checked and completed by me). Final check: testkit with the corpus and `SPINEXT_REQUIRE_CORPUS=1` passes (143 tests), `scripts/presubmit.sh` passes. Tagged `spinext-s0` (local tag) and pushed branch `spinext`. Usage at close: weekly 19% all models, 17% Fable.
 - 2026-12-12: corrections and notes found while writing the report. (1) CI does not run on a push of `spinext` (`ci.yml` runs on pushes to `master` and on pull requests), so I was wrong to tell Josh CI would check the B18 pins on Linux after the push; it needs a pull request, a workflow change or a local Linux container (docker is installed; an image would have to be pulled, which needs his yes). (2) Notes for S1's briefs, not yet in the outline above: the first `cpu` `run_all()` is the first test of checks 5 to 7 against a real rasterizer (ledger B2); no hashes or goldens from generated sequences while `generate.rs` calls `sin`/`cos`. (3) Josh's S0 decisions are in design/003's Amendments and this log but have no D-numbers in `plan/decisions.md`; ask him whether he wants them there. (4) Mutation E1 for B4 was never run (it needs an oracle edit).
 - Next: S1, from the outline above. First write brief `s1-1.md` (tests first). The sort (`design/004`, Draft) waits for Josh's approval.
+- 2026-12-12: S1 started. Brief `s1-1.md` written and its builder spawned. From S1 on, builders may not change `spinext-testkit` (a check that would have to change stops the run), except C35's extension of `manifest_entries_are_within_r7()` in s1-2. After s1-1: rerun its Must pass (the ignored tests must fail when run), commit, write `s1-2.md` (prepare in core; remove the s1-2 marks only; C35's extension).
