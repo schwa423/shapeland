@@ -307,6 +307,55 @@ reasoning is in the renderer note's section 6. In summary:
    loudly when it is absent.
 5. **Usage limit.** The run stops when weekly usage passes 80%.
 
+## Clarifications from S1
+
+S1 showed this doc to be stale or silent in the places below. Josh
+approved these on 2026-12-12 (S1 review, items F1, F2, F3, E1 and D9).
+Where a point here and older text above disagree, this section wins.
+
+1. **What S1 and S2 contain.** S0's conformance suite already requires
+   retained rasters, instances, groups and damage, so `cpu` implemented
+   them in S1 and passes S2's four checks. S2 is the remaining work:
+   `cpu`'s cost following the damage, the counters
+   (`spinext/COUNTERS.md`), and the measurement report.
+2. **Untiled rasters.** `cpu` stores a raster as its raster value, not
+   per tile. SPEC R30 leaves storage open; "per tile" in this doc
+   describes the pipeline S4 plans, not a requirement on `cpu`.
+3. **When the corpus is absent.** A test that needs the corpus skips
+   with a `SKIPPED:` line, unless `SPINEXT_REQUIRE_CORPUS` is set, in
+   which case it fails. Milestone checks and CI set it. CI runs on
+   pushes to `spinext` and fetches the pinned corpus.
+4. **How tests come first.** The tests-first step commits its tests
+   with `#[ignore = "<step>"]` and unimplemented signatures. The
+   implementing step removes the ignore marks and may change nothing
+   else in those tests; if it thinks an expected value is wrong, it
+   leaves that test ignored and reports its own derivation.
+5. **A step that stops partway.** The main session commits the part
+   that passes, with what stopped it in the commit message and in
+   `PROGRESS.md`, and the remainder becomes its own step once the
+   question is answered.
+6. **The goldens check is protected** like checks 1 to 12, and so are
+   `goldens.txt` and the stored images.
+7. **A test that cannot be written before the implementation** (for
+   example one that pins a private structure) is written by the
+   implementing step, in the crate's own unit tests, with a mutation
+   listed for it. It does not go in the protected test files.
+8. **What an approval of a check-input change covers.** The request
+   lists each behaviour change, and the approval covers what is
+   listed. A refinement the builder adds beyond the list is reported
+   as such and approved separately. (In S1 the converter fix for
+   zero-length dashes also drew round dots at a tenth of the stroke
+   tolerance and turned square dots along the path; Josh confirmed
+   both afterwards.)
+
+**Stroked corpus entries.** Spinext fills; strokes, dashes and caps in
+the resvg corpus are expanded by the test kit's converter, with kurbo.
+Josh's policy: "Keep stroked entries but stop chasing SVG stroking
+fidelity." A stroked entry is a source of fill outlines. The converter
+is fixed when it produces a wrong shape, and is not extended to match
+resvg's or SVG's stroking rules. An entry that fails for such a reason
+is a candidate for an exception, which stays Josh's decision.
+
 ## Amendments
 
 - **2026-12-12, corpus exceptions (S0 review, ledger item E4).** Adding
@@ -324,3 +373,8 @@ reasoning is in the renderer note's section 6. In summary:
   says that such an item is fixed and checked by mutation without a
   further round. S0 itself closed this way after its fourth round, on
   Josh's decision.
+- **2026-12-12, clarifications from S1 (S1 ledger F1, F2, F3, E1, D9).**
+  New section "Clarifications from S1": what S1 and S2 contain, untiled
+  rasters, the corpus-absent rule and CI, ignore marks, partial steps,
+  the goldens check, tests that need the implementation, the scope of
+  an approval, and the policy for stroked corpus entries.
