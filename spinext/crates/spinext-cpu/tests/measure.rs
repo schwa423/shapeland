@@ -282,8 +282,7 @@ fn harness_on_a_short_recording() {
             )
         })
         .collect();
-    let mut frame = scene.to_frame(&rasters).unwrap();
-    frame.damage = scene.frame.damage.clone();
+    let frame = scene.to_frame(&rasters).unwrap();
     let d = r.frame_counts(&frame, &frame.damage, TileSize::T8).unwrap();
     let w = r
         .frame_counts(&frame, &[Rect::of_surface(frame.size)], TileSize::T8)
@@ -402,7 +401,8 @@ fn placed(fill: u32, dx: i32, dy: i32, color: Color, group: u32) -> InstanceDesc
 #[test]
 fn motion_classes_on_a_hand_built_step() {
     // Four top-level windows (groups 1 to 4), a fifth (group 5) with a
-    // child group 6, and instances at the root, over one step:
+    // child group 6, a sixth (group 7) with a child group 8, and instances
+    // at the root, over one step:
     // - window 1 is dragged: both its instances move by (5, 3), so both
     //   are moved_window; an instance added to it during the drag is new
     //   and leaves the others moved_window, since only instances present
@@ -418,10 +418,15 @@ fn motion_classes_on_a_hand_built_step() {
     // - window 5's own instance stays (rest), so the window is mixed, but
     //   its child group 6 moves both its instances by (3, 1): group 6 is
     //   on their chain and moved as a whole, so both are moved_window;
+    // - window 7's own instance moves by (2, 0) and its child group 8's
+    //   one instance by (1, 0): window 7 counts the instances of group 8
+    //   too and they moved by different amounts, so it is mixed and its
+    //   instance is moved_inside, while group 8 moved as a whole, so its
+    //   instance is moved_window;
     // - at the root, one instance is unchanged (rest), one gets a new
     //   fill at the same offset (new), and one is added (new).
     let (white, red) = (Color::WHITE, Color::new(200, 0, 0, 255));
-    let groups: Vec<Group> = [0, 0, 0, 0, 0, 5]
+    let groups: Vec<Group> = [0, 0, 0, 0, 0, 5, 0, 7]
         .map(|parent| Group {
             parent,
             opacity: 255,
@@ -439,6 +444,8 @@ fn motion_classes_on_a_hand_built_step() {
         (14, placed(14, 0, 70, white, 5)),
         (15, placed(15, 10, 70, white, 6)),
         (16, placed(16, 20, 70, white, 6)),
+        (17, placed(17, 0, 90, white, 7)),
+        (18, placed(18, 10, 90, white, 8)),
         (7, placed(7, 60, 0, white, 0)),
         (8, placed(8, 70, 0, white, 0)),
     ];
@@ -455,6 +462,8 @@ fn motion_classes_on_a_hand_built_step() {
         (14, placed(14, 0, 70, white, 5)),
         (15, placed(15, 13, 71, white, 6)),
         (16, placed(16, 23, 71, white, 6)),
+        (17, placed(17, 2, 90, white, 7)),
+        (18, placed(18, 11, 90, white, 8)),
         (7, placed(7, 60, 0, white, 0)),
         (8, placed(9, 70, 0, white, 0)),
         (9, placed(10, 80, 0, white, 0)),
@@ -486,7 +495,7 @@ fn motion_classes_on_a_hand_built_step() {
             .map(|c| harness::MOTIONS[c])
             .collect()
     };
-    assert_eq!(named(0), ["new"; 13]);
+    assert_eq!(named(0), ["new"; 15]);
     assert_eq!(
         named(1),
         [
@@ -501,6 +510,8 @@ fn motion_classes_on_a_hand_built_step() {
             "new",
             "rest",
             "moved_window",
+            "moved_window",
+            "moved_inside",
             "moved_window",
             "rest",
             "new",

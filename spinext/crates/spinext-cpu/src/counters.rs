@@ -882,8 +882,8 @@ mod tests {
         PreparedFill { segments, rule }
     }
 
-    /// A random rectangle with corners in [lo, hi] and sides 0 to `side`,
-    /// possibly empty.
+    /// A random rectangle with its top-left corner in [lo, hi] and sides 0
+    /// to `side`, possibly empty.
     fn random_rect(g: &mut Rng, lo: i64, hi: i64, side: i64) -> Rect {
         let (x0, y0) = (g.range(lo, hi) as i32, g.range(lo, hi) as i32);
         let (w, h) = (g.range(0, side) as i32, g.range(0, side) as i32);

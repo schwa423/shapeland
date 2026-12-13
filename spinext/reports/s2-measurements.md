@@ -65,7 +65,7 @@ The renderer note's options (section 3 there) that this report weighs:
 ## Summary
 
 - (a): placing and sorting the damaged keys is small next to compositing them: per damaged key, 50.9 to 54.6 blends and 2.43 to 2.63 entries read (T = 8, pooled, by granularity, 1d).
-- (e): 0.681 to 1.000 of damaged keys belong to instances at rest (T = 8, every recording and granularity, 1g), but they hold few of the entries (section 1).
+- (e): 0.681 to 1.000 of damaged keys belong to instances at rest (T = 8, every recording and granularity, 1g); in typing, scroll, scroll_eased and drag they hold only 0.258 to 0.336 of the entries (1g).
 - (d): translating everything reads 3.50 to 3.88 source tiles per damaged key (pooled, 3a); translating only what moved reads 1.297 to 1.347 (T = 8, pooled, 3h), leaving re-binning at rest unpriced (section 3).
 - Without a cover prefix, carry reads add 6.03 to 9.62 per damaged key for line and paragraph rasters and 1.64 to 2.22 for glyph rasters when translating everything, and 2.30 to 4.26 and 0.10 to 0.18 when translating only what moved (pooled, 3j).
 - (b): tile-multiple moves occur only where the generator's step is a multiple of T (section 2); these recordings cannot support it.
@@ -182,11 +182,11 @@ sections 1 and 3 count those instances as `new`, so the two differ in
 scroll_fractional (data README).
 
 Of the steps in Terms, scroll's and drag's are never a multiple of 4,
-mixed's 4 is one at T = 4 only, scroll_eased's vary, and typing's 1174
-at T = 4 are almost all frame 26's 1155 (1e). In scroll_fractional the
-fills repeat every four steps (2.25 = 9/4 pixels), so new fills come in
-steps 1 to 3 and a few later ones (7, 7, 7, then 0 to 2, 2e); the data
-README describes each recording.
+mixed's 4 is one at T = 4 only, and typing's 1174 at T = 4 are almost
+all frame 26's 1155 (1e); scroll_eased's vary (data README). In
+scroll_fractional the fills repeat every four steps (2.25 = 9/4 pixels)
+and rasters are kept (section 7), so new fills come in steps 1 to 3 and
+a few later ones (7, 7, 7, then 0 to 2, 2e).
 
 What may generalize is the absolute alignment. Share of keys by the
 alignment of their instance's offset (2c, pooled steps):
@@ -265,8 +265,9 @@ content's share of keys does (1h). Moved instances themselves read,
 pooled (3i), 2.72, 3.11 and 3.46 source tiles per key for window moves
 and 3.37, 3.27 and 3.53 for moves inside a window at T = 4, 8 and 16.
 Entries stay amplified under moved-only (2.072 to 2.345 times, 3h):
-every entry of a source tile is read, and the moving text holds most
-entries (section 1).
+every entry of a source tile is read, and in typing, scroll,
+scroll_eased and drag the instances not at rest hold most entries
+(inferred from 1g's rest share of entries, 0.258 to 0.336).
 
 The moved-only model takes re-binning as free, a limit cited from here
 on: when an instance comes to rest, its raster must be tiled at its new
@@ -443,8 +444,7 @@ shown: the relative costs. Settled by timing place, sort and composite
 per key on Metal.
 
 Option (b). Not supported by these recordings (section 2). Settled by
-recorded scroll and drag traces, or a toolkit that snaps scroll steps
-to T.
+recorded scroll and drag traces or a toolkit snapping scroll steps to T.
 
 Option (d). Translating everything costs 3.50 to 3.88 tile reads per
 damaged key, mostly on content that does not move (3a, 3b). Translating
@@ -475,14 +475,14 @@ the index's per-frame work per instance, and by recordings with nested
 views.
 
 Tile size. At 1280 × 800, T = 4 has 3.57 to 3.72 times the keys of T = 8
-for little change in entries (4a, 4c), and T = 16 raises the maximum
-keys per tile (18 for glyph) and the pixels of D_T past the damage (4d)
-without reducing translation reads. Apple GPU costs are unmeasured.
+for little change in entries (4a, 4c). T = 16 raises the maximum keys
+per tile (18 for glyph) and D_T past the damage (4d); reads per key fall
+at most from 3.54 to 3.50 (3a). Apple GPU costs are unmeasured.
 
 Text. Per line keeps instances, and with (e) the per-frame instance
-work, low, at the cost of re-rasterizing the line per keystroke
-(1166.9 segments per step) and holding more segments (glyph holds 0.18
-of line's); per paragraph adds cost in typing and scrolling with no
-saving at rest (5a, 5c). Per glyph has the fewest segments and no
-re-rasterization but 10.72 times the instances. The sum-of-glyph-rasters
+work, low, at the cost of re-rasterizing the line per keystroke (1166.9
+segments per step) and holding more segments (glyph holds 0.18 of
+line's); per paragraph adds cost in typing and scrolling with no saving
+at rest (5a, 5c). Per glyph has the fewest segments, rasterizes nothing
+in typing and has 10.72 times the instances. The sum-of-glyph-rasters
 middle path of the renderer note (section 7) is unmeasured.

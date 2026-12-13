@@ -62,16 +62,19 @@ fn write_image_png_of_an_empty_image_writes_nothing() {
 fn dump_images_writes_straight_alpha_pngs() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dump-images-alpha");
     let _ = std::fs::remove_dir_all(&dir);
-    // Premultiplied (100, 100, 100, 200) is straight (128, 128, 128, 200)
-    // and (50, 100, 25, 128) is (100, 199, 50, 128), by the formula of
-    // the test above.
-    let actual = [100, 100, 100, 200];
-    let expected = [50, 100, 25, 128];
+    // Premultiplied (100, 100, 100, 200) is straight (128, 128, 128, 200),
+    // (50, 100, 25, 128) is (100, 199, 50, 128) and (100, 100, 100, 201)
+    // is (127, 127, 127, 201), by the formula in
+    // `write_image_creates_its_directory_and_writes_one_straight_alpha_png()`.
+    // The difference image's red is 64 + 4·d capped at 255, for d the
+    // largest channel difference: d = 75 gives 255, d = 1 gives 68.
+    let actual = [100, 100, 100, 200, 100, 100, 100, 200];
+    let expected = [50, 100, 25, 128, 100, 100, 100, 201];
     let paths = dump_images(
         &dir,
         "alpha",
-        Image::new(1, 1, &actual),
-        Image::new(1, 1, &expected),
+        Image::new(2, 1, &actual),
+        Image::new(2, 1, &expected),
     )
     .unwrap();
     assert_eq!(
@@ -82,6 +85,16 @@ fn dump_images_writes_straight_alpha_pngs() {
             dir.join("alpha.diff.png")
         ]
     );
-    assert_eq!(decode(&paths[0]), (1, 1, vec![128, 128, 128, 200]));
-    assert_eq!(decode(&paths[1]), (1, 1, vec![100, 199, 50, 128]));
+    assert_eq!(
+        decode(&paths[0]),
+        (2, 1, vec![128, 128, 128, 200, 128, 128, 128, 200])
+    );
+    assert_eq!(
+        decode(&paths[1]),
+        (2, 1, vec![100, 199, 50, 128, 127, 127, 127, 201])
+    );
+    assert_eq!(
+        decode(&paths[2]),
+        (2, 1, vec![255, 0, 0, 255, 68, 0, 0, 255])
+    );
 }
