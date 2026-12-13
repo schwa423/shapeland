@@ -123,14 +123,18 @@ Fuchsia's copyright notice and BSD licence.
 | S4 | `metal`, one stage at a time from the last stage backwards (composite, then sort, then place, then rasterize), each fed by `cpu` for the stages before it | each stage's output equals `cpu`'s, compared in canonical form where block order varies; whole pipeline identical bytes on everything S3 passed; 200 repeated runs of the generated sequences with no difference |
 | S5 | optional: Metal performance tuning | every candidate passes all of S4's checks before its timing counts |
 
-S2's report covers how key and segment counts split between stages on
-the multi-app scenes, how often translations are whole-pixel or
+S2's report covers segment, piece and entry counts at rasterization
+and key counts through placement, sort and composite on the multi-app
+scenes, how often translations are whole-pixel or
 tile-aligned, and what render-time translation would cost in tile
 reads. It compares text drawn as one raster per glyph, per line and
 per paragraph on the same scenes, measured with Noto Sans outlines
 from the pinned corpus (the test kit's synthetic glyphs are for tests
-that must run without the corpus). It ends with a recommendation on
-whether options (d) and (e) are worth a later design.
+that must run without the corpus). The measurement report presents
+what the data supports and does not recommend. The recommendation on
+whether options (d) and (e) are worth a later design is the main
+session's, in `spinext/reports/s2.md`, with the re-evaluation before
+S4.
 
 ### How the work is run
 
@@ -336,6 +340,10 @@ Where a point here and older text above disagree, this section wins.
    question is answered.
 6. **The goldens check is protected** like checks 1 to 12, and so are
    `goldens.txt` and the stored images.
+   `spinext/COUNTERS.md`'s definitions are protected in the same way
+   from the commit of the tests written from them: the main session
+   may reword for clarity, each such commit listing what it settles,
+   and a change to what a counter counts stops the run and asks.
 7. **A test that cannot be written before the implementation** (for
    example one that pins a private structure) is written by the
    implementing step, in the crate's own unit tests, with a mutation
@@ -378,3 +386,9 @@ is a candidate for an exception, which stays Josh's decision.
   rasters, the corpus-absent rule and CI, ignore marks, partial steps,
   the goldens check, tests that need the implementation, the scope of
   an approval, and the policy for stroked corpus entries.
+- **2026-12-12, S2 review (S2 ledger E1, F1, F2).** S2's report
+  paragraph names the counts as the counted pipeline has them
+  (segments exist only at rasterization); the recommendation on
+  options (d) and (e) moves from the measurement report to
+  `spinext/reports/s2.md`; `COUNTERS.md`'s definitions are protected
+  once tests are written from them. Josh approved each.
