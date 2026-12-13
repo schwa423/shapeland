@@ -8,8 +8,9 @@ and a scratch buffer `B`.
 
 ## What exists
 
-This crate has no GPU code yet, and no dependencies. It builds on any
-host.
+The arithmetic, the CPU sorters and the suite are plain Rust and build on
+any host. The Metal sorter is built on macOS only, with `objc2`,
+`objc2-foundation` and `objc2-metal` as its dependencies.
 
 - **Shared arithmetic** (`src/lib.rs`): `SortedBits` (pass count
   `ceil((64 - lo) / 8)`, each pass's `Digit`, the result buffer: `A`
@@ -22,23 +23,41 @@ host.
   `Failure`s: sizes around the sorter's block size up to 2²⁰, eight
   values of `lo`, six seeded key distributions, stability, guard keys
   after the count in both buffers, reuse, indirect counts (zero,
-  ordinary, above the maximum) and invalid arguments.
+  ordinary, above the maximum) and invalid arguments. A sorter whose
+  `has_indirect` returns false has its indirect cases skipped, counted
+  under their own skip reason.
 - **`ReferenceSorter`**: the oracle behind the seam.
 - **`model::ModelSorter`**: a CPU model of the kernels' algorithm, with
   the block size a parameter; `model::count`, `model::scan` and
   `model::scatter` each do what one dispatch does.
+- **`metal::MetalSorter`** (macOS): created for a device, a block size
+  and a maximum count; compiles the kernels of `src/sort.metal` and
+  allocates its table (`ceil(maximum / block size) * 256` words).
+  `sort` checks its arguments, encodes the whole sort into a command
+  buffer the caller supplies, and returns the buffer that will hold the
+  result; the caller commits. Each pass is a count, a scan of four
+  dispatches (column sums per chunk of 256 table rows, a prefix over
+  chunks, a prefix over digits, the positions), and a scatter. One GPU
+  thread owns one block and processes its keys in order; every loop has
+  a bound fixed before it starts, and nothing is read or written at or
+  after the count. `encode_count`, `encode_scan` and `encode_scatter`
+  encode one stage alone, for tests. There is no indirect form yet.
+- **`metal::SuiteSorter`** (macOS): the Metal sorter behind the suite's
+  seam, copying the suite's slices into shared buffers and back.
 
 `tests/faulty.rs` holds faulty versions of the model, one fault each
 (unstable, comparing bits below `lo`, dropping the last partial block,
 the wrong result buffer, writing past the count, indirect counts not
 clamped or not read, state left from an earlier sort, and others), and
 checks that the suite fails each with the check named for its fault.
+`tests/no_indirect.rs` checks that a sorter declaring no indirect form
+fails the same direct checks with each fault.
 
 ## Running the suite
 
 ```sh
-cargo test -p spinext-sort            # about 75 s of tests in debug
-cargo test -p spinext-sort --release  # under 10 s
+cargo test -p spinext-sort            # about 3 minutes in debug
+cargo test -p spinext-sort --release  # under 30 s
 ```
 
 To run it on another sorter, implement `suite::SorterUnderTest` and
@@ -46,3 +65,25 @@ call `suite::run` on a newly created sorter (the reuse cases run first,
 on its first use). `report.passed()` says whether every check passed,
 and the report's `Display` lists each failure with its check, case and
 first differing index.
+
+## GPU tests
+
+`tests/metal.rs` runs each GPU case in a child process: the test binary
+again, with `SPINEXT_SORT_GPU_CASE` naming the case. The parent turns
+on Metal API and shader validation in the child's environment
+(`MTL_DEBUG_LAYER=1`, `MTL_SHADER_VALIDATION=1`, with shader validation
+checking every device memory access, reporting to standard error and
+stopping the child at its first error), kills the child when the case's
+timeout expires, and fails on a timeout, a crash, a validation message,
+or a command buffer that ends in an error. The cases run one at a time:
+each kernel alone on one block, then each against the model's function
+at several block sizes and digit widths, a few whole sorts, and the
+suite with blocks of 7 and of 1024 keys.
+
+```sh
+SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal
+```
+
+Without a Metal device (no default device, or not macOS) the GPU tests
+print a message and pass. With `SPINEXT_REQUIRE_METAL=1` they fail
+instead.

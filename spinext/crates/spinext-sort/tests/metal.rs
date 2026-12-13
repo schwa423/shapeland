@@ -6,7 +6,9 @@
 //! Every test runs its GPU work in a child process: this test binary run
 //! again with `--exact child` and the environment variable
 //! `SPINEXT_SORT_GPU_CASE` naming the case. The parent sets
-//! `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1` in the child's
+//! `MTL_DEBUG_LAYER=1`, `MTL_SHADER_VALIDATION=1` and the variables that
+//! check every device memory access, send shader validation's messages to
+//! standard error and stop the child at the first, in the child's
 //! environment, kills the child when the case's timeout expires, and fails
 //! the test on a timeout, a non-zero exit, a validation message in the
 //! child's output, or a missing pass marker. A lock runs the cases one at
@@ -46,12 +48,16 @@ fn no_metal(case: &str, why: &str) {
     eprintln!("GPU case {case} skipped: {why}");
 }
 
-/// A line of output from Metal's API or shader validation. The layer's
-/// own notice that it is on is not one.
+/// A line of output from Metal's API or shader validation, such as
+/// "failed assertion" from the API layer or "Invalid device store ...,
+/// executing kernel function" from shader validation. The layers' own
+/// notices that they are on are not.
 fn is_validation_message(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     (lower.contains("validation") && !lower.contains("validation enabled"))
         || lower.contains("failed assertion")
+        || lower.contains("invalid device")
+        || lower.contains("executing kernel function")
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
@@ -78,6 +84,13 @@ fn run_in_child(case: &str, timeout: Duration) {
         .env(CASE_VAR, case)
         .env("MTL_DEBUG_LAYER", "1")
         .env("MTL_SHADER_VALIDATION", "1")
+        // Shader validation checks every device memory access, logs to the
+        // OS log unless told to copy its messages to standard error, where
+        // the parent reads them, and stops the child at its first error.
+        .env("MTL_SHADER_VALIDATION_GLOBAL_MEMORY", "1")
+        .env("MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING", "1")
+        .env("MTL_SHADER_VALIDATION_REPORT_TO_STDERR", "1")
+        .env("MTL_SHADER_VALIDATION_ABORT_ON_FAULT", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -104,7 +117,10 @@ fn run_in_child(case: &str, timeout: Duration) {
     let out = stdout.join().unwrap_or_default();
     let err = stderr.join().unwrap_or_default();
     let output = format!("--- stdout\n{out}\n--- stderr\n{err}");
-    eprintln!("GPU case {case}: {:.1?} in the child", start.elapsed());
+    eprintln!(
+        "GPU case {case}: {:.1?} in the child\n{out}",
+        start.elapsed()
+    );
     assert!(
         status.success(),
         "GPU case {case} failed ({status})\n{output}"
