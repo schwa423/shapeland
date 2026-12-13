@@ -1,0 +1,18 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-sort"
+description = "A stable radix sort of 64-bit keys on a bit range: its shared arithmetic, a CPU oracle and model, and the test suite every implementation must pass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# None in this step: the arithmetic, the CPU sorters and the suite are
+# plain Rust, so the crate builds and tests on any host.
+
+[lints]
+workspace = true
