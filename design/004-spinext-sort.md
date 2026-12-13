@@ -253,6 +253,14 @@ the work.
 | review | panel review (LS, TE, PF, API, control), fixes | no new settled must-fix or test item |
 | compare | a reader with access to Fuchsia's source compares the result with it and writes `research/radix-sort-comparison.md` | the doc is written; anything worth adopting becomes a follow-up for Josh |
 
+**After the look-back measurements (Josh, 2026-12-13).** A researcher
+may fetch and read Gridwise's sort and the Decoupled Fallback paper's
+code and extend the prose notes from them; builders still read no
+implementation. Before that, one more build step (sort-7) tries our
+own ideas: a threadgroup count for the ranking path, larger look-back
+blocks, and posting counts before ranking so earlier blocks have more
+time to post. The researcher's reading follows that step's table.
+
 ## Portability notes
 
 Prototype-only: the sort exists for Spinext's `metal`, which design/003
