@@ -47,7 +47,8 @@ use std::time::Instant;
 use spinext_core::{SurfaceSize, TileSize};
 use spinext_testkit::corpus::FETCH_HINT;
 use spinext_testkit::multiapp::{
-    Config, Granularity, Interaction, MultiApp, Phase, Recording, TextSource, WindowKind, noto_sans,
+    Config, Granularity, Interaction, MultiApp, Phase, Recording, TextSource, WINDOW_RADIUS,
+    WindowKind, noto_sans,
 };
 
 use harness::{FrameRow, Measured};
@@ -106,11 +107,6 @@ const LARGE: SurfaceSize = SurfaceSize::new(3840, 2160);
 const FRAMES: usize = 30;
 /// The seed of every desktop.
 const SEED: u64 = 1;
-/// The corner radius of the rounded windows of the clipped data set, in
-/// pixels: a typical desktop window's corner at 1×, about 10 to 12
-/// pixels, as macOS and GNOME draw them.
-const WINDOW_RADIUS: u32 = 12;
-
 /// The two data sets: the desktop as it is, and with rounded windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Variant {
@@ -128,6 +124,11 @@ impl Variant {
             Self::Plain => None,
             Self::Rounded => Some(WINDOW_RADIUS),
         }
+    }
+
+    /// Whether the variant's rows have the clip columns.
+    fn clips(self) -> bool {
+        self == Self::Rounded
     }
 
     /// The prefix of the variant's file names.
@@ -374,13 +375,9 @@ fn run(variant: Variant, font: &Path, start: Instant) -> Option<(usize, String, 
                     // Glyph and line renders are kept for their comparison.
                     let keep = g != Granularity::Paragraph;
                     let (name, gran) = (spec.name, granularity_name(g));
-                    let out = match variant {
-                        Variant::Plain => harness::measure(name, gran, &rec, &TileSize::ALL, keep),
-                        Variant::Rounded => {
-                            harness::measure_with(name, gran, &rec, &TileSize::ALL, keep, true)
-                        }
-                    }
-                    .map(|m| (m, frames, instances));
+                    let out =
+                        harness::measure(name, gran, &rec, &TileSize::ALL, keep, variant.clips())
+                            .map(|m| (m, frames, instances));
                     eprintln!(
                         "measure: {variant:?} {} {} done at {:.1} s",
                         spec.name,
@@ -472,20 +469,10 @@ fn run(variant: Variant, font: &Path, start: Instant) -> Option<(usize, String, 
         return None;
     }
 
-    // The plain data set goes through the functions that wrote it before
-    // clips existed.
-    let (mut frames, mut summary, summary_rows) = match variant {
-        Variant::Plain => (
-            harness::frames_header(),
-            harness::summary_header(),
-            harness::summarize(&rows),
-        ),
-        Variant::Rounded => (
-            harness::frames_header_for(true),
-            harness::summary_header_for(true),
-            harness::summarize_for(&rows, true),
-        ),
-    };
+    let clips = variant.clips();
+    let mut frames = harness::frames_header(clips);
+    let mut summary = harness::summary_header(clips);
+    let summary_rows = harness::summarize(&rows, clips);
     frames.push('\n');
     for row in &rows {
         frames.push_str(&harness::frame_line(row));

@@ -3,20 +3,27 @@
 
 //! Check 14: frames with group clips (R47 item 11: R48, R40, P5, P6).
 
+use std::collections::BTreeMap;
+
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::Signed;
 use spinext_core::limits::{MAX_INSTANCE_OFFSET, SUBPIXELS_PER_PIXEL};
 use spinext_core::{
     Color, Error, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect,
     Renderer, Segment, SurfaceSize, Target, TileSize,
 };
 
-use std::collections::BTreeMap;
-
-use super::{Check, PrepareFn, Recorder, Report, Rng, in_d_t, rasterize, release, render};
+use super::geometry::{self, Box2, Seg};
+use super::{
+    Check, PrepareFn, Recorder, Report, Rng, in_d_t, observe_coverage, rasterize, release, render,
+};
 use crate::compare::compare_exact;
+use crate::exact_area::{self, exact_area};
 use crate::fixtures::{self, FrameCase};
 use crate::generate::{self, Options};
 use crate::play::{DamageMode, Reuse, play};
-use crate::scene::{FillId, SceneDesc, intersect};
+use crate::scene::{FillId, SceneDesc, div255, intersect};
 
 /// Subpixels per pixel.
 const S: i32 = SUBPIXELS_PER_PIXEL;
@@ -37,8 +44,17 @@ const S: i32 = SUBPIXELS_PER_PIXEL;
 ///   isolated group, around an isolated group and around a clipped
 ///   group: the frame renders the same bytes as the frame with the group
 ///   removed.
+/// - R48 and R40 at seams ([`seam_cases`]): two opaque instances that
+///   abut, or overlap, across a fractional clip edge in a clipped group
+///   of opacity 255: wherever the clip coverage c is below 255 the output
+///   is the group's content scaled by c over the background, so the
+///   background's share is exactly 255 − c, also where the instances
+///   meet.
+/// - R48 and R36 ([`clip_coverage_cases`]): the coverage of seeded convex
+///   polygons on the subpixel grid, read through a group clip, is within
+///   R36's bound of the exact-area oracle at every pixel.
 /// - R13, R7 and R48 on validation: a clip naming an unknown or released
-///   raster fails with [`Error::UnknownClipRaster`], a clip offset past
+///   raster fails with [`Error::UnknownGroupClipRaster`], a clip offset past
 ///   2^20 with [`Error::GroupClipOffsetOutOfRange`], each leaving the
 ///   target unchanged (R7); valid clipped frames (offset at the limit,
 ///   a clip raster no instance uses, one an instance also uses) render
@@ -66,10 +82,22 @@ pub fn check_clipped_frames(prepare: PrepareFn, r: &mut dyn Renderer) -> Report 
     clip_validation(&mut rec, r);
     generated_scenes(&mut rec, prepare, r);
     clipped_sequences(&mut rec, prepare, r);
+    // After the generated cases, so that what those cases meet is
+    // unchanged by these, including the raster ids a renderer that
+    // reuses released ids hands out to them.
+    seam_cases(&mut rec, r);
+    clip_coverage_cases(&mut rec, r);
     rec.finish()
 }
 
 // ------------------------------------------------------------------ helpers
+
+// `rasterize_all`, `release_all`, `noise` and `seeded_damage` are copies
+// of `frames.rs`'s, and `render_and_compare` and `expect_render_error`
+// differ from theirs only in return type and in where the size comes
+// from. They are copied, not shared, because sharing them would edit
+// `frames.rs`, an existing conformance check that this check leaves as
+// it is; a fix to one copy belongs in the other too.
 
 /// Rasterizes every fill, recording failures. Returns the ids, or `None`
 /// (after releasing what was made) if any fill was refused.
@@ -605,6 +633,241 @@ fn p6_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     release_all(rec, r, "P6", "P6 frames", &ids);
 }
 
+// --------------------------------------------------------------------- seams
+
+/// The surface of the seam cases.
+const SEAM_SIZE: SurfaceSize = SurfaceSize::new(12, 6);
+
+/// R40 step 4 and R39: `t` scaled by `f`, composited onto `dst`.
+fn scaled_over(t: [u8; 4], f: u8, dst: [u8; 4]) -> [u8; 4] {
+    let t = t.map(|c| div255(u32::from(c) * u32::from(f)) as u8);
+    let inv = 255 - u32::from(t[3]);
+    std::array::from_fn(|c| (u32::from(t[c]) + div255(u32::from(dst[c]) * inv)) as u8)
+}
+
+/// Seams: two opaque instances meeting along x = 5.3125 (abutting) or
+/// overlapping over [4.1875, 6.59375), in a group of opacity 255 whose
+/// clip has a slanted edge crossing that line, over an opaque
+/// background. Wherever the clip coverage c is below 255 the group is
+/// isolated with f = c (R48), so each output pixel is the group's
+/// content t scaled by c over the background (R40 step 4): the
+/// background's share is exactly 255 − c, with no extra background
+/// where the instances meet. t is read from the instances rendered
+/// without the group onto (0, 0, 0, 0), which composites them as the
+/// group's buffer does, and c from the clip raster rendered as a lone
+/// white instance ([`observe_coverage`]). Clipping each instance by itself
+/// instead lets background through along the line where they meet.
+/// Pixels where c = 255 are left to the other cases: there the group is
+/// passed through, and its content is not composited as a unit.
+fn seam_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let size = SEAM_SIZE;
+    let (w, h) = (12 * S, 6 * S);
+    // The clip lies below the line from (0, 1.40625) to (12, 4.6875).
+    let clip = polygon(&[(0, 45), (w, 150), (w, h), (0, h)], FillRule::NonZero);
+    let background = Color::new(40, 160, 60, 255);
+    let colors = [Color::new(200, 40, 30, 255), Color::new(30, 60, 210, 255)];
+    for (name, left, right) in [
+        ("abutting", [0, 0, 170, h], [170, 0, w, h]),
+        ("overlapping", [0, 0, 211, h], [134, 0, w, h]),
+    ] {
+        let case = format!("seam, {name} instances");
+        let fills = [clip.clone(), rects(&[left]), rects(&[right])];
+        let Some(ids) = rasterize_all(rec, r, "R48", &case, &fills) else {
+            continue;
+        };
+        let all = Rect::of_surface(size);
+        let mut content = Frame::new(size, Color::TRANSPARENT);
+        content.instances = vec![
+            instance(ids[1], colors[0], 0, all),
+            instance(ids[2], colors[1], 0, all),
+        ];
+        let mut clipped = content.clone();
+        clipped.background = background;
+        clipped.groups = vec![group(
+            0,
+            255,
+            Some(GroupClip {
+                raster: ids[0],
+                dx: 0,
+                dy: 0,
+            }),
+        )];
+        for inst in &mut clipped.instances {
+            inst.group = 1;
+        }
+        if let Some(c) = observe_coverage(rec, r, &case, ids[0], size, (0, 0)) {
+            for tile in TileSize::ALL {
+                rec.case();
+                let name = format!("{case} T{}", tile.pixels());
+                let mut t = Target::new(size);
+                let mut out = noise(size, 0x5EED_1305);
+                if !render(rec, r, "R48", &name, &content, tile, &mut t)
+                    || !render(rec, r, "R48", &name, &clipped, tile, &mut out)
+                {
+                    continue;
+                }
+                let mut wrong = Vec::new();
+                for y in 0..size.height {
+                    for x in 0..size.width {
+                        let c = c[(y * size.width + x) as usize];
+                        if c == 255 {
+                            continue;
+                        }
+                        let expected =
+                            scaled_over(t.pixel(x, y).to_bytes(), c, background.to_bytes());
+                        let got = out.pixel(x, y).to_bytes();
+                        if got != expected {
+                            wrong.push(format!("({x}, {y}) c {c}: {got:?} not {expected:?}"));
+                        }
+                    }
+                }
+                if !wrong.is_empty() {
+                    rec.fail(
+                        "R48",
+                        &name,
+                        "content scaled by c over the background where c < 255",
+                        format!("{} pixels, first {}", wrong.len(), wrong[0]),
+                    );
+                }
+            }
+        }
+        release_all(rec, r, "R48", &case, &ids);
+    }
+}
+
+// ----------------------------------------------------------- clip coverage
+
+/// The surface side of the clip coverage cases, in pixels.
+const COVERAGE_SIDE: u32 = 10;
+/// The number of seeded polygons; each is checked under both rules.
+const COVERAGE_POLYGONS: usize = 8;
+
+/// Clip coverage against the exact-area oracle (R36 through R48). Each
+/// seeded triangle has its vertices on the subpixel grid inside the
+/// surface and is used directly as a prepared fill, so its edges are the
+/// prepared segments and n_v = 0; being a simple polygon its winding
+/// number is 0 or 1, so R36's bound applies at every pixel. It clips a
+/// group of opacity 255, at a seeded offset, holding one opaque white
+/// instance over the surface on a (0, 0, 0, 0) background: each output
+/// channel is then f = div255(c·255) = c. Each pixel's c must be within
+/// 1/2 + 255·n_c·129/8192 of 255 times the exact covered fraction, with
+/// n_c the number of edges meeting the pixel's closed square, as check 7
+/// bounds instance coverage.
+fn clip_coverage_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let mut rng = Rng::new(0x5EED_1306);
+    let side = i64::from(COVERAGE_SIDE);
+    let size = SurfaceSize::new(COVERAGE_SIDE, COVERAGE_SIDE);
+    let sub = i64::from(S);
+    let Some(white) = rasterize(
+        rec,
+        r,
+        "R48",
+        "clip coverage",
+        &rects(&[[0, 0, S * COVERAGE_SIDE as i32, S * COVERAGE_SIDE as i32]]),
+    ) else {
+        return;
+    };
+    for n in 0..COVERAGE_POLYGONS {
+        let (dx, dy) = (rng.range(-2, 2) as i32, rng.range(-2, 2) as i32);
+        // Vertices of the placed triangle, in subpixels, a quarter pixel
+        // inside the surface; the raster's are moved back by the offset.
+        let placed: Vec<(i64, i64)> = (0..3)
+            .map(|_| {
+                (
+                    rng.range(sub / 4, side * sub - sub / 4),
+                    rng.range(sub / 4, side * sub - sub / 4),
+                )
+            })
+            .collect();
+        let own: Vec<(i32, i32)> = placed
+            .iter()
+            .map(|&(x, y)| (x as i32 - dx * S, y as i32 - dy * S))
+            .collect();
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            rec.case();
+            let case = format!("clip coverage, triangle {n} {rule:?} {placed:?} at ({dx}, {dy})");
+            let Some(clip) = rasterize(rec, r, "R48", &case, &polygon(&own, rule)) else {
+                continue;
+            };
+            let mut frame = Frame::new(size, Color::TRANSPARENT);
+            frame.groups = vec![group(
+                0,
+                255,
+                Some(GroupClip {
+                    raster: clip,
+                    dx,
+                    dy,
+                }),
+            )];
+            frame.instances = vec![instance(white, Color::WHITE, 1, Rect::of_surface(size))];
+            let mut target = Target::new(size);
+            let rendered = render(rec, r, "R48", &case, &frame, TileSize::T8, &mut target);
+            release(rec, r, "R48", &case, clip);
+            if !rendered {
+                continue;
+            }
+            let points: Vec<(f64, f64)> = placed
+                .iter()
+                .map(|&(x, y)| (x as f64 / sub as f64, y as f64 / sub as f64))
+                .collect();
+            let oracle_rule = match rule {
+                FillRule::NonZero => exact_area::FillRule::NonZero,
+                FillRule::EvenOdd => exact_area::FillRule::EvenOdd,
+            };
+            let exact = match exact_area(&[&points], oracle_rule, COVERAGE_SIDE, COVERAGE_SIDE) {
+                Ok(e) => e,
+                Err(e) => {
+                    rec.fail("R48", &case, "the oracle accepts the polygon", e);
+                    continue;
+                }
+            };
+            let edges: Vec<Seg> = (0..3)
+                .map(|k| {
+                    let (a, b) = (placed[k], placed[(k + 1) % 3]);
+                    Seg {
+                        x0: a.0,
+                        y0: a.1,
+                        x1: b.0,
+                        y1: b.1,
+                    }
+                })
+                .collect();
+            for j in 0..COVERAGE_SIDE {
+                for i in 0..COVERAGE_SIDE {
+                    let (x0, y0) = (sub * i64::from(i), sub * i64::from(j));
+                    let square = Box2 {
+                        x0,
+                        y0,
+                        x1: x0 + sub,
+                        y1: y0 + sub,
+                        open: false,
+                    };
+                    let n_c = edges
+                        .iter()
+                        .filter(|e| geometry::meets(**e, square))
+                        .count() as i64;
+                    // 1/2 + 255·n_c·129/8192, over 8192.
+                    let bound =
+                        BigRational::new(BigInt::from(4096 + 255 * 129 * n_c), BigInt::from(8192));
+                    let p = target.pixel(i, j).to_bytes();
+                    let got = p[0];
+                    let ideal = exact.exact(i, j) * BigInt::from(255);
+                    let error = (BigRational::from_integer(BigInt::from(got)) - &ideal).abs();
+                    if p.iter().any(|&v| v != got) || error > bound {
+                        rec.fail(
+                            "R48",
+                            format!("{case} pixel ({i}, {j}), n_c {n_c}"),
+                            format!("equal channels within {bound} of {ideal}"),
+                            format!("{p:?}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    release(rec, r, "R48", "clip coverage", white);
+}
+
 // --------------------------------------------------------------- validation
 
 /// Renders a frame that must fail with `error`; the target must be
@@ -682,7 +945,7 @@ fn clip_validation(rec: &mut Recorder, r: &mut dyn Renderer) {
         "R13",
         "clip naming an unknown raster",
         &clipped(at(unknown, 0, 0), false),
-        Error::UnknownClipRaster {
+        Error::UnknownGroupClipRaster {
             group: 1,
             raster: unknown,
         },
@@ -693,7 +956,7 @@ fn clip_validation(rec: &mut Recorder, r: &mut dyn Renderer) {
         "R13",
         "clip naming a released raster, on group 2",
         &clipped(at(released, 0, 0), true),
-        Error::UnknownClipRaster {
+        Error::UnknownGroupClipRaster {
             group: 2,
             raster: released,
         },

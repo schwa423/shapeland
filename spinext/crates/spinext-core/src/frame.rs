@@ -148,7 +148,10 @@ pub struct Group {
     /// factor (R48) and applied when the group closes (R40).
     pub opacity: u8,
     /// The optional clip (R13, R48). Without one, c_g = 255 at every
-    /// pixel.
+    /// pixel. The clip sits on the group, not on each instance, because
+    /// clipping instances one by one leaves seams of background where
+    /// clipped instances abut along the clip's edge, and a separate clip
+    /// scope would cost a second level for a clipped translucent view.
     pub clip: Option<GroupClip>,
 }
 
@@ -276,7 +279,7 @@ pub fn validate_frame(
         depth[g as usize] = d;
         if let Some(clip) = group.clip {
             if !is_known(clip.raster) {
-                return Err(Error::UnknownClipRaster {
+                return Err(Error::UnknownGroupClipRaster {
                     group: g,
                     raster: clip.raster,
                 });
@@ -734,7 +737,7 @@ mod tests {
         f.groups[2].clip = clip(9, 0, 0);
         assert_eq!(
             check(&f),
-            Err(Error::UnknownClipRaster {
+            Err(Error::UnknownGroupClipRaster {
                 group: 3,
                 raster: RasterId(9)
             })
@@ -744,7 +747,7 @@ mod tests {
         f.groups[0].clip = clip(1, 0, 0);
         assert_eq!(
             check(&f),
-            Err(Error::UnknownClipRaster {
+            Err(Error::UnknownGroupClipRaster {
                 group: 1,
                 raster: RasterId(1)
             })
@@ -781,13 +784,19 @@ mod tests {
         // An unknown clip raster is reported before its offset's range.
         let mut f = frame(&[0], &[]);
         f.groups[0].clip = clip(9, i32::MAX, 0);
-        assert!(matches!(check(&f), Err(Error::UnknownClipRaster { .. })));
+        assert!(matches!(
+            check(&f),
+            Err(Error::UnknownGroupClipRaster { .. })
+        ));
         // Groups are checked in ascending number, each completely, before
         // any instance: group 1's clip before group 2's parent, and a
         // group's clip before an instance's raster.
         let mut f = frame(&[0, 5], &[0]);
         f.groups[0].clip = clip(9, 0, 0);
-        assert!(matches!(check(&f), Err(Error::UnknownClipRaster { .. })));
+        assert!(matches!(
+            check(&f),
+            Err(Error::UnknownGroupClipRaster { .. })
+        ));
         let mut f = frame(&[0, 0], &[0]);
         f.groups[1].clip = clip(0, i32::MAX, 0);
         f.instances[0].raster = RasterId(9);

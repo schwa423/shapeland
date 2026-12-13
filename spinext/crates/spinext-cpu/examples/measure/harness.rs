@@ -35,7 +35,7 @@
 //! themselves, are returned for [`check_same_renders`] and
 //! [`glyph_line_diffs`].
 //!
-//! [`measure_with`] with `clips` set adds, after every column of
+//! [`measure`] with `clips` set adds, after every column of
 //! [`columns`], the columns of [`clip_columns`]: the counters of
 //! COUNTERS.md's "Group clips" with the step's damage and with
 //! whole-surface damage, and the rasterization counts of the new fills
@@ -209,7 +209,7 @@ pub fn columns() -> Vec<(String, Agg)> {
     out
 }
 
-/// The columns [`measure_with`] adds after [`columns`] when asked for
+/// The columns [`measure`] adds after [`columns`] when asked for
 /// clips: [`CLIP_COUNT_COLUMNS`] prefixed `d_`, then `w_`, then the clip
 /// fills' rasterization counts.
 pub fn clip_columns() -> Vec<(String, Agg)> {
@@ -346,19 +346,8 @@ macro_rules! check {
 /// `granularity` name it in the rows and in error messages. The
 /// whole-surface renders are returned when `keep_renders` is set. The
 /// [`DIFF_PIXELS`] and [`DIFF_MAX`] columns are left 0. Rows have the
-/// values of [`columns`].
+/// values of [`columns_for`]`(clips)`.
 pub fn measure(
-    recording: &str,
-    granularity: &str,
-    rec: &Recording,
-    tiles: &[TileSize],
-    keep_renders: bool,
-) -> Result<Measured, String> {
-    measure_with(recording, granularity, rec, tiles, keep_renders, false)
-}
-
-/// [`measure`], with the values of [`columns_for`]`(clips)` in each row.
-pub fn measure_with(
     recording: &str,
     granularity: &str,
     rec: &Recording,
@@ -1044,14 +1033,9 @@ pub fn histogram_string(h: &[u64]) -> String {
     }
 }
 
-/// The header line of `frames.tsv`.
-pub fn frames_header() -> String {
-    frames_header_for(false)
-}
-
 /// The header line of a frames file whose rows have the values of
-/// [`columns_for`]`(clips)`.
-pub fn frames_header_for(clips: bool) -> String {
+/// [`columns_for`]`(clips)`: `frames.tsv` without clips.
+pub fn frames_header(clips: bool) -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frame".into());
     cols.extend(columns_for(clips).into_iter().map(|(n, _)| n));
@@ -1074,15 +1058,11 @@ pub fn frame_line(row: &FrameRow) -> String {
     cols.join("\t")
 }
 
-/// The header line of `summary.tsv`: the key columns, `frames`,
-/// [`base_columns`], the two histograms, then the other columns.
-pub fn summary_header() -> String {
-    summary_header_for(false)
-}
-
 /// The header line of a summary file whose rows have the values of
-/// [`columns_for`]`(clips)`, laid out as [`summary_header`] says.
-pub fn summary_header_for(clips: bool) -> String {
+/// [`columns_for`]`(clips)`, `summary.tsv` without clips: the key
+/// columns, `frames`, [`base_columns`], the two histograms, then the
+/// other columns.
+pub fn summary_header(clips: bool) -> String {
     let mut cols: Vec<String> = KEY_COLUMNS.iter().map(|s| (*s).to_string()).collect();
     cols.push("frames".into());
     let names: Vec<String> = columns_for(clips).into_iter().map(|(n, _)| n).collect();
@@ -1119,14 +1099,10 @@ fn merge(into: &mut Vec<u64>, h: &[u64]) {
     }
 }
 
-/// One summary row per (recording, granularity, T) of `rows`, in the
-/// order of their first rows.
-pub fn summarize(rows: &[FrameRow]) -> Vec<SummaryRow> {
-    summarize_for(rows, false)
-}
-
-/// [`summarize`] for rows with the values of [`columns_for`]`(clips)`.
-pub fn summarize_for(rows: &[FrameRow], clips: bool) -> Vec<SummaryRow> {
+/// One summary row per (recording, granularity, T) of `rows`, which have
+/// the values of [`columns_for`]`(clips)`, in the order of their first
+/// rows.
+pub fn summarize(rows: &[FrameRow], clips: bool) -> Vec<SummaryRow> {
     let aggs: Vec<Agg> = columns_for(clips).into_iter().map(|(_, a)| a).collect();
     let mut order: Vec<(String, String, u32)> = Vec::new();
     let mut groups: BTreeMap<(String, String, u32), SummaryRow> = BTreeMap::new();

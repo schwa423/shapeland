@@ -29,6 +29,12 @@ pub(crate) fn div255(v: u32) -> u32 {
     (v + 128 + ((v + 128) >> 8)) >> 8
 }
 
+/// R48: a group's factor f_g = div255(c_g·o_g) from its clip coverage
+/// `c` and opacity `o`.
+pub(crate) fn group_factor_at(c: u8, o: u8) -> u8 {
+    div255(u32::from(c) * u32::from(o)) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

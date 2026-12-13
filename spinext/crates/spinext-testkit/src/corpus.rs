@@ -16,7 +16,8 @@
 //! is exact ([`ClipPaths::Map`]), and only for the files under resvg's
 //! `masking/clipPath/` directory ([`clip_paths_for`]): a file's place in
 //! the corpus decides, not its content. Everywhere else a `clip-path`
-//! stays [`Unsupported::ClipPath`].
+//! stays [`Unsupported::ClipPath`], so that the other categories' entries
+//! and their goldens stay as they are.
 //!
 //! A stroked entry is a source of fill outlines for the renderer: the
 //! converter is fixed where it produces a wrong shape, not extended to
@@ -214,7 +215,9 @@ pub const CLIP_PATH_DIR: [&str; 2] = ["masking", "clipPath"];
 
 /// [`ClipPaths::Map`] for a file directly in resvg's `masking/clipPath/`
 /// directory ([`CLIP_PATH_DIR`]), [`ClipPaths::Refuse`] for any other.
-/// Only the path decides, never the file's content.
+/// Only the path decides, never the file's content. Mapping clip paths
+/// elsewhere would bring other categories' entries into scope, adding
+/// manifest entries and goldens beyond the clip tests.
 pub fn clip_paths_for(path: &Path) -> ClipPaths {
     let mut dirs = path.components().rev().skip(1).map(|c| c.as_os_str());
     let parent = dirs.next();
@@ -346,11 +349,14 @@ fn convert_group(
     clip_paths: ClipPaths,
 ) -> Result<SvgGroup, Unsupported> {
     let transform = parent * to_affine(group.transform());
-    let clips = match (group.clip_path(), clip_paths) {
-        (None, _) => Vec::new(),
-        (Some(_), ClipPaths::Refuse) => return Err(Unsupported::ClipPath),
-        (Some(clip), ClipPaths::Map) => convert_clip_path(clip, transform)?,
-    };
+    // A refused `clip-path` is reported before the features below, which
+    // keeps the manifest's reasons for files outside `masking/clipPath/`
+    // as they are. A mapped one is converted after them, so that a group
+    // with a feature the spec cannot express is reported for that
+    // feature, not for a clip that may be exact.
+    if group.clip_path().is_some() && clip_paths == ClipPaths::Refuse {
+        return Err(Unsupported::ClipPath);
+    }
     if group.mask().is_some() {
         return Err(Unsupported::Mask);
     }
@@ -363,6 +369,10 @@ fn convert_group(
     if group.isolate() {
         return Err(Unsupported::Isolation);
     }
+    let clips = match group.clip_path() {
+        None => Vec::new(),
+        Some(clip) => convert_clip_path(clip, transform)?,
+    };
     let mut children = Vec::new();
     for node in group.children() {
         match node {
@@ -382,8 +392,14 @@ fn convert_group(
 }
 
 /// The deepest chain of `clipPath` elements, each clipped by the next,
-/// that [`convert_clip_path`] follows. Each becomes a nested group, and
-/// R7 allows 32.
+/// that [`convert_clip_path`] follows; a longer one is
+/// [`Unsupported::ClipPathNotExact`]. Each clip becomes a nested group,
+/// and R7 allows a depth of 32: the gap leaves room for the SVG's own
+/// group nesting. The limit is per group, so a file whose groups and
+/// clips together still nest deeper than 32 loads, and then fails R7 in
+/// frame validation and in the test kit's corpus test
+/// `manifest_entries_are_within_r7` instead of being reported out of
+/// scope.
 const MAX_CLIP_CHAIN: usize = 8;
 
 /// The clips of a group clipped by `clip`, whose content maps to the
@@ -1099,6 +1115,42 @@ mod tests {
                <rect width="20" height="10" clip-path="url(#c)"/>"#,
             "a clip-path on a shape inside a clipPath",
         );
+        // A mapped clip that is not exact, on a group with a mask: the
+        // mask, outside the spec, is reported.
+        assert_eq!(
+            load_mapped(
+                r#"<mask id="m"><rect width="5" height="5" fill="white"/></mask>
+                   <clipPath id="c">
+                     <rect x="1" y="1" width="3" height="3"/>
+                     <rect x="2" y="2" width="3" height="3"/>
+                   </clipPath>
+                   <rect width="20" height="10" clip-path="url(#c)" mask="url(#m)"/>"#,
+            )
+            .unwrap_err(),
+            Unsupported::Mask
+        );
+        // A chain of `n` clipPath elements, each clipped by the next.
+        let chain = |n: usize| {
+            let mut body = String::new();
+            for i in 0..n {
+                let next = if i + 1 < n {
+                    format!(r#" clip-path="url(#c{})""#, i + 1)
+                } else {
+                    String::new()
+                };
+                body.push_str(&format!(
+                    r#"<clipPath id="c{i}"{next}><rect width="5" height="5"/></clipPath>"#
+                ));
+            }
+            body.push_str(r#"<rect width="20" height="10" clip-path="url(#c0)"/>"#);
+            body
+        };
+        not_exact(
+            &chain(MAX_CLIP_CHAIN + 1),
+            "a chain of more than 8 clipPath elements",
+        );
+        let scene = load_mapped(&chain(MAX_CLIP_CHAIN)).unwrap();
+        assert_eq!(only_group(&scene).clips.len(), MAX_CLIP_CHAIN);
         // Two pixels between the shapes: their grown boxes do not meet.
         assert!(
             load_mapped(

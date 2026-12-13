@@ -171,7 +171,7 @@ pub enum Error {
     },
     /// R13: group `group` has a clip naming a raster handle the
     /// implementation does not hold, an invalid group structure.
-    UnknownClipRaster {
+    UnknownGroupClipRaster {
         /// The group, numbered from 1.
         group: u32,
         /// The clip's raster handle.
@@ -265,7 +265,7 @@ impl fmt::Display for Error {
                 Some(k) => write!(f, "instance {k} refers to unknown raster {}", raster.0),
                 None => write!(f, "unknown raster {}", raster.0),
             },
-            Self::UnknownClipRaster { group, raster } => write!(
+            Self::UnknownGroupClipRaster { group, raster } => write!(
                 f,
                 "group {group} clip refers to unknown raster {} (R13)",
                 raster.0

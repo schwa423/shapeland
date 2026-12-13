@@ -26,10 +26,9 @@
 //! tile) is counted only when some instance whose chain holds the group
 //! has a key in the tile.
 
-use spinext_core::Renderer;
 use spinext_core::{
-    Color, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Segment,
-    SurfaceSize, TileSize,
+    Color, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
+    Segment, SurfaceSize, TileSize,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_cpu::counters::FrameCounts;

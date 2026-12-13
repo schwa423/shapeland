@@ -31,7 +31,7 @@
 //! by [`keyed_damage`]), and an [`InstanceKey`] for every instance of
 //! every frame, for [`crate::workload::analyze`].
 
-mod text;
+pub(crate) mod text;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -1122,6 +1122,12 @@ impl Emit<'_> {
 
 // --------------------------------------------------------------- MultiApp
 
+/// The corner radius, in pixels, of the rounded windows of the clipped
+/// measurement data and of the timing rows with clips
+/// ([`MultiApp::set_window_radius`]): a typical desktop window's corner
+/// at 1×, about 10 to 12 pixels, as macOS and GNOME draw them.
+pub const WINDOW_RADIUS: u32 = 12;
+
 /// A desktop of a launcher, app windows and a system UI; see the module
 /// documentation.
 #[derive(Clone, Debug)]
@@ -1170,11 +1176,15 @@ impl MultiApp {
     /// clip's offset; a window of another size gets another fill. The
     /// window's content is unchanged: it already fills the window's
     /// rectangle, so the clip alone makes the corners. `None`, the
-    /// default, gives no clips, and scenes are as they were without this
-    /// setting.
+    /// default, gives no clips and no clip fills, so that the pinned
+    /// goldens and the S2 measurement data, made without clips, keep their
+    /// values. [`WINDOW_RADIUS`] is the radius of the clipped measurement
+    /// data and timing rows.
     ///
     /// The setting is not part of [`Config`], so that code building a
-    /// [`Config`] field by field is unchanged.
+    /// [`Config`] field by field is unchanged. Set it before the first
+    /// scene: [`MultiApp::config`] does not record it, so scenes made
+    /// before and after a change are not described by one setting.
     pub fn set_window_radius(&mut self, radius: Option<u32>) {
         self.window_radius = radius;
     }
@@ -1194,7 +1204,9 @@ impl MultiApp {
         self.model.windows.iter().rposition(|w| w.kind == kind)
     }
 
-    /// What fill `id` is, for any fill this desktop has made.
+    /// What fill `id` is, for any fill this desktop has made. Fills are
+    /// shared by content, so a fill used in several roles reports the role
+    /// of its first use.
     pub fn role(&self, id: FillId) -> Option<FillRole> {
         self.table.roles.get(&id).copied()
     }
@@ -1253,8 +1265,15 @@ impl MultiApp {
             if let Some(r) = self.window_radius {
                 let r = f64::from(r).min(f64::from(win.w.min(win.h)) / 2.0);
                 let path = rounded_rect(f64::from(win.w), f64::from(win.h), r);
+                // Shared by content with any equal fill ([`MultiApp::role`]).
+                // No instance shape equals a window clip today: windows are
+                // at least 200 × 140 pixels on surfaces that allow it, while
+                // the rounded instance shapes are 32 or 64 pixels high
+                // (buttons, the dock's plate) or square icons with radius
+                // 0.22 of their side.
                 let id = e.table.intern(path, FillRole::Clip);
-                e.frame.groups[g as usize - 1].clip = Some(clip_of(id, win.x, win.y));
+                e.frame.group_mut(g).expect("the window's group").clip =
+                    Some(clip_of(id, win.x, win.y));
             }
             emit_window_chrome(&mut e, wi, win, g);
             // The cursor's state, in the focused window only.

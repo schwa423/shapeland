@@ -62,6 +62,7 @@ fn line_renders() -> Vec<Target> {
         &recording(Granularity::Line),
         &[TileSize::T8],
         true,
+        false,
     )
     .unwrap_or_else(|e| panic!("{e}"))
     .renders
@@ -76,18 +77,19 @@ fn run(line: &[Target]) -> (Measured, String, String) {
         &recording(Granularity::Glyph),
         &[TileSize::T8],
         true,
+        false,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let diffs =
         harness::glyph_line_diffs("short", &m.renders, line).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(diffs.len(), 5);
     harness::set_glyph_line_diffs(&mut m.rows, &diffs);
-    let mut frames = harness::frames_header() + "\n";
+    let mut frames = harness::frames_header(false) + "\n";
     for row in &m.rows {
         frames += &(harness::frame_line(row) + "\n");
     }
-    let mut summary = harness::summary_header() + "\n";
-    for row in harness::summarize(&m.rows) {
+    let mut summary = harness::summary_header(false) + "\n";
+    for row in harness::summarize(&m.rows, false) {
         summary += &(harness::summary_line(&row) + "\n");
     }
     (m, frames, summary)
@@ -310,8 +312,15 @@ fn harness_on_a_short_recording() {
             .iter()
             .any(|f| { f.moved_tiles[t4].instances != f.moved_tiles[t8].instances })
     );
-    let both = harness::measure("short", "glyph", &rec, &[TileSize::T4, TileSize::T8], false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let both = harness::measure(
+        "short",
+        "glyph",
+        &rec,
+        &[TileSize::T4, TileSize::T8],
+        false,
+        false,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(both.rows.len(), 10);
     let moved_tile = columns
         .iter()
@@ -722,7 +731,7 @@ fn rounded_window_frames_validate_and_render_the_same_at_every_tile_size() {
 #[test]
 fn harness_clip_columns_equal_frame_counts() {
     let rec = rounded_recording(Granularity::Line, Some(RADIUS));
-    let m = harness::measure_with("rounded", "line", &rec, &[TileSize::T8], false, true)
+    let m = harness::measure("rounded", "line", &rec, &[TileSize::T8], false, true)
         .unwrap_or_else(|e| panic!("{e}"));
     let columns = harness::columns_for(true);
     assert_eq!(
@@ -730,7 +739,7 @@ fn harness_clip_columns_equal_frame_counts() {
         harness::columns().len() + harness::clip_columns().len()
     );
     assert_eq!(harness::clip_columns().len(), 2 * 10 + 4);
-    let mut frames = harness::frames_header_for(true) + "\n";
+    let mut frames = harness::frames_header(true) + "\n";
     for row in &m.rows {
         assert_eq!(row.values.len(), columns.len());
         frames += &(harness::frame_line(row) + "\n");
@@ -820,8 +829,8 @@ fn harness_clip_columns_equal_frame_counts() {
 
     // The summary of the clipped layout sums and maximizes the extra
     // columns as their aggregation says.
-    let mut summary = harness::summary_header_for(true) + "\n";
-    for row in harness::summarize_for(&m.rows, true) {
+    let mut summary = harness::summary_header(true) + "\n";
+    for row in harness::summarize(&m.rows, true) {
         summary += &(harness::summary_line(&row) + "\n");
     }
     let (sh, srows) = split(&summary);

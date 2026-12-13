@@ -375,12 +375,13 @@ const MAX_RECTS_PER_CLIP: usize = 8;
 /// clip) when there are more than eight.
 ///
 /// When the group structure is the same, a group whose clip was added,
-/// removed, moved or given another fill also damages the union of its
-/// clip's bounds ([`clip_bounds`]) before and after, clipped to the
-/// surface, one rectangle for each frame where it has a clip, as
-/// design/005 says for the scene layer. Its instances are damaged as
-/// above, which covers what a clip added or removed changes outside
-/// those bounds. Empty when nothing changed.
+/// removed, moved or given another fill also damages its clip's bounds
+/// ([`clip_bounds`]) before and after, clipped to the surface, as up to
+/// two rectangles (one for each frame where it has a clip), because a
+/// scene layer that does not track a clip's per-instance effects must
+/// repaint the area the clip covered and covers. Its instances are
+/// damaged as above, which covers what a clip added or removed changes
+/// outside those bounds. Empty when nothing changed.
 ///
 /// The rule covers no change of z-order: instances present in both
 /// frames must keep their relative order, which is checked.
@@ -388,8 +389,8 @@ const MAX_RECTS_PER_CLIP: usize = 8;
 /// # Panics
 ///
 /// If a key list's length differs from its frame's instance count, an
-/// instance names a missing fill, or two instances present in both frames
-/// swap order.
+/// instance names a missing fill, two instances present in both frames
+/// swap order, or a group clip that changed names a missing fill.
 pub fn keyed_damage(
     before: &SceneDesc,
     before_keys: &[InstanceKey],

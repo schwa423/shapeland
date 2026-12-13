@@ -89,8 +89,10 @@ pub struct FrameDesc {
     /// holds the number of the fill, `RasterId(fill.0)`. [`clip_of`]
     /// makes such a clip and [`clip_fill`] reads it. [`FrameDesc::to_frame`]
     /// replaces it with the fill's raster and [`FrameDesc::used_fills`]
-    /// lists it. The field keeps the core [`Group`] type so that code
-    /// building frames without clips is unchanged.
+    /// lists it. Scene descriptions share the core [`Group`] type with
+    /// frames so that [`FrameDesc::to_frame`] copies the groups and maps
+    /// their fills in one pass, and so that the many `Group { .. }`
+    /// literals building descriptions need no second type.
     pub groups: Vec<Group>,
     /// Damage rectangles in surface coordinates (R43).
     pub damage: Vec<Rect>,
@@ -155,6 +157,19 @@ impl FrameDesc {
             groups,
             damage: self.damage.clone(),
         })
+    }
+
+    /// The group of number `g` (1-based), or `None` for the root and for
+    /// numbers beyond G, as [`Frame::group`].
+    pub fn group(&self, g: u32) -> Option<&Group> {
+        (g as usize).checked_sub(1).and_then(|i| self.groups.get(i))
+    }
+
+    /// [`FrameDesc::group`], mutable.
+    pub fn group_mut(&mut self, g: u32) -> Option<&mut Group> {
+        (g as usize)
+            .checked_sub(1)
+            .and_then(|i| self.groups.get_mut(i))
     }
 
     /// The fills the instances and the group clips name, without repeats.

@@ -199,7 +199,7 @@ fn sequences_are_seeded_and_valid_at_every_step() {
             }
         }
     }
-    assert_eq!(kinds, StepKind::ALL.into_iter().collect());
+    assert_eq!(kinds, StepKind::UNCLIPPED.into_iter().collect());
 }
 
 /// A `MoveFraction` step moves a fill by whole subpixels in y and, in
@@ -475,7 +475,10 @@ fn corpus_clips_become_group_clips() {
 }
 
 #[test]
-fn a_corpus_clip_on_the_root_wraps_everything() {
+fn a_corpus_clip_on_the_svg_element_wraps_everything() {
+    // usvg builds the tree's root as an empty group and puts the
+    // `clip-path` of the `<svg>` element on a child group, so this goes
+    // through the clips of a nested group, not of the corpus root.
     let scene = corpus::load_svg_str_with(
         &format!(
             r#"<svg {SVG_NS} width="20" height="10" clip-path="url(#c)">
@@ -500,6 +503,66 @@ fn a_corpus_clip_on_the_root_wraps_everything() {
         "{groups:?}"
     );
     // Every instance is inside the clipped group.
+    for inst in &desc.frame.instances {
+        assert_eq!(desc.frame.chain(inst.group).first(), Some(&1), "{inst:?}");
+    }
+    let frame = desc.to_frame(&identity_map(&desc)).unwrap();
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()));
+}
+
+#[test]
+fn a_corpus_root_clip_wraps_everything() {
+    // A hand-built scene whose root has a clip, which no loaded SVG gives
+    // (see the test above).
+    let rect = |x1: f64, y1: f64| {
+        let mut path = kurbo::BezPath::new();
+        path.move_to((0.0, 0.0));
+        path.line_to((x1, 0.0));
+        path.line_to((x1, y1));
+        path.line_to((0.0, y1));
+        path.close_path();
+        path
+    };
+    let fill = |x1: f64, y1: f64| {
+        corpus::Item::Fill(corpus::SvgFill {
+            path: rect(x1, y1),
+            rule: corpus::FillRule::NonZero,
+            color: [0, 0, 0, 255],
+            opacity: 1.0,
+        })
+    };
+    let scene = CorpusScene {
+        width: 20,
+        height: 10,
+        root: corpus::SvgGroup {
+            opacity: 1.0,
+            clips: vec![corpus::SvgClip {
+                path: rect(5.0, 5.0),
+                rule: corpus::FillRule::NonZero,
+            }],
+            children: vec![
+                fill(20.0, 10.0),
+                corpus::Item::Group(corpus::SvgGroup {
+                    opacity: 0.5,
+                    clips: Vec::new(),
+                    children: vec![fill(1.0, 1.0)],
+                }),
+            ],
+        },
+    };
+    let desc = scene::from_corpus(&scene);
+    let groups: Vec<(u32, u8, Option<FillId>)> = desc
+        .frame
+        .groups
+        .iter()
+        .map(|g| (g.parent, g.opacity, scene::clip_fill(g)))
+        .collect();
+    assert_eq!(groups, vec![(0, 255, Some(FillId(0))), (1, 128, None)]);
+    // Every other group and every instance is inside the clipped group.
+    for g in 2..=desc.frame.groups.len() as u32 {
+        assert_eq!(desc.frame.chain(g).first(), Some(&1), "group {g}");
+    }
+    assert_eq!(desc.frame.instances.len(), 2);
     for inst in &desc.frame.instances {
         assert_eq!(desc.frame.chain(inst.group).first(), Some(&1), "{inst:?}");
     }
@@ -681,7 +744,7 @@ fn clipped_sequences_are_seeded_and_valid_at_every_step() {
             }
         }
     }
-    let all: BTreeSet<StepKind> = StepKind::ALL.into_iter().chain(StepKind::CLIPS).collect();
+    let all: BTreeSet<StepKind> = StepKind::ALL.into_iter().collect();
     assert_eq!(kinds, all);
 }
 
@@ -689,6 +752,17 @@ fn clipped_sequences_are_seeded_and_valid_at_every_step() {
 /// bounds of every instance whose chain contains g within the clip's
 /// bounds (all of them for no clip). Each clip step changes one group's
 /// clip and nothing else, and a `ClipMove` keeps the clip's fill.
+#[test]
+fn a_clip_add_step_with_no_fill_in_use_makes_one() {
+    // Seed 2 reaches a scene with unclipped groups and no fill in use at
+    // step 336, where a clip step must make a fill for the clip.
+    let seq = generate::sequence_with(2, SIZE, 336, CLIPS);
+    assert_eq!(seq.frame_count(), 337);
+    for (k, s) in seq.scenes().enumerate() {
+        assert_valid_with_clips(s, &format!("seed 2 frame {k}"));
+    }
+}
+
 #[test]
 fn clip_step_damage_covers_the_clip_change() {
     let covered = |damage: &[Rect], r: Rect| {

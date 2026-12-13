@@ -16,14 +16,12 @@
 //! instance's offset each fit in i32 (R7), so their sums and floor
 //! quotients fit in i64 without care.
 
-use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, hash_map};
 
 use spinext_core::{Frame, Instance, RasterId, Rect, TileSize, grow_damage};
 
 use crate::Raster;
-use crate::arith::{div255, floor_div};
+use crate::arith::{floor_div, group_factor_at};
 use crate::coverage::{self, Row};
 
 /// `COUNTERS.md` "Per raster": the counts of a raster that do not depend
@@ -415,8 +413,8 @@ pub(crate) fn frame_counts(
                 let (mut skipped, mut levels) = (false, 0u64);
                 for &g in &chain {
                     let case = match group_tiles.entry((g, cell)) {
-                        Entry::Occupied(e) => *e.get(),
-                        Entry::Vacant(e) => {
+                        hash_map::Entry::Occupied(e) => *e.get(),
+                        hash_map::Entry::Vacant(e) => {
                             let case =
                                 group_tile(rasters, frame, g, (tx, ty), t, (w, h), &mut values);
                             match case {
@@ -528,7 +526,7 @@ fn group_tile(
     values: &mut Vec<i64>,
 ) -> GroupTile {
     let group = frame.group(g).expect("a chain's group exists");
-    let o = u32::from(group.opacity);
+    let o = group.opacity;
     let Some(clip) = group.clip else {
         // R48: without a clip c_g = 255, so f_g = o_g at every pixel.
         return match o {
@@ -561,8 +559,8 @@ fn group_tile(
             Some(entries) => {
                 coverage::row_values_into(entries, i0, i1, values);
                 for &v in values.iter() {
-                    let c = u32::from(coverage::coverage(v, raster.rule));
-                    let f = div255(c * o);
+                    let c = coverage::coverage(v, raster.rule);
+                    let f = group_factor_at(c, o);
                     all_zero &= f == 0;
                     all_full &= f == 255;
                 }

@@ -154,8 +154,8 @@ enum ClipFault {
     None,
     /// Ignores every group clip: c_g = 255.
     IgnoresClips,
-    /// Isolates every group, even where its factor is 255 (the rule before
-    /// D-11).
+    /// Isolates every group, even where its factor is 255, which example
+    /// 9.7 shows changes a byte.
     IsolatesEveryGroup,
     /// Passes through every group of opacity 255, even where its clip
     /// coverage is below 255.
@@ -168,6 +168,8 @@ enum ClipFault {
     /// coverage is scaled by the clip coverage of every clipped group on
     /// its chain.
     ClipPerInstance,
+    /// Adds 1 to every clip coverage below 255.
+    ClipCoveragePlusOne,
 }
 
 /// A raster's value and fill rule, as R31 to R33 read them.
@@ -252,7 +254,13 @@ impl ClipCompositor {
                 self.rasters[&clip.raster].at(x, y)
             }
             Some(clip) => {
-                self.rasters[&clip.raster].at(x - i64::from(clip.dx), y - i64::from(clip.dy))
+                let c =
+                    self.rasters[&clip.raster].at(x - i64::from(clip.dx), y - i64::from(clip.dy));
+                if self.fault == ClipFault::ClipCoveragePlusOne && c < 255 {
+                    c + 1
+                } else {
+                    c
+                }
             }
         }
     }
@@ -423,6 +431,29 @@ fn check_14_fails_a_compositor_that_drops_the_clip_offset() {
 #[test]
 fn check_14_fails_a_compositor_that_clips_instances_one_by_one() {
     assert_clip_check_fails(ClipFault::ClipPerInstance, &["R48", "R44"], &[]);
+}
+
+/// Whether check 14 against `fault` fails some case whose name starts
+/// with `prefix`.
+fn clip_check_fails_case(fault: ClipFault, prefix: &str) -> bool {
+    let (report, _) = clip_rules(fault);
+    report
+        .failures_of(Check::ClippedFrames)
+        .any(|f| f.case.starts_with(prefix))
+}
+
+#[test]
+fn check_14_seam_cases_fail_a_compositor_that_clips_instances_one_by_one() {
+    assert!(clip_check_fails_case(ClipFault::ClipPerInstance, "seam,"));
+}
+
+#[test]
+fn check_14_fails_a_compositor_whose_clip_coverage_is_off_by_one() {
+    assert_clip_check_fails(ClipFault::ClipCoveragePlusOne, &["R48"], &["R44", "P5"]);
+    assert!(clip_check_fails_case(
+        ClipFault::ClipCoveragePlusOne,
+        "clip coverage,"
+    ));
 }
 
 // ------------------------------- check 14 against renderers that keep stale clips

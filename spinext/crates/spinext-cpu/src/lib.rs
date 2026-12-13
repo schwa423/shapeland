@@ -21,7 +21,7 @@ use spinext_core::{
     TileSize, grow_damage, validate_frame, validate_prepared_fill, validate_render,
 };
 
-use crate::arith::div255;
+use crate::arith::{div255, group_factor_at};
 use crate::counters::{FrameCounts, RasterCounts, TileCounts};
 use crate::coverage::Row;
 
@@ -50,8 +50,8 @@ pub struct CpuRenderer {
     /// again.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
-    /// The pixels of compositing buffer (the background's and the open
-    /// groups') the last render allocated.
+    /// The pixels of compositing buffer (the background's and each
+    /// level's) the last render allocated.
     #[cfg(test)]
     buffer_pixels: usize,
 }
@@ -264,7 +264,9 @@ struct Level {
     /// The level's colour at every pixel of the box, indexed as
     /// [`Bounds::index`].
     buf: Vec<[u8; 4]>,
-    /// The group's factor f_g (R48); the root's is never read.
+    /// The group's factor f_g (R48). The root's must be
+    /// [`Factor::Uniform`], so that [`uniform_base`] stops there; its
+    /// value is never read.
     factor: Factor,
 }
 
@@ -348,9 +350,8 @@ fn render_frame(
     // Buffers and factor maps of closed groups, kept for the next level.
     let mut spare: Vec<Vec<[u8; 4]>> = Vec::new();
     let mut spare_factors: Vec<Vec<u8>> = Vec::new();
-    // The open groups, and for each whether it has a level.
-    let mut open: Vec<u32> = Vec::new();
-    let mut has_level: Vec<bool> = Vec::new();
+    // The open groups, each with whether it has a level.
+    let mut open: Vec<(u32, bool)> = Vec::new();
     // Instance k's chain C_k, and one row of R31's values; both reused.
     let mut c: Vec<u32> = Vec::new();
     let mut values: Vec<i64> = Vec::new();
@@ -360,10 +361,11 @@ fn render_frame(
         frame.chain_into(k.group, &mut c);
         // R40 step 2a: while the open groups are not a prefix of C_k,
         // close the innermost open group.
-        while !c.starts_with(&open) {
-            open.pop()
+        while !is_prefix(&open, &c) {
+            let (_, has_level) = open
+                .pop()
                 .expect("the empty list is a prefix of every chain");
-            if has_level.pop().expect("one flag per open group") {
+            if has_level {
                 let (buf, factor) = close_group(&mut levels, &written);
                 spare.push(buf);
                 if let Factor::PerPixel(f) = factor {
@@ -375,13 +377,15 @@ fn render_frame(
         // open the next group of C_k.
         while open.len() < c.len() {
             let g = c[open.len()];
-            open.push(g);
             let mut f = spare_factors.pop().unwrap_or_default();
             let factor = group_factor(rasters, frame, g, &b, &mut f, &mut values);
+            // `group_factor` moves the map into `Factor::PerPixel` with
+            // `mem::take`, leaving no capacity; a map with capacity was not
+            // used by the new level and stays spare.
             if f.capacity() > 0 {
                 spare_factors.push(f);
             }
-            has_level.push(factor.is_some());
+            open.push((g, factor.is_some()));
             if let Some(factor) = factor {
                 // Isolated at some pixel: push (0, 0, 0, 0).
                 let buf = match spare.pop() {
@@ -409,8 +413,8 @@ fn render_frame(
         );
     }
     // R40 step 3: close all open groups, innermost first.
-    while let Some(level) = has_level.pop() {
-        if level {
+    while let Some((_, has_level)) = open.pop() {
+        if has_level {
             close_group(&mut levels, &written);
         }
     }
@@ -431,6 +435,12 @@ fn render_frame(
         }
     }
     allocated
+}
+
+/// Whether the groups of `open`, in order, are the first groups of
+/// `chain`.
+fn is_prefix(open: &[(u32, bool)], chain: &[u32]) -> bool {
+    open.len() <= chain.len() && open.iter().zip(chain).all(|(&(g, _), &h)| g == h)
 }
 
 /// R48: group `g`'s factor f_g = div255(c_g·o_g) over the box `b`, or
@@ -479,7 +489,7 @@ fn group_factor(
             .zip(values.iter())
         {
             let c = coverage::coverage(v, raster.rule);
-            *f = div255(u32::from(c) * u32::from(o)) as u8;
+            *f = group_factor_at(c, o);
         }
     }
     if scratch.iter().all(|&f| f == 255) {
@@ -512,8 +522,17 @@ fn row_span(entries: &[coverage::Entry], dx: i64, lo: i64, hi: i64) -> Option<(i
 /// R40 step 4: closes the group of the top level at every written pixel.
 /// Pops the level; where the group is isolated, scales its colour t by
 /// f_g and composites the result onto the innermost remaining level
-/// isolated there, or the root's. Where it is passed through nothing
-/// happens. Returns the popped buffer and factor, for reuse.
+/// isolated there, or the root's. Returns the popped buffer and factor,
+/// for reuse.
+///
+/// Where f_g = 255 the group is passed through (R48): what R40 composited
+/// there went to an outer level, and the buffer there stays (0, 0, 0, 0)
+/// and is not composited. Passing through there is required, not an
+/// optimisation: isolating the group at those pixels would change bytes
+/// (SPEC example 9.7). Where
+/// f_g = 0 (outside a clip) the scaled colour is (0, 0, 0, 0), and
+/// source-over of it leaves dst unchanged (R39 with R4's
+/// div255(x·255) = x), so those pixels are skipped too.
 fn close_group(levels: &mut Vec<Level>, written: &[bool]) -> (Vec<[u8; 4]>, Factor) {
     let Level { buf: t, factor } = levels.pop().expect("an open group has a level");
     let base = uniform_base(levels);
@@ -521,14 +540,14 @@ fn close_group(levels: &mut Vec<Level>, written: &[bool]) -> (Vec<[u8; 4]>, Fact
         let dst = &mut levels[base].buf;
         for (p, (dst, &t)) in dst.iter_mut().zip(&t).enumerate() {
             let f = factor.at(p);
-            if written[p] && f < 255 {
+            if written[p] && f != 0 && f < 255 {
                 *dst = source_over(scale(t, f), *dst);
             }
         }
     } else {
         for (p, &t) in t.iter().enumerate() {
             let f = factor.at(p);
-            if written[p] && f < 255 {
+            if written[p] && f != 0 && f < 255 {
                 let l = receiving_level(levels, base, p);
                 let dst = &mut levels[l].buf[p];
                 *dst = source_over(scale(t, f), *dst);
@@ -851,6 +870,37 @@ mod tests {
     }
 
     #[test]
+    fn r48_unclosed_clip_row_covers_right_of_its_last_entry() {
+        // The one-edge raster of the test above as a group clip: R31 gives
+        // V = 64·Σcover right of the edge, so c_g is 255 out to the
+        // surface's right side and the clipped instance shows there.
+        let mut r = CpuRenderer::new();
+        let clip = r
+            .rasterize(&fill(vec![Segment::new(0, 32, 0, 0)], FillRule::NonZero))
+            .unwrap();
+        let a = r
+            .rasterize(&rect_fill(0, 0, 4 * 32, 32, FillRule::NonZero))
+            .unwrap();
+        let size = SurfaceSize::new(4, 1);
+        let mut frame = Frame::new(size, Color::TRANSPARENT);
+        frame.groups = vec![Group {
+            parent: 0,
+            opacity: 255,
+            clip: Some(GroupClip {
+                raster: clip,
+                dx: 0,
+                dy: 0,
+            }),
+        }];
+        let mut k = instance(a, Color::new(255, 0, 0, 255), 255, size);
+        k.group = 1;
+        frame.instances.push(k);
+        let mut target = Target::new(size);
+        r.render(&frame, TileSize::T4, &mut target).unwrap();
+        assert_eq!(&target.as_bytes()[12..16], &[255, 0, 0, 255]);
+    }
+
+    #[test]
     fn r38_r39_example_9_4() {
         let mut r = CpuRenderer::new();
         let a = r.rasterize(&whole_pixel()).unwrap();
@@ -1097,9 +1147,10 @@ mod tests {
 
     #[test]
     fn r40_nesting_to_depth_32() {
-        // A chain of 32 groups, each at opacity 255, holding one opaque
-        // instance in the innermost: every close is exact (R41), so F is
-        // the instance's colour. At opacity 254 each close changes it.
+        // A chain of 32 groups holding one opaque instance in the
+        // innermost. At opacity 255 every group is passed through (P6)
+        // and gets no level, so F is the instance's colour. At opacity
+        // 254 every group is isolated and each close changes it.
         let mut r = CpuRenderer::new();
         let a = r.rasterize(&whole_pixel()).unwrap();
         for (opacity, expected) in [
@@ -1251,7 +1302,7 @@ mod tests {
         let c = r.rasterize(&left_half()).unwrap();
         r.release(c).unwrap();
         let frame = clipped_frame(a, c);
-        let err = Err(Error::UnknownClipRaster {
+        let err = Err(Error::UnknownGroupClipRaster {
             group: 1,
             raster: c,
         });
@@ -1371,6 +1422,49 @@ mod tests {
             // Inside the damage the instances were composited: the pixel
             // is not the background.
             assert_ne!(target.pixel(5010, 3010), Color::WHITE, "{tile:?}");
+        }
+    }
+
+    #[test]
+    fn r48_clipped_group_covering_the_box_gets_no_buffer() {
+        // A group of opacity 255 clipped to the whole pixels 2..30 of a
+        // 32 × 32 surface. Where the damage box lies inside the clip the
+        // group is passed through at every pixel of the box (R48) and
+        // gets no level (R41): only the root's box is allocated. Damage
+        // across the clip's edge isolates the group there and allocates a
+        // second box.
+        let mut r = CpuRenderer::new();
+        let clip = r
+            .rasterize(&rect_fill(
+                2 * 32,
+                2 * 32,
+                30 * 32,
+                30 * 32,
+                FillRule::NonZero,
+            ))
+            .unwrap();
+        let a = r
+            .rasterize(&rect_fill(0, 0, 32 * 32, 32 * 32, FillRule::NonZero))
+            .unwrap();
+        let size = SurfaceSize::new(32, 32);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.groups = vec![Group {
+            parent: 0,
+            opacity: 255,
+            clip: Some(GroupClip {
+                raster: clip,
+                dx: 0,
+                dy: 0,
+            }),
+        }];
+        let mut k = instance(a, Color::new(0, 100, 200, 255), 255, size);
+        k.group = 1;
+        frame.instances.push(k);
+        for (damage, boxes) in [(Rect::new(8, 8, 16, 16), 1), (Rect::new(0, 0, 8, 8), 2)] {
+            frame.damage = vec![damage];
+            let mut target = Target::new(size);
+            r.render(&frame, TileSize::T4, &mut target).unwrap();
+            assert_eq!(r.buffer_pixels, boxes * 64, "damage {damage:?}");
         }
     }
 

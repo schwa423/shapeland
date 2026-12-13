@@ -314,7 +314,10 @@ fn damage(g: &mut Rng, size: SurfaceSize) -> Vec<Rect> {
 }
 
 /// Seeds per run: fewer in an unoptimized build, where `frame_counts` on
-/// some generated scenes takes a large fraction of a second.
+/// some generated scenes takes a large fraction of a second. Nearly all
+/// of that time is `counters::tile_map()` building tile maps over the
+/// whole extent of generated fills far larger than the surface, not the
+/// clip counting or the per-pixel count this test compares against.
 const SEEDS: u64 = if cfg!(debug_assertions) { 40 } else { 160 };
 
 #[test]

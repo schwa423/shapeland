@@ -42,15 +42,11 @@ use spinext_core::{
 use spinext_cpu::CpuRenderer;
 use spinext_testkit::corpus;
 use spinext_testkit::goldens;
-use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
+use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
 use spinext_testkit::scene::{FillId, SceneDesc, clip_fill, fill_bounds};
 
 /// Runs per measurement; the median is reported.
 const RUNS: usize = 9;
-
-/// The corner radius of the rounded windows, as in the clipped data set
-/// of `examples/measure.rs`.
-const WINDOW_RADIUS: u32 = 12;
 
 /// Corpus entries, in increasing order of prepared segments.
 const CORPUS: [&str; 5] = [
