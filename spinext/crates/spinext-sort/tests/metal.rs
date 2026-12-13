@@ -218,6 +218,16 @@ fn sort_indirect_reads_count_written_by_earlier_dispatch() {
 }
 
 #[test]
+fn sort_indirect_over_several_threadgroups_with_a_partial_last() {
+    run_in_child("indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn bound_kernels_match_cpu() {
+    run_in_child("bounds", KERNEL);
+}
+
+#[test]
 fn suite_passes_with_blocks_of_7() {
     run_in_child("suite_block_7", SUITE);
 }
@@ -236,6 +246,7 @@ mod gpu {
         MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder, MTLDevice,
         MTLLibrary, MTLSize,
     };
+    use spinext_sort::metal::bounds::{self, Bounds, Pattern};
     use spinext_sort::metal::{
         Buffer, CONTROL_BLOCK_GROUPS, CONTROL_CHUNK_GROUPS, CONTROL_WORDS, CommandQueue, Device,
         MTLCreateSystemDefaultDevice, MetalSorter, SCAN_CHUNK, SuiteSorter, commit_and_wait,
@@ -316,6 +327,8 @@ mod gpu {
             "sort_indirect_few_keys" => sort_indirect_few_keys(&gpu),
             "count_buffer_unchanged" => count_buffer_unchanged(&gpu),
             "count_from_earlier_dispatch" => count_from_earlier_dispatch(&gpu),
+            "indirect_partial_group" => indirect_partial_group(&gpu),
+            "bounds" => bounds_case(&gpu),
             "suite_block_7" => suite_case(&gpu, 7),
             "suite_block_1024" => suite_case(&gpu, 1024),
             other => panic!("unknown GPU case {other}"),
@@ -770,6 +783,176 @@ mod gpu {
                 check_indirect_result(&what, &keys, 0, result, &a_buffer, &b_buffer);
                 assert_eq!(read_words(&count_buffer, 8)[COUNT_WORD], STORED, "{what}");
             });
+        }
+    }
+
+    /// Indirect sorts whose blocks span more than one threadgroup of the
+    /// count and scatter dispatches, with a partial last threadgroup:
+    /// every block must be counted and scattered, so a setup kernel that
+    /// rounds a threadgroup count down fails here.
+    fn indirect_partial_group(gpu: &Gpu) {
+        let block_size = 4;
+        let probe = MetalSorter::new(&gpu.device, block_size, 1).expect("a sorter");
+        let width = probe.group_width();
+        // Two whole threadgroups of blocks and part of a third, with a
+        // partial last block.
+        let blocks = 2 * width + width / 3 + 1;
+        let max_count = blocks * block_size;
+        let sorter = MetalSorter::new(&gpu.device, block_size, max_count).expect("a sorter");
+        for (read, lo) in [
+            (max_count - 1, 0),
+            (max_count - block_size + 1, 28),
+            ((width + 5) * block_size - 2, 8),
+        ] {
+            let read = u32::try_from(read).unwrap();
+            let count_blocks = (read as usize).div_ceil(block_size);
+            assert!(
+                count_blocks > width && !count_blocks.is_multiple_of(width),
+                "{count_blocks} blocks with groups of {width}"
+            );
+            autoreleasepool(|_| {
+                let what = format!(
+                    "{count_blocks} blocks of {block_size} keys, groups of {width}, read {read}, lo {lo}"
+                );
+                let seed = 0x7061_7274 ^ ((read as u64) << 8) ^ lo as u64;
+                let keys = indirect_keys(max_count, read, lo, seed);
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let count_buffer = shared_buffer(&gpu.device, &count_words(read));
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = sorter
+                    .sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        max_count,
+                        lo,
+                    )
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                check_indirect_result(&what, &keys, lo, result, &a_buffer, &b_buffer);
+            });
+        }
+    }
+
+    /// Each bound kernel against the CPU's expectation, whole output
+    /// buffer, guard keys after the count included, at counts of one
+    /// key, part of a threadgroup, several threadgroups with partial
+    /// blocks, partial streams and a whole number of everything.
+    fn bounds_case(gpu: &Gpu) {
+        let bounds = Bounds::new(&gpu.device).expect("the bound kernels");
+        for (c, count) in [1usize, 3, 255, 1000, 4097, 70_001, 1 << 16]
+            .into_iter()
+            .enumerate()
+        {
+            let src = random_keys(count + GUARDS, 0x626f_756e ^ c as u64);
+            let src_buffer = shared_buffer(&gpu.device, &src);
+            autoreleasepool(|_| {
+                let out_len = bounds.read_out_len(count) + GUARDS;
+                let out = random_keys(out_len, !(c as u64));
+                let out_buffer = shared_buffer(&gpu.device, &out);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                bounds.encode_read(&command_buffer, &src_buffer, count, &out_buffer);
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("read, count {count}: {e}");
+                }
+                let mut expected = bounds::read_expected(&src[..count], bounds.simd_width());
+                expected.extend_from_slice(&out[expected.len()..]);
+                let mut actual = vec![0u64; out_len];
+                // SAFETY: made by `shared_buffer`; its command buffer completed.
+                unsafe { read_shared(&out_buffer, &mut actual) };
+                assert_eq!(actual, expected, "read, count {count}");
+            });
+            let mut kinds: Vec<(String, Option<(usize, Pattern)>)> =
+                vec![("copy".to_owned(), None)];
+            for block_size in [1, 7, 256, 1024] {
+                kinds.push((
+                    format!("copy_blocked {block_size}"),
+                    Some((block_size, Pattern::Identity)),
+                ));
+            }
+            for block_size in [1, 256, 1024] {
+                for pattern in Pattern::ALL {
+                    kinds.push((
+                        format!("scatter {} {block_size}", pattern.name()),
+                        Some((block_size, pattern)),
+                    ));
+                }
+            }
+            for (k, (name, kind)) in kinds.into_iter().enumerate() {
+                autoreleasepool(|_| {
+                    let dst =
+                        random_keys(count + GUARDS, 0x0064_7374 ^ ((c as u64) << 8) ^ k as u64);
+                    let dst_buffer = shared_buffer(&gpu.device, &dst);
+                    let mut expected = dst.clone();
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    match kind {
+                        None => {
+                            expected[..count].copy_from_slice(&src[..count]);
+                            bounds.encode_copy(&command_buffer, &src_buffer, &dst_buffer, count);
+                        }
+                        Some((block_size, _)) if name.starts_with("copy_blocked") => {
+                            expected[..count].copy_from_slice(&src[..count]);
+                            bounds.encode_copy_blocked(
+                                &command_buffer,
+                                &src_buffer,
+                                &dst_buffer,
+                                count,
+                                block_size,
+                            );
+                        }
+                        Some((block_size, pattern)) => {
+                            let mut seen = vec![false; count];
+                            for (i, &key) in src[..count].iter().enumerate() {
+                                let d = bounds::destination(i, count, block_size, pattern);
+                                assert!(!seen[d], "{name}, count {count}: {d} twice");
+                                seen[d] = true;
+                                expected[d] = key;
+                            }
+                            bounds.encode_scatter(
+                                &command_buffer,
+                                &src_buffer,
+                                &dst_buffer,
+                                count,
+                                block_size,
+                                pattern,
+                            );
+                        }
+                    }
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{name}, count {count}: {e}");
+                    }
+                    let mut actual = vec![0u64; dst.len()];
+                    // SAFETY: made by `shared_buffer`; its command buffer
+                    // completed.
+                    unsafe { read_shared(&dst_buffer, &mut actual) };
+                    if let Some(i) = (0..actual.len()).find(|&i| actual[i] != expected[i]) {
+                        panic!(
+                            "{name}, count {count}: entry {i} is {:#x}, expected {:#x}",
+                            actual[i], expected[i]
+                        );
+                    }
+                    if let Some((block_size, pattern)) = kind {
+                        let moves = match pattern {
+                            Pattern::Identity => false,
+                            Pattern::Shuffled => block_size >= 256 && count >= block_size,
+                            Pattern::Streams => count >= 2 * bounds::STREAMS,
+                        };
+                        if moves && !name.starts_with("copy_blocked") {
+                            assert!(
+                                (0..count).any(|i| bounds::destination(
+                                    i, count, block_size, pattern
+                                ) != i),
+                                "{name}, count {count}: the pattern moves no key"
+                            );
+                        }
+                    }
+                });
+            }
         }
     }
 }

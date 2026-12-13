@@ -42,6 +42,8 @@ use objc2_metal::{
 
 pub use objc2_metal::MTLCreateSystemDefaultDevice;
 
+pub mod bounds;
+
 /// A Metal device.
 pub type Device = ProtocolObject<dyn MTLDevice>;
 /// A Metal buffer.
@@ -529,16 +531,7 @@ impl MetalSorter {
     }
 
     fn encoder(&self, command_buffer: &CommandBuffer) -> Retained<Encoder> {
-        // Buffers are bound without being retained by the encoder (see
-        // `set_buffer`); a command buffer that retains them keeps them
-        // alive until it completes.
-        assert!(
-            command_buffer.retainedReferences(),
-            "the command buffer must retain the objects it uses"
-        );
-        command_buffer
-            .computeCommandEncoder()
-            .expect("a compute encoder: the command buffer may already have one open")
+        compute_encoder(command_buffer)
     }
 
     /// The sizes for a count known on the CPU, at most the maximum.
@@ -755,6 +748,21 @@ impl MetalSorter {
     }
 }
 
+/// A compute encoder on `command_buffer`, which must retain the objects
+/// it uses.
+fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<Encoder> {
+    // Buffers are bound without being retained by the encoder (see
+    // `set_buffer`); a command buffer that retains them keeps them
+    // alive until it completes.
+    assert!(
+        command_buffer.retainedReferences(),
+        "the command buffer must retain the objects it uses"
+    );
+    command_buffer
+        .computeCommandEncoder()
+        .expect("a compute encoder: the command buffer may already have one open")
+}
+
 /// A value the sorter has checked to be below 2^32: a count, a block
 /// size or a block count, each at most [`crate::MAX_COUNT`] or checked
 /// at creation.
@@ -857,6 +865,46 @@ pub unsafe fn read_shared<T: Word>(buffer: &Buffer, words: &mut [T]) {
     // every bit pattern is a valid u8, u32 or u64, and `words` is a distinct
     // Rust slice.
     unsafe { core::ptr::copy_nonoverlapping(contents, words.as_mut_ptr(), words.len()) };
+}
+
+/// Copies `words` into the start of a buffer of shared storage.
+///
+/// # Safety
+///
+/// `buffer` has shared storage, and no GPU work that reads or writes it
+/// is pending: every command buffer that uses it has completed.
+///
+/// # Panics
+///
+/// If the buffer is shorter than `words`.
+pub unsafe fn write_shared<T: Word>(buffer: &Buffer, words: &[T]) {
+    assert!(buffer.length() >= size_of_val(words), "buffer too short");
+    if words.is_empty() {
+        return;
+    }
+    let contents = buffer.contents().as_ptr().cast::<T>();
+    assert!(contents.is_aligned(), "buffer contents not aligned");
+    // SAFETY: the buffer holds at least `size_of_val(words)` bytes at
+    // `contents` (checked above), aligned (checked above), writable by the
+    // CPU and used by no pending GPU work (the caller's contract), and no
+    // Rust reference covers them; `words` is a distinct Rust slice.
+    unsafe { core::ptr::copy_nonoverlapping(words.as_ptr(), contents, words.len()) };
+}
+
+/// The GPU time of a completed command buffer, in seconds: its
+/// `GPUEndTime` less its `GPUStartTime`, both host times the driver
+/// records.
+///
+/// # Panics
+///
+/// If the command buffer has not completed.
+pub fn gpu_seconds(command_buffer: &CommandBuffer) -> f64 {
+    assert_eq!(
+        command_buffer.status(),
+        MTLCommandBufferStatus::Completed,
+        "GPU time of a command buffer that has not completed"
+    );
+    command_buffer.GPUEndTime() - command_buffer.GPUStartTime()
 }
 
 /// Commits `command_buffer`, waits for it, and returns the error's text
