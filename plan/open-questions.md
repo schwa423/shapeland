@@ -196,7 +196,7 @@ section.
   up accuracy knowingly: each blend rounds, so integer source-over is
   not associative and a group buffer can change a byte by a level
   (the reason design/005's option C needed care), and nothing is
-  blended in linear light. Candidates, cheapest first: (A) keep it;
+  blended in linear light (the colour space question is OQ-29). Candidates, cheapest first: (A) keep it;
   (B) stay exact but widen the intermediates (for example 16 bits per
   channel, rounded to 8 once at the end), which removes most rounding
   and costs twice the per-tile stack memory on the GPU; (C) as (B) in
@@ -211,6 +211,26 @@ section.
   element type a parameter so (B) stays cheap. Status: **Open** — to
   revisit after S4, when the three implementations can be compared on
   real scenes.
+- **OQ-29 — Which colour space Spinext blends in.** Separate from
+  OQ-28's rounding, and the larger departure from physically correct
+  output: SPEC section 6 blends sRGB-encoded values directly, with no
+  conversion to linear light. That is what resvg does (so the corpus
+  comparison depends on it) and what most 2D toolkits do; blending in
+  linear light is the physically correct mix and gives visibly
+  different results for translucent content, antialiased edges and
+  gradients. Flatland has met this: Josh's recollection (2026-12-13,
+  unverified) is that Flatland blends the correct way and that Android
+  content expects the other. So the choice is partly a compatibility
+  one, per client or per content type, not only a quality one.
+  Candidates: (A) sRGB-encoded blending everywhere, as now; (B) linear
+  light everywhere; (C) a property of the frame or of a group, so
+  content that expects either can be composited as it expects. (B) and
+  (C) need more than 8 bits per channel in the intermediates to avoid
+  banding, which ties this to OQ-28's widening; coverage antialiasing
+  also changes appearance with the space. Things to establish first:
+  what Flatland and Escher do today and why, and what Android,
+  Chromium and Flutter content assume. Status: **Open** — to revisit
+  with OQ-28 after S4; not part of design/003.
 
 ## Future directions
 
