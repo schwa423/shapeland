@@ -17,18 +17,31 @@
 //!   groups nested to random depth, and repeated fills.
 //! - [`sequence`]: a scene and steps that change it ([`StepKind`]), each
 //!   with damage covering everything it changed.
+//!
+//! [`Options::clips`], off by default, gives some groups a clip (R13,
+//! R48); [`scene_with`] and [`sequence_with`] take the options. With it
+//! off they give exactly what [`scene`] and [`sequence`] give. A
+//! [`FrameDesc`] holds core [`Group`]s, whose clip names a raster, so in a
+//! scene description a group clip's `raster` holds the number of the
+//! fill it names: `RasterId(fill.0)` ([`clip_fill`]). [`to_frame`]
+//! substitutes rasters for instances and clips alike, and
+//! [`scene_fills`] lists the fills either uses; `SceneDesc::to_frame`
+//! and `FrameDesc::used_fills` see instances only, so a scene with clips
+//! goes through these two instead.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
 use spinext_core::{
-    Color, Fill, FillRule, Group, Path, PathCommand, Point, Rect, SurfaceSize, Transform,
+    Color, Fill, FillRule, Frame, Group, GroupClip, Path, PathCommand, Point, RasterId, Rect,
+    SurfaceSize, Transform,
 };
 
 use crate::rng::Rng;
 use crate::scene::{
-    FillId, FrameDesc, InstanceDesc, SceneDesc, fill_bounds, instance_bounds, intersect, map_points,
+    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, fill_bounds, instance_bounds, intersect,
+    map_points,
 };
 
 /// The deepest group nesting R7 allows.
@@ -539,13 +552,163 @@ fn instance(rng: &mut Rng, size: SurfaceSize, fill: FillId, group: u32) -> Insta
     }
 }
 
+/// Settings for [`scene_with`] and [`sequence_with`]. The default is
+/// what [`scene`] and [`sequence`] use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Options {
+    /// Give some groups a clip (R13, R48). Off by default. When on,
+    /// scenes have clipped groups at opacity 255 and below, clipped groups
+    /// nested in clipped groups, clips whose raster an instance also uses,
+    /// clips with whole-pixel offsets that put them partly or wholly off
+    /// the surface, and clipped groups with no instance; sequences also
+    /// take the steps of [`StepKind::CLIPS`].
+    pub clips: bool,
+}
+
+/// What [`frame_with`] needs to give groups clips.
+struct ClipChoices<'a> {
+    options: Options,
+    /// Fills made for clips alone.
+    clip_fills: &'a [FillId],
+    /// A rectangle over most of the surface, the first instance of each
+    /// window ([`add_window`]).
+    backdrop: Option<FillId>,
+}
+
+/// The fill a group clip names in a scene description: the clip's
+/// `raster` holds the fill's number. `None` for a group without a clip.
+pub fn clip_fill(group: &Group) -> Option<FillId> {
+    group.clip.map(|c| FillId(c.raster.0))
+}
+
+/// The clip of a scene description that names `fill` at offset (dx, dy).
+pub fn clip_of(fill: FillId, dx: i32, dy: i32) -> GroupClip {
+    GroupClip {
+        raster: RasterId(fill.0),
+        dx,
+        dy,
+    }
+}
+
+/// The fills that the frame's instances and group clips name, without
+/// repeats.
+pub fn scene_fills(frame: &FrameDesc) -> BTreeSet<FillId> {
+    let mut used = frame.used_fills();
+    used.extend(frame.groups.iter().filter_map(clip_fill));
+    used
+}
+
+/// The frame of `scene` with each fill, of an instance or of a group
+/// clip, replaced by its raster from `rasters`. Fails with the first fill
+/// id `rasters` lacks: instances first, in z-order, then clips, in group
+/// order.
+pub fn to_frame(scene: &SceneDesc, rasters: &BTreeMap<FillId, RasterId>) -> Result<Frame, FillId> {
+    let mut frame = scene.to_frame(rasters)?;
+    for g in &mut frame.groups {
+        if let Some(clip) = &mut g.clip {
+            let fill = FillId(clip.raster.0);
+            clip.raster = *rasters.get(&fill).ok_or(fill)?;
+        }
+    }
+    Ok(frame)
+}
+
+/// A rectangle that contains every pixel, for [`bounds_at`] when nothing
+/// clips.
+const EVERYWHERE: Rect = Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+
+/// The conservative bounds of group `g`'s clip in surface pixels: the
+/// clip fill's [`fill_bounds`] moved by the clip's offset. Outside it the
+/// clip coverage is 0 (R48). `None` for a group without a clip, whose
+/// clip coverage is 255 everywhere; empty for a clip fill with no points.
+pub fn clip_bounds(scene: &SceneDesc, g: u32) -> Option<Rect> {
+    let group = &scene.frame.groups[g as usize - 1];
+    let clip = group.clip?;
+    let fill = &scene.fills[&FillId(clip.raster.0)];
+    Some(bounds_at(fill_bounds(fill), clip.dx, clip.dy, EVERYWHERE))
+}
+
+/// A clip offset: often none, sometimes a few pixels, sometimes far
+/// enough to put the clip partly off the surface, and sometimes past R7's
+/// limit on fill coordinates (30000 pixels), which puts it wholly off.
+fn clip_offset(rng: &mut Rng, size: SurfaceSize) -> (i32, i32) {
+    let (w, h) = (i64::from(size.width), i64::from(size.height));
+    match rng.below(8) {
+        0..=2 => (0, 0),
+        3 | 4 => (rng.range(-4, 4) as i32, rng.range(-4, 4) as i32),
+        5 | 6 => (rng.range(-w, w) as i32, rng.range(-h, h) as i32),
+        _ => {
+            let far = pick(rng, &[-70_000, 70_000]);
+            if one_in(rng, 2) {
+                (far, rng.range(-h, h) as i32)
+            } else {
+                (rng.range(-w, w) as i32, far)
+            }
+        }
+    }
+}
+
+/// A clip for a new group, or none: half of the groups get one. Its fill
+/// is one of the frame's instance fills (so that a clip raster is also an
+/// instance's) or one made for clips.
+fn group_clip(
+    rng: &mut Rng,
+    size: SurfaceSize,
+    fills: &[FillId],
+    clip_fills: &[FillId],
+) -> Option<GroupClip> {
+    if one_in(rng, 2) {
+        return None;
+    }
+    Some(forced_clip(rng, size, fills, clip_fills))
+}
+
+/// A clip, from one of `fills` or `clip_fills` (not both empty).
+fn forced_clip(
+    rng: &mut Rng,
+    size: SurfaceSize,
+    fills: &[FillId],
+    clip_fills: &[FillId],
+) -> GroupClip {
+    let fill = if clip_fills.is_empty() || (!fills.is_empty() && one_in(rng, 3)) {
+        pick(rng, fills)
+    } else {
+        pick(rng, clip_fills)
+    };
+    let (dx, dy) = clip_offset(rng, size);
+    clip_of(fill, dx, dy)
+}
+
+/// A new group under `parent`: its opacity, then, with clips on, its clip.
+fn new_group(
+    rng: &mut Rng,
+    size: SurfaceSize,
+    fills: &[FillId],
+    choices: &ClipChoices<'_>,
+    parent: u32,
+) -> Group {
+    let opacity = opacity(rng);
+    let clip = if choices.options.clips {
+        group_clip(rng, size, fills, choices.clip_fills)
+    } else {
+        None
+    };
+    Group {
+        parent,
+        opacity,
+        clip,
+    }
+}
+
 /// Adds the contents of group `parent` (at nesting depth `depth`) in
 /// z-order: instances and subgroups, each subgroup's contents right after
-/// it is opened, so every group's instances are consecutive (R15).
+/// it is opened, so every group's instances are consecutive (R15). With
+/// clips on, some subgroups are clipped groups left empty.
 fn group_contents(
     rng: &mut Rng,
     frame: &mut FrameDesc,
     fills: &[FillId],
+    choices: &ClipChoices<'_>,
     parent: u32,
     depth: usize,
     budget: &mut usize,
@@ -555,13 +718,16 @@ fn group_contents(
             return;
         }
         if depth < MAX_DEPTH && one_in(rng, 3) {
-            frame.groups.push(Group {
-                parent,
-                opacity: opacity(rng),
-                clip: None,
-            });
+            let group = new_group(rng, frame.size, fills, choices, parent);
+            frame.groups.push(group);
             let g = frame.groups.len() as u32;
-            group_contents(rng, frame, fills, g, depth + 1, budget);
+            if choices.options.clips && one_in(rng, 6) {
+                // A clipped group with no instance.
+                let clip = forced_clip(rng, frame.size, fills, choices.clip_fills);
+                frame.groups[g as usize - 1].clip = Some(clip);
+                continue;
+            }
+            group_contents(rng, frame, fills, choices, g, depth + 1, budget);
         } else {
             let f = pick(rng, fills);
             frame.instances.push(instance(rng, frame.size, f, parent));
@@ -575,6 +741,24 @@ fn group_contents(
 /// random depth; sometimes a chain of groups 32 deep (R7's limit). Damage
 /// is the whole surface.
 pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
+    let choices = ClipChoices {
+        options: Options::default(),
+        clip_fills: &[],
+        backdrop: None,
+    };
+    frame_with(rng, size, fills, &choices)
+}
+
+/// [`frame`] with clip choices. With clips on, half of the groups get a
+/// clip ([`clip_fill`]) naming one of `fills` or of the fills made for
+/// clips alone, and one or two windows ([`add_window`]) follow the rest;
+/// with clips off the frame is [`frame`]'s.
+fn frame_with(
+    rng: &mut Rng,
+    size: SurfaceSize,
+    fills: &[FillId],
+    choices: &ClipChoices<'_>,
+) -> FrameDesc {
     let mut frame = FrameDesc::new(size, color(rng));
     let mut budget = rng.range(1, 12) as usize;
     while budget > 0 {
@@ -583,11 +767,8 @@ pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
             let depth = rng.range(2, MAX_DEPTH as i64) as usize;
             let mut parent = 0;
             for _ in 0..depth {
-                frame.groups.push(Group {
-                    parent,
-                    opacity: opacity(rng),
-                    clip: None,
-                });
+                let group = new_group(rng, size, fills, choices, parent);
+                frame.groups.push(group);
                 parent = frame.groups.len() as u32;
             }
             for _ in 0..rng.range(1, 2) {
@@ -597,7 +778,7 @@ pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
             }
         } else {
             let before = budget;
-            group_contents(rng, &mut frame, fills, 0, 0, &mut budget);
+            group_contents(rng, &mut frame, fills, choices, 0, 0, &mut budget);
             if budget == before {
                 let f = pick(rng, fills);
                 frame.instances.push(instance(rng, size, f, 0));
@@ -613,27 +794,247 @@ pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
         copy.dy = offset(rng, size.height);
         frame.instances.insert(k + 1, copy);
     }
+    if choices.options.clips {
+        for _ in 0..rng.range(1, 2) {
+            add_window(rng, &mut frame, fills, choices);
+        }
+    }
     frame
+}
+
+/// An instance of a window: near its place, over the whole surface, and
+/// visible: opacity and colour alpha above 0.
+fn window_instance(rng: &mut Rng, size: SurfaceSize, fill: FillId, group: u32) -> InstanceDesc {
+    let mut inst = instance(rng, size, fill, group);
+    inst.dx = rng.range(-4, 4) as i32;
+    inst.dy = rng.range(-4, 4) as i32;
+    inst.clip = Rect::of_surface(size);
+    inst.opacity = inst.opacity.max(1);
+    if inst.color.a == 0 {
+        inst.color = Color::new(40, 90, 160, 255);
+    }
+    inst
+}
+
+/// Appends a window at the root, as a scene layer would draw a view with
+/// rounded corners: a clipped group, of opacity 255 or below, whose first
+/// instance is the backdrop and the rest of `fills`, placed near their
+/// own grid; sometimes a clipped group nested in it, and sometimes a
+/// translucent group without a clip.
+fn add_window(rng: &mut Rng, frame: &mut FrameDesc, fills: &[FillId], choices: &ClipChoices<'_>) {
+    let size = frame.size;
+    let backdrop = choices.backdrop.unwrap_or(fills[0]);
+    let opacity = if one_in(rng, 2) { 255 } else { opacity(rng) };
+    let clip = forced_clip(rng, size, &[], choices.clip_fills);
+    // Windows stay on the surface, so that their clips have edges there.
+    let clip = clip_of(
+        FillId(clip.raster.0),
+        rng.range(-3, 3) as i32,
+        rng.range(-3, 3) as i32,
+    );
+    frame.groups.push(Group {
+        parent: 0,
+        opacity,
+        clip: Some(clip),
+    });
+    let g = frame.groups.len() as u32;
+    let mut bg = window_instance(rng, size, backdrop, g);
+    (bg.dx, bg.dy) = (0, 0);
+    frame.instances.push(bg);
+    for _ in 0..rng.range(1, 3) {
+        let f = pick(rng, fills);
+        frame.instances.push(window_instance(rng, size, f, g));
+    }
+    match rng.below(3) {
+        0 => {
+            // A clipped group nested in the window.
+            let clip = forced_clip(rng, size, fills, choices.clip_fills);
+            let o = opacity_of_nested(rng);
+            frame.groups.push(Group {
+                parent: g,
+                opacity: o,
+                clip: Some(clip),
+            });
+            let inner = frame.groups.len() as u32;
+            for _ in 0..rng.range(1, 2) {
+                let f = pick(rng, fills);
+                frame.instances.push(window_instance(rng, size, f, inner));
+            }
+        }
+        1 => {
+            // A translucent group without a clip in the window.
+            frame.groups.push(Group {
+                parent: g,
+                opacity: rng.range(1, 254) as u8,
+                clip: None,
+            });
+            let inner = frame.groups.len() as u32;
+            let f = pick(rng, fills);
+            frame.instances.push(window_instance(rng, size, f, inner));
+        }
+        _ => {}
+    }
+    if one_in(rng, 2) {
+        let f = pick(rng, fills);
+        frame.instances.push(window_instance(rng, size, f, g));
+    }
+}
+
+/// The opacity of a group nested in a window: 255 half of the time.
+fn opacity_of_nested(rng: &mut Rng) -> u8 {
+    if one_in(rng, 2) {
+        255
+    } else {
+        rng.range(1, 254) as u8
+    }
+}
+
+/// A rectangle with rounded corners (cubic arcs), as a window's clip
+/// would be: anywhere from wholly inside the surface to past its edges,
+/// with corners on whole pixels or not, and radius from 0 to half its
+/// shorter side.
+fn rounded_rect(rng: &mut Rng, size: SurfaceSize) -> Fill {
+    let (w, h) = (f64::from(size.width), f64::from(size.height));
+    let snap = one_in(rng, 2);
+    let mut v = |lo: f64, hi: f64| {
+        let x = rng.uniform(lo, hi);
+        if snap { x.round() } else { x }
+    };
+    let (x0, y0) = (v(-w / 4.0, w * 0.6), v(-h / 4.0, h * 0.6));
+    let (x1, y1) = (x0 + v(2.0, w), y0 + v(2.0, h));
+    let r = rng.uniform(0.0, 0.5) * (x1 - x0).min(y1 - y0);
+    // The cubic that approximates a quarter circle puts its control
+    // points this fraction of the radius from the corner's ends.
+    let k = r * (1.0 - 0.552_284_749_8);
+    let mut path = Path::new();
+    path.move_to(x0 + r, y0)
+        .line_to(x1 - r, y0)
+        .cubic_to(
+            Point::new(x1 - k, y0),
+            Point::new(x1, y0 + k),
+            Point::new(x1, y0 + r),
+        )
+        .line_to(x1, y1 - r)
+        .cubic_to(
+            Point::new(x1, y1 - k),
+            Point::new(x1 - k, y1),
+            Point::new(x1 - r, y1),
+        )
+        .line_to(x0 + r, y1)
+        .cubic_to(
+            Point::new(x0 + k, y1),
+            Point::new(x0, y1 - k),
+            Point::new(x0, y1 - r),
+        )
+        .line_to(x0, y0 + r)
+        .cubic_to(
+            Point::new(x0, y0 + k),
+            Point::new(x0 + k, y0),
+            Point::new(x0 + r, y0),
+        )
+        .close();
+    Fill {
+        path,
+        rule: if one_in(rng, 2) {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        },
+        transform: Transform::IDENTITY,
+    }
+}
+
+/// A rectangle on whole pixels, so that its coverage is 0 or 255 at
+/// every pixel (R35), as P5 assumes.
+fn whole_pixel_rect(rng: &mut Rng, size: SurfaceSize) -> Fill {
+    let (w, h) = (i64::from(size.width), i64::from(size.height));
+    let (x0, y0) = (rng.range(-4, w), rng.range(-4, h));
+    let (x1, y1) = (x0 + rng.range(1, w), y0 + rng.range(1, h));
+    let mut path = Path::new();
+    path.move_to(x0 as f64, y0 as f64)
+        .line_to(x1 as f64, y0 as f64)
+        .line_to(x1 as f64, y1 as f64)
+        .line_to(x0 as f64, y1 as f64)
+        .close();
+    Fill {
+        path,
+        rule: FillRule::NonZero,
+        transform: Transform::IDENTITY,
+    }
+}
+
+/// A rectangle from a little outside the surface to a little inside its
+/// far edges, with edges off the pixel grid: a window's background.
+fn backdrop_rect(rng: &mut Rng, size: SurfaceSize) -> Fill {
+    let (w, h) = (f64::from(size.width), f64::from(size.height));
+    let (x0, y0) = (rng.uniform(-3.0, 2.0), rng.uniform(-3.0, 2.0));
+    let (x1, y1) = (w - rng.uniform(-3.0, 2.0), h - rng.uniform(-3.0, 2.0));
+    let mut path = Path::new();
+    path.move_to(x0, y0)
+        .line_to(x1, y0)
+        .line_to(x1, y1)
+        .line_to(x0, y1)
+        .close();
+    Fill {
+        path,
+        rule: FillRule::NonZero,
+        transform: Transform::IDENTITY,
+    }
+}
+
+/// A fill made for a clip: a rounded rectangle, a whole-pixel rectangle
+/// or any fill [`fill`] makes.
+fn clip_shape(rng: &mut Rng, size: SurfaceSize) -> Fill {
+    match rng.below(4) {
+        0 | 1 => rounded_rect(rng, size),
+        2 => whole_pixel_rect(rng, size),
+        _ => fill(rng, size),
+    }
 }
 
 /// A random scene from `seed`: one to eight fills and a [`frame`] over
 /// them. Fills no instance names are left out.
 pub fn scene(seed: u64, size: SurfaceSize) -> SceneDesc {
+    scene_with(seed, size, Options::default())
+}
+
+/// [`scene`] with `options`. With clips on, one to three fills made for
+/// clips and a backdrop for windows follow the instance fills, and half
+/// of the groups get a clip, as [`Options::clips`] describes; fills that
+/// no instance or clip names are left out.
+pub fn scene_with(seed: u64, size: SurfaceSize, options: Options) -> SceneDesc {
     let mut rng = Rng::new(seed);
     let n = rng.range(1, 8) as usize;
-    let fills: BTreeMap<FillId, Arc<Fill>> = (0..n)
+    let mut fills: BTreeMap<FillId, Arc<Fill>> = (0..n)
         .map(|i| (FillId(i as u32), Arc::new(fill(&mut rng, size))))
         .collect();
     let ids: Vec<FillId> = fills.keys().copied().collect();
-    let frame = frame(&mut rng, size, &ids);
+    let mut clip_ids = Vec::new();
+    let mut backdrop = None;
+    if options.clips {
+        for i in 0..rng.range(1, 3) as usize {
+            let id = FillId((n + i) as u32);
+            fills.insert(id, Arc::new(clip_shape(&mut rng, size)));
+            clip_ids.push(id);
+        }
+        let id = FillId((n + clip_ids.len()) as u32);
+        fills.insert(id, Arc::new(backdrop_rect(&mut rng, size)));
+        backdrop = Some(id);
+    }
+    let choices = ClipChoices {
+        options,
+        clip_fills: &clip_ids,
+        backdrop,
+    };
+    let frame = frame_with(&mut rng, size, &ids, &choices);
     let mut scene = SceneDesc { fills, frame };
     prune(&mut scene);
     scene
 }
 
-/// Removes fills that no instance names.
+/// Removes fills that no instance or group clip names.
 fn prune(scene: &mut SceneDesc) {
-    let used = scene.frame.used_fills();
+    let used = scene_fills(&scene.frame);
     scene.fills.retain(|id, _| used.contains(id));
 }
 
@@ -666,10 +1067,22 @@ pub enum StepKind {
     ResizeClip,
     /// Changes nothing.
     Nothing,
+    /// Gives a group without a clip a clip ([`Options::clips`] only).
+    ClipAdd,
+    /// Removes a group's clip ([`Options::clips`] only).
+    ClipRemove,
+    /// Moves a group's clip by whole pixels: in x, in y or both; the same
+    /// fill ([`Options::clips`] only).
+    ClipMove,
+    /// Gives a group's clip a fill under a new id, so that its raster is
+    /// released and another made: the same content, the content moved by
+    /// a fraction of a pixel, or a new shape ([`Options::clips`] only).
+    ClipReplace,
 }
 
 impl StepKind {
-    /// Every kind.
+    /// Every kind that changes no group clip: the kinds of a sequence
+    /// without clips. [`StepKind::CLIPS`] lists the others.
     pub const ALL: [Self; 11] = [
         Self::MoveWhole,
         Self::MoveFraction,
@@ -682,6 +1095,15 @@ impl StepKind {
         Self::ReplaceFill,
         Self::ResizeClip,
         Self::Nothing,
+    ];
+
+    /// The kinds that change group clips, taken only with
+    /// [`Options::clips`].
+    pub const CLIPS: [Self; 4] = [
+        Self::ClipAdd,
+        Self::ClipRemove,
+        Self::ClipMove,
+        Self::ClipReplace,
     ];
 }
 
@@ -775,10 +1197,35 @@ fn translated_fill(fill: &Fill, fx: f64, fy: f64) -> Fill {
     }
 }
 
-/// The step kinds that can apply to `scene`.
-fn applicable(scene: &SceneDesc) -> Vec<StepKind> {
+/// The groups of `scene`, numbered from 1, with or without a clip.
+fn groups_where(scene: &SceneDesc, clipped: bool) -> Vec<u32> {
+    (1..=scene.frame.groups.len() as u32)
+        .filter(|&g| scene.frame.groups[g as usize - 1].clip.is_some() == clipped)
+        .collect()
+}
+
+/// A clipped group for a clip step to change: one with an instance on
+/// the surface where there is one, so that most clip steps change pixels.
+fn clipped_group(rng: &mut Rng, scene: &SceneDesc) -> u32 {
+    let clipped = groups_where(scene, true);
+    let surface = Rect::of_surface(scene.frame.size);
+    let shown: Vec<u32> = clipped
+        .iter()
+        .copied()
+        .filter(|&g| {
+            members(&scene.frame, g)
+                .into_iter()
+                .any(|k| !intersect(scene.instance_bounds(k), surface).is_empty())
+        })
+        .collect();
+    pick(rng, if shown.is_empty() { &clipped } else { &shown })
+}
+
+/// The step kinds that can apply to `scene`: those of [`StepKind::ALL`],
+/// then, with clips on, those of [`StepKind::CLIPS`].
+fn applicable(scene: &SceneDesc, options: Options) -> Vec<StepKind> {
     let has_instances = !scene.frame.instances.is_empty();
-    StepKind::ALL
+    let mut kinds: Vec<StepKind> = StepKind::ALL
         .into_iter()
         .filter(|kind| match kind {
             StepKind::Add => scene.frame.instances.len() < MAX_SEQUENCE_INSTANCES,
@@ -786,12 +1233,40 @@ fn applicable(scene: &SceneDesc) -> Vec<StepKind> {
             StepKind::Nothing => true,
             _ => has_instances,
         })
-        .collect()
+        .collect();
+    if options.clips {
+        let unclipped = !groups_where(scene, false).is_empty();
+        let clipped = !groups_where(scene, true).is_empty();
+        kinds.extend(StepKind::CLIPS.into_iter().filter(|kind| match kind {
+            StepKind::ClipAdd => unclipped,
+            _ => clipped,
+        }));
+    }
+    kinds
+}
+
+/// Adds to `damage` every pixel where group `g`'s clip can change the
+/// frame: the bounds of each instance whose chain contains g, intersected
+/// with the clip's bounds when it has a clip. Outside the instances'
+/// bounds the group contributes nothing whatever its factor (R41), and
+/// outside the clip's bounds its clip coverage is 0. Called with the clip
+/// before a step and after it.
+fn add_clip_damage(scene: &SceneDesc, g: u32, damage: &mut Damage) {
+    let region = clip_bounds(scene, g);
+    let mut added: Vec<Rect> = Vec::new();
+    for k in members(&scene.frame, g) {
+        let b = scene.instance_bounds(k);
+        let r = region.map_or(b, |r| intersect(b, r));
+        if !added.contains(&r) {
+            added.push(r);
+            damage.add(r);
+        }
+    }
 }
 
 /// Applies one random step to `scene`, setting its frame's damage, and
 /// returns the step's kind.
-fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
+fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32, options: Options) -> StepKind {
     let size = scene.frame.size;
     let mut damage = Damage {
         size,
@@ -803,7 +1278,7 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
         scene.fills.insert(id, Arc::new(fill));
         id
     };
-    let kind = pick(rng, &applicable(scene));
+    let kind = pick(rng, &applicable(scene, options));
     let n = scene.frame.instances.len();
     match kind {
         StepKind::MoveWhole => {
@@ -909,6 +1384,71 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
             damage.add(scene.instance_bounds(k));
         }
         StepKind::Nothing => {}
+        StepKind::ClipAdd => {
+            let g = pick(rng, &groups_where(scene, false));
+            add_clip_damage(scene, g, &mut damage);
+            let fills: Vec<FillId> = scene_fills(&scene.frame).into_iter().collect();
+            let clip = if one_in(rng, 3) {
+                let f = clip_shape(rng, size);
+                let id = new_fill(scene, f);
+                let (dx, dy) = clip_offset(rng, size);
+                clip_of(id, dx, dy)
+            } else {
+                forced_clip(rng, size, &fills, &[])
+            };
+            scene.frame.groups[g as usize - 1].clip = Some(clip);
+            add_clip_damage(scene, g, &mut damage);
+        }
+        StepKind::ClipRemove => {
+            let g = clipped_group(rng, scene);
+            add_clip_damage(scene, g, &mut damage);
+            scene.frame.groups[g as usize - 1].clip = None;
+            add_clip_damage(scene, g, &mut damage);
+        }
+        StepKind::ClipMove => {
+            let g = clipped_group(rng, scene);
+            add_clip_damage(scene, g, &mut damage);
+            let axes = rng.below(3);
+            let mut d = || {
+                let v = rng.range(1, 5) as i32;
+                if one_in(rng, 2) { -v } else { v }
+            };
+            let (ddx, ddy) = match axes {
+                0 => (d(), 0),
+                1 => (0, d()),
+                _ => (d(), d()),
+            };
+            let clip = scene.frame.groups[g as usize - 1]
+                .clip
+                .as_mut()
+                .expect("a clipped group");
+            clip.dx += ddx;
+            clip.dy += ddy;
+            add_clip_damage(scene, g, &mut damage);
+        }
+        StepKind::ClipReplace => {
+            let g = clipped_group(rng, scene);
+            add_clip_damage(scene, g, &mut damage);
+            let clip = scene.frame.groups[g as usize - 1]
+                .clip
+                .expect("a clipped group");
+            let old = Arc::clone(&scene.fills[&FillId(clip.raster.0)]);
+            let content = match rng.below(3) {
+                0 => (*old).clone(),
+                1 => {
+                    // A few subpixels, so that the clip often keeps its
+                    // pixel bounds while its coverage changes.
+                    let sub = f64::from(spinext_core::limits::SUBPIXELS_PER_PIXEL);
+                    let fx = rng.range(1, 6) as f64 / sub + rng.range(0, 99) as f64 / (100.0 * sub);
+                    let fy = rng.range(-6, 6) as f64 / sub;
+                    translated_fill(&old, fx, fy)
+                }
+                _ => clip_shape(rng, size),
+            };
+            let id = new_fill(scene, content);
+            scene.frame.groups[g as usize - 1].clip = Some(clip_of(id, clip.dx, clip.dy));
+            add_clip_damage(scene, g, &mut damage);
+        }
     }
     prune(scene);
     scene.frame.damage = damage.rects;
@@ -919,13 +1459,22 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32) -> StepKind {
 /// from [`scene`] with the same seed. Every step kind is equally likely
 /// among those that apply.
 pub fn sequence(seed: u64, size: SurfaceSize, steps: usize) -> Sequence {
-    let initial = scene(seed, size);
+    sequence_with(seed, size, steps, Options::default())
+}
+
+/// [`sequence`] with `options`, starting from [`scene_with`] with the
+/// same seed and options. With clips on, the kinds of [`StepKind::CLIPS`]
+/// are among those that may apply, and a step that changes a clip damages
+/// what [`add_clip_damage`] gives before and after it. With clips off the
+/// sequence is [`sequence`]'s.
+pub fn sequence_with(seed: u64, size: SurfaceSize, steps: usize, options: Options) -> Sequence {
+    let initial = scene_with(seed, size, options);
     let mut rng = Rng::new(seed ^ 0x5E0_0E4C_E5E0);
     let mut next_fill = initial.fills.keys().last().map_or(0, |id| id.0 + 1);
     let mut scene = initial.clone();
     let mut out = Vec::with_capacity(steps);
     for _ in 0..steps {
-        let kind = step(&mut rng, &mut scene, &mut next_fill);
+        let kind = step(&mut rng, &mut scene, &mut next_fill, options);
         out.push(Step {
             kind,
             scene: scene.clone(),

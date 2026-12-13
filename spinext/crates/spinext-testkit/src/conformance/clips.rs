@@ -9,10 +9,14 @@ use spinext_core::{
     Renderer, Segment, SurfaceSize, Target, TileSize,
 };
 
+use std::collections::BTreeMap;
+
 use super::{Check, Recorder, Report, Rng, in_d_t, rasterize, release, render};
 use crate::compare::compare_exact;
 use crate::fixtures::{self, FrameCase};
-use crate::scene::intersect;
+use crate::generate::{self, Options, Sequence};
+use crate::play::{DamageMode, Reuse};
+use crate::scene::{FillId, SceneDesc, intersect};
 
 /// Subpixels per pixel.
 const S: i32 = SUBPIXELS_PER_PIXEL;
@@ -39,16 +43,30 @@ const S: i32 = SUBPIXELS_PER_PIXEL;
 ///   target unchanged (R7); valid clipped frames (offset at the limit,
 ///   a clip raster no instance uses, one an instance also uses) render
 ///   the stated bytes.
+/// - R47 item 9 on generated clipped scenes ([`generated_scenes`]):
+///   damage-only renders equal F on D_T and leave other pixels untouched
+///   (R44), whole-frame renders at tile sizes 4, 8 and 16 agree (R45),
+///   and renders with retained rasters equal renders with rebuilt ones
+///   (R46).
+/// - R47 item 10 on generated clipped sequences ([`clipped_sequences`]),
+///   with clips added, removed, moved by whole pixels and given new
+///   rasters: incremental equals fresh, as check 11 tests it (R44, R46).
 ///
 /// Both sides of the P5 and P6 comparisons are rendered by the renderer
 /// under test, onto the same seeded previous target, with whole-surface
 /// damage.
+///
+/// The generated scenes and sequences are prepared with
+/// [`spinext_core::prepare`], since this check takes no preparation
+/// function.
 pub fn check_clipped_frames(r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::ClippedFrames);
     clip_fixtures(&mut rec, r);
     p5_cases(&mut rec, r);
     p6_cases(&mut rec, r);
     clip_validation(&mut rec, r);
+    generated_scenes(&mut rec, r);
+    clipped_sequences(&mut rec, r);
     rec.finish()
 }
 
@@ -739,4 +757,361 @@ fn clip_validation(rec: &mut Recorder, r: &mut dyn Renderer) {
         }
     }
     release_all(rec, r, "R13", name, &[surface, left]);
+}
+
+// ---------------------------------------------------------- generated scenes
+
+/// The surface of the generated clipped scenes and sequences: not a
+/// multiple of any tile size, as check 11's.
+const GENERATED_SURFACE: SurfaceSize = SurfaceSize::new(37, 29);
+
+/// The seeds of the generated clipped scenes ([`generated_scenes`]).
+const GENERATED_SCENE_SEEDS: [u64; 8] = [
+    0xC11_0001, 0xC11_0002, 0xC11_0003, 0xC11_0004, 0xC11_0005, 0xC11_0006, 0xC11_0007, 0xC11_0008,
+];
+
+/// The seeds of the generated clipped sequences ([`clipped_sequences`]).
+const CLIPPED_SEQUENCE_SEEDS: [u64; 6] = [
+    0xC5E_0001, 0xC5E_0002, 0xC5E_0003, 0xC5E_0004, 0xC5E_0005, 0xC5E_0006,
+];
+
+/// The number of steps in each generated clipped sequence.
+const CLIPPED_SEQUENCE_STEPS: usize = 24;
+
+/// The generator options with clips on.
+const CLIPS: Options = Options { clips: true };
+
+/// Rasters made for a generated scene, by fill id.
+type Held = BTreeMap<FillId, RasterId>;
+
+/// Prepares with [`spinext_core::prepare`] and rasterizes every fill of
+/// `scene`, recording a failure under `rule`. Returns the rasters, or
+/// `None` (after releasing what was made) if any fill was refused.
+fn rasterize_scene(
+    rec: &mut Recorder,
+    r: &mut dyn Renderer,
+    rule: &'static str,
+    case: &str,
+    scene: &SceneDesc,
+) -> Option<Held> {
+    let mut held = Held::new();
+    for (&id, fill) in &scene.fills {
+        let made = match spinext_core::prepare(fill) {
+            Ok(prepared) => rasterize(rec, r, rule, case, &prepared),
+            Err(e) => {
+                rec.fail(rule, case, format!("{id} prepares"), format!("error: {e}"));
+                None
+            }
+        };
+        match made {
+            Some(raster) => {
+                held.insert(id, raster);
+            }
+            None => {
+                release_held(rec, r, rule, case, &held);
+                return None;
+            }
+        }
+    }
+    Some(held)
+}
+
+fn release_held(
+    rec: &mut Recorder,
+    r: &mut dyn Renderer,
+    rule: &'static str,
+    case: &str,
+    held: &Held,
+) {
+    for &id in held.values() {
+        release(rec, r, rule, case, id);
+    }
+}
+
+/// `previous` with the pixels of D_T for `damage` taken from `full`.
+fn with_d_t(previous: &Target, full: &Target, damage: &[Rect], tile: TileSize) -> Target {
+    let size = previous.size();
+    let mut out = previous.clone();
+    for y in 0..size.height {
+        for x in 0..size.width {
+            if in_d_t(damage, tile, size, x.into(), y.into()) {
+                out.set_pixel(x, y, full.pixel(x, y));
+            }
+        }
+    }
+    out
+}
+
+/// R47 item 9 on generated clipped scenes, for each seed of
+/// [`GENERATED_SCENE_SEEDS`] ([`generate::scene_with`] with clips on) on
+/// a [`GENERATED_SURFACE`] surface, onto a seeded previous target:
+///
+/// 1. With the scene's fills rasterized, for each tile size, two seeded
+///    damage-only renders, then a whole-frame render. The damage-only
+///    renders come first, so that anything a renderer keeps from a
+///    partial render is used by the renders after it.
+/// 2. With every raster released and made again, a whole-frame render at
+///    each tile size: the reference.
+///
+/// Then the references at tile sizes 8 and 16 equal the one at 4 (R45);
+/// each whole-frame render of step 1 equals the reference at its tile
+/// size (R46: retained rasters behave as rebuilt ones); and each
+/// damage-only render equals the reference on D_T and the previous target
+/// elsewhere (R44).
+fn generated_scenes(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let size = GENERATED_SURFACE;
+    for seed in GENERATED_SCENE_SEEDS {
+        let name = format!("generated clipped scene {seed:#x}");
+        let scene = generate::scene_with(seed, size, CLIPS);
+        let mut rng = Rng::new(seed ^ 0x00DA_4A6E);
+        let previous = noise(size, seed);
+        let damages: Vec<Vec<Rect>> = (0..2).map(|_| seeded_damage(&mut rng, size)).collect();
+
+        // Step 1: damage-only renders, then whole-frame renders.
+        let Some(held) = rasterize_scene(rec, r, "R44", &name, &scene) else {
+            continue;
+        };
+        let frame = generate::to_frame(&scene, &held).expect("every fill was rasterized");
+        let mut partial: Vec<(TileSize, usize, Option<Target>)> = Vec::new();
+        let mut retained: Vec<(TileSize, Option<Target>)> = Vec::new();
+        for tile in TileSize::ALL {
+            for (k, damage) in damages.iter().enumerate() {
+                let mut damaged = frame.clone();
+                damaged.damage = damage.clone();
+                let mut target = previous.clone();
+                let case = format!("{name}, seeded damage {k} T{}", tile.pixels());
+                let ok = render(rec, r, "R44", &case, &damaged, tile, &mut target);
+                partial.push((tile, k, ok.then_some(target)));
+            }
+            let mut target = previous.clone();
+            let case = format!("{name}, whole frame T{}", tile.pixels());
+            let ok = render(rec, r, "R46", &case, &frame, tile, &mut target);
+            retained.push((tile, ok.then_some(target)));
+        }
+        release_held(rec, r, "R44", &name, &held);
+
+        // Step 2: the references, from rasters made again.
+        let Some(held) = rasterize_scene(rec, r, "R46", &name, &scene) else {
+            continue;
+        };
+        let frame = generate::to_frame(&scene, &held).expect("every fill was rasterized");
+        let mut reference: Vec<(TileSize, Option<Target>)> = Vec::new();
+        for tile in TileSize::ALL {
+            let mut target = previous.clone();
+            let case = format!("{name}, reference T{}", tile.pixels());
+            let ok = render(rec, r, "R45", &case, &frame, tile, &mut target);
+            reference.push((tile, ok.then_some(target)));
+        }
+        release_held(rec, r, "R46", &name, &held);
+
+        let reference_at = |tile: TileSize| {
+            reference
+                .iter()
+                .find(|(t, _)| *t == tile)
+                .and_then(|(_, t)| t.as_ref())
+        };
+        if let Some(t4) = reference_at(TileSize::T4) {
+            for tile in [TileSize::T8, TileSize::T16] {
+                rec.case();
+                if let Some(other) = reference_at(tile) {
+                    let cmp = compare_exact(other, t4);
+                    if !cmp.equal() {
+                        rec.fail(
+                            "R45",
+                            format!("{name}, whole frame T{} against T4", tile.pixels()),
+                            "the bytes at tile size 4",
+                            cmp,
+                        );
+                    }
+                }
+            }
+        }
+        for (tile, target) in &retained {
+            rec.case();
+            if let (Some(target), Some(expected)) = (target, reference_at(*tile)) {
+                let cmp = compare_exact(target, expected);
+                if !cmp.equal() {
+                    rec.fail(
+                        "R46",
+                        format!(
+                            "{name}, whole frame T{} after damage-only renders",
+                            tile.pixels()
+                        ),
+                        "the bytes rendered from rasters made again",
+                        cmp,
+                    );
+                }
+            }
+        }
+        for (tile, k, target) in &partial {
+            rec.case();
+            if let (Some(target), Some(full)) = (target, reference_at(*tile)) {
+                let expected = with_d_t(&previous, full, &damages[*k], *tile);
+                let cmp = compare_exact(target, &expected);
+                if !cmp.equal() {
+                    rec.fail(
+                        "R44",
+                        format!("{name}, seeded damage {k} T{}", tile.pixels()),
+                        "F on D_T and the previous bytes elsewhere",
+                        cmp,
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------- generated sequences
+
+/// Rasters a clipped sequence play holds, each with the fill it was made
+/// from, released when dropped.
+struct PlayHeld<'r> {
+    r: &'r mut dyn Renderer,
+    rasters: BTreeMap<FillId, RasterId>,
+}
+
+impl Drop for PlayHeld<'_> {
+    fn drop(&mut self) {
+        for (_, raster) in std::mem::take(&mut self.rasters) {
+            let _ = self.r.release(raster);
+        }
+    }
+}
+
+/// Plays a clipped sequence as [`crate::play::play`] plays one without
+/// clips, with the fills of group clips held as instances' are
+/// ([`generate::scene_fills`], [`generate::to_frame`]): under
+/// [`Reuse::Retain`] a raster is made in the first frame that uses its
+/// fill and released after the last; under [`Reuse::Rebuild`] every
+/// raster is made for one frame and released after it. Fills are prepared
+/// with [`spinext_core::prepare`]. Returns the target after each frame.
+fn play_clipped(
+    sequence: &Sequence,
+    r: &mut dyn Renderer,
+    reuse: Reuse,
+    damage: DamageMode,
+    tile: TileSize,
+) -> Result<Vec<Target>, String> {
+    let scenes: Vec<&SceneDesc> = sequence.scenes().collect();
+    let size = sequence.initial.frame.size;
+    let mut last_use: BTreeMap<FillId, usize> = BTreeMap::new();
+    for (k, scene) in scenes.iter().enumerate() {
+        for id in generate::scene_fills(&scene.frame) {
+            last_use.insert(id, k);
+        }
+    }
+    let mut target = Target::new(size);
+    let mut out = Vec::with_capacity(scenes.len());
+    let mut held = PlayHeld {
+        r,
+        rasters: BTreeMap::new(),
+    };
+    for (k, scene) in scenes.iter().enumerate() {
+        let used = generate::scene_fills(&scene.frame);
+        for &id in &used {
+            if held.rasters.contains_key(&id) {
+                continue;
+            }
+            let fill = scene
+                .fills
+                .get(&id)
+                .ok_or_else(|| format!("frame {k}: {id} missing"))?;
+            let prepared = spinext_core::prepare(fill)
+                .map_err(|e| format!("frame {k}: preparing {id}: {e}"))?;
+            let raster = held
+                .r
+                .rasterize(&prepared)
+                .map_err(|e| format!("frame {k}: rasterizing {id}: {e}"))?;
+            held.rasters.insert(id, raster);
+        }
+        let mut frame = generate::to_frame(scene, &held.rasters)
+            .map_err(|id| format!("frame {k}: {id} not held"))?;
+        frame.damage = match (damage, k) {
+            (DamageMode::Minimal, k) if k > 0 => scene.frame.damage.clone(),
+            _ => vec![Rect::of_surface(size)],
+        };
+        held.r
+            .render(&frame, tile, &mut target)
+            .map_err(|e| format!("frame {k}: render: {e}"))?;
+        out.push(target.clone());
+        for id in used {
+            if (reuse == Reuse::Rebuild || last_use[&id] == k)
+                && let Some(raster) = held.rasters.remove(&id)
+            {
+                held.r
+                    .release(raster)
+                    .map_err(|e| format!("after frame {k}: releasing {id}: {e}"))?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// R47 item 10 on clipped frames: for each seed of
+/// [`CLIPPED_SEQUENCE_SEEDS`] ([`generate::sequence_with`] with clips on,
+/// [`CLIPPED_SEQUENCE_STEPS`] steps, among them clips added, removed,
+/// moved by whole pixels and given new rasters) and each tile size, the
+/// sequence played with retained rasters and each step's damage equals,
+/// frame by frame, the sequence played with every raster rebuilt and the
+/// whole surface damaged, as check 11 tests sequences without clips. A
+/// difference is attributed as there, by also playing rebuilt rasters
+/// with each step's damage: R46 if that play differs from the retained
+/// one, else R44. A play that fails is an R46 failure.
+fn clipped_sequences(rec: &mut Recorder, r: &mut dyn Renderer) {
+    for seed in CLIPPED_SEQUENCE_SEEDS {
+        let sequence =
+            generate::sequence_with(seed, GENERATED_SURFACE, CLIPPED_SEQUENCE_STEPS, CLIPS);
+        for tile in TileSize::ALL {
+            let name = format!("clipped sequence seed {seed:#x} T{}", tile.pixels());
+            let mut run = |rec: &mut Recorder, reuse, damage| match play_clipped(
+                &sequence, r, reuse, damage, tile,
+            ) {
+                Ok(targets) => Some(targets),
+                Err(e) => {
+                    rec.fail(
+                        "R46",
+                        format!("{name}, {reuse:?} {damage:?}"),
+                        "the sequence plays",
+                        e,
+                    );
+                    None
+                }
+            };
+            let incremental = run(rec, Reuse::Retain, DamageMode::Minimal);
+            let fresh = run(rec, Reuse::Rebuild, DamageMode::Full);
+            let (Some(incremental), Some(fresh)) = (incremental, fresh) else {
+                rec.case();
+                continue;
+            };
+            let mut rebuilt_minimal = None;
+            for (k, (a, b)) in incremental.iter().zip(&fresh).enumerate() {
+                rec.case();
+                let cmp = compare_exact(a, b);
+                if cmp.equal() {
+                    continue;
+                }
+                let kind = match k {
+                    0 => "initial frame".to_owned(),
+                    _ => format!("after step {}", sequence.steps[k - 1].kind),
+                };
+                let c = rebuilt_minimal
+                    .get_or_insert_with(|| run(rec, Reuse::Rebuild, DamageMode::Minimal));
+                let expected = "the frame rebuilt with full damage";
+                let (rule, expected) = match c {
+                    Some(c) if !compare_exact(a, &c[k]).equal() => ("R46", expected.to_owned()),
+                    Some(_) => ("R44", expected.to_owned()),
+                    None => (
+                        "R46",
+                        format!("{expected} (attribution play failed, so not attributed)"),
+                    ),
+                };
+                rec.fail(
+                    rule,
+                    format!("{name}, frame {k} ({kind}), retained with minimal damage"),
+                    expected,
+                    cmp,
+                );
+            }
+        }
+    }
 }

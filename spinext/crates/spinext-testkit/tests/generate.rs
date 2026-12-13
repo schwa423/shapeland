@@ -414,3 +414,235 @@ fn corpus_groups_keep_nesting() {
     let frame = desc.to_frame(&identity_map(&desc)).unwrap();
     assert_eq!(validate_frame(&frame, |_| true), Ok(()));
 }
+
+// ------------------------------------------------------------ clipped scenes
+
+const CLIPS: generate::Options = generate::Options { clips: true };
+
+/// Every fill id, of an instance or a clip, maps to the raster of the
+/// same number.
+fn identity_map_with_clips(scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
+    generate::scene_fills(&scene.frame)
+        .into_iter()
+        .map(|id| (id, RasterId(id.0)))
+        .collect()
+}
+
+/// A clipped scene is valid once every fill has a raster, every fill is
+/// within R7's limits and the grammar of R9, and every fill is used by an
+/// instance or a clip.
+#[track_caller]
+fn assert_valid_with_clips(scene: &SceneDesc, what: &str) {
+    let frame = generate::to_frame(scene, &identity_map_with_clips(scene))
+        .unwrap_or_else(|id| panic!("{what}: {id} missing"));
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()), "{what}");
+    assert_eq!(
+        generate::scene_fills(&scene.frame),
+        scene.fills.keys().copied().collect(),
+        "{what}"
+    );
+    for (id, fill) in &scene.fills {
+        assert_fill_in_limits(fill, &format!("{what}, {id}"));
+    }
+}
+
+#[test]
+fn options_off_by_default_give_the_unclipped_generators() {
+    assert_eq!(
+        generate::Options::default(),
+        generate::Options { clips: false }
+    );
+    for seed in 0..50 {
+        let opts = generate::Options::default();
+        assert_eq!(
+            generate::scene_with(seed, SIZE, opts),
+            generate::scene(seed, SIZE)
+        );
+        assert_eq!(
+            generate::sequence_with(seed, SIZE, 20, opts),
+            generate::sequence(seed, SIZE, 20)
+        );
+    }
+    for seed in 0..400 {
+        let s = generate::scene(seed, SIZE);
+        assert!(
+            s.frame.groups.iter().all(|g| g.clip.is_none()),
+            "scene {seed}"
+        );
+    }
+}
+
+#[test]
+fn clipped_scenes_are_seeded_valid_and_varied() {
+    assert_eq!(
+        generate::scene_with(5, SIZE, CLIPS),
+        generate::scene_with(5, SIZE, CLIPS)
+    );
+    assert_ne!(
+        generate::scene_with(5, SIZE, CLIPS),
+        generate::scene_with(6, SIZE, CLIPS)
+    );
+    let surface = Rect::of_surface(SIZE);
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for seed in 0..300 {
+        let s = generate::scene_with(seed, SIZE, CLIPS);
+        assert_valid_with_clips(&s, &format!("clipped scene {seed}"));
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for g in 1..=s.frame.groups.len() as u32 {
+            let group = &s.frame.groups[g as usize - 1];
+            let Some(fill) = generate::clip_fill(group) else {
+                continue;
+            };
+            seen.insert(if group.opacity == 255 {
+                "clipped at opacity 255"
+            } else {
+                "clipped below opacity 255"
+            });
+            let chain = s.frame.chain(g);
+            if chain[..chain.len() - 1]
+                .iter()
+                .any(|&h| s.frame.groups[h as usize - 1].clip.is_some())
+            {
+                seen.insert("nested in a clipped group");
+            }
+            if s.frame.used_fills().contains(&fill) {
+                seen.insert("clip raster shared with an instance");
+            }
+            let members = s
+                .frame
+                .instances
+                .iter()
+                .filter(|i| s.frame.chain(i.group).contains(&g))
+                .count();
+            if members == 0 {
+                seen.insert("clipped group with no instance");
+            }
+            let clip = group.clip.expect("a clip");
+            if clip.dx.abs().max(clip.dy.abs()) > 30_000 {
+                seen.insert("clip offset past R7's fill coordinates");
+            }
+            let b = generate::clip_bounds(&s, g).expect("a clip");
+            if !b.is_empty() {
+                let inside = scene::intersect(b, surface);
+                if inside.is_empty() {
+                    seen.insert("clip wholly off the surface");
+                } else if inside != b {
+                    seen.insert("clip partly off the surface");
+                } else {
+                    seen.insert("clip within the surface");
+                }
+            }
+        }
+        for what in seen {
+            *counts.entry(what).or_default() += 1;
+        }
+    }
+    for what in [
+        "clipped at opacity 255",
+        "clipped below opacity 255",
+        "nested in a clipped group",
+        "clip raster shared with an instance",
+        "clipped group with no instance",
+        "clip wholly off the surface",
+        "clip partly off the surface",
+        "clip within the surface",
+        "clip offset past R7's fill coordinates",
+    ] {
+        let n = counts.get(what).copied().unwrap_or(0);
+        assert!(n >= 10, "only {n} clipped scenes with a {what}: {counts:?}");
+    }
+}
+
+#[test]
+fn clipped_sequences_are_seeded_and_valid_at_every_step() {
+    assert_eq!(
+        generate::sequence_with(3, SIZE, 30, CLIPS),
+        generate::sequence_with(3, SIZE, 30, CLIPS)
+    );
+    assert_ne!(
+        generate::sequence_with(3, SIZE, 30, CLIPS),
+        generate::sequence_with(4, SIZE, 30, CLIPS)
+    );
+    let mut kinds = BTreeSet::new();
+    for seed in 0..60 {
+        let seq = generate::sequence_with(seed, SIZE, 40, CLIPS);
+        assert_eq!(seq.frame_count(), 41);
+        let mut content: BTreeMap<FillId, &Fill> = BTreeMap::new();
+        for (k, s) in seq.scenes().enumerate() {
+            assert_valid_with_clips(s, &format!("clipped sequence {seed} frame {k}"));
+            for (id, fill) in &s.fills {
+                assert_eq!(
+                    **content.entry(*id).or_insert(fill),
+                    **fill,
+                    "clipped sequence {seed} frame {k}: {id} changed"
+                );
+            }
+        }
+        for step in &seq.steps {
+            kinds.insert(step.kind);
+            for r in &step.scene.frame.damage {
+                assert!(!r.is_empty());
+                assert_eq!(scene::intersect(*r, Rect::of_surface(SIZE)), *r);
+            }
+        }
+    }
+    let all: BTreeSet<StepKind> = StepKind::ALL.into_iter().chain(StepKind::CLIPS).collect();
+    assert_eq!(kinds, all);
+}
+
+/// A step that changes group g's clip damages, before and after it, the
+/// bounds of every instance whose chain contains g within the clip's
+/// bounds (all of them for no clip). Each clip step changes one group's
+/// clip and nothing else, and a `ClipMove` keeps the clip's fill.
+#[test]
+fn clip_step_damage_covers_the_clip_change() {
+    let covered = |damage: &[Rect], r: Rect| {
+        let r = scene::intersect(r, Rect::of_surface(SIZE));
+        r.is_empty()
+            || (r.y0..r.y1).all(|y| (r.x0..r.x1).all(|x| damage.iter().any(|d| d.contains(x, y))))
+    };
+    let mut changed = BTreeMap::new();
+    for seed in 0..60 {
+        let seq = generate::sequence_with(seed, SIZE, 30, CLIPS);
+        let mut before = &seq.initial;
+        for (n, step) in seq.steps.iter().enumerate() {
+            let after = &step.scene;
+            if StepKind::CLIPS.contains(&step.kind) {
+                assert_eq!(before.frame.instances, after.frame.instances);
+                let (ga, gb) = (&before.frame.groups, &after.frame.groups);
+                let diff: Vec<u32> = (1..=ga.len() as u32)
+                    .filter(|&g| ga[g as usize - 1] != gb[g as usize - 1])
+                    .collect();
+                assert_eq!(diff.len(), 1, "seed {seed} step {n} ({})", step.kind);
+                let g = diff[0];
+                let (a, b) = (ga[g as usize - 1], gb[g as usize - 1]);
+                assert_eq!((a.parent, a.opacity), (b.parent, b.opacity));
+                match step.kind {
+                    StepKind::ClipAdd => assert!(a.clip.is_none() && b.clip.is_some()),
+                    StepKind::ClipRemove => assert!(a.clip.is_some() && b.clip.is_none()),
+                    StepKind::ClipMove => {
+                        assert_eq!(generate::clip_fill(&a), generate::clip_fill(&b));
+                    }
+                    _ => assert_ne!(generate::clip_fill(&a), generate::clip_fill(&b)),
+                }
+                *changed.entry(step.kind).or_insert(0) += 1;
+                for s in [before, after] {
+                    let region = generate::clip_bounds(s, g);
+                    for (k, inst) in s.frame.instances.iter().enumerate() {
+                        if s.frame.chain(inst.group).contains(&g) {
+                            let b = s.instance_bounds(k);
+                            let r = region.map_or(b, |c| scene::intersect(b, c));
+                            assert!(
+                                covered(&step.scene.frame.damage, r),
+                                "seed {seed} step {n} ({}): instance {k}",
+                                step.kind
+                            );
+                        }
+                    }
+                }
+            }
+            before = after;
+        }
+    }
+    assert_eq!(changed.len(), StepKind::CLIPS.len(), "{changed:?}");
+}

@@ -424,3 +424,274 @@ fn check_14_fails_a_compositor_that_drops_the_clip_offset() {
 fn check_14_fails_a_compositor_that_clips_instances_one_by_one() {
     assert_clip_check_fails(ClipFault::ClipPerInstance, &["R48", "R44"], &[]);
 }
+
+// ------------------------------- check 14 against renderers that keep stale clips
+
+/// How a [`StaleClipRenderer`] goes wrong. Each fault keeps clip state
+/// from one render to the next, so a single frame rendered once, as the
+/// clip fixtures, P5, P6 and the validation cases render them, comes out
+/// right; only the generated scenes and sequences of check 14 expose it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StaleClip {
+    /// Computes a clip's coverage once per clip raster and offset, over
+    /// the bounding box of D_T of the first render that uses it, and
+    /// reads it as 0 outside that box in later renders.
+    FirstRenderBox,
+    /// Keeps each group's clip from the previous render while its raster
+    /// and dx are unchanged, so a clip moved only in y stays where it was.
+    IgnoresMoveInY,
+    /// Hands out raster ids again after release, lowest first, and keeps
+    /// the raster a clip named under an id after that id is released. A
+    /// clip naming the id again gets the kept raster if the id's new
+    /// raster has the same bounds, as a check that the raster is the same.
+    StaleAfterRelease,
+}
+
+/// `cpu` with one [`StaleClip`] fault, made by rewriting each frame
+/// before `cpu` renders it.
+struct StaleClipRenderer {
+    fault: StaleClip,
+    cpu: CpuRenderer,
+    /// [`StaleClip::FirstRenderBox`]: the box of each (clip raster, dx,
+    /// dy), in surface pixels.
+    boxes: BTreeMap<(RasterId, i32, i32), spinext_core::Rect>,
+    /// [`StaleClip::IgnoresMoveInY`]: each group's clip as last rendered.
+    previous: BTreeMap<u32, spinext_core::GroupClip>,
+    /// [`StaleClip::StaleAfterRelease`]: the ids handed out, each to
+    /// `cpu`'s raster.
+    ids: BTreeMap<RasterId, RasterId>,
+    /// [`StaleClip::StaleAfterRelease`]: the `cpu` raster a clip first
+    /// named under each id, kept after the id is released.
+    clip_rasters: BTreeMap<RasterId, RasterId>,
+}
+
+impl StaleClipRenderer {
+    fn new(fault: StaleClip) -> Self {
+        Self {
+            fault,
+            cpu: CpuRenderer::new(),
+            boxes: BTreeMap::new(),
+            previous: BTreeMap::new(),
+            ids: BTreeMap::new(),
+            clip_rasters: BTreeMap::new(),
+        }
+    }
+
+    /// The `cpu` raster for an id handed out.
+    fn cpu_id(&self, id: RasterId) -> RasterId {
+        match self.fault {
+            StaleClip::StaleAfterRelease => self.ids.get(&id).copied().unwrap_or(id),
+            _ => id,
+        }
+    }
+
+    /// The pixel bounds of a `cpu` raster's nonzero entries.
+    fn bounds(&mut self, raster: RasterId) -> Option<(i32, i32, i32, i32)> {
+        let value = self.cpu.raster_value(raster).ok()?;
+        value.iter().fold(None, |b, (i, j, _, _)| {
+            Some(match b {
+                None => (i, j, i, j),
+                Some((x0, y0, x1, y1)) => (x0.min(i), y0.min(j), x1.max(i), y1.max(j)),
+            })
+        })
+    }
+
+    /// The bounding box of D_T, or an empty rectangle.
+    fn d_t_box(frame: &Frame, tile: TileSize) -> spinext_core::Rect {
+        let grown = spinext_core::grow_damage(&frame.damage, tile, frame.size);
+        grown
+            .iter()
+            .copied()
+            .reduce(|a, b| {
+                spinext_core::Rect::new(
+                    a.x0.min(b.x0),
+                    a.y0.min(b.y0),
+                    a.x1.max(b.x1),
+                    a.y1.max(b.y1),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// The frame `cpu` renders: the fault applied, ids mapped to `cpu`'s.
+    fn rewrite(&mut self, frame: &Frame, tile: TileSize) -> Frame {
+        let mut out = frame.clone();
+        for inst in &mut out.instances {
+            inst.raster = self.cpu_id(inst.raster);
+        }
+        for g in 1..=frame.groups.len() as u32 {
+            let i = g as usize - 1;
+            let Some(clip) = frame.groups[i].clip else {
+                continue;
+            };
+            match self.fault {
+                StaleClip::FirstRenderBox => {
+                    // P5: reading the clip as 0 outside a rectangle is
+                    // intersecting it into the clip of every instance in
+                    // the group.
+                    let key = (clip.raster, clip.dx, clip.dy);
+                    let b = *self
+                        .boxes
+                        .entry(key)
+                        .or_insert_with(|| Self::d_t_box(frame, tile));
+                    for (k, inst) in out.instances.iter_mut().enumerate() {
+                        if frame.chain(frame.instances[k].group).contains(&g) {
+                            let c = inst.clip;
+                            inst.clip = spinext_core::Rect::new(
+                                c.x0.max(b.x0),
+                                c.y0.max(b.y0),
+                                c.x1.min(b.x1),
+                                c.y1.min(b.y1),
+                            );
+                        }
+                    }
+                }
+                StaleClip::IgnoresMoveInY => {
+                    let kept = match self.previous.get(&g) {
+                        Some(p) if p.raster == clip.raster && p.dx == clip.dx => *p,
+                        _ => clip,
+                    };
+                    out.groups[i].clip = Some(kept);
+                }
+                StaleClip::StaleAfterRelease => {
+                    let current = self.cpu_id(clip.raster);
+                    let raster = match self.clip_rasters.get(&clip.raster).copied() {
+                        Some(kept) if self.bounds(kept) == self.bounds(current) => kept,
+                        _ => current,
+                    };
+                    if let Some(old) = self.clip_rasters.insert(clip.raster, raster)
+                        && old != raster
+                        && !self.ids.values().any(|&r| r == old)
+                    {
+                        let _ = self.cpu.release(old);
+                    }
+                    out.groups[i].clip = Some(spinext_core::GroupClip { raster, ..clip });
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Renderer for StaleClipRenderer {
+    fn name(&self) -> &str {
+        "stale-clip"
+    }
+
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        let raster = self.cpu.rasterize(fill)?;
+        if self.fault != StaleClip::StaleAfterRelease {
+            return Ok(raster);
+        }
+        let id = (0..)
+            .map(RasterId)
+            .find(|id| !self.ids.contains_key(id))
+            .expect("a free id");
+        self.ids.insert(id, raster);
+        Ok(id)
+    }
+
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        match self.fault {
+            StaleClip::StaleAfterRelease => {
+                let cpu = self.ids.remove(&raster).ok_or(Error::UnknownRaster {
+                    raster,
+                    instance: None,
+                })?;
+                // A raster a clip named is kept for it.
+                if !self.clip_rasters.values().any(|&r| r == cpu) {
+                    self.cpu.release(cpu)?;
+                }
+                Ok(())
+            }
+            _ => {
+                self.cpu.release(raster)?;
+                self.boxes.retain(|k, _| k.0 != raster);
+                self.previous.retain(|_, c| c.raster != raster);
+                Ok(())
+            }
+        }
+    }
+
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        let id = match self.fault {
+            StaleClip::StaleAfterRelease => *self.ids.get(&raster).ok_or(Error::UnknownRaster {
+                raster,
+                instance: None,
+            })?,
+            _ => raster,
+        };
+        self.cpu.raster_value(id)
+    }
+
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        let held = |id: RasterId| match self.fault {
+            StaleClip::StaleAfterRelease => self.ids.contains_key(&id),
+            _ => true,
+        };
+        if self.fault == StaleClip::StaleAfterRelease {
+            validate_render(frame, target, held)?;
+        }
+        let rewritten = self.rewrite(frame, tile);
+        self.cpu.render(&rewritten, tile, target)?;
+        if self.fault == StaleClip::IgnoresMoveInY {
+            for (i, g) in rewritten.groups.iter().enumerate() {
+                if let Some(clip) = g.clip {
+                    self.previous.insert(i as u32 + 1, clip);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The case names of check 14's generated scenes and sequences.
+const GENERATED_CASES: [&str; 2] = ["generated clipped scene", "clipped sequence"];
+
+/// Requires check 14 to fail against `fault`, under every rule in `must`
+/// and no rule outside `may` (which includes `must`), and only in its
+/// generated scenes and sequences: every case before them passes.
+#[track_caller]
+fn assert_only_generated_cases_fail(fault: StaleClip, must: &[&str], may: &[&str]) {
+    let mut r = StaleClipRenderer::new(fault);
+    let report = conformance::check_clipped_frames(&mut r);
+    let summary = report.summary(Check::ClippedFrames).expect("check ran");
+    assert!(summary.failures > 0, "{fault:?}: no failure\n{report}");
+    let rules: BTreeSet<&str> = report
+        .failures_of(Check::ClippedFrames)
+        .map(|f| f.rule)
+        .collect();
+    for rule in must {
+        assert!(
+            rules.contains(rule),
+            "{fault:?}: no {rule} in {rules:?}\n{report}"
+        );
+    }
+    for rule in &rules {
+        assert!(
+            must.contains(rule) || may.contains(rule),
+            "{fault:?}: unexpected rule {rule}\n{report}"
+        );
+    }
+    for f in report.failures_of(Check::ClippedFrames) {
+        assert!(
+            GENERATED_CASES.iter().any(|p| f.case.starts_with(p)),
+            "{fault:?}: a case before the generated ones fails: {f}\n{report}"
+        );
+    }
+}
+
+#[test]
+fn check_14_fails_a_renderer_that_keeps_a_clip_from_its_first_render() {
+    assert_only_generated_cases_fail(StaleClip::FirstRenderBox, &["R44", "R46"], &[]);
+}
+
+#[test]
+fn check_14_fails_a_renderer_that_ignores_a_clip_moved_in_y() {
+    assert_only_generated_cases_fail(StaleClip::IgnoresMoveInY, &["R46"], &["R44"]);
+}
+
+#[test]
+fn check_14_fails_a_renderer_that_reuses_a_released_clip_raster() {
+    assert_only_generated_cases_fail(StaleClip::StaleAfterRelease, &["R46"], &["R44"]);
+}
