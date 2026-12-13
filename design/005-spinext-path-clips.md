@@ -75,6 +75,19 @@ corners. A rectangle at a fractional position can be had as a path
 clip, with an antialiased edge that shows the background where two such
 views meet.
 
+**The two clips agree where they overlap.** They are separate in the
+data model, for cost: a rectangle clip is four integers on an instance
+and needs no raster, no keys and no layer, while a path clip is a
+raster on a group. They are one notion in meaning. A path clip whose
+path is a whole-pixel rectangle has c = 0 or c = 255 at every pixel, so
+by the three cases above it renders the same bytes as intersecting that
+rectangle into the clip rectangle of every instance in the group. The
+SPEC amendment states this as a property, the combined factor is chosen
+so that it also holds with group opacity below 255 (c = 255 must give
+exactly the opacity), and a conformance check tests it. A renderer or
+the scene layer may therefore lower a rectangular path clip to
+rectangle clips.
+
 **What forces a new clip raster.** The same things as for a fill: a
 fractional translation, a scale, a rotation or a change of shape. A
 clip's cost follows its outline, so this is small next to rasterizing
@@ -157,6 +170,9 @@ not involved.
 - A test that a clipped pair of overlapping opaque instances shows no
   background at the clip's edge beyond what c allows (the seam that
   per-instance clipping would give).
+- A whole-pixel rectangular path clip renders the same bytes as the
+  rectangle intersected into each instance's clip, with group opacity
+  255 and below.
 - resvg's plain-shape clip-path corpus entries.
 - Mutations for each new test, as in S1 and S2.
 
