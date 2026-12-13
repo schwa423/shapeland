@@ -23,7 +23,12 @@
 //! The scatter is selectable ([`Ranking`]): the first version's, in which
 //! one thread owns a block, or the second version's, in which one
 //! threadgroup owns a block and its threads rank the block's keys
-//! together. Count and scan are the same for both.
+//! together. Count and scan are the same for both. A third path,
+//! [`Ranking::LookBack`], replaces each pass's count and scan with one
+//! histogram read before the first pass and look-back between the
+//! blocks of each pass's scatter, with the Decoupled Fallback
+//! (`src/lookback.metal`; the crate's README, "Look-back with Decoupled
+//! Fallback").
 //!
 //! [`SuiteSorter`] puts a [`MetalSorter`] behind the suite's
 //! [`SorterUnderTest`] seam. [`bounds`] holds the kernels the sort is
@@ -31,7 +36,9 @@
 //! GPU time, and [`timestamps`] samples GPU timestamps at the start and
 //! end of compute passes ([`MetalSorter::sort_sampled`]).
 
-use crate::model::{MAX_RANKED_BLOCK, SIMD_WIDTH, block_count, rank_threads};
+use crate::model::{
+    LookBackCounters, MAX_LOOKBACK_BLOCK, MAX_RANKED_BLOCK, SIMD_WIDTH, block_count, rank_threads,
+};
 use crate::suite::SorterUnderTest;
 use crate::{
     Digit, RADIX, ResultBuffer, SortError, SortedBits, check_direct, check_indirect, check_maximum,
@@ -74,6 +81,38 @@ const THREADGROUP_WIDTH: usize = 256;
 
 const SHADER_SOURCE: &str = include_str!("sort.metal");
 
+/// The look-back path's kernels, compiled after [`SHADER_SOURCE`] for a
+/// sorter of [`Ranking::LookBack`].
+const LOOKBACK_SOURCE: &str = include_str!("lookback.metal");
+
+/// Words of the look-back path's control buffer: the clamped count, the
+/// block size, the block count and the histogram's tile count (words 0
+/// to 3), then the threadgroup counts of the histogram (words 4 to 6) and
+/// of the scatter (words 7 to 9), each as
+/// `MTLDispatchThreadgroupsIndirectArguments`.
+pub const LB_CONTROL_WORDS: usize = 10;
+
+/// The first word of the histogram's indirect arguments.
+pub const LB_CONTROL_HIST_GROUPS: usize = 4;
+
+/// The first word of the look-back scatter's indirect arguments.
+pub const LB_CONTROL_SCATTER_GROUPS: usize = 7;
+
+/// Keys per threadgroup of the look-back path's histogram.
+pub const LB_HIST_KEYS: usize = 8192;
+
+/// Threads per threadgroup of the look-back path's histogram.
+const LB_HIST_THREADS: usize = 256;
+
+/// Words of the look-back path's counter buffer.
+pub const LB_COUNTER_WORDS: usize = 16;
+
+/// The most passes, and so histograms, of a sort.
+const MAX_PASSES: usize = 8;
+
+/// The re-read limit of [`LookBackOptions::default`].
+pub const DEFAULT_REREADS: u32 = 8;
+
 /// The words of the control buffer the setup kernel writes for an
 /// indirect sort: the clamped count, the block size, the block count and
 /// the scan's chunk count (words 0 to 3, the kernels' `Sizes`), then the
@@ -107,17 +146,51 @@ pub enum Ranking {
     /// its threads rank the block's keys together (`sort_scatter_ranked`,
     /// described in the crate's README). Blocks of at most 2^16 keys.
     Threadgroup,
+    /// The second version's second step: every pass's histogram from one
+    /// read of the keys, then per pass one scatter in which one
+    /// threadgroup owns a block, ranks it as [`Ranking::Threadgroup`]
+    /// does, and finds its output positions by look-back with the
+    /// Decoupled Fallback (`src/lookback.metal`). Blocks of at most
+    /// [`MAX_LOOKBACK_BLOCK`] keys.
+    LookBack,
 }
 
 impl Ranking {
-    /// Both, the first version first.
-    pub const ALL: [Self; 2] = [Self::OneThread, Self::Threadgroup];
+    /// All three, the first version first.
+    pub const ALL: [Self; 3] = [Self::OneThread, Self::Threadgroup, Self::LookBack];
 
     /// The ranking's name in reports.
     pub fn name(self) -> &'static str {
         match self {
             Self::OneThread => "one_thread",
             Self::Threadgroup => "threadgroup",
+            Self::LookBack => "lookback",
+        }
+    }
+}
+
+/// The look-back path's settings ([`MetalSorter::with_lookback`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookBackOptions {
+    /// How many times a block re-reads an earlier block's word that is
+    /// not posted before it falls back and counts that block's keys
+    /// itself. Compiled into the kernel as a constant.
+    pub rereads: u32,
+    /// Test only: fault flags by block index (`model::FAULT_*`). When
+    /// present, the kernels are compiled with the fault switches and the
+    /// extra counters (`#define LB_TEST 1`); otherwise neither is in the
+    /// source the compiler sees.
+    pub faults: Option<Vec<u32>>,
+    /// Test only: iterations of a fault's busy loop.
+    pub delay: u32,
+}
+
+impl Default for LookBackOptions {
+    fn default() -> Self {
+        Self {
+            rereads: DEFAULT_REREADS,
+            faults: None,
+            delay: 0,
         }
     }
 }
@@ -152,6 +225,54 @@ impl DigitParams {
             mask: to_u32(digit.mask() as usize),
         }
     }
+}
+
+/// The look-back init kernels' parameters; matches `LbInitParams` in
+/// `src/lookback.metal`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LbInitParams {
+    count: u32,
+    max_count: u32,
+    block_size: u32,
+}
+
+/// The digits of every pass, for the histogram and the offsets; matches
+/// `LbDigits` in `src/lookback.metal`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LbDigits {
+    lo: u32,
+    passes: u32,
+}
+
+/// One pass of the look-back scatter; matches `LbPass` in
+/// `src/lookback.metal`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LbPass {
+    shift: u32,
+    mask: u32,
+    pass: u32,
+    parity: u32,
+}
+
+/// The test variant's parameters; matches `LbTest` in
+/// `src/lookback.metal`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LbTest {
+    delay: u32,
+}
+
+/// Where the look-back path's init kernel finds the count.
+#[derive(Clone, Copy)]
+enum LbCount<'a> {
+    /// Known on the CPU (the direct form).
+    Cpu(usize),
+    /// The `u32` at a byte offset of a buffer, clamped to a maximum (the
+    /// indirect form).
+    Gpu(&'a Buffer, usize, usize),
 }
 
 /// The setup kernel's parameters; matches `SetupParams` in
@@ -202,9 +323,10 @@ pub enum CreateError {
     /// A compute pipeline could not be created; the kernel and Metal's
     /// message.
     Pipeline(&'static str, String),
-    /// The ranking scatter cannot run with this block size on this
-    /// device: blocks above 2^16 keys, SIMD-groups not 32 wide, or fewer
-    /// threads per threadgroup than it needs.
+    /// The ranking scatter or the look-back path cannot run with this
+    /// block size on this device: blocks above 2^16 keys (above
+    /// [`MAX_LOOKBACK_BLOCK`] for the look-back path), SIMD-groups not 32
+    /// wide, or fewer threads per threadgroup than it needs.
     Unsupported(String),
     /// An internal buffer could not be allocated.
     Allocation {
@@ -225,7 +347,7 @@ impl fmt::Display for CreateError {
             Self::Compile(message) => write!(f, "kernels did not compile: {message}"),
             Self::MissingFunction(name) => write!(f, "kernel {name} missing from the library"),
             Self::Pipeline(name, message) => write!(f, "pipeline {name}: {message}"),
-            Self::Unsupported(why) => write!(f, "ranking scatter unsupported: {why}"),
+            Self::Unsupported(why) => write!(f, "scatter unsupported: {why}"),
             Self::Allocation { what, bytes } => {
                 write!(f, "could not allocate {what} ({bytes} bytes)")
             }
@@ -248,9 +370,34 @@ struct Pipelines {
     scatter_ranked: Retained<Pipeline>,
 }
 
+/// The look-back path's compute pipelines.
+#[derive(Debug)]
+struct LbPipelines {
+    init_direct: Retained<Pipeline>,
+    init_indirect: Retained<Pipeline>,
+    histogram: Retained<Pipeline>,
+    offsets: Retained<Pipeline>,
+    scatter: Retained<Pipeline>,
+}
+
 impl Pipelines {
-    fn new(device: &Device) -> Result<Self, CreateError> {
-        let source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n{SHADER_SOURCE}");
+    /// Compiles the kernels; with `lookback`, the look-back path's too,
+    /// with its re-read limit, and its test variant when it has faults.
+    fn new(
+        device: &Device,
+        lookback: Option<&LookBackOptions>,
+    ) -> Result<(Self, Option<LbPipelines>), CreateError> {
+        let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
+        if let Some(options) = lookback {
+            source.push_str(&format!("#define LB_REREADS {}u\n", options.rereads));
+            if options.faults.is_some() {
+                source.push_str("#define LB_TEST 1\n");
+            }
+        }
+        source.push_str(SHADER_SOURCE);
+        if lookback.is_some() {
+            source.push_str(LOOKBACK_SOURCE);
+        }
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| CreateError::Compile(e.localizedDescription().to_string()))?;
@@ -262,16 +409,29 @@ impl Pipelines {
                 .newComputePipelineStateWithFunction_error(&function)
                 .map_err(|e| CreateError::Pipeline(name, e.localizedDescription().to_string()))
         };
-        Ok(Self {
-            setup: pipeline("sort_setup")?,
-            count: pipeline("sort_count")?,
-            scan_reduce: pipeline("sort_scan_reduce")?,
-            scan_chunks: pipeline("sort_scan_chunks")?,
-            scan_digits: pipeline("sort_scan_digits")?,
-            scan_down: pipeline("sort_scan_down")?,
-            scatter: pipeline("sort_scatter")?,
-            scatter_ranked: pipeline("sort_scatter_ranked")?,
-        })
+        let lb = match lookback {
+            Some(_) => Some(LbPipelines {
+                init_direct: pipeline("lb_init_direct")?,
+                init_indirect: pipeline("lb_init_indirect")?,
+                histogram: pipeline("lb_histogram")?,
+                offsets: pipeline("lb_offsets")?,
+                scatter: pipeline("lb_scatter")?,
+            }),
+            None => None,
+        };
+        Ok((
+            Self {
+                setup: pipeline("sort_setup")?,
+                count: pipeline("sort_count")?,
+                scan_reduce: pipeline("sort_scan_reduce")?,
+                scan_chunks: pipeline("sort_scan_chunks")?,
+                scan_digits: pipeline("sort_scan_digits")?,
+                scan_down: pipeline("sort_scan_down")?,
+                scatter: pipeline("sort_scatter")?,
+                scatter_ranked: pipeline("sort_scatter_ranked")?,
+            },
+            lb,
+        ))
     }
 
     /// The threads per threadgroup of every dispatch but the ranking
@@ -323,6 +483,31 @@ pub struct MetalSorter {
     /// [`CONTROL_WORDS`] words the setup kernel of an indirect sort
     /// writes.
     control: Retained<Buffer>,
+    /// The look-back path's pipelines and buffers, for
+    /// [`Ranking::LookBack`].
+    lookback: Option<LookBack>,
+}
+
+/// The look-back path's pipelines, settings and buffers.
+#[derive(Debug)]
+struct LookBack {
+    pipelines: LbPipelines,
+    /// Threads per threadgroup of the init kernels.
+    init_width: usize,
+    /// The test variant's busy-loop iterations.
+    delay: u32,
+    /// Two status arrays of `max_blocks * 256` words.
+    status: Retained<Buffer>,
+    /// [`MAX_PASSES`] histograms of 256 words, then digit starts.
+    hist: Retained<Buffer>,
+    /// One block ticket counter per pass.
+    tickets: Retained<Buffer>,
+    /// [`LB_COUNTER_WORDS`] counters, shared storage.
+    counters: Retained<Buffer>,
+    /// [`LB_CONTROL_WORDS`] words the init kernels write.
+    control: Retained<Buffer>,
+    /// The test variant's fault flags, one word per block, shared storage.
+    faults: Option<Retained<Buffer>>,
 }
 
 fn private_buffer(
@@ -356,6 +541,38 @@ impl MetalSorter {
         maximum: usize,
         ranking: Ranking,
     ) -> Result<Self, CreateError> {
+        let options = LookBackOptions::default();
+        let lookback = (ranking == Ranking::LookBack).then_some(&options);
+        Self::create(device, block_size, maximum, ranking, lookback)
+    }
+
+    /// A sorter of [`Ranking::LookBack`] with `options`: blocks of 1 to
+    /// [`MAX_LOOKBACK_BLOCK`] keys, SIMD-groups of 32, and threadgroups
+    /// of [`rank_threads`] threads for the scatter and 256 for the
+    /// histogram. Allocates two status arrays of `ceil(maximum /
+    /// block_size) * 256` words besides the first version's table.
+    pub fn with_lookback(
+        device: &Device,
+        block_size: usize,
+        maximum: usize,
+        options: &LookBackOptions,
+    ) -> Result<Self, CreateError> {
+        Self::create(
+            device,
+            block_size,
+            maximum,
+            Ranking::LookBack,
+            Some(options),
+        )
+    }
+
+    fn create(
+        device: &Device,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+        lookback: Option<&LookBackOptions>,
+    ) -> Result<Self, CreateError> {
         if block_size == 0 {
             return Err(CreateError::Argument(SortError::BlockSizeZero));
         }
@@ -363,30 +580,68 @@ impl MetalSorter {
             return Err(CreateError::BlockSizeTooLarge { block_size });
         }
         check_maximum(maximum).map_err(CreateError::Argument)?;
-        let pipelines = Pipelines::new(device)?;
+        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback)?;
         let rank_width = rank_threads(block_size);
-        if ranking == Ranking::Threadgroup {
-            if block_size > MAX_RANKED_BLOCK {
-                return Err(CreateError::Unsupported(format!(
-                    "blocks of {block_size} keys, above {MAX_RANKED_BLOCK}"
-                )));
-            }
-            let p = &pipelines.scatter_ranked;
+        let check_simd = |p: &Pipeline, threads: usize| -> Result<(), CreateError> {
             if p.threadExecutionWidth() != SIMD_WIDTH {
                 return Err(CreateError::Unsupported(format!(
                     "SIMD-groups of {} threads, not {SIMD_WIDTH}",
                     p.threadExecutionWidth()
                 )));
             }
-            if p.maxTotalThreadsPerThreadgroup() < rank_width {
+            if p.maxTotalThreadsPerThreadgroup() < threads {
                 return Err(CreateError::Unsupported(format!(
-                    "at most {} threads per threadgroup, {rank_width} needed",
+                    "at most {} threads per threadgroup, {threads} needed",
                     p.maxTotalThreadsPerThreadgroup()
                 )));
             }
+            Ok(())
+        };
+        if ranking == Ranking::Threadgroup {
+            if block_size > MAX_RANKED_BLOCK {
+                return Err(CreateError::Unsupported(format!(
+                    "blocks of {block_size} keys, above {MAX_RANKED_BLOCK}"
+                )));
+            }
+            check_simd(&pipelines.scatter_ranked, rank_width)?;
         }
         let max_blocks = block_count(maximum, block_size);
         let max_chunks = max_blocks.div_ceil(SCAN_CHUNK);
+        let lookback = match (lookback, lb_pipelines) {
+            (Some(options), Some(lb)) => {
+                if block_size > MAX_LOOKBACK_BLOCK {
+                    return Err(CreateError::Unsupported(format!(
+                        "blocks of {block_size} keys, above {MAX_LOOKBACK_BLOCK}"
+                    )));
+                }
+                check_simd(&lb.scatter, rank_width)?;
+                check_simd(&lb.histogram, LB_HIST_THREADS)?;
+                let init_width = lb
+                    .init_direct
+                    .maxTotalThreadsPerThreadgroup()
+                    .min(lb.init_indirect.maxTotalThreadsPerThreadgroup())
+                    .clamp(1, THREADGROUP_WIDTH);
+                let faults = options.faults.as_ref().map(|f| {
+                    let mut words = vec![0u32; max_blocks.max(1)];
+                    for (w, &f) in words.iter_mut().zip(f) {
+                        *w = f;
+                    }
+                    shared_buffer(device, &words)
+                });
+                Some(LookBack {
+                    init_width,
+                    delay: options.delay,
+                    status: private_buffer(device, "status", 2 * max_blocks * RADIX)?,
+                    hist: private_buffer(device, "histograms", MAX_PASSES * RADIX)?,
+                    tickets: private_buffer(device, "tickets", MAX_PASSES)?,
+                    counters: shared_buffer(device, &[0u32; LB_COUNTER_WORDS]),
+                    control: private_buffer(device, "look-back control", LB_CONTROL_WORDS)?,
+                    faults,
+                    pipelines: lb,
+                })
+            }
+            _ => None,
+        };
         Ok(Self {
             group_width: pipelines.group_width(),
             ranking,
@@ -399,6 +654,7 @@ impl MetalSorter {
             chunk_totals: private_buffer(device, "chunk totals", max_chunks * RADIX)?,
             digit_totals: private_buffer(device, "digit totals", RADIX)?,
             control: private_buffer(device, "control", CONTROL_WORDS)?,
+            lookback,
         })
     }
 
@@ -456,7 +712,11 @@ impl MetalSorter {
             return Ok(bits.result_buffer());
         }
         let encoder = self.encoder(command_buffer);
-        self.passes(&encoder, a, b, bits, SizesFrom::Cpu(self.sizes(count)));
+        if self.ranking == Ranking::LookBack {
+            self.lookback_passes(&encoder, a, b, bits, LbCount::Cpu(count));
+        } else {
+            self.passes(&encoder, a, b, bits, SizesFrom::Cpu(self.sizes(count)));
+        }
         encoder.endEncoding();
         Ok(bits.result_buffer())
     }
@@ -508,14 +768,19 @@ impl MetalSorter {
             return Ok(bits.result_buffer());
         }
         let encoder = self.encoder(command_buffer);
-        self.setup(
-            &encoder,
-            count_buffer,
-            count_offset,
-            max_count,
-            &self.control,
-        );
-        self.passes(&encoder, a, b, bits, SizesFrom::Gpu(&self.control));
+        if self.ranking == Ranking::LookBack {
+            let count = LbCount::Gpu(count_buffer, count_offset, max_count);
+            self.lookback_passes(&encoder, a, b, bits, count);
+        } else {
+            self.setup(
+                &encoder,
+                count_buffer,
+                count_offset,
+                max_count,
+                &self.control,
+            );
+            self.passes(&encoder, a, b, bits, SizesFrom::Gpu(&self.control));
+        }
         encoder.endEncoding();
         Ok(bits.result_buffer())
     }
@@ -525,6 +790,10 @@ impl MetalSorter {
     /// `command_buffer`. Stage `k` (pass `k / 3`; count, scan or scatter
     /// for `k % 3` of 0, 1, 2) writes its pass's start and end GPU
     /// timestamps to entries `2k` and `2k + 1` of `samples`.
+    ///
+    /// For [`Ranking::LookBack`] the stages are the histogram (init,
+    /// histogram and offsets, stage 0) and each pass's scatter (stage
+    /// `1 + pass`), [`stages`](Self::stages) of them.
     ///
     /// # Panics
     ///
@@ -547,6 +816,14 @@ impl MetalSorter {
             samples.len()
         );
         if count == 0 {
+            return Ok(bits.result_buffer());
+        }
+        if self.ranking == Ranking::LookBack {
+            for stage in 0..self.stages(bits) {
+                let encoder = timestamps::sampled_encoder(command_buffer, samples, 2 * stage);
+                self.lookback_stage(&encoder, a, b, count, bits, stage);
+                encoder.endEncoding();
+            }
             return Ok(bits.result_buffer());
         }
         let sizes = SizesFrom::Cpu(self.sizes(count));
@@ -659,8 +936,9 @@ impl MetalSorter {
     ///
     /// # Panics
     ///
-    /// As [`encode_count`](Self::encode_count) panics, or if `dst` is
-    /// too short.
+    /// As [`encode_count`](Self::encode_count) panics, if `dst` is too
+    /// short, or for [`Ranking::LookBack`], whose scatter
+    /// [`encode_lookback_pass`](Self::encode_lookback_pass) encodes.
     pub fn encode_scatter(
         &self,
         command_buffer: &CommandBuffer,
@@ -683,8 +961,346 @@ impl MetalSorter {
         encoder.endEncoding();
     }
 
+    /// The compute passes [`sort_sampled`](Self::sort_sampled) encodes
+    /// for a sort on `bits`: 3 per pass, or for [`Ranking::LookBack`] one
+    /// for the histogram and one per pass. Each writes two timestamps.
+    pub fn stages(&self, bits: SortedBits) -> usize {
+        let passes = bits.passes() as usize;
+        match self.ranking {
+            Ranking::LookBack => 1 + passes,
+            _ => 3 * passes,
+        }
+    }
+
+    /// For [`Ranking::LookBack`], encodes stage `stage` of a sort of the
+    /// first `count` keys of `a` on bits `lo` to 63, with `b` as scratch,
+    /// in its own compute pass: stage 0 is the init, the histogram read
+    /// and the digit starts; stage `1 + p` is pass `p`'s scatter. Encoding
+    /// stages 0 to [`stages`](Self::stages) - 1 in order, into command
+    /// buffers of one queue, sorts as [`sort`](Self::sort) does; the
+    /// stages share the sorter's buffers, so each needs the ones before
+    /// it.
+    ///
+    /// # Panics
+    ///
+    /// If the sorter is not [`Ranking::LookBack`], the arguments are
+    /// invalid for [`sort`](Self::sort), `count` is zero, `stage` is not
+    /// below the stage count, or as [`sort`](Self::sort) panics.
+    pub fn encode_lookback_stage(
+        &self,
+        command_buffer: &CommandBuffer,
+        a: &Buffer,
+        b: &Buffer,
+        count: usize,
+        lo: u32,
+        stage: usize,
+    ) {
+        let bits = check_direct(lo, count, self.maximum, keys_in(a), keys_in(b))
+            .expect("valid sort arguments");
+        assert!(count > 0, "a stage of a sort of no keys");
+        assert!(stage < self.stages(bits), "stage {stage}");
+        let encoder = self.encoder(command_buffer);
+        self.lookback_stage(&encoder, a, b, count, bits, stage);
+        encoder.endEncoding();
+    }
+
+    /// For [`Ranking::LookBack`], encodes the init kernel and one pass's
+    /// scatter alone, as the first pass of a sort: reads the first
+    /// `count` keys of `src`, writes them to `dst` by `digit` using
+    /// `starts` (256 words, each digit's first output position) and the
+    /// status words in `status` (two arrays of `ceil(count / block size)
+    /// * 256` words: the first, which the caller zeroes, is the pass's;
+    /// the second the pass zeroes for the next), as
+    /// [`crate::model::lookback_pass`] does. The counters are read with
+    /// [`lookback_counters`](Self::lookback_counters).
+    ///
+    /// # Panics
+    ///
+    /// If the sorter is not [`Ranking::LookBack`], `count` is zero or
+    /// above the maximum, a buffer is too short, `digit` is not 1 to 8
+    /// bits within 64, or as [`sort`](Self::sort) panics.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_lookback_pass(
+        &self,
+        command_buffer: &CommandBuffer,
+        src: &Buffer,
+        dst: &Buffer,
+        count: usize,
+        digit: Digit,
+        starts: &Buffer,
+        status: &Buffer,
+    ) {
+        assert!(count > 0, "a pass of no keys");
+        let sizes = self.sizes(count);
+        assert!(
+            keys_in(src) >= count && keys_in(dst) >= count,
+            "key buffer too short"
+        );
+        assert!(words_in(starts) >= RADIX, "starts too short");
+        assert!(
+            words_in(status) >= 2 * sizes.blocks as usize * RADIX,
+            "status too short"
+        );
+        let digit = DigitParams::new(digit);
+        let encoder = self.encoder(command_buffer);
+        self.lookback_init(&encoder, LbCount::Cpu(count));
+        self.lookback_scatter(&encoder, src, dst, 0, digit, Some(count), status, starts);
+        encoder.endEncoding();
+    }
+
+    /// For [`Ranking::LookBack`], the counters of the last sort (or pass)
+    /// the sorter encoded, summed over its passes. `rereads`, `exhausted`
+    /// and `waits` are counted only by the test variant (a sorter made
+    /// with [`LookBackOptions::faults`]) and are zero otherwise. `None`
+    /// for the other paths.
+    ///
+    /// # Safety
+    ///
+    /// The command buffer of the last sort the sorter encoded has
+    /// completed, and no later one that uses the sorter is committed.
+    pub unsafe fn lookback_counters(&self) -> Option<LookBackCounters> {
+        let lb = self.lookback.as_ref()?;
+        let mut words = [0u32; LB_COUNTER_WORDS];
+        // SAFETY: the counter buffer has shared storage and the caller
+        // guarantees no GPU work that writes it is pending.
+        unsafe { read_shared(&lb.counters, &mut words) };
+        Some(LookBackCounters {
+            started: words[0].into(),
+            completed: words[1].into(),
+            insertions: words[2].into(),
+            found_posted: words[3].into(),
+            mismatches: words[4].into(),
+            rereads: words[5].into(),
+            exhausted: words[6].into(),
+            waits: words[7].into(),
+        })
+    }
+
     fn encoder(&self, command_buffer: &CommandBuffer) -> Retained<Encoder> {
         compute_encoder(command_buffer)
+    }
+
+    fn lb(&self) -> &LookBack {
+        self.lookback
+            .as_ref()
+            .expect("the look-back path's state: the sorter is not Ranking::LookBack")
+    }
+
+    /// A whole sort by the look-back path.
+    fn lookback_passes(
+        &self,
+        encoder: &Encoder,
+        a: &Buffer,
+        b: &Buffer,
+        bits: SortedBits,
+        count: LbCount,
+    ) {
+        self.lookback_front(encoder, a, bits, count);
+        let direct = match count {
+            LbCount::Cpu(n) => Some(n),
+            LbCount::Gpu(..) => None,
+        };
+        let lb = self.lb();
+        let (mut src, mut dst) = (a, b);
+        for (pass, digit) in bits.digits().enumerate() {
+            let digit = DigitParams::new(digit);
+            self.lookback_scatter(encoder, src, dst, pass, digit, direct, &lb.status, &lb.hist);
+            (src, dst) = (dst, src);
+        }
+    }
+
+    /// One stage of a direct sort by the look-back path ([`encode_lookback_stage`](Self::encode_lookback_stage)).
+    fn lookback_stage(
+        &self,
+        encoder: &Encoder,
+        a: &Buffer,
+        b: &Buffer,
+        count: usize,
+        bits: SortedBits,
+        stage: usize,
+    ) {
+        if stage == 0 {
+            self.lookback_front(encoder, a, bits, LbCount::Cpu(count));
+            return;
+        }
+        let pass = stage - 1;
+        let (src, dst) = if pass % 2 == 0 { (a, b) } else { (b, a) };
+        let digit = DigitParams::new(bits.digit(to_u32(pass)));
+        let lb = self.lb();
+        self.lookback_scatter(
+            encoder,
+            src,
+            dst,
+            pass,
+            digit,
+            Some(count),
+            &lb.status,
+            &lb.hist,
+        );
+    }
+
+    /// The init, the histogram read and the digit starts.
+    fn lookback_front(&self, encoder: &Encoder, a: &Buffer, bits: SortedBits, count: LbCount) {
+        let lb = self.lb();
+        self.lookback_init(encoder, count);
+        let digits = LbDigits {
+            lo: bits.lo(),
+            passes: bits.passes(),
+        };
+        encoder.setComputePipelineState(&lb.pipelines.histogram);
+        set_buffer(encoder, a, 0);
+        set_buffer(encoder, &lb.hist, 1);
+        set_buffer(encoder, &lb.status, 2);
+        set_buffer(encoder, &lb.control, 3);
+        set_bytes(encoder, &digits, 4);
+        let tiles = match count {
+            LbCount::Cpu(n) => Some(n.div_ceil(LB_HIST_KEYS)),
+            LbCount::Gpu(..) => None,
+        };
+        self.lb_dispatch(encoder, tiles, LB_CONTROL_HIST_GROUPS, LB_HIST_THREADS);
+
+        encoder.setComputePipelineState(&lb.pipelines.offsets);
+        set_buffer(encoder, &lb.hist, 0);
+        set_bytes(encoder, &digits, 1);
+        self.dispatch_threads(encoder, MAX_PASSES);
+    }
+
+    /// The init kernel: zeroes the histograms, tickets and counters and
+    /// writes the control buffer.
+    fn lookback_init(&self, encoder: &Encoder, count: LbCount) {
+        let lb = self.lb();
+        let mut params = LbInitParams {
+            count: 0,
+            max_count: 0,
+            block_size: to_u32(self.block_size),
+        };
+        match count {
+            LbCount::Cpu(n) => {
+                assert!(n <= self.maximum, "count {n} above {}", self.maximum);
+                params.count = to_u32(n);
+                encoder.setComputePipelineState(&lb.pipelines.init_direct);
+            }
+            LbCount::Gpu(buffer, offset, max_count) => {
+                assert!(
+                    max_count <= self.maximum,
+                    "maximum count {max_count} above {}",
+                    self.maximum
+                );
+                assert!(
+                    offset.is_multiple_of(4)
+                        && offset
+                            .checked_add(4)
+                            .is_some_and(|end| end <= buffer.length()),
+                    "count offset {offset} is not an aligned word within the count buffer"
+                );
+                params.max_count = to_u32(max_count);
+                encoder.setComputePipelineState(&lb.pipelines.init_indirect);
+                // SAFETY: as in `set_buffer`; the offset is a multiple of
+                // 4, the size of the `uint` the kernel reads there, and the
+                // word at it lies within the buffer (checked above).
+                unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), offset, 5) };
+            }
+        }
+        set_buffer(encoder, &lb.control, 0);
+        set_buffer(encoder, &lb.hist, 1);
+        set_buffer(encoder, &lb.tickets, 2);
+        set_buffer(encoder, &lb.counters, 3);
+        set_bytes(encoder, &params, 4);
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: lb.init_width,
+                height: 1,
+                depth: 1,
+            },
+        );
+    }
+
+    /// Pass `pass`'s scatter, from `src` to `dst`, with the status arrays
+    /// in `status` and the digit starts in `starts` (`pass * 256 +
+    /// digit`); `direct` is the count for a direct dispatch.
+    #[allow(clippy::too_many_arguments)]
+    fn lookback_scatter(
+        &self,
+        encoder: &Encoder,
+        src: &Buffer,
+        dst: &Buffer,
+        pass: usize,
+        digit: DigitParams,
+        direct: Option<usize>,
+        status: &Buffer,
+        starts: &Buffer,
+    ) {
+        let lb = self.lb();
+        let params = LbPass {
+            shift: digit.shift,
+            mask: digit.mask,
+            pass: to_u32(pass),
+            parity: to_u32(pass % 2),
+        };
+        encoder.setComputePipelineState(&lb.pipelines.scatter);
+        set_buffer(encoder, src, 0);
+        set_buffer(encoder, dst, 1);
+        set_buffer(encoder, status, 2);
+        set_buffer(encoder, starts, 3);
+        set_buffer(encoder, &lb.control, 4);
+        set_bytes(encoder, &params, 5);
+        set_buffer(encoder, &lb.tickets, 6);
+        set_buffer(encoder, &lb.counters, 7);
+        if let Some(faults) = &lb.faults {
+            set_buffer(encoder, faults, 8);
+            set_bytes(encoder, &LbTest { delay: lb.delay }, 9);
+        }
+        let blocks = direct.map(|n| block_count(n, self.block_size));
+        self.lb_dispatch(encoder, blocks, LB_CONTROL_SCATTER_GROUPS, self.rank_width);
+    }
+
+    /// Dispatches `groups` threadgroups of `width` threads, or for the
+    /// indirect form (`None`) the threadgroup counts at word `word` of
+    /// the look-back control buffer.
+    fn lb_dispatch(&self, encoder: &Encoder, groups: Option<usize>, word: usize, width: usize) {
+        let threadgroup = MTLSize {
+            width,
+            height: 1,
+            depth: 1,
+        };
+        match groups {
+            Some(groups) => {
+                assert!(groups > 0, "a dispatch of no threadgroups");
+                encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                    MTLSize {
+                        width: groups,
+                        height: 1,
+                        depth: 1,
+                    },
+                    threadgroup,
+                );
+            }
+            None => {
+                let control = &self.lb().control;
+                debug_assert!(words_in(control) >= word + 3);
+                // SAFETY: `control` is the sorter's own buffer of
+                // `LB_CONTROL_WORDS` words, retained by the sorter and by
+                // the command buffer (checked in `encoder`). The offset is
+                // a multiple of 4 and the three words there lie within it.
+                // The init kernel, earlier in this serial encoder, wrote
+                // them as three threadgroup counts, each at least 1 and at
+                // most 2^28, and the kernels return early for threadgroups
+                // past their work.
+                unsafe {
+                    encoder
+                        .dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            control,
+                            word * size_of::<u32>(),
+                            threadgroup,
+                        )
+                };
+            }
+        }
     }
 
     /// The sizes for a count known on the CPU, at most the maximum.
@@ -831,6 +1447,9 @@ impl MetalSorter {
         let (pipeline, grid) = match self.ranking {
             Ranking::OneThread => (&self.pipelines.scatter, Grid::Blocks),
             Ranking::Threadgroup => (&self.pipelines.scatter_ranked, Grid::BlockThreadgroups),
+            Ranking::LookBack => {
+                panic!("the look-back path's scatter is encoded by encode_lookback_pass")
+            }
         };
         encoder.setComputePipelineState(pipeline);
         set_buffer(encoder, src, 0);
@@ -1099,12 +1718,15 @@ pub fn commit_and_wait(command_buffer: &CommandBuffer) -> Result<(), String> {
 
 /// A [`MetalSorter`] behind the suite's seam: copies the suite's slices
 /// (and for an indirect sort the count's bytes) into shared buffers,
-/// encodes, commits, waits, and copies both key buffers back whole.
+/// encodes, commits, waits, and copies both key buffers back whole. For
+/// [`Ranking::LookBack`] it adds each sort's counters to a total.
 #[derive(Debug)]
 pub struct SuiteSorter {
     device: Retained<Device>,
     queue: Retained<CommandQueue>,
     sorter: MetalSorter,
+    counters: LookBackCounters,
+    sorts: usize,
 }
 
 impl SuiteSorter {
@@ -1126,12 +1748,50 @@ impl SuiteSorter {
         ranking: Ranking,
     ) -> Result<Self, CreateError> {
         let sorter = MetalSorter::with_ranking(&device, block_size, maximum, ranking)?;
+        Ok(Self::wrap(device, sorter))
+    }
+
+    /// A suite sorter on `device` with the look-back path and `options`;
+    /// see [`MetalSorter::with_lookback`].
+    pub fn with_lookback(
+        device: Retained<Device>,
+        block_size: usize,
+        maximum: usize,
+        options: &LookBackOptions,
+    ) -> Result<Self, CreateError> {
+        let sorter = MetalSorter::with_lookback(&device, block_size, maximum, options)?;
+        Ok(Self::wrap(device, sorter))
+    }
+
+    fn wrap(device: Retained<Device>, sorter: MetalSorter) -> Self {
         let queue = device.newCommandQueue().expect("a command queue");
-        Ok(Self {
+        Self {
             device,
             queue,
             sorter,
-        })
+            counters: LookBackCounters::default(),
+            sorts: 0,
+        }
+    }
+
+    /// For [`Ranking::LookBack`], the counters summed over every sort
+    /// that encoded work, and the number of those sorts.
+    pub fn lookback_counters(&self) -> (LookBackCounters, usize) {
+        (self.counters, self.sorts)
+    }
+
+    /// Adds the last sort's counters to the total; called after its
+    /// command buffer has completed.
+    fn tally(&mut self, encoded: bool) {
+        if !encoded {
+            return;
+        }
+        // SAFETY: the caller waited for the only command buffer this
+        // adapter's sorter used, and no other is committed.
+        if let Some(c) = unsafe { self.sorter.lookback_counters() } {
+            self.counters.add(&c);
+            self.sorts += 1;
+        }
     }
 }
 
@@ -1178,6 +1838,7 @@ impl SorterUnderTest for SuiteSorter {
                 read_shared(&a_buffer, a);
                 read_shared(&b_buffer, b);
             }
+            self.tally(result.is_ok() && count > 0);
             result
         })
     }
@@ -1236,6 +1897,7 @@ impl SorterUnderTest for SuiteSorter {
                 read_shared(&a_buffer, a);
                 read_shared(&b_buffer, b);
             }
+            self.tally(result.is_ok() && max_count > 0);
             result
         })
     }

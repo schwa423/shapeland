@@ -140,6 +140,176 @@ against the stable rank computed directly, and `tests/metal.rs` checks
 the kernel's output for one pass against the model on adversarial
 blocks.
 
+## Look-back with Decoupled Fallback (second version, second step)
+
+`MetalSorter::with_ranking(device, block size, maximum,
+Ranking::LookBack)`, or `MetalSorter::with_lookback(device, block size,
+maximum, options)` to set the re-read limit, selects a third path. The
+first two stay as they were, and `Ranking::OneThread` stays the
+default. Both forms (`sort` and `sort_indirect`) use it. Blocks hold 1
+to 1024 keys, so that each thread of a threadgroup of at most 256
+holds at most 4 of its block's keys in registers.
+
+**The scheme.** A sort is these dispatches, in one serial compute
+encoder:
+
+1. **Init** (one threadgroup): zeroes the `P` digit histograms, the
+   per-pass block tickets and the counters, and writes a control
+   buffer: count, block size, block count, histogram tile count, and
+   the threadgroup counts of the next two kernels. The indirect form's
+   init reads and clamps the count first, as `sort_setup` does.
+2. **Histogram** (one threadgroup per tile of 8192 keys): reads each
+   key once and adds 1 to its digit's count for every pass, in
+   threadgroup memory, then adds the tile's nonzero counts to the `P`
+   global histograms with device atomic adds. It also sets every word
+   of the first pass's status array to zero.
+3. **Offsets** (one thread per pass): each pass's histogram becomes an
+   exclusive prefix over digits, the digit's first output position.
+4. **One scatter per pass** (one threadgroup per block). The pass's
+   status array has 256 words per block, one per digit. Each word is a
+   state in its top 2 bits (0 not posted, 1 aggregate, 2 inclusive) and
+   a count in its low 30 bits. Passes alternate between two status
+   arrays. A threadgroup:
+   - takes its block index from the pass's ticket counter (atomic add
+     by one thread), so blocks start in index order;
+   - ranks its keys as `sort_scatter_ranked` does, keeping each key and
+     its rank in registers; this gives the block's 256 digit counts;
+   - posts each digit's count as an aggregate, with `atomic_fetch_max`
+     (block 0 posts its counts as inclusive values, since no block
+     precedes it);
+   - looks back over blocks `b - 1, b - 2, ..., 0`. At block `j`, each
+     thread reads the word of each of its digits not yet resolved, and
+     re-reads it at most `R` times while it is not posted (`R` is the
+     re-read limit, a compile-time constant of the sorter). An
+     aggregate adds its count to the digit's sum; an inclusive value
+     adds its count and resolves the digit. At block 0 every digit is
+     resolved, since block 0's aggregate is its inclusive value. If any
+     digit of block `j` is still not posted after `R` re-reads, the
+     whole threadgroup **falls back**: it reads block `j`'s keys from
+     the pass's input, counts their digits in threadgroup memory, and
+     for each unposted digit posts that count as block `j`'s aggregate
+     with `atomic_fetch_max`, which returns the word it replaced. If
+     that word was inclusive (block `j` posted meanwhile), the reader
+     uses that inclusive value and the digit is resolved; otherwise it
+     adds the count it computed. The walk ends when no digit is
+     unresolved, or after block 0;
+   - posts each digit's inclusive value (its sum plus its own count)
+     with `atomic_fetch_max`;
+   - writes each key to the digit's first output position + the sum
+     over earlier blocks + its rank in the block;
+   - zeroes its 256 words in the other status array, which the next
+     pass uses and no block of this pass reads.
+
+**The four arguments.**
+
+1. *Every loop has a bound fixed before it starts, and no thread waits
+   on another threadgroup being scheduled.* The bounds: the look-back
+   visits at most `b` blocks (its loop runs `step < b`); each word is
+   read at most `R + 1` times; a fallback counts one block of at most
+   1024 keys; ranking runs at most 4 rounds; every other loop is over
+   256 digits, 8 passes, a tile's keys or a grid-stride range of the
+   status array, each bound known before the loop starts. A thread
+   reads another threadgroup's post at most `R + 1` times and then
+   computes what it needed from the pass's input, which is complete
+   before the dispatch starts (it is the previous dispatch's output, or
+   the caller's keys) and which no thread of the dispatch writes, since
+   input and output are different buffers. So a threadgroup finishes
+   after a bounded amount of its own work whether or not any other
+   threadgroup is ever scheduled. Barriers are within a threadgroup
+   only, and every thread reaches each one: the round count, the
+   decision to fall back and the decision to stop are values every
+   thread reads from threadgroup memory after a barrier. The ticket
+   counter is an atomic add, which returns at once.
+2. *A post made by a fallback and the block's own post carry the same
+   values, so it does not matter which lands, or in what order.* A
+   fallback for block `j` posts, for digit `d`, aggregate | (number of
+   keys of block `j` with digit `d`), counted from the same keys block
+   `j` ranks; block `j` posts aggregate | the same count (its column
+   total after ranking). Integer counts do not depend on the order of
+   counting, so the two words are equal. The words only grow under
+   `atomic_fetch_max`, and the encoding orders not posted < aggregate
+   < inclusive, so the sequence of values of a word is: zero, then
+   aggregate | count (written by the block or by any number of
+   fallbacks, all equal), then inclusive | (sum over blocks `0..j` of
+   the count), which only block `j` writes. Once inclusive, a fallback's
+   aggregate cannot replace it. Block 0's own post is inclusive | count
+   and a fallback's for block 0 is aggregate | the same count; readers
+   at block 0 use the count either way. Every reader therefore takes
+   from a word either block `j`'s count (state aggregate) or block
+   `j`'s inclusive value (state inclusive), and nothing else. The
+   kernel counts words whose replaced value had a different count
+   (`mismatches`), which must stay zero.
+3. *A reader never uses a half-written post.* A block's post of 256
+   words is not made visible as one unit, and readers need not care:
+   each word carries its own state and its own count, and each digit's
+   sum is a separate chained scan that reads only that digit's words.
+   A reader uses a word only when that word's state says posted, and
+   the state and the count are written by one 32-bit atomic, so no
+   reader sees a state without its count. A reader that finds some of
+   block `j`'s digits posted and others not uses the posted ones and
+   falls back for the block, posting only the unposted ones (the
+   fallback counts all 256 digits, which costs nothing extra, and
+   offers its count to every unposted word). This is the paper's
+   one-word message; no 64-bit atomic and no fence is needed, because
+   no reader relies on the order in which two different words become
+   visible, only on each word's own history, which atomic operations
+   on one location give.
+4. *The result is the stable sort the suite checks, whatever the
+   interleaving.* For each digit `d` and block `b`, the sum a block
+   obtains is the sum over blocks `0..b - 1` of their counts of `d`:
+   each block `j < b` contributes either its count (aggregate), or, at
+   the first inclusive word met, the sum over `0..j` (which is the sum
+   of the remaining blocks), and the walk stops there; by argument 2
+   each contribution is the right number whichever writer it came
+   from. Block indices are tickets taken in dispatch order and keys
+   `[b * block, (b + 1) * block)` belong to block `b`, so blocks are
+   in input order regardless of which threadgroup runs which. The key's
+   destination is then the number of keys with a smaller digit + the
+   keys with its digit in earlier blocks + its stable rank in its block
+   (as for the ranking scatter): its position in a stable sort by that
+   digit. Each pass is therefore the same permutation the first
+   version computes, and the passes alternate buffers as before. The
+   status array a pass reads was zeroed by the previous dispatch (the
+   histogram, or the previous pass's blocks), and every block of the
+   previous pass ran to completion before this pass starts.
+
+**What is skipped and what is not.** A block whose own aggregate post
+finds its words already posted by a fallback (`found_posted`) cannot
+skip anything of substance in this scheme: a fallback posts only the
+block's counts, which the block has already computed (ranking gives
+them), and the block still needs its own look-back (its sum over
+earlier blocks), its inclusive post (which only it makes, and which
+cuts later blocks' walks short) and its writes. Skipping the
+aggregate post saves 256 atomic operations per such block, but the
+block learns that the words are posted only from the atomic itself, so
+there is nothing to skip. Letting a fallback post inclusive values on
+a stalled block's behalf would let that block skip its look-back, but
+it changes argument 2 (two writers of inclusive values) and is not
+built.
+
+**Counters**, per sort, read back with `MetalSorter::lookback_counters`
+after the command buffer completes: fallbacks started, fallbacks
+completed (every started fallback completes unless the kernel is
+stopped), insertions (fallback posts that found the word unposted, an
+upper bound on real stalls), blocks that found their own words already
+posted by a fallback, and mismatches (a replaced word with a different
+count). The test variant adds re-reads, words still unposted after `R`
+re-reads, and words whose first read found them unposted.
+
+**Test-only switches.** `LookBackOptions::faults` gives one word of
+flags per block index: withhold every post, a bounded busy loop
+before the block posts, a bounded busy loop before every digit's post
+but digit 0's, and posting digit 0 only. A sorter made with faults
+compiles the kernels with `#define LB_TEST 1`; without it (the
+measured path) the switches and their buffer do not exist in the
+kernel source the compiler sees.
+
+**Limits.** Blocks of at most 1024 keys. Status arrays of `2 * blocks
+* 256` words (2 MB per 2^16 keys at blocks of 256). Counts in a word
+are at most the count, below 2^30. Threadgroup memory: about 11 KB in
+the scatter (the ranking's 8 KB of 16-bit counts, the digit totals and
+the fallback's counts) and 8 KB in the histogram.
+
 ## Per-stage GPU timestamps
 
 `MetalSorter::sort_sampled` encodes the same sort as `sort`, with each

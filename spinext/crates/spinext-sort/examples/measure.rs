@@ -614,6 +614,7 @@ mod macos {
         match ranking {
             Ranking::OneThread => "",
             Ranking::Threadgroup => "ranked_",
+            Ranking::LookBack => "lookback_",
         }
     }
 

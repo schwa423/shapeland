@@ -14,8 +14,17 @@
 //! which a threadgroup ranks a block's keys together (the crate's README,
 //! "Ranking by the threadgroup"): SIMD-group ballots, a prefix over
 //! SIMD-groups, and rounds of one key per thread.
+//!
+//! [`histograms`], [`digit_starts`], [`block_counts`] and
+//! [`lookback_pass`] model the third path (the crate's README, "Look-back
+//! with Decoupled Fallback"): every pass's histogram from one read, and
+//! per pass one scatter in which each block posts its digit counts, reads
+//! what earlier blocks posted, and counts an earlier block's keys itself
+//! when that block has not posted. [`lookback_pass`] runs the blocks of a
+//! pass interleaved one status word at a time, in an order a
+//! [`Schedule`] gives.
 
-use crate::suite::SorterUnderTest;
+use crate::suite::{Rng, SorterUnderTest};
 use crate::{
     Digit, RADIX, ResultBuffer, SortError, SortedBits, check_direct, check_indirect, check_maximum,
     clamp_count, read_count,
@@ -322,4 +331,515 @@ impl SorterUnderTest for ModelSorter {
             &mut self.table,
         ))
     }
+}
+
+// ---- The look-back path ----
+
+/// The largest block the look-back path takes: each thread of a
+/// threadgroup of at most [`MAX_RANK_THREADS`] holds at most 4 keys.
+pub const MAX_LOOKBACK_BLOCK: usize = 4 * MAX_RANK_THREADS;
+
+/// The state of a status word that holds a block's own count of a digit.
+pub const AGGREGATE: u32 = 1 << 30;
+
+/// The state of a status word that holds the count of a digit over the
+/// block and every earlier block.
+pub const INCLUSIVE: u32 = 2 << 30;
+
+/// The count bits of a status word; a word with none of the state bits
+/// set is not posted.
+pub const COUNT_MASK: u32 = AGGREGATE - 1;
+
+/// Fault flag: the block posts nothing.
+pub const FAULT_WITHHOLD: u32 = 1;
+/// Fault flag: a bounded busy loop before the block posts.
+pub const FAULT_DELAY: u32 = 2;
+/// Fault flag: a bounded busy loop before each digit's post but digit
+/// 0's, so that digit 0 is posted first.
+pub const FAULT_DELAY_PARTIAL: u32 = 4;
+/// Fault flag: the block posts its digit 0 words only.
+pub const FAULT_DIGIT0_ONLY: u32 = 8;
+
+/// A status word's state bits: 0 (not posted), [`AGGREGATE`] or
+/// [`INCLUSIVE`].
+pub fn post_state(word: u32) -> u32 {
+    word & !COUNT_MASK
+}
+
+/// A status word's count.
+pub fn post_count(word: u32) -> u32 {
+    word & COUNT_MASK
+}
+
+/// Every pass's digit histogram of `keys`, from one read: entry `[pass][d]`
+/// is the number of keys whose digit of pass `pass` is `d`.
+pub fn histograms(keys: &[u64], bits: SortedBits) -> Vec<[u32; RADIX]> {
+    let digits: Vec<Digit> = bits.digits().collect();
+    let mut out = vec![[0u32; RADIX]; digits.len()];
+    for &key in keys {
+        for (h, digit) in out.iter_mut().zip(&digits) {
+            h[digit.of(key)] += 1;
+        }
+    }
+    out
+}
+
+/// Each digit's first output position: the exclusive prefix of
+/// `histogram` over digits.
+pub fn digit_starts(histogram: &[u32; RADIX]) -> [u32; RADIX] {
+    let mut out = [0u32; RADIX];
+    let mut running = 0;
+    for (o, &n) in out.iter_mut().zip(histogram) {
+        *o = running;
+        running += n;
+    }
+    out
+}
+
+/// What a fallback computes for block `block`: the number of its keys
+/// with each digit, counted from the pass's input `src`.
+pub fn block_counts(src: &[u64], digit: Digit, block_size: usize, block: usize) -> [u32; RADIX] {
+    let mut out = [0u32; RADIX];
+    for &key in &src[block_range(block, block_size, src.len())] {
+        out[digit.of(key)] += 1;
+    }
+    out
+}
+
+/// What the look-back kernel counts in one pass or sort. The last three
+/// are counted only by the kernel's test variant (and always by the
+/// model).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LookBackCounters {
+    /// Fallbacks started: a block found an earlier block's word still
+    /// not posted after the re-read limit and began counting its keys.
+    pub started: u64,
+    /// Fallbacks that counted and posted.
+    pub completed: u64,
+    /// Fallback posts that found the word not posted.
+    pub insertions: u64,
+    /// Blocks whose own first post found a word already posted.
+    pub found_posted: u64,
+    /// Posts that replaced a word holding a different count.
+    pub mismatches: u64,
+    /// Reads of a word after its first read in one visit.
+    pub rereads: u64,
+    /// Words still not posted after the re-read limit.
+    pub exhausted: u64,
+    /// Words whose first read in a visit found them not posted.
+    pub waits: u64,
+}
+
+impl LookBackCounters {
+    /// Adds `other`'s counts to these.
+    pub fn add(&mut self, other: &Self) {
+        self.started += other.started;
+        self.completed += other.completed;
+        self.insertions += other.insertions;
+        self.found_posted += other.found_posted;
+        self.mismatches += other.mismatches;
+        self.rereads += other.rereads;
+        self.exhausted += other.exhausted;
+        self.waits += other.waits;
+    }
+}
+
+/// The order in which [`lookback_pass`] runs the blocks' steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Schedule {
+    /// Each block runs to its end before the next starts, in index order:
+    /// no block ever finds an earlier one not posted.
+    InOrder,
+    /// Each block runs to its end before the next starts, last block
+    /// first: every block finds every earlier one not posted.
+    Reverse,
+    /// Each step is taken by a block chosen at random among those not
+    /// finished, from a generator seeded with the value.
+    Random(u64),
+}
+
+/// One pass of the look-back path, as [`lookback_pass`] runs it.
+#[derive(Clone, Copy, Debug)]
+pub struct LookBackPass<'a> {
+    /// The pass's input.
+    pub src: &'a [u64],
+    /// The pass's digit.
+    pub digit: Digit,
+    /// Keys per block, 1 to [`MAX_LOOKBACK_BLOCK`].
+    pub block_size: usize,
+    /// Each digit's first output position ([`digit_starts`]).
+    pub starts: &'a [u32; RADIX],
+    /// Reads of a word not posted after the first, before a fallback.
+    pub rereads: u32,
+    /// Fault flags by block index; a block past the end has none.
+    pub faults: &'a [u32],
+}
+
+/// Where one block is in its program.
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Rank,
+    /// Posting the counts, the next word at this index of the post
+    /// order.
+    PostAggregate(usize),
+    /// Reading block `j`'s words: the next unresolved digit at or after
+    /// `d`, read `reads` times so far.
+    Read {
+        j: usize,
+        d: usize,
+        reads: u32,
+    },
+    /// Counting block `j`'s keys.
+    Fallback {
+        j: usize,
+    },
+    /// Posting the counted values for the stalled digits at or after `d`.
+    FallbackPost {
+        j: usize,
+        d: usize,
+    },
+    PostInclusive(usize),
+    Write,
+    Done,
+}
+
+/// One block's state in [`lookback_pass`].
+struct BlockRun {
+    block: usize,
+    phase: Phase,
+    ranks: Vec<u32>,
+    counts: [u32; RADIX],
+    /// Each digit's count over the earlier blocks visited so far.
+    sum: [u32; RADIX],
+    resolved: [bool; RADIX],
+    stalled: [bool; RADIX],
+    fallback: [u32; RADIX],
+    /// The order in which the block posts its digits' words.
+    order: Vec<usize>,
+    found: bool,
+}
+
+/// Posts `word` with an atomic maximum and returns the word it replaced.
+fn post(status: &mut [u32], i: usize, word: u32) -> u32 {
+    let old = status[i];
+    status[i] = old.max(word);
+    old
+}
+
+impl BlockRun {
+    fn new(pass: &LookBackPass, block: usize, rng: Option<&mut Rng>) -> Self {
+        let faults = pass.faults.get(block).copied().unwrap_or(0);
+        let mut order: Vec<usize> = (0..RADIX).collect();
+        if let Some(rng) = rng {
+            for i in (1..RADIX).rev() {
+                order.swap(i, rng.below(i as u64 + 1) as usize);
+            }
+        }
+        if faults & FAULT_DELAY_PARTIAL != 0 {
+            order.retain(|&d| d != 0);
+            order.insert(0, 0);
+        }
+        if faults & FAULT_DIGIT0_ONLY != 0 {
+            order = vec![0];
+        }
+        if faults & FAULT_WITHHOLD != 0 {
+            order.clear();
+        }
+        Self {
+            block,
+            phase: Phase::Rank,
+            ranks: Vec::new(),
+            counts: [0; RADIX],
+            sum: [0; RADIX],
+            resolved: [block == 0; RADIX],
+            stalled: [false; RADIX],
+            fallback: [0; RADIX],
+            order,
+            found: false,
+        }
+    }
+
+    /// The phase after the walk has finished with block `j`.
+    fn after_visit(&self, j: usize) -> Phase {
+        if j == 0 || self.resolved.iter().all(|&r| r) {
+            Phase::PostInclusive(0)
+        } else {
+            Phase::Read {
+                j: j - 1,
+                d: 0,
+                reads: 0,
+            }
+        }
+    }
+
+    /// Takes one step: at most one read or post of a status word.
+    fn step(
+        &mut self,
+        pass: &LookBackPass,
+        status: &mut [u32],
+        dst: &mut [u64],
+        c: &mut LookBackCounters,
+    ) {
+        let b = self.block;
+        let keys = &pass.src[block_range(b, pass.block_size, pass.src.len())];
+        self.phase = match self.phase {
+            Phase::Rank => {
+                let digits: Vec<usize> = keys.iter().map(|&k| pass.digit.of(k)).collect();
+                self.ranks = rank_block(&digits, pass.digit.width, rank_threads(pass.block_size));
+                for &d in &digits {
+                    self.counts[d] += 1;
+                }
+                Phase::PostAggregate(0)
+            }
+            Phase::PostAggregate(i) if i < self.order.len() => {
+                let d = self.order[i];
+                let state = if b == 0 { INCLUSIVE } else { AGGREGATE };
+                let old = post(status, b * RADIX + d, state | self.counts[d]);
+                if old != 0 {
+                    self.found = true;
+                    if post_count(old) != self.counts[d] {
+                        c.mismatches += 1;
+                    }
+                }
+                Phase::PostAggregate(i + 1)
+            }
+            Phase::PostAggregate(_) => {
+                if self.found {
+                    c.found_posted += 1;
+                }
+                if b == 0 {
+                    Phase::Write
+                } else {
+                    Phase::Read {
+                        j: b - 1,
+                        d: 0,
+                        reads: 0,
+                    }
+                }
+            }
+            Phase::Read { j, d, reads } => match (d..RADIX).find(|&e| !self.resolved[e]) {
+                None if self.stalled.iter().any(|&s| s) => Phase::Fallback { j },
+                None => self.after_visit(j),
+                Some(d) => {
+                    let w = status[j * RADIX + d];
+                    if reads > 0 {
+                        c.rereads += 1;
+                    }
+                    if post_state(w) != 0 {
+                        self.sum[d] += post_count(w);
+                        if post_state(w) == INCLUSIVE || j == 0 {
+                            self.resolved[d] = true;
+                        }
+                        Phase::Read {
+                            j,
+                            d: d + 1,
+                            reads: 0,
+                        }
+                    } else {
+                        if reads == 0 {
+                            c.waits += 1;
+                        }
+                        if reads < pass.rereads {
+                            Phase::Read {
+                                j,
+                                d,
+                                reads: reads + 1,
+                            }
+                        } else {
+                            c.exhausted += 1;
+                            self.stalled[d] = true;
+                            Phase::Read {
+                                j,
+                                d: d + 1,
+                                reads: 0,
+                            }
+                        }
+                    }
+                }
+            },
+            Phase::Fallback { j } => {
+                c.started += 1;
+                self.fallback = block_counts(pass.src, pass.digit, pass.block_size, j);
+                Phase::FallbackPost { j, d: 0 }
+            }
+            Phase::FallbackPost { j, d } => match (d..RADIX).find(|&e| self.stalled[e]) {
+                None => {
+                    c.completed += 1;
+                    self.after_visit(j)
+                }
+                Some(d) => {
+                    self.stalled[d] = false;
+                    let count = self.fallback[d];
+                    let old = post(status, j * RADIX + d, AGGREGATE | count);
+                    if old == 0 {
+                        c.insertions += 1;
+                    } else if post_count(old) != count && post_state(old) == AGGREGATE {
+                        c.mismatches += 1;
+                    }
+                    if post_state(old) == INCLUSIVE {
+                        self.sum[d] += post_count(old);
+                        self.resolved[d] = true;
+                    } else {
+                        self.sum[d] += count;
+                        if j == 0 {
+                            self.resolved[d] = true;
+                        }
+                    }
+                    Phase::FallbackPost { j, d: d + 1 }
+                }
+            },
+            Phase::PostInclusive(i) if b > 0 && i < self.order.len() => {
+                let d = self.order[i];
+                let word = INCLUSIVE | (self.sum[d] + self.counts[d]);
+                let old = post(status, b * RADIX + d, word);
+                if post_state(old) == INCLUSIVE && old != word {
+                    c.mismatches += 1;
+                }
+                Phase::PostInclusive(i + 1)
+            }
+            Phase::PostInclusive(_) => Phase::Write,
+            Phase::Write => {
+                for (&key, &rank) in keys.iter().zip(&self.ranks) {
+                    let d = pass.digit.of(key);
+                    dst[(pass.starts[d] + self.sum[d] + rank) as usize] = key;
+                }
+                Phase::Done
+            }
+            Phase::Done => Phase::Done,
+        };
+    }
+}
+
+/// One pass of the look-back path: writes `pass.src` to `dst` (of the
+/// same length) as the pass's scatter does, running the blocks' steps in
+/// the order `schedule` gives, each step at most one read or post of a
+/// status word (or a block's ranking, a fallback's count, or its writes).
+/// Returns the pass's status words after the pass (`blocks * 256`) and
+/// what the kernel would count.
+///
+/// # Panics
+///
+/// If the block size is not 1 to [`MAX_LOOKBACK_BLOCK`], or `dst` is
+/// shorter than `src`.
+pub fn lookback_pass(
+    pass: &LookBackPass,
+    dst: &mut [u64],
+    schedule: Schedule,
+) -> (Vec<u32>, LookBackCounters) {
+    assert!(
+        (1..=MAX_LOOKBACK_BLOCK).contains(&pass.block_size),
+        "block size {} not 1 to {MAX_LOOKBACK_BLOCK}",
+        pass.block_size
+    );
+    assert!(dst.len() >= pass.src.len(), "destination too short");
+    let blocks = block_count(pass.src.len(), pass.block_size);
+    let mut status = vec![0u32; blocks * RADIX];
+    let mut counters = LookBackCounters::default();
+    let mut rng = match schedule {
+        Schedule::Random(seed) => Some(Rng::new(seed)),
+        _ => None,
+    };
+    let mut runs: Vec<BlockRun> = (0..blocks)
+        .map(|b| BlockRun::new(pass, b, rng.as_mut()))
+        .collect();
+    let mut live: Vec<usize> = (0..blocks).collect();
+    while !live.is_empty() {
+        let i = match schedule {
+            Schedule::InOrder => 0,
+            Schedule::Reverse => live.len() - 1,
+            Schedule::Random(_) => rng.as_mut().map_or(0, |r| r.below(live.len() as u64)) as usize,
+        };
+        let run = &mut runs[live[i]];
+        run.step(pass, &mut status, dst, &mut counters);
+        if matches!(run.phase, Phase::Done) {
+            live.remove(i);
+        }
+    }
+    (status, counters)
+}
+
+/// The status words a pass leaves, whatever the interleaving: for each
+/// block that posts all its words, inclusive values; for a block that
+/// posts none (or digit 0's only) and is not the last, its counts as
+/// aggregates where it did not post (a fallback must have posted them,
+/// since the next block reads them); the last block's unposted words stay
+/// zero.
+pub fn lookback_final_status(
+    src: &[u64],
+    digit: Digit,
+    block_size: usize,
+    faults: &[u32],
+) -> Vec<u32> {
+    let blocks = block_count(src.len(), block_size);
+    let mut out = vec![0u32; blocks * RADIX];
+    let mut running = [0u32; RADIX];
+    for b in 0..blocks {
+        let counts = block_counts(src, digit, block_size, b);
+        let f = faults.get(b).copied().unwrap_or(0);
+        for d in 0..RADIX {
+            running[d] += counts[d];
+            let posts = f & FAULT_WITHHOLD == 0 && (f & FAULT_DIGIT0_ONLY == 0 || d == 0);
+            out[b * RADIX + d] = if posts {
+                INCLUSIVE | running[d]
+            } else if b + 1 < blocks {
+                AGGREGATE | counts[d]
+            } else {
+                0
+            };
+        }
+    }
+    out
+}
+
+/// A whole sort by the look-back path's model: per pass, the digit
+/// starts from [`histograms`] of the input and a [`lookback_pass`].
+/// Returns the buffer holding the result and the counters summed over
+/// the passes.
+///
+/// # Panics
+///
+/// As [`lookback_pass`] panics, or if a buffer is shorter than `count`.
+#[allow(clippy::too_many_arguments)]
+pub fn lookback_sort(
+    a: &mut [u64],
+    b: &mut [u64],
+    count: usize,
+    bits: SortedBits,
+    block_size: usize,
+    rereads: u32,
+    faults: &[u32],
+    schedule: Schedule,
+) -> (ResultBuffer, LookBackCounters) {
+    let hist = histograms(&a[..count], bits);
+    let mut total = LookBackCounters::default();
+    let mut in_a = true;
+    for (p, digit) in bits.digits().enumerate() {
+        let (src, dst) = if in_a {
+            (&a[..count], &mut b[..count])
+        } else {
+            (&b[..count], &mut a[..count])
+        };
+        let starts = digit_starts(&hist[p]);
+        let pass = LookBackPass {
+            src,
+            digit,
+            block_size,
+            starts: &starts,
+            rereads,
+            faults,
+        };
+        let schedule = match schedule {
+            Schedule::Random(seed) => Schedule::Random(seed ^ p as u64),
+            other => other,
+        };
+        let (_, c) = lookback_pass(&pass, dst, schedule);
+        total.add(&c);
+        in_a = !in_a;
+    }
+    let result = if in_a {
+        ResultBuffer::A
+    } else {
+        ResultBuffer::B
+    };
+    (result, total)
 }

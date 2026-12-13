@@ -287,6 +287,71 @@ fn sampled_sort_matches_reference() {
     run_in_child("sampled_sort", KERNEL);
 }
 
+#[test]
+fn atomics_behave() {
+    run_in_child("atomics", SMALL);
+}
+
+#[test]
+fn lookback_pass_one_block() {
+    run_in_child("lookback_pass_one_block", SMALL);
+}
+
+#[test]
+fn lookback_pass_matches_model() {
+    run_in_child("lookback_pass", KERNEL);
+}
+
+#[test]
+fn lookback_sort_few_keys() {
+    run_in_child("lookback_sort_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_sort_indirect_few_keys() {
+    run_in_child("lookback_sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_sort_indirect_over_several_threadgroups() {
+    run_in_child("lookback_indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn lookback_suite_passes_with_blocks_of_7() {
+    run_in_child("lookback_suite_block_7", SUITE);
+}
+
+#[test]
+fn lookback_suite_passes_with_blocks_of_256() {
+    run_in_child("lookback_suite_block_256", SUITE);
+}
+
+#[test]
+fn lookback_suite_passes_with_blocks_of_1024() {
+    run_in_child("lookback_suite_block_1024", SUITE);
+}
+
+#[test]
+fn lookback_forced_fallback() {
+    run_in_child("lookback_forced", SUITE);
+}
+
+#[test]
+fn lookback_withheld_posts() {
+    run_in_child("lookback_withheld", SUITE);
+}
+
+#[test]
+fn lookback_delayed_blocks() {
+    run_in_child("lookback_delayed", SUITE);
+}
+
+#[test]
+fn lookback_repetitions() {
+    run_in_child("lookback_repetitions", SUITE);
+}
+
 #[cfg(target_os = "macos")]
 mod gpu {
     use super::{NO_DEVICE, PASSED};
@@ -300,10 +365,11 @@ mod gpu {
     use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
         Buffer, CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS,
-        CONTROL_WORDS, CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, Ranking,
-        SCAN_CHUNK, SuiteSorter, commit_and_wait, read_shared, shared_buffer,
+        CONTROL_WORDS, CommandQueue, DEFAULT_REREADS, Device, LookBackOptions,
+        MTLCreateSystemDefaultDevice, MetalSorter, Ranking, SCAN_CHUNK, SuiteSorter,
+        commit_and_wait, read_shared, shared_buffer,
     };
-    use spinext_sort::model::{self, block_count};
+    use spinext_sort::model::{self, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
     use spinext_sort::{Digit, RADIX, ResultBuffer, SortedBits, sort_reference};
 
@@ -368,6 +434,19 @@ mod gpu {
             "ranked_suite_block_256" => suite_case(&gpu, 256, GROUP),
             "ranked_suite_block_1024" => suite_case(&gpu, 1024, GROUP),
             "sampled_sort" => sampled_sort(&gpu),
+            "atomics" => atomics(&gpu),
+            "lookback_pass_one_block" => lookback_pass_case(&gpu, &CONFIGS[..1]),
+            "lookback_pass" => lookback_pass_case(&gpu, &CONFIGS),
+            "lookback_sort_few_keys" => sort_few_keys(&gpu, LOOK),
+            "lookback_sort_indirect_few_keys" => sort_indirect_few_keys(&gpu, LOOK),
+            "lookback_indirect_partial_group" => indirect_partial_group(&gpu, LOOK),
+            "lookback_suite_block_7" => suite_case(&gpu, 7, LOOK),
+            "lookback_suite_block_256" => suite_case(&gpu, 256, LOOK),
+            "lookback_suite_block_1024" => suite_case(&gpu, 1024, LOOK),
+            "lookback_forced" => lookback::forced(&gpu),
+            "lookback_withheld" => lookback::withheld(&gpu),
+            "lookback_delayed" => lookback::delayed(&gpu),
+            "lookback_repetitions" => lookback::repetitions(&gpu),
             "setup_one_count" => setup_case(&gpu, &[(8, 64)], &[5]),
             "setup" => {
                 for (block_size, maximum) in [(7, 7 * 600 + 3), (1024, suite::LARGE_SIZE)] {
@@ -401,6 +480,8 @@ mod gpu {
     const ONE: Ranking = Ranking::OneThread;
     /// The ranking scatter.
     const GROUP: Ranking = Ranking::Threadgroup;
+    /// The look-back path.
+    const LOOK: Ranking = Ranking::LookBack;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Kernel {
@@ -476,6 +557,7 @@ mod gpu {
                 let scatter = match sorter.ranking() {
                     Ranking::OneThread => model::scatter,
                     Ranking::Threadgroup => model::ranked_scatter,
+                    Ranking::LookBack => unreachable!("no kernel case for the look-back path"),
                 };
                 scatter(
                     &src[..count],
@@ -554,6 +636,12 @@ mod gpu {
         assert!(sorter.has_indirect());
         let report = suite::run(&mut sorter);
         println!("block size {block_size}: {report}");
+        if ranking == LOOK {
+            let (c, sorts) = sorter.lookback_counters();
+            println!("look-back counters over {sorts} sorts: {c:?}");
+            assert_eq!(c.mismatches, 0, "{c:?}");
+            assert_eq!(c.started, c.completed, "{c:?}");
+        }
         assert!(report.passed(), "block size {block_size}:\n{report}");
         for reason in report.skipped.keys() {
             assert!(
@@ -1187,7 +1275,7 @@ mod gpu {
                     let a_buffer = shared_buffer(&gpu.device, &keys);
                     let b_buffer = shared_buffer(&gpu.device, &vec![0u64; count]);
                     let bits = SortedBits::new(lo).unwrap();
-                    let n = 6 * bits.passes() as usize;
+                    let n = 2 * sorter.stages(bits);
                     let samples = StageSamples::new(&gpu.device, 48).ok();
                     let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
                     let result = match &samples {
@@ -1229,6 +1317,651 @@ mod gpu {
                     }
                 });
             }
+        }
+    }
+
+    /// The test's own kernel for the atomic operations the look-back path
+    /// uses, on device and threadgroup memory: fetch-add, fetch-max (on
+    /// values with the top bits set, which must compare as unsigned),
+    /// exchange, store and load, from threads of many threadgroups.
+    const ATOMICS_SOURCE: &str = "
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void probe(device atomic_uint *w [[buffer(0)]],
+                          device uint *out [[buffer(1)]],
+                          constant uint &n [[buffer(2)]],
+                          uint id [[thread_position_in_grid]],
+                          uint tid [[thread_index_in_threadgroup]],
+                          uint group [[threadgroup_position_in_grid]]) {
+            threadgroup atomic_uint local[2];
+            if (tid == 0) {
+                atomic_store_explicit(&local[0], 0u, memory_order_relaxed);
+                atomic_store_explicit(&local[1], 0u, memory_order_relaxed);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            uint value = ((id % 3u) << 30) | id;
+            out[id] = atomic_fetch_add_explicit(&w[0], 1u, memory_order_relaxed);
+            out[n + id] = atomic_fetch_max_explicit(&w[1], value, memory_order_relaxed);
+            out[2 * n + id] = atomic_exchange_explicit(&w[2], id + 1u, memory_order_relaxed);
+            uint before = atomic_fetch_add_explicit(&local[0], 1u, memory_order_relaxed);
+            atomic_fetch_max_explicit(&local[1], value, memory_order_relaxed);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tid == 0) {
+                out[3 * n + group] = atomic_load_explicit(&local[0], memory_order_relaxed);
+                out[4 * n + group] = atomic_exchange_explicit(&local[1], 0u, memory_order_relaxed);
+            }
+            out[5 * n + id] = before;
+        }
+    ";
+
+    /// The atomic operations the look-back path uses behave as the
+    /// kernels need: every fetch-add returns a distinct earlier value,
+    /// fetch-max keeps the unsigned maximum and returns earlier values,
+    /// exchange hands each value on once, and threadgroup atomics count
+    /// every thread of the threadgroup.
+    fn atomics(gpu: &Gpu) {
+        let library = gpu
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(ATOMICS_SOURCE), None)
+            .expect("the probe compiles");
+        let function = library
+            .newFunctionWithName(&NSString::from_str("probe"))
+            .expect("the probe");
+        let pipeline = gpu
+            .device
+            .newComputePipelineStateWithFunction_error(&function)
+            .expect("the probe's pipeline");
+        let width = 256usize;
+        let groups = 64usize;
+        let n = width * groups;
+        let words = shared_buffer(&gpu.device, &[0u32; 4]);
+        let out = shared_buffer(&gpu.device, &vec![0u32; 6 * n]);
+        let n_buffer = shared_buffer(&gpu.device, &[n as u32]);
+        let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+        let encoder = command_buffer
+            .computeCommandEncoder()
+            .expect("a compute encoder");
+        encoder.setComputePipelineState(&pipeline);
+        // SAFETY: the command buffer retains the buffers until it
+        // completes; offsets 0, indices below 31, and the kernel touches
+        // words 0 to 2 of the first, 6n of the second and 1 of the third.
+        unsafe {
+            encoder.setBuffer_offset_atIndex(Some(&words), 0, 0);
+            encoder.setBuffer_offset_atIndex(Some(&out), 0, 1);
+            encoder.setBuffer_offset_atIndex(Some(&n_buffer), 0, 2);
+        }
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: groups,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width,
+                height: 1,
+                depth: 1,
+            },
+        );
+        encoder.endEncoding();
+        commit_and_wait(&command_buffer).expect("the probe completes");
+        let w = read_words(&words, 3);
+        let o = read_words(&out, 6 * n);
+        let value = |id: usize| ((id as u32 % 3) << 30) | id as u32;
+        assert_eq!(w[0], n as u32, "fetch-add total");
+        let mut adds: Vec<u32> = o[..n].to_vec();
+        adds.sort_unstable();
+        assert!(
+            adds.iter().enumerate().all(|(i, &v)| v == i as u32),
+            "fetch-add returned each earlier value once"
+        );
+        let max = (0..n).map(value).max().unwrap();
+        assert_eq!(w[1], max, "fetch-max keeps the unsigned maximum");
+        assert!(
+            o[n..2 * n]
+                .iter()
+                .all(|&old| old == 0 || (0..n).any(|id| value(id) == old)),
+            "fetch-max returned a value some thread stored"
+        );
+        assert!(o[n..2 * n].iter().all(|&old| old <= max));
+        let mut handed: Vec<u32> = o[2 * n..3 * n].to_vec();
+        handed.push(w[2]);
+        handed.sort_unstable();
+        assert!(
+            handed.iter().enumerate().all(|(i, &v)| v == i as u32),
+            "exchange handed each value on once"
+        );
+        for g in 0..groups {
+            assert_eq!(
+                o[3 * n + g],
+                width as u32,
+                "threadgroup fetch-add, group {g}"
+            );
+            let group_max = (g * width..(g + 1) * width).map(value).max().unwrap();
+            assert_eq!(o[4 * n + g], group_max, "threadgroup fetch-max, group {g}");
+            let mut before: Vec<u32> = o[5 * n + g * width..5 * n + (g + 1) * width].to_vec();
+            before.sort_unstable();
+            assert!(before.iter().enumerate().all(|(i, &v)| v == i as u32));
+        }
+        println!("atomics: fetch-add, fetch-max, exchange, store and load behave");
+    }
+
+    /// One pass of the look-back scatter alone (init and scatter) against
+    /// the model on every configuration and digit, with the default and a
+    /// zero re-read limit and, in the test variant, with withheld and
+    /// partly posted blocks: the destination, guards included, equals the
+    /// first version's, the pass's status array equals
+    /// `model::lookback_final_status`, and the other array is zeroed.
+    fn lookback_pass_case(gpu: &Gpu, configs: &[(usize, usize)]) {
+        for (c, &(block_size, count)) in configs.iter().enumerate() {
+            let blocks = block_count(count, block_size);
+            let patterns: Vec<(&str, Option<Vec<u32>>)> = vec![
+                ("no faults, measured kernel", None),
+                ("no faults, test variant", Some(vec![0; blocks])),
+                (
+                    "every 3rd withheld",
+                    Some(
+                        (0..blocks)
+                            .map(|b| if b % 3 == 1 { FAULT_WITHHOLD } else { 0 })
+                            .collect(),
+                    ),
+                ),
+                (
+                    "first withheld, every 2nd digit 0 only",
+                    Some(
+                        (0..blocks)
+                            .map(|b| match b {
+                                0 => FAULT_WITHHOLD,
+                                b if b % 2 == 0 => FAULT_DIGIT0_ONLY,
+                                _ => 0,
+                            })
+                            .collect(),
+                    ),
+                ),
+            ];
+            for (name, faults) in patterns {
+                for rereads in [DEFAULT_REREADS, 0] {
+                    let options = LookBackOptions {
+                        rereads,
+                        faults: faults.clone(),
+                        delay: 0,
+                    };
+                    let sorter =
+                        MetalSorter::with_lookback(&gpu.device, block_size, count, &options)
+                            .expect("a sorter");
+                    for (d, digit) in digits().into_iter().enumerate() {
+                        let seed = 0x6c6f_6f6b ^ ((c as u64) << 8) ^ d as u64;
+                        autoreleasepool(|_| {
+                            let what = format!(
+                                "block size {block_size}, count {count}, {digit:?}, {name}, rereads {rereads}"
+                            );
+                            let flags = faults.clone().unwrap_or_default();
+                            one_lookback_pass(gpu, &sorter, &what, count, digit, seed, &flags);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn one_lookback_pass(
+        gpu: &Gpu,
+        sorter: &MetalSorter,
+        what: &str,
+        count: usize,
+        digit: Digit,
+        seed: u64,
+        faults: &[u32],
+    ) {
+        let block_size = sorter.block_size();
+        let blocks = block_count(count, block_size);
+        let src = random_keys(count + GUARDS, seed);
+        let dst = random_keys(count + GUARDS, !seed);
+        let mut table = vec![0u32; blocks * RADIX];
+        model::count(&src[..count], digit, block_size, &mut table);
+        model::scan(&mut table, blocks);
+        let mut expected = dst.clone();
+        model::scatter(
+            &src[..count],
+            &mut expected[..count],
+            digit,
+            block_size,
+            &table,
+        );
+        let hist = model::histograms(&src[..count], SortedBits::new(digit.shift).unwrap());
+        let starts = model::digit_starts(&hist[0]);
+        // The pass's array zeroed, the other full of a word the pass must
+        // overwrite, and one untouched row after both.
+        let mut status = vec![0u32; blocks * RADIX];
+        status.extend(vec![UNTOUCHED; blocks * RADIX]);
+        status.extend([UNTOUCHED; RADIX]);
+        let src_buffer = shared_buffer(&gpu.device, &src);
+        let dst_buffer = shared_buffer(&gpu.device, &dst);
+        let starts_buffer = shared_buffer(&gpu.device, &starts);
+        let status_buffer = shared_buffer(&gpu.device, &status);
+        let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+        sorter.encode_lookback_pass(
+            &command_buffer,
+            &src_buffer,
+            &dst_buffer,
+            count,
+            digit,
+            &starts_buffer,
+            &status_buffer,
+        );
+        if let Err(e) = commit_and_wait(&command_buffer) {
+            panic!("{what}: {e}");
+        }
+        let mut actual = vec![0u64; dst.len()];
+        // SAFETY: made by `shared_buffer`; its command buffer completed.
+        unsafe { read_shared(&dst_buffer, &mut actual) };
+        if let Some(i) = (0..actual.len()).find(|&i| actual[i] != expected[i]) {
+            panic!(
+                "{what}: entry {i} is {:#x}, the first version's is {:#x}",
+                actual[i], expected[i]
+            );
+        }
+        let words = read_words(&status_buffer, status.len());
+        let mut expected_status =
+            model::lookback_final_status(&src[..count], digit, block_size, faults);
+        expected_status.extend(vec![0u32; blocks * RADIX]);
+        expected_status.extend([UNTOUCHED; RADIX]);
+        if let Some(i) = (0..words.len()).find(|&i| words[i] != expected_status[i]) {
+            panic!(
+                "{what}: status word {i} is {:#x}, the model's is {:#x}",
+                words[i], expected_status[i]
+            );
+        }
+        // SAFETY: the sorter's only command buffer has completed.
+        let counters = unsafe { sorter.lookback_counters() }.expect("look-back counters");
+        lookback::check_counters(what, &counters, faults, 1);
+    }
+
+    /// The look-back path's four required tests (design/004): forced
+    /// fallback, withheld posts, delayed blocks, and repetitions.
+    mod lookback {
+        use super::Gpu;
+        use objc2::rc::autoreleasepool;
+        use objc2_metal::MTLCommandQueue;
+        use spinext_sort::metal::{
+            DEFAULT_REREADS, LookBackOptions, MetalSorter, commit_and_wait, read_shared,
+            shared_buffer,
+        };
+        use spinext_sort::model::{
+            FAULT_DELAY, FAULT_DELAY_PARTIAL, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, LookBackCounters,
+            block_count,
+        };
+        use spinext_sort::suite::{self, Distribution, Rng};
+        use spinext_sort::{ResultBuffer, SortedBits, sort_reference};
+
+        /// The blocks that post at most part of their words and are not
+        /// the last, each of which a fallback must post for in every pass.
+        fn unposted_not_last(faults: &[u32], blocks: usize) -> u64 {
+            faults[..blocks.saturating_sub(1).min(faults.len())]
+                .iter()
+                .filter(|&&f| f & (FAULT_WITHHOLD | FAULT_DIGIT0_ONLY) != 0)
+                .count() as u64
+        }
+
+        /// What holds whatever the interleaving: no mismatched post,
+        /// every fallback completed, and in the test variant (`faults`
+        /// not empty) at least one insertion per unposted block per pass,
+        /// and the re-read limit kept.
+        pub fn check_counters(what: &str, c: &LookBackCounters, faults: &[u32], passes: u64) {
+            assert_eq!(c.mismatches, 0, "{what}: {c:?}");
+            assert_eq!(c.started, c.completed, "{what}: {c:?}");
+            assert!(c.insertions <= c.completed * 256, "{what}: {c:?}");
+            if !faults.is_empty() {
+                let blocks = faults.len();
+                assert!(
+                    c.insertions >= passes * unposted_not_last(faults, blocks),
+                    "{what}: fewer insertions than unposted blocks: {c:?}"
+                );
+                assert!(c.insertions <= c.exhausted, "{what}: {c:?}");
+                assert_eq!(
+                    c.started == 0,
+                    c.exhausted == 0,
+                    "{what}: fallbacks without exhausted words: {c:?}"
+                );
+            }
+        }
+
+        /// Sorts `keys` on `lo` with `sorter`, directly or with the count
+        /// read on the GPU, and checks the result against the oracle byte
+        /// for byte, keys after the count included. Returns the counters.
+        fn sort_checked(
+            gpu: &Gpu,
+            sorter: &MetalSorter,
+            what: &str,
+            keys: &[u64],
+            expected: &[u64],
+            lo: u32,
+            indirect: bool,
+        ) -> LookBackCounters {
+            autoreleasepool(|_| {
+                let count = keys.len();
+                let a_buffer = shared_buffer(&gpu.device, keys);
+                let b_buffer = shared_buffer(&gpu.device, &vec![0u64; count]);
+                let count_buffer = shared_buffer(&gpu.device, &[count as u32]);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = if indirect {
+                    sorter.sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        0,
+                        count,
+                        lo,
+                    )
+                } else {
+                    sorter.sort(&command_buffer, &a_buffer, &b_buffer, count, lo)
+                }
+                .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                assert_eq!(
+                    result,
+                    SortedBits::new(lo).unwrap().result_buffer(),
+                    "{what}"
+                );
+                let mut out = vec![0u64; count];
+                let buffer = match result {
+                    ResultBuffer::A => &a_buffer,
+                    ResultBuffer::B => &b_buffer,
+                };
+                // SAFETY: made by `shared_buffer`; its command buffer
+                // completed.
+                unsafe { read_shared(buffer, &mut out) };
+                if let Some(i) = (0..count).find(|&i| out[i] != expected[i]) {
+                    panic!(
+                        "{what}: key {i} is {:#x}, the oracle's is {:#x}",
+                        out[i], expected[i]
+                    );
+                }
+                // SAFETY: the sorter's only command buffer has completed.
+                unsafe { sorter.lookback_counters() }.expect("look-back counters")
+            })
+        }
+
+        fn keys_and_expected(
+            distribution: Distribution,
+            n: usize,
+            lo: u32,
+            seed: u64,
+        ) -> (Vec<u64>, Vec<u64>) {
+            let keys = suite::generate(distribution, n, lo, seed);
+            let mut expected = keys.clone();
+            sort_reference(&mut expected, lo);
+            (keys, expected)
+        }
+
+        /// The re-read limit at zero, so that every look-back that meets a
+        /// word not posted falls back at once: the measured kernel at
+        /// several sizes and block sizes, both forms; and the test variant
+        /// with withheld blocks, where the re-read count must be zero.
+        pub fn forced(gpu: &Gpu) {
+            let options = LookBackOptions {
+                rereads: 0,
+                faults: None,
+                delay: 0,
+            };
+            let mut total = LookBackCounters::default();
+            for (block_size, n) in [
+                (7, 20_000),
+                (256, 1 << 16),
+                (1024, (1 << 20) + 3),
+                (256, 1 << 20),
+            ] {
+                let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                    .expect("a sorter");
+                for lo in [0, 28] {
+                    let (keys, expected) =
+                        keys_and_expected(Distribution::Uniform, n, lo, 0x666f_7263 ^ n as u64);
+                    for indirect in [false, true] {
+                        let what = format!(
+                            "forced: block {block_size}, {n} keys, lo {lo}, indirect {indirect}"
+                        );
+                        let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, indirect);
+                        println!("{what}: {c:?}");
+                        check_counters(&what, &c, &[], 0);
+                        assert_eq!(
+                            c.rereads, 0,
+                            "{what}: the measured kernel counts no re-reads"
+                        );
+                        total.add(&c);
+                    }
+                }
+            }
+            println!("forced, measured kernel, total: {total:?}");
+
+            for (block_size, n) in [(7, 5000), (256, 1 << 16), (1024, 1 << 18)] {
+                let blocks = block_count(n, block_size);
+                let faults: Vec<u32> = (0..blocks)
+                    .map(|b| {
+                        if b == 0 || b % 5 == 3 {
+                            FAULT_WITHHOLD
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                let options = LookBackOptions {
+                    rereads: 0,
+                    faults: Some(faults.clone()),
+                    delay: 0,
+                };
+                let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                    .expect("a sorter");
+                for lo in [0, 28] {
+                    let passes = u64::from(SortedBits::new(lo).unwrap().passes());
+                    let (keys, expected) =
+                        keys_and_expected(Distribution::SpinelLike, n, lo, 0x6677 ^ n as u64);
+                    let what = format!("forced, withheld: block {block_size}, {n} keys, lo {lo}");
+                    let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, false);
+                    println!("{what}: {c:?}");
+                    check_counters(&what, &c, &faults, passes);
+                    assert_eq!(c.rereads, 0, "{what}: a re-read with the limit at zero");
+                    assert!(c.exhausted > 0, "{what}: {c:?}");
+                }
+            }
+        }
+
+        /// Fault patterns for `blocks` blocks: every k-th withheld for two
+        /// k, a seeded random set, the first, and every third posting
+        /// digit 0 only.
+        fn withheld_patterns(blocks: usize, seed: u64) -> Vec<(String, Vec<u32>)> {
+            let mut rng = Rng::new(seed);
+            let mut out = Vec::new();
+            for k in [2, 7] {
+                out.push((
+                    format!("every {k}th withheld"),
+                    (0..blocks)
+                        .map(|b| if b % k == k - 1 { FAULT_WITHHOLD } else { 0 })
+                        .collect(),
+                ));
+            }
+            out.push((
+                "random set withheld".to_owned(),
+                (0..blocks)
+                    .map(|_| if rng.below(5) == 0 { FAULT_WITHHOLD } else { 0 })
+                    .collect(),
+            ));
+            out.push((
+                "first withheld".to_owned(),
+                (0..blocks)
+                    .map(|b| if b == 0 { FAULT_WITHHOLD } else { 0 })
+                    .collect(),
+            ));
+            out.push((
+                "every 3rd digit 0 only".to_owned(),
+                (0..blocks)
+                    .map(|b| if b % 3 == 0 { FAULT_DIGIT0_ONLY } else { 0 })
+                    .collect(),
+            ));
+            out
+        }
+
+        /// Chosen blocks post nothing (or digit 0 only), so their
+        /// successors must fall back: whole sorts, both forms, against the
+        /// oracle, with the counters showing at least one insertion per
+        /// unposted block per pass.
+        pub fn withheld(gpu: &Gpu) {
+            for (block_size, n) in [(7, 3001), (256, (1 << 16) + 77), (1024, 1 << 18)] {
+                let blocks = block_count(n, block_size);
+                for (name, faults) in withheld_patterns(blocks, 0x7769 ^ n as u64) {
+                    let options = LookBackOptions {
+                        rereads: DEFAULT_REREADS,
+                        faults: Some(faults.clone()),
+                        delay: 0,
+                    };
+                    let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                        .expect("a sorter");
+                    for (lo, distribution) in [
+                        (0, Distribution::Uniform),
+                        (28, Distribution::SpinelLike),
+                        (63, Distribution::Uniform),
+                    ] {
+                        let passes = u64::from(SortedBits::new(lo).unwrap().passes());
+                        let (keys, expected) = keys_and_expected(
+                            distribution,
+                            n,
+                            lo,
+                            0x7769_7468 ^ n as u64 ^ u64::from(lo),
+                        );
+                        for indirect in [false, true] {
+                            let what = format!(
+                                "withheld, {name}: block {block_size}, {n} keys, lo {lo}, indirect {indirect}"
+                            );
+                            let c =
+                                sort_checked(gpu, &sorter, &what, &keys, &expected, lo, indirect);
+                            println!("{what}: {c:?}");
+                            check_counters(&what, &c, &faults, passes);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// A bounded busy loop before chosen blocks post (all their words,
+        /// or every word but digit 0's), so that fallbacks race with the
+        /// real posts: sorts against the oracle; the counters are reported,
+        /// and must show no mismatch and every fallback completed.
+        pub fn delayed(gpu: &Gpu) {
+            let mut total = LookBackCounters::default();
+            for (block_size, n) in [(32, 1 << 14), (256, 1 << 18), (1024, 1 << 18)] {
+                let blocks = block_count(n, block_size);
+                let mut rng = Rng::new(0x646c ^ n as u64);
+                let patterns: Vec<(&str, Vec<u32>)> = vec![
+                    (
+                        "every 3rd delayed",
+                        (0..blocks)
+                            .map(|b| if b % 3 == 0 { FAULT_DELAY } else { 0 })
+                            .collect(),
+                    ),
+                    (
+                        "random set delayed, partly",
+                        (0..blocks)
+                            .map(|_| match rng.below(4) {
+                                0 => FAULT_DELAY,
+                                1 => FAULT_DELAY_PARTIAL,
+                                _ => 0,
+                            })
+                            .collect(),
+                    ),
+                    (
+                        "first delayed",
+                        (0..blocks)
+                            .map(|b| if b == 0 { FAULT_DELAY } else { 0 })
+                            .collect(),
+                    ),
+                ];
+                for (name, faults) in patterns {
+                    for (rereads, delay) in [(0, 2000), (2, 20_000), (DEFAULT_REREADS, 100_000)] {
+                        let options = LookBackOptions {
+                            rereads,
+                            faults: Some(faults.clone()),
+                            delay,
+                        };
+                        let sorter =
+                            MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                                .expect("a sorter");
+                        for lo in [0, 28] {
+                            let passes = u64::from(SortedBits::new(lo).unwrap().passes());
+                            let (keys, expected) = keys_and_expected(
+                                Distribution::Uniform,
+                                n,
+                                lo,
+                                0x6465_6c61 ^ n as u64 ^ u64::from(lo),
+                            );
+                            let what = format!(
+                                "delayed, {name}: block {block_size}, {n} keys, lo {lo}, rereads {rereads}, delay {delay}"
+                            );
+                            let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, false);
+                            println!("{what}: {c:?}");
+                            check_counters(&what, &c, &faults, passes);
+                            total.add(&c);
+                        }
+                    }
+                }
+            }
+            println!("delayed, total: {total:?}");
+        }
+
+        /// Many sorts by the measured kernel at 2^20 to 2^24 keys, both
+        /// key distributions, two values of lo and two block sizes, each
+        /// against the oracle, with the counters reported per
+        /// configuration.
+        pub fn repetitions(gpu: &Gpu) {
+            let mut total = LookBackCounters::default();
+            let mut sorts = 0;
+            for (log2, reps) in [(20, 6), (22, 3), (24, 2)] {
+                let n = 1usize << log2;
+                for block_size in [256, 1024] {
+                    let sorter = MetalSorter::with_lookback(
+                        &gpu.device,
+                        block_size,
+                        n,
+                        &LookBackOptions::default(),
+                    )
+                    .expect("a sorter");
+                    for lo in [0, 28] {
+                        for distribution in [Distribution::Uniform, Distribution::SpinelLike] {
+                            let (keys, expected) = keys_and_expected(
+                                distribution,
+                                n,
+                                lo,
+                                0x7265_7073 ^ n as u64 ^ u64::from(lo),
+                            );
+                            let mut config = LookBackCounters::default();
+                            for rep in 0..reps {
+                                let what = format!(
+                                    "2^{log2} {} keys, block {block_size}, lo {lo}, repeat {rep}",
+                                    distribution.name()
+                                );
+                                let c = sort_checked(
+                                    gpu,
+                                    &sorter,
+                                    &what,
+                                    &keys,
+                                    &expected,
+                                    lo,
+                                    rep % 2 == 1,
+                                );
+                                check_counters(&what, &c, &[], 0);
+                                config.add(&c);
+                                sorts += 1;
+                            }
+                            println!(
+                                "repetitions: 2^{log2} {} keys, block {block_size}, lo {lo}, {reps} sorts: {config:?}",
+                                distribution.name()
+                            );
+                            total.add(&config);
+                        }
+                    }
+                }
+            }
+            println!("repetitions: {sorts} sorts, total {total:?}");
         }
     }
 }
