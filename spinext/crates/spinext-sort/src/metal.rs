@@ -158,7 +158,8 @@ pub enum Ranking {
     /// threadgroup owns a block, ranks it as [`Ranking::Threadgroup`]
     /// does, and finds its output positions by look-back with the
     /// Decoupled Fallback (`src/lookback.metal`). Blocks of at most
-    /// [`MAX_LOOKBACK_BLOCK`] keys.
+    /// [`MAX_LARGE_LOOKBACK_BLOCK`] keys; above [`MAX_LOOKBACK_BLOCK`],
+    /// the scatter is compiled with more rounds.
     LookBack,
 }
 

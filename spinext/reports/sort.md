@@ -847,3 +847,269 @@ Table 3. The sort stage by stage: each stage of each pass in its own command buf
   waited for; it says how the GPU time divides, not what the stages
   cost when they share a command buffer, though the sums match the
   whole sort within 3.9% (within 1% from 2¹⁹ keys up).
+
+## One more round of our own ideas (second version, third step)
+
+Three experiments, each selectable beside the existing paths, none the
+default. Figures are from the second of two runs (load average 1.4
+before, 3.5 after); the first ran beside another build and its small
+sizes are up to three times slower. At 2^24 keys the two agree within
+about 2%. The data is `sort-data/sort7-run2.tsv.gz` and every table
+the measurement program prints is `sort-data/sort7-run2-tables.md`
+(tables 10 to 13 are new).
+
+**A count by the threadgroup.** `sort_count_grouped` gives each block
+a threadgroup that counts digits into threadgroup atomics and writes
+the block's row after a barrier. It uses no atomics on device memory.
+Against `sort_count`, where one thread walks a block, the count stage
+is 6.4 to 9.1 times faster at 2^24 keys (30.4 ms to 4.48 ms at blocks
+of 256, uniform keys, lo 0) and 9 to 61 times faster at 2^16 to 2^20.
+The count's share of the ranking path's three stages falls from 44% to
+69% to 8% to 22%, and the whole sort is 1.6 to 2.5 times faster at
+2^24.
+
+**Larger look-back blocks.** Blocks of 2048, 4096 and 8192 keys, where
+each of the 256 threads keeps 8, 16 or 32 keys and ranks. At 2^24 keys
+in today's order (lo 0 uniform, then lo 28 Spinel-like):
+
+| block | fallbacks started per block-pass | earlier blocks visited | status bytes per key |
+|---|---|---|---|
+| 256 | 0.20 / 0.19 | 9.0 / 9.1 | 401 / 253 |
+| 1024 | 0.33 / 0.34 | 6.7 / 6.5 | 100 / 62 |
+| 2048 | 0.011 / 0.001 | 5.1 / 5.2 | 34 / 21 |
+| 4096 | 0.38 / 0.27 | 4.9 / 5.3 | 40 / 22 |
+| 8192 | 1.26 / 0.90 | 9.0 / 7.1 | 93 / 43 |
+
+Blocks of 2048 are the fastest at 2^24. Fallbacks are not monotone in
+the block size; why they are near zero at 2048 and rise again above it
+was not established (the per-thread arrays may spill at 16 and 32
+rounds; the compiler's output was not inspected). No repeat produced a
+mismatch.
+
+**Count and post first, then rank, then walk.** A block posts its
+digit counts before it ranks, so later blocks more often find it
+posted. A control that makes the same extra count but posts where
+today's order does separates the cost of the count from the effect of
+posting early. At 2^24 keys, fallbacks started per block-pass fall
+from 0.20 to 0.013 (blocks of 256), 0.33 to 0.006 (1024), 0.38 to
+0.031 (4096) and 1.26 to 0.27 (8192); the control's match today's. The
+whole sort is 4% to 10% faster at those sizes and unchanged at 2048,
+where there were no fallbacks to remove. The walk is not shorter at
+256 or 1024 (6.6 to 9.4 earlier blocks visited). The extra count costs
+0% to 7% of the sort at 2^24.
+
+**Block hand-out.** Blocks are already handed out in start order, and
+any other order lets some block start before one it must read. With
+posts made first, 0.5% to 1.4% of block-passes at blocks of 256 and
+1024 find a predecessor unposted. What remains is the walk, whose
+length is set by how many earlier blocks have not yet posted their
+inclusive totals; a block can post that only after its own walk, so no
+hand-out order makes it arrive sooner.
+
+**Every path, whole sort in one command buffer** (medians, ms;
+`threadgroup_count` is the ranking path with the new count,
+`lookback_count_first` the control, `lookback_post_first` the new
+order):
+
+| keys | path | block | lo 0 uniform ms | lo 0 spinel_like ms | lo 28 uniform ms | lo 28 spinel_like ms |
+|---|---|---|---|---|---|---|
+| 2^16 | one_thread | 256 | 5.32 | 5.26 | 3.30 | 3.25 |
+| 2^16 | one_thread | 1024 | 7.36 | 6.98 | 4.35 | 3.94 |
+| 2^16 | threadgroup | 256 | 3.42 | 3.41 | 2.13 | 2.10 |
+| 2^16 | threadgroup | 1024 | 3.71 | 3.45 | 2.15 | 1.87 |
+| 2^16 | lookback | 256 | 0.736 | 0.737 | 0.472 | 0.460 |
+| 2^16 | lookback | 1024 | 0.699 | 0.350 | 0.239 | 0.289 |
+| 2^16 | lookback | 2048 | 0.400 | 0.387 | 0.264 | 0.327 |
+| 2^16 | lookback | 4096 | 0.568 | 0.554 | 0.364 | 0.353 |
+| 2^16 | lookback | 8192 | 0.929 | 0.923 | 0.622 | 0.585 |
+| 2^16 | threadgroup_count | 256 | 1.92 | 1.88 | 1.18 | 1.13 |
+| 2^16 | threadgroup_count | 1024 | 0.723 | 0.713 | 0.470 | 0.428 |
+| 2^16 | lookback_count_first | 256 | 0.755 | 0.723 | 0.469 | 0.471 |
+| 2^16 | lookback_count_first | 1024 | 0.369 | 0.355 | 0.235 | 0.240 |
+| 2^16 | lookback_count_first | 2048 | 0.399 | 0.393 | 0.255 | 0.256 |
+| 2^16 | lookback_count_first | 4096 | 0.566 | 0.567 | 0.364 | 0.370 |
+| 2^16 | lookback_count_first | 8192 | 1.04 | 1.04 | 0.662 | 0.661 |
+| 2^16 | lookback_post_first | 256 | 0.715 | 0.705 | 0.469 | 0.448 |
+| 2^16 | lookback_post_first | 1024 | 0.363 | 0.356 | 0.242 | 0.239 |
+| 2^16 | lookback_post_first | 2048 | 0.390 | 0.506 | 0.256 | 0.255 |
+| 2^16 | lookback_post_first | 4096 | 0.571 | 0.574 | 0.373 | 0.365 |
+| 2^16 | lookback_post_first | 8192 | 1.04 | 1.04 | 0.661 | 0.660 |
+| 2^17 | one_thread | 256 | 5.38 | 5.27 | 3.32 | 3.26 |
+| 2^17 | one_thread | 1024 | 9.91 | 9.82 | 6.16 | 6.04 |
+| 2^17 | threadgroup | 256 | 3.50 | 3.45 | 2.19 | 2.10 |
+| 2^17 | threadgroup | 1024 | 5.10 | 5.15 | 3.18 | 3.14 |
+| 2^17 | lookback | 256 | 1.19 | 1.20 | 0.744 | 0.749 |
+| 2^17 | lookback | 1024 | 0.715 | 0.704 | 0.439 | 0.459 |
+| 2^17 | lookback | 2048 | 0.476 | 0.477 | 0.307 | 0.302 |
+| 2^17 | lookback | 4096 | 0.589 | 0.594 | 0.378 | 0.377 |
+| 2^17 | lookback | 8192 | 0.961 | 0.954 | 0.611 | 0.596 |
+| 2^17 | threadgroup_count | 256 | 2.01 | 1.97 | 1.22 | 1.22 |
+| 2^17 | threadgroup_count | 1024 | 1.19 | 1.20 | 0.749 | 0.737 |
+| 2^17 | lookback_count_first | 256 | 1.21 | 1.22 | 0.787 | 0.785 |
+| 2^17 | lookback_count_first | 1024 | 0.754 | 0.714 | 0.486 | 0.464 |
+| 2^17 | lookback_count_first | 2048 | 0.492 | 0.490 | 0.314 | 0.309 |
+| 2^17 | lookback_count_first | 4096 | 0.603 | 0.608 | 0.389 | 0.388 |
+| 2^17 | lookback_count_first | 8192 | 1.07 | 1.05 | 0.680 | 0.674 |
+| 2^17 | lookback_post_first | 256 | 1.15 | 1.15 | 0.734 | 0.749 |
+| 2^17 | lookback_post_first | 1024 | 0.683 | 0.687 | 0.441 | 0.450 |
+| 2^17 | lookback_post_first | 2048 | 0.491 | 0.486 | 0.315 | 0.310 |
+| 2^17 | lookback_post_first | 4096 | 0.612 | 0.609 | 0.389 | 0.392 |
+| 2^17 | lookback_post_first | 8192 | 1.07 | 1.07 | 0.680 | 0.673 |
+| 2^18 | one_thread | 256 | 5.22 | 5.14 | 3.21 | 3.15 |
+| 2^18 | one_thread | 1024 | 15.3 | 15.1 | 9.45 | 9.25 |
+| 2^18 | threadgroup | 256 | 3.39 | 3.36 | 2.08 | 2.39 |
+| 2^18 | threadgroup | 1024 | 7.67 | 7.63 | 4.77 | 4.71 |
+| 2^18 | lookback | 256 | 2.12 | 2.12 | 1.34 | 1.33 |
+| 2^18 | lookback | 1024 | 1.01 | 1.05 | 0.659 | 0.631 |
+| 2^18 | lookback | 2048 | 0.991 | 0.766 | 0.489 | 0.480 |
+| 2^18 | lookback | 4096 | 0.705 | 0.698 | 0.448 | 0.436 |
+| 2^18 | lookback | 8192 | 0.965 | 0.958 | 0.608 | 0.611 |
+| 2^18 | threadgroup_count | 256 | 1.92 | 1.92 | 1.20 | 1.20 |
+| 2^18 | threadgroup_count | 1024 | 2.13 | 2.13 | 1.33 | 1.32 |
+| 2^18 | lookback_count_first | 256 | 2.14 | 2.14 | 1.36 | 1.36 |
+| 2^18 | lookback_count_first | 1024 | 1.06 | 1.05 | 0.675 | 0.666 |
+| 2^18 | lookback_count_first | 2048 | 0.807 | 0.796 | 0.512 | 0.500 |
+| 2^18 | lookback_count_first | 4096 | 0.740 | 0.730 | 0.591 | 0.457 |
+| 2^18 | lookback_count_first | 8192 | 1.07 | 1.06 | 0.680 | 0.670 |
+| 2^18 | lookback_post_first | 256 | 2.05 | 2.04 | 1.29 | 1.28 |
+| 2^18 | lookback_post_first | 1024 | 0.948 | 0.944 | 0.605 | 0.586 |
+| 2^18 | lookback_post_first | 2048 | 0.803 | 0.790 | 0.505 | 0.499 |
+| 2^18 | lookback_post_first | 4096 | 0.738 | 0.727 | 0.464 | 0.455 |
+| 2^18 | lookback_post_first | 8192 | 1.07 | 1.06 | 0.681 | 0.674 |
+| 2^19 | one_thread | 256 | 8.70 | 8.26 | 5.29 | 4.94 |
+| 2^19 | one_thread | 1024 | 15.9 | 15.6 | 9.78 | 9.50 |
+| 2^19 | threadgroup | 256 | 4.70 | 4.61 | 2.91 | 2.87 |
+| 2^19 | threadgroup | 1024 | 8.30 | 8.11 | 5.10 | 4.94 |
+| 2^19 | lookback | 256 | 3.90 | 3.92 | 2.46 | 2.47 |
+| 2^19 | lookback | 1024 | 1.79 | 1.67 | 1.07 | 1.06 |
+| 2^19 | lookback | 2048 | 1.15 | 1.12 | 0.714 | 0.699 |
+| 2^19 | lookback | 4096 | 1.50 | 1.50 | 0.945 | 0.931 |
+| 2^19 | lookback | 8192 | 1.10 | 1.06 | 0.690 | 0.650 |
+| 2^19 | threadgroup_count | 256 | 2.01 | 2.00 | 1.25 | 1.26 |
+| 2^19 | threadgroup_count | 1024 | 2.26 | 2.26 | 1.40 | 1.38 |
+| 2^19 | lookback_count_first | 256 | 4.00 | 4.00 | 2.53 | 2.50 |
+| 2^19 | lookback_count_first | 1024 | 1.80 | 1.78 | 1.12 | 1.10 |
+| 2^19 | lookback_count_first | 2048 | 1.20 | 1.18 | 0.747 | 0.729 |
+| 2^19 | lookback_count_first | 4096 | 1.57 | 1.58 | 0.967 | 0.975 |
+| 2^19 | lookback_count_first | 8192 | 1.23 | 1.19 | 0.769 | 0.727 |
+| 2^19 | lookback_post_first | 256 | 3.72 | 3.74 | 2.34 | 2.36 |
+| 2^19 | lookback_post_first | 1024 | 1.45 | 1.44 | 0.924 | 0.919 |
+| 2^19 | lookback_post_first | 2048 | 1.19 | 1.17 | 0.747 | 0.731 |
+| 2^19 | lookback_post_first | 4096 | 1.51 | 1.51 | 0.945 | 0.926 |
+| 2^19 | lookback_post_first | 8192 | 1.23 | 1.19 | 0.771 | 0.729 |
+| 2^20 | one_thread | 256 | 8.70 | 8.23 | 5.29 | 4.97 |
+| 2^20 | one_thread | 1024 | 16.2 | 15.8 | 9.92 | 9.48 |
+| 2^20 | threadgroup | 256 | 5.20 | 5.09 | 3.21 | 3.11 |
+| 2^20 | threadgroup | 1024 | 8.39 | 8.29 | 5.16 | 5.02 |
+| 2^20 | lookback | 256 | 7.44 | 7.46 | 4.66 | 4.68 |
+| 2^20 | lookback | 1024 | 2.92 | 2.92 | 1.82 | 1.84 |
+| 2^20 | lookback | 2048 | 1.93 | 1.91 | 1.20 | 1.19 |
+| 2^20 | lookback | 4096 | 2.74 | 2.73 | 1.69 | 1.69 |
+| 2^20 | lookback | 8192 | 1.60 | 1.47 | 0.961 | 0.867 |
+| 2^20 | threadgroup_count | 256 | 2.60 | 2.58 | 1.62 | 1.59 |
+| 2^20 | threadgroup_count | 1024 | 2.34 | 2.32 | 1.44 | 1.42 |
+| 2^20 | lookback_count_first | 256 | 7.61 | 7.63 | 4.74 | 4.80 |
+| 2^20 | lookback_count_first | 1024 | 2.99 | 3.01 | 1.87 | 1.88 |
+| 2^20 | lookback_count_first | 2048 | 2.03 | 2.01 | 1.26 | 1.24 |
+| 2^20 | lookback_count_first | 4096 | 2.88 | 2.88 | 1.80 | 1.78 |
+| 2^20 | lookback_count_first | 8192 | 1.75 | 1.63 | 1.06 | 0.963 |
+| 2^20 | lookback_post_first | 256 | 7.08 | 7.11 | 4.44 | 4.46 |
+| 2^20 | lookback_post_first | 1024 | 2.54 | 2.55 | 1.59 | 1.59 |
+| 2^20 | lookback_post_first | 2048 | 2.00 | 1.99 | 1.25 | 1.24 |
+| 2^20 | lookback_post_first | 4096 | 2.58 | 2.58 | 1.61 | 1.60 |
+| 2^20 | lookback_post_first | 8192 | 1.71 | 1.59 | 1.04 | 0.947 |
+| 2^21 | one_thread | 256 | 8.79 | 8.37 | 5.34 | 5.06 |
+| 2^21 | one_thread | 1024 | 30.4 | 28.7 | 18.4 | 17.0 |
+| 2^21 | threadgroup | 256 | 6.19 | 6.11 | 3.81 | 3.78 |
+| 2^21 | threadgroup | 1024 | 13.4 | 13.2 | 8.28 | 8.12 |
+| 2^21 | lookback | 256 | 14.5 | 14.6 | 9.07 | 9.18 |
+| 2^21 | lookback | 1024 | 5.37 | 5.37 | 3.34 | 3.36 |
+| 2^21 | lookback | 2048 | 3.53 | 3.50 | 2.19 | 2.16 |
+| 2^21 | lookback | 4096 | 4.72 | 4.71 | 2.92 | 2.92 |
+| 2^21 | lookback | 8192 | 3.46 | 3.19 | 2.08 | 1.84 |
+| 2^21 | threadgroup_count | 256 | 3.90 | 3.90 | 2.41 | 2.39 |
+| 2^21 | threadgroup_count | 1024 | 3.01 | 3.00 | 1.82 | 1.86 |
+| 2^21 | lookback_count_first | 256 | 14.8 | 14.8 | 9.30 | 9.31 |
+| 2^21 | lookback_count_first | 1024 | 5.54 | 5.56 | 3.45 | 3.46 |
+| 2^21 | lookback_count_first | 2048 | 3.68 | 3.65 | 2.28 | 2.25 |
+| 2^21 | lookback_count_first | 4096 | 4.99 | 4.97 | 3.10 | 3.08 |
+| 2^21 | lookback_count_first | 8192 | 3.63 | 3.50 | 2.15 | 2.14 |
+| 2^21 | lookback_post_first | 256 | 13.9 | 13.9 | 8.69 | 8.71 |
+| 2^21 | lookback_post_first | 1024 | 4.79 | 4.80 | 3.00 | 3.00 |
+| 2^21 | lookback_post_first | 2048 | 3.66 | 3.64 | 2.27 | 2.24 |
+| 2^21 | lookback_post_first | 4096 | 4.50 | 4.53 | 2.79 | 2.80 |
+| 2^21 | lookback_post_first | 8192 | 3.74 | 3.29 | 2.20 | 1.92 |
+| 2^22 | one_thread | 256 | 27.0 | 22.5 | 16.6 | 12.2 |
+| 2^22 | one_thread | 1024 | 52.0 | 39.9 | 29.3 | 17.5 |
+| 2^22 | threadgroup | 256 | 12.6 | 12.4 | 7.80 | 7.61 |
+| 2^22 | threadgroup | 1024 | 14.9 | 14.7 | 9.18 | 9.01 |
+| 2^22 | lookback | 256 | 28.9 | 29.0 | 18.1 | 18.2 |
+| 2^22 | lookback | 1024 | 10.4 | 10.4 | 6.46 | 6.42 |
+| 2^22 | lookback | 2048 | 6.92 | 6.86 | 4.30 | 4.22 |
+| 2^22 | lookback | 4096 | 9.17 | 9.11 | 5.67 | 5.66 |
+| 2^22 | lookback | 8192 | 7.75 | 6.85 | 4.08 | 3.72 |
+| 2^22 | threadgroup_count | 256 | 6.70 | 6.69 | 4.16 | 4.12 |
+| 2^22 | threadgroup_count | 1024 | 5.10 | 5.03 | 3.13 | 3.06 |
+| 2^22 | lookback_count_first | 256 | 29.5 | 29.6 | 18.5 | 18.5 |
+| 2^22 | lookback_count_first | 1024 | 10.6 | 10.6 | 6.69 | 6.63 |
+| 2^22 | lookback_count_first | 2048 | 7.18 | 7.09 | 4.44 | 4.37 |
+| 2^22 | lookback_count_first | 4096 | 9.56 | 9.55 | 5.92 | 5.92 |
+| 2^22 | lookback_count_first | 8192 | 8.21 | 7.31 | 4.96 | 4.05 |
+| 2^22 | lookback_post_first | 256 | 27.5 | 27.6 | 17.2 | 17.3 |
+| 2^22 | lookback_post_first | 1024 | 9.44 | 9.45 | 5.90 | 5.89 |
+| 2^22 | lookback_post_first | 2048 | 7.12 | 7.07 | 4.43 | 4.36 |
+| 2^22 | lookback_post_first | 4096 | 8.65 | 8.63 | 5.36 | 5.35 |
+| 2^22 | lookback_post_first | 8192 | 7.98 | 6.84 | 4.61 | 3.81 |
+| 2^23 | one_thread | 256 | 100.0 | 71.4 | 61.2 | 33.6 |
+| 2^23 | one_thread | 1024 | 88.0 | 58.1 | 47.3 | 18.0 |
+| 2^23 | threadgroup | 256 | 29.0 | 27.0 | 17.6 | 15.6 |
+| 2^23 | threadgroup | 1024 | 25.9 | 21.5 | 14.9 | 10.8 |
+| 2^23 | lookback | 256 | 57.9 | 57.9 | 36.3 | 36.3 |
+| 2^23 | lookback | 1024 | 21.4 | 20.8 | 13.2 | 12.6 |
+| 2^23 | lookback | 2048 | 14.3 | 13.8 | 8.78 | 8.27 |
+| 2^23 | lookback | 4096 | 18.3 | 17.9 | 11.3 | 10.9 |
+| 2^23 | lookback | 8192 | 20.0 | 15.1 | 11.4 | 6.93 |
+| 2^23 | threadgroup_count | 256 | 16.1 | 14.3 | 9.65 | 7.66 |
+| 2^23 | threadgroup_count | 1024 | 17.3 | 12.9 | 9.53 | 5.62 |
+| 2^23 | lookback_count_first | 256 | 58.9 | 59.0 | 36.9 | 36.9 |
+| 2^23 | lookback_count_first | 1024 | 21.8 | 21.3 | 13.5 | 12.9 |
+| 2^23 | lookback_count_first | 2048 | 14.6 | 14.2 | 9.00 | 8.55 |
+| 2^23 | lookback_count_first | 4096 | 18.8 | 18.7 | 11.7 | 11.4 |
+| 2^23 | lookback_count_first | 8192 | 22.5 | 16.4 | 11.6 | 7.39 |
+| 2^23 | lookback_post_first | 256 | 55.1 | 55.1 | 34.5 | 34.4 |
+| 2^23 | lookback_post_first | 1024 | 19.6 | 19.2 | 12.1 | 11.6 |
+| 2^23 | lookback_post_first | 2048 | 14.6 | 14.2 | 8.99 | 8.55 |
+| 2^23 | lookback_post_first | 4096 | 17.2 | 16.9 | 10.6 | 10.4 |
+| 2^23 | lookback_post_first | 8192 | 20.0 | 15.3 | 11.3 | 6.68 |
+| 2^24 | one_thread | 256 | 238 | 165 | 142 | 72.5 |
+| 2^24 | one_thread | 1024 | 253 | 193 | 144 | 80.5 |
+| 2^24 | threadgroup | 256 | 69.2 | 59.5 | 40.8 | 31.2 |
+| 2^24 | threadgroup | 1024 | 73.0 | 56.5 | 41.0 | 25.7 |
+| 2^24 | lookback | 256 | 118 | 117 | 73.6 | 72.0 |
+| 2^24 | lookback | 1024 | 47.4 | 43.4 | 28.7 | 24.6 |
+| 2^24 | lookback | 2048 | 32.7 | 29.2 | 19.5 | 16.3 |
+| 2^24 | lookback | 4096 | 38.6 | 36.3 | 23.4 | 21.2 |
+| 2^24 | lookback | 8192 | 45.8 | 33.0 | 25.1 | 13.1 |
+| 2^24 | threadgroup_count | 256 | 43.1 | 33.7 | 24.9 | 15.5 |
+| 2^24 | threadgroup_count | 1024 | 44.6 | 29.6 | 24.0 | 10.2 |
+| 2^24 | lookback_count_first | 256 | 120 | 119 | 74.9 | 73.1 |
+| 2^24 | lookback_count_first | 1024 | 47.4 | 44.0 | 28.8 | 25.3 |
+| 2^24 | lookback_count_first | 2048 | 32.6 | 29.8 | 19.7 | 16.8 |
+| 2^24 | lookback_count_first | 4096 | 39.0 | 37.4 | 23.8 | 22.2 |
+| 2^24 | lookback_count_first | 8192 | 46.6 | 34.8 | 25.8 | 14.1 |
+| 2^24 | lookback_post_first | 256 | 113 | 111 | 70.2 | 68.1 |
+| 2^24 | lookback_post_first | 1024 | 43.5 | 40.1 | 26.4 | 23.0 |
+| 2^24 | lookback_post_first | 2048 | 32.4 | 29.6 | 19.5 | 16.9 |
+| 2^24 | lookback_post_first | 4096 | 34.6 | 33.7 | 21.4 | 20.2 |
+| 2^24 | lookback_post_first | 8192 | 42.9 | 32.1 | 24.2 | 12.3 |
+
+At 2^24 keys the fastest path for uniform keys on all 64 bits is
+look-back at blocks of 2048 (32.4 to 32.7 ms; the first version takes
+238), and for Spinel-like keys on the top 36 bits it is the ranking
+path with the threadgroup count at blocks of 1024 (10.2 ms; the best
+look-back variant takes 12.3). The small sizes rest on one quiet run.
+
+Not established: the cause of the fallbacks at 4096 and 8192, anything
+on an idle machine or another GPU, and the debug-build time per case
+(the GPU tests take about 26 minutes in a debug build, against 9
+before this step).

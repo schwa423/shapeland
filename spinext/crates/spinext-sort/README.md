@@ -148,7 +148,8 @@ maximum, options)` to set the re-read limit, selects a third path. The
 first two stay as they were, and `Ranking::OneThread` stays the
 default. Both forms (`sort` and `sort_indirect`) use it. Blocks hold 1
 to 1024 keys, so that each thread of a threadgroup of at most 256
-holds at most 4 of its block's keys in registers.
+holds at most 4 of its block's keys in registers; blocks of up to 8192
+keys take more rounds ("Three experiments" below).
 
 **The scheme.** A sort is these dispatches, in one serial compute
 encoder:
@@ -207,7 +208,8 @@ encoder:
    on another threadgroup being scheduled.* The bounds: the look-back
    visits at most `b` blocks (its loop runs `step < b`); each word is
    read at most `R + 1` times; a fallback counts one block of at most
-   1024 keys; ranking runs at most 4 rounds; every other loop is over
+   1024 keys (8192 for larger blocks); ranking runs at most 4 rounds
+   (`LB_MAX_ROUNDS`, at most 32, for larger blocks); every other loop is over
    256 digits, 8 passes, a tile's keys or a grid-stride range of the
    status array, each bound known before the loop starts. A thread
    reads another threadgroup's post at most `R + 1` times and then
@@ -328,11 +330,81 @@ compiles the kernels with `#define LB_TEST 1`; without it (the
 measured path) the switches and their buffer do not exist in the
 kernel source the compiler sees.
 
-**Limits.** Blocks of at most 1024 keys. Status arrays of `2 * blocks
+**Limits.** Blocks of at most 1024 keys (8192 with more rounds, below).
+Status arrays of `2 * blocks
 * 256` words (2 MB per 2^16 keys at blocks of 256). Counts in a word
 are at most the count, below 2^30. Threadgroup memory: about 11 KB in
 the scatter (the ranking's 8 KB of 16-bit counts, the digit totals and
 the fallback's counts) and 8 KB in the histogram.
+
+## Three experiments beside the paths (second version, step 3)
+
+None of these changes a path as it was: the default stays
+`Ranking::OneThread`, `MetalSorter::with_ranking` keeps the first
+version's count, and a look-back sorter with blocks of at most 1024 keys
+in the default order compiles the same kernel source as before.
+
+**A threadgroup count for the ranking path.**
+`MetalSorter::with_count(device, block size, maximum,
+Ranking::Threadgroup, Count::Threadgroup)` (and `SuiteSorter::with_count`)
+replaces each pass's `sort_count` with `sort_count_grouped`: one
+threadgroup of `rank_threads(block size)` threads per block, which zeroes
+256 threadgroup atomic counters, takes the block's keys in rounds of one
+key per thread (key `r * threads + tid` in round `r`), adds each key's
+digit to its counter (a SIMD-group whose valid lanes all hold one digit
+adds their number once from lane 0; otherwise each lane adds 1), and
+after a barrier writes the 256 counts to the block's row of the table.
+The table is the one `sort_count` writes, so scan and scatter are
+unchanged. No atomics on device memory; the loops are bounded by the
+round count `ceil(n / threads)` and by 256 / threads. It is dispatched
+with one threadgroup per block, directly or from the indirect arguments
+the setup kernel already writes for the ranking scatter. Only with
+`Ranking::Threadgroup` (`CreateError::Unsupported` otherwise).
+
+**Larger look-back blocks.** The look-back path takes blocks of up to
+`MAX_LARGE_LOOKBACK_BLOCK` (8192) keys. Above 1024 the sorter compiles
+the scatter with `#define LB_MAX_ROUNDS ceil(block size / 256)` (8, 16
+or 32 at 2048, 4096 and 8192): each of the threadgroup's 256 threads
+takes one key a round and keeps every key it took and its rank in two
+arrays of that length, and the running count of each digit over the
+block's earlier rounds is carried from round to round in threadgroup
+memory, as the ranking scatter does. What bounds the block size:
+
+- each thread's arrays, `LB_MAX_ROUNDS` 64-bit keys and 32-bit ranks
+  (384 bytes a thread at 8192), which the compiler keeps in registers or
+  spills to the thread's stack; this is the bound chosen (32 rounds);
+- the 16-bit entries of the ranking's per-SIMD-group counts, which hold
+  a digit's count over the block's earlier keys: below 2^16 keys;
+- threadgroup memory, which does not grow with the block (the ranking's
+  two arrays of 8 x 256 16-bit counts are per round), so it does not
+  bound it; keeping keys or ranks there instead would (8192 keys of 8
+  bytes are 64 KB, above the 32 KB a threadgroup has);
+- a fallback for an earlier block reads that block's keys, so its cost
+  grows with the block.
+
+Everything else (status words, the walk, the four arguments) is as for
+blocks of 1024; the status arrays shrink with the block count.
+
+**Post earlier, walk later.** `LookBackOptions::order` selects the
+order of a block's steps before its walk back (`PostOrder`):
+
+- `RankThenPost`, the default: rank, then post the counts the ranking
+  gives.
+- `CountPostRank` (`#define LB_ORDER 2`): read the block's keys into the
+  thread's array in the positions the ranking takes them, count their
+  digits with threadgroup atomics (as `sort_count_grouped` does), post
+  those counts, then rank from the array. Blocks after it can find its
+  post while it ranks.
+- `CountRankPost` (`#define LB_ORDER 1`): the same count, then rank,
+  then post the counted values. It does the extra work of
+  `CountPostRank` with the post where it was, so that the cost of the
+  count and the effect of posting earlier can be told apart.
+
+The keys are read once in every order. In both new orders the posted
+values are integer counts of the same keys the ranking ranks, so they
+equal the ranking's column totals and argument 2 holds as before; the
+ranking touches no status word, so arguments 1, 3 and 4 do not depend on
+where it falls. The fault switches act at the post wherever it is.
 
 ## Per-stage GPU timestamps
 
@@ -401,7 +473,16 @@ the two side by side, give each stage's share both ways, and check the
 tick rate; Tables 7 to 9, printed when it holds the look-back path, set
 the three side by side, give the look-back path's stages (each pass's
 scatter from the timestamps) and its counters with the status-word
-traffic. `run` takes `--rereads N` (the look-back path's re-read limit)
+traffic. After the three paths, each size also runs the ranking
+scatter with the threadgroup count (prefix `rankedtg_`, path
+`threadgroup_count`), the look-back path at blocks of 2048, 4096 and
+8192, and the look-back path in its two other orders (prefixes
+`lbcount_` and `lbpost_`, paths `lookback_count_first` and
+`lookback_post_first`) at blocks of 256 to 8192. Tables 10 to 13 give
+the two counts side by side, the look-back path by block size with its
+counters, the three orders side by side with their counters, and every
+path's whole-sort medians by size; Tables 1 to 9 print the same rows as
+before. `run` takes `--rereads N` (the look-back path's re-read limit)
 and `--path NAME` (one path only), and `--min-log2`.
 
 ## GPU tests
@@ -458,6 +539,21 @@ fallback completed; the test variant's also check the re-read limit.
 reverse and random interleavings, re-read limits of 0, 1 and 4 and
 every fault pattern against the first version's pass and the final
 status words; whole sorts against the oracle; and partial posts.
+
+The experiments of step 3 have their own cases. The threadgroup count
+(`grouped_count_*`): the count alone against `model::count` on the
+per-kernel configurations and on adversarial blocks (whole table, one
+untouched row after it), sorts and indirect sorts of a few keys and
+over several threadgroups, and the suite with blocks of 7, 256 and
+1024. Larger look-back blocks (`lookback_large_*` and the suites with
+blocks of 2048, 4096 and 8192): one pass against the model on
+configurations of whole, partial and several blocks of 2048 to 8192
+keys, and design/004's four tests at those block sizes. Each of the two
+other orders (`lookback_count_first_*`, `lookback_post_first_*`): one
+pass against the model on the per-kernel and the large configurations,
+sorts and indirect sorts of a few keys and over several threadgroups,
+the suite with blocks of 7, 256, 1024, 2048, 4096 and 8192, and
+design/004's four tests at blocks from 7 to 8192.
 
 ```sh
 SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal
