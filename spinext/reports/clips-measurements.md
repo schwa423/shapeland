@@ -51,18 +51,22 @@ would make a new clip raster.
 **The clip's keys are the cost that shows in the counters.** Frame 0,
 whole surface (table 8d):
 
-| tile | keys, all instances | clip keys | of which span | clip keys / instance keys |
+| tile | keys, all instances | clip edge keys | clip span keys | clip keys / instance keys |
 |---|---|---|---|---|
-| 4 | 193,383 | 62,770 | 62,008 | 0.32 |
-| 8 | 52,017 | 15,838 | 15,454 | 0.30 |
-| 16 | 14,783 | 4,068 | 3,875 | 0.28 |
+| 4 | 193,383 | 762 | 62,008 | 0.32 |
+| 8 | 52,017 | 384 | 15,454 | 0.30 |
+| 16 | 14,783 | 193 | 3,875 | 0.28 |
+
+Only the edge keys carry coverage data: 384 at 8-pixel tiles for the
+three windows. The span keys say "fully inside" once per interior
+tile, and a pipeline could hold them as one interval per tile row
+instead of a key each.
 
 Over the steps of the nine recordings, clip keys under the damage are
-0.25 to 0.34 of the instance keys under the damage at 8-pixel
-tiles with per-line text, and 0.18 to 0.37 over every tile size and
-granularity (table 8b; the idle recording, with under 150 keys a
-run, is left out). 95% to 99% of a frame's clip keys are span keys: a window-sized clip says "fully inside" once per interior
-tile.
+0.25 to 0.34 of the instance keys under the damage at 8-pixel tiles
+with per-line text, and 0.18 to 0.37 over every tile size and
+granularity (table 8b; the idle recording, with under 150 keys a run,
+is left out). 95% to 99% of a frame's clip keys are span keys.
 
 **Few tiles need a buffer, except in a fade.** Sums over steps 1 to
 29 (table 8a):
@@ -83,14 +87,17 @@ tile.
 - No tile needs more than one level in any recording.
 - Almost nothing is skipped: content lies inside its window, so a
   clip's fully-outside tiles rarely hold a key of its group.
-- "Isolated" here is an upper bound on buffers. A tile that a clip's
+- "Isolated" here is an upper bound on buffers, for two reasons. A
+  group is counted in a tile even when a group around it is skipped
+  there, where nothing of it is drawn. And a tile that a clip's
   straight edge crosses on a pixel boundary has factor 0 at some
   pixels and 255 at the rest; R48 needs no buffer at either, but the
   counter calls the tile isolated. Windows here are not aligned to the
-  tile grid, so most isolated tiles outside the fade are of this kind
-  (588 isolated pairs in frame 0 at 8-pixel tiles, where the twelve
-  rounded corners can account for 48 at most). The counters do not
-  separate the two kinds.
+  tile grid, so most isolated tiles outside the fade are of the second
+  kind: frame 0 has 588 isolated pairs at 8-pixel tiles, where the
+  twelve rounded corners can account for 60 at most (five tiles a
+  corner). The counters do not separate the kinds. `max_levels` is an
+  upper bound in the same way.
 
 **Blends and instance keys are unchanged** in eight of the nine
 recordings (the blend counter does not count the clip's own work).
@@ -98,21 +105,22 @@ Drag differs: its damage grows by the clip's bounds before and after
 each move, a ring one pixel wide, which adds 0.5% to its keys and
 blends (8b, 8f).
 
-**The `cpu` renderer is slower with clips than the counters suggest.**
+**The `cpu` renderer is about 1.25 times slower with clips.**
 
-| scene (per-line text) | damage | plain | rounded |
+| scene (per-line text), 8-pixel tiles | damage | plain | rounded |
 |---|---|---|---|
-| multi-app, 8-pixel tiles | whole surface | 21.9 ms | 34.9 ms |
-| multi-app, 8-pixel tiles | 640 × 400 | 7.0 ms | 10.2 ms |
+| multi-app | whole surface | 20.5 ms | 25.6 ms |
+| multi-app | 640 × 400 | 6.4 ms | 8.2 ms |
 
-Full frames take about 1.6 times as long and the window-sized render
-about 1.45 times, at every tile size and text granularity. `cpu` gives
-a clipped group a per-pixel factor map and a buffer over the whole
-damage box and decides pixel by pixel; it does not work per tile. That
-is the likely cause; it was not profiled. The figure says what the
-reference renderer does, not what a tiled renderer must.
+One run, load average 12 to 22. Full frames take 1.22 to 1.28 times
+as long over the three tile sizes, and the window-sized render 1.26 to
+1.30 times. `cpu` gives a clipped group a per-pixel factor map and a
+buffer over the whole damage box and decides pixel by pixel; it does
+not work per tile. What the remaining 5 ms is spent on was not
+profiled. The figure says what the reference renderer does, not what
+a tiled renderer must.
 
-The plain rows here (about 22 ms) are not comparable with
+The plain rows here (about 20 ms) are not comparable with
 `s2-timing.md`'s (37 to 40 ms): since D-11 an opaque group is passed
 through and takes no buffer, and the runs were on different days under
 different load.
@@ -128,9 +136,11 @@ numbers that bear on it:
   size, so sharing corner rasters between window sizes would save
   little rasterization here. A resize is the case it would help, and
   no recording has one.
-- The whole-window clip adds 5,254 keys per window at 8-pixel tiles,
-  28% to 32% on top of the frame's instance keys, almost all span
-  keys. Corner clips of 12 pixels would occupy a few tiles each.
+- The whole-window clip's raster has 5,254 keys at 8-pixel tiles, and
+  about 5,280 once placed off the tile grid. The three windows' clips
+  add 30% to frame 0's instance keys (28% to 32% over the three tile
+  sizes), almost all span keys. Corner clips of 12 pixels would occupy
+  a few tiles each.
 - A span key of a clip could be cheaper than an instance's key in a
   real pipeline (it carries no data and could be a row interval), so
   the key count overstates the sort and placement work by an amount

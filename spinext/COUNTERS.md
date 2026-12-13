@@ -192,8 +192,8 @@ when it comes to rest (re-binning).
 
 ## Group clips
 
-A frame whose groups have no clip (R13) has every counter above as it
-was before clips existed, and the clip-key counters of this section 0;
+On a frame whose groups have no clip (R13), the counters above are
+unaffected by this section, and its clip-key counters are 0;
 its group-tile counters, `keys_skipped` and `max_levels` then describe
 groups by opacity alone. The counters above never count a clip's
 raster: a clip is not an instance.
@@ -232,9 +232,11 @@ draw in a tile costs that tile nothing but its clip key.
 
 `keys_skipped` is what a pipeline that knows each clip's tiles when it
 places instances need not place or sort. `group_tiles_isolated` times
-T² pixels is the buffer area clips and group opacity cost, and
-`max_levels` the depth of the per-tile stack; `max_depth` stays the
-bound for a pipeline that opens every group. A group of opacity 0 is
+T² pixels is an upper bound on the buffer area clips and group opacity
+cost, and `max_levels` on the depth of the per-tile stack: both count
+a group inside a group that is skipped in the tile, and a tile where
+the factor is only 0 or 255 at each pixel, where R48 needs no buffer.
+`max_depth` stays the bound for a pipeline that opens every group. A group of opacity 0 is
 skipped everywhere, and one of opacity 255 without a clip is passed
 everywhere.
 
