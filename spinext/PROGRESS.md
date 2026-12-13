@@ -42,6 +42,7 @@ step whose state is not `done`. States: `todo`, `building`, `checking`,
 | s1-f2 | round 1 fixes in the test kit, tests, manifests, research note (A1, B2, B4 to B6, C2, C3, C6 to C10, C17 to C19, C21, C23, C24, D5, D6, D8) | opus | done | `b7e0928` |
 | s1-review2 | round 2 (LS, TE, CT) on the fix range `1b55a90..`; amended rule applies | opus 5.5 | done | |
 | s1-f3 | round 2 fixes (B8 to B10, C25 to C31, D11); no panel round after it, checked by mutation | opus | done | `701f3a2` |
+| s2-1 | `cpu` cost follows the damage; raster rows built once (S1 ledger D2, D3) | opus | building | |
 
 ## Planned steps (provisional)
 
@@ -49,7 +50,31 @@ Milestones and their checks are in design/003, "Milestones". Briefs are
 written shortly before each step, because they name what earlier steps
 produced; this outline may change, and a brief wins where they differ.
 
-**S1, `cpu` whole frames:**
+**S2, reuse, damage and measurements (outline written 2026-12-12, at
+S1's close):** `cpu` already passes S2's four checks (conformance checks
+8 to 11), because S0's suite required them of S1. What remains:
+
+1. s2-1: `cpu`'s time and memory follow the damage (S1 ledger D2), and
+   raster rows are built once (D3). No rendered byte changes. Does not
+   depend on any open question.
+2. s2-2: tests first for the counters design/003 names (keys, segments,
+   tile reads): definitions written against SPEC, and tests that pin
+   them on small hand-counted frames, before any counting code.
+3. s2-3: the counters, and the harness that runs them over the
+   multi-app sequences at the three text granularities with Noto Sans.
+4. s2-4: the measurement report (`spinext/reports/s2-measurements.md`):
+   how key and segment counts split between stages, how often moves
+   are whole-pixel or tile-aligned, what render-time translation would
+   cost in tile reads, and the granularity comparison.
+5. Panel review, fixes, `spinext/reports/s2.md`, tag, push. Then the
+   re-evaluation design/003 asks for before S4.
+
+If Josh approves path clips before S2's measurements
+(`research/spinext-path-clips.md`), that milestone goes in before
+s2-3, so the measurements include clipped views. s2-1 and s2-2 do not
+wait for it.
+
+**S1, `cpu` whole frames (done):**
 
 1. s1-1: tests for the shared preparation function (SPEC section 3)
    wired to conformance check 1, and the `spinext-cpu` crate's test
@@ -141,3 +166,4 @@ them are in the log below (search for "S2").
 - 2026-12-12: S1 review round 2 synthesized. All 36 round 1 fixes confirmed present at `bea10ce` (the ledger names 36; my earlier "37" was a miscount). 12 new items, no A: B8 (D1's unclosed-row branch untested), B9 (no R21 test spans two subpaths), B10 (new `RenderError` rasterize variants untested), C25 (`Frame::chain()` loops forever in release on p(g) ≥ g: `debug_assert!` becomes `assert!`), C26 to C31 (doc links, an overstated comment, an unused constant, the probe harness's scratch paths), D11 (`check_contiguity()` allocates per instance: `Frame::chain_into()`), F3 (CI never runs the corpus-dependent tests; **waits for Josh, with F2**). B8 to B10 are gaps in code this milestone's fix steps added, so by design/003's amended rule there is no round 3: step s1-f3 fixes all eleven and I repeat the three mutations the ledger names (B8: `let closed = true;` in `composite_instance()`; B9: drop `self.segments.len() +` in `Builder::vertex()`; B10: two wrong ids in `render_scene()`). Then `spinext/reports/s1.md` (which must say s1-f3 had no panel review), tag `spinext-s1`, push the branch. Waiting for Josh now: B3, C22, D7, D9, E1, F1, F2, F3; the path clip proposal; design/004.
 - 2026-12-12: s1-f3 done (`701f3a2`): all 11 round 2 items. My rerun: core 64 unit plus check 1, no_std build; cpu 51 unit, 3 conformance, 5 goldens (1 ignored); testkit lib 57 and nine test files (99 tests); debug and release, corpus required; `cargo doc -p spinext-core` no warnings; presubmit OK; probe harness builds; protected paths untouched; `corpus.rs` changed by one comment line. **Mutations repeated by me at `701f3a2`, each caught by exactly the new test, then restored:** B8 (`let closed = true;`) fails `r31_unclosed_row_covers_right_of_its_last_entry`; B9 (drop `self.segments.len() +`) fails `r21_counts_earlier_subpaths`; B10 a and b (wrong ids in `render_scene()`) fail `a_refused_rasterize_names_the_fill`. Script: scratchpad `mutate_s1f3.py`. Measured for the report with a temporary test (not kept): 28 of the 580 goldens are a single colour (fixture 20, example 4, corpus 4, multi-app 0); 260 distinct hashes.
 - 2026-12-12: **S1 complete.** Report `spinext/reports/s1.md`; tag `spinext-s1` (local, like `spinext-s0`); branch pushed. s1-f3 had no panel review (design/003's amended rule); the report says so. Waiting for Josh: B3, C22, D7, D9, E1, F1, F2, F3 (S1 ledger); path clips (`research/spinext-path-clips.md`: C or B, clip on the group or its own scope, whether raster plus whole-pixel offset suffices, and whether clips are built before S2); `design/004` (Draft); D-numbers for S0/S1 decisions; a Linux run; upstream reports. Unrated rows for the three Spinext crates added to `private/understanding.md`.
+- 2026-12-12: S1 housekeeping: review records committed in the private repo (`d268890`, not pushed); the six S1 review worktrees removed; `private/reviews/spinext-s1/round1/scratch` (1.4 GB) and `round2/scratch` (428 MB) kept, since Josh's approval to delete scratch named S0's. Usage at S1's close: 5-hour window 26%, weekly 27% (Fable 24%). S2 outlined above; s2-1 briefed and its builder spawned. s2-2's brief needs the counter definitions: write them from `research/spinel-like-renderer.md` and the Spinext research notes while s2-1 builds.
