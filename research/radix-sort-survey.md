@@ -397,11 +397,19 @@ Gridwise's sort on Onesweep. Derived from Fuchsia's radix_sort: no.
   - Yoshida et al. 2024 (CUDA version effects), Faujdar and Ghrera 2015
     (twice), Kumari and Singh 2014, Mujić et al. 2023, Wang and He 2025
     (SlowSort): CUDA-specific or simple sorts. [second-hand]
-- IEEE Xplore document 11621826
-  (https://ieeexplore.ieee.org/abstract/document/11621826): the page
-  refused automated access (HTTP 418), and no search found its title, so
-  what it contains is unknown. Reported to concern sorting float32 keys
-  [not verified].
+- Zhang and Tian 2026, "Accelerating Radix Sort on AI Accelerators via
+  Vector-Matrix Multiplication Units" (IEEE Xplore document 11621826,
+  https://ieeexplore.ieee.org/abstract/document/11621826). Title only:
+  the Xplore page refused automated access (HTTP 418), and the only
+  other source was a search-engine summary of a citation record, giving
+  CAIBDA 2026 (6th International Conference on AI, Big Data and
+  Algorithms), pages 508-512, DOI 10.1109/CAIBDA70336.2026.11621826
+  [second-hand]. No abstract or full text was found, so the target
+  hardware, technique, key width, stability and results are unknown, and
+  the earlier note that it sorts float32 keys is still unverified. The
+  title implies matrix-unit NPUs rather than GPU compute kernels [I].
+  Verdict: probably not relevant to M1 Metal u64 LSD sort; revisit only
+  if the full text becomes available.
 
 ### Comparison table
 
@@ -756,8 +764,9 @@ sizes were not verified in this survey.
 
 Sources that could not be opened:
 
-- IEEE Xplore document 11621826: refused automated access (HTTP 418);
-  title and content unknown.
+- IEEE Xplore document 11621826 (Zhang and Tian 2026, CAIBDA 2026):
+  refused automated access (HTTP 418); no abstract or full text found
+  elsewhere, so only its title is known.
 - The ACM Digital Library page of the Decoupled Fallback paper refused
   automated access (HTTP 403); the open-access eScholarship PDF was read
   instead.
