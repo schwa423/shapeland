@@ -577,8 +577,8 @@ way that gives the same bytes. Examples that do (each is exact):
 - In a tile where a group's factor is 255 at every pixel (a group of
   opacity 255 with no clip, or with clip coverage 255 throughout the
   tile): compositing its contents directly, with no buffer.
-- Lowering a clip whose raster has coverage 0 or 255 at every pixel
-  (for example a rectangle on whole-pixel boundaries) to clip
+- Lowering a clip that is one rectangle on whole-pixel boundaries
+  (coverage 255 at every pixel inside it and 0 outside) to clip
   rectangles, as P5 states.
 - Removing a group of opacity 255 that has no clip, as P6 states.
 

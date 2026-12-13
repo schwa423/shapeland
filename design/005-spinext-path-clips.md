@@ -176,6 +176,9 @@ protected test input is listed. Approval covers these and no others:
 7. `COUNTERS.md`: a clip adds keys for the clip raster and a group
    level only in tiles its edge crosses; definitions are extended, and
    existing counters keep their values on scenes without clips.
+   The group-tile counters include one for tiles that have a pixel
+   whose factor is strictly between 0 and 255, the tiles where a
+   renderer needs a buffer.
 
 `exact_area.rs` and `compare.rs` do not change.
 
@@ -266,3 +269,30 @@ None open. Decided by Josh at approval:
 - **2026-12-13, coverage at clip edges.** The paragraph "Coverage is
   one number per pixel" was added after Josh asked about it and chose
   to accept and document the limit.
+- **2026-12-13, after the milestone's first review round (Josh).**
+  - The SPEC text has four additions beyond item 1, approved: R48 (the
+    factor) sits before R38, where it is first used; R41's allowed
+    examples gain lowering a clip to clip rectangles and removing a
+    group of opacity 255 that has no clip; R41's forbidden "merging
+    groups" excepts that removal; R46 adds "whether a clip raster is
+    also used by an instance". The lowering example is narrowed to one
+    rectangle on whole-pixel boundaries, which is what P5 states.
+  - Item 5's corpus scope is every clip the converter maps exactly,
+    not only clips made of plain shapes; ten entries of
+    `masking/clipPath` are left out. 119 further corpus files (markers,
+    nested viewports and the like) would load with the mapping and are
+    not in the manifest; whether to add them is decided after S3.
+  - Item 3 also covers `with_rasters()` and `FrameCase::frame_with()`
+    in `fixtures.rs` substituting a group clip's raster.
+  - Item 7 gains the counter described there.
+  - Steps c-3 and c-5 wrote their own tests, where design/003 has
+    tests written first by another agent. The review's mutations found
+    those tests effective; the departure is named in the milestone
+    report.
+  - Decision 2 (corner pieces) is settled by the measurements: not
+    built. Rasterizing a window-sized clip costs about 0.1 ms once. Its
+    cost is about 5,000 keys a window at 8-pixel tiles, nearly all span
+    keys, which S4's design is to hold as intervals of a tile row. S4's
+    measurements price what clip keys cost in `metal`; corner pieces
+    are reconsidered only if that is more than a few percent of a
+    frame.

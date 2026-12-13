@@ -227,6 +227,7 @@ draw in a tile costs that tile nothing but its clip key.
 | composite | `clip_edge_keys`, `clip_span_keys` | the split of `clip_keys_damage` by kind |
 | composite | `clip_entries_read` | sum of `entries` over the clip edge keys in D_T |
 | composite | `group_tiles_skipped`, `group_tiles_passed`, `group_tiles_isolated` | pairs (group, tile of D_T) in which the group is wanted, by the three cases above |
+| composite | `group_tiles_partial` | the pairs counted in `group_tiles_isolated` in which some pixel of the tile that is on the surface has 0 < f_g < 255 |
 | composite | `keys_skipped` | keys of `keys_damage` whose instance has, in its chain, a group that is skipped in the key's tile |
 | composite | `max_levels` | the largest number, over the keys of `keys_damage`, of groups in the key's instance's chain that are isolated in the key's tile; 0 when there is none |
 
@@ -236,6 +237,8 @@ T² pixels is an upper bound on the buffer area clips and group opacity
 cost, and `max_levels` on the depth of the per-tile stack: both count
 a group inside a group that is skipped in the tile, and a tile where
 the factor is only 0 or 255 at each pixel, where R48 needs no buffer.
+`group_tiles_partial` leaves the second kind out: it counts a tile only
+if some pixel there needs the group's buffer.
 `max_depth` stays the bound for a pipeline that opens every group. A group of opacity 0 is
 skipped everywhere, and one of opacity 255 without a clip is passed
 everywhere.

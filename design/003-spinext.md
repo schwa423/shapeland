@@ -397,4 +397,11 @@ is a candidate for an exception, which stays Josh's decision.
   defines and Josh approved. It is run and reviewed as the other
   milestones are, and tagged `spinext-clips`. design/005 lists the
   approved texts and protected test inputs it may change.
-
+- **2026-12-13, the stop before S4 (Josh).** Not a hard stop. The main
+  session keeps bringing decisions to Josh as they arise and uses its
+  discretion about continuing into S4. It stops and works the plan out
+  with him only if the scope changes drastically (much more work than
+  planned). What is learned from the sort work is folded into the plan.
+- **2026-12-13, after S3 (Josh).** Decide whether the 119 corpus files
+  that load once clips are mapped join the manifest. This is to be
+  raised, not left.
