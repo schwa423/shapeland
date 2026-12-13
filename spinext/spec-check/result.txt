@@ -1,4 +1,5 @@
 div255: exact rounding for all v in [0, 65025]
+R48 factor div255(c*o): 255 iff c = o = 255, 0 if c = 0 or o = 0, all 65536 pairs
 simple polygons 4000 random polygons 4000
 interior/exterior pixel checks: 37994 interior, 1326278 exterior (x2 rules counted separately)
 bound checks (pixels): 64625

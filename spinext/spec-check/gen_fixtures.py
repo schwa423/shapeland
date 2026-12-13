@@ -5,7 +5,10 @@
 
 Run from anywhere: python3 spinext/spec-check/gen_fixtures.py
 
-Output: spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json.
+Output: spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json,
+and the frames with group clips (R13, R48) in
+spinext/crates/spinext-testkit/fixtures-clip/frame-clip.json, a separate
+directory so that the existing loader and check-fixtures.sh do not see it.
 The output is deterministic: a fixed-seed generator defined here (not
 Python's `random`), sorted keys, no timestamps. Every f64 is written as
 the 16 hex digits of its IEEE 754 bit pattern; target bytes are written
@@ -27,6 +30,7 @@ sys.path.insert(0, HERE)
 import proto  # noqa: E402
 
 OUT = os.path.normpath(os.path.join(HERE, '..', 'crates', 'spinext-testkit', 'fixtures'))
+OUT_CLIP = os.path.normpath(os.path.join(HERE, '..', 'crates', 'spinext-testkit', 'fixtures-clip'))
 MASK = (1 << 64) - 1
 IDENT = (1.0, 0.0, 0.0, 1.0)
 
@@ -545,24 +549,203 @@ def gen_frames():
     return cases
 
 
+# ------------------------------------------------------------- clip frames
+#
+# A frame case as above, plus "group_clips": one entry per group, in the
+# order of "groups", either null (no clip) or {"raster": k, "dx": dx,
+# "dy": dy}, where k indexes "rasters" like an instance's raster. A group
+# is given here as (parent, opacity) or (parent, opacity, (k, dx, dy)).
+
+def clip_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev):
+    case = frame_case(name, W, H, bg, rasters, groups, insts, damage, prev)
+    case['groups'] = [[g[0], g[1]] for g in groups]
+    case['group_clips'] = [None if len(g) < 3 or g[2] is None else
+                           {'raster': g[2][0], 'dx': g[2][1], 'dy': g[2][2]} for g in groups]
+    return case
+
+
+def rect_path(x0, y0, x1, y1):
+    return [('M', (x0, y0)), ('L', (x1, y0)), ('L', (x1, y1)), ('L', (x0, y1)), ('Z',)]
+
+
+def rounded_rect_path(x0, y0, x1, y1, r):
+    return [('M', (x0 + r, y0)), ('L', (x1 - r, y0)), ('Q', (x1, y0), (x1, y0 + r)),
+            ('L', (x1, y1 - r)), ('Q', (x1, y1), (x1 - r, y1)), ('L', (x0 + r, y1)),
+            ('Q', (x0, y1), (x0, y1 - r)), ('L', (x0, y0 + r)), ('Q', (x0, y0), (x0 + r, y0)), ('Z',)]
+
+
+def inst(raster, color, group, dx=0, dy=0, opacity=255, clip=(-64, -64, 64, 64)):
+    return {'raster': raster, 'dx': dx, 'dy': dy, 'color': color, 'opacity': opacity, 'clip': clip,
+            'group': group}
+
+
+def remove_group(groups, insts, g):
+    """The frame P6 names: group g (1-based) removed, its instances and
+    subgroups moved to p(g), later groups renumbered."""
+    parent = groups[g - 1][0]
+
+    def renum(k):
+        if k == g:
+            return parent
+        return k - 1 if k > g else k
+
+    new_groups = [(renum(q[0]),) + tuple(q[1:]) for i, q in enumerate(groups) if i + 1 != g]
+    new_insts = [dict(i, group=renum(i['group'])) for i in insts]
+    return new_groups, new_insts
+
+
+def gen_clip_frames():
+    cases = []
+    rng = Rng(0x5EED_C1)
+    full = proto.prepare(rect_path(0, 0, 1, 1), IDENT)
+    left = proto.prepare(rect_path(0, 0, 0.5, 1), IDENT)
+    right = proto.prepare(rect_path(0.5, 0, 1, 1), IDENT)
+    r_full, r_left, r_right = (full, 'nonzero'), (left, 'nonzero'), (right, 'nonzero')
+
+    def add(name, W, H, bg, rasters, groups, insts, damage=None):
+        damage = [(0, 0, W, H)] if damage is None else damage
+        c = clip_frame_case(name, W, H, bg, rasters, groups, insts, damage, rand_bytes(rng, 4 * W * H))
+        cases.append(c)
+        return c
+
+    # The three cases of R48 at one pixel: f = 255 (passed through),
+    # between (isolated and scaled), 0 (nothing). Two overlapping instances
+    # with partial alpha, so passing through and isolating differ at f = 255.
+    bg = (30, 60, 90, 255)
+    a, b = (90, 40, 0, 140), (0, 70, 110, 170)
+    for label, clip in (('f255', (2, 0, 0)), ('between', (1, 0, 0)), ('f0', (2, 3, 0))):
+        c = add('r48-%s' % label, 1, 1, bg, [r_full, r_left, r_full],
+                [(0, 255, clip)], [inst(0, a, 1), inst(0, b, 1)])
+        if label == 'f255':
+            isolated = proto.over(bg, proto.over(proto.over((0, 0, 0, 0), a), b))
+            assert c['expected']['4'] != bytes(isolated).hex(), 'f255 case must tell pass-through from isolation'
+
+    # Example 9.7: the clip covers pixel 0, the left half of pixel 1, not
+    # pixel 2. Opacity 255 and 128.
+    clip97 = proto.prepare(rect_path(0, 0, 1.5, 1), IDENT)
+    full3 = proto.prepare(rect_path(0, 0, 3, 1), IDENT)
+    want97 = {255: '7232b2ff9d7dbdffc8c8c8ff', 128: '9d7dbdffb2a2c2ffc8c8c8ff'}
+    for op in (255, 128):
+        c = add('9.7-opacity-%d' % op, 3, 1, (200, 200, 200, 255), [(full3, 'nonzero'), (clip97, 'nonzero')],
+                [(0, op, (1, 0, 0))], [inst(0, (128, 0, 0, 128), 1), inst(0, (0, 0, 128, 128), 1)])
+        assert all(v == want97[op] for v in c['expected'].values()), (op, c['expected'])
+
+    # Example 9.8 and its variant.
+    white = (255, 255, 255, 255)
+    red, blue = (255, 0, 0, 255), (0, 0, 255, 255)
+    c = add('9.8-nested', 1, 1, white, [r_full, r_left], [(0, 255, (1, 0, 0)), (1, 200, (1, 0, 0))],
+            [inst(0, red, 1), inst(0, blue, 2)])
+    assert c['expected']['4'] == 'cd7fb1ff', c['expected']
+    c = add('9.8-variant', 1, 1, white, [r_full, r_left], [(0, 255, (0, 0, 0)), (1, 255, (1, 0, 0))],
+            [inst(0, red, 1), inst(0, blue, 2)])
+    assert c['expected']['4'] == '7f0080ff', c['expected']
+
+    # Example 9.9: one pixel, the clip is its left half.
+    for label, r, want in (('same-half', 1, 'ffbfbfff'), ('opposite-half', 2, 'ffbfbfff'),
+                           ('full-instance', 0, 'ff7f7fff')):
+        c = add('9.9-%s' % label, 1, 1, white, [r_full, r_left, r_right], [(0, 255, (1, 0, 0))],
+                [inst(r, red, 1)])
+        assert c['expected']['4'] == want, (label, c['expected'])
+
+    # P5: a whole-pixel rectangular clip Q against the frame with Q
+    # intersected into every instance's clip rectangle.
+    W, H = 11, 9
+    q = (2, 1, 8, 7)  # x0, y0, x1, y1
+    shapes = [(proto.prepare([('M', (-1.0, 0.5)), ('L', (9.5, 2.25)), ('Q', (6.0, 9.0), (0.5, 8.5)), ('Z',)],
+                             IDENT), 'nonzero'),
+              (proto.prepare(rect_path(3.25, -1.0, 12.0, 5.5), IDENT), 'evenodd'),
+              (proto.prepare(rect_path(q[0], q[1], q[2], q[3]), IDENT), 'nonzero')]
+    body = [inst(0, (0, 90, 140, 200), 1, clip=(0, 0, W, H)),
+            inst(1, (150, 30, 0, 170), 1, dx=-1, dy=1, opacity=200, clip=(1, -5, 20, 6)),
+            inst(0, (20, 20, 20, 90), 1, dx=2, dy=-1, clip=(0, 0, W, H))]
+
+    def isect(r):
+        return (max(r[0], q[0]), max(r[1], q[1]), min(r[2], q[2]), min(r[3], q[3]))
+
+    for op in (255, 128):
+        prev = rand_bytes(rng, 4 * W * H)
+        dmg = [(0, 0, W, H), (3, 2, 5, 4)]
+        bg = (250, 240, 200, 255)
+        outer = [inst(1, (0, 0, 0, 255), 0, dx=-4, clip=(0, 0, W, H))]
+        clipped = clip_frame_case('p5-clip-opacity-%d' % op, W, H, bg, shapes, [(0, op, (2, 0, 0))],
+                                  outer + body, dmg, prev)
+        rects = clip_frame_case('p5-rects-opacity-%d' % op, W, H, bg, shapes, [(0, op)],
+                                outer + [dict(i, clip=isect(i['clip'])) for i in body], dmg, prev)
+        assert clipped['expected'] == rects['expected'], op
+        cases += [clipped, rects]
+
+    # P6: a group of opacity 255 without a clip against the frame with
+    # the group removed: alone, nested inside an isolated group, and
+    # around one.
+    W, H = 8, 7
+    blob = (proto.prepare([('M', (0.3, 0.6)), ('C', (7.5, -2.0), (9.0, 6.0), (2.5, 6.4)), ('Z',)], IDENT),
+            'nonzero')
+    tri = (proto.prepare([('M', (1.2, 0.2)), ('L', (6.8, 3.1)), ('L', (0.4, 6.6)), ('Z',)], IDENT), 'evenodd')
+    rs = [blob, tri]
+    cols = [(120, 0, 40, 160), (0, 80, 60, 130), (10, 10, 90, 200), (70, 70, 0, 110)]
+    layouts = {
+        # name: (groups, instance groups, group to remove)
+        'alone': ([(0, 255)], [1, 1, 0, 1], 1),
+        'inside-isolated': ([(0, 140), (1, 255)], [1, 2, 2, 1], 2),
+        'around-isolated': ([(0, 255), (1, 120)], [1, 2, 2, 1], 1),
+    }
+    for label, (groups, gs, g) in layouts.items():
+        insts = [inst(k % 2, cols[k], gs[k], dx=k - 1, dy=(k * 2) % 3 - 1, opacity=255 - 20 * k)
+                 for k in range(4)]
+        prev = rand_bytes(rng, 4 * W * H)
+        dmg = [(0, 0, W, H)]
+        bg = (40, 40, 40, 255)
+        with_g = clip_frame_case('p6-%s-group' % label, W, H, bg, rs, groups, insts, dmg, prev)
+        ng, ni = remove_group(groups, insts, g)
+        without = clip_frame_case('p6-%s-removed' % label, W, H, bg, rs, ng, ni, dmg, prev)
+        assert with_g['expected'] == without['expected'], label
+        cases += [with_g, without]
+
+    # A clip raster that is also used by an instance, inside the clipped
+    # group and outside it, at a different offset.
+    W, H = 10, 8
+    disc = (proto.prepare(rounded_rect_path(0.5, 0.5, 7.5, 6.5, 3.0), IDENT), 'nonzero')
+    bar = (proto.prepare(rect_path(-1.0, 2.25, 11.0, 4.75), IDENT), 'nonzero')
+    add('clip-raster-shared', W, H, (255, 255, 255, 255), [disc, bar], [(0, 200, (0, 1, 1))],
+        [inst(0, (0, 0, 120, 180), 0, dx=2, dy=0), inst(1, (200, 100, 0, 255), 1),
+         inst(0, (0, 120, 0, 140), 1, dx=1, dy=1)])
+
+    # A clipped group whose overlapping, partly transparent instances share
+    # the clip's edge: the clip alone supplies the edge, with no seam.
+    W, H = 12, 10
+    rr = (proto.prepare(rounded_rect_path(1.25, 1.5, 10.5, 8.75, 2.5), IDENT), 'nonzero')
+    lhalf = (proto.prepare(rect_path(-1.0, -1.0, 6.5, 11.0), IDENT), 'nonzero')
+    rhalf = (proto.prepare(rect_path(5.5, -1.0, 13.0, 11.0), IDENT), 'nonzero')
+    stripe = (proto.prepare(rect_path(-1.0, 3.5, 13.0, 6.0), IDENT), 'nonzero')
+    for op in (255, 190):
+        add('clip-edge-overlap-opacity-%d' % op, W, H, (230, 230, 230, 255), [rr, lhalf, rhalf, stripe],
+            [(0, op, (0, 0, 0))],
+            [inst(1, (0, 0, 160, 160), 1), inst(2, (140, 0, 0, 180), 1), inst(3, (0, 90, 30, 120), 1)],
+            damage=[(0, 0, W, H)] if op == 255 else [(1, 1, 6, 3), (9, 6, 12, 10)])
+    return cases
+
+
 # ------------------------------------------------------------------ output
 
-def write(name, cases):
+def write(name, cases, out=OUT):
     body = ',\n'.join(json.dumps(c, sort_keys=True, separators=(',', ':')) for c in cases)
     text = '{"cases":[\n' + body + '\n],"generator":"spinext/spec-check/gen_fixtures.py"}\n'
-    with open(os.path.join(OUT, name), 'w', newline='\n') as f:
+    with open(os.path.join(out, name), 'w', newline='\n') as f:
         f.write(text)
     return len(cases), len(text)
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    os.makedirs(OUT_CLIP, exist_ok=True)
     prep = gen_prepare()
     raster = gen_raster(prep)
     frames = gen_frames()
     for name, cases in (('prepare.json', prep), ('raster.json', raster), ('frame.json', frames)):
         n, size = write(name, cases)
         print('%s: %d cases, %d bytes' % (name, n, size))
+    n, size = write('frame-clip.json', gen_clip_frames(), OUT_CLIP)
+    print('fixtures-clip/frame-clip.json: %d cases, %d bytes' % (n, size))
 
 
 if __name__ == '__main__':

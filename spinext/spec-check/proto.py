@@ -258,7 +258,8 @@ def over(dst, src):
 
 def render_full(frame, rasters):
     """frame: dict W,H,bg,instances[{raster,off,color,opacity,clip,group}],
-    groups{g:(parent,opacity)}. rasters: name -> (rv, rule)."""
+    groups{g:(parent,opacity)} or {g:(parent,opacity,(raster,dx,dy))} for a
+    group with a clip (R13). rasters: name -> (rv, rule)."""
     W, H = frame['W'], frame['H']
     groups = frame.get('groups', {})
 
@@ -275,11 +276,41 @@ def render_full(frame, rasters):
         ox, oy = inst['off']
         cv, _ = coverage(rv, rule, -ox, W - ox, -oy, H - oy)
         covs.append(cv)
+    # R48: clip coverage c_g of every clipped group over the surface; no
+    # clip rectangle applies to it.
+    clip_covs = {}
+    for g, spec in groups.items():
+        if len(spec) > 2 and spec[2] is not None:
+            r, cdx, cdy = spec[2]
+            rv, rule = rasters[r]
+            cv, _ = coverage(rv, rule, -cdx, W - cdx, -cdy, H - cdy)
+            clip_covs[g] = (cv, cdx, cdy)
+
+    def factor(g, x, y):
+        """R48: f_g = div255(c_g * o_g), with c_g = 255 without a clip."""
+        if g in clip_covs:
+            cv, cdx, cdy = clip_covs[g]
+            c = cv[(x - cdx, y - cdy)]
+        else:
+            c = 255
+        return div255(c * groups[g][1])
+
     img = {}
     for y in range(H):
         for x in range(W):
             stack = [frame['bg']]
-            path = []
+            path = []  # open groups, outermost first
+            pushed = []  # for each open group: (pushed a buffer, f_g)
+
+            def close():
+                path.pop()
+                was_pushed, f = pushed.pop()
+                if not was_pushed:
+                    return  # passed through (R40 step 4)
+                buf = stack.pop()
+                buf = tuple(div255(c * f) for c in buf)
+                stack[-1] = over(stack[-1], buf)
+
             for inst, cv in zip(frame['instances'], covs):
                 want = chain(inst['group'])
                 # leave groups not in want
@@ -287,14 +318,16 @@ def render_full(frame, rasters):
                 while k < len(path) and k < len(want) and path[k] == want[k]:
                     k += 1
                 while len(path) > k:
-                    g = path.pop()
-                    buf = stack.pop()
-                    op = groups[g][1]
-                    buf = tuple(div255(c * op) for c in buf)
-                    stack[-1] = over(stack[-1], buf)
+                    close()
                 while len(path) < len(want):
-                    path.append(want[len(path)])
-                    stack.append((0, 0, 0, 0))
+                    g = want[len(path)]
+                    path.append(g)
+                    f = factor(g, x, y)
+                    if f == 255:
+                        pushed.append((False, f))  # passed through (R48)
+                    else:
+                        pushed.append((True, f))
+                        stack.append((0, 0, 0, 0))
                 ox, oy = inst['off']
                 cx0, cy0, cx1, cy1 = inst['clip']
                 if cx0 <= x < cx1 and cy0 <= y < cy1:
@@ -305,11 +338,8 @@ def render_full(frame, rasters):
                 src = tuple(div255(c * s) for c in inst['color'])
                 stack[-1] = over(stack[-1], src)
             while path:
-                g = path.pop()
-                buf = stack.pop()
-                op = groups[g][1]
-                buf = tuple(div255(c * op) for c in buf)
-                stack[-1] = over(stack[-1], buf)
+                close()
+            assert len(stack) == 1
             img[(x, y)] = stack[0]
     return img
 

@@ -59,7 +59,7 @@ produce output, for any input that exceeds one of these limits:
 | prepared vertex coordinate (subpixels) | \|X\|, \|Y\| ≤ 2^20 (32768 px) |
 | transformed control point coordinate (subpixels) | \|32·x\|, \|32·y\| ≤ 2^20, finite |
 | prepared segments per fill | ≤ 2^20 |
-| instance offset (pixels) | \|dx\|, \|dy\| ≤ 2^20 |
+| instance and group clip offset (pixels) | \|dx\|, \|dy\| ≤ 2^20 |
 | clip and damage rectangle coordinates (pixels) | \|v\| ≤ 2^30 |
 | instances per frame | ≤ 2^20 |
 | groups per frame | ≤ 2^16 |
@@ -77,7 +77,8 @@ unchanged.
 limits, every quantity in sections 4 and 5 fits as follows: crossing
 numerators |2n + d| < 2^44 (i64); per-pixel cover |c| ≤ 2^25 and area
 |a| ≤ 2016·2^20 < 2^31 (i32); the coverage accumulator V of section 5
-satisfies |V| < 2^32 (i64). Section 6 needs only values ≤ 65025 + 255.
+satisfies |V| < 2^32 (i64). Section 6, including the factor of R48,
+needs only values ≤ 65025 + 255.
 
 ## 2. Scene model
 
@@ -109,11 +110,15 @@ surface pixel (i + dx, j + dy). The clip may extend past the surface or
 be empty (cx0 ≥ cx1 or cy0 ≥ cy1).
 
 **R13 (groups).** A frame has groups numbered 1..G. Group g has a parent
-p(g) with 0 ≤ p(g) < g (0 is the root) and an opacity 0..255. The
+p(g) with 0 ≤ p(g) < g (0 is the root), an opacity 0..255, and
+optionally a clip: a raster and an offset (dx, dy) of whole pixels. The
 chain of an instance in group g is the sequence of groups from the
 outermost to g: (g_1, ..., g_k = g) with p(g_1) = 0 and p(g_{m+1}) =
 g_m; for the root, the chain is empty. Its length k is the nesting
-depth and must be ≤ 32.
+depth and must be ≤ 32. A group with a clip counts toward the depth
+like any other. A clip that names a raster that does not exist is an
+invalid group structure (an error, R7). The clip's coverage and its
+effect are defined in R48.
 
 **R14 (frame).** A frame has: a surface size W × H; a background colour
 (R5); a z-ordered list of instances, first is bottom-most; the groups;
@@ -126,7 +131,7 @@ none). A frame that breaks this is invalid. A group with no instances is
 allowed and has no effect.
 
 **R16 (scene).** A scene is a set of rasters and one frame whose
-instances refer to them.
+instances and group clips refer to them.
 
 ## 3. Preparation
 
@@ -484,6 +489,30 @@ otherwise. It depends on the raster's covers anywhere to the left in
 that raster row, including pixels outside the surface, the clip or the
 damage.
 
+**R48 (group clip coverage and factor).** For a group g with a clip, the
+clip coverage c_g at surface pixel (x, y) is the coverage (section 5,
+with the clip raster's fill rule) of clip raster pixel (x − dx, y − dy).
+No clip rectangle applies to it. The group's factor at the pixel is
+
+    f_g = div255(c_g·o_g)
+
+For a group without a clip, c_g = 255 and so f_g = o_g at every pixel.
+f_g = 255 exactly when c_g = 255 and o_g = 255. A group is *passed
+through* at a pixel where f_g = 255, whether or not it has a clip. So a
+group without a clip is passed through at every pixel when o_g = 255,
+and at none otherwise.
+
+*Note (informative).* A clip acts on a pixel through one number, c_g, and
+an instance through its own coverage a, so the two combine as their
+product whatever the geometry inside the pixel. The true area of the
+intersection can be anywhere from max(0, a + c_g − 255) to min(a, c_g),
+so the result can be off by up to a quarter of a pixel's coverage, only
+at pixels that both an edge of the clip and an edge of the content
+cross (example 9.9). Content whose edge coincides with the clip's edge
+is eroded there; content inside a clipped group should extend past the
+clip's edge, so that the clip alone supplies the edge. A clip whose
+coverage is 0 or 255 everywhere has no such pixel (P5).
+
 **R38 (source colour).** With coverage cov, instance opacity o and
 instance colour (r, g, b, a):
 
@@ -509,16 +538,25 @@ pixel is computed with a stack of colours and a list of open groups:
    a. While the open groups are not a prefix of C_k, close the
       innermost open group (step 4).
    b. While the open groups are a proper prefix of C_k, open the next
-      group of C_k: push (0, 0, 0, 0).
+      group g of C_k: if g is passed through at this pixel (R48), it
+      becomes open and the stack does not change; otherwise push
+      (0, 0, 0, 0).
    c. Composite instance k's src (R38) onto the top of the stack (R39).
 3. After the last instance, close all open groups, innermost first.
-4. Closing group g with opacity o_g: pop the top colour t, scale it to
-   t' = (div255(t_r·o_g), div255(t_g·o_g), div255(t_b·o_g),
-   div255(t_a·o_g)), and composite t' onto the new top (R39).
+4. Closing group g: if g was passed through at this pixel, nothing
+   else happens. Otherwise pop the top colour t, scale it to
+   t' = (div255(t_r·f_g), div255(t_g·f_g), div255(t_b·f_g),
+   div255(t_a·f_g)) with f_g of R48, and composite t' onto the new top
+   (R39).
 
 F(x, y) is the single colour left on the stack. R15 guarantees that each
 group is opened at most once. Nested groups compose: a group's buffer
-is composited, scaled by its opacity, into its parent's buffer.
+is composited, scaled by its factor, onto the buffer of the nearest
+enclosing group that is not passed through, or onto the root's. An
+instance in a group that is passed through composites onto the buffer
+of the nearest enclosing group that is not passed through, or onto the
+root's. Where f_g = 0 the group and everything in it leave the pixel
+unchanged: t' is (0, 0, 0, 0).
 
 **R41 (allowed optimizations).** An implementation may compute F any
 way that gives the same bytes. Examples that do (each is exact):
@@ -528,17 +566,46 @@ way that gives the same bytes. Examples that do (each is exact):
 - Stopping the search downward (front-to-back) below an instance whose
   src_a is 255, within the same stack level: R39 gives out = src
   regardless of dst.
-- Skipping a group that no instance covers at that pixel: its buffer
-  stays (0, 0, 0, 0) and closing it changes nothing.
-- Treating a group with opacity 255 and exactly one instance (and no
-  subgroups) as if the instance were in the parent: its buffer equals
-  src and div255(v·255) = v.
-- Skipping pixels outside the clip or where no raster contributes.
+- Skipping a group that no instance covers at that pixel: if it is
+  opened its buffer stays (0, 0, 0, 0) and closing it changes nothing,
+  and if it is passed through nothing is composited.
+- Skipping pixels outside the clip rectangle or where no raster
+  contributes.
+- Skipping a group with a clip, and every instance and group inside
+  it, in a tile where its clip coverage is 0 at every pixel: f_g = 0
+  there (R48).
+- In a tile where a group's factor is 255 at every pixel (a group of
+  opacity 255 with no clip, or with clip coverage 255 throughout the
+  tile): compositing its contents directly, with no buffer.
+- Lowering a clip whose raster has coverage 0 or 255 at every pixel
+  (for example a rectangle on whole-pixel boundaries) to clip
+  rectangles, as P5 states.
+- Removing a group of opacity 255 that has no clip, as P6 states.
 
 Examples that do not, and must not be used: re-associating blends
 (compositing two instances together first), applying a group's opacity
-to its children instead of its buffer, merging groups, or any other
+to its children instead of its buffer, merging groups (other than
+removing one as P6 states), isolating a group at a pixel where its
+factor is 255 (example 9.7 shows a byte that changes), or any other
 rounding. Integer source-over is not associative (example 9.5).
+
+### Properties
+
+**P5 (rectangular clips agree).** Let group g have a clip whose
+coverage is 255 at every pixel of a whole-pixel rectangle Q and 0 at
+every other surface pixel. Then F is the same as for the frame in which
+g has no clip and every instance whose chain contains g has its clip
+rectangle intersected with Q. Reason: inside Q, f_g = o_g in both
+frames. Outside Q the clipped frame has f_g = 0, and in the other frame
+every such instance has coverage 0 (R37), so the group's buffer, or the
+level it is passed through to, receives nothing from them.
+
+**P6 (an opaque group is no group).** Let group g have opacity 255 and
+no clip. Then F is the same as for the frame in which g is removed and
+its instances and subgroups belong to p(g). Reason: g is passed through
+at every pixel (R48), which is R40 run on that frame. The frame stays
+valid: every chain that contained g is one shorter, and each remaining
+group's instances stay consecutive (R15).
 
 ## 7. Damage
 
@@ -567,14 +634,19 @@ tile sizes must agree on every pixel of D_4, and every pixel any of them writes 
 differ on pixels written by one and not another; there they hold F in
 one and the previous bytes in the other.
 
+*Informative.* Group clips (R48) need no rule here: a pixel's value
+depends on the scene at that pixel only, so R43 to R45 hold for frames
+with clipped groups as written.
+
 ## 8. Invariances and conformance
 
 **R46 (invariance).** For a given scene, previous target and tile size,
 the output bytes must not depend on: block or storage layout of
 rasters; thread count or scheduling; the order in which memory blocks
 are allocated; whether a raster was retained from an earlier frame or
-rebuilt; whether instances refer to the same or to equal rasters; the
-order of segments within a fill; or the implementation (`cpu`, `simd`,
+rebuilt; whether instances refer to the same or to equal rasters;
+whether a clip raster is also used by an instance; the order of
+segments within a fill; or the implementation (`cpu`, `simd`,
 `metal`). Across tile sizes they may differ only as R45 allows.
 
 **R47 (conformance properties).** Implementations will be tested for:
@@ -600,6 +672,11 @@ order of segments within a fill; or the implementation (`cpu`, `simd`,
    R45 states.
 10. R46: identical bytes across thread counts, repeated runs, and
     frame sequences rendered with and without raster reuse.
+11. R48, R40, P5 and P6: frames with clipped groups byte-identical to
+    `cpu`; a whole-pixel rectangular clip against the frame P5 names; a
+    group of opacity 255 without a clip against the frame P6 names,
+    nested inside an isolated group and around one; and items 9 and 10
+    on such frames.
 
 ## 9. Worked examples
 
@@ -752,3 +829,75 @@ For T = 8 the first rectangle grows to [8·⌊5/8⌋, 8·⌈13/8⌉) ×
 [8·⌊3/8⌋, 8·⌈4/8⌉) = [0, 16) × [0, 8). Every written pixel gets F;
 pixel (2, 2), for example, is written with T = 8 and T = 16 but keeps
 its previous bytes with T = 4. Where both write, they agree (R45).
+
+### 9.7 A clipped group
+
+Surface 3 × 1, background (200, 200, 200, 255). Group 1: parent 0,
+opacity 255, with a clip whose coverage is 255 at pixel 0, 128 at pixel
+1 (the left half, V = −1024) and 0 at pixel 2. Two instances in group
+1, both covering all three pixels, opacity 255: A (128, 0, 0, 128),
+then B (0, 0, 128, 128).
+
+- Pixel 0: f = div255(255·255) = 255, so group 1 is passed through.
+  A onto the background: (128 + div255(200·127), 100, 100, 255) =
+  (228, 100, 100, 255). B onto that: (div255(228·127),
+  div255(100·127), 128 + div255(100·127), 255) = (114, 50, 178, 255).
+- Pixel 1: f = div255(128·255) = 128. Group 1 is opened. A onto
+  (0, 0, 0, 0): (128, 0, 0, 128). B onto that: (64, 0, 128, 192).
+  Scaled by 128: (32, 0, 64, 96). Onto the background (255 − 96 = 159;
+  div255(200·159) = 125): (157, 125, 189, 255).
+- Pixel 2: f = 0. The buffer scales to (0, 0, 0, 0): (200, 200, 200,
+  255).
+
+F = (114, 50, 178, 255), (157, 125, 189, 255), (200, 200, 200, 255).
+
+Isolating group 1 at pixel 0 would give a different byte: its buffer
+(64, 0, 128, 192) composites onto the background as (64 + 49, 49,
+128 + 49, 255) = (113, 49, 177, 255), one level lower in three
+channels. So a group must not be isolated where f = 255. The same
+group with no clip is passed through at all three pixels, and F is
+(114, 50, 178, 255) three times (P6).
+
+With group opacity 128 instead: pixel 0 has f = div255(255·128) = 128
+and equals pixel 1 above, (157, 125, 189, 255); pixel 1 has
+f = div255(128·128) = 64, the buffer scales to (16, 0, 32, 48), and
+F = (178, 162, 194, 255) (div255(200·207) = 162).
+
+### 9.8 Nested clips
+
+Background (255, 255, 255, 255), one pixel. Group 1: parent 0, opacity
+255, clip coverage 128. Group 2: parent 1, opacity 200, clip coverage
+128. Red (255, 0, 0, 255) in group 1, then blue (0, 0, 255, 255) in
+group 2, both covering the pixel, opacity 255.
+
+- f_1 = 128, f_2 = div255(128·200) = 100. Both groups are opened.
+- Red onto group 1's buffer: (255, 0, 0, 255).
+- Blue onto group 2's buffer: (0, 0, 255, 255); scaled by 100:
+  (0, 0, 100, 100); onto group 1's: (155, 0, 100, 255).
+- Close group 1: scaled by 128: (78, 0, 50, 128); onto white:
+  (205, 127, 177, 255).
+
+If group 1's clip coverage is 255 instead, group 1 is passed through:
+red composites onto white directly, (255, 0, 0, 255). Group 2 has
+opacity 255 in this variant and clip coverage 128, so f_2 = 128; blue
+scales to (0, 0, 128, 128) and composites onto the root's buffer:
+(127, 0, 128, 255).
+
+### 9.9 Coverage at a clip's edge
+
+One pixel, background (255, 255, 255, 255). Group 1: parent 0, opacity
+255, clip coverage 128. One instance in it, red (255, 0, 0, 255),
+opacity 255, coverage 128 at the pixel.
+
+- f_1 = 128, so group 1 is opened. The instance has s = div255(128·255)
+  = 128 and composites onto (0, 0, 0, 0) as (128, 0, 0, 128).
+- Close: scaled by 128, (64, 0, 0, 64); onto white (255 − 64 = 191):
+  (255, 191, 191, 255).
+
+The pixel shows red at 64 of 255, a quarter, wherever in the pixel the
+clip's half and the instance's half lie. If they are the same half, the
+true overlap is a half (128): the edge is eroded. If they are opposite
+halves, the true overlap is nothing: red leaks. If the instance covers
+the whole pixel (coverage 255), the buffer is (255, 0, 0, 255), scaled
+to (128, 0, 0, 128), and F = (255, 127, 127, 255): exactly the clip's
+half.

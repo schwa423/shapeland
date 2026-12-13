@@ -280,6 +280,14 @@ if __name__ == '__main__':
         r = div255(v)
         assert abs(F(v, 255) - r) < F(1, 2), v
     print('div255: exact rounding for all v in [0, 65025]')
+    # R48 factor, exhaustive over clip coverage c and group opacity o
+    for c in range(256):
+        for o in range(256):
+            f = div255(c * o)
+            assert (f == 255) == (c == 255 and o == 255), (c, o)
+            if c == 0 or o == 0:
+                assert f == 0, (c, o)
+    print('R48 factor div255(c*o): 255 iff c = o = 255, 0 if c = 0 or o = 0, all 65536 pairs')
     with Pool() as pool:
         simple = pool.map(check_poly, [(s, 'simple') for s in range(N)], chunksize=20)
         rnd = pool.map(check_poly, [(100000 + s, 'random') for s in range(N)], chunksize=20)

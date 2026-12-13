@@ -102,3 +102,93 @@ for T in (4, 8, 16):
           'cols', min(xs), max(xs))
     # list rects
     print('   rows by y:', {y: (min(x for x, yy in w if yy == y), max(x for x, yy in w if yy == y)) for y in sorted(set(ys))})
+
+# ---------------------------------------------------------------- clips
+# Examples 9.7 to 9.9 (group clips, R48). Each value is printed and
+# checked against the number SPEC.md states.
+
+
+def expect(label, got, want):
+    print(label, got, '(SPEC: %s)' % (want,))
+    assert got == want, (label, got, want)
+
+
+def rect_raster(x0, y0, x1, y1):
+    return (raster_value(prepare([('M', (x0, y0)), ('L', (x1, y0)), ('L', (x1, y1)),
+                                  ('L', (x0, y1)), ('Z',)])), 'nonzero')
+
+
+def one_pixel_frame(W, bg, groups, insts):
+    return {'W': W, 'H': 1, 'bg': bg, 'groups': groups, 'instances': [
+        {'raster': r, 'off': (0, 0), 'color': c, 'opacity': 255, 'clip': (0, 0, W, 1), 'group': g}
+        for r, c, g in insts]}
+
+
+def row(img, W):
+    return [img[(x, 0)] for x in range(W)]
+
+
+cr = {'full3': rect_raster(0, 0, 3, 1), 'clip97': rect_raster(0, 0, 1.5, 1),
+      'full': rect_raster(0, 0, 1, 1), 'half': rect_raster(0, 0, 0.5, 1)}
+expect('9.7 clip coverage', [coverage(cr['clip97'][0], 'nonzero', 0, 3, 0, 1)[0][(i, 0)] for i in range(3)],
+       [255, 128, 0])
+expect('9.7 clip V pixel 1', coverage(cr['clip97'][0], 'nonzero', 0, 3, 0, 1)[1][(1, 0)], -1024)
+expect('9.7 f pixels 0..2', [div255(c * 255) for c in (255, 128, 0)], [255, 128, 0])
+GREY = (200, 200, 200, 255)
+A, B = (128, 0, 0, 128), (0, 0, 128, 128)
+fr97 = one_pixel_frame(3, GREY, {1: (0, 255, ('clip97', 0, 0))}, [('full3', A, 1), ('full3', B, 1)])
+expect('9.7 pixel 0 after A', over(GREY, A), (228, 100, 100, 255))
+expect('9.7 pixel 0 after B', over((228, 100, 100, 255), B), (114, 50, 178, 255))
+expect('9.7 pixel 1 A onto (0, 0, 0, 0)', over((0, 0, 0, 0), A), (128, 0, 0, 128))
+expect('9.7 pixel 1 buffer', over(over((0, 0, 0, 0), A), B), (64, 0, 128, 192))
+expect('9.7 pixel 1 scaled by 128', tuple(div255(c * 128) for c in (64, 0, 128, 192)), (32, 0, 64, 96))
+expect('9.7 div255(200*159)', div255(200 * 159), 125)
+expect('9.7 F', row(render_full(fr97, cr), 3),
+       [(114, 50, 178, 255), (157, 125, 189, 255), (200, 200, 200, 255)])
+expect('9.7 isolated at pixel 0', over(GREY, (64, 0, 128, 192)), (113, 49, 177, 255))
+expect('9.7 div255(200*63)', div255(200 * 63), 49)
+fr = one_pixel_frame(3, GREY, {1: (0, 255)}, [('full3', A, 1), ('full3', B, 1)])
+expect('9.7 no clip (P6)', row(render_full(fr, cr), 3), [(114, 50, 178, 255)] * 3)
+fr = one_pixel_frame(3, GREY, {}, [('full3', A, 0), ('full3', B, 0)])
+expect('9.7 no group', row(render_full(fr, cr), 3), [(114, 50, 178, 255)] * 3)
+fr = one_pixel_frame(3, GREY, {1: (0, 128, ('clip97', 0, 0))}, [('full3', A, 1), ('full3', B, 1)])
+expect('9.7 opacity 128 f', [div255(c * 128) for c in (255, 128, 0)], [128, 64, 0])
+expect('9.7 opacity 128 pixel 1 scaled', tuple(div255(c * 64) for c in (64, 0, 128, 192)), (16, 0, 32, 48))
+expect('9.7 div255(200*207)', div255(200 * 207), 162)
+expect('9.7 opacity 128 F', row(render_full(fr, cr), 3),
+       [(157, 125, 189, 255), (178, 162, 194, 255), (200, 200, 200, 255)])
+
+WHITE = (255, 255, 255, 255)
+RED, BLUE = (255, 0, 0, 255), (0, 0, 255, 255)
+expect('9.8 half clip coverage', coverage(cr['half'][0], 'nonzero', 0, 1, 0, 1)[0][(0, 0)], 128)
+expect('9.8 f_1, f_2', (div255(128 * 255), div255(128 * 200)), (128, 100))
+expect('9.8 blue scaled by 100', tuple(div255(c * 100) for c in BLUE), (0, 0, 100, 100))
+expect('9.8 onto group 1', over(RED, (0, 0, 100, 100)), (155, 0, 100, 255))
+expect('9.8 scaled by 128', tuple(div255(c * 128) for c in (155, 0, 100, 255)), (78, 0, 50, 128))
+fr98 = one_pixel_frame(1, WHITE, {1: (0, 255, ('half', 0, 0)), 2: (1, 200, ('half', 0, 0))},
+                       [('full', RED, 1), ('full', BLUE, 2)])
+expect('9.8 F', row(render_full(fr98, cr), 1), [(205, 127, 177, 255)])
+fr = one_pixel_frame(1, WHITE, {1: (0, 255, ('full', 0, 0)), 2: (1, 255, ('half', 0, 0))},
+                     [('full', RED, 1), ('full', BLUE, 2)])
+expect('9.8 variant red onto white', over(WHITE, RED), (255, 0, 0, 255))
+expect('9.8 variant f_2', div255(128 * 255), 128)
+expect('9.8 variant blue scaled', tuple(div255(c * 128) for c in BLUE), (0, 0, 128, 128))
+expect('9.8 variant F', row(render_full(fr, cr), 1), [(127, 0, 128, 255)])
+
+expect('9.9 s', div255(128 * 255), 128)
+expect('9.9 src', tuple(div255(c * 128) for c in RED), (128, 0, 0, 128))
+expect('9.9 scaled', tuple(div255(c * 128) for c in (128, 0, 0, 128)), (64, 0, 0, 64))
+fr = one_pixel_frame(1, WHITE, {1: (0, 255, ('half', 0, 0))}, [('half', RED, 1)])
+expect('9.9 F', row(render_full(fr, cr), 1), [(255, 191, 191, 255)])
+fr = one_pixel_frame(1, WHITE, {1: (0, 255, ('half', 0, 0))}, [('full', RED, 1)])
+expect('9.9 full instance buffer scaled', tuple(div255(c * 128) for c in RED), (128, 0, 0, 128))
+expect('9.9 full instance F', row(render_full(fr, cr), 1), [(255, 127, 127, 255)])
+
+# R48: f = 255 exactly when c = 255 and o = 255; f = 0 when either is 0.
+for c in range(256):
+    for o in range(256):
+        f = div255(c * o)
+        assert (f == 255) == (c == 255 and o == 255), (c, o)
+        if c == 0 or o == 0:
+            assert f == 0
+print('R48 factor: f = 255 iff c = o = 255, and f = 0 if c = 0 or o = 0, for all 65536 pairs')
