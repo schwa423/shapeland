@@ -228,6 +228,10 @@ the work.
   not one derived from it, and not the others the survey lists. A
   builder that needs more than the notes give stops and says what is
   missing, and a researcher extends the notes.
+  Josh keeps this bar for the first version and revisits it after
+  sort-4's measurements, when the second version is decided: its
+  look-back step is where reading an independent implementation
+  (Gridwise's) would help most.
 - **Authorization.** Approving this doc extends D-8 to the branch
   `spinext-sort`: commits there, fixes from its review without a
   decision turn, and its merge into `spinext`. It is pushed only as
