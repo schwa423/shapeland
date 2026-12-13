@@ -335,9 +335,16 @@ impl SorterUnderTest for ModelSorter {
 
 // ---- The look-back path ----
 
-/// The largest block the look-back path takes: each thread of a
-/// threadgroup of at most [`MAX_RANK_THREADS`] holds at most 4 keys.
+/// The largest block of the look-back path's kernel as first built: each
+/// thread of a threadgroup of at most [`MAX_RANK_THREADS`] holds at most 4
+/// keys. Larger blocks, up to [`MAX_LARGE_LOOKBACK_BLOCK`], compile the
+/// kernel with more rounds.
 pub const MAX_LOOKBACK_BLOCK: usize = 4 * MAX_RANK_THREADS;
+
+/// The largest block the look-back path takes: each thread of a
+/// threadgroup of [`MAX_RANK_THREADS`] holds at most 32 keys and their
+/// ranks in its own arrays.
+pub const MAX_LARGE_LOOKBACK_BLOCK: usize = 32 * MAX_RANK_THREADS;
 
 /// The state of a status word that holds a block's own count of a digit.
 pub const AGGREGATE: u32 = 1 << 30;
@@ -468,7 +475,7 @@ pub struct LookBackPass<'a> {
     pub src: &'a [u64],
     /// The pass's digit.
     pub digit: Digit,
-    /// Keys per block, 1 to [`MAX_LOOKBACK_BLOCK`].
+    /// Keys per block, 1 to [`MAX_LARGE_LOOKBACK_BLOCK`].
     pub block_size: usize,
     /// Each digit's first output position ([`digit_starts`]).
     pub starts: &'a [u32; RADIX],
@@ -731,16 +738,16 @@ impl BlockRun {
 ///
 /// # Panics
 ///
-/// If the block size is not 1 to [`MAX_LOOKBACK_BLOCK`], or `dst` is
-/// shorter than `src`.
+/// If the block size is not 1 to [`MAX_LARGE_LOOKBACK_BLOCK`], or `dst`
+/// is shorter than `src`.
 pub fn lookback_pass(
     pass: &LookBackPass,
     dst: &mut [u64],
     schedule: Schedule,
 ) -> (Vec<u32>, LookBackCounters) {
     assert!(
-        (1..=MAX_LOOKBACK_BLOCK).contains(&pass.block_size),
-        "block size {} not 1 to {MAX_LOOKBACK_BLOCK}",
+        (1..=MAX_LARGE_LOOKBACK_BLOCK).contains(&pass.block_size),
+        "block size {} not 1 to {MAX_LARGE_LOOKBACK_BLOCK}",
         pass.block_size
     );
     assert!(dst.len() >= pass.src.len(), "destination too short");

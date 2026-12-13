@@ -11,7 +11,11 @@
 // Compiled after `src/sort.metal`, whose RADIX, RANK_SIMD,
 // RANK_MAX_SIMDS and div_ceil it uses. `src/metal.rs` prepends
 // `#define LB_REREADS <n>u`, and `#define LB_TEST 1` for the test variant,
-// which alone has the fault switches and the extra counters.
+// which alone has the fault switches and the extra counters. For blocks
+// above 1024 keys it prepends `#define LB_MAX_ROUNDS <rounds>u`, and for
+// the scatter's other orders `#define LB_ORDER 1` (count the block's
+// digits first, then rank, then post) or `#define LB_ORDER 2` (count,
+// post, then rank); without it the order is rank, then post.
 //
 // Every loop runs a number of times fixed before it starts: 256 digits,
 // at most 8 passes, a tile's or a block's rounds, a grid-stride range of
@@ -28,8 +32,19 @@
 // A block of the scatter holds at most LB_MAX_ROUNDS keys per thread,
 // and a thread owns at most LB_MAX_OWNED digits (threadgroups of at
 // least RANK_SIMD threads).
+#ifndef LB_MAX_ROUNDS
 #define LB_MAX_ROUNDS 4u
+#endif
 #define LB_MAX_OWNED (RADIX / RANK_SIMD)
+
+// The order of a scatter block's steps: 0 ranks its keys, then posts its
+// counts from the ranking; 1 first reads its keys and counts their digits
+// with threadgroup atomics, then ranks, then posts the counted values; 2
+// counts, posts the counted values, then ranks. In every order the walk
+// back and the writes follow.
+#ifndef LB_ORDER
+#define LB_ORDER 0
+#endif
 
 // Keys per histogram tile, and the most passes.
 #define LB_HIST_KEYS 8192u
@@ -289,6 +304,10 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     threadgroup uint seen[RADIX];
     // A fallback's counts of an earlier block's digits.
     threadgroup atomic_uint fallback[RADIX];
+#if LB_ORDER != 0
+    // The block's own digit counts, counted before the ranking.
+    threadgroup atomic_uint early[RADIX];
+#endif
     // Per look-back visit, in a slot of three: [0] some digit is still
     // not posted, [1] some digit is unresolved, [2] the same after a
     // fallback.
@@ -307,6 +326,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     for (uint d = tid; d < RADIX; d += threads) {
         seen[d] = 0;
         atomic_store_explicit(&fallback[d], 0u, memory_order_relaxed);
+#if LB_ORDER != 0
+        atomic_store_explicit(&early[d], 0u, memory_order_relaxed);
+#endif
     }
     for (uint j = tid; j < simds * RADIX; j += threads) {
         counts[0][j] = 0;
@@ -329,19 +351,83 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     uint start = block * p.block_size;
     uint n = min(p.block_size, p.count - start);
 
-    // Ranking, as `sort_scatter_ranked`, keeping each key and its rank in
-    // the block. The block size is at most LB_MAX_ROUNDS * threads.
+    // The block size is at most LB_MAX_ROUNDS * threads.
     uint rounds = min(div_ceil(n, threads), LB_MAX_ROUNDS);
     uint width = popcount(g.mask);
     uint below = (1u << lane) - 1u;
     ulong keys[LB_MAX_ROUNDS];
     uint ranks[LB_MAX_ROUNDS];
+
+    // Each thread owns digits tid, tid + threads, ...: bit k of a mask
+    // below is digit tid + k * threads.
+    device atomic_uint *mine = status + (ulong(g.parity) * p.blocks + block) * RADIX;
+    uint found = 0;
+    uint mismatches = 0;
+    uint insertions = 0;
+#ifdef LB_TEST
+    uint fault = faults[block];
+    uint rereads = 0;
+    uint exhausted = 0;
+    uint waits = 0;
+    bool delayed = false;
+#endif
+    uint first_state = block == 0 ? LB_INCLUSIVE : LB_AGGREGATE;
+
+#if LB_ORDER != 0
+    // Read the block's keys, in the positions the ranking takes them, and
+    // count their digits.
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + simd * RANK_SIMD + lane;
+        bool valid = i < n;
+        keys[r] = valid ? src[start + i] : 0;
+        uint d = uint((keys[r] >> g.shift) & ulong(g.mask));
+        lb_add_digit(early, d, valid, lane);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+#endif
+
+#if LB_ORDER == 2
+    // Post the block's counts before ranking: aggregates, or inclusive
+    // values for block 0.
+#ifdef LB_TEST
+    if ((fault & LB_FAULT_DELAY) != 0) {
+        lb_delay(counters, t.delay);
+    }
+#endif
+    for (uint d = tid; d < RADIX; d += threads) {
+#ifdef LB_TEST
+        if ((fault & LB_FAULT_WITHHOLD) != 0 ||
+            ((fault & LB_FAULT_DIGIT0_ONLY) != 0 && d != 0)) {
+            continue;
+        }
+        if ((fault & LB_FAULT_DELAY_PARTIAL) != 0 && d != 0 && !delayed) {
+            lb_delay(counters, t.delay);
+            delayed = true;
+        }
+#endif
+        uint c = atomic_load_explicit(&early[d], memory_order_relaxed);
+        uint old = atomic_fetch_max_explicit(&mine[d], first_state | c, memory_order_relaxed);
+        if (old != 0) {
+            found = 1;
+            if ((old & LB_COUNT_MASK) != c) {
+                mismatches += 1;
+            }
+        }
+    }
+#endif
+
+    // Ranking, as `sort_scatter_ranked`, keeping each key and its rank in
+    // the block.
     for (uint r = 0; r < rounds; ++r) {
         threadgroup ushort *now = counts[r & 1u];
         threadgroup ushort *next = counts[(r & 1u) ^ 1u];
         uint i = r * threads + simd * RANK_SIMD + lane;
         bool valid = i < n;
+#if LB_ORDER == 0
         ulong key = valid ? src[start + i] : 0;
+#else
+        ulong key = keys[r];
+#endif
         uint d = uint((key >> g.shift) & ulong(g.mask));
         uint same = uint(ulong(simd_ballot(valid)));
         for (uint b = 0; b < width; ++b) {
@@ -371,25 +457,13 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
         ranks[r] = uint(now[simd * RADIX + d]) + rank;
     }
 
-    // Each thread owns digits tid, tid + threads, ...: bit k of a mask
-    // below is digit tid + k * threads.
-    device atomic_uint *mine = status + (ulong(g.parity) * p.blocks + block) * RADIX;
-    uint found = 0;
-    uint mismatches = 0;
-    uint insertions = 0;
+#if LB_ORDER != 2
+    // Post the block's counts: aggregates, or inclusive values for block 0.
 #ifdef LB_TEST
-    uint fault = faults[block];
-    uint rereads = 0;
-    uint exhausted = 0;
-    uint waits = 0;
     if ((fault & LB_FAULT_DELAY) != 0) {
         lb_delay(counters, t.delay);
     }
-    bool delayed = false;
 #endif
-
-    // Post the block's counts: aggregates, or inclusive values for block 0.
-    uint first_state = block == 0 ? LB_INCLUSIVE : LB_AGGREGATE;
     for (uint d = tid; d < RADIX; d += threads) {
 #ifdef LB_TEST
         if ((fault & LB_FAULT_WITHHOLD) != 0 ||
@@ -401,7 +475,11 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             delayed = true;
         }
 #endif
+#if LB_ORDER == 0
         uint c = seen[d];
+#else
+        uint c = atomic_load_explicit(&early[d], memory_order_relaxed);
+#endif
         uint old = atomic_fetch_max_explicit(&mine[d], first_state | c, memory_order_relaxed);
         if (old != 0) {
             found = 1;
@@ -410,6 +488,7 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             }
         }
     }
+#endif
 
     // The look-back: `sum[k]` counts digit k's keys in the blocks visited.
     uint sum[LB_MAX_OWNED];

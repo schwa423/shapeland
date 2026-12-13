@@ -30,6 +30,12 @@
 //! (`src/lookback.metal`; the crate's README, "Look-back with Decoupled
 //! Fallback").
 //!
+//! Two choices sit beside these paths: [`Count`] selects, for the ranking
+//! scatter, a count kernel with one threadgroup per block, and
+//! [`LookBackOptions::order`] selects the order of a look-back block's
+//! steps ([`PostOrder`]). The look-back path takes blocks of up to
+//! [`MAX_LARGE_LOOKBACK_BLOCK`] keys.
+//!
 //! [`SuiteSorter`] puts a [`MetalSorter`] behind the suite's
 //! [`SorterUnderTest`] seam. [`bounds`] holds the kernels the sort is
 //! measured against, [`gpu_seconds`] reads a completed command buffer's
@@ -37,7 +43,8 @@
 //! end of compute passes ([`MetalSorter::sort_sampled`]).
 
 use crate::model::{
-    LookBackCounters, MAX_LOOKBACK_BLOCK, MAX_RANKED_BLOCK, SIMD_WIDTH, block_count, rank_threads,
+    LookBackCounters, MAX_LARGE_LOOKBACK_BLOCK, MAX_LOOKBACK_BLOCK, MAX_RANKED_BLOCK, SIMD_WIDTH,
+    block_count, rank_threads,
 };
 use crate::suite::SorterUnderTest;
 use crate::{
@@ -169,6 +176,67 @@ impl Ranking {
     }
 }
 
+/// Who counts a block's digits in the count stage of the first two
+/// paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Count {
+    /// The first version's `sort_count`: one thread walks a block.
+    #[default]
+    OneThread,
+    /// `sort_count_grouped`: one threadgroup per block, its threads
+    /// counting with threadgroup atomics; the same table. With
+    /// [`Ranking::Threadgroup`] only.
+    Threadgroup,
+}
+
+impl Count {
+    /// The count's name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OneThread => "one_thread",
+            Self::Threadgroup => "threadgroup",
+        }
+    }
+}
+
+/// The order of a look-back scatter block's steps before its walk back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PostOrder {
+    /// Rank the keys, then post the counts the ranking gives.
+    #[default]
+    RankThenPost,
+    /// Read the keys and count their digits with threadgroup atomics,
+    /// rank, then post the counted values: the count's cost without the
+    /// earlier post.
+    CountRankPost,
+    /// Read the keys and count their digits, post the counted values,
+    /// then rank: blocks after this one can find its post while it ranks.
+    CountPostRank,
+}
+
+impl PostOrder {
+    /// All three, today's first.
+    pub const ALL: [Self; 3] = [Self::RankThenPost, Self::CountRankPost, Self::CountPostRank];
+
+    /// The order's name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RankThenPost => "rank_post",
+            Self::CountRankPost => "count_rank_post",
+            Self::CountPostRank => "count_post_rank",
+        }
+    }
+
+    /// The value of `LB_ORDER` in `src/lookback.metal`.
+    fn define(self) -> u32 {
+        match self {
+            Self::RankThenPost => 0,
+            Self::CountRankPost => 1,
+            Self::CountPostRank => 2,
+        }
+    }
+}
+
 /// The look-back path's settings ([`MetalSorter::with_lookback`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LookBackOptions {
@@ -183,6 +251,8 @@ pub struct LookBackOptions {
     pub faults: Option<Vec<u32>>,
     /// Test only: iterations of a fault's busy loop.
     pub delay: u32,
+    /// The order of a block's ranking, count and post.
+    pub order: PostOrder,
 }
 
 impl Default for LookBackOptions {
@@ -191,6 +261,7 @@ impl Default for LookBackOptions {
             rereads: DEFAULT_REREADS,
             faults: None,
             delay: 0,
+            order: PostOrder::RankThenPost,
         }
     }
 }
@@ -297,7 +368,7 @@ enum SizesFrom<'a> {
 
 /// The threads of a dispatch: one per block, one per table column of
 /// each scan chunk, or one threadgroup of the ranking scatter's width per
-/// block.
+/// block (the ranking scatter and the threadgroup count).
 #[derive(Clone, Copy)]
 enum Grid {
     Blocks,
@@ -323,10 +394,11 @@ pub enum CreateError {
     /// A compute pipeline could not be created; the kernel and Metal's
     /// message.
     Pipeline(&'static str, String),
-    /// The ranking scatter or the look-back path cannot run with this
-    /// block size on this device: blocks above 2^16 keys (above
-    /// [`MAX_LOOKBACK_BLOCK`] for the look-back path), SIMD-groups not 32
-    /// wide, or fewer threads per threadgroup than it needs.
+    /// The ranking scatter, the threadgroup count or the look-back path
+    /// cannot run with this block size on this device, or the count was
+    /// asked for with another scatter: blocks above 2^16 keys (above
+    /// [`MAX_LARGE_LOOKBACK_BLOCK`] for the look-back path), SIMD-groups
+    /// not 32 wide, or fewer threads per threadgroup than it needs.
     Unsupported(String),
     /// An internal buffer could not be allocated.
     Allocation {
@@ -362,6 +434,7 @@ impl std::error::Error for CreateError {}
 struct Pipelines {
     setup: Retained<Pipeline>,
     count: Retained<Pipeline>,
+    count_grouped: Retained<Pipeline>,
     scan_reduce: Retained<Pipeline>,
     scan_chunks: Retained<Pipeline>,
     scan_digits: Retained<Pipeline>,
@@ -382,16 +455,26 @@ struct LbPipelines {
 
 impl Pipelines {
     /// Compiles the kernels; with `lookback`, the look-back path's too,
-    /// with its re-read limit, and its test variant when it has faults.
+    /// with its re-read limit, its test variant when it has faults, its
+    /// order, and for blocks of `block_size` above [`MAX_LOOKBACK_BLOCK`]
+    /// keys the rounds they need.
     fn new(
         device: &Device,
         lookback: Option<&LookBackOptions>,
+        block_size: usize,
     ) -> Result<(Self, Option<LbPipelines>), CreateError> {
         let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
         if let Some(options) = lookback {
             source.push_str(&format!("#define LB_REREADS {}u\n", options.rereads));
             if options.faults.is_some() {
                 source.push_str("#define LB_TEST 1\n");
+            }
+            if block_size > MAX_LOOKBACK_BLOCK {
+                let rounds = block_size.div_ceil(rank_threads(block_size));
+                source.push_str(&format!("#define LB_MAX_ROUNDS {rounds}u\n"));
+            }
+            if options.order != PostOrder::RankThenPost {
+                source.push_str(&format!("#define LB_ORDER {}\n", options.order.define()));
             }
         }
         source.push_str(SHADER_SOURCE);
@@ -423,6 +506,7 @@ impl Pipelines {
             Self {
                 setup: pipeline("sort_setup")?,
                 count: pipeline("sort_count")?,
+                count_grouped: pipeline("sort_count_grouped")?,
                 scan_reduce: pipeline("sort_scan_reduce")?,
                 scan_chunks: pipeline("sort_scan_chunks")?,
                 scan_digits: pipeline("sort_scan_digits")?,
@@ -472,7 +556,10 @@ pub struct MetalSorter {
     /// scatter's.
     group_width: usize,
     ranking: Ranking,
-    /// Threads per threadgroup of the ranking scatter.
+    /// Which count kernel the first two paths run.
+    count: Count,
+    /// Threads per threadgroup of the ranking scatter, the threadgroup
+    /// count and the look-back scatter.
     rank_width: usize,
     /// One row of [`RADIX`] counts per block, then output positions.
     table: Retained<Buffer>,
@@ -496,6 +583,8 @@ struct LookBack {
     init_width: usize,
     /// The test variant's busy-loop iterations.
     delay: u32,
+    /// The order of a block's ranking, count and post.
+    order: PostOrder,
     /// Two status arrays of `max_blocks * 256` words.
     status: Retained<Buffer>,
     /// [`MAX_PASSES`] histograms of 256 words, then digit starts.
@@ -541,16 +630,38 @@ impl MetalSorter {
         maximum: usize,
         ranking: Ranking,
     ) -> Result<Self, CreateError> {
+        Self::with_count(device, block_size, maximum, ranking, Count::OneThread)
+    }
+
+    /// As [`with_ranking`](Self::with_ranking), with the count kernel
+    /// `count` selects. [`Count::Threadgroup`] needs
+    /// [`Ranking::Threadgroup`], and threadgroups of [`rank_threads`]
+    /// threads in SIMD-groups of 32.
+    pub fn with_count(
+        device: &Device,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+        count: Count,
+    ) -> Result<Self, CreateError> {
+        if count == Count::Threadgroup && ranking != Ranking::Threadgroup {
+            return Err(CreateError::Unsupported(format!(
+                "the threadgroup count with {ranking:?}; it needs Ranking::Threadgroup"
+            )));
+        }
         let options = LookBackOptions::default();
         let lookback = (ranking == Ranking::LookBack).then_some(&options);
-        Self::create(device, block_size, maximum, ranking, lookback)
+        Self::create(device, block_size, maximum, ranking, count, lookback)
     }
 
     /// A sorter of [`Ranking::LookBack`] with `options`: blocks of 1 to
-    /// [`MAX_LOOKBACK_BLOCK`] keys, SIMD-groups of 32, and threadgroups
-    /// of [`rank_threads`] threads for the scatter and 256 for the
-    /// histogram. Allocates two status arrays of `ceil(maximum /
-    /// block_size) * 256` words besides the first version's table.
+    /// [`MAX_LARGE_LOOKBACK_BLOCK`] keys, SIMD-groups of 32, and
+    /// threadgroups of [`rank_threads`] threads for the scatter and 256
+    /// for the histogram. Blocks of more than [`MAX_LOOKBACK_BLOCK`] keys
+    /// take `ceil(block_size / 256)` rounds of one key per thread, with
+    /// each thread's keys and ranks in its own arrays. Allocates two
+    /// status arrays of `ceil(maximum / block_size) * 256` words besides
+    /// the first version's table.
     pub fn with_lookback(
         device: &Device,
         block_size: usize,
@@ -562,6 +673,7 @@ impl MetalSorter {
             block_size,
             maximum,
             Ranking::LookBack,
+            Count::OneThread,
             Some(options),
         )
     }
@@ -571,6 +683,7 @@ impl MetalSorter {
         block_size: usize,
         maximum: usize,
         ranking: Ranking,
+        count: Count,
         lookback: Option<&LookBackOptions>,
     ) -> Result<Self, CreateError> {
         if block_size == 0 {
@@ -580,7 +693,12 @@ impl MetalSorter {
             return Err(CreateError::BlockSizeTooLarge { block_size });
         }
         check_maximum(maximum).map_err(CreateError::Argument)?;
-        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback)?;
+        if lookback.is_some() && block_size > MAX_LARGE_LOOKBACK_BLOCK {
+            return Err(CreateError::Unsupported(format!(
+                "blocks of {block_size} keys, above {MAX_LARGE_LOOKBACK_BLOCK}"
+            )));
+        }
+        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback, block_size)?;
         let rank_width = rank_threads(block_size);
         let check_simd = |p: &Pipeline, threads: usize| -> Result<(), CreateError> {
             if p.threadExecutionWidth() != SIMD_WIDTH {
@@ -604,16 +722,14 @@ impl MetalSorter {
                 )));
             }
             check_simd(&pipelines.scatter_ranked, rank_width)?;
+            if count == Count::Threadgroup {
+                check_simd(&pipelines.count_grouped, rank_width)?;
+            }
         }
         let max_blocks = block_count(maximum, block_size);
         let max_chunks = max_blocks.div_ceil(SCAN_CHUNK);
         let lookback = match (lookback, lb_pipelines) {
             (Some(options), Some(lb)) => {
-                if block_size > MAX_LOOKBACK_BLOCK {
-                    return Err(CreateError::Unsupported(format!(
-                        "blocks of {block_size} keys, above {MAX_LOOKBACK_BLOCK}"
-                    )));
-                }
                 check_simd(&lb.scatter, rank_width)?;
                 check_simd(&lb.histogram, LB_HIST_THREADS)?;
                 let init_width = lb
@@ -631,6 +747,7 @@ impl MetalSorter {
                 Some(LookBack {
                     init_width,
                     delay: options.delay,
+                    order: options.order,
                     status: private_buffer(device, "status", 2 * max_blocks * RADIX)?,
                     hist: private_buffer(device, "histograms", MAX_PASSES * RADIX)?,
                     tickets: private_buffer(device, "tickets", MAX_PASSES)?,
@@ -645,6 +762,7 @@ impl MetalSorter {
         Ok(Self {
             group_width: pipelines.group_width(),
             ranking,
+            count,
             rank_width,
             pipelines,
             block_size,
@@ -677,6 +795,17 @@ impl MetalSorter {
     /// Which scatter the sorter runs.
     pub fn ranking(&self) -> Ranking {
         self.ranking
+    }
+
+    /// Which count kernel the first two paths run.
+    pub fn count_kind(&self) -> Count {
+        self.count
+    }
+
+    /// For [`Ranking::LookBack`], the order of a block's ranking, count
+    /// and post; `None` for the other paths.
+    pub fn post_order(&self) -> Option<PostOrder> {
+        self.lookback.as_ref().map(|lb| lb.order)
     }
 
     /// The threads per threadgroup of the ranking scatter, when it is
@@ -876,7 +1005,8 @@ impl MetalSorter {
     /// Encodes the count dispatch alone: for each block of the first
     /// `count` keys of `src`, the counts of `digit`'s values, into
     /// `table` (entry `block * 256 + digit`), as [`crate::model::count`]
-    /// computes them.
+    /// computes them, with the kernel [`count_kind`](Self::count_kind)
+    /// names.
     ///
     /// # Panics
     ///
@@ -1405,12 +1535,16 @@ impl MetalSorter {
         sizes: SizesFrom,
         digit: DigitParams,
     ) {
-        encoder.setComputePipelineState(&self.pipelines.count);
+        let (pipeline, grid) = match self.count {
+            Count::OneThread => (&self.pipelines.count, Grid::Blocks),
+            Count::Threadgroup => (&self.pipelines.count_grouped, Grid::BlockThreadgroups),
+        };
+        encoder.setComputePipelineState(pipeline);
         set_buffer(encoder, src, 0);
         set_buffer(encoder, table, 1);
         bind_sizes(encoder, sizes, 2);
         set_bytes(encoder, &digit, 3);
-        self.dispatch_over(encoder, sizes, Grid::Blocks);
+        self.dispatch_over(encoder, sizes, grid);
     }
 
     fn scan(&self, encoder: &Encoder, table: &Buffer, sizes: SizesFrom) {
@@ -1753,6 +1887,19 @@ impl SuiteSorter {
         ranking: Ranking,
     ) -> Result<Self, CreateError> {
         let sorter = MetalSorter::with_ranking(&device, block_size, maximum, ranking)?;
+        Ok(Self::wrap(device, sorter))
+    }
+
+    /// A suite sorter on `device` with the scatter `ranking` selects and
+    /// the count `count` selects; see [`MetalSorter::with_count`].
+    pub fn with_count(
+        device: Retained<Device>,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+        count: Count,
+    ) -> Result<Self, CreateError> {
+        let sorter = MetalSorter::with_count(&device, block_size, maximum, ranking, count)?;
         Ok(Self::wrap(device, sorter))
     }
 

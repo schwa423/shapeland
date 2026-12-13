@@ -11,6 +11,8 @@
 // owns one block and its threads rank the block's keys together (the
 // crate's README, "Ranking by the threadgroup"). It uses threadgroup
 // memory and barriers within its threadgroup, and no atomics.
+// `sort_count_grouped` is a count with one threadgroup per block, which
+// writes the same table as `sort_count` using threadgroup atomics.
 //
 // The table has one row of 256 counts per block: entry `block * 256 +
 // digit`. Every loop runs a number of times fixed before it starts: 256,
@@ -112,6 +114,68 @@ kernel void sort_count(device const ulong *keys [[buffer(0)]],
     for (uint i = 0; i < n; ++i) {
         ulong key = keys[start + i];
         row[uint((key >> g.shift) & ulong(g.mask))] += 1;
+    }
+}
+
+// Adds `valid` keys' digit `d` to `counts[d]` for one SIMD-group: when
+// every valid lane has the same digit, lane 0 adds their number once;
+// otherwise each valid lane adds 1. Valid lanes are a prefix of the
+// SIMD-group, so lane 0 is valid when any is. Every lane of the
+// SIMD-group calls it.
+static void count_add_digit(threadgroup atomic_uint *counts, uint d, bool valid, uint lane) {
+    uint first = simd_broadcast(d, 0);
+    if (simd_all(!valid || d == first)) {
+        uint c = popcount(uint(ulong(simd_ballot(valid))));
+        if (lane == 0 && c != 0) {
+            atomic_fetch_add_explicit(&counts[d], c, memory_order_relaxed);
+        }
+    } else if (valid) {
+        atomic_fetch_add_explicit(&counts[d], 1u, memory_order_relaxed);
+    }
+}
+
+// Count by the threadgroup: threadgroup `block` writes its block's row of
+// 256 digit counts, the row `sort_count` writes. Its threads take the
+// block's keys in rounds of one key per thread (key `r * threads + tid`
+// in round `r`) and count digits with threadgroup atomics; the row is
+// written once, after a barrier. No atomics on device memory. The
+// threadgroup has a multiple of 32 threads.
+kernel void sort_count_grouped(device const ulong *keys [[buffer(0)]],
+                               device uint *table [[buffer(1)]],
+                               constant Sizes &p [[buffer(2)]],
+                               constant DigitParams &g [[buffer(3)]],
+                               uint block [[threadgroup_position_in_grid]],
+                               uint tid [[thread_index_in_threadgroup]],
+                               uint threads [[threads_per_threadgroup]],
+                               uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup atomic_uint local[RADIX];
+
+    // The same for every thread of the threadgroup, so either all return
+    // or none does.
+    if (block >= p.blocks) {
+        return;
+    }
+    for (uint d = tid; d < RADIX; d += threads) {
+        atomic_store_explicit(&local[d], 0u, memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // block < blocks, so start < count.
+    uint start = block * p.block_size;
+    uint n = min(p.block_size, p.count - start);
+    uint rounds = div_ceil(n, threads);
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + tid;
+        bool valid = i < n;
+        ulong key = valid ? keys[start + i] : 0;
+        uint d = uint((key >> g.shift) & ulong(g.mask));
+        count_add_digit(local, d, valid, lane);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    device uint *row = table + ulong(block) * RADIX;
+    for (uint d = tid; d < RADIX; d += threads) {
+        row[d] = atomic_load_explicit(&local[d], memory_order_relaxed);
     }
 }
 
