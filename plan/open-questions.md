@@ -189,6 +189,28 @@ section.
   own, since blit-forward relies on knowing what was rendered
   (design/002). Start with (A); measure before (B). Status: **Open** —
   not part of design/003.
+- **OQ-28 — Blend precision and colour space in Spinext.** SPEC
+  section 6 blends premultiplied, sRGB-encoded 8-bit values and rounds
+  after every step (R5, R38 to R40). That is what makes `cpu`, `simd`
+  and `metal` agree byte for byte, and it matches resvg, but it gives
+  up accuracy knowingly: each blend rounds, so integer source-over is
+  not associative and a group buffer can change a byte by a level
+  (the reason design/005's option C needed care), and nothing is
+  blended in linear light. Candidates, cheapest first: (A) keep it;
+  (B) stay exact but widen the intermediates (for example 16 bits per
+  channel, rounded to 8 once at the end), which removes most rounding
+  and costs twice the per-tile stack memory on the GPU; (C) as (B) in
+  linear light; (D) floating point in the compositor, compared across
+  implementations with a tolerance, which gives up hashed goldens and
+  equality tests between implementations. Josh's direction
+  (2026-12-13): bring all three implementations up with identical
+  bytes, then decide whether to relax. The blend arithmetic is a small,
+  separate part of each renderer (R38 to R40 and the per-pixel
+  kernels), so changing it later costs three kernels plus regenerated
+  fixtures and goldens, not a redesign; S4 should keep the tile stack's
+  element type a parameter so (B) stays cheap. Status: **Open** — to
+  revisit after S4, when the three implementations can be compared on
+  real scenes.
 
 ## Future directions
 
