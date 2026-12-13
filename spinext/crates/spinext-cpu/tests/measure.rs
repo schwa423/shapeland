@@ -430,6 +430,7 @@ fn motion_classes_on_a_hand_built_step() {
         .map(|parent| Group {
             parent,
             opacity: 255,
+            clip: None,
         })
         .to_vec();
     let before = [

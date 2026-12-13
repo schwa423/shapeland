@@ -107,6 +107,11 @@ impl CpuRenderer {
     /// unused, then `damage`, with the same error variants, so that an
     /// error such as `DamageOutOfRange { index: 1, .. }` can come from
     /// either list.
+    ///
+    /// # Panics
+    ///
+    /// If a group of a valid `frame` has a clip, which `cpu` does not yet
+    /// implement (R48).
     pub fn frame_counts(
         &self,
         frame: &Frame,
@@ -119,6 +124,7 @@ impl CpuRenderer {
         let mut checked = Frame::new(frame.size, frame.background);
         checked.damage = damage.to_vec();
         validate_frame(&checked, |_| true)?;
+        refuse_group_clips(frame);
         Ok(counters::frame_counts(&self.rasters, frame, damage, tile))
     }
 
@@ -179,8 +185,14 @@ impl Renderer for CpuRenderer {
 
     /// Renders a frame (R40, R44) after checking it (R7). On error the
     /// target is unchanged.
+    ///
+    /// # Panics
+    ///
+    /// If a group of a valid `frame` has a clip, which `cpu` does not yet
+    /// implement (R48). The target is then unchanged.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        refuse_group_clips(frame);
         let allocated = render_frame(&self.rasters, frame, tile, target);
         #[cfg(test)]
         {
@@ -189,6 +201,23 @@ impl Renderer for CpuRenderer {
         #[cfg(not(test))]
         let _ = allocated;
         Ok(())
+    }
+}
+
+/// `cpu` does not implement group clips (R48) yet, and isolates every
+/// group, so a frame with a clipped group would come out as if the clip
+/// were absent. Such a frame is refused instead, before any pixel is
+/// written.
+///
+/// # Panics
+///
+/// If any group of `frame` has a clip.
+fn refuse_group_clips(frame: &Frame) {
+    if let Some(i) = frame.groups.iter().position(|g| g.clip.is_some()) {
+        panic!(
+            "cpu: group {} has a clip; group clips (R48) are not implemented until step c-3",
+            i + 1
+        );
     }
 }
 
@@ -466,7 +495,7 @@ fn source_over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spinext_core::{Color, Group, Segment, SurfaceSize, in_written_set};
+    use spinext_core::{Color, Group, GroupClip, Segment, SurfaceSize, in_written_set};
 
     fn fill(segments: Vec<Segment>, rule: FillRule) -> PreparedFill {
         PreparedFill { segments, rule }
@@ -823,6 +852,7 @@ mod tests {
             vec![Group {
                 parent: 0,
                 opacity: 128,
+                clip: None,
             }],
             &[(RED, 255, 1), (BLUE, 255, 1)],
         );
@@ -839,10 +869,12 @@ mod tests {
                 Group {
                     parent: 0,
                     opacity: 200,
+                    clip: None,
                 },
                 Group {
                     parent: 1,
                     opacity: 100,
+                    clip: None,
                 },
             ],
             &[(RED, 255, 1), (BLUE, 255, 2)],
@@ -863,14 +895,17 @@ mod tests {
                 Group {
                     parent: 0,
                     opacity: 200,
+                    clip: None,
                 },
                 Group {
                     parent: 1,
                     opacity: 100,
+                    clip: None,
                 },
                 Group {
                     parent: 0,
                     opacity: 50,
+                    clip: None,
                 },
             ],
             &[(RED, 255, 2), (BLUE, 255, 3), ([0, 64, 0, 128], 255, 0)],
@@ -896,6 +931,7 @@ mod tests {
             vec![Group {
                 parent: 0,
                 opacity: 255,
+                clip: None,
             }],
             &[([0, 0, 200, 200], 128, 1)],
         );
@@ -912,6 +948,7 @@ mod tests {
             vec![Group {
                 parent: 0,
                 opacity: 7,
+                clip: None,
             }],
             &[([128, 0, 0, 128], 255, 0)],
         );
@@ -939,7 +976,13 @@ mod tests {
                 source_over(scale(t, 254), [255; 4])
             }),
         ] {
-            let groups = (0..32).map(|g| Group { parent: g, opacity }).collect();
+            let groups = (0..32)
+                .map(|g| Group {
+                    parent: g,
+                    opacity,
+                    clip: None,
+                })
+                .collect();
             let frame = one_pixel_frame(a, groups, &[(BLUE, 255, 32)]);
             assert_eq!(render_one(&mut r, &frame), expected, "opacity {opacity}");
         }
@@ -956,6 +999,7 @@ mod tests {
         frame.groups = vec![Group {
             parent: 0,
             opacity: 128,
+            clip: None,
         }];
         let mut k = instance(id, Color::new(255, 0, 0, 255), 255, size);
         k.group = 1;
@@ -1000,6 +1044,7 @@ mod tests {
             vec![Group {
                 parent: 1,
                 opacity: 9,
+                clip: None,
             }],
             &[],
         );
@@ -1008,6 +1053,7 @@ mod tests {
             vec![Group {
                 parent: 0,
                 opacity: 9,
+                clip: None,
             }],
             &[(RED, 255, 1), (RED, 255, 0), (RED, 255, 1)],
         );
@@ -1038,6 +1084,83 @@ mod tests {
             assert_eq!(r.render(&frame, TileSize::T8, &mut target), Err(err));
             assert_eq!(target, Target::filled(frame.size, previous));
         }
+    }
+
+    /// A valid 1 × 1 frame whose one group, holding a red instance of
+    /// `raster`, is clipped by `clip`.
+    fn clipped_frame(raster: RasterId, clip: RasterId) -> Frame {
+        one_pixel_frame(
+            raster,
+            vec![Group {
+                parent: 0,
+                opacity: 255,
+                clip: Some(GroupClip {
+                    raster: clip,
+                    dx: 0,
+                    dy: 0,
+                }),
+            }],
+            &[(RED, 255, 1)],
+        )
+    }
+
+    #[test]
+    #[should_panic(expected = "group clips (R48) are not implemented until step c-3")]
+    fn r48_render_refuses_a_clipped_group() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let c = r.rasterize(&left_half()).unwrap();
+        let mut target = Target::new(SurfaceSize::new(1, 1));
+        let _ = r.render(&clipped_frame(a, c), TileSize::T4, &mut target);
+    }
+
+    #[test]
+    fn r48_refused_render_leaves_target_unchanged() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let c = r.rasterize(&left_half()).unwrap();
+        let frame = clipped_frame(a, c);
+        let previous = Color::new(1, 2, 3, 4);
+        let mut target = Target::filled(frame.size, previous);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            r.render(&frame, TileSize::T4, &mut target)
+        }));
+        assert!(result.is_err(), "a clipped group must not render");
+        assert_eq!(target, Target::filled(frame.size, previous));
+    }
+
+    #[test]
+    #[should_panic(expected = "group clips (R48) are not implemented until step c-3")]
+    fn r48_frame_counts_refuses_a_clipped_group() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let c = r.rasterize(&left_half()).unwrap();
+        let frame = clipped_frame(a, c);
+        let _ = r.frame_counts(&frame, &frame.damage, TileSize::T4);
+    }
+
+    #[test]
+    fn r13_group_clip_errors_come_before_the_refusal() {
+        // A clip naming a released raster is an error (R13), reported as
+        // for any invalid frame, and the target is unchanged.
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let c = r.rasterize(&left_half()).unwrap();
+        r.release(c).unwrap();
+        let frame = clipped_frame(a, c);
+        let err = Err(Error::UnknownClipRaster {
+            group: 1,
+            raster: c,
+        });
+        let previous = Color::new(1, 2, 3, 4);
+        let mut target = Target::filled(frame.size, previous);
+        assert_eq!(r.render(&frame, TileSize::T8, &mut target), err);
+        assert_eq!(target, Target::filled(frame.size, previous));
+        assert_eq!(
+            r.frame_counts(&frame, &frame.damage, TileSize::T8)
+                .map(|_| ()),
+            err
+        );
     }
 
     /// A clockwise rectangle with corners (x0, y0) and (x1, y1) in
@@ -1088,26 +1211,32 @@ mod tests {
             Group {
                 parent: 0,
                 opacity: 200,
+                clip: None,
             },
             Group {
                 parent: 1,
                 opacity: 150,
+                clip: None,
             },
             Group {
                 parent: 2,
                 opacity: 100,
+                clip: None,
             },
             Group {
                 parent: 3,
                 opacity: 50,
+                clip: None,
             },
             Group {
                 parent: 0,
                 opacity: 120,
+                clip: None,
             },
             Group {
                 parent: 5,
                 opacity: 220,
+                clip: None,
             },
         ];
         let levels = 4;
@@ -1204,14 +1333,17 @@ mod tests {
             Group {
                 parent: 0,
                 opacity: 180,
+                clip: None,
             },
             Group {
                 parent: 1,
                 opacity: 100,
+                clip: None,
             },
             Group {
                 parent: 0,
                 opacity: 77,
+                clip: None,
             },
         ];
         // (raster, colour, opacity, group, dx, dy, clip) per instance.

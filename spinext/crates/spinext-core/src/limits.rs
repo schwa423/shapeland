@@ -27,7 +27,8 @@ pub const MAX_CONTROL_POINT_SUBPIXELS: f64 = 1_048_576.0;
 /// R7, R21: largest number of prepared segments in one fill.
 pub const MAX_SEGMENTS_PER_FILL: usize = 1 << 20;
 
-/// R7, R12: largest |dx| or |dy| of an instance offset, in pixels.
+/// R7, R12, R13: largest |dx| or |dy| of an instance or group clip
+/// offset, in pixels.
 pub const MAX_INSTANCE_OFFSET: i32 = 1 << 20;
 
 /// R7, R12, R14: largest |v| of a clip or damage rectangle coordinate, in

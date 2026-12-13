@@ -194,6 +194,7 @@ pub fn check_frames(r: &mut dyn Renderer) -> Report {
                 .map(|parent| Group {
                     parent,
                     opacity: 255,
+                    clip: None,
                 })
                 .collect();
             frame.instances = vec![instance(ids[0], color, MAX_GROUP_DEPTH as u32, size)];
@@ -329,6 +330,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer, all_released: &mut BTr
         .map(|parent| Group {
             parent,
             opacity: 255,
+            clip: None,
         })
         .collect();
     cases.push((
@@ -345,6 +347,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer, all_released: &mut BTr
     f.groups = vec![Group {
         parent: 1,
         opacity: 255,
+        clip: None,
     }];
     cases.push((
         "R13",
@@ -360,6 +363,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer, all_released: &mut BTr
     f.groups = vec![Group {
         parent: 0,
         opacity: 255,
+        clip: None,
     }];
     f.instances[1].group = 2;
     cases.push((
@@ -376,6 +380,7 @@ fn frame_errors(rec: &mut Recorder, r: &mut dyn Renderer, all_released: &mut BTr
     f.groups = vec![Group {
         parent: 0,
         opacity: 255,
+        clip: None,
     }];
     f.instances[0].group = 1;
     f.instances.push(instance(held, Color::WHITE, 1, size));
@@ -712,6 +717,7 @@ fn seeded_sequence(pool: usize, frames: usize) -> Vec<(Frame, TileSize)> {
         frame.groups = vec![Group {
             parent: 0,
             opacity: rng.range(0, 255) as u8,
+            clip: None,
         }];
         for k in 0..rng.range(2, 7) as usize {
             let a = rng.range(0, 255) as u8;

@@ -558,6 +558,7 @@ fn group_contents(
             frame.groups.push(Group {
                 parent,
                 opacity: opacity(rng),
+                clip: None,
             });
             let g = frame.groups.len() as u32;
             group_contents(rng, frame, fills, g, depth + 1, budget);
@@ -585,6 +586,7 @@ pub fn frame(rng: &mut Rng, size: SurfaceSize, fills: &[FillId]) -> FrameDesc {
                 frame.groups.push(Group {
                     parent,
                     opacity: opacity(rng),
+                    clip: None,
                 });
                 parent = frame.groups.len() as u32;
             }

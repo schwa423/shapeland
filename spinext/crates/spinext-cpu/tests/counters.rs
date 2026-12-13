@@ -854,10 +854,12 @@ fn per_frame(damage: &[Rect]) -> (CpuRenderer, Frame) {
             Group {
                 parent: 0,
                 opacity: 200,
+                clip: None,
             },
             Group {
                 parent: 1,
                 opacity: 100,
+                clip: None,
             },
         ],
         vec![

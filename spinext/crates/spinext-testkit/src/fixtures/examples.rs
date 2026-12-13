@@ -387,6 +387,7 @@ pub fn frame_examples() -> Vec<FrameExample> {
     f.groups = vec![Group {
         parent: 0,
         opacity: 128,
+        clip: None,
     }];
     f.instances = vec![
         one_pixel_instance(0, red, 255, 1),
@@ -416,10 +417,12 @@ pub fn frame_examples() -> Vec<FrameExample> {
         Group {
             parent: 0,
             opacity: 200,
+            clip: None,
         },
         Group {
             parent: 1,
             opacity: 100,
+            clip: None,
         },
     ];
     f.instances = vec![

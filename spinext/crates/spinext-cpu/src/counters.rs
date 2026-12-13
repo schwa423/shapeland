@@ -923,6 +923,7 @@ mod tests {
                 .map(|parent| Group {
                     parent,
                     opacity: 255,
+                    clip: None,
                 })
                 .to_vec();
             let mut instances: Vec<Instance> = (0..g.range(1, 6))

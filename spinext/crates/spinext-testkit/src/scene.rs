@@ -352,6 +352,7 @@ fn add_corpus_group(group: &corpus::SvgGroup, number: u32, desc: &mut SceneDesc)
                 desc.frame.groups.push(Group {
                     parent: number,
                     opacity: opacity_byte(child.opacity),
+                    clip: None,
                 });
                 let child_number = desc.frame.groups.len() as u32;
                 add_corpus_group(child, child_number, desc);

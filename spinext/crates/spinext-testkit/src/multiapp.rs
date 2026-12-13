@@ -929,7 +929,11 @@ impl Paint {
 
 impl Emit<'_> {
     fn group(&mut self, opacity: u8) -> u32 {
-        self.frame.groups.push(Group { parent: 0, opacity });
+        self.frame.groups.push(Group {
+            parent: 0,
+            opacity,
+            clip: None,
+        });
         self.frame.groups.len() as u32
     }
 

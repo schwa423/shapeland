@@ -397,6 +397,7 @@ fn hand_built() -> (Sequence, Vec<Vec<InstanceKey>>) {
         frame.groups = vec![Group {
             parent: 0,
             opacity: 255,
+            clip: None,
         }];
         frame.instances = instances;
         frame.damage = damage;
@@ -589,6 +590,7 @@ fn two_group_scene(instances: Vec<InstanceDesc>) -> SceneDesc {
         Group {
             parent: 0,
             opacity: 255,
+            clip: None,
         };
         2
     ];

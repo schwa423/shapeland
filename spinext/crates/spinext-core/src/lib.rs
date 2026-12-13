@@ -37,7 +37,7 @@ pub mod target;
 pub use color::{Color, validate_color};
 pub use damage::{TileSize, grow_damage, in_written_set};
 pub use error::{ColorSite, Error, PathGrammarError};
-pub use frame::{Frame, Group, Instance, RasterId, Rect, SurfaceSize, validate_frame};
+pub use frame::{Frame, Group, GroupClip, Instance, RasterId, Rect, SurfaceSize, validate_frame};
 pub use path::{Fill, FillRule, Path, PathCommand, Point, Transform, validate_path};
 pub use prepare::prepare;
 pub use prepared::{PreparedFill, Segment, validate_prepared_fill};

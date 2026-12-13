@@ -340,6 +340,7 @@ impl RawFrameCase {
             .map(|g| Group {
                 parent: g[0],
                 opacity: u8::try_from(g[1]).expect("group opacity fits u8"),
+                clip: None,
             })
             .collect();
         frame.instances = self

@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Instances, groups and frames (R12 to R16), and frame validation.
+//! Instances, groups and frames (R12 to R16, R48), and frame validation.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -123,14 +123,33 @@ pub struct Instance {
     pub group: u32,
 }
 
+/// R13, R48: a group's clip, a raster placed at a whole-pixel offset.
+/// Clip raster pixel (i, j) lands on surface pixel (i + dx, j + dy), and
+/// its coverage there, with the clip raster's fill rule and no clip
+/// rectangle, is the group's clip coverage c_g (R48).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GroupClip {
+    /// The clip raster. It must be held by the implementation (R13); it
+    /// may also be used by instances (R46).
+    pub raster: RasterId,
+    /// Offset x in whole pixels. R7: |dx| ≤ 2^20.
+    pub dx: i32,
+    /// Offset y in whole pixels. R7: |dy| ≤ 2^20.
+    pub dy: i32,
+}
+
 /// R13: a group. Groups of a frame are numbered from 1; group g is
 /// `Frame::groups[g - 1]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Group {
     /// Parent p(g), with 0 ≤ p(g) < g; 0 is the root.
     pub parent: u32,
-    /// Opacity 0..=255, applied when the group closes (R40).
+    /// Opacity 0..=255, combined with the clip coverage into the group's
+    /// factor (R48) and applied when the group closes (R40).
     pub opacity: u8,
+    /// The optional clip (R13, R48). Without one, c_g = 255 at every
+    /// pixel.
+    pub clip: Option<GroupClip>,
 }
 
 /// R14: a frame.
@@ -209,7 +228,8 @@ impl Frame {
 /// 2. background colour (R5);
 /// 3. counts: instances, then groups, then damage rectangles (R7);
 /// 4. groups in ascending number: parent less than the group (R13), then
-///    depth at most 32 (R7, R13);
+///    depth at most 32 (R7, R13), then, for a group with a clip, clip
+///    raster known (R13), then clip offset range (R7);
 /// 5. instances in z-order, each: group exists (R12), raster known,
 ///    offset range (R7), colour (R5), clip range (R7);
 /// 6. contiguity (R15), scanning instances in z-order; the error names
@@ -254,6 +274,23 @@ pub fn validate_frame(
             return Err(Error::GroupTooDeep { group: g, depth: d });
         }
         depth[g as usize] = d;
+        if let Some(clip) = group.clip {
+            if !is_known(clip.raster) {
+                return Err(Error::UnknownClipRaster {
+                    group: g,
+                    raster: clip.raster,
+                });
+            }
+            if clip.dx.unsigned_abs() > MAX_INSTANCE_OFFSET as u32
+                || clip.dy.unsigned_abs() > MAX_INSTANCE_OFFSET as u32
+            {
+                return Err(Error::GroupClipOffsetOutOfRange {
+                    group: g,
+                    dx: clip.dx,
+                    dy: clip.dy,
+                });
+            }
+        }
     }
 
     for (k, inst) in frame.instances.iter().enumerate() {
@@ -352,6 +389,7 @@ mod tests {
             .map(|&parent| Group {
                 parent,
                 opacity: 128,
+                clip: None,
             })
             .collect();
         f.instances = instance_groups.iter().map(|&g| instance(g)).collect();
@@ -412,7 +450,8 @@ mod tests {
         f.groups = vec![
             Group {
                 parent: 0,
-                opacity: 255
+                opacity: 255,
+                clip: None,
             };
             MAX_GROUPS
         ];
@@ -420,6 +459,7 @@ mod tests {
         f.groups.push(Group {
             parent: 0,
             opacity: 255,
+            clip: None,
         });
         assert_eq!(
             check(&f),
@@ -670,6 +710,95 @@ mod tests {
                 instance: Some(1)
             })
         );
+    }
+
+    fn clip(raster: u32, dx: i32, dy: i32) -> Option<GroupClip> {
+        Some(GroupClip {
+            raster: RasterId(raster),
+            dx,
+            dy,
+        })
+    }
+
+    #[test]
+    fn r13_group_clip_with_a_known_raster_is_valid() {
+        // Group 2 is clipped by the raster its own instance uses (R46).
+        let mut f = frame(&[0, 1], &[2, 0]);
+        f.groups[1].clip = clip(0, -3, 7);
+        assert_eq!(check(&f), Ok(()));
+    }
+
+    #[test]
+    fn r13_group_clip_raster_must_be_known() {
+        let mut f = frame(&[0, 1, 0], &[2, 3]);
+        f.groups[2].clip = clip(9, 0, 0);
+        assert_eq!(
+            check(&f),
+            Err(Error::UnknownClipRaster {
+                group: 3,
+                raster: RasterId(9)
+            })
+        );
+        // The same raster is unknown even when no instance uses it.
+        let mut f = frame(&[0], &[]);
+        f.groups[0].clip = clip(1, 0, 0);
+        assert_eq!(
+            check(&f),
+            Err(Error::UnknownClipRaster {
+                group: 1,
+                raster: RasterId(1)
+            })
+        );
+    }
+
+    #[test]
+    fn r7_group_clip_offset_limit() {
+        let m = MAX_INSTANCE_OFFSET;
+        for (dx, dy) in [(m, m), (-m, -m), (m, -m)] {
+            let mut f = frame(&[0], &[1]);
+            f.groups[0].clip = clip(0, dx, dy);
+            assert_eq!(check(&f), Ok(()), "({dx}, {dy})");
+        }
+        for (dx, dy) in [
+            (m + 1, 0),
+            (0, m + 1),
+            (-m - 1, 0),
+            (0, -m - 1),
+            (i32::MIN, 0),
+        ] {
+            let mut f = frame(&[0, 1], &[2]);
+            f.groups[1].clip = clip(0, dx, dy);
+            assert_eq!(
+                check(&f),
+                Err(Error::GroupClipOffsetOutOfRange { group: 2, dx, dy }),
+                "({dx}, {dy})"
+            );
+        }
+    }
+
+    #[test]
+    fn group_clip_validation_order() {
+        // An unknown clip raster is reported before its offset's range.
+        let mut f = frame(&[0], &[]);
+        f.groups[0].clip = clip(9, i32::MAX, 0);
+        assert!(matches!(check(&f), Err(Error::UnknownClipRaster { .. })));
+        // Groups are checked in ascending number, each completely, before
+        // any instance: group 1's clip before group 2's parent, and a
+        // group's clip before an instance's raster.
+        let mut f = frame(&[0, 5], &[0]);
+        f.groups[0].clip = clip(9, 0, 0);
+        assert!(matches!(check(&f), Err(Error::UnknownClipRaster { .. })));
+        let mut f = frame(&[0, 0], &[0]);
+        f.groups[1].clip = clip(0, i32::MAX, 0);
+        f.instances[0].raster = RasterId(9);
+        assert!(matches!(
+            check(&f),
+            Err(Error::GroupClipOffsetOutOfRange { group: 2, .. })
+        ));
+        // A clip error follows its own group's depth check.
+        let mut f = frame(&chain_groups(33), &[]);
+        f.groups[32].clip = clip(9, 0, 0);
+        assert!(matches!(check(&f), Err(Error::GroupTooDeep { .. })));
     }
 
     #[test]

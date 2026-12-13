@@ -128,6 +128,16 @@ pub enum Error {
         /// The offset's y.
         dy: i32,
     },
+    /// R7, R13: group `group` has a clip whose offset has |dx| or |dy|
+    /// greater than 2^20.
+    GroupClipOffsetOutOfRange {
+        /// The group, numbered from 1.
+        group: u32,
+        /// The clip offset's x.
+        dx: i32,
+        /// The clip offset's y.
+        dy: i32,
+    },
     /// R7, R12: a clip rectangle coordinate with |v| greater than 2^30.
     ClipOutOfRange {
         /// The instance's index.
@@ -158,6 +168,14 @@ pub enum Error {
         /// The instance that refers to it, when the handle came from a
         /// frame.
         instance: Option<usize>,
+    },
+    /// R13: group `group` has a clip naming a raster handle the
+    /// implementation does not hold, an invalid group structure.
+    UnknownClipRaster {
+        /// The group, numbered from 1.
+        group: u32,
+        /// The clip's raster handle.
+        raster: RasterId,
     },
     /// R44: the target's size differs from the frame's surface size.
     TargetSizeMismatch {
@@ -227,6 +245,10 @@ impl fmt::Display for Error {
                 f,
                 "instance {instance} offset ({dx}, {dy}) beyond 2^20 pixels (R7)"
             ),
+            Self::GroupClipOffsetOutOfRange { group, dx, dy } => write!(
+                f,
+                "group {group} clip offset ({dx}, {dy}) beyond 2^20 pixels (R7)"
+            ),
             Self::ClipOutOfRange { instance, rect } => write!(
                 f,
                 "instance {instance} clip {rect:?} has a coordinate beyond 2^30 (R7)"
@@ -243,6 +265,11 @@ impl fmt::Display for Error {
                 Some(k) => write!(f, "instance {k} refers to unknown raster {}", raster.0),
                 None => write!(f, "unknown raster {}", raster.0),
             },
+            Self::UnknownClipRaster { group, raster } => write!(
+                f,
+                "group {group} clip refers to unknown raster {} (R13)",
+                raster.0
+            ),
             Self::TargetSizeMismatch { target, frame } => write!(
                 f,
                 "target is {}×{} but the frame surface is {}×{}",
