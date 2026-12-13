@@ -63,6 +63,26 @@ renderer may skip a clipped group in a tile the clip does not touch,
 and draw its contents directly in a tile the clip covers fully, and
 get exactly the defined bytes. A group without a clip is unchanged.
 
+**Rectangular clips stay whole-pixel.** An instance's clip rectangle
+(R12) is unchanged and remains the way to clip to a rectangle: it is
+exact, so two views that share an edge meet with no seam. The scene
+layer snaps rectangular view bounds to device pixels. Flatland does the
+same today: its global clip regions are integer rectangles, converted
+from the transformed float rectangle by truncation
+(`MatrixMultiplyRectHelper()` in Scenic's `global_matrix_data.cc`). A
+path clip is for shapes a rectangle cannot give, such as rounded
+corners. A rectangle at a fractional position can be had as a path
+clip, with an antialiased edge that shows the background where two such
+views meet.
+
+**What forces a new clip raster.** The same things as for a fill: a
+fractional translation, a scale, a rotation or a change of shape. A
+clip's cost follows its outline, so this is small next to rasterizing
+the contents, except for a view that is resized while its contents do
+not change, where the clip is the only raster made each frame. Building
+a rounded rectangle from a whole-pixel rectangle and four shared corner
+rasters would avoid that; it needs inverse clips and is left for later.
+
 **Nesting.** Nested clipped groups follow the stack procedure, so
 their coverages multiply at edge pixels. Two clips with a coincident
 edge give c² there, the usual limit of coverage as alpha. The depth
@@ -155,7 +175,8 @@ not involved.
 
 1. Whether the clip belongs on the group, as proposed, or should be a
    separate kind of scope.
-2. Whether Flatland-style use needs anything that a raster with a
-   whole-pixel offset cannot express.
+2. Whether a resizing rounded view is common enough to want the
+   corner decomposition (inverse clips) in this milestone. Proposed:
+   no; measure the clip's rasterization cost in step 5 first.
 3. Whether the SPEC text may be written under this doc's approval, as
    item 1 above proposes, or needs its own approval before code.
