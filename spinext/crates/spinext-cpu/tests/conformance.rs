@@ -90,7 +90,6 @@ fn checks_2_to_7_rasters_geometry_and_accuracy() {
 /// Checks 8 to 12: frames, damage and tile sizes (R43 to R45), reuse
 /// (R46), seeded frame sequences, and resvg's corpus.
 #[test]
-#[ignore = "s1-4 implements frames and removes this mark"]
 fn checks_8_to_12_frames_damage_reuse_sequences_and_corpus() {
     let mut r = CpuRenderer::new();
     let mut report = Report::default();
@@ -115,7 +114,6 @@ fn checks_8_to_12_frames_damage_reuse_sequences_and_corpus() {
 /// all twelve checks pass, and none is skipped whether or not
 /// `SPINEXT_REQUIRE_CORPUS` is set.
 #[test]
-#[ignore = "s1-4 completes `cpu` and removes this mark"]
 fn whole_suite() {
     let mut r = CpuRenderer::new();
     let report = conformance::run_all(spinext_core::prepare, &mut r);

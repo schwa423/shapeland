@@ -12,3 +12,55 @@
 # then whitespace, then a written reason. Blank lines and lines starting
 # with # are ignored. Every entry needs a reason: what differs and why
 # the difference is understood and accepted.
+
+# Approved by Josh, 2026-12-12 (S1). Evidence for each group is in
+# research/spinext-corpus-failures.md; the group letter is that note's.
+
+# Group S.
+painting/stroke-dasharray/comma-ws-separator.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/em-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/even-count.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/mm-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/odd-count.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/on-a-circle.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/percent-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dasharray/ws-separator.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/default.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/em-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/mm-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/negative-value.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/percent-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+painting/stroke-dashoffset/px-units.svg tiny-skia measures dashes along curves by chords (0.5 px tolerance); kurbo's dash positions are exact
+
+# Group H.
+painting/context/in-nested-use.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/context/in-use.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/line/no-x1-and-y1-coordinates.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/line/no-x1-coordinate.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/line/no-x2-and-y2-coordinates.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/line/no-y1-coordinate.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/line/simple-case.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polygon/ignore-odd-points.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polygon/simple-case.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polygon/stop-processing-on-invalid-data.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polyline/ignore-odd-points.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polyline/simple-case.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+shapes/polyline/stop-processing-on-invalid-data.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+structure/svg/preserveAspectRatio=none.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+
+# Group K.
+structure/transform/direct-transform.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
+structure/transform/nested-transforms-1.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
+structure/transform/skewX.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
+structure/transform/skewY.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
+structure/transform/transform-list.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5
+
+# Group C.
+shapes/path/M-A-s.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
+shapes/path/M-C-S.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
+shapes/path/M-C.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
+shapes/path/invalid-transform.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
+
+# Group L.
+painting/stroke/line-as-curve-1.svg kurbo strokes the near-straight cubic as written; tiny-skia replaces it with a line
+painting/stroke/line-as-curve-2.svg kurbo strokes the near-straight cubic as written; tiny-skia replaces it with a line

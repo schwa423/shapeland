@@ -176,9 +176,13 @@ fn exceptions_list_their_paths_in_order() {
 }
 
 #[test]
-fn committed_exceptions_file_is_empty() {
+fn committed_exceptions_file_lists_the_approved_entries() {
     let e = Exceptions::load().expect("corpus-exceptions.txt parses");
-    assert!(e.is_empty());
+    // Pinned so that adding or removing an exception fails this test and
+    // is noticed: each change is Josh's decision (design/003-spinext.md,
+    // "When the run stops and asks"). The 39 were approved on 2026-12-12;
+    // research/spinext-corpus-failures.md has the evidence for each group.
+    assert_eq!(e.paths().count(), 39);
     let text = std::fs::read_to_string(spinext_testkit::compare::exceptions_path()).unwrap();
     assert!(
         text.starts_with('#'),
