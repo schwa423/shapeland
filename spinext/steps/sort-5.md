@@ -58,6 +58,25 @@ a block's keys: the whole threadgroup, not one thread.
    reruns on a quiet machine and updates the report. Give your own
    run's headline in your reply, marked as taken on a busy machine.
 
+8. **Per-pass GPU timestamps.** Read `research/metal-profiling.md`
+   (items on counter sample buffers). Give each stage of each pass its
+   own compute pass with a counter sample buffer attached, all in one
+   command buffer, and report per-stage times from those samples
+   beside the existing separate-command-buffer stage times, so the
+   table shows whether the two agree. First print what the device
+   supports (counter sets and sampling points) and check that the
+   samples are not zero: the note cites a report of zeros on an M1. If
+   the device does not support it or the samples are unusable, say so
+   in the table's notes and keep the existing method. How ticks
+   convert to seconds is to be established (the note marks it as
+   recalled), by comparing a pass's sampled duration with its command
+   buffer's `GPUStartTime` to `GPUEndTime`.
+9. **Timing does not need an idle machine at large sizes.** Reruns
+   without builds running agreed with the first run within 3.4% at
+   2²⁴ keys (`spinext/reports/sort.md`, "Rerun without builds
+   running"). Record `uptime` and `pmset -g therm` with each run as
+   the program does today.
+
 ## Safety rules for GPU work (as in sort-2 and sort-3)
 
 Every GPU test runs in a child process with a timeout, with API and

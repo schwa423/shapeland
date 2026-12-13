@@ -338,8 +338,7 @@ in four minutes of waiting. `pmset -g therm` recorded no warning.
 - **Between the two reruns,** 297 of 360 medians of the second lie in
   the first's range. Of the 63 outside, 54 are within 5% of the first
   median. The other nine are all bounds: eight at 2¹⁷ keys, where the
-  second rerun was faster by 41% to 50%, and one more that
-  `measure compare rerun1.tsv rerun2.tsv` lists. Every sort and stage
+  second rerun was faster by 41% to 50%, and the read bound at 2²³ (5% faster). Every sort and stage
   median is within 5%.
 
 So the findings at 2²² keys and above do not depend on whether builds
