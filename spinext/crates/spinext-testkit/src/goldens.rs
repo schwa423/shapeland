@@ -65,15 +65,22 @@ macro_rules! regenerate_var {
     };
 }
 
+/// [`REGENERATE_COMMAND`], as a literal for `concat!`.
+macro_rules! regenerate_command {
+    () => {
+        concat!(
+            regenerate_var!(),
+            "=1 cargo test -p spinext-cpu --test goldens -- --ignored"
+        )
+    };
+}
+
 /// The environment variable that [`regenerate`]'s callers require before
 /// rewriting the golden files: `SPINEXT_REGENERATE_GOLDENS`.
 pub const REGENERATE_VAR: &str = regenerate_var!();
 
 /// The command that regenerates the goldens from `cpu`.
-pub const REGENERATE_COMMAND: &str = concat!(
-    regenerate_var!(),
-    "=1 cargo test -p spinext-cpu --test goldens -- --ignored"
-);
+pub const REGENERATE_COMMAND: &str = regenerate_command!();
 
 /// True when [`REGENERATE_VAR`] is set to a non-empty value.
 pub fn regeneration_requested() -> bool {
@@ -177,8 +184,8 @@ const HEADER: &str = concat!(
     "# name WxH fnv1a64-of-target-bytes\n",
     "# Regenerate with\n",
     "#   ",
-    regenerate_var!(),
-    "=1 cargo test -p spinext-cpu --test goldens -- --ignored\n",
+    regenerate_command!(),
+    "\n",
 );
 
 /// The golden list's text for `goldens`, sorted by name.

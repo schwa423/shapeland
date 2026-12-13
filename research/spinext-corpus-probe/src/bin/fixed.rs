@@ -12,7 +12,7 @@ fn main() {
         let (_s, r, _t, c0) = probe::run(&rel);
         let s2 = probe::convert2::load(&text, &fx);
         let t2 = probe::render_desc(&spinext_testkit::scene::from_corpus(&s2));
-        let c2 = compare_tolerant(&t2, &r); if !c2.passes() { let _ = spinext_testkit::compare::dump_images(std::path::Path::new("/private/tmp/claude-501/s/906239294603/scratchpad/dump-fixed"), &rel, &t2, &r); }
+        let c2 = compare_tolerant(&t2, &r); if !c2.passes() { if let Err(e) = spinext_testkit::compare::dump_images(std::path::Path::new("dump-fixed"), &rel, &t2, &r) { eprintln!("writing images to dump-fixed/: {e}"); } }
         if c0.passes() { pass_before += 1; } if c2.passes() { pass_after += 1; }
         if c0.passes() != c2.passes() || c0.bad() != c2.bad() { changed.push(format!("{rel}: {} -> {} ({})", c0.bad(), c2.bad(), c2)); }
     }

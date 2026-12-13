@@ -523,7 +523,7 @@ fn push_cap_dot(
         Cap::Square => {
             // `direction` is zero only for a curve that ends where it
             // starts and whose derivative vanishes both at the dot and a
-            // step inside ([`tangent`]). The square's points are then NaN,
+            // step inside (`tangent()`). The square's points are then NaN,
             // which preparation rejects, so such an entry fails loudly
             // rather than rendering a wrong square.
             let u = direction.normalize() * radius;

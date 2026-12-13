@@ -479,6 +479,25 @@ mod tests {
     }
 
     #[test]
+    fn r31_unclosed_row_covers_right_of_its_last_entry() {
+        // One edge and no return: the row's cover sum is not 0, so R31
+        // gives V = 64·Σcover right of the edge, out to the surface's
+        // right side.
+        let mut r = CpuRenderer::new();
+        let id = r
+            .rasterize(&fill(vec![Segment::new(0, 32, 0, 0)], FillRule::NonZero))
+            .unwrap();
+        let size = SurfaceSize::new(4, 1);
+        let mut frame = Frame::new(size, Color::TRANSPARENT);
+        frame
+            .instances
+            .push(instance(id, Color::new(255, 0, 0, 255), 255, size));
+        let mut target = Target::new(size);
+        r.render(&frame, TileSize::T4, &mut target).unwrap();
+        assert_eq!(&target.as_bytes()[12..16], &[255, 0, 0, 255]);
+    }
+
+    #[test]
     fn r38_r39_example_9_4() {
         let mut r = CpuRenderer::new();
         let a = r.rasterize(&whole_pixel()).unwrap();

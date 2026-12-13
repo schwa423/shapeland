@@ -8,7 +8,7 @@ fn main() {
     let (_s, r, mut t, mut c) = probe::run(&rel);
     if std::env::var_os("FIXED").is_some() { let text = std::fs::read_to_string(probe::dir().join(&rel)).unwrap(); let s2 = probe::convert2::load(&text, &probe::convert2::Fixes { transforms: true, dots: true, tiny_skia_geometry: std::env::var_os("TSGEOM").is_some() }); t = probe::render_desc(&spinext_testkit::scene::from_corpus(&s2)); c = spinext_testkit::compare::compare_tolerant(&t, &r); }
     println!("{c}");
-    let _ = dump_images(std::path::Path::new("/private/tmp/claude-501/s/906239294603/scratchpad/dump"), &rel, &t, &r);
+    if let Err(e) = dump_images(std::path::Path::new("dump"), &rel, &t, &r) { eprintln!("writing images to dump/: {e}"); }
     let w = r.width as usize; let h = r.height as usize;
     let a = t.as_bytes(); let e = &r.data;
     let px = |d: &[u8], x: usize, y: usize| { let o = 4*(y*w+x); [d[o],d[o+1],d[o+2],d[o+3]] };

@@ -910,6 +910,31 @@ mod tests {
     }
 
     #[test]
+    fn r21_counts_earlier_subpaths() {
+        // Two subpaths of 600 000 distinct vertices each: neither alone
+        // passes the limit, so preparation must stop inside the second
+        // by counting the first's segments too.
+        let mut path = Path::new();
+        for sub in 0..2 {
+            for k in 0..600_000usize {
+                let x = (k % 2000) as f64 / 32.0;
+                let y = (k / 2000) as f64 / 32.0 + 400.0 * sub as f64;
+                if k == 0 {
+                    path.move_to(x, y);
+                } else {
+                    path.line_to(x, y);
+                }
+            }
+        }
+        assert_eq!(
+            prepare(&fill(path, Transform::IDENTITY)),
+            Err(Error::TooManySegments {
+                count: MAX_SEGMENTS_PER_FILL + 1
+            })
+        );
+    }
+
+    #[test]
     fn r21_repeated_vertices_do_not_count() {
         // Many copies of one vertex give one zero-length segment each,
         // which R20 drops, so they do not count toward R21.

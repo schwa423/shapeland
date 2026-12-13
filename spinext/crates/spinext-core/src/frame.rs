@@ -173,19 +173,31 @@ impl Frame {
     ///
     /// # Panics
     ///
-    /// If `g` or a group on its chain is not a group of the frame. Meant
-    /// for frames whose groups pass [`validate_frame`]'s R13 checks.
+    /// If `g` or a group on its chain is not a group of the frame, or a
+    /// group's parent is not below it. Meant for frames whose groups pass
+    /// [`validate_frame`]'s R13 checks.
     pub fn chain(&self, g: u32) -> Vec<u32> {
         let mut chain = Vec::new();
+        self.chain_into(g, &mut chain);
+        chain
+    }
+
+    /// [`Frame::chain`] written into `out`, which is cleared first, so a
+    /// caller walking many instances can reuse one buffer.
+    ///
+    /// # Panics
+    ///
+    /// As [`Frame::chain`].
+    pub fn chain_into(&self, g: u32, out: &mut Vec<u32>) {
+        out.clear();
         let mut g = g;
         while g != 0 {
-            chain.push(g);
+            out.push(g);
             let group = self.group(g).expect("every group on a chain exists");
-            debug_assert!(group.parent < g, "R13: p(g) < g");
+            assert!(group.parent < g, "R13: p(g) < g");
             g = group.parent;
         }
-        chain.reverse();
-        chain
+        out.reverse();
     }
 }
 
@@ -291,8 +303,9 @@ pub fn validate_frame(
 fn check_contiguity(frame: &Frame) -> Result<(), Error> {
     let mut closed = vec![false; frame.groups.len() + 1];
     let mut open: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
+    let mut chain: Vec<u32> = Vec::with_capacity(MAX_GROUP_DEPTH);
     for (k, inst) in frame.instances.iter().enumerate() {
-        let chain = frame.chain(inst.group);
+        frame.chain_into(inst.group, &mut chain);
         let common = open
             .iter()
             .zip(chain.iter())
@@ -587,6 +600,22 @@ mod tests {
     #[should_panic(expected = "every group on a chain exists")]
     fn r13_chain_of_an_unknown_group_panics() {
         frame(&[0, 1], &[]).chain(3);
+    }
+
+    #[test]
+    fn r13_chain_into_matches_chain_and_clears_its_buffer() {
+        let f = frame(&[0, 1, 0, 2], &[]);
+        let mut out = vec![7, 7, 7, 7, 7];
+        for g in 0..=4 {
+            f.chain_into(g, &mut out);
+            assert_eq!(out, f.chain(g), "group {g}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "R13: p(g) < g")]
+    fn r13_chain_of_a_group_that_is_its_own_parent_panics() {
+        frame(&[1], &[]).chain(1);
     }
 
     #[test]

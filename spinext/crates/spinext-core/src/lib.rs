@@ -6,7 +6,7 @@
 //! This crate holds the data of `spinext/SPEC.md` sections 1 and 2, the
 //! limits of R7, the checks that need no rasterizing, the canonical raster
 //! value of R29 and R30, the damage growth of R43, the shared
-//! preparation function [`prepare`] of SPEC section 3, which every
+//! preparation function [`prepare()`] of SPEC section 3, which every
 //! implementation calls rather than writing its own, and the [`Renderer`]
 //! trait that the `cpu`, `simd` and `metal` implementations share so that
 //! one conformance suite can test all of them.

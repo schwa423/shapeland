@@ -149,7 +149,7 @@ fn main() {
         gaps.sort();
         println!("bad vs resvg: both {both}, renderer only {only_r} (renderer-ideal gaps {:?}), ideal only {only_i}", gaps);
     }
-    let _ = spinext_testkit::compare::dump_images(std::path::Path::new("/private/tmp/claude-501/s/906239294603/scratchpad/dump-ideal"), rel, img, &reference);
+    if let Err(e) = spinext_testkit::compare::dump_images(std::path::Path::new("dump-ideal"), rel, img, &reference) { eprintln!("writing images to dump-ideal/: {e}"); }
 }
 
 fn integral_w(segs: &[((f64,f64),(f64,f64))], px: i64, py: i64) -> f64 {
