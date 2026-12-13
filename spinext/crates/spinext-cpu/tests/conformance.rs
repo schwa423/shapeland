@@ -3,17 +3,12 @@
 
 //! `cpu` against the conformance suite (R47).
 //!
-//! The first passing run of the whole suite here is the first test of
-//! checks 5 to 7 (P3 and R35 coverage, P4 shared edges, the R36 accuracy
-//! bound) against a real rasterizer: until now they have only been run
-//! against fakes. A failure in them may therefore be a fault in the check
-//! rather than in `cpu`. A builder who meets one reports it and does not
-//! edit the check.
-//!
 //! Each test calls the test kit's per-check functions and requires every
 //! check it covers to have run cases, found no failures and not been
-//! skipped. Every failure message prints the report, which names the rule
-//! and the case.
+//! skipped. The one exception is check 12, which may skip when resvg's
+//! corpus is absent unless `SPINEXT_REQUIRE_CORPUS` is set; its
+//! `SKIPPED:` line is then printed by the test kit. Every failure message
+//! prints the report, which names the rule and the case.
 
 use spinext_cpu::CpuRenderer;
 use spinext_testkit::conformance::{self, Check, Report};
@@ -22,9 +17,16 @@ use spinext_testkit::conformance::{self, Check, Report};
 const FETCH_CORPUS: &str = "check 12 is skipped when resvg's corpus is absent; \
                             run spinext/scripts/fetch-corpus.sh to fetch it";
 
+/// Whether `check` may have been skipped: only check 12, and only when
+/// the corpus is not required.
+fn may_skip(check: Check) -> bool {
+    check == Check::Corpus && !conformance::corpus_required()
+}
+
 /// Requires that every check in `checks` ran with cases, found no
 /// failures and was not skipped, and that the report as a whole has no
-/// failures and no skipped check.
+/// failures and no skipped check. A check that [`may_skip`] may instead
+/// have been skipped.
 #[track_caller]
 fn assert_clean(report: &Report, checks: &[Check]) {
     for &check in checks {
@@ -33,6 +35,9 @@ fn assert_clean(report: &Report, checks: &[Check]) {
         let summary = report
             .summary(check)
             .unwrap_or_else(|| panic!("check {n} ({title}) did not report\n{report}"));
+        if summary.skipped && may_skip(check) {
+            continue;
+        }
         if summary.skipped {
             let hint = if check == Check::Corpus {
                 FETCH_CORPUS
@@ -51,7 +56,7 @@ fn assert_clean(report: &Report, checks: &[Check]) {
         );
     }
     assert!(report.is_ok(), "conformance failures\n{report}");
-    let skipped: Vec<Check> = report.skipped().collect();
+    let skipped: Vec<Check> = report.skipped().filter(|&c| !may_skip(c)).collect();
     assert!(
         skipped.is_empty(),
         "checks {skipped:?} skipped: {FETCH_CORPUS}\n{report}"
@@ -110,9 +115,9 @@ fn checks_8_to_12_frames_damage_reuse_sequences_and_corpus() {
     );
 }
 
-/// The whole suite through `run_all`, as every implementation runs it:
-/// all twelve checks pass, and none is skipped whether or not
-/// `SPINEXT_REQUIRE_CORPUS` is set.
+/// The whole suite through `run_all()`, as every implementation runs it:
+/// all twelve checks pass, and none is skipped except check 12 when the
+/// corpus is absent and `SPINEXT_REQUIRE_CORPUS` is not set.
 #[test]
 fn whole_suite() {
     let mut r = CpuRenderer::new();

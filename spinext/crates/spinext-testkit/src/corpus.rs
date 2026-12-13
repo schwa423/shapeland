@@ -257,7 +257,7 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
 /// Converts `group`, whose parent maps to the surface by `parent`.
 ///
 /// Transforms are composed down the tree, as resvg does when it renders,
-/// rather than read from `Path::abs_transform`: usvg leaves that at the
+/// rather than read from `Path::abs_transform()`: usvg leaves that at the
 /// identity on paths it synthesizes, such as the root background.
 fn convert_group(group: &usvg::Group, parent: Affine) -> Result<SvgGroup, Unsupported> {
     if group.clip_path().is_some() {
@@ -360,7 +360,7 @@ fn stroke_item(
         .with_join(join)
         .with_caps(cap)
         .with_miter_limit(f64::from(stroke.miterlimit().get()));
-    // Dashing is done here, not by kurbo::stroke, so that zero-length
+    // Dashing is done here, not by `kurbo::stroke()`, so that zero-length
     // dashes can be found: kurbo's stroker draws nothing for them.
     let dashed: Option<BezPath> = stroke.dasharray().map(|dashes| {
         let dashes: Vec<f64> = dashes.iter().map(|&d| f64::from(d)).collect();
@@ -452,6 +452,8 @@ fn path_direction_at(path: &BezPath, point: Point) -> Vec2 {
         if degenerate {
             continue;
         }
+        // The accuracy asked of the nearest-point search: far below
+        // `ON_PATH`, so the search's error cannot decide the test below.
         let nearest = seg.nearest(point, 1e-9);
         if nearest.distance_sq.sqrt() > ON_PATH {
             continue;
@@ -485,6 +487,10 @@ fn tangent(seg: PathSeg, t: f64) -> Vec2 {
     if d.hypot() > ZERO_LENGTH_EPS {
         return d;
     }
+    // A step of a thousandth of the parameter range: far enough in for
+    // the derivative to grow past `ZERO_LENGTH_EPS` when only a control
+    // point coincides with the end, near enough that it is still the
+    // direction at the end.
     let inside = derivative(if t < 0.5 { t + 1e-3 } else { t - 1e-3 });
     if inside.hypot() > ZERO_LENGTH_EPS {
         inside
@@ -515,6 +521,11 @@ fn push_cap_dot(
         // spinext-corpus-failures.md, group D) that this tips them over.
         Cap::Round => Circle::new(centre, radius).to_path(tolerance / 10.0),
         Cap::Square => {
+            // `direction` is zero only for a curve that ends where it
+            // starts and whose derivative vanishes both at the dot and a
+            // step inside ([`tangent`]). The square's points are then NaN,
+            // which preparation rejects, so such an entry fails loudly
+            // rather than rendering a wrong square.
             let u = direction.normalize() * radius;
             let n = u.turn_90();
             let mut square = BezPath::new();
@@ -577,6 +588,9 @@ fn to_bezpath(path: &usvg::tiny_skia_path::Path) -> BezPath {
     }
     out
 }
+
+/// What to do when the corpus is absent, for the end of a message.
+pub const FETCH_HINT: &str = "run spinext/scripts/fetch-corpus.sh to fetch it";
 
 /// Where `spinext/scripts/fetch-corpus.sh` puts resvg's test SVGs.
 pub fn corpus_tests_dir() -> PathBuf {
@@ -807,6 +821,23 @@ mod tests {
     }
 
     #[test]
+    fn transforms_compose_parent_first() {
+        // The viewBox scales by 2 and the group translates by (3, 1) inside
+        // it: the rectangle at (1, 1) to (3, 3) lands at (8, 4) to (12, 8).
+        // Composed the other way round it would land at (5, 3) to (9, 7).
+        let scene = load_svg_str(
+            &format!(
+                r#"<svg {SVG_NS} width="20" height="10" viewBox="0 0 10 5">
+                     <g transform="translate(3 1)">
+                       <rect x="1" y="1" width="2" height="2"/></g></svg>"#
+            ),
+            None,
+        )
+        .unwrap();
+        assert_eq!(bbox(only_fill(&scene.root)), [8.0, 4.0, 12.0, 8.0]);
+    }
+
+    #[test]
     fn hidden_paths_are_dropped() {
         let scene = load(r#"<rect width="2" height="2" visibility="hidden"/>"#).unwrap();
         assert_eq!(scene.fill_count(), 0);
@@ -868,6 +899,38 @@ mod tests {
             [5.0 - h, 5.0 - h, 5.0 + h, 5.0 + h].map(|v| (v * 1e4).round() / 1e4)
         );
         assert!((square.path.area() - 4.0).abs() < 1e-9);
+
+        // A zero-length dash at the end of a sloped line takes the line's
+        // direction there. The line is 1.25 long and the gap 5e-7 shorter,
+        // so the last dot lies on the end point to within `ON_PATH`. Its
+        // corners are 1.4 from its centre (5.75, 6) along the axes, not 1
+        // as an axis-aligned square's would be.
+        let last_square = |fill: &SvgFill| {
+            let els = fill.path.elements();
+            assert_eq!(els.len(), 10, "two squares: {:?}", fill.path);
+            let square = els
+                .chunks(5)
+                .map(|el| BezPath::from_vec(el.to_vec()))
+                .find(|sq| sq.bounding_box().center().distance((5.75, 6.0).into()) < 1e-4)
+                .unwrap_or_else(|| panic!("no square at the end: {:?}", fill.path));
+            assert!((square.area().abs() - 4.0).abs() < 1e-9, "{square:?}");
+            let r = square.bounding_box();
+            [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 1e4).round() / 1e4)
+        };
+        let rotated = [4.35, 4.6, 7.15, 7.4];
+        let line = stroke_dot(
+            r#"<path d="M 5 5 L 5.75 6" fill="none" stroke="black" stroke-width="2"
+                 stroke-linecap="square" stroke-dasharray="0 1.2499995"/>"#,
+        );
+        assert_eq!(last_square(&line), rotated);
+        // The same where the path is a cubic whose last control point is
+        // its end point, so the derivative there vanishes and the
+        // direction is taken just inside.
+        let cubic = stroke_dot(
+            r#"<path d="M 5 5 C 5.375 5.5 5.75 6 5.75 6" fill="none" stroke="black"
+                 stroke-width="2" stroke-linecap="square" stroke-dasharray="0 1.2499995"/>"#,
+        );
+        assert_eq!(last_square(&cubic), rotated);
     }
 
     #[test]

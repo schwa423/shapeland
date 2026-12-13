@@ -1,0 +1,26 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+# The corpus probe behind research/spinext-corpus-failures.md. Not a
+# member of the repository's workspace: it has its own lockfile and
+# target directory, and depends on the Spinext crates by path.
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+spinext-core = { path = "../../spinext/crates/spinext-core" }
+spinext-cpu = { path = "../../spinext/crates/spinext-cpu" }
+spinext-testkit = { path = "../../spinext/crates/spinext-testkit" }
+kurbo = "0.13.1"
+usvg = { version = "0.51.0", default-features = false }
+resvg = { version = "0.51.0", default-features = false }
+num-rational = "0.4"
+num-bigint = "0.4"
+num-traits = "0.2"
+
+[profile.release]
+debug = false

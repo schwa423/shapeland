@@ -14,7 +14,7 @@ authors.workspace = true
 # None: the types are plain data, usable with no_std plus alloc.
 
 [dev-dependencies]
-spinext-testkit = { path = "../spinext-testkit" }
+spinext-testkit.workspace = true
 
 [lints]
 workspace = true

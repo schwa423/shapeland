@@ -1,7 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Whole-frame timing of `cpu`: a baseline for S2 and S3, not a target.
+//! Whole-frame timing of `cpu`: a baseline for the faster
+//! implementations, not a target.
 //!
 //! ```text
 //! cargo run --release -p spinext-cpu --example timing

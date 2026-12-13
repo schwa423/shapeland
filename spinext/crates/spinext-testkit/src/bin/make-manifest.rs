@@ -12,8 +12,9 @@ fn main() -> ExitCode {
     let tests_dir = corpus::corpus_tests_dir();
     if !tests_dir.is_dir() {
         eprintln!(
-            "resvg corpus not found at {}; run spinext/scripts/fetch-corpus.sh",
-            tests_dir.display()
+            "resvg corpus not found at {}; {}",
+            tests_dir.display(),
+            corpus::FETCH_HINT
         );
         return ExitCode::FAILURE;
     }

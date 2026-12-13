@@ -1,6 +1,9 @@
 # Spinext corpus check: the 45 failing entries
 
-Status: investigation, read-only (nothing tracked was changed). Date:
+Status: the evidence for the 39 approved exceptions in
+`spinext/crates/spinext-testkit/corpus-exceptions.txt` (groups S, H, K, C
+and L; commit 67be85a) and for the two converter fixes (groups D and B;
+commit 4e23d1d). The investigation itself changed nothing tracked. Date:
 2026-12-12. Subject: conformance check 12 against `spinext-cpu` on branch
 `spinext`, commit e4682f1. resvg/usvg 0.51.0, tiny-skia 0.12.0,
 tiny-skia-path 0.12.0, kurbo 0.13.1.
@@ -60,10 +63,13 @@ Recommendation, each detailed under "Options":
 
 ## Method
 
-All scratch code is in
-`/private/tmp/claude-501/s/906239294603/scratchpad/probe` (a cargo
-project depending on the worktree crates by path, with the worktree's
-`Cargo.lock`).
+The harness's sources are kept in `research/spinext-corpus-probe/`
+(`src/`, `Cargo.toml`, `runone.sh`; its outputs were not kept). It is a
+cargo project of its own, not a member of the repository's workspace,
+and depends on the Spinext crates by path; build it with
+`cargo build --release --manifest-path research/spinext-corpus-probe/Cargo.toml`
+and run its binaries from that directory. It was run against commit
+e4682f1; the crates have changed since, so a rerun may differ.
 
 - `list`: renders every manifest entry and prints the failures (the
   table below).

@@ -180,8 +180,8 @@ fn committed_exceptions_file_lists_the_approved_entries() {
     let e = Exceptions::load().expect("corpus-exceptions.txt parses");
     // Pinned so that adding or removing an exception fails this test and
     // is noticed: each change is Josh's decision (design/003-spinext.md,
-    // "When the run stops and asks"). The 39 were approved on 2026-12-12;
-    // research/spinext-corpus-failures.md has the evidence for each group.
+    // "When the run stops and asks"). The evidence for each group of
+    // entries is in research/spinext-corpus-failures.md.
     assert_eq!(e.paths().count(), 39);
     let text = std::fs::read_to_string(spinext_testkit::compare::exceptions_path()).unwrap();
     assert!(

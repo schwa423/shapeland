@@ -6,21 +6,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
-use spinext_core::{RasterId, SurfaceSize, limits, validate_frame, validate_path};
+use spinext_core::{RasterId, limits, validate_frame, validate_path};
+use spinext_testkit::corpus::FETCH_HINT;
+use spinext_testkit::goldens;
+use spinext_testkit::hash::Fnv1a64;
 use spinext_testkit::multiapp::{
     Config, FillRole, Granularity, Interaction, MultiApp, Phase, Recording, TextSource, WindowKind,
     noto_sans,
 };
 use spinext_testkit::scene::{self, FillId, SceneDesc};
 
+/// The goldens' pinned multi-app configuration
+/// ([`goldens::pinned_multiapp_config()`]), with glyphs from `text`.
 fn small(granularity: Granularity, text: TextSource) -> Config {
     Config {
-        size: SurfaceSize::new(640, 400),
-        windows: 3,
-        text_density: 0.6,
         text,
-        granularity,
-        seed: 11,
+        ..goldens::pinned_multiapp_config(granularity)
     }
 }
 
@@ -165,13 +166,13 @@ fn frames_are_valid_font() {
     let Some(font) = noto_sans() else {
         assert!(
             !spinext_testkit::conformance::corpus_required(),
-            "frames_are_valid_font: resvg corpus absent and {} is set; \
-             run spinext/scripts/fetch-corpus.sh",
-            spinext_testkit::conformance::REQUIRE_CORPUS_VAR
+            "frames_are_valid_font: resvg corpus absent and {} is set; {}",
+            spinext_testkit::conformance::REQUIRE_CORPUS_VAR,
+            FETCH_HINT
         );
         let _ = writeln!(
             std::io::stderr(),
-            "SKIPPED: frames_are_valid_font: resvg corpus absent; run spinext/scripts/fetch-corpus.sh to fetch it"
+            "SKIPPED: frames_are_valid_font: resvg corpus absent; {FETCH_HINT}"
         );
         return;
     };
@@ -250,9 +251,9 @@ fn default_scene_summary() {
         Some(font) => sources.push(("noto", TextSource::Font(font))),
         None => assert!(
             !spinext_testkit::conformance::corpus_required(),
-            "default_scene_summary: resvg corpus absent and {} is set; \
-             run spinext/scripts/fetch-corpus.sh",
-            spinext_testkit::conformance::REQUIRE_CORPUS_VAR
+            "default_scene_summary: resvg corpus absent and {} is set; {}",
+            spinext_testkit::conformance::REQUIRE_CORPUS_VAR,
+            FETCH_HINT
         ),
     }
     for (name, source) in sources {
@@ -275,9 +276,10 @@ fn default_scene_summary() {
     }
 }
 
-/// FNV-1a (64-bit) over everything written to it. Written here rather
-/// than taken from `std`, whose hashers are not guaranteed stable across
-/// Rust releases.
+/// A hash of a recording's keys, frames, damage and fills, with every
+/// float written as its bits. It is the test kit's FNV-1a ([`Fnv1a64`])
+/// rather than one of `std`'s hashers, which are not guaranteed stable
+/// across Rust releases.
 ///
 /// For the same reason the hashed scene must come only from arithmetic
 /// that IEEE 754 fixes: `+ - × ÷`, `sqrt`, `floor`, `ceil`, `round` and
@@ -285,23 +287,10 @@ fn default_scene_summary() {
 /// has a fast-math mode, so these give the same bits on x86_64 and
 /// aarch64. Functions `std` documents with unspecified precision, such as
 /// `sin` and `cos`, vary by platform and Rust version and must not feed it.
-struct Fnv1a(u64);
-
-impl std::fmt::Write for Fnv1a {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        for &b in s.as_bytes() {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        Ok(())
-    }
-}
-
-/// A hash of a recording's keys, frames, damage and fills, with every
-/// float written as its bits.
 fn content_hash(rec: &Recording) -> u64 {
     use spinext_core::PathCommand;
     use std::fmt::Write as _;
-    let mut h = Fnv1a(0xcbf2_9ce4_8422_2325);
+    let mut h = Fnv1a64::new();
     let p = |p: spinext_core::Point| format!("{:x},{:x}", p.x.to_bits(), p.y.to_bits());
     let kinds = std::iter::once(None).chain(rec.sequence.steps.iter().map(|s| Some(s.kind)));
     for ((scene, keys), kind) in rec.sequence.scenes().zip(&rec.keys).zip(kinds) {
@@ -350,7 +339,7 @@ fn content_hash(rec: &Recording) -> u64 {
             }
         }
     }
-    h.0
+    h.finish()
 }
 
 /// Pins the content of one small recording per granularity. When a change
@@ -365,7 +354,7 @@ fn scene_content_is_pinned() {
     ];
     assert_eq!(expected.map(|(g, _)| g), Granularity::ALL);
     for (g, want) in expected {
-        let got = content_hash(&record(small(g, TextSource::Synthetic)));
+        let got = content_hash(&record(goldens::pinned_multiapp_config(g)));
         assert_eq!(got, want, "{g:?}: {got:#018x}");
     }
 }

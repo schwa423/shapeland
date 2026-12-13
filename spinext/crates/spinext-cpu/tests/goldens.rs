@@ -13,8 +13,9 @@
 
 use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize};
 use spinext_cpu::CpuRenderer;
-use spinext_testkit::conformance::{Check, Report, assert_conforms};
+use spinext_testkit::conformance::{Check, KEPT_FAILURES, Report, assert_conforms};
 use spinext_testkit::goldens::{self, REGENERATE_VAR, Source};
+use spinext_testkit::multiapp::Granularity;
 
 /// Requires the goldens check to have run cases with no failures.
 #[track_caller]
@@ -81,9 +82,18 @@ impl Renderer for OneByteOff {
     }
 }
 
-/// The goldens of the multi-app scenes only: 640 pixels wide.
+/// The goldens of the multi-app scenes only.
 fn multiapp_only(name: &str) -> bool {
     Source::of(name) == Some(Source::MultiApp)
+}
+
+/// The surface width of the multi-app goldens. [`OneByteOff`] changes
+/// the frames of this width only, so the tests below rely on no fixture
+/// or worked example having it; their second halves check that.
+fn multiapp_width() -> u32 {
+    goldens::pinned_multiapp_config(Granularity::Glyph)
+        .size
+        .width
 }
 
 /// One changed byte at every tile size fails the comparison with the
@@ -92,7 +102,7 @@ fn multiapp_only(name: &str) -> bool {
 fn one_changed_byte_fails_the_golden() {
     let mut r = OneByteOff {
         inner: CpuRenderer::new(),
-        width: 640,
+        width: multiapp_width(),
         tiles: &TileSize::ALL,
     };
     let report = goldens::check_goldens_where(spinext_core::prepare, &mut r, &multiapp_only);
@@ -121,7 +131,7 @@ fn one_changed_byte_fails_the_golden() {
 fn one_changed_byte_at_one_tile_size_fails() {
     let mut r = OneByteOff {
         inner: CpuRenderer::new(),
-        width: 640,
+        width: multiapp_width(),
         tiles: &[TileSize::T16],
     };
     let report =
@@ -137,6 +147,56 @@ fn one_changed_byte_at_one_tile_size_fails() {
         [("R45", "multiapp/line"), ("R46", "multiapp/line at T16")],
         "{report}"
     );
+}
+
+/// Wraps `cpu` and fails every render.
+struct RenderFails(CpuRenderer);
+
+impl Renderer for RenderFails {
+    fn name(&self) -> &str {
+        "render fails"
+    }
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        self.0.rasterize(fill)
+    }
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.0.release(raster)
+    }
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.0.raster_value(raster)
+    }
+    fn render(&mut self, _: &Frame, _: TileSize, _: &mut Target) -> Result<(), Error> {
+        Err(Error::TooManyInstances { count: 0 })
+    }
+}
+
+/// A renderer whose every render fails gets one R7 failure per selected
+/// scene, and no other failure.
+#[test]
+fn a_failing_render_fails_each_scene() {
+    let mut r = RenderFails(CpuRenderer::new());
+    let report = goldens::check_goldens_where(spinext_core::prepare, &mut r, &|n| {
+        Source::of(n) != Some(Source::Corpus)
+    });
+    let builtin: Vec<String> = goldens::builtin_scenes()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    let summary = report.summary(Check::Goldens).expect("a summary");
+    assert_eq!(summary.cases, builtin.len(), "{report}");
+    assert_eq!(summary.failures, builtin.len(), "{report}");
+    let failures: Vec<(&str, &str)> = report
+        .failures_of(Check::Goldens)
+        .map(|f| (f.rule, f.case.as_str()))
+        .collect();
+    // The report keeps the first `KEPT_FAILURES` of a rule and counts the
+    // rest, as `summary.failures` did above.
+    let expected: Vec<(&str, &str)> = builtin
+        .iter()
+        .take(KEPT_FAILURES)
+        .map(|n| ("R7", n.as_str()))
+        .collect();
+    assert_eq!(failures, expected, "{report}");
 }
 
 /// Rewrites the golden files from `cpu`. Ignored; refuses to run unless

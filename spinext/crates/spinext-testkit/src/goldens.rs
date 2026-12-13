@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Goldens: `cpu`'s output, frozen, for later implementations to match
-//! byte for byte (design/003, S1).
+//! byte for byte (design/003).
 //!
 //! The golden scenes are those whose content is the same on every
 //! platform ([`Source`]): the frame fixtures, `SPEC.md`'s worked examples,
@@ -44,7 +44,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use spinext_core::{
@@ -53,23 +52,42 @@ use spinext_core::{
 
 use crate::PrepareFn;
 use crate::compare::dump_images;
-use crate::conformance::{Check, Recorder, Report, corpus_required};
+use crate::conformance::{Check, Recorder, Report, corpus_absent, corpus_required};
 use crate::corpus;
 use crate::fixtures::{self, examples};
 use crate::multiapp::{Config, Granularity, MultiApp, TextSource};
 use crate::scene::{self, FillId, SceneDesc};
 
+/// The name of [`REGENERATE_VAR`], as a literal for `concat!`.
+macro_rules! regenerate_var {
+    () => {
+        "SPINEXT_REGENERATE_GOLDENS"
+    };
+}
+
 /// The environment variable that [`regenerate`]'s callers require before
 /// rewriting the golden files: `SPINEXT_REGENERATE_GOLDENS`.
-pub const REGENERATE_VAR: &str = "SPINEXT_REGENERATE_GOLDENS";
+pub const REGENERATE_VAR: &str = regenerate_var!();
+
+/// The command that regenerates the goldens from `cpu`.
+pub const REGENERATE_COMMAND: &str = concat!(
+    regenerate_var!(),
+    "=1 cargo test -p spinext-cpu --test goldens -- --ignored"
+);
 
 /// True when [`REGENERATE_VAR`] is set to a non-empty value.
 pub fn regeneration_requested() -> bool {
     std::env::var_os(REGENERATE_VAR).is_some_and(|v| !v.is_empty())
 }
 
-/// The scenes whose renderings are stored as images, at most 20. One
-/// multi-app scene suffices: the three granularities render identically.
+/// The most scenes [`IMAGED`] may list. The hashes in `goldens.txt` are
+/// what is compared; the images are only for looking at a failure, so a
+/// few suffice and the repository stays small.
+pub const MAX_IMAGED: usize = 20;
+
+/// The scenes whose renderings are stored as images, at most
+/// [`MAX_IMAGED`]. One multi-app scene suffices: the three granularities
+/// render identically.
 pub const IMAGED: [&str; 18] = [
     "corpus/painting/fill-opacity/50percent.svg",
     "corpus/painting/fill-rule/evenodd.svg",
@@ -111,16 +129,7 @@ pub fn image_file_name(name: &str) -> String {
     format!("{}.png", name.replace('/', "_"))
 }
 
-/// FNV-1a, 64-bit, over `bytes`: the hash the multi-app generator's
-/// instance keys use, with its offset basis and prime.
-pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
+pub use crate::hash::fnv1a64;
 
 // ------------------------------------------------------------- the list
 
@@ -163,12 +172,14 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 /// The header written at the top of the golden list.
-const HEADER: &str = "\
-# Spinext goldens: cpu's whole-frame renderings (spinext-testkit src/goldens.rs).
-# name WxH fnv1a64-of-target-bytes
-# Regenerate with
-#   SPINEXT_REGENERATE_GOLDENS=1 cargo test -p spinext-cpu --test goldens -- --ignored
-";
+const HEADER: &str = concat!(
+    "# Spinext goldens: cpu's whole-frame renderings (spinext-testkit src/goldens.rs).\n",
+    "# name WxH fnv1a64-of-target-bytes\n",
+    "# Regenerate with\n",
+    "#   ",
+    regenerate_var!(),
+    "=1 cargo test -p spinext-cpu --test goldens -- --ignored\n",
+);
 
 /// The golden list's text for `goldens`, sorted by name.
 pub fn format_list(goldens: &[Golden]) -> String {
@@ -203,7 +214,7 @@ pub fn parse_list(text: &str) -> Result<Vec<Golden>, ParseError> {
             .split_once('x')
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .ok_or_else(|| err(format!("bad size {size:?}")))?;
-        if hash.len() != 16 {
+        if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(err(format!("hash {hash:?} is not 16 hex digits")));
         }
         let hash = u64::from_str_radix(hash, 16).map_err(|e| err(format!("hash {hash:?}: {e}")))?;
@@ -294,14 +305,6 @@ impl GoldenScene {
         match &self.content {
             Content::Prepared { frame, .. } => frame.size,
             Content::Scene(desc) => desc.frame.size,
-        }
-    }
-
-    /// The number of instances.
-    pub fn instances(&self) -> usize {
-        match &self.content {
-            Content::Prepared { frame, .. } => frame.instances.len(),
-            Content::Scene(desc) => desc.frame.instances.len(),
         }
     }
 }
@@ -426,10 +429,13 @@ pub fn corpus_entries() -> std::io::Result<Vec<String>> {
 /// Why a golden scene could not be rendered.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RenderError {
-    /// Preparation failed on a fill.
+    /// Preparation failed on a scene description's fill.
     Prepare(FillId, spinext_core::Error),
-    /// The renderer refused a fill.
-    Rasterize(usize, spinext_core::Error),
+    /// The renderer refused a scene description's fill.
+    RasterizeScene(FillId, spinext_core::Error),
+    /// The renderer refused a prepared fill, at this index of
+    /// [`Content::Prepared`]'s `fills`.
+    RasterizePrepared(usize, spinext_core::Error),
     /// The render failed.
     Render(TileSize, spinext_core::Error),
     /// The render changed the target's size.
@@ -440,7 +446,8 @@ impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Prepare(id, e) => write!(f, "preparing {id}: {e}"),
-            Self::Rasterize(i, e) => write!(f, "rasterizing fill {i}: {e}"),
+            Self::RasterizeScene(id, e) => write!(f, "rasterizing {id}: {e}"),
+            Self::RasterizePrepared(i, e) => write!(f, "rasterizing the fill at index {i}: {e}"),
             Self::Render(t, e) => write!(f, "rendering at {t:?}: {e}"),
             Self::TargetResized(t) => write!(f, "rendering at {t:?} resized the target"),
         }
@@ -464,6 +471,9 @@ impl Drop for Rasters<'_> {
 /// Prepares and rasterizes `scene`'s fills and renders it as a whole
 /// frame onto a (0, 0, 0, 0) target at tile sizes 4, 8 and 16, in that
 /// order. Releases every raster it made, also on error.
+///
+/// Public, with [`tile_disagreements`] and [`write_image`], for
+/// implementation crates debugging a goldens failure.
 pub fn render_scene(
     prepare: PrepareFn,
     r: &mut dyn Renderer,
@@ -476,19 +486,19 @@ pub fn render_scene(
                 let id = held
                     .r
                     .rasterize(fill)
-                    .map_err(|e| RenderError::Rasterize(i, e))?;
+                    .map_err(|e| RenderError::RasterizePrepared(i, e))?;
                 held.ids.push(id);
             }
             fixtures::with_rasters(frame, &held.ids)
         }
         Content::Scene(desc) => {
             let mut map: BTreeMap<FillId, RasterId> = BTreeMap::new();
-            for (i, (&id, fill)) in desc.fills.iter().enumerate() {
+            for (&id, fill) in &desc.fills {
                 let prepared = prepare(fill).map_err(|e| RenderError::Prepare(id, e))?;
                 let raster = held
                     .r
                     .rasterize(&prepared)
-                    .map_err(|e| RenderError::Rasterize(i, e))?;
+                    .map_err(|e| RenderError::RasterizeScene(id, e))?;
                 held.ids.push(raster);
                 map.insert(id, raster);
             }
@@ -527,7 +537,8 @@ pub struct TileDisagreement {
     pub first: Vec<(u32, u32, [u8; 4], [u8; 4])>,
 }
 
-/// The most differing pixels a [`TileDisagreement`] lists.
+/// The most differing pixels a [`TileDisagreement`] lists, for
+/// implementation crates reading one while debugging a goldens failure.
 pub const SHOWN_PIXELS: usize = 8;
 
 impl fmt::Display for TileDisagreement {
@@ -546,7 +557,8 @@ impl fmt::Display for TileDisagreement {
 
 /// Compares the renders at tile sizes 8 and 16 with the one at tile size
 /// 4 and returns every disagreement. With whole-frame damage R45 requires
-/// none.
+/// none. For implementation crates debugging a goldens failure, as
+/// [`render_scene`] is.
 pub fn tile_disagreements(renders: &[(TileSize, Target); 3]) -> Vec<TileDisagreement> {
     let (_, base) = &renders[0];
     let width = base.size().width as usize;
@@ -584,7 +596,8 @@ pub fn tile_disagreements(renders: &[(TileSize, Target); 3]) -> Vec<TileDisagree
 
 /// Writes the rendering `target` of scene `name` as
 /// `dir/<image_file_name(name)>`, through [`dump_images`]. Returns the
-/// path.
+/// path. For implementation crates debugging a goldens failure, as
+/// [`render_scene`] is.
 pub fn write_image(dir: &Path, name: &str, target: &Target) -> std::io::Result<PathBuf> {
     let safe = name.replace('/', "_");
     let written = dump_images(dir, &safe, target, target)?;
@@ -608,6 +621,13 @@ pub fn write_image(dir: &Path, name: &str, target: &Target) -> std::io::Result<P
 /// Compares `r`'s whole-frame rendering of every golden scene, at tile
 /// sizes 4, 8 and 16, with the stored goldens. See
 /// [`check_goldens_where`].
+///
+/// Without the corpus, and without
+/// [`REQUIRE_CORPUS_VAR`](crate::conformance::REQUIRE_CORPUS_VAR) set, a
+/// passing report covers only the builtin scenes ([`builtin_scenes`]):
+/// the corpus goldens are left out after a `SKIPPED:` line, and the
+/// report does not mark the check skipped. A caller that must know
+/// whether the corpus goldens were compared counts the report's cases.
 pub fn check_goldens(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
     check_goldens_where(prepare, r, &|_| true)
 }
@@ -682,25 +702,14 @@ pub fn check_goldens_where(
             }
         }
     } else if corpus_selected {
-        if corpus_required() {
-            rec.case();
-            rec.fail(
-                "R47",
-                "resvg corpus",
-                format!(
-                    "the corpus at {} ({} is set)",
-                    tests_dir.display(),
-                    crate::conformance::REQUIRE_CORPUS_VAR
-                ),
-                "absent; run spinext/scripts/fetch-corpus.sh to fetch it",
-            );
-        } else {
-            let _ = writeln!(
-                std::io::stderr(),
-                "SKIPPED: corpus goldens: resvg corpus absent; \
-                 run spinext/scripts/fetch-corpus.sh to fetch it"
-            );
-        }
+        // Not marked skipped: the builtin scenes were compared.
+        corpus_absent(
+            &mut rec,
+            "corpus goldens",
+            &tests_dir,
+            corpus_required(),
+            false,
+        );
     }
 
     for name in goldens.keys() {
@@ -811,8 +820,9 @@ pub fn regenerate(prepare: PrepareFn, r: &mut dyn Renderer) -> Result<Regenerate
     let tests_dir = corpus::corpus_tests_dir();
     if !tests_dir.is_dir() {
         return Err(format!(
-            "resvg corpus absent at {}; run spinext/scripts/fetch-corpus.sh",
-            tests_dir.display()
+            "resvg corpus absent at {}; {}",
+            tests_dir.display(),
+            corpus::FETCH_HINT
         ));
     }
     let entries = corpus_entries().map_err(|e| format!("corpus-manifest.txt: {e}"))?;
@@ -879,6 +889,10 @@ pub fn regenerate(prepare: PrepareFn, r: &mut dyn Renderer) -> Result<Regenerate
     let mut files = Vec::new();
     let dir = goldens_dir();
     std::fs::create_dir_all(&dir).map_err(|e| write_err(&dir, e))?;
+    // The list is written, the old images removed and the new ones
+    // written in turn, so an I/O error part way leaves the list and the
+    // images inconsistent; `imaged_scenes_have_goldens_and_images()` then
+    // fails until a rerun succeeds, and git restores the committed files.
     let list = list_path();
     std::fs::write(&list, format_list(&goldens)).map_err(|e| write_err(&list, e))?;
     files.push(list);

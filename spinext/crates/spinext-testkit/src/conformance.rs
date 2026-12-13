@@ -7,7 +7,9 @@
 //! ([`PrepareFn`]), a renderer (`&mut dyn Renderer`), or both. It returns
 //! a [`Report`]: the number of cases it ran and its failures, each naming
 //! the rule it tests, the case, and expected versus actual. A check never
-//! panics on a wrong answer. [`run_all`] runs every check;
+//! panics on a wrong answer. [`run_all`] runs the twelve conformance
+//! checks ([`Check::ALL`]), not the goldens check, which
+//! [`crate::goldens::check_goldens`] runs;
 //! [`assert_conforms`] panics with a readable summary if a report has
 //! failures, for implementation crates to call from their tests:
 //!
@@ -54,6 +56,7 @@ use spinext_core::{
 
 pub use accuracy::check_r36_accuracy;
 pub use corpus::check_corpus;
+pub(crate) use corpus::corpus_absent;
 pub use frames::{check_damage, check_frames, check_reuse, check_reuse_seeded};
 pub use preparation::check_preparation;
 pub use rasters::{
@@ -66,7 +69,9 @@ pub use crate::PrepareFn;
 pub use crate::rng::Rng;
 
 /// The checks: R47's ten, numbered as there, then the sequence check and
-/// the corpus check.
+/// the corpus check, which make the twelve conformance checks; then the
+/// goldens check, run by [`crate::goldens::check_goldens`] rather than
+/// [`run_all`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Check {
     /// 1. Preparation: fixtures bit for bit, worked examples, errors.
@@ -102,7 +107,9 @@ pub enum Check {
 }
 
 impl Check {
-    /// Every check, in R47's order, then 11 and 12.
+    /// The twelve conformance checks, in R47's order, then 11 and 12: the
+    /// checks [`run_all`] runs. Not the goldens check; see
+    /// [`crate::goldens::check_goldens`].
     pub const ALL: [Self; 12] = [
         Self::Preparation,
         Self::RasterValues,
@@ -261,7 +268,8 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs every check.
+/// Runs the twelve conformance checks of [`Check::ALL`]. The goldens
+/// check is run separately, by [`crate::goldens::check_goldens`].
 pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     let mut report = Report::default();
     report.merge(check_preparation(prepare));

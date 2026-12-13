@@ -22,7 +22,8 @@
 //! [`goldens`] holds `cpu`'s frozen whole-frame output and the check
 //! that compares an implementation with it.
 //!
-//! [`rng`] is the seeded random source every generator uses.
+//! [`rng`] is the seeded random source every generator uses, and
+//! [`hash`] the FNV-1a hash the goldens and the multi-app keys use.
 //!
 //! Implementation crates may depend on this crate only as a
 //! dev-dependency: it pulls in `usvg` and `resvg`, which are for tests and
@@ -35,6 +36,7 @@ pub mod exact_area;
 pub mod fixtures;
 pub mod generate;
 pub mod goldens;
+pub mod hash;
 pub mod multiapp;
 pub mod play;
 pub mod rng;

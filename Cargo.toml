@@ -4,6 +4,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "spinext/crates/*"]
+# A research harness with its own lockfile and target directory; see
+# research/spinext-corpus-failures.md.
+exclude = ["research/spinext-corpus-probe"]
 
 [workspace.package]
 version = "0.0.1"
@@ -52,6 +55,9 @@ kurbo = "0.13"
 
 # Spinext conformance suite (design/003): shared types and fixture files.
 spinext-core = { path = "spinext/crates/spinext-core", version = "0.0.1" }
+# Test oracles and the conformance suite: a dev-dependency only, never
+# published, so it carries no version.
+spinext-testkit = { path = "spinext/crates/spinext-testkit" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

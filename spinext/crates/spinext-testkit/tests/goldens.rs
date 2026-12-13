@@ -5,11 +5,13 @@
 //! comparison itself runs against `cpu` in `spinext-cpu`'s tests.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use spinext_core::SurfaceSize;
 use spinext_testkit::conformance::corpus_required;
 use spinext_testkit::corpus;
-use spinext_testkit::goldens::{self, Golden, IMAGED, Source};
+use spinext_testkit::goldens::{self, Golden, IMAGED, MAX_IMAGED, Source};
+use spinext_testkit::multiapp::Granularity;
 
 #[test]
 fn fnv1a64_matches_the_reference_vectors() {
@@ -39,8 +41,18 @@ fn every_golden_has_a_known_source_and_the_expected_counts() {
     }
     let fixtures = spinext_testkit::fixtures::frame_cases().len();
     assert_eq!(per_source.get(&Source::Fixture), Some(&fixtures));
-    assert_eq!(per_source.get(&Source::Example), Some(&8));
-    assert_eq!(per_source.get(&Source::MultiApp), Some(&3));
+    // One golden per worked example, or per fill rule of a raster example
+    // that has several; builtin_scenes() names them.
+    let examples = goldens::builtin_scenes()
+        .iter()
+        .filter(|s| Source::of(&s.name) == Some(Source::Example))
+        .count();
+    assert!(examples > 0);
+    assert_eq!(per_source.get(&Source::Example), Some(&examples));
+    assert_eq!(
+        per_source.get(&Source::MultiApp),
+        Some(&Granularity::ALL.len())
+    );
     let manifest = std::fs::read_to_string(corpus::manifest_path()).expect("manifest");
     let entries = corpus::manifest_entries(&manifest);
     assert_eq!(per_source.get(&Source::Corpus), Some(&entries.len()));
@@ -73,9 +85,17 @@ fn corpus_scenes_have_their_golden_sizes() {
     if !dir.is_dir() {
         assert!(
             !corpus_required(),
-            "resvg corpus absent; run spinext/scripts/fetch-corpus.sh"
+            "resvg corpus absent; {}",
+            corpus::FETCH_HINT
         );
-        eprintln!("SKIPPED: corpus golden sizes: resvg corpus absent");
+        // Written to the stderr handle directly, not with `eprintln!()`,
+        // so the test harness does not capture it and the skip is always
+        // visible.
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIPPED: corpus_scenes_have_their_golden_sizes: resvg corpus absent; {}",
+            corpus::FETCH_HINT
+        );
         return;
     }
     let list = goldens::load_list().expect("goldens.txt");
@@ -91,7 +111,7 @@ fn corpus_scenes_have_their_golden_sizes() {
 
 #[test]
 fn imaged_scenes_have_goldens_and_images() {
-    assert!(IMAGED.len() <= 20);
+    assert!(IMAGED.len() <= MAX_IMAGED);
     let list = goldens::load_list().expect("goldens.txt");
     let images = goldens::images_dir();
     let mut files: Vec<String> = std::fs::read_dir(&images)
@@ -137,6 +157,7 @@ fn parse_rejects_malformed_lines() {
         "a/b 2by3 00000000000000ff\n",
         "a/b 2x3 ff\n",
         "a/b 2x3 000000000000000g\n",
+        "a/b 2x3 +00000000000000f\n",
         "a/b  2x3 00000000000000ff\n",
         "a/b 2x3 00000000000000ff\na/b 2x3 00000000000000ff\n",
     ] {

@@ -24,15 +24,17 @@ fn tests_dir_or_skip(test: &str) -> Option<PathBuf> {
         Some(dir)
     } else if conformance::corpus_required() {
         panic!(
-            "{test}: resvg corpus absent and {} is set; run spinext/scripts/fetch-corpus.sh",
-            conformance::REQUIRE_CORPUS_VAR
+            "{test}: resvg corpus absent and {} is set; {}",
+            conformance::REQUIRE_CORPUS_VAR,
+            corpus::FETCH_HINT
         );
     } else {
-        // Written to the stderr handle directly, not with eprintln!, so the
+        // Written to the stderr handle directly, not with `eprintln!()`, so the
         // test harness does not capture it and the skip is always visible.
         let _ = writeln!(
             std::io::stderr(),
-            "SKIPPED: {test}: resvg corpus absent; run spinext/scripts/fetch-corpus.sh to fetch it"
+            "SKIPPED: {test}: resvg corpus absent; {}",
+            corpus::FETCH_HINT
         );
         None
     }

@@ -42,7 +42,13 @@ pub fn check_corpus(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Corpus);
     let dir = corpus::corpus_tests_dir();
     if !dir.is_dir() {
-        corpus_absent(&mut rec, &dir, super::corpus_required());
+        corpus_absent(
+            &mut rec,
+            CHECK_12_LABEL,
+            &dir,
+            super::corpus_required(),
+            true,
+        );
         return rec.finish();
     }
     let manifest = match std::fs::read_to_string(corpus::manifest_path()) {
@@ -106,9 +112,21 @@ fn unlisted_exceptions(rec: &mut Recorder, entries: &[&str], exceptions: &Except
     }
 }
 
-/// Records that the corpus is absent: a skip, or an R47 failure when the
-/// corpus is `required`.
-fn corpus_absent(rec: &mut Recorder, dir: &Path, required: bool) {
+/// The label check 12 gives its `SKIPPED:` line.
+const CHECK_12_LABEL: &str = "conformance check 12 (corpus)";
+
+/// Records that the corpus at `dir` is absent. When the corpus is
+/// `required`, one R47 failure. Otherwise prints a `SKIPPED:` line naming
+/// `label` and, if `record_skip`, marks the check skipped; a check that
+/// covers more than the corpus leaves `record_skip` unset and reports on
+/// the rest.
+pub(crate) fn corpus_absent(
+    rec: &mut Recorder,
+    label: &str,
+    dir: &Path,
+    required: bool,
+    record_skip: bool,
+) {
     if required {
         rec.case();
         rec.fail(
@@ -119,18 +137,20 @@ fn corpus_absent(rec: &mut Recorder, dir: &Path, required: bool) {
                 dir.display(),
                 super::REQUIRE_CORPUS_VAR
             ),
-            "absent; run spinext/scripts/fetch-corpus.sh to fetch it",
+            format!("absent; {}", corpus::FETCH_HINT),
         );
         return;
     }
-    // Written to the stderr handle directly, not with eprintln!, so a
+    // Written to the stderr handle directly, not with `eprintln!()`, so a
     // test harness does not capture it and the skip is always visible.
     let _ = writeln!(
         std::io::stderr(),
-        "SKIPPED: conformance check 12 (corpus): resvg corpus absent; \
-         run spinext/scripts/fetch-corpus.sh to fetch it"
+        "SKIPPED: {label}: resvg corpus absent; {}",
+        corpus::FETCH_HINT
     );
-    rec.skip();
+    if record_skip {
+        rec.skip();
+    }
 }
 
 /// Check 12 on one loaded manifest entry `rel`: prepares, rasterizes and
@@ -372,7 +392,7 @@ mod tests {
     fn corpus_required_fails_without_corpus() {
         let dir = Path::new("/nonexistent/resvg/tests");
         let mut rec = Recorder::new(Check::Corpus);
-        corpus_absent(&mut rec, dir, true);
+        corpus_absent(&mut rec, CHECK_12_LABEL, dir, true, true);
         let report = rec.finish();
         let summary = report.summary(Check::Corpus).expect("check ran");
         assert!(!summary.skipped);
@@ -381,10 +401,18 @@ mod tests {
         assert!(!report.is_ok());
 
         let mut rec = Recorder::new(Check::Corpus);
-        corpus_absent(&mut rec, dir, false);
+        corpus_absent(&mut rec, CHECK_12_LABEL, dir, false, true);
         let report = rec.finish();
         assert_eq!(report.skipped().collect::<Vec<_>>(), vec![Check::Corpus]);
         assert!(report.is_ok());
+
+        // Without `record_skip` the check is neither skipped nor failed.
+        let mut rec = Recorder::new(Check::Goldens);
+        corpus_absent(&mut rec, "corpus goldens", dir, false, false);
+        let report = rec.finish();
+        let summary = report.summary(Check::Goldens).expect("check ran");
+        assert!(!summary.skipped);
+        assert_eq!((summary.cases, summary.failures), (0, 0));
     }
 
     /// A comparison of 1000 pixels with `bad` bad ones.

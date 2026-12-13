@@ -42,6 +42,7 @@ pub use text::{CHARSET, FontError, TextSource};
 use text::{GLYPH_PHASES, GlyphSet, KAPPA, ellipse, layout, rect as rect_path, wrap};
 
 use crate::generate::{Sequence, Step, StepKind};
+use crate::hash::Fnv1a64;
 use crate::rng::Rng;
 use crate::scene::{
     FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, fill_bounds, intersect, map_points,
@@ -831,16 +832,14 @@ impl FillTable {
 
 // ---------------------------------------------------------------- keys
 
-/// An instance key from its parts, by FNV-1a over their bytes.
+/// An instance key from its parts, by FNV-1a over their little-endian
+/// bytes in turn.
 fn key(parts: &[u64]) -> InstanceKey {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h = Fnv1a64::new();
     for p in parts {
-        for b in p.to_le_bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
+        h.write(&p.to_le_bytes());
     }
-    InstanceKey(h)
+    InstanceKey(h.finish())
 }
 
 // An instance's key is hashed from a list of parts: one of the K_ prefixes
