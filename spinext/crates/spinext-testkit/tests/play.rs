@@ -341,3 +341,49 @@ fn retain_keeps_a_fill_across_frames_that_do_not_use_it() {
     assert_eq!(r.released.len(), r.made.len());
     assert!(r.held.is_empty());
 }
+
+/// A sequence whose steps add, remove, move and replace group clips
+/// holds each clip's raster as an instance's: made once per fill under
+/// [`Reuse::Retain`] (a clip moved by whole pixels keeps its raster),
+/// once per frame that uses it under [`Reuse::Rebuild`], held while a
+/// frame names it (the recorder validates every frame) and released
+/// once.
+#[test]
+fn clipped_sequences_hold_clip_rasters() {
+    let clips = generate::Options { clips: true };
+    let mut clip_only = 0;
+    let mut kinds = BTreeSet::new();
+    for seed in 0..12 {
+        let seq = generate::sequence_with(seed, SIZE, 30, clips);
+        kinds.extend(seq.steps.iter().map(|s| s.kind));
+        for s in seq.scenes() {
+            clip_only += s.frame.used_fills().len() - s.frame.instance_fills().len();
+        }
+        let distinct: BTreeSet<_> = seq.scenes().flat_map(|s| s.frame.used_fills()).collect();
+        for (reuse, made) in [
+            (Reuse::Retain, distinct.len()),
+            (Reuse::Rebuild, used_per_frame(&seq).iter().sum()),
+        ] {
+            let mut r = Recorder::default();
+            let targets = play(
+                &seq,
+                prepare_empty,
+                &mut r,
+                reuse,
+                DamageMode::Minimal,
+                TileSize::T8,
+            )
+            .unwrap_or_else(|e| panic!("seed {seed}, {reuse:?}: {e}"));
+            assert_eq!(targets.len(), seq.frame_count());
+            assert_eq!(r.made.len(), made, "seed {seed}, {reuse:?}");
+            let mut released = r.released.clone();
+            released.sort();
+            assert_eq!(released, r.made, "seed {seed}, {reuse:?}");
+            assert!(r.held.is_empty());
+        }
+    }
+    assert!(clip_only > 0, "no frame has a fill that only a clip names");
+    for kind in generate::StepKind::CLIPS {
+        assert!(kinds.contains(&kind), "no {kind} step");
+    }
+}

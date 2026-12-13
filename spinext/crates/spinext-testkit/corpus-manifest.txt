@@ -21,6 +21,17 @@ filters/filter/on-zero-sized-shape.svg
 masking/clipPath/circle-shorthand-with-stroke-box.svg
 masking/clipPath/circle-shorthand-with-view-box.svg
 masking/clipPath/circle-shorthand.svg
+masking/clipPath/clip-path-on-children-referencing-a-non-clipPath-element.svg
+masking/clipPath/clip-path-on-self-2.svg
+masking/clipPath/clip-path-on-self-referencing-a-non-clipPath-element.svg
+masking/clipPath/clip-path-on-self.svg
+masking/clipPath/clip-path-with-transform.svg
+masking/clipPath/clip-rule-from-parent-node.svg
+masking/clipPath/clip-rule=evenodd.svg
+masking/clipPath/clipPathUnits=objectBoundingBox.svg
+masking/clipPath/fill-has-no-effect.svg
+masking/clipPath/filter-has-no-effect.svg
+masking/clipPath/g-is-not-a-valid-child.svg
 masking/clipPath/image-is-not-a-valid-child.svg
 masking/clipPath/invalid-FuncIRI.svg
 masking/clipPath/invalid-clip-path-on-child.svg
@@ -30,11 +41,28 @@ masking/clipPath/invisible-child-1.svg
 masking/clipPath/invisible-child-2.svg
 masking/clipPath/line-is-not-a-valid-child.svg
 masking/clipPath/malformed-path-child.svg
+masking/clipPath/mask-has-no-effect.svg
+masking/clipPath/nested-clip-path.svg
+masking/clipPath/nested-on-content-far-above-the-canvas.svg
 masking/clipPath/no-children.svg
 masking/clipPath/none.svg
+masking/clipPath/on-a-horizontal-line.svg
+masking/clipPath/on-the-root-svg-with-size.svg
+masking/clipPath/on-the-root-svg-without-size.svg
+masking/clipPath/opacity-has-no-effect.svg
+masking/clipPath/recursive-indirect-on-self.svg
+masking/clipPath/recursive-on-self.svg
+masking/clipPath/recursive.svg
 masking/clipPath/reference-to-a-non-clipPath-element.svg
+masking/clipPath/self-recursive.svg
+masking/clipPath/simple-case.svg
+masking/clipPath/stroke-has-no-effect.svg
 masking/clipPath/switch-is-not-a-valid-child.svg
 masking/clipPath/symbol-via-use-is-not-a-valid-child.svg
+masking/clipPath/transform-on-clipPath.svg
+masking/clipPath/with-invalid-child-via-use.svg
+masking/clipPath/with-marker-on-clip.svg
+masking/clipPath/with-use-child.svg
 masking/mask/invalid-FuncIRI.svg
 masking/mask/invalid-child.svg
 masking/mask/invisible-child-1.svg
@@ -520,17 +548,18 @@ text/tspan/outside-the-text.svg
 #
 # category: in-scope out-of-scope
 # filters: 20 398
-# masking: 23 82
+# masking: 51 54
 # paint-servers: 20 152
 # painting: 161 163
 # shapes: 133 0
 # structure: 159 112
 # text: 1 397
-# total: 517 1304
+# total: 545 1276
 #
 # out-of-scope reason: count
 # blend-mode: 19
-# clip-path: 172
+# clip-path: 134
+# clip-path-not-exact: 10
 # filter: 390
 # gradient: 144
 # image: 47

@@ -293,7 +293,7 @@ pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     report.merge(check_reuse(renderer));
     report.merge(check_sequences(prepare, renderer));
     report.merge(check_corpus(prepare, renderer));
-    report.merge(check_clipped_frames(renderer));
+    report.merge(check_clipped_frames(prepare, renderer));
     report
 }
 

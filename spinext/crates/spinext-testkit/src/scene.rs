@@ -5,10 +5,11 @@
 //!
 //! A [`SceneDesc`] is a scene (R16) before any implementation has made
 //! rasters for it: its fills, each under a stable [`FillId`], and a
-//! [`FrameDesc`] whose instances name fills where a
-//! [`spinext_core::Frame`] names rasters. [`SceneDesc::to_frame`] makes
-//! the frame once the fills have been rasterized. [`from_corpus`] turns a
-//! [`CorpusScene`] into a scene description.
+//! [`FrameDesc`] whose instances and group clips name fills where a
+//! [`spinext_core::Frame`] names rasters ([`clip_of`], [`clip_fill`]).
+//! [`SceneDesc::to_frame`] makes the frame once the fills have been
+//! rasterized. [`from_corpus`] turns a [`CorpusScene`] into a scene
+//! description, its clips included.
 //!
 //! [`fill_bounds`] and [`instance_bounds`] (or [`bounds_at`], from cached
 //! fill bounds) give the conservative boxes that the sequence generator,
@@ -21,8 +22,8 @@ use std::sync::Arc;
 
 use kurbo::PathEl;
 use spinext_core::{
-    Color, Fill, Frame, Group, Instance, Path, PathCommand, Point, RasterId, Rect, SurfaceSize,
-    Transform,
+    Color, Fill, Frame, Group, GroupClip, Instance, Path, PathCommand, Point, RasterId, Rect,
+    SurfaceSize, Transform,
 };
 
 use crate::corpus::{self, CorpusScene};
@@ -83,9 +84,33 @@ pub struct FrameDesc {
     /// Instances in z-order, first is bottom-most.
     pub instances: Vec<InstanceDesc>,
     /// Groups 1..=G; group g is `groups[g - 1]`.
+    ///
+    /// A group clip here names a fill, not a raster: its `raster` field
+    /// holds the number of the fill, `RasterId(fill.0)`. [`clip_of`]
+    /// makes such a clip and [`clip_fill`] reads it. [`FrameDesc::to_frame`]
+    /// replaces it with the fill's raster and [`FrameDesc::used_fills`]
+    /// lists it. The field keeps the core [`Group`] type so that code
+    /// building frames without clips is unchanged.
     pub groups: Vec<Group>,
     /// Damage rectangles in surface coordinates (R43).
     pub damage: Vec<Rect>,
+}
+
+/// The fill a group clip names in a scene description ([`FrameDesc::groups`]):
+/// the clip's `raster` holds the fill's number. `None` for a group without
+/// a clip.
+pub fn clip_fill(group: &Group) -> Option<FillId> {
+    group.clip.map(|c| FillId(c.raster.0))
+}
+
+/// The clip of a scene description that names `fill` at offset (dx, dy)
+/// ([`FrameDesc::groups`]).
+pub fn clip_of(fill: FillId, dx: i32, dy: i32) -> GroupClip {
+    GroupClip {
+        raster: RasterId(fill.0),
+        dx,
+        dy,
+    }
 }
 
 impl FrameDesc {
@@ -101,8 +126,10 @@ impl FrameDesc {
         }
     }
 
-    /// The frame with each fill replaced by its raster from `rasters`.
-    /// Fails with the first fill id, in z-order, that `rasters` lacks.
+    /// The frame with each fill, of an instance or of a group clip,
+    /// replaced by its raster from `rasters`. Fails with the first fill id
+    /// that `rasters` lacks: instances first, in z-order, then clips, in
+    /// group order.
     pub fn to_frame(&self, rasters: &BTreeMap<FillId, RasterId>) -> Result<Frame, FillId> {
         let instances = self
             .instances
@@ -114,17 +141,32 @@ impl FrameDesc {
                     .ok_or(inst.fill)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut groups = self.groups.clone();
+        for g in &mut groups {
+            if let Some(clip) = &mut g.clip {
+                let fill = FillId(clip.raster.0);
+                clip.raster = *rasters.get(&fill).ok_or(fill)?;
+            }
+        }
         Ok(Frame {
             size: self.size,
             background: self.background,
             instances,
-            groups: self.groups.clone(),
+            groups,
             damage: self.damage.clone(),
         })
     }
 
-    /// The fills the instances name, without repeats.
+    /// The fills the instances and the group clips name, without repeats.
     pub fn used_fills(&self) -> BTreeSet<FillId> {
+        let mut used: BTreeSet<FillId> = self.instance_fills();
+        used.extend(self.groups.iter().filter_map(clip_fill));
+        used
+    }
+
+    /// The fills the instances name, without repeats; group clips are
+    /// left out.
+    pub fn instance_fills(&self) -> BTreeSet<FillId> {
         self.instances.iter().map(|inst| inst.fill).collect()
     }
 
@@ -155,8 +197,8 @@ pub struct SceneDesc {
 }
 
 impl SceneDesc {
-    /// The frame with each fill replaced by its raster from `rasters`;
-    /// see [`FrameDesc::to_frame`].
+    /// The frame with each fill, of an instance or of a group clip,
+    /// replaced by its raster from `rasters`; see [`FrameDesc::to_frame`].
     pub fn to_frame(&self, rasters: &BTreeMap<FillId, RasterId>) -> Result<Frame, FillId> {
         self.frame.to_frame(rasters)
     }
@@ -335,38 +377,85 @@ pub fn path_from_bezpath(path: &kurbo::BezPath) -> Path {
 /// is the frame's root; every nested group becomes a frame group with the
 /// same parent and its opacity converted the same way. The background is
 /// (0, 0, 0, 0) and the damage is the whole surface.
+///
+/// A group's clips ([`corpus::SvgGroup::clips`]) become group clips
+/// (R13): each clip outline is a fill, as the instances' are, under the
+/// next id when the group is reached, placed at offset (0, 0). The frame
+/// group made for a nested group takes its first clip along with its
+/// opacity; each further clip, and each clip of the root, is a group of
+/// opacity 255 with that clip around the contents. Without clips the
+/// result is as before clips were mapped.
 pub fn from_corpus(scene: &CorpusScene) -> SceneDesc {
     let size = SurfaceSize::new(scene.width, scene.height);
     let mut desc = SceneDesc {
         fills: BTreeMap::new(),
         frame: FrameDesc::new(size, Color::TRANSPARENT),
     };
-    add_corpus_group(&scene.root, 0, &mut desc);
+    let inner = add_clip_groups(&scene.root.clips, 0, &mut desc);
+    add_corpus_group(&scene.root, inner, &mut desc);
     desc
+}
+
+/// The fill of a corpus outline: the outline with the identity
+/// transform, under the next fill id, which is returned.
+fn add_corpus_fill(
+    path: &kurbo::BezPath,
+    rule: spinext_core::FillRule,
+    desc: &mut SceneDesc,
+) -> FillId {
+    let id = FillId(desc.fills.len() as u32);
+    desc.fills.insert(
+        id,
+        Arc::new(Fill {
+            path: path_from_bezpath(path),
+            rule,
+            transform: Transform::IDENTITY,
+        }),
+    );
+    id
+}
+
+/// A group clip at offset (0, 0) of a new fill of `clip`.
+fn add_corpus_clip(clip: &corpus::SvgClip, desc: &mut SceneDesc) -> GroupClip {
+    clip_of(add_corpus_fill(&clip.path, clip.rule, desc), 0, 0)
+}
+
+/// Adds, under group `parent`, a chain of groups of opacity 255, one per
+/// clip of `clips` in order, each inside the one before. Returns the
+/// innermost group's number, or `parent` when `clips` is empty.
+fn add_clip_groups(clips: &[corpus::SvgClip], parent: u32, desc: &mut SceneDesc) -> u32 {
+    let mut inner = parent;
+    for clip in clips {
+        let clip = add_corpus_clip(clip, desc);
+        desc.frame.groups.push(Group {
+            parent: inner,
+            opacity: 255,
+            clip: Some(clip),
+        });
+        inner = desc.frame.groups.len() as u32;
+    }
+    inner
 }
 
 fn add_corpus_group(group: &corpus::SvgGroup, number: u32, desc: &mut SceneDesc) {
     for item in &group.children {
         match item {
             corpus::Item::Group(child) => {
+                let (first, rest) = match child.clips.split_first() {
+                    Some((first, rest)) => (Some(add_corpus_clip(first, desc)), rest),
+                    None => (None, &[][..]),
+                };
                 desc.frame.groups.push(Group {
                     parent: number,
                     opacity: opacity_byte(child.opacity),
-                    clip: None,
+                    clip: first,
                 });
                 let child_number = desc.frame.groups.len() as u32;
-                add_corpus_group(child, child_number, desc);
+                let inner = add_clip_groups(rest, child_number, desc);
+                add_corpus_group(child, inner, desc);
             }
             corpus::Item::Fill(fill) => {
-                let id = FillId(desc.fills.len() as u32);
-                desc.fills.insert(
-                    id,
-                    Arc::new(Fill {
-                        path: path_from_bezpath(&fill.path),
-                        rule: fill.rule,
-                        transform: Transform::IDENTITY,
-                    }),
-                );
+                let id = add_corpus_fill(&fill.path, fill.rule, desc);
                 desc.frame.instances.push(InstanceDesc {
                     fill: id,
                     dx: 0,
@@ -458,6 +547,73 @@ mod tests {
         assert_eq!((f.instances[1].dx, f.instances[1].dy), (1, 2));
         assert_eq!(f.instances[1].opacity, 9);
         assert_eq!(frame.used_fills().len(), 2);
+    }
+
+    #[test]
+    fn to_frame_maps_clip_fills_and_used_fills_lists_them() {
+        let size = SurfaceSize::new(4, 4);
+        let mut frame = FrameDesc::new(size, Color::WHITE);
+        frame.groups = vec![
+            Group {
+                parent: 0,
+                opacity: 200,
+                clip: Some(clip_of(FillId(9), -2, 3)),
+            },
+            Group {
+                parent: 1,
+                opacity: 255,
+                clip: None,
+            },
+            Group {
+                parent: 2,
+                opacity: 255,
+                clip: Some(clip_of(FillId(3), 0, 0)),
+            },
+        ];
+        frame.instances.push(InstanceDesc {
+            fill: FillId(3),
+            dx: 0,
+            dy: 0,
+            color: Color::WHITE,
+            opacity: 255,
+            clip: Rect::of_surface(size),
+            group: 3,
+        });
+        assert_eq!(clip_fill(&frame.groups[0]), Some(FillId(9)));
+        assert_eq!(clip_fill(&frame.groups[1]), None);
+        assert_eq!(frame.used_fills(), BTreeSet::from([FillId(3), FillId(9)]));
+        assert_eq!(frame.instance_fills(), BTreeSet::from([FillId(3)]));
+
+        // Instances are mapped first, then clips in group order.
+        let mut map = BTreeMap::new();
+        assert_eq!(frame.to_frame(&map), Err(FillId(3)));
+        map.insert(FillId(3), RasterId(30));
+        assert_eq!(frame.to_frame(&map), Err(FillId(9)));
+        map.insert(FillId(9), RasterId(90));
+        let f = frame.to_frame(&map).unwrap();
+        assert_eq!(
+            f.groups[0].clip,
+            Some(GroupClip {
+                raster: RasterId(90),
+                dx: -2,
+                dy: 3,
+            })
+        );
+        assert_eq!(f.groups[1].clip, None);
+        assert_eq!(
+            f.groups[2].clip,
+            Some(GroupClip {
+                raster: RasterId(30),
+                dx: 0,
+                dy: 0,
+            })
+        );
+        assert_eq!(
+            (f.groups[0].parent, f.groups[0].opacity),
+            (0, 200),
+            "only the clip's raster changes"
+        );
+        assert_eq!(f.instances[0].raster, RasterId(30));
     }
 
     #[test]

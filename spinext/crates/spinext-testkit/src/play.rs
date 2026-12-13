@@ -7,6 +7,15 @@
 //! from frame to frame, with rasters retained or rebuilt ([`Reuse`]) and
 //! with each step's damage or the whole surface ([`DamageMode`]), and
 //! returns the target after each frame.
+//!
+//! A fill is held for the frames that use it as an instance's fill or as
+//! a group clip's ([`FrameDesc::used_fills`]), so sequences whose steps
+//! add, remove, move or replace group clips ([`StepKind::CLIPS`]) play as
+//! the others do: a clip moved by whole pixels keeps its raster, and a
+//! clip given a new fill releases the old raster after its last frame.
+//!
+//! [`FrameDesc::used_fills`]: crate::scene::FrameDesc::used_fills
+//! [`StepKind::CLIPS`]: crate::generate::StepKind::CLIPS
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,7 +31,8 @@ use crate::scene::FillId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reuse {
     /// One raster per fill id, made in the first frame that uses the fill
-    /// and released after the last frame that uses it.
+    /// (in an instance or a group clip) and released after the last frame
+    /// that uses it.
     Retain,
     /// Every fill a frame uses is rasterized for that frame and released
     /// after it is rendered.
@@ -75,7 +85,7 @@ pub enum PlayError {
         /// The error.
         error: Error,
     },
-    /// An instance names a fill the scene does not hold.
+    /// An instance or a group clip names a fill the scene does not hold.
     MissingFill {
         /// The frame.
         frame: usize,
@@ -108,7 +118,7 @@ impl fmt::Display for PlayError {
             Self::MissingFill { frame, fill } => {
                 write!(
                     f,
-                    "frame {frame}: an instance names {fill}, which the scene lacks"
+                    "frame {frame}: an instance or group clip names {fill}, which the scene lacks"
                 )
             }
             Self::FillChanged { frame, fill } => {

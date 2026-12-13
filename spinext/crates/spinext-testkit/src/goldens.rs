@@ -95,7 +95,7 @@ pub const MAX_IMAGED: usize = 20;
 /// The scenes whose renderings are stored as images, at most
 /// [`MAX_IMAGED`]. One multi-app scene suffices: the three granularities
 /// render identically.
-pub const IMAGED: [&str; 18] = [
+pub const IMAGED: [&str; 19] = [
     "corpus/painting/fill-opacity/50percent.svg",
     "corpus/painting/fill-rule/evenodd.svg",
     "corpus/painting/opacity/group-opacity.svg",
@@ -109,6 +109,7 @@ pub const IMAGED: [&str; 18] = [
     "corpus/structure/style/important.svg",
     "corpus/structure/transform/rotate.svg",
     "example/9.2",
+    "example/clipped-windows",
     "fixture/alpha-extremes-0",
     "fixture/depth-32",
     "fixture/overhang-0",
@@ -398,6 +399,164 @@ pub fn builtin_scenes() -> Vec<GoldenScene> {
                 fills: ex.rasters,
                 frame: ex.frame,
             },
+        });
+    }
+    // Hand-built clipped scenes, with literal path commands only (lines and
+    // cubics, coordinates combined by addition alone), so that their
+    // content is the same on every platform. Named under `example/`, the
+    // prefix of the built-in scenes that are not fixtures, corpus entries
+    // or multi-app scenes.
+    {
+        use crate::scene::{FrameDesc, InstanceDesc, clip_of};
+        use spinext_core::{Fill, FillRule, Group, Path, Point, Transform};
+        use std::sync::Arc;
+
+        fn fill(path: Path, rule: FillRule) -> Arc<Fill> {
+            Arc::new(Fill {
+                path,
+                rule,
+                transform: Transform::IDENTITY,
+            })
+        }
+        fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
+            let mut p = Path::new();
+            p.move_to(x0, y0)
+                .line_to(x1, y0)
+                .line_to(x1, y1)
+                .line_to(x0, y1)
+                .close();
+            p
+        }
+        // A rectangle with corners of radius r, each a cubic whose control
+        // points lie k from the corner (k = r·(1 − 0.5523) to four places,
+        // written out).
+        fn rounded(x0: f64, y0: f64, x1: f64, y1: f64, r: f64, k: f64) -> Path {
+            let mut p = Path::new();
+            p.move_to(x0 + r, y0)
+                .line_to(x1 - r, y0)
+                .cubic_to(
+                    Point::new(x1 - k, y0),
+                    Point::new(x1, y0 + k),
+                    Point::new(x1, y0 + r),
+                )
+                .line_to(x1, y1 - r)
+                .cubic_to(
+                    Point::new(x1, y1 - k),
+                    Point::new(x1 - k, y1),
+                    Point::new(x1 - r, y1),
+                )
+                .line_to(x0 + r, y1)
+                .cubic_to(
+                    Point::new(x0 + k, y1),
+                    Point::new(x0, y1 - k),
+                    Point::new(x0, y1 - r),
+                )
+                .line_to(x0, y0 + r)
+                .cubic_to(
+                    Point::new(x0, y0 + k),
+                    Point::new(x0 + k, y0),
+                    Point::new(x0 + r, y0),
+                )
+                .close();
+            p
+        }
+
+        let size = SurfaceSize::new(48, 40);
+        let all = Rect::of_surface(size);
+        let mut desc = SceneDesc {
+            fills: BTreeMap::new(),
+            frame: FrameDesc::new(size, Color::new(220, 220, 220, 255)),
+        };
+        let mut blob = Path::new();
+        blob.move_to(14.0, 9.25)
+            .cubic_to(
+                Point::new(24.5, 2.0),
+                Point::new(41.75, 6.5),
+                Point::new(39.0, 18.0),
+            )
+            .cubic_to(
+                Point::new(36.25, 29.5),
+                Point::new(16.0, 31.75),
+                Point::new(9.5, 22.0),
+            )
+            .close();
+        let mut triangle = Path::new();
+        triangle
+            .move_to(-3.25, 37.5)
+            .line_to(25.5, 1.75)
+            .line_to(44.125, 41.0)
+            .close();
+        for (id, f) in [
+            // 0: a background that extends past every clip.
+            fill(rect(-2.0, -2.0, 50.0, 42.0), FillRule::NonZero),
+            // 1: the window clip, a rounded rectangle with straight edges
+            // on whole pixels.
+            fill(
+                rounded(4.0, 4.0, 36.0, 32.0, 6.0, 2.6863),
+                FillRule::NonZero,
+            ),
+            // 2: content with slanted edges across the window's edges.
+            fill(triangle, FillRule::NonZero),
+            // 3: a curved shape across the window's top and right edges.
+            fill(blob, FillRule::EvenOdd),
+            // 4: the nested clip, across the window's bottom-right corner.
+            fill(
+                rounded(18.0, 16.0, 42.0, 37.0, 4.0, 1.7909),
+                FillRule::NonZero,
+            ),
+            // 5: the clip of the group on top, with edges at fractions of
+            // a pixel.
+            fill(rect(10.5, 14.75, 30.25, 36.5), FillRule::NonZero),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            desc.fills.insert(FillId(id as u32), f);
+        }
+        let inst = |fill: u32, dx: i32, dy: i32, color: Color, group: u32| InstanceDesc {
+            fill: FillId(fill),
+            dx,
+            dy,
+            color,
+            opacity: 255,
+            clip: all,
+            group,
+        };
+        desc.frame.groups = vec![
+            // 1: the window, opaque, clipped by fill 1.
+            Group {
+                parent: 0,
+                opacity: 255,
+                clip: Some(clip_of(FillId(1), 0, 0)),
+            },
+            // 2: a translucent group in the window, clipped by fill 4
+            // moved by whole pixels.
+            Group {
+                parent: 1,
+                opacity: 200,
+                clip: Some(clip_of(FillId(4), 1, -1)),
+            },
+            // 3: a translucent group on top, clipped by fill 5.
+            Group {
+                parent: 0,
+                opacity: 160,
+                clip: Some(clip_of(FillId(5), 0, 0)),
+            },
+        ];
+        desc.frame.instances = vec![
+            inst(2, 0, 0, Color::new(40, 40, 40, 255), 0),
+            inst(0, 0, 0, Color::new(30, 60, 150, 255), 1),
+            inst(2, 2, 1, Color::new(0, 90, 0, 140), 1),
+            inst(3, 0, 0, Color::new(120, 30, 0, 170), 1),
+            inst(0, 0, 0, Color::new(200, 160, 0, 255), 2),
+            inst(3, -6, 9, Color::new(0, 40, 80, 128), 2),
+            inst(2, -1, 0, Color::new(90, 0, 90, 100), 1),
+            inst(0, 0, 0, Color::new(10, 120, 110, 200), 3),
+            inst(3, 2, 2, Color::new(128, 0, 0, 128), 3),
+        ];
+        out.push(GoldenScene {
+            name: format!("{}clipped-windows", Source::Example.prefix()),
+            content: Content::Scene(desc),
         });
     }
     for g in Granularity::ALL {

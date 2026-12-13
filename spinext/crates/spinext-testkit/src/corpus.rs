@@ -12,6 +12,12 @@
 //! The corpus itself is fetched by `spinext/scripts/fetch-corpus.sh` into
 //! the gitignored `spinext/corpus/resvg`; see [`corpus_tests_dir`].
 //!
+//! A `clip-path` maps to a group clip (R13, R48) only where the mapping
+//! is exact ([`ClipPaths::Map`]), and only for the files under resvg's
+//! `masking/clipPath/` directory ([`clip_paths_for`]): a file's place in
+//! the corpus decides, not its content. Everywhere else a `clip-path`
+//! stays [`Unsupported::ClipPath`].
+//!
 //! A stroked entry is a source of fill outlines for the renderer: the
 //! converter is fixed where it produces a wrong shape, not extended to
 //! match resvg's or SVG's stroking rules, and an entry that fails for
@@ -56,13 +62,29 @@ impl CorpusScene {
 }
 
 /// A group of items composited together, then onto its parent with
-/// [`SvgGroup::opacity`].
+/// [`SvgGroup::opacity`], shown only where its clips cover.
 #[derive(Clone, Debug, Default)]
 pub struct SvgGroup {
     /// Opacity in [0, 1] applied to the group as a whole.
     pub opacity: f32,
+    /// The group's clips, outermost first: its own `clip-path`, then the
+    /// `clip-path` of that `clipPath` element, and so on. Empty without a
+    /// `clip-path`. Each multiplies the group's coverage.
+    pub clips: Vec<SvgClip>,
     /// Contents in paint order, back to front.
     pub children: Vec<Item>,
+}
+
+/// One clip of an [`SvgGroup`]: the content of a `clipPath` element as
+/// one outline with one fill rule, whose coverage at every pixel is that
+/// of the union of the element's shapes.
+#[derive(Clone, Debug)]
+pub struct SvgClip {
+    /// The outline in surface pixels, with the `clipPath`'s transforms
+    /// and the clipped group's applied.
+    pub path: BezPath,
+    /// The `clip-rule`.
+    pub rule: FillRule,
 }
 
 impl SvgGroup {
@@ -115,8 +137,12 @@ pub enum Unsupported {
     Text,
     /// A mask on a group.
     Mask,
-    /// A clip path on a group.
+    /// A clip path on a group, outside the files whose clip paths are
+    /// mapped ([`clip_paths_for`]).
     ClipPath,
+    /// A clip path that does not map exactly to group clips
+    /// ([`ClipPaths::Map`]); holds what is not exact.
+    ClipPathNotExact(String),
     /// A filter on a group.
     Filter,
     /// A blend mode other than normal; holds the mode's name.
@@ -140,6 +166,7 @@ impl Unsupported {
             Self::Text => "text",
             Self::Mask => "mask",
             Self::ClipPath => "clip-path",
+            Self::ClipPathNotExact(_) => "clip-path-not-exact",
             Self::Filter => "filter",
             Self::BlendMode(_) => "blend-mode",
             Self::Isolation => "isolation",
@@ -154,6 +181,7 @@ impl fmt::Display for Unsupported {
         match self {
             Self::Unreadable(why) => write!(f, "unreadable: {why}"),
             Self::BlendMode(mode) => write!(f, "blend-mode: {mode}"),
+            Self::ClipPathNotExact(why) => write!(f, "clip-path-not-exact: {why}"),
             other => f.write_str(other.kind()),
         }
     }
@@ -161,19 +189,66 @@ impl fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-/// Loads the SVG file at `path`. Relative references in it resolve
-/// against its directory.
-pub fn load_svg(path: &Path) -> Result<CorpusScene, Unsupported> {
-    let text = read_svg(path)?;
-    load_svg_str(&text, path.parent())
+/// What the loader does with a `clip-path` on a group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClipPaths {
+    /// Every `clip-path` is [`Unsupported::ClipPath`].
+    #[default]
+    Refuse,
+    /// A `clip-path` becomes the group's [`SvgGroup::clips`] where that is
+    /// exact: the `clipPath`'s visible shapes, after usvg's resolution
+    /// (units, transforms, `use`), with its transforms and the group's
+    /// applied, are one path, or several with one `clip-rule` whose
+    /// conservative pixel boxes are pairwise disjoint, so that one raster
+    /// of them all has at every pixel the coverage of the one shape there.
+    /// A `clip-path` on the `clipPath` element adds a clip after it. A
+    /// `clip-path` on a shape inside a `clipPath`, shapes that may share a
+    /// pixel, or shapes with different `clip-rule`s are
+    /// [`Unsupported::ClipPathNotExact`].
+    Map,
 }
 
-/// Loads an SVG document from a string. Relative references in it
-/// resolve against `resources_dir`, if given.
+/// The directory, relative to the corpus tests directory, whose files
+/// load with [`ClipPaths::Map`].
+pub const CLIP_PATH_DIR: [&str; 2] = ["masking", "clipPath"];
+
+/// [`ClipPaths::Map`] for a file directly in resvg's `masking/clipPath/`
+/// directory ([`CLIP_PATH_DIR`]), [`ClipPaths::Refuse`] for any other.
+/// Only the path decides, never the file's content.
+pub fn clip_paths_for(path: &Path) -> ClipPaths {
+    let mut dirs = path.components().rev().skip(1).map(|c| c.as_os_str());
+    let parent = dirs.next();
+    let grandparent = dirs.next();
+    if parent == Some(CLIP_PATH_DIR[1].as_ref()) && grandparent == Some(CLIP_PATH_DIR[0].as_ref()) {
+        ClipPaths::Map
+    } else {
+        ClipPaths::Refuse
+    }
+}
+
+/// Loads the SVG file at `path`, with its `clip-path`s as
+/// [`clip_paths_for`] gives. Relative references in it resolve against
+/// its directory.
+pub fn load_svg(path: &Path) -> Result<CorpusScene, Unsupported> {
+    let text = read_svg(path)?;
+    load_svg_str_with(&text, path.parent(), clip_paths_for(path))
+}
+
+/// Loads an SVG document from a string, refusing every `clip-path`.
+/// Relative references in it resolve against `resources_dir`, if given.
 pub fn load_svg_str(text: &str, resources_dir: Option<&Path>) -> Result<CorpusScene, Unsupported> {
+    load_svg_str_with(text, resources_dir, ClipPaths::Refuse)
+}
+
+/// [`load_svg_str`] with `clip_paths` deciding what a `clip-path` does.
+pub fn load_svg_str_with(
+    text: &str,
+    resources_dir: Option<&Path>,
+    clip_paths: ClipPaths,
+) -> Result<CorpusScene, Unsupported> {
     let tree = parse(text, resources_dir)?;
     let size = tree.size().to_int_size();
-    let root = convert_group(tree.root(), Affine::IDENTITY)?;
+    let root = convert_group(tree.root(), Affine::IDENTITY, clip_paths)?;
     // usvg drops `text` elements when built without its text feature, so
     // they are found in the XML instead, after everything else.
     if has_text_element(text)? {
@@ -265,10 +340,17 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
 /// Transforms are composed down the tree, as resvg does when it renders,
 /// rather than read from `Path::abs_transform()`: usvg leaves that at the
 /// identity on paths it synthesizes, such as the root background.
-fn convert_group(group: &usvg::Group, parent: Affine) -> Result<SvgGroup, Unsupported> {
-    if group.clip_path().is_some() {
-        return Err(Unsupported::ClipPath);
-    }
+fn convert_group(
+    group: &usvg::Group,
+    parent: Affine,
+    clip_paths: ClipPaths,
+) -> Result<SvgGroup, Unsupported> {
+    let transform = parent * to_affine(group.transform());
+    let clips = match (group.clip_path(), clip_paths) {
+        (None, _) => Vec::new(),
+        (Some(_), ClipPaths::Refuse) => return Err(Unsupported::ClipPath),
+        (Some(clip), ClipPaths::Map) => convert_clip_path(clip, transform)?,
+    };
     if group.mask().is_some() {
         return Err(Unsupported::Mask);
     }
@@ -281,12 +363,11 @@ fn convert_group(group: &usvg::Group, parent: Affine) -> Result<SvgGroup, Unsupp
     if group.isolate() {
         return Err(Unsupported::Isolation);
     }
-    let transform = parent * to_affine(group.transform());
     let mut children = Vec::new();
     for node in group.children() {
         match node {
             usvg::Node::Group(child) => {
-                children.push(Item::Group(convert_group(child, transform)?));
+                children.push(Item::Group(convert_group(child, transform, clip_paths)?));
             }
             usvg::Node::Path(path) => convert_path(path, transform, &mut children)?,
             usvg::Node::Image(_) => return Err(Unsupported::Image),
@@ -295,8 +376,131 @@ fn convert_group(group: &usvg::Group, parent: Affine) -> Result<SvgGroup, Unsupp
     }
     Ok(SvgGroup {
         opacity: group.opacity().get(),
+        clips,
         children,
     })
+}
+
+/// The deepest chain of `clipPath` elements, each clipped by the next,
+/// that [`convert_clip_path`] follows. Each becomes a nested group, and
+/// R7 allows 32.
+const MAX_CLIP_CHAIN: usize = 8;
+
+/// The clips of a group clipped by `clip`, whose content maps to the
+/// surface by `transform`: `clip` itself, then those of the `clip-path` on
+/// its `clipPath` element, which resvg applies in the same user space.
+fn convert_clip_path(
+    clip: &usvg::ClipPath,
+    transform: Affine,
+) -> Result<Vec<SvgClip>, Unsupported> {
+    let mut out = Vec::new();
+    let mut next = Some(clip);
+    while let Some(clip) = next {
+        if out.len() == MAX_CLIP_CHAIN {
+            return Err(Unsupported::ClipPathNotExact(format!(
+                "a chain of more than {MAX_CLIP_CHAIN} clipPath elements"
+            )));
+        }
+        out.push(clip_shape(
+            clip.root(),
+            transform * to_affine(clip.transform()),
+        )?);
+        next = clip.clip_path();
+    }
+    Ok(out)
+}
+
+/// The content of a `clipPath` as one [`SvgClip`]; see [`ClipPaths::Map`].
+fn clip_shape(root: &usvg::Group, transform: Affine) -> Result<SvgClip, Unsupported> {
+    let mut shapes: Vec<(BezPath, FillRule)> = Vec::new();
+    collect_clip_shapes(root, transform, &mut shapes)?;
+    let Some(rule) = shapes.first().map(|s| s.1) else {
+        // No visible shape: the clip covers no pixel.
+        return Ok(SvgClip {
+            path: BezPath::new(),
+            rule: FillRule::NonZero,
+        });
+    };
+    if shapes.iter().any(|s| s.1 != rule) {
+        return Err(Unsupported::ClipPathNotExact(
+            "clipPath shapes with different clip-rules".to_owned(),
+        ));
+    }
+    let boxes: Vec<[i64; 4]> = shapes.iter().map(|s| pixel_box(&s.0)).collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            let apart = a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+            if !apart {
+                return Err(Unsupported::ClipPathNotExact(
+                    "clipPath shapes that may share a pixel".to_owned(),
+                ));
+            }
+        }
+    }
+    let mut path = BezPath::new();
+    for (shape, _) in shapes {
+        path.extend(shape);
+    }
+    Ok(SvgClip { path, rule })
+}
+
+/// Appends the visible shapes of a `clipPath`'s content `group`, which
+/// maps to the surface by `transform`, each in surface pixels with its
+/// `clip-rule`.
+fn collect_clip_shapes(
+    group: &usvg::Group,
+    transform: Affine,
+    out: &mut Vec<(BezPath, FillRule)>,
+) -> Result<(), Unsupported> {
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(child) => {
+                if child.clip_path().is_some() {
+                    return Err(Unsupported::ClipPathNotExact(
+                        "a clip-path on a shape inside a clipPath".to_owned(),
+                    ));
+                }
+                collect_clip_shapes(child, transform * to_affine(child.transform()), out)?;
+            }
+            usvg::Node::Path(path) => {
+                if !path.is_visible() {
+                    continue;
+                }
+                if !path.rendering_mode().use_shape_antialiasing() {
+                    return Err(Unsupported::ShapeRendering);
+                }
+                // usvg gives every shape in a clipPath a fill: black, with
+                // the shape's clip-rule.
+                let Some(fill) = path.fill() else {
+                    continue;
+                };
+                let rule = match fill.rule() {
+                    usvg::FillRule::NonZero => FillRule::NonZero,
+                    usvg::FillRule::EvenOdd => FillRule::EvenOdd,
+                };
+                out.push((transform * to_bezpath(path.data()), rule));
+            }
+            usvg::Node::Image(_) => return Err(Unsupported::Image),
+            usvg::Node::Text(_) => return Err(Unsupported::Text),
+        }
+    }
+    Ok(())
+}
+
+/// A box of whole pixels outside which `path` has no coverage: the box
+/// around its control points, grown by one pixel on every side, as
+/// [`crate::scene::fill_bounds`] gives for a fill of it. Two shapes whose
+/// boxes are disjoint have no pixel where both have a nonzero accumulated
+/// value (R31, P3), so a raster of both has, at every pixel, the coverage
+/// of the one shape that reaches it.
+fn pixel_box(path: &BezPath) -> [i64; 4] {
+    let r = path.control_box();
+    [
+        r.x0.floor() as i64 - 1,
+        r.y0.floor() as i64 - 1,
+        r.x1.ceil() as i64 + 1,
+        r.y1.ceil() as i64 + 1,
+    ]
 }
 
 /// Converts `path`, which maps to the surface by `transform`.
@@ -730,6 +934,182 @@ mod tests {
     fn bbox(fill: &SvgFill) -> [f64; 4] {
         let r = fill.path.bounding_box();
         [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 1e4).round() / 1e4)
+    }
+
+    fn load_mapped(body: &str) -> Result<CorpusScene, Unsupported> {
+        load_svg_str_with(
+            &format!(r#"<svg {SVG_NS} width="20" height="10">{body}</svg>"#),
+            None,
+            ClipPaths::Map,
+        )
+    }
+
+    /// The only group of `scene`'s root.
+    fn only_group(scene: &CorpusScene) -> &SvgGroup {
+        match scene.root.children.as_slice() {
+            [Item::Group(g)] => g,
+            other => panic!("expected one group, got {other:?}"),
+        }
+    }
+
+    fn clip_bbox(clip: &SvgClip) -> [f64; 4] {
+        let r = clip.path.bounding_box();
+        [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 1e4).round() / 1e4)
+    }
+
+    #[test]
+    fn only_files_in_masking_clip_path_map_clip_paths() {
+        let map = |p: &str| clip_paths_for(Path::new(p));
+        assert_eq!(
+            map("/c/tests/masking/clipPath/simple-case.svg"),
+            ClipPaths::Map
+        );
+        assert_eq!(map("masking/clipPath/a.svg"), ClipPaths::Map);
+        for other in [
+            "/c/tests/masking/clip-rule/clip-rule=evenodd.svg",
+            "/c/tests/masking/clip/simple-case.svg",
+            "/c/tests/structure/clipPath/a.svg",
+            "/c/tests/masking/clipPath/nested/a.svg",
+            "/c/tests/clipPath/a.svg",
+            "/c/tests/masking/mask/clipPath.svg",
+            "a.svg",
+        ] {
+            assert_eq!(map(other), ClipPaths::Refuse, "{other}");
+        }
+        // The string loader refuses, whatever the content.
+        let body = r#"<clipPath id="c"><rect width="2" height="2"/></clipPath>
+                      <rect width="4" height="4" clip-path="url(#c)"/>"#;
+        assert_eq!(load(body).unwrap_err(), Unsupported::ClipPath);
+        assert!(load_mapped(body).is_ok());
+    }
+
+    #[test]
+    fn a_clip_path_maps_to_one_clip_with_its_rule_and_transforms() {
+        let scene = load_mapped(
+            r#"<clipPath id="c" transform="translate(1 0)">
+                 <rect x="1" y="2" width="3" height="4" clip-rule="evenodd"/>
+               </clipPath>
+               <g transform="translate(0 1)">
+                 <rect width="20" height="10" clip-path="url(#c)" fill="green"/>
+               </g>"#,
+        )
+        .unwrap();
+        // The translated group, then the clipped element's group.
+        let outer = only_group(&scene);
+        assert!(outer.clips.is_empty());
+        let [Item::Group(clipped)] = outer.children.as_slice() else {
+            panic!("expected the clipped group, got {:?}", outer.children);
+        };
+        assert_eq!(clipped.opacity, 1.0);
+        let [clip] = clipped.clips.as_slice() else {
+            panic!("expected one clip, got {:?}", clipped.clips);
+        };
+        assert_eq!(clip.rule, FillRule::EvenOdd);
+        assert_eq!(clip_bbox(clip), [2.0, 3.0, 5.0, 7.0]);
+        assert_eq!(bbox(only_fill(clipped)), [0.0, 1.0, 20.0, 11.0]);
+    }
+
+    #[test]
+    fn object_bounding_box_units_resolve_to_user_space() {
+        let scene = load_mapped(
+            r#"<clipPath id="c" clipPathUnits="objectBoundingBox">
+                 <rect x="0.25" y="0.5" width="0.5" height="0.5"/>
+               </clipPath>
+               <rect x="4" y="2" width="8" height="4" clip-path="url(#c)"/>"#,
+        )
+        .unwrap();
+        let g = only_group(&scene);
+        assert_eq!(g.clips.len(), 1);
+        assert_eq!(g.clips[0].rule, FillRule::NonZero);
+        assert_eq!(clip_bbox(&g.clips[0]), [6.0, 4.0, 10.0, 6.0]);
+    }
+
+    #[test]
+    fn a_clip_path_on_the_clip_path_element_adds_a_clip_after_it() {
+        let scene = load_mapped(
+            r#"<clipPath id="inner"><rect x="2" y="2" width="6" height="6"/></clipPath>
+               <clipPath id="outer" clip-path="url(#inner)" transform="translate(1 0)">
+                 <rect width="5" height="5"/>
+               </clipPath>
+               <rect width="20" height="10" clip-path="url(#outer)"/>"#,
+        )
+        .unwrap();
+        let g = only_group(&scene);
+        // The outer clip has its own transform; the inner one is in the
+        // clipped element's user space.
+        let boxes: Vec<[f64; 4]> = g.clips.iter().map(clip_bbox).collect();
+        assert_eq!(boxes, vec![[1.0, 0.0, 6.0, 5.0], [2.0, 2.0, 8.0, 8.0]]);
+    }
+
+    #[test]
+    fn separate_shapes_with_one_rule_make_one_clip() {
+        let scene = load_mapped(
+            r#"<clipPath id="c">
+                 <rect x="1" y="1" width="3" height="3"/>
+                 <circle cx="12" cy="5" r="2"/>
+               </clipPath>
+               <rect width="20" height="10" clip-path="url(#c)"/>"#,
+        )
+        .unwrap();
+        let g = only_group(&scene);
+        let [clip] = g.clips.as_slice() else {
+            panic!("expected one clip, got {:?}", g.clips);
+        };
+        assert_eq!(clip.rule, FillRule::NonZero);
+        assert_eq!(clip_bbox(clip), [1.0, 1.0, 14.0, 7.0]);
+        let subpaths = clip
+            .path
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, PathEl::MoveTo(_)))
+            .count();
+        assert_eq!(subpaths, 2);
+    }
+
+    #[test]
+    fn clips_that_are_not_exact_are_refused() {
+        let not_exact = |body: &str, why: &str| {
+            assert_eq!(
+                load_mapped(body).unwrap_err(),
+                Unsupported::ClipPathNotExact(why.to_owned()),
+                "{body}"
+            );
+        };
+        // Shapes whose pixel boxes meet: one pixel apart is not enough,
+        // since each box is grown by a pixel.
+        not_exact(
+            r#"<clipPath id="c">
+                 <rect x="1" y="1" width="3" height="3"/>
+                 <rect x="5" y="1" width="3" height="3"/>
+               </clipPath>
+               <rect width="20" height="10" clip-path="url(#c)"/>"#,
+            "clipPath shapes that may share a pixel",
+        );
+        not_exact(
+            r#"<clipPath id="c">
+                 <rect x="1" y="1" width="3" height="3" clip-rule="evenodd"/>
+                 <rect x="12" y="1" width="3" height="3"/>
+               </clipPath>
+               <rect width="20" height="10" clip-path="url(#c)"/>"#,
+            "clipPath shapes with different clip-rules",
+        );
+        not_exact(
+            r#"<clipPath id="a"><rect width="5" height="5"/></clipPath>
+               <clipPath id="c"><rect width="3" height="3" clip-path="url(#a)"/></clipPath>
+               <rect width="20" height="10" clip-path="url(#c)"/>"#,
+            "a clip-path on a shape inside a clipPath",
+        );
+        // Two pixels between the shapes: their grown boxes do not meet.
+        assert!(
+            load_mapped(
+                r#"<clipPath id="c">
+                     <rect x="1" y="1" width="3" height="3"/>
+                     <rect x="6" y="1" width="3" height="3"/>
+                   </clipPath>
+                   <rect width="20" height="10" clip-path="url(#c)"/>"#,
+            )
+            .is_ok()
+        );
     }
 
     #[test]

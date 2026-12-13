@@ -354,12 +354,12 @@ fn check_10_reuse_fails_on_fakes() {
 #[test]
 fn check_14_clipped_frames_fails_on_fakes() {
     let mut r = BackgroundEverywhere::default();
-    let report = conformance::check_clipped_frames(&mut r);
+    let report = conformance::check_clipped_frames(spinext_core::prepare, &mut r);
     assert_fails(&report, Check::ClippedFrames, &["R48", "R44"], &[]);
     assert!(r.rasters.is_empty(), "still held: {:?}", r.rasters.keys());
     // Validates nothing: the clip errors are not returned.
     let mut r = EmptyRasters::default();
-    let report = conformance::check_clipped_frames(&mut r);
+    let report = conformance::check_clipped_frames(spinext_core::prepare, &mut r);
     assert_fails(
         &report,
         Check::ClippedFrames,

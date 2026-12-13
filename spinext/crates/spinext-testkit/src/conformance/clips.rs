@@ -11,11 +11,11 @@ use spinext_core::{
 
 use std::collections::BTreeMap;
 
-use super::{Check, Recorder, Report, Rng, in_d_t, rasterize, release, render};
+use super::{Check, PrepareFn, Recorder, Report, Rng, in_d_t, rasterize, release, render};
 use crate::compare::compare_exact;
 use crate::fixtures::{self, FrameCase};
-use crate::generate::{self, Options, Sequence};
-use crate::play::{DamageMode, Reuse};
+use crate::generate::{self, Options};
+use crate::play::{DamageMode, Reuse, play};
 use crate::scene::{FillId, SceneDesc, intersect};
 
 /// Subpixels per pixel.
@@ -56,17 +56,16 @@ const S: i32 = SUBPIXELS_PER_PIXEL;
 /// under test, onto the same seeded previous target, with whole-surface
 /// damage.
 ///
-/// The generated scenes and sequences are prepared with
-/// [`spinext_core::prepare`], since this check takes no preparation
-/// function.
-pub fn check_clipped_frames(r: &mut dyn Renderer) -> Report {
+/// The fills of the generated scenes and sequences are prepared with
+/// `prepare`; the other cases use prepared fills.
+pub fn check_clipped_frames(prepare: PrepareFn, r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::ClippedFrames);
     clip_fixtures(&mut rec, r);
     p5_cases(&mut rec, r);
     p6_cases(&mut rec, r);
     clip_validation(&mut rec, r);
-    generated_scenes(&mut rec, r);
-    clipped_sequences(&mut rec, r);
+    generated_scenes(&mut rec, prepare, r);
+    clipped_sequences(&mut rec, prepare, r);
     rec.finish()
 }
 
@@ -784,11 +783,12 @@ const CLIPS: Options = Options { clips: true };
 /// Rasters made for a generated scene, by fill id.
 type Held = BTreeMap<FillId, RasterId>;
 
-/// Prepares with [`spinext_core::prepare`] and rasterizes every fill of
-/// `scene`, recording a failure under `rule`. Returns the rasters, or
-/// `None` (after releasing what was made) if any fill was refused.
+/// Prepares with `prepare` and rasterizes every fill of `scene`,
+/// recording a failure under `rule`. Returns the rasters, or `None`
+/// (after releasing what was made) if any fill was refused.
 fn rasterize_scene(
     rec: &mut Recorder,
+    prepare: PrepareFn,
     r: &mut dyn Renderer,
     rule: &'static str,
     case: &str,
@@ -796,7 +796,7 @@ fn rasterize_scene(
 ) -> Option<Held> {
     let mut held = Held::new();
     for (&id, fill) in &scene.fills {
-        let made = match spinext_core::prepare(fill) {
+        let made = match prepare(fill) {
             Ok(prepared) => rasterize(rec, r, rule, case, &prepared),
             Err(e) => {
                 rec.fail(rule, case, format!("{id} prepares"), format!("error: {e}"));
@@ -844,7 +844,8 @@ fn with_d_t(previous: &Target, full: &Target, damage: &[Rect], tile: TileSize) -
 
 /// R47 item 9 on generated clipped scenes, for each seed of
 /// [`GENERATED_SCENE_SEEDS`] ([`generate::scene_with`] with clips on) on
-/// a [`GENERATED_SURFACE`] surface, onto a seeded previous target:
+/// a [`GENERATED_SURFACE`] surface, onto a seeded previous target, with
+/// fills prepared by `prepare`:
 ///
 /// 1. With the scene's fills rasterized, for each tile size, two seeded
 ///    damage-only renders, then a whole-frame render. The damage-only
@@ -858,7 +859,7 @@ fn with_d_t(previous: &Target, full: &Target, damage: &[Rect], tile: TileSize) -
 /// size (R46: retained rasters behave as rebuilt ones); and each
 /// damage-only render equals the reference on D_T and the previous target
 /// elsewhere (R44).
-fn generated_scenes(rec: &mut Recorder, r: &mut dyn Renderer) {
+fn generated_scenes(rec: &mut Recorder, prepare: PrepareFn, r: &mut dyn Renderer) {
     let size = GENERATED_SURFACE;
     for seed in GENERATED_SCENE_SEEDS {
         let name = format!("generated clipped scene {seed:#x}");
@@ -868,10 +869,10 @@ fn generated_scenes(rec: &mut Recorder, r: &mut dyn Renderer) {
         let damages: Vec<Vec<Rect>> = (0..2).map(|_| seeded_damage(&mut rng, size)).collect();
 
         // Step 1: damage-only renders, then whole-frame renders.
-        let Some(held) = rasterize_scene(rec, r, "R44", &name, &scene) else {
+        let Some(held) = rasterize_scene(rec, prepare, r, "R44", &name, &scene) else {
             continue;
         };
-        let frame = generate::to_frame(&scene, &held).expect("every fill was rasterized");
+        let frame = scene.to_frame(&held).expect("every fill was rasterized");
         let mut partial: Vec<(TileSize, usize, Option<Target>)> = Vec::new();
         let mut retained: Vec<(TileSize, Option<Target>)> = Vec::new();
         for tile in TileSize::ALL {
@@ -891,10 +892,10 @@ fn generated_scenes(rec: &mut Recorder, r: &mut dyn Renderer) {
         release_held(rec, r, "R44", &name, &held);
 
         // Step 2: the references, from rasters made again.
-        let Some(held) = rasterize_scene(rec, r, "R46", &name, &scene) else {
+        let Some(held) = rasterize_scene(rec, prepare, r, "R46", &name, &scene) else {
             continue;
         };
-        let frame = generate::to_frame(&scene, &held).expect("every fill was rasterized");
+        let frame = scene.to_frame(&held).expect("every fill was rasterized");
         let mut reference: Vec<(TileSize, Option<Target>)> = Vec::new();
         for tile in TileSize::ALL {
             let mut target = previous.clone();
@@ -963,108 +964,25 @@ fn generated_scenes(rec: &mut Recorder, r: &mut dyn Renderer) {
 
 // ------------------------------------------------------- generated sequences
 
-/// Rasters a clipped sequence play holds, each with the fill it was made
-/// from, released when dropped.
-struct PlayHeld<'r> {
-    r: &'r mut dyn Renderer,
-    rasters: BTreeMap<FillId, RasterId>,
-}
-
-impl Drop for PlayHeld<'_> {
-    fn drop(&mut self) {
-        for (_, raster) in std::mem::take(&mut self.rasters) {
-            let _ = self.r.release(raster);
-        }
-    }
-}
-
-/// Plays a clipped sequence as [`crate::play::play`] plays one without
-/// clips, with the fills of group clips held as instances' are
-/// ([`generate::scene_fills`], [`generate::to_frame`]): under
-/// [`Reuse::Retain`] a raster is made in the first frame that uses its
-/// fill and released after the last; under [`Reuse::Rebuild`] every
-/// raster is made for one frame and released after it. Fills are prepared
-/// with [`spinext_core::prepare`]. Returns the target after each frame.
-fn play_clipped(
-    sequence: &Sequence,
-    r: &mut dyn Renderer,
-    reuse: Reuse,
-    damage: DamageMode,
-    tile: TileSize,
-) -> Result<Vec<Target>, String> {
-    let scenes: Vec<&SceneDesc> = sequence.scenes().collect();
-    let size = sequence.initial.frame.size;
-    let mut last_use: BTreeMap<FillId, usize> = BTreeMap::new();
-    for (k, scene) in scenes.iter().enumerate() {
-        for id in generate::scene_fills(&scene.frame) {
-            last_use.insert(id, k);
-        }
-    }
-    let mut target = Target::new(size);
-    let mut out = Vec::with_capacity(scenes.len());
-    let mut held = PlayHeld {
-        r,
-        rasters: BTreeMap::new(),
-    };
-    for (k, scene) in scenes.iter().enumerate() {
-        let used = generate::scene_fills(&scene.frame);
-        for &id in &used {
-            if held.rasters.contains_key(&id) {
-                continue;
-            }
-            let fill = scene
-                .fills
-                .get(&id)
-                .ok_or_else(|| format!("frame {k}: {id} missing"))?;
-            let prepared = spinext_core::prepare(fill)
-                .map_err(|e| format!("frame {k}: preparing {id}: {e}"))?;
-            let raster = held
-                .r
-                .rasterize(&prepared)
-                .map_err(|e| format!("frame {k}: rasterizing {id}: {e}"))?;
-            held.rasters.insert(id, raster);
-        }
-        let mut frame = generate::to_frame(scene, &held.rasters)
-            .map_err(|id| format!("frame {k}: {id} not held"))?;
-        frame.damage = match (damage, k) {
-            (DamageMode::Minimal, k) if k > 0 => scene.frame.damage.clone(),
-            _ => vec![Rect::of_surface(size)],
-        };
-        held.r
-            .render(&frame, tile, &mut target)
-            .map_err(|e| format!("frame {k}: render: {e}"))?;
-        out.push(target.clone());
-        for id in used {
-            if (reuse == Reuse::Rebuild || last_use[&id] == k)
-                && let Some(raster) = held.rasters.remove(&id)
-            {
-                held.r
-                    .release(raster)
-                    .map_err(|e| format!("after frame {k}: releasing {id}: {e}"))?;
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// R47 item 10 on clipped frames: for each seed of
 /// [`CLIPPED_SEQUENCE_SEEDS`] ([`generate::sequence_with`] with clips on,
 /// [`CLIPPED_SEQUENCE_STEPS`] steps, among them clips added, removed,
 /// moved by whole pixels and given new rasters) and each tile size, the
-/// sequence played with retained rasters and each step's damage equals,
+/// sequence played by [`play`] with fills prepared by `prepare`, with
+/// retained rasters and each step's damage, equals,
 /// frame by frame, the sequence played with every raster rebuilt and the
 /// whole surface damaged, as check 11 tests sequences without clips. A
 /// difference is attributed as there, by also playing rebuilt rasters
 /// with each step's damage: R46 if that play differs from the retained
 /// one, else R44. A play that fails is an R46 failure.
-fn clipped_sequences(rec: &mut Recorder, r: &mut dyn Renderer) {
+fn clipped_sequences(rec: &mut Recorder, prepare: PrepareFn, r: &mut dyn Renderer) {
     for seed in CLIPPED_SEQUENCE_SEEDS {
         let sequence =
             generate::sequence_with(seed, GENERATED_SURFACE, CLIPPED_SEQUENCE_STEPS, CLIPS);
         for tile in TileSize::ALL {
             let name = format!("clipped sequence seed {seed:#x} T{}", tile.pixels());
-            let mut run = |rec: &mut Recorder, reuse, damage| match play_clipped(
-                &sequence, r, reuse, damage, tile,
+            let mut run = |rec: &mut Recorder, reuse, damage| match play(
+                &sequence, prepare, r, reuse, damage, tile,
             ) {
                 Ok(targets) => Some(targets),
                 Err(e) => {

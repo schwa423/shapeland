@@ -20,28 +20,22 @@
 //!
 //! [`Options::clips`], off by default, gives some groups a clip (R13,
 //! R48); [`scene_with`] and [`sequence_with`] take the options. With it
-//! off they give exactly what [`scene`] and [`sequence`] give. A
-//! [`FrameDesc`] holds core [`Group`]s, whose clip names a raster, so in a
-//! scene description a group clip's `raster` holds the number of the
-//! fill it names: `RasterId(fill.0)` ([`clip_fill`]). [`to_frame`]
-//! substitutes rasters for instances and clips alike, and
-//! [`scene_fills`] lists the fills either uses; `SceneDesc::to_frame`
-//! and `FrameDesc::used_fills` see instances only, so a scene with clips
-//! goes through these two instead.
+//! off they give exactly what [`scene`] and [`sequence`] give. A group
+//! clip in a scene description names a fill, as `FrameDesc::groups`
+//! describes ([`clip_of`], [`clip_fill`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use spinext_core::{
-    Color, Fill, FillRule, Frame, Group, GroupClip, Path, PathCommand, Point, RasterId, Rect,
-    SurfaceSize, Transform,
+    Color, Fill, FillRule, Group, GroupClip, Path, PathCommand, Point, Rect, SurfaceSize, Transform,
 };
 
 use crate::rng::Rng;
 use crate::scene::{
-    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, fill_bounds, instance_bounds, intersect,
-    map_points,
+    FillId, FrameDesc, InstanceDesc, SceneDesc, bounds_at, clip_fill, clip_of, fill_bounds,
+    instance_bounds, intersect, map_points,
 };
 
 /// The deepest group nesting R7 allows.
@@ -575,44 +569,6 @@ struct ClipChoices<'a> {
     backdrop: Option<FillId>,
 }
 
-/// The fill a group clip names in a scene description: the clip's
-/// `raster` holds the fill's number. `None` for a group without a clip.
-pub fn clip_fill(group: &Group) -> Option<FillId> {
-    group.clip.map(|c| FillId(c.raster.0))
-}
-
-/// The clip of a scene description that names `fill` at offset (dx, dy).
-pub fn clip_of(fill: FillId, dx: i32, dy: i32) -> GroupClip {
-    GroupClip {
-        raster: RasterId(fill.0),
-        dx,
-        dy,
-    }
-}
-
-/// The fills that the frame's instances and group clips name, without
-/// repeats.
-pub fn scene_fills(frame: &FrameDesc) -> BTreeSet<FillId> {
-    let mut used = frame.used_fills();
-    used.extend(frame.groups.iter().filter_map(clip_fill));
-    used
-}
-
-/// The frame of `scene` with each fill, of an instance or of a group
-/// clip, replaced by its raster from `rasters`. Fails with the first fill
-/// id `rasters` lacks: instances first, in z-order, then clips, in group
-/// order.
-pub fn to_frame(scene: &SceneDesc, rasters: &BTreeMap<FillId, RasterId>) -> Result<Frame, FillId> {
-    let mut frame = scene.to_frame(rasters)?;
-    for g in &mut frame.groups {
-        if let Some(clip) = &mut g.clip {
-            let fill = FillId(clip.raster.0);
-            clip.raster = *rasters.get(&fill).ok_or(fill)?;
-        }
-    }
-    Ok(frame)
-}
-
 /// A rectangle that contains every pixel, for [`bounds_at`] when nothing
 /// clips.
 const EVERYWHERE: Rect = Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
@@ -624,7 +580,7 @@ const EVERYWHERE: Rect = Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
 pub fn clip_bounds(scene: &SceneDesc, g: u32) -> Option<Rect> {
     let group = &scene.frame.groups[g as usize - 1];
     let clip = group.clip?;
-    let fill = &scene.fills[&FillId(clip.raster.0)];
+    let fill = &scene.fills[&clip_fill(group)?];
     Some(bounds_at(fill_bounds(fill), clip.dx, clip.dy, EVERYWHERE))
 }
 
@@ -827,11 +783,11 @@ fn add_window(rng: &mut Rng, frame: &mut FrameDesc, fills: &[FillId], choices: &
     let opacity = if one_in(rng, 2) { 255 } else { opacity(rng) };
     let clip = forced_clip(rng, size, &[], choices.clip_fills);
     // Windows stay on the surface, so that their clips have edges there.
-    let clip = clip_of(
-        FillId(clip.raster.0),
-        rng.range(-3, 3) as i32,
-        rng.range(-3, 3) as i32,
-    );
+    let clip = GroupClip {
+        dx: rng.range(-3, 3) as i32,
+        dy: rng.range(-3, 3) as i32,
+        ..clip
+    };
     frame.groups.push(Group {
         parent: 0,
         opacity,
@@ -1034,7 +990,7 @@ pub fn scene_with(seed: u64, size: SurfaceSize, options: Options) -> SceneDesc {
 
 /// Removes fills that no instance or group clip names.
 fn prune(scene: &mut SceneDesc) {
-    let used = scene_fills(&scene.frame);
+    let used = scene.frame.used_fills();
     scene.fills.retain(|id, _| used.contains(id));
 }
 
@@ -1387,7 +1343,7 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32, options: Opti
         StepKind::ClipAdd => {
             let g = pick(rng, &groups_where(scene, false));
             add_clip_damage(scene, g, &mut damage);
-            let fills: Vec<FillId> = scene_fills(&scene.frame).into_iter().collect();
+            let fills: Vec<FillId> = scene.frame.used_fills().into_iter().collect();
             let clip = if one_in(rng, 3) {
                 let f = clip_shape(rng, size);
                 let id = new_fill(scene, f);
@@ -1429,10 +1385,9 @@ fn step(rng: &mut Rng, scene: &mut SceneDesc, next_fill: &mut u32, options: Opti
         StepKind::ClipReplace => {
             let g = clipped_group(rng, scene);
             add_clip_damage(scene, g, &mut damage);
-            let clip = scene.frame.groups[g as usize - 1]
-                .clip
-                .expect("a clipped group");
-            let old = Arc::clone(&scene.fills[&FillId(clip.raster.0)]);
+            let group = scene.frame.groups[g as usize - 1];
+            let clip = group.clip.expect("a clipped group");
+            let old = Arc::clone(&scene.fills[&clip_fill(&group).expect("a clipped group")]);
             let content = match rng.below(3) {
                 0 => (*old).clone(),
                 1 => {

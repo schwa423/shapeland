@@ -323,6 +323,7 @@ fn corpus_premultiplies_colors() {
         height: 3,
         root: corpus::SvgGroup {
             opacity: 1.0,
+            clips: Vec::new(),
             children: Vec::new(),
         },
     };
@@ -415,6 +416,97 @@ fn corpus_groups_keep_nesting() {
     assert_eq!(validate_frame(&frame, |_| true), Ok(()));
 }
 
+fn convert_clipped(body: &str) -> SceneDesc {
+    let scene = corpus::load_svg_str_with(
+        &format!(r#"<svg {SVG_NS} width="20" height="10">{body}</svg>"#),
+        None,
+        corpus::ClipPaths::Map,
+    )
+    .unwrap();
+    scene::from_corpus(&scene)
+}
+
+#[test]
+fn corpus_clips_become_group_clips() {
+    let desc = convert_clipped(
+        r#"<clipPath id="inner"><rect x="2" y="2" width="6" height="6"/></clipPath>
+           <clipPath id="outer" clip-path="url(#inner)">
+             <rect width="5" height="5" clip-rule="evenodd"/>
+           </clipPath>
+           <rect width="1" height="1"/>
+           <g opacity="0.5" clip-path="url(#outer)">
+             <rect width="20" height="10"/>
+           </g>
+           <rect x="3" width="1" height="1"/>"#,
+    );
+    // Group 1 is the clipped group, with its opacity and the outer clip;
+    // group 2, inside it, has opacity 255 and the inner clip.
+    let groups: Vec<(u32, u8, Option<FillId>)> = desc
+        .frame
+        .groups
+        .iter()
+        .map(|g| (g.parent, g.opacity, scene::clip_fill(g)))
+        .collect();
+    assert_eq!(
+        groups,
+        vec![(0, 128, Some(FillId(1))), (1, 255, Some(FillId(2)))]
+    );
+    for g in &desc.frame.groups {
+        let clip = g.clip.expect("a clip");
+        assert_eq!((clip.dx, clip.dy), (0, 0));
+    }
+    let placed: Vec<(FillId, u32)> = desc
+        .frame
+        .instances
+        .iter()
+        .map(|i| (i.fill, i.group))
+        .collect();
+    assert_eq!(placed, vec![(FillId(0), 0), (FillId(3), 2), (FillId(4), 0)]);
+    assert_eq!(desc.fills[&FillId(1)].rule, spinext_core::FillRule::EvenOdd);
+    assert_eq!(desc.fills[&FillId(2)].rule, spinext_core::FillRule::NonZero);
+    for id in [FillId(1), FillId(2)] {
+        assert_eq!(desc.fills[&id].transform, spinext_core::Transform::IDENTITY);
+    }
+    let bounds = |id: FillId| scene::fill_bounds(&desc.fills[&id]).expect("points");
+    assert_eq!(bounds(FillId(1)), Rect::new(-1, -1, 6, 6));
+    assert_eq!(bounds(FillId(2)), Rect::new(1, 1, 9, 9));
+    let frame = desc.to_frame(&identity_map(&desc)).unwrap();
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()));
+}
+
+#[test]
+fn a_corpus_clip_on_the_root_wraps_everything() {
+    let scene = corpus::load_svg_str_with(
+        &format!(
+            r#"<svg {SVG_NS} width="20" height="10" clip-path="url(#c)">
+                 <clipPath id="c"><rect width="5" height="5"/></clipPath>
+                 <rect width="20" height="10"/>
+                 <g opacity="0.5"><rect width="1" height="1"/></g>
+               </svg>"#
+        ),
+        None,
+        corpus::ClipPaths::Map,
+    )
+    .unwrap();
+    let desc = scene::from_corpus(&scene);
+    let groups: Vec<(u32, u8, Option<FillId>)> = desc
+        .frame
+        .groups
+        .iter()
+        .map(|g| (g.parent, g.opacity, scene::clip_fill(g)))
+        .collect();
+    assert!(
+        groups.first() == Some(&(0, 255, Some(FillId(0)))),
+        "{groups:?}"
+    );
+    // Every instance is inside the clipped group.
+    for inst in &desc.frame.instances {
+        assert_eq!(desc.frame.chain(inst.group).first(), Some(&1), "{inst:?}");
+    }
+    let frame = desc.to_frame(&identity_map(&desc)).unwrap();
+    assert_eq!(validate_frame(&frame, |_| true), Ok(()));
+}
+
 // ------------------------------------------------------------ clipped scenes
 
 const CLIPS: generate::Options = generate::Options { clips: true };
@@ -422,7 +514,9 @@ const CLIPS: generate::Options = generate::Options { clips: true };
 /// Every fill id, of an instance or a clip, maps to the raster of the
 /// same number.
 fn identity_map_with_clips(scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
-    generate::scene_fills(&scene.frame)
+    scene
+        .frame
+        .used_fills()
         .into_iter()
         .map(|id| (id, RasterId(id.0)))
         .collect()
@@ -433,11 +527,12 @@ fn identity_map_with_clips(scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
 /// instance or a clip.
 #[track_caller]
 fn assert_valid_with_clips(scene: &SceneDesc, what: &str) {
-    let frame = generate::to_frame(scene, &identity_map_with_clips(scene))
+    let frame = scene
+        .to_frame(&identity_map_with_clips(scene))
         .unwrap_or_else(|id| panic!("{what}: {id} missing"));
     assert_eq!(validate_frame(&frame, |_| true), Ok(()), "{what}");
     assert_eq!(
-        generate::scene_fills(&scene.frame),
+        scene.frame.used_fills(),
         scene.fills.keys().copied().collect(),
         "{what}"
     );
@@ -490,7 +585,7 @@ fn clipped_scenes_are_seeded_valid_and_varied() {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         for g in 1..=s.frame.groups.len() as u32 {
             let group = &s.frame.groups[g as usize - 1];
-            let Some(fill) = generate::clip_fill(group) else {
+            let Some(fill) = scene::clip_fill(group) else {
                 continue;
             };
             seen.insert(if group.opacity == 255 {
@@ -505,7 +600,7 @@ fn clipped_scenes_are_seeded_valid_and_varied() {
             {
                 seen.insert("nested in a clipped group");
             }
-            if s.frame.used_fills().contains(&fill) {
+            if s.frame.instance_fills().contains(&fill) {
                 seen.insert("clip raster shared with an instance");
             }
             let members = s
@@ -621,9 +716,9 @@ fn clip_step_damage_covers_the_clip_change() {
                     StepKind::ClipAdd => assert!(a.clip.is_none() && b.clip.is_some()),
                     StepKind::ClipRemove => assert!(a.clip.is_some() && b.clip.is_none()),
                     StepKind::ClipMove => {
-                        assert_eq!(generate::clip_fill(&a), generate::clip_fill(&b));
+                        assert_eq!(scene::clip_fill(&a), scene::clip_fill(&b));
                     }
-                    _ => assert_ne!(generate::clip_fill(&a), generate::clip_fill(&b)),
+                    _ => assert_ne!(scene::clip_fill(&a), scene::clip_fill(&b)),
                 }
                 *changed.entry(step.kind).or_insert(0) += 1;
                 for s in [before, after] {
@@ -645,4 +740,52 @@ fn clip_step_damage_covers_the_clip_change() {
         }
     }
     assert_eq!(changed.len(), StepKind::CLIPS.len(), "{changed:?}");
+}
+
+/// With clips on, [`generate::Options::clips`] gives half of the groups
+/// the frame generator opens a clip. The groups that windows add come
+/// last (a window's first instance names the backdrop, the scene's
+/// highest fill id, which no other instance names), and the clipped
+/// groups left empty hold no instance; every other group that holds an
+/// instance got its clip, or none, with probability one half when it was
+/// opened.
+#[test]
+fn half_of_the_generated_groups_with_instances_are_clipped() {
+    let (mut groups, mut clipped) = (0usize, 0usize);
+    for seed in 0..300 {
+        let s = generate::scene_with(seed, SIZE, CLIPS);
+        let backdrop = *s.fills.keys().last().expect("fills");
+        let first_window = s
+            .frame
+            .instances
+            .iter()
+            .find(|i| i.fill == backdrop)
+            .map(|i| i.group)
+            .expect("a window");
+        assert!(
+            s.frame
+                .instances
+                .iter()
+                .filter(|i| i.fill == backdrop)
+                .all(|i| s.frame.groups[i.group as usize - 1].parent == 0),
+            "seed {seed}: the backdrop outside a window"
+        );
+        for g in 1..first_window {
+            let holds = s
+                .frame
+                .instances
+                .iter()
+                .any(|i| s.frame.chain(i.group).contains(&g));
+            if holds {
+                groups += 1;
+                clipped += usize::from(s.frame.groups[g as usize - 1].clip.is_some());
+            }
+        }
+    }
+    assert!(groups >= 300, "only {groups} groups with instances");
+    let share = clipped as f64 / groups as f64;
+    assert!(
+        (0.4..=0.6).contains(&share),
+        "{clipped} of {groups} groups with instances clipped ({share:.3})"
+    );
 }

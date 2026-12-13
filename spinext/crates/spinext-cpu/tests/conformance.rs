@@ -129,7 +129,7 @@ fn checks_8_to_12_frames_damage_reuse_sequences_and_corpus() {
 #[test]
 fn check_14_clipped_frames() {
     let mut r = CpuRenderer::new();
-    let report = conformance::check_clipped_frames(&mut r);
+    let report = conformance::check_clipped_frames(spinext_core::prepare, &mut r);
     assert_clean(&report, &[Check::ClippedFrames]);
 }
 
@@ -363,7 +363,7 @@ impl Renderer for ClipCompositor {
 /// rules its failures name.
 fn clip_rules(fault: ClipFault) -> (Report, BTreeSet<&'static str>) {
     let mut r = ClipCompositor::new(fault);
-    let report = conformance::check_clipped_frames(&mut r);
+    let report = conformance::check_clipped_frames(spinext_core::prepare, &mut r);
     assert!(r.rasters.is_empty(), "{fault:?}: rasters still held");
     let rules = report
         .failures_of(Check::ClippedFrames)
@@ -654,7 +654,7 @@ const GENERATED_CASES: [&str; 2] = ["generated clipped scene", "clipped sequence
 #[track_caller]
 fn assert_only_generated_cases_fail(fault: StaleClip, must: &[&str], may: &[&str]) {
     let mut r = StaleClipRenderer::new(fault);
-    let report = conformance::check_clipped_frames(&mut r);
+    let report = conformance::check_clipped_frames(spinext_core::prepare, &mut r);
     let summary = report.summary(Check::ClippedFrames).expect("check ran");
     assert!(summary.failures > 0, "{fault:?}: no failure\n{report}");
     let rules: BTreeSet<&str> = report
@@ -694,4 +694,37 @@ fn check_14_fails_a_renderer_that_ignores_a_clip_moved_in_y() {
 #[test]
 fn check_14_fails_a_renderer_that_reuses_a_released_clip_raster() {
     assert_only_generated_cases_fail(StaleClip::StaleAfterRelease, &["R46"], &["R44"]);
+}
+
+/// A preparation function that refuses every fill.
+fn prepare_refuses(_fill: &spinext_core::Fill) -> Result<PreparedFill, Error> {
+    Err(Error::TooManySegments { count: 0 })
+}
+
+/// Check 14 prepares the fills of its generated scenes and sequences with
+/// the function it is given: with one that refuses every fill, `cpu`
+/// fails exactly those cases, each scene where it prepares (R44) and
+/// each sequence play (R46), and passes every case that uses prepared
+/// fills.
+#[test]
+fn check_14_prepares_generated_fills_with_the_given_function() {
+    let mut r = CpuRenderer::new();
+    let report = conformance::check_clipped_frames(prepare_refuses, &mut r);
+    let failures: Vec<_> = report.failures_of(Check::ClippedFrames).collect();
+    for prefix in GENERATED_CASES {
+        assert!(
+            failures.iter().any(|f| f.case.starts_with(prefix)),
+            "no failure in a {prefix} case\n{report}"
+        );
+    }
+    for f in &failures {
+        assert!(
+            GENERATED_CASES.iter().any(|p| f.case.starts_with(p)),
+            "a case with prepared fills fails: {f}\n{report}"
+        );
+        assert!(
+            matches!(f.rule, "R44" | "R46"),
+            "unexpected rule in {f}\n{report}"
+        );
+    }
 }
