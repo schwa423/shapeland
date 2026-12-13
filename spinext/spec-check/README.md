@@ -24,10 +24,10 @@ paragraph "Fixtures from the prototype".
   `spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json`,
   and the frames with group clips,
   `spinext/crates/spinext-testkit/fixtures-clip/frame-clip.json`. The
-  clip file is in its own directory: the testkit loader reads only the
-  three files above by name, and `check-fixtures.sh` checks only the
-  `fixtures/` directory, so it regenerates the clip file without
-  checking it. In the clip file each case has, besides the fields of
+  clip file is in its own directory, and `check-fixtures.sh` checks
+  both directories. The generator asserts R15 (contiguity) for every
+  frame case, since the prototype renders without checking it. In the
+  clip file each case has, besides the fields of
   `frame.json`, `group_clips`: one entry per group, in the order of
   `groups`, either `null` or `{"raster": k, "dx": dx, "dy": dy}` with k
   an index into the case's `rasters`. The generator asserts that the P5

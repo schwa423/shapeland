@@ -445,8 +445,24 @@ def rand_damage(rng, W, H):
     return rects
 
 
+def assert_contiguous(name, groups, insts):
+    """R15: for every group, the instances whose chain contains it are
+    consecutive. The prototype renders without checking this, so a case
+    that breaks it would be an invalid frame with an expected target."""
+    for g in range(1, len(groups) + 1):
+        at = []
+        for k, i in enumerate(insts):
+            q = i['group']
+            while q != 0 and q != g:
+                q = groups[q - 1][0]
+            if q == g:
+                at.append(k)
+        assert not at or at[-1] - at[0] + 1 == len(at), (name, 'R15', g, at)
+
+
 def frame_case(name, W, H, bg, rasters, groups, insts, damage, prev):
     """rasters: list of (segs, rule). prev: bytes, row-major RGBA."""
+    assert_contiguous(name, groups, insts)
     pf = {
         'W': W, 'H': H, 'bg': bg,
         'groups': {g + 1: groups[g] for g in range(len(groups))},
@@ -685,7 +701,7 @@ def gen_clip_frames():
     cols = [(120, 0, 40, 160), (0, 80, 60, 130), (10, 10, 90, 200), (70, 70, 0, 110)]
     layouts = {
         # name: (groups, instance groups, group to remove)
-        'alone': ([(0, 255)], [1, 1, 0, 1], 1),
+        'alone': ([(0, 255)], [0, 1, 1, 0], 1),
         'inside-isolated': ([(0, 140), (1, 255)], [1, 2, 2, 1], 2),
         'around-isolated': ([(0, 255), (1, 120)], [1, 2, 2, 1], 1),
     }
