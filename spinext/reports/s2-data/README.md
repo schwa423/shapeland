@@ -11,6 +11,7 @@ cargo run --release -p spinext-cpu --example measure
 
 which needs Noto Sans from the pinned resvg corpus
 (`spinext/scripts/fetch-corpus.sh`) and writes the same bytes on every run.
+`tables.py` (`python3 -I spinext/reports/s2-data/tables.py`) prints every table and number of `../s2-measurements.md`.
 
 **Recordings.** Each is the multi-app desktop of the test kit's
 `multiapp` module (seed 1, three windows: document 0, list 1, form 2;
