@@ -28,7 +28,7 @@ impl Target {
     pub fn filled(size: SurfaceSize, color: Color) -> Self {
         let pixels = size.width as usize * size.height as usize;
         let mut data = vec![0u8; pixels * 4];
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&color.to_bytes());
         }
         Self { size, data }
