@@ -12,8 +12,8 @@ mod rasterize;
 use std::collections::BTreeMap;
 
 use spinext_core::{
-    Error, FillRule, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
-    grow_damage, validate_prepared_fill, validate_render,
+    Error, FillRule, Frame, Instance, PreparedFill, RasterId, RasterValue, Renderer, Target,
+    TileSize, grow_damage, validate_prepared_fill, validate_render,
 };
 
 use crate::arith::div255;
@@ -97,32 +97,32 @@ impl Renderer for CpuRenderer {
             .ok_or(Self::unknown(raster))
     }
 
-    /// Renders frames whose instances are all in the root group. Frames
-    /// with an instance in a group are not yet supported and panic.
+    /// Renders a frame (R40, R44) after checking it (R7). On error the
+    /// target is unchanged.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        if frame.instances.iter().any(|k| k.group != 0) {
-            unimplemented!("CpuRenderer::render with groups");
-        }
-        render_root_only(&self.rasters, frame, tile, target);
+        render_frame(&self.rasters, frame, tile, target);
         Ok(())
     }
 }
 
-/// R37 to R44 for a valid frame whose instances are all in the root: the
-/// stack of R40 then never holds more than one colour, so every pixel's
-/// F is the background with each instance's src composited on in
-/// z-order. Writes exactly the pixels of D_T.
-fn render_root_only(
-    rasters: &BTreeMap<RasterId, Raster>,
-    frame: &Frame,
-    tile: TileSize,
-    target: &mut Target,
-) {
-    let (w, h) = (frame.size.width as usize, frame.size.height as usize);
+/// R13: the chain of group `g`, outermost first; empty for the root.
+/// Assumes the frame's group structure is valid.
+fn chain(frame: &Frame, g: u32) -> Vec<u32> {
+    let mut chain = Vec::new();
+    let mut g = g;
+    while g != 0 {
+        chain.push(g);
+        g = frame.groups[g as usize - 1].parent;
+    }
+    chain.reverse();
+    chain
+}
 
-    // R43: the written set D_T.
-    let mut written = vec![false; w * h];
+/// R43: the written set D_T as one flag per surface pixel, row-major.
+fn written_set(frame: &Frame, tile: TileSize) -> Vec<bool> {
+    let w = frame.size.width as usize;
+    let mut written = vec![false; w * frame.size.height as usize];
     for r in grow_damage(&frame.damage, tile, frame.size) {
         for y in r.y0..r.y1 {
             for x in r.x0..r.x1 {
@@ -130,54 +130,127 @@ fn render_root_only(
             }
         }
     }
+    written
+}
 
-    // R40 step 1: every pixel starts as the background.
-    let mut out = vec![frame.background.to_bytes(); w * h];
+/// R37 to R44 for a valid frame. Runs R40's per-pixel procedure for every
+/// pixel of D_T at once: each entry of the stack is a whole-surface
+/// buffer, and each step of R40 is applied to every written pixel. Writes
+/// exactly the pixels of D_T.
+fn render_frame(
+    rasters: &BTreeMap<RasterId, Raster>,
+    frame: &Frame,
+    tile: TileSize,
+    target: &mut Target,
+) {
+    let n = frame.size.width as usize * frame.size.height as usize;
+    let written = written_set(frame, tile);
 
-    // R40 step 2c for each instance in z-order. Pixels where the instance's
-    // coverage is 0 are skipped, which R41 allows: src is then
-    // (0, 0, 0, 0) and leaves dst unchanged.
+    // R40 step 1: the stack holds the background colour; no groups are
+    // open.
+    let mut stack: Vec<Vec<[u8; 4]>> = vec![vec![frame.background.to_bytes(); n]];
+    let mut open: Vec<u32> = Vec::new();
+
     for k in &frame.instances {
-        let raster = &rasters[&k.raster];
-        let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
-        // R37: surface columns inside both the clip and the surface.
-        let x0 = i64::from(k.clip.x0).max(0);
-        let x1 = i64::from(k.clip.x1).min(w as i64);
-        if x0 >= x1 {
-            continue;
+        // R40 step 2, chain C_k (R13).
+        let c = chain(frame, k.group);
+        // R40 step 2a: while the open groups are not a prefix of C_k,
+        // close the innermost open group.
+        while !c.starts_with(&open) {
+            let g = open
+                .pop()
+                .expect("the empty list is a prefix of every chain");
+            close_group(frame, g, &mut stack, &written);
         }
-        let color = k.color.to_bytes();
-        for (j, entries) in coverage::rows(&raster.value) {
-            // R12: raster row j lands on surface row j + dy.
-            let y = i64::from(j) + dy;
-            if y < 0 || y >= h as i64 || y < i64::from(k.clip.y0) || y >= i64::from(k.clip.y1) {
-                continue;
-            }
-            // R37: surface pixel x shows raster pixel x − dx. Within R7
-            // these indices fit in i32.
-            let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
-            let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
-            let values = coverage::row_values(&entries, i0, i1);
-            for (x, &v) in (x0..x1).zip(&values) {
-                let p = y as usize * w + x as usize;
-                if !written[p] {
-                    continue;
-                }
-                let cov = coverage::coverage(v, raster.rule);
-                if cov == 0 {
-                    continue;
-                }
-                let src = source_color(cov, k.opacity, color);
-                out[p] = source_over(src, out[p]);
-            }
+        // R40 step 2b: while the open groups are a proper prefix of C_k,
+        // open the next group of C_k: push (0, 0, 0, 0).
+        while open.len() < c.len() {
+            open.push(c[open.len()]);
+            stack.push(vec![[0; 4]; n]);
         }
+        // R40 step 2c: composite instance k's src onto the top.
+        let top = stack.last_mut().expect("the stack holds the background");
+        composite_instance(&rasters[&k.raster], k, frame, top, &written);
     }
+    // R40 step 3: close all open groups, innermost first.
+    while let Some(g) = open.pop() {
+        close_group(frame, g, &mut stack, &written);
+    }
+    // R40: F is the single colour left on the stack.
+    let out = stack.pop().expect("the stack holds the background");
+    debug_assert!(stack.is_empty());
 
     // R44: write exactly D_T; every other pixel keeps its bytes.
     let bytes = target.as_bytes_mut();
     for (p, px) in out.iter().enumerate() {
         if written[p] {
             bytes[4 * p..4 * p + 4].copy_from_slice(px);
+        }
+    }
+}
+
+/// R40 step 4: closes group `g` at every written pixel. Pops the top
+/// colour t, scales it by the group's opacity and composites the result
+/// onto the new top.
+fn close_group(frame: &Frame, g: u32, stack: &mut Vec<Vec<[u8; 4]>>, written: &[bool]) {
+    let o = frame.groups[g as usize - 1].opacity;
+    let t = stack.pop().expect("an open group has a buffer");
+    let top = stack.last_mut().expect("the stack holds the background");
+    for (p, (dst, &t)) in top.iter_mut().zip(&t).enumerate() {
+        if written[p] {
+            *dst = source_over(scale(t, o), *dst);
+        }
+    }
+}
+
+/// R40 step 4: t' = (div255(t_r·o_g), div255(t_g·o_g), div255(t_b·o_g),
+/// div255(t_a·o_g)).
+fn scale(t: [u8; 4], o: u8) -> [u8; 4] {
+    t.map(|c| div255(u32::from(c) * u32::from(o)) as u8)
+}
+
+/// R37 to R39, R40 step 2c: composites instance `k`'s src onto `dst` at
+/// every written pixel. Pixels where the instance's coverage is 0 are
+/// skipped, which R41 allows: src is then (0, 0, 0, 0) and leaves dst
+/// unchanged.
+fn composite_instance(
+    raster: &Raster,
+    k: &Instance,
+    frame: &Frame,
+    dst: &mut [[u8; 4]],
+    written: &[bool],
+) {
+    let (w, h) = (frame.size.width as usize, frame.size.height as usize);
+    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+    // R37: surface columns inside both the clip and the surface.
+    let x0 = i64::from(k.clip.x0).max(0);
+    let x1 = i64::from(k.clip.x1).min(w as i64);
+    if x0 >= x1 {
+        return;
+    }
+    let color = k.color.to_bytes();
+    for (j, entries) in coverage::rows(&raster.value) {
+        // R12: raster row j lands on surface row j + dy.
+        let y = i64::from(j) + dy;
+        if y < 0 || y >= h as i64 || y < i64::from(k.clip.y0) || y >= i64::from(k.clip.y1) {
+            continue;
+        }
+        // R37: surface pixel x shows raster pixel x − dx. Within R7 these
+        // indices fit in i32.
+        let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
+        let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
+        let values = coverage::row_values(&entries, i0, i1);
+        for (x, &v) in (x0..x1).zip(&values) {
+            let p = y as usize * w + x as usize;
+            if !written[p] {
+                continue;
+            }
+            let cov = coverage::coverage(v, raster.rule);
+            if cov == 0 {
+                continue;
+            }
+            let src = source_color(cov, k.opacity, color);
+            dst[p] = source_over(src, dst[p]);
         }
     }
 }
@@ -205,7 +278,7 @@ fn source_over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spinext_core::{Color, Instance, Rect, Segment, SurfaceSize};
+    use spinext_core::{Color, Group, Rect, Segment, SurfaceSize};
 
     fn fill(segments: Vec<Segment>, rule: FillRule) -> PreparedFill {
         PreparedFill { segments, rule }
@@ -483,6 +556,296 @@ mod tests {
             })
         );
         assert_eq!(target, Target::new(size));
+    }
+
+    /// A 1 × 1 frame on white with full-coverage instances of `raster`,
+    /// one per (colour, opacity, group).
+    fn one_pixel_frame(
+        raster: RasterId,
+        groups: Vec<Group>,
+        items: &[([u8; 4], u8, u32)],
+    ) -> Frame {
+        let size = SurfaceSize::new(1, 1);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.groups = groups;
+        for &([r, g, b, a], opacity, group) in items {
+            let mut k = instance(raster, Color::new(r, g, b, a), opacity, size);
+            k.group = group;
+            frame.instances.push(k);
+        }
+        frame
+    }
+
+    fn render_one(r: &mut CpuRenderer, frame: &Frame) -> [u8; 4] {
+        let mut target = Target::new(frame.size);
+        r.render(frame, TileSize::T4, &mut target).unwrap();
+        target.as_bytes().try_into().unwrap()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    #[test]
+    fn r13_chain() {
+        let size = SurfaceSize::new(1, 1);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.groups = vec![
+            Group {
+                parent: 0,
+                opacity: 1,
+            },
+            Group {
+                parent: 1,
+                opacity: 2,
+            },
+            Group {
+                parent: 0,
+                opacity: 3,
+            },
+            Group {
+                parent: 2,
+                opacity: 4,
+            },
+        ];
+        assert_eq!(chain(&frame, 0), Vec::<u32>::new());
+        assert_eq!(chain(&frame, 1), vec![1]);
+        assert_eq!(chain(&frame, 2), vec![1, 2]);
+        assert_eq!(chain(&frame, 3), vec![3]);
+        assert_eq!(chain(&frame, 4), vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn r40_step_4_scale() {
+        assert_eq!(scale([0, 0, 255, 255], 128), [0, 0, 128, 128]);
+        assert_eq!(scale([155, 0, 100, 255], 200), [122, 0, 78, 200]);
+        assert_eq!(scale([9, 8, 7, 6], 255), [9, 8, 7, 6]);
+        assert_eq!(scale([9, 8, 7, 6], 0), [0; 4]);
+    }
+
+    #[test]
+    fn r40_example_9_5_group() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let frame = one_pixel_frame(
+            a,
+            vec![Group {
+                parent: 0,
+                opacity: 128,
+            }],
+            &[(RED, 255, 1), (BLUE, 255, 1)],
+        );
+        assert_eq!(render_one(&mut r, &frame), [127, 127, 255, 255]);
+    }
+
+    #[test]
+    fn r40_example_9_5_nested() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let frame = one_pixel_frame(
+            a,
+            vec![
+                Group {
+                    parent: 0,
+                    opacity: 200,
+                },
+                Group {
+                    parent: 1,
+                    opacity: 100,
+                },
+            ],
+            &[(RED, 255, 1), (BLUE, 255, 2)],
+        );
+        assert_eq!(render_one(&mut r, &frame), [177, 55, 133, 255]);
+    }
+
+    #[test]
+    fn r40_step_2a_closes_until_prefix() {
+        // Group 1 holds group 2; group 3 is a sibling of 1. Instance
+        // order: in 2, then in 3 (closes 2 and 1, opens 3), then in the
+        // root (closes 3).
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let frame = one_pixel_frame(
+            a,
+            vec![
+                Group {
+                    parent: 0,
+                    opacity: 200,
+                },
+                Group {
+                    parent: 1,
+                    opacity: 100,
+                },
+                Group {
+                    parent: 0,
+                    opacity: 50,
+                },
+            ],
+            &[(RED, 255, 2), (BLUE, 255, 3), ([0, 64, 0, 128], 255, 0)],
+        );
+        // By hand, R40: group 2's buffer is red; closing it gives
+        // scale(red, 100) = (100, 0, 0, 100) onto (0, 0, 0, 0) in group 1;
+        // closing 1: scale by 200 = (78, 0, 0, 78) onto white =
+        // (78 + div255(255·177), ...) = (255, 177, 177, 255). Group 3:
+        // blue, scaled by 50 = (0, 0, 50, 50) onto that = (div255(255·205),
+        // div255(177·205), 50 + div255(177·205), 50 + div255(255·205)) =
+        // (205, 142, 192, 255). Then (0, 64, 0, 128) in the root:
+        // (div255(205·127), 64 + div255(142·127), div255(192·127),
+        // 128 + div255(255·127)) = (102, 135, 96, 255).
+        assert_eq!(render_one(&mut r, &frame), [102, 135, 96, 255]);
+    }
+
+    #[test]
+    fn r41_single_instance_group_at_full_opacity_equals_root() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&left_half()).unwrap();
+        let grouped = one_pixel_frame(
+            a,
+            vec![Group {
+                parent: 0,
+                opacity: 255,
+            }],
+            &[([0, 0, 200, 200], 128, 1)],
+        );
+        let root = one_pixel_frame(a, vec![], &[([0, 0, 200, 200], 128, 0)]);
+        assert_eq!(render_one(&mut r, &grouped), render_one(&mut r, &root));
+    }
+
+    #[test]
+    fn r15_empty_group_has_no_effect() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let with = one_pixel_frame(
+            a,
+            vec![Group {
+                parent: 0,
+                opacity: 7,
+            }],
+            &[([128, 0, 0, 128], 255, 0)],
+        );
+        let without = one_pixel_frame(a, vec![], &[([128, 0, 0, 128], 255, 0)]);
+        assert_eq!(render_one(&mut r, &with), [255, 127, 127, 255]);
+        assert_eq!(render_one(&mut r, &with), render_one(&mut r, &without));
+    }
+
+    #[test]
+    fn r40_nesting_to_depth_32() {
+        // A chain of 32 groups, each at opacity 255, holding one opaque
+        // instance in the innermost: every close is exact (R41), so F is
+        // the instance's colour. At opacity 254 each close changes it.
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        for (opacity, expected) in [
+            (255u8, BLUE),
+            (254, {
+                // R40 step 4 applied 32 times to (0, 0, 255, 255), each onto
+                // (0, 0, 0, 0), then the last onto white.
+                let mut t = BLUE;
+                for _ in 0..31 {
+                    t = source_over(scale(t, 254), [0; 4]);
+                }
+                source_over(scale(t, 254), [255; 4])
+            }),
+        ] {
+            let groups = (0..32).map(|g| Group { parent: g, opacity }).collect();
+            let frame = one_pixel_frame(a, groups, &[(BLUE, 255, 32)]);
+            assert_eq!(render_one(&mut r, &frame), expected, "opacity {opacity}");
+        }
+    }
+
+    #[test]
+    fn r44_groups_write_exactly_d_t() {
+        // A group spanning the surface with damage on part of it: written
+        // pixels hold F, the others their previous bytes.
+        let mut r = CpuRenderer::new();
+        let id = r.rasterize(&rectangle()).unwrap();
+        let size = SurfaceSize::new(6, 6);
+        let mut frame = Frame::new(size, Color::WHITE);
+        frame.groups = vec![Group {
+            parent: 0,
+            opacity: 128,
+        }];
+        let mut k = instance(id, Color::new(255, 0, 0, 255), 255, size);
+        k.group = 1;
+        frame.instances.push(k);
+        frame.damage = vec![Rect::new(1, 1, 2, 2)];
+        let previous = Color::new(1, 2, 3, 4);
+        let mut full = Target::filled(size, previous);
+        let mut whole = frame.clone();
+        whole.damage = vec![Rect::of_surface(size)];
+        r.render(&whole, TileSize::T4, &mut full).unwrap();
+        // Example 9.1's rectangle covers (1, 1) and (2, 1): red at
+        // opacity 128 over white.
+        assert_eq!(full.pixel(1, 1), Color::new(255, 127, 127, 255));
+        assert_eq!(full.pixel(0, 1), Color::WHITE);
+        for tile in TileSize::ALL {
+            let mut target = Target::filled(size, previous);
+            r.render(&frame, tile, &mut target).unwrap();
+            let t = tile.pixels();
+            for y in 0..6 {
+                for x in 0..6 {
+                    let expected = if x < t && y < t {
+                        full.pixel(x, y)
+                    } else {
+                        previous
+                    };
+                    assert_eq!(target.pixel(x, y), expected, "{tile:?} ({x}, {y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn r7_group_errors_leave_target_unchanged() {
+        let mut r = CpuRenderer::new();
+        let a = r.rasterize(&whole_pixel()).unwrap();
+        let previous = Color::new(1, 2, 3, 4);
+        // An instance in an unknown group, a parent not below its group,
+        // and a group reopened after closing (R15).
+        let unknown = one_pixel_frame(a, vec![], &[(RED, 255, 1)]);
+        let parent = one_pixel_frame(
+            a,
+            vec![Group {
+                parent: 1,
+                opacity: 9,
+            }],
+            &[],
+        );
+        let reopened = one_pixel_frame(
+            a,
+            vec![Group {
+                parent: 0,
+                opacity: 9,
+            }],
+            &[(RED, 255, 1), (RED, 255, 0), (RED, 255, 1)],
+        );
+        for (frame, err) in [
+            (
+                unknown,
+                Error::UnknownGroup {
+                    instance: 0,
+                    group: 1,
+                },
+            ),
+            (
+                parent,
+                Error::InvalidParent {
+                    group: 1,
+                    parent: 1,
+                },
+            ),
+            (
+                reopened,
+                Error::NotContiguous {
+                    group: 1,
+                    instance: 2,
+                },
+            ),
+        ] {
+            let mut target = Target::filled(frame.size, previous);
+            assert_eq!(r.render(&frame, TileSize::T8, &mut target), Err(err));
+            assert_eq!(target, Target::filled(frame.size, previous));
+        }
     }
 
     #[test]
