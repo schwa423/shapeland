@@ -118,10 +118,14 @@ fn instance(raster: RasterId, color: Color, group: u32, size: SurfaceSize) -> In
 /// R15, or naming an unknown or released raster, fails with the expected
 /// error and leaves the target unchanged (R7). A raster made after the
 /// releases reuses no id the check has released, and a released id stays
-/// unknown (R16), as the [`Renderer`] contract promises.
+/// unknown (R16), as the [`Renderer`] contract promises. Ids released
+/// after a refused rasterization are not tracked, since the refusal
+/// already fails the check.
 pub fn check_frames(r: &mut dyn Renderer) -> Report {
     let mut rec = Recorder::new(Check::Frames);
-    // Every id this check has released, for R16's reuse case.
+    // Every id this check has released, for R16's reuse case, except
+    // those released after a refused rasterization, which already fails
+    // the check.
     let mut released = BTreeSet::new();
 
     for case in fixtures::frame_cases() {
@@ -173,10 +177,10 @@ pub fn check_frames(r: &mut dyn Renderer) -> Report {
 
     // The depth limit (R13, R40, R41): groups 1 ← 2 ← ... ← MAX_GROUP_DEPTH
     // of opacity 255 with one instance in the deepest. A group of opacity
-    // 255 holding one
-    // instance passes it through unchanged (R41), so the result is the
-    // instance composited onto the background: for (128, 0, 0, 128) over
-    // white, (255, 127, 127, 255) as in example 9.4; for opaque red, red.
+    // 255 holding one instance passes it through unchanged (R41), so the
+    // result is the instance composited onto the background: for
+    // (128, 0, 0, 128) over white, (255, 127, 127, 255) as in example 9.4;
+    // for opaque red, red.
     let size = SurfaceSize::new(3, 2);
     let depth_name = format!("depth {MAX_GROUP_DEPTH}");
     if let Some(ids) = rasterize_all(&mut rec, r, "R41", &depth_name, &[rect_fill(3, 2)]) {

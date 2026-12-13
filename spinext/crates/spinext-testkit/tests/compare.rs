@@ -186,18 +186,6 @@ fn committed_exceptions_file_is_empty() {
     );
 }
 
-/// Check 12's stale-exception rule on the committed files, without the
-/// corpus: every excepted path is a manifest entry.
-#[test]
-fn committed_exceptions_are_manifest_entries() {
-    let e = Exceptions::load().expect("corpus-exceptions.txt parses");
-    let manifest = std::fs::read_to_string(spinext_testkit::corpus::manifest_path()).unwrap();
-    let entries = spinext_testkit::corpus::manifest_entries(&manifest);
-    for path in e.paths() {
-        assert!(entries.contains(&path), "{path} is not in the manifest");
-    }
-}
-
 #[test]
 fn dump_writes_three_pngs() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compare-dump");

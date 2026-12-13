@@ -305,6 +305,10 @@ fn check_8_frames_fails_on_a_renderer_that_writes_before_failing() {
     );
 }
 
+/// Check 8 fails a renderer that hands out a released id again. Its four
+/// insertions into the released set (fixtures, examples, depth limit and
+/// errors) are covered together, not one by one, because the fake
+/// recycles ids across sections.
 #[test]
 fn check_8_frames_fails_on_a_renderer_that_reuses_ids() {
     const CASE: &str = "a raster made after a release";

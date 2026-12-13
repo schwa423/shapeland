@@ -211,7 +211,7 @@ fn move_fraction_moves_on_and_off_the_subpixel_grid() {
     // The distance, in pixels, from `d` to the nearest multiple of a
     // subpixel.
     let off_grid = |d: f64| (d * sub - (d * sub).round()).abs() / sub;
-    let (mut moves, mut off_x) = (0, 0);
+    let (mut moves, mut off_x, mut moved_y) = (0, 0, 0);
     for seed in 0..20 {
         let seq = generate::sequence(seed, SIZE, 40);
         let mut before = &seq.initial;
@@ -228,6 +228,9 @@ fn move_fraction_moves_on_and_off_the_subpixel_grid() {
                     let (dx, dy) = (q.0 - p.0, q.1 - p.1);
                     moves += 1;
                     assert!(off_grid(dy) < 1e-6, "seed {seed} step {n}: dy {dy}");
+                    if dy.abs() >= 1.0 / sub - 1e-6 {
+                        moved_y += 1;
+                    }
                     if off_grid(dx) >= 1e-6 {
                         off_x += 1;
                     }
@@ -238,6 +241,10 @@ fn move_fraction_moves_on_and_off_the_subpixel_grid() {
     }
     assert!(moves >= 10, "only {moves} moves");
     assert!(off_x > 0, "no move off the grid in x among {moves}");
+    assert!(
+        moved_y > 0,
+        "no move of a subpixel or more in y among {moves}"
+    );
 }
 
 /// Damage covers the before and after bounds of every instance that

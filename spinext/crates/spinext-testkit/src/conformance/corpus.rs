@@ -461,21 +461,45 @@ mod tests {
     }
 
     #[test]
-    fn check_entries_reports_an_exception_not_in_the_manifest() {
-        let exceptions = Exceptions::parse("gone.svg reason").expect("parses");
+    fn check_entries_runs_one_case_per_entry() {
+        let exceptions = Exceptions::parse("listed.svg reason\ngone.svg reason").expect("parses");
         let mut rec = Recorder::new(Check::Corpus);
         check_entries(
             &mut rec,
             prepare_fails,
             &mut Unreachable,
             Path::new("/nonexistent"),
-            &[],
+            &["listed.svg"],
             &exceptions,
         );
         let report = rec.finish();
-        assert_eq!(report.failures.len(), 1, "{report}");
-        assert_eq!(report.failures[0].rule, "R36");
-        assert_eq!(report.failures[0].case, "gone.svg");
+        assert_eq!(report.failures.len(), 2, "{report}");
+        // The exception does not hide the load failure.
+        assert_eq!(report.failures[0].rule, "R36", "{report}");
+        assert_eq!(report.failures[0].case, "listed.svg", "{report}");
+        assert_eq!(
+            report.failures[0].expected, "the SVG loads and renders with resvg",
+            "{report}"
+        );
+        assert_eq!(report.failures[1].rule, "R36", "{report}");
+        assert_eq!(report.failures[1].case, "gone.svg", "{report}");
+        assert_eq!(report.summaries[0].cases, 1, "{report}");
+    }
+
+    /// The committed exceptions are all manifest entries. While
+    /// `corpus-exceptions.txt` is empty this checks nothing; it is live
+    /// from the first exception. The rule itself is tested on a
+    /// non-empty list by `an_exception_not_in_the_manifest_is_a_failure`.
+    #[test]
+    fn committed_exceptions_are_manifest_entries() {
+        let manifest = std::fs::read_to_string(corpus::manifest_path()).expect("manifest reads");
+        let entries = corpus::manifest_entries(&manifest);
+        let exceptions = Exceptions::load().expect("exceptions load");
+        let mut rec = Recorder::new(Check::Corpus);
+        rec.case();
+        unlisted_exceptions(&mut rec, &entries, &exceptions);
+        let report = rec.finish();
+        assert!(report.failures.is_empty(), "{report}");
     }
 
     #[test]
