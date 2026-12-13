@@ -15,8 +15,12 @@
 //!   [`model::ModelSorter`], a CPU model of the count, scan and scatter
 //!   passes the kernels run;
 //! - the test [`suite`], which every implementation of
-//!   [`suite::SorterUnderTest`] must pass.
+//!   [`suite::SorterUnderTest`] must pass;
+//! - on macOS, `metal`: the Metal sorter, with the count given on the
+//!   CPU, and its adapter to the suite.
 
+#[cfg(target_os = "macos")]
+pub mod metal;
 pub mod model;
 mod reference;
 pub mod suite;

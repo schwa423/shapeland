@@ -68,6 +68,15 @@ pub trait SorterUnderTest {
         max_count: usize,
         lo: u32,
     ) -> Result<ResultBuffer, SortError>;
+
+    /// Whether the sorter has an indirect form. A sorter without one has
+    /// its indirect cases skipped and counted under
+    /// [`SkipReason::NoIndirectForm`]; its
+    /// [`sort_indirect`](Self::sort_indirect) is still called with invalid
+    /// arguments, which it must reject.
+    fn has_indirect(&self) -> bool {
+        true
+    }
 }
 
 /// The lowest sorted bits tested: every width class of the top digit,
@@ -477,6 +486,8 @@ pub enum SkipReason {
         /// The sorter's maximum count.
         maximum: usize,
     },
+    /// An indirect case, and the sorter has no indirect form.
+    NoIndirectForm,
 }
 
 impl fmt::Display for SkipReason {
@@ -484,6 +495,9 @@ impl fmt::Display for SkipReason {
         match self {
             Self::AboveMaximum { maximum } => {
                 write!(f, "size above the sorter's maximum count {maximum}")
+            }
+            Self::NoIndirectForm => {
+                f.write_str("indirect case, and the sorter has no indirect form")
             }
         }
     }
@@ -880,12 +894,20 @@ impl Suite {
         let mut reads: Vec<u32> = vec![0, 1, (max_count / 2 + 1) as u32, max_count as u32];
         reads.extend([max_count as u32 + 1, u32::MAX]);
         let reads: BTreeSet<u32> = reads.into_iter().collect();
+        const INDIRECT_LOS: [u32; 3] = [0, 28, 63];
+        const INDIRECT_DISTRIBUTIONS: [Distribution; 2] =
+            [Distribution::Uniform, Distribution::SpinelLike];
+        if !sorter.has_indirect() {
+            *self
+                .report
+                .skipped
+                .entry(SkipReason::NoIndirectForm)
+                .or_default() += reads.len() * INDIRECT_LOS.len() * INDIRECT_DISTRIBUTIONS.len();
+            return;
+        }
         for read in reads {
-            for lo in [0, 28, 63] {
-                for (d, distribution) in [Distribution::Uniform, Distribution::SpinelLike]
-                    .into_iter()
-                    .enumerate()
-                {
+            for lo in INDIRECT_LOS {
+                for (d, distribution) in INDIRECT_DISTRIBUTIONS.into_iter().enumerate() {
                     self.indirect_case(sorter, max_count, read, lo, d, distribution);
                 }
             }
