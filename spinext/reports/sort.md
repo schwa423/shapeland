@@ -345,6 +345,90 @@ So the findings at 2²² keys and above do not depend on whether builds
 were running. The slowdowns of 10% to 55% that run 2 showed at small
 sizes did not recur between the reruns; their cause is still unknown.
 
+## The ranking scatter (second version, first step)
+
+Step sort-5 added a second scatter kernel beside the first version's,
+selectable when the sorter is made. The count and scan stages are the
+same for both. In the first version one GPU thread walks a block of
+keys in a loop. In the ranking scatter one threadgroup owns a block and
+each thread takes one key a round: the 32 lanes of a SIMD-group find
+which of them hold the same digit with `simd_ballot`, one thread per
+digit then takes an exclusive prefix over the SIMD-groups in order, and
+each key is written to its block's table entry plus that prefix plus its
+rank in its SIMD-group. It uses threadgroup memory and barriers and no
+atomics, and gives the same destinations as the first version (the
+crate's README has the argument; the suite passes unchanged for both).
+
+The data is `sort-data/ranked-run1.tsv`, one run by the step's builder
+at wip commit `86aa1a2` plus the uncommitted measurement program that
+this commit adds, while another cargo build ran on the machine (load
+average 13.1 before, 6.6 after; no thermal warning). `measure table
+spinext/reports/sort-data/ranked-run1.tsv` prints its Tables 1 to 6 in
+full; Tables 4 to 6 are new and only the 2²⁴ rows are copied here. At
+2²⁴ every median's range is -0/+0%. Below 2²² the ranges reach +30% to
++80%, so those rows are not used for the findings below.
+
+**Whole sort at 2²⁴ keys, one command buffer** (Table 4):
+
+| lo | keys | block | first ms | ranked ms | first/ranked | ranked Mkeys/s | ranked /copy | ranked /copy_blocked | ranked /scatter_streams |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | uniform | 256 | 238 | 69.2 | 3.44 | 243 | 0.121 | 0.720 | 0.442 |
+| 0 | spinel_like | 256 | 165 | 59.4 | 2.78 | 283 | 0.141 | 0.839 | 0.514 |
+| 28 | uniform | 256 | 142 | 40.7 | 3.49 | 412 | 0.128 | 0.765 | 0.469 |
+| 28 | spinel_like | 256 | 72.4 | 31.2 | 2.32 | 538 | 0.168 | 0.999 | 0.612 |
+| 0 | uniform | 1024 | 253 | 73.0 | 3.47 | 230 | 0.115 | 0.903 | 0.419 |
+| 0 | spinel_like | 1024 | 193 | 56.5 | 3.41 | 297 | 0.148 | 1.166 | 0.540 |
+| 28 | uniform | 1024 | 144 | 41.0 | 3.52 | 410 | 0.128 | 1.006 | 0.466 |
+| 28 | spinel_like | 1024 | 80.3 | 25.7 | 3.13 | 654 | 0.203 | 1.605 | 0.744 |
+
+**Stages at 2²⁴ keys, each in its own command buffer** (Table 5), as
+count / scan / scatter in milliseconds summed over the passes:
+
+| lo | keys | block | first | ranked | ranked shares % |
+|---|---|---|---|---|---|
+| 0 | uniform | 256 | 30.6 / 5.12 / 202 | 30.6 / 5.17 / 33.7 | 44 / 7 / 49 |
+| 0 | spinel_like | 256 | 30.2 / 5.13 / 129 | 30.1 / 5.10 / 24.2 | 51 / 9 / 41 |
+| 28 | uniform | 256 | 19.0 / 3.19 / 120 | 18.9 / 3.23 / 18.7 | 46 / 8 / 46 |
+| 28 | spinel_like | 256 | 18.6 / 3.18 / 50.8 | 18.6 / 3.17 / 9.48 | 60 / 10 / 30 |
+| 0 | uniform | 1024 | 32.3 / 1.48 / 221 | 32.3 / 1.48 / 39.4 | 44 / 2 / 54 |
+| 0 | spinel_like | 1024 | 30.8 / 1.57 / 161 | 31.0 / 1.63 / 24.4 | 54 / 3 / 43 |
+| 28 | uniform | 1024 | 19.5 / 0.959 / 125 | 19.6 / 0.944 / 20.6 | 48 / 2 / 50 |
+| 28 | spinel_like | 1024 | 18.2 / 1.04 / 61.6 | 17.8 / 1.04 / 6.86 | 69 / 4 / 27 |
+
+Findings, all at 2²⁴ keys:
+
+- The ranking scatter makes the whole sort 2.32 to 3.52 times faster,
+  and the scatter stage alone 5.3 to 9.0 times faster.
+- The sort moves bytes at 0.115 to 0.203 of the copy bound (the first
+  version: 0.033 to 0.072) and at 0.419 to 0.744 of the 256-stream
+  scatter bound (0.121 to 0.263).
+- It exceeds the blocked-copy bound in four of the eight rows. That
+  bound copies with one thread per block, which is the first version's
+  layout and not this one's, so it no longer bounds this path.
+- The scatter stage's share of the three stages falls from 70% to 87%
+  to 27% to 54%. The count stage, unchanged in time, is now 44% to 69%,
+  and count and scan together 46% to 73%.
+
+**Per-pass GPU timestamps** (Tables 5 and 6). The device has one
+counter set, `timestamp`, sampled at stage boundaries only. With each
+stage of each pass in its own compute pass of one command buffer:
+
+- no sample in the run was zero or an error value;
+- stage times from the samples agree with the separate-command-buffer
+  times to about 1% at 2²⁴ (the table above against Table 5's sampled
+  columns) and to about 10% at small sizes for the ranking path;
+- `queryTimestampFrequency` states 24,000,000 ticks per second, but the
+  resolved samples advance at 1.000000e9 ticks per second against the
+  command buffer's own `GPUEndTime - GPUStartTime`, and the first
+  sample read as nanoseconds equals `GPUStartTime`. The program
+  measures the rate on each run and does not use the stated frequency.
+
+What this section does not show: an idle-machine run, a second run of
+the ranking path, or anything about Apple's documented behaviour of
+`simd_ballot`, which was established by kernel tests against a CPU
+model that simulates the lanes and by a check at sorter creation that
+the device's thread execution width is 32.
+
 ## Tables
 
 The output of `measure table spinext/reports/sort-data/run1.tsv`, unchanged.

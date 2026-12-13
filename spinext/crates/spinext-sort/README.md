@@ -45,10 +45,11 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   a byte offset (a multiple of 4), read when the command buffer runs and
   never on the CPU, clamped to the caller's maximum count, which `A`
   and `B` must hold. Its first dispatch is a one-thread setup kernel
-  that reads and clamps the count and writes a control buffer of ten
-  words: the count, block size, block count and scan chunk count, then
-  the threadgroup counts of the dispatches over blocks and over the
-  scan's chunk columns. The later dispatches are the same kernels the
+  that reads and clamps the count and writes a control buffer of
+  thirteen words: the count, block size, block count and scan chunk
+  count, then the threadgroup counts of the dispatches over blocks, over
+  the scan's chunk columns, and of one threadgroup per block (the
+  ranking scatter's). The later dispatches are the same kernels the
   direct form runs; they read their sizes from the control buffer and
   are dispatched with `dispatchThreadgroupsWithIndirectBuffer`, at least
   one threadgroup each, with threads past the work returning at once.
@@ -149,6 +150,16 @@ supports, and resolves the samples. The measurement program reports
 the per-stage times from these samples beside the stage times from
 separate command buffers.
 
+On the M1 Max this was built on, the device has one counter set,
+`timestamp`, and samples only at stage boundaries (not at draw,
+dispatch, tile dispatch or blit boundaries). The samples are not zero.
+`queryTimestampFrequency` states 24,000,000 ticks per second, but the
+resolved samples count nanoseconds: a sampled command buffer's span of
+timestamps equals its `GPUEndTime - GPUStartTime` at 10⁹ ticks per
+second, and its first timestamp read as nanoseconds equals its
+`GPUStartTime`. The measurement program measures the rate in every run
+rather than assuming it.
+
 `tests/faulty.rs` holds faulty versions of the model, one fault each
 (unstable, comparing bits below `lo`, dropping the last partial block,
 the wrong result buffer, writing past the count, indirect counts not
@@ -181,7 +192,16 @@ with Metal validation off, and writes every sample to a data file;
 cargo run --release -p spinext-sort --example measure -- run --out FILE
 cargo run --release -p spinext-sort --example measure -- table FILE
 cargo run --release -p spinext-sort --example measure -- compare FIRST SECOND
+cargo run --release -p spinext-sort --example measure -- counters
 ```
+
+Each sort configuration is run with both scatters (the ranking
+scatter's measurements are named with the prefix `ranked_`), and each
+three ways: whole, stage by stage in separate command buffers, and
+stage by stage in sampled compute passes of one command buffer. Tables
+1 to 3 are the first version's; Tables 4 to 6, printed when a data file
+holds the ranking scatter, set the two side by side, give each stage's
+share both ways, and check the tick rate.
 
 ## GPU tests
 
@@ -201,7 +221,16 @@ count buffer's bytes unchanged; an indirect sort whose count an earlier
 dispatch in the same command buffer stores; indirect sorts whose blocks
 span more than one threadgroup with a partial last one; each bound kernel
 against its CPU expectation; and the suite, indirect
-cases included, with blocks of 7 and of 1024 keys.
+cases included, with blocks of 7 and of 1024 keys. The ranking
+scatter has its own cases: alone on one block, against the model at the
+same configurations as the first scatter, against the model on
+adversarial blocks (all digits equal, all distinct, two alternating,
+runs, random, a partial last block, a block of one key) with the table
+checked unchanged, sorts and indirect sorts of a few keys, indirect
+sorts over several threadgroups, and the suite with blocks of 7, 256
+and 1024. A sampled sort with each scatter is checked against the
+oracle, with every timestamp nonzero and every pass ending no earlier
+than it starts.
 
 ```sh
 SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal

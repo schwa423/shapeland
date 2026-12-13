@@ -9,6 +9,7 @@
 //! measure run [--out FILE] [--max-log2 N] [--repeats N]
 //! measure table FILE
 //! measure compare FIRST SECOND
+//! measure counters
 //! ```
 //!
 //! `run` measures every configuration, each in a child process (this
@@ -26,9 +27,24 @@
 //! expectations), then times it `repeats` times, interleaving the
 //! measurements of the configuration.
 //!
+//! The sort is measured with each scatter ([`Ranking`]): the first
+//! version's (measurement names as before) and the ranking scatter's
+//! (names prefixed `ranked_`), at the same sizes, keys and `lo`. Each is
+//! timed three ways: whole in one command buffer; each stage of each pass
+//! in its own command buffer; and each stage of each pass in its own
+//! compute pass of one command buffer, with GPU timestamps sampled at the
+//! start and end of each pass (`sampled_*` and `ticks_*` samples). The
+//! timestamps are recorded in ticks. The tables establish the tick rate
+//! by comparing each sampled sort's span of timestamps with its command
+//! buffer's own GPU start and end times, set it beside the device's
+//! stated frequency, and convert ticks to seconds at the measured rate.
+//!
 //! `table` prints every table of `spinext/reports/sort.md` from a data
-//! file. `compare` prints, for each measurement, whether the median of the
-//! second file lies within the range (minimum to maximum) of the first.
+//! file, and the side-by-side tables of the two scatters when the file
+//! holds both. `compare` prints, for each measurement, whether the median
+//! of the second file lies within the range (minimum to maximum) of the
+//! first. `counters` prints the device's counter sets and sampling
+//! points.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -44,11 +60,12 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod macos {
     use objc2::rc::{Retained, autoreleasepool};
-    use objc2_metal::{MTLCommandQueue, MTLDevice, MTLResourceOptions};
+    use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLResourceOptions};
     use spinext_sort::metal::bounds::{self, Bounds, Pattern};
+    use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
-        Buffer, CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, commit_and_wait,
-        gpu_seconds, read_shared, shared_buffer, write_shared,
+        Buffer, CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, Ranking,
+        commit_and_wait, gpu_seconds, read_shared, shared_buffer, write_shared,
     };
     use spinext_sort::model::block_count;
     use spinext_sort::suite::{self, Distribution};
@@ -79,6 +96,14 @@ mod macos {
     const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
     /// Marks a sample line in a child's standard output.
     const SAMPLE: &str = "sample\t";
+    /// Marks a line in a child's standard output that the parent copies
+    /// into the data file's notes.
+    const NOTE: &str = "note\t";
+    /// Timestamps a sampled sort can write: 8 passes of 3 stages, a start
+    /// and an end each.
+    const MAX_SAMPLES: usize = 48;
+    /// The name of the device's timestamp frequency in a data file's notes.
+    const FREQUENCY_NOTE: &str = "timestamp frequency (queryTimestampFrequency, ticks per second)";
     const HEADER: &str = "measurement\tkeys\tlo\tdistribution\tblock\trepeat\tgpu_seconds";
 
     pub fn main() {
@@ -92,10 +117,15 @@ mod macos {
             Some("compare") if args.len() == 3 => {
                 print!("{}", compare(&Data::load(&args[1]), &Data::load(&args[2])));
             }
+            Some("counters") => {
+                let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+                println!("{}", timestamps::support(&device));
+            }
             _ => {
                 eprintln!(
                     "usage: measure run [--out FILE] [--max-log2 N] [--repeats N]\n       \
-                     measure table FILE\n       measure compare FIRST SECOND"
+                     measure table FILE\n       measure compare FIRST SECOND\n       \
+                     measure counters"
                 );
                 std::process::exit(2);
             }
@@ -116,6 +146,7 @@ mod macos {
             lo: u32,
             distribution: Distribution,
             block: usize,
+            ranking: Ranking,
         },
     }
 
@@ -128,12 +159,14 @@ mod macos {
                     lo,
                     distribution,
                     block,
+                    ranking,
                 } => vec![
                     "sort".into(),
                     log2.to_string(),
                     lo.to_string(),
                     distribution.name().into(),
                     block.to_string(),
+                    ranking.name().into(),
                 ],
             }
         }
@@ -152,9 +185,9 @@ mod macos {
                     let blocks = block_count(n, block);
                     let table = 4 * blocks * RADIX;
                     let chunk_totals = 4 * blocks.div_ceil(256) * RADIX;
-                    // A, B, the sorter's table and chunk totals, and the
-                    // staged sort's own table.
-                    2 * 8 * n + 2 * table + chunk_totals + 4 * RADIX + 64
+                    // A, B, the sorter's table and chunk totals, the
+                    // staged sort's own table, and the timestamps.
+                    2 * 8 * n + 2 * table + chunk_totals + 4 * RADIX + 64 + 8 * MAX_SAMPLES
                 }
             }
         }
@@ -167,12 +200,15 @@ mod macos {
             for block in BLOCK_SIZES {
                 for lo in LOS {
                     for distribution in DISTRIBUTIONS {
-                        out.push(Config::Sort {
-                            log2,
-                            lo,
-                            distribution,
-                            block,
-                        });
+                        for ranking in Ranking::ALL {
+                            out.push(Config::Sort {
+                                log2,
+                                lo,
+                                distribution,
+                                block,
+                                ranking,
+                            });
+                        }
                     }
                 }
             }
@@ -280,6 +316,9 @@ mod macos {
         note("cores", shell("sysctl", &["-n", "hw.ncpu"]));
         note("cpu use before (100% is one core)", cpu_use());
         note("thermal before", shell("pmset", &["-g", "therm"]));
+        let support = timestamps::support(&device);
+        note("counter support", support.to_string());
+        note(FREQUENCY_NOTE, support.timestamp_frequency.to_string());
 
         let mut rows = String::new();
         for config in configs(max_log2) {
@@ -294,7 +333,10 @@ mod macos {
                 continue;
             }
             let t = Instant::now();
-            let samples = run_child(&args, repeats);
+            let (samples, notes) = run_child(&args, repeats);
+            for n in notes {
+                writeln!(meta, "# child note: {}: {n}", args.join(" ")).unwrap();
+            }
             eprintln!(
                 "{}: {} samples, {:.1} s, {bytes} bytes of buffers",
                 args.join(" "),
@@ -340,9 +382,9 @@ mod macos {
         })
     }
 
-    /// Runs one child and returns its sample rows, without the marker.
-    /// Exits the program on a timeout or a failed child.
-    fn run_child(args: &[String], repeats: usize) -> String {
+    /// Runs one child and returns its sample rows, without the marker,
+    /// and its notes. Exits the program on a timeout or a failed child.
+    fn run_child(args: &[String], repeats: usize) -> (String, Vec<String>) {
         let mut command = Command::new(env::current_exe().expect("this program's path"));
         command.arg("child").arg(repeats.to_string()).args(args);
         for (key, _) in env::vars_os() {
@@ -382,10 +424,17 @@ mod macos {
             eprintln!("FAILED: {} ({status})\n{out}\n{err}", args.join(" "));
             std::process::exit(4);
         }
-        out.lines()
+        let samples = out
+            .lines()
             .filter_map(|l| l.strip_prefix(SAMPLE))
             .map(|l| format!("{l}\n"))
-            .collect()
+            .collect();
+        let notes = out
+            .lines()
+            .filter_map(|l| l.strip_prefix(NOTE))
+            .map(str::to_owned)
+            .collect();
+        (samples, notes)
     }
 
     // ---- The child ----
@@ -405,7 +454,18 @@ mod macos {
                     .find(|d| d.name() == args[4])
                     .expect("a distribution");
                 let block: usize = args[5].parse().expect("block");
-                child_sort(&device, &queue, 1 << log2, lo, distribution, block, repeats);
+                let ranking = Ranking::ALL
+                    .into_iter()
+                    .find(|r| r.name() == args[6])
+                    .expect("a ranking");
+                let sort = SortConfig {
+                    n: 1 << log2,
+                    lo,
+                    distribution,
+                    block,
+                    ranking,
+                };
+                child_sort(&device, &queue, &sort, repeats);
             }
             other => panic!("unknown child {other}"),
         }
@@ -539,16 +599,35 @@ mod macos {
         }
     }
 
-    fn child_sort(
-        device: &Device,
-        queue: &CommandQueue,
+    /// One sort configuration of a child.
+    struct SortConfig {
         n: usize,
         lo: u32,
         distribution: Distribution,
         block: usize,
-        repeats: usize,
-    ) {
-        let sorter = MetalSorter::new(device, block, n).expect("a sorter");
+        ranking: Ranking,
+    }
+
+    /// The prefix of the sort's measurement names for `ranking`: none for
+    /// the first version, so that earlier data files read the same.
+    fn prefix(ranking: Ranking) -> &'static str {
+        match ranking {
+            Ranking::OneThread => "",
+            Ranking::Threadgroup => "ranked_",
+        }
+    }
+
+    fn child_sort(device: &Device, queue: &CommandQueue, config: &SortConfig, repeats: usize) {
+        let &SortConfig {
+            n,
+            lo,
+            distribution,
+            block,
+            ranking,
+        } = config;
+        let sorter = MetalSorter::with_ranking(device, block, n, ranking).expect("a sorter");
+        let pre = prefix(ranking);
+        let name = |m: &str| format!("{pre}{m}");
         let keys = suite::generate(
             distribution,
             n,
@@ -608,6 +687,35 @@ mod macos {
             (seconds, bits.result_buffer())
         };
 
+        // The same passes, each stage in its own compute pass of one
+        // command buffer, with a timestamp at the start and end of each:
+        // the command buffer's GPU seconds and start time, and the
+        // timestamps in ticks.
+        let passes = bits.passes() as usize;
+        let samples = match StageSamples::new(device, MAX_SAMPLES) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                println!("{NOTE}no sampled form: {e}");
+                None
+            }
+        };
+        let sampled = |samples: &StageSamples| -> (f64, f64, Vec<Option<u64>>, ResultBuffer) {
+            refill();
+            autoreleasepool(|_| {
+                let command_buffer = queue.commandBuffer().expect("a command buffer");
+                let r = sorter
+                    .sort_sampled(&command_buffer, &a, &b, n, lo, samples)
+                    .expect("a sort");
+                commit_and_wait(&command_buffer).expect("the sort completes");
+                (
+                    gpu_seconds(&command_buffer),
+                    command_buffer.GPUStartTime(),
+                    samples.resolve(6 * passes),
+                    r,
+                )
+            })
+        };
+
         // Untimed: each form once, checked against the oracle.
         let (_, r) = whole();
         assert!(
@@ -619,17 +727,84 @@ mod macos {
             result(r) == expected,
             "the staged sort differs from sort_reference"
         );
+        if let Some(samples) = &samples {
+            let (_, _, ticks, r) = sampled(samples);
+            assert!(
+                result(r) == expected,
+                "the sampled sort differs from sort_reference"
+            );
+            let invalid = ticks.iter().filter(|t| t.is_none()).count();
+            if invalid > 0 {
+                println!(
+                    "{NOTE}{invalid} of {} timestamps zero or failed in the untimed run",
+                    ticks.len()
+                );
+            }
+        }
 
         for repeat in 0..repeats {
             let (s, _) = whole();
-            sample("sort", n, &lo_s, dist_s, &block_s, repeat, s);
+            sample(&name("sort"), n, &lo_s, dist_s, &block_s, repeat, s);
             let (stages, _) = staged();
-            for (name, s) in ["stage_count", "stage_scan", "stage_scatter"]
+            for (m, s) in ["stage_count", "stage_scan", "stage_scatter"]
                 .iter()
                 .zip(stages)
             {
-                sample(name, n, &lo_s, dist_s, &block_s, repeat, s);
+                sample(&name(m), n, &lo_s, dist_s, &block_s, repeat, s);
             }
+            let Some(samples) = &samples else {
+                continue;
+            };
+            let (whole_s, start_s, ticks, _) = sampled(samples);
+            sample(
+                &name("sampled_whole"),
+                n,
+                &lo_s,
+                dist_s,
+                &block_s,
+                repeat,
+                whole_s,
+            );
+            let Some(ticks) = ticks.into_iter().collect::<Option<Vec<u64>>>() else {
+                sample(
+                    &name("invalid_samples"),
+                    n,
+                    &lo_s,
+                    dist_s,
+                    &block_s,
+                    repeat,
+                    1.0,
+                );
+                continue;
+            };
+            // Ticks of each stage summed over the passes, and from the
+            // first pass's start to the last pass's end.
+            let mut stage_ticks = [0u64; 3];
+            for (k, pair) in ticks.as_chunks::<2>().0.iter().enumerate() {
+                stage_ticks[k % 3] += pair[1].saturating_sub(pair[0]);
+            }
+            let span = ticks[ticks.len() - 1].saturating_sub(ticks[0]);
+            for (m, t) in [
+                ("ticks_count", stage_ticks[0]),
+                ("ticks_scan", stage_ticks[1]),
+                ("ticks_scatter", stage_ticks[2]),
+                ("ticks_span", span),
+            ] {
+                sample(&name(m), n, &lo_s, dist_s, &block_s, repeat, t as f64);
+            }
+            // The first timestamp read as nanoseconds, less the command
+            // buffer's start time in seconds: near zero if the timestamps
+            // count nanoseconds of the clock the host times Metal reports
+            // are taken from.
+            sample(
+                &name("start_offset_ns"),
+                n,
+                &lo_s,
+                dist_s,
+                &block_s,
+                repeat,
+                ticks[0] as f64 / 1e9 - start_s,
+            );
         }
     }
 
@@ -748,7 +923,7 @@ mod macos {
     fn bytes_per_key(measurement: &str, lo: &str) -> f64 {
         match measurement {
             "read" => 8.0,
-            "sort" => {
+            "sort" | "ranked_sort" => {
                 let lo: u32 = lo.parse().expect("lo");
                 24.0 * SortedBits::new(lo).unwrap().passes() as f64
             }
@@ -778,11 +953,23 @@ mod macos {
     }
 
     fn sort_list(data: &Data, n: usize) -> Vec<(String, String, String)> {
+        sort_list_of(data, n, "sort")
+    }
+
+    /// The (lo, distribution, block) of every sort of `n` keys with a
+    /// `measurement` sample.
+    fn sort_list_of(data: &Data, n: usize, measurement: &str) -> Vec<(String, String, String)> {
         let mut v = Vec::new();
         for block in BLOCK_SIZES {
             for lo in LOS {
                 for d in DISTRIBUTIONS {
-                    let k = key("sort", n, &lo.to_string(), d.name(), &block.to_string());
+                    let k = key(
+                        measurement,
+                        n,
+                        &lo.to_string(),
+                        d.name(),
+                        &block.to_string(),
+                    );
                     if data.samples.contains_key(&k) {
                         v.push((lo.to_string(), d.name().to_owned(), block.to_string()));
                     }
@@ -944,7 +1131,215 @@ mod macos {
                 .unwrap();
             }
         }
+        side_by_side(data, w);
         o
+    }
+
+    /// The tables comparing the two scatters, when `data` holds samples
+    /// of the ranking scatter.
+    fn side_by_side(data: &Data, w: &mut String) {
+        if !data.samples.keys().any(|k| k.0 == "ranked_sort") {
+            return;
+        }
+        let stated: Option<f64> = data
+            .meta
+            .iter()
+            .find(|(k, _)| k == FREQUENCY_NOTE)
+            .and_then(|(_, v)| v.parse().ok());
+        let paths = [("first", ""), ("ranked", "ranked_")];
+        let median = |m: &str, n: usize, lo: &str, d: &str, b: &str| {
+            data.stats(&key(m, n, lo, d, b)).map(|s| s.median)
+        };
+        // The tick rate this run measured: for each sort sampled, its
+        // median span of timestamps in ticks over its sampled command
+        // buffer's median GPU seconds; the median of those.
+        let mut rates = Vec::new();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "ranked_sort") {
+                for (_, pre) in paths {
+                    let m = |s: &str| median(&format!("{pre}{s}"), n, &lo, &d, &b);
+                    if let Some((t, s)) = m("ticks_span").zip(m("sampled_whole")) {
+                        rates.push(t / s);
+                    }
+                }
+            }
+        }
+        let frequency = (!rates.is_empty()).then(|| Stats::of(&rates).median);
+
+        writeln!(
+            w,
+            "\nTable 4. The two scatters side by side, the sort in one command \
+             buffer: the first version's (one thread per block) and the \
+             ranking scatter's (one threadgroup per block), at the same \
+             sizes, keys and lo; GPU time (median and range), keys per \
+             second, the first version's median over the ranking scatter's, \
+             and each one's bytes per second as a fraction of the same bounds \
+             as Table 2 (copy, the blocked copy and the shuffled scatter at \
+             the sort's block size, and the 256-stream scatter).\n"
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | first ms | range | ranked ms | range | \
+             first Mkeys/s | ranked Mkeys/s | first/ranked | \
+             first /copy | ranked /copy | first /copy_blocked | ranked /copy_blocked | \
+             first /scatter_shuffled | ranked /scatter_shuffled | \
+             first /scatter_streams | ranked /scatter_streams |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(19)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "ranked_sort") {
+                let (Some((fs, fk, fb)), Some((rs, rk, rb))) = (
+                    rate(data, "sort", n, &lo, &d, &b),
+                    rate(data, "ranked_sort", n, &lo, &d, &b),
+                ) else {
+                    continue;
+                };
+                let mut ratios = String::new();
+                for (m, mb) in [
+                    ("copy", "-"),
+                    ("copy_blocked", b.as_str()),
+                    ("scatter_shuffled", b.as_str()),
+                    ("scatter_streams", "-"),
+                ] {
+                    match rate(data, m, n, "-", "-", mb) {
+                        Some((_, _, bound)) => {
+                            write!(ratios, " {:.3} | {:.3} |", fb / bound, rb / bound).unwrap()
+                        }
+                        None => ratios.push_str(" n/a | n/a |"),
+                    }
+                }
+                writeln!(
+                    w,
+                    "| {} | {lo} | {d} | {b} | {} | {} | {} | {} | {} | {} | {:.2} |{ratios}",
+                    log2_label(n),
+                    sig3(fs.median * 1e3),
+                    fs.spread(),
+                    sig3(rs.median * 1e3),
+                    rs.spread(),
+                    sig3(fk / 1e6),
+                    sig3(rk / 1e6),
+                    fs.median / rs.median,
+                )
+                .unwrap();
+            }
+        }
+
+        writeln!(
+            w,
+            "\nTable 5. Stage by stage, both scatters, two ways: each stage of \
+             each pass in its own command buffer (\"separate\", as Table 3), \
+             and each stage of each pass in its own compute pass of one \
+             command buffer, timed by GPU timestamps at each pass's start and \
+             end (\"sampled\", ticks converted at the rate Table 6 measures{}). \
+             Times are summed over the passes (medians of the \
+             repeats); shares are of each way's own sum of the three stages. \
+             \"sampled cb\" is that command buffer's GPU time; \"whole\" is the \
+             sort in one compute pass (Tables 2 and 4).\n",
+            frequency.map_or(" (none: no sampled rows)".to_owned(), |f| format!(
+                ", {f:.6e} ticks per second"
+            ))
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | scatter | separate count ms | scan ms | scatter ms | \
+             count % | scan % | scatter % | sampled count ms | scan ms | scatter ms | \
+             count % | scan % | scatter % | sampled sum ms | sampled cb ms | whole ms |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(20)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "ranked_sort") {
+                for (path, pre) in paths {
+                    let m = |s: &str| median(&format!("{pre}{s}"), n, &lo, &d, &b);
+                    let separate: Option<Vec<f64>> = ["stage_count", "stage_scan", "stage_scatter"]
+                        .iter()
+                        .map(|s| m(s))
+                        .collect();
+                    let sampled: Option<Vec<f64>> = ["ticks_count", "ticks_scan", "ticks_scatter"]
+                        .iter()
+                        .map(|s| Some(m(s)? / frequency?))
+                        .collect();
+                    let cells = |v: &Option<Vec<f64>>| match v {
+                        Some(v) => {
+                            let sum: f64 = v.iter().sum();
+                            format!(
+                                "{} | {} | {} | {:.0} | {:.0} | {:.0}",
+                                sig3(v[0] * 1e3),
+                                sig3(v[1] * 1e3),
+                                sig3(v[2] * 1e3),
+                                100.0 * v[0] / sum,
+                                100.0 * v[1] / sum,
+                                100.0 * v[2] / sum
+                            )
+                        }
+                        None => "n/a | n/a | n/a | n/a | n/a | n/a".to_owned(),
+                    };
+                    let ms = |x: Option<f64>| x.map_or("n/a".to_owned(), |x| sig3(x * 1e3));
+                    writeln!(
+                        w,
+                        "| {} | {lo} | {d} | {b} | {path} | {} | {} | {} | {} | {} |",
+                        log2_label(n),
+                        cells(&separate),
+                        cells(&sampled),
+                        ms(sampled.as_ref().map(|v| v.iter().sum())),
+                        ms(m("sampled_whole")),
+                        ms(m("sort")),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        writeln!(
+            w,
+            "\nTable 6. The tick rate: for each sampled sort, the span from \
+             the first pass's start timestamp to the last pass's end, in \
+             ticks, over the same command buffer's GPU time (`GPUEndTime - \
+             GPUStartTime`), both medians; that ratio over the device's \
+             stated frequency ({}); and the first timestamp read as \
+             nanoseconds less the command buffer's `GPUStartTime` (median, \
+             in microseconds). The median of the ratios, {}, is the rate \
+             Table 5 uses. Repeats with a zero or failed timestamp are \
+             counted, and left out of Tables 5 and 6.\n",
+            stated.map_or("not recorded".to_owned(), |f| format!(
+                "{f} ticks per second from `queryTimestampFrequency`"
+            )),
+            frequency.map_or("none".to_owned(), |f| format!("{f:.6e}"))
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | scatter | span ticks / cb s | / stated | \
+             start offset us (ns reading) | repeats with invalid timestamps |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(9)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "ranked_sort") {
+                for (path, pre) in paths {
+                    let m = |s: &str| median(&format!("{pre}{s}"), n, &lo, &d, &b);
+                    let invalid = data
+                        .samples
+                        .get(&key(&format!("{pre}invalid_samples"), n, &lo, &d, &b))
+                        .map_or(0, Vec::len);
+                    let rate = m("ticks_span").zip(m("sampled_whole")).map(|(t, s)| t / s);
+                    writeln!(
+                        w,
+                        "| {} | {lo} | {d} | {b} | {path} | {} | {} | {} | {invalid} |",
+                        log2_label(n),
+                        rate.map_or("n/a".to_owned(), |r| format!("{r:.6e}")),
+                        rate.zip(stated)
+                            .map_or("n/a".to_owned(), |(r, f)| format!("{:.4}", r / f)),
+                        m("start_offset_ns")
+                            .map_or("n/a".to_owned(), |x| format!("{:.1}", x * 1e6)),
+                    )
+                    .unwrap();
+                }
+            }
+        }
     }
 
     fn compare(first: &Data, second: &Data) -> String {
