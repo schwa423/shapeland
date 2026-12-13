@@ -1,13 +1,13 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The image writers on hand-made targets: `goldens::write_image()` and
-//! `compare::write_image_png()`.
+//! The image writers on hand-made targets: `goldens::write_image()`,
+//! `compare::write_image_png()` and `compare::dump_images()`.
 
 use std::path::Path;
 
 use spinext_core::{Color, SurfaceSize, Target};
-use spinext_testkit::compare::{Image, write_image_png};
+use spinext_testkit::compare::{Image, dump_images, write_image_png};
 use spinext_testkit::goldens::write_image;
 
 /// The RGBA bytes of the PNG at `path`.
@@ -54,4 +54,34 @@ fn write_image_png_of_an_empty_image_writes_nothing() {
     let path = dir.join("empty.png");
     assert!(!write_image_png(&path, Image::new(0, 3, &[])).unwrap());
     assert!(!path.exists());
+    assert!(!write_image_png(&path, Image::new(3, 0, &[])).unwrap());
+    assert!(!path.exists());
+}
+
+#[test]
+fn dump_images_writes_straight_alpha_pngs() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dump-images-alpha");
+    let _ = std::fs::remove_dir_all(&dir);
+    // Premultiplied (100, 100, 100, 200) is straight (128, 128, 128, 200)
+    // and (50, 100, 25, 128) is (100, 199, 50, 128), by the formula of
+    // the test above.
+    let actual = [100, 100, 100, 200];
+    let expected = [50, 100, 25, 128];
+    let paths = dump_images(
+        &dir,
+        "alpha",
+        Image::new(1, 1, &actual),
+        Image::new(1, 1, &expected),
+    )
+    .unwrap();
+    assert_eq!(
+        paths,
+        [
+            dir.join("alpha.actual.png"),
+            dir.join("alpha.expected.png"),
+            dir.join("alpha.diff.png")
+        ]
+    );
+    assert_eq!(decode(&paths[0]), (1, 1, vec![128, 128, 128, 200]));
+    assert_eq!(decode(&paths[1]), (1, 1, vec![100, 199, 50, 128]));
 }

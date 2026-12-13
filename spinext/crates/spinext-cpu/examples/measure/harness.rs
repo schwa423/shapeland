@@ -550,13 +550,14 @@ pub fn measure(
 ///
 /// - `rest` (0): same fill and offset;
 /// - `moved_window` (1): same fill at another offset, and some group of
-///   its chain is a moved window: every instance of that group present in
-///   both frames kept its fill and moved by the same nonzero amount. The
-///   whole chain is looked at so that content moved with an enclosing
-///   group counts as a rigid group move; with nested groups that includes
-///   a child group moved as a whole inside its window, such as a scrolled
-///   view. Every recording measured here has groups of depth 1 only, so
-///   this reading changes no number;
+///   its chain is a moved window: every instance of that group or of a
+///   group below it that is present in both frames kept its fill and
+///   moved by the same nonzero amount. The whole chain is looked at so
+///   that content moved with an enclosing group counts as a rigid group
+///   move; with nested groups that includes a child group moved as a
+///   whole inside its window, such as a scrolled view. Every recording
+///   measured here has groups of depth 1 only, so this reading changes no
+///   number;
 /// - `moved_inside` (2): same fill at another offset, otherwise;
 /// - `new` (3): absent from frame k − 1, or its fill changed.
 ///

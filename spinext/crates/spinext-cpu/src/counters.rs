@@ -882,7 +882,7 @@ mod tests {
         PreparedFill { segments, rule }
     }
 
-    /// A random rectangle with corners in [lo, hi) and sides up to `side`,
+    /// A random rectangle with corners in [lo, hi] and sides 0 to `side`,
     /// possibly empty.
     fn random_rect(g: &mut Rng, lo: i64, hi: i64, side: i64) -> Rect {
         let (x0, y0) = (g.range(lo, hi) as i32, g.range(lo, hi) as i32);
@@ -898,11 +898,13 @@ mod tests {
         // T and that may be wider than a raster's extent, partial clips,
         // group chains up to depth 4, and damage that is empty, the whole
         // surface, or a few rectangles.
-        let mut g = Rng::new(0x005e_edb1);
+        let mut g = Rng::new(0x005e_edb2);
         // Frames where the deepest instance with a key in D_T has depth 3
-        // or more, where a deeper instance has keys only outside D_T, and
-        // where D_T is empty.
-        let (mut deep, mut deeper_outside, mut empty) = (0, 0, 0);
+        // or more; where D_T is not empty and a deeper instance has keys
+        // only outside D_T; where D_T is empty; and where an instance with
+        // a key in D_T comes after a deeper one with a key in D_T, so that
+        // `max_depth` must be the largest depth and not the last one.
+        let (mut deep, mut deeper_outside, mut empty, mut shallower_after) = (0, 0, 0, 0);
         for case in 0..200 {
             let mut r = CpuRenderer::new();
             let mut rasters = BTreeMap::new();
@@ -915,8 +917,9 @@ mod tests {
                 .collect();
             let size = SurfaceSize::new(g.range(5, 60) as u32, g.range(5, 50) as u32);
             let mut frame = Frame::new(size, Color::TRANSPARENT);
-            // Groups 1 to 4 form a chain of depth 4; group 5 is top level.
-            frame.groups = [0, 1, 2, 3, 0]
+            // Groups 1 to 4 form a chain of depth 4; group 5 is a child of
+            // group 1, so its chain [1, 5] sorts after [1, 2, 3, 4].
+            frame.groups = [0, 1, 2, 3, 1]
                 .map(|parent| Group {
                     parent,
                     opacity: 255,
@@ -951,17 +954,40 @@ mod tests {
                 let got = r.frame_counts(&frame, &frame.damage, tile).unwrap();
                 let want = frame_counts_per_pixel(&rasters, &frame, &frame.damage, tile);
                 assert_eq!(got, want, "case {case}, {tile:?}, {frame:?}");
+                // Each instance's counts in a frame holding it alone.
+                let alone: Vec<FrameCounts> = frame
+                    .instances
+                    .iter()
+                    .map(|&k| {
+                        let mut f = frame.clone();
+                        f.instances = vec![k];
+                        r.frame_counts(&f, &frame.damage, tile).unwrap()
+                    })
+                    .collect();
+                let depth = |k: &Instance| frame.chain(k.group).len() as u64;
                 deep += u64::from(want.max_depth >= 3);
                 deeper_outside += u64::from(
-                    frame
-                        .instances
-                        .iter()
-                        .any(|k| frame.chain(k.group).len() as u64 > want.max_depth),
+                    want.tiles > 0
+                        && frame
+                            .instances
+                            .iter()
+                            .zip(&alone)
+                            .any(|(k, c)| depth(k) > want.max_depth && c.keys_all > 0),
                 );
                 empty += u64::from(want.tiles == 0);
+                let mut deepest_so_far = None;
+                let mut after = false;
+                for (k, c) in frame.instances.iter().zip(&alone) {
+                    if c.keys_damage == 0 {
+                        continue;
+                    }
+                    after |= deepest_so_far.is_some_and(|d| d > depth(k));
+                    deepest_so_far = deepest_so_far.max(Some(depth(k)));
+                }
+                shallower_after += u64::from(after);
             }
         }
-        assert!(deep > 0 && deeper_outside > 0 && empty > 0);
+        assert!(deep > 0 && deeper_outside > 0 && empty > 0 && shallower_after > 0);
     }
 
     #[test]

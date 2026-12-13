@@ -24,6 +24,11 @@
 //! granularities of each recording must render identical bytes frame by
 //! frame. Only then are `frames.tsv` and `summary.tsv` written.
 //! The files hold no times or paths; the wall-clock time goes to stderr.
+//!
+//! `cargo test` runs `measure/harness.rs` but not this file's own code
+//! (the job pool and the glyph-against-line pairing). That code is
+//! checked by running the program and comparing the two files it writes
+//! byte for byte with the committed ones.
 
 #[path = "measure/harness.rs"]
 mod harness;
@@ -317,6 +322,10 @@ fn main() {
                         granularity_name(g),
                         start.elapsed().as_secs_f64()
                     );
+                    // The comparison runs under the lock on purpose: it is
+                    // short against a job, and holding the lock makes the
+                    // rule that each pair is compared once a matter of one
+                    // check of `compared`.
                     let mut done = done.lock().expect("not poisoned");
                     done.jobs[j] = Some(out);
                     if g != Granularity::Paragraph {

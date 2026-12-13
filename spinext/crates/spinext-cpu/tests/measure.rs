@@ -11,16 +11,17 @@ mod harness;
 use std::collections::BTreeMap;
 
 use spinext_core::{
-    Color, FillRule, Frame, Group, Instance, PreparedFill, Rect, Renderer, Segment, SurfaceSize,
-    Target, TileSize,
+    Color, FillRule, Frame, Group, Instance, PreparedFill, RasterId, Rect, Renderer, Segment,
+    SurfaceSize, Target, TileSize, prepare,
 };
 use spinext_cpu::CpuRenderer;
+use spinext_cpu::counters::FrameCounts;
 use spinext_testkit::generate::{Sequence, Step, StepKind};
 use spinext_testkit::multiapp::{
     Config, Granularity, Interaction, MultiApp, Phase, Recording, WindowKind,
 };
 use spinext_testkit::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc};
-use spinext_testkit::workload::InstanceKey;
+use spinext_testkit::workload::{self, InstanceKey};
 
 use harness::{Agg, Measured};
 
@@ -178,6 +179,7 @@ fn harness_on_a_short_recording() {
         };
         assert_eq!(classes("keys_damage"), v("d_keys_damage"));
         assert_eq!(classes("source_reads"), v("d_source_reads"));
+        assert_eq!(classes("source_entries_read"), v("d_source_entries_read"));
         assert_eq!(classes("carry_reads"), v("d_carry_reads"));
         assert_eq!(
             v("d_keys_damage_aligned2"),
@@ -238,6 +240,92 @@ fn harness_on_a_short_recording() {
         number(frows[0][col("d_keys_damage")]),
         number(frows[0][col("w_keys_all")])
     );
+
+    // Each d_ and w_ column of the frame columns is the `FrameCounts`
+    // field of the same name, here for the last frame counted afresh with
+    // the step's damage and with whole-surface damage. The names are
+    // matched to fields here, not read from the harness's column tables.
+    let field = |c: &FrameCounts, name: &str| -> Option<u64> {
+        Some(match name {
+            "keys_all" => c.keys_all,
+            "keys_damage" => c.keys_damage,
+            "instances_all" => c.instances_all,
+            "instances_damage" => c.instances_damage,
+            "sorted_all" => c.sorted_all,
+            "sorted_damage" => c.sorted_damage,
+            "tiles" => c.tiles,
+            "tiles_touched" => c.tiles_touched,
+            "edge_keys" => c.edge_keys,
+            "span_keys" => c.span_keys,
+            "entries_read" => c.entries_read,
+            "max_keys_per_tile" => c.max_keys_per_tile,
+            "blends" => c.blends,
+            "max_depth" => c.max_depth,
+            "source_reads" => c.source_reads,
+            "source_entries_read" => c.source_entries_read,
+            "carry_reads" => c.carry_reads,
+            _ => return None,
+        })
+    };
+    let rec = recording(Granularity::Glyph);
+    let k = 4;
+    let scene = rec.sequence.scenes().nth(k).expect("frame 4");
+    let mut r = CpuRenderer::new();
+    let rasters: BTreeMap<FillId, RasterId> = scene
+        .frame
+        .used_fills()
+        .into_iter()
+        .map(|id| {
+            (
+                id,
+                r.rasterize(&prepare(&scene.fills[&id]).unwrap()).unwrap(),
+            )
+        })
+        .collect();
+    let mut frame = scene.to_frame(&rasters).unwrap();
+    frame.damage = scene.frame.damage.clone();
+    let d = r.frame_counts(&frame, &frame.damage, TileSize::T8).unwrap();
+    let w = r
+        .frame_counts(&frame, &[Rect::of_surface(frame.size)], TileSize::T8)
+        .unwrap();
+    let mut matched = 0;
+    for (c, name) in fh.iter().enumerate().take(4 + columns.len()).skip(4) {
+        for (prefix, counts) in [("d_", &d), ("w_", &w)] {
+            if let Some(want) = name.strip_prefix(prefix).and_then(|n| field(counts, n)) {
+                assert_eq!(number(frows[k][c]), want, "column {name}, frame {k}");
+                matched += 1;
+            }
+        }
+    }
+    assert_eq!(matched, 2 * 17);
+
+    // Measured at T = 4 and T = 8, the moved_tile column is the workload's
+    // count of instances moved by a multiple of that T. The list scrolls
+    // by 4 pixels, a multiple of 4 and not of 8, so the two counts differ.
+    let stats = workload::analyze(&rec.sequence, &rec.keys, prepare).unwrap();
+    let (t4, t8) = (0, 1);
+    assert_eq!(TileSize::ALL[..2], [TileSize::T4, TileSize::T8]);
+    assert!(
+        stats
+            .frames
+            .iter()
+            .any(|f| { f.moved_tiles[t4].instances != f.moved_tiles[t8].instances })
+    );
+    let both = harness::measure("short", "glyph", &rec, &[TileSize::T4, TileSize::T8], false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(both.rows.len(), 10);
+    let moved_tile = columns
+        .iter()
+        .position(|(n, _)| n == "moved_tile")
+        .expect("a moved_tile column");
+    for row in &both.rows {
+        let t = if row.tile == 4 { t4 } else { t8 };
+        assert_eq!(
+            row.values[moved_tile], stats.frames[row.frame].moved_tiles[t].instances,
+            "T{} frame {}",
+            row.tile, row.frame
+        );
+    }
 
     // Summary: one row, its sums (or maxima) those of the frame rows, its
     // histograms the frames' merged. The histograms follow the base
@@ -313,25 +401,32 @@ fn placed(fill: u32, dx: i32, dy: i32, color: Color, group: u32) -> InstanceDesc
 
 #[test]
 fn motion_classes_on_a_hand_built_step() {
-    // Three top-level windows (groups 1, 2, 3) and instances at the root,
-    // over one step:
+    // Four top-level windows (groups 1 to 4), a fifth (group 5) with a
+    // child group 6, and instances at the root, over one step:
     // - window 1 is dragged: both its instances move by (5, 3), so both
-    //   are moved_window;
+    //   are moved_window; an instance added to it during the drag is new
+    //   and leaves the others moved_window, since only instances present
+    //   in both frames decide a window;
     // - window 2 scrolls: one instance moves by (0, −4), the other stays,
     //   so the group is mixed: moved_inside and rest;
     // - window 3 moves one instance by (2, 2) and restyles the other in
     //   place (a new colour, the same fill), so the group is mixed:
     //   moved_inside and rest;
+    // - window 4 moves both its instances by (1, 1) and gives one a new
+    //   fill: that one is new, and it makes the group mixed, so the other
+    //   is moved_inside;
+    // - window 5's own instance stays (rest), so the window is mixed, but
+    //   its child group 6 moves both its instances by (3, 1): group 6 is
+    //   on their chain and moved as a whole, so both are moved_window;
     // - at the root, one instance is unchanged (rest), one gets a new
     //   fill at the same offset (new), and one is added (new).
     let (white, red) = (Color::WHITE, Color::new(200, 0, 0, 255));
-    let groups = vec![
-        Group {
-            parent: 0,
+    let groups: Vec<Group> = [0, 0, 0, 0, 0, 5]
+        .map(|parent| Group {
+            parent,
             opacity: 255,
-        };
-        3
-    ];
+        })
+        .to_vec();
     let before = [
         (1, placed(1, 0, 0, white, 1)),
         (2, placed(2, 10, 0, white, 1)),
@@ -339,16 +434,27 @@ fn motion_classes_on_a_hand_built_step() {
         (4, placed(4, 20, 0, white, 2)),
         (5, placed(5, 40, 40, white, 3)),
         (6, placed(6, 40, 60, white, 3)),
+        (12, placed(12, 0, 50, white, 4)),
+        (13, placed(13, 10, 50, white, 4)),
+        (14, placed(14, 0, 70, white, 5)),
+        (15, placed(15, 10, 70, white, 6)),
+        (16, placed(16, 20, 70, white, 6)),
         (7, placed(7, 60, 0, white, 0)),
         (8, placed(8, 70, 0, white, 0)),
     ];
     let after = [
         (1, placed(1, 5, 3, white, 1)),
         (2, placed(2, 15, 3, white, 1)),
+        (10, placed(11, 25, 3, white, 1)),
         (3, placed(3, 20, 16, white, 2)),
         (4, placed(4, 20, 0, white, 2)),
         (5, placed(5, 42, 42, white, 3)),
         (6, placed(6, 40, 60, red, 3)),
+        (12, placed(12, 1, 51, white, 4)),
+        (13, placed(23, 11, 51, white, 4)),
+        (14, placed(14, 0, 70, white, 5)),
+        (15, placed(15, 13, 71, white, 6)),
+        (16, placed(16, 23, 71, white, 6)),
         (7, placed(7, 60, 0, white, 0)),
         (8, placed(9, 70, 0, white, 0)),
         (9, placed(10, 80, 0, white, 0)),
@@ -380,16 +486,22 @@ fn motion_classes_on_a_hand_built_step() {
             .map(|c| harness::MOTIONS[c])
             .collect()
     };
-    assert_eq!(named(0), ["new"; 8]);
+    assert_eq!(named(0), ["new"; 13]);
     assert_eq!(
         named(1),
         [
             "moved_window",
             "moved_window",
+            "new",
             "moved_inside",
             "rest",
             "moved_inside",
             "rest",
+            "moved_inside",
+            "new",
+            "rest",
+            "moved_window",
+            "moved_window",
             "rest",
             "new",
             "new",
