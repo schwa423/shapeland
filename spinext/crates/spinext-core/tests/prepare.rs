@@ -8,7 +8,6 @@ use spinext_testkit::conformance::{self, Check};
 /// Check 1 (preparation): the prepare fixtures bit for bit, the worked
 /// examples, and the errors preparation can raise.
 #[test]
-#[ignore = "s1-2 implements preparation and removes this mark"]
 fn conforms_to_check_1_preparation() {
     let report = conformance::check_preparation(spinext_core::prepare);
     let summary = report

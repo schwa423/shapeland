@@ -24,6 +24,7 @@ extern crate std;
 pub mod color;
 pub mod damage;
 pub mod error;
+mod float;
 pub mod frame;
 pub mod limits;
 pub mod path;

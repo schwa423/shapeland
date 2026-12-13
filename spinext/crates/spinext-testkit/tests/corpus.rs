@@ -13,7 +13,7 @@ use spinext_core::limits::{
     MAX_CONTROL_POINT_SUBPIXELS, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_INSTANCES, MAX_SURFACE_DIMENSION,
     SUBPIXELS_PER_PIXEL,
 };
-use spinext_core::{RasterId, validate_frame};
+use spinext_core::{RasterId, prepare, validate_frame, validate_prepared_fill};
 use spinext_testkit::conformance;
 use spinext_testkit::corpus::{self, CorpusScene, Item, SvgGroup};
 use spinext_testkit::scene;
@@ -111,7 +111,8 @@ fn manifest_is_reproducible() {
     );
 }
 
-/// Every manifest entry, converted, is within R7's limits, so that check
+/// Every manifest entry, converted, is within R7's limits, and every fill
+/// prepares (section 3) to a prepared fill within them, so that check
 /// 12 may report a preparation, rasterization or render error on it as a
 /// conformance failure.
 #[test]
@@ -158,6 +159,12 @@ fn manifest_entries_are_within_r7() {
                     );
                 }
             }
+            let prepared = prepare(fill).unwrap_or_else(|e| panic!("{rel}, {id}: prepare: {e}"));
+            assert_eq!(
+                validate_prepared_fill(&prepared),
+                Ok(()),
+                "{rel}, {id}: prepared fill"
+            );
         }
         let rasters = desc.fills.keys().map(|&id| (id, RasterId(id.0))).collect();
         let frame = desc
