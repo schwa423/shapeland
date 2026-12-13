@@ -95,7 +95,7 @@ frame's own. Instances are taken in the frame's draw order.
 | composite | `entries_read` | sum of `entries` over the edge keys in D_T |
 | composite | `max_keys_per_tile`, and the histogram of keys per tile | over the tiles of D_T; the histogram has `max_keys_per_tile + 1` buckets, so an empty damage gives one bucket holding 0 |
 | composite | `blends` | pairs (instance, pixel of D_T) whose instance coverage (R37) is not 0 |
-| composite | `max_depth` | the largest number of open groups (R40) over the instances with a key in D_T; 0 when there is none |
+| composite | `max_depth` | the largest number of groups in the chain (R13) of an instance with a key in D_T, whether R48 opens them or passes them through; 0 when there is none |
 
 `keys_all` is what a pipeline that rebuilds the whole composition every
 frame places and sorts. `keys_damage` is what one that builds a
@@ -190,13 +190,72 @@ instance at the shift where it sits:
 Moved-only counts nothing for tiling an instance again at its new shift
 when it comes to rest (re-binning).
 
+## Group clips
+
+A frame whose groups have no clip (R13) has every counter above as it
+was before clips existed, and the clip-key counters of this section 0;
+its group-tile counters, `keys_skipped` and `max_levels` then describe
+groups by opacity alone. The counters above never count a clip's
+raster: a clip is not an instance.
+
+**A clip's keys.** The clip of group g, raster R at offset (dx, dy),
+has *placed tiles* as an instance of R at (dx, dy) would with a clip
+rectangle covering the surface: the surface tiles on which, under the
+shift (dx mod T, dy mod T), an edge tile or a span tile of R lands.
+Each is one *clip key*, of the raster tile's kind, with that tile's
+`entries`. A clip key is counted whether or not any instance of g's
+subtree has a key in its tile, since that is what placing a clip
+without looking at its group's content costs.
+
+**A group in a tile.** For a group g and a surface tile t, take the
+factor f_g (R48) at the pixels of t that are on the surface. g is
+
+- *skipped* in t when f_g is 0 at every one of them: nothing of g's
+  subtree is drawn in t;
+- *passed* in t when f_g is 255 at every one of them: g's subtree is
+  composited as if g were not there;
+- *isolated* in t otherwise: t needs a buffer for g.
+
+g is *wanted* in t when some instance whose chain contains g has a key
+in t. Only wanted pairs are counted below: a group with nothing to
+draw in a tile costs that tile nothing but its clip key.
+
+| Stage | Counter | Definition |
+|---|---|---|
+| place | `clip_keys_all` | clip keys of every group, over the whole surface |
+| place | `clip_keys_damage` | clip keys whose tile lies in D_T |
+| composite | `clip_edge_keys`, `clip_span_keys` | the split of `clip_keys_damage` by kind |
+| composite | `clip_entries_read` | sum of `entries` over the clip edge keys in D_T |
+| composite | `group_tiles_skipped`, `group_tiles_passed`, `group_tiles_isolated` | pairs (group, tile of D_T) in which the group is wanted, by the three cases above |
+| composite | `keys_skipped` | keys of `keys_damage` whose instance has, in its chain, a group that is skipped in the key's tile |
+| composite | `max_levels` | the largest number, over the keys of `keys_damage`, of groups in the key's instance's chain that are isolated in the key's tile; 0 when there is none |
+
+`keys_skipped` is what a pipeline that knows each clip's tiles when it
+places instances need not place or sort. `group_tiles_isolated` times
+T² pixels is the buffer area clips and group opacity cost, and
+`max_levels` the depth of the per-tile stack; `max_depth` stays the
+bound for a pipeline that opens every group. A group of opacity 0 is
+skipped everywhere, and one of opacity 255 without a clip is passed
+everywhere.
+
+A clip's raster is rasterized, and counted per sequence step with the
+other new fills, when its fill is new in the step. A clip that only
+moves by whole pixels has no new fill.
+
+In the motion classes, a clip has no class and the four classes'
+counts do not include this section's counters: they are counted for
+the frame as a whole.
+
 ## What the counters do not model
 
 - Bytes per key or per entry, block sizes and block reuse: those are
   S4 design choices. The report gives counts, and bytes only as a
   stated multiple of them.
 - Groups as keys. A pipeline may need enter and leave records per tile
-  for each group; `max_depth` is reported, but no per-tile group count
-  and no group keys are counted.
+  for each group. `max_depth`, `max_levels` and the group-tile counts
+  of "Group clips" are reported, but no enter or leave keys are
+  counted.
+- Clips under render-time translation: `source_reads` and its
+  companions are not counted for clip rasters.
 - Time. Counts say how the work splits and scales; `s2-timing.md` has
   `cpu`'s times, which are for a different structure.
