@@ -62,7 +62,6 @@ fn assert_clean(report: &Report, checks: &[Check]) {
 /// translation, P3 and R35 coverage, P4 shared edges (section 4 and
 /// R35), and the R36 accuracy bound against the exact-area oracle.
 #[test]
-#[ignore = "s1-3 implements rasterization and removes this mark"]
 fn checks_2_to_7_rasters_geometry_and_accuracy() {
     let mut r = CpuRenderer::new();
     let mut report = Report::default();
