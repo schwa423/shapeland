@@ -26,7 +26,11 @@ Goals:
 - The three renderers stay byte-identical, and tile-size independence,
   translation invariance and the damage rules (R43 to R45) hold as
   written.
-- No existing fixture, pinned hash or golden changes.
+- Existing results change only where the pass-through rule below
+  requires it: a group of opacity 255 without a clip is no longer
+  isolated. Measured on the frozen goldens, that changes 4 of 580
+  hashes, by one level in one channel at a few hundred pixels each,
+  and no fixture or worked example.
 - A tile needs an extra layer only where the clip's edge crosses it.
 
 Non-goals:
@@ -48,20 +52,48 @@ rasterized again.
 
 **Semantics.** Let c be the clip raster's coverage at a surface pixel,
 0 to 255, computed as an instance's coverage is (R37) with no clip
-rectangle. For a group with a clip, at each pixel:
+rectangle; a group without a clip has c = 255 everywhere. Each group
+has, at each pixel, one *factor* f that combines c with the group's
+opacity o by the integer formula R38 uses, so that f = 255 exactly when
+c = 255 and o = 255, and f = 0 when either is 0. Then, for every group,
+clipped or not:
 
-- c = 0: the group and everything in it contribute nothing.
-- c = 255 and group opacity 255: the group is not opened at that
-  pixel. Its instances and subgroups composite onto the enclosing
-  level directly.
-- otherwise: the group is isolated as groups are today, and on close
-  its layer is scaled by one factor that combines c and the group's
-  opacity, then blended (R40 step 4).
+- f = 255: the group is *passed through* at that pixel. It is not
+  opened; its instances and subgroups composite directly onto the
+  enclosing level, as if they were not in a group.
+- otherwise: the group is isolated. Its contents are composited onto a
+  transparent layer, and on close the layer is scaled by f and blended
+  (R40 step 4). With f = 0 the group and everything in it contribute
+  nothing.
 
 This is the definition of the pixel's value, not an optimization. So a
 renderer may skip a clipped group in a tile the clip does not touch,
-and draw its contents directly in a tile the clip covers fully, and
-get exactly the defined bytes. A group without a clip is unchanged.
+and draw a group's contents directly in a tile where its factor is 255
+throughout, and get exactly the defined bytes.
+
+One rule covers clipped and unclipped groups, so a clip that fully
+covers a pixel gives the bytes that no clip gives. It changes the SPEC
+for frames without clips in one respect: a group of opacity 255 was
+isolated, and is now passed through. Integer source-over is not
+associative, so that can move a byte by one level where the group's
+contents overlap with partial alpha. An opaque group then costs no
+layer in any renderer.
+
+**Coverage is one number per pixel.** A clip acts on a pixel through c
+alone, and the content through its own coverage a, so the result is
+a·c/255 whatever the geometry inside the pixel. The true area of the
+intersection can be anywhere from max(0, a + c − 255) to min(a, c), so
+the result can be off by up to a quarter of a pixel's coverage, only at
+pixels that both an edge of the clip and an edge of the content cross.
+Content on the far side of the clip's edge leaks a little; content
+whose edge coincides with the clip's edge is eroded. This is accepted
+and documented, as in other renderers that clip by coverage. The SPEC
+states the bound with a worked pixel for each case, and advises that
+content in a clipped group extend past the clip's edge (a plain
+rectangle for a background), so the clip alone supplies the edge.
+Exact alternatives (intersecting geometry before rasterizing, or a
+sample mask per pixel) give up raster reuse or replace the coverage
+model, and are not pursued.
 
 **Rectangular clips stay whole-pixel.** An instance's clip rectangle
 (R12) is unchanged and remains the way to clip to a rectangle: it is
@@ -116,11 +148,12 @@ check, goldens), `spinext/spec-check` (the Python prototype),
 Per design/003's clarification 8, each change to approved text or to a
 protected test input is listed. Approval covers these and no others:
 
-1. `SPEC.md`: R13 gains the optional clip; R40 gains the three cases
-   and the exact integer formula for the combined factor; R41's
-   examples gain the two per-tile shortcuts; new worked examples; new
-   rule numbers after R47. No existing rule's result changes for a
-   frame without clips. The main session writes the text under this
+1. `SPEC.md`: R13 gains the optional clip; R40 gains the factor with
+   its exact integer formula and the pass-through rule for every
+   group; R41's examples gain the two per-tile shortcuts; new worked
+   examples; new rule numbers after R47. For a frame without clips,
+   results change only for groups of opacity 255, which are now passed
+   through. The main session writes the text under this
    doc's semantics, and the milestone report lists the diff. A choice
    this doc does not determine stops the run and asks.
 2. Fixtures: new files only, generated by the extended prototype.
@@ -133,7 +166,13 @@ protected test input is listed. Approval covers these and no others:
    shapes are added. resvg clips with an isolated mask, which agrees
    with this design up to rounding. An entry that fails is not excepted
    without Josh, as today.
-6. Goldens: new entries only. The 580 existing hashes must not change.
+6. Goldens: new entries, and the existing hashes that the
+   pass-through rule changes are regenerated: the three multi-app
+   scenes and `corpus/painting/context/in-nested-use.svg`, as measured.
+   Before regenerating, the step shows that each changed golden differs
+   from the old render by at most one level per channel and that no
+   other hash changes. A different set of changed hashes stops the run
+   and asks.
 7. `COUNTERS.md`: a clip adds keys for the clip raster and a group
    level only in tiles its edge crosses; definitions are extended, and
    existing counters keep their values on scenes without clips.
@@ -173,6 +212,11 @@ not involved.
 - A whole-pixel rectangular path clip renders the same bytes as the
   rectangle intersected into each instance's clip, with group opacity
   255 and below.
+- A group of opacity 255 without a clip renders the same bytes as its
+  instances outside any group, including nested inside an isolated
+  group and around one.
+- The two worked pixels for coverage at a clip's edge (leak and
+  erosion) give the stated values.
 - resvg's plain-shape clip-path corpus entries.
 - Mutations for each new test, as in S1 and S2.
 
@@ -184,6 +228,12 @@ not involved.
 - **B, clip as an always-isolated group.** Simpler to state. It costs
   a layer across every clipped view, where C costs one only along the
   edge.
+- **C as first approved: pass through only clipped groups.** It left
+  an unclipped group of opacity 255 isolated, as the SPEC had it, so
+  no existing result changed. But a clip covering a pixel fully then
+  gave different bytes from no clip, and the rectangle equivalence
+  needed an exception at opacity 255. Passing every group through at
+  factor 255 removes both, for four regenerated hashes.
 - **A separate clip scope beside groups.** A clipped translucent view
   would then cost two levels, not one.
 
@@ -197,3 +247,22 @@ None open. Decided by Josh at approval:
 3. The SPEC text is written under this doc's approval, and the
    milestone report lists the diff. A choice this doc does not
    determine stops the run and asks.
+4. Pass-through applies to every group whose factor is 255, clipped or
+   not (2026-12-13).
+5. The coverage error at pixels where a clip's edge and a content edge
+   meet is accepted and documented (2026-12-13).
+
+## Amendments
+
+- **2026-12-13, pass-through for every group ("C′").** As approved on
+  2026-12-12, only a clipped group was passed through, and an unclipped
+  group of opacity 255 stayed isolated. Josh chose the single rule
+  after seeing its measured cost: in a scratch copy, 4 of 580 golden
+  hashes changed (the three multi-app scenes at 273 of 256,000 pixels
+  each, and one corpus entry at 302 of 40,000), every difference one
+  level in one channel, with no frame fixture or worked example
+  changing. "Semantics", the goals, items 1 and 6 of the approval
+  list, the testing plan and the alternatives were rewritten to match.
+- **2026-12-13, coverage at clip edges.** The paragraph "Coverage is
+  one number per pixel" was added after Josh asked about it and chose
+  to accept and document the limit.

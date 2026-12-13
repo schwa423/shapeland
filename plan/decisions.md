@@ -126,3 +126,18 @@ fires. Approval extends D-8 to that branch: commits there, review fixes
 without a decision turn, and its merge into `spinext`. The main run has
 priority for usage.
 
+## D-11 — Every Spinext group with factor 255 is passed through
+
+*2026-12-13.* Amends D-9 and [design/005](../design/005-spinext-path-clips.md).
+A group's factor at a pixel combines its clip's coverage (255 when it
+has no clip) with its opacity. Where the factor is 255 the group is not
+isolated: its contents composite directly onto the enclosing level.
+That holds for unclipped groups too, which changes the approved SPEC
+for a group of opacity 255 by a rounding level where its contents
+overlap with partial alpha (measured: 4 of 580 goldens, one level at a
+few hundred pixels each). In exchange a clip that fully covers a pixel
+gives the bytes no clip gives, and an opaque group costs no layer. Josh
+also chose to accept and document the coverage error where a clip's
+edge and a content edge cross the same pixel (at most a quarter of a
+pixel's coverage), with the advice that clipped content extend past
+the clip's edge.

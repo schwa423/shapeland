@@ -1,5 +1,17 @@
 # Draft: SPEC.md amendment for path clips (design/005)
 
+**Superseded in part by D-11 (2026-12-13): Josh chose C′.** Rework
+before applying: the pass-through rule in R40 applies to every group
+with f_g = 255, with c_g = 255 for a group without a clip; P5 becomes
+one statement (no split at opacity 255); add the property that an
+unclipped group of opacity 255 equals its instances outside any group;
+example 9.5 and any other existing example or fixture with an
+opacity-255 group must be recomputed by the prototype and shown
+unchanged (the scratch measurement found none changes); the four
+goldens listed in design/005 item 6 are regenerated in step c-4 after
+the check it describes. The note at the end of this file on coverage
+at clip edges is now required by design/005.
+
 Not in the tree. Apply after S2 closes (tag `spinext-s2`), as step c-1.
 Numbers below come from the SPEC's own integer formulas (R4, R39),
 computed by a throwaway script; the extended prototype must reproduce
