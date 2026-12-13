@@ -32,7 +32,7 @@ defines the table: follow it exactly), and the crate at `51e054d`.
    design/004 gives; do not go above it. Verify the sort's output
    against `sort_reference` once per configuration, outside the timed
    region, and fail if it differs.
-3. **The table**, committed as `spinext/reports/sort-measurements.md`
+3. **The table**, committed as `spinext/reports/sort.md`
    with the data file beside it and a script or the program itself
    able to reproduce every number from the data file: keys per second
    and bytes moved per second for the sort and for each bound, the
@@ -68,7 +68,7 @@ buffers exceed a quarter of the device's recommended working set
 ## May change
 
 `spinext/crates/spinext-sort/**`, `Cargo.lock`,
-`spinext/reports/sort-measurements.md` and its data and script files
+`spinext/reports/sort.md` and its data and script files
 under `spinext/reports/sort-data/`.
 
 ## Must pass
