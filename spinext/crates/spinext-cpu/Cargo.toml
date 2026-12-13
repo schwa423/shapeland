@@ -1,0 +1,20 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-cpu"
+description = "Spinext's reference implementation: a scalar, single-threaded CPU renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+spinext-core.workspace = true
+
+[dev-dependencies]
+spinext-testkit = { path = "../spinext-testkit" }
+
+[lints]
+workspace = true
