@@ -98,3 +98,17 @@ records live under `//private/reviews/`; the resvg corpus is downloaded
 at a pinned commit; the run stops when weekly usage passes 80%. D-1 still
 holds: the design was approved before implementation, and changes of
 scope beyond the S4 re-evaluation need re-approval.
+
+## D-9 — Spinext gets path clips, on groups, per design/005
+
+*2026-12-12.* Josh requires clipping to a path and chose the semantics
+in [design/005](../design/005-spinext-path-clips.md): a group may carry
+a clip raster; at a pixel the clip fully covers, the group's contents
+composite directly; at a pixel it misses, they contribute nothing; only
+on the clip's edge is the group isolated. Rectangle clips on instances
+stay as they are, whole-pixel and exact, and a whole-pixel rectangular
+path clip must render the same bytes. Clips are built as a short
+milestone of the Spinext run after S2 and before S3, under D-8's
+standing authorization and design/003's rules. Inverse clips, masks and
+corner decomposition are left for later.
+

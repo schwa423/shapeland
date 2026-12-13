@@ -1,5 +1,5 @@
 # 005 — Path clips for Spinext
-Status: Draft
+Status: Approved (2026-12-12)
 Answers: none; amends the scope of [design/003](003-spinext.md)
 
 ## Context
@@ -189,10 +189,11 @@ not involved.
 
 ## Open questions introduced
 
-1. Whether the clip belongs on the group, as proposed, or should be a
-   separate kind of scope.
-2. Whether a resizing rounded view is common enough to want the
-   corner decomposition (inverse clips) in this milestone. Proposed:
-   no; measure the clip's rasterization cost in step 5 first.
-3. Whether the SPEC text may be written under this doc's approval, as
-   item 1 above proposes, or needs its own approval before code.
+None open. Decided by Josh at approval:
+
+1. The clip belongs on the group, not on a separate kind of scope.
+2. Rounded rectangles are not built from shared corner pieces in this
+   milestone. Step 5 measures what rasterizing clips costs first.
+3. The SPEC text is written under this doc's approval, and the
+   milestone report lists the diff. A choice this doc does not
+   determine stops the run and asks.

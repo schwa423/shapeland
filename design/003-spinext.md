@@ -392,3 +392,9 @@ is a candidate for an exception, which stays Josh's decision.
   options (d) and (e) moves from the measurement report to
   `spinext/reports/s2.md`; `COUNTERS.md`'s definitions are protected
   once tests are written from them. Josh approved each.
+- **2026-12-12, path clips (D-9).** A milestone is added between S2 and
+  S3: path clips on groups, as [design/005](005-spinext-path-clips.md)
+  defines and Josh approved. It is run and reviewed as the other
+  milestones are, and tagged `spinext-clips`. design/005 lists the
+  approved texts and protected test inputs it may change.
+
