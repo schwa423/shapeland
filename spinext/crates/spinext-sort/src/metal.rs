@@ -21,7 +21,9 @@
 //! passed from the CPU.
 //!
 //! [`SuiteSorter`] puts a [`MetalSorter`] behind the suite's
-//! [`SorterUnderTest`] seam.
+//! [`SorterUnderTest`] seam. [`bounds`] holds the kernels the sort is
+//! measured against, and [`gpu_seconds`] reads a completed command
+//! buffer's GPU time.
 
 use crate::model::block_count;
 use crate::suite::SorterUnderTest;

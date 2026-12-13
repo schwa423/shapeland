@@ -61,6 +61,20 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   into shared buffers and the keys back. It runs the suite's indirect
   cases.
 
+- **`metal::bounds`** (macOS): the bound kernels of design/004's
+  measurement, in `src/bounds.metal`: read every key (each SIMD-group
+  writes the XOR of its keys), copy every key (one thread per key, and
+  `copy_blocked`, one thread per block as the sort's kernels read), and
+  scatter every key, one thread per key, to a destination computed from
+  its index: the identity, a fixed permutation within each block of a
+  power-of-two size, or 256 interleaved output streams (key `i` to
+  stream `i mod 256`, each stream contiguous and in input order).
+  `destination` and `read_expected` give what each must write. No
+  atomics; every loop has a bound fixed before it starts.
+- **`metal::gpu_seconds`** and **`metal::write_shared`** (macOS): a
+  completed command buffer's GPU time (`GPUEndTime - GPUStartTime`), and
+  a copy into a buffer of shared storage.
+
 `tests/faulty.rs` holds faulty versions of the model, one fault each
 (unstable, comparing bits below `lo`, dropping the last partial block,
 the wrong result buffer, writing past the count, indirect counts not
@@ -82,6 +96,19 @@ on its first use). `report.passed()` says whether every check passed,
 and the report's `Display` lists each failure with its check, case and
 first differing index.
 
+## Measurement
+
+`examples/measure.rs` times the sort and the bound kernels on this
+machine's GPU, each configuration in a child process with a timeout and
+with Metal validation off, and writes every sample to a data file;
+`spinext/reports/sort.md` describes it and holds the tables.
+
+```sh
+cargo run --release -p spinext-sort --example measure -- run --out FILE
+cargo run --release -p spinext-sort --example measure -- table FILE
+cargo run --release -p spinext-sort --example measure -- compare FIRST SECOND
+```
+
 ## GPU tests
 
 `tests/metal.rs` runs each GPU case in a child process: the test binary
@@ -97,7 +124,9 @@ at several block sizes and digit widths, a few whole sorts; the setup
 kernel alone against the CPU's control words for counts from zero to
 `u32::MAX`; a few indirect sorts; indirect sorts that must leave the
 count buffer's bytes unchanged; an indirect sort whose count an earlier
-dispatch in the same command buffer stores; and the suite, indirect
+dispatch in the same command buffer stores; indirect sorts whose blocks
+span more than one threadgroup with a partial last one; each bound kernel
+against its CPU expectation; and the suite, indirect
 cases included, with blocks of 7 and of 1024 keys.
 
 ```sh

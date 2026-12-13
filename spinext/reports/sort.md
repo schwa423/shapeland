@@ -1,0 +1,614 @@
+# The first version of spinext-sort, measured
+
+The measurement design/004 asks for in its testing plan ("Measurement"):
+the first version of the sort (per pass a count, a scan and a scatter,
+one GPU thread per block of keys) timed with bound kernels on the same
+machine. This report states findings only.
+
+## What was measured, and how
+
+**Machine.** A MacBook Pro (`MacBookPro18,2`) with an **Apple M1 Max**,
+64 GiB of memory, 10 CPU cores, macOS 26.6.2 (build 25G83), Rust 1.100.1.
+design/004 and the brief say "the M1"; the machine is an M1 Max, and
+every figure here is from that chip. The Metal device reports a
+recommended working set (`recommendedMaxWorkingSetSize`) of
+55,662,788,608 bytes. No configuration was started whose GPU buffers
+exceeded a quarter of it (13,915,697,152 bytes). The largest, the sort
+of 2²⁴ keys with blocks of 256, allocates two key buffers of 2²⁷ bytes,
+two tables of 2²⁶ bytes and a few small buffers (`Config::gpu_bytes` in
+the program), under 3% of that quarter.
+
+**The machine was not idle.** Other agents' builds and tests and the
+owner's applications were running. The data files record the load
+averages and the summed CPU use of all processes before and after each
+run (between 288% and 426% of one core, of 10 cores); whether other
+processes used the GPU is not known. macOS's `pmset -g therm` reported
+no thermal or performance warning before or after either run; the GPU's
+clock and temperature were not read.
+
+**Program.** `spinext/crates/spinext-sort/examples/measure.rs`. Each
+configuration runs in a child process that is killed after 120 seconds.
+Metal's API and shader validation are **off** in every timed run (every
+`MTL_*` environment variable is removed from the children). Each child
+runs its configuration once untimed and checks the output: the sort,
+whole, against `sort_reference`, both as one command buffer and stage
+by stage; each bound against its CPU expectation. It then times the
+configuration 15 times, interleaving its measurements. The correctness
+of the bound kernels and of the sort was also tested with validation
+**on**, in `tests/metal.rs` (`bound_kernels_match_cpu`,
+`sort_indirect_over_several_threadgroups_with_a_partial_last` and the
+earlier cases). No run timed out; nothing was skipped. One full run took
+100 seconds of wall time.
+
+**Time.** A figure's GPU time is its command buffer's `GPUEndTime` less
+its `GPUStartTime`, host times the driver records. "ms" is the median
+of the 15 timed runs; "range" is the fastest and slowest of the 15, as
+percentages below and above the median, rounded to whole percent (so
+"-0/+0%" means both within half a percent).
+
+**Bytes moved.** By design/004's formula: the sort moves 24 bytes per
+key per pass (the count reads the key, the scatter reads and writes
+it), 192 bytes per key at `lo` 0 (8 passes) and 120 at `lo` 28 (5
+passes). The read bound moves 8 bytes per key; the copy and scatter
+bounds 16. The formula leaves out the table: each pass writes and
+reads one row of 256 four-byte counts per block several times (count,
+scan, scatter), about 4 bytes per key per access at blocks of 256 and 1
+at blocks of 1024.
+
+**Configurations.**
+
+- **Sizes:** every power of two from 2¹⁶ to 2²⁴ keys, design/004's
+  range; nothing above 2²⁴ was run.
+- **The sort:** `lo` of 0 and 28; uniform keys (every bit random) and
+  Spinel-like keys (the suite's `spinel_like` distribution: tile Y and X
+  in the top 18 bits, clustered around four random points, 16 layers, a
+  prefix bit and a random 27-bit block id); blocks of 256 and of 1024
+  keys. design/004 names no block size for the measurement; these two
+  are the program's choice. Key buffers have shared storage, the table
+  private storage.
+- **The bounds** (`src/bounds.metal`), on uniform keys in shared
+  buffers, one thread per key unless stated:
+  - `read`: every key read (each thread reads 4 keys, so that each load
+    of a SIMD-group is of consecutive keys); each SIMD-group writes the
+    XOR of its keys, so no load can be removed.
+  - `copy`: key `i` to `i`.
+  - `copy_blocked`, **not in design/004**: one thread per block copies
+    its block's keys in order, the thread layout of the sort's count
+    and scatter kernels; at blocks of 256 and 1024.
+  - `scatter_identity`, `scatter_shuffled`, `scatter_streams`: the
+    three destination patterns of design/004, each computed from the
+    key's index in the kernel (no position is loaded): the identity; a
+    fixed permutation within each block of 256 or 1024 keys
+    (`j * 167 + 89` modulo the block size); and 256 interleaved output
+    streams (key `i` goes to stream `i mod 256`, each stream
+    contiguous and in input order).
+- **Stages:** the sort is also run with each stage (count, scan,
+  scatter) of each pass in its own command buffer, each committed and
+  waited for before the next. The stage times are summed over the
+  passes. This removes any overlap between stages and adds a CPU round
+  trip between them that the GPU times do not include; the "sum ms"
+  and "whole ms" columns of Table 3 compare it with the sort in one
+  command buffer.
+
+## Reproducing the numbers
+
+Both runs' data files are in `spinext/reports/sort-data/` (`run1.tsv`,
+`run2.tsv`): one line per timed sample, with the machine, the settings
+and the load in `#` lines at the top. From the worktree root:
+
+```sh
+# Every table below (the "Tables" section is this command's output for run1):
+cargo run --release -p spinext-sort --example measure -- table spinext/reports/sort-data/run1.tsv
+# The run-to-run comparison below:
+cargo run --release -p spinext-sort --example measure -- compare spinext/reports/sort-data/run1.tsv spinext/reports/sort-data/run2.tsv
+# A new run (about 100 seconds; validation off in the children):
+cargo run --release -p spinext-sort --example measure -- run --out FILE
+```
+
+## Findings
+
+All from Tables 1 to 3 (run 1).
+
+- **At 2²⁴ keys** the sort reaches 66.4 to 231 million keys per second,
+  12.7 to 27.8 GB/s by the formula. That is 0.033 to 0.072 of the copy
+  bound's bytes per second (385 GB/s), 0.120 to 0.262 of the
+  256-stream scatter's (106 GB/s), and 0.209 to 0.511 of the blocked
+  copy at the same block size (64.8 GB/s at 256, 48.9 GB/s at 1024).
+  The fastest row is `lo` 28, Spinel-like keys, blocks of 256 (72.5 ms);
+  the slowest `lo` 0, uniform keys, blocks of 1024 (253 ms).
+- **Spinel-like keys sort faster than uniform keys** in every row of
+  Table 2, by most at 2²² keys and above; at 2²⁴ with `lo` 28, 72.5
+  against 142 ms at blocks of 256. The difference is in the scatter stage (Table 3: 50.9
+  against 120 ms).
+- **The scatter stage takes most of the time at large sizes**: 70% to
+  87% of the summed stage medians at 2²⁴, the count 13% to 25%, the scan
+  1% to 5%. At 2¹⁶ and 2¹⁷ with blocks of 256 the three are about equal
+  (29% to 32% for count and scan).
+- **Splitting the stages into separate command buffers changes the
+  total little**: "sum ms" and "whole ms" differ by at most 2 ms at 2²⁴
+  (255 against 253). The sum exceeds the whole by at most 1% at 2¹⁹ keys
+  and above, and by at most 3.9% (2¹⁷, `lo` 28, Spinel-like, blocks of
+  256) below.
+- **Cache-sized inputs.** The bounds reach their highest rates at 2²⁰ to
+  2²² keys (copy 536 to 725 GB/s, read 463 to 692 GB/s) and fall to 385
+  and 375 GB/s at 2²⁴. The sort with blocks of 256 reaches its highest
+  bytes per second at 2²¹ (46.4 to 50.3 GB/s). That these sizes fit in a
+  cache is the likely reading; the M1 Max's cache sizes were not
+  verified here.
+- **Small sizes measure fixed costs.** At 2¹⁶ every bound takes 13 to
+  26 µs except the blocked copy, and the sort takes 3 to 7 ms whatever
+  the key distribution; ratios to the bounds at these sizes compare
+  launch and serial costs, not memory rates.
+- **The one-thread-per-block layout alone is slow:** the blocked copy at
+  2²⁴ moves 64.8 GB/s at blocks of 256 and 48.9 at 1024, against 385
+  for the copy with one thread per key.
+
+## Run-to-run variation
+
+The measurement program was run twice in succession (run 1, then run
+2, about 100 seconds each). For 215 of the 360 measurements, run 2's
+median lies within run 1's range (fastest to slowest); for 145 it does
+not. Of those 145, 100 differ from run 1's median by 5% or less: their
+ranges are narrow (many under 0.5%), so small shifts fall outside. The
+other 45, all in the list below with their change, are: the sort and
+its stages at `lo` 28 with blocks of 256 at 2¹⁶, 2¹⁸, 2²⁰ and 2²¹ (run
+2 slower by 10% to 55%); at `lo` 28, Spinel-like keys, blocks of 1024
+at 2¹⁶ (10% to 24% slower); at `lo` 0, uniform keys, blocks of 256 at
+2¹⁷ (6% to 15% slower); and six bounds, three at 2¹⁷ to 2²⁰ (122% to
+200% slower; these bounds' ranges are wide in both runs, up to +234%
+in Table 1, from a few slow samples) and three at 2²³ (12% to 13%
+faster). Why run 2 was slower in those configurations is not known:
+the GPU clock was not recorded. At 2²² keys and above every
+sort median of run 2 is within 1% of run 1's.
+
+The comparison, as `measure compare` prints it:
+
+Medians of the second run outside the first run's range (minimum to maximum):
+
+| measurement | keys | lo | keys from | block | first median ms | first range ms | second median ms | change |
+|---|---|---|---|---|---|---|---|---|
+| copy | 2^16 | - | - | - | 0.0148 | 0.0147 to 0.0166 | 0.0146 | -1% |
+| read | 2^19 | - | - | - | 0.0116 | 0.0114 to 0.0256 | 0.0257 | +122% |
+| read | 2^23 | - | - | - | 0.192 | 0.170 to 0.238 | 0.168 | -13% |
+| scatter_identity | 2^23 | - | - | - | 0.354 | 0.328 to 0.426 | 0.313 | -12% |
+| scatter_shuffled | 2^16 | - | - | 256 | 0.0167 | 0.0166 to 0.0169 | 0.0165 | -1% |
+| scatter_shuffled | 2^17 | - | - | 256 | 0.0103 | 0.0101 to 0.0235 | 0.0236 | +130% |
+| scatter_shuffled | 2^23 | - | - | 256 | 0.419 | 0.367 to 0.510 | 0.366 | -13% |
+| scatter_streams | 2^20 | - | - | - | 0.0692 | 0.0681 to 0.207 | 0.208 | +200% |
+| scatter_streams | 2^24 | - | - | - | 2.54 | 2.53 to 2.54 | 2.54 | +0% |
+| sort | 2^16 | 0 | spinel_like | 256 | 5.07 | 5.06 to 5.08 | 5.26 | +4% |
+| sort | 2^16 | 0 | uniform | 256 | 5.15 | 5.13 to 5.68 | 5.13 | -0% |
+| sort | 2^16 | 28 | spinel_like | 1024 | 3.87 | 3.86 to 3.88 | 4.78 | +24% |
+| sort | 2^16 | 28 | spinel_like | 256 | 3.13 | 3.12 to 3.95 | 4.71 | +50% |
+| sort | 2^16 | 28 | uniform | 1024 | 4.30 | 4.29 to 4.31 | 4.40 | +2% |
+| sort | 2^16 | 28 | uniform | 256 | 3.18 | 3.18 to 3.89 | 4.46 | +40% |
+| sort | 2^17 | 0 | uniform | 256 | 5.28 | 5.27 to 5.28 | 5.66 | +7% |
+| sort | 2^17 | 28 | spinel_like | 1024 | 5.93 | 5.93 to 5.97 | 5.97 | +1% |
+| sort | 2^18 | 0 | uniform | 256 | 5.16 | 5.15 to 5.17 | 5.42 | +5% |
+| sort | 2^18 | 28 | spinel_like | 1024 | 9.12 | 9.11 to 9.12 | 9.12 | +0% |
+| sort | 2^18 | 28 | spinel_like | 256 | 3.11 | 3.11 to 3.83 | 4.72 | +52% |
+| sort | 2^18 | 28 | uniform | 256 | 3.17 | 3.16 to 3.23 | 4.67 | +47% |
+| sort | 2^19 | 0 | spinel_like | 256 | 8.18 | 8.17 to 8.19 | 8.17 | -0% |
+| sort | 2^19 | 28 | spinel_like | 1024 | 9.39 | 9.38 to 9.40 | 9.37 | -0% |
+| sort | 2^19 | 28 | uniform | 1024 | 9.65 | 9.65 to 9.66 | 9.64 | -0% |
+| sort | 2^19 | 28 | uniform | 256 | 5.22 | 5.22 to 5.23 | 5.24 | +0% |
+| sort | 2^20 | 0 | spinel_like | 256 | 8.22 | 8.18 to 8.23 | 8.15 | -1% |
+| sort | 2^20 | 28 | spinel_like | 256 | 4.92 | 4.91 to 4.95 | 6.43 | +31% |
+| sort | 2^20 | 28 | uniform | 1024 | 9.88 | 9.87 to 9.89 | 9.87 | -0% |
+| sort | 2^20 | 28 | uniform | 256 | 5.23 | 5.23 to 5.23 | 6.15 | +18% |
+| sort | 2^21 | 0 | spinel_like | 256 | 8.31 | 8.30 to 8.38 | 8.27 | -0% |
+| sort | 2^21 | 28 | spinel_like | 256 | 5.01 | 5.00 to 5.03 | 6.13 | +22% |
+| sort | 2^22 | 0 | spinel_like | 256 | 22.4 | 22.4 to 22.6 | 22.3 | -0% |
+| sort | 2^22 | 28 | spinel_like | 1024 | 17.4 | 17.4 to 17.4 | 17.4 | +0% |
+| sort | 2^23 | 0 | spinel_like | 1024 | 58.0 | 58.0 to 58.1 | 58.0 | -0% |
+| sort | 2^23 | 0 | uniform | 1024 | 88.2 | 88.2 to 88.3 | 88.3 | +0% |
+| sort | 2^23 | 0 | uniform | 256 | 99.9 | 99.8 to 100.0 | 100 | +0% |
+| sort | 2^24 | 0 | uniform | 1024 | 253 | 253 to 253 | 253 | +0% |
+| sort | 2^24 | 0 | uniform | 256 | 238 | 238 to 238 | 238 | +0% |
+| sort | 2^24 | 28 | spinel_like | 1024 | 80.5 | 80.4 to 80.6 | 80.3 | -0% |
+| sort | 2^24 | 28 | uniform | 1024 | 144 | 144 to 144 | 144 | -0% |
+| sort | 2^24 | 28 | uniform | 256 | 142 | 142 to 142 | 142 | -0% |
+| stage_count | 2^16 | 0 | spinel_like | 256 | 1.50 | 1.50 to 1.51 | 1.57 | +4% |
+| stage_count | 2^16 | 28 | spinel_like | 1024 | 1.46 | 1.46 to 1.47 | 1.72 | +17% |
+| stage_count | 2^16 | 28 | spinel_like | 256 | 0.924 | 0.922 to 0.985 | 1.41 | +52% |
+| stage_count | 2^16 | 28 | uniform | 1024 | 1.74 | 1.74 to 1.75 | 1.75 | +0% |
+| stage_count | 2^16 | 28 | uniform | 256 | 0.941 | 0.939 to 0.944 | 1.33 | +41% |
+| stage_count | 2^17 | 0 | spinel_like | 256 | 1.61 | 1.60 to 1.61 | 1.67 | +4% |
+| stage_count | 2^17 | 0 | uniform | 256 | 1.65 | 1.65 to 1.66 | 1.91 | +15% |
+| stage_count | 2^18 | 0 | spinel_like | 256 | 1.65 | 1.64 to 1.67 | 1.71 | +4% |
+| stage_count | 2^18 | 0 | uniform | 256 | 1.70 | 1.69 to 1.70 | 1.76 | +4% |
+| stage_count | 2^18 | 28 | spinel_like | 256 | 0.995 | 0.989 to 0.997 | 1.51 | +52% |
+| stage_count | 2^18 | 28 | uniform | 256 | 1.04 | 1.03 to 1.04 | 1.54 | +49% |
+| stage_count | 2^19 | 0 | spinel_like | 256 | 2.84 | 2.83 to 2.84 | 2.82 | -0% |
+| stage_count | 2^20 | 28 | spinel_like | 256 | 1.73 | 1.73 to 1.73 | 2.36 | +37% |
+| stage_count | 2^20 | 28 | uniform | 256 | 1.79 | 1.78 to 1.79 | 2.30 | +28% |
+| stage_count | 2^21 | 0 | spinel_like | 256 | 2.84 | 2.84 to 2.86 | 2.83 | -1% |
+| stage_count | 2^21 | 28 | spinel_like | 256 | 1.73 | 1.73 to 1.73 | 2.15 | +24% |
+| stage_count | 2^21 | 28 | uniform | 1024 | 6.59 | 6.58 to 6.60 | 6.60 | +0% |
+| stage_count | 2^21 | 28 | uniform | 256 | 1.79 | 1.79 to 1.80 | 2.20 | +23% |
+| stage_count | 2^22 | 0 | spinel_like | 1024 | 10.5 | 10.5 to 10.5 | 10.5 | +0% |
+| stage_count | 2^22 | 0 | spinel_like | 256 | 6.91 | 6.91 to 6.92 | 6.92 | +0% |
+| stage_count | 2^22 | 0 | uniform | 256 | 7.25 | 7.24 to 7.26 | 7.26 | +0% |
+| stage_count | 2^22 | 28 | spinel_like | 1024 | 6.42 | 6.42 to 6.43 | 6.43 | +0% |
+| stage_count | 2^22 | 28 | uniform | 256 | 4.43 | 4.43 to 4.44 | 4.48 | +1% |
+| stage_count | 2^23 | 0 | spinel_like | 256 | 15.2 | 15.2 to 15.2 | 15.1 | -1% |
+| stage_count | 2^23 | 0 | uniform | 256 | 15.3 | 15.3 to 15.3 | 15.3 | +0% |
+| stage_count | 2^23 | 28 | spinel_like | 256 | 9.36 | 9.34 to 9.42 | 9.34 | -0% |
+| stage_count | 2^24 | 0 | spinel_like | 1024 | 31.2 | 30.9 to 31.3 | 30.8 | -1% |
+| stage_count | 2^24 | 0 | uniform | 256 | 30.7 | 30.6 to 30.7 | 30.6 | -0% |
+| stage_count | 2^24 | 28 | spinel_like | 1024 | 17.9 | 17.8 to 17.9 | 17.8 | -0% |
+| stage_count | 2^24 | 28 | spinel_like | 256 | 18.5 | 18.5 to 18.6 | 19.0 | +2% |
+| stage_count | 2^24 | 28 | uniform | 1024 | 19.6 | 19.5 to 20.0 | 19.5 | -0% |
+| stage_count | 2^24 | 28 | uniform | 256 | 19.0 | 19.0 to 19.1 | 19.3 | +2% |
+| stage_scan | 2^16 | 0 | spinel_like | 1024 | 0.518 | 0.518 to 0.519 | 0.520 | +0% |
+| stage_scan | 2^16 | 0 | spinel_like | 256 | 1.65 | 1.65 to 1.65 | 1.67 | +2% |
+| stage_scan | 2^16 | 0 | uniform | 1024 | 0.514 | 0.513 to 0.520 | 0.520 | +1% |
+| stage_scan | 2^16 | 28 | spinel_like | 1024 | 0.321 | 0.320 to 0.321 | 0.354 | +10% |
+| stage_scan | 2^16 | 28 | spinel_like | 256 | 1.03 | 1.03 to 1.03 | 1.41 | +37% |
+| stage_scan | 2^16 | 28 | uniform | 1024 | 0.321 | 0.320 to 0.322 | 0.322 | +0% |
+| stage_scan | 2^16 | 28 | uniform | 256 | 1.03 | 1.02 to 1.03 | 1.29 | +26% |
+| stage_scan | 2^17 | 0 | spinel_like | 1024 | 0.892 | 0.891 to 0.894 | 0.906 | +2% |
+| stage_scan | 2^17 | 0 | spinel_like | 256 | 1.59 | 1.59 to 1.59 | 1.61 | +1% |
+| stage_scan | 2^17 | 0 | uniform | 1024 | 0.888 | 0.887 to 0.889 | 0.889 | +0% |
+| stage_scan | 2^17 | 0 | uniform | 256 | 1.58 | 1.57 to 1.58 | 1.68 | +6% |
+| stage_scan | 2^17 | 28 | spinel_like | 1024 | 0.557 | 0.557 to 0.564 | 0.568 | +2% |
+| stage_scan | 2^17 | 28 | uniform | 1024 | 0.560 | 0.559 to 0.562 | 0.565 | +1% |
+| stage_scan | 2^18 | 0 | spinel_like | 1024 | 1.64 | 1.64 to 1.64 | 1.65 | +0% |
+| stage_scan | 2^18 | 0 | uniform | 1024 | 1.64 | 1.63 to 1.64 | 1.65 | +1% |
+| stage_scan | 2^18 | 0 | uniform | 256 | 1.35 | 1.35 to 1.36 | 1.37 | +2% |
+| stage_scan | 2^18 | 28 | spinel_like | 1024 | 1.03 | 1.03 to 1.03 | 1.03 | -0% |
+| stage_scan | 2^18 | 28 | spinel_like | 256 | 0.856 | 0.850 to 0.864 | 1.16 | +35% |
+| stage_scan | 2^18 | 28 | uniform | 1024 | 1.03 | 1.03 to 1.03 | 1.03 | -0% |
+| stage_scan | 2^18 | 28 | uniform | 256 | 0.840 | 0.836 to 0.843 | 1.15 | +37% |
+| stage_scan | 2^19 | 0 | spinel_like | 1024 | 1.60 | 1.59 to 1.60 | 1.57 | -2% |
+| stage_scan | 2^19 | 0 | spinel_like | 256 | 1.25 | 1.24 to 1.25 | 1.25 | +0% |
+| stage_scan | 2^19 | 0 | uniform | 1024 | 1.58 | 1.58 to 1.59 | 1.61 | +2% |
+| stage_scan | 2^19 | 0 | uniform | 256 | 1.24 | 1.24 to 1.25 | 1.23 | -1% |
+| stage_scan | 2^19 | 28 | spinel_like | 256 | 0.768 | 0.765 to 0.772 | 0.775 | +1% |
+| stage_scan | 2^19 | 28 | uniform | 1024 | 1.01 | 1.00 to 1.01 | 0.992 | -2% |
+| stage_scan | 2^20 | 0 | spinel_like | 256 | 1.26 | 1.24 to 1.28 | 1.23 | -2% |
+| stage_scan | 2^20 | 28 | spinel_like | 1024 | 0.850 | 0.847 to 0.855 | 0.843 | -1% |
+| stage_scan | 2^20 | 28 | spinel_like | 256 | 0.780 | 0.775 to 0.799 | 0.968 | +24% |
+| stage_scan | 2^20 | 28 | uniform | 1024 | 0.836 | 0.833 to 0.838 | 0.832 | -0% |
+| stage_scan | 2^20 | 28 | uniform | 256 | 0.771 | 0.771 to 0.776 | 0.924 | +20% |
+| stage_scan | 2^21 | 0 | spinel_like | 1024 | 1.26 | 1.25 to 1.27 | 1.27 | +1% |
+| stage_scan | 2^21 | 0 | spinel_like | 256 | 1.34 | 1.34 to 1.35 | 1.34 | -1% |
+| stage_scan | 2^21 | 28 | spinel_like | 256 | 0.861 | 0.858 to 0.879 | 1.03 | +20% |
+| stage_scan | 2^21 | 28 | uniform | 256 | 0.828 | 0.825 to 0.836 | 0.983 | +19% |
+| stage_scan | 2^22 | 0 | spinel_like | 1024 | 1.34 | 1.33 to 1.34 | 1.35 | +1% |
+| stage_scan | 2^22 | 0 | uniform | 1024 | 1.26 | 1.26 to 1.26 | 1.26 | -0% |
+| stage_scan | 2^22 | 0 | uniform | 256 | 1.50 | 1.50 to 1.51 | 1.48 | -2% |
+| stage_scan | 2^23 | 0 | spinel_like | 256 | 2.18 | 2.18 to 2.21 | 2.18 | -0% |
+| stage_scan | 2^23 | 0 | uniform | 1024 | 1.33 | 1.33 to 1.33 | 1.33 | +0% |
+| stage_scan | 2^23 | 0 | uniform | 256 | 2.11 | 2.11 to 2.12 | 2.09 | -1% |
+| stage_scan | 2^23 | 28 | uniform | 256 | 1.36 | 1.35 to 1.37 | 1.34 | -1% |
+| stage_scan | 2^24 | 0 | spinel_like | 1024 | 1.66 | 1.58 to 1.73 | 1.58 | -5% |
+| stage_scan | 2^24 | 0 | uniform | 1024 | 1.48 | 1.48 to 1.49 | 1.49 | +1% |
+| stage_scan | 2^24 | 28 | uniform | 256 | 3.30 | 3.29 to 3.36 | 3.27 | -1% |
+| stage_scatter | 2^16 | 0 | spinel_like | 256 | 1.97 | 1.97 to 1.98 | 2.06 | +4% |
+| stage_scatter | 2^16 | 28 | spinel_like | 1024 | 2.12 | 2.11 to 2.12 | 2.51 | +19% |
+| stage_scatter | 2^16 | 28 | spinel_like | 256 | 1.21 | 1.21 to 1.22 | 1.84 | +52% |
+| stage_scatter | 2^16 | 28 | uniform | 256 | 1.25 | 1.25 to 1.26 | 1.78 | +42% |
+| stage_scatter | 2^17 | 0 | spinel_like | 256 | 2.03 | 2.03 to 2.04 | 2.11 | +4% |
+| stage_scatter | 2^17 | 0 | uniform | 256 | 2.07 | 2.07 to 2.07 | 2.33 | +13% |
+| stage_scatter | 2^18 | 0 | spinel_like | 256 | 2.19 | 2.14 to 2.25 | 2.30 | +5% |
+| stage_scatter | 2^18 | 0 | uniform | 256 | 2.18 | 2.17 to 2.18 | 2.25 | +3% |
+| stage_scatter | 2^18 | 28 | spinel_like | 256 | 1.34 | 1.30 to 1.34 | 1.92 | +43% |
+| stage_scatter | 2^18 | 28 | uniform | 256 | 1.34 | 1.33 to 1.39 | 2.06 | +55% |
+| stage_scatter | 2^19 | 28 | spinel_like | 256 | 2.43 | 2.43 to 2.44 | 2.47 | +2% |
+| stage_scatter | 2^20 | 28 | spinel_like | 256 | 2.45 | 2.44 to 2.45 | 3.06 | +25% |
+| stage_scatter | 2^20 | 28 | uniform | 256 | 2.70 | 2.70 to 2.71 | 3.00 | +11% |
+| stage_scatter | 2^21 | 0 | spinel_like | 256 | 4.18 | 4.17 to 4.18 | 4.17 | -0% |
+| stage_scatter | 2^21 | 28 | spinel_like | 256 | 2.46 | 2.45 to 2.46 | 2.92 | +19% |
+| stage_scatter | 2^21 | 28 | uniform | 256 | 2.70 | 2.70 to 2.71 | 2.96 | +10% |
+| stage_scatter | 2^22 | 0 | spinel_like | 1024 | 28.1 | 28.1 to 28.2 | 28.2 | +0% |
+| stage_scatter | 2^22 | 0 | uniform | 1024 | 40.0 | 40.0 to 40.1 | 40.0 | -0% |
+| stage_scatter | 2^22 | 0 | uniform | 256 | 18.3 | 18.2 to 18.3 | 18.3 | +0% |
+| stage_scatter | 2^22 | 28 | uniform | 1024 | 21.9 | 21.9 to 21.9 | 21.9 | -0% |
+| stage_scatter | 2^23 | 0 | spinel_like | 1024 | 46.3 | 46.2 to 46.3 | 46.2 | -0% |
+| stage_scatter | 2^23 | 0 | uniform | 1024 | 76.4 | 76.4 to 76.5 | 76.5 | +0% |
+| stage_scatter | 2^23 | 0 | uniform | 256 | 82.5 | 82.5 to 82.6 | 82.7 | +0% |
+| stage_scatter | 2^23 | 28 | uniform | 1024 | 39.7 | 39.7 to 39.8 | 39.8 | +0% |
+| stage_scatter | 2^24 | 0 | spinel_like | 1024 | 162 | 162 to 162 | 161 | -0% |
+| stage_scatter | 2^24 | 0 | uniform | 1024 | 221 | 221 to 221 | 220 | -0% |
+| stage_scatter | 2^24 | 0 | uniform | 256 | 202 | 202 to 202 | 202 | +0% |
+
+215 medians inside the first run's range, 145 outside, of 360; of those outside, 100 within 5% of the first run's median.
+
+## Tables
+
+The output of `measure table spinext/reports/sort-data/run1.tsv`, unchanged.
+
+Machine and run:
+
+- program: spinext/crates/spinext-sort/examples/measure.rs
+- date: 2026-12-13T16:37:45Z
+- commit: f319c9d
+- uncommitted changes in the crate: M spinext/crates/spinext-sort/README.md;  M spinext/crates/spinext-sort/src/metal.rs; ?? spinext/crates/spinext-sort/examples/
+- machine: MacBookPro18,2
+- chip: Apple M1 Max
+- memory bytes: 68719476736
+- os: 26.6.2
+- os build: 25G83
+- rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+- metal device: Apple M1 Max
+- recommended working set bytes: 55662788608
+- buffer limit bytes (a quarter of it): 13915697152
+- validation: off: MTL_* variables removed from every child's environment
+- storage: keys in shared buffers; tables in private buffers
+- repeats: 15 timed after 1 untimed
+- load before: 8:37  up 101 days, 22:49, 27 users, load averages: 6.56 12.91 16.54
+- cores: 10
+- cpu use before (100% is one core): all processes 303%, rustc and cargo 0%
+- thermal before: Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded
+- load after: 8:39  up 101 days, 22:51, 27 users, load averages: 8.13 11.39 15.52
+- cpu use after (100% is one core): all processes 426%, rustc and cargo 0%
+- thermal after: Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded
+- wall seconds: 100
+
+Table 1. Bounds: GPU time (median of the repeats and the range around it), keys per second and bytes moved per second (8 bytes a key for read, 16 for the others).
+
+| keys | bound | block | ms | range | Gkeys/s | GB/s |
+|---|---|---|---|---|---|---|
+| 2^16 | read | - | 0.0132 | -1/+1% | 4.98 | 39.8 |
+| 2^16 | copy | - | 0.0148 | -1/+12% | 4.42 | 70.7 |
+| 2^16 | copy_blocked | 256 | 0.395 | -1/+1% | 0.166 | 2.65 |
+| 2^16 | copy_blocked | 1024 | 0.467 | -1/+0% | 0.140 | 2.25 |
+| 2^16 | scatter_identity | - | 0.0158 | -1/+1% | 4.16 | 66.6 |
+| 2^16 | scatter_shuffled | 256 | 0.0167 | -1/+1% | 3.91 | 62.6 |
+| 2^16 | scatter_shuffled | 1024 | 0.0219 | -2/+3% | 3.00 | 47.9 |
+| 2^16 | scatter_streams | - | 0.0255 | -1/+3% | 2.57 | 41.1 |
+| 2^17 | read | - | 0.00667 | -4/+117% | 19.7 | 157 |
+| 2^17 | copy | - | 0.00933 | -2/+125% | 14.0 | 225 |
+| 2^17 | copy_blocked | 256 | 0.126 | -1/+225% | 1.04 | 16.7 |
+| 2^17 | copy_blocked | 1024 | 0.330 | -1/+225% | 0.398 | 6.36 |
+| 2^17 | scatter_identity | - | 0.00963 | -2/+123% | 13.6 | 218 |
+| 2^17 | scatter_shuffled | 256 | 0.0103 | -1/+129% | 12.8 | 205 |
+| 2^17 | scatter_shuffled | 1024 | 0.0130 | -1/+156% | 10.1 | 161 |
+| 2^17 | scatter_streams | - | 0.0152 | -2/+163% | 8.59 | 138 |
+| 2^18 | read | - | 0.00817 | -4/+127% | 32.1 | 257 |
+| 2^18 | copy | - | 0.0124 | -3/+133% | 21.1 | 338 |
+| 2^18 | copy_blocked | 256 | 0.126 | -1/+225% | 2.08 | 33.2 |
+| 2^18 | copy_blocked | 1024 | 0.464 | -1/+230% | 0.565 | 9.04 |
+| 2^18 | scatter_identity | - | 0.0127 | -2/+123% | 20.7 | 331 |
+| 2^18 | scatter_shuffled | 256 | 0.0140 | -3/+135% | 18.7 | 300 |
+| 2^18 | scatter_shuffled | 1024 | 0.0183 | -2/+175% | 14.3 | 229 |
+| 2^18 | scatter_streams | - | 0.0237 | -1/+182% | 11.1 | 177 |
+| 2^19 | read | - | 0.0116 | -2/+121% | 45.3 | 362 |
+| 2^19 | copy | - | 0.0189 | -2/+119% | 27.8 | 444 |
+| 2^19 | copy_blocked | 256 | 0.217 | -1/+228% | 2.42 | 38.7 |
+| 2^19 | copy_blocked | 1024 | 0.475 | -0/+232% | 1.10 | 17.7 |
+| 2^19 | scatter_identity | - | 0.0193 | -2/+116% | 27.1 | 434 |
+| 2^19 | scatter_shuffled | 256 | 0.0214 | -3/+136% | 24.5 | 392 |
+| 2^19 | scatter_shuffled | 1024 | 0.0292 | -3/+186% | 17.9 | 287 |
+| 2^19 | scatter_streams | - | 0.0394 | -1/+192% | 13.3 | 213 |
+| 2^20 | read | - | 0.0181 | -2/+135% | 57.9 | 463 |
+| 2^20 | copy | - | 0.0313 | -1/+111% | 33.5 | 536 |
+| 2^20 | copy_blocked | 256 | 0.223 | -1/+218% | 4.70 | 75.2 |
+| 2^20 | copy_blocked | 1024 | 0.474 | -0/+232% | 2.21 | 35.4 |
+| 2^20 | scatter_identity | - | 0.0265 | -1/+153% | 39.6 | 633 |
+| 2^20 | scatter_shuffled | 256 | 0.0291 | -2/+175% | 36.0 | 576 |
+| 2^20 | scatter_shuffled | 1024 | 0.0459 | -1/+217% | 22.9 | 366 |
+| 2^20 | scatter_streams | - | 0.0692 | -2/+199% | 15.1 | 242 |
+| 2^21 | read | - | 0.0259 | -1/+187% | 80.9 | 647 |
+| 2^21 | copy | - | 0.0463 | -1/+154% | 45.3 | 725 |
+| 2^21 | copy_blocked | 256 | 0.217 | -0/+227% | 9.65 | 154 |
+| 2^21 | copy_blocked | 1024 | 0.840 | -0/+234% | 2.50 | 39.9 |
+| 2^21 | scatter_identity | - | 0.0468 | -1/+151% | 44.8 | 717 |
+| 2^21 | scatter_shuffled | 256 | 0.0505 | -1/+176% | 41.5 | 664 |
+| 2^21 | scatter_shuffled | 1024 | 0.0849 | -1/+225% | 24.7 | 395 |
+| 2^21 | scatter_streams | - | 0.123 | -1/+220% | 17.1 | 274 |
+| 2^22 | read | - | 0.0485 | -1/+196% | 86.5 | 692 |
+| 2^22 | copy | - | 0.0971 | -1/+124% | 43.2 | 691 |
+| 2^22 | copy_blocked | 256 | 0.661 | -2/+138% | 6.34 | 101 |
+| 2^22 | copy_blocked | 1024 | 0.841 | -0/+234% | 4.99 | 79.8 |
+| 2^22 | scatter_identity | - | 0.101 | -1/+116% | 41.3 | 661 |
+| 2^22 | scatter_shuffled | 256 | 0.123 | -0/+107% | 34.1 | 545 |
+| 2^22 | scatter_shuffled | 1024 | 0.177 | -1/+199% | 23.7 | 379 |
+| 2^22 | scatter_streams | - | 0.239 | -1/+221% | 17.6 | 281 |
+| 2^23 | read | - | 0.192 | -12/+23% | 43.6 | 349 |
+| 2^23 | copy | - | 0.346 | -10/+21% | 24.2 | 388 |
+| 2^23 | copy_blocked | 256 | 2.31 | -18/+34% | 3.64 | 58.2 |
+| 2^23 | copy_blocked | 1024 | 2.16 | -61/+22% | 3.89 | 62.2 |
+| 2^23 | scatter_identity | - | 0.354 | -8/+20% | 23.7 | 379 |
+| 2^23 | scatter_shuffled | 256 | 0.419 | -12/+22% | 20.0 | 320 |
+| 2^23 | scatter_shuffled | 1024 | 0.819 | -53/+23% | 10.2 | 164 |
+| 2^23 | scatter_streams | - | 1.47 | -37/+19% | 5.71 | 91.4 |
+| 2^24 | read | - | 0.358 | -1/+21% | 46.8 | 375 |
+| 2^24 | copy | - | 0.697 | -0/+18% | 24.1 | 385 |
+| 2^24 | copy_blocked | 256 | 4.14 | -0/+52% | 4.05 | 64.8 |
+| 2^24 | copy_blocked | 1024 | 5.48 | -1/+27% | 3.06 | 48.9 |
+| 2^24 | scatter_identity | - | 0.694 | -0/+3% | 24.2 | 387 |
+| 2^24 | scatter_shuffled | 256 | 0.721 | -0/+1% | 23.3 | 372 |
+| 2^24 | scatter_shuffled | 1024 | 0.755 | -0/+4% | 22.2 | 356 |
+| 2^24 | scatter_streams | - | 2.54 | -0/+0% | 6.61 | 106 |
+
+Table 2. The sort, one command buffer: GPU time, keys per second, bytes moved per second (24 bytes a key a pass: 5 passes at lo 28, 8 at lo 0), and the sort's bytes per second as a fraction of each bound's at the same size (the blocked copy and the shuffled scatter at the sort's block size).
+
+| keys | lo | keys from | block | ms | range | Mkeys/s | GB/s | /read | /copy | /copy_blocked | /scatter_identity | /scatter_shuffled | /scatter_streams |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2^16 | 0 | uniform | 256 | 5.15 | -0/+10% | 12.7 | 2.44 | 0.061 | 0.035 | 0.921 | 0.037 | 0.039 | 0.059 |
+| 2^16 | 0 | spinel_like | 256 | 5.07 | -0/+0% | 12.9 | 2.48 | 0.062 | 0.035 | 0.935 | 0.037 | 0.040 | 0.060 |
+| 2^16 | 28 | uniform | 256 | 3.18 | -0/+22% | 20.6 | 2.47 | 0.062 | 0.035 | 0.932 | 0.037 | 0.039 | 0.060 |
+| 2^16 | 28 | spinel_like | 256 | 3.13 | -0/+26% | 21.0 | 2.51 | 0.063 | 0.036 | 0.948 | 0.038 | 0.040 | 0.061 |
+| 2^16 | 0 | uniform | 1024 | 7.19 | -0/+0% | 9.11 | 1.75 | 0.044 | 0.025 | 0.778 | 0.026 | 0.036 | 0.043 |
+| 2^16 | 0 | spinel_like | 1024 | 6.84 | -0/+0% | 9.58 | 1.84 | 0.046 | 0.026 | 0.819 | 0.028 | 0.038 | 0.045 |
+| 2^16 | 28 | uniform | 1024 | 4.30 | -0/+0% | 15.2 | 1.83 | 0.046 | 0.026 | 0.813 | 0.027 | 0.038 | 0.044 |
+| 2^16 | 28 | spinel_like | 1024 | 3.87 | -0/+0% | 16.9 | 2.03 | 0.051 | 0.029 | 0.905 | 0.031 | 0.042 | 0.049 |
+| 2^17 | 0 | uniform | 256 | 5.28 | -0/+0% | 24.8 | 4.77 | 0.030 | 0.021 | 0.286 | 0.022 | 0.023 | 0.035 |
+| 2^17 | 0 | spinel_like | 256 | 5.14 | -0/+16% | 25.5 | 4.89 | 0.031 | 0.022 | 0.293 | 0.022 | 0.024 | 0.036 |
+| 2^17 | 28 | uniform | 256 | 3.24 | -0/+61% | 40.4 | 4.85 | 0.031 | 0.022 | 0.291 | 0.022 | 0.024 | 0.035 |
+| 2^17 | 28 | spinel_like | 256 | 3.17 | -0/+55% | 41.3 | 4.96 | 0.032 | 0.022 | 0.297 | 0.023 | 0.024 | 0.036 |
+| 2^17 | 0 | uniform | 1024 | 9.79 | -0/+0% | 13.4 | 2.57 | 0.016 | 0.011 | 0.404 | 0.012 | 0.016 | 0.019 |
+| 2^17 | 0 | spinel_like | 1024 | 9.72 | -0/+0% | 13.5 | 2.59 | 0.016 | 0.012 | 0.407 | 0.012 | 0.016 | 0.019 |
+| 2^17 | 28 | uniform | 1024 | 6.05 | -0/+0% | 21.6 | 2.60 | 0.017 | 0.012 | 0.408 | 0.012 | 0.016 | 0.019 |
+| 2^17 | 28 | spinel_like | 1024 | 5.93 | -0/+1% | 22.1 | 2.65 | 0.017 | 0.012 | 0.417 | 0.012 | 0.016 | 0.019 |
+| 2^18 | 0 | uniform | 256 | 5.16 | -0/+0% | 50.8 | 9.75 | 0.038 | 0.029 | 0.294 | 0.029 | 0.033 | 0.055 |
+| 2^18 | 0 | spinel_like | 256 | 5.10 | -1/+26% | 51.4 | 9.87 | 0.038 | 0.029 | 0.297 | 0.030 | 0.033 | 0.056 |
+| 2^18 | 28 | uniform | 256 | 3.17 | -0/+2% | 82.6 | 9.91 | 0.039 | 0.029 | 0.298 | 0.030 | 0.033 | 0.056 |
+| 2^18 | 28 | spinel_like | 256 | 3.11 | -0/+23% | 84.3 | 10.1 | 0.039 | 0.030 | 0.304 | 0.031 | 0.034 | 0.057 |
+| 2^18 | 0 | uniform | 1024 | 15.1 | -0/+0% | 17.4 | 3.34 | 0.013 | 0.010 | 0.370 | 0.010 | 0.015 | 0.019 |
+| 2^18 | 0 | spinel_like | 1024 | 14.8 | -0/+0% | 17.7 | 3.40 | 0.013 | 0.010 | 0.376 | 0.010 | 0.015 | 0.019 |
+| 2^18 | 28 | uniform | 1024 | 9.31 | -0/+0% | 28.2 | 3.38 | 0.013 | 0.010 | 0.374 | 0.010 | 0.015 | 0.019 |
+| 2^18 | 28 | spinel_like | 1024 | 9.12 | -0/+0% | 28.8 | 3.45 | 0.013 | 0.010 | 0.382 | 0.010 | 0.015 | 0.020 |
+| 2^19 | 0 | uniform | 256 | 8.63 | -0/+0% | 60.7 | 11.7 | 0.032 | 0.026 | 0.301 | 0.027 | 0.030 | 0.055 |
+| 2^19 | 0 | spinel_like | 256 | 8.18 | -0/+0% | 64.1 | 12.3 | 0.034 | 0.028 | 0.318 | 0.028 | 0.031 | 0.058 |
+| 2^19 | 28 | uniform | 256 | 5.22 | -0/+0% | 100 | 12.0 | 0.033 | 0.027 | 0.311 | 0.028 | 0.031 | 0.057 |
+| 2^19 | 28 | spinel_like | 256 | 4.89 | -0/+8% | 107 | 12.9 | 0.036 | 0.029 | 0.332 | 0.030 | 0.033 | 0.060 |
+| 2^19 | 0 | uniform | 1024 | 15.7 | -0/+0% | 33.4 | 6.41 | 0.018 | 0.014 | 0.363 | 0.015 | 0.022 | 0.030 |
+| 2^19 | 0 | spinel_like | 1024 | 15.4 | -0/+0% | 34.1 | 6.55 | 0.018 | 0.015 | 0.371 | 0.015 | 0.023 | 0.031 |
+| 2^19 | 28 | uniform | 1024 | 9.65 | -0/+0% | 54.3 | 6.52 | 0.018 | 0.015 | 0.369 | 0.015 | 0.023 | 0.031 |
+| 2^19 | 28 | spinel_like | 1024 | 9.39 | -0/+0% | 55.8 | 6.70 | 0.019 | 0.015 | 0.379 | 0.015 | 0.023 | 0.031 |
+| 2^20 | 0 | uniform | 256 | 8.69 | -1/+0% | 121 | 23.2 | 0.050 | 0.043 | 0.308 | 0.037 | 0.040 | 0.096 |
+| 2^20 | 0 | spinel_like | 256 | 8.22 | -0/+0% | 128 | 24.5 | 0.053 | 0.046 | 0.326 | 0.039 | 0.043 | 0.101 |
+| 2^20 | 28 | uniform | 256 | 5.23 | -0/+0% | 200 | 24.1 | 0.052 | 0.045 | 0.320 | 0.038 | 0.042 | 0.099 |
+| 2^20 | 28 | spinel_like | 256 | 4.92 | -0/+0% | 213 | 25.6 | 0.055 | 0.048 | 0.340 | 0.040 | 0.044 | 0.106 |
+| 2^20 | 0 | uniform | 1024 | 16.1 | -0/+0% | 65.0 | 12.5 | 0.027 | 0.023 | 0.352 | 0.020 | 0.034 | 0.051 |
+| 2^20 | 0 | spinel_like | 1024 | 15.7 | -0/+0% | 66.6 | 12.8 | 0.028 | 0.024 | 0.361 | 0.020 | 0.035 | 0.053 |
+| 2^20 | 28 | uniform | 1024 | 9.88 | -0/+0% | 106 | 12.7 | 0.028 | 0.024 | 0.360 | 0.020 | 0.035 | 0.053 |
+| 2^20 | 28 | spinel_like | 1024 | 9.41 | -0/+0% | 111 | 13.4 | 0.029 | 0.025 | 0.378 | 0.021 | 0.037 | 0.055 |
+| 2^21 | 0 | uniform | 256 | 8.69 | -0/+0% | 241 | 46.4 | 0.072 | 0.064 | 0.300 | 0.065 | 0.070 | 0.169 |
+| 2^21 | 0 | spinel_like | 256 | 8.31 | -0/+1% | 252 | 48.4 | 0.075 | 0.067 | 0.314 | 0.068 | 0.073 | 0.177 |
+| 2^21 | 28 | uniform | 256 | 5.28 | -0/+16% | 397 | 47.6 | 0.074 | 0.066 | 0.308 | 0.066 | 0.072 | 0.174 |
+| 2^21 | 28 | spinel_like | 256 | 5.01 | -0/+0% | 419 | 50.3 | 0.078 | 0.069 | 0.326 | 0.070 | 0.076 | 0.184 |
+| 2^21 | 0 | uniform | 1024 | 30.3 | -0/+0% | 69.2 | 13.3 | 0.021 | 0.018 | 0.333 | 0.019 | 0.034 | 0.049 |
+| 2^21 | 0 | spinel_like | 1024 | 28.6 | -0/+0% | 73.4 | 14.1 | 0.022 | 0.019 | 0.353 | 0.020 | 0.036 | 0.052 |
+| 2^21 | 28 | uniform | 1024 | 18.4 | -0/+0% | 114 | 13.7 | 0.021 | 0.019 | 0.343 | 0.019 | 0.035 | 0.050 |
+| 2^21 | 28 | spinel_like | 1024 | 16.9 | -0/+0% | 124 | 14.9 | 0.023 | 0.020 | 0.372 | 0.021 | 0.038 | 0.054 |
+| 2^22 | 0 | uniform | 256 | 27.0 | -0/+0% | 156 | 29.9 | 0.043 | 0.043 | 0.294 | 0.045 | 0.055 | 0.106 |
+| 2^22 | 0 | spinel_like | 256 | 22.4 | -0/+1% | 187 | 36.0 | 0.052 | 0.052 | 0.354 | 0.054 | 0.066 | 0.128 |
+| 2^22 | 28 | uniform | 256 | 16.6 | -0/+1% | 253 | 30.4 | 0.044 | 0.044 | 0.299 | 0.046 | 0.056 | 0.108 |
+| 2^22 | 28 | spinel_like | 256 | 12.1 | -0/+1% | 347 | 41.6 | 0.060 | 0.060 | 0.410 | 0.063 | 0.076 | 0.148 |
+| 2^22 | 0 | uniform | 1024 | 52.0 | -0/+0% | 80.7 | 15.5 | 0.022 | 0.022 | 0.194 | 0.023 | 0.041 | 0.055 |
+| 2^22 | 0 | spinel_like | 1024 | 39.8 | -0/+0% | 105 | 20.2 | 0.029 | 0.029 | 0.253 | 0.031 | 0.053 | 0.072 |
+| 2^22 | 28 | uniform | 1024 | 29.2 | -0/+1% | 143 | 17.2 | 0.025 | 0.025 | 0.216 | 0.026 | 0.045 | 0.061 |
+| 2^22 | 28 | spinel_like | 1024 | 17.4 | -0/+0% | 241 | 29.0 | 0.042 | 0.042 | 0.363 | 0.044 | 0.076 | 0.103 |
+| 2^23 | 0 | uniform | 256 | 99.9 | -0/+0% | 84.0 | 16.1 | 0.046 | 0.042 | 0.277 | 0.043 | 0.050 | 0.176 |
+| 2^23 | 0 | spinel_like | 256 | 71.3 | -0/+0% | 118 | 22.6 | 0.065 | 0.058 | 0.388 | 0.060 | 0.071 | 0.247 |
+| 2^23 | 28 | uniform | 256 | 61.1 | -0/+0% | 137 | 16.5 | 0.047 | 0.042 | 0.283 | 0.043 | 0.051 | 0.180 |
+| 2^23 | 28 | spinel_like | 256 | 33.7 | -0/+0% | 249 | 29.9 | 0.086 | 0.077 | 0.514 | 0.079 | 0.093 | 0.327 |
+| 2^23 | 0 | uniform | 1024 | 88.2 | -0/+0% | 95.1 | 18.3 | 0.052 | 0.047 | 0.294 | 0.048 | 0.111 | 0.200 |
+| 2^23 | 0 | spinel_like | 1024 | 58.0 | -0/+0% | 145 | 27.8 | 0.080 | 0.072 | 0.446 | 0.073 | 0.169 | 0.304 |
+| 2^23 | 28 | uniform | 1024 | 47.2 | -0/+0% | 178 | 21.3 | 0.061 | 0.055 | 0.343 | 0.056 | 0.130 | 0.234 |
+| 2^23 | 28 | spinel_like | 1024 | 17.9 | -0/+0% | 468 | 56.2 | 0.161 | 0.145 | 0.903 | 0.148 | 0.343 | 0.615 |
+| 2^24 | 0 | uniform | 256 | 238 | -0/+0% | 70.5 | 13.5 | 0.036 | 0.035 | 0.209 | 0.035 | 0.036 | 0.128 |
+| 2^24 | 0 | spinel_like | 256 | 165 | -0/+0% | 102 | 19.5 | 0.052 | 0.051 | 0.301 | 0.050 | 0.052 | 0.184 |
+| 2^24 | 28 | uniform | 256 | 142 | -0/+0% | 118 | 14.2 | 0.038 | 0.037 | 0.219 | 0.037 | 0.038 | 0.134 |
+| 2^24 | 28 | spinel_like | 256 | 72.5 | -0/+0% | 231 | 27.8 | 0.074 | 0.072 | 0.429 | 0.072 | 0.075 | 0.262 |
+| 2^24 | 0 | uniform | 1024 | 253 | -0/+0% | 66.4 | 12.7 | 0.034 | 0.033 | 0.260 | 0.033 | 0.036 | 0.120 |
+| 2^24 | 0 | spinel_like | 1024 | 193 | -0/+0% | 87.0 | 16.7 | 0.045 | 0.043 | 0.341 | 0.043 | 0.047 | 0.158 |
+| 2^24 | 28 | uniform | 1024 | 144 | -0/+0% | 116 | 13.9 | 0.037 | 0.036 | 0.285 | 0.036 | 0.039 | 0.132 |
+| 2^24 | 28 | spinel_like | 1024 | 80.5 | -0/+0% | 208 | 25.0 | 0.067 | 0.065 | 0.511 | 0.065 | 0.070 | 0.236 |
+
+Table 3. The sort stage by stage: each stage of each pass in its own command buffer, waited for before the next is committed; GPU time summed over the passes (median and range of the repeats), the three stages' medians summed, the one-command-buffer sort's median, and each stage's share of the summed medians.
+
+| keys | lo | keys from | block | count ms | range | scan ms | range | scatter ms | range | sum ms | whole ms | count % | scan % | scatter % |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2^16 | 0 | uniform | 256 | 1.52 | -0/+8% | 1.65 | -0/+3% | 2.04 | -0/+7% | 5.20 | 5.15 | 29 | 32 | 39 |
+| 2^16 | 0 | spinel_like | 256 | 1.50 | -0/+0% | 1.65 | -0/+0% | 1.97 | -0/+0% | 5.13 | 5.07 | 29 | 32 | 39 |
+| 2^16 | 28 | uniform | 256 | 0.941 | -0/+0% | 1.03 | -0/+0% | 1.25 | -0/+0% | 3.22 | 3.18 | 29 | 32 | 39 |
+| 2^16 | 28 | spinel_like | 256 | 0.924 | -0/+7% | 1.03 | -0/+0% | 1.21 | -1/+0% | 3.17 | 3.13 | 29 | 32 | 38 |
+| 2^16 | 0 | uniform | 1024 | 3.03 | -0/+0% | 0.514 | -0/+1% | 3.72 | -0/+0% | 7.26 | 7.19 | 42 | 7 | 51 |
+| 2^16 | 0 | spinel_like | 1024 | 2.79 | -0/+0% | 0.518 | -0/+0% | 3.59 | -0/+1% | 6.90 | 6.84 | 41 | 8 | 52 |
+| 2^16 | 28 | uniform | 1024 | 1.74 | -0/+0% | 0.321 | -0/+0% | 2.27 | -0/+0% | 4.33 | 4.30 | 40 | 7 | 52 |
+| 2^16 | 28 | spinel_like | 1024 | 1.46 | -0/+0% | 0.321 | -0/+0% | 2.12 | -0/+0% | 3.90 | 3.87 | 37 | 8 | 54 |
+| 2^17 | 0 | uniform | 256 | 1.65 | -0/+0% | 1.58 | -0/+0% | 2.07 | -0/+0% | 5.30 | 5.28 | 31 | 30 | 39 |
+| 2^17 | 0 | spinel_like | 256 | 1.61 | -0/+0% | 1.59 | -0/+0% | 2.03 | -0/+0% | 5.23 | 5.14 | 31 | 30 | 39 |
+| 2^17 | 28 | uniform | 256 | 1.02 | -0/+52% | 1.01 | -0/+33% | 1.28 | -0/+49% | 3.30 | 3.24 | 31 | 31 | 39 |
+| 2^17 | 28 | spinel_like | 256 | 0.989 | -1/+50% | 0.984 | -1/+35% | 1.32 | -6/+43% | 3.30 | 3.17 | 30 | 30 | 40 |
+| 2^17 | 0 | uniform | 1024 | 4.00 | -0/+0% | 0.888 | -0/+0% | 4.97 | -0/+0% | 9.85 | 9.79 | 41 | 9 | 50 |
+| 2^17 | 0 | spinel_like | 1024 | 4.00 | -0/+0% | 0.892 | -0/+0% | 4.89 | -0/+0% | 9.78 | 9.72 | 41 | 9 | 50 |
+| 2^17 | 28 | uniform | 1024 | 2.46 | -0/+0% | 0.560 | -0/+0% | 3.07 | -0/+0% | 6.09 | 6.05 | 40 | 9 | 50 |
+| 2^17 | 28 | spinel_like | 1024 | 2.42 | -0/+0% | 0.557 | -0/+1% | 2.99 | -0/+0% | 5.97 | 5.93 | 41 | 9 | 50 |
+| 2^18 | 0 | uniform | 256 | 1.70 | -0/+0% | 1.35 | -1/+0% | 2.18 | -0/+0% | 5.23 | 5.16 | 32 | 26 | 42 |
+| 2^18 | 0 | spinel_like | 256 | 1.65 | -0/+2% | 1.34 | -0/+4% | 2.19 | -2/+3% | 5.18 | 5.10 | 32 | 26 | 42 |
+| 2^18 | 28 | uniform | 256 | 1.04 | -0/+0% | 0.840 | -0/+0% | 1.34 | -0/+4% | 3.21 | 3.17 | 32 | 26 | 42 |
+| 2^18 | 28 | spinel_like | 256 | 0.995 | -1/+0% | 0.856 | -1/+1% | 1.34 | -3/+0% | 3.19 | 3.11 | 31 | 27 | 42 |
+| 2^18 | 0 | uniform | 1024 | 5.60 | -0/+0% | 1.64 | -0/+0% | 7.87 | -0/+0% | 15.1 | 15.1 | 37 | 11 | 52 |
+| 2^18 | 0 | spinel_like | 1024 | 5.56 | -0/+0% | 1.64 | -0/+0% | 7.68 | -0/+0% | 14.9 | 14.8 | 37 | 11 | 52 |
+| 2^18 | 28 | uniform | 1024 | 3.47 | -0/+0% | 1.03 | -0/+0% | 4.85 | -0/+0% | 9.35 | 9.31 | 37 | 11 | 52 |
+| 2^18 | 28 | spinel_like | 1024 | 3.42 | -0/+0% | 1.03 | -0/+0% | 4.71 | -0/+0% | 9.16 | 9.12 | 37 | 11 | 51 |
+| 2^19 | 0 | uniform | 256 | 2.90 | -0/+0% | 1.24 | -1/+1% | 4.55 | -0/+0% | 8.70 | 8.63 | 33 | 14 | 52 |
+| 2^19 | 0 | spinel_like | 256 | 2.84 | -0/+0% | 1.25 | -1/+0% | 4.17 | -0/+0% | 8.26 | 8.18 | 34 | 15 | 51 |
+| 2^19 | 28 | uniform | 256 | 1.79 | -0/+1% | 0.765 | -1/+0% | 2.71 | -0/+0% | 5.26 | 5.22 | 34 | 15 | 51 |
+| 2^19 | 28 | spinel_like | 256 | 1.72 | -0/+0% | 0.768 | -0/+1% | 2.43 | -0/+0% | 4.92 | 4.89 | 35 | 16 | 49 |
+| 2^19 | 0 | uniform | 1024 | 6.10 | -0/+0% | 1.58 | -0/+1% | 8.06 | -0/+0% | 15.7 | 15.7 | 39 | 10 | 51 |
+| 2^19 | 0 | spinel_like | 1024 | 5.94 | -0/+0% | 1.60 | -0/+0% | 7.91 | -0/+0% | 15.5 | 15.4 | 38 | 10 | 51 |
+| 2^19 | 28 | uniform | 1024 | 3.74 | -0/+0% | 1.01 | -0/+0% | 4.97 | -0/+0% | 9.72 | 9.65 | 38 | 10 | 51 |
+| 2^19 | 28 | spinel_like | 1024 | 3.61 | -0/+0% | 1.00 | -0/+0% | 4.85 | -0/+0% | 9.46 | 9.39 | 38 | 11 | 51 |
+| 2^20 | 0 | uniform | 256 | 2.92 | -0/+0% | 1.26 | -3/+1% | 4.54 | -0/+0% | 8.72 | 8.69 | 33 | 14 | 52 |
+| 2^20 | 0 | spinel_like | 256 | 2.83 | -0/+0% | 1.26 | -2/+1% | 4.15 | -0/+0% | 8.24 | 8.22 | 34 | 15 | 50 |
+| 2^20 | 28 | uniform | 256 | 1.79 | -0/+0% | 0.771 | -0/+1% | 2.70 | -0/+0% | 5.27 | 5.23 | 34 | 15 | 51 |
+| 2^20 | 28 | spinel_like | 256 | 1.73 | -0/+0% | 0.780 | -1/+2% | 2.45 | -0/+0% | 4.96 | 4.92 | 35 | 16 | 49 |
+| 2^20 | 0 | uniform | 1024 | 6.25 | -0/+0% | 1.33 | -0/+0% | 8.60 | -0/+0% | 16.2 | 16.1 | 39 | 8 | 53 |
+| 2^20 | 0 | spinel_like | 1024 | 6.11 | -0/+0% | 1.36 | -1/+0% | 8.34 | -0/+0% | 15.8 | 15.7 | 39 | 9 | 53 |
+| 2^20 | 28 | uniform | 1024 | 3.82 | -0/+0% | 0.836 | -0/+0% | 5.25 | -0/+0% | 9.91 | 9.88 | 39 | 8 | 53 |
+| 2^20 | 28 | spinel_like | 1024 | 3.66 | -0/+0% | 0.850 | -0/+1% | 4.94 | -0/+0% | 9.45 | 9.41 | 39 | 9 | 52 |
+| 2^21 | 0 | uniform | 256 | 2.92 | -0/+0% | 1.31 | -0/+0% | 4.54 | -0/+0% | 8.77 | 8.69 | 33 | 15 | 52 |
+| 2^21 | 0 | spinel_like | 256 | 2.84 | -0/+1% | 1.34 | -0/+0% | 4.18 | -0/+0% | 8.37 | 8.31 | 34 | 16 | 50 |
+| 2^21 | 28 | uniform | 256 | 1.79 | -0/+1% | 0.828 | -0/+1% | 2.70 | -0/+0% | 5.32 | 5.28 | 34 | 16 | 51 |
+| 2^21 | 28 | spinel_like | 256 | 1.73 | -0/+0% | 0.861 | -0/+2% | 2.46 | -0/+0% | 5.05 | 5.01 | 34 | 17 | 49 |
+| 2^21 | 0 | uniform | 1024 | 10.7 | -0/+0% | 1.24 | -1/+1% | 18.4 | -0/+0% | 30.3 | 30.3 | 35 | 4 | 61 |
+| 2^21 | 0 | spinel_like | 1024 | 10.5 | -0/+0% | 1.26 | -1/+1% | 17.0 | -0/+0% | 28.8 | 28.6 | 36 | 4 | 59 |
+| 2^21 | 28 | uniform | 1024 | 6.59 | -0/+0% | 0.785 | -1/+1% | 11.1 | -0/+0% | 18.5 | 18.4 | 36 | 4 | 60 |
+| 2^21 | 28 | spinel_like | 1024 | 6.43 | -0/+0% | 0.805 | -2/+2% | 9.83 | -0/+0% | 17.1 | 16.9 | 38 | 5 | 58 |
+| 2^22 | 0 | uniform | 256 | 7.25 | -0/+0% | 1.50 | -0/+0% | 18.3 | -0/+0% | 27.0 | 27.0 | 27 | 6 | 68 |
+| 2^22 | 0 | spinel_like | 256 | 6.91 | -0/+0% | 1.59 | -0/+0% | 13.9 | -0/+0% | 22.4 | 22.4 | 31 | 7 | 62 |
+| 2^22 | 28 | uniform | 256 | 4.43 | -0/+0% | 0.951 | -0/+0% | 11.2 | -0/+0% | 16.5 | 16.6 | 27 | 6 | 67 |
+| 2^22 | 28 | spinel_like | 256 | 4.21 | -0/+0% | 1.06 | -0/+1% | 6.77 | -0/+0% | 12.0 | 12.1 | 35 | 9 | 56 |
+| 2^22 | 0 | uniform | 1024 | 10.7 | -0/+0% | 1.26 | -0/+0% | 40.0 | -0/+0% | 52.0 | 52.0 | 21 | 2 | 77 |
+| 2^22 | 0 | spinel_like | 1024 | 10.5 | -0/+0% | 1.34 | -0/+0% | 28.1 | -0/+0% | 40.0 | 39.8 | 26 | 3 | 70 |
+| 2^22 | 28 | uniform | 1024 | 6.62 | -0/+0% | 0.806 | -0/+2% | 21.9 | -0/+0% | 29.3 | 29.2 | 23 | 3 | 75 |
+| 2^22 | 28 | spinel_like | 1024 | 6.42 | -0/+0% | 0.926 | -1/+1% | 10.2 | -0/+0% | 17.5 | 17.4 | 37 | 5 | 58 |
+| 2^23 | 0 | uniform | 256 | 15.3 | -0/+0% | 2.11 | -0/+0% | 82.5 | -0/+0% | 99.9 | 99.9 | 15 | 2 | 83 |
+| 2^23 | 0 | spinel_like | 256 | 15.2 | -0/+0% | 2.18 | -0/+1% | 54.1 | -0/+0% | 71.5 | 71.3 | 21 | 3 | 76 |
+| 2^23 | 28 | uniform | 256 | 9.52 | -0/+1% | 1.36 | -1/+1% | 50.3 | -0/+0% | 61.2 | 61.1 | 16 | 2 | 82 |
+| 2^23 | 28 | spinel_like | 256 | 9.36 | -0/+1% | 1.44 | -1/+1% | 23.0 | -0/+0% | 33.8 | 33.7 | 28 | 4 | 68 |
+| 2^23 | 0 | uniform | 1024 | 10.8 | -0/+0% | 1.33 | -0/+0% | 76.4 | -0/+0% | 88.5 | 88.2 | 12 | 2 | 86 |
+| 2^23 | 0 | spinel_like | 1024 | 10.6 | -0/+0% | 1.43 | -0/+0% | 46.3 | -0/+0% | 58.3 | 58.0 | 18 | 2 | 79 |
+| 2^23 | 28 | uniform | 1024 | 6.70 | -1/+1% | 0.857 | -0/+0% | 39.7 | -0/+0% | 47.3 | 47.2 | 14 | 2 | 84 |
+| 2^23 | 28 | spinel_like | 1024 | 6.45 | -0/+0% | 0.963 | -0/+0% | 10.5 | -0/+0% | 17.9 | 17.9 | 36 | 5 | 59 |
+| 2^24 | 0 | uniform | 256 | 30.7 | -0/+0% | 5.23 | -0/+0% | 202 | -0/+0% | 238 | 238 | 13 | 2 | 85 |
+| 2^24 | 0 | spinel_like | 256 | 30.2 | -0/+2% | 5.42 | -4/+8% | 130 | -0/+0% | 165 | 165 | 18 | 3 | 78 |
+| 2^24 | 28 | uniform | 256 | 19.0 | -0/+0% | 3.30 | -0/+2% | 120 | -0/+0% | 142 | 142 | 13 | 2 | 84 |
+| 2^24 | 28 | spinel_like | 256 | 18.5 | -0/+0% | 3.27 | -1/+1% | 50.9 | -0/+0% | 72.7 | 72.5 | 25 | 5 | 70 |
+| 2^24 | 0 | uniform | 1024 | 32.3 | -0/+0% | 1.48 | -0/+0% | 221 | -0/+0% | 255 | 253 | 13 | 1 | 87 |
+| 2^24 | 0 | spinel_like | 1024 | 31.2 | -1/+0% | 1.66 | -4/+4% | 162 | -0/+0% | 195 | 193 | 16 | 1 | 83 |
+| 2^24 | 28 | uniform | 1024 | 19.6 | -0/+2% | 0.951 | -0/+7% | 125 | -0/+0% | 145 | 144 | 13 | 1 | 86 |
+| 2^24 | 28 | spinel_like | 1024 | 17.9 | -0/+0% | 1.04 | -0/+1% | 61.6 | -0/+0% | 80.5 | 80.5 | 22 | 1 | 76 |
+
+## What this does not show
+
+- **Thermal state and clocks.** `pmset` reported no thermal warning, but
+  the GPU's frequency, power state and temperature were not read. Each
+  run lasts about 100 seconds; longer or hotter conditions were not
+  measured.
+- **Run-to-run variation beyond two runs**, minutes apart, on a busy
+  machine. The 45 medians above that moved by more than 5% show that a
+  single run's range does not bound the next run's median at small
+  sizes. The main session plans two more runs in a quiet window.
+- **One machine.** An M1 Max, whose memory system is several times
+  wider than a base M1's (the survey's 60 GB/s figure is for an M1; the
+  copy bound here measured 385 GB/s at 2²⁴). Ratios to the bounds may
+  differ on another chip, and design/004's orientation figure for an M1
+  does not apply to these numbers.
+- **The bounds are this crate's own kernels**, not an independent memory
+  benchmark. A better-tuned read or copy (more keys per thread, wider
+  loads, private storage) may run faster, which would lower every
+  ratio. The `read` bound's 4 keys per thread was not tuned.
+- **The 256-stream scatter is a regular pattern** (key `i` to stream
+  `i mod 256`). A real pass sends each key to the stream of its digit,
+  in no fixed order; that pattern was not measured as a bound.
+- **The bytes-moved formula leaves out the table**, so the GB/s figures
+  understate the sort's real memory traffic, most at blocks of 256.
+- **Two block sizes only**, both the program's choice; other block
+  sizes, and threadgroup widths other than the 256 the sorter uses,
+  were not measured.
+- **The direct form only.** `sort_indirect` was not timed; it adds one
+  one-thread dispatch and dispatches sized from a GPU buffer.
+- **Shared storage for the keys.** Private storage for the key buffers
+  was not measured.
+- **The stage split** is measured in separate command buffers, each
+  waited for; it says how the GPU time divides, not what the stages
+  cost when they share a command buffer, though the sums match the
+  whole sort within 3.9% (within 1% from 2¹⁹ keys up).
