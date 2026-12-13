@@ -18,7 +18,7 @@
 // the status array, at most LB_REREADS re-reads, and in the look-back at
 // most `block` visits. No thread waits for another threadgroup: a word
 // still not posted after the re-reads is computed from the pass's input.
-// All atomics are 32-bit and relaxed.
+// All atomics are 32-bit and relaxed: load, store, add, exchange and max.
 
 // A status word: the state in the top 2 bits, a count in the low 30.
 #define LB_AGGREGATE (1u << 30)
@@ -53,6 +53,7 @@
 #define LB_EXHAUSTED 6u
 #define LB_WAITS 7u
 #define LB_SPIN 8u
+#define LB_VISITS 9u
 #define LB_COUNTERS 16u
 
 // Fault flags by block index (test variant). Match `FAULT_*` in
@@ -95,6 +96,16 @@ struct LbTest {
 
 static uint lb_state(uint word) {
     return word & ~LB_COUNT_MASK;
+}
+
+// Reads another block's status word as an atomic add of zero, which
+// leaves the word unchanged and returns its latest value. On the M1 Max
+// this was built on, re-reading a word with `atomic_load_explicit` (with
+// or without `coherent(device)`) mostly kept returning the value of the
+// first read: with 64 re-reads, 73% to 84% of block-passes still fell
+// back, against 0.1% to 5% with this read (the crate's README).
+static uint lb_read(device atomic_uint *word) {
+    return atomic_fetch_add_explicit(word, 0u, memory_order_relaxed);
 }
 
 // Zeroes the histograms, tickets and counters, and writes the control
@@ -285,6 +296,8 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     // Found a word already posted, mismatches, insertions, and the test
     // variant's re-reads, exhausted words and waits.
     threadgroup atomic_uint tally[6];
+    // Blocks the look-back visited (written by thread 0 only).
+    uint visits = 0;
     threadgroup uint ticket;
 
     uint simds = threads / RANK_SIMD;
@@ -411,6 +424,7 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     for (uint step = 0; step < block; ++step) {
         uint j = block - 1 - step;
         uint slot = step % 3u;
+        visits += 1;
         device atomic_uint *theirs = status + (ulong(g.parity) * p.blocks + j) * RADIX;
         if (tid == 0) {
             uint clear = (step + 1u) % 3u;
@@ -424,14 +438,14 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
                 continue;
             }
             uint d = tid + k * threads;
-            uint w = atomic_load_explicit(&theirs[d], memory_order_relaxed);
+            uint w = lb_read(&theirs[d]);
 #ifdef LB_TEST
             if (lb_state(w) == 0) {
                 waits += 1;
             }
 #endif
             for (uint s = 0; s < LB_REREADS && lb_state(w) == 0; ++s) {
-                w = atomic_load_explicit(&theirs[d], memory_order_relaxed);
+                w = lb_read(&theirs[d]);
 #ifdef LB_TEST
                 rereads += 1;
 #endif
@@ -587,6 +601,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     }
 
     if (tid == 0) {
+        if (visits != 0) {
+            atomic_fetch_add_explicit(&counters[LB_VISITS], visits, memory_order_relaxed);
+        }
         if (atomic_load_explicit(&tally[0], memory_order_relaxed) != 0) {
             atomic_fetch_add_explicit(&counters[LB_FOUND], 1u, memory_order_relaxed);
         }

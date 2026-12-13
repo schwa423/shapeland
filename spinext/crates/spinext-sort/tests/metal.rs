@@ -1495,7 +1495,14 @@ mod gpu {
                                 "block size {block_size}, count {count}, {digit:?}, {name}, rereads {rereads}"
                             );
                             let flags = faults.clone().unwrap_or_default();
-                            one_lookback_pass(gpu, &sorter, &what, count, digit, seed, &flags);
+                            let pass = PassCase {
+                                count,
+                                digit,
+                                seed,
+                                faults: &flags,
+                                rereads,
+                            };
+                            one_lookback_pass(gpu, &sorter, &what, &pass);
                         });
                     }
                 }
@@ -1503,15 +1510,23 @@ mod gpu {
         }
     }
 
-    fn one_lookback_pass(
-        gpu: &Gpu,
-        sorter: &MetalSorter,
-        what: &str,
+    /// One pass of `lookback_pass_case`.
+    struct PassCase<'a> {
         count: usize,
         digit: Digit,
         seed: u64,
-        faults: &[u32],
-    ) {
+        faults: &'a [u32],
+        rereads: u32,
+    }
+
+    fn one_lookback_pass(gpu: &Gpu, sorter: &MetalSorter, what: &str, pass: &PassCase) {
+        let &PassCase {
+            count,
+            digit,
+            seed,
+            faults,
+            rereads,
+        } = pass;
         let block_size = sorter.block_size();
         let blocks = block_count(count, block_size);
         let src = random_keys(count + GUARDS, seed);
@@ -1573,7 +1588,7 @@ mod gpu {
         }
         // SAFETY: the sorter's only command buffer has completed.
         let counters = unsafe { sorter.lookback_counters() }.expect("look-back counters");
-        lookback::check_counters(what, &counters, faults, 1);
+        lookback::check_counters(what, &counters, faults, 1, rereads);
     }
 
     /// The look-back path's four required tests (design/004): forced
@@ -1605,8 +1620,15 @@ mod gpu {
         /// What holds whatever the interleaving: no mismatched post,
         /// every fallback completed, and in the test variant (`faults`
         /// not empty) at least one insertion per unposted block per pass,
-        /// and the re-read limit kept.
-        pub fn check_counters(what: &str, c: &LookBackCounters, faults: &[u32], passes: u64) {
+        /// and at most `rereads` re-reads of each word whose first read
+        /// found it not posted.
+        pub fn check_counters(
+            what: &str,
+            c: &LookBackCounters,
+            faults: &[u32],
+            passes: u64,
+            rereads: u32,
+        ) {
             assert_eq!(c.mismatches, 0, "{what}: {c:?}");
             assert_eq!(c.started, c.completed, "{what}: {c:?}");
             assert!(c.insertions <= c.completed * 256, "{what}: {c:?}");
@@ -1621,6 +1643,14 @@ mod gpu {
                     c.started == 0,
                     c.exhausted == 0,
                     "{what}: fallbacks without exhausted words: {c:?}"
+                );
+                assert!(
+                    c.rereads <= u64::from(rereads) * c.waits,
+                    "{what}: more re-reads than the limit allows: {c:?}"
+                );
+                assert!(
+                    c.rereads >= u64::from(rereads) * c.exhausted,
+                    "{what}: a word given up before the limit: {c:?}"
                 );
             }
         }
@@ -1724,7 +1754,7 @@ mod gpu {
                         );
                         let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, indirect);
                         println!("{what}: {c:?}");
-                        check_counters(&what, &c, &[], 0);
+                        check_counters(&what, &c, &[], 0, 0);
                         assert_eq!(
                             c.rereads, 0,
                             "{what}: the measured kernel counts no re-reads"
@@ -1760,7 +1790,7 @@ mod gpu {
                     let what = format!("forced, withheld: block {block_size}, {n} keys, lo {lo}");
                     let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, false);
                     println!("{what}: {c:?}");
-                    check_counters(&what, &c, &faults, passes);
+                    check_counters(&what, &c, &faults, passes, 0);
                     assert_eq!(c.rereads, 0, "{what}: a re-read with the limit at zero");
                     assert!(c.exhausted > 0, "{what}: {c:?}");
                 }
@@ -1775,7 +1805,7 @@ mod gpu {
             let mut out = Vec::new();
             for k in [2, 7] {
                 out.push((
-                    format!("every {k}th withheld"),
+                    format!("every k-th withheld, k = {k}"),
                     (0..blocks)
                         .map(|b| if b % k == k - 1 { FAULT_WITHHOLD } else { 0 })
                         .collect(),
@@ -1836,7 +1866,7 @@ mod gpu {
                             let c =
                                 sort_checked(gpu, &sorter, &what, &keys, &expected, lo, indirect);
                             println!("{what}: {c:?}");
-                            check_counters(&what, &c, &faults, passes);
+                            check_counters(&what, &c, &faults, passes, DEFAULT_REREADS);
                         }
                     }
                 }
@@ -1899,7 +1929,7 @@ mod gpu {
                             );
                             let c = sort_checked(gpu, &sorter, &what, &keys, &expected, lo, false);
                             println!("{what}: {c:?}");
-                            check_counters(&what, &c, &faults, passes);
+                            check_counters(&what, &c, &faults, passes, rereads);
                             total.add(&c);
                         }
                     }
@@ -1948,7 +1978,7 @@ mod gpu {
                                     lo,
                                     rep % 2 == 1,
                                 );
-                                check_counters(&what, &c, &[], 0);
+                                check_counters(&what, &c, &[], 0, DEFAULT_REREADS);
                                 config.add(&c);
                                 sorts += 1;
                             }

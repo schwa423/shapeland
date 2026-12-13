@@ -6,7 +6,8 @@
 //! own GPU start and end times.
 //!
 //! ```text
-//! measure run [--out FILE] [--max-log2 N] [--repeats N]
+//! measure run [--out FILE] [--min-log2 N] [--max-log2 N] [--repeats N]
+//!             [--rereads N] [--path NAME]
 //! measure table FILE
 //! measure compare FIRST SECOND
 //! measure counters
@@ -39,9 +40,17 @@
 //! buffer's own GPU start and end times, set it beside the device's
 //! stated frequency, and convert ticks to seconds at the measured rate.
 //!
+//! The look-back path ([`Ranking::LookBack`], names prefixed
+//! `lookback_`) is timed the same three ways, its stages being the
+//! histogram read (init, histogram and digit starts) and each pass's
+//! scatter; after each whole sort its counters are recorded as samples
+//! (`lookback_counter_*`, counts rather than seconds). `--rereads` sets
+//! its re-read limit (default `DEFAULT_REREADS`), and `--path` measures
+//! one path only.
+//!
 //! `table` prints every table of `spinext/reports/sort.md` from a data
-//! file, and the side-by-side tables of the two scatters when the file
-//! holds both. `compare` prints, for each measurement, whether the median
+//! file, the side-by-side tables of the two scatters when the file holds
+//! both, and the three-path tables when it holds the look-back path. `compare` prints, for each measurement, whether the median
 //! of the second file lies within the range (minimum to maximum) of the
 //! first. `counters` prints the device's counter sets and sampling
 //! points.
@@ -64,8 +73,9 @@ mod macos {
     use spinext_sort::metal::bounds::{self, Bounds, Pattern};
     use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
-        Buffer, CommandQueue, Device, MTLCreateSystemDefaultDevice, MetalSorter, Ranking,
-        commit_and_wait, gpu_seconds, read_shared, shared_buffer, write_shared,
+        Buffer, CommandQueue, DEFAULT_REREADS, Device, LookBackOptions,
+        MTLCreateSystemDefaultDevice, MetalSorter, Ranking, commit_and_wait, gpu_seconds,
+        read_shared, shared_buffer, write_shared,
     };
     use spinext_sort::model::block_count;
     use spinext_sort::suite::{self, Distribution};
@@ -105,6 +115,19 @@ mod macos {
     /// The name of the device's timestamp frequency in a data file's notes.
     const FREQUENCY_NOTE: &str = "timestamp frequency (queryTimestampFrequency, ticks per second)";
     const HEADER: &str = "measurement\tkeys\tlo\tdistribution\tblock\trepeat\tgpu_seconds";
+    /// The name of the look-back path's re-read limit in a data file's
+    /// notes.
+    const REREADS_NOTE: &str = "look-back re-read limit";
+    /// The look-back path's counters recorded per whole sort, as
+    /// measurement names after `lookback_counter_`.
+    const COUNTERS: [&str; 6] = [
+        "started",
+        "completed",
+        "insertions",
+        "found",
+        "mismatches",
+        "visits",
+    ];
 
     pub fn main() {
         let args: Vec<String> = env::args().skip(1).collect();
@@ -123,7 +146,8 @@ mod macos {
             }
             _ => {
                 eprintln!(
-                    "usage: measure run [--out FILE] [--max-log2 N] [--repeats N]\n       \
+                    "usage: measure run [--out FILE] [--min-log2 N] [--max-log2 N] [--repeats N] \
+                     [--rereads N] [--path NAME]\n       \
                      measure table FILE\n       measure compare FIRST SECOND\n       \
                      measure counters"
                 );
@@ -147,6 +171,8 @@ mod macos {
             distribution: Distribution,
             block: usize,
             ranking: Ranking,
+            /// The look-back path's re-read limit.
+            rereads: u32,
         },
     }
 
@@ -160,6 +186,7 @@ mod macos {
                     distribution,
                     block,
                     ranking,
+                    rereads,
                 } => vec![
                     "sort".into(),
                     log2.to_string(),
@@ -167,6 +194,7 @@ mod macos {
                     distribution.name().into(),
                     block.to_string(),
                     ranking.name().into(),
+                    rereads.to_string(),
                 ],
             }
         }
@@ -180,33 +208,54 @@ mod macos {
                     // (at most one word per thread, with guards).
                     2 * 8 * n + 8 * (n.div_ceil(bounds::READ_ITEMS) + 64)
                 }
-                Self::Sort { log2, block, .. } => {
+                Self::Sort {
+                    log2,
+                    block,
+                    ranking,
+                    ..
+                } => {
                     let n = 1usize << log2;
                     let blocks = block_count(n, block);
                     let table = 4 * blocks * RADIX;
                     let chunk_totals = 4 * blocks.div_ceil(256) * RADIX;
+                    // The look-back path's two status arrays, histograms,
+                    // tickets, counters and control.
+                    let lookback = match ranking {
+                        Ranking::LookBack => 2 * table + 4 * 8 * RADIX + 4 * 64,
+                        _ => 0,
+                    };
                     // A, B, the sorter's table and chunk totals, the
                     // staged sort's own table, and the timestamps.
-                    2 * 8 * n + 2 * table + chunk_totals + 4 * RADIX + 64 + 8 * MAX_SAMPLES
+                    2 * 8 * n
+                        + 2 * table
+                        + chunk_totals
+                        + 4 * RADIX
+                        + 64
+                        + 8 * MAX_SAMPLES
+                        + lookback
                 }
             }
         }
     }
 
-    fn configs(max_log2: u32) -> Vec<Config> {
+    fn configs(min_log2: u32, max_log2: u32, rereads: u32, path: Option<Ranking>) -> Vec<Config> {
         let mut out = Vec::new();
-        for log2 in (MIN_LOG2..=max_log2).step_by(LOG2_STEP) {
+        for log2 in (min_log2..=max_log2).step_by(LOG2_STEP) {
             out.push(Config::Bounds { log2 });
             for block in BLOCK_SIZES {
                 for lo in LOS {
                     for distribution in DISTRIBUTIONS {
                         for ranking in Ranking::ALL {
+                            if path.is_some_and(|p| p != ranking) {
+                                continue;
+                            }
                             out.push(Config::Sort {
                                 log2,
                                 lo,
                                 distribution,
                                 block,
                                 ranking,
+                                rereads,
                             });
                         }
                     }
@@ -254,22 +303,35 @@ mod macos {
 
     fn run(args: &[String]) {
         let mut out_path = "sort-measurement.tsv".to_owned();
+        let mut min_log2 = MIN_LOG2;
         let mut max_log2 = MAX_LOG2;
         let mut repeats = DEFAULT_REPEATS;
+        let mut rereads = DEFAULT_REREADS;
+        let mut path = None;
         let mut i = 0;
         while i < args.len() {
             let value = args.get(i + 1).expect("a value after each option");
             match args[i].as_str() {
                 "--out" => out_path = value.clone(),
+                "--min-log2" => min_log2 = value.parse().expect("a number"),
                 "--max-log2" => max_log2 = value.parse().expect("a number"),
                 "--repeats" => repeats = value.parse().expect("a number"),
+                "--rereads" => rereads = value.parse().expect("a number"),
+                "--path" => {
+                    path = Some(
+                        Ranking::ALL
+                            .into_iter()
+                            .find(|r| r.name() == value)
+                            .expect("a path: one_thread, threadgroup or lookback"),
+                    )
+                }
                 other => panic!("unknown option {other}"),
             }
             i += 2;
         }
         assert!(
-            max_log2 <= MAX_LOG2,
-            "design/004's largest size is 2^{MAX_LOG2}"
+            min_log2 >= MIN_LOG2 && max_log2 <= MAX_LOG2,
+            "design/004's sizes are 2^{MIN_LOG2} to 2^{MAX_LOG2}"
         );
         assert!(repeats >= 1);
         let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
@@ -319,9 +381,14 @@ mod macos {
         let support = timestamps::support(&device);
         note("counter support", support.to_string());
         note(FREQUENCY_NOTE, support.timestamp_frequency.to_string());
+        note(REREADS_NOTE, rereads.to_string());
+        note(
+            "paths",
+            path.map_or("all".to_owned(), |p| p.name().to_owned()),
+        );
 
         let mut rows = String::new();
-        for config in configs(max_log2) {
+        for config in configs(min_log2, max_log2, rereads, path) {
             let bytes = config.gpu_bytes();
             let args = config.args();
             if bytes > limit {
@@ -458,6 +525,7 @@ mod macos {
                     .into_iter()
                     .find(|r| r.name() == args[6])
                     .expect("a ranking");
+                let rereads: u32 = args[7].parse().expect("rereads");
                 let sort = SortConfig {
                     n: 1 << log2,
                     lo,
@@ -465,7 +533,11 @@ mod macos {
                     block,
                     ranking,
                 };
-                child_sort(&device, &queue, &sort, repeats);
+                if ranking == Ranking::LookBack {
+                    child_sort_lookback(&device, &queue, &sort, rereads, repeats);
+                } else {
+                    child_sort(&device, &queue, &sort, repeats);
+                }
             }
             other => panic!("unknown child {other}"),
         }
@@ -809,6 +881,184 @@ mod macos {
         }
     }
 
+    /// The look-back path's child: the sort whole, stage by stage in
+    /// separate command buffers (the histogram read, then each pass's
+    /// scatter), and stage by stage in sampled compute passes of one
+    /// command buffer; the counters after each whole sort.
+    fn child_sort_lookback(
+        device: &Device,
+        queue: &CommandQueue,
+        config: &SortConfig,
+        rereads: u32,
+        repeats: usize,
+    ) {
+        let &SortConfig {
+            n,
+            lo,
+            distribution,
+            block,
+            ..
+        } = config;
+        let options = LookBackOptions {
+            rereads,
+            ..LookBackOptions::default()
+        };
+        let sorter = MetalSorter::with_lookback(device, block, n, &options).expect("a sorter");
+        let name = |m: &str| format!("lookback_{m}");
+        let keys = suite::generate(
+            distribution,
+            n,
+            lo,
+            0x736f_7274 ^ n as u64 ^ (lo as u64) << 40,
+        );
+        let mut expected = keys.clone();
+        sort_reference(&mut expected, lo);
+        let a = shared_buffer(device, &keys);
+        let b = shared_buffer(device, &vec![0u64; n]);
+        let bits = SortedBits::new(lo).expect("lo below 64");
+        let stages = sorter.stages(bits);
+        let (lo_s, dist_s, block_s) = (lo.to_string(), distribution.name(), block.to_string());
+        let refill = || {
+            // SAFETY: made by `shared_buffer`; every command buffer that
+            // uses it has completed (each is waited for).
+            unsafe { write_shared(&a, &keys) };
+        };
+        let result = |r: ResultBuffer| match r {
+            ResultBuffer::A => read_keys(&a, n),
+            ResultBuffer::B => read_keys(&b, n),
+        };
+        let counters = || {
+            // SAFETY: every command buffer the sorter used has completed.
+            unsafe { sorter.lookback_counters() }.expect("look-back counters")
+        };
+
+        let whole = || -> (f64, ResultBuffer) {
+            refill();
+            autoreleasepool(|_| {
+                let command_buffer = queue.commandBuffer().expect("a command buffer");
+                let r = sorter.sort(&command_buffer, &a, &b, n, lo).expect("a sort");
+                commit_and_wait(&command_buffer).expect("the sort completes");
+                (gpu_seconds(&command_buffer), r)
+            })
+        };
+        let staged = || -> Vec<f64> {
+            refill();
+            (0..stages)
+                .map(|stage| {
+                    autoreleasepool(|_| {
+                        let command_buffer = queue.commandBuffer().expect("a command buffer");
+                        sorter.encode_lookback_stage(&command_buffer, &a, &b, n, lo, stage);
+                        commit_and_wait(&command_buffer).expect("the stage completes");
+                        gpu_seconds(&command_buffer)
+                    })
+                })
+                .collect()
+        };
+        let samples = match StageSamples::new(device, MAX_SAMPLES) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                println!("{NOTE}no sampled form: {e}");
+                None
+            }
+        };
+        let sampled = |samples: &StageSamples| -> (f64, f64, Vec<Option<u64>>, ResultBuffer) {
+            refill();
+            autoreleasepool(|_| {
+                let command_buffer = queue.commandBuffer().expect("a command buffer");
+                let r = sorter
+                    .sort_sampled(&command_buffer, &a, &b, n, lo, samples)
+                    .expect("a sort");
+                commit_and_wait(&command_buffer).expect("the sort completes");
+                (
+                    gpu_seconds(&command_buffer),
+                    command_buffer.GPUStartTime(),
+                    samples.resolve(2 * stages),
+                    r,
+                )
+            })
+        };
+
+        // Untimed: each form once, checked against the oracle.
+        let (_, r) = whole();
+        assert!(
+            result(r) == expected,
+            "the sort differs from sort_reference"
+        );
+        assert_eq!(counters().mismatches, 0, "a mismatched post");
+        staged();
+        assert!(
+            result(bits.result_buffer()) == expected,
+            "the staged sort differs from sort_reference"
+        );
+        if let Some(samples) = &samples {
+            let (_, _, ticks, r) = sampled(samples);
+            assert!(
+                result(r) == expected,
+                "the sampled sort differs from sort_reference"
+            );
+            let invalid = ticks.iter().filter(|t| t.is_none()).count();
+            if invalid > 0 {
+                println!(
+                    "{NOTE}{invalid} of {} timestamps zero or failed in the untimed run",
+                    ticks.len()
+                );
+            }
+        }
+
+        let put = |m: &str, repeat: usize, v: f64| {
+            sample(&name(m), n, &lo_s, dist_s, &block_s, repeat, v);
+        };
+        for repeat in 0..repeats {
+            let (s, _) = whole();
+            put("sort", repeat, s);
+            let c = counters();
+            assert_eq!(c.mismatches, 0, "a mismatched post");
+            for (m, v) in COUNTERS.iter().zip([
+                c.started,
+                c.completed,
+                c.insertions,
+                c.found_posted,
+                c.mismatches,
+                c.visits,
+            ]) {
+                put(&format!("counter_{m}"), repeat, v as f64);
+            }
+            let st = staged();
+            put("stage_histogram", repeat, st[0]);
+            put("stage_scatter", repeat, st[1..].iter().sum());
+            for (p, s) in st[1..].iter().enumerate() {
+                put(&format!("stage_pass{p}"), repeat, *s);
+            }
+            let Some(samples) = &samples else {
+                continue;
+            };
+            let (whole_s, start_s, ticks, _) = sampled(samples);
+            put("sampled_whole", repeat, whole_s);
+            let Some(ticks) = ticks.into_iter().collect::<Option<Vec<u64>>>() else {
+                put("invalid_samples", repeat, 1.0);
+                continue;
+            };
+            let spans: Vec<u64> = ticks
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| pair[1].saturating_sub(pair[0]))
+                .collect();
+            put("ticks_histogram", repeat, spans[0] as f64);
+            put(
+                "ticks_scatter",
+                repeat,
+                spans[1..].iter().sum::<u64>() as f64,
+            );
+            for (p, t) in spans[1..].iter().enumerate() {
+                put(&format!("ticks_pass{p}"), repeat, *t as f64);
+            }
+            let span = ticks[ticks.len() - 1].saturating_sub(ticks[0]);
+            put("ticks_span", repeat, span as f64);
+            put("start_offset_ns", repeat, ticks[0] as f64 / 1e9 - start_s);
+        }
+    }
+
     // ---- Tables from a data file ----
 
     /// Samples by measurement key.
@@ -920,13 +1170,19 @@ mod macos {
     }
 
     /// Bytes moved per key by the formula of design/004 and the survey:
-    /// 8 per key read and 8 per key written; the sort 24 per pass.
+    /// 8 per key read and 8 per key written; the first two paths' sort
+    /// 24 per pass; the look-back path 8 for the histogram read and 16 per
+    /// pass (keys only; Table 9 accounts the status words).
     fn bytes_per_key(measurement: &str, lo: &str) -> f64 {
         match measurement {
             "read" => 8.0,
             "sort" | "ranked_sort" => {
                 let lo: u32 = lo.parse().expect("lo");
                 24.0 * SortedBits::new(lo).unwrap().passes() as f64
+            }
+            "lookback_sort" => {
+                let lo: u32 = lo.parse().expect("lo");
+                8.0 + 16.0 * SortedBits::new(lo).unwrap().passes() as f64
             }
             _ => 16.0,
         }
@@ -1133,6 +1389,7 @@ mod macos {
             }
         }
         side_by_side(data, w);
+        lookback_tables(data, w);
         o
     }
 
@@ -1339,6 +1596,233 @@ mod macos {
                     )
                     .unwrap();
                 }
+            }
+        }
+    }
+
+    /// The tables of the look-back path beside the other two, when `data`
+    /// holds samples of it.
+    fn lookback_tables(data: &Data, w: &mut String) {
+        if !data.samples.keys().any(|k| k.0 == "lookback_sort") {
+            return;
+        }
+        let rereads = data
+            .meta
+            .iter()
+            .find(|(k, _)| k == REREADS_NOTE)
+            .map_or("not recorded", |(_, v)| v.as_str());
+        let median = |m: &str, n: usize, lo: &str, d: &str, b: &str| {
+            data.stats(&key(m, n, lo, d, b)).map(|s| s.median)
+        };
+        let ms = |x: Option<f64>| x.map_or("n/a".to_owned(), |x| sig3(x * 1e3));
+        // The tick rate of the look-back path's sampled sorts, as Table 6
+        // measures it.
+        let mut rates = Vec::new();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "lookback_sort") {
+                let m = |s: &str| median(&format!("lookback_{s}"), n, &lo, &d, &b);
+                if let Some((t, s)) = m("ticks_span").zip(m("sampled_whole")) {
+                    rates.push(t / s);
+                }
+            }
+        }
+        let frequency = (!rates.is_empty()).then(|| Stats::of(&rates).median);
+
+        writeln!(
+            w,
+            "\nTable 7. The three paths side by side, the sort in one command \
+             buffer: the first version, the ranking scatter, and the look-back \
+             path (re-read limit {rereads}), at the same sizes, keys and lo; GPU \
+             time (medians; the look-back path's range), the look-back path's \
+             keys per second, the other two medians over its median, its bytes \
+             of keys moved per key (one read for the histograms, then a read \
+             and a write a pass: 8 + 16 P), and its bytes per second at that \
+             count as a fraction of each bound, as in Table 2. Status words \
+             are not counted here; Table 9 gives them.\n"
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | first ms | ranked ms | lookback ms | range | \
+             lookback Mkeys/s | first/lookback | ranked/lookback | bytes/key | \
+             /read | /copy | /copy_blocked | /scatter_identity | /scatter_shuffled | /scatter_streams |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(18)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "lookback_sort") {
+                let Some((ls, lk, lb)) = rate(data, "lookback_sort", n, &lo, &d, &b) else {
+                    continue;
+                };
+                let first = median("sort", n, &lo, &d, &b);
+                let ranked = median("ranked_sort", n, &lo, &d, &b);
+                let ratio = |x: Option<f64>| {
+                    x.map_or("n/a".to_owned(), |x| format!("{:.2}", x / ls.median))
+                };
+                let mut ratios = String::new();
+                for (m, mb) in [
+                    ("read", "-"),
+                    ("copy", "-"),
+                    ("copy_blocked", b.as_str()),
+                    ("scatter_identity", "-"),
+                    ("scatter_shuffled", b.as_str()),
+                    ("scatter_streams", "-"),
+                ] {
+                    match rate(data, m, n, "-", "-", mb) {
+                        Some((_, _, bound)) => write!(ratios, " {:.3} |", lb / bound).unwrap(),
+                        None => ratios.push_str(" n/a |"),
+                    }
+                }
+                writeln!(
+                    w,
+                    "| {} | {lo} | {d} | {b} | {} | {} | {} | {} | {} | {} | {} | {} |{ratios}",
+                    log2_label(n),
+                    ms(first),
+                    ms(ranked),
+                    sig3(ls.median * 1e3),
+                    ls.spread(),
+                    sig3(lk / 1e6),
+                    ratio(first),
+                    ratio(ranked),
+                    bytes_per_key("lookback_sort", &lo),
+                )
+                .unwrap();
+            }
+        }
+
+        writeln!(
+            w,
+            "\nTable 8. The look-back path stage by stage: the histogram read \
+             (init, histogram and digit starts) and the scatters, each in its \
+             own command buffer (\"separate\") and each in its own compute pass \
+             of one command buffer timed by GPU timestamps (\"sampled\", ticks \
+             converted at {}), medians of the repeats, with each way's share \
+             of the histogram; each pass's scatter from the timestamps; the \
+             sampled command buffer's GPU time; the whole sort's; and, for the \
+             ranking path, the count and scan stages it replaces and its \
+             scatter (separate command buffers, Table 5).\n",
+            frequency.map_or("no rate: no sampled rows".to_owned(), |f| format!(
+                "{f:.6e} ticks per second, measured as in Table 6 on this path's rows"
+            ))
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | separate histogram ms | scatter ms | histogram % | \
+             sampled histogram ms | scatter ms | histogram % | sampled scatter per pass ms | \
+             sampled cb ms | whole ms | ranked count+scan ms | ranked scatter ms |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(15)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "lookback_sort") {
+                let m = |s: &str| median(&format!("lookback_{s}"), n, &lo, &d, &b);
+                let share = |h: Option<f64>, s: Option<f64>| {
+                    h.zip(s).map_or("n/a".to_owned(), |(h, s)| {
+                        format!("{:.0}", 100.0 * h / (h + s))
+                    })
+                };
+                let (sh, ss) = (m("stage_histogram"), m("stage_scatter"));
+                let ticks = |s: &str| Some(m(s)? / frequency?);
+                let (th, ts) = (ticks("ticks_histogram"), ticks("ticks_scatter"));
+                let passes = SortedBits::new(lo.parse().expect("lo")).unwrap().passes();
+                let per_pass: Vec<String> = (0..passes)
+                    .map(|p| ms(ticks(&format!("ticks_pass{p}"))))
+                    .collect();
+                let ranked = |s: &str| median(&format!("ranked_{s}"), n, &lo, &d, &b);
+                let count_scan = ranked("stage_count")
+                    .zip(ranked("stage_scan"))
+                    .map(|(c, s)| c + s);
+                writeln!(
+                    w,
+                    "| {} | {lo} | {d} | {b} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                    log2_label(n),
+                    ms(sh),
+                    ms(ss),
+                    share(sh, ss),
+                    ms(th),
+                    ms(ts),
+                    share(th, ts),
+                    per_pass.join(", "),
+                    ms(m("sampled_whole")),
+                    ms(m("sort")),
+                    ms(count_scan),
+                    ms(ranked("stage_scatter")),
+                )
+                .unwrap();
+            }
+        }
+
+        writeln!(
+            w,
+            "\nTable 9. The look-back path's counters, per whole sort (median \
+             over the repeats, and the range): block-passes (blocks times \
+             passes), fallbacks started and completed, the fallbacks started \
+             per block-pass, insertions (status words a fallback posted before \
+             their block did), blocks that found their own words already \
+             posted by a fallback, the earlier blocks visited per block-pass, \
+             the most mismatched posts in any repeat (must be 0), and the bytes \
+             per key the status words and fallbacks move as accounted here: per \
+             pass and block, 1 KB for each of its two posts, its zeroing of the \
+             other array and each block it visits, plus 1 KB per block for the \
+             histogram's zeroing of the first array, and 8 bytes per key a \
+             fallback reads.\n"
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | block-passes | started | range | completed | \
+             started / block-pass | insertions | found posted | found / block-pass | \
+             visits / block-pass | mismatches | status and fallback bytes/key |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(15)).unwrap();
+        for n in data.sizes() {
+            for (lo, d, b) in sort_list_of(data, n, "lookback_sort") {
+                let get =
+                    |s: &str| data.stats(&key(&format!("lookback_counter_{s}"), n, &lo, &d, &b));
+                let (
+                    Some(started),
+                    Some(completed),
+                    Some(ins),
+                    Some(found),
+                    Some(mism),
+                    Some(visits),
+                ) = (
+                    get("started"),
+                    get("completed"),
+                    get("insertions"),
+                    get("found"),
+                    get("mismatches"),
+                    get("visits"),
+                )
+                else {
+                    continue;
+                };
+                let block: usize = b.parse().expect("block");
+                let passes = SortedBits::new(lo.parse().expect("lo")).unwrap().passes() as f64;
+                let blocks = n.div_ceil(block) as f64;
+                let block_passes = blocks * passes;
+                let status_bytes = (block_passes * 3.0 + visits.median + blocks) * 1024.0
+                    + started.median * block as f64 * 8.0;
+                writeln!(
+                    w,
+                    "| {} | {lo} | {d} | {b} | {} | {} | {} to {} | {} | {:.3} | {} | {} | {:.4} | {:.2} | {} | {:.1} |",
+                    log2_label(n),
+                    block_passes,
+                    started.median,
+                    started.min,
+                    started.max,
+                    completed.median,
+                    started.median / block_passes,
+                    ins.median,
+                    found.median,
+                    found.median / block_passes,
+                    visits.median / block_passes,
+                    mism.max,
+                    status_bytes / n as f64,
+                )
+                .unwrap();
             }
         }
     }

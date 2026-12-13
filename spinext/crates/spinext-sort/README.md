@@ -180,7 +180,8 @@ encoder:
    - looks back over blocks `b - 1, b - 2, ..., 0`. At block `j`, each
      thread reads the word of each of its digits not yet resolved, and
      re-reads it at most `R` times while it is not posted (`R` is the
-     re-read limit, a compile-time constant of the sorter). An
+     re-read limit, a compile-time constant of the sorter, 16 by
+     default). Each read is an atomic add of zero (see "Atomics"). An
      aggregate adds its count to the digit's sum; an inclusive value
      adds its count and resolves the digit. At block 0 every digit is
      resolved, since block 0's aggregate is its inclusive value. If any
@@ -273,6 +274,28 @@ encoder:
    histogram, or the previous pass's blocks), and every block of the
    previous pass ran to completion before this pass starts.
 
+**Atomics.** All 32-bit, all relaxed, on device or threadgroup memory:
+`atomic_fetch_max` (posts), `atomic_fetch_add` (tickets, histograms,
+counters, and reads of other blocks' words as an add of zero),
+`atomic_load`, `atomic_store` and `atomic_exchange`. Their existence on
+this GPU is established by the compiler accepting them, and their
+behaviour by `tests/metal.rs`'s `atomics_behave` (each fetch-add
+returns a distinct earlier value; fetch-max keeps the unsigned maximum
+of words with the top bits set; exchange hands each value on once;
+threadgroup atomics count every thread), besides the look-back tests.
+Reads use an add of zero rather than a load because, on the M1 Max
+this was built on, re-reading a word with `atomic_load` mostly kept
+returning what the first read returned: at 2^24 keys and a limit of 64
+re-reads, 73% to 84% of block-passes fell back with loads (with or
+without the `coherent(device)` qualifier on the status pointer), and
+0.1% to 5% with an atomic read-modify-write; the time of the sort was
+about the same either way. Nothing in the arguments below depends on
+which read is used: a stale read can only show an earlier state of the
+word, which costs a fallback or a longer walk (every pass's status array
+was last written in an earlier dispatch or zeroed in one, and Metal
+makes a serial encoder's earlier dispatches' writes visible to later
+ones).
+
 **What is skipped and what is not.** A block whose own aggregate post
 finds its words already posted by a fallback (`found_posted`) cannot
 skip anything of substance in this scheme: a fallback posts only the
@@ -292,9 +315,10 @@ after the command buffer completes: fallbacks started, fallbacks
 completed (every started fallback completes unless the kernel is
 stopped), insertions (fallback posts that found the word unposted, an
 upper bound on real stalls), blocks that found their own words already
-posted by a fallback, and mismatches (a replaced word with a different
-count). The test variant adds re-reads, words still unposted after `R`
-re-reads, and words whose first read found them unposted.
+posted by a fallback, mismatches (a replaced word with a different
+count), and visits (earlier blocks the look-backs visited). The test
+variant adds re-reads, words still unposted after `R` re-reads, and
+words whose first read found them unposted.
 
 **Test-only switches.** `LookBackOptions::faults` gives one word of
 flags per block index: withhold every post, a bounded busy loop
@@ -365,13 +389,20 @@ cargo run --release -p spinext-sort --example measure -- compare FIRST SECOND
 cargo run --release -p spinext-sort --example measure -- counters
 ```
 
-Each sort configuration is run with both scatters (the ranking
-scatter's measurements are named with the prefix `ranked_`), and each
-three ways: whole, stage by stage in separate command buffers, and
-stage by stage in sampled compute passes of one command buffer. Tables
-1 to 3 are the first version's; Tables 4 to 6, printed when a data file
-holds the ranking scatter, set the two side by side, give each stage's
-share both ways, and check the tick rate.
+Each sort configuration is run with all three paths (the ranking
+scatter's measurements are named with the prefix `ranked_`, the
+look-back path's with `lookback_`), and each three ways: whole, stage
+by stage in separate command buffers, and stage by stage in sampled
+compute passes of one command buffer. The look-back path's stages are
+the histogram read and each pass's scatter, and its counters are
+recorded after each whole sort. Tables 1 to 3 are the first version's;
+Tables 4 to 6, printed when a data file holds the ranking scatter, set
+the two side by side, give each stage's share both ways, and check the
+tick rate; Tables 7 to 9, printed when it holds the look-back path, set
+the three side by side, give the look-back path's stages (each pass's
+scatter from the timestamps) and its counters with the status-word
+traffic. `run` takes `--rereads N` (the look-back path's re-read limit)
+and `--path NAME` (one path only), and `--min-log2`.
 
 ## GPU tests
 
@@ -398,9 +429,35 @@ adversarial blocks (all digits equal, all distinct, two alternating,
 runs, random, a partial last block, a block of one key) with the table
 checked unchanged, sorts and indirect sorts of a few keys, indirect
 sorts over several threadgroups, and the suite with blocks of 7, 256
-and 1024. A sampled sort with each scatter is checked against the
+and 1024. A sampled sort with each path is checked against the
 oracle, with every timestamp nonzero and every pass ending no earlier
 than it starts.
+
+The look-back path has its own cases: `atomics_behave` (the atomic
+operations it uses, from 64 threadgroups at once); one pass alone
+(init and scatter) against the model on the per-kernel configurations
+and digits, with the default and a zero re-read limit and, in the test
+variant, with withheld and partly posted blocks, comparing the whole
+destination and both status arrays (the pass's against
+`model::lookback_final_status`, the other zeroed); sorts and indirect
+sorts of a few keys and over several threadgroups; the suite with
+blocks of 7, 256 and 1024, counters printed; and design/004's four
+required tests, each against the oracle byte for byte:
+`lookback_forced_fallback` (re-read limit zero, measured kernel at up
+to 2^20 keys in both forms, then the test variant with withheld blocks,
+where no re-read may happen), `lookback_withheld_posts` (every k-th
+block for k of 2 and 7, a seeded random set, the first, and every
+third posting digit 0 only; both forms; at least one insertion per
+unposted block and pass), `lookback_delayed_blocks` (busy loops before
+whole posts or before every word but digit 0's, on every third block,
+a seeded random set and the first, at three re-read limits and delays)
+and `lookback_repetitions` (88 sorts at 2^20 to 2^24 keys, counters
+per configuration). Every one checks that no post mismatched and every
+fallback completed; the test variant's also check the re-read limit.
+`tests/lookback_model.rs` tests the CPU model: one pass under in-order,
+reverse and random interleavings, re-read limits of 0, 1 and 4 and
+every fault pattern against the first version's pass and the final
+status words; whole sorts against the oracle; and partial posts.
 
 ```sh
 SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal

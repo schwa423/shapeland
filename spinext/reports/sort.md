@@ -429,6 +429,106 @@ the ranking path, or anything about Apple's documented behaviour of
 model that simulates the lanes and by a check at sorter creation that
 the device's thread execution width is 32.
 
+## Look-back with Decoupled Fallback (second version, second step)
+
+Step sort-6 added a third path, selectable beside the other two. One
+read of the keys builds every pass's digit totals. Each pass is then
+one dispatch: a threadgroup takes the next block in input order, ranks
+its keys as the ranking scatter does, posts its 256 digit counts as
+32-bit words (2 bits of state, 30 of count) with an atomic maximum,
+walks back over the blocks before it adding their counts until it
+meets words that already hold running totals, posts its own running
+totals, and writes its keys. A block that finds an earlier block's
+word unposted re-reads it at most 16 times, then counts that block's
+keys itself from the pass's input and posts the counts for it (a
+*fallback*). The crate's README has the scheme and its four arguments
+(bounded work, equal posts, no reliance on a post being visible as a
+unit, stability). The suite passes unchanged for this path in both
+forms at blocks of 7, 256 and 1024, as do the forced-fallback,
+withheld-post, delayed-block and repetition tests of design/004.
+
+The data is `sort-data/three-paths-run1.tsv`, one run by the step's
+builder at wip commit `d6bf579` plus the changes this commit adds,
+validation off, 15 repeats, while another cargo build and a backup
+agent ran (load average 2.5 to 6.5; no thermal warning). `measure
+table` on that file prints Tables 1 to 9; Tables 7 to 9 are new and
+only rows at 2²⁴ keys are copied here. The look-back medians' ranges at
+2²⁴ are within -3% to +6%.
+
+**Whole sort at 2²⁴ keys, one command buffer** (Table 7):
+
+| lo | keys | block | first ms | ranked ms | look-back ms | ranked/look-back | look-back Mkeys/s |
+|---|---|---|---|---|---|---|---|
+| 0 | uniform | 256 | 248 | 70.8 | 123 | 0.58 | 136 |
+| 0 | spinel_like | 256 | 169 | 61.0 | 122 | 0.50 | 138 |
+| 28 | uniform | 256 | 147 | 41.8 | 76.5 | 0.55 | 219 |
+| 28 | spinel_like | 256 | 73.6 | 31.9 | 76.8 | 0.42 | 219 |
+| 0 | uniform | 1024 | 256 | 74.7 | 50.2 | 1.49 | 334 |
+| 0 | spinel_like | 1024 | 195 | 57.4 | 45.5 | 1.26 | 368 |
+| 28 | uniform | 1024 | 146 | 41.7 | 30.2 | 1.38 | 555 |
+| 28 | spinel_like | 1024 | 81.6 | 26.1 | 25.7 | 1.01 | 652 |
+
+**Stages and counters at 2²⁴ keys** (Tables 8 and 9). "Replaced" is the
+ranking path's count and scan stages, which the histogram read and the
+look-back stand in for. Fallbacks, blocks found already posted and
+visits are per block-pass (blocks times passes); "status B/key" is the
+bytes per key that status words and fallback reads move as Table 9
+accounts them, beside the keys' own 8 + 16 P (136 at lo 0, 88 at lo
+28).
+
+| lo | keys | block | histogram ms | scatters ms | replaced ms | fallbacks | found posted | visits | status B/key |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | uniform | 256 | 1.30 | 121 | 36.8 | 0.244 | 0.090 | 9.0 | 404 |
+| 0 | spinel_like | 256 | 1.30 | 119 | 36.4 | 0.245 | 0.092 | 9.0 | 404 |
+| 28 | uniform | 256 | 1.12 | 75.1 | 22.9 | 0.243 | 0.090 | 9.0 | 255 |
+| 28 | spinel_like | 256 | 1.11 | 75.0 | 22.2 | 0.250 | 0.095 | 9.0 | 254 |
+| 0 | uniform | 1024 | 1.11 | 48.8 | 34.3 | 0.387 | 0.112 | 7.2 | 108 |
+
+(The other three rows at blocks of 1024 are in Table 9: fallbacks 0.381
+to 0.391, visits 6.8 to 7.3.)
+
+Findings, all at 2²⁴ keys unless a size is given:
+
+- At blocks of 1024 the look-back path is 1.01 to 1.49 times as fast
+  as the ranking path. At blocks of 256 it takes 1.7 to 2.4 times as
+  long.
+- The histogram read takes 0.8 to 1.3 ms where the ranking path's
+  count and scan take 19 to 37 ms. A look-back scatter pass takes
+  about 15 ms at blocks of 256 and 4.7 to 6.3 ms at 1024; the ranking
+  path's scatter pass takes 1.4 to 5.1 ms (its Table 5 sums over the
+  passes).
+- A block-pass visits 7 to 9 earlier blocks before it meets running
+  totals, each visit reading 256 words. At blocks of 256 the status
+  words and fallback reads move about three times the bytes the keys
+  do; at 1024, somewhat less than the keys.
+- With nothing withheld, 24% to 39% of block-passes start a fallback.
+  From 2¹⁷ keys up the share is 24% to 63%; at 2¹⁶ keys with blocks of
+  1024 it is 0. Every fallback that started completed, and the count
+  of posts that disagreed with an earlier post for the same word was 0
+  in every repeat.
+- 9% to 13% of block-passes found their own counts already posted by
+  a fallback. Nothing can be skipped in that case in this scheme: the
+  block has its counts from ranking, and still walks back, posts its
+  totals and writes its keys.
+- Table 7's fractions of the bounds use this path's own bytes per key
+  (8 + 16 P) and so are not comparable with the other paths' columns,
+  which use 24 P. By time, the best row sorts 2²⁴ uniform 64-bit keys
+  in 50.2 ms: 6.3 ms a pass, against about 0.7 ms for a copy of the
+  same keys at the copy bound's rate.
+
+**Reads of another threadgroup's words.** With the re-read done by
+`atomic_load_explicit` (with or without `coherent(device)` on the
+buffer), a re-read mostly returned the value first seen: at a re-read
+limit of 64, 73% to 84% of block-passes fell back, against 0.1% to 5%
+when the re-read is an atomic add of 0, at about the same sort time
+(exploration runs, not in the data file). The kernel reads with the add
+of 0. Whether the cause is caching or timing was not established.
+
+What this section does not show: an idle-machine run or a second run;
+why a walk visits so many blocks, or why so many fallbacks start; any
+tuning of the re-read limit beyond 8, 16, 32, 64 and 1024, or of block
+sizes other than 256 and 1024; behaviour on another Apple GPU.
+
 ## Tables
 
 The output of `measure table spinext/reports/sort-data/run1.tsv`, unchanged.

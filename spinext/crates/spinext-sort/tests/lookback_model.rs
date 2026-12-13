@@ -166,7 +166,13 @@ fn pass_matches_first_version_under_every_schedule() {
                         check_counters(&what, &counters, rereads, &faults);
                         fallbacks += counters.completed;
                         if schedule == Schedule::InOrder && name == "none" {
-                            assert_eq!(counters, LookBackCounters::default(), "{what}");
+                            // Each block but the first visits its predecessor
+                            // only, which has posted inclusive values.
+                            let expected = LookBackCounters {
+                                visits: blocks as u64 - 1,
+                                ..LookBackCounters::default()
+                            };
+                            assert_eq!(counters, expected, "{what}");
                         }
                         if schedule == Schedule::Reverse && blocks > 1 {
                             assert!(counters.completed > 0, "{what}: no fallback");

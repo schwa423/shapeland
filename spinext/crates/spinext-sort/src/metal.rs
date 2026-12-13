@@ -111,7 +111,7 @@ pub const LB_COUNTER_WORDS: usize = 16;
 const MAX_PASSES: usize = 8;
 
 /// The re-read limit of [`LookBackOptions::default`].
-pub const DEFAULT_REREADS: u32 = 8;
+pub const DEFAULT_REREADS: u32 = 16;
 
 /// The words of the control buffer the setup kernel writes for an
 /// indirect sort: the clamped count, the block size, the block count and
@@ -1073,6 +1073,7 @@ impl MetalSorter {
             rereads: words[5].into(),
             exhausted: words[6].into(),
             waits: words[7].into(),
+            visits: words[9].into(),
         })
     }
 
@@ -1124,7 +1125,11 @@ impl MetalSorter {
             return;
         }
         let pass = stage - 1;
-        let (src, dst) = if pass % 2 == 0 { (a, b) } else { (b, a) };
+        let (src, dst) = if pass.is_multiple_of(2) {
+            (a, b)
+        } else {
+            (b, a)
+        };
         let digit = DigitParams::new(bits.digit(to_u32(pass)));
         let lb = self.lb();
         self.lookback_scatter(

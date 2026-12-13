@@ -428,6 +428,8 @@ pub struct LookBackCounters {
     pub exhausted: u64,
     /// Words whose first read in a visit found them not posted.
     pub waits: u64,
+    /// Earlier blocks the look-backs visited.
+    pub visits: u64,
 }
 
 impl LookBackCounters {
@@ -441,6 +443,7 @@ impl LookBackCounters {
         self.rereads += other.rereads;
         self.exhausted += other.exhausted;
         self.waits += other.waits;
+        self.visits += other.visits;
     }
 }
 
@@ -517,6 +520,8 @@ struct BlockRun {
     /// The order in which the block posts its digits' words.
     order: Vec<usize>,
     found: bool,
+    /// Whether the current visit has been counted.
+    visiting: bool,
 }
 
 /// Posts `word` with an atomic maximum and returns the word it replaced.
@@ -556,11 +561,13 @@ impl BlockRun {
             fallback: [0; RADIX],
             order,
             found: false,
+            visiting: false,
         }
     }
 
     /// The phase after the walk has finished with block `j`.
-    fn after_visit(&self, j: usize) -> Phase {
+    fn after_visit(&mut self, j: usize) -> Phase {
+        self.visiting = false;
         if j == 0 || self.resolved.iter().all(|&r| r) {
             Phase::PostInclusive(0)
         } else {
@@ -616,6 +623,11 @@ impl BlockRun {
                         reads: 0,
                     }
                 }
+            }
+            Phase::Read { j, d: 0, reads: 0 } if !self.visiting => {
+                self.visiting = true;
+                c.visits += 1;
+                Phase::Read { j, d: 0, reads: 0 }
             }
             Phase::Read { j, d, reads } => match (d..RADIX).find(|&e| !self.resolved[e]) {
                 None if self.stalled.iter().any(|&s| s) => Phase::Fallback { j },
