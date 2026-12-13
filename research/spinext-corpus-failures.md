@@ -465,3 +465,20 @@ of passing.
   edges in `0-n-with-round-caps.svg`; not traced in tiny-skia.
 - What browsers draw for the line-as-curve tests (nothing downloaded);
   only resvg's own reference PNG was consulted.
+
+## Upstream reports to consider
+
+Josh asked (2026-12-12) that these be noted for reporting upstream.
+Nothing has been filed; filing is his decision.
+
+- **kurbo.** The stroker drops a zero-length segment and then emits no
+  caps for it, so a zero-length dash or subpath with round or square
+  caps draws nothing, where SVG requires a dot (group D).
+- **tiny-skia.** The dasher measures curves by chords at a 0.5 px
+  tolerance, so dash positions on a large circle drift by up to
+  0.64 px (group S). The stroker's 0.25 px tolerance leaves curve
+  outlines up to 0.18 px from the true offset (group C). Both may be
+  deliberate, inherited from Skia; a report would ask.
+- **usvg.** The synthesized background path carries an identity
+  `abs_transform` although it sits inside transformed groups (group
+  B). This may be intended, with resvg composing transforms itself.
