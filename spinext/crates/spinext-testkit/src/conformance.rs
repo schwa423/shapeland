@@ -95,6 +95,10 @@ pub enum Check {
     Sequences,
     /// 12. resvg's corpus against resvg, with a tolerance.
     Corpus,
+    /// 13. Goldens: whole frames byte-identical to `cpu`'s frozen output
+    ///     ([`crate::goldens`]). Not in [`Check::ALL`] or [`run_all`]; run
+    ///     it with [`crate::goldens::check_goldens`].
+    Goldens,
 }
 
 impl Check {
@@ -114,9 +118,13 @@ impl Check {
         Self::Corpus,
     ];
 
-    /// The check's number: its place in R47's list, or 11 and 12.
+    /// The check's number: its place in R47's list, or 11 and 12, or 13
+    /// for the goldens.
     pub fn number(self) -> usize {
-        Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1
+        match self {
+            Self::Goldens => 13,
+            _ => Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1,
+        }
     }
 
     /// A short title.
@@ -134,6 +142,7 @@ impl Check {
             Self::Reuse => "reuse",
             Self::Sequences => "sequences",
             Self::Corpus => "corpus",
+            Self::Goldens => "goldens",
         }
     }
 }
@@ -608,5 +617,7 @@ mod tests {
     fn check_numbers() {
         assert_eq!(Check::Preparation.number(), 1);
         assert_eq!(Check::Reuse.number(), 10);
+        assert_eq!(Check::Corpus.number(), 12);
+        assert_eq!(Check::Goldens.number(), 13);
     }
 }

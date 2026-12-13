@@ -19,6 +19,9 @@
 //! and app windows with text) and sequences of typical interactions on
 //! it; [`workload`] classifies what changes from frame to frame.
 //!
+//! [`goldens`] holds `cpu`'s frozen whole-frame output and the check
+//! that compares an implementation with it.
+//!
 //! [`rng`] is the seeded random source every generator uses.
 //!
 //! Implementation crates may depend on this crate only as a
@@ -31,6 +34,7 @@ pub mod corpus;
 pub mod exact_area;
 pub mod fixtures;
 pub mod generate;
+pub mod goldens;
 pub mod multiapp;
 pub mod play;
 pub mod rng;

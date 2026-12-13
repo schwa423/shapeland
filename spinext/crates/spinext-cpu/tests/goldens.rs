@@ -1,0 +1,157 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `cpu` against the frozen goldens, and their regeneration.
+//!
+//! The goldens are `cpu`'s own whole-frame output, so `goldens_match`
+//! fails only when `cpu`, the shared preparation or a golden scene has
+//! changed since they were written. To rewrite them on purpose:
+//!
+//! ```text
+//! SPINEXT_REGENERATE_GOLDENS=1 cargo test -p spinext-cpu --test goldens -- --ignored
+//! ```
+
+use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize};
+use spinext_cpu::CpuRenderer;
+use spinext_testkit::conformance::{Check, Report, assert_conforms};
+use spinext_testkit::goldens::{self, REGENERATE_VAR, Source};
+
+/// Requires the goldens check to have run cases with no failures.
+#[track_caller]
+fn assert_clean(report: &Report) {
+    let summary = report
+        .summary(Check::Goldens)
+        .unwrap_or_else(|| panic!("the goldens check did not report\n{report}"));
+    assert!(
+        summary.cases > 0,
+        "the goldens check ran no cases\n{report}"
+    );
+    assert_conforms(report);
+}
+
+/// Every golden scene, at tile sizes 4, 8 and 16, matches its golden.
+#[test]
+fn goldens_match() {
+    let mut r = CpuRenderer::new();
+    let report = goldens::check_goldens(spinext_core::prepare, &mut r);
+    assert_clean(&report);
+    let list = goldens::load_list().expect("goldens.txt");
+    let builtin = list
+        .iter()
+        .filter(|g| Source::of(&g.name) != Some(Source::Corpus))
+        .count();
+    let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+    if goldens::corpus_entries().is_ok() && spinext_testkit::corpus::corpus_tests_dir().is_dir() {
+        assert_eq!(cases, list.len(), "every golden compared\n{report}");
+    } else {
+        assert_eq!(cases, builtin, "every non-corpus golden compared\n{report}");
+    }
+}
+
+/// Wraps `cpu` and changes one byte of the target after every render of
+/// a frame whose surface has `width` columns, at the tile sizes in
+/// `tiles`.
+struct OneByteOff {
+    inner: CpuRenderer,
+    width: u32,
+    tiles: &'static [TileSize],
+}
+
+impl Renderer for OneByteOff {
+    fn name(&self) -> &str {
+        "one byte off"
+    }
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        self.inner.rasterize(fill)
+    }
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.inner.release(raster)
+    }
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.inner.raster_value(raster)
+    }
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        self.inner.render(frame, tile, target)?;
+        if frame.size.width == self.width && self.tiles.contains(&tile) {
+            let bytes = target.as_bytes_mut();
+            let last = bytes.len() - 1;
+            bytes[last / 2] ^= 1;
+        }
+        Ok(())
+    }
+}
+
+/// The goldens of the multi-app scenes only: 640 pixels wide.
+fn multiapp_only(name: &str) -> bool {
+    Source::of(name) == Some(Source::MultiApp)
+}
+
+/// One changed byte at every tile size fails the comparison with the
+/// golden, for every scene it touches and no other.
+#[test]
+fn one_changed_byte_fails_the_golden() {
+    let mut r = OneByteOff {
+        inner: CpuRenderer::new(),
+        width: 640,
+        tiles: &TileSize::ALL,
+    };
+    let report = goldens::check_goldens_where(spinext_core::prepare, &mut r, &multiapp_only);
+    let summary = report.summary(Check::Goldens).expect("a summary");
+    assert_eq!(summary.cases, 3, "{report}");
+    assert_eq!(summary.failures, 3, "{report}");
+    let failures: Vec<_> = report.failures_of(Check::Goldens).collect();
+    assert!(failures.iter().all(|f| f.rule == "R46"), "{report}");
+    for name in ["multiapp/glyph", "multiapp/line", "multiapp/paragraph"] {
+        assert!(
+            failures.iter().any(|f| f.case == format!("{name} at T4")),
+            "{name} not failed\n{report}"
+        );
+    }
+
+    // The same renderer passes where it changes nothing.
+    let report = goldens::check_goldens_where(spinext_core::prepare, &mut r, &|n| {
+        Source::of(n) == Some(Source::Fixture)
+    });
+    assert!(report.is_ok(), "{report}");
+}
+
+/// One changed byte at one tile size fails both the tile-size agreement
+/// (R45) and the golden at that tile size.
+#[test]
+fn one_changed_byte_at_one_tile_size_fails() {
+    let mut r = OneByteOff {
+        inner: CpuRenderer::new(),
+        width: 640,
+        tiles: &[TileSize::T16],
+    };
+    let report =
+        goldens::check_goldens_where(spinext_core::prepare, &mut r, &|n| n == "multiapp/line");
+    let summary = report.summary(Check::Goldens).expect("a summary");
+    assert_eq!(summary.cases, 1, "{report}");
+    let rules: Vec<(&str, &str)> = report
+        .failures_of(Check::Goldens)
+        .map(|f| (f.rule, f.case.as_str()))
+        .collect();
+    assert_eq!(
+        rules,
+        [("R45", "multiapp/line"), ("R46", "multiapp/line at T16")],
+        "{report}"
+    );
+}
+
+/// Rewrites the golden files from `cpu`. Ignored; refuses to run unless
+/// `SPINEXT_REGENERATE_GOLDENS` is set. Needs the corpus.
+#[test]
+#[ignore = "rewrites the goldens; set SPINEXT_REGENERATE_GOLDENS=1 and run with --ignored"]
+fn regenerate_goldens() {
+    assert!(
+        goldens::regeneration_requested(),
+        "refusing to rewrite the goldens: set {REGENERATE_VAR}=1 to regenerate them"
+    );
+    let mut r = CpuRenderer::new();
+    let done = goldens::regenerate(spinext_core::prepare, &mut r).unwrap_or_else(|e| panic!("{e}"));
+    println!("goldens per source: {:?}", done.per_source);
+    for file in &done.files {
+        println!("wrote {}", file.display());
+    }
+}
