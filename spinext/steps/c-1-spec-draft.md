@@ -176,3 +176,21 @@ scales to (0, 0, 128, 128) and composites onto the root's buffer:
 - Section 7 (damage): no change; add one informative sentence that a
   pixel's value still depends on the scene at that pixel only.
 - R8: section 6 still needs only values ≤ 65025 + 255.
+
+## To add when this is applied (from Josh's question, 2026-12-13)
+
+A non-normative note under R48: a clip acts on a pixel through one
+number, its coverage c, and a pixel's content through its own coverage
+a, so the result is a·c/255 whatever the geometry inside the pixel. The
+true area of the intersection lies anywhere from max(0, a + c − 255) to
+min(a, c), so the result can be off by up to a quarter of a pixel's
+coverage, only at pixels that both an edge of the clip and an edge of
+the content cross. Two cases to name: content on the far side of the
+clip's edge leaks (a = c = 128, true 0, result 64); content whose edge
+coincides with the clip's edge is eroded (a = c = 128, true 128, result
+64). The second is the common one in a UI (a background the same
+rounded shape as its window's clip), and the note says how to avoid it:
+content inside a clipped group should extend past the clip's edge (a
+plain rectangle), so the clip alone supplies the edge. Rectangle clips
+on whole pixels are exact (R48's equivalence). Add a worked pixel for
+each case to example 9.7 or a new 9.9.
