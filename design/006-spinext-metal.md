@@ -860,6 +860,9 @@ Each changes what is built. Josh approved the pick in each
    timings then include one command buffer and wait per fill.
    Pick (a): the trait change is additive and `cpu` and `simd` keep
    the default.
+   After S4 (Josh, 2026-12-14, D-26): `simd` overrides the method to
+   rasterize fills in parallel, timed against `vello_cpu`. Approved,
+   and deferred so that S4 stays on `metal`.
 8. **Keys beyond the capacity.** (a) Capacity grows on overflow, then
    bands, all with the count on the GPU. (b) Read the count back
    before writing keys, two command buffers per render.

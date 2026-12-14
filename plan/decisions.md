@@ -292,3 +292,17 @@ intervals, look-back) and when. The approval adds design/004's line on
 ordering the sort against other GPU work. Compositing order is left as
 OQ-30.
 
+## D-26 — `simd` rasterizes fills in parallel, after S4
+
+*2026-12-14.* Approved by Josh and deferred until the Metal renderer
+is built: `simd` overrides the batched rasterize method that
+design/006 adds to the `Renderer` trait (its Q7) with a parallel loop
+over fills, and the step times it against `vello_cpu`. The aim is
+approximate parity on frames made from scratch, not a win. S3's
+timings show why threads alone will not reach it on the text-line
+scenes: there `simd`'s flattening and rasterizing take about 4.9 ms on
+one thread against 3.2 ms for `vello_cpu`'s whole frame, with
+`vello_cpu` given every instance as a plain path and no glyph cache.
+A profile of flattening and rasterizing on those scenes comes before
+any decision to tune them.
+
