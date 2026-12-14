@@ -57,6 +57,29 @@ Milestones and their checks are in design/003, "Milestones". Briefs are
 written shortly before each step, because they name what earlier steps
 produced; this outline may change, and a brief wins where they differ.
 
+**S3, `simd` (outline written 2026-12-13, at the clip milestone's
+close):** design/003's check is identical bytes to `cpu` on goldens,
+corpus and generated sequences at 1 and many threads, and a timing
+report against `cpu`, resvg and `vello_cpu` (Forma if its standalone
+crate builds). `spinext-simd` does not depend on `spinext-cpu` outside
+its tests.
+
+1. s3-1: tests first, by a builder who writes no implementation: the
+   crate skeleton, the whole conformance suite and goldens at 1 and 4
+   threads, byte equality with `cpu` on generated and multi-app
+   sequences (with and without clips) at several thread counts and
+   tile sizes, thread behaviour. All ignored.
+2. s3-2: `simd` correct and multithreaded with scalar inner loops:
+   rasterization parallel over rasters, compositing parallel over tile
+   rows; removes the ignore marks.
+3. s3-3: vector inner loops (coverage to alpha, blends, factors) on
+   stable Rust, each checked against its scalar form; must build and
+   pass on Linux x86-64 in CI as well as on this Mac.
+4. s3-4: timing program and report against `cpu`, resvg, `vello_cpu`,
+   at 1, 2, 4 and 8 threads.
+5. s3-review: panel review, fixes, report, tag `spinext-s3`, push.
+   Then raise the 119 corpus files with Josh (D-17).
+
 **S2, reuse, damage and measurements (outline written 2026-12-12, at
 S1's close):** `cpu` already passes S2's four checks (conformance checks
 8 to 11), because S0's suite required them of S1. What remains:
