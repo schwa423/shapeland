@@ -99,7 +99,8 @@ that `scripts/presubmit.sh` and CI cover it:
 | `spinext-simd` | the multithreaded, vectorized implementation |
 | `spinext-metal` | Metal kernels and host code (macOS only; tests skip loudly without a device) |
 | `spinext-testkit` | oracles, corpus loader, scene generators, comparison tools |
-| `spinext-cli` | render an SVG to PNG, run benchmarks |
+
+Timing programs are examples of the crate they measure.
 
 No Spinext crate depends on a Shapeland crate. Expected dependencies:
 `kurbo`, `png`, `rayon`, `bytemuck`, `objc2-metal`, and for tests and
@@ -119,7 +120,7 @@ Fuchsia's copyright notice and BSD licence.
 | S0 | `SPEC.md`; test kit: exact-area oracle for polygons, resvg corpus loader with a manifest of in-scope tests, seeded scene generators (including multi-app scenes: system UI, launcher, apps, text as glyph outlines), comparison tools | the oracle agrees with hand-computed cases; the loader renders the manifest through resvg |
 | S1 | `cpu`, whole frames, no reuse | exact-area oracle within the bound `SPEC.md` derives; resvg manifest within tolerance; identical bytes at tile sizes 4, 8, 16; outputs then frozen as goldens |
 | S2 | `cpu` with retained rasters, instances, groups, damage; counters for keys, segments and tile reads; measurement report | placing at an offset equals rasterizing the moved path; a frame sequence with reuse equals rendering each frame afresh; damage-only equals the full render inside the damage and leaves the rest untouched; fractional moves re-rasterize and still match |
-| S3 | `simd` | identical bytes to `cpu` on goldens, corpus and generated sequences, at 1 and many threads; timing report against `cpu`, resvg and `vello_cpu` (Forma too if its standalone crate builds) |
+| S3 | `simd` | identical bytes to `cpu` on goldens, corpus and generated sequences, at 1 and many threads; timing report against `cpu`, resvg and `vello_cpu` (Forma too, from a copy of the Fuchsia tree's `forma` and `surpass` under `third_party/fuchsia/`, if it builds there); each baseline is timed on the scenes it can load, and the report says which |
 | S4 | `metal`, one stage at a time from the last stage backwards (composite, then sort, then place, then rasterize), each fed by `cpu` for the stages before it | each stage's output equals `cpu`'s, compared in canonical form where block order varies; whole pipeline identical bytes on everything S3 passed; 200 repeated runs of the generated sequences with no difference |
 | S5 | optional: Metal performance tuning | every candidate passes all of S4's checks before its timing counts |
 
@@ -417,3 +418,11 @@ is a candidate for an exception, which stays Josh's decision.
   baseline's dev-dependency on `vello_cpu` is outside CLAUDE.md's
   Vello rule, and CLAUDE.md says so. Clarification 9: a step that only
   optimizes may add its own equality tests. Josh approved each.
+- **2026-12-13, S3 review (S3 ledger E4, E5, F1).** The layout table
+  loses its `spinext-cli` row, which no milestone built: timing
+  programs are examples of the crate they measure. Forma is timed from
+  a copy of the Fuchsia tree's `forma` and `surpass` under
+  `third_party/fuchsia/` (Josh: "we can just copy it from the Fuchsia
+  tree"), outside the workspace, as a dev-dependency of the crate
+  whose timing program measures it. Each baseline is timed on the
+  scenes it can load. Josh approved each.

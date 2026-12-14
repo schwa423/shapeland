@@ -1,0 +1,9 @@
+[package]
+name = "forma"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rustc-hash = "1.0.1"
+surpass = { path = "../surpass" }
+etagere = "0.2.7"
