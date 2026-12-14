@@ -738,7 +738,7 @@ fn harness_clip_columns_equal_frame_counts() {
         columns.len(),
         harness::columns().len() + harness::clip_columns().len()
     );
-    assert_eq!(harness::clip_columns().len(), 2 * 10 + 4);
+    assert_eq!(harness::clip_columns().len(), 2 * 11 + 4);
     let mut frames = harness::frames_header(true) + "\n";
     for row in &m.rows {
         assert_eq!(row.values.len(), columns.len());
@@ -753,7 +753,7 @@ fn harness_clip_columns_equal_frame_counts() {
             .unwrap_or_else(|| panic!("no column {name}"))
     };
 
-    // The ten "Group clips" counters with the step's damage and the whole
+    // The eleven "Group clips" counters with the step's damage and the whole
     // surface, counted afresh for every frame. Names are matched to fields
     // here, not read from the harness's column tables.
     let field = |c: &FrameCounts, name: &str| -> Option<u64> {
@@ -766,6 +766,7 @@ fn harness_clip_columns_equal_frame_counts() {
             "group_tiles_skipped" => c.group_tiles_skipped,
             "group_tiles_passed" => c.group_tiles_passed,
             "group_tiles_isolated" => c.group_tiles_isolated,
+            "group_tiles_partial" => c.group_tiles_partial,
             "keys_skipped" => c.keys_skipped,
             "max_levels" => c.max_levels,
             _ => return None,
@@ -794,7 +795,7 @@ fn harness_clip_columns_equal_frame_counts() {
                 }
             }
         }
-        assert_eq!(matched, 2 * 10, "frame {k}");
+        assert_eq!(matched, 2 * 11, "frame {k}");
         isolated += w.group_tiles_isolated;
         levels = levels.max(w.max_levels);
 

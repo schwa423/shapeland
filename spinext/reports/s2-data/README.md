@@ -146,16 +146,19 @@ keeps the clip. The step's damage also covers the union of a clip's
 bounds before and after when a group's clip changes
 (`workload::keyed_damage`), which happens in `drag` only. Rows have
 every column of the files above, in the same order and with the same
-meaning, and after the motion-class columns 24 more (in
+meaning, and after the motion-class columns 26 more (in
 `clipped-frames.tsv` before the two histograms, in `clipped-summary.tsv`
 at the end):
 
-- `d_` then `w_` of the ten counters of `spinext/COUNTERS.md` "Group
+- `d_` then `w_` of the eleven counters of `spinext/COUNTERS.md` "Group
   clips", from `counters::FrameCounts` with the step's damage and with
   whole-surface damage: `clip_keys_all`, `clip_keys_damage`,
   `clip_edge_keys`, `clip_span_keys`, `clip_entries_read`,
   `group_tiles_skipped`, `group_tiles_passed`, `group_tiles_isolated`,
-  `keys_skipped`, `max_levels`. The summary sums them, except
+  `group_tiles_partial`, `keys_skipped`, `max_levels`.
+  `group_tiles_partial` is the part of `group_tiles_isolated` where some
+  pixel of the tile has a group factor strictly between 0 and 255; the
+  tables of section 8 show it beside `isolated`. The summary sums them, except
   `d_max_levels` and `w_max_levels`, which are the largest value over the
   frames;
 - `clip_raster_segments`, `clip_raster_pieces`, `clip_raster_entries` and

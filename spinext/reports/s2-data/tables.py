@@ -1067,6 +1067,7 @@ CLIP_COUNTERS = [
     "group_tiles_skipped",
     "group_tiles_passed",
     "group_tiles_isolated",
+    "group_tiles_partial",
     "keys_skipped",
     "max_levels",
 ]
@@ -1109,6 +1110,7 @@ def check_clipped_inputs():
         for p in ("d", "w"):
             assert r[f"{p}_clip_edge_keys"] + r[f"{p}_clip_span_keys"] == r[f"{p}_clip_keys_damage"]
             assert r[f"{p}_keys_skipped"] <= r[f"{p}_keys_damage"]
+            assert r[f"{p}_group_tiles_partial"] <= r[f"{p}_group_tiles_isolated"]
         for c in ("segments", "pieces", "entries", "keys"):
             assert r[f"clip_raster_{c}"] <= r[f"raster_{c}"]
 
@@ -1130,6 +1132,7 @@ def section8():
                 total(c, "d_group_tiles_skipped"),
                 total(c, "d_group_tiles_passed"),
                 total(c, "d_group_tiles_isolated"),
+                total(c, "d_group_tiles_partial"),
                 max(r["d_max_levels"] for r in c),
                 total(p, "d_blends"),
                 total(c, "d_blends"),
@@ -1141,8 +1144,8 @@ def section8():
         "8a. T = 8, line, sums over steps 1 to 29 (max_levels the largest): "
         "unclipped against clipped",
         ["recording", "keys_damage plain", "keys_damage clipped", "clip_keys_damage",
-         "keys_skipped", "skipped", "passed", "isolated", "max_levels", "blends plain",
-         "blends clipped", "clip segments", "all new segments"],
+         "keys_skipped", "skipped", "passed", "isolated", "partial", "max_levels",
+         "blends plain", "blends clipped", "clip segments", "all new segments"],
         rows,
     )
     rows = []
@@ -1166,6 +1169,7 @@ def section8():
                         total(c, "d_keys_skipped"),
                         wanted,
                         f"{ratio(total(c, 'd_group_tiles_isolated'), wanted):.3f}",
+                        f"{ratio(total(c, 'd_group_tiles_partial'), wanted):.3f}",
                         max(r["d_max_levels"] for r in c),
                         total(p, "d_blends"),
                         total(c, "d_blends"),
@@ -1175,11 +1179,11 @@ def section8():
     table(
         "8b. Every recording, granularity and T, sums over steps 1 to 29: "
         "keys_damage plain and clipped, clip keys and their share of clipped "
-        "keys_damage, keys_skipped, wanted group-tiles and the isolated share, "
+        "keys_damage, keys_skipped, wanted group-tiles and the isolated and partial shares, "
         "max_levels, blends, and damaged pixels added by the clips",
         ["recording", "gran", "T", "keys_damage plain", "keys_damage clipped",
          "clip_keys_damage", "clip/keys", "keys_skipped", "wanted", "isolated share",
-         "max_levels", "blends plain", "blends clipped", "extra damaged pixels"],
+         "partial share", "max_levels", "blends plain", "blends clipped", "extra damaged pixels"],
         rows,
     )
     rows = []
@@ -1230,6 +1234,7 @@ def section8():
                         b["w_group_tiles_skipped"],
                         b["w_group_tiles_passed"],
                         b["w_group_tiles_isolated"],
+                        b["w_group_tiles_partial"],
                         b["w_max_levels"],
                         a["w_blends"],
                         b["w_blends"],
@@ -1239,7 +1244,7 @@ def section8():
         "8d. Frame 0, whole surface: unclipped against clipped",
         ["recording", "gran", "T", "keys_all plain", "keys_all clipped", "clip_keys_all",
          "clip edge", "clip span", "clip entries", "keys_skipped", "skipped", "passed",
-         "isolated", "max_levels", "blends plain", "blends clipped"],
+         "isolated", "partial", "max_levels", "blends plain", "blends clipped"],
         rows,
     )
     rows = []
@@ -1255,17 +1260,18 @@ def section8():
                     f"{ratio(total(c, 'd_clip_keys_damage'), kd):.4f}",
                     f"{ratio(total(c, 'd_keys_skipped'), kd):.4f}",
                     f"{ratio(total(c, 'd_group_tiles_isolated') * t2 * t2, total(c, 'damaged_pixels')):.4f}",
+                    f"{ratio(total(c, 'd_group_tiles_partial') * t2 * t2, total(c, 'damaged_pixels')):.4f}",
                     f"{ratio(total(c, 'd_blends'), total(p, 'd_blends')):.4f}",
                     f"{ratio(total(c, 'd_keys_damage'), total(p, 'd_keys_damage')):.4f}",
                 ]
             )
     table(
         "8e. Pooled over every step of the nine 1280x800 recordings: clip keys and "
-        "keys_skipped per clipped keys_damage, isolated group-tile pixels "
-        "(isolated times T squared) per damaged pixel, and clipped over plain blends "
+        "keys_skipped per clipped keys_damage, isolated and partial group-tile pixels "
+        "(isolated or partial times T squared) per damaged pixel, and clipped over plain blends "
         "and keys_damage",
         ["T", "gran", "clip keys/keys", "skipped/keys", "isolated px/damaged px",
-         "blends clipped/plain", "keys clipped/plain"],
+         "partial px/damaged px", "blends clipped/plain", "keys clipped/plain"],
         rows,
     )
     diff = sum(

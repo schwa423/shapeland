@@ -124,7 +124,10 @@ impl PixelRaster {
 enum Case {
     Skipped,
     Passed,
-    Isolated,
+    /// `partial`: some pixel has 0 < f_g < 255.
+    Isolated {
+        partial: bool,
+    },
 }
 
 /// The counters of "Group clips", and `keys_damage`, which they are
@@ -140,6 +143,7 @@ struct Clips {
     group_tiles_skipped: u64,
     group_tiles_passed: u64,
     group_tiles_isolated: u64,
+    group_tiles_partial: u64,
     keys_skipped: u64,
     max_levels: u64,
 }
@@ -156,6 +160,7 @@ impl Clips {
             group_tiles_skipped: c.group_tiles_skipped,
             group_tiles_passed: c.group_tiles_passed,
             group_tiles_isolated: c.group_tiles_isolated,
+            group_tiles_partial: c.group_tiles_partial,
             keys_skipped: c.keys_skipped,
             max_levels: c.max_levels,
         }
@@ -251,7 +256,9 @@ fn clips_per_pixel(
             } else if pixels(tx, ty).all(|p| at(p) == 255) {
                 Case::Passed
             } else {
-                Case::Isolated
+                Case::Isolated {
+                    partial: pixels(tx, ty).any(|p| (1..255).contains(&at(p))),
+                }
             };
             cases.insert((n as u32 + 1, (tx, ty)), case);
         }
@@ -279,7 +286,7 @@ fn clips_per_pixel(
                 match cases[&(g, (tx, ty))] {
                     Case::Skipped => skipped = true,
                     Case::Passed => {}
-                    Case::Isolated => levels += 1,
+                    Case::Isolated { .. } => levels += 1,
                 }
             }
             c.keys_skipped += u64::from(skipped);
@@ -290,7 +297,10 @@ fn clips_per_pixel(
         match cases[pair] {
             Case::Skipped => c.group_tiles_skipped += 1,
             Case::Passed => c.group_tiles_passed += 1,
-            Case::Isolated => c.group_tiles_isolated += 1,
+            Case::Isolated { partial } => {
+                c.group_tiles_isolated += 1;
+                c.group_tiles_partial += u64::from(partial);
+            }
         }
     }
     c
@@ -329,7 +339,8 @@ fn group_clip_counters_match_a_per_pixel_count() {
         SurfaceSize::new(17, 44),
     ];
     let mut g = Rng::new(0x00c1_1b5e);
-    // Totals over all cases, so that every counter is seen nonzero, and
+    // Totals over all cases, so that every counter is seen nonzero and an
+    // isolated pair that is not partial is seen, and
     // the cases with two or more isolated levels on one key, with clip
     // keys outside D_T, with a clip span key, and with an even-odd clip.
     let mut totals = Clips::default();
@@ -371,6 +382,7 @@ fn group_clip_counters_match_a_per_pixel_count() {
                 totals.group_tiles_skipped += want.group_tiles_skipped;
                 totals.group_tiles_passed += want.group_tiles_passed;
                 totals.group_tiles_isolated += want.group_tiles_isolated;
+                totals.group_tiles_partial += want.group_tiles_partial;
                 totals.keys_skipped += want.keys_skipped;
                 totals.max_levels += want.max_levels;
             }
@@ -386,6 +398,8 @@ fn group_clip_counters_match_a_per_pixel_count() {
             && totals.group_tiles_skipped > 0
             && totals.group_tiles_passed > 0
             && totals.group_tiles_isolated > 0
+            && totals.group_tiles_partial > 0
+            && totals.group_tiles_partial < totals.group_tiles_isolated
             && totals.keys_skipped > 0
             && totals.max_levels > 0,
         "{totals:?}"

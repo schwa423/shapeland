@@ -142,6 +142,10 @@ pub struct FrameCounts {
     /// Wanted pairs (group, tile of D_T) that are neither skipped nor
     /// passed: the tile needs a buffer for the group.
     pub group_tiles_isolated: u64,
+    /// The pairs counted in `group_tiles_isolated` in which some pixel of
+    /// the tile on the surface has 0 < f_g < 255: the tile needs the
+    /// group's buffer at that pixel, not only a choice between 0 and 255.
+    pub group_tiles_partial: u64,
     /// Keys in D_T whose instance has, in its chain, a group that is
     /// skipped in the key's tile.
     pub keys_skipped: u64,
@@ -159,8 +163,9 @@ enum GroupTile {
     Skipped,
     /// f_g is 255 at every pixel: the group is passed through.
     Passed,
-    /// Otherwise: the tile needs a buffer for the group.
-    Isolated,
+    /// Otherwise: the tile needs a buffer for the group. `partial` is
+    /// whether some pixel has 0 < f_g < 255.
+    Isolated { partial: bool },
 }
 
 /// The kind of a raster tile that holds a key.
@@ -420,7 +425,10 @@ pub(crate) fn frame_counts(
                             match case {
                                 GroupTile::Skipped => c.group_tiles_skipped += 1,
                                 GroupTile::Passed => c.group_tiles_passed += 1,
-                                GroupTile::Isolated => c.group_tiles_isolated += 1,
+                                GroupTile::Isolated { partial } => {
+                                    c.group_tiles_isolated += 1;
+                                    c.group_tiles_partial += u64::from(partial);
+                                }
                             }
                             *e.insert(case)
                         }
@@ -428,7 +436,7 @@ pub(crate) fn frame_counts(
                     match case {
                         GroupTile::Skipped => skipped = true,
                         GroupTile::Passed => {}
-                        GroupTile::Isolated => levels += 1,
+                        GroupTile::Isolated { .. } => levels += 1,
                     }
                 }
                 c.keys_skipped += u64::from(skipped);
@@ -532,7 +540,7 @@ fn group_tile(
         return match o {
             0 => GroupTile::Skipped,
             255 => GroupTile::Passed,
-            _ => GroupTile::Isolated,
+            _ => GroupTile::Isolated { partial: true },
         };
     };
     let raster = &rasters[&clip.raster];
@@ -543,7 +551,7 @@ fn group_tile(
     // Within R7 the raster columns of surface pixels fit in i32.
     let i0 = i32::try_from(x0 - dx).expect("raster column fits in i32");
     let i1 = i32::try_from(x1 - dx).expect("raster column fits in i32");
-    let (mut all_zero, mut all_full) = (true, true);
+    let (mut all_zero, mut all_full, mut partial) = (true, true, false);
     for y in y0..y1 {
         let row = i32::try_from(y - dy).ok().and_then(|j| {
             raster
@@ -563,17 +571,22 @@ fn group_tile(
                     let f = group_factor_at(c, o);
                     all_zero &= f == 0;
                     all_full &= f == 255;
+                    partial |= f != 0 && f != 255;
                 }
             }
         }
-        if !all_zero && !all_full {
-            return GroupTile::Isolated;
+        // A partial pixel decides both the case and `partial`; without
+        // one, the rest of the tile may still hold one.
+        if partial {
+            return GroupTile::Isolated { partial };
         }
     }
     if all_zero {
         GroupTile::Skipped
-    } else {
+    } else if all_full {
         GroupTile::Passed
+    } else {
+        GroupTile::Isolated { partial }
     }
 }
 
@@ -1074,6 +1087,7 @@ mod tests {
             group_tiles_skipped: 0,
             group_tiles_passed: 0,
             group_tiles_isolated: 0,
+            group_tiles_partial: 0,
             keys_skipped: 0,
             max_levels: 0,
             ..counts

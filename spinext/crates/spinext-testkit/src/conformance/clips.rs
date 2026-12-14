@@ -133,18 +133,6 @@ fn release_all(
     }
 }
 
-/// A copy of `frame` with every placeholder raster id `RasterId(index)`,
-/// of instances and of group clips, replaced by `ids[index]`.
-fn substitute(frame: &Frame, ids: &[RasterId]) -> Frame {
-    let mut frame = fixtures::with_rasters(frame, ids);
-    for g in &mut frame.groups {
-        if let Some(clip) = &mut g.clip {
-            clip.raster = ids[clip.raster.0 as usize];
-        }
-    }
-    frame
-}
-
 /// A previous target with recognisable, seeded bytes.
 fn noise(size: SurfaceSize, seed: u64) -> Target {
     let mut rng = Rng::new(seed);
@@ -286,7 +274,7 @@ fn clip_fixtures(rec: &mut Recorder, r: &mut dyn Renderer) {
         let Some(ids) = rasterize_all(rec, r, "R48", &name, &case.rasters) else {
             continue;
         };
-        let frame = substitute(&case.frame, &ids);
+        let frame = case.frame_with(&ids);
         for (tile, expected) in &case.expected {
             rec.case();
             render_and_compare(

@@ -22,9 +22,12 @@
 //! (c + ⌊dx/T⌋, r + ⌊dy/T⌋).
 //!
 //! A group is skipped in a tile when f_g is 0 at all its surface pixels,
-//! passed when 255 at all of them, and isolated otherwise; a pair (group,
-//! tile) is counted only when some instance whose chain holds the group
-//! has a key in the tile.
+//! passed when 255 at all of them, and isolated otherwise; an isolated
+//! pair is also partial when some of those pixels has 0 < f_g < 255. A
+//! pair (group, tile) is counted only when some instance whose chain
+//! holds the group has a key in the tile. Where a comment below names
+//! isolated pairs without saying how many are partial, f_g is 0 or 255
+//! at every pixel and none is.
 
 use spinext_core::{
     Color, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
@@ -96,6 +99,7 @@ struct Clips {
     group_tiles_skipped: u64,
     group_tiles_passed: u64,
     group_tiles_isolated: u64,
+    group_tiles_partial: u64,
     keys_skipped: u64,
     max_levels: u64,
 }
@@ -115,6 +119,7 @@ fn clips(r: &CpuRenderer, frame: &Frame, damage: &[Rect], tile: TileSize) -> (u6
             group_tiles_skipped: c.group_tiles_skipped,
             group_tiles_passed: c.group_tiles_passed,
             group_tiles_isolated: c.group_tiles_isolated,
+            group_tiles_partial: c.group_tiles_partial,
             keys_skipped: c.keys_skipped,
             max_levels: c.max_levels,
         },
@@ -122,8 +127,8 @@ fn clips(r: &CpuRenderer, frame: &Frame, damage: &[Rect], tile: TileSize) -> (u6
 }
 
 /// `[clip keys all, damage, edge, span, entries read, skipped, passed,
-/// isolated, keys skipped, max levels]` as [`Clips`].
-fn want(n: [u64; 10]) -> Clips {
+/// isolated, partial, keys skipped, max levels]` as [`Clips`].
+fn want(n: [u64; 11]) -> Clips {
     Clips {
         clip_keys_all: n[0],
         clip_keys_damage: n[1],
@@ -133,8 +138,9 @@ fn want(n: [u64; 10]) -> Clips {
         group_tiles_skipped: n[5],
         group_tiles_passed: n[6],
         group_tiles_isolated: n[7],
-        keys_skipped: n[8],
-        max_levels: n[9],
+        group_tiles_partial: n[8],
+        keys_skipped: n[9],
+        max_levels: n[10],
     }
 }
 
@@ -180,7 +186,7 @@ fn a_clip_crosses_some_tiles_covers_others_and_misses_others() {
     let (r, frame) = one_clip(255);
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 8);
-    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 2, 2, 4, 1]));
+    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 2, 2, 0, 4, 1]));
 }
 
 #[test]
@@ -195,12 +201,12 @@ fn a_clip_at_tile_sizes_8_and_16() {
     // key there.
     let (keys, got) = clips(&r, &frame, &frame.damage, T8);
     assert_eq!(keys, 2);
-    assert_eq!(got, want([4, 4, 4, 0, 32, 1, 0, 1, 1, 1]));
+    assert_eq!(got, want([4, 4, 4, 0, 32, 1, 0, 1, 0, 1, 1]));
     // T = 16: one tile. C has one key, an edge key with all 32 entries; A
     // one key. f_1 is 255 on [2, 8) and 0 elsewhere: isolated.
     let (keys, got) = clips(&r, &frame, &frame.damage, T16);
     assert_eq!(keys, 1);
-    assert_eq!(got, want([1, 1, 1, 0, 32, 0, 0, 1, 0, 1]));
+    assert_eq!(got, want([1, 1, 1, 0, 32, 0, 0, 1, 0, 0, 1]));
 }
 
 #[test]
@@ -210,15 +216,16 @@ fn a_clip_under_a_group_opacity_below_255_or_0() {
     //
     // Opacity 254: f_1 = div255(255 · 254) = 254 inside C, so tile column
     // 1 is no longer passed but isolated: skipped 4, passed 0, isolated
-    // 4.
+    // 4. Tile columns 0 and 1 hold pixels where f_1 = 254: all 4 isolated
+    // pairs are partial.
     let (r, frame) = one_clip(254);
     let (_, got) = clips(&r, &frame, &frame.damage, T4);
-    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 0, 4, 4, 1]));
+    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 0, 4, 4, 4, 1]));
     // Opacity 0: f_1 = div255(c_1 · 0) = 0 everywhere: all 8 wanted pairs
     // skipped, all 8 keys skipped, no isolated group.
     let (r, frame) = one_clip(0);
     let (_, got) = clips(&r, &frame, &frame.damage, T4);
-    assert_eq!(got, want([12, 12, 8, 4, 32, 8, 0, 0, 8, 0]));
+    assert_eq!(got, want([12, 12, 8, 4, 32, 8, 0, 0, 0, 8, 0]));
 }
 
 #[test]
@@ -232,11 +239,11 @@ fn damage_cuts_the_clip_keys_and_the_pairs() {
     let (r, frame) = one_clip(255);
     let (keys, got) = clips(&r, &frame, &[Rect::new(9, 0, 10, 1)], T4);
     assert_eq!(keys, 1);
-    assert_eq!(got, want([12, 1, 1, 0, 4, 1, 0, 0, 1, 0]));
+    assert_eq!(got, want([12, 1, 1, 0, 4, 1, 0, 0, 0, 1, 0]));
     // Empty damage: only `clip_keys_all` remains.
     let (keys, got) = clips(&r, &frame, &[], T4);
     assert_eq!(keys, 0);
-    assert_eq!(got, want([12, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(got, want([12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
 }
 
 // ------------------------------------------------------------ placement
@@ -274,7 +281,7 @@ fn a_clip_at_an_offset_that_is_not_tile_aligned() {
     );
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 20);
-    assert_eq!(got, want([15, 15, 10, 5, 32, 5, 3, 12, 5, 1]));
+    assert_eq!(got, want([15, 15, 10, 5, 32, 5, 3, 12, 0, 5, 1]));
 }
 
 #[test]
@@ -310,7 +317,7 @@ fn a_clip_partly_off_the_surface() {
     );
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 16);
-    assert_eq!(got, want([3, 3, 3, 0, 10, 13, 0, 3, 13, 1]));
+    assert_eq!(got, want([3, 3, 3, 0, 10, 13, 0, 3, 0, 13, 1]));
 }
 
 // --------------------------------------------------------------- nesting
@@ -362,7 +369,7 @@ fn nested_clipped_groups() {
     let (r, frame) = nested();
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 8);
-    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 4, 8, 4, 2]));
+    assert_eq!(got, want([12, 12, 8, 4, 32, 4, 4, 8, 0, 4, 2]));
 }
 
 #[test]
@@ -373,13 +380,13 @@ fn nested_clipped_groups_under_damage() {
     // isolated; max_levels 1 where the whole frame has 2.
     let (keys, got) = clips(&r, &frame, &[Rect::new(4, 0, 8, 4)], T4);
     assert_eq!(keys, 1);
-    assert_eq!(got, want([12, 2, 1, 1, 4, 0, 1, 1, 0, 1]));
+    assert_eq!(got, want([12, 2, 1, 1, 4, 0, 1, 1, 0, 0, 1]));
     // Damage [13, 14) × [5, 6): tile (3, 1). Clip keys there: G1's edge
     // key (column 14, rows 4..=7), 4 entries. Group 1 isolated, group 2
     // skipped: the key is skipped and has 1 level.
     let (keys, got) = clips(&r, &frame, &[Rect::new(13, 5, 14, 6)], T4);
     assert_eq!(keys, 1);
-    assert_eq!(got, want([12, 1, 1, 0, 4, 1, 0, 1, 1, 1]));
+    assert_eq!(got, want([12, 1, 1, 0, 4, 1, 0, 1, 0, 1, 1]));
 }
 
 // ------------------------------------------------- groups without a clip
@@ -425,20 +432,20 @@ fn group_opacity_without_a_clip() {
     // column 1 span, 2 tile rows: 4, in no group. Q's columns 4 and 12
     // are in tile columns 0 and 1: 2 edge keys per tile row it meets. In
     // group 1, rows 2..=5: tile row 0, 2 keys; f_1 = 128 everywhere:
-    // isolated, 2. In group 2, rows 10..=13: tile row 1, 2 keys; f_2 = 0:
+    // isolated and partial, 2. In group 2, rows 10..=13: tile row 1, 2 keys; f_2 = 0:
     // skipped, 2, both keys skipped. In group 3, rows 6..=9: tile rows 0
     // and 1, 4 keys; f_3 = 255: passed, 4. Keys in D_T 4 + 2 + 2 + 4 = 12;
     // max_levels 1 (group 1).
     let (r, frame) = opacities();
     let (keys, got) = clips(&r, &frame, &frame.damage, T8);
     assert_eq!(keys, 12);
-    assert_eq!(got, want([1, 1, 1, 0, 8, 2, 4, 2, 2, 1]));
+    assert_eq!(got, want([1, 1, 1, 0, 8, 2, 4, 2, 2, 2, 1]));
     // T = 16: one tile. E: one edge key, 8 entries. The root instance has
-    // one key; each Q one. Group 1 isolated, group 2 skipped (its key
-    // skipped), group 3 passed.
+    // one key; each Q one. Group 1 isolated and partial, group 2 skipped
+    // (its key skipped), group 3 passed.
     let (keys, got) = clips(&r, &frame, &frame.damage, T16);
     assert_eq!(keys, 4);
-    assert_eq!(got, want([1, 1, 1, 0, 8, 1, 1, 1, 1, 1]));
+    assert_eq!(got, want([1, 1, 1, 0, 8, 1, 1, 1, 1, 1, 1]));
 }
 
 // ------------------------------------------------------------- even-odd
@@ -480,7 +487,63 @@ fn an_even_odd_clip_with_a_span_tile_of_coverage_0() {
     );
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 6);
-    assert_eq!(got, want([6, 6, 3, 3, 16, 3, 1, 2, 3, 1]));
+    assert_eq!(got, want([6, 6, 3, 3, 16, 3, 1, 2, 0, 3, 1]));
+}
+
+// -------------------------------------------------------------- partial
+
+#[test]
+fn a_whole_pixel_edge_is_isolated_and_a_fractional_one_partial() {
+    // A 16 × 8 surface, whole damage. Group 1, opacity 255, is clipped at
+    // (0, 0) by C = [2, 8.5) × [0, 8): left edge on the pixel boundary
+    // x = 2, right edge through the middle of pixel column 8. It holds an
+    // instance of [0, 16) × [0, 8) at (0, 0).
+    //
+    // C's entries in each row: column 2 (cover −32) and column 8, where
+    // the edge at x = 8.5 crosses the row. R31: V = −2048 on columns
+    // 2..=7; column 8 is half covered, V = −1024, coverage 128 (R32's
+    // example); V = 0 from column 9 (P3) and left of column 2. So f_1 is
+    // 0 on columns 0, 1, 255 on 2..=7, 128 on 8 and 0 on 9..=15.
+    //
+    // T = 4, 4 × 2 tiles. Clip keys: column 2 in tile column 0, column 8
+    // in tile column 2, tile column 1 between them span; 2 tile rows:
+    // 6 keys, edge 4, span 2, entries 4 · 4 = 16. The instance: column 0
+    // in tile column 0 (edge), tile columns 1..=3 span (column 16 is off
+    // the surface): 8 keys.
+    //
+    // f_1 per tile column: 0 (pixels 0..=3) is 0 at 0, 1 and 255 at 2, 3:
+    // isolated, and not partial, since the edge lies on a pixel boundary.
+    // 1 (4..=7) is 255: passed. 2 (8..=11) is 128 at 8 and 0 at 9..=11:
+    // isolated and partial. 3 (12..=15) is 0: skipped, its key skipped.
+    // Over 2 tile rows: skipped 2, passed 2, isolated 4, partial 2; keys
+    // skipped 2; max_levels 1.
+    let mut r = CpuRenderer::new();
+    let k = r.rasterize(&nonzero(rect(0, 0, 16, 8))).unwrap();
+    let (x0, x1, y1) = (2 * S, 8 * S + S / 2, 8 * S);
+    let c = r
+        .rasterize(&nonzero(vec![
+            Segment::new(x0, 0, x1, 0),
+            Segment::new(x1, 0, x1, y1),
+            Segment::new(x1, y1, x0, y1),
+            Segment::new(x0, y1, x0, 0),
+        ]))
+        .unwrap();
+    let frame = frame_of(
+        SurfaceSize::new(16, 8),
+        vec![group(0, 255, Some((c, 0, 0)))],
+        vec![instance(k, 0, 0, 1)],
+    );
+    let (keys, got) = clips(&r, &frame, &frame.damage, T4);
+    assert_eq!(keys, 8);
+    assert_eq!(got, want([6, 6, 4, 2, 16, 2, 2, 4, 2, 2, 1]));
+    // T = 8, 2 × 1 tiles. Clip keys: column 2 in tile column 0 and column
+    // 8 in tile column 1, both edge, 8 entries each. The instance: column
+    // 0 in tile 0 (edge), tile 1 span: 2 keys. Tile 0 (0..=7): 0 and 255
+    // only, isolated, not partial; tile 1 (8..=15): 128 at 8, isolated
+    // and partial.
+    let (keys, got) = clips(&r, &frame, &frame.damage, T8);
+    assert_eq!(keys, 2);
+    assert_eq!(got, want([2, 2, 2, 0, 16, 0, 0, 2, 1, 0, 1]));
 }
 
 #[test]
@@ -493,5 +556,5 @@ fn a_frame_without_groups_counts_nothing_here() {
     let frame = frame_of(SurfaceSize::new(8, 8), vec![], vec![instance(k, 0, 0, 0)]);
     let (keys, got) = clips(&r, &frame, &frame.damage, T4);
     assert_eq!(keys, 2);
-    assert_eq!(got, want([0; 10]));
+    assert_eq!(got, want([0; 11]));
 }

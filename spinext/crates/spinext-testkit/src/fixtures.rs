@@ -66,9 +66,9 @@ pub struct RasterCase {
 pub struct FrameCase {
     /// The case's name in the fixture file.
     pub name: String,
-    /// The fills to rasterize. Instance `raster` fields in [`Self::frame`]
-    /// are indices into this list, as `RasterId(index)`; use
-    /// [`FrameCase::frame_with`] to substitute real ids.
+    /// The fills to rasterize. Instance and group clip `raster` fields in
+    /// [`Self::frame`] are indices into this list, as `RasterId(index)`;
+    /// use [`FrameCase::frame_with`] to substitute real ids.
     pub rasters: Vec<PreparedFill>,
     /// The frame, with placeholder raster ids.
     pub frame: Frame,
@@ -80,8 +80,8 @@ pub struct FrameCase {
 }
 
 impl FrameCase {
-    /// The frame with real raster ids substituted, as [`with_rasters`]
-    /// does.
+    /// The frame with real raster ids substituted in its instances and
+    /// its group clips, as [`with_rasters`] does.
     pub fn frame_with(&self, ids: &[RasterId]) -> Frame {
         with_rasters(&self.frame, ids)
     }
@@ -97,13 +97,19 @@ impl FrameCase {
     }
 }
 
-/// A copy of `frame` with each instance's placeholder raster id
-/// `RasterId(index)` replaced by `ids[index]`. Fixture and example frames
-/// name rasters this way, by index into the list of fills they come with.
+/// A copy of `frame` with each placeholder raster id `RasterId(index)`,
+/// of every instance and every group clip, replaced by `ids[index]`.
+/// Fixture and example frames name rasters this way, by index into the
+/// list of fills they come with.
 pub fn with_rasters(frame: &Frame, ids: &[RasterId]) -> Frame {
     let mut frame = frame.clone();
     for inst in &mut frame.instances {
         inst.raster = ids[inst.raster.0 as usize];
+    }
+    for g in &mut frame.groups {
+        if let Some(clip) = &mut g.clip {
+            clip.raster = ids[clip.raster.0 as usize];
+        }
     }
     frame
 }
@@ -146,8 +152,7 @@ pub fn frame_cases() -> &'static [FrameCase] {
 ///
 /// A clip's `raster` is a placeholder too, `RasterId(index)` into
 /// [`FrameCase::rasters`], like an instance's. [`FrameCase::frame_with`]
-/// and [`with_rasters`] substitute instance rasters only, so a caller
-/// substitutes the clips' ids itself.
+/// and [`with_rasters`] substitute both.
 pub fn frame_clip_cases() -> &'static [FrameCase] {
     static CASES: OnceLock<Vec<FrameCase>> = OnceLock::new();
     CASES.get_or_init(|| {

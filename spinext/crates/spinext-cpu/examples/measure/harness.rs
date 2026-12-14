@@ -123,7 +123,7 @@ const WORKLOAD_COLUMNS: [WorkloadColumn; 19] = [
 
 /// The counters of COUNTERS.md's "Group clips" as columns, in order;
 /// prefixed `d_` and `w_` as [`COUNT_COLUMNS`] are.
-const CLIP_COUNT_COLUMNS: [CountColumn; 10] = [
+const CLIP_COUNT_COLUMNS: [CountColumn; 11] = [
     ("clip_keys_all", Agg::Sum, |c| c.clip_keys_all),
     ("clip_keys_damage", Agg::Sum, |c| c.clip_keys_damage),
     ("clip_edge_keys", Agg::Sum, |c| c.clip_edge_keys),
@@ -132,6 +132,7 @@ const CLIP_COUNT_COLUMNS: [CountColumn; 10] = [
     ("group_tiles_skipped", Agg::Sum, |c| c.group_tiles_skipped),
     ("group_tiles_passed", Agg::Sum, |c| c.group_tiles_passed),
     ("group_tiles_isolated", Agg::Sum, |c| c.group_tiles_isolated),
+    ("group_tiles_partial", Agg::Sum, |c| c.group_tiles_partial),
     ("keys_skipped", Agg::Sum, |c| c.keys_skipped),
     ("max_levels", Agg::Max, |c| c.max_levels),
 ];
@@ -862,6 +863,10 @@ fn check_clip_counts(c: &FrameCounts, w: &FrameCounts) -> Result<(), String> {
         check!(
             x.keys_skipped <= x.keys_damage && x.max_levels <= x.max_depth,
             "{name} damage: keys_skipped exceeds keys_damage or max_levels max_depth"
+        );
+        check!(
+            x.group_tiles_partial <= x.group_tiles_isolated,
+            "{name} damage: group_tiles_partial exceeds group_tiles_isolated"
         );
     }
     Ok(())
