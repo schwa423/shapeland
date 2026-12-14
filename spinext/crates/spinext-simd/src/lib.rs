@@ -54,22 +54,27 @@ impl SimdRenderer {
 
     /// A renderer holding no rasters, with exactly `n` worker threads.
     /// With `n` = 1 all work runs on the calling thread. It runs the
-    /// vector forms of the row kernels ([`Kernels::Vector`]).
+    /// default forms of the row kernels ([`Kernels::default`], the vector
+    /// forms). This is the production constructor.
     ///
     /// # Panics
     ///
     /// If `n` is 0, or if the operating system cannot start the threads.
     pub fn with_threads(n: usize) -> Self {
+        // Repeats the callee's assert so that the panic names the function
+        // the caller used.
         assert!(
             n >= 1,
             "SimdRenderer::with_threads: n must be at least 1, got {n}"
         );
-        Self::with_threads_and_kernels(n, Kernels::Vector)
+        Self::with_threads_and_kernels(n, Kernels::default())
     }
 
     /// A renderer holding no rasters, with exactly `n` worker threads,
     /// running the row kernels in the forms `kernels`. Its output is the
-    /// same whatever `kernels` is.
+    /// same whatever `kernels` is. The choice exists for measurement and
+    /// checking (see [`Kernels`]); [`SimdRenderer::with_threads`] is the
+    /// production constructor.
     ///
     /// # Panics
     ///
@@ -84,7 +89,7 @@ impl SimdRenderer {
                 .num_threads(n)
                 .thread_name(|k| format!("spinext-simd-{k}"))
                 .build()
-                .expect("SimdRenderer::with_threads: starting the worker threads")
+                .expect("SimdRenderer::with_threads_and_kernels: starting the worker threads")
         });
         Self {
             threads: n,
@@ -167,5 +172,33 @@ impl Renderer for SimdRenderer {
             self.kernels,
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With 1 thread the renderer has no pool, so all work runs on the
+    /// calling thread; with more it has its own pool of exactly that many
+    /// threads.
+    ///
+    /// Mutation checked: building a pool at n = 1 (`n >= 1` for `n > 1`
+    /// in `with_threads_and_kernels()`) fails this test.
+    #[test]
+    fn own_pool_only_above_one_thread() {
+        assert!(SimdRenderer::with_threads(1).pool.is_none());
+        assert!(
+            SimdRenderer::with_threads_and_kernels(1, Kernels::Scalar)
+                .pool
+                .is_none()
+        );
+        for n in [2, 4] {
+            let r = SimdRenderer::with_threads(n);
+            assert_eq!(
+                r.pool.as_ref().map(rayon::ThreadPool::current_num_threads),
+                Some(n)
+            );
+        }
     }
 }

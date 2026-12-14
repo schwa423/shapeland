@@ -24,7 +24,7 @@ use spinext_core::{FillRule, RasterValue, Segment};
 use crate::kernels::{Kernels, coverage};
 
 /// The raster tile size in pixels, in both directions.
-pub(crate) const RT: i32 = 16;
+const RT: i32 = 16;
 
 /// Pixels per raster tile row.
 const RTU: usize = RT as usize;
@@ -36,18 +36,22 @@ const RT2: usize = RTU * RTU;
 const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
 
 /// Segments per unit of parallel work when one raster's pieces are found
-/// on several threads.
+/// on several threads. Smaller chunks share the work more evenly; each
+/// chunk's sums must then be merged, so larger ones cost less to merge.
+/// Not tuned: no measurement varies it.
 const SEGMENTS_PER_CHUNK: usize = 1024;
 
 /// A fill with at least this many segments is rasterized on several
-/// threads when the renderer has them.
+/// threads when the renderer has them. Below it, starting work on the
+/// pool and merging the chunks' sums would outweigh what the threads
+/// save. Not tuned: no measurement varies it.
 const PARALLEL_SEGMENTS: usize = 4 * SEGMENTS_PER_CHUNK;
 
 /// A stored tile: its column in the band, each pixel's coverage, row
 /// major, and the coverage of the pixels between the previous stored
 /// tile (or the row's start) and this one, per row.
 #[derive(Clone, Debug)]
-pub(crate) struct Tile {
+struct Tile {
     tx: i32,
     cov: [u8; RT2],
     gap: [u8; RTU],
@@ -120,8 +124,11 @@ impl Raster {
         pool: Option<&rayon::ThreadPool>,
         kernels: Kernels,
     ) -> Self {
-        let acc = match pool {
-            Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
+        // The pool, when this fill is large enough to share among its
+        // threads.
+        let par = pool.filter(|_| segments.len() >= PARALLEL_SEGMENTS);
+        let acc = match par {
+            Some(pool) => pool.install(|| {
                 let parts: Vec<Accumulator> = segments
                     .par_chunks(SEGMENTS_PER_CHUNK)
                     .map(Accumulator::of)
@@ -133,7 +140,7 @@ impl Raster {
                 }
                 acc
             }),
-            _ => Accumulator::of(segments),
+            None => Accumulator::of(segments),
         };
         let mut tiles = acc.tiles;
         tiles.sort_unstable_by_key(|(key, _)| *key);
@@ -156,11 +163,11 @@ impl Raster {
             });
             band.values.push(*value);
         }
-        match pool {
-            Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
+        match par {
+            Some(pool) => pool.install(|| {
                 bands.par_iter_mut().for_each(|b| b.finish(rule, kernels));
             }),
-            _ => bands.iter_mut().for_each(|b| b.finish(rule, kernels)),
+            None => bands.iter_mut().for_each(|b| b.finish(rule, kernels)),
         }
         let bounds = Self::bounds_of(&bands);
         Self { bands, bounds }
@@ -528,6 +535,9 @@ mod tests {
     }
 
     /// Example 9.2's pieces, in order.
+    ///
+    /// Mutation checked: `for_each_piece` never cutting a segment at a
+    /// column line fails this test.
     #[test]
     fn r24_to_r26_example_9_2_pieces() {
         let mut got = Vec::new();

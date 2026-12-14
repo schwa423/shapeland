@@ -68,7 +68,7 @@ fn per_pixel(v: &[u8; P]) -> (__m128i, __m128i) {
 #[inline]
 #[target_feature(enable = "sse2")]
 fn alpha(v: __m128i) -> __m128i {
-    // _MM_SHUFFLE(3, 3, 3, 3) on both halves.
+    // `_MM_SHUFFLE(3, 3, 3, 3)` on both halves.
     _mm_shufflehi_epi16::<0xFF>(_mm_shufflelo_epi16::<0xFF>(v))
 }
 
@@ -124,7 +124,7 @@ pub(crate) fn group_factor_row(clip: &[u8], o: u8, out: &mut [u8]) {
 
 #[target_feature(enable = "sse2")]
 fn group_factor_row_sse2(clip: &[u8], o: u8, out: &mut [u8]) {
-    assert_eq!(clip.len(), out.len());
+    debug_assert_eq!(clip.len(), out.len());
     let ov = _mm_set1_epi16(o.into());
     let (c, c_tail) = clip.as_chunks::<B>();
     let (f, f_tail) = out.as_chunks_mut::<B>();
@@ -146,7 +146,7 @@ pub(crate) fn blend_row(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) 
 
 #[target_feature(enable = "sse2")]
 fn blend_row_sse2(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
-    assert_eq!(dst.len(), cov.len());
+    debug_assert_eq!(dst.len(), cov.len());
     let ov = _mm_set1_epi16(o.into());
     let [r, g, b, a] = color.map(i16::from);
     let col = _mm_setr_epi16(r, g, b, a, r, g, b, a);
@@ -175,7 +175,7 @@ pub(crate) fn close_row(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
 
 #[target_feature(enable = "sse2")]
 fn close_row_sse2(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
-    assert!(dst.len() == t.len() && t.len() == f.len());
+    debug_assert!(dst.len() == t.len() && t.len() == f.len());
     let (d, d_tail) = dst.as_chunks_mut::<P>();
     let (tc, tc_tail) = t.as_chunks::<P>();
     let (fc, fc_tail) = f.as_chunks::<P>();
@@ -206,7 +206,8 @@ pub(crate) fn close_row_uniform(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
 
 #[target_feature(enable = "sse2")]
 fn close_row_uniform_sse2(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
-    assert_eq!(dst.len(), t.len());
+    debug_assert_eq!(dst.len(), t.len());
+    debug_assert!(f != 0 && f != 255);
     let fv = _mm_set1_epi16(f.into());
     let (d, d_tail) = dst.as_chunks_mut::<P>();
     let (tc, tc_tail) = t.as_chunks::<P>();

@@ -103,7 +103,7 @@ pub(crate) fn group_factor_row(clip: &[u8], o: u8, out: &mut [u8]) {
 
 #[target_feature(enable = "neon")]
 fn group_factor_row_neon(clip: &[u8], o: u8, out: &mut [u8]) {
-    assert_eq!(clip.len(), out.len());
+    debug_assert_eq!(clip.len(), out.len());
     let ov = vdupq_n_u8(o);
     let (c, c_tail) = clip.as_chunks::<N>();
     let (f, f_tail) = out.as_chunks_mut::<N>();
@@ -122,7 +122,7 @@ pub(crate) fn blend_row(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) 
 
 #[target_feature(enable = "neon")]
 fn blend_row_neon(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
-    assert_eq!(dst.len(), cov.len());
+    debug_assert_eq!(dst.len(), cov.len());
     let ov = vdupq_n_u8(o);
     let [r, g, b, a] = color.map(|c| vdupq_n_u8(c));
     let (d, d_tail) = dst.as_chunks_mut::<N>();
@@ -151,7 +151,7 @@ pub(crate) fn close_row(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
 
 #[target_feature(enable = "neon")]
 fn close_row_neon(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
-    assert!(dst.len() == t.len() && t.len() == f.len());
+    debug_assert!(dst.len() == t.len() && t.len() == f.len());
     let (d, d_tail) = dst.as_chunks_mut::<N>();
     let (tc, tc_tail) = t.as_chunks::<N>();
     let (fc, fc_tail) = f.as_chunks::<N>();
@@ -180,7 +180,8 @@ pub(crate) fn close_row_uniform(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
 
 #[target_feature(enable = "neon")]
 fn close_row_uniform_neon(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
-    assert_eq!(dst.len(), t.len());
+    debug_assert_eq!(dst.len(), t.len());
+    debug_assert!(f != 0 && f != 255);
     let fv = vdupq_n_u8(f);
     let (d, d_tail) = dst.as_chunks_mut::<N>();
     let (tc, tc_tail) = t.as_chunks::<N>();

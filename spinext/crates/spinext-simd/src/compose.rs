@@ -9,9 +9,9 @@
 //! box meets it, in z-order. Then each damaged tile row is one unit of
 //! work: it reads that shared data and the rasters, and writes only its
 //! own rows of the target, a disjoint slice of the target's bytes. Within
-//! a tile row, each run of consecutive damaged tiles is a region that runs
-//! R40 over its pixels, with buffers of the region's size; pixels outside
-//! the damaged tiles are neither computed nor written.
+//! a tile row, each stretch of consecutive damaged tiles is a region that
+//! runs R40 over its pixels, with buffers of the region's size; pixels
+//! outside the damaged tiles are neither computed nor written.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -31,22 +31,22 @@ struct Box2 {
     y1: i64,
 }
 
-/// What a damaged tile row holds: its tile row, its runs of consecutive
-/// damaged tile columns [c0, c1) in ascending order, separated by at
-/// least one undamaged tile, and the instances whose box meets the tile
-/// row, in z-order.
+/// What a damaged tile row holds: its tile row, its regions as spans of
+/// consecutive damaged tile columns [c0, c1) in ascending order,
+/// separated by at least one undamaged tile, and the instances whose box
+/// meets the tile row, in z-order.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct RowWork {
+struct RowWork {
     ty: u32,
-    runs: Vec<(u32, u32)>,
+    regions: Vec<(u32, u32)>,
     bin: Vec<u32>,
 }
 
 /// R43: the damaged tile rows of the grown damage rectangles `grown`, in
-/// ascending tile row, each with its runs of damaged tile columns. Grown
+/// ascending tile row, each with its regions of damaged tile columns. Grown
 /// rectangles are whole tiles, cut at the surface's right and bottom
 /// edges, so a tile is damaged in all its pixels or in none.
-pub(crate) fn damaged_rows(grown: &[Rect], t: u32) -> Vec<RowWork> {
+fn damaged_rows(grown: &[Rect], t: u32) -> Vec<RowWork> {
     let t = t as i32;
     let mut spans: Vec<(u32, u32, u32)> = Vec::new();
     for r in grown {
@@ -68,10 +68,10 @@ pub(crate) fn damaged_rows(grown: &[Rect], t: u32) -> Vec<RowWork> {
         }
         let row = rows.last_mut().expect("pushed above");
         // Spans of one row arrive in ascending c0: each one extends the
-        // last run when it overlaps or touches it, or starts a new run.
-        match row.runs.last_mut() {
+        // last region when it overlaps or touches it, or starts a new one.
+        match row.regions.last_mut() {
             Some(last) if c0 <= last.1 => last.1 = last.1.max(c1),
-            _ => row.runs.push((c0, c1)),
+            _ => row.regions.push((c0, c1)),
         }
     }
     rows
@@ -157,19 +157,19 @@ impl<'a> Tables<'a> {
     }
 }
 
-/// R37: the surface pixels where instance `k`, with raster `raster`, can
+/// R37: the surface pixels where instance `inst`, with raster `raster`, can
 /// have nonzero coverage: its raster's bounds moved by its offset, cut to
 /// its clip rectangle and to `surface`. `None` when there are none.
-fn instance_box(raster: &Raster, k: &Instance, surface: Box2) -> Option<Box2> {
+fn instance_box(raster: &Raster, inst: &Instance, surface: Box2) -> Option<Box2> {
     let b = raster.bounds()?;
-    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
-    let x0 = (b.i0 + dx).max(k.clip.x0.into()).max(surface.x0);
-    let y0 = (b.j0 + dy).max(k.clip.y0.into()).max(surface.y0);
+    let (dx, dy) = (i64::from(inst.dx), i64::from(inst.dy));
+    let x0 = (b.i0 + dx).max(inst.clip.x0.into()).max(surface.x0);
+    let y0 = (b.j0 + dy).max(inst.clip.y0.into()).max(surface.y0);
     let x1 =
         b.i1.saturating_add(dx)
-            .min(k.clip.x1.into())
+            .min(inst.clip.x1.into())
             .min(surface.x1);
-    let y1 = (b.j1 + dy).min(k.clip.y1.into()).min(surface.y1);
+    let y1 = (b.j1 + dy).min(inst.clip.y1.into()).min(surface.y1);
     (x0 < x1 && y0 < y1).then_some(Box2 { x0, y0, x1, y1 })
 }
 
@@ -237,8 +237,8 @@ pub(crate) fn render_frame(
     }
 }
 
-/// The pixels of one run of damaged tiles: [x0, x0 + w) × [y0, y0 + h)
-/// on the surface.
+/// The pixels of one stretch of consecutive damaged tiles of a tile row:
+/// [x0, x0 + w) × [y0, y0 + h) on the surface.
 #[derive(Clone, Copy, Debug)]
 struct Region {
     x0: i64,
@@ -267,16 +267,16 @@ fn render_row(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
     let t = tables.t;
     let size = tables.frame.size;
     let w_surface = size.width as usize;
-    // Each run's instances, in z-order.
-    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); row.runs.len()];
+    // Each region's instances, in z-order.
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); row.regions.len()];
     for &k in &row.bin {
         let bx = tables.instances[k as usize]
             .1
             .expect("binned instances have a box");
         let c0 = (bx.x0 / i64::from(t)) as u32;
         let c1 = (bx.x1 as u32).div_ceil(t);
-        let a = row.runs.partition_point(|r| r.1 <= c0);
-        let b = row.runs.partition_point(|r| r.0 < c1);
+        let a = row.regions.partition_point(|r| r.1 <= c0);
+        let b = row.regions.partition_point(|r| r.0 < c1);
         for list in &mut lists[a..b] {
             list.push(k);
         }
@@ -284,17 +284,17 @@ fn render_row(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
     let mut scratch = Scratch::default();
     let y0 = i64::from(row.ty * t);
     let h = t.min(size.height - row.ty * t) as usize;
-    for (&(c0, c1), list) in row.runs.iter().zip(&lists) {
+    for (&(c0, c1), list) in row.regions.iter().zip(&lists) {
         let x0 = c0 * t;
         let w = ((c1 * t).min(size.width) - x0) as usize;
-        let geom = Region {
+        let region = Region {
             x0: x0.into(),
             y0,
             w,
             h,
         };
-        let out = render_region(tables, geom, list, &mut scratch);
-        // R44: write the run's pixels; nothing else in the row changes.
+        let out = render_region(tables, region, list, &mut scratch);
+        // R44: write the region's pixels; nothing else in the row changes.
         for (r, src) in out.chunks_exact(w).enumerate() {
             let at = 4 * (r * w_surface + x0 as usize);
             chunk[at..at + 4 * w].copy_from_slice(src.as_flattened());
@@ -329,8 +329,11 @@ enum Open {
     /// Isolated at some pixel: the group has the top level.
     Level,
     /// f_g = 0 at every pixel, or an enclosing group is `Dead`: nothing
-    /// inside the group can change the region (R41), so its instances are
-    /// skipped.
+    /// inside the group can change the region, so its instances are
+    /// skipped. Exact by R40's last sentence (where f_g = 0 the group and
+    /// everything in it leave the pixel unchanged), and allowed by R41's
+    /// opening (any way that gives the same bytes). A factor of 0
+    /// throughout a region of several tiles is 0 in each of its tiles.
     Dead,
 }
 
@@ -371,6 +374,12 @@ fn uniform_base(levels: &[Level]) -> usize {
 /// 0, so skipping it leaves the same bytes (R40, last sentence).
 const SKIP: u8 = u8::MAX;
 
+/// Level index `l` as stored in [`Run::level`], below [`SKIP`].
+fn level_index(l: usize) -> u8 {
+    debug_assert!(l < usize::from(SKIP), "level index {l} reaches SKIP");
+    l as u8
+}
+
 /// A run [x0, x1) of columns of one row of the region, relative to the
 /// region's left edge, whose pixels share a receiving level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -378,8 +387,16 @@ struct Run {
     x0: u32,
     x1: u32,
     /// The index of the level that receives at these pixels, or [`SKIP`].
+    /// A level index fits below [`SKIP`]: validation (R7) keeps every
+    /// chain within [`spinext_core::limits::MAX_GROUP_DEPTH`] (32) groups,
+    /// so the stack holds at most 33 levels, the root's included.
     level: u8,
 }
+
+/// Bytes compared at a time when [`Receivers::build`] extends a run: a
+/// width the compiler compares in one vector step. Not tied to the raster
+/// tile size.
+const RUN_BLOCK: usize = 16;
 
 /// Which level receives what is composited at each pixel of the region
 /// (R40 steps 2b and 2c), for a stack whose levels above the base (the
@@ -412,14 +429,14 @@ impl Receivers {
         for r in 0..h {
             self.rows.push(self.runs.len());
             let at = r * w;
-            self.row.fill(base as u8);
+            self.row.fill(level_index(base));
             // Outermost first, so an inner isolated group overwrites an
             // outer one, while a factor of 0 at any of them is final.
             for (l, level) in levels.iter().enumerate().skip(base + 1) {
                 let Some(Factor::PerPixel(f)) = &level.factor else {
                     unreachable!("levels above the base have per-pixel factors");
                 };
-                let l = l as u8;
+                let l = level_index(l);
                 // Written as selects without early exits, so that the
                 // compiler can vectorize the loop.
                 for (recv, &f) in self.row.iter_mut().zip(&f[at..at + w]) {
@@ -439,8 +456,8 @@ impl Receivers {
                 let mut x = x0 + 1;
                 // Whole blocks of the run first: comparing a block at a
                 // time is quicker than a pixel at a time over long runs.
-                while x + 16 <= w && row[x..x + 16].iter().all(|&b| b == v) {
-                    x += 16;
+                while x + RUN_BLOCK <= w && row[x..x + RUN_BLOCK].iter().all(|&b| b == v) {
+                    x += RUN_BLOCK;
                 }
                 while x < w && row[x] == v {
                     x += 1;
@@ -474,12 +491,12 @@ impl Receivers {
 
 /// R40 over the pixels of one region, for the instances `list` (those
 /// whose box meets the region, in z-order). Instances left out have
-/// coverage 0 at every pixel of the region, and R41 allows skipping them: opening a group
-/// pushes (0, 0, 0, 0), they would leave it so, and closing a group whose
-/// buffer is (0, 0, 0, 0) changes nothing. Returns the region's colours,
-/// row major.
-fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -> Vec<[u8; 4]> {
-    let n = geom.w * geom.h;
+/// coverage 0 at every pixel of the region, and R41 allows skipping
+/// them: opening a group pushes (0, 0, 0, 0), they would leave it so, and
+/// closing a group whose buffer is (0, 0, 0, 0) changes nothing. Returns
+/// the region's colours, row major.
+fn render_region(tables: &Tables, region: Region, list: &[u32], s: &mut Scratch) -> Vec<[u8; 4]> {
+    let n = region.w * region.h;
     // R40 step 1: the stack holds the background colour.
     let root = s.buffer(n, tables.frame.background.to_bytes());
     s.receivers.valid = false;
@@ -500,7 +517,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
             }
             s.open.pop();
             if kind == Open::Level {
-                close_group(tables.kernels, geom, s);
+                close_group(tables.kernels, region, s);
             }
         }
         // R40 step 2b: open the rest of C_k.
@@ -509,7 +526,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
             let kind = if matches!(s.open.last(), Some((_, Open::Dead))) {
                 Open::Dead
             } else {
-                open_group(tables, g, geom, s)
+                open_group(tables, g, region, s)
             };
             s.open.push((g, kind));
         }
@@ -523,14 +540,14 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
             raster,
             inst,
             bx.expect("listed instances have a box"),
-            geom,
+            region,
             s,
         );
     }
     // R40 step 3: close every open group, innermost first.
     while let Some((_, kind)) = s.open.pop() {
         if kind == Open::Level {
-            close_group(tables.kernels, geom, s);
+            close_group(tables.kernels, region, s);
         }
     }
     let root = s.levels.pop().expect("the stack holds the background");
@@ -541,7 +558,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
 /// R40 step 2b, R48: opens group `g` in the region. Pushes a level of
 /// (0, 0, 0, 0) when the group is isolated at some pixel and its factor
 /// is not 0 everywhere.
-fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
+fn open_group(tables: &Tables, g: u32, region: Region, s: &mut Scratch) -> Open {
     let group = &tables.groups[g as usize];
     let o = group.opacity;
     let factor = match group.clip {
@@ -562,19 +579,19 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
                 x1: b.i1.saturating_add(dx),
                 y1: b.j1 + dy,
             };
-            if !geom.meets(clip_box) {
+            if !region.meets(clip_box) {
                 return Open::Dead;
             }
             let mut f = s.spare_factors.pop().unwrap_or_default();
             f.clear();
-            f.resize(geom.w * geom.h, 0);
-            s.cov.resize(s.cov.len().max(geom.w), 0);
-            let cov = &mut s.cov[..geom.w];
-            for (r, frow) in f.chunks_exact_mut(geom.w).enumerate() {
+            f.resize(region.w * region.h, 0);
+            s.cov.resize(s.cov.len().max(region.w), 0);
+            let cov = &mut s.cov[..region.w];
+            for (r, frow) in f.chunks_exact_mut(region.w).enumerate() {
                 // R48: surface pixel (x, y) shows clip raster pixel
                 // (x − dx, y − dy).
-                let j = geom.y0 + r as i64 - dy;
-                let i0 = geom.x0 - dx;
+                let j = region.y0 + r as i64 - dy;
+                let i0 = region.x0 - dx;
                 raster.coverage_into(j as i32, i0 as i32, cov);
                 tables.kernels.group_factor_row(cov, o, frow);
             }
@@ -591,7 +608,7 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
             }
         }
     };
-    let buf = s.buffer(geom.w * geom.h, [0; 4]);
+    let buf = s.buffer(region.w * region.h, [0; 4]);
     s.receivers.valid = false;
     s.levels.push(Level {
         buf,
@@ -603,7 +620,7 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
 /// R40 step 4: pops the top level and, where its group is isolated,
 /// composites its colour scaled by f_g onto the level that receives at
 /// that pixel.
-fn close_group(kernels: Kernels, geom: Region, s: &mut Scratch) {
+fn close_group(kernels: Kernels, region: Region, s: &mut Scratch) {
     let Level { buf: t, factor } = s.levels.pop().expect("an open group has a level");
     s.receivers.valid = false;
     let factor = factor.expect("a group's level has a factor");
@@ -615,10 +632,10 @@ fn close_group(kernels: Kernels, geom: Region, s: &mut Scratch) {
             Factor::PerPixel(f) => kernels.close_row(dst, &t, f),
         }
     } else {
-        s.receivers.build(&s.levels, base, geom.w, geom.h);
-        for r in 0..geom.h {
-            let at = r * geom.w;
-            for run in s.receivers.spans(r, 0, geom.w as u32) {
+        s.receivers.build(&s.levels, base, region.w, region.h);
+        for r in 0..region.h {
+            let at = r * region.w;
+            for run in s.receivers.spans(r, 0, region.w as u32) {
                 if run.level == SKIP {
                     continue;
                 }
@@ -637,48 +654,48 @@ fn close_group(kernels: Kernels, geom: Region, s: &mut Scratch) {
     }
 }
 
-/// R37 to R39, R40 step 2c: composites instance `k`'s src at every pixel
+/// R37 to R39, R40 step 2c: composites `inst`'s src at every pixel
 /// of the region inside its box `bx` onto the level that receives there.
 fn composite_instance(
     kernels: Kernels,
     raster: &Raster,
-    k: &Instance,
+    inst: &Instance,
     bx: Box2,
-    geom: Region,
+    region: Region,
     s: &mut Scratch,
 ) {
-    let xs = bx.x0.max(geom.x0);
-    let xe = bx.x1.min(geom.x1());
-    let ys = bx.y0.max(geom.y0);
-    let ye = bx.y1.min(geom.y1());
+    let xs = bx.x0.max(region.x0);
+    let xe = bx.x1.min(region.x1());
+    let ys = bx.y0.max(region.y0);
+    let ye = bx.y1.min(region.y1());
     if xs >= xe || ys >= ye {
         return;
     }
-    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
-    let color = k.color.to_bytes();
+    let (dx, dy) = (i64::from(inst.dx), i64::from(inst.dy));
+    let color = inst.color.to_bytes();
     let len = (xe - xs) as usize;
     let base = uniform_base(&s.levels);
     let uniform = base + 1 == s.levels.len();
     if !uniform && !s.receivers.valid {
-        s.receivers.build(&s.levels, base, geom.w, geom.h);
+        s.receivers.build(&s.levels, base, region.w, region.h);
     }
     for y in ys..ye {
         s.cov.resize(s.cov.len().max(len), 0);
         let cov = &mut s.cov[..len];
         // R37: surface pixel (x, y) shows raster pixel (x − dx, y − dy).
         raster.coverage_into((y - dy) as i32, (xs - dx) as i32, cov);
-        let row = (y - geom.y0) as usize * geom.w + (xs - geom.x0) as usize;
+        let row = (y - region.y0) as usize * region.w + (xs - region.x0) as usize;
         if uniform {
             kernels.blend_row(
                 &mut s.levels[base].buf[row..row + len],
                 cov,
-                k.opacity,
+                inst.opacity,
                 color,
             );
         } else {
-            let r = (y - geom.y0) as usize;
-            let q0 = (xs - geom.x0) as u32;
-            let at = r * geom.w;
+            let r = (y - region.y0) as usize;
+            let q0 = (xs - region.x0) as u32;
+            let at = r * region.w;
             for run in s.receivers.spans(r, q0, q0 + len as u32) {
                 if run.level == SKIP {
                     continue;
@@ -687,7 +704,7 @@ fn composite_instance(
                     &mut s.levels[usize::from(run.level)].buf
                         [at + run.x0 as usize..at + run.x1 as usize],
                     &cov[(run.x0 - q0) as usize..(run.x1 - q0) as usize],
-                    k.opacity,
+                    inst.opacity,
                     color,
                 );
             }
@@ -707,7 +724,7 @@ mod tests {
     fn tiles_of(rows: &[RowWork]) -> Vec<(u32, u32)> {
         rows.iter()
             .flat_map(|r| {
-                r.runs
+                r.regions
                     .iter()
                     .flat_map(move |&(c0, c1)| (c0..c1).map(move |c| (c, r.ty)))
             })

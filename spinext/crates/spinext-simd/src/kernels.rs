@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The per-pixel kernels: integer arithmetic of SPEC sections 1, 5 and 6,
-//! each over a slice of one row within one tile. Each row kernel has a
-//! scalar form (`scalar`), the definition, and a vector form; [`Kernels`]
-//! chooses between them. The vector forms of the compositing kernels use
-//! intrinsics (`neon` on AArch64, `sse2` on x86-64); that of the coverage
-//! kernel is portable code the compiler vectorizes.
+//! each over a slice of pixels of any length: the coverage kernel over one
+//! raster tile row, the compositing kernels over spans of region rows or
+//! over whole region buffers, so the vector forms must handle any length.
+//! Each row kernel has a scalar form (`scalar`), the definition, and a
+//! vector form; [`Kernels`] chooses between them. The vector forms of the
+//! compositing kernels use intrinsics (`neon` on AArch64, `sse2` on
+//! x86-64); that of the coverage kernel is portable code the compiler
+//! vectorizes.
 
 use spinext_core::FillRule;
 
@@ -79,7 +82,10 @@ pub(crate) fn scale(t: [u8; 4], f: u8) -> [u8; 4] {
 }
 
 /// Which forms of the row kernels a renderer runs. Both give the same
-/// bytes for every input; the choice changes only speed.
+/// bytes for every input; the choice changes only speed. It exists to
+/// measure the vector forms' gain and to check them against their
+/// definitions, the scalar forms; [`crate::SimdRenderer::with_threads`],
+/// which runs the default, is the production constructor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kernels {
     /// The scalar forms, on every target: one pixel at a time.
@@ -174,7 +180,7 @@ fn coverage_row_blocked(
     rule: FillRule,
     out: &mut [u8],
 ) -> i64 {
-    assert!(cover.len() == area.len() && area.len() == out.len());
+    debug_assert!(cover.len() == area.len() && area.len() == out.len());
     let mut left = carry;
     let mut block = [0i32; COVERAGE_BLOCK];
     let blocks = cover
@@ -209,6 +215,7 @@ fn coverage_row_blocked(
     }
     left
 }
+
 #[cfg(test)]
 mod vector_tests;
 
@@ -216,6 +223,9 @@ mod vector_tests;
 mod tests {
     use super::*;
 
+    /// R4's examples, and div255(v) within ½ of v / 255 for every v.
+    ///
+    /// Mutation checked: div255 as (v + 128) >> 8 fails this test.
     #[test]
     fn r4_div255() {
         assert_eq!(div255(16384), 64);
@@ -227,6 +237,10 @@ mod tests {
         }
     }
 
+    /// R32's and R33's examples.
+    ///
+    /// Mutation checked: `coverage()` without the rounding term (+ 1024)
+    /// fails this test.
     #[test]
     fn r32_r33_examples() {
         for rule in [FillRule::NonZero, FillRule::EvenOdd] {
@@ -243,6 +257,10 @@ mod tests {
     /// Example 9.2, row 1, from its raster value: covers and areas at
     /// columns 0..6 with no carry, split across two slices to show the
     /// carry passing between them.
+    ///
+    /// Mutation checked: the scalar `coverage_row` returning the carry it
+    /// was given in place of the carry past its last column fails this
+    /// test.
     #[test]
     fn r31_coverage_row_example_9_2() {
         let cover = [-26, 0, 7, 12, 7, 0];
@@ -291,6 +309,10 @@ mod tests {
         assert_eq!(dst, [[9, 8, 7, 10]]);
     }
 
+    /// R48's factors from clip coverages and opacities.
+    ///
+    /// Mutation checked: the scalar `group_factor_row` ignoring `o`
+    /// (taking 255) fails this test.
     #[test]
     fn r48_group_factor_row() {
         let mut f = [0u8; 4];

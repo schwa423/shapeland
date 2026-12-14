@@ -4,8 +4,10 @@
 //! The vector forms of the row kernels against the scalar forms: equal
 //! bytes for every length from 0 to 67, at starts throughout a buffer so
 //! that unaligned starts and every split between vector body and scalar
-//! tail occur, for every pair of byte inputs where a kernel takes two,
-//! and for seeded random inputs rich in 0, 1, 254 and 255.
+//! tail occur, for every pair of byte inputs of `group_factor_row`
+//! (c, o), `blend_row` (cov, o) and `close_row_uniform` (byte, f), and
+//! for seeded random inputs rich in 0, 1, 254 and 255 (`close_row`'s
+//! (t, f) pairs only so).
 
 use spinext_core::FillRule;
 use spinext_testkit::rng::Rng;
@@ -15,8 +17,8 @@ use super::{Kernels, scalar};
 /// Every length a test covers: 0 to 67, more than four 16-pixel steps.
 const LENGTHS: std::ops::RangeInclusive<usize> = 0..=67;
 
-/// Starts into a buffer: aligned and not, at every residue modulo 4 and
-/// 16.
+/// Starts into a buffer: aligned and not, at every residue modulo 4, and
+/// some modulo 16.
 const OFFSETS: [usize; 6] = [0, 1, 2, 3, 7, 13];
 
 /// The byte values most likely to expose an edge case.
@@ -37,6 +39,10 @@ fn pixel(rng: &mut Rng) -> [u8; 4] {
 
 /// R48 on every (c, o) pair: 256 clip coverages in one row, for each o,
 /// at every offset; then every length at every offset on random bytes.
+///
+/// Mutation checked: the NEON `group_factor_row` ignoring `o` (taking
+/// 255) fails this test. The SSE2 form is checked by the same test on
+/// x86-64 (CI).
 #[test]
 fn group_factor_row_vector_equals_scalar() {
     let all: Vec<u8> = (0..=255).collect();
@@ -88,6 +94,10 @@ impl Rows {
 /// R38, R39: every length at every offset, 20 random cases each, with
 /// random opacity and colour; then every (cov, o) pair with colours
 /// that are and are not premultiplied.
+///
+/// Mutation checked: the NEON `blend_row` starting its scalar tail one
+/// pixel late fails this test. The SSE2 form is checked by the same test
+/// on x86-64 (CI).
 #[test]
 fn blend_row_vector_equals_scalar() {
     let mut rng = Rng::new(0x51D_3302);
@@ -127,6 +137,10 @@ fn blend_row_vector_equals_scalar() {
 
 /// R40 step 4 with a factor per pixel: every length at every offset, 20
 /// random cases each; factors 0 and 255 occur often.
+///
+/// Mutation checked: the NEON `close_row` without the f = 255 select
+/// (compositing where the group is passed through) fails this test.
+/// The SSE2 form is checked by the same test on x86-64 (CI).
 #[test]
 fn close_row_vector_equals_scalar() {
     let mut rng = Rng::new(0x51D_3303);
@@ -148,6 +162,10 @@ fn close_row_vector_equals_scalar() {
 /// R40 step 4 with a uniform factor: every (byte, f) pair for 0 < f <
 /// 255, with each channel of t and of dst taking every byte value; then
 /// every length at every offset on random inputs.
+///
+/// Mutation checked: the NEON `close_row_uniform` starting its scalar
+/// tail one pixel late fails this test. The SSE2 form is checked by the
+/// same test on x86-64 (CI).
 #[test]
 fn close_row_uniform_vector_equals_scalar() {
     for f in 1..=254u8 {
@@ -195,8 +213,10 @@ const COVER_MAX: i64 = 1 << 25;
 const AREA_MAX: i64 = 2016 << 20;
 
 /// A raster row for [`coverage_row_vector_equals_scalar`]: random covers
-/// of every scale, and areas chosen so that V lands near 0, ±2048,
-/// ±4096, ±6144 or a multiple of 4096 far out, or random.
+/// of every scale, and areas chosen so that V lands near a multiple of
+/// 1024 up to ±6144 (the odd ones are where the rounding of R32 and R33
+/// turns, the even ones where the fill rules clamp or fold), near a
+/// multiple of 4096 far out, or at random.
 fn coverage_case(rng: &mut Rng, carry: i64, len: usize) -> (Vec<i32>, Vec<i32>) {
     let mut left = carry;
     let mut cover = Vec::with_capacity(len);
@@ -211,7 +231,7 @@ fn coverage_case(rng: &mut Rng, carry: i64, len: usize) -> (Vec<i32>, Vec<i32>) 
         left += c;
         let target = match rng.below(5) {
             0 => rng.range(-3, 3),
-            1 => 2048 * rng.range(-3, 3) + rng.range(-3, 3),
+            1 => 1024 * rng.range(-6, 6) + rng.range(-3, 3),
             2 => 4096 * rng.range(-(1 << 19), 1 << 19) + rng.range(-3, 3),
             3 => rng.range(-(1 << 32) + 1, (1 << 32) - 1),
             _ => 64 * left - rng.range(-AREA_MAX, AREA_MAX),
@@ -233,6 +253,12 @@ fn coverage_case(rng: &mut Rng, carry: i64, len: usize) -> (Vec<i32>, Vec<i32>) 
 /// carries of both signs from 0 to the largest within R7, covers up to
 /// 2^25 and areas up to 2016·2^20 in magnitude, and values near the
 /// points where the fill rules turn.
+///
+/// Mutation checked: the EvenOdd fold in `coverage_row_blocked()` taking
+/// `& 4096` in place of `& 4095` fails this test.
+///
+/// Mutation checked: either rule's rounding term in
+/// `coverage_row_blocked()` as 1023 in place of 1024 fails this test.
 #[test]
 fn coverage_row_vector_equals_scalar() {
     let mut rng = Rng::new(0x51D_3305);
@@ -249,6 +275,9 @@ fn coverage_row_vector_equals_scalar() {
                 for _ in 0..20 {
                     let carry = carries(&mut rng);
                     let (cover, area) = coverage_case(&mut rng, carry, off + len);
+                    // The carry into the slice, so that its V values are the
+                    // ones `coverage_case` targeted.
+                    let carry = carry + cover[..off].iter().map(|&c| i64::from(c)).sum::<i64>();
                     let (cover, area) = (&cover[off..], &area[off..]);
                     let mut want = vec![9u8; off + len + 5];
                     let mut got = want.clone();
@@ -277,6 +306,10 @@ fn coverage_row_vector_equals_scalar() {
 /// where a clipped window meets a region, a uniform factor where the
 /// faded window, unclipped, does. The vector and scalar kernels give the
 /// same frame, at 1 and 8 threads and every tile size.
+///
+/// Mutation checked: the NEON `blend_row` starting its scalar tail one
+/// pixel late fails this test. The SSE2 form is checked by the same test
+/// on x86-64 (CI).
 #[test]
 fn renderer_gives_the_same_frame_with_vector_and_scalar_kernels() {
     use std::collections::BTreeMap;

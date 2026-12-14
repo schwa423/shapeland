@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! `simd`'s thread count: the constructors, repeated renders at many
-//! threads, surfaces with fewer tile rows than threads, and a validation
-//! error at many threads (R7, R46).
+//! threads, surfaces with fewer tile rows than threads, a validation
+//! error at many threads (R7, R46), and a renderer that is `Send` and
+//! renders on a thread other than the one that built its rasters.
 
 mod common;
 
@@ -11,9 +12,11 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic;
 
-use spinext_core::{Color, Error, Instance, Rect, Renderer, Target, TileSize};
+use spinext_core::{
+    Color, Error, Instance, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
+};
 use spinext_cpu::CpuRenderer;
-use spinext_simd::SimdRenderer;
+use spinext_simd::{Kernels, SimdRenderer};
 use spinext_testkit::compare::compare_exact;
 use spinext_testkit::generate::{self, Options};
 use spinext_testkit::goldens::pinned_multiapp_config;
@@ -42,16 +45,43 @@ fn threads_is_the_count_asked_for() {
     assert_eq!(SimdRenderer::default().threads(), offered);
 }
 
+/// `kernels()` is the forms asked for, and `with_threads` runs the
+/// default forms.
+///
+/// Mutation checked: `kernels()` returning `Kernels::Vector`
+/// unconditionally fails this test.
+#[test]
+fn kernels_is_the_forms_asked_for() {
+    assert_eq!(
+        SimdRenderer::with_threads_and_kernels(2, Kernels::Scalar).kernels(),
+        Kernels::Scalar
+    );
+    assert_eq!(
+        SimdRenderer::with_threads_and_kernels(2, Kernels::Vector).kernels(),
+        Kernels::Vector
+    );
+    assert_eq!(SimdRenderer::with_threads(2).kernels(), Kernels::default());
+}
+
+/// The text of a panic's payload.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .expect("a text panic message")
+}
+
 /// `with_threads(0)` panics, and the message names the argument, `n`.
+/// `with_threads_and_kernels(0, _)` panics too, naming itself.
+///
+/// Mutation checked: deleting the assert in `with_threads_and_kernels()`
+/// fails this test.
 #[test]
 fn with_threads_zero_panics_naming_the_argument() {
     let payload = panic::catch_unwind(|| SimdRenderer::with_threads(0))
         .expect_err("with_threads(0) must panic");
-    let message = payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-        .expect("a text panic message");
+    let message = panic_message(&*payload);
     let words: Vec<&str> = message
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .collect();
@@ -59,13 +89,19 @@ fn with_threads_zero_panics_naming_the_argument() {
         words.contains(&"n"),
         "the panic message does not name `n`: {message:?}"
     );
+
+    let payload =
+        panic::catch_unwind(|| SimdRenderer::with_threads_and_kernels(0, Kernels::Scalar))
+            .expect_err("with_threads_and_kernels(0, _) must panic");
+    let message = panic_message(&*payload);
+    assert!(
+        message.contains("with_threads_and_kernels: n must be at least 1"),
+        "the panic message does not name the function and `n`: {message:?}"
+    );
 }
 
 /// Every fill of `scene` rasterized on `r`.
-fn rasterize_all(
-    r: &mut dyn Renderer,
-    scene: &SceneDesc,
-) -> BTreeMap<FillId, spinext_core::RasterId> {
+fn rasterize_all(r: &mut dyn Renderer, scene: &SceneDesc) -> BTreeMap<FillId, RasterId> {
     scene
         .fills
         .iter()
@@ -119,12 +155,9 @@ fn repeated_renders_at_8_threads_are_identical() {
 #[test]
 fn fewer_tile_rows_than_threads() {
     let mut cases = Vec::new();
-    for (k, size) in [
-        spinext_core::SurfaceSize::new(45, 3),
-        spinext_core::SurfaceSize::new(33, 13),
-    ]
-    .into_iter()
-    .enumerate()
+    for (k, size) in [SurfaceSize::new(45, 3), SurfaceSize::new(33, 13)]
+        .into_iter()
+        .enumerate()
     {
         for clips in [false, true] {
             let seed = 0x51D_1000 + 2 * k as u64 + u64::from(clips);
@@ -148,7 +181,7 @@ fn fewer_tile_rows_than_threads() {
 fn validation_error_at_8_threads_is_returned() {
     let scene = generate::scene_with(
         0x51D_2000,
-        spinext_core::SurfaceSize::new(61, 50),
+        SurfaceSize::new(61, 50),
         Options { clips: true },
     );
     let mut r = SimdRenderer::with_threads(8);
@@ -206,4 +239,52 @@ fn validation_error_at_8_threads_is_returned() {
         let cmp = compare_exact(&got, &expected);
         assert!(cmp.equal(), "T{} after the error: {cmp}", tile.pixels());
     }
+}
+
+/// `SimdRenderer` is `Send`, so a compositor can render on a thread of
+/// its own.
+///
+/// Mutation checked: adding a field
+/// `_not_send: PhantomData<Rc<()>>` to `SimdRenderer` makes this file fail
+/// to compile.
+#[test]
+fn renderer_is_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<SimdRenderer>();
+}
+
+/// The multi-app glyph scene with rounded windows, its fills rasterized
+/// at 4 threads on the test thread, then the renderer moved to another
+/// thread and the whole frame rendered there at tile size 16: the bytes
+/// equal `cpu`'s.
+#[test]
+fn renderer_used_from_another_thread() {
+    let mut app = MultiApp::new(pinned_multiapp_config(Granularity::Glyph))
+        .expect("synthetic glyphs need no font");
+    app.set_window_radius(Some(WINDOW_RADIUS));
+    let (scene, _) = app.scene();
+    let background = Color::new(1, 2, 3, 4);
+
+    let mut r = SimdRenderer::with_threads(4);
+    let rasters = rasterize_all(&mut r, &scene);
+    let mut frame = scene.to_frame(&rasters).expect("every fill rasterized");
+    frame.damage = vec![Rect::of_surface(frame.size)];
+    let got = std::thread::spawn(move || {
+        let mut target = Target::filled(frame.size, background);
+        r.render(&frame, TileSize::T16, &mut target)
+            .expect("the frame renders");
+        target
+    })
+    .join()
+    .expect("the rendering thread does not panic");
+
+    let mut cpu = CpuRenderer::new();
+    let cpu_rasters = rasterize_all(&mut cpu, &scene);
+    let mut cpu_frame = scene.to_frame(&cpu_rasters).expect("every fill rasterized");
+    cpu_frame.damage = vec![Rect::of_surface(cpu_frame.size)];
+    let mut expected = Target::filled(cpu_frame.size, background);
+    cpu.render(&cpu_frame, TileSize::T16, &mut expected)
+        .expect("cpu renders");
+    let cmp = compare_exact(&got, &expected);
+    assert!(cmp.equal(), "rendered on another thread: {cmp}");
 }

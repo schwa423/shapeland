@@ -54,8 +54,8 @@ use std::process::Command;
 use std::time::Instant;
 
 use spinext_core::{
-    Color, FillRule, Frame, Path, PathCommand, PreparedFill, RasterId, Rect, Renderer, SurfaceSize,
-    Target, TileSize,
+    Color, Fill, FillRule, Frame, Path, PathCommand, Point as CorePoint, PreparedFill, RasterId,
+    Rect, Renderer, SurfaceSize, Target, TileSize,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_simd::{Kernels, SimdRenderer};
@@ -133,8 +133,8 @@ struct Scene {
     partial: bool,
 }
 
-/// The partial damages: a window-sized rectangle, a quarter of the
-/// surface, and a 32 × 32 rectangle. Neither is aligned to a tile, so both
+/// Two partial damages: a window-sized rectangle (a quarter of the
+/// surface) and a 32 × 32 rectangle. Neither is aligned to a tile, so both
 /// grow at every tile size.
 fn partial_damages(size: SurfaceSize) -> [(&'static str, Rect); 2] {
     let (w, h) = (size.width as i32, size.height as i32);
@@ -431,7 +431,7 @@ fn cutting_clip(desc: &SceneDesc, k: usize) -> Option<Rect> {
 /// `path` as a kurbo path, in path units.
 fn bez_path(path: &Path) -> BezPath {
     let mut out = BezPath::new();
-    let p = |q: &spinext_core::Point| kurbo::Point::new(q.x, q.y);
+    let p = |q: &CorePoint| kurbo::Point::new(q.x, q.y);
     for cmd in &path.commands {
         match cmd {
             PathCommand::MoveTo(a) => out.move_to(p(a)),
@@ -445,7 +445,7 @@ fn bez_path(path: &Path) -> BezPath {
 }
 
 /// A fill's transform followed by the offset (dx, dy).
-fn affine(fill: &spinext_core::Fill, dx: i32, dy: i32) -> Affine {
+fn affine(fill: &Fill, dx: i32, dy: i32) -> Affine {
     let m = fill.transform;
     // kurbo's coefficients [a, b, c, d, e, f] map (x, y) to
     // (a·x + c·y + e, b·x + d·y + f).
@@ -699,7 +699,7 @@ struct Args {
 }
 
 fn args() -> Args {
-    let usage = "usage: timing OUT.tsv [--png DIR] [--runs N]";
+    let usage = "usage: simd-timing OUT.tsv [--png DIR] [--runs N]";
     let mut out = None;
     let mut png = None;
     let mut runs = DEFAULT_RUNS;
