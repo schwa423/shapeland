@@ -16,13 +16,14 @@
 //
 // The table has one row of 256 counts per block: entry `block * 256 +
 // digit`. Every loop runs a number of times fixed before it starts: 256,
-// a block's key count, SCAN_CHUNK, or a chunk count (and in the ranking
-// scatter a round count, a SIMD-group count or a digit width). The setup
-// kernel has no loop.
+// a block's key count, a scan chunk's row count (at most SCAN_MAX_ROWS),
+// or a chunk count (and in the ranking scatter a round count, a
+// SIMD-group count or a digit width). The setup kernel has no loop.
 //
-// `src/metal.rs` prepends `#define SCAN_CHUNK <rows>u` to this source,
-// and for the ranking scatter's staged write-out `#define RANK_STAGE_KEYS
-// <block size>u` and `#define RANK_STAGE_ROUNDS <rounds>u`.
+// `src/metal.rs` prepends `#define SCAN_MIN_ROWS <rows>u` and `#define
+// SCAN_MAX_ROWS <rows>u` to this source, and for the ranking scatter's
+// staged write-out `#define RANK_STAGE_KEYS <block size>u` and `#define
+// RANK_STAGE_ROUNDS <rounds>u`.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -36,7 +37,8 @@ struct Sizes {
     uint count;      // keys sorted, at most 2^28
     uint block_size; // keys per block
     uint blocks;     // ceil(count / block_size)
-    uint chunks;     // ceil(blocks / SCAN_CHUNK)
+    uint chunks;     // ceil(blocks / rows)
+    uint rows;       // table rows per scan chunk, scan_rows(blocks)
 };
 
 // One pass's digit, which does not depend on the count. Matches
@@ -54,18 +56,30 @@ struct SetupParams {
     uint group_width; // threads per threadgroup of the later dispatches
 };
 
-// The control buffer `sort_setup` writes, in 32-bit words: the `Sizes`,
-// then three `MTLDispatchThreadgroupsIndirectArguments` (three
+// The control buffer `sort_setup` writes, in 32-bit words: the `Sizes`
+// (5 words), then three `MTLDispatchThreadgroupsIndirectArguments` (three
 // threadgroup counts each): one thread per block, one thread per table
 // column of each scan chunk, and one threadgroup per block. Matches the
 // `CONTROL_*` constants in `src/metal.rs`.
-#define CONTROL_BLOCK_GROUPS 4u
-#define CONTROL_CHUNK_GROUPS 7u
-#define CONTROL_BLOCK_THREADGROUPS 10u
+#define CONTROL_BLOCK_GROUPS 5u
+#define CONTROL_CHUNK_GROUPS 8u
+#define CONTROL_BLOCK_THREADGROUPS 11u
 
 // ceil(n / d) for d > 0, without forming n + d - 1, which can overflow.
 static uint div_ceil(uint n, uint d) {
     return n / d + (n % d != 0 ? 1u : 0u);
+}
+
+// The scan's table rows per chunk for `blocks` blocks: the smallest power
+// of two, at least SCAN_MIN_ROWS, whose square is at least `blocks`, so
+// that one thread's walk down a chunk's rows and `sort_scan_chunks`'
+// walk over the chunks are both at most that long. Matches `scan_rows`
+// in `src/metal.rs`. At most 2^28 blocks give at most 2^14 rows and at
+// most 2^14 chunks; the result is clamped to SCAN_MAX_ROWS.
+static uint scan_rows(uint blocks) {
+    // ceil(log2(blocks)), 0 for 0 or 1 block.
+    uint bits = blocks > 1u ? 32u - clz(blocks - 1u) : 0u;
+    return min(max(1u << ((bits + 1u) / 2u), SCAN_MIN_ROWS), SCAN_MAX_ROWS);
 }
 
 // Setup, one thread: reads the count, clamps it to the caller's maximum,
@@ -80,15 +94,17 @@ kernel void sort_setup(device const uint *count [[buffer(0)]],
     }
     uint n = min(count[0], p.max_count);
     uint blocks = div_ceil(n, p.block_size);
-    uint chunks = div_ceil(blocks, SCAN_CHUNK);
+    uint rows = scan_rows(blocks);
+    uint chunks = div_ceil(blocks, rows);
     control[0] = n;
     control[1] = p.block_size;
     control[2] = blocks;
     control[3] = chunks;
+    control[4] = rows;
     control[CONTROL_BLOCK_GROUPS] = max(1u, div_ceil(blocks, p.group_width));
     control[CONTROL_BLOCK_GROUPS + 1] = 1;
     control[CONTROL_BLOCK_GROUPS + 2] = 1;
-    // chunks <= 2^20, so chunks * RADIX <= 2^28.
+    // chunks <= rows <= SCAN_MAX_ROWS (2^14), so chunks * RADIX <= 2^22.
     control[CONTROL_CHUNK_GROUPS] = max(1u, div_ceil(chunks * RADIX, p.group_width));
     control[CONTROL_CHUNK_GROUPS + 1] = 1;
     control[CONTROL_CHUNK_GROUPS + 2] = 1;
@@ -182,7 +198,8 @@ kernel void sort_count_grouped(device const ulong *keys [[buffer(0)]],
 }
 
 // Scan, dispatch 1 of 4: thread `chunk * 256 + d` sums column `d` over
-// the chunk's rows into `chunk_totals`.
+// the chunk's rows (`p.rows` rows, at most SCAN_MAX_ROWS, fewer in the
+// last chunk) into `chunk_totals`.
 kernel void sort_scan_reduce(device const uint *table [[buffer(0)]],
                              device uint *chunk_totals [[buffer(1)]],
                              constant Sizes &p [[buffer(2)]],
@@ -192,8 +209,9 @@ kernel void sort_scan_reduce(device const uint *table [[buffer(0)]],
     if (chunk >= p.chunks) {
         return;
     }
-    uint first = chunk * SCAN_CHUNK;
-    uint rows = min(SCAN_CHUNK, p.blocks - first);
+    uint chunk_rows = min(p.rows, SCAN_MAX_ROWS);
+    uint first = chunk * chunk_rows;
+    uint rows = min(chunk_rows, p.blocks - first);
     uint sum = 0;
     for (uint r = 0; r < rows; ++r) {
         sum += table[ulong(first + r) * RADIX + d];
@@ -249,8 +267,9 @@ kernel void sort_scan_down(device uint *table [[buffer(0)]],
     if (chunk >= p.chunks) {
         return;
     }
-    uint first = chunk * SCAN_CHUNK;
-    uint rows = min(SCAN_CHUNK, p.blocks - first);
+    uint chunk_rows = min(p.rows, SCAN_MAX_ROWS);
+    uint first = chunk * chunk_rows;
+    uint rows = min(chunk_rows, p.blocks - first);
     uint running = digit_starts[d] + chunk_totals[ulong(chunk) * RADIX + d];
     for (uint r = 0; r < rows; ++r) {
         ulong i = ulong(first + r) * RADIX + d;

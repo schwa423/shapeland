@@ -82,9 +82,27 @@ pub type CommandQueue = ProtocolObject<dyn MTLCommandQueue>;
 type Encoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 type Pipeline = ProtocolObject<dyn MTLComputePipelineState>;
 
-/// Table rows summed by one thread of the scan's first and last
-/// dispatches.
-pub const SCAN_CHUNK: usize = 256;
+/// The fewest table rows per scan chunk.
+pub const SCAN_MIN_ROWS: usize = 16;
+
+/// The most table rows per scan chunk, which the scan kernels enforce:
+/// the square root of [`crate::MAX_COUNT`] blocks of one key.
+pub const SCAN_MAX_ROWS: usize = 1 << 14;
+
+/// Table rows per scan chunk for `blocks` blocks, which one thread of the
+/// scan's first and last dispatches walks: the smallest power of two, at
+/// least [`SCAN_MIN_ROWS`], whose square is at least `blocks`, clamped to
+/// [`SCAN_MAX_ROWS`]. For at most `SCAN_MAX_ROWS²` blocks the chunk count
+/// `ceil(blocks / rows)`, which one thread of the second dispatch walks,
+/// is at most the row count. Matches `scan_rows` in `src/sort.metal`.
+pub fn scan_rows(blocks: usize) -> usize {
+    let bits = if blocks > 1 {
+        usize::BITS - (blocks - 1).leading_zeros()
+    } else {
+        0
+    };
+    (1usize << bits.div_ceil(2)).clamp(SCAN_MIN_ROWS, SCAN_MAX_ROWS)
+}
 
 /// The most threads per threadgroup the sorter dispatches.
 const THREADGROUP_WIDTH: usize = 256;
@@ -142,26 +160,26 @@ const MAX_PASSES: usize = 8;
 pub const DEFAULT_REREADS: u32 = 16;
 
 /// The words of the control buffer the setup kernel writes for an
-/// indirect sort: the clamped count, the block size, the block count and
-/// the scan's chunk count (words 0 to 3, the kernels' `Sizes`), then the
-/// threadgroup counts of the dispatches of one thread per block (words 4
-/// to 6), of one thread per scan chunk column (words 7 to 9) and of one
-/// threadgroup per block (words 10 to 12), each laid out as
-/// `MTLDispatchThreadgroupsIndirectArguments`.
-pub const CONTROL_WORDS: usize = 13;
+/// indirect sort: the clamped count, the block size, the block count,
+/// the scan's chunk count and its rows per chunk (words 0 to 4, the
+/// kernels' `Sizes`), then the threadgroup counts of the dispatches of
+/// one thread per block (words 5 to 7), of one thread per scan chunk
+/// column (words 8 to 10) and of one threadgroup per block (words 11 to
+/// 13), each laid out as `MTLDispatchThreadgroupsIndirectArguments`.
+pub const CONTROL_WORDS: usize = 14;
 
 /// The first word of the indirect arguments for a dispatch of one thread
 /// per block (count and scatter).
-pub const CONTROL_BLOCK_GROUPS: usize = 4;
+pub const CONTROL_BLOCK_GROUPS: usize = 5;
 
 /// The first word of the indirect arguments for a dispatch of one thread
 /// per table column of each scan chunk (the scan's first and last
 /// dispatches).
-pub const CONTROL_CHUNK_GROUPS: usize = 7;
+pub const CONTROL_CHUNK_GROUPS: usize = 8;
 
 /// The first word of the indirect arguments for a dispatch of one
 /// threadgroup per block (the ranking scatter).
-pub const CONTROL_BLOCK_THREADGROUPS: usize = 10;
+pub const CONTROL_BLOCK_THREADGROUPS: usize = 11;
 
 /// Who ranks a block's keys in the scatter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -324,7 +342,7 @@ impl Default for LookBackOptions {
 }
 
 /// The sizes that follow from a count; matches `Sizes` in
-/// `src/sort.metal`. The scan reads only `blocks` and `chunks`.
+/// `src/sort.metal`. The scan reads only `blocks`, `chunks` and `rows`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct Sizes {
@@ -332,6 +350,21 @@ struct Sizes {
     block_size: u32,
     blocks: u32,
     chunks: u32,
+    rows: u32,
+}
+
+impl Sizes {
+    /// The sizes of `count` keys in `blocks` blocks of `block_size`.
+    fn new(count: usize, block_size: usize, blocks: usize) -> Self {
+        let rows = scan_rows(blocks);
+        Self {
+            count: to_u32(count),
+            block_size: to_u32(block_size),
+            blocks: to_u32(blocks),
+            chunks: to_u32(blocks.div_ceil(rows)),
+            rows: to_u32(rows),
+        }
+    }
 }
 
 /// One pass's digit; matches `DigitParams` in `src/sort.metal`.
@@ -600,7 +633,8 @@ fn kernel_source(
     block_size: usize,
     ranked: WriteOut,
 ) -> String {
-    let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
+    let mut source =
+        format!("#define SCAN_MIN_ROWS {SCAN_MIN_ROWS}u\n#define SCAN_MAX_ROWS {SCAN_MAX_ROWS}u\n");
     if ranked == WriteOut::Staged {
         let rounds = block_size.div_ceil(rank_threads(block_size));
         source.push_str(&format!(
@@ -924,7 +958,10 @@ impl MetalSorter {
             }
         }
         let max_blocks = block_count(maximum, block_size);
-        let max_chunks = max_blocks.div_ceil(SCAN_CHUNK);
+        // `scan_rows` grows with the block count and the chunk count is at
+        // most the row count, so no count below the maximum has more
+        // chunks than this.
+        let max_chunks = scan_rows(max_blocks).min(max_blocks.div_ceil(SCAN_MIN_ROWS));
         let lookback = match (lookback, lb_pipelines) {
             (Some(options), Some(lb)) => {
                 check_simd(&lb.scatter, rank_width)?;
@@ -1243,7 +1280,8 @@ impl MetalSorter {
     /// `count_offset` of `count_buffer`, clamps it to `max_count`, and
     /// writes the first [`CONTROL_WORDS`] words of `control`: the clamped
     /// count `n`, the block size, the block count `ceil(n / block size)`,
-    /// the chunk count `ceil(blocks / SCAN_CHUNK)`, then
+    /// the chunk count `ceil(blocks / rows)` and the rows per chunk
+    /// `rows = scan_rows(blocks)` ([`scan_rows`]), then
     /// `max(1, ceil(blocks / group width)), 1, 1`,
     /// `max(1, ceil(chunks * 256 / group width)), 1, 1` and
     /// `max(1, blocks), 1, 1`, with the group width of
@@ -1314,13 +1352,8 @@ impl MetalSorter {
             self.max_blocks
         );
         assert!(words_in(table) >= blocks * RADIX, "table too short");
-        let sizes = Sizes {
-            // The scan reads only the block and chunk counts.
-            count: 0,
-            block_size: to_u32(self.block_size),
-            blocks: to_u32(blocks),
-            chunks: to_u32(blocks.div_ceil(SCAN_CHUNK)),
-        };
+        // The scan reads only the block count and the chunk sizes.
+        let sizes = Sizes::new(0, self.block_size, blocks);
         let encoder = self.encoder(command_buffer);
         if blocks > 0 {
             self.scan(&encoder, table, SizesFrom::Cpu(sizes));
@@ -1730,13 +1763,7 @@ impl MetalSorter {
             "count {count} above {}",
             self.maximum
         );
-        let blocks = block_count(count, self.block_size);
-        Sizes {
-            count: to_u32(count),
-            block_size: to_u32(self.block_size),
-            blocks: to_u32(blocks),
-            chunks: to_u32(blocks.div_ceil(SCAN_CHUNK)),
-        }
+        Sizes::new(count, self.block_size, block_count(count, self.block_size))
     }
 
     /// [`sizes`](Self::sizes), after checking that `src` holds `count`
@@ -2367,8 +2394,43 @@ impl SorterUnderTest for SuiteSorter {
 #[cfg(test)]
 mod tests {
     use super::{
-        LOOKBACK_SOURCE, LookBackOptions, PostOrder, SHADER_SOURCE, WriteOut, kernel_source,
+        LOOKBACK_SOURCE, LookBackOptions, PostOrder, SCAN_MAX_ROWS, SCAN_MIN_ROWS, SHADER_SOURCE,
+        WriteOut, kernel_source, scan_rows,
     };
+
+    /// `scan_rows` at every block count up to 2^16 and around every power
+    /// of two up to `MAX_COUNT` (2^28) blocks: a power of two within
+    /// `SCAN_MIN_ROWS..=SCAN_MAX_ROWS`, its square at least the block
+    /// count, half of it too small unless at the minimum, never smaller
+    /// for more blocks, and the chunk count at most the row count.
+    #[test]
+    fn scan_rows_bounds() {
+        let mut counts: Vec<usize> = (0..=1 << 16).collect();
+        for b in 16..=28 {
+            let p = 1usize << b;
+            counts.extend([p - 1, p, p + 1]);
+        }
+        counts.retain(|&n| n <= crate::MAX_COUNT);
+        counts.sort_unstable();
+        let mut last = 0;
+        for blocks in counts {
+            let rows = scan_rows(blocks);
+            assert!(rows.is_power_of_two(), "{blocks}: {rows}");
+            assert!(
+                (SCAN_MIN_ROWS..=SCAN_MAX_ROWS).contains(&rows),
+                "{blocks}: {rows}"
+            );
+            assert!(rows * rows >= blocks, "{blocks}: {rows}");
+            assert!(
+                rows == SCAN_MIN_ROWS || (rows / 2) * (rows / 2) < blocks,
+                "{blocks}: {rows}"
+            );
+            assert!(rows >= last, "{blocks}: {rows} after {last}");
+            assert!(blocks.div_ceil(rows) <= rows, "{blocks}: {rows}");
+            last = rows;
+        }
+        assert_eq!(scan_rows(crate::MAX_COUNT), SCAN_MAX_ROWS);
+    }
 
     /// The define lines of `source`, which must end with the shader
     /// sources: `src/sort.metal`, then `src/lookback.metal` for a
@@ -2398,7 +2460,7 @@ mod tests {
     /// whenever `faults` is `None` fails this test.
     #[test]
     fn kernel_source_define_lines() {
-        let head = "#define SCAN_CHUNK 256u\n";
+        let head = "#define SCAN_MIN_ROWS 16u\n#define SCAN_MAX_ROWS 16384u\n";
         assert_eq!(
             defines(&kernel_source(None, 7, WriteOut::Direct), false),
             head

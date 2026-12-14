@@ -78,8 +78,12 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   `sort` checks its arguments, encodes the whole sort into a command
   buffer the caller supplies, and returns the buffer that will hold the
   result; the caller commits. Each pass is a count, a scan of four
-  dispatches (column sums per chunk of 256 table rows, a prefix over
-  chunks, a prefix over digits, the positions), and a scatter. One GPU
+  dispatches (column sums per chunk of table rows, a prefix over
+  chunks, a prefix over digits, the positions), and a scatter. The rows
+  per chunk are chosen from the block count: the smallest power of two,
+  at least 16, whose square is at least the block count (`scan_rows`),
+  so that a thread's walk down a chunk and the walk over the chunks are
+  each at most that long; the kernels enforce a maximum of 2^14 rows. One GPU
   thread owns one block and processes its keys in order; every loop has
   a bound fixed before it starts, and nothing is read or written at or
   after the count.
@@ -88,8 +92,8 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   never on the CPU, clamped to the caller's maximum count, which `A`
   and `B` must hold. Its first dispatch is a one-thread setup kernel
   that reads and clamps the count and writes a control buffer of
-  thirteen words: the count, block size, block count and scan chunk
-  count, then the threadgroup counts of the dispatches over blocks, over
+  fourteen words: the count, block size, block count, scan chunk
+  count and rows per chunk, then the threadgroup counts of the dispatches over blocks, over
   the scan's chunk columns, and of one threadgroup per block (the
   ranking scatter's). The later dispatches are the same kernels the
   direct form runs; they read their sizes from the control buffer and

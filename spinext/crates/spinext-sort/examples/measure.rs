@@ -7,7 +7,8 @@
 //!
 //! ```text
 //! measure run [--out FILE] [--min-log2 N] [--max-log2 N] [--repeats N]
-//!             [--rereads N] [--path NAME]
+//!             [--rereads N] [--path NAME | --select NAME:BLOCKS ...]
+//!             [--log2s N,...] [--cases LO:DISTRIBUTION,...]
 //! measure table FILE
 //! measure compare FIRST SECOND
 //! measure counters
@@ -71,6 +72,11 @@
 //! twin, the scatter per pass at the largest size, and the look-back
 //! counters; Tables 1 to 13 print the same rows as before.
 //!
+//! `--select NAME:BLOCK,...` (repeatable) measures only the named paths
+//! at the given block sizes, and no bounds; with it, `--log2s N,...`
+//! limits the sizes and `--cases LO:DISTRIBUTION,...` the (lo,
+//! distribution) pairs.
+//!
 //! `table` prints every table of `spinext/reports/sort.md` from a data
 //! file, the side-by-side tables of the two scatters when the file holds
 //! both, and the three-path tables when it holds the look-back path. `compare` prints, for each measurement, whether the median
@@ -97,8 +103,8 @@ mod macos {
     use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
         Buffer, CommandQueue, DEFAULT_REREADS, Device, LookBackOptions,
-        MTLCreateSystemDefaultDevice, MetalSorter, Ranking, commit_and_wait, gpu_seconds,
-        read_shared, shared_buffer, write_shared,
+        MTLCreateSystemDefaultDevice, MetalSorter, Ranking, SCAN_MIN_ROWS, commit_and_wait,
+        gpu_seconds, read_shared, scan_rows, shared_buffer, write_shared,
     };
     use spinext_sort::metal::{Count, PostOrder, WriteOut};
     use spinext_sort::model::block_count;
@@ -299,7 +305,8 @@ mod macos {
             _ => {
                 eprintln!(
                     "usage: measure run [--out FILE] [--min-log2 N] [--max-log2 N] [--repeats N] \
-                     [--rereads N] [--path NAME]\n       \
+                     [--rereads N] [--path NAME | --select NAME:BLOCKS ...] [--log2s N,...] \
+                     [--cases LO:DISTRIBUTION,...]\n       \
                      measure table FILE\n       measure compare FIRST SECOND\n       \
                      measure counters"
                 );
@@ -366,7 +373,8 @@ mod macos {
                     let n = 1usize << log2;
                     let blocks = block_count(n, block);
                     let table = 4 * blocks * RADIX;
-                    let chunk_totals = 4 * blocks.div_ceil(256) * RADIX;
+                    let chunks = scan_rows(blocks).min(blocks.div_ceil(SCAN_MIN_ROWS));
+                    let chunk_totals = 4 * chunks * RADIX;
                     // A, B and the timestamps, then for the look-back path
                     // its two status arrays, histograms, tickets, counters
                     // and control, and the one-word stand-ins for the
@@ -428,6 +436,109 @@ mod macos {
         out
     }
 
+    /// Rows chosen on the command line (`--select`, `--log2s`,
+    /// `--cases`): paths at given block sizes, at given sizes and given
+    /// (lo, distribution) pairs, with no bounds.
+    #[derive(Default)]
+    struct Selection {
+        /// Each path with its block sizes, in the order given.
+        rows: Vec<(Path, Vec<usize>)>,
+        /// Sizes as powers of two; empty for every size from the minimum
+        /// to the maximum.
+        log2s: Vec<u32>,
+        /// (lo, distribution) pairs; empty for every pair.
+        cases: Vec<(u32, Distribution)>,
+    }
+
+    impl Selection {
+        /// `NAME:BLOCK,BLOCK...`: a path and some of its block sizes.
+        fn add_rows(&mut self, value: &str) {
+            let (name, blocks) = value.split_once(':').expect("NAME:BLOCKS");
+            let path = path_named(name);
+            let blocks: Vec<usize> = blocks
+                .split(',')
+                .map(|b| b.parse().expect("a block size"))
+                .collect();
+            for b in &blocks {
+                assert!(path.blocks.contains(b), "{name} is not measured at {b}");
+            }
+            self.rows.push((path, blocks));
+        }
+
+        /// `N,N...`: sizes as powers of two.
+        fn add_sizes(&mut self, value: &str) {
+            self.log2s.extend(
+                value
+                    .split(',')
+                    .map(|l| l.parse::<u32>().expect("a number")),
+            );
+        }
+
+        /// `LO:DISTRIBUTION,...`: (lo, distribution) pairs.
+        fn add_cases(&mut self, value: &str) {
+            for case in value.split(',') {
+                let (lo, name) = case.split_once(':').expect("LO:DISTRIBUTION");
+                let lo: u32 = lo.parse().expect("a number");
+                assert!(LOS.contains(&lo), "lo {lo} is not measured");
+                let distribution = DISTRIBUTIONS
+                    .into_iter()
+                    .find(|d| d.name() == name)
+                    .expect("a distribution");
+                self.cases.push((lo, distribution));
+            }
+        }
+
+        fn describe(&self) -> String {
+            let rows: Vec<String> = self
+                .rows
+                .iter()
+                .map(|(p, b)| format!("{} at {b:?}", p.name))
+                .collect();
+            format!(
+                "{}; log2 sizes {:?}; cases {:?}",
+                rows.join(", "),
+                self.log2s,
+                self.cases
+                    .iter()
+                    .map(|(lo, d)| format!("lo {lo} {}", d.name()))
+                    .collect::<Vec<_>>()
+            )
+        }
+
+        fn configs(&self, min_log2: u32, max_log2: u32, rereads: u32) -> Vec<Config> {
+            let log2s = if self.log2s.is_empty() {
+                (min_log2..=max_log2).collect()
+            } else {
+                self.log2s.clone()
+            };
+            let cases = if self.cases.is_empty() {
+                LOS.into_iter()
+                    .flat_map(|lo| DISTRIBUTIONS.map(|d| (lo, d)))
+                    .collect()
+            } else {
+                self.cases.clone()
+            };
+            let mut out = Vec::new();
+            for log2 in log2s {
+                for (path, blocks) in &self.rows {
+                    for &block in blocks {
+                        for &(lo, distribution) in &cases {
+                            out.push(Config::Sort {
+                                log2,
+                                lo,
+                                distribution,
+                                block,
+                                path: *path,
+                                rereads,
+                            });
+                        }
+                    }
+                }
+            }
+            out
+        }
+    }
+
     fn shell(program: &str, args: &[&str]) -> String {
         Command::new(program)
             .args(args)
@@ -471,6 +582,7 @@ mod macos {
         let mut repeats = DEFAULT_REPEATS;
         let mut rereads = DEFAULT_REREADS;
         let mut path = None;
+        let mut selection = Selection::default();
         let mut i = 0;
         while i < args.len() {
             let value = args.get(i + 1).expect("a value after each option");
@@ -481,6 +593,9 @@ mod macos {
                 "--repeats" => repeats = value.parse().expect("a number"),
                 "--rereads" => rereads = value.parse().expect("a number"),
                 "--path" => path = Some(path_named(value)),
+                "--select" => selection.add_rows(value),
+                "--log2s" => selection.add_sizes(value),
+                "--cases" => selection.add_cases(value),
                 other => panic!("unknown option {other}"),
             }
             i += 2;
@@ -488,6 +603,17 @@ mod macos {
         assert!(
             min_log2 >= MIN_LOG2 && max_log2 <= MAX_LOG2,
             "design/004's sizes are 2^{MIN_LOG2} to 2^{MAX_LOG2}"
+        );
+        assert!(
+            selection
+                .log2s
+                .iter()
+                .all(|l| (MIN_LOG2..=MAX_LOG2).contains(l)),
+            "design/004's sizes are 2^{MIN_LOG2} to 2^{MAX_LOG2}"
+        );
+        assert!(
+            selection.rows.is_empty() || path.is_none(),
+            "--select and --path together"
         );
         assert!(repeats >= 1);
         let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
@@ -542,9 +668,15 @@ mod macos {
             "paths",
             path.map_or("all".to_owned(), |p| p.name.to_owned()),
         );
+        let configs = if selection.rows.is_empty() {
+            configs(min_log2, max_log2, rereads, path)
+        } else {
+            note("selection", selection.describe());
+            selection.configs(min_log2, max_log2, rereads)
+        };
 
         let mut rows = String::new();
-        for config in configs(min_log2, max_log2, rereads, path) {
+        for config in configs {
             let bytes = config.gpu_bytes();
             let args = config.args();
             if bytes > limit {

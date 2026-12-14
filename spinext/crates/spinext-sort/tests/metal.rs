@@ -223,6 +223,11 @@ fn sort_indirect_over_several_threadgroups_with_a_partial_last() {
 }
 
 #[test]
+fn sort_indirect_and_direct_with_scan_chunks_from_the_count() {
+    run_in_child("chunk_rows_from_count", KERNEL);
+}
+
+#[test]
 fn bound_kernels_match_cpu() {
     run_in_child("bounds", KERNEL);
 }
@@ -821,8 +826,8 @@ mod gpu {
     use spinext_sort::metal::{
         Buffer, CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS,
         CONTROL_WORDS, CommandQueue, Count, CreateError, DEFAULT_REREADS, Device, LookBackOptions,
-        MTLCreateSystemDefaultDevice, MetalSorter, PostOrder, Ranking, SCAN_CHUNK, SuiteSorter,
-        WriteOut, commit_and_wait, read_shared, shared_buffer,
+        MTLCreateSystemDefaultDevice, MetalSorter, PostOrder, Ranking, SuiteSorter, WriteOut,
+        commit_and_wait, read_shared, scan_rows, shared_buffer,
     };
     use spinext_sort::model::{self, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
@@ -1019,6 +1024,7 @@ mod gpu {
             "count_buffer_unchanged" => count_buffer_unchanged(&gpu),
             "count_from_earlier_dispatch" => count_from_earlier_dispatch(&gpu),
             "indirect_partial_group" => indirect_partial_group(&gpu, ONE),
+            "chunk_rows_from_count" => chunk_rows_from_count(&gpu, ONE),
             "bounds" => bounds_case(&gpu),
             "suite_block_7" => suite_case(&gpu, 7, ONE),
             "suite_block_1024" => suite_case(&gpu, 1024, ONE),
@@ -1467,12 +1473,14 @@ mod gpu {
     fn expected_control(read: u32, max_count: usize, block_size: usize, width: usize) -> Vec<u32> {
         let n = (read as usize).min(max_count);
         let blocks = n.div_ceil(block_size);
-        let chunks = blocks.div_ceil(SCAN_CHUNK);
+        let rows = scan_rows(blocks);
+        let chunks = blocks.div_ceil(rows);
         let mut words = vec![0u32; CONTROL_WORDS];
         words[0] = n as u32;
         words[1] = block_size as u32;
         words[2] = blocks as u32;
         words[3] = chunks as u32;
+        words[4] = rows as u32;
         for (first, threads) in [
             (CONTROL_BLOCK_GROUPS, blocks),
             (CONTROL_CHUNK_GROUPS, chunks * RADIX),
@@ -1787,6 +1795,80 @@ mod gpu {
                     panic!("{what}: {e}");
                 }
                 check_indirect_result(&what, &keys, lo, result, &a_buffer, &b_buffer);
+            });
+        }
+    }
+
+    /// Indirect and direct sorts on one sorter whose maximum gives the
+    /// scan more rows per chunk than the counts sorted: the indirect
+    /// form's setup kernel chooses the rows from the count it reads, the
+    /// direct form from the count on the CPU. Blocks of one key, so that
+    /// the counts span several row sizes; one count leaves a last chunk
+    /// of one row, and one read is above the maximum.
+    fn chunk_rows_from_count(gpu: &Gpu, path: Path) {
+        let block_size = 1;
+        let max_count = 3000;
+        let sorter = path.sorter(&gpu.device, block_size, max_count);
+        let max_rows = scan_rows(max_count);
+        for (read, lo) in [(100, 28), (300, 0), (2049, 28), (3000, 8), (3001, 28)] {
+            let count = (read as usize).min(max_count);
+            let rows = scan_rows(count);
+            assert!(
+                count != 2049 || count.div_ceil(rows) * rows == count + rows - 1,
+                "2049 blocks leave a last chunk of one row"
+            );
+            assert!(
+                count >= 2049 || rows < max_rows,
+                "{count} blocks give {rows} rows, the maximum {max_rows}"
+            );
+            autoreleasepool(|_| {
+                let what = format!("read {read}, lo {lo}, {rows} rows per chunk");
+                let seed = 0x726f_7773 ^ ((read as u64) << 8) ^ lo as u64;
+                let keys = indirect_keys(max_count, read, lo, seed);
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let count_buffer = shared_buffer(&gpu.device, &count_words(read));
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = sorter
+                    .sort_indirect(
+                        &command_buffer,
+                        &a_buffer,
+                        &b_buffer,
+                        &count_buffer,
+                        COUNT_WORD * 4,
+                        max_count,
+                        lo,
+                    )
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}, indirect: {e}");
+                }
+                check_indirect_result(
+                    &format!("{what}, indirect"),
+                    &keys,
+                    lo,
+                    result,
+                    &a_buffer,
+                    &b_buffer,
+                );
+
+                let a_buffer = shared_buffer(&gpu.device, &keys.a);
+                let b_buffer = shared_buffer(&gpu.device, &keys.b);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = sorter
+                    .sort(&command_buffer, &a_buffer, &b_buffer, count, lo)
+                    .expect("a sort");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}, direct: {e}");
+                }
+                check_indirect_result(
+                    &format!("{what}, direct"),
+                    &keys,
+                    lo,
+                    result,
+                    &a_buffer,
+                    &b_buffer,
+                );
             });
         }
     }
