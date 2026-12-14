@@ -83,8 +83,8 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   per chunk are chosen from the block count: the smallest power of two,
   at least 16, whose square is at least the block count (`scan_rows`),
   so that a thread's walk down a chunk and the walk over the chunks are
-  each at most that long; the kernels enforce a maximum of 2^14 rows. One GPU
-  thread owns one block and processes its keys in order; every loop has
+  each at most that long; the kernels enforce a maximum of 2^14 rows.
+  One GPU thread owns one block and processes its keys in order; every loop has
   a bound fixed before it starts, and nothing is read or written at or
   after the count.
   `sort_indirect` takes the count from a GPU buffer instead: a `u32` at
@@ -93,9 +93,9 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
   and `B` must hold. Its first dispatch is a one-thread setup kernel
   that reads and clamps the count and writes a control buffer of
   fourteen words: the count, block size, block count, scan chunk
-  count and rows per chunk, then the threadgroup counts of the dispatches over blocks, over
-  the scan's chunk columns, and of one threadgroup per block (the
-  ranking scatter's). The later dispatches are the same kernels the
+  count and rows per chunk, then the threadgroup counts of the
+  dispatches over blocks, over the scan's chunk columns, and of one
+  threadgroup per block (the ranking scatter's). The later dispatches are the same kernels the
   direct form runs; they read their sizes from the control buffer and
   are dispatched with `dispatchThreadgroupsWithIndirectBuffer`, at least
   one threadgroup each, with threads past the work returning at once.
@@ -374,6 +374,12 @@ variant adds re-reads, words still unposted after `R` re-reads, words
 whose first read found them unposted, and `delays`, the block-passes in
 which a fault's busy loop ran (counter word 10), which the
 delayed-blocks tests check is one per delayed block and pass.
+The counters other than the test variant's are updated in the measured
+kernel too, and their cost is not within noise: a scratch build without
+them sorted 2^20 to 2^24 keys in 0.77 to 0.80 of the time at blocks of
+256 and in 1.09 to 1.26 of it at blocks of 2048 (rank then post), and
+in 0.89 to 0.91 and 0.96 to 1.02 (count, post, rank staged). They are
+kept; `spinext/reports/sort.md` ("After the review") has the figures.
 
 **Test-only switches.** `LookBackOptions::faults` gives one word of
 flags per block index: withhold every post, a bounded busy loop
@@ -518,11 +524,20 @@ arrays (8 KB), which are dead once ranking ends, so the kernel needs
 bytes of group totals. Reported by the compiled pipelines on the M1 Max
 (`MetalSorter::scatter_threadgroup_memory`), without validation: the
 ranking scatter 11,296 bytes for blocks of up to 1024 keys and 19,488 at
-2048; the look-back scatter 11,360 and 19,552 (rank then post) and 12,384
-and 20,576 (count, post, rank). A threadgroup has 32,768, so the largest
-staged block is about 3700 keys (3708 ranking, 3700 look-back rank then
-post, 3572 count, post, rank); `model::MAX_STAGED_BLOCK` (4096) is refused
-before compiling, and anything between that does not fit is refused with
+2048; the look-back scatter 11,360 and 19,552 in both orders that stage.
+In count, post, rank the block's own digit counts (`early`, 1 KB) and
+the first positions share memory: `early` is last read by the post,
+before the ranking, and the first positions are first written after it.
+Without the sharing that kernel took 12,384 and 20,576 bytes, and at
+blocks of 2048 it was 25% to 44% slower than its unstaged twin; with it,
+the same size as rank then post, it sorts 2^20 to 2^24 keys at blocks of
+2048 in 0.76 to 0.78 of the time it took, and at blocks of 1024 (12,384
+to 11,360 bytes) in 1.01 to 1.09 of it (`spinext/reports/sort.md`,
+"After the review"). So the size of threadgroup memory governs speed
+here well below the bound on what compiles, and not in one direction.
+A threadgroup has 32,768, so the largest staged block is about 3700
+keys (3708 ranking, 3700 look-back); `model::MAX_STAGED_BLOCK` (4096) is
+refused before compiling, and anything between that does not fit is refused with
 `CreateError::Unsupported` when the pipeline is made or its size is
 checked against the device's `maxThreadgroupMemoryLength`.
 

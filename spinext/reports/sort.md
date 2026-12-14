@@ -402,7 +402,7 @@ Findings, all at 2²⁴ keys:
 - The sort moves bytes at 0.115 to 0.203 of the copy bound (the first
   version: 0.033 to 0.072) and at 0.419 to 0.744 of the 256-stream
   scatter bound (0.121 to 0.263).
-- It exceeds the blocked-copy bound in four of the eight rows. That
+- It exceeds the blocked-copy bound in three of the eight rows. That
   bound copies with one thread per block, which is the first version's
   layout and not this one's, so it no longer bounds this path.
 - The scatter stage's share of the three stages falls from 70% to 87%
@@ -535,7 +535,16 @@ medians and no more:
 - At 2¹⁶ to 2²⁰ keys with blocks of 1024 the look-back path's median
   is 2.7 to 7.1 times shorter than the ranking path's. It issues one
   dispatch a pass after three at the start, where the other two paths
-  issue three a pass.
+  issue six a pass: a count, four for the scan, and a scatter. Which
+  stage takes the ranking path's time here was measured, the dispatch
+  count's share was not: with each stage of each pass in its own
+  command buffer (this file, lo 28, Spinel-like keys, blocks of 1024,
+  medians summed over the passes) the count, scan and scatter take
+  2.12, 0.409 and 0.125 ms at 2¹⁶, 3.43, 1.05 and 0.178 ms at 2¹⁸,
+  and 3.69, 0.876 and 0.486 ms at 2²⁰, so the count is 73% to 80% of
+  the three. With the threadgroup count of the third step the scan is
+  the largest stage: 0.558 of 0.789 ms at 2¹⁶ (lo 0, uniform keys,
+  blocks of 1024, `sort-data/sort7-run2.tsv.gz`).
 
 **Reads of another threadgroup's words.** With the re-read done by
 `atomic_load_explicit` (with or without `coherent(device)` on the
@@ -862,8 +871,8 @@ the measurement program prints is `sort-data/sort7-run2-tables.md`
 a threadgroup that counts digits into threadgroup atomics and writes
 the block's row after a barrier. It uses no atomics on device memory.
 Against `sort_count`, where one thread walks a block, the count stage
-is 6.4 to 9.1 times faster at 2^24 keys (30.4 ms to 4.48 ms at blocks
-of 256, uniform keys, lo 0) and 9 to 61 times faster at 2^16 to 2^20.
+is 6.3 to 9.1 times faster at 2^24 keys (30.4 ms to 4.48 ms at blocks
+of 256, uniform keys, lo 0) and 8 to 62 times faster at 2^16 to 2^20.
 The count's share of the ranking path's three stages falls from 44% to
 69% to 8% to 22%, and the whole sort is 1.6 to 2.5 times faster at
 2^24.
@@ -880,7 +889,9 @@ in today's order (lo 0 uniform, then lo 28 Spinel-like):
 | 4096 | 0.38 / 0.27 | 4.9 / 5.3 | 40 / 22 |
 | 8192 | 1.26 / 0.90 | 9.0 / 7.1 | 93 / 43 |
 
-Blocks of 2048 are the fastest at 2^24. Fallbacks are not monotone in
+Blocks of 2048 are the fastest at 2^24 in three of the four
+configurations; for lo 28 Spinel-like keys blocks of 8192 are faster
+(13.1 ms against 16.3). Fallbacks are not monotone in
 the block size; why they are near zero at 2048 and rise again above it
 was not established (the per-thread arrays may spill at 16 and 32
 rounds; the compiler's output was not inspected). No repeat produced a
@@ -1138,8 +1149,10 @@ first run started at load 43 and is not used). Medians, M1 Max.
 | 2^23 | 0.311 | 1.23 | 1.07 | 1.06 |
 | 2^24 | 0.698 | 2.54 | 2.53 | 2.56 |
 
-Up to 2^22 keys the staged pattern costs about half of what 256
-interleaved streams cost. At 2^23 it costs 0.86 of it and at 2^24 the
+Up to 2^22 keys the staged pattern costs 0.42 to 0.74 of what 256
+interleaved streams cost, falling from 0.74 at 2^16 to 0.42 to 0.53
+from 2^19 to 2^22 (medians of `scatter_staged` over `scatter_streams`
+at each size in the data file, blocks of 1024 and 2048). At 2^23 it costs 0.86 of it and at 2^24 the
 same. So at the largest size the order in which a block's keys are
 written is not what the write costs; the estimate of 0.5 to 1.5 ms a
 pass in the Gridwise note does not hold there.
@@ -1160,9 +1173,18 @@ keys, then lo 28 with Spinel-like keys; milliseconds):
 | 2^24 | look-back, rank then post | 1024 | 47.4 | 44.1 | 24.6 | 23.3 |
 | 2^24 | look-back, count, post, rank | 2048 | 32.3 | 40.4 | 16.9 | 23.6 |
 
-- Staging is not a general gain. For look-back it is within a few
-  percent either way at 2^24 and 4% to 21% slower at 2^16 to 2^20,
-  where the ranges are wide.
+- Staging is not a general gain. For look-back it depends on the
+  block size (staged over direct medians in the data file, all four
+  configurations, both orders). From 2^20 keys up: at blocks of 256
+  staging is 2% to 7% faster; at 1024 it is 2% to 40% faster (3% to 9%
+  from 2^21 up, apart from 22% and 33% for rank then post at lo 28 at
+  2^22); at 2048 rank then post ranges from 12% faster to 11% slower,
+  and count, post, rank is 25% to 43% slower. At 2048 the staged
+  scatters use 19,552 (rank then post) and 20,576 bytes (count, post,
+  rank) of threadgroup memory; the section after this one measures
+  that effect. Below 2^20 the ratios swing from 64% faster to 67%
+  slower between neighbouring sizes and configurations, where the
+  ranges are wide, and support no statement.
 - It helps one case a great deal: the ranking scatter with the
   threadgroup count at blocks of 1024, on uniform keys at 2^24 (44.6
   to 27.2 ms, the fastest time measured for that input; look-back at
@@ -1203,3 +1225,184 @@ Not established or not tested:
   inside `#ifdef`s.
 - Why count, post, rank slows down when staged, and anything on an
   idle machine or another GPU.
+
+## After the review: the scan and the staged kernel's memory
+
+Step sort-f3 made two changes that alter timings and measured a third
+without keeping it. All figures are medians of 15 timed sorts in one
+command buffer (the "whole sort"), in milliseconds, on the machine
+above, with validation off; "lo 0 uniform" is uniform keys sorted on all
+64 bits, "lo 28 Spinel-like" Spinel-like keys sorted on the top 36. The
+*first version* is `one_thread`, the *ranking path* `threadgroup` (the
+ranking scatter with the one-thread count) and the *threadgroup-count
+path* `threadgroup_count` (the ranking scatter with the count by the
+threadgroup). The data files are in `sort-data/` under the names below,
+each stored compressed (`.tsv.gz`); the scripts that made the tables are
+in `sort-data/sort-f3-scripts/` and the tables in
+`sort-data/sort-f3-tables.md`. `measure run --select` chooses the rows
+the files hold.
+
+**How the runs were chosen.** The GPU's speed drifted during this step.
+Run back to back without pauses, the same configuration's median varied
+by up to 3.6 times between runs a few minutes apart
+(`sort-f3-discarded/`); with
+a pause of 90 to 120 seconds before each run, repeated runs agree within
+1% to 2% in most rows. Within a long run the last rows, the look-back
+rows at 2²⁴ keys, were still up to 3.4 times as slow as in short runs
+of those rows alone. So:
+
+- `sort-f3-baseline.tsv`, the run before any change (load average 2.3),
+  is not used for before figures: its look-back rows at 2²⁴ have ranges
+  up to +135%.
+- The before and after figures come from runs of the program built at
+  the commit before this step (`before`) and at this step's code
+  (`after`), alternated with pauses. The `before` program is an
+  export of commit `0541e15` with this step's measurement program, so
+  its files record no commit; the `after` program was built at commit
+  `d9d4b71` (the comment its files list as uncommitted was added after
+  the build). The runs: `sort-f3-before1.tsv`,
+  `sort-f3-after1.tsv`, `sort-f3-before2.tsv`, `sort-f3-after2.tsv`
+  (every row, load average 1.5 to 2.8), and for the look-back rows at
+  2²² and 2²⁴ the short runs `sort-f3-lookback-before1.tsv` to
+  `sort-f3-lookback-after2.tsv` (load average 1.1 to 2.6).
+- The tables use the first pair. The second agrees with it except where
+  a run was disturbed: the machine went to sleep before `after2`, whose
+  2¹⁶ rows are up to 3.0 times slower than `after1`'s; `before2`'s 2²⁴
+  rows are up to 2.8 times slower than `before1`'s; `after1`'s staged
+  look-back rows at 2²⁴ are up to 1.4 times slower than `after2`'s, and
+  are not used. From 2¹⁸ to 2²², `after1` and `after2` differ by at most
+  14% in any row. In the look-back runs the two pairs agree within 2% in
+  every row.
+
+**The scan's rows per chunk (D2).** The scan of the three paths above
+sums the table, one row of 256 counts per block, in *chunks* of rows:
+one thread walks a chunk's rows for one digit, and one thread per digit
+then walks the chunks. The chunk had 256 rows whatever the block count.
+It now has the smallest power of two, at least 16, whose square is at
+least the block count, so that both walks are at most that long (at
+most 2¹⁴ rows, which the kernels enforce). The indirect form's setup
+kernel computes it from the count it reads.
+
+| keys | path | block | lo 0 uniform before | after | lo 28 Spinel-like before | after |
+|---|---|---|---|---|---|---|
+| 2¹⁶ | first version | 256 | 5.34 | 3.87 | 3.21 | 2.33 |
+| 2¹⁶ | first version | 1024 | 7.35 | 7.05 | 3.96 | 3.78 |
+| 2¹⁶ | ranking | 256 | 3.42 | 1.97 | 2.11 | 1.18 |
+| 2¹⁶ | ranking | 1024 | 3.76 | 3.36 | 1.92 | 2.39 |
+| 2¹⁶ | threadgroup count | 256 | 1.95 | 0.410 | 1.20 | 0.248 |
+| 2¹⁶ | threadgroup count | 1024 | 0.746 | 0.386 | 0.469 | 0.238 |
+| 2¹⁸ | first version | 256 | 5.22 | 4.28 | 3.16 | 2.55 |
+| 2¹⁸ | first version | 1024 | 15.2 | 13.8 | 9.13 | 8.33 |
+| 2¹⁸ | ranking | 256 | 3.30 | 2.40 | 2.01 | 1.47 |
+| 2¹⁸ | ranking | 1024 | 7.67 | 6.21 | 4.71 | 3.79 |
+| 2¹⁸ | threadgroup count | 256 | 1.92 | 0.871 | 1.19 | 0.539 |
+| 2¹⁸ | threadgroup count | 1024 | 2.12 | 0.642 | 1.52 | 0.404 |
+| 2²⁰ | first version | 256 | 8.72 | 8.11 | 4.98 | 4.65 |
+| 2²⁰ | first version | 1024 | 16.2 | 15.2 | 9.49 | 8.81 |
+| 2²⁰ | ranking | 256 | 5.18 | 4.50 | 3.11 | 2.74 |
+| 2²⁰ | ranking | 1024 | 8.38 | 7.47 | 5.02 | 4.40 |
+| 2²⁰ | threadgroup count | 256 | 2.59 | 1.99 | 1.59 | 1.22 |
+| 2²⁰ | threadgroup count | 1024 | 2.32 | 1.38 | 1.42 | 0.833 |
+| 2²² | first version | 1024 | 51.9 | 53.6 | 17.5 | 17.1 |
+| 2²² | threadgroup count | 1024 | 5.03 | 4.42 | 3.04 | 2.65 |
+| 2²⁴ | first version | 256 | 238 | 238 | 72.3 | 72.4 |
+| 2²⁴ | first version | 1024 | 253 | 246 | 80.2 | 77.1 |
+| 2²⁴ | ranking | 256 | 69.1 | 69.1 | 31.2 | 31.1 |
+| 2²⁴ | ranking | 1024 | 73.0 | 73.7 | 25.7 | 25.7 |
+| 2²⁴ | threadgroup count | 256 | 43.0 | 43.0 | 15.5 | 15.5 |
+| 2²⁴ | threadgroup count | 1024 | 44.6 | 44.4 | 10.2 | 10.0 |
+
+- The whole sort is faster at every size from 2¹⁶ to 2²⁰ in every
+  configuration measured but one, by up to 4.8 times (the
+  threadgroup-count path at blocks of 256, 2¹⁶). The exception, the
+  ranking path at blocks of 1024 at 2¹⁶ on lo 28 Spinel-like keys
+  (1.92 to 2.39), is 1.72 in `after2`; its range in `after1` is
+  -30/+15%.
+- With each stage in its own command buffer, the threadgroup-count
+  path's scan, summed over the passes, falls from 0.564 to 0.243 ms at
+  2¹⁶ and from 1.78 to 0.296 ms at 2¹⁸ (lo 0 uniform, blocks of 1024),
+  and its share of the three stages from 71% and 81% to 52% and 42%.
+- At 2²² the threadgroup-count path at blocks of 1024 is 12% and 13%
+  faster. Every other row at 2²² and 2²⁴ in the data files changes by
+  4% or less, and two are slower in both after runs against both before
+  runs: the first version
+  at blocks of 1024, 2²², lo 0 uniform (51.9 to 53.6, 3%; its scan
+  stage falls from 1.30 to 0.74 ms but its scatter stage, which this
+  change does not touch, rises from 39.9 to 42.2 ms; why was not
+  established) and the ranking path at blocks of 1024, 2²⁴, lo 0
+  uniform (73.0 to 73.7, 1%).
+- The paths compare differently at small sizes now. At blocks of 1024
+  the threadgroup-count path sorts 2¹⁸ keys in 0.642 and 0.404 ms and
+  2²⁰ in 1.38 and 0.833, against 0.772 and 0.481, and 1.93 and 1.18 for
+  look-back at blocks of 2048 in the same runs; at 2¹⁶ it is 3% and 8%
+  faster (0.386 and 0.238 against 0.398 and 0.260); at 2²² it takes
+  4.42 and 2.65 against 6.91 and 4.21. At 2²⁴ look-back at 2048 stays
+  faster on lo 0 uniform keys (32.6 against 44.4) and slower on lo 28
+  Spinel-like keys (16.3 against 10.0).
+
+**The staged count, post, rank kernel's memory (D3).** In the
+look-back order count, post, rank (`lookback_post_first_staged`), the
+block's own digit counts and the staged write-out's first positions
+now share 1 KB of threadgroup memory: the counts are last read when the
+block posts, before it ranks, and the first positions are first written
+after the ranking. The compiled scatter's threadgroup memory falls from
+20,576 to 19,552 bytes at blocks of 2048 and from 12,384 to 11,360 at
+1024, the sizes of the rank-then-post staged scatter (the child notes of
+`sort-f3-before1.tsv` and `sort-f3-after1.tsv`).
+
+| keys | block | lo 0 uniform before | after | lo 28 Spinel-like before | after |
+|---|---|---|---|---|---|
+| 2¹⁶ | 2048 | 0.438 | 0.441 | 0.275 | 0.283 |
+| 2¹⁸ | 2048 | 0.832 | 0.845 | 0.529 | 0.536 |
+| 2²⁰ | 2048 | 2.83 | 2.21 | 1.76 | 1.38 |
+| 2²² | 2048 | 9.83 | 7.53 | 6.10 | 4.69 |
+| 2²⁴ | 2048 | 40.4 | 31.6 | 23.6 | 18.0 |
+| 2²⁰ | 1024 | 2.46 | 2.48 | 1.54 | 1.55 |
+| 2²² | 1024 | 9.01 | 9.17 | 5.61 | 5.73 |
+| 2²⁴ | 1024 | 39.3 | 43.0 | 21.7 | 22.7 |
+
+(2²² and 2²⁴ from the look-back runs, the rest from the first pair.)
+
+- At blocks of 2048 the sort of 2²⁰ to 2²⁴ keys takes 0.76 to 0.78 of
+  the time it took. Against the same order unstaged
+  (`lookback_post_first`: 2.01 and 1.23 at 2²⁰, 7.09 and 4.35 at 2²²,
+  32.3 and 16.9 at 2²⁴) it is now 2% faster to 12% slower, where it was
+  25% to 44% slower in the before runs.
+- At blocks of 1024 the same sharing made it slower: 1% at 2²⁰, 2% at
+  2²², and 9% and 5% at 2²⁴. Less threadgroup memory was faster at one
+  block size and slower at the other, so what governs the speed is not
+  a single size threshold; what does was not established.
+- At blocks of 2048, at 2¹⁶ and 2¹⁸, the differences are 1% to 3%.
+
+**The look-back kernel's diagnostic counters (D5).** The measured
+look-back scatter adds its counters (blocks visited, fallbacks started
+and completed, mismatches, insertions, words found posted) to device
+memory once per block-pass. A scratch build with those adds removed
+(not kept) was run against the kernel as it is, alternately, four
+times each, with a pause before each run (`sort-f3-counters-with1.tsv`
+to `-with4.tsv`, `sort-f3-counters-without1.tsv` to `-without4.tsv`;
+load average 2.2 to 4.9). The four ratios of each row agree within 2%,
+except at blocks of 2048 in rank then post, where they spread by up to
+7%. Time without the counters over time with them (for each row the
+median of its four ratios; the range over 2²⁰, 2²² and 2²⁴ keys and
+both configurations):
+
+| path | block | without / with |
+|---|---|---|
+| look-back, rank then post | 256 | 0.77 to 0.80 |
+| look-back, rank then post | 2048 | 1.09 to 1.26 |
+| look-back, count, post, rank, staged | 256 | 0.89 to 0.91 |
+| look-back, count, post, rank, staged | 2048 | 0.96 to 1.02 |
+
+- The difference is outside the noise, and of both signs: removing the
+  adds makes the sort a fifth faster at blocks of 256, where there are
+  eight times as many block-passes, and 9% to 26% slower at blocks of
+  2048 in rank then post. Why removing work makes that kernel slower
+  was not established.
+- The counters were kept in the measured kernel, unchanged, so every
+  figure in this report is of the kernel with them.
+
+Not established: why the GPU slowed during long or back-to-back runs
+(no thermal warning was recorded); the cause of the 3% at 2²² for the
+first version; why threadgroup memory size moves speed in opposite
+directions at blocks of 1024 and 2048; and anything on another GPU.

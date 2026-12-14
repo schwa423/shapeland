@@ -824,6 +824,15 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     }
 #endif
 
+    // The diagnostic counters, outside LB_TEST as well: one add per
+    // nonzero counter per block-pass, all blocks adding to the same words.
+    // They cost time, and not in one direction. Built without these adds,
+    // the fallback adds and the tallies above, the default order's sort
+    // of 2^20 to 2^24 keys took 0.77 to 0.80 of the time at blocks of 256
+    // and 1.09 to 1.26 at blocks of 2048; count, post, rank staged took
+    // 0.89 to 0.91 at 256 and 0.96 to 1.02 at 2048
+    // (`spinext/reports/sort.md`, "After the review"). The measured kernel
+    // keeps them.
     if (tid == 0) {
         if (visits != 0) {
             atomic_fetch_add_explicit(&counters[LB_VISITS], visits, memory_order_relaxed);
