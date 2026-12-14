@@ -70,6 +70,12 @@ const S: i32 = SUBPIXELS_PER_PIXEL;
 /// - R47 item 10 on generated clipped sequences ([`clipped_sequences`]),
 ///   with clips added, removed, moved by whole pixels and given new
 ///   rasters: incremental equals fresh, as check 11 tests it (R44, R46).
+/// - P5 with far clip offsets ([`p5_far_cases`]): whole-pixel rectangular
+///   clips moved vertically by at least 16 pixels, down from a raster
+///   near the top and up from one lower down, so that the clip lies in
+///   tile rows its raster's bounds do not reach at every tile size, with
+///   the group's instances covering those rows inside and outside the
+///   clip: compared as P5 is, at group opacities 255 and 128.
 ///
 /// Both sides of the P5 and P6 comparisons are rendered by the renderer
 /// under test, onto the same seeded previous target, with whole-surface
@@ -91,6 +97,7 @@ pub fn check_clipped_frames(prepare: PrepareFn, r: &mut dyn Renderer) -> Report 
     seam_cases(&mut rec, r);
     clip_coverage_cases(&mut rec, r);
     clip_rule_cases(&mut rec, r);
+    p5_far_cases(&mut rec, r);
     rec.finish()
 }
 
@@ -486,6 +493,139 @@ fn p5_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
         }
     }
     release_all(rec, r, "P5", "P5 frames", &ids);
+}
+
+// ------------------------------------------------- P5, far clip offsets
+
+/// The fills of the far-offset P5 frames, on a 20 × 64 surface: a
+/// rectangle over the surface, a triangle with slanted edges spanning its
+/// height, a rectangle with half-pixel edges, and two clip rasters, each
+/// a whole-pixel rectangle in its own grid: [2, 14) × [1, 9) near the
+/// top and [2, 14) × [50, 60) lower down.
+fn p5_far_fills() -> Vec<PreparedFill> {
+    vec![
+        rects(&[[0, 0, 20 * S, 64 * S]]),
+        polygon(
+            &[
+                (S / 2, 63 * S + 7),
+                (10 * S + 5, S / 3),
+                (19 * S + 20, 40 * S + 3),
+            ],
+            FillRule::NonZero,
+        ),
+        rects(&[[2 * S + S / 2, 3 * S, 16 * S + S / 2, 61 * S]]),
+        rects(&[[2 * S, S, 14 * S, 9 * S]]),
+        rects(&[[2 * S, 50 * S, 14 * S, 60 * S]]),
+    ]
+}
+
+const P5_FAR_SIZE: SurfaceSize = SurfaceSize::new(20, 64);
+
+/// The far-offset clips: the index of the clip raster's fill, the clip
+/// offset (dx, dy), and the rectangle Q of the surface the clip covers
+/// with coverage 255 (R35). At tile size 16 the raster near the top
+/// lies in tile row 0 and is moved to rows 1 and 2; the one lower down
+/// lies in tile row 3 and is moved to rows 1 and 0.
+const P5_FAR_CLIPS: [(usize, i32, i32, Rect); 4] = [
+    (3, 0, 16, Rect::new(2, 17, 14, 25)),
+    (3, 3, 37, Rect::new(5, 38, 17, 46)),
+    (4, -1, -32, Rect::new(1, 18, 13, 28)),
+    (4, 2, -45, Rect::new(4, 5, 16, 15)),
+];
+
+/// A far-offset P5 frame, shaped as [`p5_frame`]'s: with `nested`, the
+/// clipped group g is group 2, inside group 1 of opacity 200, which also
+/// holds instances before and after g's; otherwise g is group 1. g has
+/// opacity `opacity` and holds three instances, the last in a subgroup
+/// of opacity 170 without a clip, whose content covers every row of Q
+/// and rows above and below it. Two instances outside g, at the root,
+/// come before and after.
+fn p5_far_frame(ids: &[RasterId], clip: GroupClip, opacity: u8, nested: bool) -> (Frame, u32) {
+    let size = P5_FAR_SIZE;
+    let all = Rect::of_surface(size);
+    let mut f = Frame::new(size, Color::new(200, 200, 200, 255));
+    let g = if nested { 2 } else { 1 };
+    if nested {
+        f.groups = vec![
+            group(0, 200, None),
+            group(1, opacity, Some(clip)),
+            group(2, 170, None),
+        ];
+    } else {
+        f.groups = vec![group(0, opacity, Some(clip)), group(1, 170, None)];
+    }
+    let sub = g + 1;
+    f.instances.push(instance(
+        ids[2],
+        Color::new(0, 60, 0, 90),
+        0,
+        Rect::new(0, 0, 20, 30),
+    ));
+    if nested {
+        f.instances
+            .push(instance(ids[1], Color::new(30, 0, 60, 100), 1, all));
+    }
+    f.instances.push(instance(
+        ids[0],
+        Color::new(128, 0, 0, 128),
+        g,
+        Rect::new(1, -3, 11, 70),
+    ));
+    f.instances
+        .push(instance(ids[1], Color::new(0, 0, 128, 128), g, all));
+    f.instances.push(instance(
+        ids[2],
+        Color::new(20, 90, 40, 140),
+        sub,
+        Rect::new(4, 2, 20, 50),
+    ));
+    if nested {
+        f.instances
+            .push(instance(ids[0], Color::new(10, 10, 0, 40), 1, all));
+    }
+    f.instances
+        .push(instance(ids[1], Color::new(0, 50, 50, 70), 0, all));
+    (f, g)
+}
+
+/// P5 with clips moved by at least one tile row at tile size 16, so that
+/// a renderer that places the clip, or culls the group, by the clip
+/// raster's bounds without the offset renders different bytes.
+fn p5_far_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let Some(ids) = rasterize_all(rec, r, "P5", "P5 far-offset frames", &p5_far_fills()) else {
+        return;
+    };
+    for (raster, dx, dy, q) in P5_FAR_CLIPS {
+        let clip = GroupClip {
+            raster: ids[raster],
+            dx,
+            dy,
+        };
+        for nested in [false, true] {
+            for opacity in [255, 128] {
+                let (clipped, g) = p5_far_frame(&ids, clip, opacity, nested);
+                let rectangles = p5_rectangles(&clipped, g, q);
+                let place = if nested {
+                    "nested in an isolated group"
+                } else {
+                    "top level"
+                };
+                compare_frames(
+                    rec,
+                    r,
+                    "P5",
+                    &format!(
+                        "P5, rectangular clip offset by ({dx}, {dy}) on a group at {place}, \
+                         opacity {opacity}"
+                    ),
+                    &clipped,
+                    &rectangles,
+                    0x5EED_1307,
+                );
+            }
+        }
+    }
+    release_all(rec, r, "P5", "P5 far-offset frames", &ids);
 }
 
 // ----------------------------------------------------------------------- P6
