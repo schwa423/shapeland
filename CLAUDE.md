@@ -46,7 +46,9 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
 - Renderer access goes through a narrow abstraction; nothing outside the
   renderer crate may depend on Vello types. Forma (in the Fuchsia tree, via
   Carnelian) must remain a plausible drop-in — and must never require
-  modification (no lighting/shadow logic inside the renderer boundary).
+  modification (no lighting/shadow logic inside the renderer boundary;
+  the copy in `third_party/fuchsia/`, there to be timed, changes only
+  Cargo manifests, D-20).
   Timing baselines in Spinext are outside this rule: a Spinext crate may
   name `vello_cpu` as a dev-dependency to time it (D-18, design/003).
 - Keep the core-portable subset (scene graph, sessions, linking, damage
