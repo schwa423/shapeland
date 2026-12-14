@@ -7,6 +7,7 @@ edition = "2024"
 crossbeam-utils = "0.8.4"
 rayon = "1.2.1"
 rustc-hash = "1.0.1"
+zerocopy = { version = "0.8", features = ["simd"] }
 
 [dev-dependencies]
 half = "1.6.0"

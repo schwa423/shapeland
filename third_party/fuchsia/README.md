@@ -19,7 +19,6 @@ the Fuchsia tree, and a wgpu git revision) and the feature itself are
 removed: Cargo resolves optional dependencies even when the feature is
 off.
 
-Fuchsia builds these crates with GN, and the Cargo manifests have
-fallen behind it. As copied, `surpass` does not build with Cargo: its
-`simd` modules use `zerocopy`, which `surpass/Cargo.toml` does not
-name.
+In `surpass/Cargo.toml`, `zerocopy` (with its `simd` feature) is
+added: the `simd` modules use it, and Fuchsia's GN build supplies it
+without the Cargo manifest naming it.
