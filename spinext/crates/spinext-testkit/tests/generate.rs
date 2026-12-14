@@ -536,10 +536,16 @@ fn a_corpus_root_clip_wraps_everything() {
         height: 10,
         root: corpus::SvgGroup {
             opacity: 1.0,
-            clips: vec![corpus::SvgClip {
-                path: rect(5.0, 5.0),
-                rule: corpus::FillRule::NonZero,
-            }],
+            clips: vec![
+                corpus::SvgClip {
+                    path: rect(5.0, 5.0),
+                    rule: corpus::FillRule::NonZero,
+                },
+                corpus::SvgClip {
+                    path: rect(4.0, 6.0),
+                    rule: corpus::FillRule::NonZero,
+                },
+            ],
             children: vec![
                 fill(20.0, 10.0),
                 corpus::Item::Group(corpus::SvgGroup {
@@ -557,14 +563,25 @@ fn a_corpus_root_clip_wraps_everything() {
         .iter()
         .map(|g| (g.parent, g.opacity, scene::clip_fill(g)))
         .collect();
-    assert_eq!(groups, vec![(0, 255, Some(FillId(0))), (1, 128, None)]);
-    // Every other group and every instance is inside the clipped group.
-    for g in 2..=desc.frame.groups.len() as u32 {
-        assert_eq!(desc.frame.chain(g).first(), Some(&1), "group {g}");
+    // Each clip has a group, the second inside the first.
+    assert_eq!(
+        groups,
+        vec![
+            (0, 255, Some(FillId(0))),
+            (1, 255, Some(FillId(1))),
+            (2, 128, None)
+        ]
+    );
+    // Every other group and every instance is inside both clipped groups.
+    for g in 3..=desc.frame.groups.len() as u32 {
+        assert!(desc.frame.chain(g).starts_with(&[1, 2]), "group {g}");
     }
     assert_eq!(desc.frame.instances.len(), 2);
     for inst in &desc.frame.instances {
-        assert_eq!(desc.frame.chain(inst.group).first(), Some(&1), "{inst:?}");
+        assert!(
+            desc.frame.chain(inst.group).starts_with(&[1, 2]),
+            "{inst:?}"
+        );
     }
     let frame = desc.to_frame(&identity_map(&desc)).unwrap();
     assert_eq!(validate_frame(&frame, |_| true), Ok(()));
@@ -748,21 +765,26 @@ fn clipped_sequences_are_seeded_and_valid_at_every_step() {
     assert_eq!(kinds, all);
 }
 
-/// A step that changes group g's clip damages, before and after it, the
-/// bounds of every instance whose chain contains g within the clip's
-/// bounds (all of them for no clip). Each clip step changes one group's
-/// clip and nothing else, and a `ClipMove` keeps the clip's fill.
 #[test]
 fn a_clip_add_step_with_no_fill_in_use_makes_one() {
     // Seed 2 reaches a scene with unclipped groups and no fill in use at
     // step 336, where a clip step must make a fill for the clip.
     let seq = generate::sequence_with(2, SIZE, 336, CLIPS);
     assert_eq!(seq.frame_count(), 337);
+    assert_eq!(seq.steps[335].kind, StepKind::ClipAdd);
+    assert!(
+        seq.steps[334].scene.frame.used_fills().is_empty(),
+        "a fill is in use before step 336"
+    );
     for (k, s) in seq.scenes().enumerate() {
         assert_valid_with_clips(s, &format!("seed 2 frame {k}"));
     }
 }
 
+/// A step that changes group g's clip damages, before and after it, the
+/// bounds of every instance whose chain contains g within the clip's
+/// bounds (all of them for no clip). Each clip step changes one group's
+/// clip and nothing else, and a `ClipMove` keeps the clip's fill.
 #[test]
 fn clip_step_damage_covers_the_clip_change() {
     let covered = |damage: &[Rect], r: Rect| {

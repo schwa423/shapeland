@@ -53,6 +53,9 @@ const S: i32 = SUBPIXELS_PER_PIXEL;
 /// - R48 and R36 ([`clip_coverage_cases`]): the coverage of seeded convex
 ///   polygons on the subpixel grid, read through a group clip, is within
 ///   R36's bound of the exact-area oracle at every pixel.
+/// - R48 and R36 ([`clip_rule_cases`]): the same for a pentagram, whose
+///   inner pentagon NonZero covers and EvenOdd does not, at the pixels
+///   where R36's bound applies.
 /// - R13, R7 and R48 on validation: a clip naming an unknown or released
 ///   raster fails with [`Error::UnknownGroupClipRaster`], a clip offset past
 ///   2^20 with [`Error::GroupClipOffsetOutOfRange`], each leaving the
@@ -87,6 +90,7 @@ pub fn check_clipped_frames(prepare: PrepareFn, r: &mut dyn Renderer) -> Report 
     // reuses released ids hands out to them.
     seam_cases(&mut rec, r);
     clip_coverage_cases(&mut rec, r);
+    clip_rule_cases(&mut rec, r);
     rec.finish()
 }
 
@@ -730,6 +734,12 @@ const COVERAGE_SIDE: u32 = 10;
 /// The number of seeded polygons; each is checked under both rules.
 const COVERAGE_POLYGONS: usize = 8;
 
+/// R36's bound, in coverage levels, at a pixel that `n_c` prepared
+/// segments meet, with n_v = 0: 1/2 + 255·n_c·129/8192.
+fn coverage_bound(n_c: i64) -> BigRational {
+    BigRational::new(BigInt::from(4096 + 255 * 129 * n_c), BigInt::from(8192))
+}
+
 /// Clip coverage against the exact-area oracle (R36 through R48). Each
 /// seeded triangle has its vertices on the subpixel grid inside the
 /// surface and is used directly as a prepared fill, so its edges are the
@@ -834,9 +844,7 @@ fn clip_coverage_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                         .iter()
                         .filter(|e| geometry::meets(**e, square))
                         .count() as i64;
-                    // 1/2 + 255·n_c·129/8192, over 8192.
-                    let bound =
-                        BigRational::new(BigInt::from(4096 + 255 * 129 * n_c), BigInt::from(8192));
+                    let bound = coverage_bound(n_c);
                     let p = target.pixel(i, j).to_bytes();
                     let got = p[0];
                     let ideal = exact.exact(i, j) * BigInt::from(255);
@@ -849,6 +857,141 @@ fn clip_coverage_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                             format!("{p:?}"),
                         );
                     }
+                }
+            }
+        }
+    }
+    release(rec, r, "R48", "clip coverage", white);
+}
+
+/// A pentagram in subpixels, centred on (5.5, 5.5) px with its points
+/// 4.25 px out, each vertex joined to the second one after it. Its inner
+/// pentagon has winding number 2, so NonZero covers it and EvenOdd does
+/// not; pixel (5, 5) lies inside that pentagon.
+const PENTAGRAM: [(i32, i32); 5] = [(176, 40), (256, 286), (47, 134), (305, 134), (96, 286)];
+/// The clip offsets of the pentagram cases, in pixels: each rule's
+/// cases take every other one. They are distinct, so no two of the clip
+/// rasters these cases make have the same bounds.
+const PENTAGRAM_OFFSETS: [(i32, i32); 4] = [(1, -2), (-2, 1), (2, 2), (-1, 0)];
+
+/// Clip coverage of a polygon on which the two fill rules differ, against
+/// the exact-area oracle (R36 through R48), so that a renderer reading a
+/// clip under the wrong rule fails. Set up as [`clip_coverage_cases`]
+/// sets up its triangles, with [`PENTAGRAM`] at each of
+/// [`PENTAGRAM_OFFSETS`], under NonZero and EvenOdd in turn. R36's bound
+/// is checked only where the winding number provably takes at most two
+/// consecutive values (no edge meets the pixel's closed square, or
+/// exactly one does with neither end point inside it), as check 7
+/// decides it; other pixels are skipped.
+fn clip_rule_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
+    let size = SurfaceSize::new(COVERAGE_SIDE, COVERAGE_SIDE);
+    let sub = i64::from(S);
+    let Some(white) = rasterize(
+        rec,
+        r,
+        "R48",
+        "clip coverage",
+        &rects(&[[0, 0, S * COVERAGE_SIDE as i32, S * COVERAGE_SIDE as i32]]),
+    ) else {
+        return;
+    };
+    let placed: Vec<(i64, i64)> = PENTAGRAM
+        .iter()
+        .map(|&(x, y)| (i64::from(x), i64::from(y)))
+        .collect();
+    let points: Vec<(f64, f64)> = placed
+        .iter()
+        .map(|&(x, y)| (x as f64 / sub as f64, y as f64 / sub as f64))
+        .collect();
+    let edges: Vec<Seg> = (0..placed.len())
+        .map(|k| {
+            let (a, b) = (placed[k], placed[(k + 1) % placed.len()]);
+            Seg {
+                x0: a.0,
+                y0: a.1,
+                x1: b.0,
+                y1: b.1,
+            }
+        })
+        .collect();
+    for (k, &(dx, dy)) in PENTAGRAM_OFFSETS.iter().enumerate() {
+        let rule = [FillRule::NonZero, FillRule::EvenOdd][k % 2];
+        let own: Vec<(i32, i32)> = PENTAGRAM
+            .iter()
+            .map(|&(x, y)| (x - dx * S, y - dy * S))
+            .collect();
+        rec.case();
+        let case = format!("clip coverage, pentagram {rule:?} at ({dx}, {dy})");
+        let Some(clip) = rasterize(rec, r, "R48", &case, &polygon(&own, rule)) else {
+            continue;
+        };
+        let mut frame = Frame::new(size, Color::TRANSPARENT);
+        frame.groups = vec![group(
+            0,
+            255,
+            Some(GroupClip {
+                raster: clip,
+                dx,
+                dy,
+            }),
+        )];
+        frame.instances = vec![instance(white, Color::WHITE, 1, Rect::of_surface(size))];
+        let mut target = Target::new(size);
+        let rendered = render(rec, r, "R48", &case, &frame, TileSize::T8, &mut target);
+        release(rec, r, "R48", &case, clip);
+        if !rendered {
+            continue;
+        }
+        let oracle_rule = match rule {
+            FillRule::NonZero => exact_area::FillRule::NonZero,
+            FillRule::EvenOdd => exact_area::FillRule::EvenOdd,
+        };
+        let exact = match exact_area(&[&points], oracle_rule, COVERAGE_SIDE, COVERAGE_SIDE) {
+            Ok(e) => e,
+            Err(e) => {
+                rec.fail("R48", &case, "the oracle accepts the polygon", e);
+                continue;
+            }
+        };
+        for j in 0..COVERAGE_SIDE {
+            for i in 0..COVERAGE_SIDE {
+                let (x0, y0) = (sub * i64::from(i), sub * i64::from(j));
+                let square = Box2 {
+                    x0,
+                    y0,
+                    x1: x0 + sub,
+                    y1: y0 + sub,
+                    open: false,
+                };
+                let meeting: Vec<&Seg> = edges
+                    .iter()
+                    .filter(|e| geometry::meets(**e, square))
+                    .collect();
+                let two_values = match meeting.as_slice() {
+                    [] => true,
+                    [e] => {
+                        !geometry::point_in(e.x0, e.y0, square)
+                            && !geometry::point_in(e.x1, e.y1, square)
+                    }
+                    _ => false,
+                };
+                if !two_values {
+                    continue;
+                }
+                // R36 counts only non-horizontal segments.
+                let n_c = meeting.iter().filter(|e| e.y0 != e.y1).count() as i64;
+                let bound = coverage_bound(n_c);
+                let p = target.pixel(i, j).to_bytes();
+                let got = p[0];
+                let ideal = exact.exact(i, j) * BigInt::from(255);
+                let error = (BigRational::from_integer(BigInt::from(got)) - &ideal).abs();
+                if p.iter().any(|&v| v != got) || error > bound {
+                    rec.fail(
+                        "R48",
+                        format!("{case} pixel ({i}, {j}), n_c {n_c}"),
+                        format!("equal channels within {bound} of {ideal}"),
+                        format!("{p:?}"),
+                    );
                 }
             }
         }

@@ -529,8 +529,8 @@ fn row_span(entries: &[coverage::Entry], dx: i64, lo: i64, hi: i64) -> Option<(i
 /// there went to an outer level, and the buffer there stays (0, 0, 0, 0)
 /// and is not composited. Passing through there is required, not an
 /// optimisation: isolating the group at those pixels would change bytes
-/// (SPEC example 9.7). Where
-/// f_g = 0 (outside a clip) the scaled colour is (0, 0, 0, 0), and
+/// (SPEC example 9.7). Where f_g = 0 (outside a clip, at opacity 0, or
+/// where c·o rounds to 0) the scaled colour is (0, 0, 0, 0), and
 /// source-over of it leaves dst unchanged (R39 with R4's
 /// div255(x·255) = x), so those pixels are skipped too.
 fn close_group(levels: &mut Vec<Level>, written: &[bool]) -> (Vec<[u8; 4]>, Factor) {

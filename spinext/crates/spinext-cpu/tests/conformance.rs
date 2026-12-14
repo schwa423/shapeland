@@ -170,7 +170,22 @@ enum ClipFault {
     ClipPerInstance,
     /// Adds 1 to every clip coverage below 255.
     ClipCoveragePlusOne,
+    /// Rounds a clip coverage c with 0 < c ≤ [`ROUNDED_MARGIN`] down to 0
+    /// and one with 255 − [`ROUNDED_MARGIN`] ≤ c < 255 up to 255, so it is
+    /// wrong only at a clip's partly covered pixels.
+    ClipCoverageRounded,
+    /// Reads every clip raster under the fill rule it does not have.
+    ClipOtherRule,
 }
+
+/// How far from 0 or 255 a clip coverage is rounded to it by
+/// [`ClipFault::ClipCoverageRounded`]. R36's bound at a pixel one edge
+/// crosses is about 4.5 levels and at three edges about 12.6, so the
+/// fault exceeds it at many partly covered pixels. Its error, at most
+/// this margin plus `cpu`'s own, stays under about 40.7, the bound at one
+/// edge with the per-edge term ten times larger, so a bound loosened that
+/// much lets it pass.
+const ROUNDED_MARGIN: u32 = 24;
 
 /// A raster's value and fill rule, as R31 to R33 read them.
 struct Coverage {
@@ -190,6 +205,12 @@ impl Coverage {
 
     /// R31 to R33: the coverage of raster pixel (i, j).
     fn at(&self, i: i64, j: i64) -> u32 {
+        self.at_under(i, j, self.rule)
+    }
+
+    /// The coverage of raster pixel (i, j) as R31 to R33 give it under
+    /// `rule`.
+    fn at_under(&self, i: i64, j: i64, rule: FillRule) -> u32 {
         let Some(row) = i32::try_from(j).ok().and_then(|j| self.rows.get(&j)) else {
             return 0;
         };
@@ -203,7 +224,7 @@ impl Coverage {
                 v -= area;
             }
         }
-        let v = match self.rule {
+        let v = match rule {
             FillRule::NonZero => v.unsigned_abs().min(2048),
             FillRule::EvenOdd => {
                 let m = v.unsigned_abs() % 4096;
@@ -254,12 +275,24 @@ impl ClipCompositor {
                 self.rasters[&clip.raster].at(x, y)
             }
             Some(clip) => {
-                let c =
-                    self.rasters[&clip.raster].at(x - i64::from(clip.dx), y - i64::from(clip.dy));
-                if self.fault == ClipFault::ClipCoveragePlusOne && c < 255 {
-                    c + 1
+                let raster = &self.rasters[&clip.raster];
+                let (i, j) = (x - i64::from(clip.dx), y - i64::from(clip.dy));
+                let c = if self.fault == ClipFault::ClipOtherRule {
+                    let other = match raster.rule {
+                        FillRule::NonZero => FillRule::EvenOdd,
+                        FillRule::EvenOdd => FillRule::NonZero,
+                    };
+                    raster.at_under(i, j, other)
                 } else {
-                    c
+                    raster.at(i, j)
+                };
+                match self.fault {
+                    ClipFault::ClipCoveragePlusOne if c < 255 => c + 1,
+                    ClipFault::ClipCoverageRounded if (1..=ROUNDED_MARGIN).contains(&c) => 0,
+                    ClipFault::ClipCoverageRounded if (255 - ROUNDED_MARGIN..255).contains(&c) => {
+                        255
+                    }
+                    _ => c,
                 }
             }
         }
@@ -381,9 +414,10 @@ fn clip_rules(fault: ClipFault) -> (Report, BTreeSet<&'static str>) {
 }
 
 /// Requires check 14 to fail against `fault` under every rule in `must`
-/// and under no rule outside `may` (which includes `must`).
+/// and under no rule outside `may` (which includes `must`). Returns the
+/// report.
 #[track_caller]
-fn assert_clip_check_fails(fault: ClipFault, must: &[&str], may: &[&str]) {
+fn assert_clip_check_fails(fault: ClipFault, must: &[&str], may: &[&str]) -> Report {
     let (report, rules) = clip_rules(fault);
     let summary = report.summary(Check::ClippedFrames).expect("check ran");
     assert!(summary.failures > 0, "{fault:?}: no failure\n{report}");
@@ -399,6 +433,7 @@ fn assert_clip_check_fails(fault: ClipFault, must: &[&str], may: &[&str]) {
             "{fault:?}: unexpected rule {rule}\n{report}"
         );
     }
+    report
 }
 
 #[test]
@@ -433,10 +468,9 @@ fn check_14_fails_a_compositor_that_clips_instances_one_by_one() {
     assert_clip_check_fails(ClipFault::ClipPerInstance, &["R48", "R44"], &[]);
 }
 
-/// Whether check 14 against `fault` fails some case whose name starts
-/// with `prefix`.
-fn clip_check_fails_case(fault: ClipFault, prefix: &str) -> bool {
-    let (report, _) = clip_rules(fault);
+/// Whether check 14's `report` has a failure in some case whose name
+/// starts with `prefix`.
+fn clip_check_fails_case(report: &Report, prefix: &str) -> bool {
     report
         .failures_of(Check::ClippedFrames)
         .any(|f| f.case.starts_with(prefix))
@@ -444,16 +478,48 @@ fn clip_check_fails_case(fault: ClipFault, prefix: &str) -> bool {
 
 #[test]
 fn check_14_seam_cases_fail_a_compositor_that_clips_instances_one_by_one() {
-    assert!(clip_check_fails_case(ClipFault::ClipPerInstance, "seam,"));
+    let fault = ClipFault::ClipPerInstance;
+    let (report, _) = clip_rules(fault);
+    assert!(
+        clip_check_fails_case(&report, "seam,"),
+        "{fault:?}: no seam case fails\n{report}"
+    );
 }
 
 #[test]
 fn check_14_fails_a_compositor_whose_clip_coverage_is_off_by_one() {
-    assert_clip_check_fails(ClipFault::ClipCoveragePlusOne, &["R48"], &["R44", "P5"]);
-    assert!(clip_check_fails_case(
-        ClipFault::ClipCoveragePlusOne,
-        "clip coverage,"
-    ));
+    let fault = ClipFault::ClipCoveragePlusOne;
+    let report = assert_clip_check_fails(fault, &["R48"], &["R44", "P5"]);
+    assert!(
+        clip_check_fails_case(&report, "clip coverage,"),
+        "{fault:?}: no clip coverage case fails\n{report}"
+    );
+}
+
+/// The rounding fault is wrong only where 0 < c < 255, by at most
+/// [`ROUNDED_MARGIN`] levels, so it can fail a clip coverage case only at
+/// a pixel some clip edge meets (n_c ≥ 1), where R36's per-edge term is
+/// part of the bound.
+#[test]
+fn check_14_clip_coverage_cases_fail_a_compositor_that_rounds_partial_clip_coverage() {
+    let fault = ClipFault::ClipCoverageRounded;
+    let report = assert_clip_check_fails(fault, &["R48"], &["R44"]);
+    assert!(
+        report
+            .failures_of(Check::ClippedFrames)
+            .any(|f| f.case.starts_with("clip coverage,") && !f.case.ends_with("n_c 0")),
+        "{fault:?}: no clip coverage case fails at a pixel with n_c ≥ 1\n{report}"
+    );
+}
+
+#[test]
+fn check_14_clip_coverage_cases_fail_a_compositor_that_reads_clips_under_the_other_rule() {
+    let fault = ClipFault::ClipOtherRule;
+    let report = assert_clip_check_fails(fault, &["R48"], &[]);
+    assert!(
+        clip_check_fails_case(&report, "clip coverage, pentagram"),
+        "{fault:?}: no pentagram case fails\n{report}"
+    );
 }
 
 // ------------------------------- check 14 against renderers that keep stale clips
