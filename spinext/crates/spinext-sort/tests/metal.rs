@@ -638,8 +638,8 @@ fn ranked_staged_suite_passes_with_blocks_of_1024() {
 }
 
 #[test]
-fn ranked_staged_suite_passes_with_blocks_of_2048() {
-    run_in_child("ranked_staged_suite_block_2048", SUITE);
+fn ranked_staged_suite_passes_with_blocks_of_1280() {
+    run_in_child("ranked_staged_suite_block_1280", SUITE);
 }
 
 #[test]
@@ -683,8 +683,8 @@ fn lookback_staged_suite_passes_with_blocks_of_1024() {
 }
 
 #[test]
-fn lookback_staged_suite_passes_with_blocks_of_2048() {
-    run_in_child("lookback_staged_suite_block_2048", SUITE);
+fn lookback_staged_suite_passes_with_blocks_of_1280() {
+    run_in_child("lookback_staged_suite_block_1280", SUITE);
 }
 
 #[test]
@@ -748,8 +748,8 @@ fn lookback_post_first_staged_suite_passes_with_blocks_of_1024() {
 }
 
 #[test]
-fn lookback_post_first_staged_suite_passes_with_blocks_of_2048() {
-    run_in_child("lookback_post_first_staged_suite_block_2048", SUITE);
+fn lookback_post_first_staged_suite_passes_with_blocks_of_1280() {
+    run_in_child("lookback_post_first_staged_suite_block_1280", SUITE);
 }
 
 #[test]
@@ -825,13 +825,14 @@ mod gpu {
         (8192, 100),
     ];
 
-    /// (block size, count) for the staged scatters: blocks of 2048, the
-    /// largest that fits, one whole and several with a last block shorter
-    /// than a SIMD-group; and blocks of 1024 and 256 with such a last
-    /// block.
+    /// (block size, count) for the staged scatters: blocks of 1280 (5
+    /// rounds, the largest tested size that fits beside shader
+    /// validation's threadgroup memory), one whole and several with a last
+    /// block shorter than a SIMD-group; and blocks of 1024 and 256 with
+    /// such a last block.
     const STAGED_CONFIGS: [(usize, usize); 4] = [
-        (2048, 2048),
-        (2048, 2048 * 3 + 5),
+        (1280, 1280),
+        (1280, 1280 * 3 + 5),
         (1024, 1024 * 3 + 17),
         (256, 256 * 9 + 1),
     ];
@@ -996,7 +997,7 @@ mod gpu {
                 kernel_case(&gpu, Kernel::Scatter, &STAGED_CONFIGS, GROUP_COUNT_STAGED)
             }
             "ranked_staged_adversarial" => {
-                ranked_adversarial_with(&gpu, GROUP_COUNT_STAGED, &[(2048, 2048 * 3 + 17)])
+                ranked_adversarial_with(&gpu, GROUP_COUNT_STAGED, &[(1280, 1280 * 3 + 17)])
             }
             "ranked_staged_sort_few_keys" => sort_few_keys(&gpu, GROUP_COUNT_STAGED),
             "ranked_staged_sort_indirect_few_keys" => {
@@ -1008,7 +1009,7 @@ mod gpu {
             "ranked_staged_suite_block_7" => suite_case(&gpu, 7, GROUP_COUNT_STAGED),
             "ranked_staged_suite_block_256" => suite_case(&gpu, 256, GROUP_COUNT_STAGED),
             "ranked_staged_suite_block_1024" => suite_case(&gpu, 1024, GROUP_COUNT_STAGED),
-            "ranked_staged_suite_block_2048" => suite_case(&gpu, 2048, GROUP_COUNT_STAGED),
+            "ranked_staged_suite_block_1280" => suite_case(&gpu, 1280, GROUP_COUNT_STAGED),
             "lookback_staged_pass_one_block" => lookback_pass_case_with(
                 &gpu,
                 &CONFIGS[..1],
@@ -1031,7 +1032,7 @@ mod gpu {
             "lookback_staged_suite_block_7" => suite_case(&gpu, 7, LOOK_STAGED),
             "lookback_staged_suite_block_256" => suite_case(&gpu, 256, LOOK_STAGED),
             "lookback_staged_suite_block_1024" => suite_case(&gpu, 1024, LOOK_STAGED),
-            "lookback_staged_suite_block_2048" => suite_case(&gpu, 2048, LOOK_STAGED),
+            "lookback_staged_suite_block_1280" => suite_case(&gpu, 1280, LOOK_STAGED),
             "lookback_staged_forced" => lookback::forced(&gpu, &lookback::STAGED),
             "lookback_staged_withheld" => lookback::withheld(&gpu, &lookback::STAGED),
             "lookback_staged_delayed" => lookback::delayed(&gpu, &lookback::STAGED),
@@ -1070,8 +1071,8 @@ mod gpu {
             "lookback_post_first_staged_suite_block_1024" => {
                 suite_case(&gpu, 1024, LOOK_POST_FIRST_STAGED)
             }
-            "lookback_post_first_staged_suite_block_2048" => {
-                suite_case(&gpu, 2048, LOOK_POST_FIRST_STAGED)
+            "lookback_post_first_staged_suite_block_1280" => {
+                suite_case(&gpu, 1280, LOOK_POST_FIRST_STAGED)
             }
             "lookback_post_first_staged_forced" => {
                 lookback::forced(&gpu, &lookback::STAGED_POST_FIRST)
@@ -1899,10 +1900,13 @@ mod gpu {
 
     /// The staged scatters' threadgroup memory at each block size, printed,
     /// and the block sizes that do not fit refused when the sorter is
-    /// created.
+    /// created. Shader validation, on in every case, about doubles the
+    /// threadgroup memory a pipeline reports, so blocks that fit without
+    /// it may be refused here; blocks of up to 1280 keys must fit with it,
+    /// and blocks above `MAX_STAGED_BLOCK` are refused before compiling.
     fn staged_limits(gpu: &Gpu) {
         for path in [GROUP_COUNT_STAGED, LOOK_STAGED, LOOK_POST_FIRST_STAGED] {
-            for block_size in [7, 256, 1024, 2048, 2049, 2560, 4096, 8192] {
+            for block_size in [7, 256, 1024, 1280, 2048, 3072, 4096, 8192] {
                 let created = if path.ranking == Ranking::LookBack {
                     let options = LookBackOptions {
                         order: path.order,
@@ -1928,14 +1932,14 @@ mod gpu {
                             path.ranking, path.order
                         );
                         assert!(used <= limit && used >= 8 * block_size);
-                        assert!(block_size <= 2048 || used > 2048 * 8);
+                        assert!(block_size <= model::MAX_STAGED_BLOCK);
                     }
                     Err(CreateError::Unsupported(why)) => {
                         println!(
                             "{:?} {:?}, staged, block {block_size}: refused: {why}",
                             path.ranking, path.order
                         );
-                        assert!(block_size > 2048, "block {block_size} refused: {why}");
+                        assert!(block_size > 1280, "block {block_size} refused: {why}");
                     }
                     Err(e) => panic!("block {block_size}: {e}"),
                 }
@@ -2992,8 +2996,10 @@ mod gpu {
         };
 
         /// Rank then post, the block staged in threadgroup memory before
-        /// the walk and written out in local order: blocks of 7 to 2048
-        /// keys, the largest that fits; last blocks of 1 to 5 keys.
+        /// the walk and written out in local order: blocks of 7 to 1280
+        /// keys (the largest tested size that fits beside shader
+        /// validation's threadgroup memory; 1280 takes 5 rounds); last
+        /// blocks of 1 to 5 keys.
         pub const STAGED: Plan = Plan {
             name: "rank then post, staged",
             order: PostOrder::RankThenPost,
@@ -3002,13 +3008,13 @@ mod gpu {
                 (7, 20_000),
                 (256, 1 << 16),
                 (1024, (1 << 20) + 3),
-                (2048, (1 << 18) + 5),
+                (1280, (1 << 18) + 5),
             ],
-            forced_withheld: &[(7, 5000), (1024, 1 << 18), (2048, (1 << 16) + 1)],
-            withheld: &[(7, 3001), (256, (1 << 16) + 77), (2048, (1 << 16) + 77)],
-            delayed: &[(32, 1 << 14), (1024, 1 << 18), (2048, 1 << 16)],
+            forced_withheld: &[(7, 5000), (1024, 1 << 18), (1280, (1 << 16) + 1)],
+            withheld: &[(7, 3001), (256, (1 << 16) + 77), (1280, (1 << 16) + 77)],
+            delayed: &[(32, 1 << 14), (1024, 1 << 18), (1280, 1 << 16)],
             repetitions: &[(20, 4), (22, 2), (24, 1)],
-            repetition_blocks: &[256, 1024, 2048],
+            repetition_blocks: &[256, 1024, 1280],
         };
 
         /// Count, post, then rank, staged.

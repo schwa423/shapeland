@@ -38,6 +38,13 @@
 #endif
 #define LB_MAX_OWNED (RADIX / RANK_SIMD)
 
+// With the staged write-out, 64-bit words of threadgroup memory that hold
+// the ranking's two count arrays and then the block's staged keys.
+#ifdef LB_STAGE_KEYS
+#define LB_COUNT_WORDS (2u * RANK_MAX_SIMDS * RADIX * 2u / 8u)
+#define LB_STAGE_WORDS (LB_STAGE_KEYS > LB_COUNT_WORDS ? LB_STAGE_KEYS : LB_COUNT_WORDS)
+#endif
+
 // The order of a scatter block's steps: 0 ranks its keys, then posts its
 // counts from the ranking; 1 first reads its keys and counts their digits
 // with threadgroup atomics, then ranks, then posts the counted values; 2
@@ -300,7 +307,15 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
                        uint threads [[threads_per_threadgroup]],
                        uint simd [[simdgroup_index_in_threadgroup]],
                        uint lane [[thread_index_in_simdgroup]]) {
+#ifdef LB_STAGE_KEYS
+    // The ranking's two count arrays, then, once the ranking is done, the
+    // block's keys at their local sorted positions, in the same memory.
+    threadgroup ulong stage[LB_STAGE_WORDS];
+    threadgroup ushort(*counts)[RANK_MAX_SIMDS * RADIX] =
+        reinterpret_cast<threadgroup ushort(*)[RANK_MAX_SIMDS * RADIX]>(stage);
+#else
     threadgroup ushort counts[2][RANK_MAX_SIMDS * RADIX];
+#endif
     // The block's count of each digit, then each digit's output start.
     threadgroup uint seen[RADIX];
     // A fallback's counts of an earlier block's digits.
@@ -310,8 +325,6 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     threadgroup atomic_uint early[RADIX];
 #endif
 #ifdef LB_STAGE_KEYS
-    // The block's keys at their local sorted positions.
-    threadgroup ulong stage[LB_STAGE_KEYS];
     // Each digit's first position within the block.
     threadgroup uint first[RADIX];
     // The block's keys in each group of RANK_SIMD digits.

@@ -294,6 +294,13 @@ kernel void sort_scatter(device const ulong *src [[buffer(0)]],
 #define RANK_SIMD 32u
 #define RANK_MAX_SIMDS 8u
 
+// With the ranking scatter's staged write-out, 64-bit words of threadgroup
+// memory that hold its two count arrays and then the block's staged keys.
+#ifdef RANK_STAGE_KEYS
+#define RANK_COUNT_WORDS (2u * RANK_MAX_SIMDS * RADIX * 2u / 8u)
+#define RANK_STAGE_WORDS (RANK_STAGE_KEYS > RANK_COUNT_WORDS ? RANK_STAGE_KEYS : RANK_COUNT_WORDS)
+#endif
+
 // The ranking scatter: threadgroup `block` writes its block's keys to
 // `table[block][digit] + rank`, where `rank` is the key's stable rank
 // among the block's keys with its digit. The threadgroup has a multiple
@@ -338,10 +345,16 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
                                 uint lane [[thread_index_in_simdgroup]]) {
     threadgroup uint base[RADIX];
     threadgroup uint seen[RADIX];
-    threadgroup ushort counts[2][RANK_MAX_SIMDS * RADIX];
 #ifdef RANK_STAGE_KEYS
-    // The block's keys at their local sorted positions.
-    threadgroup ulong stage[RANK_STAGE_KEYS];
+    // The ranking's two count arrays, then, once the ranking is done, the
+    // block's keys at their local sorted positions, in the same memory.
+    threadgroup ulong stage[RANK_STAGE_WORDS];
+    threadgroup ushort(*counts)[RANK_MAX_SIMDS * RADIX] =
+        reinterpret_cast<threadgroup ushort(*)[RANK_MAX_SIMDS * RADIX]>(stage);
+#else
+    threadgroup ushort counts[2][RANK_MAX_SIMDS * RADIX];
+#endif
+#ifdef RANK_STAGE_KEYS
     // Each digit's first position within the block.
     threadgroup uint first[RADIX];
     // The block's keys in each group of RANK_SIMD digits.
