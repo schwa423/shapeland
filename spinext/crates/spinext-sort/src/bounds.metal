@@ -123,3 +123,30 @@ kernel void bound_scatter(device const ulong *src [[buffer(0)]],
         dst[destination(i, p.count, p.block_size, p.pattern)] = src[i];
     }
 }
+
+// The staged pattern: the keys of each whole block of `p.block_size` keys
+// (a multiple of STREAMS) form STREAMS runs of `p.block_size / STREAMS`
+// consecutive local positions, run `s` going to stream `s` after the runs
+// of the same stream from earlier blocks; a partial last block keeps its
+// place. Thread `i` writes key `i`, so consecutive lanes write consecutive
+// addresses within a run: the pattern a scatter that stages its block in
+// local sorted order writes when every digit holds the same number of a
+// block's keys. Matches `staged_destination` in `src/metal/bounds.rs`.
+kernel void bound_scatter_staged(device const ulong *src [[buffer(0)]],
+                                 device ulong *dst [[buffer(1)]],
+                                 constant BoundParams &p [[buffer(2)]],
+                                 uint i [[thread_position_in_grid]]) {
+    if (i >= p.count) {
+        return;
+    }
+    uint whole = p.count / p.block_size;
+    uint block = i / p.block_size;
+    uint destination = i;
+    if (block < whole) {
+        uint run = p.block_size / STREAMS;
+        uint local = i - block * p.block_size;
+        uint s = local / run;
+        destination = s * whole * run + block * run + (local - s * run);
+    }
+    dst[destination] = src[i];
+}

@@ -4,7 +4,8 @@
 //! The bound kernels of design/004's measurement, in `src/bounds.metal`:
 //! read every key, copy every key (one thread per key, or one thread per
 //! block as the sort's kernels read), and scatter every key to a
-//! destination computed from its index, in one of three [`Pattern`]s.
+//! destination computed from its index, in one of three [`Pattern`]s or
+//! in the staged pattern ([`staged_destination`]).
 //!
 //! None counts or ranks anything, so on the same machine their rates are
 //! what moving the sort's bytes alone achieves. The CPU functions
@@ -97,6 +98,27 @@ pub fn destination(i: usize, count: usize, block_size: usize, pattern: Pattern) 
     }
 }
 
+/// The destination of key `i` of `count` under the staged pattern, with
+/// blocks of `block_size` keys (a positive multiple of [`STREAMS`]);
+/// matches `bound_scatter_staged` in `src/bounds.metal`. A permutation of
+/// `0..count`: the `count / block_size` whole blocks each split into
+/// [`STREAMS`] runs of `block_size / STREAMS` consecutive keys, run `s` of
+/// block `b` going to stream `s` after the same stream's runs of blocks
+/// `0..b`; the keys of a partial last block keep their places.
+pub fn staged_destination(i: usize, count: usize, block_size: usize) -> usize {
+    debug_assert!(i < count);
+    debug_assert!(block_size > 0 && block_size.is_multiple_of(STREAMS));
+    let whole = count / block_size;
+    let block = i / block_size;
+    if block >= whole {
+        return i;
+    }
+    let run = block_size / STREAMS;
+    let local = i - block * block_size;
+    let s = local / run;
+    s * whole * run + block * run + local % run
+}
+
 /// What the read kernel writes for `keys`, with SIMD-groups of
 /// `simd_width` threads: for each SIMD-group with work, the XOR of the
 /// keys its threads read.
@@ -135,6 +157,7 @@ pub struct Bounds {
     copy: Retained<Pipeline>,
     copy_blocked: Retained<Pipeline>,
     scatter: Retained<Pipeline>,
+    scatter_staged: Retained<Pipeline>,
     group_width: usize,
     simd_width: usize,
 }
@@ -158,7 +181,8 @@ impl Bounds {
         let copy = pipeline("bound_copy")?;
         let copy_blocked = pipeline("bound_copy_blocked")?;
         let scatter = pipeline("bound_scatter")?;
-        let group_width = [&read, &copy, &copy_blocked, &scatter]
+        let scatter_staged = pipeline("bound_scatter_staged")?;
+        let group_width = [&read, &copy, &copy_blocked, &scatter, &scatter_staged]
             .iter()
             .map(|p| p.maxTotalThreadsPerThreadgroup())
             .min()
@@ -176,6 +200,7 @@ impl Bounds {
             copy,
             copy_blocked,
             scatter,
+            scatter_staged,
             group_width,
             simd_width,
         })
@@ -300,6 +325,37 @@ impl Bounds {
             count,
             block_size,
             pattern.code(),
+            count,
+        );
+    }
+
+    /// Encodes the staged scatter bound: key `i` of `src` to
+    /// `dst[staged_destination(i, count, block_size)]`, one thread per key.
+    ///
+    /// # Panics
+    ///
+    /// As [`encode_read`](Self::encode_read) panics, or if `block_size`
+    /// is not a positive multiple of [`STREAMS`].
+    pub fn encode_scatter_staged(
+        &self,
+        command_buffer: &CommandBuffer,
+        src: &Buffer,
+        dst: &Buffer,
+        count: usize,
+        block_size: usize,
+    ) {
+        assert!(
+            block_size > 0 && block_size.is_multiple_of(STREAMS),
+            "block size not a positive multiple of {STREAMS}"
+        );
+        self.encode_keys(
+            command_buffer,
+            &self.scatter_staged,
+            src,
+            dst,
+            count,
+            block_size,
+            0,
             count,
         );
     }

@@ -20,7 +20,9 @@
 // scatter a round count, a SIMD-group count or a digit width). The setup
 // kernel has no loop.
 //
-// `src/metal.rs` prepends `#define SCAN_CHUNK <rows>u` to this source.
+// `src/metal.rs` prepends `#define SCAN_CHUNK <rows>u` to this source,
+// and for the ranking scatter's staged write-out `#define RANK_STAGE_KEYS
+// <block size>u` and `#define RANK_STAGE_ROUNDS <rounds>u`.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -310,6 +312,20 @@ kernel void sort_scatter(device const ulong *src [[buffer(0)]],
 // written. Two count arrays alternate between rounds: the one the next
 // round uses is cleared in step (2), after every thread has passed the
 // barrier that follows the previous round's reads of it.
+//
+// With RANK_STAGE_KEYS defined (blocks of at most that many keys, in at
+// most RANK_STAGE_ROUNDS rounds), step (3) keeps each key and its rank in
+// the thread's arrays instead, and after the last round the block is
+// written out staged: each key is placed in threadgroup memory at its
+// local sorted position (its digit's first position within the block plus
+// its rank), then thread `tid` writes local positions `tid`, `tid +
+// threads`, ..., each to its digit's `table` entry plus its distance from
+// the digit's first local position. The order is stable because a key's
+// local position is its digit's start within the block plus its stable
+// rank among the block's keys with that digit, so local positions order
+// the block's keys by digit and, within a digit, by input order; each
+// digit's run keeps that order on its way to `table[block][digit]`, and
+// every key reaches the position the unstaged write gives it.
 kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
                                 device ulong *dst [[buffer(1)]],
                                 device const uint *table [[buffer(2)]],
@@ -323,6 +339,16 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
     threadgroup uint base[RADIX];
     threadgroup uint seen[RADIX];
     threadgroup ushort counts[2][RANK_MAX_SIMDS * RADIX];
+#ifdef RANK_STAGE_KEYS
+    // The block's keys at their local sorted positions.
+    threadgroup ulong stage[RANK_STAGE_KEYS];
+    // Each digit's first position within the block.
+    threadgroup uint first[RADIX];
+    // The block's keys in each group of RANK_SIMD digits.
+    threadgroup uint group_totals[RADIX / RANK_SIMD];
+    ulong keys[RANK_STAGE_ROUNDS];
+    uint ranks[RANK_STAGE_ROUNDS];
+#endif
 
     // The same for every thread of the threadgroup, so either all return
     // or none does.
@@ -342,7 +368,12 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
+#ifdef RANK_STAGE_KEYS
+    // The block size is at most RANK_STAGE_ROUNDS * threads.
+    uint rounds = min(div_ceil(n, threads), RANK_STAGE_ROUNDS);
+#else
     uint rounds = div_ceil(n, threads);
+#endif
     uint width = popcount(g.mask);
     uint below = (1u << lane) - 1u;
     for (uint r = 0; r < rounds; ++r) {
@@ -381,6 +412,12 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
+#ifdef RANK_STAGE_KEYS
+        // (3) Keep the key and its rank among the block's keys with its
+        // digit.
+        keys[r] = key;
+        ranks[r] = uint(now[simd * RADIX + d]) + rank;
+#else
         // (3) A position at or past `count`, which a correct table never
         // holds, is not written.
         if (valid) {
@@ -389,5 +426,61 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
                 dst[position] = key;
             }
         }
+#endif
     }
+
+#ifdef RANK_STAGE_KEYS
+    // `seen` holds the block's count of each digit (complete after the last
+    // round's barrier). Each digit's first local position is the exclusive
+    // prefix of the counts: within each group of RANK_SIMD digits by one
+    // SIMD-group, then the totals of the groups before it.
+    for (uint c = simd; c < RADIX / RANK_SIMD; c += simds) {
+        uint v = seen[c * RANK_SIMD + lane];
+        first[c * RANK_SIMD + lane] = simd_prefix_exclusive_sum(v);
+        uint total = simd_sum(v);
+        if (lane == 0) {
+            group_totals[c] = total;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint e = tid; e < RADIX; e += threads) {
+        uint before = 0;
+        for (uint c = 0; c < e / RANK_SIMD; ++c) {
+            before += group_totals[c];
+        }
+        first[e] += before;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + simd * RANK_SIMD + lane;
+        if (i < n) {
+            uint d = uint((keys[r] >> g.shift) & ulong(g.mask));
+            uint slot = first[d] + ranks[r];
+            if (slot < RANK_STAGE_KEYS) {
+                stage[slot] = keys[r];
+            }
+        }
+    }
+    // Each digit's output position less its first local position; the
+    // sum below wraps back into range.
+    for (uint e = tid; e < RADIX; e += threads) {
+        base[e] -= first[e];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // Local position `i` holds the block's key of sorted rank `i`. A
+    // position at or past `count`, which a correct table never gives, is
+    // not written.
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + tid;
+        if (i < n) {
+            ulong key = stage[i];
+            uint d = uint((key >> g.shift) & ulong(g.mask));
+            uint position = base[d] + i;
+            if (position < p.count) {
+                dst[position] = key;
+            }
+        }
+    }
+#endif
 }

@@ -346,6 +346,13 @@ pub const MAX_LOOKBACK_BLOCK: usize = 4 * MAX_RANK_THREADS;
 /// ranks in its own arrays.
 pub const MAX_LARGE_LOOKBACK_BLOCK: usize = 32 * MAX_RANK_THREADS;
 
+/// The largest block a staged scatter (`metal::WriteOut::Staged`) is
+/// compiled for: its keys alone, at 8 bytes each, then fill the 32 KB of
+/// threadgroup memory an Apple GPU threadgroup has. Whether a block up to
+/// this size fits beside the kernel's other threadgroup memory is checked
+/// against the compiled pipeline and the device.
+pub const MAX_STAGED_BLOCK: usize = 4096;
+
 /// The state of a status word that holds a block's own count of a digit.
 pub const AGGREGATE: u32 = 1 << 30;
 

@@ -587,6 +587,191 @@ fn lookback_post_first_repetitions() {
     run_in_child("lookback_post_first_repetitions", SUITE);
 }
 
+#[test]
+fn staged_bound_matches_cpu() {
+    run_in_child("staged_bound", KERNEL);
+}
+
+#[test]
+fn ranked_staged_scatter_one_block() {
+    run_in_child("ranked_staged_scatter_one_block", KERNEL);
+}
+
+#[test]
+fn ranked_staged_scatter_matches_model() {
+    run_in_child("ranked_staged_scatter", KERNEL);
+}
+
+#[test]
+fn ranked_staged_scatter_matches_model_on_adversarial_blocks() {
+    run_in_child("ranked_staged_adversarial", KERNEL);
+}
+
+#[test]
+fn ranked_staged_sort_few_keys() {
+    run_in_child("ranked_staged_sort_few_keys", SMALL);
+}
+
+#[test]
+fn ranked_staged_sort_indirect_few_keys() {
+    run_in_child("ranked_staged_sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn ranked_staged_sort_indirect_over_several_threadgroups() {
+    run_in_child("ranked_staged_indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn ranked_staged_suite_passes_with_blocks_of_7() {
+    run_in_child("ranked_staged_suite_block_7", SUITE);
+}
+
+#[test]
+fn ranked_staged_suite_passes_with_blocks_of_256() {
+    run_in_child("ranked_staged_suite_block_256", SUITE);
+}
+
+#[test]
+fn ranked_staged_suite_passes_with_blocks_of_1024() {
+    run_in_child("ranked_staged_suite_block_1024", SUITE);
+}
+
+#[test]
+fn ranked_staged_suite_passes_with_blocks_of_2048() {
+    run_in_child("ranked_staged_suite_block_2048", SUITE);
+}
+
+#[test]
+fn lookback_staged_pass_one_block() {
+    run_in_child("lookback_staged_pass_one_block", KERNEL);
+}
+
+#[test]
+fn lookback_staged_pass_matches_model() {
+    run_in_child("lookback_staged_pass", KERNEL);
+}
+
+#[test]
+fn lookback_staged_sort_few_keys() {
+    run_in_child("lookback_staged_sort_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_staged_sort_indirect_few_keys() {
+    run_in_child("lookback_staged_sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_staged_sort_indirect_over_several_threadgroups() {
+    run_in_child("lookback_staged_indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn lookback_staged_suite_passes_with_blocks_of_7() {
+    run_in_child("lookback_staged_suite_block_7", SUITE);
+}
+
+#[test]
+fn lookback_staged_suite_passes_with_blocks_of_256() {
+    run_in_child("lookback_staged_suite_block_256", SUITE);
+}
+
+#[test]
+fn lookback_staged_suite_passes_with_blocks_of_1024() {
+    run_in_child("lookback_staged_suite_block_1024", SUITE);
+}
+
+#[test]
+fn lookback_staged_suite_passes_with_blocks_of_2048() {
+    run_in_child("lookback_staged_suite_block_2048", SUITE);
+}
+
+#[test]
+fn lookback_staged_forced_fallback() {
+    run_in_child("lookback_staged_forced", SUITE);
+}
+
+#[test]
+fn lookback_staged_withheld_posts() {
+    run_in_child("lookback_staged_withheld", SUITE);
+}
+
+#[test]
+fn lookback_staged_delayed_blocks() {
+    run_in_child("lookback_staged_delayed", SUITE);
+}
+
+#[test]
+fn lookback_staged_repetitions() {
+    run_in_child("lookback_staged_repetitions", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_pass_one_block() {
+    run_in_child("lookback_post_first_staged_pass_one_block", KERNEL);
+}
+
+#[test]
+fn lookback_post_first_staged_pass_matches_model() {
+    run_in_child("lookback_post_first_staged_pass", KERNEL);
+}
+
+#[test]
+fn lookback_post_first_staged_sort_few_keys() {
+    run_in_child("lookback_post_first_staged_sort_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_post_first_staged_sort_indirect_few_keys() {
+    run_in_child("lookback_post_first_staged_sort_indirect_few_keys", SMALL);
+}
+
+#[test]
+fn lookback_post_first_staged_sort_indirect_over_several_threadgroups() {
+    run_in_child("lookback_post_first_staged_indirect_partial_group", KERNEL);
+}
+
+#[test]
+fn lookback_post_first_staged_suite_passes_with_blocks_of_7() {
+    run_in_child("lookback_post_first_staged_suite_block_7", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_suite_passes_with_blocks_of_256() {
+    run_in_child("lookback_post_first_staged_suite_block_256", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_suite_passes_with_blocks_of_1024() {
+    run_in_child("lookback_post_first_staged_suite_block_1024", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_suite_passes_with_blocks_of_2048() {
+    run_in_child("lookback_post_first_staged_suite_block_2048", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_forced_fallback() {
+    run_in_child("lookback_post_first_staged_forced", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_withheld_posts() {
+    run_in_child("lookback_post_first_staged_withheld", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_delayed_blocks() {
+    run_in_child("lookback_post_first_staged_delayed", SUITE);
+}
+
+#[test]
+fn lookback_post_first_staged_repetitions() {
+    run_in_child("lookback_post_first_staged_repetitions", SUITE);
+}
+
 #[cfg(target_os = "macos")]
 mod gpu {
     use super::{NO_DEVICE, PASSED};
@@ -600,9 +785,9 @@ mod gpu {
     use spinext_sort::metal::timestamps::{self, StageSamples};
     use spinext_sort::metal::{
         Buffer, CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS,
-        CONTROL_WORDS, CommandQueue, Count, DEFAULT_REREADS, Device, LookBackOptions,
+        CONTROL_WORDS, CommandQueue, Count, CreateError, DEFAULT_REREADS, Device, LookBackOptions,
         MTLCreateSystemDefaultDevice, MetalSorter, PostOrder, Ranking, SCAN_CHUNK, SuiteSorter,
-        commit_and_wait, read_shared, shared_buffer,
+        WriteOut, commit_and_wait, read_shared, shared_buffer,
     };
     use spinext_sort::model::{self, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
@@ -638,6 +823,17 @@ mod gpu {
         (4096, 4096 * 3 + 1),
         (8192, 8192 * 2 + 300),
         (8192, 100),
+    ];
+
+    /// (block size, count) for the staged scatters: blocks of 2048, the
+    /// largest that fits, one whole and several with a last block shorter
+    /// than a SIMD-group; and blocks of 1024 and 256 with such a last
+    /// block.
+    const STAGED_CONFIGS: [(usize, usize); 4] = [
+        (2048, 2048),
+        (2048, 2048 * 3 + 5),
+        (1024, 1024 * 3 + 17),
+        (256, 256 * 9 + 1),
     ];
 
     /// Digits of width 8 and narrower top digits.
@@ -790,6 +986,105 @@ mod gpu {
             "bounds" => bounds_case(&gpu),
             "suite_block_7" => suite_case(&gpu, 7, ONE),
             "suite_block_1024" => suite_case(&gpu, 1024, ONE),
+            "staged_bound" => staged_bound_case(&gpu),
+            "ranked_staged_scatter_one_block" => {
+                staged_limits(&gpu);
+                kernel_case(&gpu, Kernel::Scatter, &CONFIGS[..1], GROUP_COUNT_STAGED)
+            }
+            "ranked_staged_scatter" => {
+                kernel_case(&gpu, Kernel::Scatter, &CONFIGS, GROUP_COUNT_STAGED);
+                kernel_case(&gpu, Kernel::Scatter, &STAGED_CONFIGS, GROUP_COUNT_STAGED)
+            }
+            "ranked_staged_adversarial" => {
+                ranked_adversarial_with(&gpu, GROUP_COUNT_STAGED, &[(2048, 2048 * 3 + 17)])
+            }
+            "ranked_staged_sort_few_keys" => sort_few_keys(&gpu, GROUP_COUNT_STAGED),
+            "ranked_staged_sort_indirect_few_keys" => {
+                sort_indirect_few_keys(&gpu, GROUP_COUNT_STAGED)
+            }
+            "ranked_staged_indirect_partial_group" => {
+                indirect_partial_group(&gpu, GROUP_COUNT_STAGED)
+            }
+            "ranked_staged_suite_block_7" => suite_case(&gpu, 7, GROUP_COUNT_STAGED),
+            "ranked_staged_suite_block_256" => suite_case(&gpu, 256, GROUP_COUNT_STAGED),
+            "ranked_staged_suite_block_1024" => suite_case(&gpu, 1024, GROUP_COUNT_STAGED),
+            "ranked_staged_suite_block_2048" => suite_case(&gpu, 2048, GROUP_COUNT_STAGED),
+            "lookback_staged_pass_one_block" => lookback_pass_case_with(
+                &gpu,
+                &CONFIGS[..1],
+                PostOrder::RankThenPost,
+                WriteOut::Staged,
+            ),
+            "lookback_staged_pass" => {
+                for configs in [&CONFIGS[..], &STAGED_CONFIGS] {
+                    lookback_pass_case_with(
+                        &gpu,
+                        configs,
+                        PostOrder::RankThenPost,
+                        WriteOut::Staged,
+                    )
+                }
+            }
+            "lookback_staged_sort_few_keys" => sort_few_keys(&gpu, LOOK_STAGED),
+            "lookback_staged_sort_indirect_few_keys" => sort_indirect_few_keys(&gpu, LOOK_STAGED),
+            "lookback_staged_indirect_partial_group" => indirect_partial_group(&gpu, LOOK_STAGED),
+            "lookback_staged_suite_block_7" => suite_case(&gpu, 7, LOOK_STAGED),
+            "lookback_staged_suite_block_256" => suite_case(&gpu, 256, LOOK_STAGED),
+            "lookback_staged_suite_block_1024" => suite_case(&gpu, 1024, LOOK_STAGED),
+            "lookback_staged_suite_block_2048" => suite_case(&gpu, 2048, LOOK_STAGED),
+            "lookback_staged_forced" => lookback::forced(&gpu, &lookback::STAGED),
+            "lookback_staged_withheld" => lookback::withheld(&gpu, &lookback::STAGED),
+            "lookback_staged_delayed" => lookback::delayed(&gpu, &lookback::STAGED),
+            "lookback_staged_repetitions" => lookback::repetitions(&gpu, &lookback::STAGED),
+            "lookback_post_first_staged_pass_one_block" => lookback_pass_case_with(
+                &gpu,
+                &CONFIGS[..1],
+                PostOrder::CountPostRank,
+                WriteOut::Staged,
+            ),
+            "lookback_post_first_staged_pass" => {
+                for configs in [&CONFIGS[..], &STAGED_CONFIGS] {
+                    lookback_pass_case_with(
+                        &gpu,
+                        configs,
+                        PostOrder::CountPostRank,
+                        WriteOut::Staged,
+                    )
+                }
+            }
+            "lookback_post_first_staged_sort_few_keys" => {
+                sort_few_keys(&gpu, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_sort_indirect_few_keys" => {
+                sort_indirect_few_keys(&gpu, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_indirect_partial_group" => {
+                indirect_partial_group(&gpu, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_suite_block_7" => {
+                suite_case(&gpu, 7, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_suite_block_256" => {
+                suite_case(&gpu, 256, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_suite_block_1024" => {
+                suite_case(&gpu, 1024, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_suite_block_2048" => {
+                suite_case(&gpu, 2048, LOOK_POST_FIRST_STAGED)
+            }
+            "lookback_post_first_staged_forced" => {
+                lookback::forced(&gpu, &lookback::STAGED_POST_FIRST)
+            }
+            "lookback_post_first_staged_withheld" => {
+                lookback::withheld(&gpu, &lookback::STAGED_POST_FIRST)
+            }
+            "lookback_post_first_staged_delayed" => {
+                lookback::delayed(&gpu, &lookback::STAGED_POST_FIRST)
+            }
+            "lookback_post_first_staged_repetitions" => {
+                lookback::repetitions(&gpu, &lookback::STAGED_POST_FIRST)
+            }
             other => panic!("unknown GPU case {other}"),
         }
         println!("{PASSED}: {case}");
@@ -802,6 +1097,7 @@ mod gpu {
         ranking: Ranking,
         count: Count,
         order: PostOrder,
+        write: WriteOut,
     }
 
     impl Path {
@@ -810,11 +1106,19 @@ mod gpu {
             if self.ranking == Ranking::LookBack {
                 let options = LookBackOptions {
                     order: self.order,
+                    write: self.write,
                     ..LookBackOptions::default()
                 };
                 MetalSorter::with_lookback(device, block_size, maximum, &options)
             } else {
-                MetalSorter::with_count(device, block_size, maximum, self.ranking, self.count)
+                MetalSorter::with_write(
+                    device,
+                    block_size,
+                    maximum,
+                    self.ranking,
+                    self.count,
+                    self.write,
+                )
             }
             .expect("a sorter")
         }
@@ -829,16 +1133,18 @@ mod gpu {
             if self.ranking == Ranking::LookBack {
                 let options = LookBackOptions {
                     order: self.order,
+                    write: self.write,
                     ..LookBackOptions::default()
                 };
                 SuiteSorter::with_lookback(device.clone(), block_size, maximum, &options)
             } else {
-                SuiteSorter::with_count(
+                SuiteSorter::with_write(
                     device.clone(),
                     block_size,
                     maximum,
                     self.ranking,
                     self.count,
+                    self.write,
                 )
             }
             .expect("a sorter")
@@ -850,6 +1156,7 @@ mod gpu {
         ranking: Ranking::OneThread,
         count: Count::OneThread,
         order: PostOrder::RankThenPost,
+        write: WriteOut::Direct,
     };
     /// The ranking scatter.
     const GROUP: Path = Path {
@@ -875,6 +1182,21 @@ mod gpu {
     const LOOK_POST_FIRST: Path = Path {
         order: PostOrder::CountPostRank,
         ..LOOK
+    };
+    /// The ranking scatter with the threadgroup count, staged.
+    const GROUP_COUNT_STAGED: Path = Path {
+        write: WriteOut::Staged,
+        ..GROUP_COUNT
+    };
+    /// The look-back path, staged.
+    const LOOK_STAGED: Path = Path {
+        write: WriteOut::Staged,
+        ..LOOK
+    };
+    /// The look-back path, counting and posting before ranking, staged.
+    const LOOK_POST_FIRST_STAGED: Path = Path {
+        write: WriteOut::Staged,
+        ..LOOK_POST_FIRST
     };
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1517,6 +1839,123 @@ mod gpu {
         }
     }
 
+    /// The staged bound against `bounds::staged_destination`, which must
+    /// be a permutation that moves keys, the whole output buffer with
+    /// guard keys after the count, at counts of one key, part of a block,
+    /// whole blocks, and whole blocks with a partial last one.
+    fn staged_bound_case(gpu: &Gpu) {
+        let bounds = Bounds::new(&gpu.device).expect("the bound kernels");
+        for (c, count) in [1usize, 3, 1000, 4096, 4097, 70_001, 1 << 16, 2048 * 3 + 5]
+            .into_iter()
+            .enumerate()
+        {
+            let src = random_keys(count + GUARDS, 0x7374_6167 ^ c as u64);
+            let src_buffer = shared_buffer(&gpu.device, &src);
+            for block_size in [256, 1024, 2048] {
+                autoreleasepool(|_| {
+                    let what = format!("staged bound, block {block_size}, count {count}");
+                    let dst = random_keys(count + GUARDS, !(c as u64) ^ block_size as u64);
+                    let dst_buffer = shared_buffer(&gpu.device, &dst);
+                    let mut expected = dst.clone();
+                    let mut seen = vec![false; count];
+                    for (i, &key) in src[..count].iter().enumerate() {
+                        let d = bounds::staged_destination(i, count, block_size);
+                        assert!(d < count && !seen[d], "{what}: {d} twice or out of range");
+                        seen[d] = true;
+                        expected[d] = key;
+                    }
+                    if count >= 2 * block_size {
+                        assert!(
+                            (0..count)
+                                .any(|i| bounds::staged_destination(i, count, block_size) != i),
+                            "{what}: the pattern moves no key"
+                        );
+                    }
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    bounds.encode_scatter_staged(
+                        &command_buffer,
+                        &src_buffer,
+                        &dst_buffer,
+                        count,
+                        block_size,
+                    );
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{what}: {e}");
+                    }
+                    let mut actual = vec![0u64; dst.len()];
+                    // SAFETY: made by `shared_buffer`; its command buffer
+                    // completed.
+                    unsafe { read_shared(&dst_buffer, &mut actual) };
+                    if let Some(i) = (0..actual.len()).find(|&i| actual[i] != expected[i]) {
+                        panic!(
+                            "{what}: entry {i} is {:#x}, expected {:#x}",
+                            actual[i], expected[i]
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    /// The staged scatters' threadgroup memory at each block size, printed,
+    /// and the block sizes that do not fit refused when the sorter is
+    /// created.
+    fn staged_limits(gpu: &Gpu) {
+        for path in [GROUP_COUNT_STAGED, LOOK_STAGED, LOOK_POST_FIRST_STAGED] {
+            for block_size in [7, 256, 1024, 2048, 2049, 2560, 4096, 8192] {
+                let created = if path.ranking == Ranking::LookBack {
+                    let options = LookBackOptions {
+                        order: path.order,
+                        write: path.write,
+                        ..LookBackOptions::default()
+                    };
+                    MetalSorter::with_lookback(&gpu.device, block_size, block_size, &options)
+                } else {
+                    MetalSorter::with_write(
+                        &gpu.device,
+                        block_size,
+                        block_size,
+                        path.ranking,
+                        path.count,
+                        path.write,
+                    )
+                };
+                match created {
+                    Ok(sorter) => {
+                        let (used, limit) = sorter.scatter_threadgroup_memory();
+                        println!(
+                            "{:?} {:?}, staged, block {block_size}: {used} of {limit} bytes of threadgroup memory",
+                            path.ranking, path.order
+                        );
+                        assert!(used <= limit && used >= 8 * block_size);
+                        assert!(block_size <= 2048 || used > 2048 * 8);
+                    }
+                    Err(CreateError::Unsupported(why)) => {
+                        println!(
+                            "{:?} {:?}, staged, block {block_size}: refused: {why}",
+                            path.ranking, path.order
+                        );
+                        assert!(block_size > 2048, "block {block_size} refused: {why}");
+                    }
+                    Err(e) => panic!("block {block_size}: {e}"),
+                }
+            }
+        }
+        for ranking in [Ranking::OneThread, Ranking::LookBack] {
+            assert!(matches!(
+                MetalSorter::with_write(
+                    &gpu.device,
+                    256,
+                    256,
+                    ranking,
+                    Count::OneThread,
+                    WriteOut::Staged
+                ),
+                Err(CreateError::Unsupported(_))
+            ));
+        }
+    }
+
     /// Blocks of digits below `2^width` that stress the ranking: all
     /// equal, all distinct (as far as the width allows), two digits
     /// alternating, runs, and random; `n` digits.
@@ -1555,6 +1994,12 @@ mod gpu {
     /// SIMD-group, of one threadgroup and of several rounds, counts with
     /// a partial last block, and a count of one key.
     fn ranked_adversarial(gpu: &Gpu) {
+        ranked_adversarial_with(gpu, GROUP, &[]);
+    }
+
+    /// `ranked_adversarial` with the ranking scatter of `path`, on its
+    /// configurations and then on `extra`.
+    fn ranked_adversarial_with(gpu: &Gpu, path: Path, extra: &[(usize, usize)]) {
         for (c, &(block_size, count)) in [
             (1, 1),
             (32, 32 * 5),
@@ -1565,10 +2010,10 @@ mod gpu {
             (1000, 1),
         ]
         .iter()
+        .chain(extra)
         .enumerate()
         {
-            let sorter = MetalSorter::with_ranking(&gpu.device, block_size, count, GROUP.ranking)
-                .expect("a sorter");
+            let sorter = path.sorter(&gpu.device, block_size, count);
             for (d, digit) in digits().into_iter().enumerate() {
                 autoreleasepool(|_| {
                     let seed = 0x6164_7665 ^ ((c as u64) << 8) ^ d as u64;
@@ -1617,7 +2062,8 @@ mod gpu {
                         &table_buffer,
                     );
                     let what = format!(
-                        "block size {block_size}, count {count}, {digit:?}, blocks {kinds:?}"
+                        "block size {block_size}, count {count}, {digit:?}, {:?}, blocks {kinds:?}",
+                        path.write
                     );
                     if let Err(e) = commit_and_wait(&command_buffer) {
                         panic!("{what}: {e}");
@@ -1899,6 +2345,16 @@ mod gpu {
     /// first version's, the pass's status array equals
     /// `model::lookback_final_status`, and the other array is zeroed.
     fn lookback_pass_case(gpu: &Gpu, configs: &[(usize, usize)], order: PostOrder) {
+        lookback_pass_case_with(gpu, configs, order, WriteOut::Direct);
+    }
+
+    /// As `lookback_pass_case`, with the scatter's write-out `write`.
+    fn lookback_pass_case_with(
+        gpu: &Gpu,
+        configs: &[(usize, usize)],
+        order: PostOrder,
+        write: WriteOut,
+    ) {
         for (c, &(block_size, count)) in configs.iter().enumerate() {
             let blocks = block_count(count, block_size);
             let patterns: Vec<(&str, Option<Vec<u32>>)> = vec![
@@ -1932,6 +2388,7 @@ mod gpu {
                         faults: faults.clone(),
                         delay: 0,
                         order,
+                        write,
                     };
                     let sorter =
                         MetalSorter::with_lookback(&gpu.device, block_size, count, &options)
@@ -1940,7 +2397,7 @@ mod gpu {
                         let seed = 0x6c6f_6f6b ^ ((c as u64) << 8) ^ d as u64;
                         autoreleasepool(|_| {
                             let what = format!(
-                                "block size {block_size}, count {count}, {digit:?}, {name}, rereads {rereads}, {order:?}"
+                                "block size {block_size}, count {count}, {digit:?}, {name}, rereads {rereads}, {order:?}, {write:?}"
                             );
                             let flags = faults.clone().unwrap_or_default();
                             let pass = PassCase {
@@ -2046,8 +2503,8 @@ mod gpu {
         use objc2::rc::autoreleasepool;
         use objc2_metal::MTLCommandQueue;
         use spinext_sort::metal::{
-            DEFAULT_REREADS, LookBackOptions, MetalSorter, PostOrder, commit_and_wait, read_shared,
-            shared_buffer,
+            DEFAULT_REREADS, LookBackOptions, MetalSorter, PostOrder, WriteOut, commit_and_wait,
+            read_shared, shared_buffer,
         };
         use spinext_sort::model::{
             FAULT_DELAY, FAULT_DELAY_PARTIAL, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, LookBackCounters,
@@ -2184,6 +2641,7 @@ mod gpu {
                 faults: None,
                 delay: 0,
                 order: plan.order,
+                write: plan.write,
             };
             let mut total = LookBackCounters::default();
             for &(block_size, n) in plan.forced {
@@ -2226,6 +2684,7 @@ mod gpu {
                     faults: Some(faults.clone()),
                     delay: 0,
                     order: plan.order,
+                    write: plan.write,
                 };
                 let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
                     .expect("a sorter");
@@ -2294,6 +2753,7 @@ mod gpu {
                         faults: Some(faults.clone()),
                         delay: 0,
                         order: plan.order,
+                        write: plan.write,
                     };
                     let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
                         .expect("a sorter");
@@ -2364,6 +2824,7 @@ mod gpu {
                             faults: Some(faults.clone()),
                             delay,
                             order: plan.order,
+                            write: plan.write,
                         };
                         let sorter =
                             MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
@@ -2403,6 +2864,7 @@ mod gpu {
                 for &block_size in plan.repetition_blocks {
                     let options = LookBackOptions {
                         order: plan.order,
+                        write: plan.write,
                         ..LookBackOptions::default()
                     };
                     let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
@@ -2454,6 +2916,7 @@ mod gpu {
         pub struct Plan {
             pub name: &'static str,
             pub order: PostOrder,
+            pub write: WriteOut,
             /// (block size, keys) of the forced fallback on the measured
             /// kernel, both forms.
             pub forced: &'static [(usize, usize)],
@@ -2472,6 +2935,7 @@ mod gpu {
         pub const TODAY: Plan = Plan {
             name: "rank then post",
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             forced: &[
                 (7, 20_000),
                 (256, 1 << 16),
@@ -2489,6 +2953,7 @@ mod gpu {
         pub const LARGE: Plan = Plan {
             name: "large blocks",
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             forced: &[
                 (2048, (1 << 18) + 5),
                 (4096, 1 << 20),
@@ -2505,6 +2970,7 @@ mod gpu {
         pub const COUNT_FIRST: Plan = Plan {
             name: "count, rank, post",
             order: PostOrder::CountRankPost,
+            write: WriteOut::Direct,
             forced: &[
                 (7, 20_000),
                 (256, 1 << 16),
@@ -2523,6 +2989,33 @@ mod gpu {
             name: "count, post, rank",
             order: PostOrder::CountPostRank,
             ..COUNT_FIRST
+        };
+
+        /// Rank then post, the block staged in threadgroup memory before
+        /// the walk and written out in local order: blocks of 7 to 2048
+        /// keys, the largest that fits; last blocks of 1 to 5 keys.
+        pub const STAGED: Plan = Plan {
+            name: "rank then post, staged",
+            order: PostOrder::RankThenPost,
+            write: WriteOut::Staged,
+            forced: &[
+                (7, 20_000),
+                (256, 1 << 16),
+                (1024, (1 << 20) + 3),
+                (2048, (1 << 18) + 5),
+            ],
+            forced_withheld: &[(7, 5000), (1024, 1 << 18), (2048, (1 << 16) + 1)],
+            withheld: &[(7, 3001), (256, (1 << 16) + 77), (2048, (1 << 16) + 77)],
+            delayed: &[(32, 1 << 14), (1024, 1 << 18), (2048, 1 << 16)],
+            repetitions: &[(20, 4), (22, 2), (24, 1)],
+            repetition_blocks: &[256, 1024, 2048],
+        };
+
+        /// Count, post, then rank, staged.
+        pub const STAGED_POST_FIRST: Plan = Plan {
+            name: "count, post, rank, staged",
+            order: PostOrder::CountPostRank,
+            ..STAGED
         };
     }
 }

@@ -15,7 +15,8 @@
 // above 1024 keys it prepends `#define LB_MAX_ROUNDS <rounds>u`, and for
 // the scatter's other orders `#define LB_ORDER 1` (count the block's
 // digits first, then rank, then post) or `#define LB_ORDER 2` (count,
-// post, then rank); without it the order is rank, then post.
+// post, then rank); without it the order is rank, then post. For the
+// staged write-out it prepends `#define LB_STAGE_KEYS <block size>u`.
 //
 // Every loop runs a number of times fixed before it starts: 256 digits,
 // at most 8 passes, a tile's or a block's rounds, a grid-stride range of
@@ -308,6 +309,14 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     // The block's own digit counts, counted before the ranking.
     threadgroup atomic_uint early[RADIX];
 #endif
+#ifdef LB_STAGE_KEYS
+    // The block's keys at their local sorted positions.
+    threadgroup ulong stage[LB_STAGE_KEYS];
+    // Each digit's first position within the block.
+    threadgroup uint first[RADIX];
+    // The block's keys in each group of RANK_SIMD digits.
+    threadgroup uint group_totals[RADIX / RANK_SIMD];
+#endif
     // Per look-back visit, in a slot of three: [0] some digit is still
     // not posted, [1] some digit is unresolved, [2] the same after a
     // fallback.
@@ -490,6 +499,43 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     }
 #endif
 
+#ifdef LB_STAGE_KEYS
+    // Staging, before the walk: each key is placed in threadgroup memory at
+    // its local sorted position, its digit's first position within the
+    // block plus its rank among the block's keys with that digit. `seen`
+    // holds the block's count of each digit (complete after the ranking's
+    // last barrier); the first positions are its exclusive prefix, within
+    // each group of RANK_SIMD digits by one SIMD-group, then the totals of
+    // the groups before it.
+    for (uint c = simd; c < RADIX / RANK_SIMD; c += simds) {
+        uint v = seen[c * RANK_SIMD + lane];
+        first[c * RANK_SIMD + lane] = simd_prefix_exclusive_sum(v);
+        uint total = simd_sum(v);
+        if (lane == 0) {
+            group_totals[c] = total;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint e = tid; e < RADIX; e += threads) {
+        uint before = 0;
+        for (uint c = 0; c < e / RANK_SIMD; ++c) {
+            before += group_totals[c];
+        }
+        first[e] += before;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + simd * RANK_SIMD + lane;
+        if (i < n) {
+            uint d = uint((keys[r] >> g.shift) & ulong(g.mask));
+            uint slot = first[d] + ranks[r];
+            if (slot < LB_STAGE_KEYS) {
+                stage[slot] = keys[r];
+            }
+        }
+    }
+#endif
+
     // The look-back: `sum[k]` counts digit k's keys in the blocks visited.
     uint sum[LB_MAX_OWNED];
     uint owned = 0;
@@ -609,7 +655,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     }
 
     // Post the inclusive values, then turn `seen` into each digit's
-    // output start for this block.
+    // output start for this block (staged: less the digit's first local
+    // position, so that local position i of the digit's run goes to that
+    // plus i; the sum wraps back into range).
     for (uint k = 0; k < LB_MAX_OWNED; ++k) {
         uint d = tid + k * threads;
         if (d >= RADIX) {
@@ -634,7 +682,11 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
                 mismatches += 1;
             }
         }
+#ifdef LB_STAGE_KEYS
+        seen[d] = starts[g.pass * RADIX + d] + sum[k] - first[d];
+#else
         seen[d] = starts[g.pass * RADIX + d] + sum[k];
+#endif
     }
 
     // Zero this block's words of the other array, which the next pass
@@ -668,6 +720,25 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
 
     // A position at or past `count`, which a correct pass never computes,
     // is not written.
+#ifdef LB_STAGE_KEYS
+    // Thread `tid` writes local positions tid, tid + threads, ...; local
+    // position `i` holds the block's key of sorted rank `i`. The order is
+    // stable: local positions order the block's keys by digit and, within
+    // a digit, by their stable rank (input order), and each digit's run
+    // keeps that order on its way to the digit's output start, so every
+    // key reaches the position the unstaged write gives it.
+    for (uint r = 0; r < rounds; ++r) {
+        uint i = r * threads + tid;
+        if (i < n) {
+            ulong key = stage[i];
+            uint d = uint((key >> g.shift) & ulong(g.mask));
+            uint position = seen[d] + i;
+            if (position < p.count) {
+                dst[position] = key;
+            }
+        }
+    }
+#else
     for (uint r = 0; r < rounds; ++r) {
         uint i = r * threads + simd * RANK_SIMD + lane;
         if (i < n) {
@@ -678,6 +749,7 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             }
         }
     }
+#endif
 
     if (tid == 0) {
         if (visits != 0) {

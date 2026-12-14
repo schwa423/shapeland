@@ -34,7 +34,10 @@
 //! scatter, a count kernel with one threadgroup per block, and
 //! [`LookBackOptions::order`] selects the order of a look-back block's
 //! steps ([`PostOrder`]). The look-back path takes blocks of up to
-//! [`MAX_LARGE_LOOKBACK_BLOCK`] keys.
+//! [`MAX_LARGE_LOOKBACK_BLOCK`] keys. [`WriteOut`] selects, for the
+//! ranking scatter ([`MetalSorter::with_write`]) and the look-back scatter
+//! ([`LookBackOptions::write`]), whether a block's keys are written from
+//! registers or staged in threadgroup memory in local sorted order first.
 //!
 //! [`SuiteSorter`] puts a [`MetalSorter`] behind the suite's
 //! [`SorterUnderTest`] seam. [`bounds`] holds the kernels the sort is
@@ -43,8 +46,8 @@
 //! end of compute passes ([`MetalSorter::sort_sampled`]).
 
 use crate::model::{
-    LookBackCounters, MAX_LARGE_LOOKBACK_BLOCK, MAX_LOOKBACK_BLOCK, MAX_RANKED_BLOCK, SIMD_WIDTH,
-    block_count, rank_threads,
+    LookBackCounters, MAX_LARGE_LOOKBACK_BLOCK, MAX_LOOKBACK_BLOCK, MAX_RANKED_BLOCK,
+    MAX_STAGED_BLOCK, SIMD_WIDTH, block_count, rank_threads,
 };
 use crate::suite::SorterUnderTest;
 use crate::{
@@ -238,6 +241,37 @@ impl PostOrder {
     }
 }
 
+/// How a threadgroup scatter writes its block's keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WriteOut {
+    /// Each thread writes the keys it ranked straight to their output
+    /// positions.
+    #[default]
+    Direct,
+    /// The block's keys are first placed in threadgroup memory at their
+    /// local sorted positions (each digit's first position within the
+    /// block plus the key's stable rank among the block's keys with that
+    /// digit), then written out in local order, each digit's run to that
+    /// digit's output start for the block, so that consecutive threads
+    /// write consecutive addresses within a run. Threadgroup memory of 8
+    /// bytes a key besides the kernel's own, which bounds the block size
+    /// (checked when the sorter is created).
+    Staged,
+}
+
+impl WriteOut {
+    /// Both, the direct write first.
+    pub const ALL: [Self; 2] = [Self::Direct, Self::Staged];
+
+    /// The write-out's name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Staged => "staged",
+        }
+    }
+}
+
 /// The look-back path's settings ([`MetalSorter::with_lookback`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LookBackOptions {
@@ -254,6 +288,9 @@ pub struct LookBackOptions {
     pub delay: u32,
     /// The order of a block's ranking, count and post.
     pub order: PostOrder,
+    /// How the scatter writes a block's keys. [`WriteOut::Staged`] stages
+    /// them before the walk back (`#define LB_STAGE_KEYS`).
+    pub write: WriteOut,
 }
 
 impl Default for LookBackOptions {
@@ -263,6 +300,7 @@ impl Default for LookBackOptions {
             faults: None,
             delay: 0,
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
         }
     }
 }
@@ -396,10 +434,12 @@ pub enum CreateError {
     /// message.
     Pipeline(&'static str, String),
     /// The ranking scatter, the threadgroup count or the look-back path
-    /// cannot run with this block size on this device, or the count was
-    /// asked for with another scatter: blocks above 2^16 keys (above
-    /// [`MAX_LARGE_LOOKBACK_BLOCK`] for the look-back path), SIMD-groups
-    /// not 32 wide, or fewer threads per threadgroup than it needs.
+    /// cannot run with this block size on this device, or the count or
+    /// the staged write-out was asked for with another scatter: blocks
+    /// above 2^16 keys (above [`MAX_LARGE_LOOKBACK_BLOCK`] for the
+    /// look-back path), SIMD-groups not 32 wide, fewer threads per
+    /// threadgroup than it needs, or a staged scatter needing more
+    /// threadgroup memory than the device has.
     Unsupported(String),
     /// An internal buffer could not be allocated.
     Allocation {
@@ -457,14 +497,22 @@ struct LbPipelines {
 impl Pipelines {
     /// Compiles the kernels; with `lookback`, the look-back path's too,
     /// with its re-read limit, its test variant when it has faults, its
-    /// order, and for blocks of `block_size` above [`MAX_LOOKBACK_BLOCK`]
-    /// keys the rounds they need.
+    /// order, its write-out, and for blocks of `block_size` above
+    /// [`MAX_LOOKBACK_BLOCK`] keys the rounds they need. `ranked` is the
+    /// ranking scatter's write-out.
     fn new(
         device: &Device,
         lookback: Option<&LookBackOptions>,
         block_size: usize,
+        ranked: WriteOut,
     ) -> Result<(Self, Option<LbPipelines>), CreateError> {
         let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
+        if ranked == WriteOut::Staged {
+            let rounds = block_size.div_ceil(rank_threads(block_size));
+            source.push_str(&format!(
+                "#define RANK_STAGE_KEYS {block_size}u\n#define RANK_STAGE_ROUNDS {rounds}u\n"
+            ));
+        }
         if let Some(options) = lookback {
             source.push_str(&format!("#define LB_REREADS {}u\n", options.rereads));
             if options.faults.is_some() {
@@ -476,6 +524,9 @@ impl Pipelines {
             }
             if options.order != PostOrder::RankThenPost {
                 source.push_str(&format!("#define LB_ORDER {}\n", options.order.define()));
+            }
+            if options.write == WriteOut::Staged {
+                source.push_str(&format!("#define LB_STAGE_KEYS {block_size}u\n"));
             }
         }
         source.push_str(SHADER_SOURCE);
@@ -559,6 +610,8 @@ pub struct MetalSorter {
     ranking: Ranking,
     /// Which count kernel the first two paths run.
     count: Count,
+    /// How the ranking or look-back scatter writes a block's keys.
+    write: WriteOut,
     /// Threads per threadgroup of the ranking scatter, the threadgroup
     /// count and the look-back scatter.
     rank_width: usize,
@@ -645,14 +698,44 @@ impl MetalSorter {
         ranking: Ranking,
         count: Count,
     ) -> Result<Self, CreateError> {
+        Self::with_write(
+            device,
+            block_size,
+            maximum,
+            ranking,
+            count,
+            WriteOut::Direct,
+        )
+    }
+
+    /// As [`with_count`](Self::with_count), with the ranking scatter's
+    /// write-out `write` selects. [`WriteOut::Staged`] needs
+    /// [`Ranking::Threadgroup`] (the look-back path takes it in
+    /// [`LookBackOptions::write`]) and blocks whose keys, at 8 bytes each,
+    /// fit in the device's threadgroup memory beside the kernel's own:
+    /// [`CreateError::Unsupported`] otherwise.
+    pub fn with_write(
+        device: &Device,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+        count: Count,
+        write: WriteOut,
+    ) -> Result<Self, CreateError> {
         if count == Count::Threadgroup && ranking != Ranking::Threadgroup {
             return Err(CreateError::Unsupported(format!(
                 "the threadgroup count with {ranking:?}; it needs Ranking::Threadgroup"
             )));
         }
+        if write == WriteOut::Staged && ranking != Ranking::Threadgroup {
+            return Err(CreateError::Unsupported(format!(
+                "the staged write-out with {ranking:?} through with_write; it needs \
+                 Ranking::Threadgroup, or LookBackOptions::write for the look-back path"
+            )));
+        }
         let options = LookBackOptions::default();
         let lookback = (ranking == Ranking::LookBack).then_some(&options);
-        Self::create(device, block_size, maximum, ranking, count, lookback)
+        Self::create(device, block_size, maximum, ranking, count, write, lookback)
     }
 
     /// A sorter of [`Ranking::LookBack`] with `options`: blocks of 1 to
@@ -675,6 +758,7 @@ impl MetalSorter {
             maximum,
             Ranking::LookBack,
             Count::OneThread,
+            options.write,
             Some(options),
         )
     }
@@ -685,6 +769,7 @@ impl MetalSorter {
         maximum: usize,
         ranking: Ranking,
         count: Count,
+        write: WriteOut,
         lookback: Option<&LookBackOptions>,
     ) -> Result<Self, CreateError> {
         if block_size == 0 {
@@ -699,8 +784,30 @@ impl MetalSorter {
                 "blocks of {block_size} keys, above {MAX_LARGE_LOOKBACK_BLOCK}"
             )));
         }
-        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback, block_size)?;
+        if write == WriteOut::Staged && block_size > MAX_STAGED_BLOCK {
+            return Err(CreateError::Unsupported(format!(
+                "staged blocks of {block_size} keys, above {MAX_STAGED_BLOCK}"
+            )));
+        }
+        let ranked_write = if ranking == Ranking::Threadgroup {
+            write
+        } else {
+            WriteOut::Direct
+        };
+        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback, block_size, ranked_write)?;
         let rank_width = rank_threads(block_size);
+        // A staged scatter's threadgroup memory grows with the block.
+        let check_memory = |p: &Pipeline| -> Result<(), CreateError> {
+            let needed = p.staticThreadgroupMemoryLength();
+            let limit = device.maxThreadgroupMemoryLength();
+            if needed > limit {
+                return Err(CreateError::Unsupported(format!(
+                    "staged blocks of {block_size} keys need {needed} bytes of threadgroup \
+                     memory, above the device's {limit}"
+                )));
+            }
+            Ok(())
+        };
         let check_simd = |p: &Pipeline, threads: usize| -> Result<(), CreateError> {
             if p.threadExecutionWidth() != SIMD_WIDTH {
                 return Err(CreateError::Unsupported(format!(
@@ -723,6 +830,7 @@ impl MetalSorter {
                 )));
             }
             check_simd(&pipelines.scatter_ranked, rank_width)?;
+            check_memory(&pipelines.scatter_ranked)?;
             if count == Count::Threadgroup {
                 check_simd(&pipelines.count_grouped, rank_width)?;
             }
@@ -732,6 +840,7 @@ impl MetalSorter {
         let lookback = match (lookback, lb_pipelines) {
             (Some(options), Some(lb)) => {
                 check_simd(&lb.scatter, rank_width)?;
+                check_memory(&lb.scatter)?;
                 check_simd(&lb.histogram, LB_HIST_THREADS)?;
                 let init_width = lb
                     .init_direct
@@ -764,6 +873,7 @@ impl MetalSorter {
             group_width: pipelines.group_width(),
             ranking,
             count,
+            write,
             rank_width,
             pipelines,
             block_size,
@@ -801,6 +911,28 @@ impl MetalSorter {
     /// Which count kernel the first two paths run.
     pub fn count_kind(&self) -> Count {
         self.count
+    }
+
+    /// How the ranking or look-back scatter writes a block's keys
+    /// ([`WriteOut::Direct`] for the first version's).
+    pub fn write_out(&self) -> WriteOut {
+        self.write
+    }
+
+    /// The threadgroup memory, in bytes, of one threadgroup of the
+    /// scatter kernel the sorter runs (zero for the first version's, which
+    /// uses none), and the device's limit.
+    pub fn scatter_threadgroup_memory(&self) -> (usize, usize) {
+        let used = match (&self.lookback, self.ranking) {
+            (Some(lb), _) => lb.pipelines.scatter.staticThreadgroupMemoryLength(),
+            (None, Ranking::Threadgroup) => self
+                .pipelines
+                .scatter_ranked
+                .staticThreadgroupMemoryLength(),
+            (None, _) => self.pipelines.scatter.staticThreadgroupMemoryLength(),
+        };
+        let device = self.pipelines.scatter.device();
+        (used, device.maxThreadgroupMemoryLength())
     }
 
     /// For [`Ranking::LookBack`], the order of a block's ranking, count
@@ -1901,6 +2033,21 @@ impl SuiteSorter {
         count: Count,
     ) -> Result<Self, CreateError> {
         let sorter = MetalSorter::with_count(&device, block_size, maximum, ranking, count)?;
+        Ok(Self::wrap(device, sorter))
+    }
+
+    /// A suite sorter on `device` with the scatter `ranking` selects, the
+    /// count `count` selects and the write-out `write` selects; see
+    /// [`MetalSorter::with_write`].
+    pub fn with_write(
+        device: Retained<Device>,
+        block_size: usize,
+        maximum: usize,
+        ranking: Ranking,
+        count: Count,
+        write: WriteOut,
+    ) -> Result<Self, CreateError> {
+        let sorter = MetalSorter::with_write(&device, block_size, maximum, ranking, count, write)?;
         Ok(Self::wrap(device, sorter))
     }
 
