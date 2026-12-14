@@ -1113,3 +1113,93 @@ Not established: the cause of the fallbacks at 4096 and 8192, anything
 on an idle machine or another GPU, and the debug-build time per case
 (the GPU tests take about 26 minutes in a debug build, against 9
 before this step).
+
+## The staged write-out (second version, fourth step)
+
+Gridwise's sort writes each block's keys to threadgroup memory in
+their local sorted order first, and then to the output, so that
+consecutive threads write consecutive addresses within each digit's
+run ([research/radix-sort-gridwise.md](../../research/radix-sort-gridwise.md),
+difference D1). This step builds that as an option on the ranking
+scatter and on the look-back scatter, with a bound kernel that writes
+the same address pattern with no sorting work. Data: the second of two
+runs (`sort-data/sort8-run2.tsv.gz`, tables in
+`sort-data/sort8-run2-tables.md`; load average 13 falling to 6; the
+first run started at load 43 and is not used). Medians, M1 Max.
+
+**The bound.** One pass's write, in milliseconds (table 14):
+
+| keys | copy | 256 streams | staged, blocks of 1024 | staged, blocks of 2048 |
+|---|---|---|---|---|
+| 2^16 | 0.0150 | 0.0255 | 0.0190 | 0.0186 |
+| 2^18 | 0.0132 | 0.0245 | 0.0147 | 0.0147 |
+| 2^20 | 0.0659 | 0.207 | 0.0906 | 0.0906 |
+| 2^22 | 0.0990 | 0.239 | 0.128 | 0.127 |
+| 2^23 | 0.311 | 1.23 | 1.07 | 1.06 |
+| 2^24 | 0.698 | 2.54 | 2.53 | 2.56 |
+
+Up to 2^22 keys the staged pattern costs about half of what 256
+interleaved streams cost. At 2^23 it costs 0.86 of it and at 2^24 the
+same. So at the largest size the order in which a block's keys are
+written is not what the write costs; the estimate of 0.5 to 1.5 ms a
+pass in the Gridwise note does not hold there.
+
+**The whole sort, staged against direct** (table 15; lo 0 with uniform
+keys, then lo 28 with Spinel-like keys; milliseconds):
+
+| keys | variant | block | lo 0 direct | lo 0 staged | lo 28 direct | lo 28 staged |
+|---|---|---|---|---|---|---|
+| 2^16 | ranking, threadgroup count | 1024 | 0.745 | 0.884 | 0.446 | 0.464 |
+| 2^18 | ranking, threadgroup count | 1024 | 2.11 | 2.18 | 1.31 | 1.35 |
+| 2^20 | ranking, threadgroup count | 1024 | 3.77 | 3.85 | 2.44 | 1.60 |
+| 2^24 | ranking, threadgroup count | 1024 | 44.6 | 27.2 | 10.2 | 13.0 |
+| 2^16 | look-back, rank then post | 2048 | 0.452 | 0.545 | 0.261 | 0.277 |
+| 2^18 | look-back, rank then post | 2048 | 0.771 | 0.802 | 0.476 | 0.510 |
+| 2^20 | look-back, rank then post | 2048 | 1.92 | 2.09 | 1.18 | 1.31 |
+| 2^24 | look-back, rank then post | 2048 | 32.6 | 30.6 | 16.3 | 17.3 |
+| 2^24 | look-back, rank then post | 1024 | 47.4 | 44.1 | 24.6 | 23.3 |
+| 2^24 | look-back, count, post, rank | 2048 | 32.3 | 40.4 | 16.9 | 23.6 |
+
+- Staging is not a general gain. For look-back it is within a few
+  percent either way at 2^24 and 4% to 21% slower at 2^16 to 2^20,
+  where the ranges are wide.
+- It helps one case a great deal: the ranking scatter with the
+  threadgroup count at blocks of 1024, on uniform keys at 2^24 (44.6
+  to 27.2 ms, the fastest time measured for that input; look-back at
+  2048 takes 30.6 to 32.6). The same variant is slower staged on
+  Spinel-like keys over 36 bits (10.2 to 13.0 ms), where the direct
+  form is still the fastest measured.
+- The count, post, rank order of look-back is 25% to 42% slower staged
+  at blocks of 2048. The cause was not established.
+- Per pass at 2^24 and blocks of 2048, the look-back scatter takes
+  3.94 ms direct and 3.68 staged (lo 0, uniform), and 3.10 and 3.30
+  (lo 28, Spinel-like) (table 16). Gridwise's 3.8 to 4.0 ms a pass
+  carries a 32-bit payload as well, so the paths remain about level.
+
+**Look-back counters, staged** (table 17). No mismatch anywhere. At
+blocks of 2048 no fallback starts; a block visits about 5.0 earlier
+blocks per pass with rank then post and 3.4 with count, post, rank
+(5.1 to 5.25 direct). At 256 and 1024, staging raises the visits by 1
+to 1.4.
+
+**What bounds the block size.** The staged keys share threadgroup
+memory with the ranking's count arrays, so a block costs
+max(8 × B, 8192) + 1056 bytes against a limit of 32,768: about 3,700
+keys at most (3,572 for count, post, rank). A larger block is refused
+when the sorter is created.
+
+Not established or not tested:
+
+- Shader validation roughly doubles the threadgroup memory a pipeline
+  needs, so staged blocks of 2048 cannot run with validation on. The
+  GPU tests cover staged blocks of 7 to 1,280 keys. Blocks of 2048 are
+  checked only by the measurement program's untimed sort against the
+  CPU reference, with validation off.
+- The count, rank, post order has no staged test or measurement,
+  though a sorter with it can be created.
+- With the option off, the preprocessed kernel source is identical to
+  the previous step's in the six configurations the builder compared;
+  the text handed to the compiler is not, since the staged code sits
+  inside `#ifdef`s.
+- Why count, post, rank slows down when staged, and anything on an
+  idle machine or another GPU.

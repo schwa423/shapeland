@@ -406,6 +406,94 @@ equal the ranking's column totals and argument 2 holds as before; the
 ranking touches no status word, so arguments 1, 3 and 4 do not depend on
 where it falls. The fault switches act at the post wherever it is.
 
+## Staged write-out (second version, step 4)
+
+`WriteOut::Staged` is an option of the ranking scatter
+(`MetalSorter::with_write(device, block size, maximum,
+Ranking::Threadgroup, count, WriteOut::Staged)`, and
+`SuiteSorter::with_write`) and of the look-back scatter
+(`LookBackOptions::write`), in every post order. `WriteOut::Direct`
+stays the default. A sorter with the option off prepends no new define,
+and its kernel source after preprocessing is byte for byte what it was
+before this option (checked with the C preprocessor on the default, test,
+larger-block and other-order configurations; the source text itself
+holds the new code inside `#ifdef`s, as the earlier options do).
+
+**The scheme.** Ranking is unchanged: it gives each key its stable rank
+among the block's keys with its digit, and the block's count of each
+digit. Then:
+
+1. Each digit's first position within the block is the exclusive prefix
+   of the block's digit counts: one SIMD-group takes each group of 32
+   digits (`simd_prefix_exclusive_sum`, `simd_sum`), then each digit adds
+   the totals of the groups before it. Two barriers.
+2. Each key is written to threadgroup memory at its local sorted position,
+   its digit's first position plus its rank.
+3. After a barrier, thread `t` reads local positions `t, t + threads, ...`
+   and writes each key to its digit's output start for the block plus
+   (local position - the digit's first local position). For the ranking
+   scatter the output start is the table entry; for the look-back scatter
+   it is the digit's start for the pass plus the sum the walk found.
+
+In the look-back scatter, steps 1 and 2 come before the walk (after the
+post in the rank-then-post orders, after the ranking in count, post,
+rank), so the keys and ranks need not stay in registers through it; step
+3 replaces the write from registers after the walk. In the ranking
+scatter, each round keeps its key and rank in the thread's arrays
+(`RANK_STAGE_ROUNDS` long, `ceil(block / threads)`) instead of writing it,
+and steps 1 to 3 follow the last round.
+
+**Why it is stable.** A key's local position is its digit's first
+position in the block plus its stable rank among the block's keys with
+that digit, so local order is the block's keys ordered by digit and,
+within a digit, by input order. Step 3 maps each digit's run of local
+positions, in order, onto consecutive output positions from the digit's
+output start, so each key lands where the unstaged write puts it, and
+each pass is the same permutation as before.
+
+**Threadgroup memory, and what bounds the block size.** The staged keys
+take 8 bytes a key. They share their memory with the ranking's two count
+arrays (8 KB), which are dead once ranking ends, so the kernel needs
+`max(8 x block, 8192)` bytes there, plus 1 KB of first positions and 32
+bytes of group totals. Reported by the compiled pipelines on the M1 Max
+(`MetalSorter::scatter_threadgroup_memory`), without validation: the
+ranking scatter 11,296 bytes for blocks of up to 1024 keys and 19,488 at
+2048; the look-back scatter 11,360 and 19,552 (rank then post) and 12,384
+and 20,576 (count, post, rank). A threadgroup has 32,768, so the largest
+staged block is about 3700 keys (3708 ranking, 3700 look-back rank then
+post, 3572 count, post, rank); `model::MAX_STAGED_BLOCK` (4096) is refused
+before compiling, and anything between that does not fit is refused with
+`CreateError::Unsupported` when the pipeline is made or its size is
+checked against the device's `maxThreadgroupMemoryLength`.
+
+Metal's shader validation, which every GPU test turns on, about doubles
+the threadgroup memory a pipeline uses (22,592 bytes reported for the
+ranking scatter at 1024, against 11,296 without). With it, staged blocks
+fit only up to about 1650 keys (1520 for count, post, rank), and a
+dispatch above the limit stops at an API assertion. So the GPU tests
+cover staged blocks of 7 to 1280 keys, and blocks of 2048 are checked
+only by the measurement program's untimed run of each configuration
+against `sort_reference` (validation off).
+
+**Tests.** `staged_bound_matches_cpu`; for the ranking scatter with the
+threadgroup count, staged (`ranked_staged_*`): the threadgroup memory and
+refusals at each block size, the scatter alone against the model on the
+per-kernel configurations and on blocks of 1280, 1024 and 256 with a last
+block shorter than a SIMD-group, adversarial blocks, sorts and indirect
+sorts of a few keys and over several threadgroups, and the suite with
+blocks of 7, 256, 1024 and 1280; for the look-back path rank then post and
+count, post, rank, staged (`lookback_staged_*`,
+`lookback_post_first_staged_*`): one pass against the model on the same
+configurations, sorts and indirect sorts, the suite at 7, 256, 1024 and
+1280, and design/004's four tests at blocks of 7 to 1280.
+
+The bound `bound_scatter_staged` (`Bounds::encode_scatter_staged`,
+`bounds::staged_destination`) writes each whole block of B keys as 256
+runs of B / 256 consecutive keys, run `s` to output stream `s` after the
+same stream's runs from earlier blocks, one thread per key: the write
+pattern of a staged scatter whose digits are evenly spread, with no
+ranking and no status traffic.
+
 ## Per-stage GPU timestamps
 
 `MetalSorter::sort_sampled` encodes the same sort as `sort`, with each
@@ -482,7 +570,19 @@ scatter with the threadgroup count (prefix `rankedtg_`, path
 the two counts side by side, the look-back path by block size with its
 counters, the three orders side by side with their counters, and every
 path's whole-sort medians by size; Tables 1 to 9 print the same rows as
-before. `run` takes `--rereads N` (the look-back path's re-read limit)
+before. Last come the staged variants: the ranking scatter with the
+threadgroup count, staged (prefix `rankedtgs_`, path
+`threadgroup_count_staged`) at blocks of 256 and 1024, and the look-back
+path staged rank then post (`lbstaged_`, `lookback_staged`) and count,
+post, rank (`lbpoststaged_`, `lookback_post_first_staged`) at blocks of
+256, 1024 and 2048; the bounds add `scatter_staged` at blocks of 1024 and
+2048. Tables 14 to 17 give the staged bound beside the copy and
+256-stream bounds, each staged variant beside its unstaged twin, the
+scatter per pass at the largest size, and the look-back counters of the
+staged variants and their twins; Tables 1 to 13 print the same rows as
+before. Each threadgroup scatter's child at the smallest size, lo 0 and
+uniform keys notes its scatter kernel's threadgroup memory.
+`run` takes `--rereads N` (the look-back path's re-read limit)
 and `--path NAME` (one path only), and `--min-log2`.
 
 ## GPU tests

@@ -794,7 +794,17 @@ impl MetalSorter {
         } else {
             WriteOut::Direct
         };
-        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback, block_size, ranked_write)?;
+        // A staged scatter whose threadgroup memory is above the device's
+        // limit may already fail here, when its pipeline is made.
+        let (pipelines, lb_pipelines) = Pipelines::new(device, lookback, block_size, ranked_write)
+            .map_err(|e| match e {
+                CreateError::Pipeline(name, message) if write == WriteOut::Staged => {
+                    CreateError::Unsupported(format!(
+                        "staged blocks of {block_size} keys: pipeline {name}: {message}"
+                    ))
+                }
+                e => e,
+            })?;
         let rank_width = rank_threads(block_size);
         // A staged scatter's threadgroup memory grows with the block.
         let check_memory = |p: &Pipeline| -> Result<(), CreateError> {

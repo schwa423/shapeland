@@ -59,6 +59,16 @@
 //! sizes. Tables 10 to 13 set them beside the paths as they are; Tables 1
 //! to 9 print the same rows as before.
 //!
+//! Last come the staged write-outs (`WriteOut::Staged`): the ranking
+//! scatter with the threadgroup count (`rankedtgs_`) at the first paths'
+//! block sizes, and the look-back path rank then post (`lbstaged_`) and
+//! count, post, rank (`lbpoststaged_`) at blocks of 256, 1024 and 2048;
+//! and the staged scatter bound (`scatter_staged`) at blocks of 1024 and
+//! 2048 with the other bounds. Tables 14 to 17 give the bound beside the
+//! copy and 256-stream bounds, each staged variant beside its unstaged
+//! twin, the scatter per pass at the largest size, and the look-back
+//! counters; Tables 1 to 13 print the same rows as before.
+//!
 //! `table` prints every table of `spinext/reports/sort.md` from a data
 //! file, the side-by-side tables of the two scatters when the file holds
 //! both, and the three-path tables when it holds the look-back path. `compare` prints, for each measurement, whether the median
@@ -88,7 +98,7 @@ mod macos {
         MTLCreateSystemDefaultDevice, MetalSorter, Ranking, commit_and_wait, gpu_seconds,
         read_shared, shared_buffer, write_shared,
     };
-    use spinext_sort::metal::{Count, PostOrder};
+    use spinext_sort::metal::{Count, PostOrder, WriteOut};
     use spinext_sort::model::block_count;
     use spinext_sort::suite::{self, Distribution};
     use spinext_sort::{RADIX, ResultBuffer, SortedBits, sort_reference};
@@ -114,6 +124,13 @@ mod macos {
     const BLOCK_SIZES: [usize; 2] = [256, 1024];
     /// The look-back path's block sizes, the larger ones included.
     const LOOKBACK_BLOCKS: [usize; 5] = [256, 1024, 2048, 4096, 8192];
+    /// The staged look-back variants' block sizes: those of
+    /// [`LOOKBACK_BLOCKS`] whose staged keys fit in threadgroup memory.
+    const STAGED_LOOKBACK_BLOCKS: [usize; 3] = [256, 1024, 2048];
+    /// The staged scatter bound's block sizes.
+    const STAGED_BOUND_BLOCKS: [usize; 2] = [1024, 2048];
+    /// The paths of Tables 1 to 13.
+    const EARLIER_PATHS: usize = 6;
 
     /// A measured path: the scatter, the count kernel of the first two
     /// paths, the look-back order, the name `--path` takes, the prefix of
@@ -125,18 +142,23 @@ mod macos {
         ranking: Ranking,
         count: Count,
         order: PostOrder,
+        write: WriteOut,
         blocks: &'static [usize],
     }
 
     /// The three paths as they are, then the ranking scatter with the
-    /// threadgroup count and the look-back path in its two other orders.
-    const PATHS: [Path; 6] = [
+    /// threadgroup count and the look-back path in its two other orders,
+    /// then the staged variants of the ranking scatter with the
+    /// threadgroup count and of the look-back path in its first and third
+    /// orders.
+    const PATHS: [Path; 9] = [
         Path {
             name: "one_thread",
             prefix: "",
             ranking: Ranking::OneThread,
             count: Count::OneThread,
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             blocks: &BLOCK_SIZES,
         },
         Path {
@@ -145,6 +167,7 @@ mod macos {
             ranking: Ranking::Threadgroup,
             count: Count::OneThread,
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             blocks: &BLOCK_SIZES,
         },
         Path {
@@ -153,6 +176,7 @@ mod macos {
             ranking: Ranking::LookBack,
             count: Count::OneThread,
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             blocks: &LOOKBACK_BLOCKS,
         },
         Path {
@@ -161,6 +185,7 @@ mod macos {
             ranking: Ranking::Threadgroup,
             count: Count::Threadgroup,
             order: PostOrder::RankThenPost,
+            write: WriteOut::Direct,
             blocks: &BLOCK_SIZES,
         },
         Path {
@@ -169,6 +194,7 @@ mod macos {
             ranking: Ranking::LookBack,
             count: Count::OneThread,
             order: PostOrder::CountRankPost,
+            write: WriteOut::Direct,
             blocks: &LOOKBACK_BLOCKS,
         },
         Path {
@@ -177,8 +203,44 @@ mod macos {
             ranking: Ranking::LookBack,
             count: Count::OneThread,
             order: PostOrder::CountPostRank,
+            write: WriteOut::Direct,
             blocks: &LOOKBACK_BLOCKS,
         },
+        Path {
+            name: "threadgroup_count_staged",
+            prefix: "rankedtgs_",
+            ranking: Ranking::Threadgroup,
+            count: Count::Threadgroup,
+            order: PostOrder::RankThenPost,
+            write: WriteOut::Staged,
+            blocks: &BLOCK_SIZES,
+        },
+        Path {
+            name: "lookback_staged",
+            prefix: "lbstaged_",
+            ranking: Ranking::LookBack,
+            count: Count::OneThread,
+            order: PostOrder::RankThenPost,
+            write: WriteOut::Staged,
+            blocks: &STAGED_LOOKBACK_BLOCKS,
+        },
+        Path {
+            name: "lookback_post_first_staged",
+            prefix: "lbpoststaged_",
+            ranking: Ranking::LookBack,
+            count: Count::OneThread,
+            order: PostOrder::CountPostRank,
+            write: WriteOut::Staged,
+            blocks: &STAGED_LOOKBACK_BLOCKS,
+        },
+    ];
+
+    /// Each staged variant's prefix, its unstaged twin's (the same path,
+    /// count and order), and its name in the tables.
+    const STAGED_TWINS: [(&str, &str, &str); 3] = [
+        ("rankedtgs_", "rankedtg_", "ranking, threadgroup count"),
+        ("lbstaged_", "lookback_", "look-back, rank then post"),
+        ("lbpoststaged_", "lbpost_", "look-back, count, post, rank"),
     ];
 
     fn path_named(name: &str) -> Path {
@@ -714,6 +776,13 @@ mod macos {
             "-".into(),
             Some((1, Pattern::Streams)),
         ));
+        for block in STAGED_BOUND_BLOCKS {
+            names.push((
+                "scatter_staged".into(),
+                block.to_string(),
+                Some((block, Pattern::Identity)),
+            ));
+        }
 
         let encode = |name: &str,
                       kind: Option<(usize, Pattern)>,
@@ -723,6 +792,9 @@ mod macos {
                 ("copy", _) => bounds.encode_copy(cb, &src, &dst, n),
                 ("copy_blocked", Some((block, _))) => {
                     bounds.encode_copy_blocked(cb, &src, &dst, n, block)
+                }
+                ("scatter_staged", Some((block, _))) => {
+                    bounds.encode_scatter_staged(cb, &src, &dst, n, block)
                 }
                 (_, Some((block, pattern))) => {
                     bounds.encode_scatter(cb, &src, &dst, n, block, pattern)
@@ -748,6 +820,9 @@ mod macos {
             }
             let out = read_keys(&dst, n);
             let ok = match kind {
+                Some((block, _)) if name == "scatter_staged" => {
+                    (0..n).all(|i| out[bounds::staged_destination(i, n, *block)] == keys[i])
+                }
                 Some((block, pattern)) if name != "copy_blocked" => {
                     (0..n).all(|i| out[bounds::destination(i, n, *block, *pattern)] == keys[i])
                 }
@@ -760,6 +835,23 @@ mod macos {
                 let s = time_bound(queue, &|cb| encode(name, *kind, cb));
                 sample(name, n, "-", "-", block, repeat, s);
             }
+        }
+    }
+
+    /// For a threadgroup scatter, at the smallest size, lo 0 and uniform
+    /// keys only, a note of the scatter kernel's threadgroup memory (with
+    /// validation off, as in every child) and the device's limit.
+    fn note_threadgroup_memory(sorter: &MetalSorter, config: &SortConfig) {
+        let first = config.n == 1 << MIN_LOG2
+            && config.lo == 0
+            && config.distribution == Distribution::Uniform
+            && config.path.ranking != Ranking::OneThread;
+        if first {
+            let (used, limit) = sorter.scatter_threadgroup_memory();
+            println!(
+                "{NOTE}scatter threadgroup memory of {}: {used} of {limit} bytes",
+                config.path.name
+            );
         }
     }
 
@@ -781,7 +873,9 @@ mod macos {
             path,
         } = config;
         let sorter =
-            MetalSorter::with_count(device, block, n, path.ranking, path.count).expect("a sorter");
+            MetalSorter::with_write(device, block, n, path.ranking, path.count, path.write)
+                .expect("a sorter");
+        note_threadgroup_memory(&sorter, config);
         let pre = path.prefix;
         let name = |m: &str| format!("{pre}{m}");
         let keys = suite::generate(
@@ -985,9 +1079,11 @@ mod macos {
         let options = LookBackOptions {
             rereads,
             order: path.order,
+            write: path.write,
             ..LookBackOptions::default()
         };
         let sorter = MetalSorter::with_lookback(device, block, n, &options).expect("a sorter");
+        note_threadgroup_memory(&sorter, config);
         let name = |m: &str| format!("{}{m}", path.prefix);
         let keys = suite::generate(
             distribution,
@@ -1475,6 +1571,7 @@ mod macos {
         side_by_side(data, w);
         lookback_tables(data, w);
         new_tables(data, w);
+        staged_tables(data, w);
         o
     }
 
@@ -2190,7 +2287,7 @@ mod macos {
         writeln!(w, "| keys | path | block |{header}").unwrap();
         writeln!(w, "|{}", "---|".repeat(3 + columns.len())).unwrap();
         for n in data.sizes() {
-            for path in PATHS {
+            for path in &PATHS[..EARLIER_PATHS] {
                 for &block in path.blocks {
                     let b = block.to_string();
                     let cells: Vec<Option<f64>> = columns
@@ -2202,6 +2299,191 @@ mod macos {
                     }
                     let cells: String = cells.iter().map(|&c| format!(" {} |", ms(c))).collect();
                     writeln!(w, "| {} | {} | {b} |{cells}", log2_label(n), path.name).unwrap();
+                }
+            }
+        }
+    }
+
+    /// Tables 14 to 17: the staged scatter bound beside the copy and
+    /// 256-stream bounds; each staged variant beside its unstaged twin,
+    /// whole and by scatter; the scatter per pass at the largest size; and
+    /// the look-back counters of the staged variants and their twins.
+    fn staged_tables(data: &Data, w: &mut String) {
+        let median = |m: &str, n: usize, lo: &str, d: &str, b: &str| {
+            data.stats(&key(m, n, lo, d, b)).map(|s| s.median)
+        };
+        let ms = |x: Option<f64>| x.map_or("n/a".to_owned(), |x| sig3(x * 1e3));
+        let ratio = |a: Option<f64>, b: Option<f64>| {
+            a.zip(b)
+                .map_or("n/a".to_owned(), |(a, b)| format!("{:.2}", a / b))
+        };
+
+        if data.samples.keys().any(|k| k.0 == "scatter_staged") {
+            writeln!(
+                w,
+                "\nTable 14. The staged scatter bound: per block of B keys, 256 \
+                 runs of B / 256 consecutive keys, run s going to output stream \
+                 s after the same stream's runs from earlier blocks, written by \
+                 consecutive threads (the pattern a scatter that stages its \
+                 block in local sorted order writes for evenly spread digits); \
+                 no ranking and no status traffic. Beside it the copy bound and \
+                 the 256-stream scatter bound (key i to stream i mod 256), at \
+                 the same size: GPU time (median and range), bytes moved per \
+                 second (16 a key), and its time over the copy's and the \
+                 256-stream scatter's.\n"
+            )
+            .unwrap();
+            writeln!(
+                w,
+                "| keys | bound | block | ms | range | GB/s | / copy | / scatter_streams |"
+            )
+            .unwrap();
+            writeln!(w, "|{}", "---|".repeat(8)).unwrap();
+            for n in data.sizes() {
+                let mut rows = vec![
+                    ("copy".to_owned(), "-".to_owned()),
+                    ("scatter_streams".to_owned(), "-".to_owned()),
+                ];
+                for b in STAGED_BOUND_BLOCKS {
+                    rows.push(("scatter_staged".to_owned(), b.to_string()));
+                }
+                let copy = median("copy", n, "-", "-", "-");
+                let streams = median("scatter_streams", n, "-", "-", "-");
+                for (m, b) in rows {
+                    let Some(st) = data.stats(&key(&m, n, "-", "-", &b)) else {
+                        continue;
+                    };
+                    writeln!(
+                        w,
+                        "| {} | {m} | {b} | {} | {} | {} | {} | {} |",
+                        log2_label(n),
+                        sig3(st.median * 1e3),
+                        st.spread(),
+                        sig3(16.0 * n as f64 / st.median / 1e9),
+                        ratio(Some(st.median), copy),
+                        ratio(Some(st.median), streams),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        if !STAGED_TWINS
+            .iter()
+            .any(|(pre, ..)| data.samples.keys().any(|k| k.0 == format!("{pre}sort")))
+        {
+            return;
+        }
+        writeln!(
+            w,
+            "\nTable 15. Each staged variant beside its unstaged twin (the same \
+             path, count, order and block size): the whole sort in one command \
+             buffer (medians; the staged variant's range) and the scatters \
+             summed over the passes, each stage in its own command buffer \
+             (medians), with staged over direct for both.\n"
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | variant | direct whole ms | staged whole ms | range | \
+             staged / direct | direct scatters ms | staged scatters ms | staged / direct |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(12)).unwrap();
+        for n in data.sizes() {
+            for (pre, twin, variant) in STAGED_TWINS {
+                for (lo, d, b) in sorts_at(data, n, &format!("{pre}sort"), &LOOKBACK_BLOCKS) {
+                    let Some(whole) = data.stats(&key(&format!("{pre}sort"), n, &lo, &d, &b))
+                    else {
+                        continue;
+                    };
+                    let direct = |s: &str| median(&format!("{twin}{s}"), n, &lo, &d, &b);
+                    let staged = |s: &str| median(&format!("{pre}{s}"), n, &lo, &d, &b);
+                    writeln!(
+                        w,
+                        "| {} | {lo} | {d} | {b} | {variant} | {} | {} | {} | {} | {} | {} | {} |",
+                        log2_label(n),
+                        ms(direct("sort")),
+                        sig3(whole.median * 1e3),
+                        whole.spread(),
+                        ratio(Some(whole.median), direct("sort")),
+                        ms(direct("stage_scatter")),
+                        ms(staged("stage_scatter")),
+                        ratio(staged("stage_scatter"), direct("stage_scatter")),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        if let Some(&n) = data.sizes().last() {
+            writeln!(
+                w,
+                "\nTable 16. The scatter per pass at {} keys: the scatters summed \
+                 over the passes, each stage in its own command buffer (median), \
+                 divided by the number of passes, for each staged variant and \
+                 its twin, and staged over direct.\n",
+                log2_label(n)
+            )
+            .unwrap();
+            writeln!(
+                w,
+                "| lo | keys from | block | variant | passes | direct ms / pass | staged ms / pass | staged / direct |"
+            )
+            .unwrap();
+            writeln!(w, "|{}", "---|".repeat(8)).unwrap();
+            for (pre, twin, variant) in STAGED_TWINS {
+                for (lo, d, b) in sorts_at(data, n, &format!("{pre}sort"), &LOOKBACK_BLOCKS) {
+                    let passes = SortedBits::new(lo.parse().expect("lo")).unwrap().passes();
+                    let per = |p: &str| {
+                        median(&format!("{p}stage_scatter"), n, &lo, &d, &b)
+                            .map(|s| s / f64::from(passes))
+                    };
+                    writeln!(
+                        w,
+                        "| {lo} | {d} | {b} | {variant} | {passes} | {} | {} | {} |",
+                        ms(per(twin)),
+                        ms(per(pre)),
+                        ratio(per(pre), per(twin)),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        writeln!(
+            w,
+            "\nTable 17. The look-back counters of the staged variants and \
+             their twins, per block-pass, and status bytes per key, as in \
+             Table 11.\n"
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "| keys | lo | keys from | block | variant | write | started / block-pass | \
+             found / block-pass | visits / block-pass | status B/key | mismatches |"
+        )
+        .unwrap();
+        writeln!(w, "|{}", "---|".repeat(11)).unwrap();
+        for n in data.sizes() {
+            for (pre, twin, variant) in &STAGED_TWINS[1..] {
+                for (lo, d, b) in sorts_at(data, n, &format!("{pre}sort"), &LOOKBACK_BLOCKS) {
+                    for (p, write) in [(*twin, "direct"), (*pre, "staged")] {
+                        let Some(c) = counter_row(data, p, n, &lo, &d, &b) else {
+                            continue;
+                        };
+                        writeln!(
+                            w,
+                            "| {} | {lo} | {d} | {b} | {variant} | {write} | {:.3} | {:.3} | {:.2} | {:.1} | {} |",
+                            log2_label(n),
+                            c.started,
+                            c.found,
+                            c.visits,
+                            c.status_bytes,
+                            c.mismatches
+                        )
+                        .unwrap();
+                    }
                 }
             }
         }
