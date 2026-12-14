@@ -230,3 +230,27 @@ feature's dependencies and `etagere` go, `zerocopy` is named. So that
 the copy keeps Fuchsia's formatting, `scripts/presubmit.sh` runs
 `cargo fmt --check` without `--all`, which still checks every
 workspace member. Josh approved each.
+
+## D-21 — GPU tests run only when asked for
+
+*2026-12-14.* The sort's GPU tests (and the Metal renderer's, when it
+exists) run only when `SPINEXT_REQUIRE_METAL=1` is set; with it set
+they fail if there is no Metal device. `scripts/presubmit.sh` and CI
+leave it unset, so they print a skip message and pass. A step that
+touches a GPU crate, and every milestone's closing check, sets it.
+Reason: in a debug build with shader validation the sort's GPU tests
+take about 37 minutes on the M1 Max, on every presubmit run, and CI's
+macOS runner may have no usable device. Josh approved.
+
+## D-22 — Corpus: clip paths are mapped for every file
+
+*2026-12-14.* The corpus loader maps SVG `clip-path` onto Spinext's
+group clips for every file, not only those under `masking/clipPath/`
+(design/005 limited it). A survey found 120 more files load: 107 pass
+against resvg's reference and join the manifest and goldens; 13 fail
+only on strokes of at most one pixel, which resvg's rasterizer draws as
+hairlines, and join `corpus-exceptions.txt` under its existing group
+for that cause (Group H). With their clips removed those 13 have the
+same number of differing pixels or more, so the cause is not clipping.
+Josh approved, after choosing "survey first and add the ones that
+pass".

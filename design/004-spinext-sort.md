@@ -96,6 +96,11 @@ What the caller must provide, stated so that nothing is implicit:
 - **Buffer sizes.** `A` and `B` hold at least `count` keys (for the
   indirect form, the maximum count). No rounding up to a block size is
   required of the caller.
+- **Two different buffers.** `A` and `B` are different buffers that do
+  not overlap. The same buffer given for both is refused at the call
+  (`SortError::SameBuffer`); overlapping ranges of one allocation
+  cannot be detected and are the caller's to avoid. (Josh, 2026-12-14,
+  from the panel review.)
 - **Nothing is written past `count`.** Fuchsia's sort writes padding
   keys into the caller's input buffer; this one handles the last
   partial block by bounds in the kernel.
