@@ -117,6 +117,22 @@ const LB_HIST_THREADS: usize = 256;
 /// Words of the look-back path's counter buffer.
 pub const LB_COUNTER_WORDS: usize = 16;
 
+// The look-back path's counter words; match `LB_STARTED` to `LB_VISITS`
+// in `src/lookback.metal`.
+const LB_COUNTER_STARTED: usize = 0;
+const LB_COUNTER_COMPLETED: usize = 1;
+const LB_COUNTER_INSERTIONS: usize = 2;
+const LB_COUNTER_FOUND: usize = 3;
+const LB_COUNTER_MISMATCHES: usize = 4;
+const LB_COUNTER_REREADS: usize = 5;
+const LB_COUNTER_EXHAUSTED: usize = 6;
+const LB_COUNTER_WAITS: usize = 7;
+/// The word the test variant's busy loop reads; it stays zero and is not
+/// a counter.
+#[allow(dead_code)]
+const LB_COUNTER_SPIN: usize = 8;
+const LB_COUNTER_VISITS: usize = 9;
+
 /// The most passes, and so histograms, of a sort.
 const MAX_PASSES: usize = 8;
 
@@ -440,6 +456,14 @@ pub enum CreateError {
     /// look-back path), SIMD-groups not 32 wide, fewer threads per
     /// threadgroup than it needs, or a staged scatter needing more
     /// threadgroup memory than the device has.
+    ///
+    /// The variant holds both the caller's errors (an option combination
+    /// the constructor refuses, a block size above a path's limit) and
+    /// the device's limits (SIMD width, threads per threadgroup,
+    /// threadgroup memory); only the message tells them apart. The
+    /// combinations refused are [`Count::Threadgroup`] without
+    /// [`Ranking::Threadgroup`], and [`WriteOut::Staged`] through
+    /// [`MetalSorter::with_write`] without [`Ranking::Threadgroup`].
     Unsupported(String),
     /// An internal buffer could not be allocated.
     Allocation {
@@ -460,7 +484,7 @@ impl fmt::Display for CreateError {
             Self::Compile(message) => write!(f, "kernels did not compile: {message}"),
             Self::MissingFunction(name) => write!(f, "kernel {name} missing from the library"),
             Self::Pipeline(name, message) => write!(f, "pipeline {name}: {message}"),
-            Self::Unsupported(why) => write!(f, "scatter unsupported: {why}"),
+            Self::Unsupported(why) => write!(f, "unsupported: {why}"),
             Self::Allocation { what, bytes } => {
                 write!(f, "could not allocate {what} ({bytes} bytes)")
             }
@@ -598,6 +622,10 @@ impl Pipelines {
 /// Created for a device, a block size and a maximum count. The sorts it
 /// encodes share its internal buffers, so they must execute in the order
 /// they were encoded: encode them into command buffers of one queue.
+///
+/// Neither `Send` nor `Sync` (it holds Metal buffers, which objc2-metal
+/// does not mark thread-safe); this also keeps two threads from encoding
+/// sorts that share its internal buffers.
 #[derive(Debug)]
 pub struct MetalSorter {
     pipelines: Pipelines,
@@ -616,6 +644,8 @@ pub struct MetalSorter {
     /// count and the look-back scatter.
     rank_width: usize,
     /// One row of [`RADIX`] counts per block, then output positions.
+    /// For [`Ranking::LookBack`], which uses neither it nor the next
+    /// three buffers, one word, as are they.
     table: Retained<Buffer>,
     /// One row of [`RADIX`] column sums per scan chunk.
     chunk_totals: Retained<Buffer>,
@@ -641,7 +671,8 @@ struct LookBack {
     order: PostOrder,
     /// Two status arrays of `max_blocks * 256` words.
     status: Retained<Buffer>,
-    /// [`MAX_PASSES`] histograms of 256 words, then digit starts.
+    /// [`MAX_PASSES`] histograms of 256 words, which `lb_offsets` turns
+    /// into each pass's digit starts in place.
     hist: Retained<Buffer>,
     /// One block ticket counter per pass.
     tickets: Retained<Buffer>,
@@ -669,7 +700,19 @@ impl MetalSorter {
     /// A sorter on `device` with blocks of `block_size` keys, taking at
     /// most `maximum` keys per sort, with the first version's scatter
     /// ([`Ranking::OneThread`]). Compiles the kernels and allocates the
-    /// table: `ceil(maximum / block_size) * 256` words.
+    /// table: `ceil(maximum / block_size) * 256` words. Refuses no
+    /// combination of options (it takes none); it fails only on its
+    /// arguments, the device, compilation or allocation.
+    ///
+    /// The first version is the reference path, and the slowest measured
+    /// at every size: at 2^24 uniform keys, `lo` 0 and blocks of 256 a
+    /// sort takes 238 ms on the M1 Max where the look-back path at blocks
+    /// of 2048 takes 32.7 ms, and at 2^16 keys 5.32 ms against 0.400 ms.
+    /// `spinext/reports/sort.md` gives the fastest configurations by
+    /// size: "One more round of our own ideas" (the table of every path's
+    /// whole sort, and the paragraph after it) and "The staged write-out"
+    /// (the ranking path with the threadgroup count, staged, at blocks of
+    /// 1024: 27.2 ms at 2^24 uniform keys).
     pub fn new(device: &Device, block_size: usize, maximum: usize) -> Result<Self, CreateError> {
         Self::with_ranking(device, block_size, maximum, Ranking::OneThread)
     }
@@ -677,7 +720,17 @@ impl MetalSorter {
     /// As [`new`](Self::new), with the scatter `ranking` selects. For
     /// [`Ranking::Threadgroup`], blocks hold at most 2^16 keys, and the
     /// device must run the ranking scatter with SIMD-groups of 32 and
-    /// threadgroups of [`rank_threads`] threads.
+    /// threadgroups of [`rank_threads`] threads. [`Ranking::LookBack`]
+    /// takes [`LookBackOptions::default()`];
+    /// [`with_lookback`](Self::with_lookback) sets the options. Refuses
+    /// no combination of options; a block size above a path's limit and
+    /// the device's limits are [`CreateError::Unsupported`].
+    ///
+    /// [`Ranking::Threadgroup`] here runs the first version's count: at
+    /// 2^24 uniform keys, `lo` 0 and blocks of 256 it takes 69.2 ms
+    /// (238 ms for [`new`](Self::new)), and at 2^16 keys 3.42 ms, where
+    /// the threadgroup count takes 43.1 ms and 1.92 ms.
+    /// [`new`](Self::new) says where the report names the fastest.
     pub fn with_ranking(
         device: &Device,
         block_size: usize,
@@ -690,7 +743,9 @@ impl MetalSorter {
     /// As [`with_ranking`](Self::with_ranking), with the count kernel
     /// `count` selects. [`Count::Threadgroup`] needs
     /// [`Ranking::Threadgroup`], and threadgroups of [`rank_threads`]
-    /// threads in SIMD-groups of 32.
+    /// threads in SIMD-groups of 32. Refuses [`Count::Threadgroup`] with
+    /// [`Ranking::OneThread`] or [`Ranking::LookBack`]
+    /// ([`CreateError::Unsupported`]).
     pub fn with_count(
         device: &Device,
         block_size: usize,
@@ -713,7 +768,10 @@ impl MetalSorter {
     /// [`Ranking::Threadgroup`] (the look-back path takes it in
     /// [`LookBackOptions::write`]) and blocks whose keys, at 8 bytes each,
     /// fit in the device's threadgroup memory beside the kernel's own:
-    /// [`CreateError::Unsupported`] otherwise.
+    /// [`CreateError::Unsupported`] otherwise. Refuses, as
+    /// [`CreateError::Unsupported`], [`Count::Threadgroup`] without
+    /// [`Ranking::Threadgroup`], and [`WriteOut::Staged`] with
+    /// [`Ranking::OneThread`] or [`Ranking::LookBack`].
     pub fn with_write(
         device: &Device,
         block_size: usize,
@@ -744,8 +802,13 @@ impl MetalSorter {
     /// for the histogram. Blocks of more than [`MAX_LOOKBACK_BLOCK`] keys
     /// take `ceil(block_size / 256)` rounds of one key per thread, with
     /// each thread's keys and ranks in its own arrays. Allocates two
-    /// status arrays of `ceil(maximum / block_size) * 256` words besides
-    /// the first version's table.
+    /// status arrays of `ceil(maximum / block_size) * 256` words; the
+    /// first version's table and scan buffers are not allocated. Refuses
+    /// no combination of options: every [`PostOrder`] and [`WriteOut`]
+    /// is accepted. Blocks above [`MAX_LARGE_LOOKBACK_BLOCK`] keys, a
+    /// staged block above [`crate::model::MAX_STAGED_BLOCK`] keys or
+    /// beyond the device's threadgroup memory, and the device's other
+    /// limits are [`CreateError::Unsupported`].
     pub fn with_lookback(
         device: &Device,
         block_size: usize,
@@ -852,6 +915,13 @@ impl MetalSorter {
                 check_simd(&lb.scatter, rank_width)?;
                 check_memory(&lb.scatter)?;
                 check_simd(&lb.histogram, LB_HIST_THREADS)?;
+                // `lb_offsets` runs as one threadgroup of a thread per pass.
+                if lb.offsets.maxTotalThreadsPerThreadgroup() < MAX_PASSES {
+                    return Err(CreateError::Unsupported(format!(
+                        "at most {} threads per threadgroup for lb_offsets, {MAX_PASSES} needed",
+                        lb.offsets.maxTotalThreadsPerThreadgroup()
+                    )));
+                }
                 let init_width = lb
                     .init_direct
                     .maxTotalThreadsPerThreadgroup()
@@ -879,6 +949,15 @@ impl MetalSorter {
             }
             _ => None,
         };
+        // The look-back path uses neither the table nor the scan and
+        // control buffers; one word stands in for each.
+        let first = |words: usize| {
+            if ranking == Ranking::LookBack {
+                0
+            } else {
+                words
+            }
+        };
         Ok(Self {
             group_width: pipelines.group_width(),
             ranking,
@@ -889,10 +968,10 @@ impl MetalSorter {
             block_size,
             maximum,
             max_blocks,
-            table: private_buffer(device, "table", max_blocks * RADIX)?,
-            chunk_totals: private_buffer(device, "chunk totals", max_chunks * RADIX)?,
-            digit_totals: private_buffer(device, "digit totals", RADIX)?,
-            control: private_buffer(device, "control", CONTROL_WORDS)?,
+            table: private_buffer(device, "table", first(max_blocks * RADIX))?,
+            chunk_totals: private_buffer(device, "chunk totals", first(max_chunks * RADIX))?,
+            digit_totals: private_buffer(device, "digit totals", first(RADIX))?,
+            control: private_buffer(device, "control", first(CONTROL_WORDS))?,
             lookback,
         })
     }
@@ -963,14 +1042,28 @@ impl MetalSorter {
     /// completes. Does not commit.
     ///
     /// The arguments are checked as [`check_direct`] checks them, with
-    /// each buffer's length in whole keys, before anything is encoded.
-    /// Nothing at or after `count` in either buffer is read or written.
-    /// A sort of no keys encodes nothing.
+    /// each buffer's length in whole keys, and then `a` and `b` are
+    /// checked to be two different buffers ([`SortError::SameBuffer`]),
+    /// before anything is encoded. Nothing at or after `count` in either
+    /// buffer is read or written. A sort of no keys encodes nothing.
+    ///
+    /// The caller's buffers: `a` and `b` must be two different buffers
+    /// that do not overlap in memory (two overlapping suballocations of
+    /// one heap are not detected). Every pass reads one and writes the
+    /// other in one dispatch. The sort sees earlier GPU writes to `a` and
+    /// later GPU work sees its result only if Metal's hazard tracking
+    /// orders them: buffers are tracked unless made untracked, and
+    /// resources from an `MTLHeap` are untracked by default; for
+    /// untracked buffers the caller orders the sort against their writers
+    /// and readers with fences or events.
     ///
     /// # Panics
     ///
     /// If `command_buffer` does not retain the objects it uses, or
-    /// already has an encoder open.
+    /// already has an encoder open. The sorter binds buffers without the
+    /// encoder retaining them; a command buffer that retains its
+    /// references keeps them alive until it completes, so one made with
+    /// unretained references is refused.
     pub fn sort(
         &self,
         command_buffer: &CommandBuffer,
@@ -980,6 +1073,7 @@ impl MetalSorter {
         lo: u32,
     ) -> Result<ResultBuffer, SortError> {
         let bits = check_direct(lo, count, self.maximum, keys_in(a), keys_in(b))?;
+        check_distinct(a, b)?;
         if count == 0 {
             return Ok(bits.result_buffer());
         }
@@ -1005,13 +1099,22 @@ impl MetalSorter {
     /// bytes, before anything is encoded: `a` and `b` hold at least
     /// `max_count` keys, `max_count` is at most the sorter's maximum, and
     /// `count_offset` is a multiple of 4 with the word there inside the
-    /// count buffer. Nothing at or after the clamped count in either
-    /// buffer is read or written, and the count buffer is only read. A
-    /// `max_count` of zero encodes nothing.
+    /// count buffer; then `a` and `b` are checked to be two different
+    /// buffers ([`SortError::SameBuffer`]). Nothing at or after the
+    /// clamped count in either buffer is read or written, and the count
+    /// buffer is only read. A `max_count` of zero encodes nothing.
     ///
-    /// The count may be written by earlier GPU work in the same command
-    /// buffer: the sort's first dispatch reads it, after that work, as
-    /// Metal's hazard tracking orders it.
+    /// The caller's buffers: `a`, `b` and the count buffer must not
+    /// overlap in memory, and `a` and `b` must be two different buffers
+    /// (two overlapping suballocations of one heap are not detected).
+    /// The count and the keys may be written by earlier GPU work, in the
+    /// same command buffer or an earlier one: the sort reads them after
+    /// that work only if Metal's hazard tracking orders it, and later
+    /// work sees the result the same way. Buffers are tracked unless made
+    /// untracked, and resources from an `MTLHeap` are untracked by
+    /// default; for untracked buffers the caller orders the sort against
+    /// the writers and readers of the keys and the count with fences or
+    /// events.
     ///
     /// # Panics
     ///
@@ -1036,6 +1139,7 @@ impl MetalSorter {
             count_offset,
             count_buffer.length(),
         )?;
+        check_distinct(a, b)?;
         if max_count == 0 {
             return Ok(bits.result_buffer());
         }
@@ -1061,7 +1165,9 @@ impl MetalSorter {
     /// each pass (count, scan, scatter) in its own compute pass, all in
     /// `command_buffer`. Stage `k` (pass `k / 3`; count, scan or scatter
     /// for `k % 3` of 0, 1, 2) writes its pass's start and end GPU
-    /// timestamps to entries `2k` and `2k + 1` of `samples`.
+    /// timestamps to entries `2k` and `2k + 1` of `samples`. The
+    /// arguments are checked, and the buffers must be, as for
+    /// [`sort`](Self::sort).
     ///
     /// For [`Ranking::LookBack`] the stages are the histogram (init,
     /// histogram and offsets, stage 0) and each pass's scatter (stage
@@ -1081,6 +1187,7 @@ impl MetalSorter {
         samples: &timestamps::StageSamples,
     ) -> Result<ResultBuffer, SortError> {
         let bits = check_direct(lo, count, self.maximum, keys_in(a), keys_in(b))?;
+        check_distinct(a, b)?;
         let needed = 6 * bits.passes() as usize;
         assert!(
             samples.len() >= needed,
@@ -1178,9 +1285,14 @@ impl MetalSorter {
     ///
     /// # Panics
     ///
-    /// If `blocks` is above the sorter's maximum block count, `table`
-    /// is too short, or as [`sort`](Self::sort) panics.
+    /// If the sorter is [`Ranking::LookBack`] (which has no scan
+    /// buffers), `blocks` is above the sorter's maximum block count,
+    /// `table` is too short, or as [`sort`](Self::sort) panics.
     pub fn encode_scan(&self, command_buffer: &CommandBuffer, table: &Buffer, blocks: usize) {
+        assert!(
+            self.ranking != Ranking::LookBack,
+            "a look-back sorter has no scan buffers"
+        );
         assert!(
             blocks <= self.max_blocks,
             "{blocks} blocks above the sorter's {}",
@@ -1269,6 +1381,7 @@ impl MetalSorter {
         stage: usize,
     ) {
         let bits = check_direct(lo, count, self.maximum, keys_in(a), keys_in(b))
+            .and_then(|bits| check_distinct(a, b).map(|()| bits))
             .expect("valid sort arguments");
         assert!(count > 0, "a stage of a sort of no keys");
         assert!(stage < self.stages(bits), "stage {stage}");
@@ -1338,15 +1451,15 @@ impl MetalSorter {
         // guarantees no GPU work that writes it is pending.
         unsafe { read_shared(&lb.counters, &mut words) };
         Some(LookBackCounters {
-            started: words[0].into(),
-            completed: words[1].into(),
-            insertions: words[2].into(),
-            found_posted: words[3].into(),
-            mismatches: words[4].into(),
-            rereads: words[5].into(),
-            exhausted: words[6].into(),
-            waits: words[7].into(),
-            visits: words[9].into(),
+            started: words[LB_COUNTER_STARTED].into(),
+            completed: words[LB_COUNTER_COMPLETED].into(),
+            insertions: words[LB_COUNTER_INSERTIONS].into(),
+            found_posted: words[LB_COUNTER_FOUND].into(),
+            mismatches: words[LB_COUNTER_MISMATCHES].into(),
+            rereads: words[LB_COUNTER_REREADS].into(),
+            exhausted: words[LB_COUNTER_EXHAUSTED].into(),
+            waits: words[LB_COUNTER_WAITS].into(),
+            visits: words[LB_COUNTER_VISITS].into(),
         })
     }
 
@@ -1437,10 +1550,23 @@ impl MetalSorter {
         };
         self.lb_dispatch(encoder, tiles, LB_CONTROL_HIST_GROUPS, LB_HIST_THREADS);
 
+        // One threadgroup of a thread per pass, within the pipeline's
+        // limit (checked when the sorter is created).
         encoder.setComputePipelineState(&lb.pipelines.offsets);
         set_buffer(encoder, &lb.hist, 0);
         set_bytes(encoder, &digits, 1);
-        self.dispatch_threads(encoder, MAX_PASSES);
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: MAX_PASSES,
+                height: 1,
+                depth: 1,
+            },
+        );
     }
 
     /// The init kernel: zeroes the histograms, tickets and counters and
@@ -1844,6 +1970,15 @@ fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<Encoder> {
 /// at creation.
 fn to_u32(n: usize) -> u32 {
     u32::try_from(n).expect("checked to fit in 32 bits")
+}
+
+/// Checks that the key buffers `a` and `b` are two different buffers.
+fn check_distinct(a: &Buffer, b: &Buffer) -> Result<(), SortError> {
+    if core::ptr::eq(a, b) {
+        Err(SortError::SameBuffer)
+    } else {
+        Ok(())
+    }
 }
 
 fn keys_in(buffer: &Buffer) -> usize {

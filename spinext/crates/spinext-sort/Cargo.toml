@@ -3,7 +3,7 @@
 
 [package]
 name = "spinext-sort"
-description = "A stable radix sort of 64-bit keys on a bit range: its shared arithmetic, a CPU oracle and model, and the test suite every implementation must pass"
+description = "A stable radix sort of 64-bit keys on a bit range: its shared arithmetic, a CPU oracle and model, the test suite every implementation must pass, and a Metal sorter (macOS)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -107,6 +107,10 @@ pub enum SortError {
     },
     /// A block size of zero.
     BlockSizeZero,
+    /// Buffers `A` and `B` of a GPU sort are the same buffer. A sort
+    /// reads each pass's input from one and writes its output to the
+    /// other, so they must be two different buffers.
+    SameBuffer,
 }
 
 impl fmt::Display for SortError {
@@ -129,6 +133,7 @@ impl fmt::Display for SortError {
                 "count offset {offset} is not a 4-byte aligned word within {len} bytes"
             ),
             Self::BlockSizeZero => f.write_str("block size is zero"),
+            Self::SameBuffer => f.write_str("A and B are the same buffer"),
         }
     }
 }

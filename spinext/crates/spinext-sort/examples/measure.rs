@@ -44,7 +44,9 @@
 //! `lookback_`) is timed the same three ways, its stages being the
 //! histogram read (init, histogram and digit starts) and each pass's
 //! scatter; after each whole sort its counters are recorded as samples
-//! (`lookback_counter_*`, counts rather than seconds). `--rereads` sets
+//! (counts rather than seconds), with measurement names after the path's
+//! prefix and `counter_` (`lookback_counter_*` for the default look-back
+//! path). `--rereads` sets
 //! its re-read limit (default `DEFAULT_REREADS`), and `--path` measures
 //! one path only.
 //!
@@ -268,7 +270,8 @@ mod macos {
     /// notes.
     const REREADS_NOTE: &str = "look-back re-read limit";
     /// The look-back path's counters recorded per whole sort, as
-    /// measurement names after `lookback_counter_`.
+    /// measurement names after the path's prefix and `counter_`
+    /// (`lookback_counter_*` for the default look-back path).
     const COUNTERS: [&str; 6] = [
         "started",
         "completed",
@@ -364,21 +367,17 @@ mod macos {
                     let blocks = block_count(n, block);
                     let table = 4 * blocks * RADIX;
                     let chunk_totals = 4 * blocks.div_ceil(256) * RADIX;
-                    // The look-back path's two status arrays, histograms,
-                    // tickets, counters and control.
-                    let lookback = match path.ranking {
-                        Ranking::LookBack => 2 * table + 4 * 8 * RADIX + 4 * 64,
-                        _ => 0,
+                    // A, B and the timestamps, then for the look-back path
+                    // its two status arrays, histograms, tickets, counters
+                    // and control, and the one-word stand-ins for the
+                    // first version's buffers; for the others the
+                    // sorter's table, chunk totals, digit totals and
+                    // control, and the staged sort's own table.
+                    let path_bytes = match path.ranking {
+                        Ranking::LookBack => 2 * table + 4 * 8 * RADIX + 4 * 64 + 4 * 4,
+                        _ => 2 * table + chunk_totals + 4 * RADIX + 64,
                     };
-                    // A, B, the sorter's table and chunk totals, the
-                    // staged sort's own table, and the timestamps.
-                    2 * 8 * n
-                        + 2 * table
-                        + chunk_totals
-                        + 4 * RADIX
-                        + 64
-                        + 8 * MAX_SAMPLES
-                        + lookback
+                    2 * 8 * n + 8 * MAX_SAMPLES + path_bytes
                 }
             }
         }

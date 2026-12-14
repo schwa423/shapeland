@@ -6,6 +6,48 @@ LSD radix sort with 8-bit digits, each pass a count, a scan and a
 scatter over fixed-size blocks, alternating between a key buffer `A`
 and a scratch buffer `B`.
 
+## Choosing a path, and what the caller provides
+
+`MetalSorter::new` gives the first version (`Ranking::OneThread`), the
+reference path the suite was first run against, and the default. It is
+the slowest path measured at every size: on the M1 Max, at 2^24 uniform
+keys, `lo` 0 and blocks of 256 it takes 238 ms where the look-back path
+at blocks of 2048 takes 32.7 ms, and at 2^16 keys 5.32 ms against 0.400
+ms. `with_ranking(.., Ranking::Threadgroup)` runs the first version's
+count: 69.2 ms at the same 2^24, where the threadgroup count
+(`with_count`) takes 43.1 ms. The fastest configurations by size are in
+`spinext/reports/sort.md`: "One more round of our own ideas" (every
+path's whole sort by size, and the paragraph after the table) and "The
+staged write-out" (the ranking path with the threadgroup count, staged,
+at blocks of 1024: 27.2 ms at 2^24 uniform keys, the fastest measured
+for that input).
+
+The constructors refuse these combinations with
+`CreateError::Unsupported`: `Count::Threadgroup` with a ranking other
+than `Ranking::Threadgroup` (`with_count`, `with_write`), and
+`WriteOut::Staged` through `with_write` with `Ranking::OneThread` or
+`Ranking::LookBack` (the look-back path takes it in
+`LookBackOptions::write`). `with_ranking(.., Ranking::LookBack)` takes
+`LookBackOptions::default()`. `new`, `with_ranking` and `with_lookback`
+refuse no combination; every constructor refuses block sizes above a
+path's limit and devices that cannot run the path, with the same
+`CreateError::Unsupported`, whose message alone tells a refused
+combination from a device limit.
+
+**The caller's buffers.** `A` and `B` must be two different buffers
+(`SortError::SameBuffer` otherwise, checked before anything is encoded),
+and `A`, `B` and an indirect sort's count buffer must not overlap in
+memory: two overlapping suballocations of one heap are not detected.
+The sort sees earlier GPU writes to the keys and the count, and later
+GPU work sees its result, only if Metal's hazard tracking orders them:
+buffers are tracked unless made untracked, and resources from an
+`MTLHeap` are untracked by default; for untracked buffers the caller
+orders the sort with fences or events. Command buffers must retain
+their references (every encoding method panics otherwise): the sorter
+binds its own and the caller's buffers without the encoder retaining
+them, and the command buffer's references are what keep them alive
+until it completes.
+
 ## What exists
 
 The arithmetic, the CPU sorters and the suite are plain Rust and build on
@@ -144,12 +186,15 @@ blocks.
 
 `MetalSorter::with_ranking(device, block size, maximum,
 Ranking::LookBack)`, or `MetalSorter::with_lookback(device, block size,
-maximum, options)` to set the re-read limit, selects a third path. The
-first two stay as they were, and `Ranking::OneThread` stays the
-default. Both forms (`sort` and `sort_indirect`) use it. Blocks hold 1
-to 1024 keys, so that each thread of a threadgroup of at most 256
-holds at most 4 of its block's keys in registers; blocks of up to 8192
-keys take more rounds ("Three experiments" below).
+maximum, options)` to set the re-read limit, post order and write-out,
+selects a third path. The first two stay as they were, and
+`Ranking::OneThread` stays the default. Both forms (`sort` and
+`sort_indirect`) use it. Blocks hold 1 to 1024 keys (up to 8192 with
+more rounds, since step 3; see "Three experiments" below), so that each
+thread of a threadgroup of at most 256 holds at most 4 of its block's
+keys in registers. A look-back sorter does not allocate the first
+version's table, chunk totals, digit totals or control buffer; one word
+stands in for each.
 
 **The scheme.** A sort is these dispatches, in one serial compute
 encoder:
@@ -216,7 +261,9 @@ encoder:
    computes what it needed from the pass's input, which is complete
    before the dispatch starts (it is the previous dispatch's output, or
    the caller's keys) and which no thread of the dispatch writes, since
-   input and output are different buffers. So a threadgroup finishes
+   input and output are different buffers (`sort` and `sort_indirect`
+   refuse the same buffer as `A` and `B` with `SortError::SameBuffer`;
+   overlapping suballocations of one heap are the caller's to avoid). So a threadgroup finishes
    after a bounded amount of its own work whether or not any other
    threadgroup is ever scheduled. Barriers are within a threadgroup
    only, and every thread reaches each one: the round count, the
@@ -332,7 +379,7 @@ kernel source the compiler sees.
 
 **Limits.** Blocks of at most 1024 keys (8192 with more rounds, below).
 Status arrays of `2 * blocks
-* 256` words (2 MB per 2^16 keys at blocks of 256). Counts in a word
+* 256` words (8 bytes per key at blocks of 256: 512 KB per 2^16 keys). Counts in a word
 are at most the count, below 2^30. Threadgroup memory: about 11 KB in
 the scatter (the ranking's 8 KB of 16-bit counts, the digit totals and
 the fallback's counts) and 8 KB in the histogram.
@@ -525,9 +572,22 @@ fails the same direct checks with each fault.
 ## Running the suite
 
 ```sh
-cargo test -p spinext-sort            # about 3 minutes in debug
-cargo test -p spinext-sort --release  # under 30 s
+cargo test -p spinext-sort            # about 40 minutes in debug
+cargo test -p spinext-sort --release  # about 7 minutes
 ```
+
+On a Mac with a Metal device the GPU file, `tests/metal.rs`, takes
+nearly all of that time (about 38 minutes in debug, 6 to 7 in release,
+with validation on). To run everything else, name the other files:
+
+```sh
+cargo test -p spinext-sort --test arithmetic --test cpu_sorters \
+  --test faulty --test lookback_model --test no_indirect --test ranking --lib
+```
+
+GPU tests run one at a time, and while others share the GPU run the
+whole GPU file in release only; in debug run named tests only, for
+example `cargo test -p spinext-sort --test metal lookback_forced_fallback`.
 
 To run it on another sorter, implement `suite::SorterUnderTest` and
 call `suite::run` on a newly created sorter (the reuse cases run first,

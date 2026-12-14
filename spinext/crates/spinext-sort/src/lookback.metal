@@ -66,7 +66,8 @@
 #define LB_CONTROL_HIST_GROUPS 4u
 #define LB_CONTROL_SCATTER_GROUPS 7u
 
-// Counter words. Matches `LB_COUNTER_*` in `src/metal.rs`.
+// Counter words. Matches `LB_COUNTER_*` in `src/metal.rs`, which reads
+// every word but `LB_SPIN`, the busy loop's word that stays zero.
 #define LB_STARTED 0u
 #define LB_COMPLETED 1u
 #define LB_INSERTIONS 2u
@@ -88,7 +89,9 @@
 
 struct LbSizes {
     uint count;      // keys sorted, at most 2^28
-    uint block_size; // keys per block of the scatter, 1 to 1024
+    uint block_size; // keys per block of the scatter, 1 to 8192
+                     // (MAX_LARGE_LOOKBACK_BLOCK; above 1024 with
+                     // LB_MAX_ROUNDS rounds)
     uint blocks;     // ceil(count / block_size)
     uint tiles;      // ceil(count / LB_HIST_KEYS)
 };
@@ -310,6 +313,10 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
 #ifdef LB_STAGE_KEYS
     // The ranking's two count arrays, then, once the ranking is done, the
     // block's keys at their local sorted positions, in the same memory.
+    // The two views are used only in phases separated by a
+    // threadgroup_barrier: every `counts` access ends before a barrier
+    // that precedes the first `stage` store. That separation is what makes
+    // the reuse safe; keep it when editing either phase.
     threadgroup ulong stage[LB_STAGE_WORDS];
     threadgroup ushort(*counts)[RANK_MAX_SIMDS * RADIX] =
         reinterpret_cast<threadgroup ushort(*)[RANK_MAX_SIMDS * RADIX]>(stage);

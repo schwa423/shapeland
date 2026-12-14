@@ -348,6 +348,10 @@ kernel void sort_scatter_ranked(device const ulong *src [[buffer(0)]],
 #ifdef RANK_STAGE_KEYS
     // The ranking's two count arrays, then, once the ranking is done, the
     // block's keys at their local sorted positions, in the same memory.
+    // The two views are used only in phases separated by a
+    // threadgroup_barrier: every `counts` access ends before a barrier
+    // that precedes the first `stage` store. That separation is what makes
+    // the reuse safe; keep it when editing either phase.
     threadgroup ulong stage[RANK_STAGE_WORDS];
     threadgroup ushort(*counts)[RANK_MAX_SIMDS * RADIX] =
         reinterpret_cast<threadgroup ushort(*)[RANK_MAX_SIMDS * RADIX]>(stage);
