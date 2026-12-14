@@ -18,6 +18,7 @@ filters/filter/none.svg
 filters/filter/on-a-vertical-line.svg
 filters/filter/on-an-empty-group-2.svg
 filters/filter/on-zero-sized-shape.svg
+masking/clip-rule/clip-rule=evenodd.svg
 masking/clipPath/circle-shorthand-with-stroke-box.svg
 masking/clipPath/circle-shorthand-with-view-box.svg
 masking/clipPath/circle-shorthand.svg
@@ -94,9 +95,15 @@ painting/color/inherit.svg
 painting/color/recursive-nested-context-without-color.svg
 painting/color/recursive-nested-context.svg
 painting/color/simple-case.svg
+painting/context/in-marker.svg
+painting/context/in-nested-marker.svg
+painting/context/in-nested-use-and-marker.svg
 painting/context/in-nested-use.svg
 painting/context/in-use.svg
+painting/context/on-shape-with-zero-size-bbox.svg
 painting/context/without-context-element.svg
+painting/display/bBox-impact.svg
+painting/display/none-on-clipPath.svg
 painting/display/none-on-rect.svg
 painting/display/none-on-svg.svg
 painting/fill-opacity/50percent.svg
@@ -159,13 +166,75 @@ painting/fill/rgba-0percent-50percent-0percent-0.5.svg
 painting/fill/transparent.svg
 painting/fill/uppercase-rgb-color.svg
 painting/fill/valid-FuncIRI-with-a-fallback-ICC-color.svg
+painting/marker/default-clip.svg
 painting/marker/empty.svg
+painting/marker/inheritance-1.svg
+painting/marker/inheritance-2.svg
 painting/marker/invalid-child.svg
+painting/marker/marker-on-circle.svg
+painting/marker/marker-on-line.svg
+painting/marker/marker-on-polygon.svg
+painting/marker/marker-on-polyline.svg
+painting/marker/marker-on-rect.svg
+painting/marker/marker-on-rounded-rect.svg
 painting/marker/marker-with-a-negative-size.svg
+painting/marker/nested-marker-with-reference-to-parent.svg
+painting/marker/nested.svg
+painting/marker/no-stroke-on-target.svg
+painting/marker/on-ArcTo.svg
+painting/marker/only-marker-end.svg
+painting/marker/only-marker-mid.svg
+painting/marker/only-marker-start.svg
+painting/marker/orient=-45.svg
+painting/marker/orient=0.25turn.svg
+painting/marker/orient=1.5rad.svg
+painting/marker/orient=30.svg
+painting/marker/orient=40grad.svg
+painting/marker/orient=9999.svg
+painting/marker/orient=auto-on-M-C-C-1.svg
+painting/marker/orient=auto-on-M-C-C-2.svg
+painting/marker/orient=auto-on-M-C-C-3.svg
+painting/marker/orient=auto-on-M-C-C-4.svg
+painting/marker/orient=auto-on-M-C-C-5.svg
+painting/marker/orient=auto-on-M-C-C-6.svg
+painting/marker/orient=auto-on-M-C-C-7.svg
+painting/marker/orient=auto-on-M-C-C-8.svg
+painting/marker/orient=auto-on-M-C-C-with-coincident-control-points.svg
+painting/marker/orient=auto-on-M-C-L.svg
+painting/marker/orient=auto-on-M-C-M-L.svg
+painting/marker/orient=auto-on-M-C-Z-with-zero-length-Z.svg
+painting/marker/orient=auto-on-M-C-with-coincident-control-point.svg
+painting/marker/orient=auto-on-M-L-C.svg
+painting/marker/orient=auto-on-M-L-L-L-with-zero-length-L.svg
+painting/marker/orient=auto-on-M-L-L-Z-Z-Z.svg
+painting/marker/orient=auto-on-M-L-L-with-zero-length-L.svg
+painting/marker/orient=auto-on-M-L-L.svg
+painting/marker/orient=auto-on-M-L-M-C.svg
+painting/marker/orient=auto-on-M-L-Z.svg
+painting/marker/orient=auto-on-M-L.svg
+painting/marker/orient=auto-start-reverse.svg
+painting/marker/percent-values.svg
+painting/marker/recursive-1.svg
+painting/marker/recursive-2.svg
+painting/marker/recursive-3.svg
+painting/marker/recursive-4.svg
+painting/marker/recursive-5.svg
+painting/marker/target-with-subpaths-1.svg
+painting/marker/target-with-subpaths-2.svg
+painting/marker/the-marker-property-in-CSS.svg
 painting/marker/the-marker-property.svg
+painting/marker/with-a-large-stroke.svg
+painting/marker/with-invalid-markerUnits.svg
+painting/marker/with-markerUnits=userSpaceOnUse.svg
+painting/marker/with-viewBox-1.svg
+painting/marker/with-viewBox-2.svg
+painting/marker/with-viewBox-and-preserveAspectRatio=slice.svg
+painting/marker/zero-length-path-1.svg
+painting/marker/zero-length-path-2.svg
 painting/marker/zero-sized-stroke.svg
 painting/marker/zero-sized.svg
 painting/opacity/50percent.svg
+painting/opacity/bBox-impact.svg
 painting/opacity/clamp-value-1.svg
 painting/opacity/clamp-value-2.svg
 painting/opacity/group-opacity.svg
@@ -175,7 +244,20 @@ painting/opacity/on-the-root-svg.svg
 painting/overflow/auto-on-marker.svg
 painting/overflow/inherit-on-marker-without-parent.svg
 painting/overflow/inherit-on-marker.svg
+painting/overflow/scroll-on-marker.svg
 painting/overflow/visible-on-marker.svg
+painting/paint-order/duplicates.svg
+painting/paint-order/fill-markers-stroke.svg
+painting/paint-order/fill.svg
+painting/paint-order/invalid.svg
+painting/paint-order/markers-stroke.svg
+painting/paint-order/markers.svg
+painting/paint-order/normal.svg
+painting/paint-order/stroke-invalid.svg
+painting/paint-order/stroke-markers-fill.svg
+painting/paint-order/stroke-markers.svg
+painting/paint-order/stroke.svg
+painting/paint-order/trailing-data.svg
 painting/shape-rendering/auto-on-circle.svg
 painting/shape-rendering/geometricPrecision-on-circle.svg
 painting/stroke-dasharray/0-n-with-butt-caps.svg
@@ -248,6 +330,8 @@ painting/stroke/named-color.svg
 painting/stroke/none.svg
 painting/stroke/pattern-with-objectBoundingBox-fallback-on-zero-bbox-shape.svg
 painting/stroke/pattern-with-objectBoundingBox-on-zero-bbox-shape.svg
+painting/visibility/bbox-impact-1.svg
+painting/visibility/bbox-impact-2.svg
 painting/visibility/hidden-on-group.svg
 painting/visibility/hidden-on-shape.svg
 shapes/circle/missing-cx-and-cy-attributes.svg
@@ -423,14 +507,24 @@ structure/style/uppercase-type.svg
 structure/svg/attribute-value-via-ENTITY-reference.svg
 structure/svg/background-color-with-viewbox.svg
 structure/svg/background-color.svg
+structure/svg/deeply-nested-svg.svg
 structure/svg/elements-via-ENTITY-reference-1.svg
 structure/svg/elements-via-ENTITY-reference-2.svg
 structure/svg/elements-via-ENTITY-reference-3.svg
 structure/svg/explicit-svg-namespace.svg
 structure/svg/invalid-id-attribute-1.svg
 structure/svg/invalid-id-attribute-2.svg
+structure/svg/nested-svg-one-with-rect-and-one-with-viewBox.svg
 structure/svg/nested-svg-with-overflow-auto.svg
 structure/svg/nested-svg-with-overflow-visible.svg
+structure/svg/nested-svg-with-rect-and-percent-values.svg
+structure/svg/nested-svg-with-rect-and-viewBox-1.svg
+structure/svg/nested-svg-with-rect-and-viewBox-2.svg
+structure/svg/nested-svg-with-rect-and-viewBox-3.svg
+structure/svg/nested-svg-with-rect-and-viewBox-and-percent-values.svg
+structure/svg/nested-svg-with-rect.svg
+structure/svg/nested-svg-with-relative-width-and-height.svg
+structure/svg/nested-svg-with-transform-and-clip.svg
 structure/svg/nested-svg-with-transform-and-opacity.svg
 structure/svg/nested-svg-with-viewBox-and-percent-values.svg
 structure/svg/nested-svg-with-viewBox.svg
@@ -464,11 +558,30 @@ structure/switch/systemLanguage=en.svg
 structure/switch/systemLanguage=ru-Ru.svg
 structure/switch/systemLanguage=ru-en.svg
 structure/switch/with-attributes.svg
+structure/symbol/content-outside-the-viewbox.svg
+structure/symbol/indirect-symbol-reference.svg
+structure/symbol/opacity-on-symbol-with-viewBox.svg
+structure/symbol/opacity-on-symbol.svg
+structure/symbol/opacity-on-use-and-symbol.svg
+structure/symbol/opacity-on-use.svg
+structure/symbol/simple-case.svg
 structure/symbol/unused-symbol.svg
+structure/symbol/with-custom-use-size.svg
 structure/symbol/with-overflow-visible.svg
+structure/symbol/with-percent-size-on-use.svg
+structure/symbol/with-size-on-symbol-and-use.svg
+structure/symbol/with-size-on-symbol.svg
+structure/symbol/with-transform-on-use-no-size.svg
+structure/symbol/with-transform-on-use.svg
+structure/symbol/with-transform.svg
+structure/symbol/with-viewBox-and-custom-use-rect.svg
+structure/symbol/with-viewBox-and-custom-use-size.svg
+structure/symbol/with-viewBox.svg
+structure/symbol/with-x-and-y-on-symbol.svg
 structure/systemLanguage/en-GB.svg
 structure/systemLanguage/en-US.svg
 structure/systemLanguage/en.svg
+structure/systemLanguage/on-clipPath.svg
 structure/systemLanguage/on-svg.svg
 structure/systemLanguage/ru-Ru.svg
 structure/systemLanguage/ru-en.svg
@@ -479,6 +592,8 @@ structure/transform-origin/left.svg
 structure/transform-origin/length-percent.svg
 structure/transform-origin/length-px.svg
 structure/transform-origin/no-transform.svg
+structure/transform-origin/on-clippath-objectBoundingBox.svg
+structure/transform-origin/on-clippath.svg
 structure/transform-origin/on-group.svg
 structure/transform-origin/on-shape.svg
 structure/transform-origin/right-bottom.svg
@@ -519,6 +634,7 @@ structure/use/indirect-recursive-3.svg
 structure/use/indirect.svg
 structure/use/nested-recursive-1.svg
 structure/use/nested-recursive-2.svg
+structure/use/nested-xlink-to-svg-element-with-rect-and-size.svg
 structure/use/non-linear-order.svg
 structure/use/opacity-inheritance.svg
 structure/use/position-inheritance.svg
@@ -540,6 +656,10 @@ structure/use/xlink-to-an-external-file.svg
 structure/use/xlink-to-an-invalid-element-1.svg
 structure/use/xlink-to-an-invalid-element-2.svg
 structure/use/xlink-to-an-invalid-element-3.svg
+structure/use/xlink-to-svg-element-with-rect-only-width.svg
+structure/use/xlink-to-svg-element-with-rect.svg
+structure/use/xlink-to-svg-element-with-viewBox.svg
+structure/use/xlink-to-svg-element-with-width-height-on-use.svg
 structure/use/xlink-to-svg-element-with-x-y-on-use.svg
 structure/use/xlink-to-svg-element.svg
 text/tspan/outside-the-text.svg
@@ -548,23 +668,22 @@ text/tspan/outside-the-text.svg
 #
 # category: in-scope out-of-scope
 # filters: 20 398
-# masking: 51 54
+# masking: 52 53
 # paint-servers: 20 152
-# painting: 161 163
+# painting: 244 80
 # shapes: 133 0
-# structure: 159 112
+# structure: 195 76
 # text: 1 397
-# total: 545 1276
+# total: 665 1156
 #
 # out-of-scope reason: count
 # blend-mode: 19
-# clip-path: 134
 # clip-path-not-exact: 10
-# filter: 390
+# filter: 392
 # gradient: 144
-# image: 47
+# image: 56
 # isolation: 3
-# mask: 40
+# mask: 43
 # miter-clip-join: 1
 # pattern: 48
 # shape-rendering: 5

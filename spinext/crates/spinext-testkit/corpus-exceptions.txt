@@ -47,6 +47,20 @@ shapes/polyline/ignore-odd-points.svg tiny-skia draws strokes of at most 1 px as
 shapes/polyline/simple-case.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
 shapes/polyline/stop-processing-on-invalid-data.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
 structure/svg/preserveAspectRatio=none.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+# Approved by Josh, 2026-12-14 (D-22): marker and context strokes; with their clips removed these differ by as many pixels or more.
+painting/context/in-marker.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/context/in-nested-marker.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/context/in-nested-use-and-marker.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/marker-on-circle.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/marker-on-line.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/marker-on-polygon.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-C-C-2.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-C-C-4.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-C-C-5.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-C-C-with-coincident-control-points.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-C-L.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-L-C.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
+painting/marker/orient=auto-on-M-L-Z.svg tiny-skia draws strokes of at most 1 px as hairlines, with no joins; the converter strokes them as outlines
 
 # Group K.
 structure/transform/direct-transform.svg tiny-skia's 4x4 supersampling gives a 45 degree edge 0.375 coverage where the exact value is 0.5

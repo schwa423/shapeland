@@ -279,9 +279,11 @@ None open. Decided by Josh at approval:
     rectangle on whole-pixel boundaries, which is what P5 states.
   - Item 5's corpus scope is every clip the converter maps exactly,
     not only clips made of plain shapes; ten entries of
-    `masking/clipPath` are left out. 119 further corpus files (markers,
-    nested viewports and the like) would load with the mapping and are
-    not in the manifest; whether to add them is decided after S3.
+    `masking/clipPath` are left out. After S3 (Josh, 2026-12-14, D-22)
+    clip paths are mapped for every corpus file: 120 further files
+    (markers, nested viewports and the like) load; 107 pass and join
+    the manifest, and 13 that fail only on hairline strokes join the
+    exceptions under Group H.
   - Item 3 also covers `with_rasters()` and `FrameCase::frame_with()`
     in `fixtures.rs` substituting a group clip's raster.
   - Item 7 gains the counter described there.
