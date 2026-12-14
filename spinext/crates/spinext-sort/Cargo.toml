@@ -1,0 +1,47 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-sort"
+description = "A stable radix sort of 64-bit keys on a bit range: its shared arithmetic, a CPU oracle and model, the test suite every implementation must pass, and a Metal sorter (macOS)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# None on every host: the arithmetic, the CPU sorters and the suite are
+# plain Rust, so the crate builds and tests anywhere.
+
+# The Metal sorter (`src/metal.rs`), macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSError",
+    "NSRange",
+    "NSString",
+] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "MTLAllocation",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLComputeCommandEncoder",
+    "MTLComputePass",
+    "MTLComputePipeline",
+    "MTLCounters",
+    "MTLDevice",
+    "MTLLibrary",
+    "MTLResource",
+    "MTLTypes",
+    "objc2-core-foundation",
+] }
+
+[lints]
+workspace = true
