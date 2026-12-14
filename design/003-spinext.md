@@ -229,7 +229,7 @@ item.
   frozen;
 - the scope or non-goals of this doc would have to change;
 - a GPU test times out twice on the same kernel;
-- the account's weekly usage passes 80%.
+- the account's weekly usage passes 95%.
 
 **Protecting the machine during S4.** Every GPU test runs in a child
 process with a timeout and is killed when it expires. Kernels have
@@ -309,7 +309,7 @@ reasoning is in the renderer note's section 6. In summary:
 4. **Corpus download.** S0 clones `linebender/resvg` at a pinned commit
    (about 26 MB) into a gitignored directory; tests that need it skip
    loudly when it is absent.
-5. **Usage limit.** The run stops when weekly usage passes 80%.
+5. **Usage limit.** The run stops when weekly usage passes 95%.
 
 ## Clarifications from S1
 
@@ -405,3 +405,5 @@ is a candidate for an exception, which stays Josh's decision.
 - **2026-12-13, after S3 (Josh).** Decide whether the 119 corpus files
   that load once clips are mapped join the manifest. This is to be
   raised, not left.
+- **2026-12-13 (Josh).** The weekly usage stop is 95%, raised from
+  80%.

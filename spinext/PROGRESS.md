@@ -7,6 +7,70 @@ To resume: read this file top to bottom, then the brief of the first
 step whose state is not `done`. States: `todo`, `building`, `checking`,
 `done`, `failed (n)`. Only the main session edits this file.
 
+## Rules for the main session
+
+These come from Josh during the run and are not all written elsewhere.
+A session that starts without this conversation's history reads them
+first, then the last entries of the log below, then
+`spinext/SORT-PROGRESS.md` on branch `spinext-sort` (worktree
+`.claude/worktrees/spinext-sort`).
+
+**Usage.** Stop when weekly usage passes 95% (Josh, 2026-12-13; it was
+80%). Spawn nothing new at or above 90% of the 5-hour window; an agent
+the limit cut off is respawned after the reset. Credits are off. Read
+usage with the `get_usage` tool before spawning.
+
+**What may be done without asking.** Commits on `spinext` and
+`spinext-sort`. A push of `spinext` at a milestone's completion only.
+Fixing review findings within design/003's limits. Deleting a
+milestone's review scratch directories and removing its review
+worktrees (`git worktree remove`) once its review closes. Nothing
+else is pushed (not `spinext-sort`, not the private repo, not tags)
+and nothing is filed upstream without Josh.
+
+**What needs Josh.** Any edit to `exact_area.rs`, `compare.rs`,
+`goldens.rs`, `fixtures.rs`, existing fixtures, frozen goldens,
+existing conformance checks, `spinext-cpu/tests/counters.rs` and
+`tests/compare.rs`, `corpus-exceptions.txt`, the meaning of a rule in
+`SPEC.md` or `COUNTERS.md`, `design/`, `CLAUDE.md`. An approval covers
+exactly what it names (D-16); anything beyond is reported as such. Any
+download other than crates an approved design names.
+
+**Builders and reviewers.** Opus, `general-purpose`. Builders do not
+commit. Builders do not read Spinel or sort source under
+`/Users/josh/fuchsia`, nor `spinext/spec-check/`, nor any sort or scan
+implementation (design/004's bar, kept until Josh revisits it). Every
+agent is told: `--no-ext-diff` on every `git diff` (Josh's git opens a
+GUI otherwise), `python3 -I`, do not touch the Fuchsia checkout. Do
+not give a writer a line-count target. Tests come from a different
+agent than the implementation.
+
+**Checking a step.** Rerun its Must pass yourself; check its diff list
+and the protected paths; repeat at least one mutation and read the
+output before recording it; restore with `cmp` and `touch`. Do not run
+the CPU presubmit, timing runs and GPU sort tests at the same time.
+Long commands go in the background. `scripts/presubmit.sh` stops at
+the first failing target; use `--no-fail-fast` when failures are
+expected. Do not read a subagent's transcript file.
+
+**Review rounds (D-15).** From round 2, a gap in a test a fix step
+added is fixed and checked by main-session mutation without another
+round. After three rounds the run stops. Fix rounds use LS, TE and CT.
+Reviewer and synthesizer prompts of an earlier round are in each
+review directory's `run.md` and packet; the skill's templates are in
+`/Users/josh/fuchsia/local/Flatland2-planning/skills/review-panel/`.
+
+**Talking to Josh.** He follows the chat summaries and does not read
+the artifacts, so define each term. Lead with the result. Bring
+decisions to him with options and a pick; continue with whatever does
+not depend on the answer. When asking him to approve actions, end the
+message with that question in its own paragraph, naming each action.
+Before S4, use discretion about continuing; stop only if scope grows
+drastically. After S3, raise the 119 further corpus files (D-17).
+Byte-exactness (OQ-28) and colour space (OQ-29) are revisited after
+S4. Private material (`/Users/josh/code/shapeland/private`, its own
+repo) is never quoted into tracked files.
+
 ## S0: specification and test kit
 
 | Step | What | Builder | State | Commit |
@@ -295,3 +359,4 @@ them are in the log below (search for "S2").
 - 2026-12-13 19:36 PST: **S3 review round 1 running.** Review directory `/Users/josh/code/shapeland/private/reviews/spinext-s3/` (packet `round1/packet/panel/change.md`, worktrees `wt/round1{,-base,-control}`, run record `round1/run.md`); range `6fc688a..05fe353`. Eight agents spawned (LS, TE, ST, PF, API, RM, CT, plan checker; outputs `round1/panel/{LS,TE,ST,PF,API,RM,CT}.md` and `round1/packet/context/external/plan-check.md`). **When all eight files exist:** check usage; if the 5-hour window is at or over 90% wait for the 21:00 PST reset; spawn the synthesizer (prompt as the clip round's, recovered at `/private/tmp/claude-501/s/906239294603/scratchpad/clip-r1-prompts/08.txt`, with paths changed to spinext-s3 and "Ledger: none yet"); then record decisions in the ledger under the standing authorization, write fix briefs, and stop at 80% weekly. The prompts for a respawn are the same files 00 to 07 there with spinext-s3 paths plus the per-role notes in the run's transcript.
 - 2026-12-13 19:48 PST: S3 review round 1: all eight outputs in (API 4 nits; ST 9; RM 14; plan checker 9 items; TE 3: own-pool/calling-thread untested, no test uses a renderer from another thread (my packet wrongly said one does), zero-threads panic on the newer constructor; CT 9: rasterize timings may include pool startup, Vello dev-dependency against the CLAUDE.md rule, others nits; PF 4: `close_row` over a whole region where few pixels need it (cause of the rounded-window cost), note quotes superseded rounded figures; LS 3: same note item, a ratio not in run 1, a question whether SSE2 has run on x86-64 CI). **Synthesizer spawned** (writes `round1/synthesis.md` and `ledger.md` in the review directory). Usage: 5-hour 80% (resets 21:00 PST), weekly 74% (stop at 80%). **When it reports:** link the synthesis (`packet/context/links.md`), record each item's decision in the ledger under the standing authorization, write fix briefs (code and tests to a builder; note rewording by me or a writer), list what waits for Josh; spawn fix builders only if the 5-hour window is under 90% and weekly under 80%. My own context is at 80%: a compaction is near.
 - 2026-12-13 20:02 PST: **S3 review round 1 synthesized**: 41 items (A 0, B 6, C 25, D 4, E 5, F 1), no must-fix; CT-1 (pool startup in rasterize timings) and CT-2 refuted by the synthesizer's own measurement. Ledger `private/reviews/spinext-s3/ledger.md` has a decision on every item (private repo commit `a09b245`, not pushed): **s3-f1** (builder; B1 to B5, C5 to C24, C17 option 1; brief `spinext/steps/s3-f1.md`), **s3-f2** (writer; C1 to C4, D1, D2's sentence; the timing note rewritten as one account from runs 4 and 5 for rounded rows; brief `spinext/steps/s3-f2.md`), C25 done by me (understanding rows). **Follow-ups after S3, to list in `spinext/reports/s3.md`:** D2 (`close_row` skipping all-0 and all-255 blocks; PF measured about 21 to 23% on the 1-thread rounded render), D3 (stored tiles keep 2 KiB of raster value), D4 (per-worker scratch reuse), rasterize one fill per call (interface, for S4's design). **Wait for Josh:** B6 (check 14 clip-offset cases), E1 (Vello rule and a baseline's dev-dependency: a CLAUDE.md clause and a decision), E3 (tests-first wording for optimization steps), E4 (Forma: what "standalone" meant), F1 (design/003 names a `spinext-cli`); E5's design wording. E2: `spinext` is pushed at completion before the tag, and the tag waits for a green Linux run. **The report must also say:** s3-5's tests were written by the implementing agent; my packet wrongly said a test uses a renderer from another thread (B2). **Fix builders NOT yet spawned:** 5-hour window 85% at 20:00, resets 21:00; a session timer fires at 21:04 and spawns both if weekly usage (75% now) is under 78%. Then round 2 (LS, TE, CT, synthesizer) if under 78%; the run stops at 80%. The sort's debug GPU tests are running in the background (log `/private/tmp/claude-501/s/906239294603/scratchpad/sort8-debug.log`).
+- 2026-12-13 20:12 PST: **Josh raised the weekly usage stop to 95%** ("we can go up to 95% weekly usage on this project"); design/003 amended. He also asked, and these are **owed to him, not yet answered**: (1) "Explain the 4 choices" in my S3 review message: the items waiting for him are B6 (check 14 clip-offset cases), E1 (Vello rule against a baseline's dev-dependency), E3 (tests-first wording for optimization steps), E4 (Forma), plus F1 (`spinext-cli` name); explain each with its options from the ledger. (2) **Forma: "we don't need to pull it off crates.io, we can just copy it from the Fuchsia tree."** It is at `/Users/josh/fuchsia/src/graphics/lib/compute/forma` with its core in `.../compute/surpass` (deps `rayon`, `crossbeam-utils`, `rustc-hash`; hand-written SIMD in `surpass/src/simd/{aarch64,avx,wasm32,auto}.rs`, each about 520 lines, no `portable_simd`; Forma's own `Cargo.toml` adds `etagere` and an optional wgpu renderer). So E4's answer is to time Forma from a copy of those two directories (CPU path only, no `gpu` feature); a copy into the workspace is new third-party code and a new dev-dependency set, so say exactly what would be copied and where before doing it. Copying is not modifying the Fuchsia checkout. (3) He is curious how our `simd` works compared with Forma's (threads and SIMD crates): answer from `spinext-simd/src/` and a read of `surpass/src/simd/` and its painter and rasterizer (the main session or a researcher may read Forma; it is not Spinel and not barred). (4) He asked whether a cleared session could recover: the rules section at the top of this file was added for that. **State now:** S3 review round 1 synthesized, ledger decided, briefs `s3-f1.md` and `s3-f2.md` committed, **fix builders not yet spawned** (5-hour window was 85% at 20:00; resets 21:00). A session timer for 21:04 exists only in the old session. The sort's debug GPU test run is in the background, log `/private/tmp/claude-501/s/906239294603/scratchpad/sort8-debug.log` (record its result in `SORT-PROGRESS.md`). Private repo: 2 commits not pushed (asked).
