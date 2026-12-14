@@ -1,4 +1,4 @@
-# S3 timing: `simd` against `cpu`, `vello_cpu` and resvg
+# S3 timing: `simd` against `cpu`, `vello_cpu`, resvg and Forma
 
 How fast `simd` is, measured so that the figures can be used when the
 Metal renderer is designed. `cpu` is the single-threaded scalar
@@ -15,7 +15,9 @@ data file: `spinext/reports/s3-data/timing-run1.tsv` to
 `timing-run5.tsv`, each beginning with comment lines naming the commit,
 date, machine, load and columns. Runs 1 to 3 timed `simd` before step
 s3-5 changed how it composites partly clipped groups (see "Partly
-clipped groups"); runs 4 and 5 timed it after, as it is now.
+clipped groups"); runs 4 and 5 timed it after, as it is now. A sixth
+run, `timing-run6.tsv`, made after the review's fixes to `simd`, added
+Forma; only the section "Forma" uses it.
 
 **Which run each figure is from.** The render rows of the three
 rounded-window scenes (and the `simd` whole-frame figures for them,
@@ -405,13 +407,73 @@ difference figures above cover every scene.
 
 ## Forma
 
-Forma is timed in a later run; its figures are in a section to be added.
+Forma is Fuchsia's CPU renderer (with its core, surpass), timed from a
+copy of the Fuchsia tree's sources in `third_party/fuchsia/`. All
+figures in this section are from `timing-run6.tsv`, one run, made on a
+busier machine than the others (1-minute load average 5.8 at the start
+and 4.9 at the end). The rows that run 6 shares with run 4 are within
+8 % of it (0.96 to 1.08 times, the 404 rows above 300 µs), and a second
+run, not kept, gave Forma's multi-app rows within 2 % of these.
+
+Whole frame, median. Forma and `vello_cpu` by thread count (`vello_cpu`
+best: its fastest of 1, 2, 4 and 8); `simd`: vector kernels, rasterize
+plus whole-surface render at T16, without prepare.
+
+| scene | Forma 1 | Forma 2 | Forma 4 | Forma 8 | `vello_cpu` 1 | `vello_cpu` best | `simd` 1 | `simd` 8 |
+|---|---|---|---|---|---|---|---|---|
+| multiapp Glyph | 13.92 ms | 7.50 ms | 4.18 ms | 2.71 ms | 3.29 ms | 1.04 ms | 3.75 ms | 1.75 ms |
+| multiapp Line | 12.39 ms | 6.65 ms | 3.76 ms | 2.39 ms | 3.28 ms | 739 µs | 4.81 ms | 3.13 ms |
+| multiapp Paragraph | 12.67 ms | 6.82 ms | 3.81 ms | 2.52 ms | 3.28 ms | 851 µs | 5.17 ms | 3.69 ms |
+| multiapp Glyph rounded | 15.96 ms | 8.70 ms | 4.85 ms | 3.06 ms | 3.68 ms | 1.15 ms | 5.97 ms | 2.12 ms |
+| multiapp Line rounded | 13.55 ms | 7.34 ms | 4.08 ms | 2.67 ms | 3.63 ms | 820 µs | 7.01 ms | 3.48 ms |
+| multiapp Paragraph rounded | 13.81 ms | 7.49 ms | 4.16 ms | 2.79 ms | 3.67 ms | 906 µs | 7.35 ms | 4.08 ms |
+| painting/fill/icc-color.svg | 128 µs | 87 µs | 70 µs | 147 µs | 19 µs | 19 µs | 79 µs | 101 µs |
+| painting/fill-opacity/nested.svg | 149 µs | 124 µs | 91 µs | 152 µs | 27 µs | 27 µs | 111 µs | 120 µs |
+| painting/stroke-dasharray/even-count.svg | 136 µs | 115 µs | 95 µs | 152 µs | 22 µs | 22 µs | 90 µs | 111 µs |
+| painting/opacity/group-opacity.svg | 162 µs | 130 µs | 106 µs | 151 µs | 34 µs | 34 µs | 120 µs | 130 µs |
+| painting/stroke/control-points-clamping-1.svg | 215 µs | 161 µs | 139 µs | 187 µs | 32 µs | 32 µs | 163 µs | 154 µs |
+
+Observations, without analysis. On the multi-app scenes at 1 thread
+Forma's frame takes 3.7 to 4.3 times as long as `vello_cpu`'s and 1.9
+to 3.7 times as long as `simd`'s rasterize plus render. Forma scales
+further than either: 4.9 to 5.2 times faster at 8 threads than at 1. At
+8 threads it is faster than `simd`'s rasterize plus render on Line and
+Paragraph, with and without rounded windows (2.39 against 3.13 ms on
+Line), because `simd`'s rasterize does not scale, and slower on Glyph
+(2.71 against 1.75 ms); it stays 2.6 to 3.2 times behind `vello_cpu`'s
+best. Forma's time depends little on the scene: Line, with 226 layers,
+takes 12.4 ms at 1 thread and Glyph, with 2248, takes 13.9 ms. Where
+its time goes was not measured.
+
+What is timed: one call of `forma::CpuRenderer::render`, the first
+render of a composition built beforehand, on a new renderer, into a
+zeroed buffer. It holds Forma's line and segment generation, its sort
+and the painting of every tile; it does not hold path building (Forma
+flattens curves when a path is put in a layer). Nothing from an earlier
+frame is reused, so what Forma saves on a later frame, where it skips
+tiles whose layers did not change, is not measured, as `simd`'s render
+from retained rasters is not part of this table either. Each row's
+thread count is the size of a rayon pool the program builds and runs
+the measurement in; the program asserts that Forma's work ran there.
+
+The translation is not exact, and the data file lists each
+approximation. Forma has no groups: a group's opacity is multiplied
+into its instances' alpha, and a group's clip is applied to each of its
+instances. Forma blends in linear light and writes sRGB, where Spinext
+blends the encoded values, so antialiased edges and translucent colours
+differ. Against `cpu`'s frame the file records a mean absolute
+difference of 1.6 per channel on the multi-app scenes, with 5.0 % of
+pixels more than 16 apart in some channel (0.84 % for `vello_cpu`), and
+on the corpus from none (icc-color) to 8.3 with 31 % of pixels
+(group-opacity, where the folded group opacity lets the circles show
+through each other).
 
 ## Not measured, and what rests on few runs
 
-- Every figure rests on five runs of two builds on a loaded machine:
-  runs 1 to 3 before s3-5 and runs 4 and 5 after it, so the
-  rounded-window render figures rest on two runs. The single-thread figures
+- Every figure outside "Forma" rests on five runs of two builds on a
+  loaded machine: runs 1 to 3 before s3-5 and runs 4 and 5 after it, so
+  the rounded-window render figures rest on two runs. The figures in
+  "Forma" rest on one run of a third build. The single-thread figures
   agree within 5 % between runs; the multithreaded figures for the
   corpus scenes and for 32 × 32 damage do not (up to 90 %), and are
   quoted only with their spread.
