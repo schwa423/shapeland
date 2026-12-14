@@ -2,10 +2,31 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The per-pixel kernels: integer arithmetic of SPEC sections 1, 5 and 6,
-//! each over a slice of one row within one tile. Every kernel is a small
-//! scalar function with the same signature its vector form will have.
+//! each over a slice of one row within one tile. Each row kernel has a
+//! scalar form (`scalar`), the definition, and a vector form; [`Kernels`]
+//! chooses between them. The vector forms of the compositing kernels use
+//! intrinsics (`neon` on AArch64, `sse2` on x86-64); that of the coverage
+//! kernel is portable code the compiler vectorizes.
 
 use spinext_core::FillRule;
+
+mod scalar;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod neon;
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use neon as vector;
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+mod sse2;
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+use sse2 as vector;
+
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "x86_64", target_feature = "sse2"),
+)))]
+use scalar as vector;
 
 /// R4: div255(v), the integer nearest to v / 255, by the formula R4
 /// allows for 0 ≤ v ≤ 65025.
@@ -30,37 +51,6 @@ pub(crate) fn coverage(v: i64, rule: FillRule) -> u8 {
     };
     // ⌊(255·v + 1024) / 2048⌋ with v ≤ 2048, so at most 255.
     ((255 * v + 1024) / 2048) as u8
-}
-
-/// R31 to R33 over one row of a raster tile: `cover` and `area` are the
-/// row's raster value at consecutive columns, `carry` is the sum of the
-/// covers of every column of the raster row left of the slice. Writes
-/// each column's coverage into `out` and returns the carry past the
-/// slice's last column.
-pub(crate) fn coverage_row(
-    cover: &[i32],
-    area: &[i32],
-    carry: i64,
-    rule: FillRule,
-    out: &mut [u8],
-) -> i64 {
-    debug_assert!(cover.len() == area.len() && area.len() == out.len());
-    let mut left = carry;
-    for ((&c, &a), o) in cover.iter().zip(area).zip(out.iter_mut()) {
-        left += i64::from(c);
-        // R31: V(i, j) = 64·Σ_{i' ≤ i} cover(i', j) − area(i, j).
-        *o = coverage(64 * left - i64::from(a), rule);
-    }
-    left
-}
-
-/// R48: a group's factor f_g = div255(c_g·o_g) for each clip coverage in
-/// `clip`, into `out`.
-pub(crate) fn group_factor_row(clip: &[u8], o: u8, out: &mut [u8]) {
-    debug_assert_eq!(clip.len(), out.len());
-    for (f, &c) in out.iter_mut().zip(clip) {
-        *f = div255(u32::from(c) * u32::from(o)) as u8;
-    }
 }
 
 /// R38: the source colour of an instance with coverage `cov`, opacity
@@ -88,41 +78,139 @@ pub(crate) fn scale(t: [u8; 4], f: u8) -> [u8; 4] {
     t.map(|c| div255(u32::from(c) * u32::from(f)) as u8)
 }
 
-/// R38, R39, R40 step 2c over a row slice that one level receives in
-/// full: composites the src of an instance with coverages `cov`, opacity
-/// `o` and colour `color` onto `dst`. Pixels with coverage 0 are
-/// skipped, which R41 allows (src is then (0, 0, 0, 0)).
-pub(crate) fn blend_row(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
-    debug_assert_eq!(dst.len(), cov.len());
-    for (d, &c) in dst.iter_mut().zip(cov) {
-        if c != 0 {
-            *d = source_over(source_color(c, o, color), *d);
+/// Which forms of the row kernels a renderer runs. Both give the same
+/// bytes for every input; the choice changes only speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kernels {
+    /// The scalar forms, on every target: one pixel at a time.
+    Scalar,
+    /// The vector forms: NEON intrinsics on AArch64 and SSE2 intrinsics
+    /// on x86-64 for the compositing kernels, and for the coverage kernel
+    /// a blocked form the compiler vectorizes. On other targets the
+    /// compositing kernels are the scalar forms.
+    #[default]
+    Vector,
+}
+
+impl Kernels {
+    /// R31 to R33 over one row of a raster tile: `cover` and `area` are
+    /// the row's raster value at consecutive columns, `carry` is the sum
+    /// of the covers of every column of the raster row left of the slice.
+    /// Writes each column's coverage into `out` and returns the carry past
+    /// the slice's last column. The forms agree whenever every
+    /// accumulated value V fits in i64 (within R7 it fits in 33 bits,
+    /// R8).
+    #[inline]
+    pub(crate) fn coverage_row(
+        self,
+        cover: &[i32],
+        area: &[i32],
+        carry: i64,
+        rule: FillRule,
+        out: &mut [u8],
+    ) -> i64 {
+        match self {
+            Kernels::Scalar => scalar::coverage_row(cover, area, carry, rule, out),
+            Kernels::Vector => coverage_row_blocked(cover, area, carry, rule, out),
+        }
+    }
+
+    /// R48: a group's factor f_g = div255(c_g·o_g) for each clip coverage
+    /// in `clip`, into `out`.
+    #[inline]
+    pub(crate) fn group_factor_row(self, clip: &[u8], o: u8, out: &mut [u8]) {
+        match self {
+            Kernels::Scalar => scalar::group_factor_row(clip, o, out),
+            Kernels::Vector => vector::group_factor_row(clip, o, out),
+        }
+    }
+
+    /// R38, R39, R40 step 2c over a row slice that one level receives in
+    /// full: composites the src of an instance with coverages `cov`,
+    /// opacity `o` and colour `color` onto `dst`.
+    #[inline]
+    pub(crate) fn blend_row(self, dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
+        match self {
+            Kernels::Scalar => scalar::blend_row(dst, cov, o, color),
+            Kernels::Vector => vector::blend_row(dst, cov, o, color),
+        }
+    }
+
+    /// R40 step 4 over a row slice with one factor per pixel: where the
+    /// group is isolated (f < 255), composites t scaled by f onto dst;
+    /// where f = 255 dst is unchanged.
+    #[inline]
+    pub(crate) fn close_row(self, dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
+        match self {
+            Kernels::Scalar => scalar::close_row(dst, t, f),
+            Kernels::Vector => vector::close_row(dst, t, f),
+        }
+    }
+
+    /// R40 step 4 with the same factor `f` at every pixel, 0 < f < 255.
+    #[inline]
+    pub(crate) fn close_row_uniform(self, dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
+        match self {
+            Kernels::Scalar => scalar::close_row_uniform(dst, t, f),
+            Kernels::Vector => vector::close_row_uniform(dst, t, f),
         }
     }
 }
 
-/// R40 step 4 over a row slice with one factor per pixel: where the
-/// group is isolated with a nonzero factor (0 < f < 255), composites t
-/// scaled by f onto dst. Where f = 255 the group is passed through and
-/// its buffer was never composited into; where f = 0 the scaled colour
-/// is (0, 0, 0, 0) and leaves dst unchanged (R39, R4).
-pub(crate) fn close_row(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: &[u8]) {
-    debug_assert!(dst.len() == t.len() && t.len() == f.len());
-    for ((d, &t), &f) in dst.iter_mut().zip(t).zip(f) {
-        if f != 0 && f != 255 {
-            *d = source_over(scale(t, f), *d);
+/// Pixels per block of [`coverage_row_blocked`].
+const COVERAGE_BLOCK: usize = 16;
+
+/// [`scalar::coverage_row`] in blocks of [`COVERAGE_BLOCK`] pixels, each in
+/// two passes. The first, serial in the running sum, reduces each V to a
+/// small i32 from which the coverage follows: clamped to ±2048 under
+/// NonZero (R32 uses min(|V|, 2048)), and V mod 4096 under EvenOdd (R33's
+/// fold of |V| mod 4096 equals that of V mod 4096, since folding maps m
+/// and 4096 − m alike). The second pass, free of dependencies between
+/// pixels, maps those to coverage and is vectorized by the compiler.
+fn coverage_row_blocked(
+    cover: &[i32],
+    area: &[i32],
+    carry: i64,
+    rule: FillRule,
+    out: &mut [u8],
+) -> i64 {
+    assert!(cover.len() == area.len() && area.len() == out.len());
+    let mut left = carry;
+    let mut block = [0i32; COVERAGE_BLOCK];
+    let blocks = cover
+        .chunks(COVERAGE_BLOCK)
+        .zip(area.chunks(COVERAGE_BLOCK))
+        .zip(out.chunks_mut(COVERAGE_BLOCK));
+    for ((cover, area), out) in blocks {
+        let u = &mut block[..cover.len()];
+        match rule {
+            FillRule::NonZero => {
+                for ((&c, &a), u) in cover.iter().zip(area).zip(u.iter_mut()) {
+                    left += i64::from(c);
+                    *u = (64 * left - i64::from(a)).clamp(-2048, 2048) as i32;
+                }
+                for (&u, o) in u.iter().zip(out.iter_mut()) {
+                    // R32: ⌊(255·v + 1024) / 2048⌋ with v = |u| ≤ 2048.
+                    *o = ((255 * u.unsigned_abs() + 1024) >> 11) as u8;
+                }
+            }
+            FillRule::EvenOdd => {
+                for ((&c, &a), u) in cover.iter().zip(area).zip(u.iter_mut()) {
+                    left += i64::from(c);
+                    *u = ((64 * left - i64::from(a)) & 4095) as i32;
+                }
+                for (&u, o) in u.iter().zip(out.iter_mut()) {
+                    // R33: v = u, or 4096 − u when u > 2048.
+                    let v = u.min(4096 - u);
+                    *o = ((255 * v + 1024) >> 11) as u8;
+                }
+            }
         }
     }
+    left
 }
-
-/// [`close_row`] with the same factor `f` at every pixel, 0 < f < 255.
-pub(crate) fn close_row_uniform(dst: &mut [[u8; 4]], t: &[[u8; 4]], f: u8) {
-    debug_assert_eq!(dst.len(), t.len());
-    debug_assert!(f != 0 && f != 255);
-    for (d, &t) in dst.iter_mut().zip(t) {
-        *d = source_over(scale(t, f), *d);
-    }
-}
+#[cfg(test)]
+mod vector_tests;
 
 #[cfg(test)]
 mod tests {
@@ -160,9 +248,10 @@ mod tests {
         let cover = [-26, 0, 7, 12, 7, 0];
         let area = [-832, 0, 329, 384, 133, 0];
         let mut out = [0u8; 6];
-        let carry = coverage_row(&cover[..2], &area[..2], 0, FillRule::NonZero, &mut out[..2]);
+        let carry =
+            scalar::coverage_row(&cover[..2], &area[..2], 0, FillRule::NonZero, &mut out[..2]);
         assert_eq!(carry, -26);
-        let end = coverage_row(
+        let end = scalar::coverage_row(
             &cover[2..],
             &area[2..],
             carry,
@@ -181,35 +270,35 @@ mod tests {
     fn r38_r39_r40_examples() {
         // 9.4.
         let mut dst = [[255u8; 4]];
-        blend_row(&mut dst, &[255], 255, [128, 0, 0, 128]);
+        scalar::blend_row(&mut dst, &[255], 255, [128, 0, 0, 128]);
         assert_eq!(dst, [[255, 127, 127, 255]]);
-        blend_row(&mut dst, &[128], 128, [0, 0, 200, 200]);
+        scalar::blend_row(&mut dst, &[128], 128, [0, 0, 200, 200]);
         assert_eq!(dst, [[205, 102, 152, 255]]);
         // 9.5: a group buffer of opaque blue, scaled by 128 onto white.
         let mut dst = [[255u8; 4]];
-        close_row_uniform(&mut dst, &[[0, 0, 255, 255]], 128);
+        scalar::close_row_uniform(&mut dst, &[[0, 0, 255, 255]], 128);
         assert_eq!(dst, [[127, 127, 255, 255]]);
         // 9.7 pixel 1 and the per-pixel factors 255 and 0, which leave dst
         // unchanged.
         let bg = [200, 200, 200, 255];
         let mut dst = [bg; 3];
         let t = [[64, 0, 128, 192]; 3];
-        close_row(&mut dst, &t, &[255, 128, 0]);
+        scalar::close_row(&mut dst, &t, &[255, 128, 0]);
         assert_eq!(dst, [bg, [157, 125, 189, 255], bg]);
         // Coverage 0 is skipped: src would be (0, 0, 0, 0).
         let mut dst = [[9, 8, 7, 10]];
-        blend_row(&mut dst, &[0], 255, [255, 255, 255, 255]);
+        scalar::blend_row(&mut dst, &[0], 255, [255, 255, 255, 255]);
         assert_eq!(dst, [[9, 8, 7, 10]]);
     }
 
     #[test]
     fn r48_group_factor_row() {
         let mut f = [0u8; 4];
-        group_factor_row(&[255, 128, 0, 255], 255, &mut f);
+        scalar::group_factor_row(&[255, 128, 0, 255], 255, &mut f);
         assert_eq!(f, [255, 128, 0, 255]);
-        group_factor_row(&[255, 128, 0, 128], 128, &mut f);
+        scalar::group_factor_row(&[255, 128, 0, 128], 128, &mut f);
         assert_eq!(f, [128, 64, 0, 64]);
-        group_factor_row(&[128, 128, 128, 128], 200, &mut f);
+        scalar::group_factor_row(&[128, 128, 128, 128], 200, &mut f);
         assert_eq!(f, [100; 4]);
     }
 }

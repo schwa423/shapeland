@@ -19,9 +19,7 @@ use std::ops::Range;
 use rayon::prelude::*;
 use spinext_core::{Frame, Instance, RasterId, Rect, Target, TileSize, grow_damage};
 
-use crate::kernels::{
-    blend_row, close_row, close_row_uniform, group_factor_row, scale, source_color, source_over,
-};
+use crate::kernels::{Kernels, scale, source_color, source_over};
 use crate::raster::Raster;
 
 /// A surface rectangle [x0, x1) × [y0, y1), nonempty, inside the surface.
@@ -92,6 +90,8 @@ struct GroupInfo<'a> {
 struct Tables<'a> {
     frame: &'a Frame,
     t: u32,
+    /// The forms of the row kernels to run.
+    kernels: Kernels,
     /// Each instance's raster and its surface box: where its coverage can
     /// be nonzero inside its clip rectangle and the surface (R37).
     instances: Vec<(&'a Raster, Option<Box2>)>,
@@ -102,7 +102,12 @@ struct Tables<'a> {
 }
 
 impl<'a> Tables<'a> {
-    fn new(rasters: &'a BTreeMap<RasterId, Raster>, frame: &'a Frame, t: u32) -> Self {
+    fn new(
+        rasters: &'a BTreeMap<RasterId, Raster>,
+        frame: &'a Frame,
+        t: u32,
+        kernels: Kernels,
+    ) -> Self {
         let surface = Box2 {
             x0: 0,
             y0: 0,
@@ -140,6 +145,7 @@ impl<'a> Tables<'a> {
         Self {
             frame,
             t,
+            kernels,
             instances,
             groups,
             chains,
@@ -183,14 +189,16 @@ fn bin_instances(tables: &Tables, rows: &mut [RowWork]) {
 }
 
 /// R37 to R44 for a valid frame: writes exactly the pixels of D_T with
-/// their full-frame values. With `pool`, the damaged tile rows are shared
-/// among its threads; without, they run in order on the calling thread.
+/// their full-frame values, using the row kernels `kernels`. With
+/// `pool`, the damaged tile rows are shared among its threads; without,
+/// they run in order on the calling thread.
 pub(crate) fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
     frame: &Frame,
     tile: TileSize,
     target: &mut Target,
     pool: Option<&rayon::ThreadPool>,
+    kernels: Kernels,
 ) {
     let t = tile.pixels();
     let grown = grow_damage(&frame.damage, tile, frame.size);
@@ -198,7 +206,7 @@ pub(crate) fn render_frame(
     if rows.is_empty() {
         return;
     }
-    let tables = Tables::new(rasters, frame, t);
+    let tables = Tables::new(rasters, frame, t, kernels);
     bin_instances(&tables, &mut rows);
 
     // Each damaged tile row's bytes: a disjoint slice of the target.
@@ -400,7 +408,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
             }
             s.open.pop();
             if kind == Open::Level {
-                close_group(s);
+                close_group(tables.kernels, s);
             }
         }
         // R40 step 2b: open the rest of C_k.
@@ -419,6 +427,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
         // R40 step 2c.
         let (raster, bx) = tables.instances[k as usize];
         composite_instance(
+            tables.kernels,
             raster,
             inst,
             bx.expect("listed instances have a box"),
@@ -429,7 +438,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
     // R40 step 3: close every open group, innermost first.
     while let Some((_, kind)) = s.open.pop() {
         if kind == Open::Level {
-            close_group(s);
+            close_group(tables.kernels, s);
         }
     }
     let root = s.levels.pop().expect("the stack holds the background");
@@ -475,7 +484,7 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
                 let j = geom.y0 + r as i64 - dy;
                 let i0 = geom.x0 - dx;
                 raster.coverage_into(j as i32, i0 as i32, cov);
-                group_factor_row(cov, o, frow);
+                tables.kernels.group_factor_row(cov, o, frow);
             }
             let first = f[0];
             if f.iter().all(|&v| v == first) {
@@ -501,15 +510,15 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
 /// R40 step 4: pops the top level and, where its group is isolated,
 /// composites its colour scaled by f_g onto the level that receives at
 /// that pixel.
-fn close_group(s: &mut Scratch) {
+fn close_group(kernels: Kernels, s: &mut Scratch) {
     let Level { buf: t, factor } = s.levels.pop().expect("an open group has a level");
     let factor = factor.expect("a group's level has a factor");
     let base = uniform_base(&s.levels);
     if base + 1 == s.levels.len() {
         let dst = &mut s.levels[base].buf;
         match &factor {
-            Factor::Uniform(f) => close_row_uniform(dst, &t, *f),
-            Factor::PerPixel(f) => close_row(dst, &t, f),
+            Factor::Uniform(f) => kernels.close_row_uniform(dst, &t, *f),
+            Factor::PerPixel(f) => kernels.close_row(dst, &t, f),
         }
     } else {
         for (p, &tp) in t.iter().enumerate() {
@@ -529,7 +538,14 @@ fn close_group(s: &mut Scratch) {
 
 /// R37 to R39, R40 step 2c: composites instance `k`'s src at every pixel
 /// of the region inside its box `bx` onto the level that receives there.
-fn composite_instance(raster: &Raster, k: &Instance, bx: Box2, geom: Region, s: &mut Scratch) {
+fn composite_instance(
+    kernels: Kernels,
+    raster: &Raster,
+    k: &Instance,
+    bx: Box2,
+    geom: Region,
+    s: &mut Scratch,
+) {
     let xs = bx.x0.max(geom.x0);
     let xe = bx.x1.min(geom.x1());
     let ys = bx.y0.max(geom.y0);
@@ -549,7 +565,7 @@ fn composite_instance(raster: &Raster, k: &Instance, bx: Box2, geom: Region, s: 
         raster.coverage_into((y - dy) as i32, (xs - dx) as i32, cov);
         let row = (y - geom.y0) as usize * geom.w + (xs - geom.x0) as usize;
         if uniform {
-            blend_row(
+            kernels.blend_row(
                 &mut s.levels[base].buf[row..row + len],
                 cov,
                 k.opacity,

@@ -9,7 +9,7 @@
 //! (`raster`); a frame is composited tile row by tile row, each damaged
 //! tile row a unit of parallel work on the renderer's own thread pool
 //! (`compose`); the per-pixel arithmetic is in small kernels over row
-//! slices (`kernels`).
+//! slices (`kernels`), each with a scalar and a vector form ([`Kernels`]).
 
 mod compose;
 mod kernels;
@@ -23,6 +23,7 @@ use spinext_core::{
     validate_prepared_fill, validate_render,
 };
 
+pub use crate::kernels::Kernels;
 use crate::raster::Raster;
 
 /// The `simd` renderer: rasterizes prepared fills, retains their rasters
@@ -35,6 +36,8 @@ pub struct SimdRenderer {
     /// The renderer's own pool of `threads` threads when there is more
     /// than one; with one, all work runs on the calling thread.
     pool: Option<rayon::ThreadPool>,
+    /// The forms of the row kernels it runs.
+    kernels: Kernels,
     /// The id the next raster gets; ids only increase.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
@@ -50,7 +53,8 @@ impl SimdRenderer {
     }
 
     /// A renderer holding no rasters, with exactly `n` worker threads.
-    /// With `n` = 1 all work runs on the calling thread.
+    /// With `n` = 1 all work runs on the calling thread. It runs the
+    /// vector forms of the row kernels ([`Kernels::Vector`]).
     ///
     /// # Panics
     ///
@@ -59,6 +63,21 @@ impl SimdRenderer {
         assert!(
             n >= 1,
             "SimdRenderer::with_threads: n must be at least 1, got {n}"
+        );
+        Self::with_threads_and_kernels(n, Kernels::Vector)
+    }
+
+    /// A renderer holding no rasters, with exactly `n` worker threads,
+    /// running the row kernels in the forms `kernels`. Its output is the
+    /// same whatever `kernels` is.
+    ///
+    /// # Panics
+    ///
+    /// If `n` is 0, or if the operating system cannot start the threads.
+    pub fn with_threads_and_kernels(n: usize, kernels: Kernels) -> Self {
+        assert!(
+            n >= 1,
+            "SimdRenderer::with_threads_and_kernels: n must be at least 1, got {n}"
         );
         let pool = (n > 1).then(|| {
             rayon::ThreadPoolBuilder::new()
@@ -70,6 +89,7 @@ impl SimdRenderer {
         Self {
             threads: n,
             pool,
+            kernels,
             next_id: 0,
             rasters: BTreeMap::new(),
         }
@@ -78,6 +98,11 @@ impl SimdRenderer {
     /// The number of worker threads.
     pub fn threads(&self) -> usize {
         self.threads
+    }
+
+    /// The forms of the row kernels it runs.
+    pub fn kernels(&self) -> Kernels {
+        self.kernels
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -104,7 +129,7 @@ impl Renderer for SimdRenderer {
         validate_prepared_fill(fill)?;
         // The raster is built in full before the id is taken, so a panic
         // while building it leaves the renderer as it was.
-        let raster = Raster::new(&fill.segments, fill.rule, self.pool.as_ref());
+        let raster = Raster::new(&fill.segments, fill.rule, self.pool.as_ref(), self.kernels);
         let id = RasterId(self.next_id);
         self.next_id = self
             .next_id
@@ -133,7 +158,14 @@ impl Renderer for SimdRenderer {
     /// no state of the renderer.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        compose::render_frame(&self.rasters, frame, tile, target, self.pool.as_ref());
+        compose::render_frame(
+            &self.rasters,
+            frame,
+            tile,
+            target,
+            self.pool.as_ref(),
+            self.kernels,
+        );
         Ok(())
     }
 }

@@ -21,7 +21,7 @@ use rayon::prelude::*;
 use spinext_core::limits::SUBPIXELS_PER_PIXEL;
 use spinext_core::{FillRule, RasterValue, Segment};
 
-use crate::kernels::{coverage, coverage_row};
+use crate::kernels::{Kernels, coverage};
 
 /// The raster tile size in pixels, in both directions.
 pub(crate) const RT: i32 = 16;
@@ -110,13 +110,15 @@ pub(crate) struct Raster {
 }
 
 impl Raster {
-    /// R29 to R33: rasterizes `segments` with fill rule `rule`. With
-    /// `pool`, a fill of many segments has its pieces found on the pool's
-    /// threads in fixed chunks, and their sums merged in chunk order.
+    /// R29 to R33: rasterizes `segments` with fill rule `rule`, taking
+    /// coverage with the row kernels `kernels`. With `pool`, a fill of
+    /// many segments has its pieces found on the pool's threads in fixed
+    /// chunks, and their sums merged in chunk order.
     pub(crate) fn new(
         segments: &[Segment],
         rule: FillRule,
         pool: Option<&rayon::ThreadPool>,
+        kernels: Kernels,
     ) -> Self {
         let acc = match pool {
             Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
@@ -156,9 +158,9 @@ impl Raster {
         }
         match pool {
             Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
-                bands.par_iter_mut().for_each(|b| b.finish(rule));
+                bands.par_iter_mut().for_each(|b| b.finish(rule, kernels));
             }),
-            _ => bands.iter_mut().for_each(|b| b.finish(rule)),
+            _ => bands.iter_mut().for_each(|b| b.finish(rule, kernels)),
         }
         let bounds = Self::bounds_of(&bands);
         Self { bands, bounds }
@@ -250,13 +252,13 @@ impl Raster {
 impl Band {
     /// R31 to R33: each stored tile's coverage, the coverage of the gaps
     /// before each tile and after the last, row by row from left to right.
-    fn finish(&mut self, rule: FillRule) {
+    fn finish(&mut self, rule: FillRule, kernels: Kernels) {
         for r in 0..RTU {
             let row = r * RTU..(r + 1) * RTU;
             let mut carry = 0i64;
             for (tile, value) in self.tiles.iter_mut().zip(&self.values) {
                 tile.gap[r] = coverage(64 * carry, rule);
-                carry = coverage_row(
+                carry = kernels.coverage_row(
                     &value.cover[row.clone()],
                     &value.area[row.clone()],
                     carry,
@@ -489,7 +491,7 @@ mod tests {
                 FillRule::EvenOdd
             };
             let segs = segments(&mut rng, 7, 40 * 32, closed);
-            let raster = Raster::new(&segs, rule, None);
+            let raster = Raster::new(&segs, rule, None, Kernels::Vector);
             let mut expected = RasterValue::new();
             for s in &segs {
                 for_each_piece(s, |px, py, c, a| expected.add(px, py, c.into(), a.into()));
@@ -563,8 +565,8 @@ mod tests {
             .num_threads(3)
             .build()
             .expect("a pool");
-        let serial = Raster::new(&segs, FillRule::EvenOdd, None);
-        let parallel = Raster::new(&segs, FillRule::EvenOdd, Some(&pool));
+        let serial = Raster::new(&segs, FillRule::EvenOdd, None, Kernels::Vector);
+        let parallel = Raster::new(&segs, FillRule::EvenOdd, Some(&pool), Kernels::Vector);
         assert_eq!(parallel.value(), serial.value());
         assert_eq!(parallel.bounds(), serial.bounds());
         let mut a = vec![0u8; 64];
