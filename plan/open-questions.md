@@ -231,6 +231,18 @@ section.
   what Flatland and Escher do today and why, and what Android,
   Chromium and Flutter content assume. Status: **Open** — to revisit
   with OQ-28 after S4; not part of design/003.
+- **OQ-30 — Compositing order and occlusion in Spinext.** design/006's
+  composite walks a tile's keys in painter's order, bottom to top, and
+  never stops early. SPEC R41 already allows one exact shortcut:
+  skipping everything beneath an opaque instance on the same stack
+  level. Compositing front to back and stopping when a pixel or tile
+  is opaque, as Josh recalls Spinel doing with blend modes chosen for
+  it, rounds differently at 8 bits and so is not byte-identical to
+  painter's order; whether the difference is visible ties this to
+  OQ-28. To establish first: what Spinel, Forma and Vello do
+  (`research/compositing-order.md`), and from S4's report how many
+  keys lie beneath opaque content in the test scenes. Status:
+  **Open** — to revisit with OQ-28 after S4 (Josh, 2026-12-14).
 
 ## Future directions
 

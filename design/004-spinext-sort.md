@@ -101,6 +101,11 @@ What the caller must provide, stated so that nothing is implicit:
   (`SortError::SameBuffer`); overlapping ranges of one allocation
   cannot be detected and are the caller's to avoid. (Josh, 2026-12-14,
   from the panel review.)
+- **Ordering against other GPU work.** `A`, `B` and the count buffer
+  are hazard-tracked, or the caller orders the sort after their
+  writers and before their readers with fences or events. This
+  applies to the keys as well as the count. (Josh, 2026-12-14, with
+  design/006.)
 - **Nothing is written past `count`.** Fuchsia's sort writes padding
   keys into the caller's input buffer; this one handles the last
   partial block by bounds in the kernel.

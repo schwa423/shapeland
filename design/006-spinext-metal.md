@@ -1,5 +1,5 @@
 # 006: Spinext's Metal renderer (S4)
-Status: Draft
+Status: Approved (2026-12-14)
 Answers: none; plans milestone S4 of [design/003](003-spinext.md).
 OQ-28 and OQ-29 stay open, to be revisited after S4.
 
@@ -153,6 +153,21 @@ What stays on the CPU, and why:
 
 `render()` waits for its command buffer, since its result is a CPU
 `Target`; so does `rasterize()`, which reads back the raster's header.
+
+**Transforms above the renderer.** A fill carries a 2×2 linear
+transform and no translation (R10); an instance carries a whole-pixel
+offset (R12). A caller with a transform hierarchy computes each node's
+global matrix, gives preparation the 2×2 part with the fractional part
+of the translation folded into the path's coordinates, and gives the
+instance the whole-pixel part. A raster can then be kept under the key
+(path, fill rule, 2×2 part, fractional translation): a move by whole
+pixels changes only the instance's offset and rasterize does not run,
+while a change of scale, rotation or fractional position is a new
+fill. Rasterize runs once per new fill, not once per frame; the
+per-frame stages are place, sort, segment and composite. That cache is
+the caller's and is not built here: integration with Shapeland's
+`Renderer` trait and reuse at a fractional offset are non-goals of
+design/003 (OQ-24).
 
 ### Layouts: one source
 
@@ -625,7 +640,11 @@ sort's runs drifted without one), load recorded:
 6. Rasterize per fill, and batched if Q7 is taken.
 7. Key counts beside `cpu`'s counters for the same frames, including
    `keys_skipped`.
-8. What was not measured.
+8. How many keys of D_T lie beneath an instance key that is opaque
+   over its whole tile and composites onto the root level, as a share
+   of keys: what stopping below opaque content (R41) could save.
+   Counted by the model; S4 skips nothing on that account (OQ-30).
+9. What was not measured.
 
 ## Portability notes
 
@@ -782,9 +801,11 @@ log.
   keys, far above S4's sizes, and it is the path that depends on
   scheduling.
 
-## Questions for Josh
+## Choices made at approval
 
-Each changes what is built. My pick is first.
+Each changes what is built. Josh approved the pick in each
+(2026-12-14). Where the alternative is a direction to come back to,
+"Revisit" says when; the others are settled for S4.
 
 1. **What "fed by `cpu`" means.** `cpu` has no keys or records.
    (a) The staged model produces every stage's input; it is checked
@@ -797,10 +818,17 @@ Each changes what is built. My pick is first.
    `simd` tiles coverage; place reads up to four per surface tile.
    (c) Per tile of the render's T, re-tiled when T changes.
    Pick (a).
+   Revisit: (b), a tiled raster carrying its cover prefix as Spinel's
+   do, is what render-time translation (option (d) of the renderer
+   note) needs. S5 takes it up if S4's timings show place is a large
+   share of a frame in which content only moves.
 3. **Fixed output positions** in place and rasterize. (a) Count, scan,
    write: byte-identical stage outputs and runs. (b) Atomic appends,
    compared in canonical form.
    Pick (a).
+   Revisit: (b) saves a pass over the work in place and in rasterize.
+   S5 prices it from the timing step's per-stage times; taking it
+   means comparing those stages in a canonical order from then on.
 4. **Span keys.** design/005's last amendment expects a clip's span
    keys to be held as intervals of a tile row. (a) One key per tile in
    S4, for instances and clips alike, with clip keys' cost reported;
@@ -808,10 +836,18 @@ Each changes what is built. My pick is first.
    clip span keys in S4. (c) Intervals for all span keys in S4.
    Pick (a): intervals change place, sort and composite at once, and a
    tile would then have to find intervals that start to its left.
+   Revisit: (b) or (c) in S5 if the report's item 5 shows span keys,
+   clip or instance, are a large share of keys or of place and sort
+   time. design/005's expectation of intervals stands as that
+   direction.
 5. **The sort path.** (a) Ranking scatter, threadgroup count, direct,
    blocks of 1024. (b) Look-back, blocks of 2048. (c) Choose after the
    timing step measures both at S4's counts, building (a) first.
    Pick (a), with the timing step reporting (b) beside it.
+   Revisit: after the timing step, from its item 4. Look-back is also
+   where the leads in `research/radix-sort-comparison.md` apply
+   (staging keys in halves, a lighter walk), so a faster look-back
+   would reopen this.
 6. **The sort's interface before S4** (step s4-1). (a) D6's single
    path value, D7's `testing` module, D9's shapes, D8 unchanged, as
    answered above. (b) Leave the interface as it is and call the
@@ -828,6 +864,8 @@ Each changes what is built. My pick is first.
    bands, all with the count on the GPU. (b) Read the count back
    before writing keys, two command buffers per render.
    Pick (a).
+   Revisit: only if bands prove hard to get byte-identical in step
+   s4-8; (b) is the simpler fallback.
 9. **Shader validation for the 200 runs.** design/003 says validation
    is on for GPU tests. (a) Full validation for the first pass and 20
    runs, API validation only for the 200, in release. (b) Full
@@ -838,8 +876,12 @@ Each changes what is built. My pick is first.
 
 ## Open questions introduced
 
-None for `plan/open-questions.md`. OQ-28 and OQ-29 are revisited after
-S4, with the level's element type a parameter as they ask.
+OQ-30: whether composite should stop below opaque content, or
+composite front to back as Spinel does, and what that costs in
+identical bytes. S4 composites in painter's order and only counts
+what could be skipped (the report's item 8). OQ-28 and OQ-29 are
+revisited after S4, with the level's element type a parameter as they
+ask.
 
 ## Not known, and which step finds out
 

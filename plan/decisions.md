@@ -276,3 +276,19 @@ buffer helpers and the test-only options move into a `testing` module
 documented as not a stable interface; items with no caller become
 private. No test is weakened. Josh approved, from the panel review.
 
+## D-25 — Spinext's Metal renderer is built per design/006
+
+*2026-12-14.* Josh approved [design/006](../design/006-spinext-metal.md)
+with the pick in each of its nine choices: a CPU staged model as the
+reference for each GPU stage; rasters stored as untiled entry lists;
+place and rasterize writing at fixed positions; one span key per tile;
+the ranking sort path at blocks of 1024; the sort's interface changed
+first (which includes D-24); a batched rasterize method on the trait;
+key capacity that grows and then splits the frame into bands; and full
+shader validation for 20 of the repeated runs, API validation for the
+200. The doc marks which alternatives are directions to come back to
+(tiled rasters for render-time translation, atomic appends, span-key
+intervals, look-back) and when. The approval adds design/004's line on
+ordering the sort against other GPU work. Compositing order is left as
+OQ-30.
+
