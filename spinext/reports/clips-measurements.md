@@ -87,17 +87,27 @@ is left out). 95% to 99% of a frame's clip keys are span keys.
 - No tile needs more than one level in any recording.
 - Almost nothing is skipped: content lies inside its window, so a
   clip's fully-outside tiles rarely hold a key of its group.
-- "Isolated" here is an upper bound on buffers, for two reasons. A
-  group is counted in a tile even when a group around it is skipped
-  there, where nothing of it is drawn. And a tile that a clip's
-  straight edge crosses on a pixel boundary has factor 0 at some
-  pixels and 255 at the rest; R48 needs no buffer at either, but the
-  counter calls the tile isolated. Windows here are not aligned to the
-  tile grid, so most isolated tiles outside the fade are of the second
-  kind: frame 0 has 588 isolated pairs at 8-pixel tiles, where the
-  twelve rounded corners can account for 60 at most (five tiles a
-  corner). The counters do not separate the kinds. `max_levels` is an
-  upper bound in the same way.
+- "Isolated" overstates buffers, and `group_tiles_partial` says by
+  how much. A tile that a clip's straight edge crosses on a pixel
+  boundary has factor 0 at some pixels and 255 at the rest; R48 needs
+  no buffer at either, but the tile counts as isolated. The partial
+  counter takes only tiles with a pixel whose factor is strictly
+  between 0 and 255, where a buffer is needed. Frame 0 of the rounded
+  scene:
+
+  | tile | isolated | partial |
+  |---|---|---|
+  | 4 | 1,172 | 76 |
+  | 8 | 588 | 44 |
+  | 16 | 364 | 24 |
+
+  Over the steps of each recording at 8-pixel tiles with per-line
+  text, at most 0.2% of wanted group-tiles are partial outside the
+  fade (isolated: 1.6% to 4.0%), and 63% in the fade (isolated: 64%),
+  where the fading window needs its buffer everywhere (table 8b).
+  Both counters still count a group inside a group that is skipped in
+  the tile, where nothing of it is drawn; `max_levels` is an upper
+  bound in the same way.
 
 **Blends and instance keys are unchanged** in eight of the nine
 recordings (the blend counter does not count the clip's own work).
