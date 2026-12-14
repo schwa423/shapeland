@@ -45,7 +45,6 @@ fn assert_clean(report: &Report) {
 /// Every golden scene, at tile sizes 4, 8 and 16, matches its golden with
 /// 1 worker thread.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn goldens_match_at_1_thread() {
     let mut r = SimdRenderer::with_threads(1);
     let report = goldens::check_goldens(spinext_core::prepare, &mut r);
@@ -55,7 +54,6 @@ fn goldens_match_at_1_thread() {
 /// Every golden scene, at tile sizes 4, 8 and 16, matches its golden with
 /// 4 worker threads.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn goldens_match_at_4_threads() {
     let mut r = SimdRenderer::with_threads(4);
     let report = goldens::check_goldens(spinext_core::prepare, &mut r);

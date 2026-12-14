@@ -91,7 +91,6 @@ macro_rules! conformance_at {
 
             /// Check 2: raster values (fixtures and section 9).
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_02_raster_values() {
                 let report = conformance::check_raster_values(&mut renderer());
                 assert_clean(&report, &[Check::RasterValues]);
@@ -99,7 +98,6 @@ macro_rules! conformance_at {
 
             /// Check 3: P1, segment order does not matter.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_03_p1_order() {
                 let report = conformance::check_p1_order(&mut renderer());
                 assert_clean(&report, &[Check::P1Order]);
@@ -107,7 +105,6 @@ macro_rules! conformance_at {
 
             /// Check 4: P2, whole-pixel translation.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_04_p2_translation() {
                 let report = conformance::check_p2_translation(&mut renderer());
                 assert_clean(&report, &[Check::P2Translation]);
@@ -115,7 +112,6 @@ macro_rules! conformance_at {
 
             /// Check 5: P3 and R35 coverage.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_05_p3_r35_coverage() {
                 let report = conformance::check_p3_r35_coverage(&mut renderer());
                 assert_clean(&report, &[Check::P3R35Coverage]);
@@ -123,7 +119,6 @@ macro_rules! conformance_at {
 
             /// Check 6: P4, shared edges cancel.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_06_p4_shared_edges() {
                 let report = conformance::check_p4_shared_edges(&mut renderer());
                 assert_clean(&report, &[Check::P4SharedEdges]);
@@ -132,7 +127,6 @@ macro_rules! conformance_at {
             /// Check 7: the R36 accuracy bound against the exact-area
             /// oracle.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_07_r36_accuracy() {
                 let report =
                     conformance::check_r36_accuracy(spinext_core::prepare, &mut renderer());
@@ -142,7 +136,6 @@ macro_rules! conformance_at {
             /// Check 8: frames (fixtures, section 9 frames, deep groups,
             /// errors).
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_08_frames() {
                 let report = conformance::check_frames(&mut renderer());
                 assert_clean(&report, &[Check::Frames]);
@@ -150,7 +143,6 @@ macro_rules! conformance_at {
 
             /// Check 9: damage (R43 to R45).
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_09_damage() {
                 let report = conformance::check_damage(&mut renderer());
                 assert_clean(&report, &[Check::Damage]);
@@ -158,7 +150,6 @@ macro_rules! conformance_at {
 
             /// Check 10: reuse (R46).
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_10_reuse() {
                 let report = conformance::check_reuse(&mut renderer());
                 assert_clean(&report, &[Check::Reuse]);
@@ -166,7 +157,6 @@ macro_rules! conformance_at {
 
             /// Check 11: seeded frame sequences, incremental equals fresh.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_11_sequences() {
                 let report = conformance::check_sequences(spinext_core::prepare, &mut renderer());
                 assert_clean(&report, &[Check::Sequences]);
@@ -174,7 +164,6 @@ macro_rules! conformance_at {
 
             /// Check 12: resvg's corpus against resvg, with a tolerance.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_12_corpus() {
                 let report = conformance::check_corpus(spinext_core::prepare, &mut renderer());
                 assert_clean(&report, &[Check::Corpus]);
@@ -182,7 +171,6 @@ macro_rules! conformance_at {
 
             /// Check 14: frames with group clips (R47 item 11).
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn check_14_clipped_frames() {
                 let report =
                     conformance::check_clipped_frames(spinext_core::prepare, &mut renderer());
@@ -194,7 +182,6 @@ macro_rules! conformance_at {
             /// when the corpus is absent and `SPINEXT_REQUIRE_CORPUS` is
             /// not set.
             #[test]
-            #[ignore = "simd: not implemented until step s3-2"]
             fn whole_suite() {
                 let mut r = renderer();
                 let report = conformance::run_all(spinext_core::prepare, &mut r);

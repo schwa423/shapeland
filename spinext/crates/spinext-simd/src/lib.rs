@@ -5,23 +5,39 @@
 //! `spinext/SPEC.md`. Its output must equal `cpu`'s byte for byte at every
 //! thread count and tile size (R46).
 //!
-//! Only the public surface exists so far; every method that would
-//! rasterize or render panics as unimplemented.
+//! Structure: a raster is stored per tile of its own pixel grid
+//! (`raster`); a frame is composited tile row by tile row, each damaged
+//! tile row a unit of parallel work on the renderer's own thread pool
+//! (`compose`); the per-pixel arithmetic is in small kernels over row
+//! slices (`kernels`).
 
+mod compose;
+mod kernels;
+mod raster;
+
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize};
+use spinext_core::{
+    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
+    validate_prepared_fill, validate_render,
+};
 
-/// The panic message of every method not yet implemented.
-const NOT_YET: &str = "simd: not implemented until step s3-2";
+use crate::raster::Raster;
 
 /// The `simd` renderer: rasterizes prepared fills, retains their rasters
 /// and composites frames, with its work spread over a fixed number of
-/// worker threads.
+/// worker threads. Raster ids are never reused within one renderer.
 #[derive(Debug)]
 pub struct SimdRenderer {
     /// The number of worker threads, at least 1.
     threads: usize,
+    /// The renderer's own pool of `threads` threads when there is more
+    /// than one; with one, all work runs on the calling thread.
+    pool: Option<rayon::ThreadPool>,
+    /// The id the next raster gets; ids only increase.
+    next_id: u32,
+    rasters: BTreeMap<RasterId, Raster>,
 }
 
 impl SimdRenderer {
@@ -38,18 +54,37 @@ impl SimdRenderer {
     ///
     /// # Panics
     ///
-    /// If `n` is 0.
+    /// If `n` is 0, or if the operating system cannot start the threads.
     pub fn with_threads(n: usize) -> Self {
         assert!(
             n >= 1,
             "SimdRenderer::with_threads: n must be at least 1, got {n}"
         );
-        Self { threads: n }
+        let pool = (n > 1).then(|| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(n)
+                .thread_name(|k| format!("spinext-simd-{k}"))
+                .build()
+                .expect("SimdRenderer::with_threads: starting the worker threads")
+        });
+        Self {
+            threads: n,
+            pool,
+            next_id: 0,
+            rasters: BTreeMap::new(),
+        }
     }
 
     /// The number of worker threads.
     pub fn threads(&self) -> usize {
         self.threads
+    }
+
+    fn unknown(raster: RasterId) -> Error {
+        Error::UnknownRaster {
+            raster,
+            instance: None,
+        }
     }
 }
 
@@ -65,24 +100,40 @@ impl Renderer for SimdRenderer {
         "simd"
     }
 
-    fn rasterize(&mut self, _fill: &PreparedFill) -> Result<RasterId, Error> {
-        unimplemented!("{NOT_YET}")
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        validate_prepared_fill(fill)?;
+        // The raster is built in full before the id is taken, so a panic
+        // while building it leaves the renderer as it was.
+        let raster = Raster::new(&fill.segments, fill.rule, self.pool.as_ref());
+        let id = RasterId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("raster ids exhausted: ids are never reused");
+        self.rasters.insert(id, raster);
+        Ok(id)
     }
 
-    fn release(&mut self, _raster: RasterId) -> Result<(), Error> {
-        unimplemented!("{NOT_YET}")
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.rasters
+            .remove(&raster)
+            .map(|_| ())
+            .ok_or(Self::unknown(raster))
     }
 
-    fn raster_value(&mut self, _raster: RasterId) -> Result<RasterValue, Error> {
-        unimplemented!("{NOT_YET}")
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.rasters
+            .get(&raster)
+            .map(Raster::value)
+            .ok_or(Self::unknown(raster))
     }
 
-    fn render(
-        &mut self,
-        _frame: &Frame,
-        _tile: TileSize,
-        _target: &mut Target,
-    ) -> Result<(), Error> {
-        unimplemented!("{NOT_YET}")
+    /// Renders a frame (R40, R44, R48) after checking it (R7). On error
+    /// the target is unchanged. Rendering reads the rasters and changes
+    /// no state of the renderer.
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        compose::render_frame(&self.rasters, frame, tile, target, self.pool.as_ref());
+        Ok(())
     }
 }

@@ -1,0 +1,630 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Compositing (SPEC sections 6 and 7), tile row by tile row.
+//!
+//! Before the parallel part, on the calling thread: the damaged tiles of
+//! each tile row (R43), each instance's raster and surface bounding box,
+//! each group's chain, and for each damaged tile row the instances whose
+//! box meets it, in z-order. Then each damaged tile row is one unit of
+//! work: it reads that shared data and the rasters, and writes only its
+//! own rows of the target, a disjoint slice of the target's bytes. Within
+//! a tile row, each run of consecutive damaged tiles is a region that runs
+//! R40 over its pixels, with buffers of the region's size; pixels outside
+//! the damaged tiles are neither computed nor written.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use rayon::prelude::*;
+use spinext_core::{Frame, Instance, RasterId, Rect, Target, TileSize, grow_damage};
+
+use crate::kernels::{
+    blend_row, close_row, close_row_uniform, group_factor_row, scale, source_color, source_over,
+};
+use crate::raster::Raster;
+
+/// A surface rectangle [x0, x1) × [y0, y1), nonempty, inside the surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Box2 {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+}
+
+/// What a damaged tile row holds: its tile row, its runs of consecutive
+/// damaged tile columns [c0, c1) in ascending order, separated by at
+/// least one undamaged tile, and the instances whose box meets the tile
+/// row, in z-order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowWork {
+    ty: u32,
+    runs: Vec<(u32, u32)>,
+    bin: Vec<u32>,
+}
+
+/// R43: the damaged tile rows of the grown damage rectangles `grown`, in
+/// ascending tile row, each with its runs of damaged tile columns. Grown
+/// rectangles are whole tiles, cut at the surface's right and bottom
+/// edges, so a tile is damaged in all its pixels or in none.
+pub(crate) fn damaged_rows(grown: &[Rect], t: u32) -> Vec<RowWork> {
+    let t = t as i32;
+    let mut spans: Vec<(u32, u32, u32)> = Vec::new();
+    for r in grown {
+        let c0 = (r.x0 / t) as u32;
+        let c1 = (r.x1 as u32).div_ceil(t as u32);
+        for ty in (r.y0 / t) as u32..(r.y1 as u32).div_ceil(t as u32) {
+            spans.push((ty, c0, c1));
+        }
+    }
+    spans.sort_unstable();
+    let mut rows: Vec<RowWork> = Vec::new();
+    for (ty, c0, c1) in spans {
+        match rows.last_mut() {
+            Some(row) if row.ty == ty => {}
+            _ => rows.push(RowWork {
+                ty,
+                ..RowWork::default()
+            }),
+        }
+        let row = rows.last_mut().expect("pushed above");
+        // Spans of one row arrive in ascending c0: each one extends the
+        // last run when it overlaps or touches it, or starts a new run.
+        match row.runs.last_mut() {
+            Some(last) if c0 <= last.1 => last.1 = last.1.max(c1),
+            _ => row.runs.push((c0, c1)),
+        }
+    }
+    rows
+}
+
+/// A group's data for one frame: its opacity, its clip's raster and
+/// offset, and its chain C (R13) as a range of [`Tables::chains`].
+struct GroupInfo<'a> {
+    opacity: u8,
+    clip: Option<(&'a Raster, i64, i64)>,
+    chain: Range<usize>,
+}
+
+/// The per-frame tables, built before the parallel part and only read
+/// during it.
+struct Tables<'a> {
+    frame: &'a Frame,
+    t: u32,
+    /// Each instance's raster and its surface box: where its coverage can
+    /// be nonzero inside its clip rectangle and the surface (R37).
+    instances: Vec<(&'a Raster, Option<Box2>)>,
+    /// Indexed by group number; entry 0 is the root, with an empty chain.
+    groups: Vec<GroupInfo<'a>>,
+    /// Every group's chain, one after another.
+    chains: Vec<u32>,
+}
+
+impl<'a> Tables<'a> {
+    fn new(rasters: &'a BTreeMap<RasterId, Raster>, frame: &'a Frame, t: u32) -> Self {
+        let surface = Box2 {
+            x0: 0,
+            y0: 0,
+            x1: frame.size.width.into(),
+            y1: frame.size.height.into(),
+        };
+        let instances = frame
+            .instances
+            .iter()
+            .map(|k| {
+                let raster = &rasters[&k.raster];
+                (raster, instance_box(raster, k, surface))
+            })
+            .collect();
+        let mut chains: Vec<u32> = Vec::new();
+        let mut groups = vec![GroupInfo {
+            opacity: 255,
+            clip: None,
+            chain: 0..0,
+        }];
+        for (n, g) in frame.groups.iter().enumerate() {
+            // R13: p(g) < g, so the parent's chain is already listed.
+            let parent = groups[g.parent as usize].chain.clone();
+            let start = chains.len();
+            chains.extend_from_within(parent);
+            chains.push(n as u32 + 1);
+            groups.push(GroupInfo {
+                opacity: g.opacity,
+                clip: g
+                    .clip
+                    .map(|c| (&rasters[&c.raster], i64::from(c.dx), i64::from(c.dy))),
+                chain: start..chains.len(),
+            });
+        }
+        Self {
+            frame,
+            t,
+            instances,
+            groups,
+            chains,
+        }
+    }
+
+    fn chain(&self, g: u32) -> &[u32] {
+        &self.chains[self.groups[g as usize].chain.clone()]
+    }
+}
+
+/// R37: the surface pixels where instance `k`, with raster `raster`, can
+/// have nonzero coverage: its raster's bounds moved by its offset, cut to
+/// its clip rectangle and to `surface`. `None` when there are none.
+fn instance_box(raster: &Raster, k: &Instance, surface: Box2) -> Option<Box2> {
+    let b = raster.bounds()?;
+    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+    let x0 = (b.i0 + dx).max(k.clip.x0.into()).max(surface.x0);
+    let y0 = (b.j0 + dy).max(k.clip.y0.into()).max(surface.y0);
+    let x1 =
+        b.i1.saturating_add(dx)
+            .min(k.clip.x1.into())
+            .min(surface.x1);
+    let y1 = (b.j1 + dy).min(k.clip.y1.into()).min(surface.y1);
+    (x0 < x1 && y0 < y1).then_some(Box2 { x0, y0, x1, y1 })
+}
+
+/// Lists each instance, in z-order, in the bin of every damaged tile row
+/// its box meets.
+fn bin_instances(tables: &Tables, rows: &mut [RowWork]) {
+    let t = i64::from(tables.t);
+    for (k, (_, bx)) in tables.instances.iter().enumerate() {
+        let Some(bx) = bx else { continue };
+        let r0 = (bx.y0 / t) as u32;
+        let r1 = (bx.y1 + t - 1) as u32 / tables.t;
+        let first = rows.partition_point(|r| r.ty < r0);
+        for row in rows[first..].iter_mut().take_while(|r| r.ty < r1) {
+            row.bin.push(k as u32);
+        }
+    }
+}
+
+/// R37 to R44 for a valid frame: writes exactly the pixels of D_T with
+/// their full-frame values. With `pool`, the damaged tile rows are shared
+/// among its threads; without, they run in order on the calling thread.
+pub(crate) fn render_frame(
+    rasters: &BTreeMap<RasterId, Raster>,
+    frame: &Frame,
+    tile: TileSize,
+    target: &mut Target,
+    pool: Option<&rayon::ThreadPool>,
+) {
+    let t = tile.pixels();
+    let grown = grow_damage(&frame.damage, tile, frame.size);
+    let mut rows = damaged_rows(&grown, t);
+    if rows.is_empty() {
+        return;
+    }
+    let tables = Tables::new(rasters, frame, t);
+    bin_instances(&tables, &mut rows);
+
+    // Each damaged tile row's bytes: a disjoint slice of the target.
+    let row_bytes = 4 * frame.size.width as usize * t as usize;
+    let mut jobs: Vec<(&mut [u8], &RowWork)> = Vec::with_capacity(rows.len());
+    let mut rest = target.as_bytes_mut();
+    let mut consumed = 0;
+    for row in &rows {
+        let start = row.ty as usize * row_bytes;
+        let tail = std::mem::take(&mut rest).split_at_mut(start - consumed).1;
+        let len = row_bytes.min(tail.len());
+        let (chunk, tail) = tail.split_at_mut(len);
+        jobs.push((chunk, row));
+        rest = tail;
+        consumed = start + len;
+    }
+
+    match pool {
+        Some(pool) => pool.install(|| {
+            jobs.into_par_iter()
+                .for_each(|(chunk, row)| render_row(&tables, row, chunk));
+        }),
+        None => {
+            for (chunk, row) in jobs {
+                render_row(&tables, row, chunk);
+            }
+        }
+    }
+}
+
+/// The pixels of one run of damaged tiles: [x0, x0 + w) × [y0, y0 + h)
+/// on the surface.
+#[derive(Clone, Copy, Debug)]
+struct Region {
+    x0: i64,
+    y0: i64,
+    w: usize,
+    h: usize,
+}
+
+impl Region {
+    fn x1(&self) -> i64 {
+        self.x0 + self.w as i64
+    }
+
+    fn y1(&self) -> i64 {
+        self.y0 + self.h as i64
+    }
+
+    fn meets(&self, b: Box2) -> bool {
+        b.x0 < self.x1() && self.x0 < b.x1 && b.y0 < self.y1() && self.y0 < b.y1
+    }
+}
+
+/// Renders the damaged tiles of one tile row into `chunk`, the target's
+/// bytes for that tile row.
+fn render_row(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
+    let t = tables.t;
+    let size = tables.frame.size;
+    let w_surface = size.width as usize;
+    // Each run's instances, in z-order.
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); row.runs.len()];
+    for &k in &row.bin {
+        let bx = tables.instances[k as usize]
+            .1
+            .expect("binned instances have a box");
+        let c0 = (bx.x0 / i64::from(t)) as u32;
+        let c1 = (bx.x1 as u32).div_ceil(t);
+        let a = row.runs.partition_point(|r| r.1 <= c0);
+        let b = row.runs.partition_point(|r| r.0 < c1);
+        for list in &mut lists[a..b] {
+            list.push(k);
+        }
+    }
+    let mut scratch = Scratch::default();
+    let y0 = i64::from(row.ty * t);
+    let h = t.min(size.height - row.ty * t) as usize;
+    for (&(c0, c1), list) in row.runs.iter().zip(&lists) {
+        let x0 = c0 * t;
+        let w = ((c1 * t).min(size.width) - x0) as usize;
+        let geom = Region {
+            x0: x0.into(),
+            y0,
+            w,
+            h,
+        };
+        let out = render_region(tables, geom, list, &mut scratch);
+        // R44: write the run's pixels; nothing else in the row changes.
+        for (r, src) in out.chunks_exact(w).enumerate() {
+            let at = 4 * (r * w_surface + x0 as usize);
+            chunk[at..at + 4 * w].copy_from_slice(src.as_flattened());
+        }
+        scratch.spare.push(out);
+    }
+}
+
+/// A group's factor f_g over a region (R48), for a group isolated at some
+/// pixel of it.
+enum Factor {
+    /// The same factor, 0 < f < 255, at every pixel.
+    Uniform(u8),
+    /// One factor per pixel of the region, row major; the group is passed
+    /// through where it is 255.
+    PerPixel(Vec<u8>),
+}
+
+impl Factor {
+    fn at(&self, p: usize) -> u8 {
+        match self {
+            Factor::Uniform(f) => *f,
+            Factor::PerPixel(f) => f[p],
+        }
+    }
+}
+
+/// A level of R40's stack that holds a buffer: the root's, or that of a
+/// group isolated at some pixel of the region.
+struct Level {
+    buf: Vec<[u8; 4]>,
+    /// The root's is `None`; a group's is its factor.
+    factor: Option<Factor>,
+}
+
+/// How an open group acts in the current region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    /// f_g = 255 at every pixel: passed through, no level.
+    Pass,
+    /// Isolated at some pixel: the group has the top level.
+    Level,
+    /// f_g = 0 at every pixel, or an enclosing group is `Dead`: nothing
+    /// inside the group can change the region (R41), so its instances are
+    /// skipped.
+    Dead,
+}
+
+/// Buffers reused from region to region within one tile row's work.
+#[derive(Default)]
+struct Scratch {
+    spare: Vec<Vec<[u8; 4]>>,
+    spare_factors: Vec<Vec<u8>>,
+    levels: Vec<Level>,
+    open: Vec<(u32, Open)>,
+    cov: Vec<u8>,
+}
+
+impl Scratch {
+    /// A buffer of `n` pixels, each `fill`.
+    fn buffer(&mut self, n: usize, fill: [u8; 4]) -> Vec<[u8; 4]> {
+        let mut buf = self.spare.pop().unwrap_or_default();
+        buf.clear();
+        buf.resize(n, fill);
+        buf
+    }
+}
+
+/// The innermost level whose factor is uniform (isolated at every
+/// pixel), or the root's.
+fn uniform_base(levels: &[Level]) -> usize {
+    levels
+        .iter()
+        .rposition(|l| !matches!(l.factor, Some(Factor::PerPixel(_))))
+        .expect("the root level is uniform")
+}
+
+/// The level that receives what is composited at pixel `p` (R40): the
+/// innermost level above `base` whose group is isolated at `p`, or `base`.
+fn receiving_level(levels: &[Level], base: usize, p: usize) -> usize {
+    (base + 1..levels.len())
+        .rev()
+        .find(|&l| levels[l].factor.as_ref().is_some_and(|f| f.at(p) < 255))
+        .unwrap_or(base)
+}
+
+/// R40 over the pixels of one region, for the instances `list` (those
+/// whose box meets the region, in z-order). Instances left out have
+/// coverage 0 at every pixel of the region, and R41 allows skipping them: opening a group
+/// pushes (0, 0, 0, 0), they would leave it so, and closing a group whose
+/// buffer is (0, 0, 0, 0) changes nothing. Returns the region's colours,
+/// row major.
+fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -> Vec<[u8; 4]> {
+    let n = geom.w * geom.h;
+    // R40 step 1: the stack holds the background colour.
+    let root = s.buffer(n, tables.frame.background.to_bytes());
+    s.levels.push(Level {
+        buf: root,
+        factor: None,
+    });
+    for &k in list {
+        let inst = &tables.frame.instances[k as usize];
+        let chain = tables.chain(inst.group);
+        // R40 step 2a: close groups until the open ones are a prefix of
+        // C_k. The open groups are always a chain from the root, so they
+        // are a prefix exactly when the innermost one is at its place.
+        while let Some(&(g, kind)) = s.open.last() {
+            let depth = s.open.len();
+            if depth <= chain.len() && chain[depth - 1] == g {
+                break;
+            }
+            s.open.pop();
+            if kind == Open::Level {
+                close_group(s);
+            }
+        }
+        // R40 step 2b: open the rest of C_k.
+        while s.open.len() < chain.len() {
+            let g = chain[s.open.len()];
+            let kind = if matches!(s.open.last(), Some((_, Open::Dead))) {
+                Open::Dead
+            } else {
+                open_group(tables, g, geom, s)
+            };
+            s.open.push((g, kind));
+        }
+        if matches!(s.open.last(), Some((_, Open::Dead))) {
+            continue;
+        }
+        // R40 step 2c.
+        let (raster, bx) = tables.instances[k as usize];
+        composite_instance(
+            raster,
+            inst,
+            bx.expect("listed instances have a box"),
+            geom,
+            s,
+        );
+    }
+    // R40 step 3: close every open group, innermost first.
+    while let Some((_, kind)) = s.open.pop() {
+        if kind == Open::Level {
+            close_group(s);
+        }
+    }
+    let root = s.levels.pop().expect("the stack holds the background");
+    debug_assert!(s.levels.is_empty());
+    root.buf
+}
+
+/// R40 step 2b, R48: opens group `g` in the region. Pushes a level of
+/// (0, 0, 0, 0) when the group is isolated at some pixel and its factor
+/// is not 0 everywhere.
+fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
+    let group = &tables.groups[g as usize];
+    let o = group.opacity;
+    let factor = match group.clip {
+        // R48: without a clip f_g = o_g at every pixel.
+        None => match o {
+            255 => return Open::Pass,
+            0 => return Open::Dead,
+            o => Factor::Uniform(o),
+        },
+        Some((raster, dx, dy)) => {
+            // Outside the clip raster's bounds c_g = 0, so f_g = 0.
+            let Some(b) = raster.bounds() else {
+                return Open::Dead;
+            };
+            let clip_box = Box2 {
+                x0: b.i0.saturating_add(dx),
+                y0: b.j0 + dy,
+                x1: b.i1.saturating_add(dx),
+                y1: b.j1 + dy,
+            };
+            if !geom.meets(clip_box) {
+                return Open::Dead;
+            }
+            let mut f = s.spare_factors.pop().unwrap_or_default();
+            f.clear();
+            f.resize(geom.w * geom.h, 0);
+            s.cov.resize(s.cov.len().max(geom.w), 0);
+            let cov = &mut s.cov[..geom.w];
+            for (r, frow) in f.chunks_exact_mut(geom.w).enumerate() {
+                // R48: surface pixel (x, y) shows clip raster pixel
+                // (x − dx, y − dy).
+                let j = geom.y0 + r as i64 - dy;
+                let i0 = geom.x0 - dx;
+                raster.coverage_into(j as i32, i0 as i32, cov);
+                group_factor_row(cov, o, frow);
+            }
+            let first = f[0];
+            if f.iter().all(|&v| v == first) {
+                s.spare_factors.push(f);
+                match first {
+                    255 => return Open::Pass,
+                    0 => return Open::Dead,
+                    v => Factor::Uniform(v),
+                }
+            } else {
+                Factor::PerPixel(f)
+            }
+        }
+    };
+    let buf = s.buffer(geom.w * geom.h, [0; 4]);
+    s.levels.push(Level {
+        buf,
+        factor: Some(factor),
+    });
+    Open::Level
+}
+
+/// R40 step 4: pops the top level and, where its group is isolated,
+/// composites its colour scaled by f_g onto the level that receives at
+/// that pixel.
+fn close_group(s: &mut Scratch) {
+    let Level { buf: t, factor } = s.levels.pop().expect("an open group has a level");
+    let factor = factor.expect("a group's level has a factor");
+    let base = uniform_base(&s.levels);
+    if base + 1 == s.levels.len() {
+        let dst = &mut s.levels[base].buf;
+        match &factor {
+            Factor::Uniform(f) => close_row_uniform(dst, &t, *f),
+            Factor::PerPixel(f) => close_row(dst, &t, f),
+        }
+    } else {
+        for (p, &tp) in t.iter().enumerate() {
+            let f = factor.at(p);
+            if f != 0 && f != 255 {
+                let l = receiving_level(&s.levels, base, p);
+                let dst = &mut s.levels[l].buf[p];
+                *dst = source_over(scale(tp, f), *dst);
+            }
+        }
+    }
+    s.spare.push(t);
+    if let Factor::PerPixel(f) = factor {
+        s.spare_factors.push(f);
+    }
+}
+
+/// R37 to R39, R40 step 2c: composites instance `k`'s src at every pixel
+/// of the region inside its box `bx` onto the level that receives there.
+fn composite_instance(raster: &Raster, k: &Instance, bx: Box2, geom: Region, s: &mut Scratch) {
+    let xs = bx.x0.max(geom.x0);
+    let xe = bx.x1.min(geom.x1());
+    let ys = bx.y0.max(geom.y0);
+    let ye = bx.y1.min(geom.y1());
+    if xs >= xe || ys >= ye {
+        return;
+    }
+    let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
+    let color = k.color.to_bytes();
+    let len = (xe - xs) as usize;
+    let base = uniform_base(&s.levels);
+    let uniform = base + 1 == s.levels.len();
+    for y in ys..ye {
+        s.cov.resize(s.cov.len().max(len), 0);
+        let cov = &mut s.cov[..len];
+        // R37: surface pixel (x, y) shows raster pixel (x − dx, y − dy).
+        raster.coverage_into((y - dy) as i32, (xs - dx) as i32, cov);
+        let row = (y - geom.y0) as usize * geom.w + (xs - geom.x0) as usize;
+        if uniform {
+            blend_row(
+                &mut s.levels[base].buf[row..row + len],
+                cov,
+                k.opacity,
+                color,
+            );
+        } else {
+            for (q, &c) in cov.iter().enumerate() {
+                if c == 0 {
+                    continue;
+                }
+                let p = row + q;
+                let l = receiving_level(&s.levels, base, p);
+                let dst = &mut s.levels[l].buf[p];
+                *dst = source_over(source_color(c, k.opacity, color), *dst);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spinext_core::SurfaceSize;
+
+    /// Every damaged tile, from [`damaged_rows`], as (column, row).
+    fn tiles_of(rows: &[RowWork]) -> Vec<(u32, u32)> {
+        rows.iter()
+            .flat_map(|r| {
+                r.runs
+                    .iter()
+                    .flat_map(move |&(c0, c1)| (c0..c1).map(move |c| (c, r.ty)))
+            })
+            .collect()
+    }
+
+    /// The damaged tile rows list exactly the tiles of D_T, each once, in
+    /// order, for overlapping rectangles, rectangles cut at the surface's
+    /// edges and example 9.6.
+    ///
+    /// Mutation checked: listing one tile column past each rectangle's
+    /// last fails this test.
+    #[test]
+    fn damaged_rows_list_exactly_the_tiles_of_d_t() {
+        let size = SurfaceSize::new(37, 29);
+        let damage = [
+            Rect::new(5, 3, 13, 4),
+            Rect::new(9, 2, 30, 9),
+            Rect::new(30, 20, 60, 40),
+            Rect::new(-4, 27, 2, 28),
+            Rect::new(7, 7, 7, 9),
+        ];
+        for tile in TileSize::ALL {
+            let t = tile.pixels();
+            let rows = damaged_rows(&grow_damage(&damage, tile, size), t);
+            let got = tiles_of(&rows);
+            let mut expected = Vec::new();
+            for ty in 0..size.height.div_ceil(t) {
+                for tx in 0..size.width.div_ceil(t) {
+                    let (x, y) = ((tx * t) as i32, (ty * t) as i32);
+                    if spinext_core::in_written_set(&damage, tile, size, x, y) {
+                        expected.push((tx, ty));
+                    }
+                }
+            }
+            assert_eq!(got, expected, "T{t}");
+            // A tile is in D_T in every pixel or in none.
+            for &(tx, ty) in &got {
+                for y in ty * t..(ty * t + t).min(size.height) {
+                    for x in tx * t..(tx * t + t).min(size.width) {
+                        assert!(spinext_core::in_written_set(
+                            &damage, tile, size, x as i32, y as i32
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}

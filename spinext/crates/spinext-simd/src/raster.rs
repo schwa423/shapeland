@@ -1,0 +1,578 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Rasterization (SPEC section 4) into a tiled raster, and the raster's
+//! coverage (section 5).
+//!
+//! A raster is stored per tile of its own pixel grid, in tiles of
+//! [`RT`] × [`RT`] pixels. Only tiles that some piece contributes to are
+//! stored. Tiles are grouped into bands (one per tile row of the grid),
+//! bands in ascending tile row and tiles in ascending tile column. Each
+//! stored tile holds its raster value (cover and area per pixel) and the
+//! coverage of each of its pixels, computed once at rasterization with
+//! the raster's fill rule. Pixels between stored tiles of a band, and
+//! right of its last tile, have a coverage that is constant along each
+//! raster row (R31: no entry, so V is 64 times the covers to the left),
+//! and that coverage is stored per row too.
+
+use std::collections::HashMap;
+
+use rayon::prelude::*;
+use spinext_core::limits::SUBPIXELS_PER_PIXEL;
+use spinext_core::{FillRule, RasterValue, Segment};
+
+use crate::kernels::{coverage, coverage_row};
+
+/// The raster tile size in pixels, in both directions.
+pub(crate) const RT: i32 = 16;
+
+/// Pixels per raster tile row.
+const RTU: usize = RT as usize;
+
+/// Pixels per raster tile.
+const RT2: usize = RTU * RTU;
+
+/// Subpixels per pixel (R2), widened for the i64 arithmetic below.
+const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
+
+/// Segments per unit of parallel work when one raster's pieces are found
+/// on several threads.
+const SEGMENTS_PER_CHUNK: usize = 1024;
+
+/// A fill with at least this many segments is rasterized on several
+/// threads when the renderer has them.
+const PARALLEL_SEGMENTS: usize = 4 * SEGMENTS_PER_CHUNK;
+
+/// A stored tile: its column in the band, each pixel's coverage, row
+/// major, and the coverage of the pixels between the previous stored
+/// tile (or the row's start) and this one, per row.
+#[derive(Clone, Debug)]
+pub(crate) struct Tile {
+    tx: i32,
+    cov: [u8; RT2],
+    gap: [u8; RTU],
+}
+
+/// A stored tile's raster value (R29), row major. Within R7 every sum
+/// fits in i32 (R8).
+#[derive(Clone, Debug)]
+struct TileValue {
+    cover: [i32; RT2],
+    area: [i32; RT2],
+}
+
+impl TileValue {
+    fn zero() -> Box<Self> {
+        Box::new(Self {
+            cover: [0; RT2],
+            area: [0; RT2],
+        })
+    }
+
+    fn add(&mut self, other: &TileValue) {
+        for (a, b) in self.cover.iter_mut().zip(&other.cover) {
+            *a += b;
+        }
+        for (a, b) in self.area.iter_mut().zip(&other.area) {
+            *a += b;
+        }
+    }
+}
+
+/// One tile row of the raster grid that holds stored tiles.
+#[derive(Clone, Debug)]
+struct Band {
+    ty: i32,
+    tiles: Vec<Tile>,
+    values: Vec<TileValue>,
+    /// The coverage right of the last stored tile, per row: 0 for every
+    /// closed fill (P3).
+    after: [u8; RTU],
+}
+
+/// The pixels of the raster grid where coverage can be nonzero: columns
+/// [i0, i1) and rows [j0, j1). `i1` is `i64::MAX` when some row has
+/// nonzero coverage right of its last stored tile (a fill that is not
+/// closed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bounds {
+    pub(crate) i0: i64,
+    pub(crate) j0: i64,
+    pub(crate) i1: i64,
+    pub(crate) j1: i64,
+}
+
+/// R11: a retained raster, tiled.
+#[derive(Clone, Debug)]
+pub(crate) struct Raster {
+    bands: Vec<Band>,
+    bounds: Option<Bounds>,
+}
+
+impl Raster {
+    /// R29 to R33: rasterizes `segments` with fill rule `rule`. With
+    /// `pool`, a fill of many segments has its pieces found on the pool's
+    /// threads in fixed chunks, and their sums merged in chunk order.
+    pub(crate) fn new(
+        segments: &[Segment],
+        rule: FillRule,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Self {
+        let acc = match pool {
+            Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
+                let parts: Vec<Accumulator> = segments
+                    .par_chunks(SEGMENTS_PER_CHUNK)
+                    .map(Accumulator::of)
+                    .collect();
+                let mut parts = parts.into_iter();
+                let mut acc = parts.next().unwrap_or_default();
+                for part in parts {
+                    acc.merge(part);
+                }
+                acc
+            }),
+            _ => Accumulator::of(segments),
+        };
+        let mut tiles = acc.tiles;
+        tiles.sort_unstable_by_key(|(key, _)| *key);
+        let mut bands: Vec<Band> = Vec::new();
+        for ((ty, tx), value) in tiles {
+            match bands.last_mut() {
+                Some(b) if b.ty == ty => {}
+                _ => bands.push(Band {
+                    ty,
+                    tiles: Vec::new(),
+                    values: Vec::new(),
+                    after: [0; RTU],
+                }),
+            }
+            let band = bands.last_mut().expect("pushed above");
+            band.tiles.push(Tile {
+                tx,
+                cov: [0; RT2],
+                gap: [0; RTU],
+            });
+            band.values.push(*value);
+        }
+        match pool {
+            Some(pool) if segments.len() >= PARALLEL_SEGMENTS => pool.install(|| {
+                bands.par_iter_mut().for_each(|b| b.finish(rule));
+            }),
+            _ => bands.iter_mut().for_each(|b| b.finish(rule)),
+        }
+        let bounds = Self::bounds_of(&bands);
+        Self { bands, bounds }
+    }
+
+    fn bounds_of(bands: &[Band]) -> Option<Bounds> {
+        let (first, last) = (bands.first()?, bands.last()?);
+        let mut i0 = i64::MAX;
+        let mut i1 = i64::MIN;
+        for b in bands {
+            let (Some(l), Some(r)) = (b.tiles.first(), b.tiles.last()) else {
+                continue;
+            };
+            i0 = i0.min(i64::from(l.tx) * i64::from(RT));
+            i1 = i1.max(i64::from(r.tx + 1) * i64::from(RT));
+            if b.after.iter().any(|&c| c != 0) {
+                i1 = i64::MAX;
+            }
+        }
+        Some(Bounds {
+            i0,
+            j0: i64::from(first.ty) * i64::from(RT),
+            i1,
+            j1: i64::from(last.ty + 1) * i64::from(RT),
+        })
+    }
+
+    /// Where the raster's coverage can be nonzero, or `None` for an empty
+    /// raster.
+    pub(crate) fn bounds(&self) -> Option<Bounds> {
+        self.bounds
+    }
+
+    /// R29, R30: the raster value in canonical form.
+    pub(crate) fn value(&self) -> RasterValue {
+        let mut value = RasterValue::new();
+        for b in &self.bands {
+            for (t, v) in b.tiles.iter().zip(&b.values) {
+                for (p, (&c, &a)) in v.cover.iter().zip(&v.area).enumerate() {
+                    let i = t.tx * RT + (p % RTU) as i32;
+                    let j = b.ty * RT + (p / RTU) as i32;
+                    value.add(i, j, c.into(), a.into());
+                }
+            }
+        }
+        value
+    }
+
+    /// R31 to R33: the coverage of raster pixels (i0, j), (i0 + 1, j),
+    /// ... into `out`, one per element.
+    pub(crate) fn coverage_into(&self, j: i32, i0: i32, out: &mut [u8]) {
+        let ty = j.div_euclid(RT);
+        let Ok(b) = self.bands.binary_search_by_key(&ty, |b| b.ty) else {
+            // No piece contributes to this row: V = 0 throughout.
+            out.fill(0);
+            return;
+        };
+        let band = &self.bands[b];
+        let r = (j - ty * RT) as usize;
+        // The first stored tile that ends right of i0.
+        let mut t = band.tiles.partition_point(|t| t.tx * RT + RT <= i0);
+        let mut i = i0;
+        let mut k = 0;
+        let n = out.len();
+        while k < n {
+            let Some(tile) = band.tiles.get(t) else {
+                out[k..].fill(band.after[r]);
+                return;
+            };
+            let start = tile.tx * RT;
+            if i < start {
+                let m = (n - k).min((start - i) as usize);
+                out[k..k + m].fill(tile.gap[r]);
+                k += m;
+                i += m as i32;
+                continue;
+            }
+            let off = (i - start) as usize;
+            let m = (n - k).min(RTU - off);
+            let row = r * RTU + off;
+            out[k..k + m].copy_from_slice(&tile.cov[row..row + m]);
+            k += m;
+            i += m as i32;
+            t += 1;
+        }
+    }
+}
+
+impl Band {
+    /// R31 to R33: each stored tile's coverage, the coverage of the gaps
+    /// before each tile and after the last, row by row from left to right.
+    fn finish(&mut self, rule: FillRule) {
+        for r in 0..RTU {
+            let row = r * RTU..(r + 1) * RTU;
+            let mut carry = 0i64;
+            for (tile, value) in self.tiles.iter_mut().zip(&self.values) {
+                tile.gap[r] = coverage(64 * carry, rule);
+                carry = coverage_row(
+                    &value.cover[row.clone()],
+                    &value.area[row.clone()],
+                    carry,
+                    rule,
+                    &mut tile.cov[row.clone()],
+                );
+            }
+            self.after[r] = coverage(64 * carry, rule);
+        }
+    }
+}
+
+/// The tiles some pieces contributed to, keyed by (tile row, tile
+/// column), in no particular order.
+#[derive(Default)]
+struct Accumulator {
+    tiles: Vec<((i32, i32), Box<TileValue>)>,
+    index: HashMap<(i32, i32), usize>,
+}
+
+impl Accumulator {
+    /// R23 to R27: the contributions of every piece of `segments`.
+    fn of(segments: &[Segment]) -> Self {
+        let mut acc = Self::default();
+        let mut last: Option<((i32, i32), usize)> = None;
+        for s in segments {
+            for_each_piece(s, |px, py, cover, area| {
+                let key = (py.div_euclid(RT), px.div_euclid(RT));
+                let slot = match last {
+                    Some((k, slot)) if k == key => slot,
+                    _ => {
+                        let slot = acc.slot(key);
+                        last = Some((key, slot));
+                        slot
+                    }
+                };
+                let p = (py - key.0 * RT) as usize * RTU + (px - key.1 * RT) as usize;
+                let v = &mut acc.tiles[slot].1;
+                v.cover[p] += cover;
+                v.area[p] += area;
+            });
+        }
+        acc
+    }
+
+    fn slot(&mut self, key: (i32, i32)) -> usize {
+        *self.index.entry(key).or_insert_with(|| {
+            self.tiles.push((key, TileValue::zero()));
+            self.tiles.len() - 1
+        })
+    }
+
+    /// Adds `other`'s contributions (R27: sums of integers, exact in any
+    /// order).
+    fn merge(&mut self, other: Accumulator) {
+        for (key, value) in other.tiles {
+            let slot = self.slot(key);
+            self.tiles[slot].1.add(&value);
+        }
+    }
+}
+
+/// R3: rhu(n, d), the integer nearest to n / d with ties toward +∞,
+/// computed exactly as ⌊(2n + d) / (2d)⌋ for d > 0 and as rhu(−n, −d)
+/// for d < 0. Within R7 |2n + d| < 2^44 (R8).
+fn rhu(n: i64, d: i64) -> i64 {
+    debug_assert!(d != 0);
+    if d > 0 {
+        (2 * n + d).div_euclid(2 * d)
+    } else {
+        (-2 * n - d).div_euclid(-2 * d)
+    }
+}
+
+/// The grid lines (multiples of 32) strictly between `from` and `to`, met
+/// going from `from` to `to`: the first one and the step, ±32.
+fn first_line(from: i64, to: i64) -> (i64, i64) {
+    if to > from {
+        (SUB * (from.div_euclid(SUB) + 1), SUB)
+    } else {
+        (SUB * (from - 1).div_euclid(SUB), -SUB)
+    }
+}
+
+/// R24 to R26: calls `emit(px, py, cover, area)` for each piece of `s`
+/// with ya ≠ yb, in order along the segment. Cut points are found by
+/// stepping across row and column lines together and taking the one of
+/// smaller parameter (R25); a row cut and a column cut of equal
+/// parameter are one lattice point.
+fn for_each_piece(s: &Segment, mut emit: impl FnMut(i32, i32, i32, i32)) {
+    // R23: a horizontal segment contributes nothing.
+    if s.y0 == s.y1 {
+        return;
+    }
+    let (x0, y0, x1, y1) = (
+        i64::from(s.x0),
+        i64::from(s.y0),
+        i64::from(s.x1),
+        i64::from(s.y1),
+    );
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let (sx, sy) = (dx.signum(), dy.signum());
+    let (adx, ady) = (dx.abs(), dy.abs());
+    let (mut yy, ystep) = first_line(y0, y1);
+    let (mut xx, xstep) = first_line(x0, x1);
+    let row_inside = |yy: i64| if ystep > 0 { yy < y1 } else { yy > y1 };
+    // With x0 = x1 no column line lies strictly between them.
+    let col_inside = |xx: i64| dx != 0 && if xstep > 0 { xx < x1 } else { xx > x1 };
+    let mut prev = (x0, y0);
+    let mut piece = |a: (i64, i64), b: (i64, i64)| {
+        if let Some(c) = contribution(a, b) {
+            emit(c.0, c.1, c.2, c.3);
+        }
+    };
+    loop {
+        let row = row_inside(yy);
+        let col = col_inside(xx);
+        let point = match (row, col) {
+            (false, false) => break,
+            (true, false) => {
+                let p = row_cut(x0, y0, x1, y1, yy);
+                yy += ystep;
+                p
+            }
+            (false, true) => {
+                let p = col_cut(x0, y0, x1, y1, xx);
+                xx += xstep;
+                p
+            }
+            (true, true) => {
+                // R25: parameters (Y − y0)/(y1 − y0) and (X − x0)/(x1 − x0),
+                // both with positive denominators after moving the signs.
+                let lhs = (yy - y0) * sy * adx;
+                let rhs = (xx - x0) * sx * ady;
+                if lhs < rhs {
+                    let p = row_cut(x0, y0, x1, y1, yy);
+                    yy += ystep;
+                    p
+                } else if lhs > rhs {
+                    let p = col_cut(x0, y0, x1, y1, xx);
+                    xx += xstep;
+                    p
+                } else {
+                    // R24: the lattice point (X, Y), exact in both.
+                    let p = (xx, yy);
+                    yy += ystep;
+                    xx += xstep;
+                    p
+                }
+            }
+        };
+        piece(prev, point);
+        prev = point;
+    }
+    piece(prev, (x1, y1));
+}
+
+/// R24: the row cut at Y = `yy`.
+fn row_cut(x0: i64, y0: i64, x1: i64, y1: i64, yy: i64) -> (i64, i64) {
+    (rhu(x0 * (y1 - yy) + x1 * (yy - y0), y1 - y0), yy)
+}
+
+/// R24: the column cut at X = `xx`.
+fn col_cut(x0: i64, y0: i64, x1: i64, y1: i64, xx: i64) -> (i64, i64) {
+    (xx, rhu(y0 * (x1 - xx) + y1 * (xx - x0), x1 - x0))
+}
+
+/// R26: the contribution (px, py, cover, area) of the piece
+/// (xa, ya) → (xb, yb), or `None` when ya = yb.
+fn contribution((xa, ya): (i64, i64), (xb, yb): (i64, i64)) -> Option<(i32, i32, i32, i32)> {
+    if ya == yb {
+        return None;
+    }
+    let px = (xa + xb).div_euclid(2 * SUB);
+    let py = (ya + yb).div_euclid(2 * SUB);
+    let la = xa - SUB * px;
+    let lb = xb - SUB * px;
+    debug_assert!((0..=SUB).contains(&la) && (0..=SUB).contains(&lb) && la + lb <= 63);
+    let cover = yb - ya;
+    let area = cover * (la + lb);
+    // Within R7 pixel indices are at most about 2^15 in magnitude,
+    // |cover| ≤ 32 and |area| ≤ 2016.
+    Some((px as i32, py as i32, cover as i32, area as i32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spinext_testkit::rng::Rng;
+
+    /// R31 to R33 straight from a raster value, pixel by pixel.
+    fn reference_coverage(value: &RasterValue, rule: FillRule, i: i32, j: i32) -> u8 {
+        let left: i64 = value
+            .iter()
+            .filter(|&(i2, j2, _, _)| j2 == j && i2 <= i)
+            .map(|(_, _, c, _)| c)
+            .sum();
+        coverage(64 * left - value.get(i, j).1, rule)
+    }
+
+    fn segments(rng: &mut Rng, n: usize, span: i64, closed: bool) -> Vec<Segment> {
+        let verts: Vec<(i32, i32)> = (0..n)
+            .map(|_| (rng.range(-span, span) as i32, rng.range(-span, span) as i32))
+            .collect();
+        let edges = if closed { n } else { n - 1 };
+        (0..edges)
+            .map(|k| {
+                let (a, b) = (verts[k], verts[(k + 1) % n]);
+                Segment::new(a.0, a.1, b.0, b.1)
+            })
+            .collect()
+    }
+
+    /// The tiled storage gives every pixel the coverage R31 to R33 give
+    /// from the raster value: in stored tiles, in the gaps between them,
+    /// left of the first and right of the last (also for fills that are
+    /// not closed), on negative coordinates, for reads that start
+    /// anywhere and cross tiles. The raster value round-trips.
+    ///
+    /// Mutation checked: storing each gap's coverage from the carry after
+    /// the tile instead of before it fails this test.
+    #[test]
+    fn tiled_coverage_matches_the_raster_value() {
+        let mut rng = Rng::new(0x51D_7001);
+        for round in 0..40 {
+            let closed = round % 4 != 3;
+            let rule = if round % 2 == 0 {
+                FillRule::NonZero
+            } else {
+                FillRule::EvenOdd
+            };
+            let segs = segments(&mut rng, 7, 40 * 32, closed);
+            let raster = Raster::new(&segs, rule, None);
+            let mut expected = RasterValue::new();
+            for s in &segs {
+                for_each_piece(s, |px, py, c, a| expected.add(px, py, c.into(), a.into()));
+            }
+            assert_eq!(raster.value(), expected, "round {round}");
+            let mut out = vec![0u8; 37];
+            for j in -45..45 {
+                let i0 = rng.range(-60, 20) as i32;
+                raster.coverage_into(j, i0, &mut out);
+                for (k, &got) in out.iter().enumerate() {
+                    let i = i0 + k as i32;
+                    assert_eq!(
+                        got,
+                        reference_coverage(&expected, rule, i, j),
+                        "round {round}, pixel ({i}, {j})"
+                    );
+                }
+            }
+            // The bounds hold every pixel of nonzero coverage.
+            if let Some(b) = raster.bounds() {
+                for j in -45..45 {
+                    for i in -45..45 {
+                        let inside = (b.i0..b.i1).contains(&i64::from(i))
+                            && (b.j0..b.j1).contains(&i64::from(j));
+                        if !inside {
+                            assert_eq!(reference_coverage(&expected, rule, i, j), 0);
+                        }
+                    }
+                }
+            } else {
+                assert!(expected.is_empty());
+            }
+        }
+    }
+
+    /// Example 9.2's pieces, in order.
+    #[test]
+    fn r24_to_r26_example_9_2_pieces() {
+        let mut got = Vec::new();
+        for_each_piece(&Segment::new(16, 8, 147, 58), |px, py, c, a| {
+            got.push((px, py, c, a));
+        });
+        assert_eq!(
+            got,
+            vec![
+                (0, 0, 6, 288),
+                (1, 0, 12, 384),
+                (2, 0, 6, 90),
+                (2, 1, 7, 329),
+                (3, 1, 12, 384),
+                (4, 1, 7, 133),
+            ]
+        );
+        let mut got = Vec::new();
+        for_each_piece(&Segment::new(16, 58, 16, 8), |px, py, c, a| {
+            got.push((px, py, c, a));
+        });
+        assert_eq!(got, vec![(0, 1, -26, -832), (0, 0, -24, -768)]);
+    }
+
+    /// A fill rasterized in parallel chunks has the raster value it has
+    /// on one thread.
+    ///
+    /// Mutation checked: dropping the last chunk's contributions in the
+    /// merge fails this test.
+    #[test]
+    fn parallel_rasterization_equals_serial() {
+        let mut rng = Rng::new(0x51D_7002);
+        let segs = segments(&mut rng, PARALLEL_SEGMENTS + 777, 300 * 32, true);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .expect("a pool");
+        let serial = Raster::new(&segs, FillRule::EvenOdd, None);
+        let parallel = Raster::new(&segs, FillRule::EvenOdd, Some(&pool));
+        assert_eq!(parallel.value(), serial.value());
+        assert_eq!(parallel.bounds(), serial.bounds());
+        let mut a = vec![0u8; 64];
+        let mut b = vec![0u8; 64];
+        for j in (-310..310).step_by(7) {
+            serial.coverage_into(j, -40, &mut a);
+            parallel.coverage_into(j, -40, &mut b);
+            assert_eq!(a, b, "row {j}");
+        }
+    }
+}

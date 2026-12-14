@@ -64,6 +64,10 @@ spinext-testkit = { path = "spinext/crates/spinext-testkit" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Spinext's multithreaded renderer (design/003): a fixed pool of worker
+# threads per renderer.
+rayon = "1"
+
 # Spinext multi-app test scenes (design/003): glyph outlines from TrueType
 # fonts. The version matches the one resvg already pulls in.
 ttf-parser = "0.25.1"

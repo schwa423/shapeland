@@ -12,6 +12,7 @@ authors.workspace = true
 
 [dependencies]
 spinext-core.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 # The reference the tests compare against byte for byte; never a normal

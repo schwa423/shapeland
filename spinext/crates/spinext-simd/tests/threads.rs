@@ -83,7 +83,6 @@ fn rasterize_all(
 /// threads onto a fresh target each time, at every tile size: the bytes
 /// are the same every time.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn repeated_renders_at_8_threads_are_identical() {
     let mut app = MultiApp::new(pinned_multiapp_config(Granularity::Glyph))
         .expect("synthetic glyphs need no font");
@@ -118,7 +117,6 @@ fn repeated_renders_at_8_threads_are_identical() {
 /// and 16), at 8 threads: seeded sequences with and without clips render
 /// as `cpu` renders them, whole and damage-only.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn fewer_tile_rows_than_threads() {
     let mut cases = Vec::new();
     for (k, size) in [
@@ -147,7 +145,6 @@ fn fewer_tile_rows_than_threads() {
 /// panic, it is the error `validate_frame` gives, and the target is
 /// unchanged (R7). The renderer then renders a valid frame as `cpu` does.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn validation_error_at_8_threads_is_returned() {
     let scene = generate::scene_with(
         0x51D_2000,

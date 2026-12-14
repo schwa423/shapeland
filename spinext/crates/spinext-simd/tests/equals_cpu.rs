@@ -27,14 +27,12 @@ const THREADS: [usize; 4] = [1, 2, 3, 8];
 /// Seeded sequences, half of them with group clips: every frame, whole
 /// and damage-only, equals `cpu`'s.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn generated_sequences_equal_cpu() {
     assert_cases_equal_cpu(&generated_cases(), &THREADS);
 }
 
 /// Seeded sequences: every raster's value equals `cpu`'s.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn generated_raster_values_equal_cpu() {
     assert_raster_values_equal_cpu(&generated_cases(), &THREADS);
 }
@@ -42,7 +40,6 @@ fn generated_raster_values_equal_cpu() {
 /// The three multi-app scenes without window clips, and three frames of
 /// interaction after each: every frame equals `cpu`'s.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn multiapp_scenes_equal_cpu() {
     assert_cases_equal_cpu(&multiapp_cases(None), &THREADS);
 }
@@ -50,7 +47,6 @@ fn multiapp_scenes_equal_cpu() {
 /// The three multi-app scenes with rounded window clips, and three frames
 /// of interaction after each: every frame equals `cpu`'s.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn multiapp_scenes_with_rounded_windows_equal_cpu() {
     assert_cases_equal_cpu(&rounded_multiapp_cases(), &THREADS);
 }
@@ -58,7 +54,6 @@ fn multiapp_scenes_with_rounded_windows_equal_cpu() {
 /// The multi-app scenes with and without window clips: every raster's
 /// value, the window clips' included, equals `cpu`'s.
 #[test]
-#[ignore = "simd: not implemented until step s3-2"]
 fn multiapp_raster_values_equal_cpu() {
     assert_raster_values_equal_cpu(&multiapp_cases(None), &THREADS);
     assert_raster_values_equal_cpu(&rounded_multiapp_cases(), &THREADS);
