@@ -7,7 +7,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-echo "== cargo fmt --check" && cargo fmt --all --check
+# Without `--all`: that flag also formats path dependencies outside the
+# workspace (third_party/fuchsia), which are copies kept as they came.
+# Every workspace member is still checked.
+echo "== cargo fmt --check" && cargo fmt --check
 echo "== cargo clippy"      && cargo clippy --workspace --all-targets -- -D warnings
 echo "== cargo test"        && cargo test --workspace
 echo "presubmit OK"

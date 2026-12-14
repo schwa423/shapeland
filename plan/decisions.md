@@ -217,3 +217,16 @@ compare the new path with the reference, as unit tests of the crate
 with a mutation listed for each, provided the protected tests already
 cover the behaviour. The milestone's report says which tests the
 implementing agent wrote.
+
+## D-20 — Forma is timed from a copy of the Fuchsia tree, kept as it came
+
+*2026-12-13 (S3 review, item E4).* Josh: "we don't need to pull it off
+crates.io, we can just copy it from the Fuchsia tree." `forma` and
+`surpass` are copied to `third_party/fuchsia/` (source revision and
+differences in its README), outside the workspace, for Spinext's
+timing programs only. No source file is changed. Their Cargo manifests
+are, where Fuchsia's GN build has left them behind: the `gpu`
+feature's dependencies and `etagere` go, `zerocopy` is named. So that
+the copy keeps Fuchsia's formatting, `scripts/presubmit.sh` runs
+`cargo fmt --check` without `--all`, which still checks every
+workspace member. Josh approved each.
