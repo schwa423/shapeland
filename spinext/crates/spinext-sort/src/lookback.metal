@@ -346,8 +346,22 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     threadgroup atomic_uint early[RADIX];
 #endif
 #ifdef LB_STAGE_KEYS
+#if LB_ORDER == 2
+    // Each digit's first position within the block, in the memory of
+    // `early`. In this order `early` is last read by the post, which
+    // precedes the ranking, and `first` is first written by the staging,
+    // which follows it. The ranking has at least one round (a block has
+    // at least one key) and every round ends with threadgroup_barriers
+    // that every thread reaches, so every `early` access ends before a
+    // barrier that precedes the first `first` store. That separation is
+    // what makes the sharing safe; keep it when editing either phase. In
+    // order 1 the post follows the ranking with no barrier before the
+    // staging, so there the two do not share; order 0 has no `early`.
+    threadgroup uint *first = reinterpret_cast<threadgroup uint *>(early);
+#else
     // Each digit's first position within the block.
     threadgroup uint first[RADIX];
+#endif
     // The block's keys in each group of RANK_SIMD digits.
     threadgroup uint group_totals[RADIX / RANK_SIMD];
 #endif
