@@ -30,7 +30,7 @@
 //!   looking at a failure and are not compared.
 //!
 //! [`check_goldens`] compares an implementation with the stored hashes
-//! and returns a [`Report`] for [`Check::Goldens`], beside the twelve
+//! and returns a [`Report`] for [`Check::Goldens`], beside the thirteen
 //! conformance checks (it is not part of
 //! [`run_all`](crate::conformance::run_all)). [`regenerate`] rewrites
 //! the files from a renderer; `spinext-cpu`'s ignored test
