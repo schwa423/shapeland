@@ -79,6 +79,11 @@
 #define LB_SPIN 8u
 #define LB_VISITS 9u
 #define LB_COUNTERS 16u
+#ifdef LB_TEST
+// Block-passes in which the test variant's busy loop ran; matches
+// `LB_COUNTER_DELAYS` in `src/metal.rs`.
+#define LB_DELAYS 10u
+#endif
 
 // Fault flags by block index (test variant). Match `FAULT_*` in
 // `src/model.rs`.
@@ -86,6 +91,11 @@
 #define LB_FAULT_DELAY 2u
 #define LB_FAULT_DELAY_PARTIAL 4u
 #define LB_FAULT_DIGIT0_ONLY 8u
+#ifdef LB_TEST
+// The block posts its count plus one as its aggregate for every digit, and
+// compares the word it replaces with that value.
+#define LB_FAULT_POST_PLUS_ONE 16u
+#endif
 
 struct LbSizes {
     uint count;      // keys sorted, at most 2^28
@@ -278,15 +288,19 @@ kernel void lb_offsets(device uint *hist [[buffer(0)]],
 
 #ifdef LB_TEST
 // A bounded busy loop for the fault switches. Reads a counter word that
-// stays zero, so the loads are not removed.
-static void lb_delay(device atomic_uint *counters, uint iterations) {
+// stays zero, so the loads are not removed. Returns the iterations run,
+// which the caller records in `delayed_here` when nonzero.
+static uint lb_delay(device atomic_uint *counters, uint iterations) {
     uint acc = 0;
+    uint done = 0;
     for (uint i = 0; i < iterations; ++i) {
         acc += atomic_load_explicit(&counters[LB_SPIN], memory_order_relaxed);
+        done += 1;
     }
     if (acc != 0) {
         atomic_fetch_add_explicit(&counters[LB_SPIN], 0u, memory_order_relaxed);
     }
+    return done;
 }
 #endif
 
@@ -344,6 +358,10 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     // Found a word already posted, mismatches, insertions, and the test
     // variant's re-reads, exhausted words and waits.
     threadgroup atomic_uint tally[6];
+#ifdef LB_TEST
+    // Some thread's busy loop ran in this block-pass (LB_DELAYS).
+    threadgroup atomic_uint delayed_here;
+#endif
     // Blocks the look-back visited (written by thread 0 only).
     uint visits = 0;
     threadgroup uint ticket;
@@ -368,6 +386,11 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     if (tid < 6) {
         atomic_store_explicit(&tally[tid], 0u, memory_order_relaxed);
     }
+#ifdef LB_TEST
+    if (tid == 0) {
+        atomic_store_explicit(&delayed_here, 0u, memory_order_relaxed);
+    }
+#endif
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     // The same for every thread of the threadgroup, so either all return
@@ -419,8 +442,8 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     // Post the block's counts before ranking: aggregates, or inclusive
     // values for block 0.
 #ifdef LB_TEST
-    if ((fault & LB_FAULT_DELAY) != 0) {
-        lb_delay(counters, t.delay);
+    if ((fault & LB_FAULT_DELAY) != 0 && lb_delay(counters, t.delay) != 0) {
+        atomic_store_explicit(&delayed_here, 1u, memory_order_relaxed);
     }
 #endif
     for (uint d = tid; d < RADIX; d += threads) {
@@ -430,11 +453,18 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             continue;
         }
         if ((fault & LB_FAULT_DELAY_PARTIAL) != 0 && d != 0 && !delayed) {
-            lb_delay(counters, t.delay);
+            if (lb_delay(counters, t.delay) != 0) {
+                atomic_store_explicit(&delayed_here, 1u, memory_order_relaxed);
+            }
             delayed = true;
         }
 #endif
         uint c = atomic_load_explicit(&early[d], memory_order_relaxed);
+#ifdef LB_TEST
+        if ((fault & LB_FAULT_POST_PLUS_ONE) != 0) {
+            c += 1;
+        }
+#endif
         uint old = atomic_fetch_max_explicit(&mine[d], first_state | c, memory_order_relaxed);
         if (old != 0) {
             found = 1;
@@ -489,8 +519,8 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
 #if LB_ORDER != 2
     // Post the block's counts: aggregates, or inclusive values for block 0.
 #ifdef LB_TEST
-    if ((fault & LB_FAULT_DELAY) != 0) {
-        lb_delay(counters, t.delay);
+    if ((fault & LB_FAULT_DELAY) != 0 && lb_delay(counters, t.delay) != 0) {
+        atomic_store_explicit(&delayed_here, 1u, memory_order_relaxed);
     }
 #endif
     for (uint d = tid; d < RADIX; d += threads) {
@@ -500,7 +530,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             continue;
         }
         if ((fault & LB_FAULT_DELAY_PARTIAL) != 0 && d != 0 && !delayed) {
-            lb_delay(counters, t.delay);
+            if (lb_delay(counters, t.delay) != 0) {
+                atomic_store_explicit(&delayed_here, 1u, memory_order_relaxed);
+            }
             delayed = true;
         }
 #endif
@@ -508,6 +540,11 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
         uint c = seen[d];
 #else
         uint c = atomic_load_explicit(&early[d], memory_order_relaxed);
+#endif
+#ifdef LB_TEST
+        if ((fault & LB_FAULT_POST_PLUS_ONE) != 0) {
+            c += 1;
+        }
 #endif
         uint old = atomic_fetch_max_explicit(&mine[d], first_state | c, memory_order_relaxed);
         if (old != 0) {
@@ -691,7 +728,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
             post = false;
         }
         if (post && (fault & LB_FAULT_DELAY_PARTIAL) != 0 && d != 0 && !delayed) {
-            lb_delay(counters, t.delay);
+            if (lb_delay(counters, t.delay) != 0) {
+                atomic_store_explicit(&delayed_here, 1u, memory_order_relaxed);
+            }
             delayed = true;
         }
 #endif
@@ -786,5 +825,10 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
                 atomic_fetch_add_explicit(&counters[words[w]], v, memory_order_relaxed);
             }
         }
+#ifdef LB_TEST
+        if (atomic_load_explicit(&delayed_here, memory_order_relaxed) != 0) {
+            atomic_fetch_add_explicit(&counters[LB_DELAYS], 1u, memory_order_relaxed);
+        }
+#endif
     }
 }

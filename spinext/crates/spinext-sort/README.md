@@ -366,16 +366,25 @@ stopped), insertions (fallback posts that found the word unposted, an
 upper bound on real stalls), blocks that found their own words already
 posted by a fallback, mismatches (a replaced word with a different
 count), and visits (earlier blocks the look-backs visited). The test
-variant adds re-reads, words still unposted after `R` re-reads, and
-words whose first read found them unposted.
+variant adds re-reads, words still unposted after `R` re-reads, words
+whose first read found them unposted, and `delays`, the block-passes in
+which a fault's busy loop ran (counter word 10), which the
+delayed-blocks tests check is one per delayed block and pass.
 
 **Test-only switches.** `LookBackOptions::faults` gives one word of
 flags per block index: withhold every post, a bounded busy loop
 before the block posts, a bounded busy loop before every digit's post
-but digit 0's, and posting digit 0 only. A sorter made with faults
+but digit 0's, posting digit 0 only, and posting each count plus one
+as the block's aggregate (`FAULT_POST_PLUS_ONE`, in the model too), so
+that a fallback's post for the block and its own mismatch and
+`lookback_mismatch_counted` can see the mismatch counter above zero. A
+sorter made with faults
 compiles the kernels with `#define LB_TEST 1`; without it (the
 measured path) the switches and their buffer do not exist in the
-kernel source the compiler sees.
+kernel source the compiler sees. The define lines the sorter puts
+before the shader sources come from one function that needs no device
+(`kernel_source` in `src/metal.rs`), whose unit test checks them
+exactly for every look-back option.
 
 **Limits.** Blocks of at most 1024 keys (8192 with more rounds, below).
 Status arrays of `2 * blocks

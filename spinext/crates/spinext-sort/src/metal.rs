@@ -117,7 +117,7 @@ const LB_HIST_THREADS: usize = 256;
 /// Words of the look-back path's counter buffer.
 pub const LB_COUNTER_WORDS: usize = 16;
 
-// The look-back path's counter words; match `LB_STARTED` to `LB_VISITS`
+// The look-back path's counter words; match `LB_STARTED` to `LB_DELAYS`
 // in `src/lookback.metal`.
 const LB_COUNTER_STARTED: usize = 0;
 const LB_COUNTER_COMPLETED: usize = 1;
@@ -132,6 +132,8 @@ const LB_COUNTER_WAITS: usize = 7;
 #[allow(dead_code)]
 const LB_COUNTER_SPIN: usize = 8;
 const LB_COUNTER_VISITS: usize = 9;
+/// Written by the test variant only.
+const LB_COUNTER_DELAYS: usize = 10;
 
 /// The most passes, and so histograms, of a sort.
 const MAX_PASSES: usize = 8;
@@ -530,33 +532,7 @@ impl Pipelines {
         block_size: usize,
         ranked: WriteOut,
     ) -> Result<(Self, Option<LbPipelines>), CreateError> {
-        let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
-        if ranked == WriteOut::Staged {
-            let rounds = block_size.div_ceil(rank_threads(block_size));
-            source.push_str(&format!(
-                "#define RANK_STAGE_KEYS {block_size}u\n#define RANK_STAGE_ROUNDS {rounds}u\n"
-            ));
-        }
-        if let Some(options) = lookback {
-            source.push_str(&format!("#define LB_REREADS {}u\n", options.rereads));
-            if options.faults.is_some() {
-                source.push_str("#define LB_TEST 1\n");
-            }
-            if block_size > MAX_LOOKBACK_BLOCK {
-                let rounds = block_size.div_ceil(rank_threads(block_size));
-                source.push_str(&format!("#define LB_MAX_ROUNDS {rounds}u\n"));
-            }
-            if options.order != PostOrder::RankThenPost {
-                source.push_str(&format!("#define LB_ORDER {}\n", options.order.define()));
-            }
-            if options.write == WriteOut::Staged {
-                source.push_str(&format!("#define LB_STAGE_KEYS {block_size}u\n"));
-            }
-        }
-        source.push_str(SHADER_SOURCE);
-        if lookback.is_some() {
-            source.push_str(LOOKBACK_SOURCE);
-        }
+        let source = kernel_source(lookback, block_size, ranked);
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| CreateError::Compile(e.localizedDescription().to_string()))?;
@@ -613,6 +589,45 @@ impl Pipelines {
         .unwrap_or(1)
         .clamp(1, THREADGROUP_WIDTH)
     }
+}
+
+/// The source `Pipelines::new` compiles: the define lines for the
+/// options, then `src/sort.metal`, then, with `lookback`,
+/// `src/lookback.metal`. `ranked` is the ranking scatter's write-out.
+/// Needs no device.
+fn kernel_source(
+    lookback: Option<&LookBackOptions>,
+    block_size: usize,
+    ranked: WriteOut,
+) -> String {
+    let mut source = format!("#define SCAN_CHUNK {SCAN_CHUNK}u\n");
+    if ranked == WriteOut::Staged {
+        let rounds = block_size.div_ceil(rank_threads(block_size));
+        source.push_str(&format!(
+            "#define RANK_STAGE_KEYS {block_size}u\n#define RANK_STAGE_ROUNDS {rounds}u\n"
+        ));
+    }
+    if let Some(options) = lookback {
+        source.push_str(&format!("#define LB_REREADS {}u\n", options.rereads));
+        if options.faults.is_some() {
+            source.push_str("#define LB_TEST 1\n");
+        }
+        if block_size > MAX_LOOKBACK_BLOCK {
+            let rounds = block_size.div_ceil(rank_threads(block_size));
+            source.push_str(&format!("#define LB_MAX_ROUNDS {rounds}u\n"));
+        }
+        if options.order != PostOrder::RankThenPost {
+            source.push_str(&format!("#define LB_ORDER {}\n", options.order.define()));
+        }
+        if options.write == WriteOut::Staged {
+            source.push_str(&format!("#define LB_STAGE_KEYS {block_size}u\n"));
+        }
+    }
+    source.push_str(SHADER_SOURCE);
+    if lookback.is_some() {
+        source.push_str(LOOKBACK_SOURCE);
+    }
+    source
 }
 
 /// A stable sort of 64-bit keys on bits `lo` to 63, on the GPU, for a
@@ -1435,10 +1450,10 @@ impl MetalSorter {
     }
 
     /// For [`Ranking::LookBack`], the counters of the last sort (or pass)
-    /// the sorter encoded, summed over its passes. `rereads`, `exhausted`
-    /// and `waits` are counted only by the test variant (a sorter made
-    /// with [`LookBackOptions::faults`]) and are zero otherwise. `None`
-    /// for the other paths.
+    /// the sorter encoded, summed over its passes. `rereads`, `exhausted`,
+    /// `waits` and `delays` are counted only by the test variant (a sorter
+    /// made with [`LookBackOptions::faults`]) and are zero otherwise.
+    /// `None` for the other paths.
     ///
     /// # Safety
     ///
@@ -1460,6 +1475,7 @@ impl MetalSorter {
             exhausted: words[LB_COUNTER_EXHAUSTED].into(),
             waits: words[LB_COUNTER_WAITS].into(),
             visits: words[LB_COUNTER_VISITS].into(),
+            delays: words[LB_COUNTER_DELAYS].into(),
         })
     }
 
@@ -2345,5 +2361,106 @@ impl SorterUnderTest for SuiteSorter {
             self.tally(result.is_ok() && max_count > 0);
             result
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        LOOKBACK_SOURCE, LookBackOptions, PostOrder, SHADER_SOURCE, WriteOut, kernel_source,
+    };
+
+    /// The define lines of `source`, which must end with the shader
+    /// sources: `src/sort.metal`, then `src/lookback.metal` for a
+    /// look-back sorter.
+    fn defines(source: &str, lookback: bool) -> &str {
+        let source = if lookback {
+            source
+                .strip_suffix(LOOKBACK_SOURCE)
+                .expect("ends with the look-back source")
+        } else {
+            source
+        };
+        source
+            .strip_suffix(SHADER_SOURCE)
+            .expect("ends with the shader source")
+    }
+
+    /// The define lines `kernel_source` writes, exactly, for the ranking
+    /// scatter's two write-outs and for every look-back option that
+    /// reaches the source: re-read limits of 0 and 16, with and without
+    /// faults (the test variant), each order, each write-out, and blocks
+    /// at and above `MAX_LOOKBACK_BLOCK`. The expected lines are written
+    /// out here rather than computed by the sorter's helpers. Without
+    /// faults the source is the measured kernel's, so a limit that does
+    /// not reach it, or a test define in it, fails here without a GPU.
+    /// Mutation checked: `kernel_source` writing `#define LB_REREADS 16u`
+    /// whenever `faults` is `None` fails this test.
+    #[test]
+    fn kernel_source_define_lines() {
+        let head = "#define SCAN_CHUNK 256u\n";
+        assert_eq!(
+            defines(&kernel_source(None, 7, WriteOut::Direct), false),
+            head
+        );
+        assert_eq!(
+            defines(&kernel_source(None, 7, WriteOut::Staged), false),
+            format!("{head}#define RANK_STAGE_KEYS 7u\n#define RANK_STAGE_ROUNDS 1u\n")
+        );
+        assert_eq!(
+            defines(&kernel_source(None, 1280, WriteOut::Staged), false),
+            format!("{head}#define RANK_STAGE_KEYS 1280u\n#define RANK_STAGE_ROUNDS 5u\n")
+        );
+        // (block size, the LB_MAX_ROUNDS line it needs).
+        let blocks = [
+            (7, ""),
+            (1024, ""),
+            (1280, "#define LB_MAX_ROUNDS 5u\n"),
+            (8192, "#define LB_MAX_ROUNDS 32u\n"),
+        ];
+        let mut checked = 0;
+        for rereads in [0, 16] {
+            for faults in [None, Some(vec![0, 2, 0])] {
+                for order in PostOrder::ALL {
+                    for write in WriteOut::ALL {
+                        for (block_size, rounds) in blocks {
+                            let options = LookBackOptions {
+                                rereads,
+                                faults: faults.clone(),
+                                delay: 1000,
+                                order,
+                                write,
+                            };
+                            let mut expected = format!("{head}#define LB_REREADS {rereads}u\n");
+                            if faults.is_some() {
+                                expected.push_str("#define LB_TEST 1\n");
+                            }
+                            expected.push_str(rounds);
+                            expected.push_str(match order {
+                                PostOrder::RankThenPost => "",
+                                PostOrder::CountRankPost => "#define LB_ORDER 1\n",
+                                PostOrder::CountPostRank => "#define LB_ORDER 2\n",
+                            });
+                            if write == WriteOut::Staged {
+                                expected
+                                    .push_str(&format!("#define LB_STAGE_KEYS {block_size}u\n"));
+                            }
+                            // A look-back sorter's ranking scatter is
+                            // compiled with the direct write-out.
+                            let source =
+                                kernel_source(Some(&options), block_size, WriteOut::Direct);
+                            assert_eq!(
+                                defines(&source, true),
+                                expected,
+                                "rereads {rereads}, faults {faults:?}, {order:?}, {write:?}, \
+                                 block {block_size}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 2 * 2 * 3 * 2 * 4);
     }
 }

@@ -7,8 +7,9 @@
 //! with the test-only faults the kernel's test variant has.
 
 use spinext_sort::model::{
-    self, AGGREGATE, FAULT_DELAY, FAULT_DELAY_PARTIAL, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD,
-    INCLUSIVE, LookBackCounters, LookBackPass, MAX_LOOKBACK_BLOCK, Schedule, block_count,
+    self, AGGREGATE, FAULT_DELAY, FAULT_DELAY_PARTIAL, FAULT_DIGIT0_ONLY, FAULT_POST_PLUS_ONE,
+    FAULT_WITHHOLD, INCLUSIVE, LookBackCounters, LookBackPass, MAX_LOOKBACK_BLOCK, Schedule,
+    block_count,
 };
 use spinext_sort::suite::Rng;
 use spinext_sort::{Digit, RADIX, SortedBits, sort_reference};
@@ -312,6 +313,45 @@ fn partial_posts_are_not_used_as_complete() {
                 assert_eq!(status[b * RADIX + 1] & !model::COUNT_MASK, AGGREGATE);
             }
             check_counters("partial", &counters, rereads, &faults);
+        }
+    }
+}
+
+/// A post whose count differs from a fallback's is counted as a
+/// mismatch. Block 1 posts its count plus one (`FAULT_POST_PLUS_ONE`);
+/// under the reverse schedule with a re-read limit of zero the last block
+/// runs first, finds block 1 not posted and posts block 1's true counts
+/// as a fallback, so block 1's own post then replaces a word holding a
+/// different count for every digit: exactly 256 mismatches in the pass.
+/// The output is still the first version's, since every reader of block
+/// 1's words read the fallback's counts. Mutation checked: deleting the
+/// three `mismatches += 1` in `src/model.rs` fails this test.
+#[test]
+fn a_post_that_differs_from_a_fallback_is_a_mismatch() {
+    for (block_size, count) in [(7, 7 * 3), (64, 64 * 5 + 9), (256, 256 * 4)] {
+        for digit in digits() {
+            let what = format!("block {block_size}, count {count}, {digit:?}");
+            let src = random_keys(count, 0x706c_7573 ^ count as u64);
+            let blocks = block_count(count, block_size);
+            let mut faults = vec![0u32; blocks];
+            faults[1] = FAULT_POST_PLUS_ONE;
+            let mut expected = vec![0u64; count];
+            first_version_pass(&src, digit, block_size, &mut expected);
+            let hist = model::histograms(&src, SortedBits::new(digit.shift).unwrap());
+            let starts = model::digit_starts(&hist[0]);
+            let pass = LookBackPass {
+                src: &src,
+                digit,
+                block_size,
+                starts: &starts,
+                rereads: 0,
+                faults: &faults,
+            };
+            let mut dst = vec![0u64; count];
+            let (_, c) = model::lookback_pass(&pass, &mut dst, Schedule::Reverse);
+            assert_eq!(c.mismatches, RADIX as u64, "{what}: {c:?}");
+            assert!(c.found_posted > 0, "{what}: {c:?}");
+            assert!(dst == expected, "{what}: output differs");
         }
     }
 }

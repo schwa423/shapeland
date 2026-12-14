@@ -373,6 +373,11 @@ pub const FAULT_DELAY: u32 = 2;
 pub const FAULT_DELAY_PARTIAL: u32 = 4;
 /// Fault flag: the block posts its digit 0 words only.
 pub const FAULT_DIGIT0_ONLY: u32 = 8;
+/// Fault flag: the block posts its count plus one as its aggregate for
+/// every digit, and compares the word it replaces with that value, so
+/// that a fallback's post for it (the true count) and its own post
+/// mismatch. A pass with this flag may write a wrong result.
+pub const FAULT_POST_PLUS_ONE: u32 = 16;
 
 /// A status word's state bits: 0 (not posted), [`AGGREGATE`] or
 /// [`INCLUSIVE`].
@@ -420,9 +425,9 @@ pub fn block_counts(src: &[u64], digit: Digit, block_size: usize, block: usize) 
     out
 }
 
-/// What the look-back kernel counts in one pass or sort. The last three
-/// are counted only by the kernel's test variant (and always by the
-/// model).
+/// What the look-back kernel counts in one pass or sort. `rereads`,
+/// `exhausted` and `waits` are counted only by the kernel's test variant
+/// (and always by the model); `delays` only by the test variant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LookBackCounters {
     /// Fallbacks started: a block found an earlier block's word still
@@ -444,6 +449,9 @@ pub struct LookBackCounters {
     pub waits: u64,
     /// Earlier blocks the look-backs visited.
     pub visits: u64,
+    /// Block-passes in which a fault's busy loop ran (the kernel's test
+    /// variant only; the model has no busy loop and leaves it zero).
+    pub delays: u64,
 }
 
 impl LookBackCounters {
@@ -458,6 +466,7 @@ impl LookBackCounters {
         self.exhausted += other.exhausted;
         self.waits += other.waits;
         self.visits += other.visits;
+        self.delays += other.delays;
     }
 }
 
@@ -533,6 +542,9 @@ struct BlockRun {
     fallback: [u32; RADIX],
     /// The order in which the block posts its digits' words.
     order: Vec<usize>,
+    /// Added to each count the block posts as its aggregate
+    /// ([`FAULT_POST_PLUS_ONE`]).
+    extra: u32,
     found: bool,
     /// Whether the current visit has been counted.
     visiting: bool,
@@ -574,6 +586,7 @@ impl BlockRun {
             stalled: [false; RADIX],
             fallback: [0; RADIX],
             order,
+            extra: u32::from(faults & FAULT_POST_PLUS_ONE != 0),
             found: false,
             visiting: false,
         }
@@ -615,10 +628,11 @@ impl BlockRun {
             Phase::PostAggregate(i) if i < self.order.len() => {
                 let d = self.order[i];
                 let state = if b == 0 { INCLUSIVE } else { AGGREGATE };
-                let old = post(status, b * RADIX + d, state | self.counts[d]);
+                let count = self.counts[d] + self.extra;
+                let old = post(status, b * RADIX + d, state | count);
                 if old != 0 {
                     self.found = true;
-                    if post_count(old) != self.counts[d] {
+                    if post_count(old) != count {
                         c.mismatches += 1;
                     }
                 }
