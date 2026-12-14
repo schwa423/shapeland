@@ -602,14 +602,25 @@ fails the same direct checks with each fault.
 
 ## Running the suite
 
+The GPU file, `tests/metal.rs`, runs its cases only when
+`SPINEXT_REQUIRE_METAL=1` is set (decision D-21). Without it, as in
+`scripts/presubmit.sh` and CI, each GPU case prints one skip line
+naming the variable and passes, the file finishes in seconds, and the
+rest of the suite runs as usual:
+
 ```sh
-cargo test -p spinext-sort            # about 40 minutes in debug
-cargo test -p spinext-sort --release  # about 7 minutes
+cargo test -p spinext-sort            # GPU cases skipped
 ```
 
-On a Mac with a Metal device the GPU file, `tests/metal.rs`, takes
-nearly all of that time (about 38 minutes in debug, 6 to 7 in release,
-with validation on). To run everything else, name the other files:
+With it set, the GPU cases run, and fail if there is no Metal device.
+On the M1 Max the GPU file then takes nearly all of the time: about 7
+minutes in release and about 37 in debug, with validation on.
+
+```sh
+SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --release
+```
+
+To run everything but the GPU file, name the other files:
 
 ```sh
 cargo test -p spinext-sort --test arithmetic --test cpu_sorters \
@@ -618,7 +629,8 @@ cargo test -p spinext-sort --test arithmetic --test cpu_sorters \
 
 GPU tests run one at a time, and while others share the GPU run the
 whole GPU file in release only; in debug run named tests only, for
-example `cargo test -p spinext-sort --test metal lookback_forced_fallback`.
+example `SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal
+lookback_forced_fallback`.
 
 To run it on another sorter, implement `suite::SorterUnderTest` and
 call `suite::run` on a newly created sorter (the reuse cases run first,
@@ -750,6 +762,6 @@ design/004's four tests at blocks from 7 to 8192.
 SPINEXT_REQUIRE_METAL=1 cargo test -p spinext-sort --test metal
 ```
 
-Without a Metal device (no default device, or not macOS) the GPU tests
-print a message and pass. With `SPINEXT_REQUIRE_METAL=1` they fail
-instead.
+Without `SPINEXT_REQUIRE_METAL=1` these tests print a skip line and
+pass. With it, they fail if there is no Metal device (no default
+device, or not macOS).

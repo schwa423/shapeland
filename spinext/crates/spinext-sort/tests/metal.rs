@@ -14,8 +14,11 @@
 //! child's output, or a missing pass marker. A lock runs the cases one at
 //! a time.
 //!
-//! Without a Metal device (no default device, or not macOS) the cases
-//! print a message and pass; with `SPINEXT_REQUIRE_METAL=1` they fail.
+//! A case runs only when `SPINEXT_REQUIRE_METAL=1` is set (decision
+//! D-21). With it unset, each case prints one skip line naming the
+//! variable and passes, without starting a child or touching Metal. With
+//! it set, a case fails if there is no Metal device (no default device,
+//! or not macOS).
 
 use std::env;
 use std::io::Read;
@@ -73,6 +76,10 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String>
 }
 
 fn run_in_child(case: &str, timeout: Duration) {
+    if !require_metal() {
+        eprintln!("GPU case {case} skipped: set {REQUIRE_VAR}=1 to run it");
+        return;
+    }
     let _one_at_a_time = GPU.lock().unwrap_or_else(PoisonError::into_inner);
     if !cfg!(target_os = "macos") {
         no_metal(case, "not macOS");
