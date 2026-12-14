@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Timing of `simd` against `cpu`, `vello_cpu` and resvg.
+//! Timing of `simd` against `cpu`, `vello_cpu`, Forma and resvg.
 //!
 //! ```text
 //! cargo run --release -p spinext-simd --example simd-timing -- OUT.tsv [--png DIR] [--runs N]
@@ -36,12 +36,26 @@
 //! Before timing a setting on a scene, it renders each tile size and
 //! damage once and asserts that `simd`'s bytes equal `cpu`'s.
 //!
-//! The baselines keep nothing between frames, so each is timed on one
-//! whole frame from a scene already parsed or already built: `vello_cpu`
-//! from a translation of the frame into its drawing calls (at 1 thread,
-//! and with 2, 4 and 8 worker threads), and resvg from the parsed SVG file
+//! The baselines are each timed on one whole frame from a scene already
+//! parsed or already built: `vello_cpu` from a translation of the frame
+//! into its drawing calls (at 1 thread, and with 2, 4 and 8 worker
+//! threads); Forma from a translation of the frame into a composition of
+//! layers, built before the timed region, in a rayon pool of 1, 2, 4 and
+//! 8 threads that the program builds; and resvg from the parsed SVG file
 //! of a corpus entry. Their bytes are not asserted; the file records, as
 //! comments, how far each baseline's frame is from `cpu`'s.
+//!
+//! Forma's timed region is its renderer's first render of a new
+//! composition, on a new renderer, into a zeroed buffer, without a buffer
+//! layer cache, so nothing from an earlier frame is reused. It holds line
+//! generation (each layer's lines moved by its translation and made into
+//! pixel-segment generators), segment generation (rasterizing the lines
+//! into pixel segments), sorting the segments, and painting every tile
+//! (clearing, coverage, clips, blending and writing sRGB bytes). Path
+//! building is not in it: Forma flattens a path's curves into lines when
+//! the path is inserted into a layer, while the composition is built. The
+//! output's comment lines list where the translation approximates the
+//! frame ([`FORMA_NOTES`]).
 //!
 //! Each time is the median of `--runs` runs (31 by default, at least 30)
 //! after 3 untimed ones; the minimum and maximum are kept in the row.
@@ -51,6 +65,8 @@ use std::fmt::Write as _;
 use std::hint::black_box;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use spinext_core::{
@@ -620,6 +636,507 @@ fn vello_draw(ctx: &mut vello_cpu::RenderContext, scene: &VelloScene, size: Surf
     }
 }
 
+// ------------------------------------------------------------------ forma
+
+/// The comment lines that say what Forma's rows time and how its
+/// translation differs from the Spinext frame.
+const FORMA_NOTES: [&str; 8] = [
+    "forma frame: the timed region is one call of forma::CpuRenderer::render, the first render of a composition \
+     built before it, on a new renderer, into a zeroed buffer, with no buffer layer cache, so nothing from an \
+     earlier frame is reused; it holds line generation (each layer's lines moved by its translation and made \
+     into pixel-segment generators), segment generation (the lines rasterized into pixel segments), sorting \
+     (the segments by tile row, tile and layer) and painting (every tile cleared to the background, its layers' \
+     coverage, clips and blending in linear light, and sRGB bytes written). Path building is not timed: Forma \
+     flattens a path's curves into lines when the path is inserted into a layer, which is part of building \
+     the composition",
+    "forma threads: the size of a rayon pool the program builds; the whole measurement runs on a thread of it, \
+     so Forma's parallel iterators and sort use that pool's threads and no others",
+    "forma approximation, colour: Forma takes straight linear colour, blends in linear light and encodes sRGB \
+     when it writes; colours are converted exactly from sRGB, so opaque interiors match cpu's to rounding while \
+     antialiased edges and translucent colours blend differently from cpu's sRGB-encoded blending",
+    "forma approximation, transparent output: where the result is not opaque Forma writes the sRGB encoding of \
+     premultiplied linear colour, cpu premultiplied sRGB-encoded colour",
+    "forma approximation, group opacity: Forma has no groups; each group's opacity is multiplied into the alpha \
+     of every instance in it, so overlapping instances of a translucent group show through each other",
+    "forma approximation, group clips: a group's clip is a clip layer applied to each instance of the group \
+     rather than to the group's composited result, so translucent instances are clipped one by one and, where \
+     clipped instances abut along the clip's edge, what is below shows through the antialiased seam",
+    "forma approximation, more than one clip: Forma applies at most one clip to a layer; an instance with a clip \
+     rectangle that cuts into it and a clipping group is clipped by one path made beforehand, the part of the \
+     innermost group clip's shape inside the rectangle, flattened to within 1/64 pixel; the clips of outer \
+     clipping groups are left out (counted per scene below)",
+    "forma approximation, geometry: points are transformed to pixels in f64 and given to Forma as f32; Forma \
+     flattens curves with its own tolerance and computes coverage on its 16 x 16 subpixel grid",
+];
+
+/// An sRGB-encoded component in 0..=1 decoded to linear light.
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn forma_rule(rule: FillRule) -> forma::FillRule {
+    match rule {
+        FillRule::NonZero => forma::FillRule::NonZero,
+        FillRule::EvenOdd => forma::FillRule::EvenOdd,
+    }
+}
+
+/// One layer of a frame translated for Forma, in z-order (the layer's
+/// order is its index).
+enum FormaLayer {
+    /// A clip layer: path index, offset, fill rule, and how many of the
+    /// layers right after it it clips (all of them clipped draws).
+    Clip {
+        path: usize,
+        offset: (i32, i32),
+        rule: FillRule,
+        clips: usize,
+    },
+    /// An instance: path index, offset, fill rule, straight (not
+    /// premultiplied) linear colour, and whether the clip layer before it
+    /// clips it.
+    Draw {
+        path: usize,
+        offset: (i32, i32),
+        rule: FillRule,
+        color: forma::Color,
+        clipped: bool,
+    },
+}
+
+/// A frame translated for Forma. Plain data, so that it can be shared
+/// with the threads of a pool; [`forma_composition`] builds Forma's
+/// objects from it.
+struct FormaScene {
+    /// Each path with the transform from its units to pixels: one per
+    /// fill, then one per distinct instance clip rectangle.
+    paths: Vec<(Path, spinext_core::Transform)>,
+    background: forma::Color,
+    layers: Vec<FormaLayer>,
+    /// Drawn instances under a group with an opacity below 255, whose
+    /// group opacities were multiplied into their own alpha.
+    folded_opacity: usize,
+    /// Drawn instances under more than one group with a clip, drawn
+    /// without the clips of all but the innermost.
+    dropped_clips: usize,
+}
+
+/// A rectangle's edges (x0, y0, x1, y1), in pixels.
+type Edges = (i32, i32, i32, i32);
+
+/// Which clip a run of Forma layers shares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipKey {
+    /// A clip path made for instances, as an index into the paths, with
+    /// its fill rule: an instance clip rectangle, or the part of a group
+    /// clip's shape inside one.
+    Made(usize, FillRule),
+    /// A group's clip.
+    Group(u32),
+}
+
+/// Translates `desc` for Forma: one draw layer per drawn instance, with
+/// its fill's path, transform and rule, its offset as the layer's
+/// translation, and its colour with its own and its groups' opacities in
+/// its alpha, converted to straight linear colour; and a clip layer
+/// before each run of instances that share a clip. Forma applies at most
+/// one clip to a layer, so an instance's clip is one path: its clip
+/// rectangle when that cuts into it, its innermost clipping group's clip,
+/// or, when it has both and the rectangle does not hold that clip's
+/// shape, the part of that clip's shape inside the rectangle, flattened
+/// here. Clips of outer clipping groups are left out.
+fn forma_scene(desc: &SceneDesc) -> FormaScene {
+    let index = path_indices(desc);
+    let mut paths: Vec<(Path, spinext_core::Transform)> = desc
+        .fills
+        .values()
+        .map(|f| (f.path.clone(), f.transform))
+        .collect();
+    let size = desc.frame.size;
+    let (w, h) = (size.width as i32, size.height as i32);
+    // Clip paths made for instances, by clip rectangle and innermost
+    // clipping group.
+    let mut made: BTreeMap<(Edges, Option<u32>), (usize, FillRule)> = BTreeMap::new();
+    let mut layers = Vec::new();
+    let mut folded_opacity = 0;
+    let mut dropped_clips = 0;
+    // The clip of the run being built and the index of its clip layer.
+    let mut run: Option<(ClipKey, usize)> = None;
+    for (k, inst) in desc.frame.instances.iter().enumerate() {
+        let chain = desc.frame.chain(inst.group);
+        let mut group_opacity = 1.0f32;
+        let mut clip_groups = Vec::new();
+        for &g in &chain {
+            let group = desc.frame.group(g).expect("a group of the frame");
+            group_opacity *= f32::from(group.opacity) / 255.0;
+            if group.clip.is_some() {
+                clip_groups.push(g);
+            }
+        }
+        let Some([r, g, b, a]) = straight(inst.color, inst.opacity) else {
+            continue;
+        };
+        if group_opacity == 0.0 {
+            continue;
+        }
+        if group_opacity < 1.0 {
+            folded_opacity += 1;
+        }
+        let mut rect = cutting_clip(desc, k);
+        // A clip rectangle that holds the innermost group clip's shape
+        // changes nothing under that clip.
+        if let (Some(c), Some(&g)) = (rect, clip_groups.last()) {
+            let group = desc.frame.group(g).expect("a group of the frame");
+            let gc = group.clip.expect("a clip");
+            let id = clip_fill(group).expect("a clip");
+            if let Some((x0, y0, x1, y1)) = point_bounds(&desc.fills[&id]) {
+                let (dx, dy) = (f64::from(gc.dx), f64::from(gc.dy));
+                if f64::from(c.x0) <= x0 + dx
+                    && f64::from(c.y0) <= y0 + dy
+                    && x1 + dx <= f64::from(c.x1)
+                    && y1 + dy <= f64::from(c.y1)
+                {
+                    rect = None;
+                }
+            }
+        }
+        if clip_groups.len() > 1 {
+            dropped_clips += 1;
+        }
+        let key = match (rect, clip_groups.last()) {
+            (Some(c), group) => {
+                // Clamped to just past the surface, which changes no pixel
+                // and keeps coordinates in Forma's range.
+                let c = (
+                    c.x0.clamp(-1, w + 1),
+                    c.y0.clamp(-1, h + 1),
+                    c.x1.clamp(-1, w + 1),
+                    c.y1.clamp(-1, h + 1),
+                );
+                let g = group.copied();
+                let i = *made.entry((c, g)).or_insert_with(|| {
+                    let (path, rule) = match g {
+                        None => (polygons_path(&[rect_polygon(c)]), FillRule::NonZero),
+                        Some(g) => {
+                            let group = desc.frame.group(g).expect("a group of the frame");
+                            let gc = group.clip.expect("a clip");
+                            let fill = &desc.fills[&clip_fill(group).expect("a clip")];
+                            let cut: Vec<Vec<(f64, f64)>> = flatten(fill, gc.dx, gc.dy)
+                                .into_iter()
+                                .map(|poly| clip_polygon(poly, c))
+                                .collect();
+                            (polygons_path(&cut), fill.rule)
+                        }
+                    };
+                    paths.push((path, spinext_core::Transform::IDENTITY));
+                    (paths.len() - 1, rule)
+                });
+                Some(ClipKey::Made(i.0, i.1))
+            }
+            (None, Some(&g)) => Some(ClipKey::Group(g)),
+            (None, None) => None,
+        };
+        let clipped = match key {
+            None => {
+                run = None;
+                false
+            }
+            Some(key) => {
+                match run {
+                    Some((current, at)) if current == key => {
+                        let FormaLayer::Clip { clips, .. } = &mut layers[at] else {
+                            unreachable!("a run starts with its clip layer");
+                        };
+                        *clips += 1;
+                    }
+                    _ => {
+                        let (path, offset, rule) = match key {
+                            ClipKey::Made(i, rule) => (i, (0, 0), rule),
+                            ClipKey::Group(g) => {
+                                let group = desc.frame.group(g).expect("a group of the frame");
+                                let id = clip_fill(group).expect("a clip");
+                                let c = group.clip.expect("a clip");
+                                (index[&id], (c.dx, c.dy), desc.fills[&id].rule)
+                            }
+                        };
+                        run = Some((key, layers.len()));
+                        layers.push(FormaLayer::Clip {
+                            path,
+                            offset,
+                            rule,
+                            clips: 1,
+                        });
+                    }
+                }
+                true
+            }
+        };
+        let fill = &desc.fills[&inst.fill];
+        layers.push(FormaLayer::Draw {
+            path: index[&inst.fill],
+            offset: (inst.dx, inst.dy),
+            rule: fill.rule,
+            color: forma::Color {
+                r: srgb_to_linear(r),
+                g: srgb_to_linear(g),
+                b: srgb_to_linear(b),
+                a: a * group_opacity,
+            },
+            clipped,
+        });
+    }
+    let background = match straight(desc.frame.background, 255) {
+        Some([r, g, b, a]) => forma::Color {
+            r: srgb_to_linear(r),
+            g: srgb_to_linear(g),
+            b: srgb_to_linear(b),
+            a,
+        },
+        None => forma::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        },
+    };
+    FormaScene {
+        paths,
+        background,
+        layers,
+        folded_opacity,
+        dropped_clips,
+    }
+}
+
+/// The closed polygons, in pixels, of `fill` placed at (dx, dy), its
+/// curves flattened to within 1/64 pixel.
+fn flatten(fill: &Fill, dx: i32, dy: i32) -> Vec<Vec<(f64, f64)>> {
+    let path = affine(fill, dx, dy) * bez_path(&fill.path);
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::new();
+    kurbo::flatten(&path, 1.0 / 64.0, |el| match el {
+        kurbo::PathEl::MoveTo(p) => out.push(vec![(p.x, p.y)]),
+        kurbo::PathEl::LineTo(p) => out
+            .last_mut()
+            .expect("a subpath starts with a move")
+            .push((p.x, p.y)),
+        kurbo::PathEl::ClosePath => {}
+        _ => unreachable!("flattening leaves only lines"),
+    });
+    out
+}
+
+/// The closed polygon `poly` cut to the rectangle (x0, y0, x1, y1), one
+/// edge at a time (Sutherland and Hodgman). The result can run along the
+/// rectangle's edges where the polygon left it, but every point inside
+/// the rectangle keeps its winding number, so under either fill rule the
+/// result covers what the polygon covers inside the rectangle.
+fn clip_polygon(poly: Vec<(f64, f64)>, rect: Edges) -> Vec<(f64, f64)> {
+    let (x0, y0, x1, y1) = (
+        f64::from(rect.0),
+        f64::from(rect.1),
+        f64::from(rect.2),
+        f64::from(rect.3),
+    );
+    // Each edge as the signed distance inside it, and the point where a
+    // segment crosses it.
+    type Inside = fn((f64, f64), f64) -> f64;
+    let edges: [(Inside, f64); 4] = [
+        (|p, v| p.0 - v, x0),
+        (|p, v| v - p.0, x1),
+        (|p, v| p.1 - v, y0),
+        (|p, v| v - p.1, y1),
+    ];
+    let mut poly = poly;
+    for (inside, v) in edges {
+        let mut out = Vec::with_capacity(poly.len() + 4);
+        for (i, &b) in poly.iter().enumerate() {
+            let a = poly[(i + poly.len() - 1) % poly.len()];
+            let (da, db) = (inside(a, v), inside(b, v));
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                out.push((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)));
+            }
+            if db >= 0.0 {
+                out.push(b);
+            }
+        }
+        poly = out;
+    }
+    poly
+}
+
+/// The rectangle (x0, y0, x1, y1) as a polygon; no points when it is
+/// empty.
+fn rect_polygon(r: Edges) -> Vec<(f64, f64)> {
+    if r.2 <= r.0 || r.3 <= r.1 {
+        return Vec::new();
+    }
+    let (x0, y0, x1, y1) = (
+        f64::from(r.0),
+        f64::from(r.1),
+        f64::from(r.2),
+        f64::from(r.3),
+    );
+    vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+}
+
+/// Closed polygons as one path; polygons of fewer than three points are
+/// left out, as they cover nothing.
+fn polygons_path(polys: &[Vec<(f64, f64)>]) -> Path {
+    let mut path = Path::new();
+    for poly in polys.iter().filter(|p| p.len() >= 3) {
+        path.move_to(poly[0].0, poly[0].1);
+        for &(x, y) in &poly[1..] {
+            path.line_to(x, y);
+        }
+        path.close();
+    }
+    path
+}
+
+/// The bounds (x0, y0, x1, y1) of `fill`'s points, control points
+/// included, in pixels; they hold the fill's shape. `None` for a path
+/// with no points.
+fn point_bounds(fill: &Fill) -> Option<(f64, f64, f64, f64)> {
+    let m = fill.transform;
+    let mut out: Option<(f64, f64, f64, f64)> = None;
+    for cmd in &fill.path.commands {
+        let points: &[CorePoint] = match cmd {
+            PathCommand::MoveTo(a) | PathCommand::LineTo(a) => std::slice::from_ref(a),
+            PathCommand::QuadTo(c, a) => &[*c, *a],
+            PathCommand::CubicTo(c1, c2, a) => &[*c1, *c2, *a],
+            PathCommand::Close => &[],
+        };
+        for q in points {
+            let (x, y) = (m.m00 * q.x + m.m01 * q.y, m.m10 * q.x + m.m11 * q.y);
+            out = Some(match out {
+                None => (x, y, x, y),
+                Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+            });
+        }
+    }
+    out
+}
+
+/// `path` with `m` applied to every point, control points included, as a
+/// Forma path, in pixels.
+fn forma_path(path: &Path, m: spinext_core::Transform) -> forma::Path {
+    let p = |q: &CorePoint| {
+        forma::Point::new(
+            (m.m00 * q.x + m.m01 * q.y) as f32,
+            (m.m10 * q.x + m.m11 * q.y) as f32,
+        )
+    };
+    let mut b = forma::PathBuilder::new();
+    for cmd in &path.commands {
+        match cmd {
+            PathCommand::MoveTo(a) => b.move_to(p(a)),
+            PathCommand::LineTo(a) => b.line_to(p(a)),
+            PathCommand::QuadTo(c, a) => b.quad_to(p(c), p(a)),
+            PathCommand::CubicTo(c1, c2, a) => b.cubic_to(p(c1), p(c2), p(a)),
+            // Forma closes every contour when the next one starts and when
+            // the path is built.
+            PathCommand::Close => &mut b,
+        };
+    }
+    b.build()
+}
+
+/// Builds `scene` as a new Forma composition: its paths, flattened into
+/// lines as each is inserted into its layers, and its layers with their
+/// properties and translations.
+fn forma_composition(scene: &FormaScene) -> forma::Composition {
+    let paths: Vec<forma::Path> = scene.paths.iter().map(|(p, m)| forma_path(p, *m)).collect();
+    let mut composition = forma::Composition::new();
+    for (i, layer) in scene.layers.iter().enumerate() {
+        let (path, offset, rule, func) = match layer {
+            FormaLayer::Clip {
+                path,
+                offset,
+                rule,
+                clips,
+            } => (*path, *offset, *rule, forma::Func::Clip(*clips)),
+            FormaLayer::Draw {
+                path,
+                offset,
+                rule,
+                color,
+                clipped,
+            } => (
+                *path,
+                *offset,
+                *rule,
+                forma::Func::Draw(forma::Style {
+                    is_clipped: *clipped,
+                    fill: forma::Fill::Solid(*color),
+                    blend_mode: forma::BlendMode::Over,
+                }),
+            ),
+        };
+        let mut l = composition.create_layer();
+        l.insert(&paths[path]).set_props(forma::Props {
+            fill_rule: forma_rule(rule),
+            func,
+        });
+        if offset != (0, 0) {
+            l.set_transform(
+                forma::GeomPresTransform::try_from([
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    offset.0 as f32,
+                    offset.1 as f32,
+                ])
+                .expect("a translation preserves geometry"),
+            );
+        }
+        let order = u32::try_from(i)
+            .ok()
+            .and_then(|o| forma::Order::new(o).ok())
+            .expect("within Forma's layer limit");
+        composition.insert(order, l);
+    }
+    composition
+}
+
+/// What one Forma frame starts from, all made outside the timed region:
+/// a new renderer, a new composition of the scene, a zeroed RGBA buffer
+/// and its layout.
+type FormaState = (
+    forma::CpuRenderer,
+    forma::Composition,
+    Vec<u8>,
+    forma::buffer::layout::LinearLayout,
+);
+
+fn forma_state(scene: &FormaScene, size: SurfaceSize) -> FormaState {
+    let (w, h) = (size.width as usize, size.height as usize);
+    (
+        forma::CpuRenderer::new(),
+        forma_composition(scene),
+        vec![0; w * h * 4],
+        forma::buffer::layout::LinearLayout::new(w, w * 4, h),
+    )
+}
+
+/// Forma's first render of the state's composition into its buffer, with
+/// no buffer layer cache.
+fn forma_render(state: &mut FormaState, background: forma::Color) {
+    let (renderer, composition, buffer, layout) = state;
+    renderer.render(
+        composition,
+        &mut forma::buffer::BufferBuilder::new(buffer, layout).build(),
+        forma::RGBA,
+        background,
+        None,
+    );
+}
+
 // ------------------------------------------------------------ comparison
 
 /// How far `got` is from `cpu`'s bytes: the mean absolute difference per
@@ -763,11 +1280,7 @@ fn main() {
         "runs: median, minimum and maximum of {runs} timed runs after {WARMUP} untimed"
     ));
 
-    let mut notes = vec![
-        "forma not timed: forma-render 0.1.3 builds on its own only with its default gpu feature, whose wgpu 0.14 \
-         cannot be resolved together with this workspace's wgpu 29"
-            .to_owned(),
-    ];
+    let mut notes = FORMA_NOTES.map(str::to_owned).to_vec();
     let mut rows = Vec::new();
     let all = scenes(&mut notes);
     for scene in &all {
@@ -884,6 +1397,76 @@ fn main() {
             }
         }
 
+        // Forma.
+        let fs = forma_scene(&scene.desc);
+        let draws = fs
+            .layers
+            .iter()
+            .filter(|l| matches!(l, FormaLayer::Draw { .. }))
+            .count();
+        notes.push(format!(
+            "forma translation, {}: {} layers ({} draws, {} clips); {} drawn instances with group opacity \
+             folded into their alpha; {} drawn instances without the clips of outer clipping groups",
+            scene.name,
+            fs.layers.len(),
+            draws,
+            fs.layers.len() - draws,
+            fs.folded_opacity,
+            fs.dropped_clips
+        ));
+        for threads in THREADS {
+            let started = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&started);
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .thread_name(|k| format!("forma-{k}"))
+                .start_handler(move |_| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                })
+                .build()
+                .expect("starts the pool's threads");
+            // Forma's parallel work is rayon's parallel iterators and sort,
+            // which run on the pool of the thread that calls them: here a
+            // thread of `pool`, so `threads` threads in all.
+            let (stats, bytes) = pool.install(|| {
+                assert_eq!(rayon::current_num_threads(), threads);
+                assert!(rayon::current_thread_index().is_some());
+                let stats = measure(
+                    runs,
+                    || forma_state(&fs, size),
+                    |state| forma_render(state, fs.background),
+                );
+                let bytes = (threads == 1).then(|| {
+                    let mut state = forma_state(&fs, size);
+                    forma_render(&mut state, fs.background);
+                    state.2
+                });
+                (stats, bytes)
+            });
+            assert_eq!(pool.broadcast(|_| ()).len(), threads);
+            assert_eq!(started.load(Ordering::SeqCst), threads);
+            rows.push(info.row(
+                "forma",
+                "-",
+                threads,
+                "frame",
+                None,
+                ("whole", None),
+                runs,
+                stats,
+            ));
+            if let Some(bytes) = bytes {
+                notes.push(format!(
+                    "forma vs cpu, {}: {}",
+                    scene.name,
+                    difference(&bytes, &cpu_bytes)
+                ));
+                if let Some(dir) = &args.png {
+                    write_png(dir, &scene.name, "forma", size, bytes);
+                }
+            }
+        }
+
         // resvg.
         if let Some(svg) = &scene.svg {
             let text = std::fs::read_to_string(svg).expect("reads the SVG file");
@@ -929,8 +1512,8 @@ fn main() {
     header.extend(
         [
             "columns: scene; surface (width x height); instances; prepared_segments (sum over the scene's fills);",
-            "  renderer (cpu, simd, vello_cpu, resvg, or spinext_core for prepare); kernels (simd's row kernels: scalar or vector);",
-            "  threads (worker threads; for vello_cpu above 1, worker threads besides the calling thread);",
+            "  renderer (cpu, simd, vello_cpu, forma, resvg, or spinext_core for prepare); kernels (simd's row kernels: scalar or vector);",
+            "  threads (worker threads; for vello_cpu above 1, worker threads besides the calling thread; for forma, the size of the pool it runs in);",
             "  stage (prepare: every fill transformed and flattened; rasterize: every prepared fill on a renderer",
             "  holding no rasters; render: the frame from existing rasters;",
             "  frame: a baseline's whole frame from its parsed or built scene); tile (tile size in pixels);",

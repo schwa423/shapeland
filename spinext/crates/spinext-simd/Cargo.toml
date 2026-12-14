@@ -22,6 +22,7 @@ spinext-testkit.workspace = true
 # Baselines for the timing example only.
 vello_cpu.workspace = true
 resvg.workspace = true
+forma.workspace = true
 
 [lints]
 workspace = true

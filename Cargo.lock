@@ -730,6 +730,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "forma"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "surpass",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2424,6 +2432,7 @@ dependencies = [
 name = "spinext-simd"
 version = "0.0.1"
 dependencies = [
+ "forma",
  "rayon",
  "resvg",
  "spinext-core",
@@ -2483,6 +2492,16 @@ dependencies = [
  "parking_lot",
  "phf_shared",
  "precomputed-hash",
+]
+
+[[package]]
+name = "surpass"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-utils",
+ "rayon",
+ "rustc-hash",
+ "zerocopy",
 ]
 
 [[package]]

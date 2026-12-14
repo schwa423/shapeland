@@ -35,6 +35,9 @@ vello_common = { git = "https://github.com/linebender/vello", rev = "9f56470c013
 # Spinext timing baseline (design/003, S3): the CPU renderer from the same
 # Vello revision, without text and PNG support, with its worker threads.
 vello_cpu = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
+# Spinext timing baseline (design/003, S3): Fuchsia's Forma CPU renderer,
+# copied with its core, surpass (third_party/fuchsia/README.md).
+forma = { path = "third_party/fuchsia/forma" }
 
 # Must track the wgpu version vello_hybrid builds against.
 wgpu = "29.0.3"
