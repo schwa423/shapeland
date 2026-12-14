@@ -254,3 +254,25 @@ for that cause (Group H). With their clips removed those 13 have the
 same number of differing pixels or more, so the cause is not clipping.
 Josh approved, after choosing "survey first and add the ones that
 pass".
+
+## D-23 — The sort's reading rule after the look-back measurements
+
+*2026-12-13, recorded 2026-12-14.* Amends D-10. After the look-back
+measurements Josh allowed a researcher to fetch and read Gridwise's
+WebGPU sort and the code published with the Decoupled Fallback paper,
+and to extend the prose notes from them
+([research/radix-sort-gridwise.md](../research/radix-sort-gridwise.md)).
+Builders still read no sort implementation; what they may use is the
+prose. One more build step from our own ideas (sort-7) came before
+that reading. The rule as amended is in
+[design/004](../design/004-spinext-sort.md), under its Steps table.
+
+## D-24 — The sort's test and measurement hooks move to a `testing` module
+
+*2026-12-14.* `spinext-sort`'s Metal module exports the sorter, its
+creation options, `sort`, `sort_indirect` and the error types as its
+interface. The stage encoders, counter readout, layout constants,
+buffer helpers and the test-only options move into a `testing` module
+documented as not a stable interface; items with no caller become
+private. No test is weakened. Josh approved, from the panel review.
+

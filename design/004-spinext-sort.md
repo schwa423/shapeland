@@ -258,6 +258,13 @@ the work.
 | review | panel review (LS, TE, PF, API, control), fixes | no new settled must-fix or test item |
 | compare | a reader with access to Fuchsia's source compares the result with it and writes `research/radix-sort-comparison.md` | the doc is written; anything worth adopting becomes a follow-up for Josh |
 
+Steps run after these: sort-5 to sort-8 built the second version
+(ranking by the threadgroup, look-back with Decoupled Fallback, a round
+of our own ideas, staged write-out), and sort-f1 to sort-f4 fixed the
+panel review's findings. Their briefs are `spinext/steps/sort-5.md` to
+`sort-8.md` and `sort-f1.md` to `sort-f4.md`; the results are in
+`spinext/reports/sort.md`. The reading rule below is decision D-23.
+
 **After the look-back measurements (Josh, 2026-12-13).** A researcher
 may fetch and read Gridwise's sort and the Decoupled Fallback paper's
 code and extend the prose notes from them; builders still read no
