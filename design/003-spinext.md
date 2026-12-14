@@ -355,6 +355,12 @@ Where a point here and older text above disagree, this section wins.
    zero-length dashes also drew round dots at a tenth of the stroke
    tolerance and turned square dots along the path; Josh confirmed
    both afterwards.)
+9. **A step that only optimizes** (it changes no specified behaviour)
+   may add its own tests comparing the new path with the reference,
+   in the crate's own unit tests, with a mutation listed for each,
+   provided the protected tests already cover the behaviour. The
+   milestone's report says which tests the implementing agent wrote.
+   (Added after S3, D-19.)
 
 **Stroked corpus entries.** Spinext fills; strokes, dashes and caps in
 the resvg corpus are expanded by the test kit's converter, with kurbo.
@@ -407,3 +413,7 @@ is a candidate for an exception, which stays Josh's decision.
   raised, not left.
 - **2026-12-13 (Josh).** The weekly usage stop is 95%, raised from
   80%.
+- **2026-12-13, S3 review (S3 ledger E1, E3; D-18, D-19).** A timing
+  baseline's dev-dependency on `vello_cpu` is outside CLAUDE.md's
+  Vello rule, and CLAUDE.md says so. Clarification 9: a step that only
+  optimizes may add its own equality tests. Josh approved each.

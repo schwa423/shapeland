@@ -47,6 +47,8 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
   renderer crate may depend on Vello types. Forma (in the Fuchsia tree, via
   Carnelian) must remain a plausible drop-in — and must never require
   modification (no lighting/shadow logic inside the renderer boundary).
+  Timing baselines in Spinext are outside this rule: a Spinext crate may
+  name `vello_cpu` as a dev-dependency to time it (D-18, design/003).
 - Keep the core-portable subset (scene graph, sessions, linking, damage
   rects) modular and free of prototype-only features (2.5D lighting,
   effects), per plan/background.md "Portability to Fuchsia".

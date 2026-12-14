@@ -196,3 +196,24 @@ things are fixed in advance: whether the 119 corpus files that load
 once clips are mapped join the manifest is raised after S3, and corner
 pieces for rounded windows are not built unless S4's measurements show
 clip keys cost more than a few percent of a frame.
+
+## D-18 — Spinext timing baselines may depend on Vello as dev-dependencies
+
+*2026-12-13 (S3 review, item E1).* CLAUDE.md's rule that nothing
+outside the renderer crate may depend on Vello types protects
+Shapeland's renderer abstraction, so that Forma can replace Vello
+behind it. A Spinext timing program that measures `vello_cpu` as a
+baseline sits behind no abstraction and is in no library's dependency
+graph, and design/003 names `vello_cpu` among the baselines. Such a
+dev-dependency is outside the rule; CLAUDE.md now says so. A normal
+dependency on Vello from a Spinext crate is still not allowed.
+
+## D-19 — A Spinext step that only optimizes may add its own equality tests
+
+*2026-12-13 (S3 review, item E3).* design/003 has tests written first
+by a different agent from the implementation. A step that changes no
+specified behaviour (an optimization) may add its own tests that
+compare the new path with the reference, as unit tests of the crate
+with a mutation listed for each, provided the protected tests already
+cover the behaviour. The milestone's report says which tests the
+implementing agent wrote.
