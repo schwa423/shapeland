@@ -1,0 +1,816 @@
+# spinext-simd timing (spinext/crates/spinext-simd/examples/timing.rs): one row per measurement, times in microseconds
+# commit: 639ec0e8c622063929d4f4b425c918264a709061 with uncommitted changes to tracked files
+# date: 2026-12-14T02:51:23Z
+# machine: Apple M1 Max, 64 GiB, macOS 26.6.2 (25G83)
+# machine threads (available_parallelism): 10
+# rustc on PATH: rustc 1.100.1 (20ddd0171 2026-11-25)
+# load average at start (1, 5, 15 min): { 2.36 3.00 3.51 }
+# runs: median, minimum and maximum of 31 timed runs after 3 untimed
+# load average at end (1, 5, 15 min): { 2.36 2.85 3.41 }
+# forma not timed: forma-render 0.1.3 builds on its own only with its default gpu feature, whose wgpu 0.14 cannot be resolved together with this workspace's wgpu 29
+# vello_cpu vs cpu, multiapp Glyph: mean |difference| per channel 0.317, largest 81, pixels with a channel more than 16 apart 0.836%
+# vello_cpu vs cpu, multiapp Line: mean |difference| per channel 0.317, largest 81, pixels with a channel more than 16 apart 0.836%
+# vello_cpu vs cpu, multiapp Paragraph: mean |difference| per channel 0.317, largest 81, pixels with a channel more than 16 apart 0.836%
+# vello_cpu vs cpu, multiapp Glyph rounded: mean |difference| per channel 0.318, largest 81, pixels with a channel more than 16 apart 0.841%
+# vello_cpu vs cpu, multiapp Line rounded: mean |difference| per channel 0.318, largest 81, pixels with a channel more than 16 apart 0.841%
+# vello_cpu vs cpu, multiapp Paragraph rounded: mean |difference| per channel 0.318, largest 81, pixels with a channel more than 16 apart 0.841%
+# vello_cpu vs cpu, painting/fill/icc-color.svg: mean |difference| per channel 0.000, largest 0, pixels with a channel more than 16 apart 0.000%
+# resvg vs cpu, painting/fill/icc-color.svg: mean |difference| per channel 0.008, largest 64, pixels with a channel more than 16 apart 0.020%
+# vello_cpu vs cpu, painting/fill-opacity/nested.svg: mean |difference| per channel 0.000, largest 0, pixels with a channel more than 16 apart 0.000%
+# resvg vs cpu, painting/fill-opacity/nested.svg: mean |difference| per channel 0.008, largest 64, pixels with a channel more than 16 apart 0.020%
+# vello_cpu vs cpu, painting/stroke-dasharray/even-count.svg: mean |difference| per channel 0.080, largest 59, pixels with a channel more than 16 apart 0.520%
+# resvg vs cpu, painting/stroke-dasharray/even-count.svg: mean |difference| per channel 0.197, largest 190, pixels with a channel more than 16 apart 0.693%
+# vello_cpu vs cpu, painting/opacity/group-opacity.svg: mean |difference| per channel 0.084, largest 22, pixels with a channel more than 16 apart 0.455%
+# resvg vs cpu, painting/opacity/group-opacity.svg: mean |difference| per channel 0.043, largest 64, pixels with a channel more than 16 apart 0.020%
+# vello_cpu vs cpu, painting/stroke/control-points-clamping-1.svg: mean |difference| per channel 0.070, largest 43, pixels with a channel more than 16 apart 0.025%
+# resvg vs cpu, painting/stroke/control-points-clamping-1.svg: mean |difference| per channel 0.159, largest 255, pixels with a channel more than 16 apart 0.175%
+# columns: scene; surface (width x height); instances; prepared_segments (sum over the scene's fills);
+#   renderer (cpu, simd, vello_cpu, resvg, or spinext_core for prepare); kernels (simd's row kernels: scalar or vector);
+#   threads (worker threads; for vello_cpu above 1, worker threads besides the calling thread);
+#   stage (prepare: every fill transformed and flattened; rasterize: every prepared fill on a renderer
+#   holding no rasters; render: the frame from existing rasters;
+#   frame: a baseline's whole frame from its parsed or built scene); tile (tile size in pixels);
+#   damage (whole surface, window or 32x32) and damage_rect (width x height at x, y, before growing to tiles);
+#   runs; median_us, min_us, max_us; rasterize_plus_render_us (whole-surface renders of cpu and simd:
+#   the rasterize median plus this render's median, the figure comparable with a baseline's frame)
+scene	surface	instances	prepared_segments	renderer	kernels	threads	stage	tile	damage	damage_rect	runs	median_us	min_us	max_us	rasterize_plus_render_us
+multiapp Glyph	1280x800	2223	11693	spinext_core	-	1	prepare	-	-	-	31	446.7	446.0	457.6	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	rasterize	-	-	-	31	3558.7	3550.0	3594.2	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	4	whole	-	31	19431.3	19414.5	19551.8	22990.0
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	8	whole	-	31	19430.8	19402.2	20420.0	22989.4
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	16	whole	-	31	19432.2	19409.6	19519.7	22990.8
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	4	window	640x400@427,267	31	6319.6	6297.5	6647.8	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	8	window	640x400@427,267	31	6363.8	6345.3	6550.3	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	16	window	640x400@427,267	31	6614.2	6604.2	6666.3	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	4	32x32	32x32@643,405	31	150.3	149.2	154.9	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	8	32x32	32x32@643,405	31	156.1	155.7	159.3	-
+multiapp Glyph	1280x800	2223	11693	cpu	-	1	render	16	32x32	32x32@643,405	31	171.7	171.5	174.5	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	rasterize	-	-	-	31	945.2	940.5	997.5	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	4	whole	-	31	12851.8	12829.7	13233.2	13796.9
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	8	whole	-	31	12694.5	12675.2	12901.2	13639.7
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	16	whole	-	31	12631.8	12611.0	13091.0	13577.0
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	4	window	640x400@427,267	31	4298.0	4289.8	4336.3	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	8	window	640x400@427,267	31	4239.8	4231.0	4324.7	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	16	window	640x400@427,267	31	4358.5	4351.9	4384.9	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	4	32x32	32x32@643,405	31	142.5	141.6	158.2	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	8	32x32	32x32@643,405	31	139.8	139.5	145.2	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	1	render	16	32x32	32x32@643,405	31	145.8	145.6	151.3	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	rasterize	-	-	-	31	951.5	944.1	964.8	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	4	whole	-	31	6782.9	6766.2	6868.1	7734.4
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	8	whole	-	31	6683.6	6664.5	7030.2	7635.1
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	16	whole	-	31	6935.1	6927.1	7006.8	7886.6
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	4	window	640x400@427,267	31	2395.2	2385.8	2398.9	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	8	window	640x400@427,267	31	2322.9	2315.0	2356.3	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	16	window	640x400@427,267	31	2410.0	2402.5	2423.2	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	4	32x32	32x32@643,405	31	149.5	146.5	180.2	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	8	32x32	32x32@643,405	31	146.6	141.9	183.0	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	2	render	16	32x32	32x32@643,405	31	149.8	146.6	156.6	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	rasterize	-	-	-	31	976.0	962.5	1010.3	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	4	whole	-	31	3695.9	3653.8	4451.0	4671.8
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	8	whole	-	31	3642.2	3587.0	4278.0	4618.2
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	16	whole	-	31	3673.5	3557.2	4066.9	4649.5
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	4	window	640x400@427,267	31	1375.2	1345.1	1389.5	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	8	window	640x400@427,267	31	1332.5	1317.5	1363.5	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	16	window	640x400@427,267	31	1392.3	1342.2	1427.7	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	4	32x32	32x32@643,405	31	173.9	166.6	190.4	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	8	32x32	32x32@643,405	31	163.3	157.3	167.9	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	4	render	16	32x32	32x32@643,405	31	162.2	151.4	199.4	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	rasterize	-	-	-	31	984.8	965.8	1031.5	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	4	whole	-	31	2142.5	2081.0	2543.0	3127.3
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	8	whole	-	31	2085.8	2018.7	2164.8	3070.6
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	16	whole	-	31	2098.9	1980.2	2251.3	3083.7
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	4	window	640x400@427,267	31	915.0	853.4	982.0	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	8	window	640x400@427,267	31	880.6	836.4	977.2	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	16	window	640x400@427,267	31	934.8	887.1	978.8	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	4	32x32	32x32@643,405	31	200.7	182.5	230.9	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	8	32x32	32x32@643,405	31	190.7	162.0	720.6	-
+multiapp Glyph	1280x800	2223	11693	simd	scalar	8	render	16	32x32	32x32@643,405	31	180.9	163.1	232.9	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	rasterize	-	-	-	31	988.0	982.8	1214.0	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	4	whole	-	31	2830.2	2823.2	2874.1	3818.2
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	8	whole	-	31	2720.0	2714.9	2753.4	3708.0
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	16	whole	-	31	2685.8	2676.8	2724.0	3673.8
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	4	window	640x400@427,267	31	1146.6	1145.2	1156.0	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	8	window	640x400@427,267	31	1064.8	1063.5	1123.9	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	16	window	640x400@427,267	31	1074.7	1073.2	1146.7	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	4	32x32	32x32@643,405	31	123.0	122.8	128.3	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	8	32x32	32x32@643,405	31	119.7	119.6	122.5	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	1	render	16	32x32	32x32@643,405	31	115.2	115.0	124.9	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	rasterize	-	-	-	31	993.5	986.2	1005.2	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	4	whole	-	31	1633.8	1625.1	1673.0	2627.3
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	8	whole	-	31	1535.1	1531.5	1546.7	2528.7
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	16	whole	-	31	1503.9	1499.5	1511.8	2497.5
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	4	window	640x400@427,267	31	744.9	738.5	769.9	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	8	window	640x400@427,267	31	676.8	673.3	685.0	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	16	window	640x400@427,267	31	677.7	675.0	684.0	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	4	32x32	32x32@643,405	31	132.8	128.8	150.7	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	8	32x32	32x32@643,405	31	131.1	124.2	163.1	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	2	render	16	32x32	32x32@643,405	31	124.3	121.7	140.5	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	rasterize	-	-	-	31	1012.3	997.5	1038.1	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	4	whole	-	31	1011.9	991.8	1204.2	2024.2
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	8	whole	-	31	942.6	923.3	1011.0	1954.9
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	16	whole	-	31	917.0	893.1	1044.7	1929.2
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	4	window	640x400@427,267	31	523.6	501.3	633.5	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	8	window	640x400@427,267	31	466.9	456.4	506.2	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	16	window	640x400@427,267	31	454.5	442.1	472.4	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	4	32x32	32x32@643,405	31	166.8	149.7	191.8	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	8	32x32	32x32@643,405	31	154.4	137.8	182.4	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	4	render	16	32x32	32x32@643,405	31	127.2	120.3	199.0	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	rasterize	-	-	-	31	1024.2	1001.1	1066.9	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	4	whole	-	31	750.2	694.8	847.1	1774.3
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	8	whole	-	31	701.7	657.8	758.1	1725.9
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	16	whole	-	31	630.4	591.8	710.5	1654.5
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	4	window	640x400@427,267	31	436.9	402.7	515.4	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	8	window	640x400@427,267	31	402.9	363.1	472.5	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	16	window	640x400@427,267	31	399.5	354.2	452.2	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	4	32x32	32x32@643,405	31	196.0	176.9	230.3	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	8	32x32	32x32@643,405	31	162.8	139.5	240.8	-
+multiapp Glyph	1280x800	2223	11693	simd	vector	8	render	16	32x32	32x32@643,405	31	129.0	124.2	188.1	-
+multiapp Glyph	1280x800	2223	11693	vello_cpu	-	1	frame	-	whole	-	31	3286.6	3276.8	3319.7	-
+multiapp Glyph	1280x800	2223	11693	vello_cpu	-	2	frame	-	whole	-	31	1765.4	1733.3	1866.7	-
+multiapp Glyph	1280x800	2223	11693	vello_cpu	-	4	frame	-	whole	-	31	1044.1	1012.8	1132.3	-
+multiapp Glyph	1280x800	2223	11693	vello_cpu	-	8	frame	-	whole	-	31	1441.0	1346.1	1602.0	-
+multiapp Line	1280x800	209	73709	spinext_core	-	1	prepare	-	-	-	31	2367.9	2363.8	2410.0	-
+multiapp Line	1280x800	209	73709	cpu	-	1	rasterize	-	-	-	31	17657.4	17632.0	17727.3	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	4	whole	-	31	19936.1	19900.6	20475.9	37593.5
+multiapp Line	1280x800	209	73709	cpu	-	1	render	8	whole	-	31	19946.4	19917.6	20313.5	37603.8
+multiapp Line	1280x800	209	73709	cpu	-	1	render	16	whole	-	31	19948.4	19908.7	20010.1	37605.8
+multiapp Line	1280x800	209	73709	cpu	-	1	render	4	window	640x400@427,267	31	6351.0	6332.6	6606.3	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	8	window	640x400@427,267	31	6394.2	6382.2	6453.4	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	16	window	640x400@427,267	31	6681.5	6661.1	6890.9	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	4	32x32	32x32@643,405	31	37.3	36.0	45.8	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	8	32x32	32x32@643,405	31	45.1	43.3	67.2	-
+multiapp Line	1280x800	209	73709	cpu	-	1	render	16	32x32	32x32@643,405	31	63.3	59.2	139.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	rasterize	-	-	-	31	2417.8	2403.2	2543.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	4	whole	-	31	12311.2	12232.7	12372.0	14729.1
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	8	whole	-	31	12213.2	12165.9	12290.0	14631.0
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	16	whole	-	31	12233.9	12136.8	12356.6	14651.7
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	4	window	640x400@427,267	31	3978.4	3969.7	4158.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	8	window	640x400@427,267	31	3957.1	3948.9	4004.0	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	16	window	640x400@427,267	31	4104.2	4096.9	4160.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	4	32x32	32x32@643,405	31	34.8	34.6	35.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	8	32x32	32x32@643,405	31	36.8	36.7	37.0	-
+multiapp Line	1280x800	209	73709	simd	scalar	1	render	16	32x32	32x32@643,405	31	45.8	45.6	46.2	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	rasterize	-	-	-	31	2429.8	2416.9	2498.2	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	4	whole	-	31	6376.7	6357.6	6421.4	8806.5
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	8	whole	-	31	6377.8	6366.6	6388.2	8807.6
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	16	whole	-	31	6640.9	6606.2	6693.5	9070.7
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	4	window	640x400@427,267	31	2132.8	2128.3	2186.3	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	8	window	640x400@427,267	31	2099.8	2096.9	2140.0	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	16	window	640x400@427,267	31	2211.4	2205.8	2244.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	4	32x32	32x32@643,405	31	43.3	38.1	57.9	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	8	32x32	32x32@643,405	31	42.9	42.5	46.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	2	render	16	32x32	32x32@643,405	31	50.5	49.1	56.7	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	rasterize	-	-	-	31	2447.1	2437.1	2496.2	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	4	whole	-	31	3391.3	3354.6	4105.6	5838.5
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	8	whole	-	31	3401.2	3323.5	4016.2	5848.3
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	16	whole	-	31	3451.2	3336.6	3537.6	5898.3
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	4	window	640x400@427,267	31	1158.8	1148.0	1190.9	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	8	window	640x400@427,267	31	1151.0	1127.0	1202.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	16	window	640x400@427,267	31	1222.6	1184.7	1255.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	4	32x32	32x32@643,405	31	60.0	45.6	68.6	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	8	32x32	32x32@643,405	31	58.1	49.8	67.2	-
+multiapp Line	1280x800	209	73709	simd	scalar	4	render	16	32x32	32x32@643,405	31	59.0	52.5	65.1	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	rasterize	-	-	-	31	2471.5	2448.2	2729.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	4	whole	-	31	1837.2	1758.0	2169.1	4308.7
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	8	whole	-	31	1863.4	1798.1	2134.0	4334.9
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	16	whole	-	31	1923.5	1810.9	4985.0	4394.9
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	4	window	640x400@427,267	31	698.5	643.7	4145.7	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	8	window	640x400@427,267	31	689.0	655.5	759.8	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	16	window	640x400@427,267	31	754.2	718.6	801.7	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	4	32x32	32x32@643,405	31	80.0	68.8	211.6	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	8	32x32	32x32@643,405	31	77.2	54.9	216.5	-
+multiapp Line	1280x800	209	73709	simd	scalar	8	render	16	32x32	32x32@643,405	31	76.9	61.8	147.3	-
+multiapp Line	1280x800	209	73709	simd	vector	1	rasterize	-	-	-	31	2462.8	2454.7	2531.8	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	4	whole	-	31	2319.7	2315.5	2362.7	4782.5
+multiapp Line	1280x800	209	73709	simd	vector	1	render	8	whole	-	31	2248.6	2243.7	2266.1	4711.5
+multiapp Line	1280x800	209	73709	simd	vector	1	render	16	whole	-	31	2235.2	2230.2	2289.4	4698.0
+multiapp Line	1280x800	209	73709	simd	vector	1	render	4	window	640x400@427,267	31	868.0	867.2	902.1	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	8	window	640x400@427,267	31	816.1	815.0	821.6	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	16	window	640x400@427,267	31	845.4	844.7	880.8	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	4	32x32	32x32@643,405	31	21.2	21.1	21.5	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	8	32x32	32x32@643,405	31	21.3	21.2	21.6	-
+multiapp Line	1280x800	209	73709	simd	vector	1	render	16	32x32	32x32@643,405	31	19.9	19.8	20.2	-
+multiapp Line	1280x800	209	73709	simd	vector	2	rasterize	-	-	-	31	2483.1	2471.0	2610.6	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	4	whole	-	31	1283.3	1274.8	1307.2	3766.4
+multiapp Line	1280x800	209	73709	simd	vector	2	render	8	whole	-	31	1231.1	1226.2	1239.9	3714.2
+multiapp Line	1280x800	209	73709	simd	vector	2	render	16	whole	-	31	1212.6	1207.2	1219.2	3695.7
+multiapp Line	1280x800	209	73709	simd	vector	2	render	4	window	640x400@427,267	31	520.8	517.0	528.1	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	8	window	640x400@427,267	31	477.9	475.8	490.3	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	16	window	640x400@427,267	31	496.1	494.5	506.6	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	4	32x32	32x32@643,405	31	26.3	26.1	33.8	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	8	32x32	32x32@643,405	31	26.7	26.4	43.4	-
+multiapp Line	1280x800	209	73709	simd	vector	2	render	16	32x32	32x32@643,405	31	25.0	24.9	35.5	-
+multiapp Line	1280x800	209	73709	simd	vector	4	rasterize	-	-	-	31	2502.6	2478.8	2567.0	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	4	whole	-	31	740.6	721.0	926.3	3243.2
+multiapp Line	1280x800	209	73709	simd	vector	4	render	8	whole	-	31	700.5	685.4	770.1	3203.1
+multiapp Line	1280x800	209	73709	simd	vector	4	render	16	whole	-	31	689.7	669.5	773.3	3192.3
+multiapp Line	1280x800	209	73709	simd	vector	4	render	4	window	640x400@427,267	31	329.1	315.5	400.1	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	8	window	640x400@427,267	31	299.1	284.3	326.0	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	16	window	640x400@427,267	31	295.7	289.4	327.7	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	4	32x32	32x32@643,405	31	55.8	43.3	68.2	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	8	32x32	32x32@643,405	31	52.0	43.0	65.5	-
+multiapp Line	1280x800	209	73709	simd	vector	4	render	16	32x32	32x32@643,405	31	30.4	26.8	38.1	-
+multiapp Line	1280x800	209	73709	simd	vector	8	rasterize	-	-	-	31	2520.9	2507.0	2592.2	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	4	whole	-	31	498.9	467.8	618.6	3019.8
+multiapp Line	1280x800	209	73709	simd	vector	8	render	8	whole	-	31	482.7	419.4	550.0	3003.6
+multiapp Line	1280x800	209	73709	simd	vector	8	render	16	whole	-	31	477.5	418.7	606.7	2998.4
+multiapp Line	1280x800	209	73709	simd	vector	8	render	4	window	640x400@427,267	31	274.2	216.6	376.9	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	8	window	640x400@427,267	31	242.2	201.7	389.5	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	16	window	640x400@427,267	31	249.2	204.4	317.5	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	4	32x32	32x32@643,405	31	79.9	61.3	205.5	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	8	32x32	32x32@643,405	31	74.5	43.6	109.8	-
+multiapp Line	1280x800	209	73709	simd	vector	8	render	16	32x32	32x32@643,405	31	27.2	26.8	38.1	-
+multiapp Line	1280x800	209	73709	vello_cpu	-	1	frame	-	whole	-	31	3227.2	3219.3	3372.4	-
+multiapp Line	1280x800	209	73709	vello_cpu	-	2	frame	-	whole	-	31	1792.1	1752.2	1838.5	-
+multiapp Line	1280x800	209	73709	vello_cpu	-	4	frame	-	whole	-	31	1002.3	990.3	1030.7	-
+multiapp Line	1280x800	209	73709	vello_cpu	-	8	frame	-	whole	-	31	754.9	696.0	829.1	-
+multiapp Paragraph	1280x800	194	78165	spinext_core	-	1	prepare	-	-	-	31	2499.2	2495.8	2538.7	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	rasterize	-	-	-	31	19265.5	19234.8	19818.4	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	4	whole	-	31	19939.3	19913.2	20676.8	39204.8
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	8	whole	-	31	19943.2	19904.3	20469.5	39208.7
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	16	whole	-	31	19932.3	19900.2	21077.5	39197.8
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	4	window	640x400@427,267	31	6343.4	6329.7	6380.9	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	8	window	640x400@427,267	31	6395.3	6385.2	6437.8	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	16	window	640x400@427,267	31	6663.4	6656.1	6773.3	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	4	32x32	32x32@643,405	31	35.8	35.7	36.8	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	8	32x32	32x32@643,405	31	43.0	42.9	43.2	-
+multiapp Paragraph	1280x800	194	78165	cpu	-	1	render	16	32x32	32x32@643,405	31	58.9	58.8	66.4	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	rasterize	-	-	-	31	2763.7	2748.4	2827.2	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	4	whole	-	31	12310.9	12224.5	12393.0	15074.6
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	8	whole	-	31	12168.4	12137.1	12688.5	14932.0
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	16	whole	-	31	12231.7	12140.6	12336.4	14995.3
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	4	window	640x400@427,267	31	3975.5	3969.8	4019.3	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	8	window	640x400@427,267	31	3961.9	3954.2	4013.5	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	16	window	640x400@427,267	31	4107.0	4098.7	4167.0	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	4	32x32	32x32@643,405	31	34.4	34.3	57.0	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	8	32x32	32x32@643,405	31	36.5	36.3	36.8	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	1	render	16	32x32	32x32@643,405	31	45.5	45.4	46.0	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	rasterize	-	-	-	31	2650.6	2595.5	2746.9	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	4	whole	-	31	6364.5	6347.5	6449.3	9015.1
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	8	whole	-	31	6379.2	6363.3	6392.4	9029.8
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	16	whole	-	31	6663.5	6488.4	7225.8	9314.0
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	4	window	640x400@427,267	31	2138.0	2130.8	2295.5	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	8	window	640x400@427,267	31	2099.6	2097.5	2134.8	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	16	window	640x400@427,267	31	2212.3	2208.0	2257.0	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	4	32x32	32x32@643,405	31	43.0	41.1	47.0	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	8	32x32	32x32@643,405	31	42.8	42.2	47.7	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	2	render	16	32x32	32x32@643,405	31	50.2	49.0	57.4	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	rasterize	-	-	-	31	2918.2	2782.2	3149.2	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	4	whole	-	31	3381.5	3351.7	4091.5	6299.8
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	8	whole	-	31	3387.0	3338.8	3435.3	6305.3
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	16	whole	-	31	3450.2	3284.6	3843.6	6368.5
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	4	window	640x400@427,267	31	1161.6	1142.3	1205.1	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	8	window	640x400@427,267	31	1149.3	1122.3	1174.2	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	16	window	640x400@427,267	31	1219.9	1179.4	1262.8	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	4	32x32	32x32@643,405	31	59.3	52.5	71.2	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	8	32x32	32x32@643,405	31	57.6	52.5	72.6	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	4	render	16	32x32	32x32@643,405	31	59.5	53.5	69.7	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	rasterize	-	-	-	31	3108.6	2989.4	3488.5	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	4	whole	-	31	1831.7	1789.5	11716.8	4940.3
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	8	whole	-	31	1836.2	1808.2	2142.7	4944.8
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	16	whole	-	31	1890.1	1773.1	2018.7	4998.8
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	4	window	640x400@427,267	31	687.9	640.5	952.8	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	8	window	640x400@427,267	31	687.4	649.5	726.5	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	16	window	640x400@427,267	31	758.4	717.1	815.5	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	4	32x32	32x32@643,405	31	82.1	63.8	207.1	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	8	32x32	32x32@643,405	31	74.0	57.8	115.4	-
+multiapp Paragraph	1280x800	194	78165	simd	scalar	8	render	16	32x32	32x32@643,405	31	70.4	58.8	95.7	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	rasterize	-	-	-	31	2822.0	2804.3	3211.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	4	whole	-	31	2313.3	2311.6	2348.7	5135.2
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	8	whole	-	31	2246.0	2241.6	2289.1	5068.0
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	16	whole	-	31	2235.5	2231.3	2271.1	5057.5
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	4	window	640x400@427,267	31	874.1	873.2	883.1	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	8	window	640x400@427,267	31	821.8	820.8	838.8	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	16	window	640x400@427,267	31	852.0	850.4	868.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	4	32x32	32x32@643,405	31	20.8	20.6	21.0	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	8	32x32	32x32@643,405	31	21.1	21.0	21.4	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	1	render	16	32x32	32x32@643,405	31	19.6	19.5	19.8	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	rasterize	-	-	-	31	2677.9	2631.4	2757.8	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	4	whole	-	31	1280.8	1274.1	1309.4	3958.7
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	8	whole	-	31	1227.9	1216.8	1249.0	3905.8
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	16	whole	-	31	1211.6	1208.8	1225.4	3889.5
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	4	window	640x400@427,267	31	520.0	516.4	561.0	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	8	window	640x400@427,267	31	479.5	477.8	488.6	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	16	window	640x400@427,267	31	497.7	496.3	503.7	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	4	32x32	32x32@643,405	31	25.9	25.8	31.9	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	8	32x32	32x32@643,405	31	26.6	26.3	33.7	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	2	render	16	32x32	32x32@643,405	31	24.7	24.5	31.0	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	rasterize	-	-	-	31	2993.2	2808.9	3135.6	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	4	whole	-	31	737.8	721.5	878.9	3731.0
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	8	whole	-	31	698.0	674.6	825.8	3691.3
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	16	whole	-	31	688.1	661.4	779.9	3681.3
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	4	window	640x400@427,267	31	328.3	307.8	347.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	8	window	640x400@427,267	31	300.6	286.5	316.9	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	16	window	640x400@427,267	31	301.1	291.3	330.8	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	4	32x32	32x32@643,405	31	52.6	43.5	68.9	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	8	32x32	32x32@643,405	31	51.9	46.9	56.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	4	render	16	32x32	32x32@643,405	31	28.5	25.9	34.8	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	rasterize	-	-	-	31	3154.6	2957.4	3656.2	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	4	whole	-	31	501.0	437.5	568.3	3655.6
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	8	whole	-	31	468.8	421.6	530.0	3623.4
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	16	whole	-	31	452.5	401.7	687.9	3607.2
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	4	window	640x400@427,267	31	250.2	218.8	415.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	8	window	640x400@427,267	31	246.7	204.7	371.2	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	16	window	640x400@427,267	31	249.8	197.2	437.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	4	32x32	32x32@643,405	31	84.7	60.2	106.3	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	8	32x32	32x32@643,405	31	74.2	42.1	213.5	-
+multiapp Paragraph	1280x800	194	78165	simd	vector	8	render	16	32x32	32x32@643,405	31	28.0	26.4	35.0	-
+multiapp Paragraph	1280x800	194	78165	vello_cpu	-	1	frame	-	whole	-	31	3263.3	3255.7	3301.1	-
+multiapp Paragraph	1280x800	194	78165	vello_cpu	-	2	frame	-	whole	-	31	1810.9	1765.7	1837.2	-
+multiapp Paragraph	1280x800	194	78165	vello_cpu	-	4	frame	-	whole	-	31	1010.9	994.0	1028.0	-
+multiapp Paragraph	1280x800	194	78165	vello_cpu	-	8	frame	-	whole	-	31	835.1	786.7	921.0	-
+multiapp Glyph rounded	1280x800	2223	11733	spinext_core	-	1	prepare	-	-	-	31	451.0	450.5	465.3	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	rasterize	-	-	-	31	3720.8	3713.2	3773.6	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	4	whole	-	31	24482.4	24435.8	25147.1	28203.1
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	8	whole	-	31	24475.6	24430.1	25141.8	28196.4
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	16	whole	-	31	24487.7	24434.6	25201.4	28208.5
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	4	window	640x400@427,267	31	7961.8	7949.6	7986.3	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	8	window	640x400@427,267	31	8031.0	8014.2	8377.4	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	16	window	640x400@427,267	31	8356.6	8335.5	8830.0	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	4	32x32	32x32@643,405	31	157.0	154.2	162.0	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	8	32x32	32x32@643,405	31	161.8	161.4	164.4	-
+multiapp Glyph rounded	1280x800	2223	11733	cpu	-	1	render	16	32x32	32x32@643,405	31	180.2	179.9	185.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	rasterize	-	-	-	31	984.5	979.2	998.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	4	whole	-	31	15691.2	15670.1	16155.2	16675.8
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	8	whole	-	31	15460.9	15429.8	15659.5	16445.4
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	16	whole	-	31	15457.0	15392.5	15957.0	16441.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	4	window	640x400@427,267	31	5389.5	5374.2	5656.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	8	window	640x400@427,267	31	5314.7	5307.5	5364.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	16	window	640x400@427,267	31	5468.2	5454.2	5803.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	4	32x32	32x32@643,405	31	147.9	146.4	154.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	8	32x32	32x32@643,405	31	144.2	144.0	146.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	1	render	16	32x32	32x32@643,405	31	150.7	150.5	177.7	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	rasterize	-	-	-	31	996.5	985.6	1045.9	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	4	whole	-	31	8491.7	8471.9	8541.0	9488.2
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	8	whole	-	31	8397.0	8356.5	8455.6	9393.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	16	whole	-	31	8398.1	8381.8	8429.5	9394.6
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	4	window	640x400@427,267	31	2962.7	2954.7	2988.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	8	window	640x400@427,267	31	2891.3	2884.5	2903.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	16	window	640x400@427,267	31	3000.9	2997.1	3014.1	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	4	32x32	32x32@643,405	31	153.1	149.9	171.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	8	32x32	32x32@643,405	31	147.7	143.2	166.6	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	2	render	16	32x32	32x32@643,405	31	152.0	147.5	163.5	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	rasterize	-	-	-	31	1018.0	1002.8	1073.5	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	4	whole	-	31	4464.3	4432.8	5519.6	5482.3
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	8	whole	-	31	4383.8	4334.1	4443.0	5401.8
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	16	whole	-	31	4455.9	4351.5	5070.2	5473.9
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	4	window	640x400@427,267	31	1684.9	1640.2	2097.1	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	8	window	640x400@427,267	31	1637.0	1604.2	1713.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	16	window	640x400@427,267	31	1707.7	1640.0	1735.4	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	4	32x32	32x32@643,405	31	176.5	168.0	188.9	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	8	32x32	32x32@643,405	31	166.5	159.7	177.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	4	render	16	32x32	32x32@643,405	31	177.5	150.2	190.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	rasterize	-	-	-	31	1035.2	1000.8	1310.4	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	4	whole	-	31	2532.8	2480.3	2974.4	3567.9
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	8	whole	-	31	2501.3	2442.3	2928.3	3536.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	16	whole	-	31	2513.2	2393.7	2989.5	3548.4
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	4	window	640x400@427,267	31	1050.8	986.9	1100.4	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	8	window	640x400@427,267	31	1046.8	995.8	1566.1	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	16	window	640x400@427,267	31	1118.4	1043.1	1146.4	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	4	32x32	32x32@643,405	31	207.0	190.1	248.7	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	8	32x32	32x32@643,405	31	187.8	173.6	220.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	scalar	8	render	16	32x32	32x32@643,405	31	183.0	161.9	248.5	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	rasterize	-	-	-	31	1032.8	1023.6	1076.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	4	whole	-	31	10601.2	10586.3	10664.0	11634.0
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	8	whole	-	31	10403.3	10384.2	10703.7	11436.1
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	16	whole	-	31	10447.6	10435.0	10748.1	11480.4
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	4	window	640x400@427,267	31	4281.0	4268.9	4328.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	8	window	640x400@427,267	31	4209.3	4198.3	4266.7	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	16	window	640x400@427,267	31	4301.4	4294.1	4359.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	4	32x32	32x32@643,405	31	135.0	134.7	137.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	8	32x32	32x32@643,405	31	131.6	131.3	134.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	1	render	16	32x32	32x32@643,405	31	126.7	126.5	135.1	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	rasterize	-	-	-	31	1038.0	1027.8	1102.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	4	whole	-	31	5833.9	5805.4	6165.9	6872.0
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	8	whole	-	31	5676.8	5670.3	5693.7	6714.9
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	16	whole	-	31	5673.2	5661.7	5681.7	6711.2
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	4	window	640x400@427,267	31	2400.8	2395.5	2411.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	8	window	640x400@427,267	31	2337.8	2328.9	2374.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	16	window	640x400@427,267	31	2415.0	2410.8	2463.8	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	4	32x32	32x32@643,405	31	142.9	140.0	153.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	8	32x32	32x32@643,405	31	138.4	137.6	144.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	2	render	16	32x32	32x32@643,405	31	133.2	131.5	139.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	rasterize	-	-	-	31	1068.7	1048.0	1145.9	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	4	whole	-	31	3094.1	3067.2	3180.6	4162.8
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	8	whole	-	31	3028.8	2988.1	3054.6	4097.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	16	whole	-	31	3059.8	2965.2	3137.9	4128.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	4	window	640x400@427,267	31	1346.3	1335.8	1378.9	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	8	window	640x400@427,267	31	1334.3	1297.4	1362.3	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	16	window	640x400@427,267	31	1407.8	1375.8	1441.9	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	4	32x32	32x32@643,405	31	168.4	153.8	207.4	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	8	32x32	32x32@643,405	31	157.7	135.7	172.6	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	4	render	16	32x32	32x32@643,405	31	135.8	124.5	144.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	rasterize	-	-	-	31	1064.0	1051.1	1104.2	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	4	whole	-	31	1842.1	1778.2	2968.6	2906.1
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	8	whole	-	31	1804.5	1754.8	1853.0	2868.4
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	16	whole	-	31	1761.6	1723.3	2039.0	2825.5
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	4	window	640x400@427,267	31	895.2	835.7	1029.5	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	8	window	640x400@427,267	31	873.6	830.9	921.6	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	16	window	640x400@427,267	31	922.1	833.8	1233.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	4	32x32	32x32@643,405	31	197.1	182.1	247.5	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	8	32x32	32x32@643,405	31	158.3	139.7	217.0	-
+multiapp Glyph rounded	1280x800	2223	11733	simd	vector	8	render	16	32x32	32x32@643,405	31	149.9	127.0	171.8	-
+multiapp Glyph rounded	1280x800	2223	11733	vello_cpu	-	1	frame	-	whole	-	31	3671.7	3664.9	3725.5	-
+multiapp Glyph rounded	1280x800	2223	11733	vello_cpu	-	2	frame	-	whole	-	31	1945.9	1925.4	2002.8	-
+multiapp Glyph rounded	1280x800	2223	11733	vello_cpu	-	4	frame	-	whole	-	31	1141.6	1122.5	1227.1	-
+multiapp Glyph rounded	1280x800	2223	11733	vello_cpu	-	8	frame	-	whole	-	31	1520.0	1387.2	1747.6	-
+multiapp Line rounded	1280x800	209	73749	spinext_core	-	1	prepare	-	-	-	31	2367.2	2359.2	2645.8	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	rasterize	-	-	-	31	17769.7	17724.8	17859.3	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	4	whole	-	31	24957.2	24931.2	25956.2	42726.9
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	8	whole	-	31	24969.8	24934.7	25346.5	42739.4
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	16	whole	-	31	24981.2	24945.3	25487.0	42750.9
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	4	window	640x400@427,267	31	8002.7	7989.8	8239.2	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	8	window	640x400@427,267	31	8065.6	8055.8	9024.6	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	16	window	640x400@427,267	31	8390.9	8382.9	8428.8	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	4	32x32	32x32@643,405	31	42.4	42.2	45.0	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	8	32x32	32x32@643,405	31	50.8	50.7	51.1	-
+multiapp Line rounded	1280x800	209	73749	cpu	-	1	render	16	32x32	32x32@643,405	31	69.7	69.6	72.5	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	rasterize	-	-	-	31	2453.7	2441.3	2529.7	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	4	whole	-	31	15152.2	15108.9	15254.0	17605.9
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	8	whole	-	31	15085.8	14957.5	15700.2	17539.5
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	16	whole	-	31	15046.4	15008.1	15466.8	17500.1
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	4	window	640x400@427,267	31	5095.2	5081.7	5341.7	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	8	window	640x400@427,267	31	5066.8	5059.6	5154.2	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	16	window	640x400@427,267	31	5250.1	5237.7	5307.9	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	4	32x32	32x32@643,405	31	36.6	36.5	36.9	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	8	32x32	32x32@643,405	31	38.4	38.3	39.6	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	1	render	16	32x32	32x32@643,405	31	47.5	47.4	47.9	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	rasterize	-	-	-	31	2460.9	2453.3	2508.2	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	4	whole	-	31	8142.3	7937.0	8590.4	10603.2
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	8	whole	-	31	8100.6	8057.5	8137.7	10561.5
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	16	whole	-	31	8134.7	8060.8	8555.5	10595.5
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	4	window	640x400@427,267	31	2728.8	2724.3	2776.6	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	8	window	640x400@427,267	31	2688.5	2684.4	2736.7	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	16	window	640x400@427,267	31	2819.2	2815.2	2848.8	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	4	32x32	32x32@643,405	31	44.3	42.5	51.8	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	8	32x32	32x32@643,405	31	44.3	44.1	51.0	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	2	render	16	32x32	32x32@643,405	31	52.6	50.4	57.1	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	rasterize	-	-	-	31	2481.6	2466.8	2550.7	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	4	whole	-	31	4185.9	4146.8	4216.4	6667.5
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	8	whole	-	31	4128.5	4078.1	5006.1	6610.1
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	16	whole	-	31	4256.5	4182.7	4846.8	6738.2
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	4	window	640x400@427,267	31	1459.3	1442.8	1487.7	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	8	window	640x400@427,267	31	1470.0	1441.7	1506.4	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	16	window	640x400@427,267	31	1556.2	1490.2	1704.8	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	4	32x32	32x32@643,405	31	61.4	57.4	67.6	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	8	32x32	32x32@643,405	31	60.4	53.2	104.4	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	4	render	16	32x32	32x32@643,405	31	59.1	54.0	74.4	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	rasterize	-	-	-	31	2503.2	2487.4	2571.6	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	4	whole	-	31	2305.1	2212.5	2751.2	4808.3
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	8	whole	-	31	2280.7	2189.5	2343.2	4783.9
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	16	whole	-	31	2341.6	2230.6	2600.1	4844.9
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	4	window	640x400@427,267	31	863.8	809.9	933.3	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	8	window	640x400@427,267	31	878.5	840.8	934.0	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	16	window	640x400@427,267	31	945.8	881.5	990.0	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	4	32x32	32x32@643,405	31	79.1	63.3	143.9	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	8	32x32	32x32@643,405	31	83.5	56.7	310.2	-
+multiapp Line rounded	1280x800	209	73749	simd	scalar	8	render	16	32x32	32x32@643,405	31	72.6	59.8	249.7	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	rasterize	-	-	-	31	2509.1	2502.1	2551.1	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	4	whole	-	31	10055.7	10048.6	10101.1	12564.8
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	8	whole	-	31	9960.8	9951.5	10020.7	12469.9
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	16	whole	-	31	10102.5	10092.8	10176.6	12611.5
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	4	window	640x400@427,267	31	3993.9	3984.7	4031.9	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	8	window	640x400@427,267	31	3968.0	3960.4	4039.4	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	16	window	640x400@427,267	31	4106.2	4094.2	4167.5	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	4	32x32	32x32@643,405	31	23.1	23.0	23.5	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	8	32x32	32x32@643,405	31	23.2	23.0	23.7	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	1	render	16	32x32	32x32@643,405	31	21.7	21.6	21.8	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	rasterize	-	-	-	31	2514.4	2507.1	2568.5	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	4	whole	-	31	5437.4	5427.8	5466.3	7951.8
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	8	whole	-	31	5372.2	5366.2	5498.3	7886.6
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	16	whole	-	31	5430.5	5424.5	5680.2	7944.9
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	4	window	640x400@427,267	31	2172.0	2167.0	2174.8	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	8	window	640x400@427,267	31	2137.4	2132.8	2144.1	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	16	window	640x400@427,267	31	2238.7	2234.7	2357.6	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	4	32x32	32x32@643,405	31	28.4	28.2	50.0	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	8	32x32	32x32@643,405	31	29.3	28.7	37.2	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	2	render	16	32x32	32x32@643,405	31	27.2	27.0	37.3	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	rasterize	-	-	-	31	2532.9	2517.3	2587.8	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	4	whole	-	31	2820.0	2794.5	2870.9	5353.0
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	8	whole	-	31	2787.3	2746.3	2908.2	5320.2
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	16	whole	-	31	2868.3	2767.3	2985.1	5401.2
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	4	window	640x400@427,267	31	1155.9	1144.6	1185.7	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	8	window	640x400@427,267	31	1168.3	1132.8	1203.0	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	16	window	640x400@427,267	31	1248.3	1201.3	1260.2	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	4	32x32	32x32@643,405	31	56.9	45.9	77.4	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	8	32x32	32x32@643,405	31	53.7	40.0	67.4	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	4	render	16	32x32	32x32@643,405	31	31.0	28.5	35.6	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	rasterize	-	-	-	31	2581.7	2528.4	3021.2	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	4	whole	-	31	1600.5	1546.8	1638.5	4182.2
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	8	whole	-	31	1612.7	1532.8	1668.1	4194.4
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	16	whole	-	31	1579.1	1545.0	1870.7	4160.7
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	4	window	640x400@427,267	31	705.1	644.0	823.7	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	8	window	640x400@427,267	31	709.0	677.2	789.2	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	16	window	640x400@427,267	31	780.5	697.5	1020.2	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	4	32x32	32x32@643,405	31	85.0	65.2	218.3	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	8	32x32	32x32@643,405	31	74.9	43.6	191.8	-
+multiapp Line rounded	1280x800	209	73749	simd	vector	8	render	16	32x32	32x32@643,405	31	30.2	28.9	35.7	-
+multiapp Line rounded	1280x800	209	73749	vello_cpu	-	1	frame	-	whole	-	31	3605.4	3599.9	3650.5	-
+multiapp Line rounded	1280x800	209	73749	vello_cpu	-	2	frame	-	whole	-	31	1974.2	1946.0	2039.5	-
+multiapp Line rounded	1280x800	209	73749	vello_cpu	-	4	frame	-	whole	-	31	1116.2	1086.9	1196.1	-
+multiapp Line rounded	1280x800	209	73749	vello_cpu	-	8	frame	-	whole	-	31	831.5	744.0	969.6	-
+multiapp Paragraph rounded	1280x800	194	78205	spinext_core	-	1	prepare	-	-	-	31	2504.4	2499.7	2556.7	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	rasterize	-	-	-	31	19389.7	19360.8	19484.4	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	4	whole	-	31	24973.0	24934.0	25039.6	44362.7
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	8	whole	-	31	24974.7	24938.2	25515.0	44364.3
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	16	whole	-	31	24969.0	24936.5	25621.2	44358.7
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	4	window	640x400@427,267	31	8006.5	7994.5	8308.0	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	8	window	640x400@427,267	31	8067.5	8055.0	8111.5	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	16	window	640x400@427,267	31	8398.7	8389.8	8462.5	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	4	32x32	32x32@643,405	31	42.0	41.8	49.4	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	8	32x32	32x32@643,405	31	50.5	50.2	53.0	-
+multiapp Paragraph rounded	1280x800	194	78205	cpu	-	1	render	16	32x32	32x32@643,405	31	69.2	69.0	105.9	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	rasterize	-	-	-	31	2807.1	2797.0	2844.6	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	4	whole	-	31	15204.2	15127.1	15829.3	18011.3
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	8	whole	-	31	15001.8	14966.0	15434.3	17808.9
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	16	whole	-	31	15152.3	15032.1	15287.8	17959.4
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	4	window	640x400@427,267	31	5096.5	5086.6	5150.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	8	window	640x400@427,267	31	5072.7	5064.0	5120.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	16	window	640x400@427,267	31	5269.5	5258.9	5312.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	4	32x32	32x32@643,405	31	36.0	35.9	36.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	8	32x32	32x32@643,405	31	37.8	37.7	40.9	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	1	render	16	32x32	32x32@643,405	31	47.0	46.9	47.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	rasterize	-	-	-	31	2699.7	2656.2	2758.9	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	4	whole	-	31	8140.5	8129.2	8463.8	10840.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	8	whole	-	31	8069.8	8051.9	8121.6	10769.5
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	16	whole	-	31	8141.9	8128.9	8165.2	10841.6
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	4	window	640x400@427,267	31	2734.7	2730.9	2788.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	8	window	640x400@427,267	31	2692.5	2685.4	2712.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	16	window	640x400@427,267	31	2822.2	2816.3	2884.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	4	32x32	32x32@643,405	31	43.2	42.0	52.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	8	32x32	32x32@643,405	31	44.2	43.1	53.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	2	render	16	32x32	32x32@643,405	31	51.6	49.7	60.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	rasterize	-	-	-	31	2970.0	2838.2	3169.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	4	whole	-	31	4175.7	4138.0	5194.4	7145.7
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	8	whole	-	31	4120.2	4093.4	4982.6	7090.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	16	whole	-	31	4202.1	4146.2	4809.6	7172.1
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	4	window	640x400@427,267	31	1457.0	1438.7	1493.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	8	window	640x400@427,267	31	1474.0	1437.0	1522.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	16	window	640x400@427,267	31	1544.4	1487.8	1582.1	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	4	32x32	32x32@643,405	31	54.6	48.2	62.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	8	32x32	32x32@643,405	31	53.9	49.9	64.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	4	render	16	32x32	32x32@643,405	31	58.3	51.8	62.9	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	rasterize	-	-	-	31	3194.8	3052.9	3560.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	4	whole	-	31	2279.5	2227.9	2734.3	5474.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	8	whole	-	31	2309.9	2180.8	2700.3	5504.6
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	16	whole	-	31	2334.3	2230.0	2612.0	5529.0
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	4	window	640x400@427,267	31	855.0	804.5	982.7	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	8	window	640x400@427,267	31	878.3	820.0	925.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	16	window	640x400@427,267	31	961.5	888.2	2471.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	4	32x32	32x32@643,405	31	79.4	68.7	128.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	8	32x32	32x32@643,405	31	75.0	51.7	201.1	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	scalar	8	render	16	32x32	32x32@643,405	31	76.2	64.8	238.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	rasterize	-	-	-	31	2880.1	2854.9	3209.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	4	whole	-	31	10043.2	10032.3	10080.3	12923.3
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	8	whole	-	31	9955.1	9945.0	10004.3	12835.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	16	whole	-	31	10094.1	10078.8	10153.8	12974.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	4	window	640x400@427,267	31	3997.5	3989.8	4021.7	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	8	window	640x400@427,267	31	3969.5	3963.6	3993.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	16	window	640x400@427,267	31	4116.7	4097.5	4373.7	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	4	32x32	32x32@643,405	31	22.5	22.4	23.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	8	32x32	32x32@643,405	31	22.8	22.6	23.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	1	render	16	32x32	32x32@643,405	31	21.2	21.1	21.3	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	rasterize	-	-	-	31	2748.2	2701.9	2971.7	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	4	whole	-	31	5433.1	5426.8	5702.7	8181.3
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	8	whole	-	31	5376.3	5365.1	5459.3	8124.5
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	16	whole	-	31	5432.3	5422.8	5671.8	8180.6
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	4	window	640x400@427,267	31	2175.6	2169.4	2217.3	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	8	window	640x400@427,267	31	2138.0	2132.5	2191.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	16	window	640x400@427,267	31	2240.0	2235.8	2252.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	4	32x32	32x32@643,405	31	28.2	27.9	36.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	8	32x32	32x32@643,405	31	28.6	28.2	35.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	2	render	16	32x32	32x32@643,405	31	26.9	26.5	33.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	rasterize	-	-	-	31	2993.8	2922.0	3183.8	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	4	whole	-	31	2817.5	2787.9	2851.5	5811.2
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	8	whole	-	31	2777.9	2741.9	2861.8	5771.7
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	16	whole	-	31	2905.0	2768.9	2947.2	5898.7
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	4	window	640x400@427,267	31	1156.5	1141.1	1205.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	8	window	640x400@427,267	31	1170.1	1128.0	1213.1	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	16	window	640x400@427,267	31	1249.9	1188.8	1285.1	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	4	32x32	32x32@643,405	31	55.4	46.0	75.6	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	8	32x32	32x32@643,405	31	51.4	40.5	63.4	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	4	render	16	32x32	32x32@643,405	31	31.5	28.3	36.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	rasterize	-	-	-	31	3193.2	3097.1	3467.6	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	4	whole	-	31	1595.5	1540.0	1674.3	4788.8
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	8	whole	-	31	1609.0	1555.6	2021.5	4802.3
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	16	whole	-	31	1577.4	1541.5	1863.9	4770.7
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	4	window	640x400@427,267	31	700.2	650.0	762.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	8	window	640x400@427,267	31	725.0	685.0	767.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	16	window	640x400@427,267	31	758.4	711.5	1130.5	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	4	32x32	32x32@643,405	31	77.2	66.0	107.0	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	8	32x32	32x32@643,405	31	63.4	44.0	201.2	-
+multiapp Paragraph rounded	1280x800	194	78205	simd	vector	8	render	16	32x32	32x32@643,405	31	31.3	28.5	35.8	-
+multiapp Paragraph rounded	1280x800	194	78205	vello_cpu	-	1	frame	-	whole	-	31	3639.6	3633.4	3673.8	-
+multiapp Paragraph rounded	1280x800	194	78205	vello_cpu	-	2	frame	-	whole	-	31	1994.7	1953.1	2024.7	-
+multiapp Paragraph rounded	1280x800	194	78205	vello_cpu	-	4	frame	-	whole	-	31	1119.5	1104.6	1161.4	-
+multiapp Paragraph rounded	1280x800	194	78205	vello_cpu	-	8	frame	-	whole	-	31	920.8	880.5	1134.2	-
+painting/fill/icc-color.svg	200x200	2	28	spinext_core	-	1	prepare	-	-	-	31	0.6	0.6	0.8	-
+painting/fill/icc-color.svg	200x200	2	28	cpu	-	1	rasterize	-	-	-	31	70.5	70.2	82.3	-
+painting/fill/icc-color.svg	200x200	2	28	cpu	-	1	render	4	whole	-	31	287.9	287.6	308.0	358.3
+painting/fill/icc-color.svg	200x200	2	28	cpu	-	1	render	8	whole	-	31	287.8	287.5	292.8	358.2
+painting/fill/icc-color.svg	200x200	2	28	cpu	-	1	render	16	whole	-	31	287.8	287.5	292.8	358.3
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	1	rasterize	-	-	-	31	24.7	24.5	25.2	-
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	1	render	4	whole	-	31	152.2	151.9	159.4	176.9
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	1	render	8	whole	-	31	143.2	143.1	143.8	168.0
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	1	render	16	whole	-	31	138.9	138.8	146.4	163.6
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	2	rasterize	-	-	-	31	27.4	26.7	28.2	-
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	2	render	4	whole	-	31	90.4	88.9	96.4	117.8
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	2	render	8	whole	-	31	83.8	83.1	89.2	111.1
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	2	render	16	whole	-	31	84.2	80.4	105.7	111.6
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	4	rasterize	-	-	-	31	28.1	26.3	35.5	-
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	4	render	4	whole	-	31	99.9	60.7	123.7	128.0
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	4	render	8	whole	-	31	81.6	56.9	110.1	109.7
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	4	render	16	whole	-	31	71.2	53.8	116.8	99.2
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	8	rasterize	-	-	-	31	28.7	27.3	36.2	-
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	8	render	4	whole	-	31	107.2	48.2	338.0	135.9
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	8	render	8	whole	-	31	93.7	46.6	358.8	122.4
+painting/fill/icc-color.svg	200x200	2	28	simd	scalar	8	render	16	whole	-	31	97.2	52.8	198.2	125.9
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	1	rasterize	-	-	-	31	25.9	25.6	27.5	-
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	1	render	4	whole	-	31	65.3	64.7	65.6	91.3
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	1	render	8	whole	-	31	55.6	55.5	56.5	81.5
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	1	render	16	whole	-	31	51.2	50.9	57.1	77.1
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	2	rasterize	-	-	-	31	28.0	27.0	41.7	-
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	2	render	4	whole	-	31	49.2	45.5	93.7	77.2
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	2	render	8	whole	-	31	38.6	37.9	43.1	66.6
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	2	render	16	whole	-	31	34.9	33.7	38.2	62.9
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	4	rasterize	-	-	-	31	29.3	28.2	31.4	-
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	4	render	4	whole	-	31	70.2	38.1	79.3	99.5
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	4	render	8	whole	-	31	62.8	35.5	76.2	92.2
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	4	render	16	whole	-	31	38.5	26.6	73.0	67.8
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	8	rasterize	-	-	-	31	29.3	28.0	34.5	-
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	8	render	4	whole	-	31	97.5	44.0	323.5	126.8
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	8	render	8	whole	-	31	79.1	29.5	296.8	108.4
+painting/fill/icc-color.svg	200x200	2	28	simd	vector	8	render	16	whole	-	31	70.5	28.4	285.9	99.8
+painting/fill/icc-color.svg	200x200	2	28	vello_cpu	-	1	frame	-	whole	-	31	18.8	18.7	18.9	-
+painting/fill/icc-color.svg	200x200	2	28	vello_cpu	-	2	frame	-	whole	-	31	30.3	25.8	51.9	-
+painting/fill/icc-color.svg	200x200	2	28	vello_cpu	-	4	frame	-	whole	-	31	77.5	39.7	104.9	-
+painting/fill/icc-color.svg	200x200	2	28	vello_cpu	-	8	frame	-	whole	-	31	149.5	101.7	297.0	-
+painting/fill/icc-color.svg	200x200	2	28	resvg	-	1	frame	-	whole	-	31	49.6	49.2	49.8	-
+painting/fill-opacity/nested.svg	200x200	3	52	spinext_core	-	1	prepare	-	-	-	31	1.1	1.0	3.9	-
+painting/fill-opacity/nested.svg	200x200	3	52	cpu	-	1	rasterize	-	-	-	31	112.5	112.1	122.8	-
+painting/fill-opacity/nested.svg	200x200	3	52	cpu	-	1	render	4	whole	-	31	354.2	354.0	388.5	466.7
+painting/fill-opacity/nested.svg	200x200	3	52	cpu	-	1	render	8	whole	-	31	354.2	353.9	359.0	466.7
+painting/fill-opacity/nested.svg	200x200	3	52	cpu	-	1	render	16	whole	-	31	354.1	354.0	374.2	466.6
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	1	rasterize	-	-	-	31	37.2	36.7	43.1	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	1	render	4	whole	-	31	180.6	180.2	181.2	217.8
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	1	render	8	whole	-	31	170.2	169.9	208.5	207.4
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	1	render	16	whole	-	31	165.0	164.8	165.5	202.2
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	2	rasterize	-	-	-	31	40.5	40.0	43.0	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	2	render	4	whole	-	31	106.1	105.1	112.2	146.6
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	2	render	8	whole	-	31	97.4	96.3	101.0	137.9
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	2	render	16	whole	-	31	95.5	95.0	110.5	136.0
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	4	rasterize	-	-	-	31	41.2	40.2	42.5	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	4	render	4	whole	-	31	103.6	69.0	127.4	144.9
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	4	render	8	whole	-	31	88.5	61.9	120.7	129.7
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	4	render	16	whole	-	31	82.4	60.3	114.2	123.6
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	8	rasterize	-	-	-	31	41.5	40.2	48.8	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	8	render	4	whole	-	31	107.8	51.1	308.0	149.4
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	8	render	8	whole	-	31	91.7	47.9	350.7	133.2
+painting/fill-opacity/nested.svg	200x200	3	52	simd	scalar	8	render	16	whole	-	31	104.8	57.6	289.5	146.3
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	1	rasterize	-	-	-	31	38.4	38.2	39.4	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	1	render	4	whole	-	31	85.2	85.0	85.7	123.7
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	1	render	8	whole	-	31	75.2	75.0	75.6	113.6
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	1	render	16	whole	-	31	70.3	70.2	70.5	108.7
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	2	rasterize	-	-	-	31	42.2	41.9	43.2	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	2	render	4	whole	-	31	60.0	56.8	92.4	102.2
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	2	render	8	whole	-	31	48.9	47.9	56.8	91.1
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	2	render	16	whole	-	31	45.6	45.0	47.3	87.8
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	4	rasterize	-	-	-	31	42.7	42.1	44.0	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	4	render	4	whole	-	31	74.5	45.5	87.2	117.2
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	4	render	8	whole	-	31	70.0	38.0	82.2	112.8
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	4	render	16	whole	-	31	69.7	33.8	79.9	112.4
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	8	rasterize	-	-	-	31	42.4	39.6	49.8	-
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	8	render	4	whole	-	31	100.0	48.4	304.0	142.4
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	8	render	8	whole	-	31	83.9	34.3	290.0	126.3
+painting/fill-opacity/nested.svg	200x200	3	52	simd	vector	8	render	16	whole	-	31	70.8	27.4	273.1	113.1
+painting/fill-opacity/nested.svg	200x200	3	52	vello_cpu	-	1	frame	-	whole	-	31	27.0	27.0	27.2	-
+painting/fill-opacity/nested.svg	200x200	3	52	vello_cpu	-	2	frame	-	whole	-	31	38.5	28.5	68.2	-
+painting/fill-opacity/nested.svg	200x200	3	52	vello_cpu	-	4	frame	-	whole	-	31	74.8	45.5	97.5	-
+painting/fill-opacity/nested.svg	200x200	3	52	vello_cpu	-	8	frame	-	whole	-	31	144.9	99.1	359.6	-
+painting/fill-opacity/nested.svg	200x200	3	52	resvg	-	1	frame	-	whole	-	31	122.0	121.4	124.5	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	spinext_core	-	1	prepare	-	-	-	31	4.0	4.0	4.1	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	cpu	-	1	rasterize	-	-	-	31	121.4	120.8	128.2	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	cpu	-	1	render	4	whole	-	31	147.8	147.5	155.6	269.2
+painting/stroke-dasharray/even-count.svg	200x200	2	115	cpu	-	1	render	8	whole	-	31	147.6	147.4	147.7	269.0
+painting/stroke-dasharray/even-count.svg	200x200	2	115	cpu	-	1	render	16	whole	-	31	147.9	147.6	186.9	269.3
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	1	rasterize	-	-	-	31	35.4	35.0	36.2	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	1	render	4	whole	-	31	71.7	71.5	72.3	107.1
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	1	render	8	whole	-	31	63.0	62.8	68.0	98.4
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	1	render	16	whole	-	31	58.4	58.3	58.6	93.8
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	2	rasterize	-	-	-	31	39.1	38.1	42.0	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	2	render	4	whole	-	31	54.0	49.2	59.0	93.2
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	2	render	8	whole	-	31	43.9	43.2	47.3	83.0
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	2	render	16	whole	-	31	39.2	38.6	42.3	78.4
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	4	rasterize	-	-	-	31	40.1	38.8	42.0	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	4	render	4	whole	-	31	72.7	39.9	104.0	112.8
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	4	render	8	whole	-	31	68.5	35.8	80.4	108.6
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	4	render	16	whole	-	31	57.1	32.2	85.6	97.2
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	8	rasterize	-	-	-	31	41.0	38.5	56.8	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	8	render	4	whole	-	31	92.2	50.9	286.5	133.2
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	8	render	8	whole	-	31	88.7	50.3	307.0	129.7
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	scalar	8	render	16	whole	-	31	82.0	31.8	292.6	122.9
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	1	rasterize	-	-	-	31	37.2	36.6	38.6	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	1	render	4	whole	-	31	63.7	63.6	64.4	100.9
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	1	render	8	whole	-	31	54.7	54.6	55.2	91.9
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	1	render	16	whole	-	31	50.3	50.2	50.4	87.5
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	2	rasterize	-	-	-	31	40.7	40.3	42.0	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	2	render	4	whole	-	31	46.6	44.8	55.8	87.3
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	2	render	8	whole	-	31	38.6	37.8	41.0	79.3
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	2	render	16	whole	-	31	35.0	33.8	48.4	75.7
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	4	rasterize	-	-	-	31	41.5	40.2	42.4	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	4	render	4	whole	-	31	68.7	35.4	78.3	110.2
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	4	render	8	whole	-	31	63.1	30.0	78.2	104.6
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	4	render	16	whole	-	31	61.4	27.6	71.7	102.9
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	8	rasterize	-	-	-	31	42.3	40.6	47.4	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	8	render	4	whole	-	31	108.8	31.5	725.9	151.1
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	8	render	8	whole	-	31	79.5	25.9	309.0	121.9
+painting/stroke-dasharray/even-count.svg	200x200	2	115	simd	vector	8	render	16	whole	-	31	69.8	22.5	287.7	112.1
+painting/stroke-dasharray/even-count.svg	200x200	2	115	vello_cpu	-	1	frame	-	whole	-	31	22.0	21.9	22.6	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	vello_cpu	-	2	frame	-	whole	-	31	35.5	26.8	87.4	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	vello_cpu	-	4	frame	-	whole	-	31	73.7	40.6	103.2	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	vello_cpu	-	8	frame	-	whole	-	31	151.2	101.9	249.3	-
+painting/stroke-dasharray/even-count.svg	200x200	2	115	resvg	-	1	frame	-	whole	-	31	87.6	87.0	90.8	-
+painting/opacity/group-opacity.svg	200x200	4	204	spinext_core	-	1	prepare	-	-	-	31	4.5	4.4	4.5	-
+painting/opacity/group-opacity.svg	200x200	4	204	cpu	-	1	rasterize	-	-	-	31	132.1	131.5	144.2	-
+painting/opacity/group-opacity.svg	200x200	4	204	cpu	-	1	render	4	whole	-	31	393.7	393.4	433.2	525.8
+painting/opacity/group-opacity.svg	200x200	4	204	cpu	-	1	render	8	whole	-	31	393.4	393.2	431.4	525.5
+painting/opacity/group-opacity.svg	200x200	4	204	cpu	-	1	render	16	whole	-	31	393.2	393.0	401.4	525.3
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	1	rasterize	-	-	-	31	46.7	46.5	54.0	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	1	render	4	whole	-	31	155.6	155.4	162.5	202.3
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	1	render	8	whole	-	31	145.8	145.6	151.0	192.5
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	1	render	16	whole	-	31	140.9	140.7	141.4	187.6
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	2	rasterize	-	-	-	31	51.2	50.5	53.1	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	2	render	4	whole	-	31	112.1	108.5	141.9	163.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	2	render	8	whole	-	31	97.0	95.6	109.8	148.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	2	render	16	whole	-	31	94.1	91.0	105.8	145.3
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	4	rasterize	-	-	-	31	51.5	50.1	53.5	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	4	render	4	whole	-	31	101.4	67.2	125.8	152.9
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	4	render	8	whole	-	31	91.9	59.3	107.4	143.3
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	4	render	16	whole	-	31	77.0	60.8	104.8	128.5
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	8	rasterize	-	-	-	31	52.4	50.7	60.4	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	8	render	4	whole	-	31	109.8	54.7	316.0	162.1
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	8	render	8	whole	-	31	101.8	47.8	334.2	154.1
+painting/opacity/group-opacity.svg	200x200	4	204	simd	scalar	8	render	16	whole	-	31	101.8	59.8	292.2	154.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	1	rasterize	-	-	-	31	48.8	48.5	50.0	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	1	render	4	whole	-	31	83.5	83.1	84.0	132.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	1	render	8	whole	-	31	72.9	72.8	73.5	121.7
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	1	render	16	whole	-	31	68.0	67.9	69.5	116.7
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	2	rasterize	-	-	-	31	53.5	52.6	54.1	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	2	render	4	whole	-	31	70.2	59.6	106.3	123.7
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	2	render	8	whole	-	31	52.0	50.0	74.5	105.5
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	2	render	16	whole	-	31	44.6	44.1	49.5	98.1
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	4	rasterize	-	-	-	31	54.0	52.9	55.9	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	4	render	4	whole	-	31	78.2	55.4	92.4	132.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	4	render	8	whole	-	31	70.2	39.5	84.8	124.2
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	4	render	16	whole	-	31	53.4	33.8	104.4	107.4
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	8	rasterize	-	-	-	31	54.8	52.4	72.8	-
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	8	render	4	whole	-	31	103.2	43.1	336.6	158.0
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	8	render	8	whole	-	31	79.6	35.6	296.9	134.5
+painting/opacity/group-opacity.svg	200x200	4	204	simd	vector	8	render	16	whole	-	31	69.3	34.9	298.9	124.1
+painting/opacity/group-opacity.svg	200x200	4	204	vello_cpu	-	1	frame	-	whole	-	31	33.6	33.5	39.3	-
+painting/opacity/group-opacity.svg	200x200	4	204	vello_cpu	-	2	frame	-	whole	-	31	44.8	41.5	59.5	-
+painting/opacity/group-opacity.svg	200x200	4	204	vello_cpu	-	4	frame	-	whole	-	31	80.5	48.5	164.3	-
+painting/opacity/group-opacity.svg	200x200	4	204	vello_cpu	-	8	frame	-	whole	-	31	153.4	91.3	267.0	-
+painting/opacity/group-opacity.svg	200x200	4	204	resvg	-	1	frame	-	whole	-	31	253.2	252.4	258.2	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	spinext_core	-	1	prepare	-	-	-	31	12.0	11.8	12.0	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	cpu	-	1	rasterize	-	-	-	31	204.6	204.1	210.5	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	cpu	-	1	render	4	whole	-	31	199.9	199.7	204.9	404.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	cpu	-	1	render	8	whole	-	31	199.9	199.8	205.0	404.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	cpu	-	1	render	16	whole	-	31	199.9	199.8	202.7	404.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	1	rasterize	-	-	-	31	58.1	57.9	63.2	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	1	render	4	whole	-	31	154.5	154.2	154.9	212.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	1	render	8	whole	-	31	141.4	141.2	177.9	199.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	1	render	16	whole	-	31	137.9	133.2	142.9	196.0
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	2	rasterize	-	-	-	31	64.0	62.7	64.6	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	2	render	4	whole	-	31	107.3	103.7	125.7	171.2
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	2	render	8	whole	-	31	98.2	87.6	121.0	162.2
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	2	render	16	whole	-	31	81.1	78.4	105.1	145.0
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	4	rasterize	-	-	-	31	63.5	61.5	72.2	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	4	render	4	whole	-	31	94.1	62.9	109.1	157.7
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	4	render	8	whole	-	31	91.4	52.9	102.8	154.9
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	4	render	16	whole	-	31	67.7	51.1	102.4	131.2
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	8	rasterize	-	-	-	31	63.8	62.4	68.1	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	8	render	4	whole	-	31	103.4	76.6	194.4	167.2
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	8	render	8	whole	-	31	98.0	46.9	307.3	161.8
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	scalar	8	render	16	whole	-	31	96.5	46.7	300.0	160.3
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	1	rasterize	-	-	-	31	60.3	60.1	61.9	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	1	render	4	whole	-	31	118.5	118.2	119.2	178.8
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	1	render	8	whole	-	31	105.8	105.7	111.7	166.2
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	1	render	16	whole	-	31	99.3	99.0	137.6	159.7
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	2	rasterize	-	-	-	31	65.5	64.7	66.5	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	2	render	4	whole	-	31	89.6	86.8	100.8	155.1
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	2	render	8	whole	-	31	76.8	74.2	123.4	142.3
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	2	render	16	whole	-	31	70.9	68.8	72.6	136.4
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	4	rasterize	-	-	-	31	65.1	64.0	66.6	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	4	render	4	whole	-	31	85.7	63.4	101.2	150.8
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	4	render	8	whole	-	31	83.5	48.3	92.1	148.6
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	4	render	16	whole	-	31	76.6	40.8	100.4	141.7
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	8	rasterize	-	-	-	31	66.2	63.9	72.9	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	8	render	4	whole	-	31	112.7	50.4	305.0	178.9
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	8	render	8	whole	-	31	94.3	62.8	333.6	160.5
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	simd	vector	8	render	16	whole	-	31	75.4	46.5	327.8	141.6
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	vello_cpu	-	1	frame	-	whole	-	31	32.0	31.9	32.5	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	vello_cpu	-	2	frame	-	whole	-	31	44.4	41.5	66.8	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	vello_cpu	-	4	frame	-	whole	-	31	74.2	53.7	118.3	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	vello_cpu	-	8	frame	-	whole	-	31	153.0	90.1	202.6	-
+painting/stroke/control-points-clamping-1.svg	200x200	7	473	resvg	-	1	frame	-	whole	-	31	119.5	118.6	125.7	-

@@ -32,6 +32,9 @@ shapeland-render = { path = "crates/render", version = "0.0.1" }
 # follow-up and research/renderer-damage-findings.md.
 vello_hybrid = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
 vello_common = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
+# Spinext timing baseline (design/003, S3): the CPU renderer from the same
+# Vello revision, without text and PNG support, with its worker threads.
+vello_cpu = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
 
 # Must track the wgpu version vello_hybrid builds against.
 wgpu = "29.0.3"

@@ -19,6 +19,15 @@ rayon.workspace = true
 # dependency, so the two stay independent implementations of the spec.
 spinext-cpu.workspace = true
 spinext-testkit.workspace = true
+# Baselines for the timing example only.
+vello_cpu.workspace = true
+resvg.workspace = true
 
 [lints]
 workspace = true
+
+# Named apart from spinext-cpu's `timing` example: two examples of one name
+# in a workspace write the same file under target/.
+[[example]]
+name = "simd-timing"
+path = "examples/timing.rs"
