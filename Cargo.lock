@@ -2364,6 +2364,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "spinext-simd"
+version = "0.0.1"
+dependencies = [
+ "spinext-core",
+ "spinext-cpu",
+ "spinext-testkit",
+]
+
+[[package]]
 name = "spinext-testkit"
 version = "0.0.1"
 dependencies = [

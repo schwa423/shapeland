@@ -1,0 +1,23 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-simd"
+description = "Spinext's multithreaded, vectorized CPU renderer, byte-identical to spinext-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+spinext-core.workspace = true
+
+[dev-dependencies]
+# The reference the tests compare against byte for byte; never a normal
+# dependency, so the two stay independent implementations of the spec.
+spinext-cpu.workspace = true
+spinext-testkit.workspace = true
+
+[lints]
+workspace = true

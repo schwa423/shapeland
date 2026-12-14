@@ -55,6 +55,9 @@ kurbo = "0.13"
 
 # Spinext conformance suite (design/003): shared types and fixture files.
 spinext-core = { path = "spinext/crates/spinext-core", version = "0.0.1" }
+# The reference renderer, a dev-dependency of the implementations compared
+# against it.
+spinext-cpu = { path = "spinext/crates/spinext-cpu" }
 # Test oracles and the conformance suite: a dev-dependency only, never
 # published, so it carries no version.
 spinext-testkit = { path = "spinext/crates/spinext-testkit" }
