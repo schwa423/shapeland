@@ -32,11 +32,13 @@ stack".
   Do not check anything out or modify it. Record the commit you read.
 - **Forma**: the copy in this repository, `third_party/fuchsia/forma/`
   and `third_party/fuchsia/surpass/` (its README names the revision).
-- **Vello**: the versions this workspace already depends on, in
-  Cargo's registry under `~/.cargo/registry/src/` (`vello`,
-  `vello_cpu`, `vello_common`, `vello_encoding`, `vello_shaders`
-  if present). Say which versions you read. No downloads; if a crate
-  is not there, say so and leave it out.
+- **Vello**: the git checkout this workspace already depends on,
+  under `~/.cargo/git/checkouts/vello-348d5f1672e79ca5/` (one
+  directory per revision; `Cargo.lock` names the one in use): the
+  sparse-strip renderers (`vello_cpu`, `vello_hybrid`,
+  `vello_common`) and the GPU compute renderer (`vello`,
+  `vello_encoding`, `vello_shaders`). Say which revision you read. No
+  downloads.
 
 ## Write
 
