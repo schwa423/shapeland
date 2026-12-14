@@ -241,8 +241,18 @@ section.
   painter's order; whether the difference is visible ties this to
   OQ-28. To establish first: what Spinel, Forma and Vello do
   (`research/compositing-order.md`), and from S4's report how many
-  keys lie beneath opaque content in the test scenes. Status:
-  **Open** — to revisit with OQ-28 after S4 (Josh, 2026-12-14).
+  keys lie beneath opaque content in the test scenes. Findings
+  ([research/compositing-order.md](../research/compositing-order.md)):
+  Spinel does composite front to back, in fp16 or fp32 with one
+  rounding to 8 bits at the end, but its opacity test only skips later
+  layers' raster scatter in a tile and was off in svg2spinel; Forma
+  and Vello's sparse-strip renderers cull beneath opaque content
+  exactly; front-to-back accumulation at 8 bits differs from SPEC on
+  about half the pixels of translucent stacks, so the order is worth
+  choosing only if OQ-28 widens the intermediates. The note recommends
+  the exact per-tile form of R41 after S4 if the count justifies it.
+  Status: **Open** — to revisit with OQ-28 after S4 (Josh,
+  2026-12-14).
 
 ## Future directions
 
