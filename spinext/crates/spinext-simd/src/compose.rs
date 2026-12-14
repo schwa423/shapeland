@@ -19,7 +19,7 @@ use std::ops::Range;
 use rayon::prelude::*;
 use spinext_core::{Frame, Instance, RasterId, Rect, Target, TileSize, grow_damage};
 
-use crate::kernels::{Kernels, scale, source_color, source_over};
+use crate::kernels::Kernels;
 use crate::raster::Raster;
 
 /// A surface rectangle [x0, x1) × [y0, y1), nonempty, inside the surface.
@@ -313,15 +313,6 @@ enum Factor {
     PerPixel(Vec<u8>),
 }
 
-impl Factor {
-    fn at(&self, p: usize) -> u8 {
-        match self {
-            Factor::Uniform(f) => *f,
-            Factor::PerPixel(f) => f[p],
-        }
-    }
-}
-
 /// A level of R40's stack that holds a buffer: the root's, or that of a
 /// group isolated at some pixel of the region.
 struct Level {
@@ -351,6 +342,7 @@ struct Scratch {
     levels: Vec<Level>,
     open: Vec<(u32, Open)>,
     cov: Vec<u8>,
+    receivers: Receivers,
 }
 
 impl Scratch {
@@ -372,13 +364,112 @@ fn uniform_base(levels: &[Level]) -> usize {
         .expect("the root level is uniform")
 }
 
-/// The level that receives what is composited at pixel `p` (R40): the
-/// innermost level above `base` whose group is isolated at `p`, or `base`.
-fn receiving_level(levels: &[Level], base: usize, p: usize) -> usize {
-    (base + 1..levels.len())
-        .rev()
-        .find(|&l| levels[l].factor.as_ref().is_some_and(|f| f.at(p) < 255))
-        .unwrap_or(base)
+/// [`Run::level`] of a run whose pixels nothing needs: some open group
+/// above the base has f_g = 0 there. What is composited at such a pixel
+/// ends, through the closes of R40 step 4, in the buffer of the innermost
+/// such group or of a group inside it, and that group's close scales it by
+/// 0, so skipping it leaves the same bytes (R40, last sentence).
+const SKIP: u8 = u8::MAX;
+
+/// A run [x0, x1) of columns of one row of the region, relative to the
+/// region's left edge, whose pixels share a receiving level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    x0: u32,
+    x1: u32,
+    /// The index of the level that receives at these pixels, or [`SKIP`].
+    level: u8,
+}
+
+/// Which level receives what is composited at each pixel of the region
+/// (R40 steps 2b and 2c), for a stack whose levels above the base (the
+/// innermost level with a uniform factor, or the root's) all have
+/// per-pixel factors: the innermost of them whose group is isolated at
+/// the pixel, or the base where none is. Kept as runs per row, so that
+/// each run is composited with one call of a row kernel.
+#[derive(Default)]
+struct Receivers {
+    /// True when `runs` describes the current stack of levels. Pushing or
+    /// popping a level clears it.
+    valid: bool,
+    /// Row r's runs are `runs[rows[r]..rows[r + 1]]`, in ascending x0,
+    /// covering the row.
+    rows: Vec<usize>,
+    runs: Vec<Run>,
+    /// One row's receiving levels, pixel by pixel, while the runs are
+    /// built.
+    row: Vec<u8>,
+}
+
+impl Receivers {
+    /// Builds the runs of the stack `levels` over a region of `w` × `h`
+    /// pixels, `base` being [`uniform_base`] of `levels`.
+    fn build(&mut self, levels: &[Level], base: usize, w: usize, h: usize) {
+        self.rows.clear();
+        self.runs.clear();
+        self.row.clear();
+        self.row.resize(w, 0);
+        for r in 0..h {
+            self.rows.push(self.runs.len());
+            let at = r * w;
+            self.row.fill(base as u8);
+            // Outermost first, so an inner isolated group overwrites an
+            // outer one, while a factor of 0 at any of them is final.
+            for (l, level) in levels.iter().enumerate().skip(base + 1) {
+                let Some(Factor::PerPixel(f)) = &level.factor else {
+                    unreachable!("levels above the base have per-pixel factors");
+                };
+                let l = l as u8;
+                // Written as selects without early exits, so that the
+                // compiler can vectorize the loop.
+                for (recv, &f) in self.row.iter_mut().zip(&f[at..at + w]) {
+                    *recv = if *recv == SKIP || f == 0 {
+                        SKIP
+                    } else if f == 255 {
+                        *recv
+                    } else {
+                        l
+                    };
+                }
+            }
+            let row = &self.row[..];
+            let mut x0 = 0;
+            while x0 < w {
+                let v = row[x0];
+                let mut x = x0 + 1;
+                // Whole blocks of the run first: comparing a block at a
+                // time is quicker than a pixel at a time over long runs.
+                while x + 16 <= w && row[x..x + 16].iter().all(|&b| b == v) {
+                    x += 16;
+                }
+                while x < w && row[x] == v {
+                    x += 1;
+                }
+                self.runs.push(Run {
+                    x0: x0 as u32,
+                    x1: x as u32,
+                    level: v,
+                });
+                x0 = x;
+            }
+        }
+        self.rows.push(self.runs.len());
+        self.valid = true;
+    }
+
+    /// The runs of row `r` that meet columns [q0, q1), each cut to them.
+    fn spans(&self, r: usize, q0: u32, q1: u32) -> impl Iterator<Item = Run> + '_ {
+        let runs = &self.runs[self.rows[r]..self.rows[r + 1]];
+        let first = runs.partition_point(|run| run.x1 <= q0);
+        runs[first..]
+            .iter()
+            .take_while(move |run| run.x0 < q1)
+            .map(move |run| Run {
+                x0: run.x0.max(q0),
+                x1: run.x1.min(q1),
+                level: run.level,
+            })
+    }
 }
 
 /// R40 over the pixels of one region, for the instances `list` (those
@@ -391,6 +482,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
     let n = geom.w * geom.h;
     // R40 step 1: the stack holds the background colour.
     let root = s.buffer(n, tables.frame.background.to_bytes());
+    s.receivers.valid = false;
     s.levels.push(Level {
         buf: root,
         factor: None,
@@ -408,7 +500,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
             }
             s.open.pop();
             if kind == Open::Level {
-                close_group(tables.kernels, s);
+                close_group(tables.kernels, geom, s);
             }
         }
         // R40 step 2b: open the rest of C_k.
@@ -438,7 +530,7 @@ fn render_region(tables: &Tables, geom: Region, list: &[u32], s: &mut Scratch) -
     // R40 step 3: close every open group, innermost first.
     while let Some((_, kind)) = s.open.pop() {
         if kind == Open::Level {
-            close_group(tables.kernels, s);
+            close_group(tables.kernels, geom, s);
         }
     }
     let root = s.levels.pop().expect("the stack holds the background");
@@ -500,6 +592,7 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
         }
     };
     let buf = s.buffer(geom.w * geom.h, [0; 4]);
+    s.receivers.valid = false;
     s.levels.push(Level {
         buf,
         factor: Some(factor),
@@ -510,8 +603,9 @@ fn open_group(tables: &Tables, g: u32, geom: Region, s: &mut Scratch) -> Open {
 /// R40 step 4: pops the top level and, where its group is isolated,
 /// composites its colour scaled by f_g onto the level that receives at
 /// that pixel.
-fn close_group(kernels: Kernels, s: &mut Scratch) {
+fn close_group(kernels: Kernels, geom: Region, s: &mut Scratch) {
     let Level { buf: t, factor } = s.levels.pop().expect("an open group has a level");
+    s.receivers.valid = false;
     let factor = factor.expect("a group's level has a factor");
     let base = uniform_base(&s.levels);
     if base + 1 == s.levels.len() {
@@ -521,12 +615,19 @@ fn close_group(kernels: Kernels, s: &mut Scratch) {
             Factor::PerPixel(f) => kernels.close_row(dst, &t, f),
         }
     } else {
-        for (p, &tp) in t.iter().enumerate() {
-            let f = factor.at(p);
-            if f != 0 && f != 255 {
-                let l = receiving_level(&s.levels, base, p);
-                let dst = &mut s.levels[l].buf[p];
-                *dst = source_over(scale(tp, f), *dst);
+        s.receivers.build(&s.levels, base, geom.w, geom.h);
+        for r in 0..geom.h {
+            let at = r * geom.w;
+            for run in s.receivers.spans(r, 0, geom.w as u32) {
+                if run.level == SKIP {
+                    continue;
+                }
+                let span = at + run.x0 as usize..at + run.x1 as usize;
+                let dst = &mut s.levels[usize::from(run.level)].buf[span.clone()];
+                match &factor {
+                    Factor::Uniform(f) => kernels.close_row_uniform(dst, &t[span], *f),
+                    Factor::PerPixel(f) => kernels.close_row(dst, &t[span.clone()], &f[span]),
+                }
             }
         }
     }
@@ -558,6 +659,9 @@ fn composite_instance(
     let len = (xe - xs) as usize;
     let base = uniform_base(&s.levels);
     let uniform = base + 1 == s.levels.len();
+    if !uniform && !s.receivers.valid {
+        s.receivers.build(&s.levels, base, geom.w, geom.h);
+    }
     for y in ys..ye {
         s.cov.resize(s.cov.len().max(len), 0);
         let cov = &mut s.cov[..len];
@@ -572,18 +676,27 @@ fn composite_instance(
                 color,
             );
         } else {
-            for (q, &c) in cov.iter().enumerate() {
-                if c == 0 {
+            let r = (y - geom.y0) as usize;
+            let q0 = (xs - geom.x0) as u32;
+            let at = r * geom.w;
+            for run in s.receivers.spans(r, q0, q0 + len as u32) {
+                if run.level == SKIP {
                     continue;
                 }
-                let p = row + q;
-                let l = receiving_level(&s.levels, base, p);
-                let dst = &mut s.levels[l].buf[p];
-                *dst = source_over(source_color(c, k.opacity, color), *dst);
+                kernels.blend_row(
+                    &mut s.levels[usize::from(run.level)].buf
+                        [at + run.x0 as usize..at + run.x1 as usize],
+                    &cov[(run.x0 - q0) as usize..(run.x1 - q0) as usize],
+                    k.opacity,
+                    color,
+                );
             }
         }
     }
 }
+
+#[cfg(test)]
+mod clip_tests;
 
 #[cfg(test)]
 mod tests {

@@ -190,7 +190,8 @@ was given. Closing the group (`close_row`), the clip's factor row
 (`group_factor_row`) and coverage lookup are still vector or shared. The
 window contents are most of each window's pixels, so most compositing in
 these scenes takes the scalar path. This is a speed observation, not a
-fault: the bytes equal `cpu`'s.
+fault: the bytes equal `cpu`'s. Step s3-5 changed this path; see
+"Partly clipped groups after s3-5".
 
 ## What partial damage costs
 
@@ -316,6 +317,105 @@ stable Rust 1.100 only with its default `gpu` feature (without it the
 crate fails to compile: its prelude imports the `gpu` module), and that
 feature's wgpu 0.14 cannot be resolved in this workspace together with
 the workspace's wgpu 29 (conflicting `js-sys` requirements).
+
+## Partly clipped groups after s3-5
+
+What changed (`spinext-simd/src/compose.rs`): when levels with a
+per-pixel factor are open above the innermost level with a uniform
+factor (the *base*, possibly the root's), `simd` now records, for each
+row of the region, runs of consecutive pixels that share a receiving
+level: the innermost of those levels whose group is isolated at the
+pixel, or the base where none is. A run is marked to be skipped where
+any of those groups has factor 0, since whatever is composited there is
+scaled by 0 when that group closes (R40). The runs are built when an
+instance first needs them after a group opens or closes. Each instance's
+row span is then composited run by run with `blend_row`, and a group's
+close onto such a stack run by run with `close_row` or
+`close_row_uniform`, in place of the per-pixel loop. No nesting falls
+back to the per-pixel loop. The bytes are unchanged: the tests compare
+them with `cpu`'s, and the timing program asserts it before timing.
+
+Runs 4 and 5 were made with this change uncommitted on commit 9ab5273
+(`spinext/reports/s3-data/timing-run4.tsv` and `timing-run5.tsv`), on
+the same machine and build settings as runs 1 to 3, each started when
+the 1-minute load average was under 3: run 4 started at 2.81 and ended
+at 2.01, run 5 started at 2.01 and ended at 3.17. Render, T16, median. The last column is run 4's median over
+run 1's.
+
+Rounded windows:
+
+| scene | damage | threads | kernels | run 1 | run 4 | run 5 | run 4 / run 1 |
+|---|---|---|---|---|---|---|---|
+| multiapp Glyph rounded | whole | 1 | vector | 10.42 ms | 4.86 ms | 4.85 ms | 0.47 |
+| multiapp Glyph rounded | whole | 1 | scalar | 15.43 ms | 15.05 ms | 15.01 ms | 0.97 |
+| multiapp Glyph rounded | whole | 8 | vector | 1.78 ms | 959 µs | 950 µs | 0.54 |
+| multiapp Glyph rounded | whole | 8 | scalar | 2.50 ms | 2.45 ms | 2.45 ms | 0.98 |
+| multiapp Glyph rounded | window | 1 | vector | 4.30 ms | 1.81 ms | 1.81 ms | 0.42 |
+| multiapp Glyph rounded | window | 1 | scalar | 5.46 ms | 5.19 ms | 5.18 ms | 0.95 |
+| multiapp Glyph rounded | window | 8 | vector | 915 µs | 530 µs | 523 µs | 0.58 |
+| multiapp Glyph rounded | window | 8 | scalar | 1.11 ms | 1.08 ms | 1.07 ms | 0.97 |
+| multiapp Line rounded | whole | 1 | vector | 10.10 ms | 4.35 ms | 4.35 ms | 0.43 |
+| multiapp Line rounded | whole | 1 | scalar | 15.03 ms | 14.33 ms | 14.42 ms | 0.95 |
+| multiapp Line rounded | whole | 8 | vector | 1.58 ms | 765 µs | 748 µs | 0.49 |
+| multiapp Line rounded | whole | 8 | scalar | 2.28 ms | 2.22 ms | 2.18 ms | 0.97 |
+| multiapp Line rounded | window | 1 | vector | 4.10 ms | 1.54 ms | 1.54 ms | 0.38 |
+| multiapp Line rounded | window | 1 | scalar | 5.25 ms | 4.86 ms | 4.85 ms | 0.93 |
+| multiapp Line rounded | window | 8 | vector | 769 µs | 370 µs | 357 µs | 0.48 |
+| multiapp Line rounded | window | 8 | scalar | 960 µs | 883 µs | 943 µs | 0.92 |
+| multiapp Paragraph rounded | whole | 1 | vector | 10.08 ms | 4.34 ms | 4.34 ms | 0.43 |
+| multiapp Paragraph rounded | whole | 1 | scalar | 15.06 ms | 14.34 ms | 14.43 ms | 0.95 |
+| multiapp Paragraph rounded | whole | 8 | vector | 1.58 ms | 791 µs | 764 µs | 0.50 |
+| multiapp Paragraph rounded | whole | 8 | scalar | 2.30 ms | 2.23 ms | 2.22 ms | 0.97 |
+| multiapp Paragraph rounded | window | 1 | vector | 4.10 ms | 1.55 ms | 1.55 ms | 0.38 |
+| multiapp Paragraph rounded | window | 1 | scalar | 5.25 ms | 4.88 ms | 4.87 ms | 0.93 |
+| multiapp Paragraph rounded | window | 8 | vector | 780 µs | 364 µs | 369 µs | 0.47 |
+| multiapp Paragraph rounded | window | 8 | scalar | 951 µs | 890 µs | 903 µs | 0.94 |
+
+Without window clips, for comparison; this path was not changed:
+
+| scene | damage | threads | kernels | run 1 | run 4 | run 5 | run 4 / run 1 |
+|---|---|---|---|---|---|---|---|
+| multiapp Glyph | whole | 1 | vector | 2.68 ms | 2.69 ms | 2.69 ms | 1.00 |
+| multiapp Glyph | whole | 1 | scalar | 12.63 ms | 12.62 ms | 12.67 ms | 1.00 |
+| multiapp Glyph | whole | 8 | vector | 639 µs | 638 µs | 648 µs | 1.00 |
+| multiapp Glyph | whole | 8 | scalar | 2.10 ms | 2.11 ms | 2.11 ms | 1.01 |
+| multiapp Glyph | window | 1 | vector | 1.08 ms | 1.10 ms | 1.09 ms | 1.02 |
+| multiapp Glyph | window | 1 | scalar | 4.36 ms | 4.36 ms | 4.36 ms | 1.00 |
+| multiapp Glyph | window | 8 | vector | 407 µs | 402 µs | 401 µs | 0.99 |
+| multiapp Glyph | window | 8 | scalar | 938 µs | 945 µs | 941 µs | 1.01 |
+| multiapp Line | whole | 1 | vector | 2.24 ms | 2.23 ms | 2.23 ms | 1.00 |
+| multiapp Line | whole | 1 | scalar | 12.40 ms | 12.22 ms | 12.14 ms | 0.99 |
+| multiapp Line | whole | 8 | vector | 459 µs | 453 µs | 462 µs | 0.99 |
+| multiapp Line | whole | 8 | scalar | 1.92 ms | 1.90 ms | 1.90 ms | 0.99 |
+| multiapp Line | window | 1 | vector | 845 µs | 845 µs | 845 µs | 1.00 |
+| multiapp Line | window | 1 | scalar | 4.23 ms | 4.10 ms | 4.09 ms | 0.97 |
+| multiapp Line | window | 8 | vector | 226 µs | 252 µs | 245 µs | 1.12 |
+| multiapp Line | window | 8 | scalar | 779 µs | 750 µs | 754 µs | 0.96 |
+| multiapp Paragraph | whole | 1 | vector | 2.23 ms | 2.23 ms | 2.23 ms | 1.00 |
+| multiapp Paragraph | whole | 1 | scalar | 12.18 ms | 12.15 ms | 12.20 ms | 1.00 |
+| multiapp Paragraph | whole | 8 | vector | 456 µs | 455 µs | 443 µs | 1.00 |
+| multiapp Paragraph | whole | 8 | scalar | 1.88 ms | 1.93 ms | 1.87 ms | 1.02 |
+| multiapp Paragraph | window | 1 | vector | 851 µs | 851 µs | 852 µs | 1.00 |
+| multiapp Paragraph | window | 1 | scalar | 4.11 ms | 4.10 ms | 4.10 ms | 1.00 |
+| multiapp Paragraph | window | 8 | vector | 239 µs | 248 µs | 243 µs | 1.04 |
+| multiapp Paragraph | window | 8 | scalar | 769 µs | 763 µs | 764 µs | 0.99 |
+
+- With rounded windows and whole damage, the vector kernels now take
+  4.86 ms for Glyph at 1 thread (10.42 ms in run 1) against 2.69 ms
+  without clips (run 4), and 959 µs at 8 threads (1.78 ms in run 1)
+  against 638 µs.
+- The scalar kernels gain 2 to 8 % on the rounded rows: they still do
+  the same per-pixel arithmetic, now without choosing the receiving
+  level pixel by pixel.
+- The rows without clips are within 4 % of run 1, except Line, window
+  damage, vector, 8 threads (252 µs against 226 µs), a row whose spread
+  over runs 1 to 3 was already 10 %.
+- What remains of the gap between rounded and plain windows is not
+  measured separately. Per region (one tile row with whole damage), each
+  clipped window still gets a buffer of the region's size filled with
+  (0, 0, 0, 0), a factor row computed over the region's width, the runs
+  built over that width, and a close over the whole buffer; plain
+  windows, opaque and unclipped, get no level at all (R41).
 
 ## Not measured, and what rests on few runs
 
