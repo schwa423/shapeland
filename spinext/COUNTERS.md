@@ -234,14 +234,16 @@ draw in a tile costs that tile nothing but its clip key.
 `keys_skipped` is what a pipeline that knows each clip's tiles when it
 places instances need not place or sort. `group_tiles_isolated` times
 T² pixels is an upper bound on the buffer area clips and group opacity
-cost, and `max_levels` on the depth of the per-tile stack: both count
-a group inside a group that is skipped in the tile, and a tile where
-the factor is only 0 or 255 at each pixel, where R48 needs no buffer.
-`group_tiles_partial` leaves the second kind out: it counts a tile only
-if some pixel there needs the group's buffer.
-`max_depth` stays the bound for a pipeline that opens every group. A group of opacity 0 is
-skipped everywhere, and one of opacity 255 without a clip is passed
-everywhere.
+cost, and `max_levels` on the depth of the per-tile stack. Both
+overstate in two ways: they count a group inside a group that is
+skipped in the tile, and they count a tile where the factor is only 0
+or 255 at each pixel, where R48 needs no buffer.
+`group_tiles_partial` leaves the second kind out, since it takes only
+tiles with a pixel whose factor is strictly between 0 and 255; it
+still counts a group inside a group that is skipped in the tile.
+`max_depth` stays the bound for a pipeline that opens every group. A
+group of opacity 0 is skipped everywhere, and one of opacity 255
+without a clip is passed everywhere.
 
 A clip's raster is rasterized, and counted per sequence step with the
 other new fills, when its fill is new in the step. A clip that only
