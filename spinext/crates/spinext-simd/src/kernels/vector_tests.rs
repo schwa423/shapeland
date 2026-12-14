@@ -5,9 +5,9 @@
 //! bytes for every length from 0 to 67, at starts throughout a buffer so
 //! that unaligned starts and every split between vector body and scalar
 //! tail occur, for every pair of byte inputs of `group_factor_row`
-//! (c, o), `blend_row` (cov, o) and `close_row_uniform` (byte, f), and
-//! for seeded random inputs rich in 0, 1, 254 and 255 (`close_row`'s
-//! (t, f) pairs only so).
+//! (c, o), `blend_row` (cov, o) and `close_row_uniform` (byte, f) for
+//! 0 < f < 255, and for seeded random inputs rich in 0, 1, 254 and 255
+//! (`close_row`'s (t, f) pairs only so).
 
 use spinext_core::FillRule;
 use spinext_testkit::rng::Rng;
@@ -214,9 +214,9 @@ const AREA_MAX: i64 = 2016 << 20;
 
 /// A raster row for [`coverage_row_vector_equals_scalar`]: random covers
 /// of every scale, and areas chosen so that V lands near a multiple of
-/// 1024 up to ±6144 (the odd ones are where the rounding of R32 and R33
-/// turns, the even ones where the fill rules clamp or fold), near a
-/// multiple of 4096 far out, or at random.
+/// 1024 up to ±6144 (the odd ones are where R33's rounding turns, and
+/// ±1024 where R32's does; the even ones where the fill rules clamp or
+/// fold), near a multiple of 4096 far out, or at random.
 fn coverage_case(rng: &mut Rng, carry: i64, len: usize) -> (Vec<i32>, Vec<i32>) {
     let mut left = carry;
     let mut cover = Vec::with_capacity(len);

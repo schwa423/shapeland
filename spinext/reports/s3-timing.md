@@ -362,16 +362,16 @@ without preparation (5.9 to 7.2 ms rounded, run 4) and 23 to 44 ms for
 `cpu` (`rasterize_plus_render_us` of `cpu`'s whole-surface T16 render:
 23.0 ms for Glyph in run 1, 44.2 ms for Paragraph rounded in run 4). At
 their best thread counts `vello_cpu` (733 µs to 1.14 ms) is faster than
-`simd` (1.67 to 3.62 ms; 2.04 to 3.99 ms rounded, run 4), mainly
-because `simd`'s rasterize does not scale. `simd`'s render from
-retained rasters at 8 threads (456 to 639 µs; 765 to 959 µs rounded,
-run 4, in "How it scales to 2, 4 and 8 threads") is below `vello_cpu`'s
-best frame on every multi-app scene. On Line rounded the margin is
-narrow: `vello_cpu`'s best frame there (828 µs, at 8 workers) takes
-1.08 times as long as `simd`'s render (765 µs), and 1.06 times against
-run 4's own `vello_cpu` row for that scene (810 µs). On the small
-corpus scenes `vello_cpu` at 1 thread is the fastest of all (19 to 34
-µs); resvg is between it and `simd`.
+`simd` (1.67 to 3.62 ms; 2.04 to 3.99 ms rounded, run 4); `simd`'s
+rasterize does not scale (table at "Rasterize does not scale"). `simd`'s
+render from retained rasters at 8 threads (456 to 639 µs; 765 to 959 µs
+rounded, run 4, in "How it scales to 2, 4 and 8 threads") is below
+`vello_cpu`'s best frame on every multi-app scene. On Line rounded the
+margin is narrow: `vello_cpu`'s best frame there (828 µs, at 8 workers)
+takes 1.08 times as long as `simd`'s render (765 µs), and 1.06 times
+against run 4's own `vello_cpu` row for that scene (810 µs). On the
+small corpus scenes `vello_cpu` at 1 thread is the fastest of all (19 to
+34 µs); resvg is between it and `simd`.
 
 ## The `vello_cpu` translation
 
@@ -439,11 +439,11 @@ to 3.7 times as long as `simd`'s rasterize plus render. Forma scales
 further than either: 4.9 to 5.2 times faster at 8 threads than at 1. At
 8 threads it is faster than `simd`'s rasterize plus render on Line and
 Paragraph, with and without rounded windows (2.39 against 3.13 ms on
-Line), because `simd`'s rasterize does not scale, and slower on Glyph
-(2.71 against 1.75 ms); it stays 2.6 to 3.2 times behind `vello_cpu`'s
-best. Forma's time depends little on the scene: Line, with 226 layers,
-takes 12.4 ms at 1 thread and Glyph, with 2248, takes 13.9 ms. Where
-its time goes was not measured.
+Line), and slower on Glyph (2.71 against 1.75 ms); it stays 2.6 to 3.2
+times behind `vello_cpu`'s best. `simd`'s rasterize does not scale
+(table at "Rasterize does not scale"). Forma's time depends little on
+the scene: Line, with 226 layers, takes 12.4 ms at 1 thread and Glyph,
+with 2248, takes 13.9 ms. Where its time goes was not measured.
 
 What is timed: one call of `forma::CpuRenderer::render`, the first
 render of a composition built beforehand, on a new renderer, into a
@@ -454,7 +454,9 @@ frame is reused, so what Forma saves on a later frame, where it skips
 tiles whose layers did not change, is not measured, as `simd`'s render
 from retained rasters is not part of this table either. Each row's
 thread count is the size of a rayon pool the program builds and runs
-the measurement in; the program asserts that Forma's work ran there.
+the measurement in; the program asserts that the measurement runs on a
+thread of that pool, so that Forma's rayon parallel iterators and sort
+run on its threads.
 
 The translation is not exact, and the data file lists each
 approximation. Forma has no groups: a group's opacity is multiplied

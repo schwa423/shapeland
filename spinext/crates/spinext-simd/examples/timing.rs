@@ -713,7 +713,8 @@ enum FormaLayer {
 /// objects from it.
 struct FormaScene {
     /// Each path with the transform from its units to pixels: one per
-    /// fill, then one per distinct instance clip rectangle.
+    /// fill, then one per clip path made for instances: a clip rectangle,
+    /// or the part of a group clip's shape inside one.
     paths: Vec<(Path, spinext_core::Transform)>,
     background: forma::Color,
     layers: Vec<FormaLayer>,
@@ -749,6 +750,11 @@ enum ClipKey {
 /// or, when it has both and the rectangle does not hold that clip's
 /// shape, the part of that clip's shape inside the rectangle, flattened
 /// here. Clips of outer clipping groups are left out.
+///
+/// Assumes every instance and group clip lies within Forma's range of
+/// 2^16 × 2^15 pixels, as in the timed scenes: Forma wraps geometry
+/// beyond it onto the surface, and only the clip rectangles made here are
+/// clamped.
 fn forma_scene(desc: &SceneDesc) -> FormaScene {
     let index = path_indices(desc);
     let mut paths: Vec<(Path, spinext_core::Transform)> = desc
@@ -809,8 +815,9 @@ fn forma_scene(desc: &SceneDesc) -> FormaScene {
         }
         let key = match (rect, clip_groups.last()) {
             (Some(c), group) => {
-                // Clamped to just past the surface, which changes no pixel
-                // and keeps coordinates in Forma's range.
+                // Only this made clip rectangle is clamped, to just past
+                // the surface, which changes no pixel and keeps its
+                // coordinates in Forma's range.
                 let c = (
                     c.x0.clamp(-1, w + 1),
                     c.y0.clamp(-1, h + 1),
@@ -1534,4 +1541,99 @@ fn main() {
     }
     std::fs::write(&args.out, text).expect("writes the output file");
     eprintln!("wrote {}", args.out.display());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip_polygon;
+
+    /// The rectangle the cases cut to.
+    const RECT: (i32, i32, i32, i32) = (0, 0, 10, 10);
+
+    /// Twice the signed area of `poly` (shoelace).
+    fn twice_area(poly: &[(f64, f64)]) -> f64 {
+        (0..poly.len())
+            .map(|i| {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum()
+    }
+
+    /// `got` has the points of `want`, in some order, and the area of the
+    /// polygon `want`.
+    fn assert_cut(got: &[(f64, f64)], want: &[(f64, f64)]) {
+        let mut g = got.to_vec();
+        let mut w = want.to_vec();
+        g.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+        w.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+        assert_eq!(g, w, "points of {got:?}");
+        assert_eq!(twice_area(got), twice_area(want), "area of {got:?}");
+    }
+
+    /// A convex polygon crossing one edge of the rectangle keeps the part
+    /// inside, with the two crossing points.
+    ///
+    /// Mutation checked: deleting the push of the crossing point in
+    /// `clip_polygon()` fails this test.
+    #[test]
+    fn convex_crossing_one_edge() {
+        let got = clip_polygon(vec![(5.0, 2.0), (15.0, 2.0), (15.0, 8.0), (5.0, 8.0)], RECT);
+        assert_cut(&got, &[(5.0, 2.0), (10.0, 2.0), (10.0, 8.0), (5.0, 8.0)]);
+    }
+
+    /// A concave L crossing two edges of the rectangle keeps the L's part
+    /// inside, with the four crossing points.
+    ///
+    /// Mutation checked: deleting the push of the crossing point in
+    /// `clip_polygon()` fails this test.
+    #[test]
+    fn concave_crossing_two_edges() {
+        let l = vec![
+            (2.0, 2.0),
+            (14.0, 2.0),
+            (14.0, 6.0),
+            (6.0, 6.0),
+            (6.0, 14.0),
+            (2.0, 14.0),
+        ];
+        let got = clip_polygon(l, RECT);
+        assert_cut(
+            &got,
+            &[
+                (2.0, 2.0),
+                (10.0, 2.0),
+                (10.0, 6.0),
+                (6.0, 6.0),
+                (6.0, 10.0),
+                (2.0, 10.0),
+            ],
+        );
+        assert_eq!(twice_area(&got), 2.0 * 48.0);
+    }
+
+    /// A polygon wholly outside the rectangle leaves no points.
+    #[test]
+    fn wholly_outside_is_empty() {
+        let got = clip_polygon(vec![(12.0, 1.0), (20.0, 1.0), (16.0, 9.0)], RECT);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    /// A polygon wholly inside the rectangle is unchanged, point for
+    /// point.
+    #[test]
+    fn wholly_inside_is_unchanged() {
+        let poly = vec![(1.0, 1.0), (9.0, 2.0), (8.0, 9.0), (4.0, 5.0), (2.0, 8.0)];
+        assert_eq!(clip_polygon(poly.clone(), RECT), poly);
+    }
+
+    /// A polygon lying along the rectangle's edges, the rectangle itself
+    /// and a triangle with one side on an edge, is unchanged.
+    #[test]
+    fn along_the_edges_is_unchanged() {
+        let square = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        assert_eq!(clip_polygon(square.clone(), RECT), square);
+        let triangle = vec![(0.0, 2.0), (0.0, 8.0), (5.0, 5.0)];
+        assert_eq!(clip_polygon(triangle.clone(), RECT), triangle);
+    }
 }

@@ -10,17 +10,13 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use spinext_core::{Color, Rect, Renderer, Target, TileSize};
-use spinext_simd::SimdRenderer;
+use spinext_simd::{PARALLEL_SEGMENTS, SimdRenderer};
 use spinext_testkit::goldens::pinned_multiapp_config;
 use spinext_testkit::multiapp::{Granularity, MultiApp};
 
 /// How long the rasterizing and rendering may take before the test
 /// decides the work is stuck behind the busy global pool.
 const TIMEOUT: Duration = Duration::from_secs(60);
-
-/// The fewest segments for which `simd` rasterizes a fill on several
-/// threads.
-const PARALLEL_SEGMENTS: usize = 4096;
 
 /// With the global pool's only thread blocked, a renderer of 4 threads
 /// rasterizes the multi-app paragraph scene's fills (some large enough
@@ -30,7 +26,8 @@ const PARALLEL_SEGMENTS: usize = 4096;
 /// Mutations checked: rendering the damaged tile rows without
 /// `pool.install` in `compose::render_frame()`, and rasterizing without
 /// `pool.install` at either site in `Raster::new()`, each fail this test
-/// by timeout.
+/// by timeout. Raising `PARALLEL_SEGMENTS` above every fill's segment
+/// count fails it by its last assert.
 #[test]
 fn work_runs_on_the_renderers_own_pool() {
     rayon::ThreadPoolBuilder::new()

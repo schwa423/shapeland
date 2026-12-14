@@ -117,9 +117,9 @@ impl<'a> Tables<'a> {
         let instances = frame
             .instances
             .iter()
-            .map(|k| {
-                let raster = &rasters[&k.raster];
-                (raster, instance_box(raster, k, surface))
+            .map(|inst| {
+                let raster = &rasters[&inst.raster];
+                (raster, instance_box(raster, inst, surface))
             })
             .collect();
         let mut chains: Vec<u32> = Vec::new();

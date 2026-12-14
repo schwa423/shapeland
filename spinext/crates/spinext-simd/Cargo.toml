@@ -32,3 +32,6 @@ workspace = true
 [[example]]
 name = "simd-timing"
 path = "examples/timing.rs"
+# Runs the example's unit tests (of its Forma translation) with the
+# crate's tests.
+test = true

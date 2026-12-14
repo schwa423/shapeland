@@ -24,6 +24,8 @@ use spinext_core::{
 };
 
 pub use crate::kernels::Kernels;
+#[doc(hidden)]
+pub use crate::raster::PARALLEL_SEGMENTS;
 use crate::raster::Raster;
 
 /// The `simd` renderer: rasterizes prepared fills, retains their rasters

@@ -46,10 +46,11 @@ fn threads_is_the_count_asked_for() {
 }
 
 /// `kernels()` is the forms asked for, and `with_threads` runs the
-/// default forms.
+/// default forms, which are the vector forms.
 ///
 /// Mutation checked: `kernels()` returning `Kernels::Vector`
-/// unconditionally fails this test.
+/// unconditionally fails this test, and so does moving `#[default]` on
+/// `Kernels` from `Vector` to `Scalar`.
 #[test]
 fn kernels_is_the_forms_asked_for() {
     assert_eq!(
@@ -61,6 +62,7 @@ fn kernels_is_the_forms_asked_for() {
         Kernels::Vector
     );
     assert_eq!(SimdRenderer::with_threads(2).kernels(), Kernels::default());
+    assert_eq!(Kernels::default(), Kernels::Vector);
 }
 
 /// The text of a panic's payload.
@@ -72,11 +74,12 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .expect("a text panic message")
 }
 
-/// `with_threads(0)` panics, and the message names the argument, `n`.
-/// `with_threads_and_kernels(0, _)` panics too, naming itself.
+/// `with_threads(0)` panics, and the message names the function and the
+/// argument, `n`. `with_threads_and_kernels(0, _)` panics too, naming
+/// itself.
 ///
 /// Mutation checked: deleting the assert in `with_threads_and_kernels()`
-/// fails this test.
+/// fails this test, and so does deleting the assert in `with_threads()`.
 #[test]
 fn with_threads_zero_panics_naming_the_argument() {
     let payload = panic::catch_unwind(|| SimdRenderer::with_threads(0))
@@ -88,6 +91,12 @@ fn with_threads_zero_panics_naming_the_argument() {
     assert!(
         words.contains(&"n"),
         "the panic message does not name `n`: {message:?}"
+    );
+    // The callee's message has `with_threads_and_kernels` here, so this
+    // holds only if `with_threads()` itself panicked.
+    assert!(
+        message.contains("with_threads: n must be at least 1"),
+        "the panic message does not name `with_threads` and `n`: {message:?}"
     );
 
     let payload =

@@ -44,8 +44,16 @@ const SEGMENTS_PER_CHUNK: usize = 1024;
 /// A fill with at least this many segments is rasterized on several
 /// threads when the renderer has them. Below it, starting work on the
 /// pool and merging the chunks' sums would outweigh what the threads
-/// save. Not tuned: no measurement varies it.
-const PARALLEL_SEGMENTS: usize = 4 * SEGMENTS_PER_CHUNK;
+/// save. Not tuned: no measurement varies it. Public, hidden from the
+/// documentation, so that a test of the crate's thread pool can choose
+/// fills that reach it.
+pub const PARALLEL_SEGMENTS: usize = 4 * SEGMENTS_PER_CHUNK;
+
+/// The pool a fill of `segments` segments is rasterized on: `pool`, when
+/// the fill is large enough to share among its threads, else none.
+fn parallel_pool(pool: Option<&rayon::ThreadPool>, segments: usize) -> Option<&rayon::ThreadPool> {
+    pool.filter(|_| segments >= PARALLEL_SEGMENTS)
+}
 
 /// A stored tile: its column in the band, each pixel's coverage, row
 /// major, and the coverage of the pixels between the previous stored
@@ -124,9 +132,7 @@ impl Raster {
         pool: Option<&rayon::ThreadPool>,
         kernels: Kernels,
     ) -> Self {
-        // The pool, when this fill is large enough to share among its
-        // threads.
-        let par = pool.filter(|_| segments.len() >= PARALLEL_SEGMENTS);
+        let par = parallel_pool(pool, segments.len());
         let acc = match par {
             Some(pool) => pool.install(|| {
                 let parts: Vec<Accumulator> = segments
@@ -562,11 +568,29 @@ mod tests {
         assert_eq!(got, vec![(0, 1, -26, -832), (0, 0, -24, -768)]);
     }
 
+    /// A fill of [`PARALLEL_SEGMENTS`] segments or more is rasterized on
+    /// the renderer's pool; a smaller one, or any fill without a pool, is
+    /// not.
+    ///
+    /// Mutation checked: `parallel_pool()` returning `None`
+    /// unconditionally fails this test.
+    #[test]
+    fn parallel_pool_from_the_threshold() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("a pool");
+        assert!(parallel_pool(Some(&pool), PARALLEL_SEGMENTS - 1).is_none());
+        assert!(parallel_pool(Some(&pool), PARALLEL_SEGMENTS).is_some());
+        assert!(parallel_pool(None, PARALLEL_SEGMENTS).is_none());
+    }
+
     /// A fill rasterized in parallel chunks has the raster value it has
     /// on one thread.
     ///
     /// Mutation checked: dropping the last chunk's contributions in the
-    /// merge fails this test.
+    /// merge fails this test, and so does `parallel_pool()` returning
+    /// `None` unconditionally.
     #[test]
     fn parallel_rasterization_equals_serial() {
         let mut rng = Rng::new(0x51D_7002);
@@ -575,6 +599,10 @@ mod tests {
             .num_threads(3)
             .build()
             .expect("a pool");
+        assert!(
+            parallel_pool(Some(&pool), segs.len()).is_some(),
+            "this fill must take the parallel path"
+        );
         let serial = Raster::new(&segs, FillRule::EvenOdd, None, Kernels::Vector);
         let parallel = Raster::new(&segs, FillRule::EvenOdd, Some(&pool), Kernels::Vector);
         assert_eq!(parallel.value(), serial.value());

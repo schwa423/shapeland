@@ -10,6 +10,12 @@
 //! compositing kernels use intrinsics (`neon` on AArch64, `sse2` on
 //! x86-64); that of the coverage kernel is portable code the compiler
 //! vectorizes.
+//!
+//! The kernels' preconditions (equal slice lengths, and 0 < f < 255 for
+//! `close_row_uniform`) are checked only in debug builds: no memory
+//! safety depends on them, since every load and store is on a whole
+//! chunk, and a call that broke one in a release build would composite
+//! wrong pixels without a panic.
 
 use spinext_core::FillRule;
 
