@@ -524,7 +524,9 @@ arrays (8 KB), which are dead once ranking ends, so the kernel needs
 bytes of group totals. Reported by the compiled pipelines on the M1 Max
 (`MetalSorter::scatter_threadgroup_memory`), without validation: the
 ranking scatter 11,296 bytes for blocks of up to 1024 keys and 19,488 at
-2048; the look-back scatter 11,360 and 19,552 in both orders that stage.
+2048; the look-back scatter 11,360 and 19,552 in rank then post and in
+count, post, rank, and, by its declarations, 1 KB more (12,384 and
+20,576) in count, rank, post, which does not share.
 In count, post, rank the block's own digit counts (`early`, 1 KB) and
 the first positions share memory: `early` is last read by the post,
 before the ranking, and the first positions are first written after it.
@@ -536,7 +538,8 @@ to 11,360 bytes) in 1.01 to 1.09 of it (`spinext/reports/sort.md`,
 "After the review"). So the size of threadgroup memory governs speed
 here well below the bound on what compiles, and not in one direction.
 A threadgroup has 32,768, so the largest staged block is about 3700
-keys (3708 ranking, 3700 look-back); `model::MAX_STAGED_BLOCK` (4096) is
+keys (3708 ranking, 3700 look-back rank then post and count, post, rank,
+3572 count, rank, post); `model::MAX_STAGED_BLOCK` (4096) is
 refused before compiling, and anything between that does not fit is refused with
 `CreateError::Unsupported` when the pipeline is made or its size is
 checked against the device's `maxThreadgroupMemoryLength`.

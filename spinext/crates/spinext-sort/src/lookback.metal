@@ -355,8 +355,10 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
     // that every thread reaches, so every `early` access ends before a
     // barrier that precedes the first `first` store. That separation is
     // what makes the sharing safe; keep it when editing either phase. In
-    // order 1 the post follows the ranking with no barrier before the
-    // staging, so there the two do not share; order 0 has no `early`.
+    // order 1 no barrier separates the post from the staging, so sharing
+    // there would rest on each thread posting exactly the digits it
+    // stages, which this kernel does not rely on; there the two do not
+    // share. Order 0 has no `early`.
     threadgroup uint *first = reinterpret_cast<threadgroup uint *>(early);
 #else
     // Each digit's first position within the block.
@@ -751,6 +753,9 @@ kernel void lb_scatter(device const ulong *src [[buffer(0)]],
         if (post) {
             uint word = LB_INCLUSIVE | (sum[k] + c);
             uint old = atomic_fetch_max_explicit(&mine[d], word, memory_order_relaxed);
+            // Only the block itself writes an inclusive word to its own
+            // words, so this counts only a defect; no test fault reaches
+            // it.
             if (lb_state(old) == LB_INCLUSIVE && old != word) {
                 mismatches += 1;
             }

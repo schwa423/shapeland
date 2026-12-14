@@ -1329,12 +1329,14 @@ kernel computes it from the count it reads.
   at blocks of 1024, 2²², lo 0 uniform (51.9 to 53.6, 3%; its scan
   stage falls from 1.30 to 0.74 ms but its scatter stage, which this
   change does not touch, rises from 39.9 to 42.2 ms; why was not
-  established) and the ranking path at blocks of 1024, 2²⁴, lo 0
-  uniform (73.0 to 73.7, 1%).
+  established) and the first version at blocks of 256, 2²⁴, lo 28
+  Spinel-like (72.3 to 72.4, 0.1%). The ranking path at blocks of
+  1024, 2²⁴, lo 0 uniform (73.0 to 73.7, 1%) is slower than `before1`
+  only; `before2`'s 2²⁴ rows were disturbed.
 - The paths compare differently at small sizes now. At blocks of 1024
   the threadgroup-count path sorts 2¹⁸ keys in 0.642 and 0.404 ms and
   2²⁰ in 1.38 and 0.833, against 0.772 and 0.481, and 1.93 and 1.18 for
-  look-back at blocks of 2048 in the same runs; at 2¹⁶ it is 3% and 8%
+  look-back at blocks of 2048 in the same runs; at 2¹⁶ it is 3% and 9%
   faster (0.386 and 0.238 against 0.398 and 0.260); at 2²² it takes
   4.42 and 2.65 against 6.91 and 4.21. At 2²⁴ look-back at 2048 stays
   faster on lo 0 uniform keys (32.6 against 44.4) and slower on lo 28

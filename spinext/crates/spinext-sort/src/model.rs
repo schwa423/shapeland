@@ -732,6 +732,9 @@ impl BlockRun {
                 let d = self.order[i];
                 let word = INCLUSIVE | (self.sum[d] + self.counts[d]);
                 let old = post(status, b * RADIX + d, word);
+                // Only the block itself writes an inclusive word to its own
+                // words, so this counts only a defect; no test fault
+                // reaches it.
                 if post_state(old) == INCLUSIVE && old != word {
                     c.mismatches += 1;
                 }
@@ -803,13 +806,23 @@ pub fn lookback_pass(
 /// posts none (or digit 0's only) and is not the last, its counts as
 /// aggregates where it did not post (a fallback must have posted them,
 /// since the next block reads them); the last block's unposted words stay
-/// zero.
+/// zero. It does not apply to faults with [`FAULT_POST_PLUS_ONE`]: later
+/// blocks' inclusive words then depend on whether they read that block's
+/// post or a fallback's, that is on the interleaving.
+///
+/// # Panics
+///
+/// If a fault has [`FAULT_POST_PLUS_ONE`].
 pub fn lookback_final_status(
     src: &[u64],
     digit: Digit,
     block_size: usize,
     faults: &[u32],
 ) -> Vec<u32> {
+    assert!(
+        faults.iter().all(|&f| f & FAULT_POST_PLUS_ONE == 0),
+        "the final status words of a pass with FAULT_POST_PLUS_ONE depend on the interleaving"
+    );
     let blocks = block_count(src.len(), block_size);
     let mut out = vec![0u32; blocks * RADIX];
     let mut running = [0u32; RADIX];

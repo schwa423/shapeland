@@ -812,6 +812,11 @@ fn same_buffer_refused() {
     run_in_child("same_buffer", KERNEL);
 }
 
+#[test]
+fn encode_scan_refused_on_lookback() {
+    run_in_child("encode_scan_refusal", SMALL);
+}
+
 #[cfg(target_os = "macos")]
 mod gpu {
     use super::{NO_DEVICE, PASSED};
@@ -1019,6 +1024,15 @@ mod gpu {
                     .map(|n| u32::try_from(n).unwrap());
                     setup_case(&gpu, &[(block_size, maximum)], &reads);
                 }
+                // Blocks of one key, with reads on both sides of each row
+                // change and odd bit counts (257, 300 and 4097 blocks give
+                // 9, 9 and 13 bits), where rounding the bits down halves
+                // the rows. Mutation checked: `1u << (bits / 2u)` in
+                // `scan_rows` in `src/sort.metal` fails this case.
+                let reads = [256, 257, 300, 1024, 1025, 4096, 4097];
+                let rows = reads.map(|n| scan_rows(n as usize));
+                assert_eq!(rows, [16, 32, 32, 32, 64, 64, 128]);
+                setup_case(&gpu, &[(1, 4097)], &reads);
             }
             "sort_indirect_few_keys" => sort_indirect_few_keys(&gpu, ONE),
             "count_buffer_unchanged" => count_buffer_unchanged(&gpu),
@@ -1149,6 +1163,7 @@ mod gpu {
             "count_refusals" => count_refusals(&gpu),
             "lookback_mismatch" => lookback_mismatch(&gpu),
             "same_buffer" => same_buffer(&gpu),
+            "encode_scan_refusal" => encode_scan_refusal(&gpu),
             other => panic!("unknown GPU case {other}"),
         }
         println!("{PASSED}: {case}");
@@ -1804,7 +1819,14 @@ mod gpu {
     /// form's setup kernel chooses the rows from the count it reads, the
     /// direct form from the count on the CPU. Blocks of one key, so that
     /// the counts span several row sizes; one count leaves a last chunk
-    /// of one row, and one read is above the maximum.
+    /// of one row, and one read is above the maximum. Then a maximum of
+    /// 257 blocks and a sort of 256: 256 blocks give 16 rows and 16
+    /// chunks, 257 give 32 rows and 9 chunks, so the chunk-totals buffer
+    /// must hold more chunks than the maximum's own count; a buffer sized
+    /// for the maximum's 9 is written past, which shader validation
+    /// reports. Mutation checked: `max_scan_chunks` returning
+    /// `max_blocks.div_ceil(scan_rows(max_blocks))` in `src/metal.rs`
+    /// fails this case (the 256-key sort, in a debug build).
     fn chunk_rows_from_count(gpu: &Gpu, path: Path) {
         let block_size = 1;
         let max_count = 3000;
@@ -1821,56 +1843,70 @@ mod gpu {
                 count >= 2049 || rows < max_rows,
                 "{count} blocks give {rows} rows, the maximum {max_rows}"
             );
-            autoreleasepool(|_| {
-                let what = format!("read {read}, lo {lo}, {rows} rows per chunk");
-                let seed = 0x726f_7773 ^ ((read as u64) << 8) ^ lo as u64;
-                let keys = indirect_keys(max_count, read, lo, seed);
-                let a_buffer = shared_buffer(&gpu.device, &keys.a);
-                let b_buffer = shared_buffer(&gpu.device, &keys.b);
-                let count_buffer = shared_buffer(&gpu.device, &count_words(read));
-                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
-                let result = sorter
-                    .sort_indirect(
-                        &command_buffer,
-                        &a_buffer,
-                        &b_buffer,
-                        &count_buffer,
-                        COUNT_WORD * 4,
-                        max_count,
-                        lo,
-                    )
-                    .expect("a sort");
-                if let Err(e) = commit_and_wait(&command_buffer) {
-                    panic!("{what}, indirect: {e}");
-                }
-                check_indirect_result(
-                    &format!("{what}, indirect"),
-                    &keys,
-                    lo,
-                    result,
-                    &a_buffer,
-                    &b_buffer,
-                );
-
-                let a_buffer = shared_buffer(&gpu.device, &keys.a);
-                let b_buffer = shared_buffer(&gpu.device, &keys.b);
-                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
-                let result = sorter
-                    .sort(&command_buffer, &a_buffer, &b_buffer, count, lo)
-                    .expect("a sort");
-                if let Err(e) = commit_and_wait(&command_buffer) {
-                    panic!("{what}, direct: {e}");
-                }
-                check_indirect_result(
-                    &format!("{what}, direct"),
-                    &keys,
-                    lo,
-                    result,
-                    &a_buffer,
-                    &b_buffer,
-                );
-            });
+            sort_both_forms(gpu, &sorter, max_count, read, lo);
         }
+        let max_count = 257;
+        let sorter = path.sorter(&gpu.device, block_size, max_count);
+        let chunks = |blocks: usize| blocks.div_ceil(scan_rows(blocks));
+        assert_eq!((chunks(256), chunks(257)), (16, 9));
+        sort_both_forms(gpu, &sorter, max_count, 256, 0);
+    }
+
+    /// An indirect sort of `read` keys (at most `max_count`) and a direct
+    /// sort of as many, from bit `lo`, on `sorter`, each checked with its
+    /// guards.
+    fn sort_both_forms(gpu: &Gpu, sorter: &MetalSorter, max_count: usize, read: u32, lo: u32) {
+        let count = (read as usize).min(max_count);
+        let rows = scan_rows(count);
+        autoreleasepool(|_| {
+            let what = format!("maximum {max_count}, read {read}, lo {lo}, {rows} rows per chunk");
+            let seed = 0x726f_7773 ^ ((read as u64) << 8) ^ lo as u64;
+            let keys = indirect_keys(max_count, read, lo, seed);
+            let a_buffer = shared_buffer(&gpu.device, &keys.a);
+            let b_buffer = shared_buffer(&gpu.device, &keys.b);
+            let count_buffer = shared_buffer(&gpu.device, &count_words(read));
+            let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+            let result = sorter
+                .sort_indirect(
+                    &command_buffer,
+                    &a_buffer,
+                    &b_buffer,
+                    &count_buffer,
+                    COUNT_WORD * 4,
+                    max_count,
+                    lo,
+                )
+                .expect("a sort");
+            if let Err(e) = commit_and_wait(&command_buffer) {
+                panic!("{what}, indirect: {e}");
+            }
+            check_indirect_result(
+                &format!("{what}, indirect"),
+                &keys,
+                lo,
+                result,
+                &a_buffer,
+                &b_buffer,
+            );
+
+            let a_buffer = shared_buffer(&gpu.device, &keys.a);
+            let b_buffer = shared_buffer(&gpu.device, &keys.b);
+            let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+            let result = sorter
+                .sort(&command_buffer, &a_buffer, &b_buffer, count, lo)
+                .expect("a sort");
+            if let Err(e) = commit_and_wait(&command_buffer) {
+                panic!("{what}, direct: {e}");
+            }
+            check_indirect_result(
+                &format!("{what}, direct"),
+                &keys,
+                lo,
+                result,
+                &a_buffer,
+                &b_buffer,
+            );
+        });
     }
 
     /// Each bound kernel against the CPU's expectation, whole output
@@ -2054,7 +2090,18 @@ mod gpu {
     /// threadgroup memory a pipeline reports, so blocks that fit without
     /// it may be refused here; blocks of up to 1280 keys must fit with it,
     /// and blocks above `MAX_STAGED_BLOCK` are refused before compiling.
+    /// At each block size where both are created, the look-back scatter
+    /// that counts and posts before ranking (order 2, whose `first` shares
+    /// the memory of `early`) takes less threadgroup memory than the one
+    /// that counts, ranks, then posts (order 1, which declares its own
+    /// `first`): a comparison of two pipelines, so shader validation's
+    /// inflation applies to both. Mutation checked: order 2 declaring
+    /// `threadgroup uint first[RADIX];` in `lb_scatter` in
+    /// `src/lookback.metal` fails this case.
     fn staged_limits(gpu: &Gpu) {
+        // (order, block size, threadgroup memory) of the staged look-back
+        // scatters created.
+        let mut lookback_used = Vec::new();
         for path in [
             GROUP_COUNT_STAGED,
             GROUP_STAGED,
@@ -2089,6 +2136,9 @@ mod gpu {
                         );
                         assert!(used <= limit && used >= 8 * block_size);
                         assert!(block_size <= model::MAX_STAGED_BLOCK);
+                        if path.ranking == Ranking::LookBack {
+                            lookback_used.push((path.order, block_size, used));
+                        }
                     }
                     Err(CreateError::Unsupported(why)) => {
                         println!(
@@ -2101,6 +2151,24 @@ mod gpu {
                 }
             }
         }
+        let mut compared = 0;
+        for &(order, block_size, shared) in &lookback_used {
+            if order != PostOrder::CountPostRank {
+                continue;
+            }
+            let own = lookback_used
+                .iter()
+                .find(|&&(o, b, _)| o == PostOrder::CountRankPost && b == block_size);
+            if let Some(&(_, _, own)) = own {
+                assert!(
+                    shared < own,
+                    "block {block_size}: count, post, rank takes {shared} bytes, \
+                     count, rank, post {own}"
+                );
+                compared += 1;
+            }
+        }
+        assert!(compared > 0, "no block size with both orders staged");
         for ranking in [Ranking::OneThread, Ranking::LookBack] {
             assert!(matches!(
                 MetalSorter::with_write(
@@ -2236,8 +2304,22 @@ mod gpu {
     /// 1's own post of each count plus one then replaces a word holding a
     /// different count, so the mismatch counter must be above zero. One
     /// pass per order and write-out; the output is not checked, since the
-    /// fault is a wrong post. Mutation checked: deleting the four
-    /// `mismatches += 1` in `lb_scatter` fails this case.
+    /// fault is a wrong post.
+    ///
+    /// The case depends on scheduling: block 2 must look back while block
+    /// 1 is in its busy loop of 100,000 iterations, which every Apple GPU
+    /// tested does. On a GPU that ran block 1 to its end before block 2
+    /// looked back, no fallback would happen; a failure there with
+    /// `delays: 1` and no mismatch means that ordering did not occur, not
+    /// that the counter is wrong.
+    ///
+    /// This pins the post-site increments (block 1's own post finding a
+    /// fallback's word); the fallback site needs a fallback to post after
+    /// block 1, which no fault orders on the GPU (the model test
+    /// `a_fallback_that_differs_from_a_post_is_a_mismatch` pins it there).
+    /// Mutation checked: deleting the `mismatches += 1` at the two
+    /// aggregate-post sites in `lb_scatter` (both post orders' code)
+    /// fails this case.
     fn lookback_mismatch(gpu: &Gpu) {
         let (block_size, count) = (256, 1 << 14);
         let blocks = block_count(count, block_size);
@@ -2377,6 +2459,61 @@ mod gpu {
                 // completed.
                 unsafe { read_shared(buffer, &mut out) };
                 assert!(out == expected, "{what}: not sorted");
+            });
+        }
+    }
+
+    /// `encode_scan` on a look-back sorter, from `with_lookback` and from
+    /// `with_ranking`, panics before encoding anything: such a sorter's
+    /// chunk and digit totals are one-word stand-ins the scan would write
+    /// past. The command buffer is then committed and completes, and the
+    /// table is unchanged. Mutation checked: deleting the
+    /// `self.ranking != Ranking::LookBack` assertion in
+    /// `MetalSorter::encode_scan` fails this case.
+    fn encode_scan_refusal(gpu: &Gpu) {
+        let (block_size, maximum) = (256, 256 * 40);
+        let blocks = block_count(maximum, block_size);
+        let created = [
+            (
+                "with_lookback",
+                MetalSorter::with_lookback(
+                    &gpu.device,
+                    block_size,
+                    maximum,
+                    &LookBackOptions::default(),
+                ),
+            ),
+            (
+                "with_ranking",
+                MetalSorter::with_ranking(&gpu.device, block_size, maximum, Ranking::LookBack),
+            ),
+        ];
+        for (how, sorter) in created {
+            let sorter = sorter.expect("a sorter");
+            autoreleasepool(|_| {
+                let what = format!("encode_scan on a look-back sorter from {how}");
+                let table = vec![UNTOUCHED; blocks * RADIX];
+                let table_buffer = shared_buffer(&gpu.device, &table);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let hook = std::panic::take_hook();
+                std::panic::set_hook(Box::new(|_| {}));
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    sorter.encode_scan(&command_buffer, &table_buffer, blocks)
+                }));
+                std::panic::set_hook(hook);
+                let message = match caught {
+                    Ok(()) => panic!("{what}: encoded"),
+                    Err(payload) => payload
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| payload.downcast_ref::<String>().cloned())
+                        .unwrap_or_default(),
+                };
+                assert_eq!(message, "a look-back sorter has no scan buffers", "{what}");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                assert_eq!(read_words(&table_buffer, table.len()), table, "{what}");
             });
         }
     }

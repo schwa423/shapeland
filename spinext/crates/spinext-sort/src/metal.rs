@@ -104,6 +104,17 @@ pub fn scan_rows(blocks: usize) -> usize {
     (1usize << bits.div_ceil(2)).clamp(SCAN_MIN_ROWS, SCAN_MAX_ROWS)
 }
 
+/// The most scan chunks of any block count up to `max_blocks`, which the
+/// chunk-totals buffer must hold. The chunk count does not grow with the
+/// block count (256 blocks give 16 chunks, 257 give 9), so this is not
+/// the maximum's own chunk count: `scan_rows` grows with the block count
+/// and the chunk count is at most the row count, so no count up to the
+/// maximum has more chunks than `scan_rows(max_blocks)`, nor more than
+/// `ceil(max_blocks / SCAN_MIN_ROWS)`.
+fn max_scan_chunks(max_blocks: usize) -> usize {
+    scan_rows(max_blocks).min(max_blocks.div_ceil(SCAN_MIN_ROWS))
+}
+
 /// The most threads per threadgroup the sorter dispatches.
 const THREADGROUP_WIDTH: usize = 256;
 
@@ -958,10 +969,7 @@ impl MetalSorter {
             }
         }
         let max_blocks = block_count(maximum, block_size);
-        // `scan_rows` grows with the block count and the chunk count is at
-        // most the row count, so no count below the maximum has more
-        // chunks than this.
-        let max_chunks = scan_rows(max_blocks).min(max_blocks.div_ceil(SCAN_MIN_ROWS));
+        let max_chunks = max_scan_chunks(max_blocks);
         let lookback = match (lookback, lb_pipelines) {
             (Some(options), Some(lb)) => {
                 check_simd(&lb.scatter, rank_width)?;
@@ -2395,14 +2403,20 @@ impl SorterUnderTest for SuiteSorter {
 mod tests {
     use super::{
         LOOKBACK_SOURCE, LookBackOptions, PostOrder, SCAN_MAX_ROWS, SCAN_MIN_ROWS, SHADER_SOURCE,
-        WriteOut, kernel_source, scan_rows,
+        Sizes, WriteOut, kernel_source, max_scan_chunks, scan_rows,
     };
 
     /// `scan_rows` at every block count up to 2^16 and around every power
     /// of two up to `MAX_COUNT` (2^28) blocks: a power of two within
     /// `SCAN_MIN_ROWS..=SCAN_MAX_ROWS`, its square at least the block
     /// count, half of it too small unless at the minimum, never smaller
-    /// for more blocks, and the chunk count at most the row count.
+    /// for more blocks, and the chunk count at most the row count. With
+    /// each count taken as a maximum, `max_scan_chunks` is at least the
+    /// chunk count of every count walked up to it. Above `MAX_COUNT` the
+    /// rows are clamped to `SCAN_MAX_ROWS`. Mutations checked:
+    /// `max_scan_chunks` returning `max_blocks.div_ceil(scan_rows(max_blocks))`
+    /// fails this test (at a maximum of 257 blocks); `scan_rows` with
+    /// `.max(SCAN_MIN_ROWS)` in place of its `.clamp(..)` fails it.
     #[test]
     fn scan_rows_bounds() {
         let mut counts: Vec<usize> = (0..=1 << 16).collect();
@@ -2413,8 +2427,15 @@ mod tests {
         counts.retain(|&n| n <= crate::MAX_COUNT);
         counts.sort_unstable();
         let mut last = 0;
+        let mut most_chunks = 0;
         for blocks in counts {
             let rows = scan_rows(blocks);
+            most_chunks = most_chunks.max(blocks.div_ceil(rows));
+            assert!(
+                max_scan_chunks(blocks) >= most_chunks,
+                "maximum {blocks}: {} chunks, {most_chunks} needed",
+                max_scan_chunks(blocks)
+            );
             assert!(rows.is_power_of_two(), "{blocks}: {rows}");
             assert!(
                 (SCAN_MIN_ROWS..=SCAN_MAX_ROWS).contains(&rows),
@@ -2430,6 +2451,39 @@ mod tests {
             last = rows;
         }
         assert_eq!(scan_rows(crate::MAX_COUNT), SCAN_MAX_ROWS);
+        assert_eq!(scan_rows(crate::MAX_COUNT + 1), SCAN_MAX_ROWS);
+        assert_eq!(scan_rows(usize::MAX), SCAN_MAX_ROWS);
+    }
+
+    /// The sizes the direct form builds take their rows and chunks from
+    /// `scan_rows` of their own block count, not of a maximum: at block
+    /// counts on both sides of row changes (256 and 257 blocks give 16
+    /// and 32 rows) and at 2^20 blocks, with blocks of 1 and of 7 keys.
+    /// Mutation checked: `let rows = SCAN_MAX_ROWS;` in `Sizes::new`
+    /// fails this test.
+    #[test]
+    fn sizes_take_rows_from_their_block_count() {
+        let expected_rows = [
+            (0, 16),
+            (1, 16),
+            (256, 16),
+            (257, 32),
+            (4097, 128),
+            (1 << 20, 1024),
+        ];
+        for block_size in [1, 7] {
+            for (blocks, rows) in expected_rows {
+                let count = blocks * block_size;
+                let sizes = Sizes::new(count, block_size, blocks);
+                let what = format!("{blocks} blocks of {block_size}: {sizes:?}");
+                assert_eq!(scan_rows(blocks), rows, "{what}");
+                assert_eq!(sizes.rows as usize, rows, "{what}");
+                assert_eq!(sizes.chunks as usize, blocks.div_ceil(rows), "{what}");
+                assert_eq!(sizes.blocks as usize, blocks, "{what}");
+                assert_eq!(sizes.count as usize, count, "{what}");
+                assert_eq!(sizes.block_size as usize, block_size, "{what}");
+            }
+        }
     }
 
     /// The define lines of `source`, which must end with the shader

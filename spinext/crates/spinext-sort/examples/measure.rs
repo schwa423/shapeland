@@ -75,7 +75,7 @@
 //! `--select NAME:BLOCK,...` (repeatable) measures only the named paths
 //! at the given block sizes, and no bounds; with it, `--log2s N,...`
 //! limits the sizes and `--cases LO:DISTRIBUTION,...` the (lo,
-//! distribution) pairs.
+//! distribution) pairs. Either of those without `--select` is refused.
 //!
 //! `table` prints every table of `spinext/reports/sort.md` from a data
 //! file, the side-by-side tables of the two scatters when the file holds
@@ -614,6 +614,11 @@ mod macos {
         assert!(
             selection.rows.is_empty() || path.is_none(),
             "--select and --path together"
+        );
+        assert!(
+            !selection.rows.is_empty()
+                || (selection.log2s.is_empty() && selection.cases.is_empty()),
+            "--log2s and --cases need --select"
         );
         assert!(repeats >= 1);
         let device = MTLCreateSystemDefaultDevice().expect("a Metal device");

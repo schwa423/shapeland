@@ -324,8 +324,11 @@ fn partial_posts_are_not_used_as_complete() {
 /// as a fallback, so block 1's own post then replaces a word holding a
 /// different count for every digit: exactly 256 mismatches in the pass.
 /// The output is still the first version's, since every reader of block
-/// 1's words read the fallback's counts. Mutation checked: deleting the
-/// three `mismatches += 1` in `src/model.rs` fails this test.
+/// 1's words read the fallback's counts. This pins the post-site
+/// increment; `a_fallback_that_differs_from_a_post_is_a_mismatch` pins
+/// the fallback site. Mutation checked: deleting the `mismatches += 1`
+/// in `Phase::PostAggregate` in `src/model.rs` (the post site) alone
+/// fails this test.
 #[test]
 fn a_post_that_differs_from_a_fallback_is_a_mismatch() {
     for (block_size, count) in [(7, 7 * 3), (64, 64 * 5 + 9), (256, 256 * 4)] {
@@ -354,4 +357,93 @@ fn a_post_that_differs_from_a_fallback_is_a_mismatch() {
             assert!(dst == expected, "{what}: output differs");
         }
     }
+}
+
+/// A fallback whose count differs from a post already made is counted as
+/// a mismatch at the fallback's post. Block 1 posts its count plus one
+/// (`FAULT_POST_PLUS_ONE`); with a re-read limit of zero, a seeded random
+/// schedule is searched for one in which a later block finds some of
+/// block 1's words not posted, block 1 then posts them, and the later
+/// block's fallback posts the true counts over them. In such a schedule
+/// no block's own post finds a word already posted (`found_posted` is
+/// zero), so every mismatch counted was counted at a fallback's post.
+/// The search is deterministic, so the seed it finds is fixed. Mutation
+/// checked: deleting the `mismatches += 1` in `Phase::FallbackPost` in
+/// `src/model.rs` (the fallback site) alone fails this test.
+#[test]
+fn a_fallback_that_differs_from_a_post_is_a_mismatch() {
+    let (block_size, count) = (7, 7 * 3);
+    let digit = SortedBits::new(0).unwrap().digit(0);
+    let src = random_keys(count, 0x6661_6c6c);
+    let blocks = block_count(count, block_size);
+    let mut faults = vec![0u32; blocks];
+    faults[1] = FAULT_POST_PLUS_ONE;
+    let hist = model::histograms(&src, SortedBits::new(0).unwrap());
+    let starts = model::digit_starts(&hist[0]);
+    let pass = LookBackPass {
+        src: &src,
+        digit,
+        block_size,
+        starts: &starts,
+        rereads: 0,
+        faults: &faults,
+    };
+    let found = (0..10_000u64).find_map(|seed| {
+        let mut dst = vec![0u64; count];
+        let (_, c) = model::lookback_pass(&pass, &mut dst, Schedule::Random(seed));
+        (c.found_posted == 0 && c.mismatches > 0).then_some((seed, c))
+    });
+    let Some((seed, c)) = found else {
+        panic!("no seed below 10000 gives a mismatch at a fallback's post");
+    };
+    println!("seed {seed}: {c:?}");
+    assert!(c.started > 0 && c.completed > 0, "seed {seed}: {c:?}");
+}
+
+/// `LookBackCounters::add` adds every field: two values with distinct
+/// non-zero fields sum field by field. Mutation checked: deleting
+/// `self.delays += other.delays` in `src/model.rs` fails this test.
+#[test]
+fn counters_add_sums_every_field() {
+    let a = LookBackCounters {
+        started: 1,
+        completed: 2,
+        insertions: 3,
+        found_posted: 4,
+        mismatches: 5,
+        rereads: 6,
+        exhausted: 7,
+        waits: 8,
+        visits: 9,
+        delays: 10,
+    };
+    let b = LookBackCounters {
+        started: 100,
+        completed: 200,
+        insertions: 300,
+        found_posted: 400,
+        mismatches: 500,
+        rereads: 600,
+        exhausted: 700,
+        waits: 800,
+        visits: 900,
+        delays: 1000,
+    };
+    let mut sum = a;
+    sum.add(&b);
+    assert_eq!(
+        sum,
+        LookBackCounters {
+            started: 101,
+            completed: 202,
+            insertions: 303,
+            found_posted: 404,
+            mismatches: 505,
+            rereads: 606,
+            exhausted: 707,
+            waits: 808,
+            visits: 909,
+            delays: 1010,
+        }
+    );
 }
