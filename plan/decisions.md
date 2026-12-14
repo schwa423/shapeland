@@ -141,3 +141,58 @@ also chose to accept and document the coverage error where a clip's
 edge and a content edge cross the same pixel (at most a quarter of a
 pixel's coverage), with the advice that clipped content extend past
 the clip's edge.
+
+## D-12 — Rules Josh set for the Spinext run during S0, S1 and S2
+
+*Recorded 2026-12-13 for decisions of 2026-12-12 and 2026-12-13.* Each
+was written into [design/003](../design/003-spinext.md) when Josh made
+it; its "Amendments" section and the milestone reports
+(`spinext/reports/`) carry the detail. D-13 to D-17 number them so
+later text can cite them.
+
+## D-13 — Adding a Spinext corpus exception stops the run
+
+*2026-12-12 (S0 review, item E4).* A builder may not add an entry to
+the corpus exceptions file; a corpus failure that would need one stops
+the run and goes to Josh. He asked that the rule be revisited later.
+The 39 entries excepted in S1 were approved by him, by cause.
+
+## D-14 — Spinext fixtures come from the prototype, and a disagreement is investigated before it stops the run
+
+*2026-12-12 (S0 review, item E3).* The Python prototype's fixtures are
+part of the test kit. When `cpu` disagrees with one, the builder tries
+to make `cpu` agree; failing that, the main session investigates and
+carries out a resolution that is clear on its merits (a fix to `cpu`,
+to the prototype, or an amendment to the spec that is right in itself
+and not a way to proceed), recording it in the milestone report.
+Otherwise the run stops and asks.
+
+## D-15 — A gap in a test that a fix step added needs no further review round
+
+*2026-12-12 (S0 review, rounds 3 and 4).* From a milestone's second
+round on, a test gap in a test that a fix step added is fixed and
+checked by the main session's own mutation, without another panel
+round. A must-fix item, or a gap in older tests or code, still calls
+for one, and after three rounds the run stops and asks. Josh applied
+it in closing S0, S2 and the clip milestone.
+
+## D-16 — What a Spinext approval covers, and the policy for stroked corpus entries
+
+*2026-12-12 (S1 review; design/003 "Clarifications from S1").* An
+approval of a change to a protected test input covers what the request
+lists; anything a builder adds beyond it is reported as such and
+approved separately. For the resvg corpus: "Keep stroked entries but
+stop chasing SVG stroking fidelity", so a stroked entry is a source of
+fill outlines and a stroking difference from resvg is not a defect to
+fix. `COUNTERS.md`'s definitions are protected once tests are written
+from them (S2 review, item F1).
+
+## D-17 — Before S4 the Spinext run continues at the main session's discretion
+
+*2026-12-13.* The re-evaluation before S4 is not a hard stop. The main
+session keeps bringing decisions to Josh as they arise and stops to
+work the plan out with him only if the scope changes drastically. Two
+things are fixed in advance: whether the 119 corpus files that load
+once clips are mapped join the manifest is raised after S3, and corner
+pieces for rounded windows are not built unless S4's measurements show
+clip keys cost more than a few percent of a frame.
