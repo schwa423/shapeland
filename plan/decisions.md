@@ -306,3 +306,14 @@ one thread against 3.2 ms for `vello_cpu`'s whole frame, with
 A profile of flattening and rasterizing on those scenes comes before
 any decision to tune them.
 
+## D-27 — S4's timing step also times composite with two wider level types
+
+*2026-12-16.* Approved by Josh, for timing only: step s4-12 of
+design/006 times the composite kernel with 16-bit integer
+intermediates and with float16 beside the exact 8-bit mode, each a
+compile-time variant of the level type and its blend functions. The
+question it answers is whether integer blending costs more than
+float16 on the M1 Max, which bears on OQ-28 and on Josh's two-mode
+idea recorded there. The variants are not renderers and no
+correctness test runs them; the exact mode is unchanged. Whether and
+how a wide mode is specified and tested stays open under OQ-28.

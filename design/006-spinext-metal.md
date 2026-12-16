@@ -610,7 +610,7 @@ Tests come first, from a different agent, committed with
 | s4-9 | rasterize: count, scan, emit, piece sort, reduce, chunks | s4-5 | all-GPU selection and the shorter ones; raster values equal `cpu`'s |
 | s4-10 | the batched rasterize method (if Q7) | its own tests first, in s4-5 or a step before | default method equals one-at-a-time on `cpu` and `simd`; `metal`'s override equals its own one-at-a-time |
 | s4-11 | 200 repeated runs (the test from s4-5, un-ignored) | s4-5 | 200 runs of every generated sequence, every frame identical to run 1 and to `cpu` |
-| s4-12 | timing program and data | | the data is produced and committed; every timed configuration was first checked against `cpu` in the same child |
+| s4-12 | timing program and data, including composite's two timing-only level types (report item 9) | | the data is produced and committed; every timed configuration was first checked against `cpu` in the same child, the two timing-only level types excepted |
 | review | panel review as design/003, fixes | | as design/003 |
 | report | `spinext/reports/s4.md` | | as design/003, with the content below |
 
@@ -644,7 +644,16 @@ sort's runs drifted without one), load recorded:
    over its whole tile and composites onto the root level, as a share
    of keys: what stopping below opaque content (R41) could save.
    Counted by the model; S4 skips nothing on that account (OQ-30).
-9. What was not measured.
+9. Composite's time with two other level types, for timing only
+   (Josh, 2026-12-16, D-27; OQ-28): 16-bit integer intermediates and
+   float16, each a compile-time variant of the composite kernel's
+   level type and its blend functions, reached only through the
+   `testing` module. They are not renderers: no correctness test
+   runs them, their pixels are not compared with `cpu`'s, and the
+   rule that a timed configuration is first checked against `cpu`
+   does not apply to them. The exact mode's source and bytes do not
+   change.
+10. What was not measured.
 
 ## Portability notes
 
