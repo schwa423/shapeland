@@ -694,9 +694,94 @@ pub fn open() -> Scene {
     }
 }
 
+/// `s` traversed the other way: the same pieces reversed, each with
+/// negated cover and area (P4).
+pub fn reversed(s: Segment) -> Segment {
+    Segment::new(s.x1, s.y1, s.x0, s.y0)
+}
+
+/// Each segment of `segments` followed by itself reversed: pieces that
+/// cancel pixel by pixel to (0, 0).
+pub fn cancelling(segments: &[Segment]) -> Vec<Segment> {
+    segments.iter().flat_map(|&s| [s, reversed(s)]).collect()
+}
+
+/// Cancelling pieces among others: rows 1 and 2 hold a rectangle's left
+/// and right edges (pixel columns 1 and 10) and, between them, pixels
+/// whose pieces cancel; rows 3 to 5 hold only cancelling pieces, between
+/// rows that have entries. The rectangles' horizontal edges lie on pixel
+/// edges and, at the top of the second one, inside a pixel row.
+pub fn cancel_rows(rule: FillRule) -> PreparedFill {
+    let mut s = rect(1, 1, 10, 3);
+    s.extend(cancelling(&[
+        Segment::new(4 * S + 3, S + 4, 6 * S + 29, 2 * S + 27),
+        Segment::new(3 * S + 5, 3 * S + 2, 8 * S + 17, 5 * S + 30),
+    ]));
+    let top = 6 * S + 13;
+    s.extend([
+        Segment::new(S, top, 10 * S, top),
+        Segment::new(10 * S, top, 10 * S, 8 * S),
+        Segment::new(10 * S, 8 * S, S, 8 * S),
+        Segment::new(S, 8 * S, S, top),
+    ]);
+    fill(s, rule)
+}
+
+/// A quadrilateral whose top and bottom edges are nearly horizontal, so
+/// they have horizontal pieces (cover and area 0, R26): the top one
+/// lying on the pixel edge y = 64, the bottom one inside pixel row 5.
+pub fn horizontal_pieces(rule: FillRule) -> PreparedFill {
+    fill(
+        vec![
+            Segment::new(S, 2 * S, 12 * S, 2 * S + 1),
+            Segment::new(12 * S, 2 * S + 1, 12 * S, 5 * S + 10),
+            Segment::new(12 * S, 5 * S + 10, S, 5 * S + 12),
+            Segment::new(S, 5 * S + 12, S, 2 * S),
+        ],
+        rule,
+    )
+}
+
+/// Nothing but cancelling pieces, horizontal ones among them: an empty
+/// raster.
+pub fn only_cancelling(rule: FillRule) -> PreparedFill {
+    fill(
+        cancelling(&[
+            Segment::new(4 * S + 3, S + 4, 6 * S + 29, 2 * S + 27),
+            Segment::new(2 * S + 7, 9 * S + 3, 14 * S + 1, 9 * S + 5),
+        ]),
+        rule,
+    )
+}
+
+/// Horizontal pieces and pixels whose pieces cancel, under both rules,
+/// and two empty rasters (fills 4 and 5, which no instance draws).
+pub fn cancel() -> Scene {
+    let r = |n| RasterId(n);
+    let mut f = Frame::new(SurfaceSize::new(26, 19), Color::new(20, 20, 20, 255));
+    f.instances = vec![
+        instance(r(0), 0, 0, RED, 0),
+        instance(r(1), 9, 3, GREEN, 0),
+        instance(r(2), 4, 7, BLUE, 0),
+        instance(r(3), -3, 10, RED, 0),
+    ];
+    Scene {
+        name: "cancel",
+        fills: vec![
+            cancel_rows(FillRule::NonZero),
+            cancel_rows(FillRule::EvenOdd),
+            horizontal_pieces(FillRule::NonZero),
+            horizontal_pieces(FillRule::EvenOdd),
+            only_cancelling(FillRule::NonZero),
+            only_cancelling(FillRule::EvenOdd),
+        ],
+        frame: f,
+    }
+}
+
 /// The per-stage scenes.
 pub fn scenes() -> Vec<Scene> {
-    vec![plain(), groups(), open()]
+    vec![plain(), groups(), open(), cancel()]
 }
 
 /// The damage lists each scene is rendered with: the whole surface, two

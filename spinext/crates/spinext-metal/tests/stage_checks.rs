@@ -14,7 +14,8 @@
 //!   so the GPU tests compare with the model itself;
 //! - the scenes reach what the stage checks need (tied clip keys, pixels
 //!   of several pieces, open rows whose fill rules give different pixels,
-//!   carries, clip keys before their group's first instance);
+//!   carries, clip keys before their group's first instance, horizontal
+//!   pieces, pixels whose pieces cancel, empty rasters);
 //! - the model's buffers, damaged as a faulty stage would damage them,
 //!   fail the comparison, which names the buffer, the element and the
 //!   field;
@@ -171,7 +172,10 @@ fn staged_buffers_are_the_models() {
 /// instance in a tile; a record row with a nonzero carry; open rows under
 /// both rules, whose pixels differ when the even-odd raster is drawn under
 /// non-zero instead; some render with at least two keys (for the overflow
-/// variants); and an empty damage list.
+/// variants); an empty damage list; and, under each rule, a horizontal
+/// piece, a pixel whose pieces cancel to (0, 0) between two entries of
+/// its row, a row inside the raster whose pieces all cancel, and a fill of
+/// pieces whose raster is empty, all dropped by the model.
 #[test]
 fn scenes_reach_what_the_checks_need() {
     let all = all_staged();
@@ -194,6 +198,30 @@ fn scenes_reach_what_the_checks_need() {
         "no render of two keys"
     );
     assert!(any(&|s| s.damage.tiles.is_empty()), "no empty damage");
+
+    let fills: Vec<_> = scenes().into_iter().flat_map(|s| s.fills).collect();
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let of_rule = || fills.iter().filter(|f| f.rule == rule);
+        assert!(
+            of_rule().any(|f| horizontal_piece(&rasterized(f)).is_some()),
+            "{rule:?}: no horizontal piece"
+        );
+        assert!(
+            of_rule().any(|f| cancelled_between(f).is_some()),
+            "{rule:?}: no cancelling pixel between two entries"
+        );
+        assert!(
+            of_rule().any(|f| cancelled_row(f).is_some()),
+            "{rule:?}: no cancelling row inside a raster"
+        );
+        assert!(
+            of_rule().any(|f| {
+                let (pieces, _, raster) = stages(f);
+                !pieces.is_empty() && raster.entries.is_empty() && raster.header.rows == 0
+            }),
+            "{rule:?}: no fill of cancelling pieces only"
+        );
+    }
 
     let open = stage_check::open();
     let rules: Vec<_> = open.fills.iter().map(|f| f.rule).collect();
@@ -293,6 +321,87 @@ fn banded_frames_change_every_pixel_and_band() {
 }
 
 // ------------------------------------------------- the faulty stages
+
+/// The model's pieces, sorted pieces and raster buffers for `fill`.
+fn stages(fill: &spinext_core::PreparedFill) -> (Vec<u64>, Vec<u64>, rasterize::RasterBuffers) {
+    let pieces = rasterize::emit_pieces(&rasterize::segments_of(fill));
+    let sorted = rasterize::sort_pieces(&pieces);
+    let raster = rasterize::reduce(&sorted, rasterize::rule_word(fill.rule));
+    (pieces, sorted, raster)
+}
+
+/// The first piece after emit, not the last, that is horizontal (cover
+/// and area 0).
+fn horizontal_piece(buffers: &[Buffer]) -> Option<usize> {
+    let pieces = &buffers.iter().find(|b| b.name == "pieces")?.words;
+    (0..pieces.len().saturating_sub(1)).find(|&i| {
+        let (_, _, cover, area) = rasterize::unpack_piece(pieces[i]);
+        (cover, area) == (0, 0)
+    })
+}
+
+/// Each pixel's run of sorted pieces summed: (px, py, cover, area).
+fn pixel_sums(sorted: &[u64]) -> Vec<(i32, i32, i32, i32)> {
+    let mut sums: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for &k in sorted {
+        let (px, py, cover, area) = rasterize::unpack_piece(k);
+        match sums.last_mut() {
+            Some(s) if (s.0, s.1) == (px, py) => {
+                s.2 += cover;
+                s.3 += area;
+            }
+            _ => sums.push((px, py, cover, area)),
+        }
+    }
+    sums
+}
+
+/// The entries of row `py` of `raster`, empty outside its rows, and the
+/// index of the row's first entry.
+fn row_entries(
+    raster: &rasterize::RasterBuffers,
+    py: i32,
+) -> (usize, &[spinext_core::layout::Entry]) {
+    let r = py - raster.header.j0;
+    if r < 0 || r as u32 >= raster.header.rows {
+        return (0, &[]);
+    }
+    let (a, b) = (
+        raster.row_starts[r as usize] as usize,
+        raster.row_starts[r as usize + 1] as usize,
+    );
+    (a, &raster.entries[a..b])
+}
+
+/// A pixel of `fill` with pieces summing to (0, 0), which the model's
+/// raster has no entry for, with entries left and right of it in its
+/// row: the pixel's column and the index its entry would take.
+fn cancelled_between(fill: &spinext_core::PreparedFill) -> Option<(i32, usize)> {
+    let (_, sorted, raster) = stages(fill);
+    pixel_sums(&sorted)
+        .into_iter()
+        .filter(|&(_, _, cover, area)| (cover, area) == (0, 0))
+        .find_map(|(px, py, _, _)| {
+            let (first, row) = row_entries(&raster, py);
+            assert!(row.iter().all(|e| e.i != px), "a (0, 0) entry kept");
+            let k = row.iter().position(|e| e.i > px)?;
+            (k > 0).then_some((px, first + k))
+        })
+}
+
+/// A row strictly inside `fill`'s raster rows that has pieces, all
+/// cancelling, and no entry.
+fn cancelled_row(fill: &spinext_core::PreparedFill) -> Option<i32> {
+    let (_, sorted, raster) = stages(fill);
+    let h = raster.header;
+    let sums = pixel_sums(&sorted);
+    (h.j0 + 1..h.j0 + h.rows as i32 - 1).find(|&py| {
+        let mut row = sums.iter().filter(|s| s.1 == py).peekable();
+        row.peek().is_some()
+            && row.all(|s| (s.2, s.3) == (0, 0))
+            && row_entries(&raster, py).1.is_empty()
+    })
+}
 
 /// The first two adjacent sorted pieces of one pixel whose cover or area
 /// differ.
@@ -407,6 +516,59 @@ fn clip_key_after_its_first_instance_is_named() {
     let mut faulty = model.clone();
     buffer(&mut faulty, "sorted keys").words.swap(i, i + 1);
     assert_named(&faulty, &model, "sorted keys", i, "slot");
+}
+
+/// A horizontal piece dropped at emit: removed from the pieces after emit.
+/// The comparison names the pieces, the dropped piece's position and the
+/// first field in which it differs from the piece that took its place.
+#[test]
+fn a_dropped_horizontal_piece_is_named() {
+    let fill = scenes()
+        .into_iter()
+        .flat_map(|s| s.fills)
+        .find(|f| horizontal_piece(&rasterized(f)).is_some())
+        .expect("a horizontal piece");
+    let model = rasterized(&fill);
+    let i = horizontal_piece(&model).unwrap();
+    let mut faulty = model.clone();
+    buffer(&mut faulty, "pieces").words.remove(i);
+    let (a, b) = (model[0].words[i], model[0].words[i + 1]);
+    let field = PIECE_KEY
+        .fields
+        .iter()
+        .find(|f| f.get(a) != f.get(b))
+        .expect("two pieces in a row differ")
+        .name;
+    assert_named(&faulty, &model, "pieces", i, field);
+}
+
+/// A (0, 0) entry kept at reduce: an entry for a pixel whose pieces
+/// cancel, inserted between two entries of its row with its row's running
+/// sum. The comparison names the entries, the inserted entry's position
+/// and its column.
+#[test]
+fn a_kept_zero_entry_is_named() {
+    let (fill, (px, k)) = scenes()
+        .into_iter()
+        .flat_map(|s| s.fills)
+        .find_map(|f| cancelled_between(&f).map(|c| (f, c)))
+        .expect("a cancelling pixel between two entries");
+    let model = rasterized(&fill);
+    let (_, _, raster) = stages(&fill);
+    let mut entries = raster.entries.clone();
+    let prefix = entries[k - 1].prefix;
+    entries.insert(
+        k,
+        spinext_core::layout::Entry {
+            i: px,
+            cover: 0,
+            area: 0,
+            prefix,
+        },
+    );
+    let faulty_raster = rasterize::RasterBuffers { entries, ..raster };
+    let faulty = rasterize_buffers(&model[0].words, &model[1].words, &faulty_raster);
+    assert_named(&faulty, &model, "entries", k, "i");
 }
 
 /// A wrong running sum: one entry's `prefix` off by one. The comparison
