@@ -12,6 +12,7 @@
 //! the accessors of [`testing`].
 
 pub mod band;
+pub mod batch;
 pub mod composite;
 pub mod place;
 pub mod pool;
@@ -280,6 +281,9 @@ pub mod testing {
         record_words,
     };
     use spinext_core::{RasterId, SurfaceSize, TileSize};
+
+    pub use super::batch::{BatchRun, FillSegments, rasterize_batch};
+    pub use super::pool::PoolBuffers;
 
     use super::ModelRenderer;
     use super::composite::record_coverage;

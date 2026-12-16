@@ -688,6 +688,185 @@ pub const fn damage_bit(tx: u32, ty: u32, box_width: u32) -> (u32, u32) {
     (n / 32, n % 32)
 }
 
+// ------------------------------------------------------------ batches
+
+/// The bits of a [`BatchPieceKey`] below its sorted part: cover and area,
+/// at the shifts and with the biases of [`PIECE_KEY`].
+pub const BATCH_PIECE_LOW_BITS: u32 = 19;
+
+/// The most sorted bits of a [`BatchPieceKey`]: its fill, row and column
+/// widths together, 64 − [`BATCH_PIECE_LOW_BITS`]. A batch whose widths
+/// would exceed it is cut by the caller before its tables are built.
+pub const BATCH_PIECE_MAX_BITS: u32 = 64 - BATCH_PIECE_LOW_BITS;
+
+/// One piece of a batch (design/007, "Rasterize: deferred, batched,
+/// written into the pool"): the index of its fill in the batch, its row
+/// and column relative to the fill's [`BatchFill`] bound, and its cover
+/// and area (R26), unbiased.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct BatchPiece {
+    /// The fill's index in the batch.
+    pub fill: u32,
+    /// `py` minus the fill's [`BatchFill::row0`].
+    pub row: u32,
+    /// `px` minus the fill's [`BatchFill::column0`].
+    pub column: u32,
+    /// The piece's cover, |cover| ≤ 32.
+    pub cover: i32,
+    /// The piece's area, |area| ≤ 2016.
+    pub area: i32,
+}
+
+/// The packed piece key of one batch: a 64-bit integer whose fields have
+/// widths that are data, chosen per batch, so that the sort covers only
+/// the bits that vary.
+///
+/// From the most significant bit down: `fill` (`fill_bits` wide), `row`
+/// (`row_bits`), `column` (`column_bits`), then zero bits down to bit
+/// [`BATCH_PIECE_LOW_BITS`], then cover plus [`PIECE_COVER_BIAS`] in bits
+/// 18 to 12 and area plus [`PIECE_AREA_BIAS`] in bits 11 to 0, as in
+/// [`PIECE_KEY`]. The sorted part is bits [`BatchPieceKey::lo`] to 63,
+/// so that sorting stably on it orders the pieces by (fill, row,
+/// column) and keeps each pixel's pieces in emission order. A field of
+/// width 0 holds only the value 0 and occupies no bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct BatchPieceKey {
+    /// The width of `fill`.
+    pub fill_bits: u32,
+    /// The width of `row`.
+    pub row_bits: u32,
+    /// The width of `column`.
+    pub column_bits: u32,
+}
+
+impl BatchPieceKey {
+    /// The key with the given widths.
+    ///
+    /// # Panics
+    ///
+    /// If a width exceeds 32 (a [`BatchPiece`]'s fields are 32-bit) or
+    /// the widths sum to more than [`BATCH_PIECE_MAX_BITS`].
+    pub fn new(fill_bits: u32, row_bits: u32, column_bits: u32) -> Self {
+        let _ = (fill_bits, row_bits, column_bits);
+        unimplemented!("p3")
+    }
+
+    /// The narrowest key for a batch of `fills` fills whose tallest
+    /// [`BatchFill`] bound has `rows` rows and whose widest has `columns`
+    /// columns: each width is the number of bits that hold every value
+    /// in 0..n, which is 0 when n ≤ 1 and ⌈log₂ n⌉ otherwise. The Glyph
+    /// scene's 385 fills of at most 64 rows and 64 columns give 9, 6 and
+    /// 6 bits.
+    ///
+    /// # Panics
+    ///
+    /// As [`BatchPieceKey::new`].
+    pub fn for_batch(fills: u32, rows: u32, columns: u32) -> Self {
+        let _ = (fills, rows, columns);
+        unimplemented!("p3")
+    }
+
+    /// The number of sorted bits: `fill_bits + row_bits + column_bits`.
+    pub fn sorted_bits(self) -> u32 {
+        unimplemented!("p3")
+    }
+
+    /// The lowest sorted bit, the sort's `lo`: 64 minus
+    /// [`BatchPieceKey::sorted_bits`]. 64 when every width is 0, and then
+    /// the sort has nothing to do.
+    pub fn lo(self) -> u32 {
+        unimplemented!("p3")
+    }
+
+    /// `piece` as a key of this layout.
+    ///
+    /// # Panics
+    ///
+    /// If `fill`, `row` or `column` does not fit its width, or cover or
+    /// area is outside R26's bounds.
+    pub fn pack(self, piece: BatchPiece) -> u64 {
+        let _ = piece;
+        unimplemented!("p3")
+    }
+
+    /// The piece `key` holds: the inverse of [`BatchPieceKey::pack`].
+    pub fn unpack(self, key: u64) -> BatchPiece {
+        let _ = key;
+        unimplemented!("p3")
+    }
+}
+
+/// One fill of a batch, as the rasterize kernels read it: its bound, where
+/// its row table goes and where its header goes. The CPU writes it from
+/// the fill's segments. 32 bytes, the last word reserved and zero.
+///
+/// The bound covers every segment of the fill that is not horizontal
+/// (horizontal segments have no pieces, R23): `row0` is the least
+/// ⌊y / 32⌋ and the last row the greatest ⌊y / 32⌋ over their end points,
+/// and the same for columns with x. Every piece's `py` and `px` lie in it
+/// (R24 to R26 keep a piece's end points within its segment's). A fill
+/// with no such segment has `row0` and `column0` 0, `rows` and `columns`
+/// 0, and no pieces.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct BatchFill {
+    /// The bound's first pixel row.
+    pub row0: i32,
+    /// The bound's first pixel column.
+    pub column0: i32,
+    /// The bound's number of rows.
+    pub rows: u32,
+    /// The bound's number of columns.
+    pub columns: u32,
+    /// The fill's first row word, relative to the pool's row end before
+    /// the batch: the exclusive prefix, over the batch's fills in order,
+    /// of `rows + 1`. The fill's row table (its raster's `rows + 1` row
+    /// starts) is written there; the reserved words after it, up to
+    /// `rows + 1` in all, each hold the raster's entry count.
+    pub row_base: u32,
+    /// The index of the raster header the fill's raster is written to.
+    pub header: u32,
+    /// [`RULE_NON_ZERO`] or [`RULE_EVEN_ODD`].
+    pub rule: u32,
+    /// Reserved, zero.
+    pub reserved0: u32,
+}
+layout!(
+    BatchFill,
+    [
+        row0: I32,
+        column0: I32,
+        rows: U32,
+        columns: U32,
+        row_base: U32,
+        header: U32,
+        rule: U32,
+        reserved0: U32,
+    ]
+);
+
+/// The raster pool's state, a small buffer the rasterize kernels read and
+/// advance: where the next batch's entries and row words go. 8 bytes.
+///
+/// A batch's entries are appended at `entry_end`, its fills' row words
+/// at `row_end`; after the batch, `entry_end` has grown by the batch's
+/// entry count and `row_end` by the sum of its fills' `rows + 1`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct PoolState {
+    /// The number of entries in the pool: the next entry's index.
+    pub entry_end: u32,
+    /// The number of row words in the pool: the next row word's index.
+    pub row_end: u32,
+}
+layout!(PoolState, [entry_end: U32, row_end: U32]);
+
+/// The layout structs of the batched rasterize stage (design/007). Each
+/// keeps [`STRUCTS`]'s rules: 32-bit words, contiguous, in declaration
+/// order. [`RasterHeader`] is unchanged: a batch writes design/006's
+/// headers.
+pub const BATCH_STRUCTS: &[StructLayout] = &[BatchFill::LAYOUT, PoolState::LAYOUT];
+
 #[cfg(test)]
 mod tests {
     use super::*;

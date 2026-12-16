@@ -5,7 +5,7 @@
 //! shared arrays, and a table of raster headers that says where each
 //! lies (design/006, "Layouts: one source").
 
-use spinext_core::layout::{Entry, RasterHeader};
+use spinext_core::layout::{Entry, PoolState, RasterHeader};
 
 use super::rasterize::RasterBuffers;
 
@@ -149,4 +149,26 @@ impl RasterPool {
         self.row_starts = row_starts;
         self.dead = 0;
     }
+}
+
+/// The pool as the batched rasterize stage writes it in place (design/007,
+/// "Into the pool"): the entry and row arrays, the header table and the
+/// state that says where the arrays end. `entries` holds exactly
+/// `state.entry_end` entries and `row_starts` exactly `state.row_end`
+/// words; the GPU's buffers may be longer, and their words past the ends
+/// are not part of the pool.
+///
+/// A raster's row starts are relative to its first entry, as in
+/// [`RasterPool`]; after them come the reserved words of its batch's
+/// bound, each holding its entry count (`BatchFill::row_base`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PoolBuffers {
+    /// The entries of every raster written.
+    pub entries: Vec<Entry>,
+    /// The row words of every raster written.
+    pub row_starts: Vec<u32>,
+    /// The headers, by header index.
+    pub headers: Vec<RasterHeader>,
+    /// Where the arrays end.
+    pub state: PoolState,
 }
