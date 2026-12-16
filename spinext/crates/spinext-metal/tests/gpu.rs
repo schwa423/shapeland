@@ -508,7 +508,7 @@ mod gpu {
     }
 
     /// Iterations of the timeout case's loop.
-    const SPIN_ITERATIONS: u32 = 1 << 28;
+    const SPIN_ITERATIONS: u32 = 1 << 27;
 
     /// Every thread of 64 writes its own word of a buffer of 16 words.
     fn fault_out_of_bounds(device: &Device, case: &str) {
@@ -522,7 +522,14 @@ mod gpu {
 
     /// A command buffer that ends in an error.
     fn fault_command_buffer(device: &Device, case: &str) {
-        let _ = (device, case);
-        todo!("a command buffer error")
+        const BODY: &str = "struct Wild { device uint* p; };\n\
+             kernel void wild(device const Wild& wild [[buffer(0)]],\n\
+             \x20                uint tid [[thread_position_in_grid]]) {\n\
+             \x20   if (tid != 0) { return; }\n\
+             \x20   *wild.p = 1u;\n\
+             }\n";
+        let address: u64 = 0x0000_7f00_0000_0000;
+        let pointer = shared_buffer(device, &address.to_le_bytes());
+        run_kernel(device, case, BODY, "wild", &[&pointer], 1, 1);
     }
 }
