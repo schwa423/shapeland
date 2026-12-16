@@ -502,6 +502,67 @@ pub(crate) fn rasterize(
     }
 }
 
+/// The bound on the pieces of a fill of `segments`: the sum of
+/// [`piece_bound`] over them.
+pub(crate) fn fill_bound(segments: &[Segment]) -> u64 {
+    segments.iter().map(piece_bound).sum()
+}
+
+/// A fill whose rasterize is encoded in a group's command buffer, read
+/// after it completes.
+struct Pending {
+    rc: Retained<Buffer>,
+    out: RasterOut,
+    rows_cap: usize,
+}
+
+/// Rasterizes every fill of `fills` (segments and fill rule) on the GPU
+/// in one command buffer and one wait, and returns their rasters in
+/// order. Each fill has piece keys of its own, sized by its bound, so
+/// that no fill's work waits on another's; the caller keeps the sum of
+/// the bounds within the piece capacity. Each raster equals what
+/// [`rasterize`] gives for the fill unchunked.
+///
+/// # Panics
+///
+/// If the command buffer does not complete, or the sorter refuses its
+/// arguments.
+pub(crate) fn rasterize_group(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    fills: &[(Vec<Segment>, u32)],
+) -> Vec<RasterBuffers> {
+    let device = &*k.device;
+    let command_buffer = k.command_buffer();
+    let pending: Vec<Pending> = fills
+        .iter()
+        .map(|(segments, rule)| {
+            let bound = fill_bound(segments) as usize;
+            let rows_cap = rows_cap(segments);
+            let mut keys = PieceKeys::new(device);
+            keys.reserve(device, bound);
+            let rc = counts_buffer(device, 0, segments.len() as u32);
+            let segs = upload(device, segments);
+            let out = RasterOut::new(device, bound, rows_cap);
+            let params = upload(device, &raster_params(*rule, false, false, 0, rows_cap));
+            let encoder = Encoder {
+                k,
+                command_buffer: &command_buffer,
+            };
+            encoder.pieces(&segs, segments.len(), &rc, &keys.a);
+            let result = sort_pieces(sorter, &command_buffer, &keys, &rc, bound);
+            let sorted = result_of(result, &keys.a, &keys.b);
+            encoder.reduce(sorted, bound, &rc, &params, &params, &out.output());
+            Pending { rc, out, rows_cap }
+        })
+        .collect();
+    commit(&command_buffer);
+    pending
+        .iter()
+        .map(|p| p.out.read(&p.rc, p.rows_cap))
+        .collect()
+}
+
 /// One rasterize of every segment: count, scan, emit, sort, reduce.
 #[expect(clippy::too_many_arguments, reason = "one internal call site")]
 fn whole(

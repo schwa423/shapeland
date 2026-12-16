@@ -53,8 +53,10 @@ pub trait Renderer {
     ///   and retains no raster of the call: afterwards the renderer holds
     ///   exactly the rasters it held before, with their values unchanged.
     fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
-        let _ = fills;
-        unimplemented!("s4-10")
+        for fill in fills {
+            crate::prepared::validate_prepared_fill(fill)?;
+        }
+        fills.iter().map(|fill| self.rasterize(fill)).collect()
     }
 
     /// Releases a raster. Its id becomes unknown. Fails with

@@ -43,6 +43,7 @@ use crate::metal::{
 use crate::model::band::{self, Band};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::RasterPool;
+use crate::model::rasterize::RasterBuffers;
 use crate::model::{rasterize, sort};
 use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
@@ -283,6 +284,38 @@ impl MetalRenderer {
         );
         self.last_chunks = out.chunks;
         out
+    }
+
+    /// Rasterizes `fills` on the GPU in one command buffer (see
+    /// `raster::rasterize_group`); nothing for no fills.
+    ///
+    /// # Panics
+    ///
+    /// At a selection without the sort on the GPU, or if the command
+    /// buffer does not complete.
+    fn gpu_rasterize_group(&mut self, fills: &[(Vec<Segment>, u32)]) -> Vec<RasterBuffers> {
+        if fills.is_empty() {
+            return Vec::new();
+        }
+        let sorter = &self
+            .sort
+            .as_ref()
+            .expect("rasterize on the GPU sorts on the GPU")
+            .sorter;
+        raster::rasterize_group(&self.kernels, sorter, fills)
+    }
+
+    /// Places `buffers` in the raster pool under a new id.
+    fn retain(&mut self, buffers: RasterBuffers) -> RasterId {
+        let id = RasterId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("raster ids exhausted: ids are never reused");
+        let header = self.pool.add(buffers);
+        self.rasters.insert(id, header);
+        self.pool_buffers = None;
+        id
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -590,15 +623,62 @@ impl Renderer for MetalRenderer {
         } else {
             rasterize::rasterize(&segments, rule).0
         };
-        let id = RasterId(self.next_id);
-        self.next_id = self
-            .next_id
-            .checked_add(1)
-            .expect("raster ids exhausted: ids are never reused");
-        let header = self.pool.add(buffers);
-        self.rasters.insert(id, header);
-        self.pool_buffers = None;
-        Ok(id)
+        Ok(self.retain(buffers))
+    }
+
+    /// Validates every fill first, failing with the first invalid fill's
+    /// error and retaining nothing, then rasterizes them as one
+    /// [`Renderer::rasterize`] call per fill would, in slice order. At
+    /// [`Stages::All`], consecutive fills whose pieces' bounds add to at
+    /// most the piece capacity share one command buffer and one wait
+    /// (each with piece keys of its own); a fill whose bound exceeds the
+    /// capacity is rasterized alone, in chunks. Else each fill runs on
+    /// the model.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer that does not complete.
+    fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
+        for fill in fills {
+            validate_prepared_fill(fill)?;
+        }
+        if self.stages != Stages::All {
+            return fills.iter().map(|fill| self.rasterize(fill)).collect();
+        }
+        let prepared: Vec<(Vec<Segment>, u32)> = fills
+            .iter()
+            .map(|fill| {
+                (
+                    rasterize::segments_of(fill),
+                    rasterize::rule_word(fill.rule),
+                )
+            })
+            .collect();
+        let capacity = u64::from(self.piece_capacity);
+        let mut rasters = Vec::with_capacity(fills.len());
+        // The group being packed: `prepared[start..k]`, its bounds' sum
+        // `packed`.
+        let mut start = 0;
+        let mut packed = 0u64;
+        for (k, (segments, rule)) in prepared.iter().enumerate() {
+            let bound = raster::fill_bound(segments);
+            if packed + bound > capacity || bound > capacity {
+                rasters.extend(self.gpu_rasterize_group(&prepared[start..k]));
+                start = k;
+                packed = 0;
+            }
+            if bound > capacity {
+                rasters.push(self.gpu_rasterize(segments, *rule, false).raster);
+                start = k + 1;
+            } else {
+                packed += bound;
+            }
+        }
+        rasters.extend(self.gpu_rasterize_group(&prepared[start..]));
+        Ok(rasters
+            .into_iter()
+            .map(|buffers| self.retain(buffers))
+            .collect())
     }
 
     /// Releases a held raster; its id becomes unknown.

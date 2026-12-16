@@ -54,19 +54,16 @@ fn child() {
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn generated_sequences() {
     run_in_child("rasterize_all/generated", GENERATED);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn multiapp_scenes() {
     run_in_child("rasterize_all/multiapp", MULTIAPP);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn rounded_multiapp_scenes() {
     run_in_child("rasterize_all/rounded_multiapp", MULTIAPP);
 }
@@ -74,43 +71,36 @@ fn rounded_multiapp_scenes() {
 /// A few hundred fills in one call, so that one command buffer holds
 /// many fills.
 #[test]
-#[ignore = "s4-10"]
 fn glyph_slice() {
     run_in_child("rasterize_all/glyphs", GLYPHS);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn empty_slice() {
     run_in_child("rasterize_all/empty", SMALL);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn one_fill() {
     run_in_child("rasterize_all/one", SMALL);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn same_fill_twice() {
     run_in_child("rasterize_all/twice", SMALL);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_first() {
     run_in_child("rasterize_all/invalid_first", SMALL);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_in_the_middle() {
     run_in_child("rasterize_all/invalid_middle", SMALL);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_last() {
     run_in_child("rasterize_all/invalid_last", SMALL);
 }

@@ -289,7 +289,6 @@ fn assert_invalid_at(at: usize, last: bool) {
 // -------------------------------------------------------------- tests
 
 #[test]
-#[ignore = "s4-10"]
 fn generated_sequences() {
     for (name, sequence) in generated_cases() {
         assert_batch_equals_one_at_a_time(&name, &sequence);
@@ -297,7 +296,6 @@ fn generated_sequences() {
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn multiapp_scenes() {
     for (name, sequence) in multiapp_cases(None) {
         assert_batch_equals_one_at_a_time(&name, &sequence);
@@ -305,7 +303,6 @@ fn multiapp_scenes() {
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn rounded_multiapp_scenes() {
     for (name, sequence) in multiapp_cases(Some(WINDOW_RADIUS)) {
         assert_batch_equals_one_at_a_time(&name, &sequence);
@@ -315,7 +312,6 @@ fn rounded_multiapp_scenes() {
 /// An empty slice gives no ids and retains nothing, on a fresh renderer
 /// and on one holding rasters.
 #[test]
-#[ignore = "s4-10"]
 fn empty_slice() {
     let mut r = make();
     assert_eq!(r.rasterize_all(&[]), Ok(Vec::new()));
@@ -328,7 +324,6 @@ fn empty_slice() {
 /// One fill gives one raster, with the value of one `rasterize` call,
 /// which can be released.
 #[test]
-#[ignore = "s4-10"]
 fn one_fill() {
     let fills = some_fills();
     let (mut r, mut reference) = (make(), make());
@@ -343,7 +338,6 @@ fn one_fill() {
 /// The same fill twice gives two rasters under distinct ids, each with
 /// the fill's value; releasing one leaves the other.
 #[test]
-#[ignore = "s4-10"]
 fn same_fill_twice() {
     let fill = some_fills().swap_remove(1);
     let (mut r, mut reference) = (make(), make());
@@ -371,19 +365,16 @@ fn same_fill_twice() {
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_first() {
     assert_invalid_at(0, false);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_in_the_middle() {
     assert_invalid_at(3, false);
 }
 
 #[test]
-#[ignore = "s4-10"]
 fn invalid_fill_last() {
     let n = some_fills().len();
     assert_invalid_at(n, true);
