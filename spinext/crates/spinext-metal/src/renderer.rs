@@ -788,6 +788,24 @@ pub mod testing {
         All,
     }
 
+    /// A weak reference to a renderer's command queue.
+    pub struct QueueWeak(
+        objc2::rc::Weak<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandQueue>>,
+    );
+
+    impl QueueWeak {
+        /// Whether the queue has not been freed.
+        pub fn is_alive(&self) -> bool {
+            self.0.load().is_some()
+        }
+    }
+
+    impl core::fmt::Debug for QueueWeak {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            write!(f, "QueueWeak {{ alive: {} }}", self.is_alive())
+        }
+    }
+
     /// A forced key capacity, so that the grow and band paths run on
     /// ordinary scenes (design/006, "Capacity, overflow and bands").
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -835,6 +853,15 @@ pub mod testing {
         ///
         /// If the sorter cannot be created.
         pub fn with_stages(stages: Stages) -> Option<Self> {
+            // Compiling the kernels and making the pipelines returns
+            // objects autoreleased (about 0.6 MB per renderer); draining
+            // them here keeps a caller that drains no pool from
+            // accumulating them over many renderers.
+            objc2::rc::autoreleasepool(|_| Self::with_stages_in_pool(stages))
+        }
+
+        /// [`Self::with_stages`] inside the caller's autorelease pool.
+        fn with_stages_in_pool(stages: Stages) -> Option<Self> {
             let gpu_sort = stages != Stages::Composite;
             let device = MTLCreateSystemDefaultDevice()?;
             Some(Self {
@@ -874,6 +901,13 @@ pub mod testing {
             self.capacity = capacity.start;
             self.max_capacity = capacity.max;
             self.log = PassLog::default();
+        }
+
+        /// Whether the renderer's command queue is still alive, through a
+        /// weak reference taken now: once the renderer is dropped, nothing
+        /// may keep the queue (a GPU context) alive.
+        pub fn queue_weak(&self) -> QueueWeak {
+            QueueWeak(self.kernels.queue_weak())
         }
 
         /// What the key capacity did since the renderer was made or its

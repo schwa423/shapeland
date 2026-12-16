@@ -6,7 +6,7 @@
 //! committing a command buffer and checking how it ended.
 
 use core::fmt;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
@@ -25,6 +25,8 @@ pub type Device = ProtocolObject<dyn MTLDevice>;
 pub type Buffer = ProtocolObject<dyn MTLBuffer>;
 /// A Metal command buffer.
 pub type CommandBuffer = ProtocolObject<dyn MTLCommandBuffer>;
+/// A compute command encoder.
+pub type ComputeEncoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 /// A Metal library.
 pub type Library = ProtocolObject<dyn MTLLibrary>;
 /// A compute pipeline.
@@ -174,9 +176,7 @@ pub fn dispatch(
     groups: usize,
     threads: usize,
 ) {
-    let encoder = command_buffer
-        .computeCommandEncoder()
-        .expect("a compute command encoder");
+    let encoder = compute_encoder(command_buffer);
     encoder.setComputePipelineState(pipeline);
     for (index, buffer) in buffers.iter().enumerate() {
         // SAFETY: the buffer is a live Metal buffer; the kernel's accesses
@@ -190,6 +190,23 @@ pub fn dispatch(
     };
     encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(threads));
     encoder.endEncoding();
+}
+
+/// A compute encoder on `command_buffer`.
+///
+/// Metal returns the encoder autoreleased, and the encoder holds its
+/// command buffer, which holds its queue and the buffers it uses. The
+/// autorelease is drained here, so that the encoder lives only as long as
+/// the returned reference whether or not the caller drains a pool: a
+/// renderer used for many frames, or made and dropped many times on a
+/// thread whose pool is never drained, otherwise keeps every queue it
+/// made, and the GPU runs out of contexts.
+pub fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<ComputeEncoder> {
+    autoreleasepool(|_| {
+        command_buffer
+            .computeCommandEncoder()
+            .expect("a compute command encoder")
+    })
 }
 
 /// Commits `command_buffer`, waits for it, and returns the error's text

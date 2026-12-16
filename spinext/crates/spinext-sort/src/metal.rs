@@ -762,7 +762,10 @@ impl MetalSorter {
         maximum: usize,
         path: Path,
     ) -> Result<Self, CreateError> {
-        Self::create(device, block_size, maximum, path, None)
+        // Compiling returns objects autoreleased; draining them here keeps
+        // a caller that drains no pool from accumulating them over many
+        // sorters.
+        objc2::rc::autoreleasepool(|_| Self::create(device, block_size, maximum, path, None))
     }
 
     /// [`new`](Self::new), and with `test` the look-back path's test
@@ -1554,9 +1557,17 @@ fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<Encoder> {
         command_buffer.retainedReferences(),
         "the command buffer must retain the objects it uses"
     );
-    command_buffer
-        .computeCommandEncoder()
-        .expect("a compute encoder: the command buffer may already have one open")
+    // Metal returns the encoder autoreleased, and it holds the command
+    // buffer, which holds its queue. Draining the autorelease here makes
+    // the encoder live only as long as the returned reference, whether or
+    // not the caller drains a pool: a caller that sorts many times on a
+    // thread whose pool is never drained otherwise keeps every command
+    // buffer and queue it used.
+    objc2::rc::autoreleasepool(|_| {
+        command_buffer
+            .computeCommandEncoder()
+            .expect("a compute encoder: the command buffer may already have one open")
+    })
 }
 
 /// A value the sorter has checked to be below 2^32: a count, a block

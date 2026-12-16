@@ -402,14 +402,12 @@ mod repeated {
 
     /// One run under full validation.
     #[test]
-    #[ignore = "s4-11"]
     fn once_under_full_validation() {
         run_in_child("repeat/once", REPEAT_ONCE);
     }
 
     /// Twenty runs under full validation.
     #[test]
-    #[ignore = "s4-11"]
     fn twenty_under_full_validation() {
         run_in_child("repeat/twenty", REPEAT_TWENTY);
     }
@@ -418,7 +416,6 @@ mod repeated {
     /// API validation only. Release only: in debug it refuses to run,
     /// with the variable set.
     #[test]
-    #[ignore = "s4-11"]
     fn two_hundred_under_api_validation_in_release() {
         if require_metal() && cfg!(debug_assertions) {
             panic!(

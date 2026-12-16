@@ -345,9 +345,20 @@ impl Kernels {
         }
     }
 
-    /// A new command buffer on the queue.
+    /// A weak reference to the queue, which is freed once nothing holds
+    /// it: the renderer's tests check that it is.
+    pub fn queue_weak(
+        &self,
+    ) -> objc2::rc::Weak<objc2::runtime::ProtocolObject<dyn MTLCommandQueue>> {
+        objc2::rc::Weak::from_retained(&self.queue)
+    }
+
+    /// A new command buffer on the queue. Metal returns it autoreleased
+    /// and it holds the queue; the autorelease is drained here, so that it
+    /// lives only as long as the returned reference whether or not the
+    /// caller drains a pool (as `metal::compute_encoder` does).
     pub fn command_buffer(&self) -> Retained<CommandBuffer> {
-        self.queue.commandBuffer().expect("a command buffer")
+        objc2::rc::autoreleasepool(|_| self.queue.commandBuffer().expect("a command buffer"))
     }
 
     /// Encodes the place stage for `candidates` candidates: count, the
