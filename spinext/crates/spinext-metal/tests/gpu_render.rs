@@ -900,6 +900,12 @@ mod cases {
 
     /// The banded plays at each tile size: every frame equals `cpu`'s,
     /// and the pass log equals the model's.
+    ///
+    /// Mutation checked, each in `model::band::bands` (so the model's
+    /// predicted log changes with it and only the pixels can tell): the
+    /// last band not drawn, the first band not drawn, and a split row's
+    /// second half not drawn each fail `forced_capacity::place_banded`
+    /// and `place_generated` on a frame that differs from `cpu`'s.
     fn banded(stages: Stages) {
         for tile in TileSize::ALL {
             for (damage, capacity) in BANDED_PLAYS {
