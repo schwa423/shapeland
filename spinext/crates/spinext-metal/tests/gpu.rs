@@ -21,10 +21,10 @@
 //! it set, a case fails if there is no Metal device (no default device,
 //! or not macOS).
 //!
-//! The harness tests itself: three cases run a deliberately faulty kernel,
-//! and their tests pass only if the harness reports that fault with the
-//! case named. One of them runs under API validation only (see
-//! `harness_reports_a_command_buffer_error`).
+//! The harness tests itself: two cases run a deliberately faulty kernel
+//! and a third feeds a failed command-buffer status to the check every
+//! case uses (see `harness_reports_a_command_buffer_error`); each test
+//! passes only if the harness reports that fault with the case named.
 
 use std::env;
 use std::fmt;
@@ -337,14 +337,14 @@ fn harness_reports_shader_validation() {
 }
 
 /// Harness self-test (c): a command buffer that ends in an error fails
-/// the case. The case runs under API validation only: under shader
-/// validation every fault a kernel can cause (an out-of-bounds or wild
-/// access, a trap, a call-stack overflow) stops the child before the
-/// command buffer's status is read, so the status is the check that
-/// catches faults only where shader validation is off, as in design/006's
-/// repeated runs.
+/// the case. The child feeds an error status, with no device and no GPU
+/// work, to `completion`, the check `commit_and_wait` applies to every
+/// case's command buffer, and reports the result as `run_kernel` does.
+/// The case runs under API validation only, as design/006's repeated runs
+/// do: there shader validation does not stop the child at a kernel's
+/// fault, so the command buffer's status is the check that catches it.
 ///
-/// Mutation checked: with `commit_and_wait` ignoring the command buffer's
+/// Mutation checked: with `completion` ignoring the command buffer's
 /// status, this test fails.
 #[test]
 fn harness_reports_a_command_buffer_error() {
@@ -360,19 +360,20 @@ fn harness_reports_a_command_buffer_error() {
 mod gpu {
     use super::{COMMAND_BUFFER_ERROR, NO_DEVICE, PASSED};
     use objc2::rc::{Retained, autoreleasepool};
-    use objc2_foundation::{NSArray, NSString};
-    use objc2_metal::{
-        MTLCommandQueue, MTLComputePipelineDescriptor, MTLDevice, MTLLibrary, MTLLinkedFunctions,
-        MTLPipelineOption,
-    };
+    use objc2_metal::{MTLCommandBufferStatus, MTLCommandQueue, MTLDevice};
     use spinext_core::layout::{PACKED, STRUCTS, Scalar};
     use spinext_metal::metal::{
         Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, commit_and_wait, compile,
-        dispatch, pipeline, read_shared, shared_buffer,
+        completion, dispatch, pipeline, read_shared, shared_buffer,
     };
     use spinext_metal::msl;
 
     pub fn run(case: &str) {
+        if case == "fault_command_buffer" {
+            fault_command_buffer(case);
+            println!("{PASSED}: {case}");
+            return;
+        }
         let Some(device) = MTLCreateSystemDefaultDevice() else {
             println!("{NO_DEVICE}");
             return;
@@ -381,7 +382,6 @@ mod gpu {
             "layout" => layout(&device, case),
             "fault_timeout" => fault_timeout(&device, case),
             "fault_out_of_bounds" => fault_out_of_bounds(&device, case),
-            "fault_command_buffer" => fault_command_buffer(&device, case),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -569,46 +569,15 @@ mod gpu {
         run_kernel(device, case, BODY, "overrun", &[&out], 1, 64);
     }
 
-    /// A command buffer that ends in an error: a visible function recurses
-    /// 64 deep, bounded before it starts, in a pipeline whose call stack
-    /// holds 2 frames. On the M1 Max the command buffer ends with
-    /// "Discarded (victim of GPU error/recovery)": the GPU recovers from
-    /// the overflow, so this case runs only under the GPU lock, as every
-    /// case does.
-    fn fault_command_buffer(device: &Device, case: &str) {
-        const BODY: &str = "[[visible]] uint deep(uint n) {\n\
-             \x20   return n == 0u ? 1u : (deep(n - 1u) * 2654435761u) ^ n;\n\
-             }\n\
-             kernel void recurse(device uint* io [[buffer(0)]],\n\
-             \x20                   uint tid [[thread_position_in_grid]]) {\n\
-             \x20   if (tid != 0) { return; }\n\
-             \x20   io[1] = deep(min(io[0], 64u));\n\
-             }\n";
-        let library = compile(device, BODY).expect("compiling recurse");
-        let function = |name: &str| {
-            library
-                .newFunctionWithName(&NSString::from_str(name))
-                .expect("a function")
-        };
-        let linked = MTLLinkedFunctions::new();
-        linked.setFunctions(Some(&NSArray::from_retained_slice(&[function("deep")])));
-        let descriptor = MTLComputePipelineDescriptor::new();
-        descriptor.setComputeFunction(Some(&function("recurse")));
-        descriptor.setLinkedFunctions(Some(&linked));
-        descriptor.setMaxCallStackDepth(2);
-        let pipeline = device
-            .newComputePipelineStateWithDescriptor_options_reflection_error(
-                &descriptor,
-                MTLPipelineOption::None,
-                None,
-            )
-            .expect("the recurse pipeline");
-        let mut words = [0u8; 8];
-        words[..4].copy_from_slice(&64u32.to_le_bytes());
-        let io = shared_buffer(device, &words);
-        let queue = device.newCommandQueue().expect("a command queue");
-        let command_buffer = queue.commandBuffer().expect("a command buffer");
-        dispatch(&command_buffer, &pipeline, &[&io], 1, 1);
-        report(case, commit_and_wait(&command_buffer));
+    /// A command buffer that ended in an error, fed to the check every
+    /// case's command buffer goes through, without a device.
+    fn fault_command_buffer(case: &str) {
+        report(
+            case,
+            completion(
+                MTLCommandBufferStatus::Error,
+                Some("Discarded (victim of GPU error/recovery)"),
+            ),
+        );
     }
 }

@@ -197,11 +197,20 @@ pub fn dispatch(
 pub fn commit_and_wait(command_buffer: &CommandBuffer) -> Result<(), String> {
     command_buffer.commit();
     command_buffer.waitUntilCompleted();
-    match command_buffer.status() {
+    let error = command_buffer
+        .error()
+        .map(|e| e.localizedDescription().to_string());
+    completion(command_buffer.status(), error.as_deref())
+}
+
+/// Whether a command buffer that ended with `status`, and with `error`'s
+/// text if it has one, completed; the error's text if it did not.
+pub fn completion(status: MTLCommandBufferStatus, error: Option<&str>) -> Result<(), String> {
+    match status {
         MTLCommandBufferStatus::Completed => Ok(()),
-        MTLCommandBufferStatus::Error => Err(command_buffer.error().map_or_else(
+        MTLCommandBufferStatus::Error => Err(error.map_or_else(
             || "command buffer error with no NSError".to_owned(),
-            |e| e.localizedDescription().to_string(),
+            str::to_owned,
         )),
         other => Err(format!("command buffer status {} after waiting", other.0)),
     }
