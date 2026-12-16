@@ -754,3 +754,220 @@ mod tests {
         assert_eq!((piece_bound(&diagonal), count_pieces(&diagonal)), (3, 2));
     }
 }
+
+/// The chunked rasterize on this machine's GPU. Runs only when
+/// `SPINEXT_REQUIRE_METAL=1` is set (D-21), in a child process (this test
+/// binary run again) under API and shader validation with a timeout, as
+/// the crate's GPU harness runs its cases.
+#[cfg(test)]
+mod gpu_tests {
+    use std::env;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use spinext_core::layout::{RULE_EVEN_ODD, RULE_NON_ZERO, Segment};
+
+    use crate::model::rasterize;
+    use crate::renderer::MetalRenderer;
+    use crate::renderer::testing::Stages;
+
+    /// Set in the child.
+    const CHILD_VAR: &str = "SPINEXT_METAL_RASTER_CHUNK_CHILD";
+    /// The child prints this when the case passed.
+    const PASSED: &str = "SPINEXT-METAL RASTER CHUNK CASE PASSED";
+    /// The child's timeout: a few hundred small command buffers.
+    const TIMEOUT: Duration = Duration::from_secs(120);
+
+    /// A closed polygon of `n` vertices around (cx, cy) in subpixels,
+    /// alternating between radii `r0` and `r1`, as segments.
+    fn star(cx: i32, cy: i32, r0: f64, r1: f64, n: usize) -> Vec<Segment> {
+        let points: Vec<(i32, i32)> = (0..n)
+            .map(|q| {
+                let a = q as f64 * core::f64::consts::TAU / n as f64;
+                let r = if q % 2 == 0 { r0 } else { r1 };
+                (cx + (r * a.cos()) as i32, cy + (r * a.sin()) as i32)
+            })
+            .collect();
+        (0..n)
+            .map(|q| {
+                let (x0, y0) = points[q];
+                let (x1, y1) = points[(q + 1) % n];
+                Segment { x0, y0, x1, y1 }
+            })
+            .collect()
+    }
+
+    /// `n` segments with endpoints from a fixed xorshift sequence in
+    /// [-2000, 6000) subpixels: an open fill, horizontal segments and
+    /// shared lattice points included.
+    fn scatter(n: usize) -> Vec<Segment> {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % 8000) as i32 - 2000
+        };
+        (0..n)
+            .map(|q| {
+                let (x0, y0, x1) = (next(), next(), next());
+                let y1 = match q % 7 {
+                    0 => y0,
+                    1 => y0 + 32 * ((x1 - x0) / 32),
+                    _ => next(),
+                };
+                Segment { x0, y0, x1, y1 }
+            })
+            .collect()
+    }
+
+    /// The fills: two stars over each other, the scattered segments, and
+    /// a single long segment.
+    fn fills() -> Vec<(&'static str, Vec<Segment>, u32)> {
+        let mut stars = star(3000, 2500, 2400.0, 900.0, 40);
+        stars.extend(star(3600, 2900, 1500.0, 1300.0, 26));
+        vec![
+            ("stars, non-zero", stars.clone(), RULE_NON_ZERO),
+            ("stars, even-odd", stars, RULE_EVEN_ODD),
+            ("scatter", scatter(300), RULE_NON_ZERO),
+            (
+                "one segment",
+                vec![Segment {
+                    x0: -900,
+                    y0: 17,
+                    x1: 7000,
+                    y1: 3001,
+                }],
+                RULE_NON_ZERO,
+            ),
+        ]
+    }
+
+    /// The case, in the child: each fill rasterized unchunked and at
+    /// piece capacities that make 2 to hundreds of chunks (1: a chunk per
+    /// segment, each over the capacity), every raster equal byte for byte
+    /// to the unchunked one and to the model's, and the pieces after emit
+    /// equal too.
+    fn case() {
+        let mut whole = MetalRenderer::with_stages(Stages::All).expect("a Metal device");
+        for (name, segments, rule) in fills() {
+            let (model, _) = rasterize::rasterize(&segments, rule);
+            let want = whole.run_rasterize(&segments, rule);
+            assert_eq!(whole.rasterize_chunks(), 1, "{name}: unchunked");
+            assert_eq!(want.raster, model, "{name}: unchunked against the model");
+            let total = want.pieces.len() as u32;
+            for capacity in [1, 37, total / 5, total / 2 + 1] {
+                let mut r = MetalRenderer::with_stages(Stages::All).expect("a Metal device");
+                r.force_piece_capacity(capacity.max(1));
+                let got = r.run_rasterize(&segments, rule);
+                let what = format!("{name}, piece capacity {capacity}");
+                assert!(
+                    segments.len() == 1 || r.rasterize_chunks() > 1,
+                    "{what}: {} chunk",
+                    r.rasterize_chunks()
+                );
+                assert_eq!(got.pieces, want.pieces, "{what}: pieces after emit");
+                assert_eq!(got.raster, want.raster, "{what}: raster");
+            }
+        }
+    }
+
+    /// A chunked rasterize equals the unchunked one byte for byte.
+    ///
+    /// Mutation checked: in `chunked`, reading each merge round's partial
+    /// sums from the buffer it writes (`values` not swapped after a round)
+    /// makes this test fail at "stars, non-zero, piece capacity 1".
+    #[test]
+    fn chunked_rasterize_equals_unchunked() {
+        if env::var(CHILD_VAR).is_ok() {
+            case();
+            println!("{PASSED}");
+            return;
+        }
+        if env::var("SPINEXT_REQUIRE_METAL").as_deref() != Ok("1") {
+            eprintln!("chunked rasterize skipped: set SPINEXT_REQUIRE_METAL=1 to run it");
+            return;
+        }
+        let start = Instant::now();
+        let mut command = Command::new(env::current_exe().expect("the test binary's path"));
+        command
+            .args([
+                "--exact",
+                "raster::gpu_tests::chunked_rasterize_equals_unchunked",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_VAR, "1")
+            .env("MTL_DEBUG_LAYER", "1");
+        for name in [
+            "MTL_SHADER_VALIDATION",
+            "MTL_SHADER_VALIDATION_GLOBAL_MEMORY",
+            "MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING",
+            "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
+            "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
+        ] {
+            command.env(name, "1");
+        }
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the child starts");
+        let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            thread::spawn(move || {
+                let mut text = String::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_string(&mut text);
+                }
+                text
+            })
+        };
+        let out = drain(
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let err = drain(
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the child's status") {
+                break Some(status);
+            }
+            if start.elapsed() >= TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let (out, err) = (
+            out.join().unwrap_or_default(),
+            err.join().unwrap_or_default(),
+        );
+        let output = format!("--- stdout\n{out}\n--- stderr\n{err}");
+        eprintln!("chunked rasterize: {:.1?} in the child", start.elapsed());
+        let status = status.unwrap_or_else(|| panic!("timed out after {TIMEOUT:?}\n{output}"));
+        assert!(status.success(), "the child failed ({status})\n{output}");
+        let validation: Vec<&str> = out
+            .lines()
+            .chain(err.lines())
+            .filter(|line| {
+                let lower = line.to_ascii_lowercase();
+                (lower.contains("validation") && !lower.contains("validation enabled"))
+                    || lower.contains("failed assertion")
+                    || lower.contains("invalid device")
+                    || lower.contains("executing kernel function")
+            })
+            .collect();
+        assert!(validation.is_empty(), "validation messages\n{output}");
+        assert!(out.contains(PASSED), "the child did not pass\n{output}");
+    }
+}
