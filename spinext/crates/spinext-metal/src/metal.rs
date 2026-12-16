@@ -245,3 +245,15 @@ pub unsafe fn read_shared_range(buffer: &Buffer, offset: usize, len: usize) -> V
     unsafe { core::ptr::copy_nonoverlapping(contents.add(offset), bytes.as_mut_ptr(), len) };
     bytes
 }
+
+/// A buffer of private storage of `bytes` bytes (at least one word), for
+/// scratch data only the GPU reads and writes.
+///
+/// # Panics
+///
+/// If the buffer cannot be allocated.
+pub fn private_buffer(device: &Device, bytes: usize) -> Retained<Buffer> {
+    device
+        .newBufferWithLength_options(bytes.max(4), MTLResourceOptions::StorageModePrivate)
+        .expect("a private buffer")
+}

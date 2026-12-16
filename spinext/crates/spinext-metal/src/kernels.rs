@@ -1,20 +1,38 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The segment and composite kernels (`composite.metal`, design/006
-//! "Stage 1"): their pipelines, their parameter words, and the buffers
-//! they bind, in the formats of `spinext_core::layout`.
+//! The place kernels (`place.metal`, design/006 "Stage 3") and the
+//! segment and composite kernels (`composite.metal`, "Stage 1"): their
+//! pipelines, their parameter words, and the buffers they bind, in the
+//! formats of `spinext_core::layout`.
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandQueue, MTLComputePipelineState, MTLDevice};
-use spinext_core::layout::{Entry, GroupRow, InstanceRow, RasterHeader, TileRange};
+use spinext_core::layout::{
+    Entry, GroupRow, InstanceRow, PlaceItem, RasterHeader, TileRange, record_words,
+};
 use spinext_core::{SurfaceSize, TileSize};
 
 use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, dispatch, pipeline};
 use crate::model::place::Damage;
 
-/// The kernels' source, after the generated header.
+/// The segment and composite kernels' source, after the generated header.
 pub const SOURCE: &str = include_str!("composite.metal");
+
+/// The place kernels' source, after the generated header.
+pub const PLACE_SOURCE: &str = include_str!("place.metal");
+
+/// Threads per threadgroup of every place kernel (`PLACE_THREADS`).
+const PLACE_THREADS: usize = 256;
+
+/// Flags per block of place's scan (`SCAN_BLOCK`).
+const SCAN_BLOCK: usize = 1024;
+
+/// The word of [`segment_params`] holding the keys given.
+pub const SEGMENT_KEYS_WORD: u32 = 0;
+
+/// The word of [`composite_params`] holding the keys given.
+pub const COMPOSITE_KEYS_WORD: u32 = 4;
 
 /// Threads per threadgroup of the segment kernel.
 const SEGMENT_THREADS: usize = 64;
@@ -48,6 +66,8 @@ unsafe impl Plain for InstanceRow {}
 unsafe impl Plain for GroupRow {}
 // SAFETY: as for `Entry`.
 unsafe impl Plain for TileRange {}
+// SAFETY: as for `Entry`.
+unsafe impl Plain for PlaceItem {}
 
 /// The bytes of `values`.
 pub fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {
@@ -120,6 +140,85 @@ pub fn composite_params(
     ]
 }
 
+/// The place kernels' parameters (`PlaceParams` in the source): the
+/// candidates, the items, the capacity, T, D_T's box (left and top tile,
+/// width in tiles) and the scan's blocks.
+pub fn place_params(
+    items: &[PlaceItem],
+    capacity: u32,
+    tile: TileSize,
+    damage: &Damage,
+) -> [u32; 8] {
+    let candidates = candidates(items);
+    [
+        candidates,
+        items.len() as u32,
+        capacity,
+        tile.pixels(),
+        damage.tx0,
+        damage.ty0,
+        damage.width(),
+        (candidates as usize).div_ceil(SCAN_BLOCK) as u32,
+    ]
+}
+
+/// The (item, tile) candidates of `items`: the last item's prefix plus
+/// its tile count.
+pub fn candidates(items: &[PlaceItem]) -> u32 {
+    items
+        .last()
+        .map_or(0, |i| i.prefix + (i.tx1 - i.tx0) * (i.ty1 - i.ty0))
+}
+
+/// The bytes of the records of `capacity` keys at tile size `tile`.
+pub fn record_bytes(capacity: u32, tile: TileSize) -> usize {
+    capacity as usize * record_words(tile.pixels()) as usize * 4
+}
+
+/// The buffers the place kernels bind.
+pub struct PlaceBindings<'a> {
+    /// The place items.
+    pub items: &'a Buffer,
+    /// The instance table.
+    pub instances: &'a Buffer,
+    /// The group table.
+    pub groups: &'a Buffer,
+    /// The raster headers.
+    pub headers: &'a Buffer,
+    /// The raster pool's entries.
+    pub entries: &'a Buffer,
+    /// The raster pool's row starts.
+    pub row_starts: &'a Buffer,
+    /// The damage bitmask.
+    pub bitmask: &'a Buffer,
+    /// [`place_params`].
+    pub params: &'a Buffer,
+    /// Scratch: one word per candidate.
+    pub flags: &'a Buffer,
+    /// Scratch: one word per candidate.
+    pub positions: &'a Buffer,
+    /// Scratch: one word per scan block.
+    pub sums: &'a Buffer,
+    /// The counts buffer, zeroed: the total, the error word and the
+    /// tile rows' counts.
+    pub counts: &'a Buffer,
+    /// The keys, at least the capacity.
+    pub keys: &'a Buffer,
+    /// The records, at least [`record_bytes`] of the capacity.
+    pub records: &'a Buffer,
+}
+
+/// The scratch buffers place needs for `candidates` candidates: flags,
+/// positions and the scan blocks' sums, in private storage.
+pub fn place_scratch(device: &Device, candidates: u32) -> [Retained<Buffer>; 3] {
+    let n = (candidates as usize).max(1);
+    [
+        crate::metal::private_buffer(device, 4 * n),
+        crate::metal::private_buffer(device, 4 * n),
+        crate::metal::private_buffer(device, 4 * n.div_ceil(SCAN_BLOCK)),
+    ]
+}
+
 /// The buffers the composite kernel binds, in its binding order.
 pub struct CompositeBindings<'a> {
     /// The sorted keys.
@@ -146,13 +245,24 @@ pub struct CompositeBindings<'a> {
     pub target: &'a Buffer,
 }
 
-/// The device, a queue and the two pipelines.
+/// The place stage's pipelines.
+struct PlacePipelines {
+    count: Retained<Pipeline>,
+    reduce: Retained<Pipeline>,
+    scan_sums: Retained<Pipeline>,
+    scan_blocks: Retained<Pipeline>,
+    write: Retained<Pipeline>,
+    given: Retained<Pipeline>,
+}
+
+/// The device, a queue and the pipelines.
 pub struct Kernels {
     /// The device.
     pub device: Retained<Device>,
     queue: Retained<objc2::runtime::ProtocolObject<dyn MTLCommandQueue>>,
     segment: Retained<Pipeline>,
     composite: Retained<Pipeline>,
+    place: PlacePipelines,
 }
 
 impl core::fmt::Debug for Kernels {
@@ -173,8 +283,10 @@ impl Kernels {
     /// the renderer targets Apple GPU family 7 and has no fallback.
     pub fn new(device: Retained<Device>) -> Self {
         let library = compile(&device, SOURCE).unwrap_or_else(|e| panic!("composite.metal: {e}"));
-        let make = |name: &str, threads: usize| {
-            let p = pipeline(&device, &library, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let place_library =
+            compile(&device, PLACE_SOURCE).unwrap_or_else(|e| panic!("place.metal: {e}"));
+        let make_in = |library: &crate::metal::Library, name: &str, threads: usize| {
+            let p = pipeline(&device, library, name).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(
                 p.maxTotalThreadsPerThreadgroup() >= threads,
                 "{name}: at most {} threads per threadgroup, {threads} needed",
@@ -187,6 +299,16 @@ impl Kernels {
             );
             p
         };
+        let make = |name: &str, threads: usize| make_in(&library, name, threads);
+        let make_place = |name: &str| make_in(&place_library, name, PLACE_THREADS);
+        let place = PlacePipelines {
+            count: make_place("place_count"),
+            reduce: make_place("place_reduce"),
+            scan_sums: make_place("place_scan_sums"),
+            scan_blocks: make_place("place_scan_blocks"),
+            write: make_place("place_write"),
+            given: make_in(&place_library, "place_given", 1),
+        };
         let segment = make("segment", SEGMENT_THREADS);
         let max_tile = TileSize::ALL.iter().map(|t| t.pixels()).max().unwrap_or(16) as usize;
         let composite = make("composite", max_tile * max_tile);
@@ -196,12 +318,93 @@ impl Kernels {
             queue,
             segment,
             composite,
+            place,
         }
     }
 
     /// A new command buffer on the queue.
     pub fn command_buffer(&self) -> Retained<CommandBuffer> {
         self.queue.commandBuffer().expect("a command buffer")
+    }
+
+    /// Encodes the place stage for `candidates` candidates: count, the
+    /// scan's three dispatches (reduce, scan of the sums, scan within
+    /// blocks), and write. Encodes nothing for no candidates, which leaves
+    /// the zeroed counts buffer as it is.
+    pub fn encode_place(
+        &self,
+        command_buffer: &CommandBuffer,
+        b: &PlaceBindings<'_>,
+        candidates: u32,
+    ) {
+        if candidates == 0 {
+            return;
+        }
+        let n = candidates as usize;
+        let groups = n.div_ceil(PLACE_THREADS);
+        let blocks = n.div_ceil(SCAN_BLOCK);
+        let p = &self.place;
+        let tables = [
+            b.items,
+            b.instances,
+            b.groups,
+            b.headers,
+            b.entries,
+            b.row_starts,
+            b.bitmask,
+            b.params,
+        ];
+        let mut count = tables.to_vec();
+        count.push(b.flags);
+        dispatch(command_buffer, &p.count, &count, groups, PLACE_THREADS);
+        dispatch(
+            command_buffer,
+            &p.reduce,
+            &[b.flags, b.params, b.sums],
+            blocks,
+            PLACE_THREADS,
+        );
+        dispatch(
+            command_buffer,
+            &p.scan_sums,
+            &[b.sums, b.params, b.counts],
+            1,
+            PLACE_THREADS,
+        );
+        dispatch(
+            command_buffer,
+            &p.scan_blocks,
+            &[b.flags, b.params, b.sums, b.positions],
+            blocks,
+            PLACE_THREADS,
+        );
+        let mut write = tables.to_vec();
+        write.extend([b.flags, b.positions, b.counts, b.keys, b.records]);
+        dispatch(command_buffer, &p.write, &write, groups, PLACE_THREADS);
+    }
+
+    /// Encodes the kernel that writes min(total, `capacity`) into the
+    /// keys-given words of the segment and composite parameters, from the
+    /// counts buffer place wrote.
+    pub fn encode_given(
+        &self,
+        command_buffer: &CommandBuffer,
+        counts: &Buffer,
+        capacity: u32,
+        segment_params: &Buffer,
+        composite_params: &Buffer,
+    ) {
+        let given = crate::kernels::upload(
+            &self.device,
+            &[capacity, SEGMENT_KEYS_WORD, COMPOSITE_KEYS_WORD],
+        );
+        dispatch(
+            command_buffer,
+            &self.place.given,
+            &[counts, &given, segment_params, composite_params],
+            1,
+            1,
+        );
     }
 
     /// Encodes the segment kernel: one thread per tile of D_T's box
