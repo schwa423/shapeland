@@ -600,7 +600,7 @@ Tests come first, from a different agent, committed with
 | Step | Builds | Tests that exist before it | Passes when |
 |---|---|---|---|
 | s4-1 | `spinext-sort` interface (D6, D7, D9 as above) | the crate's suite and GPU tests | every sort test passes with call sites updated; the preprocessed kernel source is unchanged for every configuration the measurement program builds; the measurement program builds |
-| s4-2 | `layout` in core; `spinext-metal` crate skeleton; the GPU child-process harness (from `spinext-sort/tests/metal.rs`) with D-21's gate; a device report test; one trivial kernel | none (harness tests are this step's own, clarification 7) | layout sizes and offsets match the generated MSL; the harness kills a bounded kernel that outlasts its timeout, fails on a shader-validation error and on a command-buffer error, each shown by a deliberately faulty kernel |
+| s4-2 | `layout` in core; `spinext-metal` crate skeleton; the GPU child-process harness (from `spinext-sort/tests/metal.rs`) with D-21's gate; a device report test; one trivial kernel | none (harness tests are this step's own, clarification 7) | layout sizes and offsets match the generated MSL; the harness kills a bounded kernel that outlasts its timeout, fails on a shader-validation error and on a command-buffer error; the first two shown by a deliberately faulty kernel, the third by a failed status fed to the harness's status check through a test seam, with no GPU fault (Josh, 2026-12-16) |
 | s4-3 | tests for the model, by a test agent: a `ModelRenderer` run through `run_all`, goldens, the equals-`cpu` cases `simd` uses, key counts against `cpu`'s counters, stage invariants | | committed, ignored, each failing at `unimplemented` |
 | s4-4 | the staged model | s4-3 | s4-3's tests pass on macOS and Linux |
 | s4-5 | tests for `metal`, by a test agent: per-stage equality at every selection, the whole-pipeline checks, the forced-capacity cases, the repeated-run test, faulty-model cases | | committed, ignored |
@@ -702,7 +702,10 @@ at every stage selection a step has reached:
 - **Fault and timeout cases**, from s4-2: a kernel that runs past its
   timeout is killed and the test fails with the case named; an
   out-of-bounds write is reported by shader validation; a
-  command-buffer error fails the case.
+  command-buffer error fails the case. The last is shown without a
+  GPU fault: on the M1 Max the only kernel fault that reaches the
+  command buffer's status makes the GPU recover, which "Protecting
+  the machine" rules out as a routine test.
 - **Stack bound**: a model unit test that 33 levels suffice for every
   depth-32 chain and that the kernel's error word is set by a test-only
   frame that skips validation.
