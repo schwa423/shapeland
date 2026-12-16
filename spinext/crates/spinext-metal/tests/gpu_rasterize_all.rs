@@ -132,6 +132,14 @@ fn multiapp_group_capacities() {
 
 /// A fill over the capacity first, between two groups, after a full
 /// group, twice in a row, and last.
+///
+/// Mutation checked, each in `MetalRenderer::rasterize_all`: a group
+/// starting one fill late; a chunked fill rasterized again in the next
+/// group; the group before a chunked fill left out; a chunked fill's
+/// raster placed before the group that precedes it. Each fails this
+/// case, `frames_from_small_groups`, `invalid_fill_after_groups` and
+/// `multiapp_group_capacities`, and passes the cases written before
+/// the capacity could be forced.
 #[test]
 fn chunked_fill_positions() {
     run_in_child("rasterize_all/chunked_positions", HANDMADE);
