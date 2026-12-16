@@ -21,7 +21,7 @@
 use core::fmt;
 
 use spinext_core::layout::{
-    Entry, PIECE_KEY, PackedLayout, PlaceItem, RGBA8, RasterHeader, Scalar, StructLayout,
+    Entry, PIECE_KEY, PackedLayout, PlaceItem, RGBA8, RasterHeader, Scalar, StructLayout, TILE,
     TileRange, WHO, record_words,
 };
 use spinext_core::{
@@ -29,6 +29,7 @@ use spinext_core::{
     Rect, Renderer, Segment, SurfaceSize, Target, TileSize,
 };
 use spinext_metal::model::ModelRenderer;
+use spinext_metal::model::band::{self, Band};
 use spinext_metal::model::composite::{self, CompositeInputs, Rgba8};
 use spinext_metal::model::place::{self, Damage, FrameTables, Placed};
 use spinext_metal::model::pool::RasterPool;
@@ -738,7 +739,8 @@ pub const MODES: [(Reuse, DamageMode); 2] = [
     (Reuse::Rebuild, DamageMode::Full),
 ];
 
-/// The forced capacity's starting size: a few keys.
+/// The forced capacity's starting size: a few keys, or half the
+/// maximum when that is smaller.
 pub const FEW_KEYS: u32 = 4;
 
 /// The model as a renderer that records each render's key count and the
@@ -781,14 +783,15 @@ impl Renderer for Probe {
 /// says that play will do with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Forced {
-    /// [`FEW_KEYS`].
+    /// [`FEW_KEYS`], or half of `max` when that is smaller, so that
+    /// `start < max` and the capacity can grow.
     pub start: u32,
     /// The most keys of any one tile in the play, or a quarter of the
-    /// largest render's keys, or `start`, whichever is most: so that
-    /// every band holds a tile and the largest render needs a few bands.
+    /// largest render's keys, or 2, whichever is most: so that every band
+    /// holds a tile and the largest render needs a few bands.
     pub max: u32,
-    /// Whether some render has more keys than `start`, so the capacity
-    /// grows.
+    /// Whether some render has more keys than `start` and `max` exceeds
+    /// `start`, so the capacity grows.
     pub grows: bool,
     /// Whether some render has more keys than `max`, so it renders in
     /// bands.
@@ -818,12 +821,252 @@ pub fn forced_capacity(
     )
     .expect("the model plays the case");
     let largest = probe.totals.iter().copied().max().unwrap_or(0);
-    let start = FEW_KEYS;
-    let max = probe.largest_tile.max(largest / 4).max(start);
+    let max = probe.largest_tile.max(largest / 4).max(2);
+    let start = FEW_KEYS.min(max / 2);
     Forced {
         start,
         max,
-        grows: largest > start,
+        grows: largest > start && max > start,
         bands: largest > max,
     }
+}
+
+// ------------------------------------------------------ banded frames
+
+/// The banded frames' surface: at tile size 16 its last column and row
+/// are partial and a row of 5 tiles splits unevenly.
+pub const BANDED_SURFACE: SurfaceSize = SurfaceSize::new(72, 56);
+
+/// Frames per banded play.
+pub const BANDED_FRAMES: usize = 4;
+
+/// The damage of a banded play's frames after the first, which damages
+/// the whole surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandedDamage {
+    /// The whole surface.
+    Full,
+    /// A rectangle inside the surface that covers several tile rows and
+    /// columns at every tile size.
+    Part,
+}
+
+/// How a banded play's capacity is chosen. Its start and maximum are
+/// equal, so it never grows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandedCapacity {
+    /// The play's largest tile row, or a quarter of its largest render,
+    /// whichever is more: bands of whole rows.
+    Rows,
+    /// One key less than the play's largest tile row: that row splits
+    /// into column ranges.
+    Split,
+}
+
+/// The banded plays: each damage with each capacity.
+pub const BANDED_PLAYS: [(BandedDamage, BandedCapacity); 4] = [
+    (BandedDamage::Full, BandedCapacity::Rows),
+    (BandedDamage::Full, BandedCapacity::Split),
+    (BandedDamage::Part, BandedCapacity::Rows),
+    (BandedDamage::Part, BandedCapacity::Split),
+];
+
+/// The banded frames' fills, fill `n` as `RasterId(n)`: the whole
+/// surface, a triangle across it, two overlapping rectangles under
+/// even-odd.
+pub fn banded_fills() -> Vec<PreparedFill> {
+    let (w, h) = (BANDED_SURFACE.width as i32, BANDED_SURFACE.height as i32);
+    vec![
+        fill(rect(0, 0, w, h), FillRule::NonZero),
+        fill(
+            vec![
+                Segment::new(-3 * S, 2 * S, (w + 5) * S, S / 2),
+                Segment::new((w + 5) * S, S / 2, w * S / 2, (h + 4) * S),
+                Segment::new(w * S / 2, (h + 4) * S, -3 * S, 2 * S),
+            ],
+            FillRule::NonZero,
+        ),
+        overlap(),
+    ]
+}
+
+/// Frame `k` of a banded play: translucent instances over the whole
+/// surface, their colours and the opaque background alternating with
+/// `k`, so that every pixel differs from frame `k - 1`'s.
+pub fn banded_frame(k: usize, damage: BandedDamage) -> Frame {
+    let even = k.is_multiple_of(2);
+    let pick = |a: Color, b: Color| if even { a } else { b };
+    let background = pick(Color::new(230, 40, 20, 255), Color::new(20, 60, 220, 255));
+    let mut f = Frame::new(BANDED_SURFACE, background);
+    let mut add = |raster: u32, dx: i32, dy: i32, color: Color, opacity: u8| {
+        f.instances.push(Instance {
+            opacity,
+            ..instance(RasterId(raster), dx, dy, color, 0)
+        });
+    };
+    add(
+        0,
+        0,
+        0,
+        pick(Color::new(40, 200, 90, 255), Color::new(250, 220, 30, 255)),
+        150,
+    );
+    add(
+        1,
+        k as i32 - 2,
+        0,
+        pick(Color::new(90, 30, 160, 255), Color::new(10, 170, 170, 255)),
+        120,
+    );
+    for row in 0..3 {
+        for col in 0..4 {
+            add(
+                2,
+                col * 18 - 2 + k as i32,
+                row * 19 - 3,
+                pick(Color::new(250, 250, 250, 255), Color::new(0, 0, 0, 255)),
+                90,
+            );
+        }
+    }
+    add(
+        0,
+        36 - 3 * k as i32,
+        28,
+        pick(Color::new(0, 0, 255, 255), Color::new(255, 128, 0, 255)),
+        100,
+    );
+    if k > 0 && damage == BandedDamage::Part {
+        f.damage = vec![Rect::new(10, 9, 61, 47)];
+    }
+    f
+}
+
+/// Every frame of a banded play with `damage`.
+pub fn banded_frames(damage: BandedDamage) -> Vec<Frame> {
+    (0..BANDED_FRAMES)
+        .map(|k| banded_frame(k, damage))
+        .collect()
+}
+
+/// What a renderer whose capacity is forced to `capacity` (start and
+/// maximum) does over a banded play, from the model's per-tile key
+/// counts and [`band::bands`]: [`PassLog`]'s fields, and the bands.
+///
+/// [`PassLog`]: spinext_metal::renderer::testing::PassLog
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BandedPlay {
+    /// The forced capacity, start and maximum.
+    pub capacity: u32,
+    /// Render passes: one per render, plus one per band or column range
+    /// a banded render passes over.
+    pub passes: u32,
+    /// Renders drawn in more than one band.
+    pub banded_renders: u32,
+    /// Each render's bands, empty for a render drawn in one pass.
+    pub bands: Vec<Vec<Band>>,
+    /// Whether some band is part of a tile row: a row split by columns.
+    pub split: bool,
+}
+
+/// A damaged tile's column, row and key count.
+type TileKeys = (u32, u32, u32);
+
+/// Each banded frame's D_T and damaged tiles at tile size `tile`,
+/// rendered by the model in order.
+fn banded_tile_keys(damage: BandedDamage, tile: TileSize) -> Vec<(Damage, Vec<TileKeys>)> {
+    let mut m = ModelRenderer::new();
+    for (n, f) in banded_fills().iter().enumerate() {
+        assert_eq!(m.rasterize(f).expect("model rasterize"), RasterId(n as u32));
+    }
+    let mut target = Target::new(BANDED_SURFACE);
+    banded_frames(damage)
+        .iter()
+        .map(|frame| {
+            m.render(frame, tile, &mut target).expect("model render");
+            let d = Damage::of(&frame.damage, tile, frame.size);
+            let ranges = m.tile_ranges();
+            assert_eq!(ranges.len(), d.tiles.len(), "one tile range per tile");
+            let keys = d
+                .tiles
+                .iter()
+                .zip(ranges)
+                .map(|(&w, r)| {
+                    (
+                        TILE.field("tx").get(w.into()) as u32,
+                        TILE.field("ty").get(w.into()) as u32,
+                        r.end - r.start,
+                    )
+                })
+                .collect();
+            (d, keys)
+        })
+        .collect()
+}
+
+/// [`BandedPlay`] for the banded play with `damage` and `capacity` at
+/// tile size `tile`.
+pub fn banded_play(damage: BandedDamage, capacity: BandedCapacity, tile: TileSize) -> BandedPlay {
+    let renders = banded_tile_keys(damage, tile);
+    let row_counts = |d: &Damage, keys: &[TileKeys]| -> Vec<u32> {
+        (d.ty0..d.ty1)
+            .map(|ty| keys.iter().filter(|k| k.1 == ty).map(|k| k.2).sum())
+            .collect()
+    };
+    let largest_row = renders
+        .iter()
+        .flat_map(|(d, keys)| row_counts(d, keys))
+        .max()
+        .unwrap_or(0);
+    let largest = renders
+        .iter()
+        .map(|(_, keys)| keys.iter().map(|k| k.2).sum::<u32>())
+        .max()
+        .unwrap_or(0);
+    let largest_tile = renders
+        .iter()
+        .flat_map(|(_, keys)| keys.iter().map(|k| k.2))
+        .max()
+        .unwrap_or(0);
+    let cap = match capacity {
+        BandedCapacity::Rows => largest_row.max(largest / 4),
+        BandedCapacity::Split => largest_row - 1,
+    };
+    assert!(
+        cap >= largest_tile.max(1),
+        "a capacity of {cap} below the largest tile's {largest_tile} keys"
+    );
+    let mut play = BandedPlay {
+        capacity: cap,
+        passes: 0,
+        banded_renders: 0,
+        bands: Vec::new(),
+        split: false,
+    };
+    for (d, keys) in &renders {
+        play.passes += 1;
+        let total: u32 = keys.iter().map(|k| k.2).sum();
+        if total <= cap {
+            play.bands.push(Vec::new());
+            continue;
+        }
+        let whole = Band::of(d);
+        let mut passes = 0;
+        let drawn = band::bands(whole, &row_counts(d, keys), cap, |b| {
+            passes += 1;
+            keys.iter()
+                .filter(|k| b.contains(k.0, k.1))
+                .map(|k| k.2)
+                .sum()
+        });
+        play.passes += passes;
+        if drawn.len() > 1 {
+            play.banded_renders += 1;
+        }
+        play.split |= drawn
+            .iter()
+            .any(|b| b.height() == 1 && b.width() < whole.width());
+        play.bands.push(drawn);
+    }
+    play
 }

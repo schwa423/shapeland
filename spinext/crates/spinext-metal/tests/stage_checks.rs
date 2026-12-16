@@ -19,7 +19,9 @@
 //!   fail the comparison, which names the buffer, the element and the
 //!   field;
 //! - the forced capacity the GPU tests use makes every play of the
-//!   equals-`cpu` cases grow and then band.
+//!   equals-`cpu` cases grow and then band;
+//! - the banded plays change every damaged pixel each frame and draw
+//!   at least three bands, a row split by columns in the split plays.
 //!
 //! The faulty case "the last band's keys dropped" is not here: the model
 //! renders no bands (step s4-8 adds them to the renderer).
@@ -30,14 +32,16 @@ mod stage_check;
 use spinext_core::layout::{
     COUNT_TOTAL, KEY, PIECE_KEY, PIECE_SORT_LO, SLOT_CLIP, SLOT_INSTANCE, TILE, record_words,
 };
-use spinext_core::{FillRule, Renderer, Target, TileSize};
+use spinext_core::{FillRule, RasterId, Renderer, Target, TileSize, in_written_set};
+use spinext_cpu::CpuRenderer;
 use spinext_metal::model::ModelRenderer;
 use spinext_metal::model::rasterize;
 
 use common::{generated_cases, multiapp_cases, rounded_multiapp_cases};
 use stage_check::{
-    Buffer, MODES, Mismatch, Staged, all_staged, compare, composite_buffers, forced_capacity,
-    place_buffers, rasterize_buffers, scenes, segment_buffers, sort_buffers,
+    BANDED_PLAYS, BANDED_SURFACE, BandedCapacity, BandedDamage, Buffer, MODES, Mismatch, Staged,
+    all_staged, banded_fills, banded_frames, banded_play, compare, composite_buffers,
+    forced_capacity, place_buffers, rasterize_buffers, scenes, segment_buffers, sort_buffers,
 };
 
 /// Whether pixel (x, y) is in D_T of `s`.
@@ -216,9 +220,9 @@ fn scenes_reach_what_the_checks_need() {
 }
 
 /// The forced capacity of the GPU forced-capacity cases: on the model,
-/// every play of the equals-`cpu` cases (each tile size, both modes) has
-/// a render with more keys than the starting capacity, so the capacity
-/// grows, and a render with more keys than the maximum, so it bands.
+/// every play of the equals-`cpu` cases (each tile size, both modes)
+/// starts below its maximum and has a render with more keys than the
+/// maximum, so the capacity grows and the render bands.
 #[test]
 fn forced_capacity_makes_every_play_grow_and_band() {
     let mut cases = generated_cases();
@@ -233,8 +237,57 @@ fn forced_capacity_makes_every_play_grow_and_band() {
                     case.name,
                     tile.pixels()
                 );
+                assert!(1 <= f.start && f.start < f.max, "{what}");
                 assert!(f.grows && f.bands, "{what}");
             }
+        }
+    }
+}
+
+/// The banded plays of the GPU forced-capacity cases: on `cpu`, every
+/// pixel of D_T differs from the frame before, so a band not drawn, or
+/// drawn from another band's damage, leaves wrong pixels; on the model,
+/// the forced capacity makes some render of every play draw at least
+/// three bands, and some row of every split play draw in column ranges.
+#[test]
+fn banded_frames_change_every_pixel_and_band() {
+    for tile in TileSize::ALL {
+        for damage in [BandedDamage::Full, BandedDamage::Part] {
+            let what = format!("T{}, {damage:?}", tile.pixels());
+            let mut cpu = CpuRenderer::new();
+            for (n, f) in banded_fills().iter().enumerate() {
+                assert_eq!(cpu.rasterize(f).expect("cpu rasterize"), RasterId(n as u32));
+            }
+            let mut target = Target::new(BANDED_SURFACE);
+            let mut before: Option<Target> = None;
+            for (k, frame) in banded_frames(damage).iter().enumerate() {
+                cpu.render(frame, tile, &mut target).expect("cpu render");
+                if let Some(b) = &before {
+                    let w = BANDED_SURFACE.width;
+                    for (q, (a, c)) in target
+                        .as_bytes()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(b.as_bytes().as_chunks::<4>().0)
+                        .enumerate()
+                    {
+                        let (x, y) = (q as u32 % w, q as u32 / w);
+                        if in_written_set(&frame.damage, tile, frame.size, x as i32, y as i32) {
+                            assert_ne!(a, c, "{what}, frame {k}: pixel ({x}, {y}) unchanged");
+                        }
+                    }
+                }
+                before = Some(target.clone());
+            }
+        }
+        for (damage, capacity) in BANDED_PLAYS {
+            let p = banded_play(damage, capacity, tile);
+            let what = format!("T{}, {damage:?} {capacity:?}: {p:?}", tile.pixels());
+            let most = p.bands.iter().map(Vec::len).max().unwrap_or(0);
+            assert!(most >= 3, "{what}");
+            assert!(p.banded_renders > 0, "{what}");
+            assert_eq!(p.split, capacity == BandedCapacity::Split, "{what}");
         }
     }
 }

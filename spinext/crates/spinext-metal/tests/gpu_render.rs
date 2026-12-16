@@ -28,8 +28,12 @@
 //!   the error word and changes no pixel outside D_T).
 //! - `forced_capacity::*`: at the place and all selections, a capacity
 //!   of a few keys (`stage_check::forced_capacity`) makes every play of
-//!   the equals-`cpu` cases grow and band, and changes no byte against
-//!   `cpu`.
+//!   the equals-`cpu` cases grow and band as the model says, and changes
+//!   no byte against `cpu`; and the banded plays
+//!   (`stage_check::banded_play`), whose every damaged pixel changes each
+//!   frame, at a forced capacity that draws three bands or more, a row
+//!   split by columns in some, equal `cpu` frame by frame and pass as
+//!   many times and band as often as the model says.
 //! - `repeated::*`: SEQUENCE_SEEDS' sequences and the six generated
 //!   cases, all stages on the GPU, retained rasters and minimal damage, a
 //!   new renderer each run, every frame compared with run 1 and with
@@ -88,6 +92,9 @@ const FORCED_GENERATED: Duration = Duration::from_secs(20 * MIN);
 /// Forced capacity on the multi-app cases, plain or rounded: up to about
 /// twenty passes per render on large surfaces.
 const FORCED_MULTIAPP: Duration = Duration::from_secs(40 * MIN);
+/// The banded plays: 12 renderers, 4 renders each, up to about 40
+/// passes per render.
+const BANDED: Duration = Duration::from_secs(5 * MIN);
 /// One run of the repeated sequences: 14 plays, about 60 calls each.
 const REPEAT_ONCE: Duration = Duration::from_secs(10 * MIN);
 /// Twenty runs under full validation.
@@ -335,13 +342,13 @@ selection!(
 );
 
 /// A forced capacity of a few keys makes every play grow and band, and
-/// changes no byte against `cpu`.
+/// changes no byte against `cpu`; frames that change every pixel draw in
+/// three bands or more, equal to `cpu`'s.
 mod forced_capacity {
     use super::*;
 
     /// Place selection, the generated sequences.
     #[test]
-    #[ignore = "s4-8"]
     fn place_generated() {
         run_in_child("capacity/place/generated", FORCED_GENERATED);
     }
@@ -356,6 +363,12 @@ mod forced_capacity {
     #[test]
     fn place_multiapp_rounded() {
         run_in_child("capacity/place/multiapp_rounded", FORCED_MULTIAPP);
+    }
+
+    /// Place selection, the banded plays.
+    #[test]
+    fn place_banded() {
+        run_in_child("capacity/place/banded", BANDED);
     }
 
     /// All stages, the generated sequences.
@@ -377,6 +390,13 @@ mod forced_capacity {
     #[ignore = "s4-9"]
     fn all_multiapp_rounded() {
         run_in_child("capacity/all/multiapp_rounded", FORCED_MULTIAPP);
+    }
+
+    /// All stages, the banded plays.
+    #[test]
+    #[ignore = "s4-9"]
+    fn all_banded() {
+        run_in_child("capacity/all/banded", BANDED);
     }
 }
 
@@ -449,7 +469,8 @@ mod cases {
     };
     use super::harness::{NO_DEVICE, PASSED};
     use super::stage_check::{
-        MODES, Staged, all_staged, assert_buffers_equal, composite_buffers, fill, forced_capacity,
+        BANDED_PLAYS, BANDED_SURFACE, MODES, Staged, all_staged, assert_buffers_equal,
+        banded_fills, banded_frames, banded_play, composite_buffers, fill, forced_capacity,
         place_buffers, rasterize_buffers, rect, scenes, segment_buffers, sort_buffers,
         target_pattern,
     };
@@ -833,6 +854,9 @@ mod cases {
     // ------------------------------------------------- forced capacity
 
     fn capacity(stages: Stages, set: &str) {
+        if set == "banded" {
+            return banded(stages);
+        }
         let cases = match set {
             "generated" => generated_cases(),
             "multiapp" => multiapp_cases(None),
@@ -860,14 +884,58 @@ mod cases {
                     let got = play_ok(&what, &case.sequence, &mut r, reuse, damage, tile);
                     assert_frames_equal(&what, &got, &want);
                     let log = r.pass_log();
+                    assert_eq!(
+                        (log.grows > 0, log.banded_renders > 0),
+                        (forced.grows, forced.bands),
+                        "{what}: (grew, banded) differs from the model's: {log:?}"
+                    );
                     assert!(
-                        log.grows > 0 && log.banded_renders > 0,
-                        "{what}: the capacity did not grow and band: {log:?} (the model \
-                         says it grows: {}, bands: {})",
-                        forced.grows,
-                        forced.bands
+                        forced.grows && forced.bands,
+                        "{what}: the play does not both grow and band"
                     );
                 }
+            }
+        }
+    }
+
+    /// The banded plays at each tile size: every frame equals `cpu`'s,
+    /// and the pass log equals the model's.
+    fn banded(stages: Stages) {
+        for tile in TileSize::ALL {
+            for (damage, capacity) in BANDED_PLAYS {
+                let want_log = banded_play(damage, capacity, tile);
+                let what = format!(
+                    "banded, T{}, {damage:?} {capacity:?}, forced capacity {}",
+                    tile.pixels(),
+                    want_log.capacity
+                );
+                let mut cpu = CpuRenderer::new();
+                let mut r = renderer(stages);
+                for (n, f) in banded_fills().iter().enumerate() {
+                    let id = RasterId(n as u32);
+                    assert_eq!(cpu.rasterize(f).expect("cpu rasterize"), id);
+                    assert_eq!(r.rasterize(f).expect("rasterize"), id);
+                }
+                r.force_capacity(Capacity {
+                    start: want_log.capacity,
+                    max: want_log.capacity,
+                });
+                let mut got = Target::new(BANDED_SURFACE);
+                let mut want = Target::new(BANDED_SURFACE);
+                for (k, frame) in banded_frames(damage).iter().enumerate() {
+                    cpu.render(frame, tile, &mut want).expect("cpu render");
+                    r.render(frame, tile, &mut got).expect("render");
+                    let cmp = compare_exact(&got, &want);
+                    assert!(cmp.equal(), "{what}, frame {k}: differs from cpu: {cmp}");
+                }
+                let log = r.pass_log();
+                assert_eq!(
+                    (log.passes, log.grows, log.banded_renders),
+                    (want_log.passes, 0, want_log.banded_renders),
+                    "{what}: the pass log differs from the model's {want_log:?}"
+                );
+                let bands: Vec<usize> = want_log.bands.iter().map(Vec::len).collect();
+                println!("{what}: {log:?}, bands per render {bands:?}");
             }
         }
     }
