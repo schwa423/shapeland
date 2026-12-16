@@ -43,6 +43,11 @@ objc2-metal = { version = "0.3", default-features = false, features = [
     "objc2-core-foundation",
 ] }
 
+[dev-dependencies]
+# The reference the model is compared with, and the checks it must pass.
+spinext-cpu.workspace = true
+spinext-testkit.workspace = true
+
 # The GPU tests' command-buffer fault case links a visible function into
 # a pipeline, which needs these two features beyond the crate's own.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

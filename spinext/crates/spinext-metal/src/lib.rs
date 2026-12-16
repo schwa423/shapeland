@@ -7,6 +7,7 @@
 //! `spinext_core::layout`. On macOS: [`metal`], the helpers its kernels
 //! and GPU tests use. There is no renderer yet.
 
+pub mod model;
 pub mod msl;
 
 #[cfg(target_os = "macos")]
