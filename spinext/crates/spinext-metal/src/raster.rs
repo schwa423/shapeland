@@ -823,8 +823,23 @@ mod gpu_tests {
             .collect()
     }
 
-    /// The fills: two stars over each other, the scattered segments, and
-    /// a single long segment.
+    /// Segments with horizontal pieces (a shallow segment whose column cuts
+    /// round to one y) and pixels whose pieces sum to (0, 0) (a segment and
+    /// its reverse), beside a closed triangle.
+    fn shallow_and_cancelling() -> Vec<Segment> {
+        let seg = |x0, y0, x1, y1| Segment { x0, y0, x1, y1 };
+        vec![
+            seg(5, 10, 2000, 40),
+            seg(100, 100, 900, 700),
+            seg(900, 700, 100, 100),
+            seg(1200, 300, 1900, 900),
+            seg(1900, 900, 1000, 800),
+            seg(1000, 800, 1200, 300),
+        ]
+    }
+
+    /// The fills: two stars over each other, the scattered segments, a
+    /// single long segment, and [`shallow_and_cancelling`].
     fn fills() -> Vec<(&'static str, Vec<Segment>, u32)> {
         let mut stars = star(3000, 2500, 2400.0, 900.0, 40);
         stars.extend(star(3600, 2900, 1500.0, 1300.0, 26));
@@ -842,20 +857,54 @@ mod gpu_tests {
                 }],
                 RULE_NON_ZERO,
             ),
+            (
+                "shallow and cancelling",
+                shallow_and_cancelling(),
+                RULE_NON_ZERO,
+            ),
         ]
     }
 
-    /// The case, in the child: each fill rasterized unchunked and at
-    /// piece capacities that make 2 to hundreds of chunks (1: a chunk per
-    /// segment, each over the capacity), every raster equal byte for byte
-    /// to the unchunked one and to the model's, and the pieces after emit
-    /// equal too.
+    /// The case, in the child: each fill rasterized unchunked, its pieces
+    /// after emit and after the sort and its raster equal to the model's,
+    /// then at piece capacities that make 2 to hundreds of chunks (1: a
+    /// chunk per segment, each over the capacity), every raster equal
+    /// byte for byte to the unchunked one, and the pieces after emit
+    /// equal too. The shallow and cancelling fill has a horizontal piece
+    /// and a pixel summing to (0, 0), so that a dropped horizontal piece
+    /// or a kept (0, 0) entry differs from the model.
     fn case() {
+        let shallow = shallow_and_cancelling();
+        let pieces = rasterize::emit_pieces(&shallow);
+        assert!(
+            pieces.iter().any(|&k| rasterize::unpack_piece(k).2 == 0),
+            "the shallow segment has a horizontal piece"
+        );
+        let (raster, _) = rasterize::rasterize(&shallow, RULE_NON_ZERO);
+        let summed: std::collections::BTreeSet<(i32, i32)> = pieces
+            .iter()
+            .map(|&k| {
+                let (px, py, _, _) = rasterize::unpack_piece(k);
+                (px, py)
+            })
+            .collect();
+        assert!(
+            summed.len() > raster.entries.len(),
+            "some pixel of the cancelling segments sums to (0, 0)"
+        );
+
         let mut whole = MetalRenderer::with_stages(Stages::All).expect("a Metal device");
         for (name, segments, rule) in fills() {
-            let (model, _) = rasterize::rasterize(&segments, rule);
+            let pieces = rasterize::emit_pieces(&segments);
+            let sorted = rasterize::sort_pieces(&pieces);
+            let model = rasterize::reduce(&sorted, rule);
             let want = whole.run_rasterize(&segments, rule);
             assert_eq!(whole.rasterize_chunks(), 1, "{name}: unchunked");
+            assert_eq!(want.pieces, pieces, "{name}: pieces against the model");
+            assert_eq!(
+                want.sorted_pieces, sorted,
+                "{name}: sorted against the model"
+            );
             assert_eq!(want.raster, model, "{name}: unchunked against the model");
             let total = want.pieces.len() as u32;
             for capacity in [1, 37, total / 5, total / 2 + 1] {
@@ -874,11 +923,16 @@ mod gpu_tests {
         }
     }
 
-    /// A chunked rasterize equals the unchunked one byte for byte.
+    /// A chunked rasterize equals the unchunked one byte for byte, and the
+    /// unchunked one equals the model.
     ///
     /// Mutation checked: in `chunked`, reading each merge round's partial
     /// sums from the buffer it writes (`values` not swapped after a round)
-    /// makes this test fail at "stars, non-zero, piece capacity 1".
+    /// makes this test fail at "stars, non-zero, piece capacity 1"; in
+    /// `rasterize.metal`, dropping horizontal pieces fails it at "shallow
+    /// and cancelling: pieces against the model", and keeping runs that
+    /// sum to (0, 0) at "shallow and cancelling: unchunked against the
+    /// model".
     #[test]
     fn chunked_rasterize_equals_unchunked() {
         if env::var(CHILD_VAR).is_ok() {
