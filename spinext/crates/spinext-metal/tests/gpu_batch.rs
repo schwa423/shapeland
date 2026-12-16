@@ -1,0 +1,1265 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The deferred, batched rasterize on the GPU (design/007, step p4:
+//! "Rasterize: deferred, batched, written into the pool", "Rules every
+//! stage obeys"), as cases of the GPU harness (`harness`, described in
+//! `gpu.rs`): each in a child process under API and shader validation,
+//! killed at its timeout, run only when `SPINEXT_REQUIRE_METAL=1` is set
+//! (D-21) and otherwise printing a skip line and passing.
+//!
+//! - Stage equality: a batch run on the GPU (`run_batch`) gives the
+//!   model's `rasterize_batch` byte for byte in every buffer (the CPU's
+//!   tables, the pieces after emit and after the sort, the pool's
+//!   entries, row words, headers and state), for batches of hand-made
+//!   fills, of the generated sequences and of the multi-app scenes; a
+//!   batch appended to a non-empty pool; two batches against one.
+//! - Deferred behaviour through the `Renderer` trait: ids are valid at
+//!   once, a render straight after queueing gives `cpu`'s pixels, a
+//!   queued fill's `raster_value` is `cpu`'s, a fill released while
+//!   queued is rejected as `cpu` rejects it, invalid fills are refused at
+//!   the call with `cpu`'s errors and queue nothing, and rasterizing
+//!   between renders gives `cpu`'s frames.
+//! - Counts: the Glyph scene's fills flush as one chain in one command
+//!   buffer, with dispatches independent of the fill count, ⌈sorted bits
+//!   / 8⌉ sort passes and nothing read back; a second flush of the same
+//!   size creates no buffer.
+//! - Cuts and chunks: at a small forced piece capacity a flush is cut
+//!   into several chains in one command buffer and leaves the pool the
+//!   uncut flush leaves; a fill over the capacity is chunked and has
+//!   `cpu`'s value.
+//! - Pool growth and compaction: growth keeps earlier values; a forced
+//!   compaction and one triggered by the threshold (holes exceed the
+//!   live size) keep every live value and render as `cpu` does.
+//!
+//! A fresh renderer gives header slots 0, 1, 2 and so on in queue order
+//! (the hooks' module, `batch_hooks.rs`, says so), so its pool is
+//! compared with the model's run on the same slots.
+//!
+//! Timeouts assume, in debug under shader validation, at most 3 s to
+//! make a renderer and 0.1 s per GPU call, as `gpu_render.rs` does, and
+//! are about 1.5 times that estimate or more.
+
+mod common;
+mod harness;
+mod stage_check;
+
+use std::env;
+use std::time::Duration;
+
+use harness::{CASE_VAR, run_in_child};
+
+const MIN: u64 = 60;
+
+/// A few fills, a few renderers.
+const SMALL: Duration = Duration::from_secs(3 * MIN);
+/// The Glyph scene's fills, a few flushes and value read-backs.
+const GLYPHS: Duration = Duration::from_secs(10 * MIN);
+/// Many batches of several hundred fills.
+const MANY: Duration = Duration::from_secs(20 * MIN);
+
+/// The child: runs the case its environment names, or nothing.
+#[test]
+fn child() {
+    let Ok(case) = env::var(CASE_VAR) else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    cases::run(&case);
+    #[cfg(not(target_os = "macos"))]
+    panic!("GPU case {case} in a child on a host without Metal");
+}
+
+// ------------------------------------------------------ stage equality
+
+/// Hand-made batches: each small fill alone, the huge fill, pairs, the
+/// same fill twice, all together, 330 small fills and the huge one.
+#[test]
+#[ignore = "p4"]
+fn stage_hand_made_batches() {
+    run_in_child("batch/stage_hand", MANY);
+}
+
+/// One batch per generated sequence, of every fill it uses.
+#[test]
+#[ignore = "p4"]
+fn stage_generated_batches() {
+    run_in_child("batch/stage_generated", MANY);
+}
+
+/// One batch per multi-app scene, plain and rounded: several hundred
+/// fills each.
+#[test]
+#[ignore = "p4"]
+fn stage_multiapp_batches() {
+    run_in_child("batch/stage_multiapp", MANY);
+}
+
+/// A batch appended to a pool that holds an earlier batch, with header
+/// slots out of order and one past a gap.
+#[test]
+#[ignore = "p4"]
+fn stage_batch_appended_to_a_non_empty_pool() {
+    run_in_child("batch/stage_appended", MANY);
+}
+
+/// Two batches on the GPU leave the pool one batch of both leaves in the
+/// model.
+#[test]
+#[ignore = "p4"]
+fn stage_two_batches_against_one() {
+    run_in_child("batch/stage_two", MANY);
+}
+
+// ------------------------------------------------- deferred behaviour
+
+/// Ids from `rasterize_all` are valid at once; the render that follows,
+/// with no flush, gives `cpu`'s pixels and empties the queue.
+#[test]
+#[ignore = "p4"]
+fn render_straight_after_queueing() {
+    run_in_child("batch/render_unflushed", GLYPHS);
+}
+
+/// `raster_value` of a queued fill is `cpu`'s, and flushes the queue.
+#[test]
+#[ignore = "p4"]
+fn raster_value_of_a_queued_fill() {
+    run_in_child("batch/value_queued", GLYPHS);
+}
+
+/// A fill released while queued is rejected as `cpu` rejects a released
+/// raster, by `raster_value`, `release` and `render`; the others render
+/// as on `cpu`.
+#[test]
+#[ignore = "p4"]
+fn fill_released_while_queued() {
+    run_in_child("batch/release_queued", SMALL);
+}
+
+/// Invalid fills are refused at the call with `cpu`'s errors and queue
+/// nothing.
+#[test]
+#[ignore = "p4"]
+fn invalid_fills_queue_nothing() {
+    run_in_child("batch/invalid", SMALL);
+}
+
+/// Rasterize, render, rasterize more, render again: sequences played
+/// beside `cpu` with rasters retained, the queue empty after each render.
+#[test]
+#[ignore = "p4"]
+fn rasterize_between_renders() {
+    run_in_child("batch/between_renders", MANY);
+}
+
+// -------------------------------------------------------------- counts
+
+/// The Glyph scene's fills flush as one chain: one command buffer, one
+/// sort of ⌈sorted bits / 8⌉ passes, no byte read back; the pool equals
+/// the model's.
+///
+/// Mutation to check: one chain per fill fails this case.
+#[test]
+#[ignore = "p4"]
+fn glyph_scene_flushes_as_one_chain() {
+    run_in_child("batch/one_chain", GLYPHS);
+}
+
+/// The chain's dispatches are the same for 1, 40 and every fill of the
+/// Glyph scene.
+#[test]
+#[ignore = "p4"]
+fn dispatches_do_not_follow_the_fill_count() {
+    run_in_child("batch/dispatches", GLYPHS);
+}
+
+/// A second flush of the same size, into a pool with room, creates no
+/// buffer.
+#[test]
+#[ignore = "p4"]
+fn second_flush_creates_no_buffer() {
+    run_in_child("batch/no_buffer", GLYPHS);
+}
+
+// ---------------------------------------------------- cuts and chunks
+
+/// At a forced small piece capacity the Glyph scene's flush is cut into
+/// several chains, in one command buffer, and the pool equals the uncut
+/// flush's and the model's.
+#[test]
+#[ignore = "p4"]
+fn cut_batches_equal_the_uncut_batch() {
+    run_in_child("batch/cuts", GLYPHS);
+}
+
+/// A fill over the forced capacity takes the chunked path, in a command
+/// buffer of its own, beside a chain of the others; every value is
+/// `cpu`'s.
+#[test]
+#[ignore = "p4"]
+fn fill_over_the_capacity_is_chunked() {
+    run_in_child("batch/chunked", SMALL);
+}
+
+// -------------------------------------------- pool growth, compaction
+
+/// A pool forced small grows over four flushes; every raster keeps its
+/// value and the pool equals the model's.
+#[test]
+#[ignore = "p4"]
+fn pool_growth_keeps_earlier_rasters() {
+    run_in_child("batch/growth", GLYPHS);
+}
+
+/// After releases below the threshold, a forced compaction leaves the
+/// live size, every live value and a render equal to `cpu`'s.
+#[test]
+#[ignore = "p4"]
+fn forced_compaction_keeps_live_rasters() {
+    run_in_child("batch/forced_compaction", GLYPHS);
+}
+
+/// Releases compact the pool exactly when the holes first exceed the
+/// live size, without forcing.
+#[test]
+#[ignore = "p4"]
+fn compaction_threshold_triggers_one() {
+    run_in_child("batch/threshold", GLYPHS);
+}
+
+#[cfg(target_os = "macos")]
+mod cases {
+    use std::collections::BTreeMap;
+
+    use objc2::rc::autoreleasepool;
+    use spinext_core::layout::{PoolState, Segment as LayoutSegment};
+    use spinext_core::{
+        Color, Error, FillRule, Frame, PreparedFill, RasterId, Rect, Renderer, Segment,
+        SurfaceSize, Target, TileSize,
+    };
+    use spinext_cpu::CpuRenderer;
+    use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+    use spinext_metal::model::batch::{FillSegments, batch_tables, rasterize_batch};
+    use spinext_metal::model::pool::PoolBuffers;
+    use spinext_metal::model::rasterize;
+    use spinext_metal::renderer::MetalRenderer;
+    use spinext_testkit::compare::compare_exact;
+    use spinext_testkit::generate::Sequence;
+    use spinext_testkit::scene::FillId;
+
+    use super::common::{generated_cases, multiapp_cases, play_beside, rounded_multiapp_cases};
+    use super::harness::{NO_DEVICE, PASSED};
+    use super::stage_check::{
+        S, assert_buffers_equal, batch_buffers, cancel_rows, fill, horizontal_pieces, instance,
+        only_cancelling, open_twice, overlap, pool_buffers, rect, triangle,
+    };
+
+    pub fn run(case: &str) {
+        if MTLCreateSystemDefaultDevice().is_none() {
+            println!("{NO_DEVICE}");
+            return;
+        }
+        let name = case
+            .strip_prefix("batch/")
+            .unwrap_or_else(|| panic!("GPU case {case}: not a batch case"));
+        autoreleasepool(|_| match name {
+            "stage_hand" => stage_batches(&hand_batches()),
+            "stage_generated" => stage_batches(&generated_batches()),
+            "stage_multiapp" => stage_batches(&multiapp_batches()),
+            "stage_appended" => stage_appended(),
+            "stage_two" => stage_two_against_one(),
+            "render_unflushed" => render_unflushed(),
+            "value_queued" => value_queued(),
+            "release_queued" => release_queued(),
+            "invalid" => invalid(),
+            "between_renders" => between_renders(),
+            "one_chain" => one_chain(),
+            "dispatches" => dispatches(),
+            "no_buffer" => no_buffer(),
+            "cuts" => cuts(),
+            "chunked" => chunked(),
+            "growth" => growth(),
+            "forced_compaction" => forced_compaction(),
+            "threshold" => threshold(),
+            _ => panic!("unknown GPU case {case}"),
+        });
+        println!("{PASSED}: {case}");
+    }
+
+    fn make() -> MetalRenderer {
+        MetalRenderer::new().expect("a Metal device")
+    }
+
+    /// A fresh renderer, its queue checked empty.
+    #[track_caller]
+    fn fresh() -> MetalRenderer {
+        let r = make();
+        assert_eq!(r.queued_fills(), 0, "a fresh renderer queues nothing");
+        r
+    }
+
+    // ------------------------------------------------------------ fills
+
+    /// A named batch of prepared fills.
+    struct NamedBatch {
+        name: String,
+        fills: Vec<PreparedFill>,
+    }
+
+    /// A fill's segments and rule as the model takes them.
+    struct Queued {
+        segments: Vec<LayoutSegment>,
+        rule: u32,
+    }
+
+    fn queued(fills: &[PreparedFill]) -> Vec<Queued> {
+        fills
+            .iter()
+            .map(|f| Queued {
+                segments: rasterize::segments_of(f),
+                rule: rasterize::rule_word(f.rule),
+            })
+            .collect()
+    }
+
+    /// The batch's fills with header slots `headers`.
+    fn with_headers<'a>(q: &'a [Queued], headers: &[u32]) -> Vec<FillSegments<'a>> {
+        assert_eq!(q.len(), headers.len());
+        q.iter()
+            .zip(headers)
+            .map(|(q, &header)| FillSegments {
+                segments: &q.segments,
+                rule: q.rule,
+                header,
+            })
+            .collect()
+    }
+
+    /// Header slots `first..first + n`.
+    fn slots(first: u32, n: usize) -> Vec<u32> {
+        (first..first + n as u32).collect()
+    }
+
+    /// The model's pool after `batches`, in order, with slots following
+    /// one another from 0: what a fresh renderer's pool holds after
+    /// flushing them.
+    fn model_pool(batches: &[&[PreparedFill]]) -> PoolBuffers {
+        let mut pool = PoolBuffers::default();
+        let mut next = 0;
+        for b in batches {
+            let q = queued(b);
+            rasterize_batch(&with_headers(&q, &slots(next, q.len())), &mut pool);
+            next += q.len() as u32;
+        }
+        pool
+    }
+
+    /// R20's largest coordinate.
+    const M: i32 = 1 << 20;
+
+    /// `f` moved by (`dx`, `dy`) pixels.
+    fn moved(f: &PreparedFill, dx: i32, dy: i32) -> PreparedFill {
+        fill(
+            f.segments
+                .iter()
+                .map(|s| Segment::new(s.x0 + dx * S, s.y0 + dy * S, s.x1 + dx * S, s.y1 + dy * S))
+                .collect(),
+            f.rule,
+        )
+    }
+
+    /// A triangle over the whole of R20's range.
+    fn huge() -> PreparedFill {
+        fill(
+            vec![
+                Segment::new(-M, -M, M, M),
+                Segment::new(M, M, -M, M),
+                Segment::new(-M, M, -M, -M),
+            ],
+            FillRule::NonZero,
+        )
+    }
+
+    /// One vertical piece inside pixel (0, 1).
+    fn one_piece() -> PreparedFill {
+        fill(vec![Segment::new(8, 40, 8, 52)], FillRule::NonZero)
+    }
+
+    /// The small hand-made fills of `model_batch.rs`, by name.
+    fn small_fills() -> Vec<(&'static str, PreparedFill)> {
+        vec![
+            ("empty", fill(vec![], FillRule::NonZero)),
+            (
+                "only horizontal",
+                fill(
+                    vec![Segment::new(0, 5 * S, 10 * S, 5 * S)],
+                    FillRule::EvenOdd,
+                ),
+            ),
+            ("only cancelling", only_cancelling(FillRule::NonZero)),
+            ("cancel rows, non-zero", cancel_rows(FillRule::NonZero)),
+            ("cancel rows, even-odd", cancel_rows(FillRule::EvenOdd)),
+            ("open twice", open_twice(FillRule::NonZero)),
+            ("one piece", one_piece()),
+            ("triangle", triangle()),
+            ("overlap", overlap()),
+            ("horizontal pieces", horizontal_pieces(FillRule::NonZero)),
+            ("negative", fill(rect(-20, -7, -3, 5), FillRule::NonZero)),
+        ]
+    }
+
+    /// The hand-made batches of `model_batch.rs`.
+    fn hand_batches() -> Vec<NamedBatch> {
+        let small = small_fills();
+        let mut out = Vec::new();
+        for (name, f) in &small {
+            out.push(NamedBatch {
+                name: format!("{name} alone"),
+                fills: vec![f.clone()],
+            });
+        }
+        out.push(NamedBatch {
+            name: "huge alone".into(),
+            fills: vec![huge()],
+        });
+        out.push(NamedBatch {
+            name: "empty, triangle".into(),
+            fills: vec![fill(vec![], FillRule::EvenOdd), triangle()],
+        });
+        out.push(NamedBatch {
+            name: "triangle twice".into(),
+            fills: vec![triangle(), triangle()],
+        });
+        out.push(NamedBatch {
+            name: "one piece, huge, one piece".into(),
+            fills: vec![one_piece(), huge(), one_piece()],
+        });
+        let mut all: Vec<PreparedFill> = small.iter().map(|(_, f)| f.clone()).collect();
+        all.push(huge());
+        all.push(triangle());
+        out.push(NamedBatch {
+            name: "every hand-made fill".into(),
+            fills: all,
+        });
+        let mut many = Vec::new();
+        for k in 0..330 {
+            let f = &small[k % small.len()].1;
+            many.push(moved(
+                f,
+                (k as i32 * 37) % 211 - 90,
+                (k as i32 * 53) % 149 - 60,
+            ));
+        }
+        many.push(huge());
+        out.push(NamedBatch {
+            name: "330 small fills and the huge one".into(),
+            fills: many,
+        });
+        out
+    }
+
+    /// Every distinct fill the frames of `sequence` use, prepared, in id
+    /// order.
+    fn prepared_fills(sequence: &Sequence) -> Vec<(FillId, PreparedFill)> {
+        let mut out = BTreeMap::new();
+        for scene in sequence.scenes() {
+            for id in scene.frame.used_fills() {
+                out.entry(id).or_insert_with(|| {
+                    spinext_core::prepare(&scene.fills[&id])
+                        .unwrap_or_else(|e| panic!("{id}: preparing: {e}"))
+                });
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    fn fills_of(sequence: &Sequence) -> Vec<PreparedFill> {
+        prepared_fills(sequence)
+            .into_iter()
+            .map(|(_, f)| f)
+            .collect()
+    }
+
+    fn generated_batches() -> Vec<NamedBatch> {
+        generated_cases()
+            .into_iter()
+            .map(|case| NamedBatch {
+                fills: fills_of(&case.sequence),
+                name: case.name,
+            })
+            .collect()
+    }
+
+    fn multiapp_batches() -> Vec<NamedBatch> {
+        multiapp_cases(None)
+            .into_iter()
+            .chain(rounded_multiapp_cases())
+            .map(|case| NamedBatch {
+                fills: fills_of(&case.sequence),
+                name: case.name,
+            })
+            .collect()
+    }
+
+    /// The Glyph scene: its name, every fill it uses and its surface.
+    fn glyph_scene() -> (String, Vec<PreparedFill>, SurfaceSize) {
+        let case = multiapp_cases(None).swap_remove(0);
+        assert!(
+            case.name.contains("Glyph"),
+            "the first multi-app case is {}",
+            case.name
+        );
+        let fills = fills_of(&case.sequence);
+        assert!(fills.len() >= 250, "{}: {} fills", case.name, fills.len());
+        (case.name, fills, case.sequence.initial.frame.size)
+    }
+
+    /// design/006's piece bound of `f` alone.
+    fn piece_bound(f: &PreparedFill) -> u64 {
+        let q = queued(std::slice::from_ref(f));
+        batch_tables(&with_headers(&q, &[0])).pieces_bound
+    }
+
+    /// The sort passes of a batch of `fills`: ⌈sorted bits / 8⌉.
+    fn sort_passes(fills: &[PreparedFill]) -> u32 {
+        let q = queued(fills);
+        batch_tables(&with_headers(&q, &slots(0, q.len())))
+            .key
+            .sorted_bits()
+            .div_ceil(8)
+    }
+
+    /// A fill with a vertex beyond 2^20 subpixels at `(x, y)`.
+    fn invalid_fill(x: i32, y: i32) -> PreparedFill {
+        fill(
+            vec![Segment::new(0, 0, 64, 64), Segment::new(64, 64, x, y)],
+            FillRule::NonZero,
+        )
+    }
+
+    // ---------------------------------------------------- comparisons
+
+    /// Requires the GPU's run of one batch of `fills` on a pool loaded
+    /// from `before` to equal the model's, buffer for buffer, and returns
+    /// the pool the GPU left.
+    #[track_caller]
+    fn check_stage(
+        what: &str,
+        r: &mut MetalRenderer,
+        fills: &[FillSegments<'_>],
+        before: &PoolBuffers,
+    ) -> PoolBuffers {
+        let mut want_pool = before.clone();
+        let want = rasterize_batch(fills, &mut want_pool);
+        let mut got_pool = before.clone();
+        let got = r.run_batch(fills, &mut got_pool);
+        assert_eq!(got.batch.key, want.batch.key, "{what}: key widths");
+        assert_eq!(
+            got.batch.pieces_bound, want.batch.pieces_bound,
+            "{what}: piece bound"
+        );
+        assert_eq!(
+            got.batch.row_words, want.batch.row_words,
+            "{what}: row words"
+        );
+        assert_buffers_equal(what, &batch_buffers(&got), &batch_buffers(&want));
+        assert_buffers_equal(what, &pool_buffers(&got_pool), &pool_buffers(&want_pool));
+        got_pool
+    }
+
+    #[track_caller]
+    fn assert_pools_equal(what: &str, got: &PoolBuffers, want: &PoolBuffers) {
+        assert_buffers_equal(what, &pool_buffers(got), &pool_buffers(want));
+    }
+
+    /// One `rasterize` per fill on `r`, in order.
+    fn one_at_a_time(r: &mut dyn Renderer, fills: &[PreparedFill]) -> Vec<RasterId> {
+        fills
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                r.rasterize(f)
+                    .unwrap_or_else(|e| panic!("{}: rasterize of fill {k}: {e}", r.name()))
+            })
+            .collect()
+    }
+
+    /// Requires `r`'s raster `a[k]` to have `cpu`'s value of `b[k]`, for
+    /// each k in `which`.
+    #[track_caller]
+    fn assert_values_cpu(
+        what: &str,
+        r: &mut MetalRenderer,
+        a: &[RasterId],
+        cpu: &mut CpuRenderer,
+        b: &[RasterId],
+        which: impl IntoIterator<Item = usize>,
+    ) {
+        for k in which {
+            let got = r
+                .raster_value(a[k])
+                .unwrap_or_else(|e| panic!("{what}: raster_value of fill {k}: {e}"));
+            let want = cpu.raster_value(b[k]).expect("cpu raster value");
+            assert!(got == want, "{what}: fill {k}: value differs from cpu's");
+        }
+    }
+
+    /// `e` with the raster it names replaced by `id`: `cpu`'s error for a
+    /// raster under the id the renderer under test gave it.
+    fn naming(e: Error, id: RasterId) -> Error {
+        match e {
+            Error::UnknownRaster { instance, .. } => Error::UnknownRaster {
+                raster: id,
+                instance,
+            },
+            other => other,
+        }
+    }
+
+    /// A frame of size `size` with one instance of each raster of `ids`
+    /// at its own place, colours cycling, the whole surface damaged.
+    fn frame_of(ids: &[RasterId], size: SurfaceSize) -> Frame {
+        const COLORS: [Color; 3] = [
+            Color::new(200, 0, 0, 200),
+            Color::new(0, 180, 0, 255),
+            Color::new(0, 0, 255, 255),
+        ];
+        let mut f = Frame::new(size, Color::new(10, 10, 10, 255));
+        f.instances = ids
+            .iter()
+            .enumerate()
+            .map(|(k, &id)| instance(id, 0, 0, COLORS[k % 3], 0))
+            .collect();
+        f.damage = vec![Rect::of_surface(size)];
+        f
+    }
+
+    /// Requires `r`'s render of the rasters `a` to equal `cpu`'s of `b`.
+    #[track_caller]
+    fn assert_render_cpu(
+        what: &str,
+        r: &mut MetalRenderer,
+        a: &[RasterId],
+        cpu: &mut CpuRenderer,
+        b: &[RasterId],
+        size: SurfaceSize,
+    ) {
+        let tile = TileSize::T16;
+        let mut got = Target::new(size);
+        r.render(&frame_of(a, size), tile, &mut got)
+            .unwrap_or_else(|e| panic!("{what}: render: {e}"));
+        let mut want = Target::new(size);
+        cpu.render(&frame_of(b, size), tile, &mut want)
+            .unwrap_or_else(|e| panic!("{what}: cpu render: {e}"));
+        let cmp = compare_exact(&got, &want);
+        assert!(cmp.equal(), "{what}: differs from cpu: {cmp}");
+    }
+
+    // ------------------------------------------------- stage equality
+
+    fn stage_batches(batches: &[NamedBatch]) {
+        let mut r = fresh();
+        for b in batches {
+            let q = queued(&b.fills);
+            check_stage(
+                &b.name,
+                &mut r,
+                &with_headers(&q, &slots(0, q.len())),
+                &PoolBuffers::default(),
+            );
+        }
+    }
+
+    fn stage_appended() {
+        let mut r = fresh();
+        let hand = hand_batches();
+        let first = &hand[hand.len() - 2];
+        let q0 = queued(&first.fills);
+        let earlier = check_stage(
+            &first.name,
+            &mut r,
+            &with_headers(&q0, &slots(0, q0.len())),
+            &PoolBuffers::default(),
+        );
+        for b in generated_batches()
+            .into_iter()
+            .chain(multiapp_batches().into_iter().take(1))
+        {
+            let q = queued(&b.fills);
+            let mut headers = slots(earlier.headers.len() as u32, q.len());
+            headers.reverse();
+            if let Some(h) = headers.first_mut() {
+                *h += 5;
+            }
+            let what = format!("{} after {}", b.name, first.name);
+            check_stage(&what, &mut r, &with_headers(&q, &headers), &earlier);
+        }
+    }
+
+    fn stage_two_against_one() {
+        let mut r = fresh();
+        let hand = hand_batches();
+        let generated = generated_batches();
+        let multiapp = multiapp_batches();
+        let mut pairs: Vec<(String, Vec<PreparedFill>, Vec<PreparedFill>)> = vec![
+            (
+                "hand-made, then multi-app".into(),
+                hand[hand.len() - 3].fills.clone(),
+                multiapp[0].fills.clone(),
+            ),
+            (
+                "two generated".into(),
+                generated[0].fills.clone(),
+                generated[1].fills.clone(),
+            ),
+            (
+                "one fill, then the rest".into(),
+                vec![one_piece()],
+                hand[hand.len() - 1].fills.clone(),
+            ),
+            (
+                "an empty batch, then the rest".into(),
+                vec![],
+                generated[2].fills.clone(),
+            ),
+        ];
+        let split = multiapp[1].fills.clone();
+        let (a, c) = split.split_at(split.len() / 2);
+        pairs.push(("a multi-app scene halved".into(), a.to_vec(), c.to_vec()));
+        for (what, a, c) in pairs {
+            let (qa, qc) = (queued(&a), queued(&c));
+            let mut two = PoolBuffers::default();
+            r.run_batch(&with_headers(&qa, &slots(0, qa.len())), &mut two);
+            r.run_batch(
+                &with_headers(&qc, &slots(qa.len() as u32, qc.len())),
+                &mut two,
+            );
+            let one = model_pool(&[&a, &c]);
+            let both: Vec<PreparedFill> = a.iter().chain(&c).cloned().collect();
+            assert_pools_equal(&what, &two, &model_pool(&[&both]));
+            assert_pools_equal(&what, &two, &one);
+        }
+    }
+
+    // --------------------------------------------- deferred behaviour
+
+    fn render_unflushed() {
+        let glyph = multiapp_cases(None).swap_remove(0);
+        let generated = generated_cases().swap_remove(0);
+        for (case, tile) in [(generated, TileSize::T8), (glyph, TileSize::T16)] {
+            let what = &case.name;
+            let mut r = fresh();
+            let scene = &case.sequence.initial;
+            let fills: Vec<(FillId, PreparedFill)> = scene
+                .frame
+                .used_fills()
+                .into_iter()
+                .map(|id| {
+                    let f = spinext_core::prepare(&scene.fills[&id])
+                        .unwrap_or_else(|e| panic!("{what}: preparing {id}: {e}"));
+                    (id, f)
+                })
+                .collect();
+            let prepared: Vec<PreparedFill> = fills.iter().map(|(_, f)| f.clone()).collect();
+            let ids = r
+                .rasterize_all(&prepared)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            assert_eq!(ids.len(), prepared.len(), "{what}: id count");
+            assert_eq!(
+                r.queued_fills() as usize,
+                prepared.len(),
+                "{what}: every fill queued, none rasterized"
+            );
+            let mut cpu = CpuRenderer::new();
+            let cpu_ids = one_at_a_time(&mut cpu, &prepared);
+            let map = |ids: &[RasterId]| -> BTreeMap<FillId, RasterId> {
+                fills
+                    .iter()
+                    .map(|(f, _)| *f)
+                    .zip(ids.iter().copied())
+                    .collect()
+            };
+            let size = scene.frame.size;
+            let mut frames = Vec::new();
+            for ids in [&ids, &cpu_ids] {
+                let mut frame = scene
+                    .to_frame(&map(ids))
+                    .unwrap_or_else(|f| panic!("{what}: no raster for {f}"));
+                frame.damage = vec![Rect::of_surface(size)];
+                frames.push(frame);
+            }
+            let mut got = Target::new(size);
+            r.render(&frames[0], tile, &mut got)
+                .unwrap_or_else(|e| panic!("{what}: render of queued fills: {e}"));
+            assert_eq!(r.queued_fills(), 0, "{what}: the render flushed the queue");
+            let mut want = Target::new(size);
+            cpu.render(&frames[1], tile, &mut want)
+                .unwrap_or_else(|e| panic!("{what}: cpu render: {e}"));
+            let cmp = compare_exact(&got, &want);
+            assert!(cmp.equal(), "{what}: differs from cpu: {cmp}");
+        }
+    }
+
+    fn value_queued() {
+        let (name, glyphs, _) = glyph_scene();
+        let mut fills: Vec<PreparedFill> = glyphs.into_iter().take(40).collect();
+        fills.extend(small_fills().into_iter().map(|(_, f)| f));
+        let what = format!("{name}, 40 fills and the small hand-made ones");
+        let mut r = fresh();
+        let ids = one_at_a_time(&mut r, &fills);
+        assert_eq!(
+            r.queued_fills() as usize,
+            fills.len(),
+            "{what}: every fill queued"
+        );
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        let k = fills.len() / 2;
+        assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, [k]);
+        assert_eq!(
+            r.queued_fills(),
+            0,
+            "{what}: raster_value of a queued fill flushed the queue"
+        );
+        assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..fills.len());
+    }
+
+    fn release_queued() {
+        let fills = vec![
+            fill(rect(3, 2, 30, 21), FillRule::NonZero),
+            triangle(),
+            overlap(),
+        ];
+        let size = SurfaceSize::new(37, 29);
+        let what = "triangle released while queued";
+        let mut r = fresh();
+        let ids = one_at_a_time(&mut r, &fills);
+        assert_eq!(r.queued_fills(), 3, "{what}: queued");
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        r.release(ids[1])
+            .unwrap_or_else(|e| panic!("{what}: release of a queued fill: {e}"));
+        cpu.release(cpu_ids[1]).expect("cpu release");
+        let want = cpu.raster_value(cpu_ids[1]).expect_err("cpu: released");
+        assert_eq!(
+            r.raster_value(ids[1]).err(),
+            Some(naming(want, ids[1])),
+            "{what}: raster_value"
+        );
+        let want = cpu.release(cpu_ids[1]).expect_err("cpu: released twice");
+        assert_eq!(
+            r.release(ids[1]).err(),
+            Some(naming(want, ids[1])),
+            "{what}: release again"
+        );
+        let mut want_target = Target::new(size);
+        let want = cpu
+            .render(&frame_of(&cpu_ids, size), TileSize::T8, &mut want_target)
+            .expect_err("cpu: a frame naming a released raster");
+        let mut got_target = Target::new(size);
+        assert_eq!(
+            r.render(&frame_of(&ids, size), TileSize::T8, &mut got_target)
+                .err(),
+            Some(naming(want, ids[1])),
+            "{what}: render of a frame naming it"
+        );
+        let live = [ids[0], ids[2]];
+        let cpu_live = [cpu_ids[0], cpu_ids[2]];
+        assert_render_cpu(what, &mut r, &live, &mut cpu, &cpu_live, size);
+        assert_values_cpu(what, &mut r, &live, &mut cpu, &cpu_live, 0..2);
+    }
+
+    fn invalid() {
+        let valid = vec![
+            triangle(),
+            overlap(),
+            fill(rect(1, 1, 9, 9), FillRule::EvenOdd),
+        ];
+        let first = invalid_fill(1 << 21, 32);
+        let second = invalid_fill(32, -(1 << 21));
+        let mut r = fresh();
+        let mut cpu = CpuRenderer::new();
+        let ids = one_at_a_time(&mut r, &valid[..2]);
+        let cpu_ids = one_at_a_time(&mut cpu, &valid[..2]);
+        assert_eq!(r.queued_fills(), 2, "two valid fills queued");
+        for bad in [&first, &second] {
+            let want = cpu.rasterize(bad).expect_err("cpu: invalid");
+            assert_eq!(r.rasterize(bad), Err(want), "rasterize of an invalid fill");
+            assert_eq!(r.queued_fills(), 2, "an invalid fill queued nothing");
+        }
+        let slice = vec![
+            valid[2].clone(),
+            first.clone(),
+            valid[0].clone(),
+            second.clone(),
+        ];
+        let want = cpu.rasterize_all(&slice).expect_err("cpu: invalid slice");
+        assert_eq!(
+            r.rasterize_all(&slice),
+            Err(want),
+            "rasterize_all with an invalid fill"
+        );
+        assert_eq!(r.queued_fills(), 2, "an invalid slice queued nothing");
+        r.flush();
+        assert_eq!(r.queued_fills(), 0, "flushed");
+        let log = r.flush_log();
+        assert_eq!(log.fills, 2, "the flush rasterized the two valid fills");
+        assert_values_cpu(
+            "after invalid fills",
+            &mut r,
+            &ids,
+            &mut cpu,
+            &cpu_ids,
+            0..2,
+        );
+        let more = r
+            .rasterize_all(&valid)
+            .unwrap_or_else(|e| panic!("rasterize_all of the valid fills after: {e}"));
+        let cpu_more = one_at_a_time(&mut cpu, &valid);
+        assert_values_cpu(
+            "valid fills after invalid ones",
+            &mut r,
+            &more,
+            &mut cpu,
+            &cpu_more,
+            0..valid.len(),
+        );
+    }
+
+    fn between_renders() {
+        let mut cases = generated_cases();
+        cases.truncate(2);
+        cases.push(multiapp_cases(None).swap_remove(0));
+        for case in &cases {
+            let mut r = fresh();
+            play_beside(&case.name, &case.sequence, TileSize::T16, &mut r, |step| {
+                assert_eq!(
+                    step.r.queued_fills(),
+                    0,
+                    "{}: the render flushed the queue",
+                    step.what
+                );
+                let cmp = compare_exact(step.target, step.cpu_target);
+                assert!(cmp.equal(), "{}: differs from cpu: {cmp}", step.what);
+            });
+        }
+    }
+
+    // ---------------------------------------------------------- counts
+
+    fn one_chain() {
+        let (name, fills, _) = glyph_scene();
+        let what = format!("{name}, {} fills", fills.len());
+        let mut r = fresh();
+        r.rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        assert_eq!(r.queued_fills() as usize, fills.len(), "{what}: queued");
+        r.flush();
+        assert_eq!(r.queued_fills(), 0, "{what}: flushed");
+        let log = r.flush_log();
+        assert_eq!(log.fills as usize, fills.len(), "{what}: fills");
+        assert_eq!(log.chains, 1, "{what}: chains");
+        assert_eq!(log.chunked_fills, 0, "{what}: chunked fills");
+        assert_eq!(log.command_buffers, 1, "{what}: command buffers");
+        assert_eq!(log.sorts, 1, "{what}: sorts");
+        assert_eq!(log.sort_passes, sort_passes(&fills), "{what}: sort passes");
+        assert_eq!(log.bytes_read_back, 0, "{what}: bytes read back");
+        assert!(log.dispatches > 0, "{what}: no dispatch counted");
+        assert_pools_equal(&what, &r.pool(), &model_pool(&[&fills]));
+    }
+
+    fn dispatches() {
+        let (name, fills, _) = glyph_scene();
+        let mut seen = Vec::new();
+        for n in [1, 40, fills.len()] {
+            let what = format!("{name}, {n} fills");
+            let batch = &fills[..n];
+            let mut r = fresh();
+            r.rasterize_all(batch)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            r.flush();
+            let log = r.flush_log();
+            assert_eq!(log.chains, 1, "{what}: chains");
+            assert_eq!(log.command_buffers, 1, "{what}: command buffers");
+            let passes = sort_passes(batch);
+            assert_eq!(log.sorts, u32::from(passes > 0), "{what}: sorts");
+            assert_eq!(log.sort_passes, passes, "{what}: sort passes");
+            assert_eq!(log.bytes_read_back, 0, "{what}: bytes read back");
+            seen.push((n, log.dispatches));
+        }
+        assert!(
+            seen.iter().all(|&(_, d)| d == seen[0].1),
+            "{name}: dispatches by fill count {seen:?}"
+        );
+    }
+
+    fn no_buffer() {
+        let (name, fills, _) = glyph_scene();
+        let what = format!("{name}, {} fills twice", fills.len());
+        let want = model_pool(&[&fills, &fills]);
+        let mut r = fresh();
+        r.force_pool_capacity(
+            (2 * want.state.entry_end).max(1),
+            (2 * want.state.row_end).max(1),
+        );
+        for k in 0..2 {
+            r.rasterize_all(&fills)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all {k}: {e}"));
+            r.flush();
+        }
+        let log = r.flush_log();
+        assert_eq!(log.fills as usize, fills.len(), "{what}: fills");
+        assert_eq!(log.buffers_created, 0, "{what}: buffers created");
+        assert_eq!(log.bytes_read_back, 0, "{what}: bytes read back");
+        assert_eq!(r.pool_log().grows, 0, "{what}: pool growth");
+        assert_pools_equal(&what, &r.pool(), &want);
+    }
+
+    // ------------------------------------------------ cuts and chunks
+
+    /// The chains a capacity of `capacity` cuts `fills` into: greedily, in
+    /// order, each chain the longest run whose bounds sum to at most the
+    /// capacity.
+    fn chains(fills: &[PreparedFill], capacity: u64) -> Vec<std::ops::Range<usize>> {
+        let mut out = Vec::new();
+        let (mut start, mut sum) = (0, 0);
+        for (k, f) in fills.iter().enumerate() {
+            let b = piece_bound(f);
+            assert!(b <= capacity, "fill {k} is over the capacity");
+            if sum + b > capacity {
+                out.push(start..k);
+                (start, sum) = (k, 0);
+            }
+            sum += b;
+        }
+        if start < fills.len() {
+            out.push(start..fills.len());
+        }
+        out
+    }
+
+    fn cuts() {
+        let (name, fills, _) = glyph_scene();
+        let bounds: Vec<u64> = fills.iter().map(piece_bound).collect();
+        let total: u64 = bounds.iter().sum();
+        let capacity = (total / 5).max(*bounds.iter().max().unwrap_or(&1)).max(1);
+        let cut = chains(&fills, capacity);
+        assert!(cut.len() >= 3, "{name}: {} chains", cut.len());
+        let what = format!("{name} at a piece capacity of {capacity}");
+        let mut r = fresh();
+        r.force_piece_capacity(capacity as u32);
+        r.rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        r.flush();
+        let log = r.flush_log();
+        assert_eq!(log.chains as usize, cut.len(), "{what}: chains");
+        assert_eq!(log.command_buffers, 1, "{what}: command buffers");
+        assert_eq!(log.chunked_fills, 0, "{what}: chunked fills");
+        assert_eq!(log.sorts as usize, cut.len(), "{what}: sorts");
+        let passes: u32 = cut.iter().map(|c| sort_passes(&fills[c.clone()])).sum();
+        assert_eq!(log.sort_passes, passes, "{what}: sort passes");
+        assert_eq!(log.bytes_read_back, 0, "{what}: bytes read back");
+        let mut uncut = fresh();
+        uncut
+            .rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{name}: rasterize_all: {e}"));
+        uncut.flush();
+        assert_eq!(uncut.flush_log().chains, 1, "{name}: uncut chains");
+        let want = uncut.pool();
+        assert_pools_equal(&what, &r.pool(), &want);
+        assert_pools_equal(&name, &want, &model_pool(&[&fills]));
+    }
+
+    fn chunked() {
+        let big = huge();
+        let fills = vec![triangle(), big.clone(), overlap()];
+        let bound = piece_bound(&big);
+        let capacity = bound / 3;
+        let small = piece_bound(&fills[0]) + piece_bound(&fills[2]);
+        assert!(small <= capacity && capacity < bound, "capacity {capacity}");
+        let what = format!("the huge fill at a piece capacity of {capacity}");
+        let mut r = fresh();
+        r.force_piece_capacity(capacity as u32);
+        let ids = r
+            .rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        r.flush();
+        let log = r.flush_log();
+        assert_eq!(log.fills, 3, "{what}: fills");
+        assert_eq!(log.chunked_fills, 1, "{what}: chunked fills");
+        assert_eq!(log.chains, 1, "{what}: chains of the others");
+        assert_eq!(log.command_buffers, 2, "{what}: command buffers");
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..3);
+    }
+
+    // ------------------------------------------ pool growth, compaction
+
+    fn growth() {
+        let (name, fills, size) = glyph_scene();
+        let quarter = fills.len().div_ceil(4);
+        let parts: Vec<&[PreparedFill]> = fills.chunks(quarter).collect();
+        let first = model_pool(&parts[..1]);
+        let what = format!("{name} in {} flushes", parts.len());
+        let mut r = fresh();
+        r.force_pool_capacity(first.state.entry_end.max(1), first.state.row_end.max(1));
+        let mut ids = Vec::new();
+        for (k, part) in parts.iter().enumerate() {
+            ids.extend(
+                r.rasterize_all(part)
+                    .unwrap_or_else(|e| panic!("{what}: rasterize_all {k}: {e}")),
+            );
+            r.flush();
+        }
+        let pool = r.pool();
+        let log = r.pool_log();
+        assert!(log.grows >= 1, "{what}: the pool did not grow");
+        assert!(
+            log.entry_capacity >= pool.state.entry_end && log.row_capacity >= pool.state.row_end,
+            "{what}: capacity {log:?} below the pool's ends {:?}",
+            pool.state
+        );
+        assert_pools_equal(&what, &pool, &model_pool(&parts));
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..fills.len());
+        assert_render_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, size);
+    }
+
+    /// Each fill's size in the pool: its entries plus its row words (its
+    /// bound's `rows + 1`).
+    fn pool_sizes(fills: &[PreparedFill]) -> Vec<(u32, u32)> {
+        fills
+            .iter()
+            .map(|f| {
+                let q = queued(std::slice::from_ref(f));
+                let entries = rasterize::rasterize(&q[0].segments, q[0].rule)
+                    .0
+                    .entries
+                    .len() as u32;
+                (entries, batch_tables(&with_headers(&q, &[0])).row_words)
+            })
+            .collect()
+    }
+
+    /// The live size (entries, row words) of the fills not `released`.
+    fn live_size(sizes: &[(u32, u32)], released: &[bool]) -> PoolState {
+        let mut s = PoolState::default();
+        for (&(e, w), &gone) in sizes.iter().zip(released) {
+            if !gone {
+                s.entry_end += e;
+                s.row_end += w;
+            }
+        }
+        s
+    }
+
+    /// After the pool holds only the rasters not `released`: its ends are
+    /// their size, their values and a render of them are `cpu`'s, and the
+    /// released ids are unknown.
+    #[track_caller]
+    #[allow(clippy::too_many_arguments)]
+    fn check_live(
+        what: &str,
+        r: &mut MetalRenderer,
+        ids: &[RasterId],
+        cpu: &mut CpuRenderer,
+        cpu_ids: &[RasterId],
+        sizes: &[(u32, u32)],
+        released: &[bool],
+        size: SurfaceSize,
+    ) {
+        assert_eq!(
+            r.pool().state,
+            live_size(sizes, released),
+            "{what}: the pool's ends after compaction"
+        );
+        let live: Vec<usize> = (0..ids.len()).filter(|&k| !released[k]).collect();
+        assert_values_cpu(what, r, ids, cpu, cpu_ids, live.iter().copied());
+        for k in (0..ids.len()).filter(|&k| released[k]) {
+            assert_eq!(
+                r.raster_value(ids[k]).err(),
+                Some(Error::UnknownRaster {
+                    raster: ids[k],
+                    instance: None
+                }),
+                "{what}: released fill {k}"
+            );
+        }
+        let a: Vec<RasterId> = live.iter().map(|&k| ids[k]).collect();
+        let b: Vec<RasterId> = live.iter().map(|&k| cpu_ids[k]).collect();
+        assert_render_cpu(what, r, &a, cpu, &b, size);
+    }
+
+    fn holes_exceed_live(sizes: &[(u32, u32)], released: &[bool]) -> bool {
+        let live = live_size(sizes, released);
+        let all = live_size(sizes, &vec![false; sizes.len()]);
+        let holes = (all.entry_end - live.entry_end) + (all.row_end - live.row_end);
+        holes > live.entry_end + live.row_end
+    }
+
+    fn forced_compaction() {
+        let (name, fills, size) = glyph_scene();
+        let sizes = pool_sizes(&fills);
+        let what = format!("{name}, every third fill released");
+        let mut r = fresh();
+        let ids = r
+            .rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        r.flush();
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        let mut released = vec![false; fills.len()];
+        for k in (0..fills.len()).step_by(3) {
+            r.release(ids[k])
+                .unwrap_or_else(|e| panic!("{what}: release of fill {k}: {e}"));
+            cpu.release(cpu_ids[k]).expect("cpu release");
+            released[k] = true;
+        }
+        assert!(
+            !holes_exceed_live(&sizes, &released),
+            "{what}: the releases reach the threshold"
+        );
+        r.flush();
+        assert_eq!(r.pool_log().compactions, 0, "{what}: below the threshold");
+        r.force_compaction();
+        assert_eq!(r.pool_log().compactions, 1, "{what}: forced");
+        check_live(
+            &what, &mut r, &ids, &mut cpu, &cpu_ids, &sizes, &released, size,
+        );
+    }
+
+    fn threshold() {
+        let (name, fills, size) = glyph_scene();
+        let sizes = pool_sizes(&fills);
+        let mut r = fresh();
+        let ids = r
+            .rasterize_all(&fills)
+            .unwrap_or_else(|e| panic!("{name}: rasterize_all: {e}"));
+        r.flush();
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &fills);
+        let mut released = vec![false; fills.len()];
+        for k in 0..fills.len() {
+            let what = format!("{name}, fills 0 to {k} released");
+            r.release(ids[k])
+                .unwrap_or_else(|e| panic!("{what}: release: {e}"));
+            cpu.release(cpu_ids[k]).expect("cpu release");
+            released[k] = true;
+            r.flush();
+            let compactions = r.pool_log().compactions;
+            if !holes_exceed_live(&sizes, &released) {
+                assert_eq!(compactions, 0, "{what}: below the threshold");
+                continue;
+            }
+            assert_eq!(compactions, 1, "{what}: past the threshold");
+            check_live(
+                &what, &mut r, &ids, &mut cpu, &cpu_ids, &sizes, &released, size,
+            );
+            return;
+        }
+        panic!("{name}: the releases never passed the threshold");
+    }
+}

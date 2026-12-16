@@ -1155,3 +1155,122 @@ pub fn banded_play(damage: BandedDamage, capacity: BandedCapacity, tile: TileSiz
     }
     play
 }
+
+// ------------------------------------------------- the batched rasterize
+
+use spinext_core::layout::{BatchFill, BatchPieceKey, BitField, PoolState};
+use spinext_metal::model::batch::BatchRun;
+use spinext_metal::model::pool::PoolBuffers;
+
+/// The packed layout of a batch's piece keys at `key`'s widths, for
+/// naming fields in a comparison: `fill`, `row` and `column` (those of
+/// width 0 left out, as they occupy no bits), then cover and area. Leaks
+/// a small table per call.
+pub fn batch_piece_layout(key: BatchPieceKey) -> PackedLayout {
+    let mut fields = Vec::new();
+    let mut shift = 64;
+    for (name, width) in [
+        ("fill", key.fill_bits),
+        ("row", key.row_bits),
+        ("column", key.column_bits),
+    ] {
+        shift -= width;
+        if width > 0 {
+            fields.push(BitField { name, shift, width });
+        }
+    }
+    fields.push(PIECE_KEY.field("cover"));
+    fields.push(PIECE_KEY.field("area"));
+    PackedLayout {
+        name: "BATCH_PIECE_KEY",
+        bits: 64,
+        fields: Vec::leak(fields),
+    }
+}
+
+fn segment_field(s: &spinext_core::layout::Segment, f: &str) -> u32 {
+    match f {
+        "x0" => s.x0 as u32,
+        "y0" => s.y0 as u32,
+        "x1" => s.x1 as u32,
+        "y1" => s.y1 as u32,
+        _ => panic!("Segment has no field {f}"),
+    }
+}
+
+fn batch_fill_field(b: &BatchFill, f: &str) -> u32 {
+    match f {
+        "row0" => b.row0 as u32,
+        "column0" => b.column0 as u32,
+        "rows" => b.rows,
+        "columns" => b.columns,
+        "row_base" => b.row_base,
+        "header" => b.header,
+        "rule" => b.rule,
+        "reserved0" => b.reserved0,
+        _ => panic!("BatchFill has no field {f}"),
+    }
+}
+
+fn pool_state_field(s: &PoolState, f: &str) -> u32 {
+    match f {
+        "entry_end" => s.entry_end,
+        "row_end" => s.row_end,
+        _ => panic!("PoolState has no field {f}"),
+    }
+}
+
+/// The batched rasterize stage's buffers besides the pool: the tables
+/// the CPU wrote (segments, the fill word of each, the fill table) and
+/// the pieces after emit and after the sort, named at the batch's key
+/// widths. The key widths and the bounds are not buffers; compare them
+/// directly.
+pub fn batch_buffers(run: &BatchRun) -> Vec<Buffer> {
+    let layout = batch_piece_layout(run.batch.key);
+    vec![
+        Buffer::structs(
+            "segments",
+            spinext_core::layout::Segment::LAYOUT,
+            &run.batch.segments,
+            segment_field,
+        ),
+        Buffer::words32("fill of segment", Kind::Words("fill"), &run.batch.fill_of),
+        Buffer::structs(
+            "batch fills",
+            BatchFill::LAYOUT,
+            &run.batch.fills,
+            batch_fill_field,
+        ),
+        Buffer {
+            name: "batch pieces",
+            kind: Kind::Packed(layout),
+            words: run.pieces.clone(),
+        },
+        Buffer {
+            name: "sorted batch pieces",
+            kind: Kind::Packed(layout),
+            words: run.sorted.clone(),
+        },
+    ]
+}
+
+/// The pool's buffers as the batched rasterize stage writes them: its
+/// entries, row words, headers and state.
+pub fn pool_buffers(pool: &PoolBuffers) -> Vec<Buffer> {
+    vec![
+        Buffer::structs("pool entries", Entry::LAYOUT, &pool.entries, entry_field),
+        Buffer::words32("pool row words", Kind::Words("start"), &pool.row_starts),
+        Buffer::structs(
+            "pool headers",
+            RasterHeader::LAYOUT,
+            &pool.headers,
+            header_field,
+        ),
+        Buffer::structs(
+            "pool state",
+            PoolState::LAYOUT,
+            &[pool.state],
+            pool_state_field,
+        ),
+    ]
+}
