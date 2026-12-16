@@ -805,8 +805,8 @@ fn lookback_count_first_staged_suite_passes_with_blocks_of_1024() {
 }
 
 #[test]
-fn threadgroup_count_refused_without_threadgroup_ranking() {
-    run_in_child("count_refusals", SMALL);
+fn threadgroup_count_and_staged_ranked_write_only_with_ranking_scatter() {
+    run_in_child("ranking_choices", SMALL);
 }
 
 #[test]
@@ -817,6 +817,11 @@ fn lookback_mismatch_counted() {
 #[test]
 fn same_buffer_refused() {
     run_in_child("same_buffer", KERNEL);
+}
+
+#[test]
+fn sort_indirect_checks_its_arguments_in_order() {
+    run_in_child("indirect_count_checks", SMALL);
 }
 
 #[test]
@@ -833,13 +838,16 @@ mod gpu {
         MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder, MTLDevice,
         MTLLibrary, MTLSize,
     };
-    use spinext_sort::metal::bounds::{self, Bounds, Pattern};
-    use spinext_sort::metal::timestamps::{self, StageSamples};
+    use spinext_sort::metal::testing::bounds::{self, Bounds, Pattern};
+    use spinext_sort::metal::testing::timestamps::{self, StageSamples};
+    use spinext_sort::metal::testing::{
+        CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS, CONTROL_WORDS,
+        CommandQueue, Hooks, MTLCreateSystemDefaultDevice, Ranking, SuiteSorter, TestOptions,
+        commit_and_wait, read_shared, scan_rows, shared_buffer, with_test_options,
+    };
     use spinext_sort::metal::{
-        Buffer, CONTROL_BLOCK_GROUPS, CONTROL_BLOCK_THREADGROUPS, CONTROL_CHUNK_GROUPS,
-        CONTROL_WORDS, CommandQueue, Count, CreateError, DEFAULT_REREADS, Device, LookBackOptions,
-        MTLCreateSystemDefaultDevice, MetalSorter, PostOrder, Ranking, SuiteSorter, WriteOut,
-        commit_and_wait, read_shared, scan_rows, shared_buffer,
+        Buffer, Count, CreateError, Device, IndirectCount, LookBackOptions, MetalSorter,
+        Path as SortPath, PostOrder, WriteOut,
     };
     use spinext_sort::model::{self, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, block_count};
     use spinext_sort::suite::{self, Rng, SkipReason, SorterUnderTest};
@@ -1167,9 +1175,10 @@ mod gpu {
             "lookback_count_first_staged_suite_block_1024" => {
                 suite_case(&gpu, 1024, LOOK_COUNT_FIRST_STAGED)
             }
-            "count_refusals" => count_refusals(&gpu),
+            "ranking_choices" => ranking_choices(&gpu),
             "lookback_mismatch" => lookback_mismatch(&gpu),
             "same_buffer" => same_buffer(&gpu),
+            "indirect_count_checks" => indirect_count_checks(&gpu),
             "encode_scan_refusal" => encode_scan_refusal(&gpu),
             other => panic!("unknown GPU case {other}"),
         }
@@ -1187,26 +1196,25 @@ mod gpu {
     }
 
     impl Path {
-        /// A sorter of this path.
-        fn sorter(self, device: &Device, block_size: usize, maximum: usize) -> MetalSorter {
-            if self.ranking == Ranking::LookBack {
-                let options = LookBackOptions {
+        /// The sorter's path value for this path.
+        fn path(self) -> SortPath {
+            match self.ranking {
+                Ranking::OneThread => SortPath::Reference,
+                Ranking::Threadgroup => SortPath::Ranking {
+                    count: self.count,
+                    write: self.write,
+                },
+                Ranking::LookBack => SortPath::LookBack(LookBackOptions {
                     order: self.order,
                     write: self.write,
                     ..LookBackOptions::default()
-                };
-                MetalSorter::with_lookback(device, block_size, maximum, &options)
-            } else {
-                MetalSorter::with_write(
-                    device,
-                    block_size,
-                    maximum,
-                    self.ranking,
-                    self.count,
-                    self.write,
-                )
+                }),
             }
-            .expect("a sorter")
+        }
+
+        /// A sorter of this path.
+        fn sorter(self, device: &Device, block_size: usize, maximum: usize) -> MetalSorter {
+            MetalSorter::new(device, block_size, maximum, self.path()).expect("a sorter")
         }
 
         /// A suite sorter of this path.
@@ -1216,24 +1224,7 @@ mod gpu {
             block_size: usize,
             maximum: usize,
         ) -> SuiteSorter {
-            if self.ranking == Ranking::LookBack {
-                let options = LookBackOptions {
-                    order: self.order,
-                    write: self.write,
-                    ..LookBackOptions::default()
-                };
-                SuiteSorter::with_lookback(device.clone(), block_size, maximum, &options)
-            } else {
-                SuiteSorter::with_write(
-                    device.clone(),
-                    block_size,
-                    maximum,
-                    self.ranking,
-                    self.count,
-                    self.write,
-                )
-            }
-            .expect("a sorter")
+            SuiteSorter::new(device.clone(), block_size, maximum, self.path()).expect("a sorter")
         }
     }
 
@@ -1331,9 +1322,8 @@ mod gpu {
     ) {
         let block_size = sorter.block_size();
         let what = format!(
-            "{kernel:?} {:?}, {:?} count, block size {block_size}, count {count}, {digit:?}",
-            sorter.ranking(),
-            sorter.count_kind()
+            "{kernel:?} {:?}, block size {block_size}, count {count}, {digit:?}",
+            sorter.path()
         );
         // The source holds guard keys after the count, which change the
         // counts if read.
@@ -1491,7 +1481,7 @@ mod gpu {
     }
 
     /// What the setup kernel writes, computed on the CPU from the
-    /// description in design/004 and `MetalSorter::encode_setup`.
+    /// description in design/004 and `Hooks::encode_setup`.
     fn expected_control(read: u32, max_count: usize, block_size: usize, width: usize) -> Vec<u32> {
         let n = (read as usize).min(max_count);
         let blocks = n.div_ceil(block_size);
@@ -1522,7 +1512,8 @@ mod gpu {
     /// control words, and the untouched words after them, with the CPU's.
     fn setup_case(gpu: &Gpu, configs: &[(usize, usize)], reads: &[u32]) {
         for &(block_size, maximum) in configs {
-            let sorter = MetalSorter::new(&gpu.device, block_size, maximum).expect("a sorter");
+            let sorter = MetalSorter::new(&gpu.device, block_size, maximum, SortPath::Reference)
+                .expect("a sorter");
             for &read in reads {
                 autoreleasepool(|_| {
                     let what = format!("block size {block_size}, maximum {maximum}, read {read}");
@@ -1641,9 +1632,11 @@ mod gpu {
                         &command_buffer,
                         &a_buffer,
                         &b_buffer,
-                        &count_buffer,
-                        COUNT_WORD * 4,
-                        max_count,
+                        IndirectCount {
+                            buffer: &count_buffer,
+                            offset: COUNT_WORD * 4,
+                            max_count,
+                        },
                         lo,
                     )
                     .expect("a sort");
@@ -1659,7 +1652,8 @@ mod gpu {
     /// maximum, leave every byte of the count buffer as it was.
     fn count_buffer_unchanged(gpu: &Gpu) {
         let max_count = 300;
-        let sorter = MetalSorter::new(&gpu.device, 16, max_count).expect("a sorter");
+        let sorter =
+            MetalSorter::new(&gpu.device, 16, max_count, SortPath::Reference).expect("a sorter");
         for read in [0, 1, 150, 300, 301, u32::MAX] {
             autoreleasepool(|_| {
                 let bytes = as_bytes(&count_words(read));
@@ -1673,9 +1667,11 @@ mod gpu {
                         &command_buffer,
                         &a_buffer,
                         &b_buffer,
-                        &count_buffer,
-                        COUNT_WORD * 4,
-                        max_count,
+                        IndirectCount {
+                            buffer: &count_buffer,
+                            offset: COUNT_WORD * 4,
+                            max_count,
+                        },
                         28,
                     )
                     .expect("a sort");
@@ -1711,7 +1707,8 @@ mod gpu {
     /// stores another; the sort must sort the stored number of keys.
     fn count_from_earlier_dispatch(gpu: &Gpu) {
         let max_count = 100;
-        let sorter = MetalSorter::new(&gpu.device, 8, max_count).expect("a sorter");
+        let sorter =
+            MetalSorter::new(&gpu.device, 8, max_count, SortPath::Reference).expect("a sorter");
         let library = gpu
             .device
             .newLibraryWithSource_options_error(&NSString::from_str(STORE_SOURCE), None)
@@ -1751,9 +1748,11 @@ mod gpu {
                         &command_buffer,
                         &a_buffer,
                         &b_buffer,
-                        &count_buffer,
-                        COUNT_WORD * 4,
-                        max_count,
+                        IndirectCount {
+                            buffer: &count_buffer,
+                            offset: COUNT_WORD * 4,
+                            max_count,
+                        },
                         0,
                     )
                     .expect("a sort");
@@ -1774,7 +1773,8 @@ mod gpu {
     /// same counts check that every block's threadgroup runs.
     fn indirect_partial_group(gpu: &Gpu, path: Path) {
         let block_size = 4;
-        let probe = MetalSorter::new(&gpu.device, block_size, 1).expect("a sorter");
+        let probe =
+            MetalSorter::new(&gpu.device, block_size, 1, SortPath::Reference).expect("a sorter");
         let width = probe.group_width();
         // Two whole threadgroups of blocks and part of a third, with a
         // partial last block.
@@ -1807,9 +1807,11 @@ mod gpu {
                         &command_buffer,
                         &a_buffer,
                         &b_buffer,
-                        &count_buffer,
-                        COUNT_WORD * 4,
-                        max_count,
+                        IndirectCount {
+                            buffer: &count_buffer,
+                            offset: COUNT_WORD * 4,
+                            max_count,
+                        },
                         lo,
                     )
                     .expect("a sort");
@@ -1878,9 +1880,11 @@ mod gpu {
                     &command_buffer,
                     &a_buffer,
                     &b_buffer,
-                    &count_buffer,
-                    COUNT_WORD * 4,
-                    max_count,
+                    IndirectCount {
+                        buffer: &count_buffer,
+                        offset: COUNT_WORD * 4,
+                        max_count,
+                    },
                     lo,
                 )
                 .expect("a sort");
@@ -2117,23 +2121,7 @@ mod gpu {
             LOOK_POST_FIRST_STAGED,
         ] {
             for block_size in [7, 256, 1024, 1280, 2048, 3072, 4096, 8192] {
-                let created = if path.ranking == Ranking::LookBack {
-                    let options = LookBackOptions {
-                        order: path.order,
-                        write: path.write,
-                        ..LookBackOptions::default()
-                    };
-                    MetalSorter::with_lookback(&gpu.device, block_size, block_size, &options)
-                } else {
-                    MetalSorter::with_write(
-                        &gpu.device,
-                        block_size,
-                        block_size,
-                        path.ranking,
-                        path.count,
-                        path.write,
-                    )
-                };
+                let created = MetalSorter::new(&gpu.device, block_size, block_size, path.path());
                 match created {
                     Ok(sorter) => {
                         let (used, limit) = sorter.scatter_threadgroup_memory();
@@ -2176,53 +2164,45 @@ mod gpu {
             }
         }
         assert!(compared > 0, "no block size with both orders staged");
-        for ranking in [Ranking::OneThread, Ranking::LookBack] {
-            assert!(matches!(
-                MetalSorter::with_write(
-                    &gpu.device,
-                    256,
-                    256,
-                    ranking,
-                    Count::OneThread,
-                    WriteOut::Staged
-                ),
-                Err(CreateError::Unsupported(_))
-            ));
-        }
     }
 
-    /// The threadgroup count with a scatter other than the ranking
-    /// scatter is refused when the sorter is created, through
-    /// `with_count` and through `with_write` with either write-out.
-    /// Mutation checked: deleting the `count == Count::Threadgroup` check
-    /// in `MetalSorter::with_write` fails this case.
-    fn count_refusals(gpu: &Gpu) {
-        for ranking in [Ranking::OneThread, Ranking::LookBack] {
-            let created =
-                MetalSorter::with_count(&gpu.device, 256, 256, ranking, Count::Threadgroup);
-            match created {
-                Err(CreateError::Unsupported(why)) => {
-                    println!("{ranking:?} with the threadgroup count: refused: {why}")
-                }
-                Err(e) => panic!("{ranking:?} with the threadgroup count: {e}"),
-                Ok(_) => panic!("{ranking:?} with the threadgroup count: created"),
-            }
+    /// The threadgroup count and the ranking scatter's write-out reach a
+    /// sorter only with the ranking scatter: the threadgroup count, or
+    /// the ranking scatter's staged write-out, with the first version's
+    /// or the look-back scatter has no path value, and every path value
+    /// (each count and write-out of the ranking scatter, each order and
+    /// write-out of the look-back path) creates a sorter that reports
+    /// that path and whose scatter is the ranking scatter exactly when
+    /// the path carries a count and a write-out. Mutation checked:
+    /// `Parts::of` giving `Path::Ranking` the look-back scatter
+    /// (`ranking: Ranking::LookBack`) fails this case.
+    fn ranking_choices(gpu: &Gpu) {
+        let mut paths = vec![SortPath::Reference];
+        for count in [Count::OneThread, Count::Threadgroup] {
             for write in WriteOut::ALL {
-                assert!(
-                    matches!(
-                        MetalSorter::with_write(
-                            &gpu.device,
-                            256,
-                            256,
-                            ranking,
-                            Count::Threadgroup,
-                            write
-                        ),
-                        Err(CreateError::Unsupported(_))
-                    ),
-                    "{ranking:?} with the threadgroup count, {write:?}"
-                );
+                paths.push(SortPath::Ranking { count, write });
             }
+        }
+        for order in PostOrder::ALL {
+            for write in WriteOut::ALL {
+                paths.push(SortPath::LookBack(LookBackOptions {
+                    order,
+                    write,
+                    ..LookBackOptions::default()
+                }));
+            }
+        }
+        for path in paths {
+            let sorter = MetalSorter::new(&gpu.device, 256, 256, path).expect("a sorter");
+            println!("{path:?}: {:?} scatter", sorter.ranking());
+            assert_eq!(sorter.path(), path);
+            let carries = matches!(path, SortPath::Ranking { .. });
+            assert_eq!(
+                sorter.ranking() == Ranking::Threadgroup,
+                carries,
+                "{path:?}: {:?} scatter",
+                sorter.ranking()
+            );
         }
     }
 
@@ -2337,12 +2317,14 @@ mod gpu {
             for write in WriteOut::ALL {
                 let options = LookBackOptions {
                     rereads: 0,
-                    faults: Some(faults.clone()),
-                    delay: 100_000,
                     order,
                     write,
                 };
-                let sorter = MetalSorter::with_lookback(&gpu.device, block_size, count, &options)
+                let test = TestOptions {
+                    faults: Some(faults.clone()),
+                    delay: 100_000,
+                };
+                let sorter = with_test_options(&gpu.device, block_size, count, options, &test)
                     .expect("a sorter");
                 autoreleasepool(|_| {
                     let what = format!("post plus one, {order:?}, {write:?}");
@@ -2407,7 +2389,17 @@ mod gpu {
                     let result = match entry {
                         "sort" => sorter.sort(cb, a, a, count, lo).map(|_| ()),
                         "sort_indirect" => sorter
-                            .sort_indirect(cb, a, a, &count_buffer, 0, count, lo)
+                            .sort_indirect(
+                                cb,
+                                a,
+                                a,
+                                IndirectCount {
+                                    buffer: &count_buffer,
+                                    offset: 0,
+                                    max_count: count,
+                                },
+                                lo,
+                            )
                             .map(|_| ()),
                         "sort_sampled" => sorter
                             .sort_sampled(cb, a, a, count, lo, &samples)
@@ -2470,29 +2462,172 @@ mod gpu {
         }
     }
 
-    /// `encode_scan` on a look-back sorter, from `with_lookback` and from
-    /// `with_ranking`, panics before encoding anything: such a sorter's
-    /// chunk and digit totals are one-word stand-ins the scan would write
-    /// past. The command buffer is then committed and completes, and the
-    /// table is unchanged. Mutation checked: deleting the
-    /// `self.ranking != Ranking::LookBack` assertion in
-    /// `MetalSorter::encode_scan` fails this case.
+    /// `sort_indirect` checks its arguments in the order its
+    /// documentation gives, before anything is encoded: `lo`, then the
+    /// `IndirectCount`'s `max_count` against the sorter's maximum, then
+    /// `A`'s length and `B`'s, then the count's offset (not a multiple of
+    /// 4, then a whole word past the end of the count buffer), and last
+    /// that `A` and `B` are two different buffers. On every path the case
+    /// starts with every argument wrong, `A` passed as `B` included, and
+    /// puts one right at a time in that order, checking each error; each
+    /// command buffer is committed and completes and `A`'s keys are
+    /// unchanged. With two buffers the sort then runs and sorts. Mutation
+    /// checked: moving `check_distinct(a, b)?` before `check_indirect` in
+    /// `MetalSorter::sort_indirect` fails this case.
+    fn indirect_count_checks(gpu: &Gpu) {
+        let (count, maximum, lo) = (1000, 1000, 0);
+        let keys = random_keys(count, 0x696e_6469);
+        let mut expected = keys.clone();
+        sort_reference(&mut expected, lo);
+        let bits = SortedBits::new(lo).unwrap();
+        for path in [ONE, GROUP, LOOK] {
+            let sorter = path.sorter(&gpu.device, 256, maximum);
+            autoreleasepool(|_| {
+                let short = shared_buffer(&gpu.device, &keys[..count - 1]);
+                let a_buffer = shared_buffer(&gpu.device, &keys);
+                let b_buffer = shared_buffer(&gpu.device, &vec![0u64; count]);
+                // Eight bytes, the count in the second word.
+                let count_buffer = shared_buffer(&gpu.device, &[0u32, count as u32]);
+                let at = |offset, max_count| IndirectCount {
+                    buffer: &count_buffer,
+                    offset,
+                    max_count,
+                };
+                let (a, b, s) = (&*a_buffer, &*b_buffer, &*short);
+                let steps = [
+                    (
+                        "every argument wrong",
+                        s,
+                        s,
+                        at(2, maximum + 1),
+                        64,
+                        SortError::LoOutOfRange { lo: 64 },
+                    ),
+                    (
+                        "lo right",
+                        s,
+                        s,
+                        at(2, maximum + 1),
+                        lo,
+                        SortError::CountAboveMaximum {
+                            count: maximum + 1,
+                            maximum,
+                        },
+                    ),
+                    (
+                        "maximum count right",
+                        s,
+                        s,
+                        at(2, count),
+                        lo,
+                        SortError::BufferTooShort {
+                            buffer: ResultBuffer::A,
+                            len: count - 1,
+                            needed: count,
+                        },
+                    ),
+                    (
+                        "A right",
+                        a,
+                        s,
+                        at(2, count),
+                        lo,
+                        SortError::BufferTooShort {
+                            buffer: ResultBuffer::B,
+                            len: count - 1,
+                            needed: count,
+                        },
+                    ),
+                    (
+                        "B long enough, A as B",
+                        a,
+                        a,
+                        at(2, count),
+                        lo,
+                        SortError::CountOffsetInvalid { offset: 2, len: 8 },
+                    ),
+                    (
+                        "offset aligned, past the end",
+                        a,
+                        a,
+                        at(8, count),
+                        lo,
+                        SortError::CountOffsetInvalid { offset: 8, len: 8 },
+                    ),
+                    (
+                        "offset right",
+                        a,
+                        a,
+                        at(4, count),
+                        lo,
+                        SortError::SameBuffer,
+                    ),
+                ];
+                for (step, x, y, indirect, step_lo, error) in steps {
+                    let what = format!("{:?}, {step}", path.ranking);
+                    let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                    let result = sorter.sort_indirect(&command_buffer, x, y, indirect, step_lo);
+                    assert_eq!(result, Err(error), "{what}");
+                    if let Err(e) = commit_and_wait(&command_buffer) {
+                        panic!("{what}: {e}");
+                    }
+                    let mut after = vec![0u64; count];
+                    // SAFETY: made by `shared_buffer`; its command buffer
+                    // completed.
+                    unsafe { read_shared(a, &mut after) };
+                    assert!(after == keys, "{what}: the buffer changed");
+                }
+                let what = format!("{:?}, two buffers", path.ranking);
+                let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
+                let result = sorter
+                    .sort_indirect(&command_buffer, a, b, at(4, count), lo)
+                    .expect("a sort");
+                assert_eq!(result, bits.result_buffer(), "{what}");
+                if let Err(e) = commit_and_wait(&command_buffer) {
+                    panic!("{what}: {e}");
+                }
+                let mut out = vec![0u64; count];
+                let buffer = match result {
+                    ResultBuffer::A => a,
+                    ResultBuffer::B => b,
+                };
+                // SAFETY: made by `shared_buffer`; its command buffer
+                // completed.
+                unsafe { read_shared(buffer, &mut out) };
+                assert!(out == expected, "{what}: not sorted");
+            });
+        }
+    }
+
+    /// `encode_scan` on a look-back sorter, from `MetalSorter::new` and
+    /// from `with_test_options` with no faults, panics before encoding
+    /// anything: such a sorter's chunk and digit totals are one-word
+    /// stand-ins the scan would write past. The command buffer is then
+    /// committed and completes, and the table is unchanged. Mutation
+    /// checked: deleting the `self.ranking != Ranking::LookBack` assertion
+    /// in `Hooks::encode_scan` fails this case.
     fn encode_scan_refusal(gpu: &Gpu) {
         let (block_size, maximum) = (256, 256 * 40);
         let blocks = block_count(maximum, block_size);
         let created = [
             (
-                "with_lookback",
-                MetalSorter::with_lookback(
+                "new",
+                MetalSorter::new(
                     &gpu.device,
                     block_size,
                     maximum,
-                    &LookBackOptions::default(),
+                    SortPath::LookBack(LookBackOptions::default()),
                 ),
             ),
             (
-                "with_ranking",
-                MetalSorter::with_ranking(&gpu.device, block_size, maximum, Ranking::LookBack),
+                "with_test_options",
+                with_test_options(
+                    &gpu.device,
+                    block_size,
+                    maximum,
+                    LookBackOptions::default(),
+                    &TestOptions::default(),
+                ),
             ),
         ];
         for (how, sorter) in created {
@@ -2727,7 +2862,7 @@ mod gpu {
         }
         for ranking in Ranking::ALL {
             let sorter =
-                MetalSorter::with_ranking(&gpu.device, 256, 5000, ranking).expect("a sorter");
+                MetalSorter::new(&gpu.device, 256, 5000, ranking.path()).expect("a sorter");
             for (count, lo) in [(1, 0), (5000, 0), (4097, 28), (300, 63)] {
                 autoreleasepool(|_| {
                     let what = format!("{ranking:?}, count {count}, lo {lo}");
@@ -2736,8 +2871,7 @@ mod gpu {
                     sort_reference(&mut expected, lo);
                     let a_buffer = shared_buffer(&gpu.device, &keys);
                     let b_buffer = shared_buffer(&gpu.device, &vec![0u64; count]);
-                    let bits = SortedBits::new(lo).unwrap();
-                    let n = 2 * sorter.stages(bits);
+                    let n = 2 * sorter.stages(lo);
                     let samples = StageSamples::new(&gpu.device, 48).ok();
                     let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
                     let result = match &samples {
@@ -2951,17 +3085,18 @@ mod gpu {
                 ),
             ];
             for (name, faults) in patterns {
-                for rereads in [DEFAULT_REREADS, 0] {
+                for rereads in [LookBackOptions::DEFAULT_REREADS, 0] {
                     let options = LookBackOptions {
                         rereads,
-                        faults: faults.clone(),
-                        delay: 0,
                         order,
                         write,
                     };
-                    let sorter =
-                        MetalSorter::with_lookback(&gpu.device, block_size, count, &options)
-                            .expect("a sorter");
+                    let test = TestOptions {
+                        faults: faults.clone(),
+                        delay: 0,
+                    };
+                    let sorter = with_test_options(&gpu.device, block_size, count, options, &test)
+                        .expect("a sorter");
                     for (d, digit) in digits().into_iter().enumerate() {
                         let seed = 0x6c6f_6f6b ^ ((c as u64) << 8) ^ d as u64;
                         autoreleasepool(|_| {
@@ -3071,9 +3206,11 @@ mod gpu {
         use super::{GUARDS, Gpu, random_keys};
         use objc2::rc::autoreleasepool;
         use objc2_metal::MTLCommandQueue;
+        use spinext_sort::metal::testing::{
+            Hooks, TestOptions, commit_and_wait, read_shared, shared_buffer, with_test_options,
+        };
         use spinext_sort::metal::{
-            DEFAULT_REREADS, LookBackOptions, MetalSorter, PostOrder, WriteOut, commit_and_wait,
-            read_shared, shared_buffer,
+            IndirectCount, LookBackOptions, MetalSorter, Path as SortPath, PostOrder, WriteOut,
         };
         use spinext_sort::model::{
             FAULT_DELAY, FAULT_DELAY_PARTIAL, FAULT_DIGIT0_ONLY, FAULT_WITHHOLD, LookBackCounters,
@@ -3161,9 +3298,11 @@ mod gpu {
                         &command_buffer,
                         &a_buffer,
                         &b_buffer,
-                        &count_buffer,
-                        0,
-                        count,
+                        IndirectCount {
+                            buffer: &count_buffer,
+                            offset: 0,
+                            max_count: count,
+                        },
                         lo,
                     )
                 } else {
@@ -3228,15 +3367,14 @@ mod gpu {
         pub fn forced(gpu: &Gpu, plan: &Plan) {
             let options = LookBackOptions {
                 rereads: 0,
-                faults: None,
-                delay: 0,
                 order: plan.order,
                 write: plan.write,
             };
             let mut total = LookBackCounters::default();
             for &(block_size, n) in plan.forced {
-                let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
-                    .expect("a sorter");
+                let sorter =
+                    MetalSorter::new(&gpu.device, block_size, n, SortPath::LookBack(options))
+                        .expect("a sorter");
                 for lo in [0, 28] {
                     let (keys, expected) =
                         keys_and_expected(Distribution::Uniform, n, lo, 0x666f_7263 ^ n as u64);
@@ -3284,12 +3422,14 @@ mod gpu {
                     .collect();
                 let options = LookBackOptions {
                     rereads: 0,
-                    faults: Some(faults.clone()),
-                    delay: 0,
                     order: plan.order,
                     write: plan.write,
                 };
-                let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                let test = TestOptions {
+                    faults: Some(faults.clone()),
+                    delay: 0,
+                };
+                let sorter = with_test_options(&gpu.device, block_size, n, options, &test)
                     .expect("a sorter");
                 for lo in [0, 28] {
                     let passes = u64::from(SortedBits::new(lo).unwrap().passes());
@@ -3352,13 +3492,15 @@ mod gpu {
                 let blocks = block_count(n, block_size);
                 for (name, faults) in withheld_patterns(blocks, 0x7769 ^ n as u64) {
                     let options = LookBackOptions {
-                        rereads: DEFAULT_REREADS,
-                        faults: Some(faults.clone()),
-                        delay: 0,
+                        rereads: LookBackOptions::DEFAULT_REREADS,
                         order: plan.order,
                         write: plan.write,
                     };
-                    let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
+                    let test = TestOptions {
+                        faults: Some(faults.clone()),
+                        delay: 0,
+                    };
+                    let sorter = with_test_options(&gpu.device, block_size, n, options, &test)
                         .expect("a sorter");
                     for (lo, distribution) in [
                         (0, Distribution::Uniform),
@@ -3380,7 +3522,13 @@ mod gpu {
                             let c =
                                 sort_checked(gpu, &sorter, &what, &keys, &expected, lo, indirect);
                             println!("{what}: {c:?}");
-                            check_counters(&what, &c, &faults, passes, DEFAULT_REREADS);
+                            check_counters(
+                                &what,
+                                &c,
+                                &faults,
+                                passes,
+                                LookBackOptions::DEFAULT_REREADS,
+                            );
                         }
                     }
                 }
@@ -3431,17 +3579,22 @@ mod gpu {
                         .filter(|&&f| f & (FAULT_DELAY | FAULT_DELAY_PARTIAL) != 0)
                         .count() as u64;
                     assert!(delayed_blocks > 0, "{name}: no delayed block");
-                    for (rereads, delay) in [(0, 2000), (2, 20_000), (DEFAULT_REREADS, 100_000)] {
+                    for (rereads, delay) in [
+                        (0, 2000),
+                        (2, 20_000),
+                        (LookBackOptions::DEFAULT_REREADS, 100_000),
+                    ] {
                         let options = LookBackOptions {
                             rereads,
-                            faults: Some(faults.clone()),
-                            delay,
                             order: plan.order,
                             write: plan.write,
                         };
-                        let sorter =
-                            MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
-                                .expect("a sorter");
+                        let test = TestOptions {
+                            faults: Some(faults.clone()),
+                            delay,
+                        };
+                        let sorter = with_test_options(&gpu.device, block_size, n, options, &test)
+                            .expect("a sorter");
                         for lo in [0, 28] {
                             let passes = u64::from(SortedBits::new(lo).unwrap().passes());
                             let (keys, expected) = keys_and_expected(
@@ -3492,8 +3645,9 @@ mod gpu {
                         write: plan.write,
                         ..LookBackOptions::default()
                     };
-                    let sorter = MetalSorter::with_lookback(&gpu.device, block_size, n, &options)
-                        .expect("a sorter");
+                    let sorter =
+                        MetalSorter::new(&gpu.device, block_size, n, SortPath::LookBack(options))
+                            .expect("a sorter");
                     for lo in [0, 28] {
                         for distribution in [Distribution::Uniform, Distribution::SpinelLike] {
                             let (keys, expected) = keys_and_expected(
@@ -3518,7 +3672,7 @@ mod gpu {
                                     lo,
                                     rep % 2 == 1,
                                 );
-                                check_counters(&what, &c, &[], 0, DEFAULT_REREADS);
+                                check_counters(&what, &c, &[], 0, LookBackOptions::DEFAULT_REREADS);
                                 config.add(&c);
                                 sorts += 1;
                             }

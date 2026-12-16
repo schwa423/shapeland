@@ -47,9 +47,9 @@
 //! scatter; after each whole sort its counters are recorded as samples
 //! (counts rather than seconds), with measurement names after the path's
 //! prefix and `counter_` (`lookback_counter_*` for the default look-back
-//! path). `--rereads` sets
-//! its re-read limit (default `DEFAULT_REREADS`), and `--path` measures
-//! one path only.
+//! path). `--rereads` sets its re-read limit (default
+//! `LookBackOptions::DEFAULT_REREADS`), and `--path` measures one path
+//! only.
 //!
 //! Three more are measured after them at the same sizes, keys and `lo`:
 //! the ranking scatter with the threadgroup count (`Count::Threadgroup`,
@@ -99,14 +99,15 @@ fn main() {
 mod macos {
     use objc2::rc::{Retained, autoreleasepool};
     use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLResourceOptions};
-    use spinext_sort::metal::bounds::{self, Bounds, Pattern};
-    use spinext_sort::metal::timestamps::{self, StageSamples};
-    use spinext_sort::metal::{
-        Buffer, CommandQueue, DEFAULT_REREADS, Device, LookBackOptions,
-        MTLCreateSystemDefaultDevice, MetalSorter, Ranking, SCAN_MIN_ROWS, commit_and_wait,
+    use spinext_sort::metal::testing::bounds::{self, Bounds, Pattern};
+    use spinext_sort::metal::testing::timestamps::{self, StageSamples};
+    use spinext_sort::metal::testing::{
+        CommandQueue, Hooks, MTLCreateSystemDefaultDevice, Ranking, SCAN_MIN_ROWS, commit_and_wait,
         gpu_seconds, read_shared, scan_rows, shared_buffer, write_shared,
     };
-    use spinext_sort::metal::{Count, PostOrder, WriteOut};
+    use spinext_sort::metal::{
+        Buffer, Count, Device, LookBackOptions, MetalSorter, Path as SortPath, PostOrder, WriteOut,
+    };
     use spinext_sort::model::block_count;
     use spinext_sort::suite::{self, Distribution};
     use spinext_sort::{RADIX, ResultBuffer, SortedBits, sort_reference};
@@ -580,7 +581,7 @@ mod macos {
         let mut min_log2 = MIN_LOG2;
         let mut max_log2 = MAX_LOG2;
         let mut repeats = DEFAULT_REPEATS;
-        let mut rereads = DEFAULT_REREADS;
+        let mut rereads = LookBackOptions::DEFAULT_REREADS;
         let mut path = None;
         let mut selection = Selection::default();
         let mut i = 0;
@@ -1008,9 +1009,17 @@ mod macos {
             block,
             path,
         } = config;
-        let sorter =
-            MetalSorter::with_write(device, block, n, path.ranking, path.count, path.write)
-                .expect("a sorter");
+        let sort_path = match path.ranking {
+            Ranking::OneThread => SortPath::Reference,
+            Ranking::Threadgroup => SortPath::Ranking {
+                count: path.count,
+                write: path.write,
+            },
+            Ranking::LookBack => {
+                unreachable!("the look-back path is measured by child_sort_lookback")
+            }
+        };
+        let sorter = MetalSorter::new(device, block, n, sort_path).expect("a sorter");
         note_threadgroup_memory(&sorter, config);
         let pre = path.prefix;
         let name = |m: &str| format!("{pre}{m}");
@@ -1216,9 +1225,9 @@ mod macos {
             rereads,
             order: path.order,
             write: path.write,
-            ..LookBackOptions::default()
         };
-        let sorter = MetalSorter::with_lookback(device, block, n, &options).expect("a sorter");
+        let sorter =
+            MetalSorter::new(device, block, n, SortPath::LookBack(options)).expect("a sorter");
         note_threadgroup_memory(&sorter, config);
         let name = |m: &str| format!("{}{m}", path.prefix);
         let keys = suite::generate(
@@ -1232,7 +1241,7 @@ mod macos {
         let a = shared_buffer(device, &keys);
         let b = shared_buffer(device, &vec![0u64; n]);
         let bits = SortedBits::new(lo).expect("lo below 64");
-        let stages = sorter.stages(bits);
+        let stages = sorter.stages(lo);
         let (lo_s, dist_s, block_s) = (lo.to_string(), distribution.name(), block.to_string());
         let refill = || {
             // SAFETY: made by `shared_buffer`; every command buffer that

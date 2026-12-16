@@ -7,15 +7,15 @@
 //!
 //! [`support`] reports the device's counter sets and sampling points.
 //! [`StageSamples`] owns a sample buffer of shared storage; a compute
-//! pass made by [`sampled_encoder`] writes its start and end timestamps
+//! pass made by `sampled_encoder` writes its start and end timestamps
 //! to two of its entries, and [`StageSamples::resolve`] reads them after
-//! the command buffer completes. [`crate::metal::MetalSorter::sort_sampled`]
-//! encodes a sort with each stage of each pass in its own sampled pass.
+//! the command buffer completes. [`super::Hooks::sort_sampled`] encodes
+//! a sort with each stage of each pass in its own sampled pass.
 //!
 //! The timestamps are in GPU ticks; [`Support::timestamp_frequency`] is
 //! the device's own statement of ticks per second.
 
-use super::{CommandBuffer, Device, Encoder};
+use crate::metal::{CommandBuffer, Device, Encoder};
 use core::fmt;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -197,7 +197,7 @@ impl StageSamples {
 ///
 /// If `start + 1` is not below the buffer's length, or as
 /// [`crate::metal::MetalSorter::sort`] panics.
-pub fn sampled_encoder(
+pub(crate) fn sampled_encoder(
     command_buffer: &CommandBuffer,
     samples: &StageSamples,
     start: usize,

@@ -8,31 +8,54 @@ and a scratch buffer `B`.
 
 ## Choosing a path, and what the caller provides
 
-`MetalSorter::new` gives the first version (`Ranking::OneThread`), the
-reference path the suite was first run against, and the default. It is
-the slowest path measured at every size: on the M1 Max, at 2^24 uniform
-keys, `lo` 0 and blocks of 256 it takes 238 ms where the look-back path
-at blocks of 2048 takes 32.7 ms, and at 2^16 keys 5.32 ms against 0.400
-ms. `with_ranking(.., Ranking::Threadgroup)` runs the first version's
-count: 69.2 ms at the same 2^24, where the threadgroup count
-(`with_count`) takes 43.1 ms. The fastest configurations by size are in
-`spinext/reports/sort.md`: "One more round of our own ideas" (every
-path's whole sort by size, and the paragraph after the table) and "The
-staged write-out" (the ranking path with the threadgroup count, staged,
-at blocks of 1024: 27.2 ms at 2^24 uniform keys, the fastest measured
-for that input).
+`MetalSorter::new(device, block size, maximum, path)` takes a `Path`
+and nothing else chooses one; `Path` has no default. Its variants carry
+only valid combinations:
 
-The constructors refuse these combinations with
-`CreateError::Unsupported`: `Count::Threadgroup` with a ranking other
-than `Ranking::Threadgroup` (`with_count`, `with_write`), and
-`WriteOut::Staged` through `with_write` with `Ranking::OneThread` or
-`Ranking::LookBack` (the look-back path takes it in
-`LookBackOptions::write`). `with_ranking(.., Ranking::LookBack)` takes
-`LookBackOptions::default()`. `new`, `with_ranking` and `with_lookback`
-refuse no combination; every constructor refuses block sizes above a
-path's limit and devices that cannot run the path, with the same
-`CreateError::Unsupported`, whose message alone tells a refused
-combination from a device limit.
+- `Path::Reference`, the first version, which the suite was first run
+  against. It is the slowest path measured at every size: on the M1
+  Max, at 2^24 uniform keys, `lo` 0 and blocks of 256 it takes 238 ms
+  where the look-back path at blocks of 2048 takes 32.7 ms, and at 2^16
+  keys 5.32 ms against 0.400 ms.
+- `Path::Ranking { count, write }`, the ranking scatter with the count
+  kernel `count` (`Count::OneThread` or `Count::Threadgroup`) and the
+  write-out `write` (`WriteOut::Direct` or `WriteOut::Staged`). With the
+  first version's count it takes 69.2 ms at the same 2^24, with the
+  threadgroup count 43.1 ms.
+- `Path::LookBack(LookBackOptions { rereads, order, write })`, the
+  look-back path; `LookBackOptions::default()` has
+  `LookBackOptions::DEFAULT_REREADS` (16) re-reads,
+  `PostOrder::RankThenPost` and `WriteOut::Direct`.
+
+The fastest configurations by size are in `spinext/reports/sort.md`:
+"One more round of our own ideas" (every path's whole sort by size, and
+the paragraph after the table) and "The staged write-out" (the ranking
+path with the threadgroup count, staged, at blocks of 1024: 27.2 ms at
+2^24 uniform keys, the fastest measured for that input).
+`new` refuses, with `CreateError::Unsupported`, only block sizes above
+the path's limit and devices that cannot run the path; its message says
+which.
+
+A sort with the count on the CPU:
+
+```rust
+let sorter = MetalSorter::new(&device, 1024, maximum, Path::Ranking {
+    count: Count::OneThread,
+    write: WriteOut::Direct,
+})?;
+let result = sorter.sort(&command_buffer, &a, &b, count, lo)?;
+```
+
+and with the count read on the GPU, the `u32` at byte `offset` of
+`count_buffer`, clamped to `max_count`:
+
+```rust
+let count = IndirectCount { buffer: &count_buffer, offset: 0, max_count };
+let result = sorter.sort_indirect(&command_buffer, &a, &b, count, lo)?;
+```
+
+`result` names the buffer, `A` or `B`, that holds the sorted keys once
+the command buffer completes.
 
 **The caller's buffers.** `A` and `B` must be two different buffers
 (`SortError::SameBuffer` otherwise, checked before anything is encoded),
@@ -72,62 +95,78 @@ any host. The Metal sorter is built on macOS only, with `objc2`,
 - **`model::ModelSorter`**: a CPU model of the kernels' algorithm, with
   the block size a parameter; `model::count`, `model::scan` and
   `model::scatter` each do what one dispatch does.
-- **`metal::MetalSorter`** (macOS): created for a device, a block size
-  and a maximum count; compiles the kernels of `src/sort.metal` and
-  allocates its table (`ceil(maximum / block size) * 256` words).
+- **`metal`** (macOS), the Metal sorter's interface: `MetalSorter`
+  (`new`, `sort`, `sort_indirect`, and the accessors `block_size`,
+  `max_count` and `path`); `Path` and its option types `Count`,
+  `WriteOut`, `PostOrder` and `LookBackOptions`; `IndirectCount`;
+  `ResultBuffer`; the errors `SortError` and `CreateError`; and the
+  type names `Device`, `Buffer` and `CommandBuffer` its signatures use.
+  `new` compiles the path's kernels and allocates its buffers (for the
+  first two paths a table of `ceil(maximum / block size) * 256` words).
   `sort` checks its arguments, encodes the whole sort into a command
   buffer the caller supplies, and returns the buffer that will hold the
-  result; the caller commits. Each pass is a count, a scan of four
-  dispatches (column sums per chunk of table rows, a prefix over
-  chunks, a prefix over digits, the positions), and a scatter. The rows
-  per chunk are chosen from the block count: the smallest power of two,
-  at least 16, whose square is at least the block count (`scan_rows`),
-  so that a thread's walk down a chunk and the walk over the chunks are
-  each at most that long; the kernels enforce a maximum of 2^14 rows.
-  One GPU thread owns one block and processes its keys in order; every loop has
-  a bound fixed before it starts, and nothing is read or written at or
-  after the count.
-  `sort_indirect` takes the count from a GPU buffer instead: a `u32` at
-  a byte offset (a multiple of 4), read when the command buffer runs and
-  never on the CPU, clamped to the caller's maximum count, which `A`
-  and `B` must hold. Its first dispatch is a one-thread setup kernel
-  that reads and clamps the count and writes a control buffer of
-  fourteen words: the count, block size, block count, scan chunk
-  count and rows per chunk, then the threadgroup counts of the
-  dispatches over blocks, over the scan's chunk columns, and of one
-  threadgroup per block (the ranking scatter's). The later dispatches are the same kernels the
-  direct form runs; they read their sizes from the control buffer and
-  are dispatched with `dispatchThreadgroupsWithIndirectBuffer`, at least
+  result; the caller commits. On the first version each pass is a
+  count, a scan of four dispatches (column sums per chunk of table
+  rows, a prefix over chunks, a prefix over digits, the positions), and
+  a scatter. The rows per chunk are chosen from the block count: the
+  smallest power of two, at least 16, whose square is at least the
+  block count (`scan_rows`), so that a thread's walk down a chunk and
+  the walk over the chunks are each at most that long; the kernels
+  enforce a maximum of 2^14 rows. One GPU thread owns one block and
+  processes its keys in order; every loop has a bound fixed before it
+  starts, and nothing is read or written at or after the count.
+  `sort_indirect` takes the count from a GPU buffer instead, as an
+  `IndirectCount`: a `u32` at a byte offset (a multiple of 4), read
+  when the command buffer runs and never on the CPU, clamped to the
+  caller's maximum count, which `A` and `B` must hold. Its first
+  dispatch is a one-thread setup kernel that reads and clamps the count
+  and writes a control buffer of fourteen words: the count, block size,
+  block count, scan chunk count and rows per chunk, then the
+  threadgroup counts of the dispatches over blocks, over the scan's
+  chunk columns, and of one threadgroup per block (the ranking
+  scatter's). The later dispatches are the same kernels the direct form
+  runs; they read their sizes from the control buffer and are
+  dispatched with `dispatchThreadgroupsWithIndirectBuffer`, at least
   one threadgroup each, with threads past the work returning at once.
   Only each pass's digit comes from the CPU. A count of zero sorts
   nothing and writes nothing; the count buffer is only read.
-  `encode_setup`, `encode_count`, `encode_scan` and `encode_scatter`
-  encode one stage alone, for tests.
-- **`metal::SuiteSorter`** (macOS): the Metal sorter behind the suite's
-  seam, copying the suite's slices (and an indirect sort's count bytes)
-  into shared buffers and the keys back. It runs the suite's indirect
-  cases.
-
-- **`metal::bounds`** (macOS): the bound kernels of design/004's
-  measurement, in `src/bounds.metal`: read every key (each SIMD-group
-  writes the XOR of its keys), copy every key (one thread per key, and
-  `copy_blocked`, one thread per block as the sort's kernels read), and
-  scatter every key, one thread per key, to a destination computed from
-  its index: the identity, a fixed permutation within each block of a
-  power-of-two size, or 256 interleaved output streams (key `i` to
-  stream `i mod 256`, each stream contiguous and in input order).
-  `destination` and `read_expected` give what each must write. No
-  atomics; every loop has a bound fixed before it starts.
-- **`metal::gpu_seconds`** and **`metal::write_shared`** (macOS): a
-  completed command buffer's GPU time (`GPUEndTime - GPUStartTime`), and
-  a copy into a buffer of shared storage.
+- **`metal::testing`** (macOS), for this crate's tests and measurement
+  program and not a stable interface: the `Hooks` trait on
+  `MetalSorter` (`encode_setup`, `encode_count`, `encode_scan` and
+  `encode_scatter`, which encode one stage alone; `sort_sampled` and
+  `stages`; the look-back path's `encode_lookback_stage`,
+  `encode_lookback_pass` and `lookback_counters`; `group_width`,
+  `ranking` and `scatter_threadgroup_memory`); `Ranking`, the scatter of
+  each path, with `Ranking::path`; `TestOptions` and
+  `with_test_options`, the look-back path's fault switches; the layout
+  of the control buffer (`CONTROL_WORDS` and the offsets of its
+  indirect arguments) and `scan_rows` with `SCAN_MIN_ROWS`;
+  `SuiteSorter`, the Metal sorter behind the suite's seam, copying the
+  suite's slices (and an indirect sort's count bytes) into shared
+  buffers and the keys back, which runs the suite's indirect cases; the
+  buffer helpers `shared_buffer`, `read_shared` and `write_shared`,
+  `commit_and_wait`, and `gpu_seconds`, a completed command buffer's
+  GPU time (`GPUEndTime - GPUStartTime`); `CommandQueue` and
+  `MTLCreateSystemDefaultDevice`; and two modules:
+  - `testing::bounds`: the bound kernels of design/004's measurement,
+    in `src/bounds.metal`: read every key (each SIMD-group writes the
+    XOR of its keys), copy every key (one thread per key, and
+    `copy_blocked`, one thread per block as the sort's kernels read),
+    and scatter every key, one thread per key, to a destination
+    computed from its index: the identity, a fixed permutation within
+    each block of a power-of-two size, or 256 interleaved output
+    streams (key `i` to stream `i mod 256`, each stream contiguous and
+    in input order). `destination` and `read_expected` give what each
+    must write. No atomics; every loop has a bound fixed before it
+    starts.
+  - `testing::timestamps`: GPU timestamps at the start and end of
+    compute passes (see "Per-stage GPU timestamps").
 
 ## Ranking by the threadgroup (second version, first step)
 
-`MetalSorter::with_ranking(device, block size, maximum,
-Ranking::Threadgroup)` selects a second scatter kernel,
-`sort_scatter_ranked`; `MetalSorter::new` keeps the first version
-(`Ranking::OneThread`), which stays the default. Count and scan are the
+`Path::Ranking { count: Count::OneThread, write: WriteOut::Direct }`
+selects a second scatter kernel, `sort_scatter_ranked`;
+`Path::Reference` is the first version's. Count and scan are the
 same kernels in both, so the table means the same: entry
 `table[block][digit]` is the output position of the block's first key
 with that digit. Both forms (`sort` and `sort_indirect`) use the
@@ -188,11 +227,9 @@ blocks.
 
 ## Look-back with Decoupled Fallback (second version, second step)
 
-`MetalSorter::with_ranking(device, block size, maximum,
-Ranking::LookBack)`, or `MetalSorter::with_lookback(device, block size,
-maximum, options)` to set the re-read limit, post order and write-out,
-selects a third path. The first two stay as they were, and
-`Ranking::OneThread` stays the default. Both forms (`sort` and
+`Path::LookBack(options)` selects a third path, `options` setting the
+re-read limit, post order and write-out. The first two stay as they
+were. Both forms (`sort` and
 `sort_indirect`) use it. Blocks hold 1 to 1024 keys (up to 8192 with
 more rounds, since step 3; see "Three experiments" below), so that each
 thread of a threadgroup of at most 256 holds at most 4 of its block's
@@ -363,7 +400,7 @@ a stalled block's behalf would let that block skip its look-back, but
 it changes argument 2 (two writers of inclusive values) and is not
 built.
 
-**Counters**, per sort, read back with `MetalSorter::lookback_counters`
+**Counters**, per sort, read back with `testing::Hooks::lookback_counters`
 after the command buffer completes: fallbacks started, fallbacks
 completed (every started fallback completes unless the kernel is
 stopped), insertions (fallback posts that found the word unposted, an
@@ -381,7 +418,8 @@ them sorted 2^20 to 2^24 keys in 0.77 to 0.80 of the time at blocks of
 in 0.89 to 0.91 and 0.96 to 1.02 (count, post, rank staged). They are
 kept; `spinext/reports/sort.md` ("After the review") has the figures.
 
-**Test-only switches.** `LookBackOptions::faults` gives one word of
+**Test-only switches.** `testing::TestOptions::faults`, given to
+`testing::with_test_options`, holds one word of
 flags per block index: withhold every post, a bounded busy loop
 before the block posts, a bounded busy loop before every digit's post
 but digit 0's, posting digit 0 only, and posting each count plus one
@@ -405,15 +443,13 @@ the fallback's counts) and 8 KB in the histogram.
 
 ## Three experiments beside the paths (second version, step 3)
 
-None of these changes a path as it was: the default stays
-`Ranking::OneThread`, `MetalSorter::with_ranking` keeps the first
-version's count, and a look-back sorter with blocks of at most 1024 keys
+None of these changes a path as it was: `Path::Ranking` with
+`Count::OneThread` keeps the first version's count, and a look-back
+sorter with blocks of at most 1024 keys
 in the default order compiles the same kernel source as before.
 
 **A threadgroup count for the ranking path.**
-`MetalSorter::with_count(device, block size, maximum,
-Ranking::Threadgroup, Count::Threadgroup)` (and `SuiteSorter::with_count`)
-replaces each pass's `sort_count` with `sort_count_grouped`: one
+`Path::Ranking { count: Count::Threadgroup, write }` replaces each pass's `sort_count` with `sort_count_grouped`: one
 threadgroup of `rank_threads(block size)` threads per block, which zeroes
 256 threadgroup atomic counters, takes the block's keys in rounds of one
 key per thread (key `r * threads + tid` in round `r`), adds each key's
@@ -424,8 +460,8 @@ The table is the one `sort_count` writes, so scan and scatter are
 unchanged. No atomics on device memory; the loops are bounded by the
 round count `ceil(n / threads)` and by 256 / threads. It is dispatched
 with one threadgroup per block, directly or from the indirect arguments
-the setup kernel already writes for the ranking scatter. Only with
-`Ranking::Threadgroup` (`CreateError::Unsupported` otherwise).
+the setup kernel already writes for the ranking scatter. Only
+`Path::Ranking` carries a count, so no other scatter can be given it.
 
 **Larger look-back blocks.** The look-back path takes blocks of up to
 `MAX_LARGE_LOOKBACK_BLOCK` (8192) keys. Above 1024 the sorter compiles
@@ -475,11 +511,9 @@ where it falls. The fault switches act at the post wherever it is.
 ## Staged write-out (second version, step 4)
 
 `WriteOut::Staged` is an option of the ranking scatter
-(`MetalSorter::with_write(device, block size, maximum,
-Ranking::Threadgroup, count, WriteOut::Staged)`, and
-`SuiteSorter::with_write`) and of the look-back scatter
-(`LookBackOptions::write`), in every post order. `WriteOut::Direct`
-stays the default. A sorter with the option off prepends no new define,
+(`Path::Ranking { count, write: WriteOut::Staged }`) and of the
+look-back scatter (`LookBackOptions::write`), in every post order. A
+sorter with the option off prepends no new define,
 and its kernel source after preprocessing is byte for byte what it was
 before this option (checked with the C preprocessor on the default, test,
 larger-block and other-order configurations; the source text itself
@@ -522,7 +556,7 @@ take 8 bytes a key. They share their memory with the ranking's two count
 arrays (8 KB), which are dead once ranking ends, so the kernel needs
 `max(8 x block, 8192)` bytes there, plus 1 KB of first positions and 32
 bytes of group totals. Reported by the compiled pipelines on the M1 Max
-(`MetalSorter::scatter_threadgroup_memory`), without validation: the
+(`testing::Hooks::scatter_threadgroup_memory`), without validation: the
 ranking scatter 11,296 bytes for blocks of up to 1024 keys and 19,488 at
 2048; the look-back scatter 11,360 and 19,552 in rank then post and in
 count, post, rank, and, by its declarations, 1 KB more (12,384 and
@@ -574,10 +608,10 @@ ranking and no status traffic.
 
 ## Per-stage GPU timestamps
 
-`MetalSorter::sort_sampled` encodes the same sort as `sort`, with each
+`testing::Hooks::sort_sampled` encodes the same sort as `sort`, with each
 stage of each pass (count, scan, scatter) in its own compute pass and a
 counter sample buffer attached, in one command buffer;
-`metal::timestamps` makes the sample buffer, reports what the device
+`metal::testing::timestamps` makes the sample buffer, reports what the device
 supports, and resolves the samples. The measurement program reports
 the per-stage times from these samples beside the stage times from
 separate command buffers.
@@ -715,7 +749,11 @@ checked unchanged, sorts and indirect sorts of a few keys, indirect
 sorts over several threadgroups, and the suite with blocks of 7, 256
 and 1024. A sampled sort with each path is checked against the
 oracle, with every timestamp nonzero and every pass ending no earlier
-than it starts.
+than it starts. On every path, `sort_indirect` must check its
+arguments in the documented order, refusing each before encoding
+anything; and every `Path` value must create a sorter that reports it,
+whose scatter is the ranking scatter exactly when the path carries a
+count and a write-out.
 
 The look-back path has its own cases: `atomics_behave` (the atomic
 operations it uses, from 64 threadgroups at once); one pass alone

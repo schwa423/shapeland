@@ -12,11 +12,11 @@
 //! [`destination`] and [`read_expected`] give what each kernel must
 //! write, for tests.
 
-use super::{
+use crate::MAX_COUNT;
+use crate::metal::{
     Buffer, CommandBuffer, CreateError, Device, Encoder, Pipeline, compute_encoder, keys_in,
     set_buffer, set_bytes, to_u32,
 };
-use crate::MAX_COUNT;
 use objc2::rc::Retained;
 use objc2_foundation::NSString;
 use objc2_metal::{
