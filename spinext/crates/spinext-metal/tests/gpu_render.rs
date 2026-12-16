@@ -157,6 +157,11 @@ mod stage {
     /// The rasterize stage: the piece buffer after emit and after the
     /// sort, the entry list, row table and header, for every fill of the
     /// scenes, open rows under both rules included.
+    ///
+    /// Mutation checked, each in `rasterize.metal`: emit leaving out a
+    /// piece that stays in one row line (cover 0), and the per-run sum
+    /// keeping a run that sums to (0, 0), each fail this case and pass
+    /// the raster-value cases.
     #[test]
     fn rasterize() {
         run_in_child("stage/rasterize", STAGE);
