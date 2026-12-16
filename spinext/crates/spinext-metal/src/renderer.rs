@@ -425,12 +425,6 @@ pub mod testing {
             unimplemented!("s4-8")
         }
 
-        /// The static threadgroup memory of the segment and composite
-        /// kernels, in bytes.
-        pub fn threadgroup_memory(&self) -> [usize; 2] {
-            self.kernels.threadgroup_memory()
-        }
-
         /// Renders as `render` does but without `validate_render`, for
         /// frames built past validation (a chain of groups deeper than R7
         /// allows), and without panicking on the error word: returns the

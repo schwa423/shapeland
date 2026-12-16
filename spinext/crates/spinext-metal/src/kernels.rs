@@ -73,15 +73,16 @@ pub fn values_of<T: Plain>(bytes: &[u8]) -> Vec<T> {
     values
 }
 
-/// A shared buffer holding `values`, at least 16 bytes long so that an
-/// empty table can still be bound.
+/// A shared buffer holding `values`, at least one value and 16 bytes
+/// long (zeros after `values`) so that an empty table can still be bound.
 pub fn upload<T: Plain>(device: &Device, values: &[T]) -> Retained<Buffer> {
     let bytes = bytes_of(values);
-    if bytes.len() >= 16 {
+    let least = size_of::<T>().max(16);
+    if bytes.len() >= least {
         crate::metal::shared_buffer(device, bytes)
     } else {
         let mut padded = bytes.to_vec();
-        padded.resize(16, 0);
+        padded.resize(least, 0);
         crate::metal::shared_buffer(device, &padded)
     }
 }
@@ -201,15 +202,6 @@ impl Kernels {
     /// A new command buffer on the queue.
     pub fn command_buffer(&self) -> Retained<CommandBuffer> {
         self.queue.commandBuffer().expect("a command buffer")
-    }
-
-    /// The static threadgroup memory of the segment and composite
-    /// pipelines, in bytes.
-    pub fn threadgroup_memory(&self) -> [usize; 2] {
-        [
-            self.segment.staticThreadgroupMemoryLength(),
-            self.composite.staticThreadgroupMemoryLength(),
-        ]
     }
 
     /// Encodes the segment kernel: one thread per tile of D_T's box
