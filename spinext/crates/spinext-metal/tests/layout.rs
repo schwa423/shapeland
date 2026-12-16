@@ -38,7 +38,12 @@ fn number(text: &str) -> u64 {
 }
 
 /// The structs of the header, and its `constant` definitions by name.
-fn parse(header: &str) -> (BTreeMap<String, TextStruct>, BTreeMap<String, (String, u64)>) {
+fn parse(
+    header: &str,
+) -> (
+    BTreeMap<String, TextStruct>,
+    BTreeMap<String, (String, u64)>,
+) {
     let mut structs: BTreeMap<String, TextStruct> = BTreeMap::new();
     let mut constants = BTreeMap::new();
     let mut open: Option<String> = None;
@@ -107,13 +112,31 @@ fn structs_match_the_rust_layouts() {
         let mut msl_offsets = BTreeMap::new();
         let mut offset = 0;
         for (ty, name) in &text.fields {
-            assert!(ty == "uint" || ty == "int", "{}.{name}: type {ty}", layout.name);
+            assert!(
+                ty == "uint" || ty == "int",
+                "{}.{name}: type {ty}",
+                layout.name
+            );
             msl_offsets.insert(name.clone(), offset);
             offset += 4;
         }
-        assert_eq!(offset, layout.size, "{}: MSL size against Rust size_of", layout.name);
-        assert_eq!(text.size, Some(layout.size), "{}: asserted size", layout.name);
-        assert_eq!(text.align, Some(layout.align), "{}: asserted align", layout.name);
+        assert_eq!(
+            offset, layout.size,
+            "{}: MSL size against Rust size_of",
+            layout.name
+        );
+        assert_eq!(
+            text.size,
+            Some(layout.size),
+            "{}: asserted size",
+            layout.name
+        );
+        assert_eq!(
+            text.align,
+            Some(layout.align),
+            "{}: asserted align",
+            layout.name
+        );
         assert_eq!(
             text.fields.len(),
             layout.fields.len(),

@@ -23,7 +23,8 @@
 //!
 //! The harness tests itself: three cases run a deliberately faulty kernel,
 //! and their tests pass only if the harness reports that fault with the
-//! case named.
+//! case named. One of them runs under API validation only (see
+//! `harness_reports_a_command_buffer_error`).
 
 use std::env;
 use std::fmt;
@@ -243,7 +244,7 @@ fn run_case(case: &str, timeout: Duration, validation: Validation) -> Result<Ran
         faults.push(Fault::Validation(validation));
     }
     let command_buffer: Vec<String> = lines()
-        .filter(|line| line.starts_with(COMMAND_BUFFER_ERROR))
+        .filter(|line| line.contains(COMMAND_BUFFER_ERROR))
         .map(str::to_owned)
         .collect();
     if !command_buffer.is_empty() {
@@ -336,13 +337,23 @@ fn harness_reports_shader_validation() {
 }
 
 /// Harness self-test (c): a command buffer that ends in an error fails
-/// the case.
+/// the case. The case runs under API validation only: under shader
+/// validation every fault a kernel can cause (an out-of-bounds or wild
+/// access, a trap, a call-stack overflow) stops the child before the
+/// command buffer's status is read, so the status is the check that
+/// catches faults only where shader validation is off, as in design/006's
+/// repeated runs.
 ///
 /// Mutation checked: with `commit_and_wait` ignoring the command buffer's
 /// status, this test fails.
 #[test]
 fn harness_reports_a_command_buffer_error() {
-    expect_fault("fault_command_buffer", SMALL, Validation::ApiOnly, "command buffer");
+    expect_fault(
+        "fault_command_buffer",
+        SMALL,
+        Validation::ApiOnly,
+        "command buffer",
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -496,8 +507,10 @@ mod gpu {
         // SAFETY: shared storage, and the command buffer has completed.
         let bytes = unsafe { read_shared(&out) };
         let got: Vec<u32> = bytes
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect();
         let mut names = Vec::new();
         for s in STRUCTS {
@@ -509,7 +522,10 @@ mod gpu {
             names.extend(p.fields.iter().map(|f| format!("{}.{}", p.name, f.name)));
         }
         for ((name, want), got) in names.iter().zip(&expected).zip(&got) {
-            assert_eq!(got, want, "{name}: the kernel read {got:#x}, Rust wrote {want:#x}");
+            assert_eq!(
+                got, want,
+                "{name}: the kernel read {got:#x}, Rust wrote {want:#x}"
+            );
         }
         assert_eq!(got.len(), expected.len());
         println!(
@@ -555,7 +571,10 @@ mod gpu {
 
     /// A command buffer that ends in an error: a visible function recurses
     /// 64 deep, bounded before it starts, in a pipeline whose call stack
-    /// holds 2 frames.
+    /// holds 2 frames. On the M1 Max the command buffer ends with
+    /// "Discarded (victim of GPU error/recovery)": the GPU recovers from
+    /// the overflow, so this case runs only under the GPU lock, as every
+    /// case does.
     fn fault_command_buffer(device: &Device, case: &str) {
         const BODY: &str = "[[visible]] uint deep(uint n) {\n\
              \x20   return n == 0u ? 1u : (deep(n - 1u) * 2654435761u) ^ n;\n\

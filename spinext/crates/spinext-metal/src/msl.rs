@@ -73,8 +73,16 @@ fn write_packed(out: &mut String, p: &PackedLayout) {
     let _ = writeln!(out, "constant uint {}_BITS = {}u;", p.name, p.bits);
     for f in p.fields {
         let field = f.name.to_ascii_uppercase();
-        let _ = writeln!(out, "constant uint {}_{field}_SHIFT = {}u;", p.name, f.shift);
-        let _ = writeln!(out, "constant uint {}_{field}_WIDTH = {}u;", p.name, f.width);
+        let _ = writeln!(
+            out,
+            "constant uint {}_{field}_SHIFT = {}u;",
+            p.name, f.shift
+        );
+        let _ = writeln!(
+            out,
+            "constant uint {}_{field}_WIDTH = {}u;",
+            p.name, f.width
+        );
         let _ = writeln!(
             out,
             "constant {word} {}_{field}_MASK = {:#x}{suffix};",

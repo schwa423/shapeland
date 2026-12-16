@@ -430,11 +430,31 @@ pub const KEY: PackedLayout = PackedLayout {
     name: "KEY",
     bits: 64,
     fields: &[
-        BitField { name: "ty", shift: 53, width: 11 },
-        BitField { name: "tx", shift: 42, width: 11 },
-        BitField { name: "k", shift: 22, width: 20 },
-        BitField { name: "slot", shift: 21, width: 1 },
-        BitField { name: "record", shift: 0, width: 21 },
+        BitField {
+            name: "ty",
+            shift: 53,
+            width: 11,
+        },
+        BitField {
+            name: "tx",
+            shift: 42,
+            width: 11,
+        },
+        BitField {
+            name: "k",
+            shift: 22,
+            width: 20,
+        },
+        BitField {
+            name: "slot",
+            shift: 21,
+            width: 1,
+        },
+        BitField {
+            name: "record",
+            shift: 0,
+            width: 21,
+        },
     ],
 };
 
@@ -446,10 +466,26 @@ pub const PIECE_KEY: PackedLayout = PackedLayout {
     name: "PIECE_KEY",
     bits: 64,
     fields: &[
-        BitField { name: "py", shift: 47, width: 17 },
-        BitField { name: "px", shift: 30, width: 17 },
-        BitField { name: "cover", shift: 12, width: 7 },
-        BitField { name: "area", shift: 0, width: 12 },
+        BitField {
+            name: "py",
+            shift: 47,
+            width: 17,
+        },
+        BitField {
+            name: "px",
+            shift: 30,
+            width: 17,
+        },
+        BitField {
+            name: "cover",
+            shift: 12,
+            width: 7,
+        },
+        BitField {
+            name: "area",
+            shift: 0,
+            width: 12,
+        },
     ],
 };
 
@@ -458,8 +494,16 @@ pub const TILE: PackedLayout = PackedLayout {
     name: "TILE",
     bits: 32,
     fields: &[
-        BitField { name: "ty", shift: 16, width: 16 },
-        BitField { name: "tx", shift: 0, width: 16 },
+        BitField {
+            name: "ty",
+            shift: 16,
+            width: 16,
+        },
+        BitField {
+            name: "tx",
+            shift: 0,
+            width: 16,
+        },
     ],
 };
 
@@ -469,9 +513,21 @@ pub const WHO: PackedLayout = PackedLayout {
     name: "WHO",
     bits: 32,
     fields: &[
-        BitField { name: "clip", shift: 31, width: 1 },
-        BitField { name: "edge", shift: 30, width: 1 },
-        BitField { name: "index", shift: 0, width: 30 },
+        BitField {
+            name: "clip",
+            shift: 31,
+            width: 1,
+        },
+        BitField {
+            name: "edge",
+            shift: 30,
+            width: 1,
+        },
+        BitField {
+            name: "index",
+            shift: 0,
+            width: 30,
+        },
     ],
 };
 
@@ -480,10 +536,26 @@ pub const RGBA8: PackedLayout = PackedLayout {
     name: "RGBA8",
     bits: 32,
     fields: &[
-        BitField { name: "a", shift: 24, width: 8 },
-        BitField { name: "b", shift: 16, width: 8 },
-        BitField { name: "g", shift: 8, width: 8 },
-        BitField { name: "r", shift: 0, width: 8 },
+        BitField {
+            name: "a",
+            shift: 24,
+            width: 8,
+        },
+        BitField {
+            name: "b",
+            shift: 16,
+            width: 8,
+        },
+        BitField {
+            name: "g",
+            shift: 8,
+            width: 8,
+        },
+        BitField {
+            name: "r",
+            shift: 0,
+            width: 8,
+        },
     ],
 };
 
@@ -532,23 +604,74 @@ pub const MAX_KEY_CAPACITY: u32 = 1 << 21;
 
 /// Every shared constant.
 pub const CONSTANTS: &[Constant] = &[
-    Constant { name: "KEY_SORT_LO", value: KEY_SORT_LO },
-    Constant { name: "PIECE_SORT_LO", value: PIECE_SORT_LO },
-    Constant { name: "PIECE_XY_BIAS", value: PIECE_XY_BIAS },
-    Constant { name: "PIECE_COVER_BIAS", value: PIECE_COVER_BIAS },
-    Constant { name: "PIECE_AREA_BIAS", value: PIECE_AREA_BIAS },
-    Constant { name: "SLOT_CLIP", value: SLOT_CLIP },
-    Constant { name: "SLOT_INSTANCE", value: SLOT_INSTANCE },
-    Constant { name: "RULE_NON_ZERO", value: RULE_NON_ZERO },
-    Constant { name: "RULE_EVEN_ODD", value: RULE_EVEN_ODD },
-    Constant { name: "NO_CLIP", value: NO_CLIP },
-    Constant { name: "COUNT_TOTAL", value: COUNT_TOTAL },
-    Constant { name: "COUNT_ERROR", value: COUNT_ERROR },
-    Constant { name: "COUNT_ROWS", value: COUNT_ROWS },
-    Constant { name: "RECORD_HEAD_WORDS", value: RECORD_HEAD_WORDS },
-    Constant { name: "RECORD_ROW_WORDS", value: RECORD_ROW_WORDS },
-    Constant { name: "MAX_LEVELS", value: MAX_LEVELS },
-    Constant { name: "MAX_KEY_CAPACITY", value: MAX_KEY_CAPACITY },
+    Constant {
+        name: "KEY_SORT_LO",
+        value: KEY_SORT_LO,
+    },
+    Constant {
+        name: "PIECE_SORT_LO",
+        value: PIECE_SORT_LO,
+    },
+    Constant {
+        name: "PIECE_XY_BIAS",
+        value: PIECE_XY_BIAS,
+    },
+    Constant {
+        name: "PIECE_COVER_BIAS",
+        value: PIECE_COVER_BIAS,
+    },
+    Constant {
+        name: "PIECE_AREA_BIAS",
+        value: PIECE_AREA_BIAS,
+    },
+    Constant {
+        name: "SLOT_CLIP",
+        value: SLOT_CLIP,
+    },
+    Constant {
+        name: "SLOT_INSTANCE",
+        value: SLOT_INSTANCE,
+    },
+    Constant {
+        name: "RULE_NON_ZERO",
+        value: RULE_NON_ZERO,
+    },
+    Constant {
+        name: "RULE_EVEN_ODD",
+        value: RULE_EVEN_ODD,
+    },
+    Constant {
+        name: "NO_CLIP",
+        value: NO_CLIP,
+    },
+    Constant {
+        name: "COUNT_TOTAL",
+        value: COUNT_TOTAL,
+    },
+    Constant {
+        name: "COUNT_ERROR",
+        value: COUNT_ERROR,
+    },
+    Constant {
+        name: "COUNT_ROWS",
+        value: COUNT_ROWS,
+    },
+    Constant {
+        name: "RECORD_HEAD_WORDS",
+        value: RECORD_HEAD_WORDS,
+    },
+    Constant {
+        name: "RECORD_ROW_WORDS",
+        value: RECORD_ROW_WORDS,
+    },
+    Constant {
+        name: "MAX_LEVELS",
+        value: MAX_LEVELS,
+    },
+    Constant {
+        name: "MAX_KEY_CAPACITY",
+        value: MAX_KEY_CAPACITY,
+    },
 ];
 
 /// The 32-bit words of one record at tile size `tile` (T): 1 + 3·T.
@@ -607,7 +730,12 @@ mod tests {
             let mut used = 0u64;
             let mut last_shift = p.bits;
             for f in p.fields {
-                assert!(f.width > 0 && f.shift + f.width <= p.bits, "{}.{}", p.name, f.name);
+                assert!(
+                    f.width > 0 && f.shift + f.width <= p.bits,
+                    "{}.{}",
+                    p.name,
+                    f.name
+                );
                 assert!(f.shift < last_shift, "{}.{} out of order", p.name, f.name);
                 last_shift = f.shift;
                 let bits = f.mask() << f.shift;
