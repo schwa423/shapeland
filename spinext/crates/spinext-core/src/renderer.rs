@@ -10,6 +10,7 @@ use crate::frame::{Frame, RasterId, validate_frame};
 use crate::prepared::PreparedFill;
 use crate::raster::RasterValue;
 use crate::target::Target;
+use alloc::vec::Vec;
 
 /// A Spinext implementation. It owns the rasters it makes and hands out
 /// [`RasterId`]s for them; frames refer to rasters by those ids. Methods
@@ -34,6 +35,27 @@ pub trait Renderer {
     /// [`Error::PreparedVertexOutOfRange`] as [`crate::validate_prepared_fill`]
     /// checks.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error>;
+
+    /// Rasterizes every fill of `fills` (section 4), retains their rasters
+    /// (R11) and returns their ids in slice order: the k-th id names the
+    /// raster of `fills[k]`.
+    ///
+    /// - The rasters are those of one [`Renderer::rasterize`] call per
+    ///   fill in slice order: each has the raster value that call would
+    ///   give. The ids are distinct from each other and from every id the
+    ///   renderer returned before, as for `rasterize`; they need not equal
+    ///   the ids those calls would return. A fill that occurs more than
+    ///   once gets one raster per occurrence, each with its own id.
+    /// - An empty slice returns an empty list and retains nothing.
+    /// - If any fill fails [`crate::validate_prepared_fill`], the call
+    ///   fails with the error of the first such fill in slice order
+    ///   ([`Error::TooManySegments`] or [`Error::PreparedVertexOutOfRange`])
+    ///   and retains no raster of the call: afterwards the renderer holds
+    ///   exactly the rasters it held before, with their values unchanged.
+    fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
+        let _ = fills;
+        unimplemented!("s4-10")
+    }
 
     /// Releases a raster. Its id becomes unknown. Fails with
     /// [`Error::UnknownRaster`] if the id is not held.
