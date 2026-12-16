@@ -208,9 +208,30 @@ section.
   separate part of each renderer (R38 to R40 and the per-pixel
   kernels), so changing it later costs three kernels plus regenerated
   fixtures and goldens, not a redesign; S4 should keep the tile stack's
-  element type a parameter so (B) stays cheap. Status: **Open** — to
-  revisit after S4, when the three implementations can be compared on
-  real scenes.
+  element type a parameter so (B) stays cheap. Josh's idea
+  (2026-12-16), a fifth candidate (E): keep two modes of the composite
+  kernel from one source (a compile-time switch of the level type and
+  its blend functions), the exact mode staying the tested reference
+  and a wide mode (for example float16) checked on each hardware by a
+  stored "diff golden", the per-pixel difference from the exact mode,
+  so an unexpected change in a hardware implementation shows. This
+  keeps (D)'s precision without giving up the equality tests, since
+  everything but the blend functions is shared and stays tested
+  exactly. Points to settle when revisited: (B)'s 16-bit integer
+  intermediates would give the precision and stay byte-identical
+  across `cpu`, `simd`, `metal` and hardware, needing no per-hardware
+  goldens, so float is needed only for what integers cannot do (range
+  above 1, native half arithmetic); float16 has 11 significant bits,
+  about 8 steps per 8-bit level, so deep stacks may need float32;
+  whether float results are bit-stable across GPUs and OS versions
+  with fast math off is not known; a CPU model of the wide mode (the
+  model's composite is already generic over the level type) could be
+  the reference the GPU must equal, leaving per-hardware goldens as
+  the fallback; and how many pixels differ, and by how much, is
+  unmeasured (the model can measure it without a GPU). A relaxed mode
+  is also where OQ-30's front-to-back order becomes possible. Status:
+  **Open** — to revisit after S4, when the three implementations can
+  be compared on real scenes.
 - **OQ-29 — Which colour space Spinext blends in.** Separate from
   OQ-28's rounding, and the larger departure from physically correct
   output: SPEC section 6 blends sRGB-encoded values directly, with no
