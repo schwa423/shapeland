@@ -337,10 +337,12 @@ impl Encoder<'_> {
     ) {
         let p = &self.k.raster;
         let device = self.device();
-        let flags = private_buffer(device, 4 * bound);
-        let positions = private_buffer(device, 4 * bound);
-        let run_start = private_buffer(device, 4 * bound);
-        let run_sums = private_buffer(device, 8 * bound);
+        // At least one element of each, so that every binding holds one.
+        let size = bound.max(1);
+        let flags = private_buffer(device, 4 * size);
+        let positions = private_buffer(device, 4 * size);
+        let run_start = private_buffer(device, 4 * size);
+        let run_sums = private_buffer(device, 8 * size);
         self.run(&p.heads, &[keys, rc, &flags], bound);
         self.scan(&flags, &positions, rc, RC_KEYS, RC_RUNS, bound);
         self.run(&p.run_starts, &[&flags, &positions, rc, &run_start], bound);
