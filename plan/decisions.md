@@ -320,3 +320,25 @@ approved the same day: the step reports, per timed frame, how many
 pixels each variant changes from the exact mode and the largest
 difference in a channel. Whether and
 how a wide mode is specified and tested stays open under OQ-28.
+
+## D-28 — Spinext's Metal renderer is measured against the best GPU renderers
+
+*2026-12-16.* Josh, on S4's first timing trial (rasterize issued a
+chain of about 35 kernel dispatches per fill, so 385 glyph fills took
+161 ms; a 1280 × 800 render took about 2.8 ms of GPU time and 2 ms of
+CPU time): the goal of the Metal renderer is state-of-the-art
+performance among GPU implementations, not parity with `simd` or
+`vello_cpu`. The targets: at least competitive with Vello's GPU
+renderer (`vello_gpu`, formerly `vello_hybrid`) on a full redraw, and
+faster than it when retained resources (rasters, and whatever else a
+frame can keep) are reused. A first version within 2 to 3 times of the
+state of the art is an acceptable starting point for optimization; a
+design whose speed is bounded by CPU overhead is not. Consequences the
+same day: the S4 timing run was stopped as not worth finishing; the
+timing report, the two timing-only level types (D-27), the S4 panel
+review and the S4 report are deferred; a new design (design/007)
+reworks the Metal renderer's structure for performance and needs
+Josh's approval before any code (D-1). design/006's non-goal
+"performance tuning, which is S5" stands for constants only: what the
+number of dispatches, buffers and waits scales with is design, and is
+decided before a stage is built.
