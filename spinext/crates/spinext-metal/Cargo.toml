@@ -52,6 +52,13 @@ spinext-cpu.workspace = true
 spinext-testkit.workspace = true
 # The timing example's other renderer.
 spinext-simd = { path = "../spinext-simd" }
+# The reference-timing example's references (design/007, Q1): vello_hybrid
+# at the workspace's pin, and the compute Vello of the same revision.
+vello_hybrid.workspace = true
+vello_common.workspace = true
+vello = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
+wgpu.workspace = true
+pollster.workspace = true
 
 [lints]
 workspace = true
@@ -61,3 +68,9 @@ workspace = true
 [[example]]
 name = "metal-timing"
 path = "examples/timing.rs"
+
+# Timing of `metal` against vello_hybrid and the compute Vello (design/007,
+# step p1).
+[[example]]
+name = "reference-timing"
+path = "examples/reference_timing.rs"
