@@ -177,6 +177,20 @@ pub fn dispatch(
     threads: usize,
 ) {
     let encoder = compute_encoder(command_buffer);
+    dispatch_in(&encoder, pipeline, buffers, groups, threads);
+    encoder.endEncoding();
+}
+
+/// Encodes one dispatch, as [`dispatch`] does, into an open compute
+/// encoder. The encoder is serial, so a dispatch after it in the same
+/// encoder sees its writes.
+pub fn dispatch_in(
+    encoder: &ComputeEncoder,
+    pipeline: &Pipeline,
+    buffers: &[&Buffer],
+    groups: usize,
+    threads: usize,
+) {
     encoder.setComputePipelineState(pipeline);
     for (index, buffer) in buffers.iter().enumerate() {
         // SAFETY: the buffer is a live Metal buffer; the kernel's accesses
@@ -189,7 +203,6 @@ pub fn dispatch(
         depth: 1,
     };
     encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(threads));
-    encoder.endEncoding();
 }
 
 /// A compute encoder on `command_buffer`.
@@ -213,6 +226,20 @@ pub fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<ComputeEncode
 /// if it did not complete.
 pub fn commit_and_wait(command_buffer: &CommandBuffer) -> Result<(), String> {
     command_buffer.commit();
+    wait(command_buffer)
+}
+
+/// Whether a committed command buffer has finished, completed or not.
+pub fn is_finished(command_buffer: &CommandBuffer) -> bool {
+    matches!(
+        command_buffer.status(),
+        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+    )
+}
+
+/// Waits for a committed command buffer, and returns the error's text if
+/// it did not complete. Waiting again for a finished one returns at once.
+pub fn wait(command_buffer: &CommandBuffer) -> Result<(), String> {
     command_buffer.waitUntilCompleted();
     let error = command_buffer
         .error()

@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! [`MetalRenderer`]: Spinext's Metal renderer (design/006), and its test
-//! seams in [`testing`].
+//! [`MetalRenderer`]: Spinext's Metal renderer (design/006, restructured
+//! by design/007), and its test seams in [`testing`].
 //!
 //! Segment and composite run on the GPU ([`crate::kernels`]); the sort
 //! does at the [`Stages::Sort`] selection and later ones (`spinext-sort`'s
@@ -19,27 +19,35 @@
 //! bands chosen from that pass's per-row counts by
 //! [`crate::model::band::bands`] (design/006, "Capacity, overflow and
 //! bands").
+//!
+//! Every buffer a render uses persists between renders and grows by
+//! doubling (design/007, "Rules every stage obeys" 3 and 4). The buffers
+//! the CPU writes for a frame (its tables, parameters and counts) are
+//! held in [`SLOTS`] sets, so that a render may be encoded while the one
+//! before it still runs on the GPU; the buffers only the GPU writes are
+//! shared by every render and ordered by Metal's hazard tracking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLDevice, MTLResourceOptions};
+use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
     COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, Entry, KEY_SORT_LO, MAX_KEY_CAPACITY, RasterHeader,
-    Segment, TILE,
+    Segment, TILE, TileRange,
 };
 use spinext_core::{
-    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, SurfaceSize, Target, TileSize,
-    validate_prepared_fill, validate_render,
+    Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
+    TileSize, validate_frame, validate_prepared_fill, validate_render,
 };
 
 use crate::kernels::{
-    CompositeBindings, Kernels, PlaceBindings, candidates, composite_params, place_params,
-    place_scratch, record_bytes, segment_params, upload, values_of,
+    CompositeBindings, Given, Kernels, PlaceBindings, Plain, bytes_of, candidates,
+    composite_params, given_words, place_params, record_bytes, scratch_bytes, segment_params,
+    values_of,
 };
-use crate::metal::{
-    Buffer, CommandBuffer, Device, commit_and_wait, private_buffer, read_shared, read_shared_range,
-};
+use crate::metal::{Buffer, CommandBuffer, Device, is_finished, read_shared_range, wait};
 use crate::model::band::{self, Band};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::RasterPool;
@@ -48,7 +56,7 @@ use crate::model::{rasterize, sort};
 use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
-use self::testing::{PassLog, Stages};
+use self::testing::{FrameLog, PassLog, Stages};
 
 /// The sort path design/006 chose ("The sort"): the ranking scatter with
 /// the threadgroup count and the direct write.
@@ -66,6 +74,142 @@ const SORT_BLOCK: usize = 1024;
 /// (`spinext/reports/s2-measurements.md`, table 4a), so most frames
 /// never grow it.
 const START_CAPACITY: u32 = 1 << 16;
+
+/// The sets of frame buffers: one render may be encoded while the one
+/// before it runs; a third waits for the first.
+pub const SLOTS: usize = 2;
+
+/// The shortest persistent buffer, in bytes, so that an empty table can
+/// still be bound.
+const MIN_BYTES: usize = 16;
+
+/// A Metal buffer kept between renders. It is replaced only to grow, by
+/// doubling its length until it holds what is asked; each replacement
+/// is counted in the frame log.
+struct Persistent {
+    buffer: Option<Retained<Buffer>>,
+    private: bool,
+}
+
+impl Persistent {
+    /// A buffer of shared storage, which the CPU writes.
+    const fn shared() -> Self {
+        Self {
+            buffer: None,
+            private: false,
+        }
+    }
+
+    /// A buffer of private storage, which only the GPU reads and writes.
+    const fn private() -> Self {
+        Self {
+            buffer: None,
+            private: true,
+        }
+    }
+
+    /// The buffer's length in bytes; 0 before it is first made.
+    fn length(&self) -> usize {
+        self.buffer.as_ref().map_or(0, |b| b.length())
+    }
+
+    /// The buffer.
+    ///
+    /// # Panics
+    ///
+    /// Before it is first made.
+    fn get(&self) -> &Retained<Buffer> {
+        self.buffer.as_ref().expect("a persistent buffer made")
+    }
+
+    /// The buffer, at least `bytes` (and [`MIN_BYTES`]) long. A shorter
+    /// one is replaced by one of its length doubled until it holds
+    /// `bytes`, whose contents are unspecified.
+    ///
+    /// # Panics
+    ///
+    /// If the buffer cannot be allocated.
+    fn reserve(&mut self, device: &Device, log: &mut FrameLog, bytes: usize) -> Retained<Buffer> {
+        let have = self.length();
+        if have < bytes.max(MIN_BYTES) {
+            let mut n = have.max(MIN_BYTES);
+            while n < bytes {
+                n = n.checked_mul(2).expect("a buffer length within usize");
+            }
+            let options = if self.private {
+                MTLResourceOptions::StorageModePrivate
+            } else {
+                MTLResourceOptions::StorageModeShared
+            };
+            self.buffer = Some(
+                device
+                    .newBufferWithLength_options(n, options)
+                    .expect("a persistent buffer"),
+            );
+            log.buffers_created += 1;
+        }
+        self.get().clone()
+    }
+
+    /// Writes `values` at the start of the buffer, grown to hold them (at
+    /// least one value), and returns it.
+    ///
+    /// The caller has made sure that no GPU work that uses the buffer is
+    /// pending: a frame slot reclaimed, or every render waited for.
+    fn write<T: Plain>(
+        &mut self,
+        device: &Device,
+        log: &mut FrameLog,
+        values: &[T],
+    ) -> Retained<Buffer> {
+        let buffer = self.reserve(device, log, size_of_val(values).max(size_of::<T>()));
+        self.write_at(log, 0, values);
+        buffer
+    }
+
+    /// Writes `bytes` zero bytes at the start of the buffer, grown to hold
+    /// them, and returns it. The same contract as [`Self::write`].
+    fn zero(&mut self, device: &Device, log: &mut FrameLog, bytes: usize) -> Retained<Buffer> {
+        let buffer = self.reserve(device, log, bytes);
+        // SAFETY: shared storage of at least `bytes` bytes (reserved
+        // above, and the persistent buffers the CPU writes are shared),
+        // used by no pending GPU work (the caller's contract) and covered
+        // by no Rust reference.
+        unsafe { core::ptr::write_bytes(buffer.contents().as_ptr().cast::<u8>(), 0, bytes) };
+        log.bytes_uploaded += bytes as u64;
+        buffer
+    }
+
+    /// Writes `values` at byte `offset` of the buffer, which must hold
+    /// them. The same contract as [`Self::write`].
+    ///
+    /// # Panics
+    ///
+    /// If the buffer is private, not made, or too short.
+    fn write_at<T: Plain>(&self, log: &mut FrameLog, offset: usize, values: &[T]) {
+        assert!(!self.private, "a CPU write to a private buffer");
+        let buffer = self.get();
+        let bytes = bytes_of(values);
+        assert!(
+            offset + bytes.len() <= buffer.length(),
+            "bytes {offset}..{} of a buffer of {}",
+            offset + bytes.len(),
+            buffer.length()
+        );
+        // SAFETY: shared storage holding `offset + bytes.len()` bytes
+        // (checked above), used by no pending GPU work (the caller's
+        // contract) and covered by no Rust reference; `bytes` is a
+        // distinct allocation.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                buffer.contents().as_ptr().cast::<u8>().add(offset),
+                bytes.len(),
+            );
+        }
+        log.bytes_uploaded += bytes.len() as u64;
+    }
+}
 
 /// The sort stage on the GPU: the sorter, made once for
 /// [`MAX_KEY_CAPACITY`] keys so that growth does not remake it, and its
@@ -110,20 +254,22 @@ impl SortStage {
 
     /// Grows `A` and `B` to hold at least `keys` keys; their contents are
     /// not kept.
-    fn reserve(&mut self, device: &Device, keys: usize) {
+    fn reserve(&mut self, device: &Device, log: &mut FrameLog, keys: usize) {
         if keys > self.keys {
             self.a = key_buffer(device, keys);
             self.b = key_buffer(device, keys);
             self.keys = keys;
+            log.buffers_created += 2;
         }
     }
 
-    /// Writes `keys` into the start of `A`.
+    /// Writes `keys` into the start of `A`. No GPU work that uses `A` may
+    /// be pending.
     ///
     /// # Panics
     ///
     /// If `A` holds fewer keys.
-    fn load(&self, keys: &[u64]) {
+    fn load(&self, log: &mut FrameLog, keys: &[u64]) {
         assert!(
             keys.len() <= self.keys,
             "{} keys exceed the sort's buffers of {}",
@@ -131,16 +277,17 @@ impl SortStage {
             self.keys
         );
         let contents = self.a.contents().as_ptr().cast::<u64>();
-        // SAFETY: `A` has shared storage holding `self.keys` keys, every
-        // command buffer that used it has completed (each render and stage
-        // call waits for its own), and no Rust reference covers it.
+        // SAFETY: `A` has shared storage holding `self.keys` keys, no
+        // command buffer that uses it is pending (the caller's contract),
+        // and no Rust reference covers it.
         unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), contents, keys.len()) };
+        log.bytes_uploaded += size_of_val(keys) as u64;
     }
 
     /// Encodes the sort of `A`'s first keys on bits [`KEY_SORT_LO`] to 63,
     /// as many as word [`COUNT_TOTAL`] of `counts` holds when the command
     /// buffer runs, clamped to `max_count`, and returns the buffer that
-    /// will hold the result.
+    /// will hold the result. One compute pass.
     ///
     /// # Panics
     ///
@@ -168,12 +315,123 @@ impl SortStage {
     }
 }
 
-/// The raster pool's three arrays in Metal buffers, copied from the
-/// model's pool.
+/// The raster pool's three arrays in persistent Metal buffers. After a
+/// raster is added only what is new is uploaded: its entries and row
+/// starts appended, its header written at its index. A compaction of the
+/// pool, or growth of a buffer, uploads that array whole.
 struct PoolBuffers {
-    entries: Retained<Buffer>,
-    row_starts: Retained<Buffer>,
-    headers: Retained<Buffer>,
+    entries: Persistent,
+    row_starts: Persistent,
+    headers: Persistent,
+    /// The entries and row starts the buffers hold; `None` when the pool
+    /// was compacted since (or nothing was uploaded yet).
+    synced: Option<(usize, usize)>,
+    /// The headers written in the pool since the last upload.
+    dirty: BTreeSet<u32>,
+}
+
+/// One set of the buffers the CPU writes for a frame, and the render
+/// that last used them.
+struct Slot {
+    /// The command buffer of the render that last used the slot, until
+    /// the slot is reclaimed.
+    pending: Option<Retained<CommandBuffer>>,
+    /// When `pending` was issued, in the renderer's count of passes.
+    issued: u64,
+    /// Whether `pending` was rendered in place, its error word not read
+    /// by the renderer.
+    unread: bool,
+    /// Incremented each time the slot is reclaimed; an [`InPlace`] reads
+    /// the slot's error word only while it has not changed.
+    generation: Arc<AtomicU64>,
+    instances: Persistent,
+    groups: Persistent,
+    items: Persistent,
+    bitmask: Persistent,
+    place_params: Persistent,
+    counts: Persistent,
+    given: Persistent,
+    segment_params: Persistent,
+    composite_params: Persistent,
+    damaged: Persistent,
+    /// The keys the model sorted, at [`Stages::Composite`].
+    model_keys: Persistent,
+    /// The records the model placed, below [`Stages::Place`].
+    model_records: Persistent,
+}
+
+impl Slot {
+    fn new() -> Self {
+        Self {
+            pending: None,
+            issued: 0,
+            unread: false,
+            generation: Arc::new(AtomicU64::new(0)),
+            instances: Persistent::shared(),
+            groups: Persistent::shared(),
+            items: Persistent::shared(),
+            bitmask: Persistent::shared(),
+            place_params: Persistent::shared(),
+            counts: Persistent::shared(),
+            given: Persistent::shared(),
+            segment_params: Persistent::shared(),
+            composite_params: Persistent::shared(),
+            damaged: Persistent::shared(),
+            model_keys: Persistent::shared(),
+            model_records: Persistent::shared(),
+        }
+    }
+
+    /// Whether the slot's last render has finished on the GPU (or there
+    /// was none).
+    fn is_free(&self) -> bool {
+        self.pending.as_deref().is_none_or(is_finished)
+    }
+
+    /// Waits for the slot's last render if it has not finished (counted
+    /// in `log`), and frees the slot for the CPU to write.
+    ///
+    /// # Panics
+    ///
+    /// If that render's command buffer did not complete, or it was
+    /// rendered in place and set its error word.
+    fn reclaim(&mut self, log: &mut FrameLog) {
+        let Some(command_buffer) = self.pending.take() else {
+            return;
+        };
+        if !is_finished(&command_buffer) {
+            log.waits += 1;
+        }
+        if let Err(e) = wait(&command_buffer) {
+            panic!("internal error: the render's command buffer did not complete: {e}");
+        }
+        if self.unread {
+            assert_eq!(
+                error_word(self.counts.get()),
+                0,
+                "internal error: composite set the error word"
+            );
+            self.unread = false;
+        }
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// The error word of a counts buffer whose command buffer has completed.
+fn error_word(counts: &Buffer) -> u32 {
+    // SAFETY: shared storage, and the command buffer that wrote it has
+    // completed.
+    values_of(&unsafe { read_shared_range(counts, 4 * COUNT_ERROR as usize, 4) })[0]
+}
+
+/// One pass committed to the GPU.
+struct Issued {
+    command_buffer: Retained<CommandBuffer>,
+    /// The frame slot it uses.
+    slot: usize,
+    /// Whether its keys cannot exceed the capacity, so that it cannot
+    /// overflow.
+    bounded: bool,
 }
 
 /// What one pass left in its counts buffer.
@@ -187,16 +445,112 @@ struct PassResult {
     error: u32,
 }
 
+/// A render committed by [`MetalRenderer::render_in_place`]: its pixels
+/// are in the renderer's target buffer once it completes.
+///
+/// It holds the target buffer, not the renderer, so the renderer may
+/// render again before it completes; that render is encoded after this
+/// one on the same queue, so it sees this one's pixels. [`Self::pixels`]
+/// read after a later render was issued may include that render's
+/// pixels.
+#[must_use = "a render in place is read through its token"]
+pub struct InPlace {
+    /// `None` when the render was waited for already (a frame with no
+    /// damaged tile, or one that grew the capacity or drew in bands).
+    command_buffer: Option<Retained<CommandBuffer>>,
+    /// The renders issued before it and not finished then. The GPU's
+    /// writes reach the CPU when their command buffer completes, so the
+    /// target buffer holds this render's pixels only once these have
+    /// completed too.
+    earlier: Vec<Retained<CommandBuffer>>,
+    target: Retained<Buffer>,
+    size: SurfaceSize,
+    /// The counts buffer, the slot's generation, and its value when the
+    /// render was issued.
+    error: Option<(Retained<Buffer>, Arc<AtomicU64>, u64)>,
+}
+
+impl core::fmt::Debug for InPlace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("InPlace")
+            .field("size", &self.size)
+            .field("complete", &self.is_complete())
+            .finish_non_exhaustive()
+    }
+}
+
+impl InPlace {
+    /// The surface size of the target buffer.
+    pub fn size(&self) -> SurfaceSize {
+        self.size
+    }
+
+    /// Whether the render has finished on the GPU.
+    pub fn is_complete(&self) -> bool {
+        self.command_buffer.as_deref().is_none_or(is_finished)
+            && self.earlier.iter().all(|c| is_finished(c))
+    }
+
+    /// Waits until the render, and every render issued before it, has
+    /// completed; returns at once after that.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer that does not complete, or
+    /// a set error word.
+    pub fn wait(&self) {
+        for command_buffer in &self.earlier {
+            if let Err(e) = wait(command_buffer) {
+                panic!("internal error: a render's command buffer did not complete: {e}");
+            }
+        }
+        let Some(command_buffer) = &self.command_buffer else {
+            return;
+        };
+        if let Err(e) = wait(command_buffer) {
+            panic!("internal error: the render's command buffer did not complete: {e}");
+        }
+        if let Some((counts, generation, issued)) = &self.error {
+            // A slot reused since was reclaimed by the renderer, which
+            // read this render's error word then.
+            if generation.load(Ordering::Acquire) == *issued {
+                assert_eq!(
+                    error_word(counts),
+                    0,
+                    "internal error: composite set the error word"
+                );
+            }
+        }
+    }
+
+    /// Waits for the render, then copies the target buffer: W × H `RGBA8`
+    /// pixels, row by row from the top, as [`Target::as_bytes`] lays them
+    /// out.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::wait`].
+    pub fn pixels(&self) -> Vec<u8> {
+        self.wait();
+        let len = 4 * self.size.width as usize * self.size.height as usize;
+        // SAFETY: shared storage holding the surface's pixels, written by
+        // no pending GPU work of this render (waited for above); a later
+        // render may write it, as the type's documentation says.
+        unsafe { read_shared_range(&self.target, 0, len) }
+    }
+}
+
 /// The Metal renderer: rasterize, place, sort, segment and composite on
 /// the system's default Metal device (design/006, "The pipeline, and what
 /// stays on the CPU").
 ///
 /// Its pixels and raster values equal `cpu`'s. Validation, damage growth,
-/// the frame tables, allocation and readback stay on the CPU; `render`
-/// and `rasterize` wait for their command buffers. A command buffer that
-/// does not complete, or a kernel that sets the counts buffer's error
-/// word, is an internal error and panics, with the error's text in the
-/// message.
+/// the frame tables and allocation stay on the CPU; `render` and
+/// `rasterize` wait for their command buffers, and `render` copies the
+/// damaged tiles back; [`Self::render_in_place`] does neither. A command
+/// buffer that does not complete, or a kernel that sets the counts
+/// buffer's error word, is an internal error and panics, with the error's
+/// text in the message.
 pub struct MetalRenderer {
     stages: Stages,
     kernels: Kernels,
@@ -209,9 +563,19 @@ pub struct MetalRenderer {
     /// What the capacity did since the renderer was made or its capacity
     /// forced.
     log: PassLog,
+    /// What the last render did ([`testing::FrameLog`]).
+    frame_log: FrameLog,
     /// The records place writes on the GPU, private, grown with the
-    /// capacity and the tile size; `None` until place first runs there.
-    records: Option<Retained<Buffer>>,
+    /// capacity and the tile size.
+    records: Persistent,
+    /// Place's scratch: flags, positions, the scan blocks' sums.
+    scratch: [Persistent; 3],
+    /// The tile ranges segment writes and composite reads.
+    ranges: Persistent,
+    /// The buffers the CPU writes for a frame.
+    slots: [Slot; SLOTS],
+    /// Passes issued since the renderer was made.
+    issued: u64,
     /// The piece keys `A` and `B` of rasterize on the GPU, grown to the
     /// largest fill's bound; `None` until rasterize first runs there.
     pieces: Option<PieceKeys>,
@@ -225,8 +589,8 @@ pub struct MetalRenderer {
     rasters: BTreeMap<RasterId, u32>,
     /// The raster pool, as the model's stages read it.
     pool: RasterPool,
-    /// The pool's Metal copy; `None` when the pool has changed since.
-    pool_buffers: Option<PoolBuffers>,
+    /// The pool's Metal copy.
+    pool_buffers: PoolBuffers,
     /// The target buffer and its surface, kept between renders of one
     /// surface size.
     target: Option<(SurfaceSize, Retained<Buffer>)>,
@@ -253,6 +617,73 @@ impl MetalRenderer {
     /// there is no default device.
     pub fn new() -> Option<Self> {
         Self::with_stages(Stages::All)
+    }
+
+    /// Validates as [`Renderer::render`] does, without a target, then
+    /// encodes and commits the same work as `render` with `damage` in
+    /// place of the frame's own into the renderer's target buffer, and returns without waiting and without copying
+    /// pixels. The returned [`InPlace`] waits for the render and reads
+    /// the target buffer. A render issued before this one completed is
+    /// encoded after it on the same queue.
+    ///
+    /// It waits inside when it cannot avoid it: when the frame's
+    /// candidate keys exceed the key capacity (the pass's key count is
+    /// read to grow the capacity or draw in bands); when both frame
+    /// slots ([`SLOTS`]) hold renders still running (for the older); and
+    /// before rasters added or released since the last render are
+    /// uploaded while a render runs. The target buffer is made, zeroed,
+    /// when the surface size changes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Renderer::render`], except that there is no target to
+    /// mismatch.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer that does not complete, or
+    /// a set error word.
+    pub fn render_in_place(
+        &mut self,
+        frame: &Frame,
+        tile: TileSize,
+        damage: &[Rect],
+    ) -> Result<InPlace, Error> {
+        validate_frame(frame, |id| self.rasters.contains_key(&id))?;
+        let (error, issued) = self.render_stages(frame, tile, damage, None);
+        assert_eq!(error, 0, "internal error: composite set the error word");
+        let target = self.target_buffer(frame.size);
+        let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.slot != *i) && !s.is_free())
+            .filter_map(|(_, s)| Some((s.issued, s.pending.clone()?)))
+            .collect();
+        earlier.sort_by_key(|(at, _)| *at);
+        let earlier = earlier.into_iter().map(|(_, c)| c).collect();
+        Ok(match issued {
+            Some(issued) => {
+                let slot = &mut self.slots[issued.slot];
+                slot.unread = true;
+                let generation = slot.generation.clone();
+                let at = generation.load(Ordering::Acquire);
+                InPlace {
+                    command_buffer: Some(issued.command_buffer),
+                    earlier,
+                    target,
+                    size: frame.size,
+                    error: Some((slot.counts.get().clone(), generation, at)),
+                }
+            }
+            None => InPlace {
+                command_buffer: None,
+                earlier,
+                target,
+                size: frame.size,
+                error: None,
+            },
+        })
     }
 
     /// The rasterize stage on the GPU; with `capture`, the pieces after
@@ -316,7 +747,7 @@ impl MetalRenderer {
             .expect("raster ids exhausted: ids are never reused");
         let header = self.pool.add(buffers);
         self.rasters.insert(id, header);
-        self.pool_buffers = None;
+        self.pool_buffers.dirty.insert(header);
         id
     }
 
@@ -332,18 +763,59 @@ impl MetalRenderer {
         matches!(self.stages, Stages::Place | Stages::All)
     }
 
-    /// The pool's Metal copy, made again if the pool has changed.
-    fn pool_buffers(&mut self) -> &PoolBuffers {
+    /// Waits for every render still running (counted in the frame log)
+    /// and frees every frame slot.
+    fn wait_all(&mut self) {
+        let mut slots: Vec<usize> = (0..SLOTS).collect();
+        slots.sort_by_key(|&i| self.slots[i].issued);
+        for i in slots {
+            self.slots[i].reclaim(&mut self.frame_log);
+        }
+    }
+
+    /// A frame slot free for the CPU to write: the first whose last
+    /// render has finished, else the oldest, after waiting for it.
+    fn free_slot(&mut self) -> usize {
+        let i = (0..SLOTS)
+            .find(|&i| self.slots[i].is_free())
+            .unwrap_or_else(|| {
+                (0..SLOTS)
+                    .min_by_key(|&i| self.slots[i].issued)
+                    .expect("at least one slot")
+            });
+        self.slots[i].reclaim(&mut self.frame_log);
+        i
+    }
+
+    /// Uploads what the pool gained since the last upload: new entries
+    /// and row starts appended, new headers written at their indices, or
+    /// an array whole after a compaction or when its buffer grows. Waits
+    /// for running renders first when there is anything to upload.
+    fn sync_pool(&mut self) {
+        let view = self.pool.view();
+        let p = &self.pool_buffers;
+        if p.synced == Some((view.entries.len(), view.row_starts.len())) && p.dirty.is_empty() {
+            return;
+        }
+        self.wait_all();
+        let view = self.pool.view();
         let device = &self.kernels.device;
-        let pool = &self.pool;
-        self.pool_buffers.get_or_insert_with(|| {
-            let view = pool.view();
-            PoolBuffers {
-                entries: upload(device, view.entries),
-                row_starts: upload(device, view.row_starts),
-                headers: upload(device, view.headers),
+        let log = &mut self.frame_log;
+        let p = &mut self.pool_buffers;
+        let (e0, r0) = p.synced.unwrap_or((usize::MAX, usize::MAX));
+        append(device, log, &mut p.entries, view.entries, e0);
+        append(device, log, &mut p.row_starts, view.row_starts, r0);
+        let size = size_of::<RasterHeader>();
+        if p.synced.is_none() || size_of_val(view.headers) > p.headers.length() {
+            p.headers.write(device, log, view.headers);
+        } else {
+            for &i in &p.dirty {
+                let i = i as usize;
+                p.headers.write_at(log, i * size, &view.headers[i..=i]);
             }
-        })
+        }
+        p.synced = Some((view.entries.len(), view.row_starts.len()));
+        p.dirty.clear();
     }
 
     /// The target buffer for a surface of `size`, made (zeroed) when the
@@ -353,7 +825,8 @@ impl MetalRenderer {
             Some((s, buffer)) if *s == size => buffer.clone(),
             _ => {
                 let pixels = size.width as usize * size.height as usize;
-                let buffer = upload::<u32>(&self.kernels.device, &vec![0; pixels]);
+                let mut buffer = Persistent::shared();
+                let buffer = buffer.zero(&self.kernels.device, &mut self.frame_log, 4 * pixels);
                 self.target = Some((size, buffer.clone()));
                 buffer
             }
@@ -365,68 +838,85 @@ impl MetalRenderer {
     fn reserve(&mut self, tile: TileSize) {
         let device = &self.kernels.device;
         if let Some(s) = &mut self.sort {
-            s.reserve(device, self.capacity as usize);
+            s.reserve(device, &mut self.frame_log, self.capacity as usize);
         }
-        if self.gpu_place() {
+        if matches!(self.stages, Stages::Place | Stages::All) {
             let need = record_bytes(self.capacity, tile).max(4);
-            if self.records.as_ref().is_none_or(|r| r.length() < need) {
-                self.records = Some(private_buffer(device, need));
-            }
+            self.records.reserve(device, &mut self.frame_log, need);
         }
     }
 
-    /// Runs the stages on `frame` at tile size `tile` without checking
-    /// it, growing the capacity or drawing in bands when a pass
-    /// overflows; copies the target buffer's pixels of D_T into `target`
-    /// and returns the error word, set if any pass set it.
+    /// Runs the stages on `frame` with damage `damage` in place of its
+    /// own, at tile size `tile`, without checking it, growing the capacity or drawing in bands when a pass
+    /// overflows, and returns the error word, set if any waited pass set
+    /// it.
+    ///
+    /// With `target`, every pass is waited for and the target buffer's
+    /// pixels of D_T are copied into `target`. Without, a first pass that
+    /// cannot overflow is committed and returned without waiting; any
+    /// other is waited for.
     ///
     /// # Panics
     ///
     /// If a command buffer does not complete, or one tile has more keys
     /// than the capacity's maximum.
-    fn render_stages(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> u32 {
+    fn render_stages(
+        &mut self,
+        frame: &Frame,
+        tile: TileSize,
+        damage: &[Rect],
+        target: Option<&mut Target>,
+    ) -> (u32, Option<Issued>) {
+        self.frame_log = FrameLog::default();
         let size = frame.size;
-        let damage = Damage::of(&frame.damage, tile, size);
+        let damage = Damage::of(damage, tile, size);
+        let target_buffer = self.target_buffer(size);
         if damage.tiles.is_empty() {
-            return 0;
+            return (0, None);
         }
         let rasters = &self.rasters;
         let tables = place::frame_tables(frame, |id| rasters[&id]);
-        let target_buffer = self.target_buffer(size);
-        self.pool_buffers();
+        self.sync_pool();
         self.reserve(tile);
 
         let mut log = PassLog::default();
-        let first = self.pass(&tables, &damage, tile, size, &target_buffer);
+        let first = self.issue(&tables, &damage, tile, size, &target_buffer);
         log.passes += 1;
-        let mut error = first.error;
-        if first.total > self.capacity {
-            if self.capacity < self.max_capacity {
-                let mut c = self.capacity;
-                while c < first.total && c < self.max_capacity {
-                    c = c.saturating_mul(2);
+        let mut error = 0;
+        let mut pending = None;
+        if first.bounded && target.is_none() {
+            pending = Some(first);
+        } else {
+            let first = self.finish(&first, damage.height());
+            error = first.error;
+            if first.total > self.capacity {
+                if self.capacity < self.max_capacity {
+                    let mut c = self.capacity;
+                    while c < first.total && c < self.max_capacity {
+                        c = c.saturating_mul(2);
+                    }
+                    self.capacity = c.min(self.max_capacity);
+                    log.grows += 1;
+                    self.reserve(tile);
                 }
-                self.capacity = c.min(self.max_capacity);
-                log.grows += 1;
-                self.reserve(tile);
-            }
-            if first.total <= self.capacity {
-                let again = self.pass(&tables, &damage, tile, size, &target_buffer);
-                log.passes += 1;
-                error |= again.error;
-                assert_eq!(
-                    again.total, first.total,
-                    "internal error: the same frame placed a different key count"
-                );
-            } else {
-                let drawn = band::bands(Band::of(&damage), &first.rows, self.capacity, |b| {
-                    let p = self.pass(&tables, &damage.band(b), tile, size, &target_buffer);
+                if first.total <= self.capacity {
+                    let again = self.pass(&tables, &damage, tile, size, &target_buffer);
                     log.passes += 1;
-                    error |= p.error;
-                    p.total
-                });
-                if drawn.len() > 1 {
-                    log.banded_renders += 1;
+                    error |= again.error;
+                    assert_eq!(
+                        again.total, first.total,
+                        "internal error: the same frame placed a different key count"
+                    );
+                } else {
+                    let drawn = band::bands(Band::of(&damage), &first.rows, self.capacity, |b| {
+                        let p = self.pass(&tables, &damage.band(b), tile, size, &target_buffer);
+                        log.passes += 1;
+                        error |= p.error;
+                        p.total
+                    });
+                    if drawn.len() > 1 {
+                        log.banded_renders += 1;
+                    }
                 }
             }
         }
@@ -434,37 +924,18 @@ impl MetalRenderer {
         self.log.grows += log.grows;
         self.log.banded_renders += log.banded_renders;
 
-        // SAFETY: shared storage, and every command buffer that wrote it
-        // has completed.
-        let pixels = unsafe { read_shared(&target_buffer) };
-        let t = tile.pixels();
-        let w = size.width;
-        let bytes = target.as_bytes_mut();
-        for &word in &damage.tiles {
-            let tx = TILE.field("tx").get(word.into()) as u32;
-            let ty = TILE.field("ty").get(word.into()) as u32;
-            for y in ty * t..((ty + 1) * t).min(size.height) {
-                let x0 = tx * t;
-                let x1 = ((tx + 1) * t).min(w);
-                let (a, b) = (4 * (y * w + x0) as usize, 4 * (y * w + x1) as usize);
-                bytes[a..b].copy_from_slice(&pixels[a..b]);
-            }
+        if let Some(target) = target {
+            // Earlier renders' writes reach the CPU when their command
+            // buffers complete.
+            self.wait_all();
+            copy_damaged(&target_buffer, &damage, tile, size, target);
         }
-        error
+        (error, pending)
     }
 
-    /// One pass over `damage` at the current capacity, in one command
-    /// buffer: place (on the GPU at [`Stages::Place`], else on the
-    /// model), the sort (on the GPU at [`Stages::Sort`] and later, else on
-    /// the model), segment and composite into `target_buffer`. When the
-    /// keys exceed the capacity, segment and composite write nothing.
-    /// Needs the pool's buffers and [`Self::reserve`] at the capacity.
-    ///
-    /// # Panics
-    ///
-    /// If the command buffer does not complete.
+    /// One pass over `damage`, waited for (see [`Self::issue`]).
     fn pass(
-        &self,
+        &mut self,
         tables: &FrameTables,
         damage: &Damage,
         tile: TileSize,
@@ -478,40 +949,127 @@ impl MetalRenderer {
                 error: 0,
             };
         }
-        let k = &self.kernels;
-        let device = &k.device;
-        let pool = self.pool_buffers.as_ref().expect("the pool's buffers");
+        let issued = self.issue(tables, damage, tile, size, target_buffer);
+        self.finish(&issued, damage.height())
+    }
+
+    /// Waits for a pass of a box `height` tiles tall, and reads its
+    /// counts.
+    ///
+    /// # Panics
+    ///
+    /// If its command buffer does not complete.
+    fn finish(&mut self, issued: &Issued, height: u32) -> PassResult {
+        self.frame_log.waits += 1;
+        if let Err(e) = wait(&issued.command_buffer) {
+            panic!("internal error: the render's command buffer did not complete: {e}");
+        }
+        let counts = self.slots[issued.slot].counts.get();
+        let rows = COUNT_ROWS as usize;
+        // SAFETY: shared storage, and its command buffer has completed.
+        let words: Vec<u32> =
+            values_of(&unsafe { read_shared_range(counts, 0, 4 * (rows + height as usize)) });
+        if let Some(probe) = &self.probe {
+            probe.record(&issued.command_buffer, words[COUNT_TOTAL as usize]);
+        }
+        PassResult {
+            total: words[COUNT_TOTAL as usize],
+            rows: words[rows..].to_vec(),
+            error: words[COUNT_ERROR as usize],
+        }
+    }
+
+    /// Encodes and commits one pass over `damage` (which has a damaged
+    /// tile) at the current capacity, in one command buffer: place (on
+    /// the GPU at [`Stages::Place`], else on the model), the sort (on the
+    /// GPU at [`Stages::Sort`] and later, else on the model), segment and
+    /// composite into `target_buffer`. When the keys exceed the capacity,
+    /// segment and composite write nothing. Needs [`Self::sync_pool`] and
+    /// [`Self::reserve`] at the capacity.
+    fn issue(
+        &mut self,
+        tables: &FrameTables,
+        damage: &Damage,
+        tile: TileSize,
+        size: SurfaceSize,
+        target_buffer: &Buffer,
+    ) -> Issued {
+        let gpu_place = self.gpu_place();
+        if !gpu_place {
+            // The model's keys are written into `A` by the CPU.
+            self.wait_all();
+        }
+        let index = self.free_slot();
+        self.issued += 1;
         let capacity = self.capacity;
-        let instances = upload(device, &tables.instances);
-        let groups = upload(device, &tables.groups);
+        let Self {
+            kernels: k,
+            sort,
+            frame_log: log,
+            records,
+            scratch,
+            ranges,
+            slots,
+            pool,
+            pool_buffers,
+            probe,
+            issued,
+            ..
+        } = self;
+        let device = &k.device;
+        let slot = &mut slots[index];
+        let marks = probe.as_ref().filter(|p| p.samples_stages());
+        let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
+            if let Some(p) = marks {
+                p.mark(command_buffer, i, buffers);
+            }
+        };
+        if marks.is_some() {
+            log.compute_passes += testing::MARKS as u32;
+        }
         let command_buffer = k.command_buffer();
-        let (counts, keys, records, seg_params, comp_params) = if self.gpu_place() {
-            let view = self.pool.view();
+        log.command_buffers += 1;
+        let instances = slot.instances.write(device, log, &tables.instances);
+        let groups = slot.groups.write(device, log, &tables.groups);
+        let headers = pool_buffers.headers.get();
+        let entries = pool_buffers.entries.get();
+        let row_starts = pool_buffers.row_starts.get();
+        let view = pool.view();
+        let rows = COUNT_ROWS as usize + damage.height() as usize;
+        let (bounded, counts, keys, records, seg_params, comp_params) = if gpu_place {
             let items = place::place_items(tables, view.headers, damage, tile, size);
             let n = candidates(&items);
-            let params = upload(device, &place_params(&items, capacity, tile, damage));
-            let items = upload(device, &items);
-            let bitmask = upload(device, &damage.bitmask);
-            let [flags, positions, sums] = place_scratch(device, n);
-            let counts = upload(
+            let params =
+                slot.place_params
+                    .write(device, log, &place_params(&items, capacity, tile, damage));
+            let items = slot.items.write(device, log, &items);
+            let bitmask = slot.bitmask.write(device, log, &damage.bitmask);
+            let [flags, positions, sums] = {
+                let bytes = scratch_bytes(n);
+                [0, 1, 2].map(|i| scratch[i].reserve(device, log, bytes[i]))
+            };
+            let counts = slot.counts.zero(device, log, 4 * rows);
+            let s = sort.as_ref().expect("place on the GPU sorts on the GPU");
+            let records = records.get().clone();
+            mark(&command_buffer, 0, &[&counts, &s.a, &records]);
+            let seg_params = slot
+                .segment_params
+                .write(device, log, &segment_params(0, damage));
+            let comp_params = slot.composite_params.write(
                 device,
-                &vec![0u32; COUNT_ROWS as usize + damage.height() as usize],
+                log,
+                &composite_params(tile, size, tables.background, 0, damage),
             );
-            let s = self
-                .sort
-                .as_ref()
-                .expect("place on the GPU sorts on the GPU");
-            let records = self.records.clone().expect("place's records");
-            self.mark(&command_buffer, 0, &[&counts, &s.a, &records]);
-            k.encode_place(
+            let given = slot.given.write(device, log, &given_words(capacity));
+            log.compute_passes += k.encode_place(
                 &command_buffer,
                 &PlaceBindings {
                     items: &items,
                     instances: &instances,
                     groups: &groups,
-                    headers: &pool.headers,
-                    entries: &pool.entries,
-                    row_starts: &pool.row_starts,
+                    headers,
+                    entries,
+                    row_starts,
                     bitmask: &bitmask,
                     params: &params,
                     flags: &flags,
@@ -522,54 +1080,61 @@ impl MetalRenderer {
                     records: &records,
                 },
                 n,
+                Some(&Given {
+                    words: &given,
+                    segment_params: &seg_params,
+                    composite_params: &comp_params,
+                }),
             );
-            let seg_params = upload(device, &segment_params(0, damage));
-            let comp_params = upload(
-                device,
-                &composite_params(tile, size, tables.background, 0, damage),
-            );
-            k.encode_given(
-                &command_buffer,
-                &counts,
-                capacity,
-                &seg_params,
-                &comp_params,
-            );
-            self.mark(
+            mark(
                 &command_buffer,
                 1,
                 &[&counts, &s.a, &records, &seg_params, &comp_params],
             );
             let keys = s.encode(&command_buffer, &counts, capacity);
-            (counts, keys, records, seg_params, comp_params)
+            log.compute_passes += 1;
+            (
+                n <= capacity,
+                counts,
+                keys,
+                records,
+                seg_params,
+                comp_params,
+            )
         } else {
-            let view = self.pool.view();
             let items = place::place_items(tables, view.headers, damage, tile, size);
             let placed = place::place(&items, tables, &view, damage, tile, capacity);
-            let counts = upload(device, &placed.counts);
-            self.mark(&command_buffer, 0, &[&counts]);
-            self.mark(&command_buffer, 1, &[&counts]);
-            let keys = match &self.sort {
+            let bounded = placed.counts[COUNT_TOTAL as usize] <= capacity;
+            let counts = slot.counts.write(device, log, &placed.counts);
+            mark(&command_buffer, 0, &[&counts]);
+            mark(&command_buffer, 1, &[&counts]);
+            let keys = match sort.as_ref() {
                 Some(s) => {
-                    s.load(&placed.keys);
+                    s.load(log, &placed.keys);
+                    log.compute_passes += 1;
                     s.encode(&command_buffer, &counts, capacity)
                 }
-                None => upload(device, &sort::sort_keys(&placed.keys)),
+                None => slot
+                    .model_keys
+                    .write(device, log, &sort::sort_keys(&placed.keys)),
             };
             // The keys place wrote: min(total, capacity).
             let n = placed.keys.len() as u32;
-            let seg_params = upload(device, &segment_params(n, damage));
-            let comp_params = upload(
+            let seg_params = slot
+                .segment_params
+                .write(device, log, &segment_params(n, damage));
+            let comp_params = slot.composite_params.write(
                 device,
+                log,
                 &composite_params(tile, size, tables.background, n, damage),
             );
-            let records = upload(device, &placed.records);
-            (counts, keys, records, seg_params, comp_params)
+            let records = slot.model_records.write(device, log, &placed.records);
+            (bounded, counts, keys, records, seg_params, comp_params)
         };
         let box_tiles = (damage.width() * damage.height()) as usize;
-        let ranges = upload(device, &vec![0u64; box_tiles]);
-        let damaged = upload(device, &damage.tiles);
-        self.mark(&command_buffer, 2, &[&keys, &counts]);
+        let ranges = ranges.reserve(device, log, box_tiles * size_of::<TileRange>());
+        let damaged = slot.damaged.write(device, log, &damage.tiles);
+        mark(&command_buffer, 2, &[&keys, &counts]);
         k.encode_segment(
             &command_buffer,
             &keys,
@@ -578,15 +1143,15 @@ impl MetalRenderer {
             &ranges,
             box_tiles,
         );
-        self.mark(&command_buffer, 3, &[&ranges]);
+        mark(&command_buffer, 3, &[&ranges]);
         k.encode_composite(
             &command_buffer,
             &CompositeBindings {
                 keys: &keys,
                 ranges: &ranges,
                 records: &records,
-                entries: &pool.entries,
-                headers: &pool.headers,
+                entries,
+                headers,
                 instances: &instances,
                 groups: &groups,
                 damaged: &damaged,
@@ -597,30 +1162,72 @@ impl MetalRenderer {
             tile,
             damage.tiles.len(),
         );
-        self.mark(&command_buffer, 4, &[target_buffer, &counts]);
-        if let Err(e) = commit_and_wait(&command_buffer) {
-            panic!("internal error: the render's command buffer did not complete: {e}");
-        }
-        // SAFETY: shared storage, and its command buffer has completed.
-        let words: Vec<u32> = values_of(&unsafe { read_shared(&counts) });
-        if let Some(probe) = &self.probe {
-            probe.record(&command_buffer, words[COUNT_TOTAL as usize]);
-        }
-        let rows = COUNT_ROWS as usize;
-        PassResult {
-            total: words[COUNT_TOTAL as usize],
-            rows: words[rows..rows + damage.height() as usize].to_vec(),
-            error: words[COUNT_ERROR as usize],
+        log.compute_passes += 2;
+        mark(&command_buffer, 4, &[target_buffer, &counts]);
+        command_buffer.commit();
+        slot.pending = Some(command_buffer.clone());
+        slot.issued = *issued;
+        slot.unread = false;
+        Issued {
+            command_buffer,
+            slot: index,
+            bounded,
         }
     }
 }
 
-impl MetalRenderer {
-    /// Encodes marker `index` of the probe's stage sampling, when it
-    /// samples stages; nothing otherwise (see [`testing::Probe`]).
-    fn mark(&self, command_buffer: &CommandBuffer, index: usize, buffers: &[&Buffer]) {
-        if let Some(probe) = &self.probe {
-            probe.mark(command_buffer, index, buffers);
+/// Appends `all[from..]` to `buffer`, which holds `all[..from]`; uploads
+/// `all` whole when `from` is past its end (nothing held) or the buffer
+/// must grow.
+fn append<T: Plain>(
+    device: &Device,
+    log: &mut FrameLog,
+    buffer: &mut Persistent,
+    all: &[T],
+    from: usize,
+) {
+    if from > all.len() || size_of_val(all) > buffer.length() {
+        buffer.write(device, log, all);
+    } else {
+        buffer.write_at(log, from * size_of::<T>(), &all[from..]);
+    }
+}
+
+/// Copies the pixels of `damage`'s tiles from `target_buffer`, a
+/// completed render's target, into `target`.
+fn copy_damaged(
+    target_buffer: &Buffer,
+    damage: &Damage,
+    tile: TileSize,
+    size: SurfaceSize,
+    target: &mut Target,
+) {
+    let t = tile.pixels();
+    let w = size.width;
+    let len = 4 * w as usize * size.height as usize;
+    assert!(
+        len <= target_buffer.length(),
+        "a target buffer of the surface"
+    );
+    // SAFETY: shared storage holding the surface's pixels; the render
+    // that wrote them has completed and no later one is pending (the
+    // renderer is borrowed mutably), and nothing writes it while the
+    // slice lives.
+    let pixels = unsafe {
+        core::slice::from_raw_parts(
+            target_buffer.contents().as_ptr().cast::<u8>().cast_const(),
+            len,
+        )
+    };
+    let bytes = target.as_bytes_mut();
+    for &word in &damage.tiles {
+        let tx = TILE.field("tx").get(word.into()) as u32;
+        let ty = TILE.field("ty").get(word.into()) as u32;
+        for y in ty * t..((ty + 1) * t).min(size.height) {
+            let x0 = tx * t;
+            let x1 = ((tx + 1) * t).min(w);
+            let (a, b) = (4 * (y * w + x0) as usize, 4 * (y * w + x1) as usize);
+            bytes[a..b].copy_from_slice(&pixels[a..b]);
         }
     }
 }
@@ -710,8 +1317,16 @@ impl Renderer for MetalRenderer {
     /// Releases a held raster; its id becomes unknown.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let header = self.rasters.remove(&raster).ok_or(Self::unknown(raster))?;
+        let held = |pool: &RasterPool| {
+            let view = pool.view();
+            view.entries.len() + view.row_starts.len()
+        };
+        let before = held(&self.pool);
         self.pool.remove(header);
-        self.pool_buffers = None;
+        if held(&self.pool) < before {
+            // Compacted: every raster moved.
+            self.pool_buffers.synced = None;
+        }
         Ok(())
     }
 
@@ -719,16 +1334,17 @@ impl Renderer for MetalRenderer {
     /// Metal raster pool.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
         let index = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
-        let pool = self.pool_buffers();
+        self.sync_pool();
+        let pool = &self.pool_buffers;
         let header = size_of::<RasterHeader>();
         // SAFETY (each read): the pool's buffers have shared storage and no
         // GPU work writes them, since the kernels only read the pool.
         let h: RasterHeader = values_of(&unsafe {
-            read_shared_range(&pool.headers, index as usize * header, header)
+            read_shared_range(pool.headers.get(), index as usize * header, header)
         })[0];
         let starts: Vec<u32> = values_of(&unsafe {
             read_shared_range(
-                &pool.row_starts,
+                pool.row_starts.get(),
                 4 * h.row_base as usize,
                 4 * (h.rows as usize + 1),
             )
@@ -736,7 +1352,7 @@ impl Renderer for MetalRenderer {
         let n = starts[h.rows as usize] as usize;
         let entry = size_of::<Entry>();
         let entries: Vec<Entry> = values_of(&unsafe {
-            read_shared_range(&pool.entries, h.entry_base as usize * entry, n * entry)
+            read_shared_range(pool.entries.get(), h.entry_base as usize * entry, n * entry)
         });
         let mut value = RasterValue::new();
         for r in 0..h.rows as usize {
@@ -751,8 +1367,8 @@ impl Renderer for MetalRenderer {
     /// Validates as `validate_render` does, then runs place, sort,
     /// segment and composite at tile size `tile` (each on the model when
     /// it is not selected), growing the key capacity or rendering in
-    /// bands when a pass overflows, and copies the target buffer's pixels
-    /// of D_T into `target`.
+    /// bands when a pass overflows, waits, and copies the target buffer's
+    /// pixels of D_T into `target`.
     ///
     /// # Panics
     ///
@@ -760,7 +1376,7 @@ impl Renderer for MetalRenderer {
     /// a set error word.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        let error = self.render_stages(frame, tile, target);
+        let (error, _) = self.render_stages(frame, tile, &frame.damage, Some(target));
         assert_eq!(error, 0, "internal error: composite set the error word");
         Ok(())
     }
@@ -777,6 +1393,8 @@ impl Renderer for MetalRenderer {
 /// stage (in [`crate::model`]) and returns what it returns, so a test
 /// compares the two directly.
 pub mod testing {
+    pub use crate::batch_hooks::{FlushLog, PoolLog};
+
     use std::collections::BTreeMap;
 
     use spinext_core::layout::{
@@ -784,7 +1402,7 @@ pub mod testing {
     };
     use spinext_core::{Frame, Target, TileSize};
 
-    use super::{MetalRenderer, START_CAPACITY, SortStage};
+    use super::{MetalRenderer, Persistent, PoolBuffers, START_CAPACITY, Slot, SortStage};
     use crate::kernels::{
         CompositeBindings, Kernels, PlaceBindings, candidates, composite_params, place_params,
         place_scratch, segment_params, upload, values_of,
@@ -872,6 +1490,28 @@ pub mod testing {
         pub banded_renders: u32,
     }
 
+    /// What the last render did (design/007, "Rules every stage obeys"):
+    /// counted from the start of each `render`, `render_in_place` and
+    /// `render_unchecked` call to its end. A token's own wait
+    /// ([`super::InPlace::wait`]) is not counted.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct FrameLog {
+        /// Metal buffers created: persistent buffers made or grown, the
+        /// target buffer made for a new surface size.
+        pub buffers_created: u32,
+        /// Bytes the CPU wrote into Metal buffers: frame tables,
+        /// parameters, zeroed counts, raster pool uploads.
+        pub bytes_uploaded: u64,
+        /// Command buffers committed.
+        pub command_buffers: u32,
+        /// Waits that blocked for a command buffer: the render's own, and
+        /// waits for an earlier render still running.
+        pub waits: u32,
+        /// Compute passes (compute command encoders) encoded, the probe's
+        /// markers included.
+        pub compute_passes: u32,
+    }
+
     /// Every output buffer of the rasterize stage for one fill.
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     pub struct RasterizeOutput {
@@ -911,14 +1551,29 @@ pub mod testing {
                 capacity: START_CAPACITY,
                 max_capacity: MAX_KEY_CAPACITY,
                 log: PassLog::default(),
-                records: None,
+                frame_log: FrameLog::default(),
+                records: Persistent::private(),
+                scratch: [
+                    Persistent::private(),
+                    Persistent::private(),
+                    Persistent::private(),
+                ],
+                ranges: Persistent::private(),
+                slots: core::array::from_fn(|_| Slot::new()),
+                issued: 0,
                 pieces: None,
                 piece_capacity: PIECE_CAPACITY,
                 last_chunks: 0,
                 next_id: 0,
                 rasters: BTreeMap::new(),
                 pool: RasterPool::default(),
-                pool_buffers: None,
+                pool_buffers: PoolBuffers {
+                    entries: Persistent::shared(),
+                    row_starts: Persistent::shared(),
+                    headers: Persistent::shared(),
+                    synced: None,
+                    dirty: std::collections::BTreeSet::new(),
+                },
                 target: None,
                 probe: None,
             })
@@ -957,6 +1612,12 @@ pub mod testing {
             self.log
         }
 
+        /// What the last render did: buffers created, bytes uploaded,
+        /// command buffers, waits and compute passes.
+        pub fn frame_log(&self) -> FrameLog {
+            self.frame_log
+        }
+
         /// Renders as `render` does but without `validate_render`, for
         /// frames built past validation (a chain of groups deeper than R7
         /// allows), and without panicking on the error word: returns the
@@ -971,7 +1632,8 @@ pub mod testing {
             tile: TileSize,
             target: &mut Target,
         ) -> u32 {
-            self.render_stages(frame, tile, target)
+            self.render_stages(frame, tile, &frame.damage, Some(target))
+                .0
         }
 
         /// The rasterize stage alone on the GPU: count, scan and emit the
@@ -1083,6 +1745,7 @@ pub mod testing {
                     records,
                 },
                 n,
+                None,
             );
             if let Err(e) = commit_and_wait(&command_buffer) {
                 panic!("internal error: place's command buffer did not complete: {e}");
@@ -1115,8 +1778,9 @@ pub mod testing {
                 .sort
                 .as_mut()
                 .expect("run_sort needs a selection with the sort on the GPU");
-            s.reserve(&k.device, keys.len());
-            s.load(keys);
+            let mut log = FrameLog::default();
+            s.reserve(&k.device, &mut log, keys.len());
+            s.load(&mut log, keys);
             let mut counts = [0u32; 2];
             counts[COUNT_TOTAL as usize] = keys.len() as u32;
             let counts = upload(&k.device, &counts);
@@ -1333,6 +1997,11 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 marker,
                 log: RefCell::new(Vec::new()),
             })
+        }
+
+        /// Whether the probe samples stages, encoding markers.
+        pub(super) fn samples_stages(&self) -> bool {
+            self.marker.is_some()
         }
 
         /// Encodes marker `index` with `buffers` (at least one, at most

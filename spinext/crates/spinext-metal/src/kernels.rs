@@ -8,13 +8,16 @@
 //! are made here too; their Rust is in [`crate::raster`].
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLCommandQueue, MTLComputePipelineState, MTLDevice};
+use objc2_metal::{MTLCommandEncoder, MTLCommandQueue, MTLComputePipelineState, MTLDevice};
 use spinext_core::layout::{
     Entry, GroupRow, InstanceRow, PlaceItem, RasterHeader, Segment, TileRange, record_words,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
-use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, dispatch, pipeline};
+use crate::metal::{
+    Buffer, CommandBuffer, Device, Pipeline, compile, compute_encoder, dispatch, dispatch_in,
+    pipeline,
+};
 use crate::model::place::Damage;
 use crate::raster::RasterPipelines;
 
@@ -212,15 +215,34 @@ pub struct PlaceBindings<'a> {
     pub records: &'a Buffer,
 }
 
+/// The buffers of the kernel that writes the keys given into the segment
+/// and composite parameters, from the counts buffer place wrote.
+pub struct Given<'a> {
+    /// [`given_words`].
+    pub words: &'a Buffer,
+    /// [`segment_params`], its keys-given word rewritten.
+    pub segment_params: &'a Buffer,
+    /// [`composite_params`], its keys-given word rewritten.
+    pub composite_params: &'a Buffer,
+}
+
+/// The `place_given` kernel's words: the capacity and the keys-given
+/// words of the segment and composite parameters.
+pub fn given_words(capacity: u32) -> [u32; 3] {
+    [capacity, SEGMENT_KEYS_WORD, COMPOSITE_KEYS_WORD]
+}
+
+/// The bytes of each scratch buffer place needs for `candidates`
+/// candidates: flags, positions and the scan blocks' sums.
+pub fn scratch_bytes(candidates: u32) -> [usize; 3] {
+    let n = (candidates as usize).max(1);
+    [4 * n, 4 * n, 4 * n.div_ceil(SCAN_BLOCK)]
+}
+
 /// The scratch buffers place needs for `candidates` candidates: flags,
 /// positions and the scan blocks' sums, in private storage.
 pub fn place_scratch(device: &Device, candidates: u32) -> [Retained<Buffer>; 3] {
-    let n = (candidates as usize).max(1);
-    [
-        crate::metal::private_buffer(device, 4 * n),
-        crate::metal::private_buffer(device, 4 * n),
-        crate::metal::private_buffer(device, 4 * n.div_ceil(SCAN_BLOCK)),
-    ]
+    scratch_bytes(candidates).map(|bytes| crate::metal::private_buffer(device, bytes))
 }
 
 /// The buffers the composite kernel binds, in its binding order.
@@ -361,84 +383,79 @@ impl Kernels {
         objc2::rc::autoreleasepool(|_| self.queue.commandBuffer().expect("a command buffer"))
     }
 
-    /// Encodes the place stage for `candidates` candidates: count, the
-    /// scan's three dispatches (reduce, scan of the sums, scan within
-    /// blocks), and write. Encodes nothing for no candidates, which leaves
-    /// the zeroed counts buffer as it is.
+    /// Encodes the place stage for `candidates` candidates in one compute
+    /// pass: count, the scan's three dispatches (reduce, scan of the
+    /// sums, scan within blocks) and write, each seeing the writes of the
+    /// one before it; then, with `given`, the kernel that writes
+    /// min(total, capacity) into the keys-given words of the segment and
+    /// composite parameters. With no candidates only `given` is encoded,
+    /// which leaves the zeroed counts buffer as it is; with neither,
+    /// nothing. Returns the compute passes encoded (0 or 1).
     pub fn encode_place(
         &self,
         command_buffer: &CommandBuffer,
         b: &PlaceBindings<'_>,
         candidates: u32,
-    ) {
-        if candidates == 0 {
-            return;
+        given: Option<&Given<'_>>,
+    ) -> u32 {
+        if candidates == 0 && given.is_none() {
+            return 0;
         }
-        let n = candidates as usize;
-        let groups = n.div_ceil(PLACE_THREADS);
-        let blocks = n.div_ceil(SCAN_BLOCK);
+        let encoder = compute_encoder(command_buffer);
         let p = &self.place;
-        let tables = [
-            b.items,
-            b.instances,
-            b.groups,
-            b.headers,
-            b.entries,
-            b.row_starts,
-            b.bitmask,
-            b.params,
-        ];
-        let mut count = tables.to_vec();
-        count.push(b.flags);
-        dispatch(command_buffer, &p.count, &count, groups, PLACE_THREADS);
-        dispatch(
-            command_buffer,
-            &p.reduce,
-            &[b.flags, b.params, b.sums],
-            blocks,
-            PLACE_THREADS,
-        );
-        dispatch(
-            command_buffer,
-            &p.scan_sums,
-            &[b.sums, b.params, b.counts],
-            1,
-            PLACE_THREADS,
-        );
-        dispatch(
-            command_buffer,
-            &p.scan_blocks,
-            &[b.flags, b.params, b.sums, b.positions],
-            blocks,
-            PLACE_THREADS,
-        );
-        let mut write = tables.to_vec();
-        write.extend([b.flags, b.positions, b.counts, b.keys, b.records]);
-        dispatch(command_buffer, &p.write, &write, groups, PLACE_THREADS);
-    }
-
-    /// Encodes the kernel that writes min(total, `capacity`) into the
-    /// keys-given words of the segment and composite parameters, from the
-    /// counts buffer place wrote.
-    pub fn encode_given(
-        &self,
-        command_buffer: &CommandBuffer,
-        counts: &Buffer,
-        capacity: u32,
-        segment_params: &Buffer,
-        composite_params: &Buffer,
-    ) {
-        let given = crate::kernels::upload(
-            &self.device,
-            &[capacity, SEGMENT_KEYS_WORD, COMPOSITE_KEYS_WORD],
-        );
-        dispatch(
-            command_buffer,
-            &self.place.given,
-            &[counts, &given, segment_params, composite_params],
-            1,
-            1,
-        );
+        if candidates > 0 {
+            let n = candidates as usize;
+            let groups = n.div_ceil(PLACE_THREADS);
+            let blocks = n.div_ceil(SCAN_BLOCK);
+            let tables = [
+                b.items,
+                b.instances,
+                b.groups,
+                b.headers,
+                b.entries,
+                b.row_starts,
+                b.bitmask,
+                b.params,
+            ];
+            let mut count = tables.to_vec();
+            count.push(b.flags);
+            dispatch_in(&encoder, &p.count, &count, groups, PLACE_THREADS);
+            dispatch_in(
+                &encoder,
+                &p.reduce,
+                &[b.flags, b.params, b.sums],
+                blocks,
+                PLACE_THREADS,
+            );
+            dispatch_in(
+                &encoder,
+                &p.scan_sums,
+                &[b.sums, b.params, b.counts],
+                1,
+                PLACE_THREADS,
+            );
+            dispatch_in(
+                &encoder,
+                &p.scan_blocks,
+                &[b.flags, b.params, b.sums, b.positions],
+                blocks,
+                PLACE_THREADS,
+            );
+            let mut write = tables.to_vec();
+            write.extend([b.flags, b.positions, b.counts, b.keys, b.records]);
+            dispatch_in(&encoder, &p.write, &write, groups, PLACE_THREADS);
+        }
+        if let Some(g) = given {
+            dispatch_in(
+                &encoder,
+                &p.given,
+                &[b.counts, g.words, g.segment_params, g.composite_params],
+                1,
+                1,
+            );
+        }
+        encoder.endEncoding();
+        1
     }
 
     /// Encodes the segment kernel: one thread per tile of D_T's box

@@ -8,6 +8,7 @@
 //! [`metal`], the helpers its kernels and GPU tests use, and [`renderer`],
 //! the Metal renderer and its test seams.
 
+mod batch_hooks;
 pub mod model;
 pub mod msl;
 
