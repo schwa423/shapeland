@@ -898,7 +898,6 @@ fn scenes_reach_open_rows_and_tied_clip_keys() {
 /// Every stage invariant on every render of the hand-built scenes, at
 /// every tile size and damage list.
 #[test]
-#[ignore = "s4-4"]
 fn scene_stages_hold() {
     for_each_scene(ModelRenderer::new, |s, tile, _| check_render(s, tile));
 }
@@ -906,7 +905,6 @@ fn scene_stages_hold() {
 /// Every stage invariant on every frame of the generated sequences
 /// (retained rasters, minimal damage), at every tile size.
 #[test]
-#[ignore = "s4-4"]
 fn generated_stages_hold() {
     for case in generated_cases() {
         for tile in TileSize::ALL {

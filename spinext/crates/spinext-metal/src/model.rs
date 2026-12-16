@@ -11,16 +11,68 @@
 //! raster values must equal `cpu`'s. Its stage outputs are read through
 //! the accessors of [`testing`].
 
-use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize};
+pub mod composite;
+pub mod place;
+pub mod pool;
+pub mod rasterize;
+pub mod sort;
+
+use std::collections::BTreeMap;
+
+use spinext_core::layout::{
+    COUNT_ERROR, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, TILE, TileRange,
+};
+use spinext_core::{
+    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
+    validate_prepared_fill, validate_render,
+};
+
+use self::composite::{CompositeInputs, Rgba8};
+use self::place::{Damage, FrameTables, Placed};
+use self::pool::RasterPool;
+
+/// A held raster: its header index in the pool and its piece count.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    header: u32,
+    pieces: u64,
+}
+
+/// Every buffer one render's stages wrote, from the frame tables to the
+/// target buffer.
+#[derive(Clone, Debug, Default)]
+pub struct RenderBuffers {
+    /// The frame tables.
+    pub tables: FrameTables,
+    /// The damaged tiles, bitmask and box.
+    pub damage: Damage,
+    /// The place items.
+    pub items: Vec<PlaceItem>,
+    /// Place's keys, records and counts; composite may set the error
+    /// word of the counts.
+    pub placed: Placed,
+    /// The sorted keys.
+    pub sorted: Vec<u64>,
+    /// The tile ranges.
+    pub ranges: Vec<TileRange>,
+}
 
 /// The staged model as a [`Renderer`]. `rasterize` runs prepare's
 /// output through the rasterize stage and keeps the raster in a raster
 /// pool as an entry list; `render` runs place, sort, segment and
 /// composite over the damaged tiles and copies the target buffer's
 /// pixels of D_T into the caller's target.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ModelRenderer {
-    _unbuilt: (),
+    /// The id the next raster gets; ids are never reused.
+    next_id: u32,
+    rasters: BTreeMap<RasterId, Held>,
+    pool: RasterPool,
+    /// The last successful render's buffers.
+    last: RenderBuffers,
+    /// The target buffer, W × H `RGBA8` words, kept between renders of
+    /// one surface size.
+    target: Vec<u32>,
 }
 
 impl ModelRenderer {
@@ -28,51 +80,144 @@ impl ModelRenderer {
     /// accessor of [`testing`] returns an empty slice until the first
     /// render.
     pub fn new() -> Self {
-        unimplemented!("s4-4")
+        Self::default()
     }
-}
 
-impl Default for ModelRenderer {
-    fn default() -> Self {
-        Self::new()
+    fn unknown(raster: RasterId) -> Error {
+        Error::UnknownRaster {
+            raster,
+            instance: None,
+        }
+    }
+
+    /// Runs place, sort, segment and composite on `frame` at tile size
+    /// `tile`, writing the target buffer, without checking the frame.
+    /// Every raster the frame names must be held. Returns the stages'
+    /// buffers; composite's error word is in their counts.
+    pub fn run_stages(&mut self, frame: &Frame, tile: TileSize) -> RenderBuffers {
+        let size = frame.size;
+        let rasters = &self.rasters;
+        let tables = place::frame_tables(frame, |id| rasters[&id].header);
+        let damage = Damage::of(&frame.damage, tile, size);
+        let pool = self.pool.view();
+        let items = place::place_items(&tables, pool.headers, &damage, tile, size);
+        let mut placed = place::place(&items, &tables, &pool, &damage, tile, MAX_KEY_CAPACITY);
+        let total = placed.counts[COUNT_TOTAL as usize];
+        assert!(
+            total <= MAX_KEY_CAPACITY,
+            "{total} keys exceed one pass's capacity; the model renders no bands"
+        );
+        let sorted = sort::sort_keys(&placed.keys);
+        let ranges = sort::segment(&sorted, &damage, total);
+        let pixels = size.width as usize * size.height as usize;
+        if self.target.len() != pixels {
+            self.target = vec![0; pixels];
+        }
+        composite::composite::<Rgba8>(
+            &CompositeInputs {
+                tile,
+                size,
+                background: tables.background,
+                sorted_keys: &sorted,
+                tile_ranges: &ranges,
+                records: &placed.records,
+                pool,
+                instances: &tables.instances,
+                groups: &tables.groups,
+                damage: &damage,
+            },
+            &mut self.target,
+            &mut placed.counts,
+        );
+        RenderBuffers {
+            tables,
+            damage,
+            items,
+            placed,
+            sorted,
+            ranges,
+        }
     }
 }
 
 impl Renderer for ModelRenderer {
     /// `"model"`.
     fn name(&self) -> &str {
-        unimplemented!("s4-4")
+        "model"
     }
 
     /// Validates the fill as `validate_prepared_fill` does, then runs the
     /// rasterize stage and stores the raster's entry list, row table and
     /// header in the pool.
-    fn rasterize(&mut self, _fill: &PreparedFill) -> Result<RasterId, Error> {
-        unimplemented!("s4-4")
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        validate_prepared_fill(fill)?;
+        let segments = rasterize::segments_of(fill);
+        let (buffers, pieces) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
+        let id = RasterId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("raster ids exhausted: ids are never reused");
+        let header = self.pool.add(buffers);
+        self.rasters.insert(id, Held { header, pieces });
+        Ok(id)
     }
 
     /// Releases a held raster; its id becomes unknown.
-    fn release(&mut self, _raster: RasterId) -> Result<(), Error> {
-        unimplemented!("s4-4")
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        let held = self.rasters.remove(&raster).ok_or(Self::unknown(raster))?;
+        self.pool.remove(held.header);
+        Ok(())
     }
 
     /// The raster value built from the stored entry list: entry (i, j)
     /// with its cover and area for every entry of every row.
-    fn raster_value(&mut self, _raster: RasterId) -> Result<RasterValue, Error> {
-        unimplemented!("s4-4")
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        let held = self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let h = self.pool.header(held.header);
+        let entries = self.pool.entries(held.header);
+        let starts = self.pool.row_starts(held.header);
+        let mut value = RasterValue::new();
+        for r in 0..h.rows as usize {
+            let j = h.j0 + r as i32;
+            for e in &entries[starts[r] as usize..starts[r + 1] as usize] {
+                value.add(e.i, j, e.cover.into(), e.area.into());
+            }
+        }
+        Ok(value)
     }
 
     /// Validates as `validate_render` does, then runs place, sort,
     /// segment and composite at tile size `tile` and copies the pixels of
     /// D_T from the target buffer into `target`. The stage outputs stay
     /// readable through [`testing`] until the next render.
-    fn render(
-        &mut self,
-        _frame: &Frame,
-        _tile: TileSize,
-        _target: &mut Target,
-    ) -> Result<(), Error> {
-        unimplemented!("s4-4")
+    ///
+    /// # Panics
+    ///
+    /// If composite sets the error word: an internal error, which no
+    /// valid frame causes (R7 bounds the stack).
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        let buffers = self.run_stages(frame, tile);
+        assert_eq!(
+            buffers.placed.counts[COUNT_ERROR as usize], 0,
+            "internal error: composite set the error word"
+        );
+        let t = tile.pixels();
+        let w = frame.size.width;
+        let bytes = target.as_bytes_mut();
+        for &word in &buffers.damage.tiles {
+            let tx = TILE.field("tx").get(word.into()) as u32;
+            let ty = TILE.field("ty").get(word.into()) as u32;
+            for y in ty * t..((ty + 1) * t).min(frame.size.height) {
+                for x in tx * t..((tx + 1) * t).min(w) {
+                    let q = (y * w + x) as usize;
+                    bytes[4 * q..4 * q + 4].copy_from_slice(&self.target[q].to_le_bytes());
+                }
+            }
+        }
+        self.last = buffers;
+        Ok(())
     }
 }
 
@@ -97,29 +242,35 @@ pub mod testing {
         /// its rows, `i0` and `i1` its entries' extreme columns, `rule`
         /// its fill rule, `open` 1 when some row's covers do not sum to
         /// 0. `None` if the id is not held.
-        pub fn raster_header(&self, _raster: RasterId) -> Option<RasterHeader> {
-            unimplemented!("s4-4")
+        pub fn raster_header(&self, raster: RasterId) -> Option<RasterHeader> {
+            self.rasters
+                .get(&raster)
+                .map(|h| self.pool.header(h.header))
         }
 
         /// The raster's entry list: every pixel whose (cover, area) is not
         /// (0, 0), in row-major order (ascending row, then column), each
         /// with `prefix` the sum of its row's covers up to and including
         /// it. `None` if the id is not held.
-        pub fn raster_entries(&self, _raster: RasterId) -> Option<&[Entry]> {
-            unimplemented!("s4-4")
+        pub fn raster_entries(&self, raster: RasterId) -> Option<&[Entry]> {
+            self.rasters
+                .get(&raster)
+                .map(|h| self.pool.entries(h.header))
         }
 
         /// The raster's row table: `rows + 1` starts relative to its first
         /// entry; row `j0 + r` holds entries `starts[r]..starts[r + 1]`.
         /// `None` if the id is not held.
-        pub fn raster_row_starts(&self, _raster: RasterId) -> Option<&[u32]> {
-            unimplemented!("s4-4")
+        pub fn raster_row_starts(&self, raster: RasterId) -> Option<&[u32]> {
+            self.rasters
+                .get(&raster)
+                .map(|h| self.pool.row_starts(h.header))
         }
 
         /// The number of pieces (R25) the rasterize stage emitted for the
         /// raster: `COUNTERS.md`'s `pieces`. `None` if the id is not held.
-        pub fn raster_pieces(&self, _raster: RasterId) -> Option<u64> {
-            unimplemented!("s4-4")
+        pub fn raster_pieces(&self, raster: RasterId) -> Option<u64> {
+            self.rasters.get(&raster).map(|h| h.pieces)
         }
 
         /// The place items: clipped groups with at least one instance in
@@ -127,7 +278,7 @@ pub mod testing {
         /// each with its tile rectangle and the exclusive prefix of the
         /// rectangles' tile counts.
         pub fn place_items(&self) -> &[PlaceItem] {
-            unimplemented!("s4-4")
+            &self.last.items
         }
 
         /// Place's keys in the order place wrote them, as `KEY` words:
@@ -135,41 +286,297 @@ pub mod testing {
         /// entry or a nonzero carry in some row of the tile. Its length
         /// is the key count.
         pub fn keys(&self) -> &[u64] {
-            unimplemented!("s4-4")
+            &self.last.placed.keys
         }
 
         /// Place's records as 32-bit words, `record_words(T)` per record,
         /// one record per key: record r starts at word
         /// `r · record_words(T)` and is a `RecordHead` then T `RecordRow`s.
         pub fn records(&self) -> &[u32] {
-            unimplemented!("s4-4")
+            &self.last.placed.records
         }
 
         /// The counts buffer: `COUNT_TOTAL` the number of keys,
         /// `COUNT_ERROR` 0, then one word per tile row of the box (from
         /// its top) holding that row's number of keys.
         pub fn counts(&self) -> &[u32] {
-            unimplemented!("s4-4")
+            &self.last.placed.counts
         }
 
         /// The keys after the sort: [`ModelRenderer::keys`] sorted stably
         /// on bits `KEY_SORT_LO` to 63.
         pub fn sorted_keys(&self) -> &[u64] {
-            unimplemented!("s4-4")
+            &self.last.sorted
         }
 
         /// Segment's output: one range per tile of the box, the run of
         /// sorted keys with that tile, or an empty range for a tile with
         /// no keys.
         pub fn tile_ranges(&self) -> &[TileRange] {
-            unimplemented!("s4-4")
+            &self.last.ranges
         }
 
         /// The target buffer after composite: W × H `RGBA8` words, row
         /// major. Its pixels of D_T are what the render wrote into the
         /// caller's target; its other pixels are unspecified.
         pub fn target(&self) -> &[u32] {
-            unimplemented!("s4-4")
+            &self.target
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use spinext_core::layout::{COUNT_ERROR, KEY, KEY_SORT_LO, SLOT_CLIP, SLOT_INSTANCE};
+    use spinext_core::{
+        Color, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
+        Segment, SurfaceSize, Target, TileSize,
+    };
+    use spinext_cpu::CpuRenderer;
+
+    use super::ModelRenderer;
+    use super::place::{KeyFields, pack_key, unpack_key};
+
+    /// Subpixels per pixel.
+    const S: i32 = 32;
+
+    /// The clockwise rectangle [x0, x1) × [y0, y1), in pixels.
+    fn rect(x0: i32, y0: i32, x1: i32, y1: i32, rule: FillRule) -> PreparedFill {
+        let (x0, y0, x1, y1) = (x0 * S, y0 * S, x1 * S, y1 * S);
+        PreparedFill {
+            segments: vec![
+                Segment::new(x0, y0, x1, y0),
+                Segment::new(x1, y0, x1, y1),
+                Segment::new(x1, y1, x0, y1),
+                Segment::new(x0, y1, x0, y0),
+            ],
+            rule,
+        }
+    }
+
+    fn instance(raster: RasterId, dx: i32, dy: i32, group: u32) -> Instance {
+        Instance {
+            raster,
+            dx,
+            dy,
+            color: Color::new(0, 120, 200, 220),
+            opacity: 200,
+            clip: Rect::new(-1 << 20, -1 << 20, 1 << 20, 1 << 20),
+            group,
+        }
+    }
+
+    /// Renders `frame` on the model and on `cpu` (from the same fills,
+    /// rasterized in the same order so ids agree) at every tile size, and
+    /// requires the same bytes and a zero error word.
+    #[track_caller]
+    fn assert_renders_as_cpu(fills: &[PreparedFill], frame: &Frame) {
+        for tile in TileSize::ALL {
+            let mut m = ModelRenderer::new();
+            let mut cpu = CpuRenderer::new();
+            for f in fills {
+                assert_eq!(m.rasterize(f).unwrap(), cpu.rasterize(f).unwrap());
+            }
+            let mut got = Target::new(frame.size);
+            let mut want = Target::new(frame.size);
+            m.render(frame, tile, &mut got).expect("model render");
+            cpu.render(frame, tile, &mut want).expect("cpu render");
+            assert!(got == want, "T{}: differs from cpu", tile.pixels());
+            assert_eq!(m.counts()[COUNT_ERROR as usize], 0);
+        }
+    }
+
+    /// `depth` groups nested in a chain, each of opacity 200 so that
+    /// every one pushes a level, and one instance in the innermost.
+    fn chain_frame(r: RasterId, depth: u32) -> Frame {
+        let mut f = Frame::new(SurfaceSize::new(9, 7), Color::new(30, 30, 30, 255));
+        f.groups = (0..depth)
+            .map(|g| Group {
+                parent: g,
+                opacity: 200,
+                clip: None,
+            })
+            .collect();
+        f.instances = vec![instance(r, 0, 0, depth)];
+        f
+    }
+
+    /// The stack bound: a chain of depth 32, the deepest R7 allows, needs
+    /// the background and 32 pushed levels, 33 in all, and renders as
+    /// `cpu` does with the error word 0; a frame with a chain of 33 (built
+    /// past validation) pushes a 34th level, which sets the error word.
+    ///
+    /// Mutation checked: bounding a pixel's levels at `MAX_LEVELS - 1`
+    /// makes the depth-32 render set the error word and panic; not
+    /// setting the error word on overflow fails the depth-33 assertion.
+    #[test]
+    fn thirty_three_levels_suffice_and_a_push_beyond_sets_the_error_word() {
+        let fills = [rect(1, 1, 8, 6, FillRule::NonZero)];
+        assert_renders_as_cpu(&fills, &chain_frame(RasterId(0), 32));
+
+        let mut m = ModelRenderer::new();
+        let r = m.rasterize(&fills[0]).unwrap();
+        let mut frame = chain_frame(r, 33);
+        frame.damage = vec![Rect::new(0, 0, 9, 7)];
+        let buffers = m.run_stages(&frame, TileSize::T4);
+        assert_ne!(buffers.placed.counts[COUNT_ERROR as usize], 0);
+    }
+
+    /// Key packing at the field limits: every field at its largest value
+    /// sets every bit, each field alone sets exactly its own bits, and
+    /// unpacking gives the values back; the sorted bits order keys by
+    /// tile row, tile column, k, then slot.
+    ///
+    /// Mutation checked: packing `k` one bit higher (shift 23) fails the
+    /// round trip and the per-field mask.
+    #[test]
+    fn key_packing_at_the_field_limits() {
+        let max = KeyFields {
+            ty: (1 << 11) - 1,
+            tx: (1 << 11) - 1,
+            k: (1 << 20) - 1,
+            slot: 1,
+            record: (1 << 21) - 1,
+        };
+        assert_eq!(pack_key(max), u64::MAX);
+        assert_eq!(unpack_key(u64::MAX), max);
+        let zero = KeyFields {
+            ty: 0,
+            tx: 0,
+            k: 0,
+            slot: 0,
+            record: 0,
+        };
+        assert_eq!(pack_key(zero), 0);
+        let alone = [
+            ("ty", KeyFields { ty: max.ty, ..zero }),
+            ("tx", KeyFields { tx: max.tx, ..zero }),
+            ("k", KeyFields { k: max.k, ..zero }),
+            ("slot", KeyFields { slot: 1, ..zero }),
+            (
+                "record",
+                KeyFields {
+                    record: max.record,
+                    ..zero
+                },
+            ),
+        ];
+        for (name, f) in alone {
+            let field = KEY.field(name);
+            assert_eq!(pack_key(f), field.mask() << field.shift, "{name}");
+            assert_eq!(unpack_key(pack_key(f)), f, "{name}");
+        }
+        let order = [
+            KeyFields {
+                slot: SLOT_CLIP,
+                k: 5,
+                ..zero
+            },
+            KeyFields {
+                slot: SLOT_INSTANCE,
+                k: 5,
+                record: 0,
+                ..zero
+            },
+            KeyFields { k: 6, ..zero },
+            KeyFields { tx: 1, ..zero },
+            KeyFields { ty: 1, ..zero },
+        ];
+        for w in order.windows(2) {
+            assert!(pack_key(w[0]) >> KEY_SORT_LO < pack_key(w[1]) >> KEY_SORT_LO);
+        }
+    }
+
+    /// The place scan on a scene with several items per tile: three
+    /// instances on the same four tiles and a fourth on two of them. Keys
+    /// are at positions item by item, tiles row-major within an item, and
+    /// each key's record index is its position; the counts hold the total
+    /// and each tile row's keys; the sort puts each tile's keys in
+    /// instance order.
+    ///
+    /// Mutation checked: numbering a candidate's tiles column-major
+    /// within its item fails the key list; an inclusive scan (positions
+    /// one too high) fails it too.
+    #[test]
+    fn place_scan_positions_with_several_items_per_tile() {
+        let mut m = ModelRenderer::new();
+        let r = m.rasterize(&rect(1, 1, 7, 7, FillRule::NonZero)).unwrap();
+        let mut frame = Frame::new(SurfaceSize::new(8, 8), Color::new(0, 0, 0, 255));
+        frame.instances = vec![
+            instance(r, 0, 0, 0),
+            instance(r, 0, 0, 0),
+            instance(r, 0, 0, 0),
+            instance(r, 4, 0, 0),
+        ];
+        frame.damage = vec![Rect::new(0, 0, 8, 8)];
+        let mut target = Target::new(frame.size);
+        m.render(&frame, TileSize::T4, &mut target).unwrap();
+        let key = |ty, tx, k, record| {
+            pack_key(KeyFields {
+                ty,
+                tx,
+                k,
+                slot: SLOT_INSTANCE,
+                record,
+            })
+        };
+        let mut want = Vec::new();
+        for k in 0..3 {
+            for (ty, tx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                want.push(key(ty, tx, k, want.len() as u32));
+            }
+        }
+        want.push(key(0, 1, 3, 12));
+        want.push(key(1, 1, 3, 13));
+        assert_eq!(m.keys(), want);
+        let prefixes: Vec<u32> = m.place_items().iter().map(|i| i.prefix).collect();
+        assert_eq!(prefixes, [0, 4, 8, 12]);
+        assert_eq!(m.counts(), [14, 0, 7, 7]);
+        let records = |ty, tx| -> Vec<u32> {
+            m.sorted_keys()
+                .iter()
+                .map(|&k| unpack_key(k))
+                .filter(|f| (f.ty, f.tx) == (ty, tx))
+                .map(|f| f.record)
+                .collect()
+        };
+        assert_eq!(records(0, 1), [1, 5, 9, 12]);
+        assert_eq!(records(1, 0), [2, 6, 10]);
+    }
+
+    /// Two upward edges with no return: the rows right of them have
+    /// V = −4096, coverage 255 under NonZero and 0 under EvenOdd. Drawn
+    /// as instances and as a group's clip, under each rule, at every tile
+    /// size, the model gives `cpu`'s bytes.
+    ///
+    /// Mutation checked: taking coverage under the other rule where a
+    /// pixel of an open raster lies right of its row's entries in the
+    /// tile fails this test.
+    #[test]
+    fn open_rows_wind_twice_under_both_rules() {
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            let edge = Segment::new(2 * S, 4 * S, 2 * S + 5, S);
+            let open = PreparedFill {
+                segments: vec![edge, edge],
+                rule,
+            };
+            let fills = [open, rect(0, 0, 20, 7, FillRule::NonZero)];
+            let mut f = Frame::new(SurfaceSize::new(19, 9), Color::new(9, 9, 9, 255));
+            f.groups = vec![Group {
+                parent: 0,
+                opacity: 255,
+                clip: Some(GroupClip {
+                    raster: RasterId(0),
+                    dx: 3,
+                    dy: 4,
+                }),
+            }];
+            f.instances = vec![
+                instance(RasterId(0), 1, 0, 0),
+                instance(RasterId(1), 0, 0, 1),
+            ];
+            f.damage = vec![Rect::new(0, 0, 19, 9)];
+            assert_renders_as_cpu(&fills, &f);
         }
     }
 }

@@ -12,6 +12,9 @@ authors.workspace = true
 
 [dependencies]
 spinext-core.workspace = true
+# The model's sort stage and piece sort: `sort_reference`, plain Rust on
+# every host.
+spinext-sort = { path = "../spinext-sort" }
 
 # The Metal part, macOS only: the same crates, versions and features as
 # spinext-sort's.

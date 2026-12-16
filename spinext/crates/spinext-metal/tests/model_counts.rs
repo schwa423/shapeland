@@ -109,21 +109,18 @@ fn assert_counts_equal_cpu(cases: &[Case]) {
 
 /// Seeded sequences, half of them with group clips.
 #[test]
-#[ignore = "s4-4"]
 fn generated_counts_equal_cpu() {
     assert_counts_equal_cpu(&generated_cases());
 }
 
 /// The three multi-app scenes without window clips.
 #[test]
-#[ignore = "s4-4"]
 fn multiapp_counts_equal_cpu() {
     assert_counts_equal_cpu(&multiapp_cases(None));
 }
 
 /// The three multi-app scenes with rounded window clips.
 #[test]
-#[ignore = "s4-4"]
 fn rounded_multiapp_counts_equal_cpu() {
     assert_counts_equal_cpu(&rounded_multiapp_cases());
 }

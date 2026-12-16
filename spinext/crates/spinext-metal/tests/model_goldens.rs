@@ -70,7 +70,6 @@ fn builtin_goldens_pass_on_cpu() {
 /// Every golden scene, at tile sizes 4, 8 and 16, matches its golden on
 /// the model.
 #[test]
-#[ignore = "s4-4"]
 fn goldens_match_on_model() {
     goldens_match(&mut ModelRenderer::new());
 }
