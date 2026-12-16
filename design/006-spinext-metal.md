@@ -651,8 +651,12 @@ sort's runs drifted without one), load recorded:
    `testing` module. They are not renderers: no correctness test
    runs them, their pixels are not compared with `cpu`'s, and the
    rule that a timed configuration is first checked against `cpu`
-   does not apply to them. The exact mode's source and bytes do not
-   change.
+   does not apply to them. For each timed frame the step also
+   reports how many pixels of the damage each variant changes from
+   the exact mode and the largest difference in a channel (Josh,
+   2026-12-16): the first data for OQ-28's two-mode idea, and a sign
+   that a timed variant draws a plausible frame. The exact mode's
+   source and bytes do not change.
 10. What was not measured.
 
 ## Portability notes

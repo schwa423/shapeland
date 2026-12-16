@@ -315,5 +315,8 @@ compile-time variant of the level type and its blend functions. The
 question it answers is whether integer blending costs more than
 float16 on the M1 Max, which bears on OQ-28 and on Josh's two-mode
 idea recorded there. The variants are not renderers and no
-correctness test runs them; the exact mode is unchanged. Whether and
+correctness test runs them; the exact mode is unchanged. Also
+approved the same day: the step reports, per timed frame, how many
+pixels each variant changes from the exact mode and the largest
+difference in a channel. Whether and
 how a wide mode is specified and tested stays open under OQ-28.
