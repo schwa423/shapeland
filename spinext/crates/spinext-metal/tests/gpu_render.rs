@@ -158,7 +158,6 @@ mod stage {
     /// sort, the entry list, row table and header, for every fill of the
     /// scenes, open rows under both rules included.
     #[test]
-    #[ignore = "s4-9"]
     fn rasterize() {
         run_in_child("stage/rasterize", STAGE);
     }
@@ -334,12 +333,7 @@ selection!(
     "place",
     "The whole pipeline with place, sort, segment and composite on the GPU."
 );
-selection!(
-    all,
-    "all",
-    #[ignore = "s4-9"]
-    "The whole pipeline on the GPU."
-);
+selection!(all, "all", "The whole pipeline on the GPU.");
 
 /// A forced capacity of a few keys makes every play grow and band, and
 /// changes no byte against `cpu`; frames that change every pixel draw in
@@ -373,28 +367,24 @@ mod forced_capacity {
 
     /// All stages, the generated sequences.
     #[test]
-    #[ignore = "s4-9"]
     fn all_generated() {
         run_in_child("capacity/all/generated", FORCED_GENERATED);
     }
 
     /// All stages, the multi-app scenes.
     #[test]
-    #[ignore = "s4-9"]
     fn all_multiapp() {
         run_in_child("capacity/all/multiapp", FORCED_MULTIAPP);
     }
 
     /// All stages, the multi-app scenes with rounded windows.
     #[test]
-    #[ignore = "s4-9"]
     fn all_multiapp_rounded() {
         run_in_child("capacity/all/multiapp_rounded", FORCED_MULTIAPP);
     }
 
     /// All stages, the banded plays.
     #[test]
-    #[ignore = "s4-9"]
     fn all_banded() {
         run_in_child("capacity/all/banded", BANDED);
     }
