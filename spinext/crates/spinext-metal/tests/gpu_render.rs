@@ -122,7 +122,6 @@ mod stage {
     /// The segment kernel: tile ranges, and all-empty ranges after an
     /// overflowed pass.
     #[test]
-    #[ignore = "s4-6"]
     fn segment() {
         run_in_child("stage/segment", STAGE);
     }
@@ -131,7 +130,6 @@ mod stage {
     /// other pixel as it was) and the counts, open rows under both rules
     /// included; nothing written after an overflowed pass.
     #[test]
-    #[ignore = "s4-6"]
     fn composite() {
         run_in_child("stage/composite", STAGE);
     }
@@ -164,77 +162,77 @@ mod stage {
 /// The whole-pipeline checks at one stage selection: a module of tests
 /// named after the checks, each running the case `<selection>/<check>`.
 macro_rules! selection {
-    ($module:ident, $selection:literal, $step:literal, $doc:literal) => {
+    ($module:ident, $selection:literal, $(#[$ignore:meta])? $doc:literal) => {
         #[doc = $doc]
         mod $module {
             use super::*;
 
             /// Check 2: raster values.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_02_raster_values() {
                 run_in_child(concat!($selection, "/conformance_02"), CHECK_SMALL);
             }
 
             /// Check 3: P1, segment order.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_03_p1_order() {
                 run_in_child(concat!($selection, "/conformance_03"), CHECK_SMALL);
             }
 
             /// Check 4: P2, whole-pixel translation.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_04_p2_translation() {
                 run_in_child(concat!($selection, "/conformance_04"), CHECK_SMALL);
             }
 
             /// Check 5: P3 and R35 coverage.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_05_p3_r35_coverage() {
                 run_in_child(concat!($selection, "/conformance_05"), CHECK_SMALL);
             }
 
             /// Check 6: P4, shared edges cancel.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_06_p4_shared_edges() {
                 run_in_child(concat!($selection, "/conformance_06"), CHECK_SMALL);
             }
 
             /// Check 7: the R36 accuracy bound.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_07_r36_accuracy() {
                 run_in_child(concat!($selection, "/conformance_07"), CHECK_SMALL);
             }
 
             /// Check 8: frames, deep groups included.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_08_frames() {
                 run_in_child(concat!($selection, "/conformance_08"), CHECK_SMALL);
             }
 
             /// Check 9: damage.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_09_damage() {
                 run_in_child(concat!($selection, "/conformance_09"), CHECK_MEDIUM);
             }
 
             /// Check 10: reuse.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_10_reuse() {
                 run_in_child(concat!($selection, "/conformance_10"), CHECK_MEDIUM);
             }
 
             /// Check 11: seeded sequences.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_11_sequences() {
                 run_in_child(concat!($selection, "/conformance_11"), CHECK_LARGE);
             }
@@ -242,56 +240,56 @@ macro_rules! selection {
             /// Check 12: resvg's corpus (skipped when it is absent, unless
             /// required).
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_12_corpus() {
                 run_in_child(concat!($selection, "/conformance_12"), CHECK_LARGE);
             }
 
             /// Check 14: frames with group clips.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_14_clipped_frames() {
                 run_in_child(concat!($selection, "/conformance_14"), CHECK_14);
             }
 
             /// The whole suite through `run_all`.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn conformance_run_all() {
                 run_in_child(concat!($selection, "/conformance_all"), RUN_ALL);
             }
 
             /// The goldens (check 13) at tile sizes 4, 8 and 16.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn goldens() {
                 run_in_child(concat!($selection, "/goldens"), GOLDENS);
             }
 
             /// The generated sequences equal `cpu`.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn generated_equal_cpu() {
                 run_in_child(concat!($selection, "/generated"), GENERATED);
             }
 
             /// The multi-app scenes equal `cpu`.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn multiapp_equal_cpu() {
                 run_in_child(concat!($selection, "/multiapp"), MULTIAPP);
             }
 
             /// The multi-app scenes with rounded windows equal `cpu`.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn multiapp_rounded_equal_cpu() {
                 run_in_child(concat!($selection, "/multiapp_rounded"), MULTIAPP);
             }
 
             /// The generated sequences' raster values equal `cpu`'s.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn generated_raster_values() {
                 run_in_child(concat!($selection, "/values_generated"), VALUES_GENERATED);
             }
@@ -299,7 +297,7 @@ macro_rules! selection {
             /// The multi-app scenes' raster values, window clips included,
             /// equal `cpu`'s.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn multiapp_raster_values() {
                 run_in_child(concat!($selection, "/values_multiapp"), VALUES_MULTIAPP);
             }
@@ -308,7 +306,7 @@ macro_rules! selection {
             /// chain of 33 sets the error word and writes no pixel outside
             /// D_T.
             #[test]
-            #[ignore = $step]
+            $(#[$ignore])?
             fn stack_bound() {
                 run_in_child(concat!($selection, "/stack_bound"), STACK);
             }
@@ -319,22 +317,26 @@ macro_rules! selection {
 selection!(
     composite,
     "composite",
-    "s4-6",
     "The whole pipeline with segment and composite on the GPU."
 );
 selection!(
     sort,
     "sort",
-    "s4-7",
+    #[ignore = "s4-7"]
     "The whole pipeline with sort, segment and composite on the GPU."
 );
 selection!(
     place,
     "place",
-    "s4-8",
+    #[ignore = "s4-8"]
     "The whole pipeline with place, sort, segment and composite on the GPU."
 );
-selection!(all, "all", "s4-9", "The whole pipeline on the GPU.");
+selection!(
+    all,
+    "all",
+    #[ignore = "s4-9"]
+    "The whole pipeline on the GPU."
+);
 
 /// A forced capacity of a few keys makes every play grow and band, and
 /// changes no byte against `cpu`.

@@ -12,6 +12,8 @@ pub mod model;
 pub mod msl;
 
 #[cfg(target_os = "macos")]
+mod kernels;
+#[cfg(target_os = "macos")]
 pub mod metal;
 #[cfg(target_os = "macos")]
 pub mod renderer;

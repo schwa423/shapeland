@@ -4,10 +4,38 @@
 //! [`MetalRenderer`]: Spinext's Metal renderer (design/006), and its test
 //! seams in [`testing`].
 //!
-//! Every body is `unimplemented!` with the step that implements it; the
-//! tests that call them come first (design/006, step s4-5).
+//! The segment and composite kernels run on the GPU ([`crate::kernels`]);
+//! rasterize, place and sort run on the staged model, whose buffers are
+//! copied into Metal buffers (design/006, "Feeding stages from the model
+//! during bring-up"). Selections with more stages on the GPU are the
+//! later steps'.
 
-use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize};
+use std::collections::BTreeMap;
+
+use objc2::rc::Retained;
+use spinext_core::layout::{COUNT_ERROR, COUNT_TOTAL, Entry, MAX_KEY_CAPACITY, RasterHeader, TILE};
+use spinext_core::{
+    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, SurfaceSize, Target, TileSize,
+    validate_prepared_fill, validate_render,
+};
+
+use crate::kernels::{
+    CompositeBindings, Kernels, composite_params, segment_params, upload, values_of,
+};
+use crate::metal::{Buffer, commit_and_wait, read_shared, read_shared_range};
+use crate::model::place::{self, Damage};
+use crate::model::pool::RasterPool;
+use crate::model::{rasterize, sort};
+
+use self::testing::Stages;
+
+/// The raster pool's three arrays in Metal buffers, copied from the
+/// model's pool.
+struct PoolBuffers {
+    entries: Retained<Buffer>,
+    row_starts: Retained<Buffer>,
+    headers: Retained<Buffer>,
+}
 
 /// The Metal renderer: rasterize, place, sort, segment and composite on
 /// the system's default Metal device (design/006, "The pipeline, and what
@@ -19,9 +47,30 @@ use spinext_core::{Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, 
 /// does not complete, or a kernel that sets the counts buffer's error
 /// word, is an internal error and panics, with the error's text in the
 /// message.
-#[derive(Debug)]
 pub struct MetalRenderer {
-    _private: (),
+    stages: Stages,
+    kernels: Kernels,
+    /// The id the next raster gets; ids are never reused.
+    next_id: u32,
+    /// Each held raster's header index in the pool.
+    rasters: BTreeMap<RasterId, u32>,
+    /// The raster pool, as the model's stages read it.
+    pool: RasterPool,
+    /// The pool's Metal copy; `None` when the pool has changed since.
+    pool_buffers: Option<PoolBuffers>,
+    /// The target buffer and its surface, kept between renders of one
+    /// surface size.
+    target: Option<(SurfaceSize, Retained<Buffer>)>,
+}
+
+impl core::fmt::Debug for MetalRenderer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("MetalRenderer")
+            .field("stages", &self.stages)
+            .field("kernels", &self.kernels)
+            .field("rasters", &self.rasters.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl MetalRenderer {
@@ -30,33 +79,211 @@ impl MetalRenderer {
     /// design/006 gives ("Capacity, overflow and bands"). `None` when
     /// there is no default device.
     pub fn new() -> Option<Self> {
-        unimplemented!("s4-6")
+        unimplemented!("s4-9")
+    }
+
+    fn unknown(raster: RasterId) -> Error {
+        Error::UnknownRaster {
+            raster,
+            instance: None,
+        }
+    }
+
+    /// The pool's Metal copy, made again if the pool has changed.
+    fn pool_buffers(&mut self) -> &PoolBuffers {
+        let device = &self.kernels.device;
+        let pool = &self.pool;
+        self.pool_buffers.get_or_insert_with(|| {
+            let view = pool.view();
+            PoolBuffers {
+                entries: upload(device, view.entries),
+                row_starts: upload(device, view.row_starts),
+                headers: upload(device, view.headers),
+            }
+        })
+    }
+
+    /// The target buffer for a surface of `size`, made (zeroed) when the
+    /// size changes.
+    fn target_buffer(&mut self, size: SurfaceSize) -> Retained<Buffer> {
+        match &self.target {
+            Some((s, buffer)) if *s == size => buffer.clone(),
+            _ => {
+                let pixels = size.width as usize * size.height as usize;
+                let buffer = upload::<u32>(&self.kernels.device, &vec![0; pixels]);
+                self.target = Some((size, buffer.clone()));
+                buffer
+            }
+        }
+    }
+
+    /// Runs the stages on `frame` at tile size `tile` without checking
+    /// it: the model's place and sort, then segment and composite on the
+    /// GPU into the target buffer; copies the target buffer's pixels of
+    /// D_T into `target` and returns the counts buffer's error word.
+    ///
+    /// # Panics
+    ///
+    /// If the command buffer does not complete, or the keys exceed one
+    /// pass's capacity (bands are step s4-8's).
+    fn render_stages(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> u32 {
+        let size = frame.size;
+        let damage = Damage::of(&frame.damage, tile, size);
+        if damage.tiles.is_empty() {
+            return 0;
+        }
+        let rasters = &self.rasters;
+        let tables = place::frame_tables(frame, |id| rasters[&id]);
+        let view = self.pool.view();
+        let items = place::place_items(&tables, view.headers, &damage, tile, size);
+        let placed = place::place(&items, &tables, &view, &damage, tile, MAX_KEY_CAPACITY);
+        let total = placed.counts[COUNT_TOTAL as usize];
+        assert!(
+            total <= MAX_KEY_CAPACITY,
+            "{total} keys exceed one pass's capacity; bands are not built yet"
+        );
+        let sorted = sort::sort_keys(&placed.keys);
+
+        let target_buffer = self.target_buffer(size);
+        self.pool_buffers();
+        let pool = self.pool_buffers.as_ref().expect("the pool's buffers");
+        let k = &self.kernels;
+        let device = &k.device;
+        let keys = upload(device, &sorted);
+        let counts = upload(device, &placed.counts);
+        let box_tiles = (damage.width() * damage.height()) as usize;
+        let ranges = upload(device, &vec![0u64; box_tiles]);
+        let n = sorted.len() as u32;
+        let seg_params = upload(device, &segment_params(n, &damage));
+        let comp_params = upload(
+            device,
+            &composite_params(tile, size, tables.background, n, &damage),
+        );
+        let records = upload(device, &placed.records);
+        let instances = upload(device, &tables.instances);
+        let groups = upload(device, &tables.groups);
+        let damaged = upload(device, &damage.tiles);
+
+        let command_buffer = k.command_buffer();
+        k.encode_segment(
+            &command_buffer,
+            &keys,
+            &counts,
+            &seg_params,
+            &ranges,
+            box_tiles,
+        );
+        k.encode_composite(
+            &command_buffer,
+            &CompositeBindings {
+                keys: &keys,
+                ranges: &ranges,
+                records: &records,
+                entries: &pool.entries,
+                headers: &pool.headers,
+                instances: &instances,
+                groups: &groups,
+                damaged: &damaged,
+                params: &comp_params,
+                counts: &counts,
+                target: &target_buffer,
+            },
+            tile,
+            damage.tiles.len(),
+        );
+        if let Err(e) = commit_and_wait(&command_buffer) {
+            panic!("internal error: the render's command buffer did not complete: {e}");
+        }
+
+        // SAFETY: both buffers have shared storage and the command buffer
+        // that wrote them has completed.
+        let (counts, pixels) = unsafe { (read_shared(&counts), read_shared(&target_buffer)) };
+        let error = u32::from_le_bytes(
+            counts[4 * COUNT_ERROR as usize..4 * COUNT_ERROR as usize + 4]
+                .try_into()
+                .expect("four bytes"),
+        );
+        let t = tile.pixels();
+        let w = size.width;
+        let bytes = target.as_bytes_mut();
+        for &word in &damage.tiles {
+            let tx = TILE.field("tx").get(word.into()) as u32;
+            let ty = TILE.field("ty").get(word.into()) as u32;
+            for y in ty * t..((ty + 1) * t).min(size.height) {
+                let x0 = tx * t;
+                let x1 = ((tx + 1) * t).min(w);
+                let (a, b) = (4 * (y * w + x0) as usize, 4 * (y * w + x1) as usize);
+                bytes[a..b].copy_from_slice(&pixels[a..b]);
+            }
+        }
+        error
     }
 }
 
 impl Renderer for MetalRenderer {
     /// `"metal"`.
     fn name(&self) -> &str {
-        unimplemented!("s4-6")
+        "metal"
     }
 
     /// Validates the fill as `validate_prepared_fill` does, then runs the
     /// rasterize stage (on the model when it is not selected, see
     /// [`testing::Stages`]) and places the raster's entry list, row table
     /// and header in the Metal raster pool.
-    fn rasterize(&mut self, _fill: &PreparedFill) -> Result<RasterId, Error> {
-        unimplemented!("s4-6")
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        validate_prepared_fill(fill)?;
+        let segments = rasterize::segments_of(fill);
+        let (buffers, _) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
+        let id = RasterId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("raster ids exhausted: ids are never reused");
+        let header = self.pool.add(buffers);
+        self.rasters.insert(id, header);
+        self.pool_buffers = None;
+        Ok(id)
     }
 
     /// Releases a held raster; its id becomes unknown.
-    fn release(&mut self, _raster: RasterId) -> Result<(), Error> {
-        unimplemented!("s4-6")
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        let header = self.rasters.remove(&raster).ok_or(Self::unknown(raster))?;
+        self.pool.remove(header);
+        self.pool_buffers = None;
+        Ok(())
     }
 
     /// The raster value read back from the raster's entry list in the
     /// Metal raster pool.
-    fn raster_value(&mut self, _raster: RasterId) -> Result<RasterValue, Error> {
-        unimplemented!("s4-6")
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        let index = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let pool = self.pool_buffers();
+        let header = size_of::<RasterHeader>();
+        // SAFETY (each read): the pool's buffers have shared storage and no
+        // GPU work writes them, since the kernels only read the pool.
+        let h: RasterHeader = values_of(&unsafe {
+            read_shared_range(&pool.headers, index as usize * header, header)
+        })[0];
+        let starts: Vec<u32> = values_of(&unsafe {
+            read_shared_range(
+                &pool.row_starts,
+                4 * h.row_base as usize,
+                4 * (h.rows as usize + 1),
+            )
+        });
+        let n = starts[h.rows as usize] as usize;
+        let entry = size_of::<Entry>();
+        let entries: Vec<Entry> = values_of(&unsafe {
+            read_shared_range(&pool.entries, h.entry_base as usize * entry, n * entry)
+        });
+        let mut value = RasterValue::new();
+        for r in 0..h.rows as usize {
+            let j = h.j0 + r as i32;
+            for e in &entries[starts[r] as usize..starts[r + 1] as usize] {
+                value.add(e.i, j, e.cover.into(), e.area.into());
+            }
+        }
+        Ok(value)
     }
 
     /// Validates as `validate_render` does, then runs place, sort,
@@ -69,13 +296,11 @@ impl Renderer for MetalRenderer {
     ///
     /// On an internal error: a command buffer that does not complete, or
     /// a set error word.
-    fn render(
-        &mut self,
-        _frame: &Frame,
-        _tile: TileSize,
-        _target: &mut Target,
-    ) -> Result<(), Error> {
-        unimplemented!("s4-6")
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        let error = self.render_stages(frame, tile, target);
+        assert_eq!(error, 0, "internal error: composite set the error word");
+        Ok(())
     }
 }
 
@@ -90,13 +315,19 @@ impl Renderer for MetalRenderer {
 /// stage (in [`crate::model`]) and returns what it returns, so a test
 /// compares the two directly.
 pub mod testing {
-    use spinext_core::layout::{PlaceItem, Segment, TileRange};
+    use std::collections::BTreeMap;
+
+    use spinext_core::layout::{COUNT_TOTAL, PlaceItem, Segment, TileRange};
     use spinext_core::{Frame, Target, TileSize};
 
     use super::MetalRenderer;
+    use crate::kernels::{
+        CompositeBindings, Kernels, composite_params, segment_params, upload, values_of,
+    };
+    use crate::metal::{MTLCreateSystemDefaultDevice, commit_and_wait, read_shared};
     use crate::model::composite::CompositeInputs;
     use crate::model::place::{Damage, FrameTables, Placed};
-    use crate::model::pool::PoolView;
+    use crate::model::pool::{PoolView, RasterPool};
     use crate::model::rasterize::RasterBuffers;
 
     /// Which stages run on the GPU: a suffix of the pipeline (design/006,
@@ -157,8 +388,28 @@ pub mod testing {
     impl MetalRenderer {
         /// [`MetalRenderer::new`] with only `stages` on the GPU. `None`
         /// when there is no default device.
-        pub fn with_stages(_stages: Stages) -> Option<Self> {
-            unimplemented!("s4-6")
+        ///
+        /// # Panics
+        ///
+        /// For a selection whose stages are not built yet: `Sort` (step
+        /// s4-7), `Place` (s4-8) and `All` (s4-9).
+        pub fn with_stages(stages: Stages) -> Option<Self> {
+            match stages {
+                Stages::Composite => {}
+                Stages::Sort => unimplemented!("s4-7"),
+                Stages::Place => unimplemented!("s4-8"),
+                Stages::All => unimplemented!("s4-9"),
+            }
+            let device = MTLCreateSystemDefaultDevice()?;
+            Some(Self {
+                stages,
+                kernels: Kernels::new(device),
+                next_id: 0,
+                rasters: BTreeMap::new(),
+                pool: RasterPool::default(),
+                pool_buffers: None,
+                target: None,
+            })
         }
 
         /// Forces the key capacity: the next pass holds `capacity.start`
@@ -174,6 +425,12 @@ pub mod testing {
             unimplemented!("s4-8")
         }
 
+        /// The static threadgroup memory of the segment and composite
+        /// kernels, in bytes.
+        pub fn threadgroup_memory(&self) -> [usize; 2] {
+            self.kernels.threadgroup_memory()
+        }
+
         /// Renders as `render` does but without `validate_render`, for
         /// frames built past validation (a chain of groups deeper than R7
         /// allows), and without panicking on the error word: returns the
@@ -184,11 +441,11 @@ pub mod testing {
         /// the target buffer. Every raster the frame names must be held.
         pub fn render_unchecked(
             &mut self,
-            _frame: &Frame,
-            _tile: TileSize,
-            _target: &mut Target,
+            frame: &Frame,
+            tile: TileSize,
+            target: &mut Target,
         ) -> u32 {
-            unimplemented!("s4-6")
+            self.render_stages(frame, tile, target)
         }
 
         /// The rasterize stage alone on the GPU: count, scan and emit the
@@ -229,11 +486,32 @@ pub mod testing {
         /// pass).
         pub fn run_segment(
             &mut self,
-            _sorted: &[u64],
-            _damage: &Damage,
-            _total: u32,
+            sorted: &[u64],
+            damage: &Damage,
+            total: u32,
         ) -> Vec<TileRange> {
-            unimplemented!("s4-6")
+            let tiles = (damage.width() * damage.height()) as usize;
+            if tiles == 0 {
+                return Vec::new();
+            }
+            let k = &self.kernels;
+            let device = &k.device;
+            let keys = upload(device, sorted);
+            let mut counts = [0u32; 2];
+            counts[COUNT_TOTAL as usize] = total;
+            let counts = upload(device, &counts);
+            let params = upload(device, &segment_params(sorted.len() as u32, damage));
+            let ranges = upload(device, &vec![u64::MAX; tiles]);
+            let command_buffer = k.command_buffer();
+            k.encode_segment(&command_buffer, &keys, &counts, &params, &ranges, tiles);
+            if let Err(e) = commit_and_wait(&command_buffer) {
+                panic!("internal error: segment's command buffer did not complete: {e}");
+            }
+            // SAFETY: shared storage, and its command buffer has completed.
+            let bytes = unsafe { read_shared(&ranges) };
+            let mut ranges: Vec<TileRange> = values_of(&bytes);
+            ranges.truncate(tiles);
+            ranges
         }
 
         /// The composite kernel alone on the GPU, as the model's
@@ -245,11 +523,64 @@ pub mod testing {
         /// count buffer's total exceeds the sorted keys given.
         pub fn run_composite(
             &mut self,
-            _inputs: &CompositeInputs<'_>,
-            _target: &mut [u32],
-            _counts: &mut [u32],
+            inputs: &CompositeInputs<'_>,
+            target: &mut [u32],
+            counts: &mut [u32],
         ) {
-            unimplemented!("s4-6")
+            let damage = inputs.damage;
+            if damage.tiles.is_empty() {
+                return;
+            }
+            let k = &self.kernels;
+            let device = &k.device;
+            let keys = upload(device, inputs.sorted_keys);
+            let ranges = upload(device, inputs.tile_ranges);
+            let records = upload(device, inputs.records);
+            let entries = upload(device, inputs.pool.entries);
+            let headers = upload(device, inputs.pool.headers);
+            let instances = upload(device, inputs.instances);
+            let groups = upload(device, inputs.groups);
+            let damaged = upload(device, &damage.tiles);
+            let params = upload(
+                device,
+                &composite_params(
+                    inputs.tile,
+                    inputs.size,
+                    inputs.background,
+                    inputs.sorted_keys.len() as u32,
+                    damage,
+                ),
+            );
+            let counts_buffer = upload(device, counts);
+            let target_buffer = upload(device, target);
+            let command_buffer = k.command_buffer();
+            k.encode_composite(
+                &command_buffer,
+                &CompositeBindings {
+                    keys: &keys,
+                    ranges: &ranges,
+                    records: &records,
+                    entries: &entries,
+                    headers: &headers,
+                    instances: &instances,
+                    groups: &groups,
+                    damaged: &damaged,
+                    params: &params,
+                    counts: &counts_buffer,
+                    target: &target_buffer,
+                },
+                inputs.tile,
+                damage.tiles.len(),
+            );
+            if let Err(e) = commit_and_wait(&command_buffer) {
+                panic!("internal error: composite's command buffer did not complete: {e}");
+            }
+            // SAFETY: shared storage, and their command buffer has completed.
+            let (c, t) = unsafe { (read_shared(&counts_buffer), read_shared(&target_buffer)) };
+            let c: Vec<u32> = values_of(&c);
+            let t: Vec<u32> = values_of(&t);
+            counts.copy_from_slice(&c[..counts.len()]);
+            target.copy_from_slice(&t[..target.len()]);
         }
     }
 }

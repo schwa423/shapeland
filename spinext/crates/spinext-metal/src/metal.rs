@@ -215,3 +215,33 @@ pub fn completion(status: MTLCommandBufferStatus, error: Option<&str>) -> Result
         other => Err(format!("command buffer status {} after waiting", other.0)),
     }
 }
+
+/// A copy of `len` bytes of a buffer of shared storage, from byte
+/// `offset`.
+///
+/// # Safety
+///
+/// As for [`read_shared`].
+///
+/// # Panics
+///
+/// If the range extends past the buffer.
+pub unsafe fn read_shared_range(buffer: &Buffer, offset: usize, len: usize) -> Vec<u8> {
+    let end = offset.checked_add(len).expect("a range within usize");
+    assert!(
+        end <= buffer.length(),
+        "bytes {offset}..{end} of a buffer of {}",
+        buffer.length()
+    );
+    let mut bytes = vec![0u8; len];
+    if len == 0 {
+        return bytes;
+    }
+    let contents = buffer.contents().as_ptr().cast::<u8>().cast_const();
+    // SAFETY: `offset..end` lies within the buffer's bytes at `contents`
+    // (checked above), readable by the CPU and written by no pending GPU
+    // work (the caller's contract); `bytes` is a distinct allocation of
+    // `len` bytes.
+    unsafe { core::ptr::copy_nonoverlapping(contents.add(offset), bytes.as_mut_ptr(), len) };
+    bytes
+}

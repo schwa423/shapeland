@@ -1,0 +1,340 @@
+// The segment and composite kernels (design/006, "Stage 1"). This source
+// follows the header that `spinext_metal::msl::header()` generates from
+// `spinext_core::layout`; every layout number below comes from it.
+//
+// Neither kernel uses threadgroup memory, waits on another threadgroup or
+// reads another threadgroup's writes. Every loop's bound is fixed before
+// the loop starts.
+
+// ------------------------------------------------------------- segment
+
+// The segment kernel's parameters, words of its parameter buffer.
+struct SegmentParams {
+    // The sorted keys given: min(total, capacity).
+    uint keys;
+    // D_T's box: its top-left tile and its size in tiles.
+    uint tx0;
+    uint ty0;
+    uint width;
+    uint height;
+};
+
+// The sorted bits of a key that name its tile: (ty, tx).
+static inline ulong key_tile(ulong key) {
+    return key >> KEY_TX_SHIFT;
+}
+
+// The first of `n` sorted keys whose tile is at or after `tile`. At most
+// 33 halvings: n is below 2^32.
+static inline uint lower_bound(device const ulong* keys, uint n, ulong tile) {
+    uint lo = 0;
+    uint hi = n;
+    for (uint step = 0; step < 33u && lo < hi; ++step) {
+        uint mid = lo + (hi - lo) / 2u;
+        if (key_tile(keys[mid]) < tile) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// One thread per tile of D_T's box, row-major: the run of sorted keys with
+// that tile, found by two binary searches, or (0, 0) for a tile with no
+// keys and for every tile when the count buffer's total exceeds the keys
+// given (an overflowed pass).
+kernel void segment(device const ulong* keys [[buffer(0)]],
+                    device const uint* counts [[buffer(1)]],
+                    constant SegmentParams& p [[buffer(2)]],
+                    device TileRange* ranges [[buffer(3)]],
+                    uint gid [[thread_position_in_grid]]) {
+    uint tiles = p.width * p.height;
+    if (gid >= tiles) {
+        return;
+    }
+    TileRange range;
+    range.start = 0u;
+    range.end = 0u;
+    if (counts[COUNT_TOTAL] <= p.keys) {
+        ulong tx = ulong(p.tx0 + gid % p.width);
+        ulong ty = ulong(p.ty0 + gid / p.width);
+        ulong tile = key_tile((ty << KEY_TY_SHIFT) | (tx << KEY_TX_SHIFT));
+        uint start = lower_bound(keys, p.keys, tile);
+        uint end = lower_bound(keys, p.keys, tile + 1ul);
+        if (start < end) {
+            range.start = start;
+            range.end = end;
+        }
+    }
+    ranges[gid] = range;
+}
+
+// ----------------------------------------------------------- composite
+
+// R4: the integer nearest v / 255, for v ≤ 65025, per channel.
+static inline uint4 div255(uint4 v) {
+    return (v + 128u + ((v + 128u) >> 8)) >> 8;
+}
+
+static inline uint div255(uint v) {
+    return (v + 128u + ((v + 128u) >> 8)) >> 8;
+}
+
+// R32, R33: the coverage of accumulated value `v` under fill rule `rule`.
+static inline uint coverage(long v, uint rule) {
+    ulong a = ulong(v < 0 ? -v : v);
+    if (rule == RULE_EVEN_ODD) {
+        a = a % 4096ul;
+        if (a > 2048ul) {
+            a = 4096ul - a;
+        }
+    } else {
+        a = min(a, 2048ul);
+    }
+    return uint((255ul * a + 1024ul) / 2048ul);
+}
+
+// The element type of a stack level, with the operations R38 to R40
+// apply to it: four premultiplied bytes r, g, b, a, as SPEC requires.
+// OQ-28 would change this type and these five functions, not the kernel.
+typedef uchar4 level_t;
+
+// A colour given as an RGBA8 word: its bytes in memory r, g, b, a.
+static inline level_t level_from_rgba8(uint word) {
+    return as_type<uchar4>(word);
+}
+
+// R38: the source colour of an instance with coverage `cov`, opacity `o`
+// and colour `color` (RGBA8).
+static inline level_t level_source(uint cov, uint o, uint color) {
+    uint s = div255(cov * o);
+    return level_t(div255(uint4(level_from_rgba8(color)) * s));
+}
+
+// R39: `src` composited onto `dst`.
+static inline level_t level_over(level_t src, level_t dst) {
+    uint inv = 255u - uint(src.a);
+    return level_t(uint4(src) + div255(uint4(dst) * inv));
+}
+
+// R40 step 4: `t` scaled by the factor `f`.
+static inline level_t level_scale(level_t t, uint f) {
+    return level_t(div255(uint4(t) * f));
+}
+
+// The level stored as an RGBA8 word.
+static inline uint level_to_rgba8(level_t l) {
+    return as_type<uint>(l);
+}
+
+// The composite kernel's parameters, words of its parameter buffer.
+struct CompositeParams {
+    // The tile size T.
+    uint tile;
+    // The surface: the target buffer is width × height RGBA8 words.
+    uint width;
+    uint height;
+    // The background colour, RGBA8.
+    uint background;
+    // The sorted keys given: min(total, capacity).
+    uint keys;
+    // D_T's box: its top-left tile and its width in tiles.
+    uint tx0;
+    uint ty0;
+    uint box_width;
+};
+
+// The coverage, under `rule`, of raster column `i` in row `r` of the tile
+// whose record starts at word `rec` (R31): V = 64·(carry + the covers of
+// the row's entries in the tile at or left of `i`) − area(i), read from
+// the entries' running sums. At most T entries are walked.
+static inline uint record_coverage(device const uint* records,
+                                   uint rec,
+                                   uint r,
+                                   device const Entry* entries,
+                                   uint rule,
+                                   long i,
+                                   uint t) {
+    uint row = rec + RECORD_HEAD_WORDS + RECORD_ROW_WORDS * r;
+    uint first = records[row];
+    uint n = min(records[row + 1u], t);
+    long left = long(int(records[row + 2u]));
+    uint e = 0u;
+    for (; e < n; ++e) {
+        Entry entry = entries[first + e];
+        if (long(entry.i) >= i) {
+            break;
+        }
+        left = long(entry.prefix);
+    }
+    long v = long(64) * left;
+    if (e < n) {
+        Entry entry = entries[first + e];
+        if (long(entry.i) == i) {
+            v = long(64) * long(entry.prefix) - long(entry.area);
+        }
+    }
+    return coverage(v, rule);
+}
+
+// Sets the counts buffer's error word: a push beyond MAX_LEVELS levels or a
+// clip key deeper than the stack.
+static inline void set_error(device atomic_uint* counts) {
+    atomic_store_explicit(&counts[COUNT_ERROR], 1u, memory_order_relaxed);
+}
+
+// The ancestor at depth `d` of group `g` (whose depth is at least `d`), or
+// `g` itself at its own depth. At most MAX_LEVELS steps.
+static inline uint ancestor_at(device const GroupRow* groups, uint g, uint d) {
+    for (uint s = 0u; s < MAX_LEVELS && groups[g].depth > d; ++s) {
+        g = groups[g].parent;
+    }
+    return g;
+}
+
+// One threadgroup per damaged tile, one thread per pixel: R40 over the
+// tile's sorted keys on the pixel's own stack of at most MAX_LEVELS
+// levels. The open groups are the chain of the innermost one, `cur`, the
+// same at every pixel; each pixel keeps, per open group's depth, its
+// factor f_g, which says whether it pushed (below 255) or passed the
+// group through. A clip key remembers its group and record for its
+// group's depth; opening a clipped group takes c_g from that record if it
+// is the group's, and 0 otherwise. Writes the pixel's value into the
+// target, or, on a push beyond MAX_LEVELS levels, sets the error word and
+// writes nothing. Writes nothing when the count buffer's total exceeds
+// the keys given (an overflowed pass).
+kernel void composite(device const ulong* keys [[buffer(0)]],
+                      device const TileRange* ranges [[buffer(1)]],
+                      device const uint* records [[buffer(2)]],
+                      device const Entry* entries [[buffer(3)]],
+                      device const RasterHeader* headers [[buffer(4)]],
+                      device const InstanceRow* instances [[buffer(5)]],
+                      device const GroupRow* groups [[buffer(6)]],
+                      device const uint* damaged [[buffer(7)]],
+                      constant CompositeParams& p [[buffer(8)]],
+                      device atomic_uint* counts [[buffer(9)]],
+                      device uint* target [[buffer(10)]],
+                      uint tile_index [[threadgroup_position_in_grid]],
+                      uint pixel [[thread_position_in_threadgroup]]) {
+    if (atomic_load_explicit(&counts[COUNT_TOTAL], memory_order_relaxed) > p.keys) {
+        return;
+    }
+    uint t = p.tile;
+    uint word = damaged[tile_index];
+    uint tx = (word >> TILE_TX_SHIFT) & TILE_TX_MASK;
+    uint ty = (word >> TILE_TY_SHIFT) & TILE_TY_MASK;
+    uint r = pixel / t;
+    uint c = pixel % t;
+    int x = int(tx * t + c);
+    int y = int(ty * t + r);
+    if (uint(x) >= p.width || uint(y) >= p.height) {
+        return;
+    }
+    TileRange range = ranges[(ty - p.ty0) * p.box_width + (tx - p.tx0)];
+    uint end = min(range.end, p.keys);
+    uint words = RECORD_HEAD_WORDS + RECORD_ROW_WORDS * t;
+
+    level_t levels[MAX_LEVELS];
+    uint len = 1u;
+    levels[0] = level_from_rgba8(p.background);
+    // Per depth: the factor of the open group at that depth, and the group
+    // and record of the last clip key seen for that depth (group 0, the
+    // root, which has no clip key, when none).
+    uchar factors[MAX_LEVELS];
+    uint clip_group[MAX_LEVELS];
+    uint clip_record[MAX_LEVELS];
+    for (uint d = 0u; d < MAX_LEVELS; ++d) {
+        clip_group[d] = 0u;
+    }
+    // The innermost open group; 0 when none is open.
+    uint cur = 0u;
+
+    for (uint k = range.start; k < end; ++k) {
+        ulong key = keys[k];
+        uint rec = uint((key >> KEY_RECORD_SHIFT) & KEY_RECORD_MASK) * words;
+        uint index = (records[rec] >> WHO_INDEX_SHIFT) & WHO_INDEX_MASK;
+        if (uint((key >> KEY_SLOT_SHIFT) & KEY_SLOT_MASK) == SLOT_CLIP) {
+            uint depth = groups[index].depth;
+            if (depth >= MAX_LEVELS) {
+                set_error(counts);
+                return;
+            }
+            clip_group[depth] = index;
+            clip_record[depth] = rec;
+            continue;
+        }
+        InstanceRow ins = instances[index];
+        uint g = ins.group;
+        uint dg = groups[g].depth;
+
+        // Step 2a: while the open groups are not a prefix of C_k, that is
+        // while `cur` is not g's ancestor at its own depth, close `cur`.
+        for (uint s = 0u; s < MAX_LEVELS && cur != ancestor_at(groups, g, groups[cur].depth); ++s) {
+            GroupRow row = groups[cur];
+            uint f = factors[row.depth - 1u];
+            if (f != 255u) {
+                len -= 1u;
+                levels[len - 1u] = level_over(level_scale(levels[len], f), levels[len - 1u]);
+            }
+            cur = row.parent;
+        }
+
+        // Step 2b: open the rest of C_k, outermost first.
+        for (uint s = 0u; s < MAX_LEVELS && groups[cur].depth < dg; ++s) {
+            uint d = groups[cur].depth + 1u;
+            if (d > MAX_LEVELS) {
+                set_error(counts);
+                return;
+            }
+            uint next = ancestor_at(groups, g, d);
+            GroupRow row = groups[next];
+            uint cg = 255u;
+            if (row.clip_header != NO_CLIP) {
+                if (d < MAX_LEVELS && clip_group[d] == next) {
+                    long i = long(x) - long(row.clip_dx);
+                    cg = record_coverage(records, clip_record[d], r, entries,
+                                         headers[row.clip_header].rule, i, t);
+                } else {
+                    // No clip key here: the clip covers nothing in the tile.
+                    cg = 0u;
+                }
+            }
+            uint f = div255(cg * row.opacity);
+            if (f != 255u) {
+                if (len >= MAX_LEVELS) {
+                    set_error(counts);
+                    return;
+                }
+                levels[len] = level_t(0);
+                len += 1u;
+            }
+            factors[d - 1u] = uchar(f);
+            cur = next;
+        }
+
+        // Step 2c, R37 to R39.
+        if (y < ins.clip_y0 || y >= ins.clip_y1 || x < ins.clip_x0 || x >= ins.clip_x1) {
+            continue;
+        }
+        long i = long(x) - long(ins.dx);
+        uint cov = record_coverage(records, rec, r, entries, headers[ins.header].rule, i, t);
+        if (cov == 0u) {
+            continue;
+        }
+        level_t src = level_source(cov, ins.opacity, ins.color);
+        levels[len - 1u] = level_over(src, levels[len - 1u]);
+    }
+
+    // Step 3: close every open group, innermost first.
+    for (uint s = 0u; s < MAX_LEVELS && cur != 0u; ++s) {
+        GroupRow row = groups[cur];
+        uint f = factors[row.depth - 1u];
+        if (f != 255u) {
+            len -= 1u;
+            levels[len - 1u] = level_over(level_scale(levels[len], f), levels[len - 1u]);
+        }
+        cur = row.parent;
+    }
+    target[uint(y) * p.width + uint(x)] = level_to_rgba8(levels[0]);
+}
