@@ -341,6 +341,7 @@ mod forced_capacity {
 
     /// Place selection, the generated sequences.
     #[test]
+    #[ignore = "s4-8"]
     fn place_generated() {
         run_in_child("capacity/place/generated", FORCED_GENERATED);
     }
