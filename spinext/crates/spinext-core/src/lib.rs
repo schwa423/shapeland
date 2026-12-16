@@ -26,6 +26,7 @@ pub mod damage;
 pub mod error;
 mod float;
 pub mod frame;
+pub mod layout;
 pub mod limits;
 pub mod path;
 pub mod prepare;

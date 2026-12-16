@@ -1,0 +1,208 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Metal helpers: the device's limits, compiling a kernel source that
+//! starts with the generated header, shared buffers, one dispatch, and
+//! committing a command buffer and checking how it ended.
+
+use core::fmt;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::{
+    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLGPUFamily, MTLLibrary,
+    MTLResourceOptions, MTLSize,
+};
+
+pub use objc2_metal::MTLCreateSystemDefaultDevice;
+
+use crate::msl;
+
+/// A Metal device.
+pub type Device = ProtocolObject<dyn MTLDevice>;
+/// A Metal buffer.
+pub type Buffer = ProtocolObject<dyn MTLBuffer>;
+/// A Metal command buffer.
+pub type CommandBuffer = ProtocolObject<dyn MTLCommandBuffer>;
+/// A Metal library.
+pub type Library = ProtocolObject<dyn MTLLibrary>;
+/// A compute pipeline.
+pub type Pipeline = ProtocolObject<dyn MTLComputePipelineState>;
+
+/// What a device reports about itself that the kernels' sizes depend on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceReport {
+    /// The device's name.
+    pub name: String,
+    /// The longest buffer, in bytes.
+    pub max_buffer_length: usize,
+    /// The most threads per threadgroup along each axis.
+    pub max_threads_per_threadgroup: [usize; 3],
+    /// The most threadgroup memory per threadgroup, in bytes.
+    pub max_threadgroup_memory: usize,
+    /// The working set Metal recommends staying under, in bytes.
+    pub recommended_max_working_set: u64,
+    /// Whether the CPU and GPU share memory.
+    pub unified_memory: bool,
+    /// Whether the device supports Apple GPU family 7, 8 and 9 and Metal 3.
+    pub families: [(&'static str, bool); 4],
+}
+
+impl DeviceReport {
+    /// Asks `device` for its limits. Does no GPU work.
+    pub fn of(device: &Device) -> Self {
+        let threads = device.maxThreadsPerThreadgroup();
+        let family = |f: MTLGPUFamily| device.supportsFamily(f);
+        Self {
+            name: device.name().to_string(),
+            max_buffer_length: device.maxBufferLength(),
+            max_threads_per_threadgroup: [threads.width, threads.height, threads.depth],
+            max_threadgroup_memory: device.maxThreadgroupMemoryLength(),
+            recommended_max_working_set: device.recommendedMaxWorkingSetSize(),
+            unified_memory: device.hasUnifiedMemory(),
+            families: [
+                ("Apple7", family(MTLGPUFamily::Apple7)),
+                ("Apple8", family(MTLGPUFamily::Apple8)),
+                ("Apple9", family(MTLGPUFamily::Apple9)),
+                ("Metal3", family(MTLGPUFamily::Metal3)),
+            ],
+        }
+    }
+}
+
+impl fmt::Display for DeviceReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [w, h, d] = self.max_threads_per_threadgroup;
+        writeln!(f, "Metal device: {}", self.name)?;
+        writeln!(
+            f,
+            "  max buffer length: {} bytes ({:.2} GiB)",
+            self.max_buffer_length,
+            self.max_buffer_length as f64 / (1u64 << 30) as f64
+        )?;
+        writeln!(f, "  max threads per threadgroup: {w} x {h} x {d}")?;
+        writeln!(
+            f,
+            "  max threadgroup memory: {} bytes",
+            self.max_threadgroup_memory
+        )?;
+        writeln!(
+            f,
+            "  recommended max working set: {} bytes ({:.2} GiB)",
+            self.recommended_max_working_set,
+            self.recommended_max_working_set as f64 / (1u64 << 30) as f64
+        )?;
+        writeln!(f, "  unified memory: {}", self.unified_memory)?;
+        writeln!(
+            f,
+            "  per-thread stack: not reported by Metal (no device query exists)"
+        )?;
+        let families: Vec<String> = self
+            .families
+            .iter()
+            .map(|(name, yes)| format!("{name} {}", if *yes { "yes" } else { "no" }))
+            .collect();
+        write!(f, "  families: {}", families.join(", "))
+    }
+}
+
+/// Compiles `body` after the generated header ([`msl::kernel_source`]).
+pub fn compile(device: &Device, body: &str) -> Result<Retained<Library>, String> {
+    let source = msl::kernel_source(body);
+    device
+        .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
+        .map_err(|e| e.localizedDescription().to_string())
+}
+
+/// The compute pipeline of the function `name` in `library`.
+pub fn pipeline(
+    device: &Device,
+    library: &Library,
+    name: &str,
+) -> Result<Retained<Pipeline>, String> {
+    let function = library
+        .newFunctionWithName(&NSString::from_str(name))
+        .ok_or_else(|| format!("no function {name}"))?;
+    device
+        .newComputePipelineStateWithFunction_error(&function)
+        .map_err(|e| e.localizedDescription().to_string())
+}
+
+/// A buffer of shared storage holding a copy of `bytes`, which must not
+/// be empty.
+///
+/// # Panics
+///
+/// If `bytes` is empty or the buffer cannot be allocated.
+pub fn shared_buffer(device: &Device, bytes: &[u8]) -> Retained<Buffer> {
+    assert!(!bytes.is_empty(), "a Metal buffer of no bytes");
+    let buffer = device
+        .newBufferWithLength_options(bytes.len(), MTLResourceOptions::StorageModeShared)
+        .expect("a shared buffer");
+    let contents = buffer.contents().as_ptr().cast::<u8>();
+    // SAFETY: the buffer was just made with shared storage, so `contents`
+    // points to `bytes.len()` bytes the CPU may write, that no GPU work uses
+    // yet and that no Rust reference covers.
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), contents, bytes.len()) };
+    buffer
+}
+
+/// A copy of a buffer of shared storage.
+///
+/// # Safety
+///
+/// `buffer` has shared storage, and no GPU work that writes it is
+/// pending: every command buffer that uses it has completed.
+pub unsafe fn read_shared(buffer: &Buffer) -> Vec<u8> {
+    let len = buffer.length();
+    let mut bytes = vec![0u8; len];
+    let contents = buffer.contents().as_ptr().cast::<u8>().cast_const();
+    // SAFETY: the buffer holds `len` bytes at `contents`, readable by the
+    // CPU and written by no pending GPU work (the caller's contract), and
+    // `bytes` is a distinct allocation of that length.
+    unsafe { core::ptr::copy_nonoverlapping(contents, bytes.as_mut_ptr(), len) };
+    bytes
+}
+
+/// Encodes one dispatch of `groups` threadgroups of `threads` threads
+/// each, with `buffers` bound at indices 0, 1, ... in order.
+pub fn dispatch(
+    command_buffer: &CommandBuffer,
+    pipeline: &Pipeline,
+    buffers: &[&Buffer],
+    groups: usize,
+    threads: usize,
+) {
+    let encoder = command_buffer
+        .computeCommandEncoder()
+        .expect("a compute command encoder");
+    encoder.setComputePipelineState(pipeline);
+    for (index, buffer) in buffers.iter().enumerate() {
+        // SAFETY: the buffer is a live Metal buffer; the kernel's accesses
+        // are the kernel's contract, checked by shader validation in tests.
+        unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), 0, index) };
+    }
+    let size = |n| MTLSize {
+        width: n,
+        height: 1,
+        depth: 1,
+    };
+    encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(threads));
+    encoder.endEncoding();
+}
+
+/// Commits `command_buffer`, waits for it, and returns the error's text
+/// if it did not complete.
+pub fn commit_and_wait(command_buffer: &CommandBuffer) -> Result<(), String> {
+    command_buffer.commit();
+    command_buffer.waitUntilCompleted();
+    match command_buffer.status() {
+        MTLCommandBufferStatus::Completed => Ok(()),
+        MTLCommandBufferStatus::Error => Err(command_buffer.error().map_or_else(
+            || "command buffer error with no NSError".to_owned(),
+            |e| e.localizedDescription().to_string(),
+        )),
+        other => Err(format!("command buffer status {} after waiting", other.0)),
+    }
+}
