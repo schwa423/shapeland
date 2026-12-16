@@ -11,6 +11,7 @@
 //! raster values must equal `cpu`'s. Its stage outputs are read through
 //! the accessors of [`testing`].
 
+pub mod band;
 pub mod composite;
 pub mod place;
 pub mod pool;
@@ -20,13 +21,14 @@ pub mod sort;
 use std::collections::BTreeMap;
 
 use spinext_core::layout::{
-    COUNT_ERROR, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, TILE, TileRange,
+    COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, TILE, TileRange,
 };
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
     validate_prepared_fill, validate_render,
 };
 
+use self::band::Band;
 use self::composite::{CompositeInputs, Rgba8};
 use self::place::{Damage, FrameTables, Placed};
 use self::pool::RasterPool;
@@ -73,6 +75,9 @@ pub struct ModelRenderer {
     /// The target buffer, W × H `RGBA8` words, kept between renders of
     /// one surface size.
     target: Vec<u32>,
+    /// A forced key capacity of one pass, in place of
+    /// [`MAX_KEY_CAPACITY`].
+    forced_capacity: Option<u32>,
 }
 
 impl ModelRenderer {
@@ -92,21 +97,58 @@ impl ModelRenderer {
 
     /// Runs place, sort, segment and composite on `frame` at tile size
     /// `tile`, writing the target buffer, without checking the frame.
-    /// Every raster the frame names must be held. Returns the stages'
-    /// buffers; composite's error word is in their counts.
+    /// Every raster the frame names must be held.
+    ///
+    /// One pass at the capacity ([`MAX_KEY_CAPACITY`] unless forced
+    /// through [`testing`]) draws the frame when its keys fit. Otherwise
+    /// that pass drew nothing, and the damage is drawn in bands chosen by
+    /// [`band::bands`] from its per-row counts. Returns the buffers of the
+    /// last pass; after bands, their error word is set if any band's was.
     pub fn run_stages(&mut self, frame: &Frame, tile: TileSize) -> RenderBuffers {
-        let size = frame.size;
         let rasters = &self.rasters;
         let tables = place::frame_tables(frame, |id| rasters[&id].header);
-        let damage = Damage::of(&frame.damage, tile, size);
+        let damage = Damage::of(&frame.damage, tile, frame.size);
+        let capacity = self.capacity();
+        let first = self.run_pass(frame, &tables, damage.clone(), tile, capacity);
+        let total = first.placed.counts[COUNT_TOTAL as usize];
+        if total <= capacity {
+            return first;
+        }
+        let rows = first.placed.counts[COUNT_ROWS as usize..].to_vec();
+        let mut last = first;
+        let mut error = 0;
+        band::bands(Band::of(&damage), &rows, capacity, |b| {
+            let buffers = self.run_pass(frame, &tables, damage.band(b), tile, capacity);
+            error |= buffers.placed.counts[COUNT_ERROR as usize];
+            let total = buffers.placed.counts[COUNT_TOTAL as usize];
+            last = buffers;
+            total
+        });
+        last.placed.counts[COUNT_ERROR as usize] |= error;
+        last
+    }
+
+    /// The key capacity of one pass.
+    fn capacity(&self) -> u32 {
+        self.forced_capacity.unwrap_or(MAX_KEY_CAPACITY)
+    }
+
+    /// One pass of place, sort, segment and composite over `damage` at
+    /// `capacity`: when its keys exceed the capacity, segment and
+    /// composite write nothing.
+    fn run_pass(
+        &mut self,
+        frame: &Frame,
+        tables: &FrameTables,
+        damage: Damage,
+        tile: TileSize,
+        capacity: u32,
+    ) -> RenderBuffers {
+        let size = frame.size;
         let pool = self.pool.view();
-        let items = place::place_items(&tables, pool.headers, &damage, tile, size);
-        let mut placed = place::place(&items, &tables, &pool, &damage, tile, MAX_KEY_CAPACITY);
+        let items = place::place_items(tables, pool.headers, &damage, tile, size);
+        let mut placed = place::place(&items, tables, &pool, &damage, tile, capacity);
         let total = placed.counts[COUNT_TOTAL as usize];
-        assert!(
-            total <= MAX_KEY_CAPACITY,
-            "{total} keys exceed one pass's capacity; the model renders no bands"
-        );
         let sorted = sort::sort_keys(&placed.keys);
         let ranges = sort::segment(&sorted, &damage, total);
         let pixels = size.width as usize * size.height as usize;
@@ -130,7 +172,7 @@ impl ModelRenderer {
             &mut placed.counts,
         );
         RenderBuffers {
-            tables,
+            tables: tables.clone(),
             damage,
             items,
             placed,
@@ -195,7 +237,8 @@ impl Renderer for ModelRenderer {
     /// # Panics
     ///
     /// If composite sets the error word: an internal error, which no
-    /// valid frame causes (R7 bounds the stack).
+    /// valid frame causes (R7 bounds the stack); or, at a forced
+    /// capacity, if one tile has more keys than the capacity.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
         let buffers = self.run_stages(frame, tile);
@@ -206,7 +249,9 @@ impl Renderer for ModelRenderer {
         let t = tile.pixels();
         let w = frame.size.width;
         let bytes = target.as_bytes_mut();
-        for &word in &buffers.damage.tiles {
+        // The whole D_T: after bands, the last pass's damage is one band.
+        let damage = Damage::of(&frame.damage, tile, frame.size);
+        for &word in &damage.tiles {
             let tx = TILE.field("tx").get(word.into()) as u32;
             let ty = TILE.field("ty").get(word.into()) as u32;
             for y in ty * t..((ty + 1) * t).min(frame.size.height) {
@@ -236,6 +281,23 @@ pub mod testing {
     use super::ModelRenderer;
 
     impl ModelRenderer {
+        /// Forces the key capacity of one pass to `capacity` keys, in
+        /// place of `MAX_KEY_CAPACITY`, so that frames with more keys
+        /// render in bands. Every tile of every frame rendered must have
+        /// at most `capacity` keys. After a banded render, the render
+        /// accessors describe its last band's pass.
+        ///
+        /// # Panics
+        ///
+        /// If `capacity` is 0 or above `MAX_KEY_CAPACITY`.
+        pub fn force_capacity(&mut self, capacity: u32) {
+            assert!(
+                (1..=spinext_core::layout::MAX_KEY_CAPACITY).contains(&capacity),
+                "a forced capacity of {capacity} keys"
+            );
+            self.forced_capacity = Some(capacity);
+        }
+
         /// The raster's header: `entry_base` and `row_base` are its
         /// positions in the pool (a record's `first` minus `entry_base`
         /// indexes [`ModelRenderer::raster_entries`]), `j0` and `rows`
@@ -420,6 +482,64 @@ mod tests {
         frame.damage = vec![Rect::new(0, 0, 9, 7)];
         let buffers = m.run_stages(&frame, TileSize::T4);
         assert_ne!(buffers.placed.counts[COUNT_ERROR as usize], 0);
+    }
+
+    /// At a forced capacity of four keys, the most any tile has here, a
+    /// frame of three overlapping instances (one in a clipped group) on a
+    /// 24 × 28 surface, empty below row 18, renders in bands (heavy rows
+    /// split by columns, the empty rows grouped) and gives `cpu`'s bytes
+    /// at tile sizes 4 and 8.
+    ///
+    /// Mutation checked: dropping the last band in `band::bands`
+    /// (leaving its loop before passing a group of rows that reaches the
+    /// bottom) leaves the bottom tiles unwritten and fails this test.
+    #[test]
+    fn a_forced_capacity_renders_in_bands_as_cpu() {
+        let fills = [
+            rect(1, 1, 20, 15, FillRule::NonZero),
+            rect(3, 2, 23, 18, FillRule::EvenOdd),
+            rect(0, 4, 24, 12, FillRule::NonZero),
+        ];
+        let mut frame = Frame::new(SurfaceSize::new(24, 28), Color::new(9, 9, 9, 255));
+        frame.groups = vec![Group {
+            parent: 0,
+            opacity: 180,
+            clip: Some(GroupClip {
+                raster: RasterId(2),
+                dx: 0,
+                dy: 0,
+            }),
+        }];
+        frame.instances = vec![
+            instance(RasterId(0), 0, 0, 0),
+            instance(RasterId(1), 0, 0, 1),
+            instance(RasterId(0), 2, 3, 0),
+        ];
+        frame.damage = vec![Rect::new(0, 0, 24, 28)];
+        for tile in [TileSize::T4, TileSize::T8] {
+            let mut probe = ModelRenderer::new();
+            let mut m = ModelRenderer::new();
+            let mut cpu = CpuRenderer::new();
+            for f in &fills {
+                probe.rasterize(f).unwrap();
+                assert_eq!(m.rasterize(f).unwrap(), cpu.rasterize(f).unwrap());
+            }
+            let mut whole = Target::new(frame.size);
+            probe
+                .render(&frame, tile, &mut whole)
+                .expect("model render");
+            let total = probe.counts()[0];
+            assert!(total > 4, "T{}: only {total} keys", tile.pixels());
+            assert!(probe.tile_ranges().iter().all(|r| r.end - r.start <= 4));
+            m.force_capacity(4);
+            let mut got = Target::new(frame.size);
+            let mut want = Target::new(frame.size);
+            m.render(&frame, tile, &mut got)
+                .expect("model render in bands");
+            cpu.render(&frame, tile, &mut want).expect("cpu render");
+            assert!(got == want, "T{}: bands differ from cpu", tile.pixels());
+            assert!(m.counts()[0] <= 4, "the last pass was a band");
+        }
     }
 
     /// Key packing at the field limits: every field at its largest value

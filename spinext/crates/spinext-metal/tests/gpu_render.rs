@@ -143,7 +143,6 @@ mod stage {
     /// The place stage: keys, records and counts, at a capacity of the
     /// key count and at half of it.
     #[test]
-    #[ignore = "s4-8"]
     fn place() {
         run_in_child("stage/place", STAGE);
     }
@@ -326,7 +325,6 @@ selection!(
 selection!(
     place,
     "place",
-    #[ignore = "s4-8"]
     "The whole pipeline with place, sort, segment and composite on the GPU."
 );
 selection!(
@@ -343,21 +341,18 @@ mod forced_capacity {
 
     /// Place selection, the generated sequences.
     #[test]
-    #[ignore = "s4-8"]
     fn place_generated() {
         run_in_child("capacity/place/generated", FORCED_GENERATED);
     }
 
     /// Place selection, the multi-app scenes.
     #[test]
-    #[ignore = "s4-8"]
     fn place_multiapp() {
         run_in_child("capacity/place/multiapp", FORCED_MULTIAPP);
     }
 
     /// Place selection, the multi-app scenes with rounded windows.
     #[test]
-    #[ignore = "s4-8"]
     fn place_multiapp_rounded() {
         run_in_child("capacity/place/multiapp_rounded", FORCED_MULTIAPP);
     }
