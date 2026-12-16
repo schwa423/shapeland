@@ -68,7 +68,7 @@ fn parse(header: &str) -> (BTreeMap<String, TextStruct>, BTreeMap<String, (Strin
             match op {
                 "sizeof" => structs.get_mut(args).unwrap().size = Some(value),
                 "alignof" => structs.get_mut(args).unwrap().align = Some(value),
-                "offsetof" => {
+                "__builtin_offsetof" => {
                     let (name, field) = args.split_once(", ").expect("offsetof(T, f)");
                     let s = structs.get_mut(name).unwrap();
                     s.offsets.insert(field.to_owned(), value);

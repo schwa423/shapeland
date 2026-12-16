@@ -451,6 +451,7 @@ mod gpu {
                 word += 1;
             }
             let bytes = value.to_le_bytes();
+            input.resize(base, 0);
             input.extend_from_slice(&bytes[..p.bits as usize / 8]);
             body.push_str("    }\n");
         }

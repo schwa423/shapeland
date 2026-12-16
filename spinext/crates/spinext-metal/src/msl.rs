@@ -58,7 +58,7 @@ fn write_struct(out: &mut String, s: &StructLayout) {
     for f in s.fields {
         let _ = writeln!(
             out,
-            "static_assert(offsetof({name}, {field}) == {offset}, \"{name}.{field}: offset\");",
+            "static_assert(__builtin_offsetof({name}, {field}) == {offset}, \"{name}.{field}: offset\");",
             field = f.name,
             offset = f.offset
         );
