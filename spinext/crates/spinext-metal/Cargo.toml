@@ -50,6 +50,14 @@ objc2-metal = { version = "0.3", default-features = false, features = [
 # The reference the model is compared with, and the checks it must pass.
 spinext-cpu.workspace = true
 spinext-testkit.workspace = true
+# The timing example's other renderer.
+spinext-simd = { path = "../spinext-simd" }
 
 [lints]
 workspace = true
+
+# Named apart from spinext-cpu's `timing` example: two examples of one name
+# in a workspace write the same file under target/.
+[[example]]
+name = "metal-timing"
+path = "examples/timing.rs"

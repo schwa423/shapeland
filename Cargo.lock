@@ -2438,6 +2438,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "spinext-core",
  "spinext-cpu",
+ "spinext-simd",
  "spinext-sort",
  "spinext-testkit",
 ]

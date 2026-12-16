@@ -275,10 +275,15 @@ impl Renderer for ModelRenderer {
 /// tiles; its tiles are numbered row-major from its top-left tile, and it
 /// is empty when D_T is.
 pub mod testing {
-    use spinext_core::RasterId;
-    use spinext_core::layout::{Entry, PlaceItem, RasterHeader, TileRange};
+    use spinext_core::layout::{
+        Entry, MAX_LEVELS, NO_CLIP, PlaceItem, RasterHeader, SLOT_CLIP, TILE, TileRange, WHO,
+        record_words,
+    };
+    use spinext_core::{RasterId, SurfaceSize, TileSize};
 
     use super::ModelRenderer;
+    use super::composite::record_coverage;
+    use super::place::unpack_key;
 
     impl ModelRenderer {
         /// Forces the key capacity of one pass to `capacity` keys, in
@@ -383,6 +388,114 @@ pub mod testing {
         /// caller's target; its other pixels are unspecified.
         pub fn target(&self) -> &[u32] {
             &self.target
+        }
+
+        /// What stopping below opaque content (R41) could save in the
+        /// last render, at tile size `tile` on a surface of `size`: the
+        /// sum, over the damaged tiles, of the keys in the tile's sorted
+        /// run before its last *opaque root key*. An opaque root key is
+        /// an instance key whose instance has opacity 255 and an opaque
+        /// colour, whose clip rectangle holds every pixel of the tile on
+        /// the surface, whose coverage is 255 at each of those pixels,
+        /// and every group of whose chain has opacity 255 and a clip
+        /// coverage of 255 there (no clip, or its clip key's coverage),
+        /// so that no group pushes a level: the instance composites onto
+        /// the root level and hides everything beneath it. Counts only;
+        /// no renderer skips anything on that account (design/006, the
+        /// report's item 8, OQ-30). Call after a render that drew in
+        /// one pass.
+        pub fn keys_beneath_opaque(&self, tile: TileSize, size: SurfaceSize) -> u64 {
+            let last = &self.last;
+            let view = self.pool.view();
+            let t = tile.pixels() as usize;
+            let words = record_words(t as u32) as usize;
+            let mut cov = vec![0u8; t * t];
+            let mut beneath = 0u64;
+            for &word in &last.damage.tiles {
+                let tx = TILE.field("tx").get(word.into()) as u32;
+                let ty = TILE.field("ty").get(word.into()) as u32;
+                let range = last.ranges[last.damage.index(tx, ty)];
+                let keys = &last.sorted[range.start as usize..range.end as usize];
+                let (x0, y0) = (i64::from(tx) * t as i64, i64::from(ty) * t as i64);
+                // The tile's pixels on the surface: columns and rows from
+                // its top-left corner.
+                let cols = (i64::from(size.width) - x0).min(t as i64) as usize;
+                let rows = (i64::from(size.height) - y0).min(t as i64) as usize;
+                let full = |cov: &[u8]| {
+                    (0..rows).all(|r| cov[r * t..r * t + cols].iter().all(|&c| c == 255))
+                };
+                let mut clips: Vec<Option<(u32, usize)>> = vec![None; MAX_LEVELS as usize];
+                let mut below = 0usize;
+                for (i, &key) in keys.iter().enumerate() {
+                    let f = unpack_key(key);
+                    let rec = f.record as usize * words;
+                    let who = last.placed.records[rec];
+                    let index = WHO.field("index").get(who.into()) as u32;
+                    if f.slot == SLOT_CLIP {
+                        let depth = last.tables.groups[index as usize].depth as usize;
+                        if let Some(c) = clips.get_mut(depth) {
+                            *c = Some((index, rec));
+                        }
+                        continue;
+                    }
+                    let ins = &last.tables.instances[index as usize];
+                    if ins.opacity != 255 || ins.color >> 24 != 255 {
+                        continue;
+                    }
+                    if i64::from(ins.clip_x0) > x0
+                        || i64::from(ins.clip_y0) > y0
+                        || i64::from(ins.clip_x1) < x0 + cols as i64
+                        || i64::from(ins.clip_y1) < y0 + rows as i64
+                    {
+                        continue;
+                    }
+                    let h = &view.headers[ins.header as usize];
+                    let records = &last.placed.records;
+                    record_coverage(
+                        records,
+                        rec,
+                        view.entries,
+                        h.rule,
+                        x0 - i64::from(ins.dx),
+                        t,
+                        &mut cov,
+                    );
+                    if !full(&cov) {
+                        continue;
+                    }
+                    let mut root = true;
+                    let mut g = ins.group;
+                    while g != 0 && root {
+                        let row = &last.tables.groups[g as usize];
+                        root = row.opacity == 255;
+                        if root && row.clip_header != NO_CLIP {
+                            root = match clips.get(row.depth as usize).copied().flatten() {
+                                Some((cg, crec)) if cg == g => {
+                                    let ch = &view.headers[row.clip_header as usize];
+                                    let c0 = x0 - i64::from(row.clip_dx);
+                                    record_coverage(
+                                        records,
+                                        crec,
+                                        view.entries,
+                                        ch.rule,
+                                        c0,
+                                        t,
+                                        &mut cov,
+                                    );
+                                    full(&cov)
+                                }
+                                _ => false,
+                            };
+                        }
+                        g = row.parent;
+                    }
+                    if root {
+                        below = i;
+                    }
+                }
+                beneath += below as u64;
+            }
+            beneath
         }
     }
 }

@@ -119,7 +119,7 @@ pub struct CompositeInputs<'a> {
 /// `c0..c0 + T`: V = 64·(carry + the covers of the row's entries in the
 /// tile at or left of the pixel) − its area, read from each entry's
 /// `prefix` (R31).
-fn record_coverage(
+pub(crate) fn record_coverage(
     records: &[u32],
     rec: usize,
     entries: &[Entry],

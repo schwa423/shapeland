@@ -230,6 +230,8 @@ pub struct MetalRenderer {
     /// The target buffer and its surface, kept between renders of one
     /// surface size.
     target: Option<(SurfaceSize, Retained<Buffer>)>,
+    /// What [`testing`] records of each pass; `None` records nothing.
+    probe: Option<testing::Probe>,
 }
 
 impl core::fmt::Debug for MetalRenderer {
@@ -500,6 +502,7 @@ impl MetalRenderer {
                 .as_ref()
                 .expect("place on the GPU sorts on the GPU");
             let records = self.records.clone().expect("place's records");
+            self.mark(&command_buffer, 0, &[&counts, &s.a, &records]);
             k.encode_place(
                 &command_buffer,
                 &PlaceBindings {
@@ -532,6 +535,11 @@ impl MetalRenderer {
                 &seg_params,
                 &comp_params,
             );
+            self.mark(
+                &command_buffer,
+                1,
+                &[&counts, &s.a, &records, &seg_params, &comp_params],
+            );
             let keys = s.encode(&command_buffer, &counts, capacity);
             (counts, keys, records, seg_params, comp_params)
         } else {
@@ -539,6 +547,8 @@ impl MetalRenderer {
             let items = place::place_items(tables, view.headers, damage, tile, size);
             let placed = place::place(&items, tables, &view, damage, tile, capacity);
             let counts = upload(device, &placed.counts);
+            self.mark(&command_buffer, 0, &[&counts]);
+            self.mark(&command_buffer, 1, &[&counts]);
             let keys = match &self.sort {
                 Some(s) => {
                     s.load(&placed.keys);
@@ -559,6 +569,7 @@ impl MetalRenderer {
         let box_tiles = (damage.width() * damage.height()) as usize;
         let ranges = upload(device, &vec![0u64; box_tiles]);
         let damaged = upload(device, &damage.tiles);
+        self.mark(&command_buffer, 2, &[&keys, &counts]);
         k.encode_segment(
             &command_buffer,
             &keys,
@@ -567,6 +578,7 @@ impl MetalRenderer {
             &ranges,
             box_tiles,
         );
+        self.mark(&command_buffer, 3, &[&ranges]);
         k.encode_composite(
             &command_buffer,
             &CompositeBindings {
@@ -585,16 +597,30 @@ impl MetalRenderer {
             tile,
             damage.tiles.len(),
         );
+        self.mark(&command_buffer, 4, &[target_buffer, &counts]);
         if let Err(e) = commit_and_wait(&command_buffer) {
             panic!("internal error: the render's command buffer did not complete: {e}");
         }
         // SAFETY: shared storage, and its command buffer has completed.
         let words: Vec<u32> = values_of(&unsafe { read_shared(&counts) });
+        if let Some(probe) = &self.probe {
+            probe.record(&command_buffer, words[COUNT_TOTAL as usize]);
+        }
         let rows = COUNT_ROWS as usize;
         PassResult {
             total: words[COUNT_TOTAL as usize],
             rows: words[rows..rows + damage.height() as usize].to_vec(),
             error: words[COUNT_ERROR as usize],
+        }
+    }
+}
+
+impl MetalRenderer {
+    /// Encodes marker `index` of the probe's stage sampling, when it
+    /// samples stages; nothing otherwise (see [`testing::Probe`]).
+    fn mark(&self, command_buffer: &CommandBuffer, index: usize, buffers: &[&Buffer]) {
+        if let Some(probe) = &self.probe {
+            probe.mark(command_buffer, index, buffers);
         }
     }
 }
@@ -772,6 +798,20 @@ pub mod testing {
     use crate::model::rasterize::RasterBuffers;
     use crate::raster::PIECE_CAPACITY;
 
+    use core::cell::RefCell;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2_foundation::NSRange;
+    use objc2_metal::{
+        MTLCommandBuffer, MTLCommandEncoder, MTLCommonCounterSetTimestamp,
+        MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterErrorValue,
+        MTLCounterSampleBuffer, MTLCounterSampleBufferDescriptor, MTLCounterSamplingPoint,
+        MTLCounterSet, MTLDevice, MTLSize, MTLStorageMode,
+    };
+
+    use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, pipeline};
+
     /// Which stages run on the GPU: a suffix of the pipeline (design/006,
     /// "Feeding stages from the model during bring-up"). For the stages
     /// not selected the staged model writes their output into the same
@@ -880,6 +920,7 @@ pub mod testing {
                 pool: RasterPool::default(),
                 pool_buffers: None,
                 target: None,
+                probe: None,
             })
         }
 
@@ -1190,6 +1231,219 @@ pub mod testing {
             let t: Vec<u32> = values_of(&t);
             counts.copy_from_slice(&c[..counts.len()]);
             target.copy_from_slice(&t[..target.len()]);
+        }
+    }
+
+    /// The stage boundaries a stage-sampling [`Probe`] marks in a pass:
+    /// marker 0 before place, 1 after place (and the dispatch that writes
+    /// segment's and composite's parameters), 2 after the sort, 3 after
+    /// segment and 4 after composite. Stage `i` runs between marker `i`'s
+    /// end and marker `i + 1`'s start: place, sort, segment, composite.
+    pub const MARKS: usize = 5;
+
+    /// The buffers a marker binds.
+    const MARK_BUFFERS: usize = 5;
+
+    /// The marker kernel: one thread that writes nothing. Its buffers
+    /// make Metal's hazard tracking order it after the stage before it,
+    /// which wrote them, and the stage after it, which reads them, after
+    /// it.
+    const MARK_SOURCE: &str = "
+kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1)]],
+                       device uint *b2 [[buffer(2)]], device uint *b3 [[buffer(3)]],
+                       device uint *b4 [[buffer(4)]], uint gid [[thread_position_in_grid]]) {
+    if (gid > 1u) { b0[0] = 0u; b1[0] = 0u; b2[0] = 0u; b3[0] = 0u; b4[0] = 0u; }
+}
+";
+
+    /// What a [`Probe`] recorded of one render pass.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PassTimes {
+        /// The pass's command buffer's GPU time in seconds:
+        /// `GPUEndTime - GPUStartTime`, host times the driver records.
+        pub gpu_seconds: f64,
+        /// The pass's true key count, word `COUNT_TOTAL` of its counts.
+        pub keys: u32,
+        /// With stage sampling, each marker's ([`MARKS`]) start and end
+        /// timestamps in GPU ticks, `None` where a sample failed; `None`
+        /// without.
+        pub marks: Option<[[Option<u64>; 2]; MARKS]>,
+    }
+
+    /// The marker pipeline and its counter sample buffer.
+    struct Marker {
+        pipeline: Retained<Pipeline>,
+        samples: Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>,
+    }
+
+    /// Records each render pass's command-buffer time and key count and,
+    /// when it samples stages, GPU timestamps at the stage boundaries
+    /// ([`MARKS`]): one compute pass of one thread per boundary, in the
+    /// render's command buffer, with the timestamp counter sampled at its
+    /// start and end (stage-boundary sampling, as `spinext-sort`'s
+    /// measurement does). The markers add work and order the stages, so
+    /// a sampled render's times are read beside an unsampled one's. A
+    /// probe changes no pixel and no key.
+    pub struct Probe {
+        marker: Option<Marker>,
+        log: RefCell<Vec<PassTimes>>,
+    }
+
+    impl core::fmt::Debug for Probe {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.debug_struct("Probe")
+                .field("stages", &self.marker.is_some())
+                .field("passes", &self.log.borrow().len())
+                .finish()
+        }
+    }
+
+    impl Probe {
+        /// A probe on `device`, sampling stages with `stages`; why not,
+        /// when the device has no timestamp counter set or does not
+        /// sample at stage boundaries.
+        fn new(device: &Device, stages: bool) -> Result<Self, String> {
+            let marker = if stages {
+                let name = MTLCommonCounterSetTimestamp_name();
+                let sets = device
+                    .counterSets()
+                    .ok_or("the device has no counter sets")?;
+                let set: Retained<ProtocolObject<dyn MTLCounterSet>> = (0..sets.count())
+                    .map(|i| sets.objectAtIndex(i))
+                    .find(|s| s.name().to_string() == name)
+                    .ok_or_else(|| format!("the device has no {name} counter set"))?;
+                if !device.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary) {
+                    return Err("the device does not sample at stage boundaries".into());
+                }
+                let descriptor = MTLCounterSampleBufferDescriptor::new();
+                descriptor.setCounterSet(Some(&set));
+                descriptor.setStorageMode(MTLStorageMode::Shared);
+                // SAFETY: a small positive count.
+                unsafe { descriptor.setSampleCount(2 * MARKS) };
+                let samples = device
+                    .newCounterSampleBufferWithDescriptor_error(&descriptor)
+                    .map_err(|e| e.localizedDescription().to_string())?;
+                let library = compile(device, MARK_SOURCE)?;
+                let pipeline = pipeline(device, &library, "probe_mark")?;
+                Some(Marker { pipeline, samples })
+            } else {
+                None
+            };
+            Ok(Self {
+                marker,
+                log: RefCell::new(Vec::new()),
+            })
+        }
+
+        /// Encodes marker `index` with `buffers` (at least one, at most
+        /// [`MARK_BUFFERS`]) bound, when the probe samples stages.
+        pub(super) fn mark(
+            &self,
+            command_buffer: &CommandBuffer,
+            index: usize,
+            buffers: &[&Buffer],
+        ) {
+            let Some(m) = &self.marker else {
+                return;
+            };
+            assert!(index < MARKS && !buffers.is_empty() && buffers.len() <= MARK_BUFFERS);
+            objc2::rc::autoreleasepool(|_| {
+                let descriptor = MTLComputePassDescriptor::computePassDescriptor();
+                // SAFETY: index 0 is below the four sample buffer
+                // attachments a compute pass has.
+                let attachment = unsafe {
+                    descriptor
+                        .sampleBufferAttachments()
+                        .objectAtIndexedSubscript(0)
+                };
+                attachment.setSampleBuffer(Some(&m.samples));
+                // SAFETY: both indices are below the buffer's 2 · MARKS
+                // samples.
+                unsafe {
+                    attachment.setStartOfEncoderSampleIndex(2 * index);
+                    attachment.setEndOfEncoderSampleIndex(2 * index + 1);
+                }
+                let encoder = command_buffer
+                    .computeCommandEncoderWithDescriptor(&descriptor)
+                    .expect("a sampled compute encoder");
+                encoder.setComputePipelineState(&m.pipeline);
+                for i in 0..MARK_BUFFERS {
+                    let b = buffers.get(i).copied().unwrap_or(buffers[0]);
+                    // SAFETY: a live buffer; the kernel writes none of it
+                    // (one thread, whose position is 0).
+                    unsafe { encoder.setBuffer_offset_atIndex(Some(b), 0, i) };
+                }
+                let one = MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                };
+                encoder.dispatchThreadgroups_threadsPerThreadgroup(one, one);
+                encoder.endEncoding();
+            });
+        }
+
+        /// Records a completed pass's command buffer and key count, and
+        /// its markers' timestamps when the probe samples stages.
+        pub(super) fn record(&self, command_buffer: &CommandBuffer, keys: u32) {
+            let gpu_seconds = command_buffer.GPUEndTime() - command_buffer.GPUStartTime();
+            let marks = self.marker.as_ref().map(|m| {
+                // SAFETY: the range lies within the buffer's 2 · MARKS
+                // samples, which has shared storage, and the command
+                // buffer that wrote them has completed.
+                let data = unsafe {
+                    m.samples.resolveCounterRange(NSRange {
+                        location: 0,
+                        length: 2 * MARKS,
+                    })
+                }
+                .expect("resolved counter data");
+                let bytes = data.to_vec();
+                let mut out = [[None; 2]; MARKS];
+                for (i, b) in bytes.as_chunks::<8>().0.iter().enumerate().take(2 * MARKS) {
+                    let t = u64::from_ne_bytes(*b);
+                    out[i / 2][i % 2] = (t != 0 && t != MTLCounterErrorValue).then_some(t);
+                }
+                out
+            });
+            self.log.borrow_mut().push(PassTimes {
+                gpu_seconds,
+                keys,
+                marks,
+            });
+        }
+    }
+
+    /// The name of the device's timestamp counter set.
+    #[allow(non_snake_case)]
+    fn MTLCommonCounterSetTimestamp_name() -> String {
+        // SAFETY: a constant `NSString` Metal exports, read only.
+        unsafe { MTLCommonCounterSetTimestamp }.to_string()
+    }
+
+    impl MetalRenderer {
+        /// Starts recording every render pass ([`Probe`]), with GPU
+        /// timestamps at the stage boundaries when `stages`; replaces an
+        /// earlier probe and its record. Fails, recording nothing, when
+        /// `stages` and the device cannot sample them.
+        pub fn set_probe(&mut self, stages: bool) -> Result<(), String> {
+            self.probe = None;
+            self.probe = Some(Probe::new(&self.kernels.device, stages)?);
+            Ok(())
+        }
+
+        /// Stops recording; drops the record.
+        pub fn clear_probe(&mut self) {
+            self.probe = None;
+        }
+
+        /// The passes recorded since the probe was set or this was last
+        /// called, oldest first; empty without a probe.
+        pub fn take_pass_times(&mut self) -> Vec<PassTimes> {
+            self.probe
+                .as_ref()
+                .map(|p| p.log.take())
+                .unwrap_or_default()
         }
     }
 }
