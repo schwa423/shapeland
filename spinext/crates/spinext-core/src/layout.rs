@@ -747,8 +747,19 @@ impl BatchPieceKey {
     /// If a width exceeds 32 (a [`BatchPiece`]'s fields are 32-bit) or
     /// the widths sum to more than [`BATCH_PIECE_MAX_BITS`].
     pub fn new(fill_bits: u32, row_bits: u32, column_bits: u32) -> Self {
-        let _ = (fill_bits, row_bits, column_bits);
-        unimplemented!("p3")
+        assert!(
+            fill_bits <= 32 && row_bits <= 32 && column_bits <= 32,
+            "a batch piece key field is at most 32 bits"
+        );
+        assert!(
+            fill_bits + row_bits + column_bits <= BATCH_PIECE_MAX_BITS,
+            "a batch piece key's widths exceed BATCH_PIECE_MAX_BITS"
+        );
+        Self {
+            fill_bits,
+            row_bits,
+            column_bits,
+        }
     }
 
     /// The narrowest key for a batch of `fills` fills whose tallest
@@ -762,20 +773,39 @@ impl BatchPieceKey {
     ///
     /// As [`BatchPieceKey::new`].
     pub fn for_batch(fills: u32, rows: u32, columns: u32) -> Self {
-        let _ = (fills, rows, columns);
-        unimplemented!("p3")
+        Self::new(bits_for(fills), bits_for(rows), bits_for(columns))
     }
 
     /// The number of sorted bits: `fill_bits + row_bits + column_bits`.
     pub fn sorted_bits(self) -> u32 {
-        unimplemented!("p3")
+        self.fill_bits + self.row_bits + self.column_bits
     }
 
     /// The lowest sorted bit, the sort's `lo`: 64 minus
     /// [`BatchPieceKey::sorted_bits`]. 64 when every width is 0, and then
     /// the sort has nothing to do.
     pub fn lo(self) -> u32 {
-        unimplemented!("p3")
+        64 - self.sorted_bits()
+    }
+
+    /// The `fill`, `row` and `column` fields, in that order.
+    fn sorted_fields(self) -> [BitField; 3] {
+        let column = BitField {
+            name: "column",
+            shift: self.lo(),
+            width: self.column_bits,
+        };
+        let row = BitField {
+            name: "row",
+            shift: column.shift + column.width,
+            width: self.row_bits,
+        };
+        let fill = BitField {
+            name: "fill",
+            shift: row.shift + row.width,
+            width: self.fill_bits,
+        };
+        [fill, row, column]
     }
 
     /// `piece` as a key of this layout.
@@ -785,14 +815,55 @@ impl BatchPieceKey {
     /// If `fill`, `row` or `column` does not fit its width, or cover or
     /// area is outside R26's bounds.
     pub fn pack(self, piece: BatchPiece) -> u64 {
-        let _ = piece;
-        unimplemented!("p3")
+        let cover = PIECE_KEY.field("cover");
+        let area = PIECE_KEY.field("area");
+        assert!(
+            piece.cover.unsigned_abs() <= PIECE_COVER_BIAS
+                && piece.area.unsigned_abs() <= PIECE_AREA_BIAS,
+            "a piece's cover or area is outside R26's bounds"
+        );
+        let mut key = cover.put((piece.cover + PIECE_COVER_BIAS as i32) as u64)
+            | area.put((piece.area + PIECE_AREA_BIAS as i32) as u64);
+        let values = [piece.fill, piece.row, piece.column];
+        for (field, value) in self.sorted_fields().into_iter().zip(values) {
+            assert!(
+                u64::from(value) <= field.mask(),
+                "a batch piece's {} does not fit its width",
+                field.name
+            );
+            if field.width > 0 {
+                key |= field.put(u64::from(value));
+            }
+        }
+        key
     }
 
     /// The piece `key` holds: the inverse of [`BatchPieceKey::pack`].
     pub fn unpack(self, key: u64) -> BatchPiece {
-        let _ = key;
-        unimplemented!("p3")
+        let get = |field: BitField| {
+            if field.width == 0 {
+                0
+            } else {
+                field.get(key) as u32
+            }
+        };
+        let [fill, row, column] = self.sorted_fields();
+        BatchPiece {
+            fill: get(fill),
+            row: get(row),
+            column: get(column),
+            cover: PIECE_KEY.field("cover").get(key) as i32 - PIECE_COVER_BIAS as i32,
+            area: PIECE_KEY.field("area").get(key) as i32 - PIECE_AREA_BIAS as i32,
+        }
+    }
+}
+
+/// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉.
+fn bits_for(n: u32) -> u32 {
+    if n <= 1 {
+        0
+    } else {
+        32 - (n - 1).leading_zeros()
     }
 }
 

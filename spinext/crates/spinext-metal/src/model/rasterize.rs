@@ -205,16 +205,26 @@ pub fn emit_pieces(segments: &[Segment]) -> Vec<u64> {
     }
     let mut out = vec![0u64; total];
     for (s, &start) in segments.iter().zip(&starts) {
-        if s.y0 == s.y1 {
-            continue;
-        }
-        for (n, w) in piece_points(s).windows(2).enumerate() {
-            let ((xa, ya), (xb, yb)) = (w[0], w[1]);
-            let (px, py, cover, area) = piece(xa, ya, xb, yb);
+        let mut n = 0;
+        segment_pieces(s, |px, py, cover, area| {
             out[start + n] = pack_piece(px, py, cover, area);
-        }
+            n += 1;
+        });
     }
     out
+}
+
+/// Calls `emit` with (px, py, cover, area) of each piece of `s` in order
+/// of parameter (R24 to R26); never for a horizontal segment (R23).
+pub(crate) fn segment_pieces(s: &Segment, mut emit: impl FnMut(i64, i64, i64, i64)) {
+    if s.y0 == s.y1 {
+        return;
+    }
+    for w in piece_points(s).windows(2) {
+        let ((xa, ya), (xb, yb)) = (w[0], w[1]);
+        let (px, py, cover, area) = piece(xa, ya, xb, yb);
+        emit(px, py, cover, area);
+    }
 }
 
 /// The piece sort: a stable sort on bits [`PIECE_SORT_LO`] to 63, so a
@@ -246,15 +256,32 @@ pub struct RasterBuffers {
 /// with no entry has `j0` 0, `rows` 0, `i0` 0 and `i1` −1, and one row
 /// start.
 pub fn reduce(sorted: &[u64], rule: u32) -> RasterBuffers {
+    reduce_runs(
+        sorted.len(),
+        |n| sorted[n] >> PIECE_SORT_LO,
+        |n| unpack_piece(sorted[n]),
+        rule,
+    )
+}
+
+/// [`reduce`] over `len` sorted pieces given by index: `pixel(n)` is
+/// equal for the pieces of one pixel and `piece(n)` is piece n's (px, py,
+/// cover, area).
+pub(crate) fn reduce_runs(
+    len: usize,
+    pixel: impl Fn(usize) -> u64,
+    piece: impl Fn(usize) -> (i32, i32, i32, i32),
+    rule: u32,
+) -> RasterBuffers {
     let mut entries: Vec<Entry> = Vec::new();
     let mut rows_of: Vec<i32> = Vec::new();
     let mut n = 0;
-    while n < sorted.len() {
-        let pixel = sorted[n] >> PIECE_SORT_LO;
-        let (px, py, _, _) = unpack_piece(sorted[n]);
+    while n < len {
+        let run = pixel(n);
+        let (px, py, _, _) = piece(n);
         let (mut cover, mut area) = (0i32, 0i32);
-        while n < sorted.len() && sorted[n] >> PIECE_SORT_LO == pixel {
-            let (_, _, c, a) = unpack_piece(sorted[n]);
+        while n < len && pixel(n) == run {
+            let (_, _, c, a) = piece(n);
             cover += c;
             area += a;
             n += 1;

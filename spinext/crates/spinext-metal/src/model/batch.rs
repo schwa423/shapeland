@@ -17,9 +17,54 @@
 //! entries in the same order, the same row table and the same header,
 //! with `entry_base` and `row_base` its positions in the pool.
 
-use spinext_core::layout::{BatchFill, BatchPieceKey, Segment};
+use spinext_core::layout::{BatchFill, BatchPiece, BatchPieceKey, RasterHeader, Segment};
 
 use super::pool::PoolBuffers;
+use super::rasterize::{reduce_runs, segment_pieces};
+
+/// Subpixels per pixel (R2).
+const SUB: i32 = spinext_core::limits::SUBPIXELS_PER_PIXEL;
+
+/// The grid lines (multiples of 32) strictly between `a` and `b`.
+fn lines_between(a: i32, b: i32) -> u64 {
+    let (lo, hi) = (i64::from(a.min(b)), i64::from(a.max(b)));
+    if lo == hi {
+        0
+    } else {
+        ((hi - 1).div_euclid(SUB.into()) - lo.div_euclid(SUB.into())) as u64
+    }
+}
+
+/// design/006's bound on a segment's pieces: 1 plus the grid lines its
+/// y and x cross, or 0 for a horizontal segment (R23 to R25).
+fn piece_bound(s: &Segment) -> u64 {
+    if s.y0 == s.y1 {
+        0
+    } else {
+        1 + lines_between(s.y0, s.y1) + lines_between(s.x0, s.x1)
+    }
+}
+
+/// A fill's bound over its segments that are not horizontal: (row0,
+/// column0, rows, columns), all 0 when there are none.
+fn fill_bound(segments: &[Segment]) -> (i32, i32, u32, u32) {
+    let mut bound: Option<(i32, i32, i32, i32)> = None;
+    for s in segments.iter().filter(|s| s.y0 != s.y1) {
+        let (ra, rb) = (s.y0.div_euclid(SUB), s.y1.div_euclid(SUB));
+        let (ca, cb) = (s.x0.div_euclid(SUB), s.x1.div_euclid(SUB));
+        let (r0, r1, c0, c1) = bound.unwrap_or((ra, ra, ca, ca));
+        bound = Some((
+            r0.min(ra).min(rb),
+            r1.max(ra).max(rb),
+            c0.min(ca).min(cb),
+            c1.max(ca).max(cb),
+        ));
+    }
+    match bound {
+        None => (0, 0, 0, 0),
+        Some((r0, r1, c0, c1)) => (r0, c0, (r1 - r0 + 1) as u32, (c1 - c0 + 1) as u32),
+    }
+}
 
 /// One fill of a batch as the caller queues it.
 #[derive(Clone, Copy, Debug)]
@@ -65,8 +110,32 @@ pub struct Batch {
 /// If the key widths would exceed `BATCH_PIECE_MAX_BITS`: the caller cuts
 /// such a batch.
 pub fn batch_tables(fills: &[FillSegments<'_>]) -> Batch {
-    let _ = fills;
-    unimplemented!("p3")
+    let mut batch = Batch::default();
+    let (mut max_rows, mut max_columns) = (0, 0);
+    for (n, f) in fills.iter().enumerate() {
+        let (row0, column0, rows, columns) = fill_bound(f.segments);
+        batch.fills.push(BatchFill {
+            row0,
+            column0,
+            rows,
+            columns,
+            row_base: batch.row_words,
+            header: f.header,
+            rule: f.rule,
+            reserved0: 0,
+        });
+        batch.row_words += rows + 1;
+        max_rows = max_rows.max(rows);
+        max_columns = max_columns.max(columns);
+        batch.segments.extend_from_slice(f.segments);
+        batch
+            .fill_of
+            .extend(core::iter::repeat_n(n as u32, f.segments.len()));
+        batch.pieces_bound += f.segments.iter().map(piece_bound).sum::<u64>();
+    }
+    let count = u32::try_from(fills.len()).expect("a batch within 2^32 fills");
+    batch.key = BatchPieceKey::for_batch(count, max_rows, max_columns);
+    batch
 }
 
 /// Count, scan and emit: every piece of every segment of the batch,
@@ -76,16 +145,49 @@ pub fn batch_tables(fills: &[FillSegments<'_>]) -> Batch {
 /// fill's bound, cover and area. Horizontal pieces of sloped segments are
 /// emitted too.
 pub fn emit_batch(batch: &Batch) -> Vec<u64> {
-    let _ = batch;
-    unimplemented!("p3")
+    // Count: each segment's pieces.
+    let counts: Vec<usize> = batch
+        .segments
+        .iter()
+        .map(|s| {
+            let mut c = 0;
+            segment_pieces(s, |_, _, _, _| c += 1);
+            c
+        })
+        .collect();
+    // Scan: each segment's first position.
+    let mut starts = Vec::with_capacity(counts.len());
+    let mut total = 0usize;
+    for &c in &counts {
+        starts.push(total);
+        total += c;
+    }
+    // Emit: one segment at a time, at its position.
+    let mut out = vec![0u64; total];
+    for ((s, &fill), &start) in batch.segments.iter().zip(&batch.fill_of).zip(&starts) {
+        let bound = batch.fills[fill as usize];
+        let mut n = 0;
+        segment_pieces(s, |px, py, cover, area| {
+            out[start + n] = batch.key.pack(BatchPiece {
+                fill,
+                row: (py - i64::from(bound.row0)) as u32,
+                column: (px - i64::from(bound.column0)) as u32,
+                cover: cover as i32,
+                area: area as i32,
+            });
+            n += 1;
+        });
+    }
+    out
 }
 
 /// The piece sort: a stable sort on bits `key.lo()` to 63, so that the
 /// pieces come in (fill, row, column) order and a pixel's pieces are
 /// adjacent in emission order. Sorts nothing when `key.lo()` is 64.
 pub fn sort_batch(pieces: &[u64], key: BatchPieceKey) -> Vec<u64> {
-    let _ = (pieces, key);
-    unimplemented!("p3")
+    let mut sorted = pieces.to_vec();
+    spinext_sort::sort_reference(&mut sorted, key.lo());
+    sorted
 }
 
 /// The reduce step into the pool: each run of sorted pieces with the same
@@ -105,8 +207,61 @@ pub fn sort_batch(pieces: &[u64], key: BatchPieceKey) -> Vec<u64> {
 ///
 /// If `pool`'s arrays are not exactly as long as its state says.
 pub fn reduce_batch(sorted: &[u64], batch: &Batch, pool: &mut PoolBuffers) {
-    let _ = (sorted, batch, pool);
-    unimplemented!("p3")
+    let state = pool.state;
+    assert_eq!(pool.entries.len(), state.entry_end as usize, "entry array");
+    assert_eq!(pool.row_starts.len(), state.row_end as usize, "row array");
+    let key = batch.key;
+    let lo = key.lo();
+    // The sorted part: equal for the pieces of one (fill, row, column).
+    let pixel = |n: usize| if lo < 64 { sorted[n] >> lo } else { 0 };
+    pool.row_starts
+        .resize(state.row_end as usize + batch.row_words as usize, 0);
+    let mut n = 0;
+    for (f, bound) in batch.fills.iter().enumerate() {
+        // The fill's pieces: a contiguous run, as the fill leads the key.
+        let start = n;
+        while n < sorted.len() && key.unpack(sorted[n]).fill == f as u32 {
+            n += 1;
+        }
+        let run = &sorted[start..n];
+        let raster = reduce_runs(
+            run.len(),
+            |m| pixel(start + m),
+            |m| {
+                let p = key.unpack(run[m]);
+                (
+                    bound.column0 + p.column as i32,
+                    bound.row0 + p.row as i32,
+                    p.cover,
+                    p.area,
+                )
+            },
+            bound.rule,
+        );
+        let entry_base = u32::try_from(pool.entries.len()).expect("pool within 2^32 entries");
+        let row_base = state.row_end + bound.row_base;
+        let count = raster.entries.len() as u32;
+        let words = &mut pool.row_starts[row_base as usize..][..bound.rows as usize + 1];
+        assert!(
+            raster.row_starts.len() <= words.len(),
+            "a raster's rows exceed its fill's bound"
+        );
+        words.fill(count);
+        words[..raster.row_starts.len()].copy_from_slice(&raster.row_starts);
+        pool.entries.extend_from_slice(&raster.entries);
+        let h = bound.header as usize;
+        if pool.headers.len() <= h {
+            pool.headers.resize(h + 1, RasterHeader::default());
+        }
+        pool.headers[h] = RasterHeader {
+            entry_base,
+            row_base,
+            ..raster.header
+        };
+    }
+    assert_eq!(n, sorted.len(), "a piece's fill is outside the batch");
+    pool.state.entry_end = u32::try_from(pool.entries.len()).expect("pool within 2^32 entries");
+    pool.state.row_end = state.row_end + batch.row_words;
 }
 
 /// Every buffer one batch's stages wrote, besides the pool.
@@ -123,6 +278,13 @@ pub struct BatchRun {
 /// The whole stage for one batch: tables, emit, sort, reduce into
 /// `pool`. Returns the buffers before the pool.
 pub fn rasterize_batch(fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
-    let _ = (fills, pool);
-    unimplemented!("p3")
+    let batch = batch_tables(fills);
+    let pieces = emit_batch(&batch);
+    let sorted = sort_batch(&pieces, batch.key);
+    reduce_batch(&sorted, &batch, pool);
+    BatchRun {
+        batch,
+        pieces,
+        sorted,
+    }
 }

@@ -374,7 +374,6 @@ fn check_pool(
 /// Mutation checked: widths of ⌈log₂(n + 1)⌉ (one bit for a batch of one
 /// fill) fail this test.
 #[test]
-#[ignore = "p3"]
 fn key_widths_follow_the_batch() {
     let cases = [
         ((0, 0, 0), (0, 0, 0)),
@@ -420,7 +419,6 @@ fn key_widths_follow_the_batch() {
 /// Mutation checked: packing `column` at bit 19 instead of `lo` (right
 /// alignment) fails this test.
 #[test]
-#[ignore = "p3"]
 fn key_packs_and_unpacks_at_every_width_boundary() {
     const WIDTHS: [u32; 8] = [0, 1, 2, 13, 15, 17, 31, 32];
     let values = |w: u32| -> Vec<u32> {
@@ -495,7 +493,6 @@ fn key_packs_and_unpacks_at_every_width_boundary() {
 /// misses a horizontal piece on a pixel edge at a segment's end) fails
 /// this test.
 #[test]
-#[ignore = "p3"]
 fn tables_hold_each_fills_bound() {
     for b in all_batches() {
         let q = queued(&b.fills);
@@ -551,7 +548,6 @@ fn tables_hold_each_fills_bound() {
 /// Mutation checked: rows relative to the fill's first entry row instead
 /// of its bound fails this test.
 #[test]
-#[ignore = "p3"]
 fn emit_is_each_fills_pieces_in_order() {
     for b in all_batches() {
         let q = queued(&b.fills);
@@ -590,7 +586,6 @@ fn emit_is_each_fills_pieces_in_order() {
 /// Mutation checked: sorting on bits 0 to 63 (cover and area too) fails
 /// this test.
 #[test]
-#[ignore = "p3"]
 fn sort_orders_by_fill_row_column() {
     for b in all_batches() {
         let q = queued(&b.fills);
@@ -634,7 +629,6 @@ fn sort_orders_by_fill_row_column() {
 /// does writing every fill's row table at `row_end` without its
 /// `row_base`.
 #[test]
-#[ignore = "p3"]
 fn each_fill_in_the_pool_equals_the_fill_alone() {
     for b in all_batches() {
         let q = queued(&b.fills);
@@ -661,7 +655,6 @@ fn each_fill_in_the_pool_equals_the_fill_alone() {
 /// Mutation checked: summing a run per (row, column) without the fill
 /// (two fills' pixels merged) fails this test on "triangle twice".
 #[test]
-#[ignore = "p3"]
 fn raster_values_equal_cpu() {
     for b in all_batches() {
         let q = queued(&b.fills);
@@ -688,7 +681,6 @@ fn raster_values_equal_cpu() {
 /// Mutation checked: appending at index 0 instead of the state's ends
 /// fails this test.
 #[test]
-#[ignore = "p3"]
 fn appending_leaves_earlier_rasters_unchanged() {
     let hand = hand_batches();
     let first = &hand[hand.len() - 2];
@@ -744,7 +736,6 @@ fn appending_leaves_earlier_rasters_unchanged() {
 /// Mutation checked: starting each batch's row words at 0 instead of
 /// the state's `row_end` fails this test.
 #[test]
-#[ignore = "p3"]
 fn two_batches_equal_one_batch_of_both() {
     let hand = hand_batches();
     let generated = generated_batches();
