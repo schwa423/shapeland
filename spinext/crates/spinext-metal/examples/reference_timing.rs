@@ -60,8 +60,19 @@
 //! T1) / 15, GPU-bound because its CPU part per call is below its GPU
 //! part. Each figure has a fixed cost per command buffer in it.
 //!
-//! Each row is the median, minimum and maximum of `--runs` timed runs (31
-//! by default) after [`WARMUP`] untimed ones.
+//! Blocks and their order: a block is one (renderer, frame, cadence)
+//! of a configuration. Its timed runs follow an untimed warm-up of the
+//! same frame at the same cadence, so they are in that cadence's steady
+//! clock state whatever ran before: back to back (and throughput), until
+//! the median of the last [`WARM_WINDOW`] frames is within
+//! [`WARM_TOLERANCE`] of the median of the ones before them, at least
+//! [`WARM_MIN`] frames and [`WARM_MIN_TIME`] and at most [`WARM_MAX`]; paced, [`PACED_WARMUP`]
+//! frames at the pace. A configuration's blocks run in a fixed order
+//! (noted in the header), then all again in the reverse order. Each row
+//! is the median, minimum and maximum of the union of the two halves,
+//! `--runs` timed runs (31 by default) in each; added columns give the
+//! block's position in each half, each half's median and each half's
+//! warm-up, so a remaining dependence on order shows in the data.
 //!
 //! Checks before anything is timed: `metal`'s bytes equal `cpu`'s for each
 //! frame; each reference's frame, read back, is compared with `cpu`'s by
@@ -106,8 +117,21 @@ mod imp {
     use vello_common::kurbo::{self, Affine, BezPath};
     use vello_common::peniko;
 
-    /// Untimed runs before the timed ones.
-    const WARMUP: usize = 3;
+    /// A back-to-back warm-up runs at least this many frames.
+    const WARM_MIN: usize = 30;
+    /// A back-to-back warm-up runs at least this long: frames are steady
+    /// for a while on low clocks before the clocks rise, so a frame count
+    /// alone can stop the warm-up on that plateau.
+    const WARM_MIN_TIME: Duration = Duration::from_millis(500);
+    /// A back-to-back warm-up stops after this even if not settled.
+    const WARM_MAX: Duration = Duration::from_secs(2);
+    /// The settling test compares the median of the last this many
+    /// warm-up frames with that of the this many before them.
+    const WARM_WINDOW: usize = 8;
+    /// The settling test's relative tolerance.
+    const WARM_TOLERANCE: f64 = 0.03;
+    /// Paced frames before a paced block's timed runs.
+    const PACED_WARMUP: usize = 30;
     /// Timed runs per measurement by default.
     const DEFAULT_RUNS: usize = 31;
     /// A child still running after this is killed and the run stops.
@@ -146,7 +170,7 @@ mod imp {
     /// The data file.
     const FILE: &str = "reference-timing.tsv";
     /// Its columns and their meanings.
-    const COLUMNS: [(&str, &str); 11] = [
+    const COLUMNS: [(&str, &str); 16] = [
         ("config", "the configuration's name, SCENE/RENDERER"),
         ("scene", "multi-app scene, 1280 x 800, synthetic glyphs"),
         (
@@ -174,10 +198,27 @@ mod imp {
              gpu_render: metal full redraw, the render command buffer only, rasterize not included",
         ),
         ("instances", "instances in the frame"),
-        ("runs", "timed runs"),
+        ("runs", "timed runs, both halves together"),
         ("median_us", "median over the runs, microseconds"),
         ("min_us", "minimum"),
         ("max_us", "maximum"),
+        (
+            "order",
+            "the block's position among its configuration's blocks, first half;second half (the second \
+             half runs them in reverse)",
+        ),
+        ("median_first_us", "median of the first half's runs"),
+        ("median_second_us", "median of the second half's runs"),
+        (
+            "warmup_frames",
+            "untimed frames before the timed runs, first half;second half: b2b and throughput until the \
+             median of the last 8 is within 3% of the 8 before, at least 30 and 0.5 s, at most 2 s; 16.7ms 30 \
+             paced",
+        ),
+        (
+            "warmup_capped",
+            "whether the 2 s ceiling ended the warm-up, first half;second half",
+        ),
     ];
 
     // --------------------------------------------------------- measuring
@@ -200,20 +241,23 @@ mod imp {
         }
     }
 
-    /// The two frame cadences.
+    /// The frame cadences.
     #[derive(Clone, Copy, Debug)]
     enum Cadence {
         BackToBack,
         Paced,
+        Throughput,
     }
 
     impl Cadence {
+        /// The cadences of single frames.
         const ALL: [Cadence; 2] = [Cadence::BackToBack, Cadence::Paced];
 
         fn name(self) -> &'static str {
             match self {
                 Cadence::BackToBack => "b2b",
                 Cadence::Paced => "16.7ms",
+                Cadence::Throughput => "throughput",
             }
         }
     }
@@ -270,39 +314,119 @@ mod imp {
         }
     }
 
-    /// Runs `setup` then `body` on `state` [`WARMUP`] times untimed and
-    /// `runs` times timed, at `cadence`; the stats of each measure `body`
-    /// returns. Paced, `body` starts at a deadline 16.7 ms after the
-    /// previous start, after `setup`.
-    fn run<S>(
-        state: &mut S,
+    type Setup<'a, S> = Box<dyn FnMut(&mut S) + 'a>;
+    type Body<'a, S> = Box<dyn FnMut(&mut S) -> Measures + 'a>;
+
+    /// One (renderer, frame, cadence) of a configuration: `setup` (not
+    /// timed) then `body` per frame.
+    struct Block<'a, S> {
+        renderer: &'static str,
+        frame: &'static str,
         cadence: Cadence,
-        runs: usize,
-        mut setup: impl FnMut(&mut S),
-        mut body: impl FnMut(&mut S) -> Measures,
-    ) -> Vec<(&'static str, Stats)> {
-        let mut samples: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        setup: Setup<'a, S>,
+        body: Body<'a, S>,
+    }
+
+    impl<'a, S> Block<'a, S> {
+        fn new(
+            renderer: &'static str,
+            frame: &'static str,
+            cadence: Cadence,
+            body: impl FnMut(&mut S) -> Measures + 'a,
+        ) -> Self {
+            Block {
+                renderer,
+                frame,
+                cadence,
+                setup: Box::new(|_| {}),
+                body: Box::new(body),
+            }
+        }
+
+        fn with_setup(mut self, setup: impl FnMut(&mut S) + 'a) -> Self {
+            self.setup = Box::new(setup);
+            self
+        }
+
+        fn label(&self) -> String {
+            format!("{}/{}/{}", self.renderer, self.frame, self.cadence.name())
+        }
+    }
+
+    /// One half's run of a block.
+    struct Half {
+        samples: Vec<(&'static str, Vec<f64>)>,
+        warmup: usize,
+        capped: bool,
+    }
+
+    fn median(v: &[f64]) -> f64 {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    }
+
+    /// Warms `b` up (see the module's documentation), then runs it `runs`
+    /// times timed. Paced, each `body` starts at a deadline 16.7 ms after
+    /// the previous start, after `setup`; the pace carries on from the
+    /// warm-up into the timed runs.
+    fn run_block<S>(state: &mut S, b: &mut Block<'_, S>, runs: usize) -> Half {
+        let paced = matches!(b.cadence, Cadence::Paced);
         let mut deadline = Instant::now();
-        for i in 0..WARMUP + runs {
-            setup(state);
-            if let Cadence::Paced = cadence {
+        // One frame: its measures and the body's wall time in seconds.
+        let mut frame = |state: &mut S| {
+            (b.setup)(state);
+            if paced {
                 let now = Instant::now();
                 if deadline > now {
                     thread::sleep(deadline - now);
                 }
             }
             deadline = Instant::now() + PERIOD;
-            let measures = objc2::rc::autoreleasepool(|_| body(state));
-            if i >= WARMUP {
-                for (name, v) in measures {
-                    match samples.iter_mut().find(|(n, _)| *n == name) {
-                        Some((_, list)) => list.push(v),
-                        None => samples.push((name, vec![v])),
+            let t = Instant::now();
+            let m = objc2::rc::autoreleasepool(|_| (b.body)(state));
+            (m, t.elapsed().as_secs_f64())
+        };
+        let mut capped = false;
+        let warmup = if paced {
+            for _ in 0..PACED_WARMUP {
+                frame(state);
+            }
+            PACED_WARMUP
+        } else {
+            let start = Instant::now();
+            let mut times = Vec::new();
+            loop {
+                times.push(frame(state).1);
+                let n = times.len();
+                if n >= WARM_MIN.max(2 * WARM_WINDOW) && start.elapsed() >= WARM_MIN_TIME {
+                    let last = median(&times[n - WARM_WINDOW..]);
+                    let before = median(&times[n - 2 * WARM_WINDOW..n - WARM_WINDOW]);
+                    if (last - before).abs() <= WARM_TOLERANCE * before {
+                        break;
                     }
+                }
+                if start.elapsed() >= WARM_MAX {
+                    capped = true;
+                    break;
+                }
+            }
+            times.len()
+        };
+        let mut samples: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        for _ in 0..runs {
+            for (name, v) in frame(state).0 {
+                match samples.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, list)) => list.push(v),
+                    None => samples.push((name, vec![v])),
                 }
             }
         }
-        samples.into_iter().map(|(n, v)| (n, stats(v))).collect()
+        Half {
+            samples,
+            warmup,
+            capped,
+        }
     }
 
     /// Where a child's rows go: the fields every row of it shares.
@@ -313,12 +437,60 @@ mod imp {
         runs: usize,
     }
 
-    impl Out<'_> {
-        fn rows(&self, renderer: &str, frame: &str, cadence: &str, results: &[(&str, Stats)]) {
-            for (measure, s) in results {
+    /// Runs `blocks` in order, then in reverse, and writes a row per
+    /// block and measure over both halves, and a note of the order.
+    fn run_blocks<S>(state: &mut S, mut blocks: Vec<Block<'_, S>>, out: &Out) {
+        let n = blocks.len();
+        let order: Vec<String> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| format!("{} {}", i + 1, b.label()))
+            .collect();
+        note(&format!(
+            "order of {}'s blocks in the first half (the second half runs them in reverse): {}",
+            out.config,
+            order.join(", ")
+        ));
+        let mut first = Vec::with_capacity(n);
+        for b in &mut blocks {
+            first.push(run_block(state, b, out.runs));
+        }
+        let mut second: Vec<Half> = Vec::with_capacity(n);
+        for b in blocks.iter_mut().rev() {
+            second.push(run_block(state, b, out.runs));
+        }
+        second.reverse();
+        let yn = |c: bool| if c { "yes" } else { "no" };
+        for (i, ((b, h1), h2)) in blocks.iter().zip(&first).zip(&second).enumerate() {
+            for (measure, v1) in &h1.samples {
+                let v2 = &h2
+                    .samples
+                    .iter()
+                    .find(|(m, _)| m == measure)
+                    .expect("both halves have each measure")
+                    .1;
+                let all: Vec<f64> = v1.iter().chain(v2).copied().collect();
+                let runs = all.len();
+                let s = stats(all);
                 println!(
-                    "{ROW}{}\t{}\t{renderer}\t{frame}\t{cadence}\t{measure}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}",
-                    self.config, self.scene, self.instances, self.runs, s.median, s.min, s.max
+                    "{ROW}{}\t{}\t{}\t{}\t{}\t{measure}\t{}\t{runs}\t{:.3}\t{:.3}\t{:.3}\t{};{}\t{:.3}\t{:.3}\t{};{}\t{};{}",
+                    out.config,
+                    out.scene,
+                    b.renderer,
+                    b.frame,
+                    b.cadence.name(),
+                    out.instances,
+                    s.median,
+                    s.min,
+                    s.max,
+                    i + 1,
+                    n - i,
+                    median(v1),
+                    median(v2),
+                    h1.warmup,
+                    h2.warmup,
+                    yn(h1.capped),
+                    yn(h2.capped),
                 );
             }
         }
@@ -530,6 +702,10 @@ mod imp {
         list: Vec<PreparedFill>,
         rasters: BTreeMap<FillId, RasterId>,
         target: Target,
+        /// The retained frames' scenes: whole-surface and window damage.
+        descs: [SceneDesc; 2],
+        /// Their frames over `rasters`; empty when `rasters` changed.
+        frames: Vec<Frame>,
     }
 
     impl Metal {
@@ -538,7 +714,33 @@ mod imp {
             for (_, id) in std::mem::take(&mut self.rasters) {
                 self.r.release(id).expect("releases");
             }
+            self.frames.clear();
             self.r.take_pass_times();
+        }
+
+        /// Makes the retained frames over the current rasters if they
+        /// changed (not timed by the callers).
+        fn ensure_frames(&mut self) {
+            if self.frames.is_empty() {
+                self.frames = self
+                    .descs
+                    .iter()
+                    .map(|d| d.to_frame(&self.rasters).expect("a frame"))
+                    .collect();
+            }
+        }
+
+        /// A retained render of retained frame `i`, by `render` or, with
+        /// `in_place`, by `render_in_place`.
+        fn retained_frame(&mut self, i: usize, in_place: bool) -> Measures {
+            let frames = std::mem::take(&mut self.frames);
+            let m = if in_place {
+                self.retained_in_place(&frames[i])
+            } else {
+                self.retained(&frames[i])
+            };
+            self.frames = frames;
+            m
         }
 
         /// A full redraw into `self.target`; its measures.
@@ -594,6 +796,8 @@ mod imp {
             list: fills.into_iter().map(|(_, f)| f).collect(),
             rasters: BTreeMap::new(),
             target: Target::new(size),
+            descs: [whole_desc.clone(), window_desc.clone()],
+            frames: Vec::new(),
         };
         m.r.set_probe(false).expect("a probe");
 
@@ -625,38 +829,37 @@ mod imp {
             instances: desc.frame.instances.len(),
             runs,
         };
+        let wd = &whole_desc;
+        let mut blocks: Vec<Block<'_, Metal>> = Vec::new();
         for cadence in Cadence::ALL {
-            let r = run(
-                &mut m,
-                cadence,
-                runs,
-                |m| {
-                    m.release_all();
-                    m.target = Target::new(size);
-                },
-                |m| m.full(&whole_desc),
+            blocks.push(
+                Block::new("metal", "full", cadence, move |m: &mut Metal| m.full(wd)).with_setup(
+                    move |m: &mut Metal| {
+                        m.release_all();
+                        m.target = Target::new(size);
+                    },
+                ),
             );
-            out.rows("metal", "full", cadence.name(), &r);
         }
-        // The rasters of the last full redraw.
-        let whole = whole_desc.to_frame(&m.rasters).expect("a frame");
-        let window = window_desc.to_frame(&m.rasters).expect("a frame");
-        for (name, frame) in [("retained-whole", &whole), ("window", &window)] {
+        for (i, name) in ["retained-whole", "window"].into_iter().enumerate() {
             for cadence in Cadence::ALL {
-                let r = run(&mut m, cadence, runs, |_| {}, |m| m.retained(frame));
-                out.rows("metal", name, cadence.name(), &r);
+                blocks.push(
+                    Block::new("metal", name, cadence, move |m: &mut Metal| {
+                        m.retained_frame(i, false)
+                    })
+                    .with_setup(Metal::ensure_frames),
+                );
                 if has_in_place {
-                    let r = run(
-                        &mut m,
-                        cadence,
-                        runs,
-                        |_| {},
-                        |m| m.retained_in_place(frame),
+                    blocks.push(
+                        Block::new("metal_in_place", name, cadence, move |m: &mut Metal| {
+                            m.retained_frame(i, true)
+                        })
+                        .with_setup(Metal::ensure_frames),
                     );
-                    out.rows("metal_in_place", name, cadence.name(), &r);
                 }
             }
         }
+        run_blocks(&mut m, blocks, &out);
     }
 
     // ------------------------------------------------- the references' scene
@@ -924,21 +1127,18 @@ mod imp {
         }
     }
 
-    /// The median of `runs` estimates of GPU time per frame, (T16 - T1) /
-    /// 15, from `timed(n)`, the wall time of n frames ending in one wait.
-    fn throughput(runs: usize, mut timed: impl FnMut(usize) -> f64) -> Vec<(&'static str, Stats)> {
-        for _ in 0..WARMUP {
-            timed(1);
-            timed(BATCH);
-        }
-        let est = (0..runs)
-            .map(|_| {
-                let t1 = timed(1);
-                let tn = timed(BATCH);
-                (tn - t1) / (BATCH - 1) as f64
-            })
-            .collect();
-        vec![("gpu", stats(est))]
+    /// A block of GPU-time estimates per frame, (T16 - T1) / 15, from
+    /// `timed(state, n)`, the wall time of n frames ending in one wait.
+    fn throughput<'a, S>(
+        renderer: &'static str,
+        frame: &'static str,
+        mut timed: impl FnMut(&mut S, usize) -> f64 + 'a,
+    ) -> Block<'a, S> {
+        Block::new(renderer, frame, Cadence::Throughput, move |s: &mut S| {
+            let t1 = timed(s, 1);
+            let tn = timed(s, BATCH);
+            vec![("gpu", (tn - t1) / (BATCH - 1) as f64)]
+        })
     }
 
     // --------------------------------------------------------- vello_hybrid
@@ -1179,14 +1379,23 @@ mod imp {
             instances: desc.frame.instances.len(),
             runs,
         };
+        let mut blocks: Vec<Block<'_, Hybrid>> = Vec::new();
         for case in cases {
             for cadence in Cadence::ALL {
-                let r = run(&mut h, cadence, runs, |_| {}, |h| h.frame(case));
-                out.rows("vello_hybrid", case.name, cadence.name(), &r);
+                blocks.push(Block::new(
+                    "vello_hybrid",
+                    case.name,
+                    cadence,
+                    move |h: &mut Hybrid| h.frame(case),
+                ));
             }
-            let r = throughput(runs, |n| h.batch(case, n));
-            out.rows("vello_hybrid", case.name, "throughput", &r);
+            blocks.push(throughput(
+                "vello_hybrid",
+                case.name,
+                move |h: &mut Hybrid, n| h.batch(case, n),
+            ));
         }
+        run_blocks(&mut h, blocks, &out);
     }
 
     // --------------------------------------------------------------- vello
@@ -1349,12 +1558,12 @@ mod imp {
             instances: desc.frame.instances.len(),
             runs,
         };
-        for cadence in Cadence::ALL {
-            let r = run(&mut c, cadence, runs, |_| {}, Compute::frame);
-            out.rows("vello", "full", cadence.name(), &r);
-        }
-        let r = throughput(runs, |n| c.batch(n));
-        out.rows("vello", "full", "throughput", &r);
+        let mut blocks: Vec<Block<'_, Compute>> = Cadence::ALL
+            .into_iter()
+            .map(|cadence| Block::new("vello", "full", cadence, Compute::frame))
+            .collect();
+        blocks.push(throughput("vello", "full", |c: &mut Compute, n| c.batch(n)));
+        run_blocks(&mut c, blocks, &out);
     }
 
     fn child(args: &[String]) {
@@ -1532,10 +1741,16 @@ mod imp {
         header.push(format!("machine: {}", machine()));
         header.push(format!("command: reference-timing {}", raw.join(" ")));
         header.push(format!(
-            "runs: median, minimum and maximum of {} timed runs after {WARMUP} untimed; throughput rows: \
-             of {} estimates (T{BATCH} - T1) / {}",
+            "runs: each block (renderer, frame, cadence) runs in two halves, the configuration's blocks \
+             in opposite orders, {} timed runs in each after a warm-up (b2b and throughput: back to back \
+             until the median of the last {WARM_WINDOW} is within {}% of the {WARM_WINDOW} before, at \
+             least {WARM_MIN} and {} s, at most {} s; 16.7ms: {PACED_WARMUP} paced); median, minimum and maximum \
+             of both halves' {} runs; throughput rows: of estimates (T{BATCH} - T1) / {}",
             a.runs,
-            a.runs,
+            WARM_TOLERANCE * 100.0,
+            WARM_MIN_TIME.as_secs_f64(),
+            WARM_MAX.as_secs(),
+            2 * a.runs,
             BATCH - 1
         ));
         header.push(format!(
