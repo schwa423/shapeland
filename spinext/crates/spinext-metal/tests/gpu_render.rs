@@ -136,7 +136,6 @@ mod stage {
 
     /// The sort stage: the sorted keys.
     #[test]
-    #[ignore = "s4-7"]
     fn sort() {
         run_in_child("stage/sort", STAGE);
     }
@@ -322,7 +321,6 @@ selection!(
 selection!(
     sort,
     "sort",
-    #[ignore = "s4-7"]
     "The whole pipeline with sort, segment and composite on the GPU."
 );
 selection!(

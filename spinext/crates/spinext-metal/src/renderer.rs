@@ -4,16 +4,21 @@
 //! [`MetalRenderer`]: Spinext's Metal renderer (design/006), and its test
 //! seams in [`testing`].
 //!
-//! The segment and composite kernels run on the GPU ([`crate::kernels`]);
-//! rasterize, place and sort run on the staged model, whose buffers are
-//! copied into Metal buffers (design/006, "Feeding stages from the model
-//! during bring-up"). Selections with more stages on the GPU are the
-//! later steps'.
+//! The segment and composite kernels run on the GPU ([`crate::kernels`]),
+//! and the sort does at the [`Stages::Sort`] selection (`spinext-sort`'s
+//! [`MetalSorter`], through `sort_indirect`); rasterize and place, and
+//! the sort at [`Stages::Composite`], run on the staged model, whose
+//! buffers are copied into Metal buffers (design/006, "Feeding stages
+//! from the model during bring-up"). Selections with more stages on the
+//! GPU are the later steps'.
 
 use std::collections::BTreeMap;
 
 use objc2::rc::Retained;
-use spinext_core::layout::{COUNT_ERROR, COUNT_TOTAL, Entry, MAX_KEY_CAPACITY, RasterHeader, TILE};
+use objc2_metal::{MTLBuffer, MTLDevice, MTLResourceOptions};
+use spinext_core::layout::{
+    COUNT_ERROR, COUNT_TOTAL, Entry, KEY_SORT_LO, MAX_KEY_CAPACITY, RasterHeader, TILE,
+};
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, SurfaceSize, Target, TileSize,
     validate_prepared_fill, validate_render,
@@ -22,12 +27,109 @@ use spinext_core::{
 use crate::kernels::{
     CompositeBindings, Kernels, composite_params, segment_params, upload, values_of,
 };
-use crate::metal::{Buffer, commit_and_wait, read_shared, read_shared_range};
+use crate::metal::{
+    Buffer, CommandBuffer, Device, commit_and_wait, read_shared, read_shared_range,
+};
 use crate::model::place::{self, Damage};
 use crate::model::pool::RasterPool;
 use crate::model::{rasterize, sort};
+use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
 use self::testing::Stages;
+
+/// The sort path design/006 chose ("The sort"): the ranking scatter with
+/// the threadgroup count and the direct write.
+const SORT_PATH: Path = Path::Ranking {
+    count: Count::Threadgroup,
+    write: WriteOut::Direct,
+};
+
+/// Keys per block of the sort (design/006, "The sort").
+const SORT_BLOCK: usize = 1024;
+
+/// The key capacity of one pass when the sort runs on the GPU, fixed
+/// until growth and bands (step s4-8): 2^20 keys, 8 MB in each of `A`
+/// and `B`. The multi-app scenes place about 2^16 keys over the whole
+/// surface at T = 8 (`spinext/reports/s2-measurements.md`, table 4a), so
+/// every test scene fits; a frame with more keys panics.
+const SORT_CAPACITY: u32 = 1 << 20;
+
+/// The sort stage on the GPU: the sorter, and its key buffers `A` and
+/// `B`, two separate shared buffers of [`SORT_CAPACITY`] keys with
+/// default hazard tracking. The count buffer is the render's counts
+/// buffer, a third.
+struct SortStage {
+    sorter: MetalSorter,
+    a: Retained<Buffer>,
+    b: Retained<Buffer>,
+}
+
+impl SortStage {
+    /// The sorter on `device` and its buffers.
+    ///
+    /// # Panics
+    ///
+    /// If the sorter cannot be created (the renderer has no other path)
+    /// or a buffer cannot be allocated.
+    fn new(device: &Device) -> Self {
+        let sorter = MetalSorter::new(device, SORT_BLOCK, SORT_CAPACITY as usize, SORT_PATH)
+            .unwrap_or_else(|e| panic!("internal error: the sorter could not be created: {e}"));
+        let key_buffer = || {
+            device
+                .newBufferWithLength_options(
+                    SORT_CAPACITY as usize * size_of::<u64>(),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .expect("a key buffer")
+        };
+        Self {
+            sorter,
+            a: key_buffer(),
+            b: key_buffer(),
+        }
+    }
+
+    /// Writes `keys` into the start of `A`.
+    ///
+    /// # Panics
+    ///
+    /// If there are more than [`SORT_CAPACITY`] keys.
+    fn load(&self, keys: &[u64]) {
+        assert!(
+            keys.len() <= SORT_CAPACITY as usize,
+            "{} keys exceed the sort's capacity of {SORT_CAPACITY}",
+            keys.len()
+        );
+        let contents = self.a.contents().as_ptr().cast::<u64>();
+        // SAFETY: `A` has shared storage holding SORT_CAPACITY keys, every
+        // command buffer that used it has completed (each render and stage
+        // call waits for its own), and no Rust reference covers it.
+        unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), contents, keys.len()) };
+    }
+
+    /// Encodes the sort of `A`'s first keys on bits [`KEY_SORT_LO`] to 63,
+    /// as many as word [`COUNT_TOTAL`] of `counts` holds when the command
+    /// buffer runs, and returns the buffer that will hold the result.
+    ///
+    /// # Panics
+    ///
+    /// If the sorter refuses its arguments.
+    fn encode(&self, command_buffer: &CommandBuffer, counts: &Buffer) -> Retained<Buffer> {
+        let count = IndirectCount {
+            buffer: counts,
+            offset: 4 * COUNT_TOTAL as usize,
+            max_count: SORT_CAPACITY as usize,
+        };
+        let result = self
+            .sorter
+            .sort_indirect(command_buffer, &self.a, &self.b, count, KEY_SORT_LO)
+            .unwrap_or_else(|e| panic!("internal error: the sort was refused: {e}"));
+        match result {
+            ResultBuffer::A => self.a.clone(),
+            ResultBuffer::B => self.b.clone(),
+        }
+    }
+}
 
 /// The raster pool's three arrays in Metal buffers, copied from the
 /// model's pool.
@@ -50,6 +152,8 @@ struct PoolBuffers {
 pub struct MetalRenderer {
     stages: Stages,
     kernels: Kernels,
+    /// The sort on the GPU; `None` when the model sorts.
+    sort: Option<SortStage>,
     /// The id the next raster gets; ids are never reused.
     next_id: u32,
     /// Each held raster's header index in the pool.
@@ -118,14 +222,17 @@ impl MetalRenderer {
     }
 
     /// Runs the stages on `frame` at tile size `tile` without checking
-    /// it: the model's place and sort, then segment and composite on the
-    /// GPU into the target buffer; copies the target buffer's pixels of
-    /// D_T into `target` and returns the counts buffer's error word.
+    /// it: the model's place, the sort (on the GPU at [`Stages::Sort`],
+    /// in the same command buffer, else on the model), then segment and
+    /// composite on the GPU into the target buffer; copies the target
+    /// buffer's pixels of D_T into `target` and returns the counts
+    /// buffer's error word.
     ///
     /// # Panics
     ///
     /// If the command buffer does not complete, or the keys exceed one
-    /// pass's capacity (bands are step s4-8's).
+    /// pass's capacity ([`SORT_CAPACITY`] with the sort on the GPU; growth
+    /// and bands are step s4-8's).
     fn render_stages(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> u32 {
         let size = frame.size;
         let damage = Damage::of(&frame.damage, tile, size);
@@ -138,22 +245,34 @@ impl MetalRenderer {
         let items = place::place_items(&tables, view.headers, &damage, tile, size);
         let placed = place::place(&items, &tables, &view, &damage, tile, MAX_KEY_CAPACITY);
         let total = placed.counts[COUNT_TOTAL as usize];
+        let capacity = match self.sort {
+            Some(_) => SORT_CAPACITY,
+            None => MAX_KEY_CAPACITY,
+        };
         assert!(
-            total <= MAX_KEY_CAPACITY,
-            "{total} keys exceed one pass's capacity; bands are not built yet"
+            total <= capacity,
+            "{total} keys exceed one pass's capacity of {capacity}; growth and bands are step s4-8's"
         );
-        let sorted = sort::sort_keys(&placed.keys);
 
         let target_buffer = self.target_buffer(size);
         self.pool_buffers();
         let pool = self.pool_buffers.as_ref().expect("the pool's buffers");
         let k = &self.kernels;
         let device = &k.device;
-        let keys = upload(device, &sorted);
         let counts = upload(device, &placed.counts);
+        let command_buffer = k.command_buffer();
+        let keys = match &self.sort {
+            Some(s) => {
+                s.load(&placed.keys);
+                s.encode(&command_buffer, &counts)
+            }
+            None => upload(device, &sort::sort_keys(&placed.keys)),
+        };
         let box_tiles = (damage.width() * damage.height()) as usize;
         let ranges = upload(device, &vec![0u64; box_tiles]);
-        let n = sorted.len() as u32;
+        // The keys place wrote, all of them since the total is within the
+        // capacity.
+        let n = placed.keys.len() as u32;
         let seg_params = upload(device, &segment_params(n, &damage));
         let comp_params = upload(
             device,
@@ -164,7 +283,6 @@ impl MetalRenderer {
         let groups = upload(device, &tables.groups);
         let damaged = upload(device, &damage.tiles);
 
-        let command_buffer = k.command_buffer();
         k.encode_segment(
             &command_buffer,
             &keys,
@@ -320,11 +438,13 @@ pub mod testing {
     use spinext_core::layout::{COUNT_TOTAL, PlaceItem, Segment, TileRange};
     use spinext_core::{Frame, Target, TileSize};
 
-    use super::MetalRenderer;
+    use super::{MetalRenderer, SortStage};
     use crate::kernels::{
         CompositeBindings, Kernels, composite_params, segment_params, upload, values_of,
     };
-    use crate::metal::{MTLCreateSystemDefaultDevice, commit_and_wait, read_shared};
+    use crate::metal::{
+        MTLCreateSystemDefaultDevice, commit_and_wait, read_shared, read_shared_range,
+    };
     use crate::model::composite::CompositeInputs;
     use crate::model::place::{Damage, FrameTables, Placed};
     use crate::model::pool::{PoolView, RasterPool};
@@ -391,18 +511,19 @@ pub mod testing {
         ///
         /// # Panics
         ///
-        /// For a selection whose stages are not built yet: `Sort` (step
-        /// s4-7), `Place` (s4-8) and `All` (s4-9).
+        /// For a selection whose stages are not built yet, `Place` (step
+        /// s4-8) and `All` (s4-9), and if the sorter cannot be created.
         pub fn with_stages(stages: Stages) -> Option<Self> {
-            match stages {
-                Stages::Composite => {}
-                Stages::Sort => unimplemented!("s4-7"),
+            let gpu_sort = match stages {
+                Stages::Composite => false,
+                Stages::Sort => true,
                 Stages::Place => unimplemented!("s4-8"),
                 Stages::All => unimplemented!("s4-9"),
-            }
+            };
             let device = MTLCreateSystemDefaultDevice()?;
             Some(Self {
                 stages,
+                sort: gpu_sort.then(|| SortStage::new(&device)),
                 kernels: Kernels::new(device),
                 next_id: 0,
                 rasters: BTreeMap::new(),
@@ -470,8 +591,29 @@ pub mod testing {
         /// The sort stage alone on the GPU, as the model's
         /// `sort::sort_keys`: `keys` sorted stably on bits `KEY_SORT_LO`
         /// to 63 by `sort_indirect`, the count read on the GPU.
-        pub fn run_sort(&mut self, _keys: &[u64]) -> Vec<u64> {
-            unimplemented!("s4-7")
+        ///
+        /// # Panics
+        ///
+        /// At a selection without the sort on the GPU, or for more keys
+        /// than the sort's capacity.
+        pub fn run_sort(&mut self, keys: &[u64]) -> Vec<u64> {
+            let k = &self.kernels;
+            let s = self
+                .sort
+                .as_ref()
+                .expect("run_sort needs a selection with the sort on the GPU");
+            s.load(keys);
+            let mut counts = [0u32; 2];
+            counts[COUNT_TOTAL as usize] = keys.len() as u32;
+            let counts = upload(&k.device, &counts);
+            let command_buffer = k.command_buffer();
+            let result = s.encode(&command_buffer, &counts);
+            if let Err(e) = commit_and_wait(&command_buffer) {
+                panic!("internal error: the sort's command buffer did not complete: {e}");
+            }
+            // SAFETY: shared storage, and its command buffer has completed.
+            let bytes = unsafe { read_shared_range(&result, 0, size_of_val(keys)) };
+            values_of(&bytes)
         }
 
         /// The segment kernel alone on the GPU, as the model's
