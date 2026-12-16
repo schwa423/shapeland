@@ -5,12 +5,13 @@
 //! seams in [`testing`].
 //!
 //! Segment and composite run on the GPU ([`crate::kernels`]); the sort
-//! does at the [`Stages::Sort`] and [`Stages::Place`] selections
-//! (`spinext-sort`'s [`MetalSorter`], through `sort_indirect`), and place
-//! at [`Stages::Place`]. Rasterize, and place and the sort at the shorter
-//! selections, run on the staged model, whose buffers are copied into
+//! does at the [`Stages::Sort`] selection and later ones (`spinext-sort`'s
+//! [`MetalSorter`], through `sort_indirect`), place at [`Stages::Place`]
+//! and [`Stages::All`], and rasterize at [`Stages::All`]
+//! ([`crate::raster`]), the default. At the shorter selections the stages
+//! not selected run on the staged model, whose buffers are copied into
 //! Metal buffers (design/006, "Feeding stages from the model during
-//! bring-up"). The selection with rasterize on the GPU is step s4-9's.
+//! bring-up").
 //!
 //! A render is one pass when its keys fit the key capacity. A pass whose
 //! keys exceed it draws nothing; the capacity then doubles up to its
@@ -24,7 +25,8 @@ use std::collections::BTreeMap;
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
-    COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, Entry, KEY_SORT_LO, MAX_KEY_CAPACITY, RasterHeader, TILE,
+    COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, Entry, KEY_SORT_LO, MAX_KEY_CAPACITY, RasterHeader,
+    Segment, TILE,
 };
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, SurfaceSize, Target, TileSize,
@@ -42,6 +44,7 @@ use crate::model::band::{self, Band};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::RasterPool;
 use crate::model::{rasterize, sort};
+use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
 use self::testing::{PassLog, Stages};
@@ -208,6 +211,13 @@ pub struct MetalRenderer {
     /// The records place writes on the GPU, private, grown with the
     /// capacity and the tile size; `None` until place first runs there.
     records: Option<Retained<Buffer>>,
+    /// The piece keys `A` and `B` of rasterize on the GPU, grown to the
+    /// largest fill's bound; `None` until rasterize first runs there.
+    pieces: Option<PieceKeys>,
+    /// The most pieces' bound one rasterize chunk holds.
+    piece_capacity: u32,
+    /// The chunks the last rasterize on the GPU took.
+    last_chunks: u32,
     /// The id the next raster gets; ids are never reused.
     next_id: u32,
     /// Each held raster's header index in the pool.
@@ -239,7 +249,40 @@ impl MetalRenderer {
     /// design/006 gives ("Capacity, overflow and bands"). `None` when
     /// there is no default device.
     pub fn new() -> Option<Self> {
-        unimplemented!("s4-9")
+        Self::with_stages(Stages::All)
+    }
+
+    /// The rasterize stage on the GPU; with `capture`, the pieces after
+    /// emit and after the piece sort are read back too.
+    ///
+    /// # Panics
+    ///
+    /// At a selection without the sort on the GPU, or if a command buffer
+    /// does not complete.
+    fn gpu_rasterize(
+        &mut self,
+        segments: &[Segment],
+        rule: u32,
+        capture: bool,
+    ) -> raster::Rasterized {
+        let device = &self.kernels.device;
+        let pieces = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+        let sorter = &self
+            .sort
+            .as_ref()
+            .expect("rasterize on the GPU sorts on the GPU")
+            .sorter;
+        let out = raster::rasterize(
+            &self.kernels,
+            sorter,
+            pieces,
+            segments,
+            rule,
+            self.piece_capacity,
+            capture,
+        );
+        self.last_chunks = out.chunks;
+        out
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -530,13 +573,23 @@ impl Renderer for MetalRenderer {
     }
 
     /// Validates the fill as `validate_prepared_fill` does, then runs the
-    /// rasterize stage (on the model when it is not selected, see
-    /// [`testing::Stages`]) and places the raster's entry list, row table
-    /// and header in the Metal raster pool.
+    /// rasterize stage (on the GPU at [`Stages::All`], in its own command
+    /// buffer, waited for; else on the model), reads the raster back and
+    /// places its entry list, row table and header in the raster pool at
+    /// their final size.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer that does not complete.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         validate_prepared_fill(fill)?;
         let segments = rasterize::segments_of(fill);
-        let (buffers, _) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
+        let rule = rasterize::rule_word(fill.rule);
+        let buffers = if self.stages == Stages::All {
+            self.gpu_rasterize(&segments, rule, false).raster
+        } else {
+            rasterize::rasterize(&segments, rule).0
+        };
         let id = RasterId(self.next_id);
         self.next_id = self
             .next_id
@@ -637,6 +690,7 @@ pub mod testing {
     use crate::model::place::{Damage, FrameTables, Placed};
     use crate::model::pool::{PoolView, RasterPool};
     use crate::model::rasterize::RasterBuffers;
+    use crate::raster::PIECE_CAPACITY;
 
     /// Which stages run on the GPU: a suffix of the pipeline (design/006,
     /// "Feeding stages from the model during bring-up"). For the stages
@@ -699,14 +753,9 @@ pub mod testing {
         ///
         /// # Panics
         ///
-        /// For a selection whose stages are not built yet, `All` (step
-        /// s4-9), and if the sorter cannot be created.
+        /// If the sorter cannot be created.
         pub fn with_stages(stages: Stages) -> Option<Self> {
-            let gpu_sort = match stages {
-                Stages::Composite => false,
-                Stages::Sort | Stages::Place => true,
-                Stages::All => unimplemented!("s4-9"),
-            };
+            let gpu_sort = stages != Stages::Composite;
             let device = MTLCreateSystemDefaultDevice()?;
             Some(Self {
                 stages,
@@ -716,6 +765,9 @@ pub mod testing {
                 max_capacity: MAX_KEY_CAPACITY,
                 log: PassLog::default(),
                 records: None,
+                pieces: None,
+                piece_capacity: PIECE_CAPACITY,
+                last_chunks: 0,
                 next_id: 0,
                 rasters: BTreeMap::new(),
                 pool: RasterPool::default(),
@@ -771,8 +823,43 @@ pub mod testing {
         /// pieces of `segments`, sort them and reduce them under fill
         /// rule `rule` (`RULE_NON_ZERO` or `RULE_EVEN_ODD`). Holds no
         /// raster afterwards.
-        pub fn run_rasterize(&mut self, _segments: &[Segment], _rule: u32) -> RasterizeOutput {
-            unimplemented!("s4-9")
+        ///
+        /// A fill rasterized in chunks (see [`Self::force_piece_capacity`])
+        /// returns every chunk's pieces after emit in order, which is the
+        /// unchunked order, and each chunk's sorted pieces one chunk after
+        /// another, which is not the unchunked sort.
+        ///
+        /// # Panics
+        ///
+        /// At a selection without the sort on the GPU.
+        pub fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput {
+            let out = self.gpu_rasterize(segments, rule, true);
+            RasterizeOutput {
+                pieces: out.pieces,
+                sorted_pieces: out.sorted,
+                raster: out.raster,
+            }
+        }
+
+        /// Forces the piece capacity: a fill whose pieces' bound exceeds
+        /// `pieces` is rasterized on the GPU in chunks of segments whose
+        /// bound is at most `pieces` (a chunk holds at least one segment).
+        ///
+        /// # Panics
+        ///
+        /// If `pieces` is 0 or above `MAX_KEY_CAPACITY`.
+        pub fn force_piece_capacity(&mut self, pieces: u32) {
+            assert!(
+                (1..=MAX_KEY_CAPACITY).contains(&pieces),
+                "a forced piece capacity of {pieces}"
+            );
+            self.piece_capacity = pieces;
+        }
+
+        /// The chunks the last rasterize on the GPU took; 0 before the
+        /// first.
+        pub fn rasterize_chunks(&self) -> u32 {
+            self.last_chunks
         }
 
         /// The place stage alone on the GPU, as the model's

@@ -16,4 +16,6 @@ mod kernels;
 #[cfg(target_os = "macos")]
 pub mod metal;
 #[cfg(target_os = "macos")]
+mod raster;
+#[cfg(target_os = "macos")]
 pub mod renderer;

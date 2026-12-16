@@ -4,17 +4,19 @@
 //! The place kernels (`place.metal`, design/006 "Stage 3") and the
 //! segment and composite kernels (`composite.metal`, "Stage 1"): their
 //! pipelines, their parameter words, and the buffers they bind, in the
-//! formats of `spinext_core::layout`.
+//! formats of `spinext_core::layout`. The rasterize kernels' pipelines
+//! are made here too; their Rust is in [`crate::raster`].
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandQueue, MTLComputePipelineState, MTLDevice};
 use spinext_core::layout::{
-    Entry, GroupRow, InstanceRow, PlaceItem, RasterHeader, TileRange, record_words,
+    Entry, GroupRow, InstanceRow, PlaceItem, RasterHeader, Segment, TileRange, record_words,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
 use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, dispatch, pipeline};
 use crate::model::place::Damage;
+use crate::raster::RasterPipelines;
 
 /// The segment and composite kernels' source, after the generated header.
 pub const SOURCE: &str = include_str!("composite.metal");
@@ -68,6 +70,8 @@ unsafe impl Plain for GroupRow {}
 unsafe impl Plain for TileRange {}
 // SAFETY: as for `Entry`.
 unsafe impl Plain for PlaceItem {}
+// SAFETY: as for `Entry`.
+unsafe impl Plain for Segment {}
 
 /// The bytes of `values`.
 pub fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {
@@ -245,6 +249,32 @@ pub struct CompositeBindings<'a> {
     pub target: &'a Buffer,
 }
 
+/// The pipeline of kernel `name` in `library`.
+///
+/// # Panics
+///
+/// If it cannot be made, cannot run `threads` threads per threadgroup, or
+/// needs more than 16 KB of threadgroup memory.
+pub(crate) fn make_pipeline(
+    device: &Device,
+    library: &crate::metal::Library,
+    name: &str,
+    threads: usize,
+) -> Retained<Pipeline> {
+    let p = pipeline(device, library, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(
+        p.maxTotalThreadsPerThreadgroup() >= threads,
+        "{name}: at most {} threads per threadgroup, {threads} needed",
+        p.maxTotalThreadsPerThreadgroup()
+    );
+    assert!(
+        p.staticThreadgroupMemoryLength() <= MAX_THREADGROUP_MEMORY,
+        "{name}: {} bytes of threadgroup memory",
+        p.staticThreadgroupMemoryLength()
+    );
+    p
+}
+
 /// The place stage's pipelines.
 struct PlacePipelines {
     count: Retained<Pipeline>,
@@ -263,6 +293,8 @@ pub struct Kernels {
     segment: Retained<Pipeline>,
     composite: Retained<Pipeline>,
     place: PlacePipelines,
+    /// The rasterize stage's pipelines.
+    pub(crate) raster: RasterPipelines,
 }
 
 impl core::fmt::Debug for Kernels {
@@ -286,18 +318,7 @@ impl Kernels {
         let place_library =
             compile(&device, PLACE_SOURCE).unwrap_or_else(|e| panic!("place.metal: {e}"));
         let make_in = |library: &crate::metal::Library, name: &str, threads: usize| {
-            let p = pipeline(&device, library, name).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(
-                p.maxTotalThreadsPerThreadgroup() >= threads,
-                "{name}: at most {} threads per threadgroup, {threads} needed",
-                p.maxTotalThreadsPerThreadgroup()
-            );
-            assert!(
-                p.staticThreadgroupMemoryLength() <= MAX_THREADGROUP_MEMORY,
-                "{name}: {} bytes of threadgroup memory",
-                p.staticThreadgroupMemoryLength()
-            );
-            p
+            make_pipeline(&device, library, name, threads)
         };
         let make = |name: &str, threads: usize| make_in(&library, name, threads);
         let make_place = |name: &str| make_in(&place_library, name, PLACE_THREADS);
@@ -312,6 +333,7 @@ impl Kernels {
         let segment = make("segment", SEGMENT_THREADS);
         let max_tile = TileSize::ALL.iter().map(|t| t.pixels()).max().unwrap_or(16) as usize;
         let composite = make("composite", max_tile * max_tile);
+        let raster = RasterPipelines::new(&device);
         let queue = device.newCommandQueue().expect("a command queue");
         Self {
             device,
@@ -319,6 +341,7 @@ impl Kernels {
             segment,
             composite,
             place,
+            raster,
         }
     }
 
