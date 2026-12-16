@@ -1,0 +1,829 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The per-stage check (design/006, "Testing plan", "Per-stage
+//! equality"): small scenes run through the staged model's stage
+//! functions, and a byte comparison of two sets of stage output buffers
+//! that names the buffer, the first differing element and its field from
+//! the `layout` tables.
+//!
+//! [`Staged::run`] runs the model's public stage functions (rasterize,
+//! the raster pool, frame tables, damage, place items, place, sort,
+//! segment, composite) one after another and keeps every buffer, so a
+//! GPU stage can be fed the model's input to that stage and its output
+//! compared with the model's. `stage_checks.rs` shows that these buffers
+//! are the ones `ModelRenderer`'s accessors return, and that [`compare`]
+//! catches and names the faults a broken stage makes.
+
+// Each test file includes this module and uses only part of it.
+#![allow(dead_code)]
+
+use core::fmt;
+
+use spinext_core::layout::{
+    Entry, PIECE_KEY, PackedLayout, PlaceItem, RGBA8, RasterHeader, Scalar, StructLayout,
+    TileRange, WHO, record_words,
+};
+use spinext_core::{
+    Color, Error, FillRule, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, RasterValue,
+    Rect, Renderer, Segment, SurfaceSize, Target, TileSize,
+};
+use spinext_metal::model::ModelRenderer;
+use spinext_metal::model::composite::{self, CompositeInputs, Rgba8};
+use spinext_metal::model::place::{self, Damage, FrameTables, Placed};
+use spinext_metal::model::pool::RasterPool;
+use spinext_metal::model::rasterize::{self, RasterBuffers};
+use spinext_metal::model::sort;
+use spinext_testkit::generate::Sequence;
+use spinext_testkit::play::{DamageMode, Reuse, play};
+
+// ------------------------------------------------------------- buffers
+
+/// How a buffer's words are read: what an element is and how its fields
+/// are named.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// One `layout` struct per element, its fields as 32-bit words in the
+    /// layout's declaration order.
+    Struct(StructLayout),
+    /// One packed integer per element.
+    Packed(PackedLayout),
+    /// 32-bit words, each one element with the field named here.
+    Words(&'static str),
+    /// Records at tile size T: a `RecordHead` (its `who` a `WHO` word),
+    /// then T `RecordRow`s.
+    Records(u32),
+    /// The counts buffer: total, error word, then one word per tile row
+    /// of the box.
+    Counts,
+    /// `RGBA8` pixels of a surface this many pixels wide.
+    Pixels(u32),
+}
+
+/// One stage output buffer, by name, as words: 32-bit words zero-extended
+/// except for 64-bit packed integers.
+#[derive(Clone, Debug)]
+pub struct Buffer {
+    /// The buffer's name, as design/006's layout table names it.
+    pub name: &'static str,
+    /// How its words are read.
+    pub kind: Kind,
+    /// Its words.
+    pub words: Vec<u64>,
+}
+
+impl Buffer {
+    fn words32(name: &'static str, kind: Kind, words: &[u32]) -> Self {
+        Self {
+            name,
+            kind,
+            words: words.iter().map(|&w| u64::from(w)).collect(),
+        }
+    }
+
+    /// The words of `elements`, each a `layout` struct whose fields `get`
+    /// reads by name, in the layout's field order.
+    fn structs<T>(
+        name: &'static str,
+        layout: StructLayout,
+        elements: &[T],
+        get: impl Fn(&T, &str) -> u32,
+    ) -> Self {
+        assert_eq!(
+            layout.size,
+            4 * layout.fields.len(),
+            "{}: every field a 32-bit word",
+            layout.name
+        );
+        let mut words = Vec::with_capacity(elements.len() * layout.fields.len());
+        for e in elements {
+            for f in layout.fields {
+                words.push(u64::from(get(e, f.name)));
+            }
+        }
+        Self {
+            name,
+            kind: Kind::Struct(layout),
+            words,
+        }
+    }
+
+    /// Words per element.
+    fn stride(&self) -> usize {
+        match self.kind {
+            Kind::Struct(l) => l.fields.len(),
+            Kind::Records(t) => record_words(t) as usize,
+            _ => 1,
+        }
+    }
+
+    /// The elements, which is the length a comparison reports.
+    fn elements(&self) -> usize {
+        self.words.len().div_ceil(self.stride())
+    }
+}
+
+fn entry_field(e: &Entry, f: &str) -> u32 {
+    match f {
+        "i" => e.i as u32,
+        "cover" => e.cover as u32,
+        "area" => e.area as u32,
+        "prefix" => e.prefix as u32,
+        _ => panic!("Entry has no field {f}"),
+    }
+}
+
+fn header_field(h: &RasterHeader, f: &str) -> u32 {
+    match f {
+        "entry_base" => h.entry_base,
+        "row_base" => h.row_base,
+        "j0" => h.j0 as u32,
+        "rows" => h.rows,
+        "i0" => h.i0 as u32,
+        "i1" => h.i1 as u32,
+        "rule" => h.rule,
+        "open" => h.open,
+        _ => panic!("RasterHeader has no field {f}"),
+    }
+}
+
+fn range_field(r: &TileRange, f: &str) -> u32 {
+    match f {
+        "start" => r.start,
+        "end" => r.end,
+        _ => panic!("TileRange has no field {f}"),
+    }
+}
+
+/// The rasterize stage's output buffers: the piece buffer after emit and
+/// after the sort, the entry list, the row table and the header.
+pub fn rasterize_buffers(
+    pieces: &[u64],
+    sorted_pieces: &[u64],
+    raster: &RasterBuffers,
+) -> Vec<Buffer> {
+    vec![
+        Buffer {
+            name: "pieces",
+            kind: Kind::Packed(PIECE_KEY),
+            words: pieces.to_vec(),
+        },
+        Buffer {
+            name: "sorted pieces",
+            kind: Kind::Packed(PIECE_KEY),
+            words: sorted_pieces.to_vec(),
+        },
+        Buffer::structs("entries", Entry::LAYOUT, &raster.entries, entry_field),
+        Buffer::words32("row starts", Kind::Words("start"), &raster.row_starts),
+        Buffer::structs(
+            "raster header",
+            RasterHeader::LAYOUT,
+            &[raster.header],
+            header_field,
+        ),
+    ]
+}
+
+/// The place stage's output buffers at tile size `tile`: keys, records,
+/// counts.
+pub fn place_buffers(placed: &Placed, tile: TileSize) -> Vec<Buffer> {
+    vec![
+        Buffer {
+            name: "keys",
+            kind: Kind::Packed(spinext_core::layout::KEY),
+            words: placed.keys.clone(),
+        },
+        Buffer::words32("records", Kind::Records(tile.pixels()), &placed.records),
+        Buffer::words32("counts", Kind::Counts, &placed.counts),
+    ]
+}
+
+/// The sort stage's output buffer.
+pub fn sort_buffers(sorted: &[u64]) -> Vec<Buffer> {
+    vec![Buffer {
+        name: "sorted keys",
+        kind: Kind::Packed(spinext_core::layout::KEY),
+        words: sorted.to_vec(),
+    }]
+}
+
+/// The segment kernel's output buffer.
+pub fn segment_buffers(ranges: &[TileRange]) -> Vec<Buffer> {
+    vec![Buffer::structs(
+        "tile ranges",
+        TileRange::LAYOUT,
+        ranges,
+        range_field,
+    )]
+}
+
+/// The composite kernel's output buffers: the whole target buffer (`width`
+/// pixels wide) and the counts buffer, whose error word composite sets.
+pub fn composite_buffers(target: &[u32], counts: &[u32], width: u32) -> Vec<Buffer> {
+    vec![
+        Buffer::words32("target", Kind::Pixels(width), target),
+        Buffer::words32("counts", Kind::Counts, counts),
+    ]
+}
+
+// ---------------------------------------------------------- comparison
+
+/// The first difference between two sets of buffers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The buffer's name.
+    pub buffer: &'static str,
+    /// The element: an index into the buffer's elements (a struct, a
+    /// packed integer, a record, a word, a pixel).
+    pub element: usize,
+    /// The element's field, from the `layout` tables, or `length` when
+    /// the buffers agree up to the shorter one's end.
+    pub field: String,
+    /// What the element is, in words (a pixel's coordinates, a counts
+    /// word's meaning); empty if nothing more.
+    pub at: String,
+    /// The value under test, or its length.
+    pub got: String,
+    /// The expected value, or length.
+    pub want: String,
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "buffer `{}`, element {}{}, field {}: got {}, want {}",
+            self.buffer, self.element, self.at, self.field, self.got, self.want
+        )
+    }
+}
+
+/// The highest field of `layout` (the first listed) where `a` and `b`
+/// differ, and each one's value of it.
+fn packed_field(layout: &PackedLayout, a: u64, b: u64) -> (String, u64, u64) {
+    for f in layout.fields {
+        if f.get(a) != f.get(b) {
+            return (f.name.to_owned(), f.get(a), f.get(b));
+        }
+    }
+    ("(unnamed bits)".to_owned(), a, b)
+}
+
+/// The field, place and both values of word `w` (of element `e`, at
+/// position `i` in it) where `got` and `want` differ.
+fn describe(
+    kind: Kind,
+    e: usize,
+    i: usize,
+    got: u64,
+    want: u64,
+) -> (String, String, String, String) {
+    let signed = |v: u64| (v as u32 as i32).to_string();
+    let plain = |v: u64| v.to_string();
+    match kind {
+        Kind::Struct(l) => {
+            let f = &l.fields[i];
+            let show = if f.scalar == Scalar::I32 {
+                signed
+            } else {
+                plain
+            };
+            (f.name.to_owned(), String::new(), show(got), show(want))
+        }
+        Kind::Packed(l) => {
+            let (field, a, b) = packed_field(&l, got, want);
+            (
+                field,
+                format!(" ({got:#018x} against {want:#018x})"),
+                a.to_string(),
+                b.to_string(),
+            )
+        }
+        Kind::Words(name) => (name.to_owned(), String::new(), plain(got), plain(want)),
+        Kind::Records(_) => {
+            if i == 0 {
+                let (field, a, b) = packed_field(&WHO, got, want);
+                (
+                    format!("who.{field}"),
+                    String::new(),
+                    a.to_string(),
+                    b.to_string(),
+                )
+            } else {
+                let r = (i - 1) / 3;
+                let (name, show): (&str, fn(u64) -> String) = match (i - 1) % 3 {
+                    0 => ("first", |v| v.to_string()),
+                    1 => ("n", |v| v.to_string()),
+                    _ => ("carry", |v| (v as u32 as i32).to_string()),
+                };
+                (
+                    format!("rows[{r}].{name}"),
+                    String::new(),
+                    show(got),
+                    show(want),
+                )
+            }
+        }
+        Kind::Counts => {
+            let field = match e {
+                0 => "total".to_owned(),
+                1 => "error".to_owned(),
+                k => format!("tile row {} of the box", k - 2),
+            };
+            (field, String::new(), plain(got), plain(want))
+        }
+        Kind::Pixels(width) => {
+            let (field, a, b) = packed_field(&RGBA8, got, want);
+            let at = format!(
+                " (pixel x {}, y {})",
+                e % width as usize,
+                e / width as usize
+            );
+            (field, at, a.to_string(), b.to_string())
+        }
+    }
+}
+
+/// Compares one buffer under test with the expected one.
+pub fn compare_buffer(got: &Buffer, want: &Buffer) -> Result<(), Mismatch> {
+    let stride = want.stride();
+    if let Some(w) =
+        (0..got.words.len().min(want.words.len())).find(|&w| got.words[w] != want.words[w])
+    {
+        let (e, i) = (w / stride, w % stride);
+        let (field, at, g, x) = describe(want.kind, e, i, got.words[w], want.words[w]);
+        return Err(Mismatch {
+            buffer: want.name,
+            element: e,
+            field,
+            at,
+            got: g,
+            want: x,
+        });
+    }
+    if got.words.len() != want.words.len() {
+        return Err(Mismatch {
+            buffer: want.name,
+            element: got.elements().min(want.elements()),
+            field: "length".to_owned(),
+            at: String::new(),
+            got: format!("{} elements", got.elements()),
+            want: format!("{} elements", want.elements()),
+        });
+    }
+    Ok(())
+}
+
+/// Compares every expected buffer with the buffer of the same name under
+/// test, in the expected set's order, and returns the first difference.
+///
+/// # Panics
+///
+/// If `got` has no buffer of an expected buffer's name.
+pub fn compare(got: &[Buffer], want: &[Buffer]) -> Result<(), Mismatch> {
+    for w in want {
+        let g = got
+            .iter()
+            .find(|g| g.name == w.name)
+            .unwrap_or_else(|| panic!("no buffer `{}` to compare", w.name));
+        compare_buffer(g, w)?;
+    }
+    Ok(())
+}
+
+/// [`compare`], panicking with `what` and the difference.
+#[track_caller]
+pub fn assert_buffers_equal(what: &str, got: &[Buffer], want: &[Buffer]) {
+    if let Err(m) = compare(got, want) {
+        panic!("{what}: {m}");
+    }
+}
+
+// ------------------------------------------------------------ the model
+
+/// Every buffer of one render as the model's stage functions write it,
+/// from the frame tables to the target buffer.
+pub struct Staged {
+    /// Names the render in failure messages.
+    pub what: String,
+    /// The tile size.
+    pub tile: TileSize,
+    /// The surface.
+    pub size: SurfaceSize,
+    /// The frame, with its damage.
+    pub frame: Frame,
+    /// The raster pool: fill `n` has header index `n`.
+    pub pool: RasterPool,
+    /// The frame tables.
+    pub tables: FrameTables,
+    /// The damaged tiles, bitmask and box.
+    pub damage: Damage,
+    /// The place items.
+    pub items: Vec<PlaceItem>,
+    /// Place's output at the full capacity; its counts are composite's
+    /// input.
+    pub placed: Placed,
+    /// The sorted keys.
+    pub sorted: Vec<u64>,
+    /// The tile ranges.
+    pub ranges: Vec<TileRange>,
+    /// The target buffer before composite: [`target_pattern`].
+    pub target_in: Vec<u32>,
+    /// The target buffer after composite.
+    pub target_out: Vec<u32>,
+    /// The counts buffer after composite.
+    pub counts_out: Vec<u32>,
+}
+
+/// A target buffer of `pixels` words, each distinct from its neighbours,
+/// so that a pixel written outside D_T shows.
+pub fn target_pattern(pixels: usize) -> Vec<u32> {
+    (0..pixels as u32)
+        .map(|p| p.wrapping_mul(0x9e37_79b9) ^ 0x5a5a_5a5a)
+        .collect()
+}
+
+impl Staged {
+    /// Rasterizes `fills` in order into a raster pool (fill `n` is
+    /// `RasterId(n)` in `frame` and header `n`), then runs place, sort,
+    /// segment and composite on `frame` at tile size `tile`, with
+    /// [`target_pattern`] as the target buffer.
+    pub fn run(what: &str, fills: &[PreparedFill], frame: &Frame, tile: TileSize) -> Self {
+        let mut pool = RasterPool::default();
+        for (n, f) in fills.iter().enumerate() {
+            let (buffers, _) =
+                rasterize::rasterize(&rasterize::segments_of(f), rasterize::rule_word(f.rule));
+            assert_eq!(pool.add(buffers), n as u32, "header index of fill {n}");
+        }
+        let size = frame.size;
+        let tables = place::frame_tables(frame, |id| id.0);
+        let damage = Damage::of(&frame.damage, tile, size);
+        let view = pool.view();
+        let items = place::place_items(&tables, view.headers, &damage, tile, size);
+        let capacity = spinext_core::layout::MAX_KEY_CAPACITY;
+        let placed = place::place(&items, &tables, &view, &damage, tile, capacity);
+        let total = placed.counts[spinext_core::layout::COUNT_TOTAL as usize];
+        let sorted = sort::sort_keys(&placed.keys);
+        let ranges = sort::segment(&sorted, &damage, total);
+        let target_in = target_pattern(size.width as usize * size.height as usize);
+        let mut target_out = target_in.clone();
+        let mut counts_out = placed.counts.clone();
+        let mut staged = Self {
+            what: format!("{what}, T{}", tile.pixels()),
+            tile,
+            size,
+            frame: frame.clone(),
+            pool,
+            tables,
+            damage,
+            items,
+            placed,
+            sorted,
+            ranges,
+            target_in,
+            target_out: Vec::new(),
+            counts_out: Vec::new(),
+        };
+        composite::composite::<Rgba8>(&staged.composite_inputs(), &mut target_out, &mut counts_out);
+        staged.target_out = target_out;
+        staged.counts_out = counts_out;
+        staged
+    }
+
+    /// Composite's inputs: the sorted keys, ranges, records and the rest.
+    pub fn composite_inputs(&self) -> CompositeInputs<'_> {
+        CompositeInputs {
+            tile: self.tile,
+            size: self.size,
+            background: self.tables.background,
+            sorted_keys: &self.sorted,
+            tile_ranges: &self.ranges,
+            records: &self.placed.records,
+            pool: self.pool.view(),
+            instances: &self.tables.instances,
+            groups: &self.tables.groups,
+            damage: &self.damage,
+        }
+    }
+
+    /// The key count.
+    pub fn total(&self) -> u32 {
+        self.placed.counts[spinext_core::layout::COUNT_TOTAL as usize]
+    }
+}
+
+// -------------------------------------------------------------- scenes
+
+/// Subpixels per pixel (R2).
+pub const S: i32 = 32;
+
+/// The clockwise rectangle [x0, x1) × [y0, y1), in pixels.
+pub fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<Segment> {
+    let (x0, y0, x1, y1) = (x0 * S, y0 * S, x1 * S, y1 * S);
+    vec![
+        Segment::new(x0, y0, x1, y0),
+        Segment::new(x1, y0, x1, y1),
+        Segment::new(x1, y1, x0, y1),
+        Segment::new(x0, y1, x0, y0),
+    ]
+}
+
+/// A prepared fill.
+pub fn fill(segments: Vec<Segment>, rule: FillRule) -> PreparedFill {
+    PreparedFill { segments, rule }
+}
+
+/// A closed triangle with sloped edges, so pieces have area and a pixel
+/// gathers several pieces, off the pixel grid.
+pub fn triangle() -> PreparedFill {
+    fill(
+        vec![
+            Segment::new(70, 20, 610, 300),
+            Segment::new(610, 300, 40, 520),
+            Segment::new(40, 520, 70, 20),
+        ],
+        FillRule::NonZero,
+    )
+}
+
+/// Two overlapping rectangles under even-odd.
+pub fn overlap() -> PreparedFill {
+    let mut s = rect(1, 1, 12, 8);
+    s.extend(rect(6, 4, 17, 11));
+    fill(s, FillRule::EvenOdd)
+}
+
+/// The same sloped upward edge twice and no return: rows 2 to 8 wind to
+/// −2 right of it (V = −4096), coverage 255 under NonZero and 0 under
+/// EvenOdd, out to the surface's right side (R31).
+pub fn open_twice(rule: FillRule) -> PreparedFill {
+    let edge = Segment::new(5 * S, 9 * S, 5 * S + 7, 2 * S);
+    fill(vec![edge, edge], rule)
+}
+
+/// An instance of opacity 230 with no clip rectangle to speak of.
+pub fn instance(raster: RasterId, dx: i32, dy: i32, color: Color, group: u32) -> Instance {
+    Instance {
+        raster,
+        dx,
+        dy,
+        color,
+        opacity: 230,
+        clip: Rect::new(-1 << 20, -1 << 20, 1 << 20, 1 << 20),
+        group,
+    }
+}
+
+/// A group, with its clip raster and offset if any.
+pub fn group(parent: u32, opacity: u8, clip: Option<(RasterId, i32, i32)>) -> Group {
+    Group {
+        parent,
+        opacity,
+        clip: clip.map(|(raster, dx, dy)| GroupClip { raster, dx, dy }),
+    }
+}
+
+const RED: Color = Color::new(200, 0, 0, 200);
+const GREEN: Color = Color::new(0, 180, 0, 255);
+const BLUE: Color = Color::new(0, 0, 255, 255);
+
+/// A small hand-built scene: its prepared fills, and its frame with fill
+/// `n` as `RasterId(n)` and no damage.
+pub struct Scene {
+    /// Names the scene in failure messages.
+    pub name: &'static str,
+    /// The fills.
+    pub fills: Vec<PreparedFill>,
+    /// The frame.
+    pub frame: Frame,
+}
+
+/// Instances only: offsets negative, unaligned and off the surface, a
+/// clip rectangle, even-odd, sloped edges. 37 × 29 is a multiple of no
+/// tile size.
+pub fn plain() -> Scene {
+    let r = |n| RasterId(n);
+    let mut f = Frame::new(SurfaceSize::new(37, 29), Color::new(10, 10, 10, 255));
+    f.instances = vec![
+        instance(r(0), 0, 0, BLUE, 0),
+        instance(r(0), -5, 3, RED, 0),
+        instance(r(1), 13, 6, GREEN, 0),
+        instance(r(2), 17, 9, RED, 0),
+        instance(r(3), 21, 15, GREEN, 0),
+        instance(r(3), -9, -4, BLUE, 0),
+        instance(r(1), 40, 2, RED, 0),
+    ];
+    f.instances[1].clip = Rect::new(6, 4, 20, 15);
+    Scene {
+        name: "plain",
+        fills: vec![
+            fill(rect(3, 2, 40, 21), FillRule::NonZero),
+            fill(rect(5, 3, 7, 5), FillRule::NonZero),
+            triangle(),
+            overlap(),
+        ],
+        frame: f,
+    }
+}
+
+/// Clipped and nested groups: group 2 sits in group 1 and starts at the
+/// same instance, so their clip keys tie on k; group 3 has opacity only;
+/// group 4's clip lies partly off the surface; group 5 is clipped and has
+/// only a subgroup's instance. 64 × 48.
+pub fn groups() -> Scene {
+    let r = |n| RasterId(n);
+    let mut f = Frame::new(SurfaceSize::new(64, 48), Color::new(0, 0, 40, 255));
+    f.groups = vec![
+        group(0, 200, Some((r(2), 1, 2))),
+        group(1, 255, Some((r(1), 3, 1))),
+        group(0, 128, None),
+        group(0, 255, Some((r(2), 40, -6))),
+        group(0, 255, Some((r(3), 5, 29))),
+        group(5, 180, None),
+    ];
+    f.instances = vec![
+        instance(r(0), 0, 0, BLUE, 0),
+        instance(r(0), -2, 1, RED, 2),
+        instance(r(3), 4, 3, GREEN, 2),
+        instance(r(1), 9, 7, BLUE, 1),
+        instance(r(3), 31, 12, RED, 3),
+        instance(r(0), 26, 4, GREEN, 4),
+        instance(r(0), -1, 25, BLUE, 6),
+        instance(r(1), 40, 24, RED, 0),
+    ];
+    Scene {
+        name: "groups",
+        fills: vec![
+            fill(rect(3, 2, 40, 21), FillRule::NonZero),
+            triangle(),
+            fill(rect(2, 1, 30, 24), FillRule::NonZero),
+            overlap(),
+        ],
+        frame: f,
+    }
+}
+
+/// Open rows that wind twice, under NonZero (raster 0) and EvenOdd
+/// (raster 1), so the two rules give different pixels: as instances, one
+/// cut by a clip rectangle, and as the clips of two groups, one inside
+/// the other.
+pub fn open() -> Scene {
+    let r = |n| RasterId(n);
+    let mut f = Frame::new(SurfaceSize::new(40, 30), Color::TRANSPARENT);
+    f.groups = vec![
+        group(0, 255, Some((r(0), 4, 13))),
+        group(1, 220, Some((r(1), 2, 15))),
+    ];
+    f.instances = vec![
+        instance(r(0), 3, 1, RED, 0),
+        instance(r(1), -2, 2, GREEN, 0),
+        instance(r(0), -6, 6, BLUE, 0),
+        instance(r(2), 0, 12, BLUE, 1),
+        instance(r(2), 3, 14, RED, 2),
+    ];
+    f.instances[2].clip = Rect::new(0, 0, 17, 30);
+    Scene {
+        name: "open",
+        fills: vec![
+            open_twice(FillRule::NonZero),
+            open_twice(FillRule::EvenOdd),
+            fill(rect(0, 0, 30, 14), FillRule::NonZero),
+        ],
+        frame: f,
+    }
+}
+
+/// The per-stage scenes.
+pub fn scenes() -> Vec<Scene> {
+    vec![plain(), groups(), open()]
+}
+
+/// The damage lists each scene is rendered with: the whole surface, two
+/// rectangles (one partly off the surface, so D_T's box holds undamaged
+/// tiles), an unaligned sliver, and none.
+pub fn damages() -> Vec<Vec<Rect>> {
+    vec![
+        vec![Rect::new(0, 0, 1 << 13, 1 << 13)],
+        vec![Rect::new(5, 3, 14, 9), Rect::new(20, 17, 80, 60)],
+        vec![Rect::new(9, 10, 10, 22)],
+        vec![],
+    ]
+}
+
+/// [`Staged::run`] for every scene, tile size and damage list.
+pub fn all_staged() -> Vec<(Scene, Vec<Staged>)> {
+    scenes()
+        .into_iter()
+        .map(|scene| {
+            let mut runs = Vec::new();
+            for tile in TileSize::ALL {
+                for (d, damage) in damages().into_iter().enumerate() {
+                    let mut frame = scene.frame.clone();
+                    frame.damage = damage;
+                    let what = format!("{}, damage {d}", scene.name);
+                    runs.push(Staged::run(&what, &scene.fills, &frame, tile));
+                }
+            }
+            (scene, runs)
+        })
+        .collect()
+}
+
+// ---------------------------------------------------- forced capacity
+
+/// The two ways the equals-`cpu` cases are played: retained rasters with
+/// each step's damage, and rebuilt rasters with full damage.
+pub const MODES: [(Reuse, DamageMode); 2] = [
+    (Reuse::Retain, DamageMode::Minimal),
+    (Reuse::Rebuild, DamageMode::Full),
+];
+
+/// The forced capacity's starting size: a few keys.
+pub const FEW_KEYS: u32 = 4;
+
+/// The model as a renderer that records each render's key count and the
+/// most keys any one tile had.
+struct Probe {
+    m: ModelRenderer,
+    totals: Vec<u32>,
+    largest_tile: u32,
+}
+
+impl Renderer for Probe {
+    fn name(&self) -> &str {
+        "model probe"
+    }
+
+    fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        self.m.rasterize(fill)
+    }
+
+    fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+        self.m.release(raster)
+    }
+
+    fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.m.raster_value(raster)
+    }
+
+    fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        self.m.render(frame, tile, target)?;
+        self.totals
+            .push(self.m.counts()[spinext_core::layout::COUNT_TOTAL as usize]);
+        for r in self.m.tile_ranges() {
+            self.largest_tile = self.largest_tile.max(r.end - r.start);
+        }
+        Ok(())
+    }
+}
+
+/// The capacity a forced-capacity play of a case uses, and what the model
+/// says that play will do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Forced {
+    /// [`FEW_KEYS`].
+    pub start: u32,
+    /// The most keys of any one tile in the play, or a quarter of the
+    /// largest render's keys, or `start`, whichever is most: so that
+    /// every band holds a tile and the largest render needs a few bands.
+    pub max: u32,
+    /// Whether some render has more keys than `start`, so the capacity
+    /// grows.
+    pub grows: bool,
+    /// Whether some render has more keys than `max`, so it renders in
+    /// bands.
+    pub bands: bool,
+}
+
+/// [`Forced`] for `sequence` played with `reuse` and `damage` at tile
+/// size `tile`, from the model's key counts.
+pub fn forced_capacity(
+    sequence: &Sequence,
+    reuse: Reuse,
+    damage: DamageMode,
+    tile: TileSize,
+) -> Forced {
+    let mut probe = Probe {
+        m: ModelRenderer::new(),
+        totals: Vec::new(),
+        largest_tile: 0,
+    };
+    play(
+        sequence,
+        spinext_core::prepare,
+        &mut probe,
+        reuse,
+        damage,
+        tile,
+    )
+    .expect("the model plays the case");
+    let largest = probe.totals.iter().copied().max().unwrap_or(0);
+    let start = FEW_KEYS;
+    let max = probe.largest_tile.max(largest / 4).max(start);
+    Forced {
+        start,
+        max,
+        grows: largest > start,
+        bands: largest > max,
+    }
+}
