@@ -70,6 +70,7 @@ fn is_validation_message(line: &str) -> bool {
         || lower.contains("failed assertion")
         || lower.contains("invalid device")
         || lower.contains("executing kernel function")
+        || lower.contains("trap hit in kernel function")
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
@@ -148,6 +149,18 @@ impl fmt::Display for Failure {
     }
 }
 
+/// Which of Metal's validation layers a case's child runs under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Validation {
+    /// API and shader validation, stopping at the first shader fault: every
+    /// correctness case.
+    Full,
+    /// API validation only, as design/006 runs its repeated runs (Q9). A
+    /// fault inside a kernel then reaches the command buffer's status
+    /// rather than stopping the child.
+    ApiOnly,
+}
+
 /// How a case that did not fail ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Ran {
@@ -156,7 +169,7 @@ enum Ran {
 }
 
 /// Runs `case` in a child under validation and returns every fault found.
-fn run_case(case: &str, timeout: Duration) -> Result<Ran, Failure> {
+fn run_case(case: &str, timeout: Duration, validation: Validation) -> Result<Ran, Failure> {
     if !require_metal() {
         eprintln!("GPU case {case} skipped: set {REQUIRE_VAR}=1 to run it");
         return Ok(Ran::Skipped);
@@ -167,18 +180,28 @@ fn run_case(case: &str, timeout: Duration) -> Result<Ran, Failure> {
         return Ok(Ran::Skipped);
     }
     let start = Instant::now();
-    let mut child = Command::new(env::current_exe().expect("the test binary's path"))
+    let mut command = Command::new(env::current_exe().expect("the test binary's path"));
+    command
         .args(["--exact", "child", "--nocapture", "--test-threads=1"])
         .env(CASE_VAR, case)
-        .env("MTL_DEBUG_LAYER", "1")
-        .env("MTL_SHADER_VALIDATION", "1")
-        // Shader validation checks every device memory access, logs to the
-        // OS log unless told to copy its messages to standard error, where
-        // the parent reads them, and stops the child at its first error.
-        .env("MTL_SHADER_VALIDATION_GLOBAL_MEMORY", "1")
-        .env("MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING", "1")
-        .env("MTL_SHADER_VALIDATION_REPORT_TO_STDERR", "1")
-        .env("MTL_SHADER_VALIDATION_ABORT_ON_FAULT", "1")
+        .env("MTL_DEBUG_LAYER", "1");
+    // Shader validation checks every device memory access, logs to the OS
+    // log unless told to copy its messages to standard error, where the
+    // parent reads them, and stops the child at its first error.
+    let shader = [
+        "MTL_SHADER_VALIDATION",
+        "MTL_SHADER_VALIDATION_GLOBAL_MEMORY",
+        "MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING",
+        "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
+        "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
+    ];
+    for name in shader {
+        match validation {
+            Validation::Full => command.env(name, "1"),
+            Validation::ApiOnly => command.env_remove(name),
+        };
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -246,15 +269,15 @@ fn run_case(case: &str, timeout: Duration) -> Result<Ran, Failure> {
 
 /// Runs `case` and fails the test if it does not pass.
 fn run_in_child(case: &str, timeout: Duration) {
-    if let Err(failure) = run_case(case, timeout) {
+    if let Err(failure) = run_case(case, timeout, Validation::Full) {
         panic!("{failure}");
     }
 }
 
 /// Runs the faulty `case` and fails the test unless the harness reports a
 /// fault of `kind` with the case named.
-fn expect_fault(case: &str, timeout: Duration, kind: &str) {
-    match run_case(case, timeout) {
+fn expect_fault(case: &str, timeout: Duration, validation: Validation, kind: &str) {
+    match run_case(case, timeout, validation) {
         Ok(Ran::Skipped) => {}
         Ok(Ran::Passed) => panic!("GPU case {case} passed; the harness missed its {kind} fault"),
         Err(failure) => {
@@ -299,7 +322,7 @@ fn layout_on_gpu() {
 /// child runs to completion and this test fails.
 #[test]
 fn harness_kills_a_kernel_past_its_timeout() {
-    expect_fault("fault_timeout", SHORT, "timeout");
+    expect_fault("fault_timeout", SHORT, Validation::Full, "timeout");
 }
 
 /// Harness self-test (b): an out-of-bounds write is reported by shader
@@ -309,7 +332,7 @@ fn harness_kills_a_kernel_past_its_timeout() {
 /// test fails.
 #[test]
 fn harness_reports_shader_validation() {
-    expect_fault("fault_out_of_bounds", SMALL, "validation");
+    expect_fault("fault_out_of_bounds", SMALL, Validation::Full, "validation");
 }
 
 /// Harness self-test (c): a command buffer that ends in an error fails
@@ -319,7 +342,7 @@ fn harness_reports_shader_validation() {
 /// status, this test fails.
 #[test]
 fn harness_reports_a_command_buffer_error() {
-    expect_fault("fault_command_buffer", SMALL, "command buffer");
+    expect_fault("fault_command_buffer", SMALL, Validation::ApiOnly, "command buffer");
 }
 
 #[cfg(target_os = "macos")]
@@ -520,7 +543,11 @@ mod gpu {
         run_kernel(device, case, BODY, "overrun", &[&out], 1, 64);
     }
 
-    /// A command buffer that ends in an error.
+    /// A command buffer that ends in an error: one thread stores through a
+    /// pointer, read from a buffer, to an address no resource holds, a
+    /// GPU page fault. The case runs without shader validation, which
+    /// would otherwise stop the child at the store before the command
+    /// buffer's status is read.
     fn fault_command_buffer(device: &Device, case: &str) {
         const BODY: &str = "struct Wild { device uint* p; };\n\
              kernel void wild(device const Wild& wild [[buffer(0)]],\n\
@@ -528,8 +555,11 @@ mod gpu {
              \x20   if (tid != 0) { return; }\n\
              \x20   *wild.p = 1u;\n\
              }\n";
-        let address: u64 = 0x0000_7f00_0000_0000;
+        let address: u64 = WILD_ADDRESS;
         let pointer = shared_buffer(device, &address.to_le_bytes());
         run_kernel(device, case, BODY, "wild", &[&pointer], 1, 1);
     }
+
+    /// An address in no Metal resource.
+    const WILD_ADDRESS: u64 = 0x0000_7f00_0000_0000;
 }
