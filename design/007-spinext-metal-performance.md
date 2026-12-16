@@ -103,24 +103,28 @@ Goals:
    changed stage equals the changed model byte for byte; pixels equal
    `cpu`'s.
 
-Reference numbers and targets for the Glyph scene (M1 Max; wall time
-of a waited frame, CPU and GPU parts in brackets; medians of 20 on a
-machine that was not quiet, from
-[the state-of-the-art note](../research/gpu-2d-state-of-the-art.md)
-section 3; step p1 repeats them on a quiet machine with `metal` in the
-same run):
+Reference numbers and targets for the Glyph scene (M1 Max, quiet
+machine, medians of 31; wall time of a waited frame, back to back and
+then at one frame per 16.7 ms; step p1's run, data in
+`spinext/reports/data/p1-reference/`, `metal` as of step p2):
 
-| Frame | `vello_hybrid` | compute Vello | `metal` today | Target |
+| Frame | `vello_hybrid` | compute Vello | `metal` at p2 | Target, back to back |
 |---|---|---|---|---|
-| full redraw | 4.7 ms (3.4 + 0.5) | 3.4 ms (0.85 + 2.0) | about 150 ms | 3 ms |
-| retained, whole surface | 4.7 ms: it retains nothing | 3.4 ms | 2.0 ms back to back | below 3 ms |
-| retained, 640 × 400 damage | 3.1 ms when its caller culls the scene to the region, 4.7 ms otherwise | not measured | 1.4 ms back to back | 1 ms |
+| full redraw | 4.9 / 7.5 ms | 6.9 / 7.7 ms | 142 / 143 ms | 3 ms |
+| retained, whole surface | 4.9 / 7.5 ms: it retains nothing | 6.9 / 7.7 ms | 1.3 / 4.5 ms in place; 1.6 / 6.4 ms with the copy back | below 3 ms |
+| retained, 640 × 400 damage | 3.1 / 7.9 ms when its caller culls the scene to the region, 4.6 / 7.3 ms otherwise | not measured | 1.7 / 3.5 ms in place; 4.3 / 4.5 ms with the copy back | 1 ms |
 
-`vello_hybrid`'s cost is CPU: 3.0 of its 3.4 ms is single-threaded
-strip generation, repeated every frame. Its GPU part is 0.3 to 0.55
-ms with a floor of about 0.3 ms. That floor is what a retained frame
-of `metal` competes with on the GPU side, so `metal`'s own fixed cost
-per frame must stay well under it.
+`vello_hybrid`'s cost is CPU: 3.4 of its 4.9 ms, most of it
+single-threaded strip generation, repeated every frame. Its GPU part
+is about 0.3 ms per frame when frames are batched. That is what a
+retained frame of `metal` competes with on the GPU side, so `metal`'s
+own fixed cost per frame must stay well under it. The compute Vello
+spends 0.86 ms of CPU and 1.8 ms of GPU per frame; the rest of its
+waited wall time is in neither and is not explained, so its figure to
+beat is taken as the sum, 2.7 ms. At one frame per 16.7 ms every
+renderer is slower (the GPU and CPU clocks drop between frames) and
+the goals apply at each cadence against the reference at that
+cadence.
 
 Non-goals:
 
