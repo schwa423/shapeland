@@ -43,5 +43,13 @@ objc2-metal = { version = "0.3", default-features = false, features = [
     "objc2-core-foundation",
 ] }
 
+# The GPU tests' command-buffer fault case links a visible function into
+# a pipeline, which needs these two features beyond the crate's own.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "MTLLinkedFunctions",
+    "MTLPipeline",
+] }
+
 [lints]
 workspace = true

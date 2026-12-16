@@ -349,7 +349,11 @@ fn harness_reports_a_command_buffer_error() {
 mod gpu {
     use super::{COMMAND_BUFFER_ERROR, NO_DEVICE, PASSED};
     use objc2::rc::{Retained, autoreleasepool};
-    use objc2_metal::{MTLCommandQueue, MTLDevice};
+    use objc2_foundation::{NSArray, NSString};
+    use objc2_metal::{
+        MTLCommandQueue, MTLComputePipelineDescriptor, MTLDevice, MTLLibrary, MTLLinkedFunctions,
+        MTLPipelineOption,
+    };
     use spinext_core::layout::{PACKED, STRUCTS, Scalar};
     use spinext_metal::metal::{
         Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, commit_and_wait, compile,
@@ -391,7 +395,13 @@ mod gpu {
         let command_buffer: Retained<CommandBuffer> =
             queue.commandBuffer().expect("a command buffer");
         dispatch(&command_buffer, &pipeline, buffers, groups, threads);
-        if let Err(e) = commit_and_wait(&command_buffer) {
+        report(case, commit_and_wait(&command_buffer));
+    }
+
+    /// Reports a command buffer that did not complete to the parent, and
+    /// ends the child.
+    fn report(case: &str, result: Result<(), String>) {
+        if let Err(e) = result {
             for line in e.lines() {
                 println!("{COMMAND_BUFFER_ERROR}: {case}: {line}");
             }
@@ -543,23 +553,43 @@ mod gpu {
         run_kernel(device, case, BODY, "overrun", &[&out], 1, 64);
     }
 
-    /// A command buffer that ends in an error: one thread stores through a
-    /// pointer, read from a buffer, to an address no resource holds, a
-    /// GPU page fault. The case runs without shader validation, which
-    /// would otherwise stop the child at the store before the command
-    /// buffer's status is read.
+    /// A command buffer that ends in an error: a visible function recurses
+    /// 64 deep, bounded before it starts, in a pipeline whose call stack
+    /// holds 2 frames.
     fn fault_command_buffer(device: &Device, case: &str) {
-        const BODY: &str = "struct Wild { device uint* p; };\n\
-             kernel void wild(device const Wild& wild [[buffer(0)]],\n\
-             \x20                uint tid [[thread_position_in_grid]]) {\n\
+        const BODY: &str = "[[visible]] uint deep(uint n) {\n\
+             \x20   return n == 0u ? 1u : (deep(n - 1u) * 2654435761u) ^ n;\n\
+             }\n\
+             kernel void recurse(device uint* io [[buffer(0)]],\n\
+             \x20                   uint tid [[thread_position_in_grid]]) {\n\
              \x20   if (tid != 0) { return; }\n\
-             \x20   *wild.p = 1u;\n\
+             \x20   io[1] = deep(min(io[0], 64u));\n\
              }\n";
-        let address: u64 = WILD_ADDRESS;
-        let pointer = shared_buffer(device, &address.to_le_bytes());
-        run_kernel(device, case, BODY, "wild", &[&pointer], 1, 1);
+        let library = compile(device, BODY).expect("compiling recurse");
+        let function = |name: &str| {
+            library
+                .newFunctionWithName(&NSString::from_str(name))
+                .expect("a function")
+        };
+        let linked = MTLLinkedFunctions::new();
+        linked.setFunctions(Some(&NSArray::from_retained_slice(&[function("deep")])));
+        let descriptor = MTLComputePipelineDescriptor::new();
+        descriptor.setComputeFunction(Some(&function("recurse")));
+        descriptor.setLinkedFunctions(Some(&linked));
+        descriptor.setMaxCallStackDepth(2);
+        let pipeline = device
+            .newComputePipelineStateWithDescriptor_options_reflection_error(
+                &descriptor,
+                MTLPipelineOption::None,
+                None,
+            )
+            .expect("the recurse pipeline");
+        let mut words = [0u8; 8];
+        words[..4].copy_from_slice(&64u32.to_le_bytes());
+        let io = shared_buffer(device, &words);
+        let queue = device.newCommandQueue().expect("a command queue");
+        let command_buffer = queue.commandBuffer().expect("a command buffer");
+        dispatch(&command_buffer, &pipeline, &[&io], 1, 1);
+        report(case, commit_and_wait(&command_buffer));
     }
-
-    /// An address in no Metal resource.
-    const WILD_ADDRESS: u64 = 0x0000_7f00_0000_0000;
 }
