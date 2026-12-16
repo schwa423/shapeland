@@ -41,6 +41,9 @@ fn child() {
 /// slot bit (bit 21) unsorted: in several tiles and at several `k`, each
 /// instance key comes before the clip key of equal tile and `k` in the
 /// input, so only sorting on the slot bit puts the clip key first.
+///
+/// Mutation checked: with `KEY_SORT_LO + 1` passed to `sort_indirect` in
+/// the renderer's sort stage, this case fails (and no other case here).
 #[test]
 fn slot_bit() {
     run_in_child("sort_stage/slot_bit", SORT);
@@ -49,12 +52,17 @@ fn slot_bit() {
 /// Catches a result read from the other of the sort's two buffers: tile
 /// rows of 1024 and above, mixed with low rows, set the top bits of the
 /// key, so the last pass moves keys and the two buffers differ.
+///
+/// Mutation checked: with the renderer's sort stage returning the other
+/// buffer than the one the sorter names, this case and `random` fail.
 #[test]
 fn high_rows() {
     run_in_child("sort_stage/high_rows", SORT);
 }
 
-/// Catches both faults, and any other on arbitrary keys: pseudo-random
+/// Catches the wrong result buffer, and other faults on arbitrary keys
+/// (not the slot bit: its ties are whole repeats of the sorted bits, and
+/// two keys that differ only in the slot are rare here): pseudo-random
 /// keys over all 43 sorted bits, record indices random, with deliberate
 /// ties on the sorted bits that must keep their input order, at 1, 2,
 /// 1023, 1024, 1025 and 4099 keys.
