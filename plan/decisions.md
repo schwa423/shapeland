@@ -342,3 +342,24 @@ Josh's approval before any code (D-1). design/006's non-goal
 "performance tuning, which is S5" stands for constants only: what the
 number of dispatches, buffers and waits scales with is design, and is
 decided before a stage is built.
+
+## D-29 — Spinext's Metal renderer is restructured per design/007
+
+*2026-12-16.* Josh approved design/007 with the pick in each of its
+choices: (Q1) the reference is `vello_hybrid` and the compute Vello at
+the pinned revision, every renderer timed to GPU completion with no
+read-back, back to back and at one frame per 16.7 ms; (Q2) rasterize
+is deferred and batched, a raster existing on the GPU after the next
+frame or a flush; (Q3) piece keys and render keys are packed into the
+bits a batch or frame uses, widths as parameters, so the sort runs
+only the passes those bits need; (Q4) the raster pool lives on the
+GPU, appended in place, compacted when holes exceed the live size;
+(Q5) the key capacity comes from the candidate count and no frame is
+rendered twice to find its size; (Q6) the exact opaque skip of R41 is
+part of this design; (Q7) if the last step misses the targets the run
+stops and brings the gap by stage and a further design. Targets for
+the Glyph scene on the M1 Max: 3 ms for a full redraw, below 3 ms for
+a retained whole-surface frame, 1 ms for a retained frame with a
+640 × 400 damage; a first version within 2 to 3 times is a start.
+The S4 panel review and report follow design/007's last step and
+cover both designs.

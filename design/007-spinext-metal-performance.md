@@ -1,5 +1,5 @@
 # 007: Spinext's Metal renderer, restructured for speed
-Status: Draft
+Status: Approved (2026-12-16)
 Answers: none. Amends [design/006](006-spinext-metal.md) under D-28;
 takes up part of OQ-24 (a result that stays on the GPU) and OQ-30
 (skipping keys beneath opaque content).
@@ -45,7 +45,7 @@ equality with `cpu`, the tests. The changes:
 
 A timing step comes first and last: the reference renderer and `metal`
 in one program, same scenes, same cadence, so every step is judged by
-numbers. The choices put to Josh are at the end (Q1 to Q7).
+numbers. The choices made at approval are at the end (Q1 to Q7).
 
 ## Context
 
@@ -393,7 +393,9 @@ in-place render is the first half of OQ-24.
   to 0.75 ms and 0.16 ms of every frame, and the reference has
   neither.
 
-## Choices for Josh
+## Choices made at approval
+
+Josh approved the pick in each, 2026-12-16 (D-29).
 
 1. **Q1, the reference and the cadences.** `vello_hybrid` and the
    compute Vello at the pinned revision, all renderers timed to GPU

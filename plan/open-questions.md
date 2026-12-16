@@ -118,7 +118,11 @@ section.
 - **OQ-24 — Spinext behind the `Renderer` trait.** How would Spinext
   (design/003, branch `spinext`) connect to Shapeland: handing a Metal
   texture to wgpu, and mapping the scene to rasters and instances?
-  Status: **Open** — after design/003's milestones.
+  Status: **Open** — after design/003's milestones. design/007
+  (2026-12-16) takes the first half: a render that leaves its pixels
+  in a Metal buffer the renderer owns, with no wait and no copy back.
+  Handing that to wgpu or a swapchain, and the scene mapping, stay
+  open.
 
 - **OQ-25 — Gradients and images in Spinext.** Can gradients be
   specified so that Spinext's three implementations still agree byte for
@@ -273,7 +277,9 @@ section.
   choosing only if OQ-28 widens the intermediates. The note recommends
   the exact per-tile form of R41 after S4 if the count justifies it.
   Status: **Open** — to revisit with OQ-28 after S4 (Josh,
-  2026-12-14).
+  2026-12-14). design/007 (2026-12-16) builds the exact per-tile form
+  of R41 (keys beneath a key that is opaque over its whole tile at the
+  root level are skipped); the compositing order itself stays open.
 
 ## Future directions
 
