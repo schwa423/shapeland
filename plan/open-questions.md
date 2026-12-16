@@ -296,7 +296,12 @@ section.
   paths in GPU memory and rasterizing them there under a rotation or
   scale, within a range where the error bound of the curve
   approximation still holds, so a transformed path needs no CPU work
-  at all. Status: **Open** — after design/007's steps.
+  at all. For (c) the choice between flattening on the CPU and
+  retaining the segments on the GPU (valid up to the scale they were
+  flattened for), and sending curves to the GPU and flattening there
+  each frame (no range limit, one more GPU stage, as Vello does), is
+  left for then (Josh, 2026-12-16). Status: **Open** — after
+  design/007's steps.
 
 ## Future directions
 
