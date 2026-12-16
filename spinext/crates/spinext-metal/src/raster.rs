@@ -929,10 +929,9 @@ mod gpu_tests {
     /// Mutation checked: in `chunked`, reading each merge round's partial
     /// sums from the buffer it writes (`values` not swapped after a round)
     /// makes this test fail at "stars, non-zero, piece capacity 1"; in
-    /// `rasterize.metal`, dropping horizontal pieces fails it at "shallow
-    /// and cancelling: pieces against the model", and keeping runs that
-    /// sum to (0, 0) at "shallow and cancelling: unchunked against the
-    /// model".
+    /// `rasterize.metal`, dropping horizontal pieces fails it at "stars,
+    /// non-zero: pieces against the model", and keeping runs that sum to
+    /// (0, 0) at "stars, non-zero: unchunked against the model".
     #[test]
     fn chunked_rasterize_equals_unchunked() {
         if env::var(CHILD_VAR).is_ok() {
