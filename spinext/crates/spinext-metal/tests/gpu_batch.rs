@@ -75,14 +75,12 @@ fn child() {
 /// Hand-made batches: each small fill alone, the huge fill, pairs, the
 /// same fill twice, all together, 330 small fills and the huge one.
 #[test]
-#[ignore = "p4"]
 fn stage_hand_made_batches() {
     run_in_child("batch/stage_hand", MANY);
 }
 
 /// One batch per generated sequence, of every fill it uses.
 #[test]
-#[ignore = "p4"]
 fn stage_generated_batches() {
     run_in_child("batch/stage_generated", MANY);
 }
@@ -90,7 +88,6 @@ fn stage_generated_batches() {
 /// One batch per multi-app scene, plain and rounded: several hundred
 /// fills each.
 #[test]
-#[ignore = "p4"]
 fn stage_multiapp_batches() {
     run_in_child("batch/stage_multiapp", MANY);
 }
@@ -98,7 +95,6 @@ fn stage_multiapp_batches() {
 /// A batch appended to a pool that holds an earlier batch, with header
 /// slots out of order and one past a gap.
 #[test]
-#[ignore = "p4"]
 fn stage_batch_appended_to_a_non_empty_pool() {
     run_in_child("batch/stage_appended", MANY);
 }
@@ -106,7 +102,6 @@ fn stage_batch_appended_to_a_non_empty_pool() {
 /// Two batches on the GPU leave the pool one batch of both leaves in the
 /// model.
 #[test]
-#[ignore = "p4"]
 fn stage_two_batches_against_one() {
     run_in_child("batch/stage_two", MANY);
 }
@@ -116,14 +111,12 @@ fn stage_two_batches_against_one() {
 /// Ids from `rasterize_all` are valid at once; the render that follows,
 /// with no flush, gives `cpu`'s pixels and empties the queue.
 #[test]
-#[ignore = "p4"]
 fn render_straight_after_queueing() {
     run_in_child("batch/render_unflushed", GLYPHS);
 }
 
 /// `raster_value` of a queued fill is `cpu`'s, and flushes the queue.
 #[test]
-#[ignore = "p4"]
 fn raster_value_of_a_queued_fill() {
     run_in_child("batch/value_queued", GLYPHS);
 }
@@ -132,7 +125,6 @@ fn raster_value_of_a_queued_fill() {
 /// raster, by `raster_value`, `release` and `render`; the others render
 /// as on `cpu`.
 #[test]
-#[ignore = "p4"]
 fn fill_released_while_queued() {
     run_in_child("batch/release_queued", SMALL);
 }
@@ -140,7 +132,6 @@ fn fill_released_while_queued() {
 /// Invalid fills are refused at the call with `cpu`'s errors and queue
 /// nothing.
 #[test]
-#[ignore = "p4"]
 fn invalid_fills_queue_nothing() {
     run_in_child("batch/invalid", SMALL);
 }
@@ -148,7 +139,6 @@ fn invalid_fills_queue_nothing() {
 /// Rasterize, render, rasterize more, render again: sequences played
 /// beside `cpu` with rasters retained, the queue empty after each render.
 #[test]
-#[ignore = "p4"]
 fn rasterize_between_renders() {
     run_in_child("batch/between_renders", MANY);
 }
@@ -161,7 +151,6 @@ fn rasterize_between_renders() {
 ///
 /// Mutation to check: one chain per fill fails this case.
 #[test]
-#[ignore = "p4"]
 fn glyph_scene_flushes_as_one_chain() {
     run_in_child("batch/one_chain", GLYPHS);
 }
@@ -169,7 +158,6 @@ fn glyph_scene_flushes_as_one_chain() {
 /// The chain's dispatches are the same for 1, 40 and every fill of the
 /// Glyph scene.
 #[test]
-#[ignore = "p4"]
 fn dispatches_do_not_follow_the_fill_count() {
     run_in_child("batch/dispatches", GLYPHS);
 }
@@ -177,7 +165,6 @@ fn dispatches_do_not_follow_the_fill_count() {
 /// A second flush of the same size, into a pool with room, creates no
 /// buffer.
 #[test]
-#[ignore = "p4"]
 fn second_flush_creates_no_buffer() {
     run_in_child("batch/no_buffer", GLYPHS);
 }
@@ -188,7 +175,6 @@ fn second_flush_creates_no_buffer() {
 /// several chains, in one command buffer, and the pool equals the uncut
 /// flush's and the model's.
 #[test]
-#[ignore = "p4"]
 fn cut_batches_equal_the_uncut_batch() {
     run_in_child("batch/cuts", GLYPHS);
 }
@@ -197,7 +183,6 @@ fn cut_batches_equal_the_uncut_batch() {
 /// buffer of its own, beside a chain of the others; every value is
 /// `cpu`'s.
 #[test]
-#[ignore = "p4"]
 fn fill_over_the_capacity_is_chunked() {
     run_in_child("batch/chunked", SMALL);
 }
@@ -207,7 +192,6 @@ fn fill_over_the_capacity_is_chunked() {
 /// A pool forced small grows over four flushes; every raster keeps its
 /// value and the pool equals the model's.
 #[test]
-#[ignore = "p4"]
 fn pool_growth_keeps_earlier_rasters() {
     run_in_child("batch/growth", GLYPHS);
 }
@@ -215,7 +199,6 @@ fn pool_growth_keeps_earlier_rasters() {
 /// After releases below the threshold, a forced compaction leaves the
 /// live size, every live value and a render equal to `cpu`'s.
 #[test]
-#[ignore = "p4"]
 fn forced_compaction_keeps_live_rasters() {
     run_in_child("batch/forced_compaction", GLYPHS);
 }
@@ -223,7 +206,6 @@ fn forced_compaction_keeps_live_rasters() {
 /// Releases compact the pool exactly when the holes first exceed the
 /// live size, without forcing.
 #[test]
-#[ignore = "p4"]
 fn compaction_threshold_triggers_one() {
     run_in_child("batch/threshold", GLYPHS);
 }

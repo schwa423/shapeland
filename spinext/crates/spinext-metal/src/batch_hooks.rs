@@ -25,8 +25,11 @@
 
 #![cfg(target_os = "macos")]
 
+use crate::batch::{self, GpuPool};
+use crate::metal::commit_and_wait;
 use crate::model::batch::{BatchRun, FillSegments};
 use crate::model::pool::PoolBuffers;
+use crate::raster::PieceKeys;
 use crate::renderer::MetalRenderer;
 
 /// What the last flush did: an explicit [`MetalRenderer::flush`], or the
@@ -75,19 +78,24 @@ pub struct PoolLog {
 impl MetalRenderer {
     /// The number of fills queued and not yet rasterized.
     pub fn queued_fills(&self) -> u32 {
-        unimplemented!("p4")
+        self.queue.len() as u32
     }
 
     /// Rasterizes the queue now, in a command buffer of its own (two if a
     /// fill is chunked), and waits. With an empty queue, runs only a
     /// pending compaction, if any.
+    ///
+    /// # Panics
+    ///
+    /// As a render does, on an internal error.
     pub fn flush(&mut self) {
-        unimplemented!("p4")
+        self.flush_log = self.flush_queue().unwrap_or_default();
+        self.wait_flushes();
     }
 
     /// What the last flush did.
     pub fn flush_log(&self) -> FlushLog {
-        unimplemented!("p4")
+        self.flush_log
     }
 
     /// One batch on the GPU, as the model's
@@ -108,8 +116,14 @@ impl MetalRenderer {
     /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or `pool`'s
     /// arrays are not as long as its state says.
     pub fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
-        let _ = (fills, pool);
-        unimplemented!("p4")
+        let device = &*self.kernels.device;
+        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+        let sorter = &self
+            .sort
+            .as_ref()
+            .expect("rasterize on the GPU sorts on the GPU")
+            .sorter;
+        batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool)
     }
 
     /// The renderer's pool read back, after waiting for work already
@@ -118,12 +132,19 @@ impl MetalRenderer {
     /// slots 0 to the highest slot ever assigned. A released slot's
     /// header is unspecified.
     pub fn pool(&mut self) -> PoolBuffers {
-        unimplemented!("p4")
+        self.wait_flushes();
+        self.pool.read_all()
     }
 
     /// The pool's capacity and counts.
     pub fn pool_log(&self) -> PoolLog {
-        unimplemented!("p4")
+        let (entry_capacity, row_capacity) = self.pool.capacity();
+        PoolLog {
+            entry_capacity,
+            row_capacity,
+            grows: self.pool.grows,
+            compactions: self.pool.compactions,
+        }
     }
 
     /// Sets the pool's capacity, so that growth runs on small scenes:
@@ -134,15 +155,34 @@ impl MetalRenderer {
     ///
     /// If the renderer has ever queued a fill, or either is 0.
     pub fn force_pool_capacity(&mut self, entries: u32, row_words: u32) {
-        let _ = (entries, row_words);
-        unimplemented!("p4")
+        assert!(
+            self.next_id == 0,
+            "the pool's capacity is forced before any fill"
+        );
+        assert!(
+            entries > 0 && row_words > 0,
+            "a forced pool capacity of {entries} entries and {row_words} row words"
+        );
+        self.pool = GpuPool::new(&self.kernels.device, entries, row_words);
     }
 
     /// Flushes the queue, then compacts the pool whatever its holes, in a
     /// command buffer of its own, and waits. Every held raster keeps its
     /// value; the pool's ends become its live size. The compaction does not
     /// change [`Self::flush_log`].
+    ///
+    /// # Panics
+    ///
+    /// As a render does, on an internal error.
     pub fn force_compaction(&mut self) {
-        unimplemented!("p4")
+        self.flush();
+        self.sync_pool();
+        let command_buffer = self.kernels.command_buffer();
+        let mut created = 0;
+        self.pool
+            .encode_compact(&self.kernels, &command_buffer, &mut created);
+        if let Err(e) = commit_and_wait(&command_buffer) {
+            panic!("internal error: the compaction did not complete: {e}");
+        }
     }
 }

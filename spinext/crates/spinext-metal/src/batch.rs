@@ -1,0 +1,1158 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The batched rasterize on the GPU (`rasterize.metal`'s batch and pool
+//! kernels; design/007, "Rasterize: deferred, batched, written into the
+//! pool"): one chain of a fixed number of dispatches and one sort per
+//! batch, writing the rasters into the pool at its end, and the pool's
+//! buffers, growth and compaction.
+//!
+//! **The chain.** [`encode_emit`] (batch_init, raster_count, the scan,
+//! batch_emit: 6 dispatches) and [`encode_sort_reduce`] (the piece sort,
+//! then batch_heads, the scan, raster_run_starts, raster_run_sums, the
+//! scan, batch_compact, batch_prefix, batch_header, batch_row_words and
+//! batch_advance: 14 dispatches). Every size a dispatch needs comes from
+//! the CPU's tables and bounds; every count the GPU decides stays in the
+//! chain's counts buffer.
+//!
+//! **The pool.** [`GpuPool`] holds the entries, row words, headers and
+//! state in shared buffers that the kernels append to. The CPU keeps an
+//! upper bound of the ends, exact after [`GpuPool::learn`], which reads
+//! the headers of the rasters made since and the state once their
+//! command buffers have completed. Growth doubles a buffer and copies it
+//! with `pool_copy`; compaction copies the held rasters into a second set
+//! of buffers with `pool_compact` and swaps the sets, so that a render
+//! still running reads the old set unchanged.
+
+use core::ffi::c_void;
+use core::ptr::NonNull;
+
+use objc2::rc::Retained;
+use objc2_metal::{
+    MTLBuffer, MTLCommandEncoder, MTLComputeCommandEncoder, MTLDevice, MTLResourceOptions, MTLSize,
+};
+use spinext_core::layout::{
+    BatchFill, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PoolState, RasterHeader, Segment,
+};
+use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
+
+use crate::kernels::{Kernels, Plain, bytes_of, upload, values_of};
+use crate::metal::{
+    Buffer, CommandBuffer, ComputeEncoder, Device, Pipeline, commit_and_wait, compute_encoder,
+    read_shared_range,
+};
+use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
+use crate::model::pool::PoolBuffers;
+use crate::model::rasterize::RasterBuffers;
+use crate::raster::{PieceKeys, RC_ENTRIES, RC_KEYS, RC_RUNS, RC_SEGMENTS, RC_WORDS};
+
+/// Threads per threadgroup of every rasterize kernel (`RASTER_THREADS`).
+const THREADS: usize = 256;
+
+/// Values per block of the scan (`SCAN_BLOCK`).
+const SCAN_BLOCK: usize = 1024;
+
+/// Dispatches of [`encode_emit`].
+const EMIT_DISPATCHES: u32 = 6;
+
+/// Dispatches of [`encode_sort_reduce`], the sort's own excluded.
+const REDUCE_DISPATCHES: u32 = 14;
+
+/// Words per fill of the chain's fill scratch (`FILL_WORDS`).
+const FILL_WORDS: usize = 3;
+
+/// The alignment of a chain's tables in the staging buffers, in bytes.
+pub(crate) const TABLE_ALIGN: usize = 256;
+
+/// The capacities a renderer's pool starts with: entries and row words.
+pub(crate) const POOL_START: (u32, u32) = (1 << 16, 1 << 14);
+
+/// The header slots a pool's header buffer starts with.
+const HEADER_START: u32 = 64;
+
+/// A kernel argument.
+#[derive(Clone, Copy)]
+pub(crate) enum Arg<'a> {
+    /// A buffer from its start.
+    Buf(&'a Buffer),
+    /// A buffer from a byte offset.
+    At(&'a Buffer, usize),
+    /// Bytes Metal copies when the argument is set.
+    Bytes(&'a [u8]),
+}
+
+/// Encodes `pipeline` on `threads` threads (in whole threadgroups of
+/// [`THREADS`], at least one) with `args` at indices 0, 1, and so on.
+pub(crate) fn run(encoder: &ComputeEncoder, pipeline: &Pipeline, args: &[Arg<'_>], threads: usize) {
+    encoder.setComputePipelineState(pipeline);
+    for (index, arg) in args.iter().enumerate() {
+        match arg {
+            // SAFETY: a live buffer at an offset inside it (the callers'
+            // offsets are of tables they wrote there), retained by the
+            // command buffer until it completes; the index is below the
+            // 31 binding slots.
+            Arg::Buf(b) => unsafe { encoder.setBuffer_offset_atIndex(Some(b), 0, index) },
+            // SAFETY: as above.
+            Arg::At(b, offset) => unsafe {
+                encoder.setBuffer_offset_atIndex(Some(b), *offset, index);
+            },
+            // SAFETY: a live slice of `bytes.len()` bytes, which Metal
+            // copies before returning, matching the kernel's constant
+            // argument at this index.
+            Arg::Bytes(bytes) => unsafe {
+                encoder.setBytes_length_atIndex(
+                    NonNull::new(bytes.as_ptr().cast_mut().cast::<c_void>())
+                        .expect("a slice's pointer is not null"),
+                    bytes.len(),
+                    index,
+                );
+            },
+        }
+    }
+    let size = |n| MTLSize {
+        width: n,
+        height: 1,
+        depth: 1,
+    };
+    encoder.dispatchThreadgroups_threadsPerThreadgroup(
+        size(threads.div_ceil(THREADS).max(1)),
+        size(THREADS),
+    );
+}
+
+/// A Metal buffer kept and grown by doubling; each new buffer is counted
+/// in the caller's count of buffers created.
+pub(crate) struct Grown {
+    buffer: Option<Retained<Buffer>>,
+    private: bool,
+}
+
+impl Grown {
+    /// A buffer of shared storage, which the CPU writes or reads.
+    pub(crate) const fn shared() -> Self {
+        Self {
+            buffer: None,
+            private: false,
+        }
+    }
+
+    /// A buffer of private storage.
+    pub(crate) const fn private() -> Self {
+        Self {
+            buffer: None,
+            private: true,
+        }
+    }
+
+    /// The buffer, at least `bytes` (and 256) long; a shorter one is
+    /// replaced by one of its length doubled until it holds `bytes`,
+    /// whose contents are unspecified.
+    ///
+    /// # Panics
+    ///
+    /// If the buffer cannot be allocated.
+    pub(crate) fn reserve(
+        &mut self,
+        device: &Device,
+        bytes: usize,
+        created: &mut u32,
+    ) -> Retained<Buffer> {
+        let have = self.buffer.as_ref().map_or(0, |b| b.length());
+        if have < bytes.max(256) {
+            let mut n = have.max(256);
+            while n < bytes {
+                n = n.checked_mul(2).expect("a buffer length within usize");
+            }
+            let options = if self.private {
+                MTLResourceOptions::StorageModePrivate
+            } else {
+                MTLResourceOptions::StorageModeShared
+            };
+            self.buffer = Some(
+                device
+                    .newBufferWithLength_options(n, options)
+                    .expect("a grown buffer"),
+            );
+            *created += 1;
+        }
+        self.buffer.clone().expect("reserved above")
+    }
+}
+
+/// Writes `values` at byte `offset` of `buffer`.
+///
+/// # Panics
+///
+/// If the buffer is too short.
+pub(crate) fn write_at<T: Plain>(buffer: &Buffer, offset: usize, values: &[T]) {
+    let bytes = bytes_of(values);
+    assert!(
+        offset + bytes.len() <= buffer.length(),
+        "bytes {offset}..{} of a buffer of {}",
+        offset + bytes.len(),
+        buffer.length()
+    );
+    // SAFETY: shared storage holding `offset + bytes.len()` bytes
+    // (checked above, and every buffer the CPU writes is shared), used by
+    // no pending GPU work (the callers wait for any that used it) and
+    // covered by no Rust reference; `bytes` is a distinct allocation.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            buffer.contents().as_ptr().cast::<u8>().add(offset),
+            bytes.len(),
+        );
+    }
+}
+
+/// `n` values of `T` at byte `offset` of `buffer`, whose writers have
+/// completed.
+pub(crate) fn read_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize) -> Vec<T> {
+    // SAFETY: shared storage, and every command buffer that wrote it has
+    // completed (the callers wait first).
+    values_of(&unsafe { read_shared_range(buffer, offset, n * size_of::<T>()) })
+}
+
+/// The scratch buffers of a chain, shared by every chain: the GPU orders
+/// one chain's use after the last's.
+pub(crate) struct ChainScratch {
+    counts: Grown,
+    positions: Grown,
+    sums: Grown,
+    flags: Grown,
+    run_start: Grown,
+    run_sums: Grown,
+    entry_fill: Grown,
+    entry_row: Grown,
+    fills: Grown,
+}
+
+impl ChainScratch {
+    pub(crate) const fn new() -> Self {
+        Self {
+            counts: Grown::private(),
+            positions: Grown::private(),
+            sums: Grown::private(),
+            flags: Grown::private(),
+            run_start: Grown::private(),
+            run_sums: Grown::private(),
+            entry_fill: Grown::private(),
+            entry_row: Grown::private(),
+            fills: Grown::private(),
+        }
+    }
+}
+
+/// The scratch buffers of one chain, at its sizes.
+struct Scratch {
+    counts: Retained<Buffer>,
+    positions: Retained<Buffer>,
+    sums: Retained<Buffer>,
+    flags: Retained<Buffer>,
+    run_start: Retained<Buffer>,
+    run_sums: Retained<Buffer>,
+    entry_fill: Retained<Buffer>,
+    entry_row: Retained<Buffer>,
+    fills: Retained<Buffer>,
+}
+
+impl ChainScratch {
+    fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
+        let pieces = input.pieces_bound;
+        let longest = pieces.max(input.segment_count);
+        let blocks = longest.div_ceil(SCAN_BLOCK).max(1);
+        let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
+        Scratch {
+            counts: r(&mut self.counts, 4 * input.segment_count),
+            positions: r(&mut self.positions, 4 * longest),
+            sums: r(&mut self.sums, 4 * blocks),
+            flags: r(&mut self.flags, 4 * pieces),
+            run_start: r(&mut self.run_start, 4 * pieces),
+            run_sums: r(&mut self.run_sums, 8 * pieces),
+            entry_fill: r(&mut self.entry_fill, 4 * pieces),
+            entry_row: r(&mut self.entry_row, 4 * pieces),
+            fills: r(&mut self.fills, 4 * FILL_WORDS * input.fill_count as usize),
+        }
+    }
+}
+
+/// One chain's tables, each in a buffer at a byte offset, and its sizes.
+pub(crate) struct ChainInput<'a> {
+    /// The segments, fills in batch order.
+    pub segments: (&'a Buffer, usize),
+    /// One word per segment: its fill's index in the batch.
+    pub fill_of: (&'a Buffer, usize),
+    /// One [`BatchFill`] per fill.
+    pub fills: (&'a Buffer, usize),
+    /// The counts buffer: [`RC_WORDS`] words, zero but for
+    /// `RC_SEGMENTS`.
+    pub rc: (&'a Buffer, usize),
+    /// The segments.
+    pub segment_count: usize,
+    /// The fills.
+    pub fill_count: u32,
+    /// The row words: the sum over the fills of `rows + 1`.
+    pub row_words: u32,
+    /// The key widths.
+    pub key: BatchPieceKey,
+    /// The bound of the batch's pieces.
+    pub pieces_bound: usize,
+}
+
+impl ChainInput<'_> {
+    /// `BatchParams`.
+    fn params(&self) -> [u32; 9] {
+        let k = self.key;
+        let lo = k.lo();
+        let row_shift = lo + k.column_bits;
+        let fill_shift = row_shift + k.row_bits;
+        [
+            self.fill_count,
+            self.row_words,
+            lo,
+            fill_shift,
+            k.fill_bits,
+            row_shift,
+            k.row_bits,
+            lo,
+            k.column_bits,
+        ]
+    }
+}
+
+/// A table of a [`ChainInput`] as an argument.
+fn at<'a>(table: (&'a Buffer, usize)) -> Arg<'a> {
+    Arg::At(table.0, table.1)
+}
+
+/// The pool's buffers as a chain writes them.
+pub(crate) struct PoolTarget<'a> {
+    pub entries: &'a Buffer,
+    pub rows: &'a Buffer,
+    pub headers: &'a Buffer,
+    pub state: &'a Buffer,
+}
+
+/// The exclusive scan of the first `rc[len_word]` words of `values` into
+/// `positions` (at most `bound` words), its total to `rc[total_word]`:
+/// three dispatches.
+fn scan(
+    k: &Kernels,
+    encoder: &ComputeEncoder,
+    s: &Scratch,
+    values: &Buffer,
+    rc: Arg<'_>,
+    words: [u32; 2],
+    bound: usize,
+) {
+    let p = &k.raster;
+    let blocks = bound.div_ceil(SCAN_BLOCK).max(1);
+    let sp = bytes_of(&words);
+    run(
+        encoder,
+        &p.scan_reduce,
+        &[Arg::Buf(values), Arg::Bytes(sp), rc, Arg::Buf(&s.sums)],
+        blocks * THREADS,
+    );
+    run(
+        encoder,
+        &p.scan_sums,
+        &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc],
+        THREADS,
+    );
+    run(
+        encoder,
+        &p.scan_blocks,
+        &[
+            Arg::Buf(values),
+            Arg::Bytes(sp),
+            rc,
+            Arg::Buf(&s.sums),
+            Arg::Buf(&s.positions),
+        ],
+        blocks * THREADS,
+    );
+}
+
+/// Encodes a chain's first half into `command_buffer`, in one compute
+/// pass: the fills' scratch reset, then count, scan and emit of every
+/// segment's pieces into `keys.a`, their number to the counts buffer's
+/// `RC_KEYS`. Grows `keys` and `scratch` to the chain; returns the
+/// dispatches encoded.
+pub(crate) fn encode_emit(
+    k: &Kernels,
+    command_buffer: &CommandBuffer,
+    scratch: &mut ChainScratch,
+    keys: &mut PieceKeys,
+    input: &ChainInput<'_>,
+    created: &mut u32,
+) -> u32 {
+    let device = &*k.device;
+    *created += keys.reserve(device, input.pieces_bound);
+    let s = scratch.reserve(device, input, created);
+    let p = &k.raster;
+    let params = input.params();
+    let params = bytes_of(&params);
+    let encoder = compute_encoder(command_buffer);
+    run(
+        &encoder,
+        &p.batch_init,
+        &[Arg::Bytes(params), Arg::Buf(&s.fills)],
+        input.fill_count as usize,
+    );
+    run(
+        &encoder,
+        &p.count,
+        &[at(input.segments), at(input.rc), Arg::Buf(&s.counts)],
+        input.segment_count,
+    );
+    scan(
+        k,
+        &encoder,
+        &s,
+        &s.counts,
+        at(input.rc),
+        [RC_SEGMENTS, RC_KEYS],
+        input.segment_count,
+    );
+    run(
+        &encoder,
+        &p.batch_emit,
+        &[
+            at(input.segments),
+            at(input.rc),
+            Arg::Buf(&s.positions),
+            at(input.fill_of),
+            at(input.fills),
+            Arg::Bytes(params),
+            Arg::Buf(&keys.a),
+        ],
+        input.segment_count,
+    );
+    encoder.endEncoding();
+    EMIT_DISPATCHES
+}
+
+/// What [`encode_sort_reduce`] encoded.
+pub(crate) struct Reduced {
+    /// Dispatches, the sort's own excluded.
+    pub dispatches: u32,
+    /// The sort's passes; `None` when the key has no sorted bits and
+    /// nothing is sorted.
+    pub sort_passes: Option<u32>,
+    /// The key buffer holding the sorted pieces.
+    pub sorted: ResultBuffer,
+}
+
+/// Encodes a chain's second half into `command_buffer` after
+/// [`encode_emit`] (with the same `scratch` and `keys`): the piece sort on
+/// bits `key.lo()` to 63 (none when it is 64), then, in one compute pass,
+/// the runs, the entries at the pool's end, the running sums, each fill's
+/// header and row words, and the pool's state moved past the batch.
+///
+/// # Panics
+///
+/// If the sorter refuses its arguments.
+pub(crate) fn encode_sort_reduce(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    command_buffer: &CommandBuffer,
+    scratch: &mut ChainScratch,
+    keys: &PieceKeys,
+    input: &ChainInput<'_>,
+    pool: &PoolTarget<'_>,
+) -> Reduced {
+    let mut created = 0;
+    let s = scratch.reserve(&k.device, input, &mut created);
+    debug_assert_eq!(created, 0, "encode_emit reserved the scratch");
+    let p = &k.raster;
+    let bound = input.pieces_bound;
+    let lo = input.key.lo();
+    let (sorted, sort_passes) = if lo < 64 {
+        let count = IndirectCount {
+            buffer: input.rc.0,
+            offset: input.rc.1 + 4 * RC_KEYS as usize,
+            max_count: bound,
+        };
+        let result = sorter
+            .sort_indirect(command_buffer, &keys.a, &keys.b, count, lo)
+            .unwrap_or_else(|e| panic!("internal error: the batch's piece sort was refused: {e}"));
+        (result, Some((64 - lo).div_ceil(8)))
+    } else {
+        (ResultBuffer::A, None)
+    };
+    let sorted_keys = match sorted {
+        ResultBuffer::A => &keys.a,
+        ResultBuffer::B => &keys.b,
+    };
+    let params = input.params();
+    let params = bytes_of(&params);
+    // `RasterParams`: rule (unused), from_values 0, to_partials 0,
+    // rows_cap (unused).
+    let raster_params = [0u32; 4];
+    let raster_params = bytes_of(&raster_params);
+    let rc = || at(input.rc);
+    let fills = || at(input.fills);
+    let encoder = compute_encoder(command_buffer);
+    run(
+        &encoder,
+        &p.batch_heads,
+        &[
+            Arg::Buf(sorted_keys),
+            rc(),
+            Arg::Bytes(params),
+            Arg::Buf(&s.flags),
+        ],
+        bound,
+    );
+    scan(k, &encoder, &s, &s.flags, rc(), [RC_KEYS, RC_RUNS], bound);
+    run(
+        &encoder,
+        &p.run_starts,
+        &[
+            Arg::Buf(&s.flags),
+            Arg::Buf(&s.positions),
+            rc(),
+            Arg::Buf(&s.run_start),
+        ],
+        bound,
+    );
+    // `flags` now holds which runs are kept, and `positions` their numbers
+    // among the kept.
+    run(
+        &encoder,
+        &p.run_sums,
+        &[
+            Arg::Buf(sorted_keys),
+            Arg::Buf(&s.run_start),
+            rc(),
+            Arg::Bytes(raster_params),
+            Arg::Buf(&s.run_sums),
+            Arg::Buf(&s.run_sums),
+            Arg::Buf(&s.flags),
+        ],
+        bound,
+    );
+    scan(
+        k,
+        &encoder,
+        &s,
+        &s.flags,
+        rc(),
+        [RC_RUNS, RC_ENTRIES],
+        bound,
+    );
+    run(
+        &encoder,
+        &p.batch_compact,
+        &[
+            Arg::Buf(sorted_keys),
+            Arg::Buf(&s.run_start),
+            Arg::Buf(&s.run_sums),
+            Arg::Buf(&s.flags),
+            Arg::Buf(&s.positions),
+            rc(),
+            Arg::Bytes(params),
+            fills(),
+            Arg::Buf(pool.state),
+            Arg::Buf(pool.entries),
+            Arg::Buf(&s.entry_fill),
+            Arg::Buf(&s.entry_row),
+            Arg::Buf(&s.fills),
+        ],
+        bound,
+    );
+    run(
+        &encoder,
+        &p.batch_prefix,
+        &[
+            Arg::Buf(&s.entry_fill),
+            Arg::Buf(&s.entry_row),
+            rc(),
+            Arg::Buf(pool.state),
+            Arg::Buf(pool.entries),
+            Arg::Buf(&s.fills),
+        ],
+        bound,
+    );
+    run(
+        &encoder,
+        &p.batch_header,
+        &[
+            fills(),
+            Arg::Bytes(params),
+            rc(),
+            Arg::Buf(pool.state),
+            Arg::Buf(&s.entry_fill),
+            Arg::Buf(&s.entry_row),
+            Arg::Buf(&s.fills),
+            Arg::Buf(pool.headers),
+        ],
+        input.fill_count as usize,
+    );
+    run(
+        &encoder,
+        &p.batch_row_words,
+        &[
+            fills(),
+            Arg::Bytes(params),
+            rc(),
+            Arg::Buf(pool.state),
+            Arg::Buf(&s.entry_fill),
+            Arg::Buf(&s.entry_row),
+            Arg::Buf(pool.rows),
+        ],
+        input.row_words as usize,
+    );
+    run(
+        &encoder,
+        &p.batch_advance,
+        &[rc(), Arg::Bytes(params), Arg::Buf(pool.state)],
+        1,
+    );
+    encoder.endEncoding();
+    Reduced {
+        dispatches: REDUCE_DISPATCHES,
+        sort_passes,
+        sorted,
+    }
+}
+
+/// Runs `fills` as one batch on the GPU into a pool loaded from `pool`,
+/// which is replaced by the pool read back, and returns every stage's
+/// output read back (the hook `MetalRenderer::run_batch`). Emit is
+/// committed and waited for alone, so that its pieces can be read before
+/// the sort reuses their buffer.
+///
+/// # Panics
+///
+/// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, `pool`'s arrays
+/// are not as long as its state says, or a command buffer does not
+/// complete.
+pub(crate) fn run_batch(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    scratch: &mut ChainScratch,
+    keys: &mut PieceKeys,
+    fills: &[FillSegments<'_>],
+    pool: &mut PoolBuffers,
+) -> BatchRun {
+    let device = &*k.device;
+    let batch = batch_tables(fills);
+    assert!(
+        batch.pieces_bound <= u64::from(MAX_KEY_CAPACITY),
+        "a batch of {} pieces' bound",
+        batch.pieces_bound
+    );
+    let state = pool.state;
+    assert_eq!(pool.entries.len(), state.entry_end as usize, "entry array");
+    assert_eq!(pool.row_starts.len(), state.row_end as usize, "row array");
+    let bound = batch.pieces_bound as usize;
+    let header_count = batch
+        .fills
+        .iter()
+        .map(|f| f.header as usize + 1)
+        .max()
+        .unwrap_or(0)
+        .max(pool.headers.len());
+    let mut entries = pool.entries.clone();
+    entries.resize(state.entry_end as usize + bound, Entry::default());
+    let mut rows = pool.row_starts.clone();
+    rows.resize(state.row_end as usize + batch.row_words as usize, 0);
+    let mut headers = pool.headers.clone();
+    headers.resize(header_count, RasterHeader::default());
+    let target_entries = upload(device, &entries);
+    let target_rows = upload(device, &rows);
+    let target_headers = upload(device, &headers);
+    let target_state = upload(device, &[state]);
+    let segments = upload(device, &batch.segments);
+    let fill_of = upload(device, &batch.fill_of);
+    let fill_table = upload(device, &batch.fills);
+    let mut rc_words = [0u32; RC_WORDS];
+    rc_words[RC_SEGMENTS as usize] = batch.segments.len() as u32;
+    let rc = upload(device, &rc_words);
+    let input = ChainInput {
+        segments: (&segments, 0),
+        fill_of: (&fill_of, 0),
+        fills: (&fill_table, 0),
+        rc: (&rc, 0),
+        segment_count: batch.segments.len(),
+        fill_count: batch.fills.len() as u32,
+        row_words: batch.row_words,
+        key: batch.key,
+        pieces_bound: bound,
+    };
+    let complete = |cb: &CommandBuffer| {
+        commit_and_wait(cb)
+            .unwrap_or_else(|e| panic!("internal error: a batch did not complete: {e}"));
+    };
+    let mut created = 0;
+    let cb = k.command_buffer();
+    encode_emit(k, &cb, scratch, keys, &input, &mut created);
+    complete(&cb);
+    let count = read_at::<u32>(&rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+    let pieces = read_at::<u64>(&keys.a, 0, count);
+    let cb = k.command_buffer();
+    let target = PoolTarget {
+        entries: &target_entries,
+        rows: &target_rows,
+        headers: &target_headers,
+        state: &target_state,
+    };
+    let reduced = encode_sort_reduce(k, sorter, &cb, scratch, keys, &input, &target);
+    complete(&cb);
+    let sorted_keys = match reduced.sorted {
+        ResultBuffer::A => &keys.a,
+        ResultBuffer::B => &keys.b,
+    };
+    let sorted = read_at::<u64>(sorted_keys, 0, count);
+    let new_state = read_at::<PoolState>(&target_state, 0, 1)[0];
+    *pool = PoolBuffers {
+        entries: read_at(&target_entries, 0, new_state.entry_end as usize),
+        row_starts: read_at(&target_rows, 0, new_state.row_end as usize),
+        headers: read_at(&target_headers, 0, header_count),
+        state: new_state,
+    };
+    BatchRun {
+        batch: Batch {
+            segments: read_at::<Segment>(&segments, 0, batch.segments.len()),
+            fill_of: read_at(&fill_of, 0, batch.fill_of.len()),
+            fills: read_at::<BatchFill>(&fill_table, 0, batch.fills.len()),
+            ..batch
+        },
+        pieces,
+        sorted,
+    }
+}
+
+// ---------------------------------------------------------------- pool
+
+/// Where a header slot's raster is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SlotState {
+    /// No raster: free for reuse.
+    #[default]
+    Free,
+    /// Its fill is queued.
+    Queued,
+    /// Its raster is in the pool (or will be when the flush that made it
+    /// completes).
+    Held,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct SlotInfo {
+    state: SlotState,
+    /// Its entries, once learned.
+    entries: u32,
+    /// Its row words: its fill's bound's rows + 1.
+    row_words: u32,
+}
+
+/// One held raster of a compaction (`CompactRow`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct CompactRow {
+    slot: u32,
+    src_entry: u32,
+    dst_entry: u32,
+    entries: u32,
+    src_row: u32,
+    dst_row: u32,
+    rows: u32,
+    reserved: u32,
+}
+
+// SAFETY: `#[repr(C)]` with only `u32` fields.
+unsafe impl Plain for CompactRow {}
+
+/// The raster pool in GPU buffers, and what the CPU knows of it.
+pub(crate) struct GpuPool {
+    /// The entries, row words and headers, shared buffers.
+    pub(crate) entries: Retained<Buffer>,
+    pub(crate) rows: Retained<Buffer>,
+    pub(crate) headers: Retained<Buffer>,
+    /// The [`PoolState`], which the kernels advance.
+    pub(crate) state: Retained<Buffer>,
+    /// The buffers a compaction writes, then swapped with the others.
+    spare: [Grown; 3],
+    /// The compaction's table.
+    table: Grown,
+    entry_cap: u32,
+    row_cap: u32,
+    header_cap: u32,
+    /// An upper bound of the state: entries and row words; exact when
+    /// `exact`.
+    end: (u64, u64),
+    exact: bool,
+    /// Each slot's header, as the CPU knows it: the frame tables read
+    /// them. A slot not yet learned holds an unspecified header.
+    pub(crate) mirror: Vec<RasterHeader>,
+    info: Vec<SlotInfo>,
+    /// Free slots, the last released first.
+    free: Vec<u32>,
+    /// Slots made by flushes whose headers are not read yet.
+    unlearned: Vec<u32>,
+    /// Entries plus row words of the held rasters learned.
+    live: u64,
+    /// Entries plus row words of the rasters released since the last
+    /// compaction.
+    holes: u64,
+    /// Whether the next flush compacts first.
+    pub(crate) compact_pending: bool,
+    /// Times a buffer grew.
+    pub(crate) grows: u32,
+    /// Compactions run.
+    pub(crate) compactions: u32,
+}
+
+/// A shared buffer of `bytes` bytes, zeroed.
+fn zeroed(device: &Device, bytes: usize) -> Retained<Buffer> {
+    let buffer = device
+        .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+        .expect("a pool buffer");
+    // SAFETY: a new shared buffer of at least `bytes` bytes, used by
+    // nothing yet.
+    unsafe { core::ptr::write_bytes(buffer.contents().as_ptr().cast::<u8>(), 0, bytes) };
+    buffer
+}
+
+impl GpuPool {
+    /// An empty pool holding `entries` entries and `row_words` row words.
+    pub(crate) fn new(device: &Device, entries: u32, row_words: u32) -> Self {
+        Self {
+            entries: zeroed(device, size_of::<Entry>() * entries as usize),
+            rows: zeroed(device, 4 * row_words as usize),
+            headers: zeroed(device, size_of::<RasterHeader>() * HEADER_START as usize),
+            state: zeroed(device, size_of::<PoolState>()),
+            spare: [Grown::shared(), Grown::shared(), Grown::shared()],
+            table: Grown::shared(),
+            entry_cap: entries,
+            row_cap: row_words,
+            header_cap: HEADER_START,
+            end: (0, 0),
+            exact: true,
+            mirror: Vec::new(),
+            info: Vec::new(),
+            free: Vec::new(),
+            unlearned: Vec::new(),
+            live: 0,
+            holes: 0,
+            compact_pending: false,
+            grows: 0,
+            compactions: 0,
+        }
+    }
+
+    /// The capacities: entries and row words.
+    pub(crate) fn capacity(&self) -> (u32, u32) {
+        (self.entry_cap, self.row_cap)
+    }
+
+    /// The buffers as a chain writes them.
+    pub(crate) fn target(&self) -> PoolTarget<'_> {
+        PoolTarget {
+            entries: &self.entries,
+            rows: &self.rows,
+            headers: &self.headers,
+            state: &self.state,
+        }
+    }
+
+    /// A slot for a raster of `row_words` row words, queued: the last
+    /// released, else a new one.
+    pub(crate) fn assign(&mut self, row_words: u32) -> u32 {
+        let info = SlotInfo {
+            state: SlotState::Queued,
+            entries: 0,
+            row_words,
+        };
+        match self.free.pop() {
+            Some(slot) => {
+                self.info[slot as usize] = info;
+                slot
+            }
+            None => {
+                self.info.push(info);
+                self.mirror.push(RasterHeader::default());
+                (self.info.len() - 1) as u32
+            }
+        }
+    }
+
+    /// Whether `slot`'s fill is queued.
+    pub(crate) fn is_queued(&self, slot: u32) -> bool {
+        self.info[slot as usize].state == SlotState::Queued
+    }
+
+    /// Marks the queued `slots` held, their rasters written by a flush
+    /// whose bound adds `entries` entries and `row_words` row words.
+    pub(crate) fn flushed(&mut self, slots: &[u32], entries: u64, row_words: u64) {
+        for &slot in slots {
+            self.info[slot as usize].state = SlotState::Held;
+            self.unlearned.push(slot);
+        }
+        self.end.0 += entries;
+        self.end.1 += row_words;
+        self.exact = false;
+    }
+
+    /// Reads what the flushes since the last call wrote: the headers and
+    /// entry counts of their rasters and the state. Every command buffer
+    /// that writes the pool must have completed.
+    pub(crate) fn learn(&mut self) {
+        for slot in core::mem::take(&mut self.unlearned) {
+            let h: RasterHeader =
+                read_at(&self.headers, slot as usize * size_of::<RasterHeader>(), 1)[0];
+            let n = read_at::<u32>(&self.rows, 4 * (h.row_base + h.rows) as usize, 1)[0];
+            self.mirror[slot as usize] = h;
+            let info = &mut self.info[slot as usize];
+            info.entries = n;
+            self.live += u64::from(n) + u64::from(info.row_words);
+        }
+        if !self.exact {
+            let s: PoolState = read_at(&self.state, 0, 1)[0];
+            self.end = (s.entry_end.into(), s.row_end.into());
+            self.exact = true;
+        }
+    }
+
+    /// Releases the held raster of `slot`, learned; the next flush
+    /// compacts when the holes exceed the live size.
+    pub(crate) fn release(&mut self, slot: u32) {
+        let info = &mut self.info[slot as usize];
+        assert_eq!(info.state, SlotState::Held, "a released raster is held");
+        info.state = SlotState::Free;
+        let size = u64::from(info.entries) + u64::from(info.row_words);
+        self.live -= size;
+        self.holes += size;
+        self.free.push(slot);
+        if self.holes > self.live {
+            self.compact_pending = true;
+        }
+    }
+
+    /// Encodes into `command_buffer` the growth of each buffer that might
+    /// not hold the pool after `entries` more entries and `row_words` more
+    /// row words, and of the headers to every slot: a new buffer of twice
+    /// the length (repeatedly) and a copy of the old. Returns whether
+    /// anything grew.
+    pub(crate) fn encode_grow(
+        &mut self,
+        k: &Kernels,
+        command_buffer: &CommandBuffer,
+        entries: u64,
+        row_words: u64,
+        created: &mut u32,
+    ) -> bool {
+        let need = [
+            self.end.0 + entries,
+            self.end.1 + row_words,
+            self.mirror.len() as u64,
+        ];
+        let sizes = [size_of::<Entry>(), 4, size_of::<RasterHeader>()];
+        let mut grew = false;
+        for (i, &need) in need.iter().enumerate() {
+            let cap = [self.entry_cap, self.row_cap, self.header_cap][i];
+            if need <= u64::from(cap) {
+                continue;
+            }
+            let mut n = u64::from(cap).max(1);
+            while n < need {
+                n *= 2;
+            }
+            let n = u32::try_from(n).expect("a pool within 2^32 values");
+            let old = [&self.entries, &self.rows, &self.headers][i].clone();
+            let new = k
+                .device
+                .newBufferWithLength_options(
+                    sizes[i] * n as usize,
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .expect("a pool buffer");
+            *created += 1;
+            let words = (sizes[i] * cap as usize / 4) as u32;
+            let encoder = compute_encoder(command_buffer);
+            run(
+                &encoder,
+                &k.raster.pool_copy,
+                &[
+                    Arg::Buf(&old),
+                    Arg::Buf(&new),
+                    Arg::Bytes(bytes_of(&[words])),
+                ],
+                words as usize,
+            );
+            encoder.endEncoding();
+            match i {
+                0 => (self.entries, self.entry_cap) = (new, n),
+                1 => (self.rows, self.row_cap) = (new, n),
+                _ => (self.headers, self.header_cap) = (new, n),
+            }
+            grew = true;
+        }
+        if grew {
+            self.grows += 1;
+        }
+        grew
+    }
+
+    /// Encodes into `command_buffer` the compaction: every held raster, in
+    /// slot order, copied to the front of the spare buffers with its
+    /// header's bases moved, and the state set to the held sizes; then
+    /// swaps the sets. Every held raster must be learned.
+    pub(crate) fn encode_compact(
+        &mut self,
+        k: &Kernels,
+        command_buffer: &CommandBuffer,
+        created: &mut u32,
+    ) {
+        assert!(
+            self.unlearned.is_empty(),
+            "internal error: a compaction before the pool was learned"
+        );
+        let device = &*k.device;
+        let mut table = Vec::new();
+        let (mut e, mut r) = (0u32, 0u32);
+        for (slot, info) in self.info.iter().enumerate() {
+            if info.state != SlotState::Held {
+                continue;
+            }
+            let h = &mut self.mirror[slot];
+            table.push(CompactRow {
+                slot: slot as u32,
+                src_entry: h.entry_base,
+                dst_entry: e,
+                entries: info.entries,
+                src_row: h.row_base,
+                dst_row: r,
+                rows: info.row_words,
+                reserved: 0,
+            });
+            h.entry_base = e;
+            h.row_base = r;
+            e += info.entries;
+            r += info.row_words;
+        }
+        let table_buffer = self.table.reserve(
+            device,
+            size_of_val(table.as_slice()).max(size_of::<CompactRow>()),
+            created,
+        );
+        write_at(&table_buffer, 0, &table);
+        let [se, sr, sh] = &mut self.spare;
+        let new_entries = se.reserve(device, self.entries.length(), created);
+        let new_rows = sr.reserve(device, self.rows.length(), created);
+        let new_headers = sh.reserve(device, self.headers.length(), created);
+        let params = [table.len() as u32, e, r];
+        let encoder = compute_encoder(command_buffer);
+        run(
+            &encoder,
+            &k.raster.pool_compact,
+            &[
+                Arg::Buf(&table_buffer),
+                Arg::Bytes(bytes_of(&params)),
+                Arg::Buf(&self.entries),
+                Arg::Buf(&self.rows),
+                Arg::Buf(&self.headers),
+                Arg::Buf(&new_entries),
+                Arg::Buf(&new_rows),
+                Arg::Buf(&new_headers),
+                Arg::Buf(&self.state),
+            ],
+            (e + r) as usize + table.len(),
+        );
+        encoder.endEncoding();
+        let old = [
+            core::mem::replace(&mut self.entries, new_entries),
+            core::mem::replace(&mut self.rows, new_rows),
+            core::mem::replace(&mut self.headers, new_headers),
+        ];
+        for (spare, old) in self.spare.iter_mut().zip(old) {
+            *spare = Grown {
+                buffer: Some(old),
+                private: false,
+            };
+        }
+        self.end = (e.into(), r.into());
+        self.exact = true;
+        self.holes = 0;
+        self.compact_pending = false;
+        self.compactions += 1;
+    }
+
+    /// Writes `raster`, made on the CPU, for the queued `slot` at the
+    /// pool's end, as a batch of it alone would: entries, the row table
+    /// followed by words holding its entry count up to `row_words`, the
+    /// header and the state. The ends must be exact, the capacity
+    /// enough, and no GPU work that uses the pool pending.
+    pub(crate) fn cpu_add(&mut self, slot: u32, raster: &RasterBuffers) {
+        assert!(self.exact, "internal error: a CPU write at an inexact end");
+        let row_words = self.info[slot as usize].row_words;
+        let (e, r) = (self.end.0 as u32, self.end.1 as u32);
+        let n = raster.entries.len() as u32;
+        let mut words = raster.row_starts.clone();
+        words.resize(row_words as usize, n);
+        write_at(
+            &self.entries,
+            size_of::<Entry>() * e as usize,
+            &raster.entries,
+        );
+        write_at(&self.rows, 4 * r as usize, &words);
+        let header = RasterHeader {
+            entry_base: e,
+            row_base: r,
+            ..raster.header
+        };
+        write_at(
+            &self.headers,
+            size_of::<RasterHeader>() * slot as usize,
+            &[header],
+        );
+        let state = PoolState {
+            entry_end: e + n,
+            row_end: r + row_words,
+        };
+        write_at(&self.state, 0, &[state]);
+        self.end = (state.entry_end.into(), state.row_end.into());
+        self.mirror[slot as usize] = header;
+        let info = &mut self.info[slot as usize];
+        info.state = SlotState::Held;
+        info.entries = n;
+        self.live += u64::from(n) + u64::from(row_words);
+    }
+
+    /// Whether `entries` more entries and `row_words` more row words, and
+    /// the headers of every slot, fit without growth.
+    pub(crate) fn fits(&self, entries: u64, row_words: u64) -> bool {
+        self.end.0 + entries <= u64::from(self.entry_cap)
+            && self.end.1 + row_words <= u64::from(self.row_cap)
+            && self.mirror.len() as u64 <= u64::from(self.header_cap)
+    }
+
+    /// The header, row table and entries of `slot`'s raster, learned.
+    pub(crate) fn raster(&self, slot: u32) -> (RasterHeader, Vec<u32>, Vec<Entry>) {
+        let h = self.mirror[slot as usize];
+        let starts: Vec<u32> = read_at(&self.rows, 4 * h.row_base as usize, h.rows as usize + 1);
+        let n = starts[h.rows as usize] as usize;
+        let entries = read_at(&self.entries, size_of::<Entry>() * h.entry_base as usize, n);
+        (h, starts, entries)
+    }
+
+    /// The pool read back: entries and row words to the state's ends, and
+    /// the headers of every slot. Every command buffer that writes the
+    /// pool must have completed.
+    pub(crate) fn read_all(&self) -> PoolBuffers {
+        let state: PoolState = read_at(&self.state, 0, 1)[0];
+        PoolBuffers {
+            entries: read_at(&self.entries, 0, state.entry_end as usize),
+            row_starts: read_at(&self.rows, 0, state.row_end as usize),
+            headers: read_at(
+                &self.headers,
+                0,
+                self.mirror.len().min(self.header_cap as usize),
+            ),
+            state,
+        }
+    }
+}

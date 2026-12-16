@@ -24,14 +24,15 @@
 //! unchunked one.
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLDevice, MTLResourceOptions};
+use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, RasterHeader, Segment};
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
-use crate::kernels::{Kernels, make_pipeline, upload, values_of};
+use crate::batch::{Arg, PoolTarget, run};
+use crate::kernels::{Kernels, bytes_of, make_pipeline, upload, values_of};
 use crate::metal::{
-    Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, dispatch, private_buffer,
-    read_shared_range,
+    Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, compute_encoder, dispatch,
+    private_buffer, read_shared_range,
 };
 use crate::model::rasterize::RasterBuffers;
 
@@ -45,14 +46,18 @@ const RASTER_THREADS: usize = 256;
 const SCAN_BLOCK: usize = 1024;
 
 /// Words of the counts buffer, as `rasterize.metal` names them.
-const RC_KEYS: u32 = 0;
-const RC_RUNS: u32 = 1;
-const RC_ENTRIES: u32 = 2;
+pub(crate) const RC_KEYS: u32 = 0;
+pub(crate) const RC_RUNS: u32 = 1;
+pub(crate) const RC_ENTRIES: u32 = 2;
 const RC_MIN_I: u32 = 3;
 const RC_MAX_I: u32 = 4;
-const RC_SEGMENTS: u32 = 6;
+pub(crate) const RC_SEGMENTS: u32 = 6;
+const RC_BASE: u32 = 7;
 /// The counts buffer's length in words.
-const RC_WORDS: usize = 8;
+pub(crate) const RC_WORDS: usize = 8;
+
+/// `NO_WORD`: a link that adds one word only.
+const NO_WORD: u32 = u32::MAX;
 
 /// The piece capacity a renderer starts with: 2^20 pieces, 8 MB in each
 /// of `A` and `B`. A fill whose bound exceeds it is rasterized in chunks.
@@ -63,17 +68,29 @@ const MERGE_CAPACITY: usize = MAX_KEY_CAPACITY as usize;
 
 /// The rasterize stage's pipelines.
 pub(crate) struct RasterPipelines {
-    count: Retained<Pipeline>,
+    pub(crate) count: Retained<Pipeline>,
     emit: Retained<Pipeline>,
-    scan_reduce: Retained<Pipeline>,
-    scan_sums: Retained<Pipeline>,
-    scan_blocks: Retained<Pipeline>,
+    pub(crate) scan_reduce: Retained<Pipeline>,
+    pub(crate) scan_sums: Retained<Pipeline>,
+    pub(crate) scan_blocks: Retained<Pipeline>,
     heads: Retained<Pipeline>,
-    run_starts: Retained<Pipeline>,
-    run_sums: Retained<Pipeline>,
+    pub(crate) run_starts: Retained<Pipeline>,
+    pub(crate) run_sums: Retained<Pipeline>,
     compact: Retained<Pipeline>,
     rows: Retained<Pipeline>,
     header: Retained<Pipeline>,
+    link: Retained<Pipeline>,
+    into_pool: Retained<Pipeline>,
+    pub(crate) batch_init: Retained<Pipeline>,
+    pub(crate) batch_emit: Retained<Pipeline>,
+    pub(crate) batch_heads: Retained<Pipeline>,
+    pub(crate) batch_compact: Retained<Pipeline>,
+    pub(crate) batch_prefix: Retained<Pipeline>,
+    pub(crate) batch_header: Retained<Pipeline>,
+    pub(crate) batch_row_words: Retained<Pipeline>,
+    pub(crate) batch_advance: Retained<Pipeline>,
+    pub(crate) pool_copy: Retained<Pipeline>,
+    pub(crate) pool_compact: Retained<Pipeline>,
 }
 
 impl RasterPipelines {
@@ -83,8 +100,8 @@ impl RasterPipelines {
     ///
     /// As [`make_pipeline`] does, or if the source does not compile.
     pub(crate) fn new(device: &Device) -> Self {
-        let library =
-            compile(device, RASTER_SOURCE).unwrap_or_else(|e| panic!("rasterize.metal: {e}"));
+        let source = format!("{}\n{RASTER_SOURCE}", crate::msl::batch_declarations());
+        let library = compile(device, &source).unwrap_or_else(|e| panic!("rasterize.metal: {e}"));
         let make = |name: &str| make_pipeline(device, &library, name, RASTER_THREADS);
         Self {
             count: make("raster_count"),
@@ -98,6 +115,18 @@ impl RasterPipelines {
             compact: make("raster_compact"),
             rows: make("raster_rows"),
             header: make("raster_header"),
+            link: make("raster_link"),
+            into_pool: make("raster_into_pool"),
+            batch_init: make("batch_init"),
+            batch_emit: make("batch_emit"),
+            batch_heads: make("batch_heads"),
+            batch_compact: make("batch_compact"),
+            batch_prefix: make("batch_prefix"),
+            batch_header: make("batch_header"),
+            batch_row_words: make("batch_row_words"),
+            batch_advance: make("batch_advance"),
+            pool_copy: make("pool_copy"),
+            pool_compact: make("pool_compact"),
         }
     }
 }
@@ -155,8 +184,8 @@ fn shared(device: &Device, bytes: usize) -> Retained<Buffer> {
 /// The piece keys `A` and `B`: two separate shared buffers with default
 /// hazard tracking, grown to the largest bound rasterized.
 pub(crate) struct PieceKeys {
-    a: Retained<Buffer>,
-    b: Retained<Buffer>,
+    pub(crate) a: Retained<Buffer>,
+    pub(crate) b: Retained<Buffer>,
     keys: usize,
 }
 
@@ -171,12 +200,15 @@ impl PieceKeys {
     }
 
     /// Grows `A` and `B` to hold at least `keys` keys; their contents are
-    /// not kept.
-    fn reserve(&mut self, device: &Device, keys: usize) {
+    /// not kept. Returns the buffers made.
+    pub(crate) fn reserve(&mut self, device: &Device, keys: usize) -> u32 {
         if keys > self.keys {
             self.a = shared(device, 8 * keys);
             self.b = shared(device, 8 * keys);
             self.keys = keys;
+            2
+        } else {
+            0
         }
     }
 }
@@ -194,6 +226,11 @@ pub(crate) struct Rasterized {
     pub sorted: Vec<u64>,
     /// The chunks the fill was rasterized in.
     pub chunks: u32,
+    /// The command buffers committed.
+    pub command_buffers: u32,
+    /// The last command buffer committed, when the raster went into the
+    /// pool without a wait.
+    pub last: Option<Retained<CommandBuffer>>,
 }
 
 /// The counts buffer, its sizes zero but for `keys` and `segments`, and
@@ -242,18 +279,11 @@ enum Output<'a> {
 }
 
 /// The reduce kernels' parameters (`RasterParams`).
-fn raster_params(
-    rule: u32,
-    from_values: bool,
-    to_partials: bool,
-    base: usize,
-    rows_cap: usize,
-) -> [u32; 5] {
+fn raster_params(rule: u32, from_values: bool, to_partials: bool, rows_cap: usize) -> [u32; 4] {
     [
         rule,
         u32::from(from_values),
         u32::from(to_partials),
-        base as u32,
         rows_cap as u32,
     ]
 }
@@ -464,8 +494,8 @@ fn result_of<'a>(result: ResultBuffer, a: &'a Buffer, b: &'a Buffer) -> &'a Buff
 
 /// Rasterizes `segments` under fill rule `rule` on the GPU, in chunks of
 /// at most `capacity` pieces' bound, with `sorter` and the piece keys
-/// `keys`. With `capture`, each chunk's emit is committed alone so that
-/// its pieces can be read before the sort reuses `A`.
+/// `keys`, waiting for it. With `capture`, each chunk's emit is committed
+/// alone so that its pieces can be read before the sort reuses `A`.
 ///
 /// # Panics
 ///
@@ -496,10 +526,71 @@ pub(crate) fn rasterize(
             capture,
         )
     } else {
-        chunked(
-            k, sorter, keys, segments, &bounds, total, rule, rows_cap, capacity, capture,
-        )
+        let chunks = Chunks {
+            k,
+            sorter,
+            segments,
+            bounds: &bounds,
+            total,
+            rule,
+            rows_cap,
+            capacity,
+        };
+        chunks.run(keys, capture, None)
     }
+}
+
+/// Where a fill rasterized in chunks is placed: the pool's buffers, the
+/// raster's slot and row words, and a command buffer to encode into
+/// first (holding the pool's growth, say), if any.
+pub(crate) struct IntoPool<'a> {
+    pub pool: PoolTarget<'a>,
+    pub slot: u32,
+    pub first: Option<Retained<CommandBuffer>>,
+}
+
+/// The most entries a fill of `segments`' bound `total` rasterized in
+/// chunks can leave: the merge's capacity, or less.
+pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
+    total.min(MERGE_CAPACITY as u64)
+}
+
+/// Rasterizes `segments` under fill rule `rule` in chunks of at most
+/// `capacity` pieces' bound, as [`rasterize`] does, and places the raster
+/// at the end of `into.pool` (header at `into.slot`, the fill's rows + 1
+/// row words), advancing the pool's state, without waiting for it unless
+/// the merged partial sums' bound reaches the merge's capacity (then it
+/// waits for the count). Returns the command buffers committed and the
+/// last of them.
+///
+/// # Panics
+///
+/// As [`rasterize`].
+pub(crate) fn rasterize_into_pool(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    keys: &mut PieceKeys,
+    segments: &[Segment],
+    rule: u32,
+    capacity: u32,
+    into: IntoPool<'_>,
+) -> (u32, Retained<CommandBuffer>) {
+    let bounds: Vec<u64> = segments.iter().map(piece_bound).collect();
+    let chunks = Chunks {
+        k,
+        sorter,
+        segments,
+        bounds: &bounds,
+        total: bounds.iter().sum(),
+        rule,
+        rows_cap: rows_cap(segments),
+        capacity,
+    };
+    let out = chunks.run(keys, false, Some(into));
+    (
+        out.command_buffers,
+        out.last.expect("a raster placed in the pool"),
+    )
 }
 
 /// The bound on the pieces of a fill of `segments`: the sum of
@@ -508,59 +599,26 @@ pub(crate) fn fill_bound(segments: &[Segment]) -> u64 {
     segments.iter().map(piece_bound).sum()
 }
 
-/// A fill whose rasterize is encoded in a group's command buffer, read
-/// after it completes.
-struct Pending {
-    rc: Retained<Buffer>,
-    out: RasterOut,
-    rows_cap: usize,
-}
-
-/// Rasterizes every fill of `fills` (segments and fill rule) on the GPU
-/// in one command buffer and one wait, and returns their rasters in
-/// order. Each fill has piece keys of its own, sized by its bound, so
-/// that no fill's work waits on another's; the caller keeps the sum of
-/// the bounds within the piece capacity. Each raster equals what
-/// [`rasterize`] gives for the fill unchunked.
-///
-/// # Panics
-///
-/// If the command buffer does not complete, or the sorter refuses its
-/// arguments.
-pub(crate) fn rasterize_group(
-    k: &Kernels,
-    sorter: &MetalSorter,
-    fills: &[(Vec<Segment>, u32)],
-) -> Vec<RasterBuffers> {
-    let device = &*k.device;
-    let command_buffer = k.command_buffer();
-    let pending: Vec<Pending> = fills
-        .iter()
-        .map(|(segments, rule)| {
-            let bound = fill_bound(segments) as usize;
-            let rows_cap = rows_cap(segments);
-            let mut keys = PieceKeys::new(device);
-            keys.reserve(device, bound);
-            let rc = counts_buffer(device, 0, segments.len() as u32);
-            let segs = upload(device, segments);
-            let out = RasterOut::new(device, bound, rows_cap);
-            let params = upload(device, &raster_params(*rule, false, false, 0, rows_cap));
-            let encoder = Encoder {
-                k,
-                command_buffer: &command_buffer,
-            };
-            encoder.pieces(&segs, segments.len(), &rc, &keys.a);
-            let result = sort_pieces(sorter, &command_buffer, &keys, &rc, bound);
-            let sorted = result_of(result, &keys.a, &keys.b);
-            encoder.reduce(sorted, bound, &rc, &params, &params, &out.output());
-            Pending { rc, out, rows_cap }
-        })
-        .collect();
-    commit(&command_buffer);
-    pending
-        .iter()
-        .map(|p| p.out.read(&p.rc, p.rows_cap))
-        .collect()
+/// A fill's bound over its segments that are not horizontal, as
+/// `model::batch` computes it for `BatchFill`: (row0, column0, rows,
+/// columns), all 0 when there are none.
+pub(crate) fn fill_box(segments: &[Segment]) -> (i32, i32, u32, u32) {
+    let mut bound: Option<(i32, i32, i32, i32)> = None;
+    for s in segments.iter().filter(|s| s.y0 != s.y1) {
+        let (ra, rb) = (s.y0.div_euclid(32), s.y1.div_euclid(32));
+        let (ca, cb) = (s.x0.div_euclid(32), s.x1.div_euclid(32));
+        let (r0, r1, c0, c1) = bound.unwrap_or((ra, ra, ca, ca));
+        bound = Some((
+            r0.min(ra).min(rb),
+            r1.max(ra).max(rb),
+            c0.min(ca).min(cb),
+            c1.max(ca).max(cb),
+        ));
+    }
+    match bound {
+        None => (0, 0, 0, 0),
+        Some((r0, r1, c0, c1)) => (r0, c0, (r1 - r0 + 1) as u32, (c1 - c0 + 1) as u32),
+    }
 }
 
 /// One rasterize of every segment: count, scan, emit, sort, reduce.
@@ -580,7 +638,7 @@ fn whole(
     let rc = counts_buffer(device, 0, segments.len() as u32);
     let segs = upload(device, segments);
     let out = RasterOut::new(device, bound, rows_cap);
-    let params = upload(device, &raster_params(rule, false, false, 0, rows_cap));
+    let params = upload(device, &raster_params(rule, false, false, rows_cap));
     let mut command_buffer = k.command_buffer();
     Encoder {
         k,
@@ -611,6 +669,8 @@ fn whole(
         pieces,
         sorted,
         chunks: 1,
+        command_buffers: if capture { 2 } else { 1 },
+        last: None,
     }
 }
 
@@ -634,143 +694,279 @@ fn sort_pieces(
 }
 
 /// A rasterize in chunks of segments, merged by the sort (the module's
-/// "Chunks").
-#[expect(clippy::too_many_arguments, reason = "one internal call site")]
-fn chunked(
-    k: &Kernels,
-    sorter: &MetalSorter,
-    keys: &mut PieceKeys,
-    segments: &[Segment],
-    bounds: &[u64],
+/// "Chunks"). The counts stay on the GPU: each chunk's partial sums go
+/// after those merged so far, at the slot its counts buffer's `RC_BASE`
+/// receives (`raster_link`), and each merge sorts as many keys as the
+/// chunk's counts say. Without capture everything is encoded into one
+/// command buffer, unless the bound of the merged partial sums reaches
+/// the merge's capacity: then the work so far is committed and waited
+/// for, and the exact count read.
+struct Chunks<'a> {
+    k: &'a Kernels,
+    sorter: &'a MetalSorter,
+    segments: &'a [Segment],
+    bounds: &'a [u64],
     total: u64,
     rule: u32,
     rows_cap: usize,
     capacity: u32,
-    capture: bool,
-) -> Rasterized {
-    let device = &*k.device;
-    let merge_cap = MERGE_CAPACITY.min(total as usize);
-    // The merge keys and partial sums, in two of each: a merge round reads
-    // one and writes the other.
-    let mut merge = [shared(device, 8 * merge_cap), shared(device, 8 * merge_cap)];
-    let mut values = [
-        private_buffer(device, 8 * merge_cap),
-        private_buffer(device, 8 * merge_cap),
-    ];
-    let mut merged = 0usize;
-    let mut pieces = Vec::new();
-    let mut sorted = Vec::new();
-    let mut chunks = 0u32;
-    let mut next = 0usize;
-    loop {
-        // The chunk: segments from `next` while their bound fits.
-        let room = (capacity as usize).min(merge_cap - merged);
-        let first = next;
-        let mut bound = 0usize;
-        while next < segments.len() && (next == first || bound + bounds[next] as usize <= room) {
-            bound += bounds[next] as usize;
-            next += 1;
-        }
-        assert!(
-            merged + bound <= merge_cap,
-            "internal error: a chunked rasterize needs more than {merge_cap} merge keys"
-        );
-        let last = next == segments.len();
-        chunks += 1;
+}
 
-        // The chunk's pieces, sorted and reduced to partial sums after the
-        // `merged` already held.
-        keys.reserve(device, bound);
-        let chunk = &segments[first..next];
-        let rc = counts_buffer(device, 0, chunk.len() as u32);
-        let segs = upload(device, chunk);
-        let params = upload(device, &raster_params(rule, false, true, merged, rows_cap));
-        let mut command_buffer = k.command_buffer();
-        Encoder {
+impl Chunks<'_> {
+    /// Runs the chunks; with `into`, places the raster in the pool instead
+    /// of reading it back (and returns an empty raster).
+    fn run(&self, keys: &mut PieceKeys, capture: bool, into: Option<IntoPool<'_>>) -> Rasterized {
+        let Self {
             k,
-            command_buffer: &command_buffer,
-        }
-        .pieces(&segs, chunk.len(), &rc, &keys.a);
-        if capture {
-            commit(&command_buffer);
-            pieces.extend(read_keys(&keys.a, &rc));
-            command_buffer = k.command_buffer();
-        }
-        let result = sort_pieces(sorter, &command_buffer, keys, &rc, bound);
-        let sorted_buffer = result_of(result, &keys.a, &keys.b);
-        Encoder {
-            k,
-            command_buffer: &command_buffer,
-        }
-        .reduce(
-            sorted_buffer,
-            bound,
-            &rc,
-            &params,
-            &params,
-            &Output::Partials {
-                keys: &merge[0],
-                values: &values[0],
-            },
-        );
-        commit(&command_buffer);
-        if capture {
-            sorted.extend(read_keys(sorted_buffer, &rc));
-        }
-        let n = merged + read_word(&rc, RC_ENTRIES) as usize;
+            sorter,
+            segments,
+            bounds,
+            total,
+            rule,
+            rows_cap,
+            capacity,
+        } = *self;
+        let device = &*k.device;
+        let merge_cap = MERGE_CAPACITY.min(total as usize);
+        // The merge keys and partial sums, in two of each: a merge round
+        // reads one and writes the other.
+        let mut merge = [shared(device, 8 * merge_cap), shared(device, 8 * merge_cap)];
+        let mut values = [
+            private_buffer(device, 8 * merge_cap),
+            private_buffer(device, 8 * merge_cap),
+        ];
+        let (pool, slot, first) = match into {
+            Some(i) => (Some(i.pool), i.slot, i.first),
+            None => (None, 0, None),
+        };
+        let mut command_buffers = 0u32;
+        let mut command_buffer = first.unwrap_or_else(|| k.command_buffer());
+        let submit = |cb: &mut Retained<CommandBuffer>, count: &mut u32| {
+            commit(cb);
+            *count += 1;
+            *cb = k.command_buffer();
+        };
+        // The counts buffer of the last merge, whose `RC_ENTRIES` is the
+        // partial sums merged so far, and a bound on them.
+        let mut merged: Option<Retained<Buffer>> = None;
+        let mut merged_bound = 0usize;
+        let mut pieces = Vec::new();
+        let mut sorted = Vec::new();
+        let mut chunks = 0u32;
+        let mut next = 0usize;
+        let mut left = total as usize;
+        loop {
+            if let Some(rc) = &merged
+                && merged_bound + (capacity as usize).min(left) > merge_cap
+            {
+                submit(&mut command_buffer, &mut command_buffers);
+                merged_bound = read_word(rc, RC_ENTRIES) as usize;
+            }
+            // The chunk: segments from `next` while their bound fits.
+            let room = (capacity as usize).min(merge_cap - merged_bound);
+            let first = next;
+            let mut bound = 0usize;
+            while next < segments.len() && (next == first || bound + bounds[next] as usize <= room)
+            {
+                bound += bounds[next] as usize;
+                next += 1;
+            }
+            left -= bound;
+            assert!(
+                merged_bound + bound <= merge_cap,
+                "internal error: a chunked rasterize needs more than {merge_cap} merge keys"
+            );
+            let last = next == segments.len();
+            chunks += 1;
 
-        // The merge: every partial sum so far, sorted by pixel and summed.
-        let rc = counts_buffer(device, n as u32, 0);
-        let command_buffer = k.command_buffer();
-        let result = sorter
-            .sort(&command_buffer, &merge[0], &merge[1], n, PIECE_SORT_LO)
-            .unwrap_or_else(|e| panic!("internal error: the merge sort was refused: {e}"));
-        let (sorted_merge, other) = match result {
-            ResultBuffer::A => (0, 1),
-            ResultBuffer::B => (1, 0),
-        };
-        let encoder = Encoder {
-            k,
-            command_buffer: &command_buffer,
-        };
-        if last {
-            let out = RasterOut::new(device, n, rows_cap);
-            let params = upload(device, &raster_params(rule, true, false, 0, rows_cap));
+            // The chunk's pieces, sorted and reduced to partial sums after
+            // those merged.
+            keys.reserve(device, bound);
+            let chunk = &segments[first..next];
+            let rc = counts_buffer(device, 0, chunk.len() as u32);
+            if let Some(m) = &merged {
+                link(k, &command_buffer, m, [RC_ENTRIES, NO_WORD], &rc, RC_BASE);
+            }
+            let segs = upload(device, chunk);
+            let params = upload(device, &raster_params(rule, false, true, rows_cap));
+            Encoder {
+                k,
+                command_buffer: &command_buffer,
+            }
+            .pieces(&segs, chunk.len(), &rc, &keys.a);
+            if capture {
+                submit(&mut command_buffer, &mut command_buffers);
+                pieces.extend(read_keys(&keys.a, &rc));
+            }
+            let result = sort_pieces(sorter, &command_buffer, keys, &rc, bound);
+            let sorted_buffer = result_of(result, &keys.a, &keys.b);
+            Encoder {
+                k,
+                command_buffer: &command_buffer,
+            }
+            .reduce(
+                sorted_buffer,
+                bound,
+                &rc,
+                &params,
+                &params,
+                &Output::Partials {
+                    keys: &merge[0],
+                    values: &values[0],
+                },
+            );
+            if capture {
+                submit(&mut command_buffer, &mut command_buffers);
+                sorted.extend(read_keys(sorted_buffer, &rc));
+            }
+
+            // The merge: every partial sum so far, sorted by pixel and
+            // summed.
+            let n = merged_bound + bound;
+            let mrc = counts_buffer(device, 0, 0);
+            link(
+                k,
+                &command_buffer,
+                &rc,
+                [RC_BASE, RC_ENTRIES],
+                &mrc,
+                RC_KEYS,
+            );
+            let count = IndirectCount {
+                buffer: &mrc,
+                offset: 4 * RC_KEYS as usize,
+                max_count: n,
+            };
+            let result = sorter
+                .sort_indirect(&command_buffer, &merge[0], &merge[1], count, PIECE_SORT_LO)
+                .unwrap_or_else(|e| panic!("internal error: the merge sort was refused: {e}"));
+            let (sorted_merge, other) = match result {
+                ResultBuffer::A => (0, 1),
+                ResultBuffer::B => (1, 0),
+            };
+            let encoder = Encoder {
+                k,
+                command_buffer: &command_buffer,
+            };
+            if last {
+                let out = RasterOut::new(device, n, rows_cap);
+                let params = upload(device, &raster_params(rule, true, false, rows_cap));
+                encoder.reduce(
+                    &merge[sorted_merge],
+                    n,
+                    &mrc,
+                    &params,
+                    &values[0],
+                    &out.output(),
+                );
+                let (raster, last) = match &pool {
+                    Some(pool) => {
+                        into_pool(k, &command_buffer, &out, &mrc, pool, slot, n, rows_cap);
+                        command_buffer.commit();
+                        (RasterBuffers::default(), Some(command_buffer))
+                    }
+                    None => {
+                        commit(&command_buffer);
+                        (out.read(&mrc, rows_cap), None)
+                    }
+                };
+                return Rasterized {
+                    raster,
+                    pieces,
+                    sorted,
+                    chunks,
+                    command_buffers: command_buffers + 1,
+                    last,
+                };
+            }
+            let params = upload(device, &raster_params(rule, true, true, rows_cap));
             encoder.reduce(
                 &merge[sorted_merge],
                 n,
-                &rc,
+                &mrc,
                 &params,
                 &values[0],
-                &out.output(),
+                &Output::Partials {
+                    keys: &merge[other],
+                    values: &values[1],
+                },
             );
-            commit(&command_buffer);
-            return Rasterized {
-                raster: out.read(&rc, rows_cap),
-                pieces,
-                sorted,
-                chunks,
-            };
+            merged_bound = n;
+            merged = Some(mrc);
+            if other == 1 {
+                merge.swap(0, 1);
+            }
+            values.swap(0, 1);
         }
-        let params = upload(device, &raster_params(rule, true, true, 0, rows_cap));
-        encoder.reduce(
-            &merge[sorted_merge],
-            n,
-            &rc,
-            &params,
-            &values[0],
-            &Output::Partials {
-                keys: &merge[other],
-                values: &values[1],
-            },
-        );
-        commit(&command_buffer);
-        merged = read_word(&rc, RC_ENTRIES) as usize;
-        if other == 1 {
-            merge.swap(0, 1);
-        }
-        values.swap(0, 1);
     }
+}
+
+/// Encodes `raster_link`: word `words[0]` of `src`, plus word `words[1]`
+/// unless it is [`NO_WORD`], into word `word` of `dst`.
+fn link(
+    k: &Kernels,
+    command_buffer: &CommandBuffer,
+    src: &Buffer,
+    words: [u32; 2],
+    dst: &Buffer,
+    word: u32,
+) {
+    let params = [words[0], words[1], word];
+    let encoder = compute_encoder(command_buffer);
+    run(
+        &encoder,
+        &k.raster.link,
+        &[Arg::Buf(src), Arg::Bytes(bytes_of(&params)), Arg::Buf(dst)],
+        1,
+    );
+    encoder.endEncoding();
+}
+
+/// Encodes `raster_into_pool` and `batch_advance`: the raster in `out`
+/// (at most `bound` entries, `rows_cap` row words, its entry count in
+/// `rc`) placed at the end of `pool` with its header at `slot`.
+#[expect(clippy::too_many_arguments, reason = "one internal call site")]
+fn into_pool(
+    k: &Kernels,
+    command_buffer: &CommandBuffer,
+    out: &RasterOut,
+    rc: &Buffer,
+    pool: &PoolTarget<'_>,
+    slot: u32,
+    bound: usize,
+    rows_cap: usize,
+) {
+    let params = [slot, rows_cap as u32];
+    // `BatchParams` with only `row_words` read.
+    let advance = [0, rows_cap as u32, 64, 0, 0, 0, 0, 0, 0u32];
+    let encoder = compute_encoder(command_buffer);
+    run(
+        &encoder,
+        &k.raster.into_pool,
+        &[
+            Arg::Buf(&out.header),
+            Arg::Buf(&out.entries),
+            Arg::Buf(&out.row_starts),
+            Arg::Buf(rc),
+            Arg::Bytes(bytes_of(&params)),
+            Arg::Buf(pool.state),
+            Arg::Buf(pool.entries),
+            Arg::Buf(pool.rows),
+            Arg::Buf(pool.headers),
+        ],
+        bound.max(rows_cap),
+    );
+    run(
+        &encoder,
+        &k.raster.batch_advance,
+        &[
+            Arg::Buf(rc),
+            Arg::Bytes(bytes_of(&advance)),
+            Arg::Buf(pool.state),
+        ],
+        1,
+    );
+    encoder.endEncoding();
 }
 
 #[cfg(test)]

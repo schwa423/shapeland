@@ -27,21 +27,25 @@
 //! before it still runs on the GPU; the buffers only the GPU writes are
 //! shared by every render and ordered by Metal's hazard tracking.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
-    COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, Entry, KEY_SORT_LO, MAX_KEY_CAPACITY, RasterHeader,
-    Segment, TILE, TileRange,
+    BATCH_PIECE_MAX_BITS, BatchFill, BatchPieceKey, COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL,
+    KEY_SORT_LO, MAX_KEY_CAPACITY, Segment, TILE, TileRange,
 };
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
     TileSize, validate_frame, validate_prepared_fill, validate_render,
 };
 
+use crate::batch::{
+    ChainInput, ChainScratch, GpuPool, Grown, POOL_START, TABLE_ALIGN, encode_emit,
+    encode_sort_reduce, write_at,
+};
 use crate::kernels::{
     CompositeBindings, Given, Kernels, PlaceBindings, Plain, bytes_of, candidates,
     composite_params, given_words, place_params, record_bytes, scratch_bytes, segment_params,
@@ -50,13 +54,12 @@ use crate::kernels::{
 use crate::metal::{Buffer, CommandBuffer, Device, is_finished, read_shared_range, wait};
 use crate::model::band::{self, Band};
 use crate::model::place::{self, Damage, FrameTables};
-use crate::model::pool::RasterPool;
-use crate::model::rasterize::RasterBuffers;
+use crate::model::pool::PoolView;
 use crate::model::{rasterize, sort};
 use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
-use self::testing::{FrameLog, PassLog, Stages};
+use self::testing::{FlushLog, FrameLog, PassLog, Stages};
 
 /// The sort path design/006 chose ("The sort"): the ranking scatter with
 /// the threadgroup count and the direct write.
@@ -216,8 +219,8 @@ impl Persistent {
 /// key buffers `A` and `B`, two separate shared buffers with default
 /// hazard tracking, grown with the capacity. The count buffer is the
 /// pass's counts buffer, a third.
-struct SortStage {
-    sorter: MetalSorter,
+pub(crate) struct SortStage {
+    pub(crate) sorter: MetalSorter,
     a: Retained<Buffer>,
     b: Retained<Buffer>,
     /// The keys each of `A` and `B` holds.
@@ -315,21 +318,6 @@ impl SortStage {
     }
 }
 
-/// The raster pool's three arrays in persistent Metal buffers. After a
-/// raster is added only what is new is uploaded: its entries and row
-/// starts appended, its header written at its index. A compaction of the
-/// pool, or growth of a buffer, uploads that array whole.
-struct PoolBuffers {
-    entries: Persistent,
-    row_starts: Persistent,
-    headers: Persistent,
-    /// The entries and row starts the buffers hold; `None` when the pool
-    /// was compacted since (or nothing was uploaded yet).
-    synced: Option<(usize, usize)>,
-    /// The headers written in the pool since the last upload.
-    dirty: BTreeSet<u32>,
-}
-
 /// One set of the buffers the CPU writes for a frame, and the render
 /// that last used them.
 struct Slot {
@@ -414,6 +402,35 @@ impl Slot {
             self.unread = false;
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// A fill queued for the next flush.
+pub(crate) struct QueuedFill {
+    /// Its header slot.
+    slot: u32,
+    /// Its segments: `len` of the queue's segments from `first`.
+    first: usize,
+    len: usize,
+    /// `RULE_NON_ZERO` or `RULE_EVEN_ODD`.
+    rule: u32,
+    /// The bound of its pieces.
+    pieces: u64,
+    /// Its bound over its segments that are not horizontal, as
+    /// `BatchFill`'s.
+    row0: i32,
+    column0: i32,
+    rows: u32,
+    columns: u32,
+}
+
+/// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉
+/// (`BatchPieceKey::for_batch`'s widths).
+fn bits_for(n: u32) -> u32 {
+    if n <= 1 {
+        0
+    } else {
+        32 - (n - 1).leading_zeros()
     }
 }
 
@@ -553,9 +570,9 @@ impl InPlace {
 /// text in the message.
 pub struct MetalRenderer {
     stages: Stages,
-    kernels: Kernels,
+    pub(crate) kernels: Kernels,
     /// The sort on the GPU; `None` when the model sorts.
-    sort: Option<SortStage>,
+    pub(crate) sort: Option<SortStage>,
     /// The key capacity of the next pass.
     capacity: u32,
     /// The most the capacity grows to.
@@ -578,19 +595,30 @@ pub struct MetalRenderer {
     issued: u64,
     /// The piece keys `A` and `B` of rasterize on the GPU, grown to the
     /// largest fill's bound; `None` until rasterize first runs there.
-    pieces: Option<PieceKeys>,
+    pub(crate) pieces: Option<PieceKeys>,
     /// The most pieces' bound one rasterize chunk holds.
     piece_capacity: u32,
     /// The chunks the last rasterize on the GPU took.
     last_chunks: u32,
     /// The id the next raster gets; ids are never reused.
-    next_id: u32,
-    /// Each held raster's header index in the pool.
+    pub(crate) next_id: u32,
+    /// Each held or queued raster's header slot in the pool.
     rasters: BTreeMap<RasterId, u32>,
-    /// The raster pool, as the model's stages read it.
-    pool: RasterPool,
-    /// The pool's Metal copy.
-    pool_buffers: PoolBuffers,
+    /// The raster pool on the GPU.
+    pub(crate) pool: GpuPool,
+    /// The fills queued for the next flush, in order.
+    pub(crate) queue: Vec<QueuedFill>,
+    /// The queued fills' segments, one after another.
+    queue_segments: Vec<Segment>,
+    /// Flushes committed and not yet waited for.
+    flush_cbs: Vec<Retained<CommandBuffer>>,
+    /// What the last flush did.
+    pub(crate) flush_log: FlushLog,
+    /// The chains' tables as the CPU writes them: segments, fill words,
+    /// fill tables, counts buffers.
+    staging: [Grown; 4],
+    /// The chains' scratch buffers.
+    pub(crate) chain: ChainScratch,
     /// The target buffer and its surface, kept between renders of one
     /// surface size.
     target: Option<(SurfaceSize, Retained<Buffer>)>,
@@ -719,36 +747,330 @@ impl MetalRenderer {
         out
     }
 
-    /// Rasterizes `fills` on the GPU in one command buffer (see
-    /// `raster::rasterize_group`); nothing for no fills.
-    ///
-    /// # Panics
-    ///
-    /// At a selection without the sort on the GPU, or if the command
-    /// buffer does not complete.
-    fn gpu_rasterize_group(&mut self, fills: &[(Vec<Segment>, u32)]) -> Vec<RasterBuffers> {
-        if fills.is_empty() {
-            return Vec::new();
-        }
-        let sorter = &self
-            .sort
-            .as_ref()
-            .expect("rasterize on the GPU sorts on the GPU")
-            .sorter;
-        raster::rasterize_group(&self.kernels, sorter, fills)
+    /// Queues `fill`, validated, under a new id and header slot.
+    fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
+        let segments = rasterize::segments_of(fill);
+        let (row0, column0, rows, columns) = raster::fill_box(&segments);
+        let slot = self.pool.assign(rows + 1);
+        let q = QueuedFill {
+            slot,
+            first: self.queue_segments.len(),
+            len: segments.len(),
+            rule: rasterize::rule_word(fill.rule),
+            pieces: raster::fill_bound(&segments),
+            row0,
+            column0,
+            rows,
+            columns,
+        };
+        self.queue_segments.extend_from_slice(&segments);
+        self.queue.push(q);
+        self.new_id(slot)
     }
 
-    /// Places `buffers` in the raster pool under a new id.
-    fn retain(&mut self, buffers: RasterBuffers) -> RasterId {
+    /// A new id for the raster in header slot `slot`.
+    fn new_id(&mut self, slot: u32) -> RasterId {
         let id = RasterId(self.next_id);
         self.next_id = self
             .next_id
             .checked_add(1)
             .expect("raster ids exhausted: ids are never reused");
-        let header = self.pool.add(buffers);
-        self.rasters.insert(id, header);
-        self.pool_buffers.dirty.insert(header);
+        self.rasters.insert(id, slot);
         id
+    }
+
+    /// Rasterizes `fill`, validated, on the model and writes its raster
+    /// into the pool from the CPU, under a new id: the stages below
+    /// [`Stages::All`]. Waits for every render and flush first.
+    fn add_on_cpu(&mut self, fill: &PreparedFill) -> RasterId {
+        let segments = rasterize::segments_of(fill);
+        let (raster, _) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
+        let (_, _, rows, _) = raster::fill_box(&segments);
+        self.wait_all();
+        self.sync_pool();
+        let slot = self.pool.assign(rows + 1);
+        let entries = raster.entries.len() as u64;
+        if !self.pool.fits(entries, u64::from(rows) + 1) {
+            let command_buffer = self.kernels.command_buffer();
+            let mut created = 0;
+            self.pool.encode_grow(
+                &self.kernels,
+                &command_buffer,
+                entries,
+                u64::from(rows) + 1,
+                &mut created,
+            );
+            if let Err(e) = crate::metal::commit_and_wait(&command_buffer) {
+                panic!("internal error: the pool's growth did not complete: {e}");
+            }
+        }
+        self.pool.cpu_add(slot, &raster);
+        self.new_id(slot)
+    }
+
+    /// Rasterizes the queue (design/007, "Rasterize: deferred, batched,
+    /// written into the pool"), and first compacts the pool if a release
+    /// asked for it; nothing when there is neither. Commits without
+    /// waiting: one command buffer for the compaction, the pool's growth
+    /// and every chain, and one per fill over the piece capacity (more if
+    /// its merged partial sums reach the merge's capacity). Records the
+    /// flush log and returns it.
+    ///
+    /// The queue is cut, in order, into chains: a chain ends before the
+    /// fill whose piece bound would take the chain's sum past the piece
+    /// capacity, or whose bound would take the key's widths past
+    /// `BATCH_PIECE_MAX_BITS`. A fill whose own bound exceeds the capacity
+    /// is left out of the chains and rasterized in chunks after them.
+    ///
+    /// # Panics
+    ///
+    /// At a selection without the sort on the GPU with fills queued, or
+    /// if an earlier flush did not complete.
+    pub(crate) fn flush_queue(&mut self) -> Option<FlushLog> {
+        if self.queue.is_empty() && !self.pool.compact_pending {
+            return None;
+        }
+        // The staging buffers are written below: earlier flushes must be
+        // done with them (they are, unless the caller did not wait).
+        self.wait_flushes();
+        let mut log = FlushLog {
+            fills: self.queue.len() as u32,
+            ..FlushLog::default()
+        };
+        let capacity = u64::from(self.piece_capacity);
+        let mut chains: Vec<Vec<usize>> = Vec::new();
+        let mut chunked = Vec::new();
+        let mut chain = Vec::new();
+        let (mut sum, mut rows, mut columns) = (0u64, 0u32, 0u32);
+        for (n, q) in self.queue.iter().enumerate() {
+            if q.pieces > capacity {
+                chunked.push(n);
+                continue;
+            }
+            let widths = |fills: usize, rows: u32, columns: u32| {
+                bits_for(fills as u32) + bits_for(rows) + bits_for(columns)
+            };
+            if !chain.is_empty()
+                && (sum + q.pieces > capacity
+                    || widths(chain.len() + 1, rows.max(q.rows), columns.max(q.columns))
+                        > BATCH_PIECE_MAX_BITS)
+            {
+                chains.push(core::mem::take(&mut chain));
+                (sum, rows, columns) = (0, 0, 0);
+            }
+            chain.push(n);
+            sum += q.pieces;
+            rows = rows.max(q.rows);
+            columns = columns.max(q.columns);
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+        }
+
+        let mut created = 0u32;
+        let command_buffer = self.kernels.command_buffer();
+        let mut encoded = false;
+        if self.pool.compact_pending {
+            self.pool
+                .encode_compact(&self.kernels, &command_buffer, &mut created);
+            encoded = true;
+        }
+        let chain_entries: Vec<u64> = chains
+            .iter()
+            .map(|c| c.iter().map(|&n| self.queue[n].pieces).sum())
+            .collect();
+        let chunk_entries: Vec<u64> = chunked
+            .iter()
+            .map(|&n| raster::chunked_entry_bound(self.queue[n].pieces))
+            .collect();
+        let row_words: u64 = self.queue.iter().map(|q| u64::from(q.rows) + 1).sum();
+        let entries: u64 = chain_entries.iter().chain(&chunk_entries).sum();
+        encoded |= self.pool.encode_grow(
+            &self.kernels,
+            &command_buffer,
+            entries,
+            row_words,
+            &mut created,
+        );
+
+        // The chains' tables, each at an aligned offset.
+        let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
+        let mut layout = Vec::with_capacity(chains.len());
+        let mut ends = [0usize; 4];
+        for c in &chains {
+            let segments: usize = c.iter().map(|&n| self.queue[n].len).sum();
+            let at = ends;
+            ends[0] += align(size_of::<Segment>() * segments);
+            ends[1] += align(4 * segments);
+            ends[2] += align(size_of::<BatchFill>() * c.len());
+            ends[3] += align(4 * raster::RC_WORDS);
+            layout.push((at, segments));
+        }
+        let device = &self.kernels.device;
+        let [b0, b1, b2, b3] = &mut self.staging;
+        let staging = [
+            b0.reserve(device, ends[0], &mut created),
+            b1.reserve(device, ends[1], &mut created),
+            b2.reserve(device, ends[2], &mut created),
+            b3.reserve(device, ends[3], &mut created),
+        ];
+        let mut inputs = Vec::with_capacity(chains.len());
+        for (c, &(at, segment_count)) in chains.iter().zip(&layout) {
+            let (mut s, mut row_base) = (0usize, 0u32);
+            let (mut rows, mut columns) = (0, 0);
+            let mut fills = Vec::with_capacity(c.len());
+            for (local, &n) in c.iter().enumerate() {
+                let q = &self.queue[n];
+                let segments = &self.queue_segments[q.first..q.first + q.len];
+                write_at(&staging[0], at[0] + size_of::<Segment>() * s, segments);
+                write_at(&staging[1], at[1] + 4 * s, &vec![local as u32; q.len]);
+                s += q.len;
+                fills.push(BatchFill {
+                    row0: q.row0,
+                    column0: q.column0,
+                    rows: q.rows,
+                    columns: q.columns,
+                    row_base,
+                    header: q.slot,
+                    rule: q.rule,
+                    reserved0: 0,
+                });
+                row_base += q.rows + 1;
+                rows = rows.max(q.rows);
+                columns = columns.max(q.columns);
+            }
+            write_at(&staging[2], at[2], &fills);
+            let mut rc = [0u32; raster::RC_WORDS];
+            rc[raster::RC_SEGMENTS as usize] = segment_count as u32;
+            write_at(&staging[3], at[3], &rc);
+            inputs.push((
+                at,
+                segment_count,
+                c.len() as u32,
+                row_base,
+                BatchPieceKey::for_batch(c.len() as u32, rows, columns),
+            ));
+        }
+        // Only fills need the sorter: a compaction alone runs at every
+        // selection.
+        let sort = self.sort.as_ref().map(|s| &s.sorter);
+        let sorter = || sort.expect("rasterize on the GPU sorts on the GPU");
+        let device = &*self.kernels.device;
+        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+        for (&(at, segment_count, fill_count, row_words, key), &bound) in
+            inputs.iter().zip(&chain_entries)
+        {
+            let input = ChainInput {
+                segments: (&staging[0], at[0]),
+                fill_of: (&staging[1], at[1]),
+                fills: (&staging[2], at[2]),
+                rc: (&staging[3], at[3]),
+                segment_count,
+                fill_count,
+                row_words,
+                key,
+                pieces_bound: bound as usize,
+            };
+            log.dispatches += encode_emit(
+                &self.kernels,
+                &command_buffer,
+                &mut self.chain,
+                keys,
+                &input,
+                &mut created,
+            );
+            let reduced = encode_sort_reduce(
+                &self.kernels,
+                sorter(),
+                &command_buffer,
+                &mut self.chain,
+                keys,
+                &input,
+                &self.pool.target(),
+            );
+            log.dispatches += reduced.dispatches;
+            if let Some(passes) = reduced.sort_passes {
+                log.sorts += 1;
+                log.sort_passes += passes;
+            }
+            log.chains += 1;
+        }
+        let mut flushed: Vec<u32> = Vec::with_capacity(self.queue.len());
+        for c in &chains {
+            flushed.extend(c.iter().map(|&n| self.queue[n].slot));
+        }
+        let chain_rows: u64 = chains
+            .iter()
+            .flatten()
+            .map(|&n| u64::from(self.queue[n].rows) + 1)
+            .sum();
+        self.pool
+            .flushed(&flushed, chain_entries.iter().sum(), chain_rows);
+        let mut first = None;
+        if encoded || !chains.is_empty() {
+            if chains.is_empty() && !chunked.is_empty() {
+                // The compaction and growth go before the chunked fills.
+                first = Some(command_buffer);
+            } else {
+                command_buffer.commit();
+                log.command_buffers += 1;
+                self.flush_cbs.push(command_buffer);
+            }
+        }
+        for (&n, &bound) in chunked.iter().zip(&chunk_entries) {
+            let q = &self.queue[n];
+            let segments = &self.queue_segments[q.first..q.first + q.len];
+            let into = raster::IntoPool {
+                pool: self.pool.target(),
+                slot: q.slot,
+                first: first.take(),
+            };
+            let (committed, last) = raster::rasterize_into_pool(
+                &self.kernels,
+                sorter(),
+                keys,
+                segments,
+                q.rule,
+                self.piece_capacity,
+                into,
+            );
+            log.command_buffers += committed;
+            self.flush_cbs.push(last);
+            log.chunked_fills += 1;
+            self.pool.flushed(&[q.slot], bound, u64::from(q.rows) + 1);
+        }
+        log.buffers_created = created;
+        self.queue.clear();
+        self.queue_segments.clear();
+        self.flush_log = log;
+        Some(log)
+    }
+
+    /// Waits for every flush committed and not yet waited for; returns
+    /// how many it blocked on.
+    ///
+    /// # Panics
+    ///
+    /// If one did not complete.
+    pub(crate) fn wait_flushes(&mut self) -> u32 {
+        let mut blocked = 0;
+        for command_buffer in self.flush_cbs.drain(..) {
+            if !is_finished(&command_buffer) {
+                blocked += 1;
+            }
+            if let Err(e) = wait(&command_buffer) {
+                panic!("internal error: rasterize's command buffer did not complete: {e}");
+            }
+        }
+        blocked
+    }
+
+    /// Waits for the flushes committed and reads what they wrote of the
+    /// pool (`GpuPool::learn`); returns the waits that blocked.
+    pub(crate) fn sync_pool(&mut self) -> u32 {
+        let blocked = self.wait_flushes();
+        self.pool.learn();
+        blocked
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -785,37 +1107,6 @@ impl MetalRenderer {
             });
         self.slots[i].reclaim(&mut self.frame_log);
         i
-    }
-
-    /// Uploads what the pool gained since the last upload: new entries
-    /// and row starts appended, new headers written at their indices, or
-    /// an array whole after a compaction or when its buffer grows. Waits
-    /// for running renders first when there is anything to upload.
-    fn sync_pool(&mut self) {
-        let view = self.pool.view();
-        let p = &self.pool_buffers;
-        if p.synced == Some((view.entries.len(), view.row_starts.len())) && p.dirty.is_empty() {
-            return;
-        }
-        self.wait_all();
-        let view = self.pool.view();
-        let device = &self.kernels.device;
-        let log = &mut self.frame_log;
-        let p = &mut self.pool_buffers;
-        let (e0, r0) = p.synced.unwrap_or((usize::MAX, usize::MAX));
-        append(device, log, &mut p.entries, view.entries, e0);
-        append(device, log, &mut p.row_starts, view.row_starts, r0);
-        let size = size_of::<RasterHeader>();
-        if p.synced.is_none() || size_of_val(view.headers) > p.headers.length() {
-            p.headers.write(device, log, view.headers);
-        } else {
-            for &i in &p.dirty {
-                let i = i as usize;
-                p.headers.write_at(log, i * size, &view.headers[i..=i]);
-            }
-        }
-        p.synced = Some((view.entries.len(), view.row_starts.len()));
-        p.dirty.clear();
     }
 
     /// The target buffer for a surface of `size`, made (zeroed) when the
@@ -868,6 +1159,11 @@ impl MetalRenderer {
         target: Option<&mut Target>,
     ) -> (u32, Option<Issued>) {
         self.frame_log = FrameLog::default();
+        self.frame_log.waits += self.wait_flushes();
+        if let Some(flush) = self.flush_queue() {
+            self.frame_log.command_buffers += flush.command_buffers;
+            self.frame_log.buffers_created += flush.buffers_created;
+        }
         let size = frame.size;
         let damage = Damage::of(damage, tile, size);
         let target_buffer = self.target_buffer(size);
@@ -876,7 +1172,7 @@ impl MetalRenderer {
         }
         let rasters = &self.rasters;
         let tables = place::frame_tables(frame, |id| rasters[&id]);
-        self.sync_pool();
+        self.frame_log.waits += self.sync_pool();
         self.reserve(tile);
 
         let mut log = PassLog::default();
@@ -1011,7 +1307,6 @@ impl MetalRenderer {
             ranges,
             slots,
             pool,
-            pool_buffers,
             probe,
             issued,
             ..
@@ -1031,13 +1326,13 @@ impl MetalRenderer {
         log.command_buffers += 1;
         let instances = slot.instances.write(device, log, &tables.instances);
         let groups = slot.groups.write(device, log, &tables.groups);
-        let headers = pool_buffers.headers.get();
-        let entries = pool_buffers.entries.get();
-        let row_starts = pool_buffers.row_starts.get();
-        let view = pool.view();
+        let headers = &pool.headers;
+        let entries = &pool.entries;
+        let row_starts = &pool.rows;
+        let mirror = pool.mirror.as_slice();
         let rows = COUNT_ROWS as usize + damage.height() as usize;
         let (bounded, counts, keys, records, seg_params, comp_params) = if gpu_place {
-            let items = place::place_items(tables, view.headers, damage, tile, size);
+            let items = place::place_items(tables, mirror, damage, tile, size);
             let n = candidates(&items);
             let params =
                 slot.place_params
@@ -1102,7 +1397,15 @@ impl MetalRenderer {
                 comp_params,
             )
         } else {
-            let items = place::place_items(tables, view.headers, damage, tile, size);
+            let items = place::place_items(tables, mirror, damage, tile, size);
+            // The model reads the pool from the CPU: every render and
+            // flush was waited for above.
+            let held = pool.read_all();
+            let view = PoolView {
+                entries: &held.entries,
+                row_starts: &held.row_starts,
+                headers: mirror,
+            };
             let placed = place::place(&items, tables, &view, damage, tile, capacity);
             let bounded = placed.counts[COUNT_TOTAL as usize] <= capacity;
             let counts = slot.counts.write(device, log, &placed.counts);
@@ -1176,23 +1479,6 @@ impl MetalRenderer {
     }
 }
 
-/// Appends `all[from..]` to `buffer`, which holds `all[..from]`; uploads
-/// `all` whole when `from` is past its end (nothing held) or the buffer
-/// must grow.
-fn append<T: Plain>(
-    device: &Device,
-    log: &mut FrameLog,
-    buffer: &mut Persistent,
-    all: &[T],
-    from: usize,
-) {
-    if from > all.len() || size_of_val(all) > buffer.length() {
-        buffer.write(device, log, all);
-    } else {
-        buffer.write_at(log, from * size_of::<T>(), &all[from..]);
-    }
-}
-
 /// Copies the pixels of `damage`'s tiles from `target_buffer`, a
 /// completed render's target, into `target`.
 fn copy_damaged(
@@ -1238,122 +1524,65 @@ impl Renderer for MetalRenderer {
         "metal"
     }
 
-    /// Validates the fill as `validate_prepared_fill` does, then runs the
-    /// rasterize stage (on the GPU at [`Stages::All`], in its own command
-    /// buffer, waited for; else on the model), reads the raster back and
-    /// places its entry list, row table and header in the raster pool at
-    /// their final size.
-    ///
-    /// # Panics
-    ///
-    /// On an internal error: a command buffer that does not complete.
+    /// Validates the fill as `validate_prepared_fill` does, then, at
+    /// [`Stages::All`], queues it and returns its id: its raster exists on
+    /// the GPU once the next flush (the next render, `raster_value` or
+    /// `release` of it, or [`MetalRenderer::flush`]) completes. Below
+    /// [`Stages::All`], rasterizes it on the model and writes it into the
+    /// pool at once.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         validate_prepared_fill(fill)?;
-        let segments = rasterize::segments_of(fill);
-        let rule = rasterize::rule_word(fill.rule);
-        let buffers = if self.stages == Stages::All {
-            self.gpu_rasterize(&segments, rule, false).raster
+        Ok(if self.stages == Stages::All {
+            self.queue_fill(fill)
         } else {
-            rasterize::rasterize(&segments, rule).0
-        };
-        Ok(self.retain(buffers))
+            self.add_on_cpu(fill)
+        })
     }
 
     /// Validates every fill first, failing with the first invalid fill's
-    /// error and retaining nothing, then rasterizes them as one
-    /// [`Renderer::rasterize`] call per fill would, in slice order. At
-    /// [`Stages::All`], consecutive fills whose pieces' bounds add to at
-    /// most the piece capacity share one command buffer and one wait
-    /// (each with piece keys of its own); a fill whose bound exceeds the
-    /// capacity is rasterized alone, in chunks. Else each fill runs on
-    /// the model.
-    ///
-    /// # Panics
-    ///
-    /// On an internal error: a command buffer that does not complete.
+    /// error and queueing nothing, then does what one
+    /// [`Renderer::rasterize`] call per fill would, in slice order.
     fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
         for fill in fills {
             validate_prepared_fill(fill)?;
         }
-        if self.stages != Stages::All {
-            return fills.iter().map(|fill| self.rasterize(fill)).collect();
-        }
-        let prepared: Vec<(Vec<Segment>, u32)> = fills
+        Ok(fills
             .iter()
             .map(|fill| {
-                (
-                    rasterize::segments_of(fill),
-                    rasterize::rule_word(fill.rule),
-                )
+                if self.stages == Stages::All {
+                    self.queue_fill(fill)
+                } else {
+                    self.add_on_cpu(fill)
+                }
             })
-            .collect();
-        let capacity = u64::from(self.piece_capacity);
-        let mut rasters = Vec::with_capacity(fills.len());
-        // The group being packed: `prepared[start..k]`, its bounds' sum
-        // `packed`.
-        let mut start = 0;
-        let mut packed = 0u64;
-        for (k, (segments, rule)) in prepared.iter().enumerate() {
-            let bound = raster::fill_bound(segments);
-            if packed + bound > capacity || bound > capacity {
-                rasters.extend(self.gpu_rasterize_group(&prepared[start..k]));
-                start = k;
-                packed = 0;
-            }
-            if bound > capacity {
-                rasters.push(self.gpu_rasterize(segments, *rule, false).raster);
-                start = k + 1;
-            } else {
-                packed += bound;
-            }
-        }
-        rasters.extend(self.gpu_rasterize_group(&prepared[start..]));
-        Ok(rasters
-            .into_iter()
-            .map(|buffers| self.retain(buffers))
             .collect())
     }
 
-    /// Releases a held raster; its id becomes unknown.
+    /// Releases a held raster; its id becomes unknown. A queued fill is
+    /// flushed first. Waits for the flushes committed, so that the
+    /// raster's size is known; when the pool's holes then exceed its live
+    /// size, the next flush compacts it.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
-        let header = self.rasters.remove(&raster).ok_or(Self::unknown(raster))?;
-        let held = |pool: &RasterPool| {
-            let view = pool.view();
-            view.entries.len() + view.row_starts.len()
-        };
-        let before = held(&self.pool);
-        self.pool.remove(header);
-        if held(&self.pool) < before {
-            // Compacted: every raster moved.
-            self.pool_buffers.synced = None;
+        let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        if self.pool.is_queued(slot) {
+            self.flush_queue();
         }
+        self.sync_pool();
+        self.rasters.remove(&raster);
+        self.pool.release(slot);
         Ok(())
     }
 
     /// The raster value read back from the raster's entry list in the
-    /// Metal raster pool.
+    /// Metal raster pool, after flushing the queue if the raster is queued
+    /// and waiting for the flushes committed.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
-        let index = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        if self.pool.is_queued(slot) {
+            self.flush_queue();
+        }
         self.sync_pool();
-        let pool = &self.pool_buffers;
-        let header = size_of::<RasterHeader>();
-        // SAFETY (each read): the pool's buffers have shared storage and no
-        // GPU work writes them, since the kernels only read the pool.
-        let h: RasterHeader = values_of(&unsafe {
-            read_shared_range(pool.headers.get(), index as usize * header, header)
-        })[0];
-        let starts: Vec<u32> = values_of(&unsafe {
-            read_shared_range(
-                pool.row_starts.get(),
-                4 * h.row_base as usize,
-                4 * (h.rows as usize + 1),
-            )
-        });
-        let n = starts[h.rows as usize] as usize;
-        let entry = size_of::<Entry>();
-        let entries: Vec<Entry> = values_of(&unsafe {
-            read_shared_range(pool.entries.get(), h.entry_base as usize * entry, n * entry)
-        });
+        let (h, starts, entries) = self.pool.raster(slot);
         let mut value = RasterValue::new();
         for r in 0..h.rows as usize {
             let j = h.j0 + r as i32;
@@ -1364,8 +1593,8 @@ impl Renderer for MetalRenderer {
         Ok(value)
     }
 
-    /// Validates as `validate_render` does, then runs place, sort,
-    /// segment and composite at tile size `tile` (each on the model when
+    /// Validates as `validate_render` does, then flushes the queue and
+    /// runs place, sort, segment and composite at tile size `tile` (each on the model when
     /// it is not selected), growing the key capacity or rendering in
     /// bands when a pass overflows, waits, and copies the target buffer's
     /// pixels of D_T into `target`.
@@ -1402,7 +1631,10 @@ pub mod testing {
     };
     use spinext_core::{Frame, Target, TileSize};
 
-    use super::{MetalRenderer, Persistent, PoolBuffers, START_CAPACITY, Slot, SortStage};
+    use super::{
+        ChainScratch, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, START_CAPACITY, Slot,
+        SortStage,
+    };
     use crate::kernels::{
         CompositeBindings, Kernels, PlaceBindings, candidates, composite_params, place_params,
         place_scratch, segment_params, upload, values_of,
@@ -1412,7 +1644,7 @@ pub mod testing {
     };
     use crate::model::composite::CompositeInputs;
     use crate::model::place::{Damage, FrameTables, Placed};
-    use crate::model::pool::{PoolView, RasterPool};
+    use crate::model::pool::PoolView;
     use crate::model::rasterize::RasterBuffers;
     use crate::raster::PIECE_CAPACITY;
 
@@ -1544,6 +1776,7 @@ pub mod testing {
         fn with_stages_in_pool(stages: Stages) -> Option<Self> {
             let gpu_sort = stages != Stages::Composite;
             let device = MTLCreateSystemDefaultDevice()?;
+            let pool = GpuPool::new(&device, POOL_START.0, POOL_START.1);
             Some(Self {
                 stages,
                 sort: gpu_sort.then(|| SortStage::new(&device)),
@@ -1566,14 +1799,18 @@ pub mod testing {
                 last_chunks: 0,
                 next_id: 0,
                 rasters: BTreeMap::new(),
-                pool: RasterPool::default(),
-                pool_buffers: PoolBuffers {
-                    entries: Persistent::shared(),
-                    row_starts: Persistent::shared(),
-                    headers: Persistent::shared(),
-                    synced: None,
-                    dirty: std::collections::BTreeSet::new(),
-                },
+                pool,
+                queue: Vec::new(),
+                queue_segments: Vec::new(),
+                flush_cbs: Vec::new(),
+                flush_log: FlushLog::default(),
+                staging: [
+                    Grown::shared(),
+                    Grown::shared(),
+                    Grown::shared(),
+                    Grown::shared(),
+                ],
+                chain: ChainScratch::new(),
                 target: None,
                 probe: None,
             })

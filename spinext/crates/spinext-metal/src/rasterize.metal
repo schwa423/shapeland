@@ -27,6 +27,23 @@
 // The counts buffer `rc` holds the stage's sizes, each written by one
 // dispatch and read by later ones (RC_* below).
 //
+// A batch (design/007, "Rasterize: deferred, batched, written into the
+// pool") runs one chain for all its fills: batch_init resets each fill's
+// column bounds; raster_count and the scan as above; batch_emit writes
+// every segment's pieces as batch piece keys (the fill's index in the
+// batch, the row and column relative to its bound, cover and area, at
+// the widths of BatchParams); `spinext-sort` sorts them on bits lo to 63;
+// batch_heads, the scan, raster_run_starts, raster_run_sums and the scan
+// number the runs and the kept runs; batch_compact writes each kept run
+// as an entry at the pool's end with its fill and row; batch_prefix
+// writes the running cover sums; batch_header writes each fill's header
+// at its slot; batch_row_words writes every row word of the batch's
+// fills; batch_advance moves the pool's state past the batch. The pool
+// kernels copy a grown buffer (pool_copy), move the held rasters to the
+// front of new buffers (pool_compact), and place a raster rasterized in
+// chunks at the pool's end (raster_into_pool); raster_link carries a
+// count from one counts buffer to another.
+//
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
 // starts: a segment's row and column cuts, a run's keys, an entry's rows
@@ -61,6 +78,8 @@ constant uint RC_MAX_I = 4u;
 constant uint RC_OPEN = 5u;
 // The segments.
 constant uint RC_SEGMENTS = 6u;
+// The first slot raster_compact writes partial sums to.
+constant uint RC_BASE = 7u;
 
 // The reduce kernels' parameters, words of their parameter buffer.
 struct RasterParams {
@@ -68,10 +87,9 @@ struct RasterParams {
     uint rule;
     // 1: a key is a merge key, its value the partial sum at its index.
     uint from_values;
-    // 1: raster_compact writes merge keys and partial sums, else entries.
+    // 1: raster_compact writes merge keys and partial sums, else entries,
+    // the first at the slot word RC_BASE of the counts buffer holds.
     uint to_partials;
-    // The first slot raster_compact writes when to_partials is 1.
-    uint base;
     // The row starts the row table's buffer holds.
     uint rows_cap;
 };
@@ -136,6 +154,46 @@ static inline ulong piece_key(long xa, long ya, long xb, long yb) {
            ((ulong(area + long(PIECE_AREA_BIAS)) & PIECE_KEY_AREA_MASK) << PIECE_KEY_AREA_SHIFT);
 }
 
+// A batch key's field of width `bits` at `shift`: 0 when the width is 0.
+static inline ulong batch_put(uint v, uint shift, uint bits) {
+    return bits == 0u ? 0ul : ulong(v) << shift;
+}
+
+// The value of a batch key's field of width `bits` (at most 32) at `shift`.
+static inline uint batch_get(ulong key, uint shift, uint bits) {
+    return bits == 0u ? 0u : uint((key >> shift) & ((1ul << bits) - 1ul));
+}
+
+// How walk packs a piece: as a PIECE_KEY, or (batch) as a batch piece key
+// with the fill field given in place and the row and column relative to
+// the fill's bound.
+struct KeyPack {
+    bool batch;
+    ulong fill;
+    long row0;
+    long column0;
+    uint row_shift;
+    uint row_bits;
+    uint column_shift;
+    uint column_bits;
+};
+
+// R26: the piece (xa, ya) -> (xb, yb) packed as `k` says.
+static inline ulong pack_piece(thread const KeyPack& k, long xa, long ya, long xb, long yb) {
+    if (!k.batch) {
+        return piece_key(xa, ya, xb, yb);
+    }
+    long px = floor_div(xa + xb, 2 * SUB);
+    long py = floor_div(ya + yb, 2 * SUB);
+    long cover = yb - ya;
+    long area = cover * ((xa - SUB * px) + (xb - SUB * px));
+    return k.fill | batch_put(uint(py - k.row0), k.row_shift, k.row_bits) |
+           batch_put(uint(px - k.column0), k.column_shift, k.column_bits) |
+           ((ulong(cover + long(PIECE_COVER_BIAS)) & PIECE_KEY_COVER_MASK)
+            << PIECE_KEY_COVER_SHIFT) |
+           ((ulong(area + long(PIECE_AREA_BIAS)) & PIECE_KEY_AREA_MASK) << PIECE_KEY_AREA_SHIFT);
+}
+
 // A PIECE_KEY's field, bias removed.
 static inline int piece_field(ulong key, uint shift, ulong mask, uint bias) {
     return int((key >> shift) & mask) - int(bias);
@@ -144,8 +202,9 @@ static inline int piece_field(ulong key, uint shift, ulong mask, uint bias) {
 // R24, R25: walks segment `s`'s pieces in order of parameter (a row and a
 // column cut at the same parameter counted once) and returns how many
 // there are, 0 for a horizontal segment (R23). With `emit`, writes the
-// n-th piece to keys[at + n].
-static inline uint walk(Segment s, bool emit, device ulong* keys, uint at) {
+// n-th piece to keys[at + n], packed as `k` says.
+static inline uint walk(Segment s, bool emit, device ulong* keys, uint at,
+                        thread const KeyPack& k) {
     long x0 = long(s.x0);
     long y0 = long(s.y0);
     long x1 = long(s.x1);
@@ -200,17 +259,20 @@ static inline uint walk(Segment s, bool emit, device ulong* keys, uint at) {
             b += 1u;
         }
         if (emit) {
-            keys[at + n] = piece_key(xa, ya, xb, yb);
+            keys[at + n] = pack_piece(k, xa, ya, xb, yb);
         }
         n += 1u;
         xa = xb;
         ya = yb;
     }
     if (emit) {
-        keys[at + n] = piece_key(xa, ya, x1, y1);
+        keys[at + n] = pack_piece(k, xa, ya, x1, y1);
     }
     return n + 1u;
 }
+
+// The packing of design/006's per-fill pieces.
+constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
 
 // Count: one thread per segment writes its number of pieces.
 kernel void raster_count(device const Segment* segments [[buffer(0)]],
@@ -220,7 +282,8 @@ kernel void raster_count(device const Segment* segments [[buffer(0)]],
     if (gid >= rc[RC_SEGMENTS]) {
         return;
     }
-    counts[gid] = walk(segments[gid], false, nullptr, 0u);
+    KeyPack k = PLAIN;
+    counts[gid] = walk(segments[gid], false, nullptr, 0u, k);
 }
 
 // Emit: one thread per segment writes its pieces from its position.
@@ -232,7 +295,8 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
     if (gid >= rc[RC_SEGMENTS]) {
         return;
     }
-    walk(segments[gid], true, keys, positions[gid]);
+    KeyPack k = PLAIN;
+    walk(segments[gid], true, keys, positions[gid], k);
 }
 
 // ---------------------------------------------------------------- scan
@@ -434,7 +498,7 @@ kernel void raster_compact(device const ulong* keys [[buffer(0)]],
     int2 s = run_sums[gid];
     uint at = numbers[gid];
     if (p.to_partials != 0u) {
-        uint slot = p.base + at;
+        uint slot = uint(atomic_load_explicit(&rc[RC_BASE], memory_order_relaxed)) + at;
         out_keys[slot] = (key & ~INDEX_MASK) | ulong(slot);
         out_values[slot] = s;
         return;
@@ -529,4 +593,407 @@ kernel void raster_header(device const int* entry_rows [[buffer(0)]],
         }
     }
     header[0] = h;
+}
+
+// ------------------------------------------------------------- batches
+
+// The batch kernels' parameters.
+struct BatchParams {
+    // The batch's fills.
+    uint fills;
+    // The batch's row words: the sum over its fills of rows + 1.
+    uint row_words;
+    // The lowest sorted bit; 64 when the key has no sorted bits.
+    uint lo;
+    // Each field's shift and width.
+    uint fill_shift;
+    uint fill_bits;
+    uint row_shift;
+    uint row_bits;
+    uint column_shift;
+    uint column_bits;
+};
+
+// Words per fill of the fill scratch: the least and greatest column of
+// its entries, and nonzero when some row's covers do not sum to zero.
+constant uint FILL_WORDS = 3u;
+
+// The least index in [lo, hi) whose value is at least v, or hi, over
+// values that do not decrease: a binary search of at most 32 steps.
+static inline uint lower_bound(device const uint* values, uint lo, uint hi, uint v) {
+    for (uint step = 0u; step < 32u && lo < hi; ++step) {
+        uint mid = lo + (hi - lo) / 2u;
+        if (values[mid] < v) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// Init: one thread per fill resets its scratch words.
+kernel void batch_init(constant BatchParams& p [[buffer(0)]],
+                       device atomic_int* scratch [[buffer(1)]],
+                       uint gid [[thread_position_in_grid]]) {
+    if (gid >= p.fills) {
+        return;
+    }
+    atomic_store_explicit(&scratch[FILL_WORDS * gid], 2147483647, memory_order_relaxed);
+    atomic_store_explicit(&scratch[FILL_WORDS * gid + 1u], -2147483647 - 1, memory_order_relaxed);
+    atomic_store_explicit(&scratch[FILL_WORDS * gid + 2u], 0, memory_order_relaxed);
+}
+
+// Emit: one thread per segment writes its pieces from its position, as
+// batch piece keys of its fill.
+kernel void batch_emit(device const Segment* segments [[buffer(0)]],
+                       device const uint* rc [[buffer(1)]],
+                       device const uint* positions [[buffer(2)]],
+                       device const uint* fill_of [[buffer(3)]],
+                       device const BatchFill* fills [[buffer(4)]],
+                       constant BatchParams& p [[buffer(5)]],
+                       device ulong* keys [[buffer(6)]],
+                       uint gid [[thread_position_in_grid]]) {
+    if (gid >= rc[RC_SEGMENTS]) {
+        return;
+    }
+    uint f = fill_of[gid];
+    BatchFill b = fills[f];
+    KeyPack k;
+    k.batch = true;
+    k.fill = batch_put(f, p.fill_shift, p.fill_bits);
+    k.row0 = long(b.row0);
+    k.column0 = long(b.column0);
+    k.row_shift = p.row_shift;
+    k.row_bits = p.row_bits;
+    k.column_shift = p.column_shift;
+    k.column_bits = p.column_bits;
+    walk(segments[gid], true, keys, positions[gid], k);
+}
+
+// Heads: one thread per sorted key writes 1 if it starts a run of equal
+// (fill, row, column), else 0.
+kernel void batch_heads(device const ulong* keys [[buffer(0)]],
+                        device const uint* rc [[buffer(1)]],
+                        constant BatchParams& p [[buffer(2)]],
+                        device uint* flags [[buffer(3)]],
+                        uint gid [[thread_position_in_grid]]) {
+    if (gid >= rc[RC_KEYS]) {
+        return;
+    }
+    bool head = gid == 0u || (p.lo < 64u && (keys[gid] >> p.lo) != (keys[gid - 1u] >> p.lo));
+    flags[gid] = head ? 1u : 0u;
+}
+
+// Compact: one thread per kept run writes it as an entry (prefix 0 until
+// batch_prefix) at the pool's end plus its number among the kept runs,
+// with its fill and row (relative to the fill's bound), and folds its
+// column into its fill's least and greatest.
+kernel void batch_compact(device const ulong* keys [[buffer(0)]],
+                          device const uint* run_start [[buffer(1)]],
+                          device const int2* run_sums [[buffer(2)]],
+                          device const uint* keep [[buffer(3)]],
+                          device const uint* numbers [[buffer(4)]],
+                          device const uint* rc [[buffer(5)]],
+                          constant BatchParams& p [[buffer(6)]],
+                          device const BatchFill* fills [[buffer(7)]],
+                          device const PoolState* state [[buffer(8)]],
+                          device Entry* entries [[buffer(9)]],
+                          device uint* entry_fill [[buffer(10)]],
+                          device uint* entry_row [[buffer(11)]],
+                          device atomic_int* scratch [[buffer(12)]],
+                          uint gid [[thread_position_in_grid]]) {
+    if (gid >= rc[RC_RUNS] || keep[gid] == 0u) {
+        return;
+    }
+    ulong key = keys[run_start[gid]];
+    int2 s = run_sums[gid];
+    uint at = numbers[gid];
+    uint f = batch_get(key, p.fill_shift, p.fill_bits);
+    uint row = batch_get(key, p.row_shift, p.row_bits);
+    uint column = batch_get(key, p.column_shift, p.column_bits);
+    Entry e;
+    e.i = fills[f].column0 + int(column);
+    e.cover = s.x;
+    e.area = s.y;
+    e.prefix = 0;
+    entries[state->entry_end + at] = e;
+    entry_fill[at] = f;
+    entry_row[at] = row;
+    atomic_fetch_min_explicit(&scratch[FILL_WORDS * f], e.i, memory_order_relaxed);
+    atomic_fetch_max_explicit(&scratch[FILL_WORDS * f + 1u], e.i, memory_order_relaxed);
+}
+
+// Prefix: one thread per entry that starts its fill's row walks the row,
+// writing each entry's running cover sum, and marks the fill open if the
+// row's covers do not sum to zero.
+kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
+                         device const uint* entry_row [[buffer(1)]],
+                         device const uint* rc [[buffer(2)]],
+                         device const PoolState* state [[buffer(3)]],
+                         device Entry* entries [[buffer(4)]],
+                         device atomic_int* scratch [[buffer(5)]],
+                         uint gid [[thread_position_in_grid]]) {
+    uint n = rc[RC_ENTRIES];
+    if (gid >= n) {
+        return;
+    }
+    uint f = entry_fill[gid];
+    uint row = entry_row[gid];
+    if (gid > 0u && entry_fill[gid - 1u] == f && entry_row[gid - 1u] == row) {
+        return;
+    }
+    uint base = state->entry_end;
+    int prefix = 0;
+    uint left = n - gid;
+    for (uint q = 0u; q < left; ++q) {
+        uint e = gid + q;
+        if (entry_fill[e] != f || entry_row[e] != row) {
+            break;
+        }
+        prefix += entries[base + e].cover;
+        entries[base + e].prefix = prefix;
+    }
+    if (prefix != 0) {
+        atomic_fetch_or_explicit(&scratch[FILL_WORDS * f + 2u], 1, memory_order_relaxed);
+    }
+}
+
+// Header: one thread per fill writes its raster's header at its slot. A
+// fill with no entry has j0 0, rows 0, i0 0 and i1 -1, its entry_base
+// where its entries would start.
+kernel void batch_header(device const BatchFill* fills [[buffer(0)]],
+                         constant BatchParams& p [[buffer(1)]],
+                         device const uint* rc [[buffer(2)]],
+                         device const PoolState* state [[buffer(3)]],
+                         device const uint* entry_fill [[buffer(4)]],
+                         device const uint* entry_row [[buffer(5)]],
+                         device atomic_int* scratch [[buffer(6)]],
+                         device RasterHeader* headers [[buffer(7)]],
+                         uint gid [[thread_position_in_grid]]) {
+    if (gid >= p.fills) {
+        return;
+    }
+    uint n = rc[RC_ENTRIES];
+    uint first = lower_bound(entry_fill, 0u, n, gid);
+    uint end = lower_bound(entry_fill, first, n, gid + 1u);
+    BatchFill b = fills[gid];
+    RasterHeader h;
+    h.entry_base = state->entry_end + first;
+    h.row_base = state->row_end + b.row_base;
+    h.rule = b.rule;
+    if (first == end) {
+        h.j0 = 0;
+        h.rows = 0u;
+        h.i0 = 0;
+        h.i1 = -1;
+        h.open = 0u;
+    } else {
+        h.j0 = b.row0 + int(entry_row[first]);
+        h.rows = entry_row[end - 1u] - entry_row[first] + 1u;
+        h.i0 = atomic_load_explicit(&scratch[FILL_WORDS * gid], memory_order_relaxed);
+        h.i1 = atomic_load_explicit(&scratch[FILL_WORDS * gid + 1u], memory_order_relaxed);
+        h.open =
+            atomic_load_explicit(&scratch[FILL_WORDS * gid + 2u], memory_order_relaxed) != 0 ? 1u
+                                                                                             : 0u;
+    }
+    headers[b.header] = h;
+}
+
+// Row words: one thread per row word of the batch. Word r of a fill's
+// rows + 1 holds the number of its entries in rows above its raster's
+// row r: the row table, then, past the raster's last row, its entry
+// count.
+kernel void batch_row_words(device const BatchFill* fills [[buffer(0)]],
+                            constant BatchParams& p [[buffer(1)]],
+                            device const uint* rc [[buffer(2)]],
+                            device const PoolState* state [[buffer(3)]],
+                            device const uint* entry_fill [[buffer(4)]],
+                            device const uint* entry_row [[buffer(5)]],
+                            device uint* row_words [[buffer(6)]],
+                            uint gid [[thread_position_in_grid]]) {
+    if (gid >= p.row_words || p.fills == 0u) {
+        return;
+    }
+    // The fill: the last whose row_base is at most gid.
+    uint lo = 0u;
+    uint hi = p.fills;
+    for (uint step = 0u; step < 32u && hi - lo > 1u; ++step) {
+        uint mid = lo + (hi - lo) / 2u;
+        if (fills[mid].row_base <= gid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    uint r = gid - fills[lo].row_base;
+    uint n = rc[RC_ENTRIES];
+    uint first = lower_bound(entry_fill, 0u, n, lo);
+    uint end = lower_bound(entry_fill, first, n, lo + 1u);
+    uint value = 0u;
+    if (first < end) {
+        value = lower_bound(entry_row, first, end, entry_row[first] + r) - first;
+    }
+    row_words[state->row_end + gid] = value;
+}
+
+// Advance: one thread moves the pool's state past the batch's entries
+// (the counts buffer's RC_ENTRIES) and row words.
+kernel void batch_advance(device const uint* rc [[buffer(0)]],
+                          constant BatchParams& p [[buffer(1)]],
+                          device PoolState* state [[buffer(2)]],
+                          uint gid [[thread_position_in_grid]]) {
+    if (gid != 0u) {
+        return;
+    }
+    state->entry_end += rc[RC_ENTRIES];
+    state->row_end += p.row_words;
+}
+
+// ---------------------------------------------------------------- pool
+
+// Copy: one thread per word copies the first `words` words of `src`.
+kernel void pool_copy(device const uint* src [[buffer(0)]],
+                      device uint* dst [[buffer(1)]],
+                      constant uint& words [[buffer(2)]],
+                      uint gid [[thread_position_in_grid]]) {
+    if (gid < words) {
+        dst[gid] = src[gid];
+    }
+}
+
+// One held raster of a compaction: its slot, where its entries and row
+// words are and go, and how many.
+struct CompactRow {
+    uint slot;
+    uint src_entry;
+    uint dst_entry;
+    uint entries;
+    uint src_row;
+    uint dst_row;
+    uint rows;
+    uint reserved;
+};
+
+struct CompactParams {
+    // The rows of the table.
+    uint rasters;
+    // The entries and row words held, which the new arrays hold.
+    uint entries;
+    uint row_words;
+};
+
+// The last row of `table` whose destination (entries, or row words) is at
+// most g: a binary search of at most 32 steps.
+static inline uint compact_row(device const CompactRow* table, uint rasters, uint g, bool entries) {
+    uint lo = 0u;
+    uint hi = rasters;
+    for (uint step = 0u; step < 32u && hi - lo > 1u; ++step) {
+        uint mid = lo + (hi - lo) / 2u;
+        uint at = entries ? table[mid].dst_entry : table[mid].dst_row;
+        if (at <= g) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// Compact: one thread per entry, row word and raster held copies it from
+// the old arrays to its place in the new ones, a raster's header with its
+// new bases; thread 0 sets the state to the held sizes.
+kernel void pool_compact(device const CompactRow* table [[buffer(0)]],
+                         constant CompactParams& p [[buffer(1)]],
+                         device const Entry* old_entries [[buffer(2)]],
+                         device const uint* old_rows [[buffer(3)]],
+                         device const RasterHeader* old_headers [[buffer(4)]],
+                         device Entry* entries [[buffer(5)]],
+                         device uint* rows [[buffer(6)]],
+                         device RasterHeader* headers [[buffer(7)]],
+                         device PoolState* state [[buffer(8)]],
+                         uint gid [[thread_position_in_grid]]) {
+    if (gid == 0u) {
+        state->entry_end = p.entries;
+        state->row_end = p.row_words;
+    }
+    if (gid < p.entries) {
+        CompactRow t = table[compact_row(table, p.rasters, gid, true)];
+        entries[gid] = old_entries[t.src_entry + (gid - t.dst_entry)];
+        return;
+    }
+    uint g = gid - p.entries;
+    if (g < p.row_words) {
+        CompactRow t = table[compact_row(table, p.rasters, g, false)];
+        rows[g] = old_rows[t.src_row + (g - t.dst_row)];
+        return;
+    }
+    g -= p.row_words;
+    if (g < p.rasters) {
+        CompactRow t = table[g];
+        RasterHeader h = old_headers[t.slot];
+        h.entry_base = t.dst_entry;
+        h.row_base = t.dst_row;
+        headers[t.slot] = h;
+    }
+}
+
+// Where raster_into_pool places a raster.
+struct IntoPool {
+    // Its slot.
+    uint slot;
+    // Its row words: its bound's rows + 1.
+    uint row_words;
+};
+
+// Into the pool: one thread per entry and row word places a raster made
+// by the per-fill kernels (its header, entries and row table, the counts
+// buffer's RC_ENTRIES entries) at the pool's end: entries, then the row
+// table followed by words holding its entry count, and the header with
+// its bases at its slot.
+kernel void raster_into_pool(device const RasterHeader* header [[buffer(0)]],
+                             device const Entry* raster_entries [[buffer(1)]],
+                             device const uint* raster_rows [[buffer(2)]],
+                             device const uint* rc [[buffer(3)]],
+                             constant IntoPool& p [[buffer(4)]],
+                             device const PoolState* state [[buffer(5)]],
+                             device Entry* entries [[buffer(6)]],
+                             device uint* rows [[buffer(7)]],
+                             device RasterHeader* headers [[buffer(8)]],
+                             uint gid [[thread_position_in_grid]]) {
+    uint n = rc[RC_ENTRIES];
+    RasterHeader h = header[0];
+    if (gid < n) {
+        entries[state->entry_end + gid] = raster_entries[gid];
+    }
+    if (gid < p.row_words) {
+        rows[state->row_end + gid] = gid <= h.rows ? raster_rows[gid] : n;
+    }
+    if (gid == 0u) {
+        h.entry_base = state->entry_end;
+        h.row_base = state->row_end;
+        headers[p.slot] = h;
+    }
+}
+
+// Which words raster_link adds and where it writes the sum.
+struct LinkParams {
+    uint a;
+    // NO_WORD: add nothing.
+    uint b;
+    uint dst;
+};
+
+constant uint NO_WORD = 0xffffffffu;
+
+// Link: one thread writes word `a` of `src`, plus word `b` unless it is
+// NO_WORD, to word `dst` of `dst`.
+kernel void raster_link(device const uint* src [[buffer(0)]],
+                        constant LinkParams& p [[buffer(1)]],
+                        device uint* dst [[buffer(2)]],
+                        uint gid [[thread_position_in_grid]]) {
+    if (gid != 0u) {
+        return;
+    }
+    dst[p.dst] = src[p.a] + (p.b == NO_WORD ? 0u : src[p.b]);
 }

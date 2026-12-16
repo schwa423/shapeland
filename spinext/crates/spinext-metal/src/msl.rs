@@ -19,7 +19,9 @@
 
 use core::fmt::Write;
 
-use spinext_core::layout::{CONSTANTS, PACKED, PackedLayout, STRUCTS, Scalar, StructLayout};
+use spinext_core::layout::{
+    BATCH_STRUCTS, CONSTANTS, PACKED, PackedLayout, STRUCTS, Scalar, StructLayout,
+};
 
 /// The first line of the generated header.
 pub const BANNER: &str =
@@ -107,6 +109,17 @@ pub fn header() -> String {
     }
     for c in CONSTANTS {
         let _ = writeln!(out, "constant uint {} = {:#x}u;", c.name, c.value);
+    }
+    out
+}
+
+/// The MSL structs of the batched rasterize stage, generated from
+/// `spinext_core::layout`'s [`BATCH_STRUCTS`] as [`header()`] generates
+/// its structs: the rasterize kernels' source follows them.
+pub fn batch_declarations() -> String {
+    let mut out = String::new();
+    for s in BATCH_STRUCTS {
+        write_struct(&mut out, s);
     }
     out
 }

@@ -13,6 +13,8 @@ pub mod model;
 pub mod msl;
 
 #[cfg(target_os = "macos")]
+mod batch;
+#[cfg(target_os = "macos")]
 mod kernels;
 #[cfg(target_os = "macos")]
 pub mod metal;
