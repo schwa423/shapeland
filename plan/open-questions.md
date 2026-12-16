@@ -281,6 +281,23 @@ section.
   of R41 (keys beneath a key that is opaque over its whole tile at the
   root level are skipped); the compositing order itself stays open.
 
+- **OQ-31 — Lessons from mindbrix's Rasterizer; the CPU's share in
+  Spinext.** Direction (Josh, 2026-12-16): Spinext leans on the GPU.
+  Using every CPU core each frame wins benchmarks but costs the rest
+  of the system, so it is not a goal. To come back to, after
+  design/007's steps: (a) which of Rasterizer's ideas carry over
+  ([research/mindbrix-rasterizer.md](../research/mindbrix-rasterizer.md)):
+  solid spans for covered interiors before any per-pixel work, early
+  rejection beneath opaque content (design/007 builds the per-tile
+  form), deduplicated geometry; (b) several cores for the initial
+  creation of paths (flattening and `prepare`), which is CPU work
+  that is done anyway, so threads shorten it without adding to the
+  total (D-26 is the `simd` renderer's version of this); (c) keeping
+  paths in GPU memory and rasterizing them there under a rotation or
+  scale, within a range where the error bound of the curve
+  approximation still holds, so a transformed path needs no CPU work
+  at all. Status: **Open** — after design/007's steps.
+
 ## Future directions
 
 - **OQ-10 — 2.5D lighting model.** Diffuse/specular/ambient formulation,
