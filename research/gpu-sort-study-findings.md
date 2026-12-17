@@ -12,7 +12,9 @@ At 20 to 70,000 keys Spinext's sort pays for dependent dispatches
 1. **Sort only the tile fields; input order supplies the instance.**
    Place writes keys in instance order, so a stable sort on (row,
    column) gives the same bytes: Glyph T16 goes from 4 passes to 2.
-   Confirm: byte equality with `sort_reference` over the corpus.
+   Checked on the CPU model ("Technique 1, checked"): identical on
+   every pass without clip groups; with clip groups it needs clip
+   items placed before their first instance.
 2. **One-threadgroup sort below a threshold the CPU picks** from the
    candidate count (1 to 2 dispatches, no read-back). Confirm: a
    harness sweep at 20 to 16,384 keys.
@@ -571,6 +573,71 @@ Gains are [I] until measured by design/009's harness.
 
 Lower: wider digits (Q4; superseded by technique 1); a k-way merge of
 place's runs (Q7; more dispatches).
+
+## Technique 1, checked on the CPU model
+
+**Conclusion:** the claim holds. A stable sort on (tile row, tile
+column) alone is byte-identical to the sort on all four fields on
+every pass of every frame without clip groups; with clip groups it
+differs only in tiles that hold a clip key, and placing each clip item
+just before its first instance's item removes the difference. Only
+`lo` changes: the fields run from the top bit down as row, column, k,
+slot, so the restricted sort is `sort_reference(keys, key.tile_lo())`.
+
+The check ([gpu-sort-study-probe/sort_fields.rs](gpu-sort-study-probe/sort_fields.rs),
+a test file run in a scratch copy of `spinext-metal/tests/`, 6.2 s in
+release) takes the keys the packed model's place stage emits and
+compares A, the reference sort on the full range, with B, the same
+sort on the tile fields only. Counts are frame × tile size renders
+(T4, T8, T16), whole-surface damage, then banded passes.
+
+| group | frames | whole passes, identical / different | banded passes, identical / different |
+|---|---|---|---|
+| corpus, no clip groups | 1551 | 1551 / 0 | 7810 / 0 |
+| corpus, clip groups | 444 | 199 / 245 | 1531 / 701 |
+| generated, no clip groups | 222 | 222 / 0 | 379 / 0 |
+| generated, clip groups | 120 | 95 / 25 | 259 / 73 |
+| multi-app plain | 45 | 45 / 0 | 225 / 0 |
+| multi-app rounded (all clipped) | 45 | 0 / 45 | 6 / 219 |
+| per-stage scenes, no clip groups | 24 | 24 / 0 | 62 / 0 |
+| per-stage scenes, clip groups | 24 | 6 / 18 | 21 / 54 |
+
+- **Why clip groups differ.** Place emits clip items first, so a clip
+  key (k = its first instance f, slot 0) lands ahead of instance keys
+  with k < f in the same tile. On rounded Glyph at T4, A gives
+  (k 1, slot 1), (k 101, slot 0) where B gives them reversed. The
+  difference reaches the pixels: B's composite differs on all 45
+  whole-surface rounded passes.
+- **The item order that removes it.** Each clip item moved to just
+  before its first instance's item, ties in group order, run through
+  the model's own `place_packed`: on all 3,220 passes with clip groups
+  the sorted fields, the records' contents, the counts and the
+  composite's pixels equal A's. The key bytes are not identical,
+  because record indices are renumbered; segment and composite do not
+  depend on the numbering (read in `composite.rs`, `segment_packed`
+  and `place_with`).
+- **Bands** change nothing: each band rebuilds its items in the same
+  order.
+- **Bits and passes** (minimum / median / maximum where given):
+
+| group | A bits | B bits | A passes | B passes |
+|---|---|---|---|---|
+| corpus | 6 to 19 | 3 to 12 | 1 to 3 | 1 to 2 |
+| multi-app, whole surface | 18 / 21 / 26 | 10 / 12 / 15 | 3 / 3 / 4 | 2 / 2 / 2 |
+| generated | at most 13 | at most 8 | at most 2 | at most 1 |
+
+  The tests' Glyph scene is 640 × 400 (a 25 × 40 tile box at T16):
+  there A is 21 bits and 3 passes (22 bits rounded) and B 11 bits and
+  2 passes. The 26 to 13 bits of technique 1's entry is the 1280 × 800
+  scene, which this check did not run.
+- **The check can fail.** With B run on reversed input it reports
+  differences on 45 of 45 multi-app passes, 390 of 1,539 corpus passes
+  without clip groups and 67 of 91 generated ones; a pass in which no
+  tile holds two keys cannot differ.
+
+Not checked: the GPU's place stage (its keys equal the model's byte
+for byte in the stage tests, so the order is the same by those tests);
+the time saved, which needs the harness.
 
 ## Source records
 
