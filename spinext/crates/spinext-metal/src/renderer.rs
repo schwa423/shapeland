@@ -43,8 +43,8 @@ use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLDevice, MTLResourceOptions,
 };
 use spinext_core::layout::{
-    BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
-    COUNT_TOTAL, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
+    BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, ITEM_CELLS,
+    MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
 };
 use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
@@ -684,6 +684,12 @@ pub struct MetalRenderer {
     pub(crate) pieces: Option<PieceKeys>,
     /// The most pieces' bound one rasterize chunk holds.
     piece_capacity: u32,
+    /// The most bits a chain's piece key may give its widths:
+    /// `BATCH_PIECE_MAX_BITS`, or the forced limit.
+    piece_max_bits: u32,
+    /// Whether every pass of a later render starts with its error word
+    /// set, as a kernel sets it on an internal error.
+    force_error: bool,
     /// The chunks the last rasterize on the GPU took.
     last_chunks: u32,
     /// The id the next raster gets; ids are never reused.
@@ -973,8 +979,9 @@ impl MetalRenderer {
     /// The queue is cut, in order, into chains: a chain ends before the
     /// fill whose piece bound would take the chain's sum past the piece
     /// capacity, or whose bound would take the key's widths past
-    /// `BATCH_PIECE_MAX_BITS`. A fill whose own bound exceeds the capacity
-    /// is left out of the chains and rasterized in chunks after them.
+    /// `BATCH_PIECE_MAX_BITS` (or the forced limit). A fill whose own
+    /// bound exceeds the capacity is left out of the chains and
+    /// rasterized in chunks after them.
     ///
     /// # Panics
     ///
@@ -992,6 +999,7 @@ impl MetalRenderer {
             ..FlushLog::default()
         };
         let capacity = u64::from(self.piece_capacity);
+        let max_bits = self.piece_max_bits;
         let mut chains: Vec<Vec<usize>> = Vec::new();
         let mut chunked = Vec::new();
         let mut chain = Vec::new();
@@ -1006,8 +1014,7 @@ impl MetalRenderer {
             };
             if !chain.is_empty()
                 && (sum + q.pieces > capacity
-                    || widths(chain.len() + 1, rows.max(q.rows), columns.max(q.columns))
-                        > BATCH_PIECE_MAX_BITS)
+                    || widths(chain.len() + 1, rows.max(q.rows), columns.max(q.columns)) > max_bits)
             {
                 chains.push(core::mem::take(&mut chain));
                 (sum, rows, columns) = (0, 0, 0);
@@ -1542,6 +1549,7 @@ impl MetalRenderer {
             pool,
             probe,
             issued,
+            force_error,
             ..
         } = self;
         let device = &k.device;
@@ -1705,6 +1713,9 @@ impl MetalRenderer {
                 let records = pb.model_records.write(device, log, &placed.records);
                 (counts, keys, records, seg_params, comp_params)
             };
+            if *force_error {
+                pb.counts.write_at(log, 4 * COUNT_ERROR as usize, &[1u32]);
+            }
             let box_tiles = (damage.width() * damage.height()) as usize;
             let damaged = pb.damaged.write(device, log, &damage.tiles);
             mark(&command_buffer, 2, &[&keys, &counts]);
@@ -1993,8 +2004,8 @@ pub mod testing {
     use std::collections::BTreeMap;
 
     use spinext_core::layout::{
-        COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange,
-        record_words,
+        BATCH_PIECE_MAX_BITS, COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem,
+        Segment, TileRange, record_words,
     };
     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
 
@@ -2187,6 +2198,8 @@ pub mod testing {
                 issued: 0,
                 pieces: None,
                 piece_capacity: PIECE_CAPACITY,
+                piece_max_bits: BATCH_PIECE_MAX_BITS,
+                force_error: false,
                 last_chunks: 0,
                 next_id: 0,
                 rasters: BTreeMap::new(),
@@ -2284,6 +2297,16 @@ pub mod testing {
                 .0
         }
 
+        /// Sets (`on`) or clears the forced error word: while set, every
+        /// pass of a render starts with its counts buffer's error word set,
+        /// as a kernel sets it on an internal error, so that the paths
+        /// that read the word see it set: `render` panics, and so does an
+        /// [`super::InPlace`]'s wait, or a later render that reclaims the
+        /// in-place render's slot first.
+        pub fn force_error_word(&mut self, on: bool) {
+            self.force_error = on;
+        }
+
         /// The rasterize stage alone on the GPU: count, scan and emit the
         /// pieces of `segments`, sort them and reduce them under fill
         /// rule `rule` (`RULE_NON_ZERO` or `RULE_EVEN_ODD`). Holds no
@@ -2319,6 +2342,23 @@ pub mod testing {
                 "a forced piece capacity of {pieces}"
             );
             self.piece_capacity = pieces;
+        }
+
+        /// Forces the most bits a chain's piece key may give its widths
+        /// (fill, row and column), in place of `BATCH_PIECE_MAX_BITS`: a
+        /// flush ends a chain before the fill that would take the widths
+        /// past `bits`, so that the cut on widths runs on small scenes. A
+        /// chain holds at least one fill, whatever its widths.
+        ///
+        /// # Panics
+        ///
+        /// If `bits` is above `BATCH_PIECE_MAX_BITS`.
+        pub fn force_piece_bits(&mut self, bits: u32) {
+            assert!(
+                bits <= BATCH_PIECE_MAX_BITS,
+                "a forced piece key width limit of {bits} bits"
+            );
+            self.piece_max_bits = bits;
         }
 
         /// The chunks the last rasterize on the GPU took; 0 before the
