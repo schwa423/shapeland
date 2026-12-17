@@ -314,7 +314,22 @@ section.
   neighbours join; the distance bound; where R21's segment limit is
   detected), and the test of a renderer's own flattener (its
   segments read back, checked against the bound, then fed to `cpu`
-  for byte-identical frames). Status: **Open** — after
+  for byte-identical frames). On retaining flattened paths and
+  transforming them on the GPU (Josh, 2026-12-16: an option as long
+  as the scale has not changed enough to demand reflattening; the
+  caching could become sophisticated and pluggable), points for
+  that design: one output segment per stored segment, so no count
+  and scan for the transform; Wang's segment count grows as the
+  square root of the scale, so a path flattened for 4 times the
+  scale in use has at most twice the segments, and levels a factor
+  of 4 apart cover every scale at that cost; rotation costs
+  nothing; it also serves translation by a fraction of a pixel,
+  which a retained raster cannot; the CPU no longer sees the
+  segments, so each fill's box, piece bound and item table must
+  come from per-path figures or from the GPU (design/008 Q3); the
+  policy (levels, when to reflatten, eviction) belongs above the
+  renderer, which would offer only the retained path and "rasterize
+  under this transform". Status: **Open** — after
   design/007's steps.
 
 ## Future directions
