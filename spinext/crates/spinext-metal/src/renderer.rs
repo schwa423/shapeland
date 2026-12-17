@@ -34,6 +34,7 @@
 //! before it still runs on the GPU; the buffers only the GPU writes are
 //! shared by every render and ordered by Metal's hazard tracking.
 
+use core::ops::Range;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -337,17 +338,17 @@ impl SortStage {
 
 /// One set of the buffers the CPU writes for a frame, and the render
 /// that last used them.
-struct Slot {
-    /// The command buffer of the render that last used the slot, until
-    /// the slot is reclaimed.
+struct FrameSlot {
+    /// The command buffer of the render that last used the frame slot,
+    /// until the frame slot is reclaimed.
     pending: Option<Retained<CommandBuffer>>,
     /// When `pending` was issued, in the renderer's count of passes.
     issued: u64,
     /// Whether `pending` was rendered in place, its error word not read
     /// by the renderer.
     unread: bool,
-    /// Incremented each time the slot is reclaimed; an [`InPlace`] reads
-    /// the slot's error word only while it has not changed.
+    /// Incremented each time the frame slot is reclaimed; an [`InPlace`]
+    /// reads the frame slot's error word only while it has not changed.
     generation: Arc<AtomicU64>,
     instances: Persistent,
     groups: Persistent,
@@ -390,7 +391,7 @@ impl PassBuffers {
     }
 }
 
-impl Slot {
+impl FrameSlot {
     fn new() -> Self {
         Self {
             pending: None,
@@ -412,14 +413,14 @@ impl Slot {
             .collect()
     }
 
-    /// Whether the slot's last render has finished on the GPU (or there
+    /// Whether the frame slot's last render has finished on the GPU (or there
     /// was none).
     fn is_free(&self) -> bool {
         self.pending.as_deref().is_none_or(is_finished)
     }
 
-    /// Waits for the slot's last render if it has not finished (counted
-    /// in `log`), and frees the slot for the CPU to write.
+    /// Waits for the frame slot's last render if it has not finished
+    /// (counted in `log`), and frees the frame slot for the CPU to write.
     ///
     /// # Panics
     ///
@@ -451,8 +452,8 @@ impl Slot {
 
 /// A fill queued for the next flush.
 pub(crate) struct QueuedFill {
-    /// Its header slot.
-    slot: u32,
+    /// Its header slot in the pool.
+    header: u32,
     /// Its segments: `len` of the queue's segments from `first`.
     first: usize,
     len: usize,
@@ -460,17 +461,203 @@ pub(crate) struct QueuedFill {
     rule: u32,
     /// The bound of its pieces.
     pieces: u64,
-    /// Its items (design/008): `items_len` of the queue's items from
-    /// `items_first`, their `segment` counted from the fill's first
-    /// segment.
-    items_first: usize,
-    items_len: usize,
+    /// Its cell runs (design/008's items, each up to `ITEM_CELLS`
+    /// cells of one segment): `cell_runs_len` of the queue's cell runs
+    /// from `cell_runs_first`, their `segment` counted from the fill's
+    /// first segment.
+    cell_runs_first: usize,
+    cell_runs_len: usize,
     /// Its bound over its segments that are not horizontal, as
     /// `BatchFill`'s.
     row0: i32,
     column0: i32,
     rows: u32,
     columns: u32,
+}
+
+/// One value per table of a chain, in the order the staging buffers are
+/// reserved: the staging buffers themselves, a chain's byte offsets in
+/// them, or its tables' sizes.
+#[derive(Clone, Copy, Default)]
+struct Tables<T> {
+    /// The segments, fills in chain order.
+    segments: T,
+    /// One word per segment: its fill's index in the chain.
+    fill_of: T,
+    /// One [`BatchFill`] per fill.
+    fills: T,
+    /// The counts buffer: `RC_WORDS` words, zero but for `RC_ITEMS`.
+    rc: T,
+    /// One [`BatchItem`] per cell run, in segment order.
+    cell_runs: T,
+}
+
+impl Tables<usize> {
+    /// These offsets, each advanced past a table of its size in `sizes`,
+    /// rounded up to [`TABLE_ALIGN`].
+    fn advanced(self, sizes: Self) -> Self {
+        let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
+        Self {
+            segments: self.segments + align(sizes.segments),
+            fill_of: self.fill_of + align(sizes.fill_of),
+            fills: self.fills + align(sizes.fills),
+            rc: self.rc + align(sizes.rc),
+            cell_runs: self.cell_runs + align(sizes.cell_runs),
+        }
+    }
+
+    /// The sum over the tables.
+    fn total(self) -> usize {
+        self.segments + self.fill_of + self.fills + self.rc + self.cell_runs
+    }
+}
+
+impl Tables<Grown> {
+    /// Each buffer, at least its table's `ends` long ([`Grown::reserve`]).
+    fn reserve(
+        &mut self,
+        device: &Device,
+        ends: &Tables<usize>,
+        created: &mut u32,
+    ) -> Tables<Retained<Buffer>> {
+        Tables {
+            segments: self.segments.reserve(device, ends.segments, created),
+            fill_of: self.fill_of.reserve(device, ends.fill_of, created),
+            fills: self.fills.reserve(device, ends.fills, created),
+            rc: self.rc.reserve(device, ends.rc, created),
+            cell_runs: self.cell_runs.reserve(device, ends.cell_runs, created),
+        }
+    }
+}
+
+/// One chain of a flush: its fills, what they sum to, and where its
+/// tables go in the staging buffers.
+struct ChainLayout {
+    /// Its fills: these of the plan's `chained`, in queue order.
+    fills: Range<usize>,
+    /// The sum of its fills' piece bounds.
+    pieces: u64,
+    /// Its fills' segments.
+    segments: usize,
+    /// Its fills' cell runs.
+    cell_runs: usize,
+    /// The sum over its fills of `rows + 1`.
+    row_words: u32,
+    /// The most rows of a fill, and the most columns.
+    rows: u32,
+    columns: u32,
+    /// Its tables' byte offsets in the staging buffers.
+    at: Tables<usize>,
+}
+
+impl ChainLayout {
+    /// A chain whose fills start at `first` of the plan's `chained`,
+    /// holding none yet.
+    fn new(first: usize) -> Self {
+        Self {
+            fills: first..first,
+            pieces: 0,
+            segments: 0,
+            cell_runs: 0,
+            row_words: 0,
+            rows: 0,
+            columns: 0,
+            at: Tables::default(),
+        }
+    }
+
+    /// Its fills, counted.
+    fn fill_count(&self) -> u32 {
+        self.fills.len() as u32
+    }
+
+    /// Whether `q` may join it: the pieces' sum stays within `capacity`
+    /// and the key's widths within `max_bits`.
+    fn takes(&self, q: &QueuedFill, capacity: u64, max_bits: u32) -> bool {
+        let widths = bits_for(self.fill_count() + 1)
+            + bits_for(self.rows.max(q.rows))
+            + bits_for(self.columns.max(q.columns));
+        self.pieces + q.pieces <= capacity && widths <= max_bits
+    }
+
+    /// Adds `q`, the next of the plan's `chained`.
+    fn add(&mut self, q: &QueuedFill) {
+        self.fills.end += 1;
+        self.pieces += q.pieces;
+        self.segments += q.len;
+        self.cell_runs += q.cell_runs_len;
+        self.row_words += q.rows + 1;
+        self.rows = self.rows.max(q.rows);
+        self.columns = self.columns.max(q.columns);
+    }
+
+    /// Its tables' sizes in bytes: what the CPU writes of each.
+    fn sizes(&self) -> Tables<usize> {
+        Tables {
+            segments: size_of::<Segment>() * self.segments,
+            fill_of: 4 * self.segments,
+            fills: size_of::<BatchFill>() * self.fills.len(),
+            rc: 4 * raster::RC_WORDS,
+            cell_runs: size_of::<BatchItem>() * self.cell_runs,
+        }
+    }
+
+    /// Its piece key's widths.
+    fn key(&self) -> BatchPieceKey {
+        BatchPieceKey::for_batch(self.fill_count(), self.rows, self.columns)
+    }
+}
+
+/// What a flush does with the queue: its chains, laid out in the staging
+/// buffers, and its fills rasterized in chunks.
+struct FlushPlan {
+    /// The chained fills' indices in the queue, one chain's after
+    /// another's.
+    chained: Vec<usize>,
+    /// The chains, in queue order.
+    chains: Vec<ChainLayout>,
+    /// The fills over the piece capacity, in queue order: each one's
+    /// index in the queue and the most entries it may leave.
+    chunked: Vec<(usize, u64)>,
+    /// Where the staging tables end: the bytes each buffer must hold.
+    ends: Tables<usize>,
+}
+
+/// Cuts `queue`, in order, into chains of at most `capacity` pieces'
+/// bound whose key widths take at most `max_bits`, leaving out each fill
+/// over `capacity` to be rasterized in chunks, and lays out each chain's
+/// tables after the last's, each at an offset aligned to
+/// [`TABLE_ALIGN`].
+fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
+    let mut plan = FlushPlan {
+        chained: Vec::with_capacity(queue.len()),
+        chains: Vec::new(),
+        chunked: Vec::new(),
+        ends: Tables::default(),
+    };
+    let close = |plan: &mut FlushPlan, mut chain: ChainLayout| {
+        chain.at = plan.ends;
+        plan.ends = plan.ends.advanced(chain.sizes());
+        plan.chains.push(chain);
+    };
+    let mut open: Option<ChainLayout> = None;
+    for (n, q) in queue.iter().enumerate() {
+        if q.pieces > capacity {
+            plan.chunked
+                .push((n, raster::chunked_entry_bound(q.pieces)));
+            continue;
+        }
+        if let Some(chain) = open.take_if(|c| !c.takes(q, capacity, max_bits)) {
+            close(&mut plan, chain);
+        }
+        open.get_or_insert_with(|| ChainLayout::new(plan.chained.len()))
+            .add(q);
+        plan.chained.push(n);
+    }
+    if let Some(chain) = open {
+        close(&mut plan, chain);
+    }
+    plan
 }
 
 /// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉
@@ -494,7 +681,7 @@ fn error_word(counts: &Buffer) -> u32 {
 struct Issued {
     command_buffer: Retained<CommandBuffer>,
     /// The frame slot it uses.
-    slot: usize,
+    frame_slot: usize,
     /// Its passes' counts buffers.
     counts: Vec<Retained<Buffer>>,
 }
@@ -543,7 +730,7 @@ pub struct InPlace {
     /// adds each later one.
     writers: Writers,
     size: SurfaceSize,
-    /// The passes' counts buffers, the slot's generation, and its value
+    /// The passes' counts buffers, the frame slot's generation, and its value
     /// when the render was issued.
     error: Option<(Vec<Retained<Buffer>>, Arc<AtomicU64>, u64)>,
 }
@@ -589,7 +776,7 @@ impl InPlace {
             panic!("internal error: the render's command buffer did not complete: {e}");
         }
         if let Some((counts, generation, issued)) = &self.error {
-            // A slot reused since was reclaimed by the renderer, which
+            // A frame slot reused since was reclaimed by the renderer, which
             // read this render's error word then.
             if generation.load(Ordering::Acquire) == *issued {
                 for counts in counts {
@@ -676,7 +863,7 @@ pub struct MetalRenderer {
     /// The tile ranges segment writes and composite reads.
     ranges: Persistent,
     /// The buffers the CPU writes for a frame.
-    slots: [Slot; SLOTS],
+    frame_slots: [FrameSlot; SLOTS],
     /// Passes issued since the renderer was made.
     issued: u64,
     /// The piece keys `A` and `B` of rasterize on the GPU, grown to the
@@ -702,19 +889,19 @@ pub struct MetalRenderer {
     pub(crate) queue: Vec<QueuedFill>,
     /// The queued fills' segments, one after another.
     queue_segments: Vec<Segment>,
-    /// The queued fills' items, one fill's after another's, each
+    /// The queued fills' cell runs, one fill's after another's, each
     /// naming its segment by its index in its fill.
-    queue_items: Vec<BatchItem>,
+    queue_cell_runs: Vec<BatchItem>,
     /// `queue_fill`'s scratch for a fill's `open`: one pair per row of
     /// the fill's box, kept for its capacity
     /// ([`raster::walk_open_and_items`]).
     bound_rows: Vec<[i64; 2]>,
-    /// The last flush's queued segments and items, swapped out of the
-    /// queue's lists, and its chained fills as (first segment, first
-    /// item, items): what [`Self::last_largest_walk`] walks when a test
-    /// hook asks.
+    /// The last flush's queued segments and cell runs, swapped out of
+    /// the queue's lists, and its chained fills as (first segment, first
+    /// cell run, cell runs): what [`Self::last_largest_walk`] walks when
+    /// a test hook asks.
     last_segments: Vec<Segment>,
-    last_items: Vec<BatchItem>,
+    last_cell_runs: Vec<BatchItem>,
     last_chained: Vec<(usize, usize, usize)>,
     /// Flushes committed and not yet waited for.
     flush_cbs: Vec<Retained<CommandBuffer>>,
@@ -722,9 +909,8 @@ pub struct MetalRenderer {
     pub(crate) flush_log: FlushLog,
     /// The bytes the last flush wrote into the staging buffers.
     flush_uploaded: u64,
-    /// The chains' tables as the CPU writes them: segments, fill words,
-    /// fill tables, counts buffers, item tables.
-    staging: [Grown; 5],
+    /// The chains' tables as the CPU writes them, one buffer per table.
+    staging: Tables<Grown>,
     /// The chains' scratch buffers.
     pub(crate) chain: ChainScratch,
     /// The target buffer, its surface, and the renders issued into it
@@ -794,7 +980,7 @@ impl MetalRenderer {
     /// On an internal error: a command buffer that does not complete, or
     /// a set error word. The error word of a render whose token was
     /// dropped unread is reported by a later render that reclaims its
-    /// slot.
+    /// frame slot.
     pub fn render_in_place(
         &mut self,
         frame: &Frame,
@@ -816,19 +1002,19 @@ impl MetalRenderer {
         assert_eq!(error, 0, "internal error: composite set the error word");
         let (target, writers) = self.target_buffer(frame.size);
         let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = self
-            .slots
+            .frame_slots
             .iter()
             .enumerate()
-            .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.slot != *i) && !s.is_free())
+            .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.frame_slot != *i) && !s.is_free())
             .filter_map(|(_, s)| Some((s.issued, s.pending.clone()?)))
             .collect();
         earlier.sort_by_key(|(at, _)| *at);
         let earlier = earlier.into_iter().map(|(_, c)| c).collect();
         Ok(match issued {
             Some(issued) => {
-                let slot = &mut self.slots[issued.slot];
-                slot.unread = true;
-                let generation = slot.generation.clone();
+                let frame_slot = &mut self.frame_slots[issued.frame_slot];
+                frame_slot.unread = true;
+                let generation = frame_slot.generation.clone();
                 let at = generation.load(Ordering::Acquire);
                 InPlace {
                     command_buffer: Some(issued.command_buffer),
@@ -891,37 +1077,41 @@ impl MetalRenderer {
         rasterize::segments_into(fill, &mut self.queue_segments);
         let segments = &self.queue_segments[first..];
         let b = raster::walk_box(segments);
-        let slot = self.pool.assign(b.rows + 1);
-        let items_first = self.queue_items.len();
-        let bound =
-            raster::walk_open_and_items(segments, &b, &mut self.bound_rows, &mut self.queue_items);
+        let header = self.pool.assign(b.rows + 1);
+        let cell_runs_first = self.queue_cell_runs.len();
+        let bound = raster::walk_open_and_items(
+            segments,
+            &b,
+            &mut self.bound_rows,
+            &mut self.queue_cell_runs,
+        );
         let len = segments.len();
-        self.set_bound(slot, bound);
+        self.set_bound(header, bound);
         let q = QueuedFill {
-            slot,
+            header,
             first,
             len,
             rule: rasterize::rule_word(fill.rule),
             pieces: b.pieces,
-            items_first,
-            items_len: self.queue_items.len() - items_first,
+            cell_runs_first,
+            cell_runs_len: self.queue_cell_runs.len() - cell_runs_first,
             row0: b.row0,
             column0: b.column0,
             rows: b.rows,
             columns: b.columns,
         };
         self.queue.push(q);
-        self.new_id(slot)
+        self.new_id(header)
     }
 
-    /// A new id for the raster in header slot `slot`.
-    fn new_id(&mut self, slot: u32) -> RasterId {
+    /// A new id for the raster in header slot `header`.
+    fn new_id(&mut self, header: u32) -> RasterId {
         let id = RasterId(self.next_id);
         self.next_id = self
             .next_id
             .checked_add(1)
             .expect("raster ids exhausted: ids are never reused");
-        self.rasters.insert(id, slot);
+        self.rasters.insert(id, header);
         id
     }
 
@@ -934,7 +1124,7 @@ impl MetalRenderer {
         let (_, _, rows, _) = raster::fill_box(&segments);
         self.wait_all();
         self.sync_pool();
-        let slot = self.pool.assign(rows + 1);
+        let header = self.pool.assign(rows + 1);
         let entries = raster.entries.len() as u64;
         if !self.pool.fits(entries, u64::from(rows) + 1) {
             let command_buffer = self.kernels.command_buffer();
@@ -950,14 +1140,14 @@ impl MetalRenderer {
                 panic!("internal error: the pool's growth did not complete: {e}");
             }
         }
-        self.pool.cpu_add(slot, &raster);
-        self.set_bound(slot, RasterBound::of_header(&raster.header));
-        self.new_id(slot)
+        self.pool.cpu_add(header, &raster);
+        self.set_bound(header, RasterBound::of_header(&raster.header));
+        self.new_id(header)
     }
 
-    /// Records header slot `slot`'s bound.
-    fn set_bound(&mut self, slot: u32, bound: RasterBound) {
-        let at = slot as usize;
+    /// Records header slot `header`'s bound.
+    fn set_bound(&mut self, header: u32, bound: RasterBound) {
+        let at = header as usize;
         if self.bounds.len() <= at {
             self.bounds.resize(at + 1, RasterBound::default());
         }
@@ -979,10 +1169,10 @@ impl MetalRenderer {
     /// flush log (its command buffers being those it committed itself)
     /// and returns it.
     ///
-    /// The queue is cut, in order, into chains: a chain ends before the
-    /// fill whose piece bound would take the chain's sum past the piece
-    /// capacity, or whose bound would take the key's widths past
-    /// `BATCH_PIECE_MAX_BITS` (or the forced limit). A fill whose own
+    /// The queue is cut, in order, into chains ([`plan_flush`]): a chain
+    /// ends before the fill whose piece bound would take the chain's sum
+    /// past the piece capacity, or whose bound would take the key's widths
+    /// past `BATCH_PIECE_MAX_BITS` (or the forced limit). A fill whose own
     /// bound exceeds the capacity is left out of the chains and
     /// rasterized in chunks before them.
     ///
@@ -997,68 +1187,134 @@ impl MetalRenderer {
         // The staging buffers are written below: earlier flushes must be
         // done with them (they are, unless the caller did not wait).
         self.wait_flushes();
+        let plan = plan_flush(
+            &self.queue,
+            u64::from(self.piece_capacity),
+            self.piece_max_bits,
+        );
         let mut log = FlushLog {
             fills: self.queue.len() as u32,
             ..FlushLog::default()
         };
-        let capacity = u64::from(self.piece_capacity);
-        let max_bits = self.piece_max_bits;
-        let mut chains: Vec<Vec<usize>> = Vec::new();
-        let mut chunked = Vec::new();
-        let mut chain = Vec::new();
-        let (mut sum, mut rows, mut columns) = (0u64, 0u32, 0u32);
-        for (n, q) in self.queue.iter().enumerate() {
-            if q.pieces > capacity {
-                chunked.push(n);
-                continue;
-            }
-            let widths = |fills: usize, rows: u32, columns: u32| {
-                bits_for(fills as u32) + bits_for(rows) + bits_for(columns)
-            };
-            if !chain.is_empty()
-                && (sum + q.pieces > capacity
-                    || widths(chain.len() + 1, rows.max(q.rows), columns.max(q.columns)) > max_bits)
-            {
-                chains.push(core::mem::take(&mut chain));
-                (sum, rows, columns) = (0, 0, 0);
-            }
-            chain.push(n);
-            sum += q.pieces;
-            rows = rows.max(q.rows);
-            columns = columns.max(q.columns);
-        }
-        if !chain.is_empty() {
-            chains.push(chain);
-        }
-
         let mut created = 0u32;
-        // `own` is the flush's own command buffer. With a chunked fill it
-        // holds the compaction and growth and becomes that fill's first
-        // command buffer; else, without `into`, it holds the compaction,
-        // growth and chains.
+        let tables = self
+            .staging
+            .reserve(&self.kernels.device, &plan.ends, &mut created);
+        self.flush_uploaded = self.write_tables(&plan, &tables);
+        self.encode_and_commit(into, &plan, &tables, &mut log, &mut created);
+        log.buffers_created = created;
+        self.queue.clear();
+        // The queue's lists become the last flush's; the last flush's,
+        // emptied, the queue's: no allocation in the steady state.
+        core::mem::swap(&mut self.queue_segments, &mut self.last_segments);
+        core::mem::swap(&mut self.queue_cell_runs, &mut self.last_cell_runs);
+        self.queue_segments.clear();
+        self.queue_cell_runs.clear();
+        self.flush_log = log;
+        Some(log)
+    }
+
+    /// Writes `plan`'s chains' tables into the staging buffers `tables`,
+    /// each chain's at its offsets, and records the chained fills for
+    /// [`Self::last_largest_walk`]; returns the bytes written.
+    fn write_tables(&mut self, plan: &FlushPlan, tables: &Tables<Retained<Buffer>>) -> u64 {
+        self.last_chained.clear();
+        let mut uploaded = 0u64;
+        for chain in &plan.chains {
+            let at = chain.at;
+            // The chain's segments, cell runs and row words before the fill.
+            let (mut s, mut runs, mut row_base) = (0usize, 0usize, 0u32);
+            for (local, &n) in plan.chained[chain.fills.clone()].iter().enumerate() {
+                let q = &self.queue[n];
+                let segments = &self.queue_segments[q.first..q.first + q.len];
+                write_at(
+                    &tables.segments,
+                    at.segments + size_of::<Segment>() * s,
+                    segments,
+                );
+                fill_at(&tables.fill_of, at.fill_of + 4 * s, q.len, local as u32);
+                // The fill's cell runs, renumbered to the chain's segments.
+                let base = s as u32;
+                let fill_runs =
+                    &self.queue_cell_runs[q.cell_runs_first..q.cell_runs_first + q.cell_runs_len];
+                write_each(
+                    &tables.cell_runs,
+                    at.cell_runs + size_of::<BatchItem>() * runs,
+                    fill_runs.len(),
+                    |k| BatchItem {
+                        segment: base + fill_runs[k].segment,
+                        first: fill_runs[k].first,
+                    },
+                );
+                self.last_chained
+                    .push((q.first, q.cell_runs_first, q.cell_runs_len));
+                let fill = BatchFill {
+                    row0: q.row0,
+                    column0: q.column0,
+                    rows: q.rows,
+                    columns: q.columns,
+                    row_base,
+                    header: q.header,
+                    rule: q.rule,
+                    reserved0: 0,
+                };
+                write_at(
+                    &tables.fills,
+                    at.fills + size_of::<BatchFill>() * local,
+                    &[fill],
+                );
+                s += q.len;
+                runs += q.cell_runs_len;
+                row_base += q.rows + 1;
+            }
+            debug_assert_eq!(
+                (s, runs, row_base),
+                (chain.segments, chain.cell_runs, chain.row_words)
+            );
+            let mut rc = [0u32; raster::RC_WORDS];
+            rc[raster::RC_ITEMS as usize] = chain.cell_runs as u32;
+            write_at(&tables.rc, at.rc, &rc);
+            uploaded += chain.sizes().total() as u64;
+        }
+        uploaded
+    }
+
+    /// Encodes `plan`'s work and commits it, in the order
+    /// [`Self::flush_queue`] gives: the compaction and growth, the
+    /// chunked fills, then the chains from the staging buffers `tables`.
+    /// Counts what it encodes and commits in `log`, and the buffers it
+    /// makes in `created`.
+    fn encode_and_commit(
+        &mut self,
+        into: Option<&CommandBuffer>,
+        plan: &FlushPlan,
+        tables: &Tables<Retained<Buffer>>,
+        log: &mut FlushLog,
+        created: &mut u32,
+    ) {
+        // `own` is the flush's own command buffer. The compaction and
+        // growth go into it when a fill is chunked (it becomes that
+        // fill's first command buffer), else where the chains go.
         let own = self.kernels.command_buffer();
         let pre: &CommandBuffer = match into {
-            Some(into) if chunked.is_empty() => into,
+            Some(into) if plan.chunked.is_empty() => into,
             _ => &own,
         };
         let mut encoded = false;
         if self.pool.compact_pending {
-            self.pool.encode_compact(&self.kernels, pre, &mut created);
+            self.pool.encode_compact(&self.kernels, pre, created);
             encoded = true;
         }
-        let chain_entries: Vec<u64> = chains
-            .iter()
-            .map(|c| c.iter().map(|&n| self.queue[n].pieces).sum())
-            .collect();
-        let chunk_entries: Vec<u64> = chunked
-            .iter()
-            .map(|&n| raster::chunked_entry_bound(self.queue[n].pieces))
-            .collect();
         let row_words: u64 = self.queue.iter().map(|q| u64::from(q.rows) + 1).sum();
-        let entries: u64 = chain_entries.iter().chain(&chunk_entries).sum();
+        let entries: u64 = plan
+            .chains
+            .iter()
+            .map(|c| c.pieces)
+            .chain(plan.chunked.iter().map(|&(_, bound)| bound))
+            .sum();
         encoded |= self
             .pool
-            .encode_grow(&self.kernels, pre, entries, row_words, &mut created);
+            .encode_grow(&self.kernels, pre, entries, row_words, created);
 
         // Only fills need the sorter: a compaction alone runs at every
         // selection.
@@ -1071,12 +1327,12 @@ impl MetalRenderer {
         // after the compaction and growth. They are encoded before the
         // chains so that every sort executes in the order it was encoded.
         let mut own = Some(own);
-        for (&n, &bound) in chunked.iter().zip(&chunk_entries) {
+        for &(n, bound) in &plan.chunked {
             let q = &self.queue[n];
             let segments = &self.queue_segments[q.first..q.first + q.len];
             let into = raster::IntoPool {
                 pool: self.pool.target(),
-                slot: q.slot,
+                header: q.header,
                 first: own.take(),
             };
             let (committed, last, chunks) = raster::rasterize_into_pool(
@@ -1092,123 +1348,40 @@ impl MetalRenderer {
             self.last_chunks = chunks;
             self.flush_cbs.push(last);
             log.chunked_fills += 1;
-            self.pool.flushed(&[q.slot], bound, u64::from(q.rows) + 1);
+            self.pool.flushed(&[q.header], bound, u64::from(q.rows) + 1);
         }
-        // The chains' command buffer: `into`; else `own` if no fill was
-        // chunked, or a new one if there are chains.
+        // The chains go into `into` when given. Else into `own` if no
+        // chunked fill took it (it may hold the compaction and growth),
+        // or into a new command buffer if there are chains.
         let chain_own = match (into, own) {
             (None, Some(own)) => Some(own),
-            (None, None) if !chains.is_empty() => Some(self.kernels.command_buffer()),
+            (None, None) if !plan.chains.is_empty() => Some(self.kernels.command_buffer()),
             _ => None,
         };
         let chain_cb: Option<&CommandBuffer> = into.or(chain_own.as_deref());
-
-        // The chains' tables, each at an aligned offset.
-        let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
-        let mut layout = Vec::with_capacity(chains.len());
-        let mut ends = [0usize; 5];
-        for c in &chains {
-            let segments: usize = c.iter().map(|&n| self.queue[n].len).sum();
-            let items: usize = c.iter().map(|&n| self.queue[n].items_len).sum();
-            let at = ends;
-            ends[0] += align(size_of::<Segment>() * segments);
-            ends[1] += align(4 * segments);
-            ends[2] += align(size_of::<BatchFill>() * c.len());
-            ends[3] += align(4 * raster::RC_WORDS);
-            ends[4] += align(size_of::<BatchItem>() * items);
-            layout.push((at, segments, items));
-        }
-        let [b0, b1, b2, b3, b4] = &mut self.staging;
-        let staging = [
-            b0.reserve(device, ends[0], &mut created),
-            b1.reserve(device, ends[1], &mut created),
-            b2.reserve(device, ends[2], &mut created),
-            b3.reserve(device, ends[3], &mut created),
-            b4.reserve(device, ends[4], &mut created),
-        ];
-        let mut inputs = Vec::with_capacity(chains.len());
-        let mut uploaded = 0u64;
-        self.last_chained.clear();
-        for (c, &(at, segment_count, item_count)) in chains.iter().zip(&layout) {
-            let (mut s, mut items, mut row_base) = (0usize, 0usize, 0u32);
-            let (mut rows, mut columns) = (0, 0);
-            for (local, &n) in c.iter().enumerate() {
-                let q = &self.queue[n];
-                let segments = &self.queue_segments[q.first..q.first + q.len];
-                write_at(&staging[0], at[0] + size_of::<Segment>() * s, segments);
-                fill_at(&staging[1], at[1] + 4 * s, q.len, local as u32);
-                // The fill's items, renumbered to the chain's segments.
-                let base = s as u32;
-                let fill_items = &self.queue_items[q.items_first..q.items_first + q.items_len];
-                write_each(
-                    &staging[4],
-                    at[4] + size_of::<BatchItem>() * items,
-                    fill_items.len(),
-                    |k| BatchItem {
-                        segment: base + fill_items[k].segment,
-                        first: fill_items[k].first,
-                    },
-                );
-                self.last_chained
-                    .push((q.first, q.items_first, q.items_len));
-                s += q.len;
-                items += q.items_len;
-                let fill = BatchFill {
-                    row0: q.row0,
-                    column0: q.column0,
-                    rows: q.rows,
-                    columns: q.columns,
-                    row_base,
-                    header: q.slot,
-                    rule: q.rule,
-                    reserved0: 0,
-                };
-                write_at(&staging[2], at[2] + size_of::<BatchFill>() * local, &[fill]);
-                row_base += q.rows + 1;
-                rows = rows.max(q.rows);
-                columns = columns.max(q.columns);
-            }
-            debug_assert_eq!(items, item_count);
-            log.items += item_count as u32;
-            let mut rc = [0u32; raster::RC_WORDS];
-            rc[raster::RC_ITEMS as usize] = item_count as u32;
-            write_at(&staging[3], at[3], &rc);
-            uploaded += (size_of::<Segment>() * segment_count
-                + 4 * segment_count
-                + size_of::<BatchItem>() * item_count
-                + size_of::<BatchFill>() * c.len()
-                + 4 * raster::RC_WORDS) as u64;
-            inputs.push((
-                at,
-                item_count,
-                c.len() as u32,
-                row_base,
-                BatchPieceKey::for_batch(c.len() as u32, rows, columns),
-            ));
-        }
-        for (&(at, item_count, fill_count, row_words, key), &bound) in
-            inputs.iter().zip(&chain_entries)
-        {
+        for chain in &plan.chains {
             let chain_cb = chain_cb.expect("a command buffer for the chains");
+            let at = chain.at;
             let input = ChainInput {
-                segments: (&staging[0], at[0]),
-                fill_of: (&staging[1], at[1]),
-                items: (&staging[4], at[4]),
-                fills: (&staging[2], at[2]),
-                rc: (&staging[3], at[3]),
-                item_count,
-                fill_count,
-                row_words,
-                key,
-                pieces_bound: bound as usize,
+                segments: (&tables.segments, at.segments),
+                fill_of: (&tables.fill_of, at.fill_of),
+                cell_runs: (&tables.cell_runs, at.cell_runs),
+                fills: (&tables.fills, at.fills),
+                rc: (&tables.rc, at.rc),
+                cell_run_count: chain.cell_runs,
+                fill_count: chain.fill_count(),
+                row_words: chain.row_words,
+                key: chain.key(),
+                pieces_bound: chain.pieces as usize,
             };
+            log.items += chain.cell_runs as u32;
             log.dispatches += encode_emit(
                 &self.kernels,
                 chain_cb,
                 &mut self.chain,
                 keys,
                 &input,
-                &mut created,
+                created,
             );
             let reduced = encode_sort_reduce(
                 &self.kernels,
@@ -1227,51 +1400,37 @@ impl MetalRenderer {
             log.chains += 1;
             self.last_chunks = 1;
         }
-        let mut flushed: Vec<u32> = Vec::with_capacity(self.queue.len());
-        for c in &chains {
-            flushed.extend(c.iter().map(|&n| self.queue[n].slot));
-        }
-        let chain_rows: u64 = chains
+        let flushed: Vec<u32> = plan.chained.iter().map(|&n| self.queue[n].header).collect();
+        let chain_rows: u64 = plan
+            .chained
             .iter()
-            .flatten()
             .map(|&n| u64::from(self.queue[n].rows) + 1)
             .sum();
-        self.pool
-            .flushed(&flushed, chain_entries.iter().sum(), chain_rows);
+        let chain_pieces: u64 = plan.chains.iter().map(|c| c.pieces).sum();
+        self.pool.flushed(&flushed, chain_pieces, chain_rows);
         if let Some(own) = chain_own
-            && (encoded || !chains.is_empty())
+            && (encoded || !plan.chains.is_empty())
         {
             own.commit();
             log.command_buffers += 1;
             self.flush_cbs.push(own);
         }
-        log.buffers_created = created;
-        self.flush_uploaded = uploaded;
-        self.queue.clear();
-        // The queue's lists become the last flush's; the last flush's,
-        // emptied, the queue's: no allocation in the steady state.
-        core::mem::swap(&mut self.queue_segments, &mut self.last_segments);
-        core::mem::swap(&mut self.queue_items, &mut self.last_items);
-        self.queue_segments.clear();
-        self.queue_items.clear();
-        self.flush_log = log;
-        Some(log)
     }
 
-    /// The most pieces any one item of the last flush's chains walks:
+    /// The most pieces any one cell run of the last flush's chains walks:
     /// [`FlushLog::largest_walk`], computed on the CPU only when asked.
     pub(crate) fn last_largest_walk(&self) -> u32 {
         self.last_chained
             .iter()
-            .flat_map(|&(first, items_first, items_len)| {
-                self.last_items[items_first..items_first + items_len]
+            .flat_map(|&(first, runs_first, runs_len)| {
+                self.last_cell_runs[runs_first..runs_first + runs_len]
                     .iter()
-                    .map(move |i| (first, i))
+                    .map(move |r| (first, r))
             })
-            .map(|(first, i)| {
+            .map(|(first, r)| {
                 rasterize::count_item_pieces(
-                    &self.last_segments[first + i.segment as usize],
-                    i.first,
+                    &self.last_segments[first + r.segment as usize],
+                    r.first,
                     ITEM_CELLS,
                 )
             })
@@ -1308,9 +1467,9 @@ impl MetalRenderer {
     /// header's; returns the waits that blocked.
     pub(crate) fn sync_pool(&mut self) -> u32 {
         let blocked = self.wait_flushes();
-        for slot in self.pool.learn() {
-            let bound = RasterBound::of_header(&self.pool.mirror[slot as usize]);
-            self.set_bound(slot, bound);
+        for header in self.pool.learn() {
+            let bound = RasterBound::of_header(&self.pool.mirror[header as usize]);
+            self.set_bound(header, bound);
         }
         blocked
     }
@@ -1330,24 +1489,24 @@ impl MetalRenderer {
     /// Waits for every render still running (counted in the frame log)
     /// and frees every frame slot.
     fn wait_all(&mut self) {
-        let mut slots: Vec<usize> = (0..SLOTS).collect();
-        slots.sort_by_key(|&i| self.slots[i].issued);
-        for i in slots {
-            self.slots[i].reclaim(&mut self.frame_log);
+        let mut order: Vec<usize> = (0..SLOTS).collect();
+        order.sort_by_key(|&i| self.frame_slots[i].issued);
+        for i in order {
+            self.frame_slots[i].reclaim(&mut self.frame_log);
         }
     }
 
     /// A frame slot free for the CPU to write: the first whose last
     /// render has finished, else the oldest, after waiting for it.
-    fn free_slot(&mut self) -> usize {
+    fn free_frame_slot(&mut self) -> usize {
         let i = (0..SLOTS)
-            .find(|&i| self.slots[i].is_free())
+            .find(|&i| self.frame_slots[i].is_free())
             .unwrap_or_else(|| {
                 (0..SLOTS)
-                    .min_by_key(|&i| self.slots[i].issued)
-                    .expect("at least one slot")
+                    .min_by_key(|&i| self.frame_slots[i].issued)
+                    .expect("at least one frame slot")
             });
-        self.slots[i].reclaim(&mut self.frame_log);
+        self.frame_slots[i].reclaim(&mut self.frame_log);
         i
     }
 
@@ -1493,7 +1652,7 @@ impl MetalRenderer {
             return (0, Some(issued));
         };
         // Earlier renders' writes reach the CPU when their command
-        // buffers complete; this render's slot is not unread, so its
+        // buffers complete; this render's frame slot is not unread, so its
         // error words are read here.
         self.wait_all();
         let error = issued.counts.iter().fold(0, |e, c| e | error_word(c));
@@ -1535,7 +1694,7 @@ impl MetalRenderer {
             self.wait_all();
             self.frame_log.waits += self.sync_pool();
         }
-        let index = self.free_slot();
+        let index = self.free_frame_slot();
         self.issued += 1;
         let most = plans.iter().map(|p| p.candidates).max().unwrap_or(0);
         let most = u32::try_from(most).expect("a pass's candidates within its capacity");
@@ -1553,7 +1712,7 @@ impl MetalRenderer {
             records,
             scratch,
             ranges,
-            slots,
+            frame_slots,
             pool,
             probe,
             issued,
@@ -1573,9 +1732,9 @@ impl MetalRenderer {
             [0, 1, 2].map(|i| scratch[i].reserve(device, log, bytes[i]))
         };
         let ranges = ranges.reserve(device, log, most_tiles * size_of::<TileRange>());
-        let slot = &mut slots[index];
-        while slot.passes.len() < plans.len() {
-            slot.passes.push(PassBuffers::new());
+        let frame_slot = &mut frame_slots[index];
+        while frame_slot.passes.len() < plans.len() {
+            frame_slot.passes.push(PassBuffers::new());
         }
         let marks = probe.as_ref().filter(|p| p.samples_stages());
         let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
@@ -1588,8 +1747,8 @@ impl MetalRenderer {
         }
         let mut command_buffer = command_buffer.unwrap_or_else(|| k.command_buffer());
         log.command_buffers += 1;
-        let instances = slot.instances.write(device, log, &tables.instances);
-        let groups = slot.groups.write(device, log, &tables.groups);
+        let instances = frame_slot.instances.write(device, log, &tables.instances);
+        let groups = frame_slot.groups.write(device, log, &tables.groups);
         let headers = &pool.headers;
         let entries = &pool.entries;
         let row_starts = &pool.rows;
@@ -1612,7 +1771,7 @@ impl MetalRenderer {
                 log.command_buffers += 1;
             }
             let damage = &plan.damage;
-            let pb = &mut slot.passes[n];
+            let pb = &mut frame_slot.passes[n];
             let capacity =
                 u32::try_from(plan.candidates).expect("a pass's candidates within its capacity");
             let key = packed::frame_key(tables, &plan.items, damage);
@@ -1768,13 +1927,13 @@ impl MetalRenderer {
             });
         }
         command_buffer.commit();
-        slot.pending = Some(command_buffer.clone());
-        slot.used = plans.len();
-        slot.issued = *issued;
-        slot.unread = false;
+        frame_slot.pending = Some(command_buffer.clone());
+        frame_slot.used = plans.len();
+        frame_slot.issued = *issued;
+        frame_slot.unread = false;
         Issued {
             command_buffer,
-            slot: index,
+            frame_slot: index,
             counts: counts_out,
         }
     }
@@ -1935,13 +2094,13 @@ impl Renderer for MetalRenderer {
     /// raster's size is known; when the pool's holes then exceed its live
     /// size, the next flush compacts it.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
-        let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
-        if self.pool.is_queued(slot) {
+        let header = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        if self.pool.is_queued(header) {
             self.flush_queue(None);
         }
         self.sync_pool();
         self.rasters.remove(&raster);
-        self.pool.release(slot);
+        self.pool.release(header);
         Ok(())
     }
 
@@ -1949,12 +2108,12 @@ impl Renderer for MetalRenderer {
     /// Metal raster pool, after flushing the queue if the raster is queued
     /// and waiting for the flushes committed.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
-        let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
-        if self.pool.is_queued(slot) {
+        let header = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        if self.pool.is_queued(header) {
             self.flush_queue(None);
         }
         self.sync_pool();
-        let (h, starts, entries) = self.pool.raster(slot);
+        let (h, starts, entries) = self.pool.raster(header);
         let mut value = RasterValue::new();
         for r in 0..h.rows as usize {
             let j = h.j0 + r as i32;
@@ -2018,7 +2177,8 @@ pub mod testing {
     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
 
     use super::{
-        ChainScratch, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, Slot, SortStage,
+        ChainScratch, FrameSlot, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, SortStage,
+        Tables,
     };
     use crate::kernels::{
         CompositeBindings, Kernels, KeyShifts, NO_STATS, PlaceBindings, Skip, candidates,
@@ -2202,7 +2362,7 @@ pub mod testing {
                     Persistent::private(),
                 ],
                 ranges: Persistent::private(),
-                slots: core::array::from_fn(|_| Slot::new()),
+                frame_slots: core::array::from_fn(|_| FrameSlot::new()),
                 issued: 0,
                 pieces: None,
                 piece_capacity: PIECE_CAPACITY,
@@ -2214,21 +2374,21 @@ pub mod testing {
                 pool,
                 queue: Vec::new(),
                 queue_segments: Vec::new(),
-                queue_items: Vec::new(),
+                queue_cell_runs: Vec::new(),
                 bound_rows: Vec::new(),
                 last_segments: Vec::new(),
-                last_items: Vec::new(),
+                last_cell_runs: Vec::new(),
                 last_chained: Vec::new(),
                 flush_cbs: Vec::new(),
                 flush_log: FlushLog::default(),
                 flush_uploaded: 0,
-                staging: [
-                    Grown::shared(),
-                    Grown::shared(),
-                    Grown::shared(),
-                    Grown::shared(),
-                    Grown::shared(),
-                ],
+                staging: Tables {
+                    segments: Grown::shared(),
+                    fill_of: Grown::shared(),
+                    fills: Grown::shared(),
+                    rc: Grown::shared(),
+                    cell_runs: Grown::shared(),
+                },
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
@@ -2309,7 +2469,7 @@ pub mod testing {
         /// as a kernel sets it on an internal error, so that the paths
         /// that read the word see it set: `render` panics, and so does an
         /// [`super::InPlace`]'s wait, or a later render that reclaims the
-        /// in-place render's slot first.
+        /// in-place render's frame slot first.
         pub fn force_error_word(&mut self, on: bool) {
             self.force_error = on;
         }

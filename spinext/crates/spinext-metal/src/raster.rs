@@ -568,11 +568,11 @@ pub(crate) fn rasterize(
 }
 
 /// Where a fill rasterized in chunks is placed: the pool's buffers, the
-/// raster's slot and row words, and a command buffer to encode into
+/// raster's header slot and row words, and a command buffer to encode into
 /// first (holding the pool's growth, say), if any.
 pub(crate) struct IntoPool<'a> {
     pub pool: PoolTarget<'a>,
-    pub slot: u32,
+    pub header: u32,
     pub first: Option<Retained<CommandBuffer>>,
 }
 
@@ -584,7 +584,7 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 
 /// Rasterizes `segments` under fill rule `rule` in chunks of at most
 /// `capacity` pieces' bound, as [`rasterize`] does, and places the raster
-/// at the end of `into.pool` (header at `into.slot`, the fill's rows + 1
+/// at the end of `into.pool` (header at `into.header`, the fill's rows + 1
 /// row words), advancing the pool's state, without waiting for it unless
 /// the merged partial sums' bound reaches the merge's capacity (then it
 /// waits for the count). Returns the command buffers committed, the last
@@ -883,8 +883,8 @@ impl Chunks<'_> {
             private_buffer(device, 8 * merge_cap),
             private_buffer(device, 8 * merge_cap),
         ];
-        let (pool, slot, first) = match into {
-            Some(i) => (Some(i.pool), i.slot, i.first),
+        let (pool, header, first) = match into {
+            Some(i) => (Some(i.pool), i.header, i.first),
             None => (None, 0, None),
         };
         let mut command_buffers = 0u32;
@@ -1011,7 +1011,7 @@ impl Chunks<'_> {
                 );
                 let (raster, last) = match &pool {
                     Some(pool) => {
-                        into_pool(k, &command_buffer, &out, &mrc, pool, slot, n, rows_cap);
+                        into_pool(k, &command_buffer, &out, &mrc, pool, header, n, rows_cap);
                         command_buffer.commit();
                         (RasterBuffers::default(), Some(command_buffer))
                     }
@@ -1074,7 +1074,7 @@ fn link(
 
 /// Encodes `raster_into_pool` and `batch_advance`: the raster in `out`
 /// (at most `bound` entries, `rows_cap` row words, its entry count in
-/// `rc`) placed at the end of `pool` with its header at `slot`.
+/// `rc`) placed at the end of `pool` with its header at `header`.
 #[expect(clippy::too_many_arguments, reason = "one internal call site")]
 fn into_pool(
     k: &Kernels,
@@ -1082,11 +1082,11 @@ fn into_pool(
     out: &RasterOut,
     rc: &Buffer,
     pool: &PoolTarget<'_>,
-    slot: u32,
+    header: u32,
     bound: usize,
     rows_cap: usize,
 ) {
-    let params = [slot, rows_cap as u32];
+    let params = [header, rows_cap as u32];
     // `BatchParams` with only `row_words` read.
     let advance = [0, rows_cap as u32, 64, 0, 0, 0, 0, 0, 0u32];
     let encoder = compute_encoder(command_buffer);

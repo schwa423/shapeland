@@ -302,7 +302,7 @@ impl MetalRenderer {
 /// once, so that [`MetalRenderer::time_batch_stages`] runs the same
 /// dispatches again and again on them.
 pub struct BatchStages {
-    item_count: usize,
+    cell_run_count: usize,
     fill_count: u32,
     row_words: u32,
     bound: usize,
@@ -311,7 +311,7 @@ pub struct BatchStages {
     header_count: usize,
     segments: Retained<Buffer>,
     fill_of: Retained<Buffer>,
-    items: Retained<Buffer>,
+    cell_runs: Retained<Buffer>,
     fills: Retained<Buffer>,
     rc: Retained<Buffer>,
     counts: Retained<Buffer>,
@@ -348,7 +348,7 @@ impl BatchStages {
 impl core::fmt::Debug for BatchStages {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("BatchStages")
-            .field("items", &self.item_count)
+            .field("cell_runs", &self.cell_run_count)
             .field("fills", &self.fill_count)
             .field("pieces_bound", &self.bound)
             .finish_non_exhaustive()
@@ -407,7 +407,7 @@ impl MetalRenderer {
             batch.pieces_bound
         );
         let bound = batch.pieces_bound as usize;
-        let item_count = batch.items.len();
+        let cell_run_count = batch.items.len();
         let fill_count = batch.fills.len() as u32;
         let k = batch.key;
         let lo = k.lo();
@@ -430,11 +430,11 @@ impl MetalRenderer {
             .map(|f| f.header as usize + 1)
             .max()
             .unwrap_or(0);
-        let longest = bound.max(item_count);
+        let longest = bound.max(cell_run_count);
         let blocks = longest.div_ceil(STAGE_SCAN_BLOCK).max(1);
         let zeros = |words: usize| upload(device, &vec![0u32; words.max(1)]);
         BatchStages {
-            item_count,
+            cell_run_count,
             fill_count,
             row_words: batch.row_words,
             bound,
@@ -443,10 +443,10 @@ impl MetalRenderer {
             header_count,
             segments: upload(device, &batch.segments),
             fill_of: upload(device, &batch.fill_of),
-            items: upload(device, &batch.items),
+            cell_runs: upload(device, &batch.items),
             fills: upload(device, &batch.fills),
             rc: zeros(RC_WORDS),
-            counts: zeros(item_count),
+            counts: zeros(cell_run_count),
             positions: zeros(longest),
             sums: zeros(blocks),
             flags: zeros(bound),
@@ -479,7 +479,7 @@ impl MetalRenderer {
     /// arguments.
     pub fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes {
         let mut rc = [0u32; RC_WORDS];
-        rc[RC_ITEMS as usize] = s.item_count as u32;
+        rc[RC_ITEMS as usize] = s.cell_run_count as u32;
         write_at(&s.rc, 0, &rc);
         write_at(&s.state, 0, &[PoolState::default()]);
         let k = &self.kernels;
@@ -536,21 +536,21 @@ impl MetalRenderer {
                     &p.count,
                     &[
                         Arg::Buf(&s.segments),
-                        Arg::Buf(&s.items),
+                        Arg::Buf(&s.cell_runs),
                         rc(),
                         Arg::Buf(&s.counts),
                     ],
-                    s.item_count,
+                    s.cell_run_count,
                 );
             }),
-            scan: one(&|e| scan(e, &s.counts, [RC_ITEMS, RC_KEYS], s.item_count)),
+            scan: one(&|e| scan(e, &s.counts, [RC_ITEMS, RC_KEYS], s.cell_run_count)),
             emit: one(&|e| {
                 run(
                     e,
                     &p.batch_emit,
                     &[
                         Arg::Buf(&s.segments),
-                        Arg::Buf(&s.items),
+                        Arg::Buf(&s.cell_runs),
                         rc(),
                         Arg::Buf(&s.positions),
                         Arg::Buf(&s.fill_of),
@@ -558,7 +558,7 @@ impl MetalRenderer {
                         Arg::Bytes(params),
                         Arg::Buf(&s.keys_a),
                     ],
-                    s.item_count,
+                    s.cell_run_count,
                 );
             }),
             ..BatchStageTimes::default()

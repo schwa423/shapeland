@@ -332,11 +332,11 @@ struct Scratch {
 impl ChainScratch {
     fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
         let pieces = input.pieces_bound;
-        let longest = pieces.max(input.item_count);
+        let longest = pieces.max(input.cell_run_count);
         let blocks = longest.div_ceil(SCAN_BLOCK).max(1);
         let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
         Scratch {
-            counts: r(&mut self.counts, 4 * input.item_count),
+            counts: r(&mut self.counts, 4 * input.cell_run_count),
             positions: r(&mut self.positions, 4 * longest),
             sums: r(&mut self.sums, 4 * blocks),
             flags: r(&mut self.flags, 4 * pieces),
@@ -355,14 +355,15 @@ pub(crate) struct ChainInput<'a> {
     pub segments: (&'a Buffer, usize),
     /// One word per segment: its fill's index in the batch.
     pub fill_of: (&'a Buffer, usize),
-    /// The item table: one [`BatchItem`] per item, in segment order.
-    pub items: (&'a Buffer, usize),
+    /// The cell-run table: one [`BatchItem`] per run of up to
+    /// `ITEM_CELLS` cells of one segment, in segment order.
+    pub cell_runs: (&'a Buffer, usize),
     /// One [`BatchFill`] per fill.
     pub fills: (&'a Buffer, usize),
     /// The counts buffer: [`RC_WORDS`] words, zero but for `RC_ITEMS`.
     pub rc: (&'a Buffer, usize),
-    /// The items.
-    pub item_count: usize,
+    /// The cell runs.
+    pub cell_run_count: usize,
     /// The fills.
     pub fill_count: u32,
     /// The row words: the sum over the fills of `rows + 1`.
@@ -479,11 +480,11 @@ pub(crate) fn encode_emit(
         &p.count,
         &[
             at(input.segments),
-            at(input.items),
+            at(input.cell_runs),
             at(input.rc),
             Arg::Buf(&s.counts),
         ],
-        input.item_count,
+        input.cell_run_count,
     );
     scan(
         k,
@@ -492,14 +493,14 @@ pub(crate) fn encode_emit(
         &s.counts,
         at(input.rc),
         [RC_ITEMS, RC_KEYS],
-        input.item_count,
+        input.cell_run_count,
     );
     run(
         &encoder,
         &p.batch_emit,
         &[
             at(input.segments),
-            at(input.items),
+            at(input.cell_runs),
             at(input.rc),
             Arg::Buf(&s.positions),
             at(input.fill_of),
@@ -507,7 +508,7 @@ pub(crate) fn encode_emit(
             Arg::Bytes(params),
             Arg::Buf(&keys.a),
         ],
-        input.item_count,
+        input.cell_run_count,
     );
     encoder.endEncoding();
     EMIT_DISPATCHES
@@ -750,18 +751,18 @@ pub(crate) fn run_batch(
     let segments = upload(device, &batch.segments);
     let fill_of = upload(device, &batch.fill_of);
     let fill_table = upload(device, &batch.fills);
-    let item_table = upload(device, &batch.items);
-    let item_count = batch.items.len();
+    let cell_run_table = upload(device, &batch.items);
+    let cell_run_count = batch.items.len();
     let mut rc_words = [0u32; RC_WORDS];
-    rc_words[RC_ITEMS as usize] = item_count as u32;
+    rc_words[RC_ITEMS as usize] = cell_run_count as u32;
     let rc = upload(device, &rc_words);
     let input = ChainInput {
         segments: (&segments, 0),
         fill_of: (&fill_of, 0),
-        items: (&item_table, 0),
+        cell_runs: (&cell_run_table, 0),
         fills: (&fill_table, 0),
         rc: (&rc, 0),
-        item_count,
+        cell_run_count,
         fill_count: batch.fills.len() as u32,
         row_words: batch.row_words,
         key: batch.key,
@@ -774,14 +775,14 @@ pub(crate) fn run_batch(
     let mut created = 0;
     let cb = k.command_buffer();
     encode_emit(k, &cb, scratch, keys, &input, &mut created);
-    let counts_out = upload(device, &vec![0u32; item_count]);
+    let counts_out = upload(device, &vec![0u32; cell_run_count]);
     let counts = scratch
         .counts
         .buffer
         .clone()
         .expect("reserved by encode_emit");
     let encoder = compute_encoder(&cb);
-    let words = item_count as u32;
+    let words = cell_run_count as u32;
     run(
         &encoder,
         &k.raster.pool_copy,
@@ -790,11 +791,11 @@ pub(crate) fn run_batch(
             Arg::Buf(&counts_out),
             Arg::Bytes(bytes_of(&[words])),
         ],
-        item_count,
+        cell_run_count,
     );
     encoder.endEncoding();
     complete(&cb);
-    let item_counts = read_at::<u32>(&counts_out, 0, item_count);
+    let item_counts = read_at::<u32>(&counts_out, 0, cell_run_count);
     let count = read_at::<u32>(&rc, 4 * RC_KEYS as usize, 1)[0] as usize;
     let pieces = read_at::<u64>(&keys.a, 0, count);
     let cb = k.command_buffer();
@@ -818,7 +819,7 @@ pub(crate) fn run_batch(
         headers: read_at(&target_headers, 0, header_count),
         state: new_state,
     };
-    let items = read_at::<BatchItem>(&item_table, 0, item_count);
+    let items = read_at::<BatchItem>(&cell_run_table, 0, cell_run_count);
     let run = BatchRun {
         batch: Batch {
             segments: read_at::<Segment>(&segments, 0, batch.segments.len()),

@@ -981,9 +981,11 @@ pub const BATCH_STRUCTS: &[StructLayout] =
 /// holds at most 2 pieces, so an item has at most 2·`ITEM_CELLS`.
 pub const ITEM_CELLS: u32 = 8;
 
-/// One item of a batch (design/008, "The item table"): at most
-/// [`ITEM_CELLS`] consecutive cells of one segment that is not
+/// One item of a batch (design/008, "The item table"): a run of at
+/// most [`ITEM_CELLS`] consecutive cells of one segment that is not
 /// horizontal, the unit of work of one count or emit thread. 8 bytes.
+/// The renderer calls these cell runs, to keep them apart from the
+/// place items ([`PlaceItem`]) of a frame.
 ///
 /// A segment's **major axis** is y when |y1 − y0| ≥ |x1 − x0|, else x;
 /// the multiples of 32 strictly between its end points' major
