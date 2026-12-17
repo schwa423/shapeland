@@ -85,6 +85,8 @@ pub struct PoolLog {
     pub entry_capacity: u32,
     /// Words the pool's row buffer holds.
     pub row_capacity: u32,
+    /// Header slots the pool's header buffer holds.
+    pub header_capacity: u32,
     /// Times the pool grew (by doubling, with a GPU copy).
     pub grows: u32,
     /// Compactions run, forced or not.
@@ -185,18 +187,19 @@ impl MetalRenderer {
 
     /// The pool's capacity and counts.
     pub fn pool_log(&self) -> PoolLog {
-        let (entry_capacity, row_capacity) = self.pool.capacity();
+        let (entry_capacity, row_capacity, header_capacity) = self.pool.capacity();
         PoolLog {
             entry_capacity,
             row_capacity,
+            header_capacity,
             grows: self.pool.grows,
             compactions: self.pool.compactions,
         }
     }
 
     /// Sets the pool's capacity, so that growth runs on small scenes:
-    /// `entries` entries and `row_words` row words, from which it grows by
-    /// doubling.
+    /// `entries` entries, `row_words` row words and as many header slots
+    /// as row words, from which each grows by doubling.
     ///
     /// # Panics
     ///
@@ -210,7 +213,7 @@ impl MetalRenderer {
             entries > 0 && row_words > 0,
             "a forced pool capacity of {entries} entries and {row_words} row words"
         );
-        self.pool = GpuPool::new(&self.kernels.device, entries, row_words);
+        self.pool = GpuPool::new(&self.kernels.device, entries, row_words, row_words);
     }
 
     /// Flushes the queue, then compacts the pool whatever its holes, in a

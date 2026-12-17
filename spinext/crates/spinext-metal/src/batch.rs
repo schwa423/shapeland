@@ -65,8 +65,9 @@ const FILL_WORDS: usize = 3;
 /// The alignment of a chain's tables in the staging buffers, in bytes.
 pub(crate) const TABLE_ALIGN: usize = 256;
 
-/// The capacities a renderer's pool starts with: entries and row words.
-pub(crate) const POOL_START: (u32, u32) = (1 << 16, 1 << 14);
+/// The capacities a renderer's pool starts with: entries, row words and
+/// header slots.
+pub(crate) const POOL_START: (u32, u32, u32) = (1 << 16, 1 << 14, 1 << 12);
 
 /// A kernel argument.
 #[derive(Clone, Copy)]
@@ -200,6 +201,80 @@ pub(crate) fn write_at<T: Plain>(buffer: &Buffer, offset: usize, values: &[T]) {
             buffer.contents().as_ptr().cast::<u8>().add(offset),
             bytes.len(),
         );
+    }
+}
+
+/// Writes `n` values at byte `offset` of `buffer`, the `k`th being
+/// `value(k)`, straight into its mapped storage.
+///
+/// # Panics
+///
+/// If the buffer is too short.
+pub(crate) fn write_each<T: Plain>(
+    buffer: &Buffer,
+    offset: usize,
+    n: usize,
+    mut value: impl FnMut(usize) -> T,
+) {
+    let end = n
+        .checked_mul(size_of::<T>())
+        .and_then(|bytes| bytes.checked_add(offset))
+        .expect("a range within usize");
+    assert!(
+        end <= buffer.length(),
+        "bytes {offset}..{end} of a buffer of {}",
+        buffer.length()
+    );
+    let at = buffer.contents().as_ptr().cast::<u8>();
+    for k in 0..n {
+        // SAFETY: shared storage holding `end` bytes (checked above, and
+        // every buffer the CPU writes is shared), used by no pending GPU
+        // work (the callers wait for any that used it) and covered by no
+        // Rust reference; the store is unaligned, so any offset will do.
+        unsafe {
+            core::ptr::write_unaligned(at.add(offset + k * size_of::<T>()).cast::<T>(), value(k));
+        }
+    }
+}
+
+/// Writes `n` copies of `value` at byte `offset` of `buffer`.
+///
+/// # Panics
+///
+/// If the buffer is too short.
+pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value: T) {
+    write_each(buffer, offset, n, |_| value);
+}
+
+/// The value of `T` at byte `offset` of `buffer`, whose writers have
+/// completed, read through a pointer into its mapped storage.
+///
+/// # Panics
+///
+/// If the buffer is too short.
+pub(crate) fn read_one<T: Plain>(buffer: &Buffer, offset: usize) -> T {
+    let end = offset
+        .checked_add(size_of::<T>())
+        .expect("a range within usize");
+    assert!(
+        end <= buffer.length(),
+        "bytes {offset}..{end} of a buffer of {}",
+        buffer.length()
+    );
+    // SAFETY: shared storage, and every command buffer that wrote it has
+    // completed (the callers wait first); `offset..end` lies within the
+    // buffer (checked above); the load is unaligned, so any offset will
+    // do, and every bit pattern is a `T` (`Plain`).
+    unsafe {
+        core::ptr::read_unaligned(
+            buffer
+                .contents()
+                .as_ptr()
+                .cast::<u8>()
+                .cast_const()
+                .add(offset)
+                .cast::<T>(),
+        )
     }
 }
 
@@ -851,18 +926,19 @@ fn zeroed(device: &Device, bytes: usize) -> Retained<Buffer> {
 }
 
 impl GpuPool {
-    /// An empty pool holding `entries` entries and `row_words` row words.
-    pub(crate) fn new(device: &Device, entries: u32, row_words: u32) -> Self {
+    /// An empty pool holding `entries` entries, `row_words` row words and
+    /// the headers of `slots` slots.
+    pub(crate) fn new(device: &Device, entries: u32, row_words: u32, slots: u32) -> Self {
         Self {
             entries: zeroed(device, size_of::<Entry>() * entries as usize),
             rows: zeroed(device, 4 * row_words as usize),
-            headers: zeroed(device, size_of::<RasterHeader>() * row_words as usize),
+            headers: zeroed(device, size_of::<RasterHeader>() * slots as usize),
             state: zeroed(device, size_of::<PoolState>()),
             spare: [Grown::shared(), Grown::shared(), Grown::shared()],
             table: Grown::shared(),
             entry_cap: entries,
             row_cap: row_words,
-            header_cap: row_words,
+            header_cap: slots,
             end: (0, 0),
             exact: true,
             mirror: Vec::new(),
@@ -877,9 +953,9 @@ impl GpuPool {
         }
     }
 
-    /// The capacities: entries and row words.
-    pub(crate) fn capacity(&self) -> (u32, u32) {
-        (self.entry_cap, self.row_cap)
+    /// The capacities: entries, row words and header slots.
+    pub(crate) fn capacity(&self) -> (u32, u32, u32) {
+        (self.entry_cap, self.row_cap, self.header_cap)
     }
 
     /// The buffers as a chain writes them.
@@ -938,15 +1014,15 @@ impl GpuPool {
         let slots = core::mem::take(&mut self.unlearned);
         for &slot in &slots {
             let h: RasterHeader =
-                read_at(&self.headers, slot as usize * size_of::<RasterHeader>(), 1)[0];
-            let n = read_at::<u32>(&self.rows, 4 * (h.row_base + h.rows) as usize, 1)[0];
+                read_one(&self.headers, slot as usize * size_of::<RasterHeader>());
+            let n: u32 = read_one(&self.rows, 4 * (h.row_base + h.rows) as usize);
             self.mirror[slot as usize] = h;
             let info = &mut self.info[slot as usize];
             info.entries = n;
             self.live += u64::from(n) + u64::from(info.row_words);
         }
         if !self.exact {
-            let s: PoolState = read_at(&self.state, 0, 1)[0];
+            let s: PoolState = read_one(&self.state, 0);
             self.end = (s.entry_end.into(), s.row_end.into());
             self.exact = true;
         }
@@ -971,11 +1047,10 @@ impl GpuPool {
     /// Encodes into `command_buffer` the growth of each buffer that might
     /// not hold the pool after `entries` more entries and `row_words` more
     /// row words: a new buffer of twice the length (repeatedly) and a copy
-    /// of the old. The headers hold as many slots as the row buffer holds
-    /// words, which is at least the slots: a slot is made only when none
-    /// is free, so every slot once held a raster at the same time as the
-    /// others, each with at least one row word, and capacities never
-    /// shrink. Returns whether anything grew.
+    /// of the old. The headers hold every slot made so far: slots are made
+    /// only on the CPU, when a fill is queued or added, so their count is
+    /// known when growth is encoded, before any kernel writes a header.
+    /// Returns whether anything grew.
     pub(crate) fn encode_grow(
         &mut self,
         k: &Kernels,
@@ -984,8 +1059,11 @@ impl GpuPool {
         row_words: u64,
         created: &mut u32,
     ) -> bool {
-        let rows = (self.end.1 + row_words).max(self.mirror.len() as u64);
-        let need = [self.end.0 + entries, rows, rows];
+        let need = [
+            self.end.0 + entries,
+            self.end.1 + row_words,
+            self.mirror.len() as u64,
+        ];
         let sizes = [size_of::<Entry>(), 4, size_of::<RasterHeader>()];
         let mut grew = false;
         for (i, &need) in need.iter().enumerate() {

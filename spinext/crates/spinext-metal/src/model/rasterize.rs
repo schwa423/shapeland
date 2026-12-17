@@ -35,6 +35,17 @@ pub fn segments_of(fill: &PreparedFill) -> Vec<Segment> {
         .collect()
 }
 
+/// Appends [`segments_of`] `fill` to `out`, allocating only when `out`
+/// grows past its capacity.
+pub fn segments_into(fill: &PreparedFill, out: &mut Vec<Segment>) {
+    out.extend(fill.segments.iter().map(|s| Segment {
+        x0: s.x0,
+        y0: s.y0,
+        x1: s.x1,
+        y1: s.y1,
+    }));
+}
+
 /// [`RasterHeader::rule`] for a fill rule.
 pub fn rule_word(rule: FillRule) -> u32 {
     match rule {

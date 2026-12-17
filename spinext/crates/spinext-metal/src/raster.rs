@@ -200,7 +200,8 @@ fn shared(device: &Device, bytes: usize) -> Retained<Buffer> {
 }
 
 /// The piece keys `A` and `B`: two separate shared buffers with default
-/// hazard tracking, grown to the largest bound rasterized.
+/// hazard tracking, grown by doubling to hold the largest bound
+/// rasterized.
 pub(crate) struct PieceKeys {
     pub(crate) a: Retained<Buffer>,
     pub(crate) b: Retained<Buffer>,
@@ -217,13 +218,20 @@ impl PieceKeys {
         }
     }
 
-    /// Grows `A` and `B` to hold at least `keys` keys; their contents are
-    /// not kept. Returns the buffers made.
+    /// Grows `A` and `B` to hold at least `keys` keys: their length
+    /// doubled until it holds them, but no more than [`PIECE_CAPACITY`]
+    /// keys unless `keys` is more; their contents are not kept. Returns
+    /// the buffers made.
     pub(crate) fn reserve(&mut self, device: &Device, keys: usize) -> u32 {
         if keys > self.keys {
-            self.a = shared(device, 8 * keys);
-            self.b = shared(device, 8 * keys);
-            self.keys = keys;
+            let mut n = self.keys.max(1);
+            while n < keys {
+                n = n.checked_mul(2).expect("a key count within usize");
+            }
+            let n = n.min(PIECE_CAPACITY as usize).max(keys);
+            self.a = shared(device, 8 * n);
+            self.b = shared(device, 8 * n);
+            self.keys = n;
             2
         } else {
             0

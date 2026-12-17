@@ -54,7 +54,7 @@ use spinext_core::{
 
 use crate::batch::{
     ChainInput, ChainScratch, GpuPool, Grown, POOL_START, TABLE_ALIGN, encode_emit,
-    encode_sort_reduce, write_at,
+    encode_sort_reduce, fill_at, write_at, write_each,
 };
 use crate::kernels::{
     CompositeBindings, Given, Kernels, KeyShifts, PlaceBindings, Plain, Skip, bytes_of,
@@ -709,8 +709,6 @@ pub struct MetalRenderer {
     /// the fill's box, kept for its capacity
     /// ([`raster::walk_open_and_items`]).
     bound_rows: Vec<[i64; 2]>,
-    /// One chain's items as a flush writes them, kept for its capacity.
-    chain_items: Vec<BatchItem>,
     /// The last flush's queued segments and items, swapped out of the
     /// queue's lists, and its chained fills as (first segment, first
     /// item, items): what [`Self::last_largest_walk`] walks when a test
@@ -887,17 +885,22 @@ impl MetalRenderer {
 
     /// Queues `fill`, validated, under a new id and header slot.
     fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
-        let segments = rasterize::segments_of(fill);
-        let b = raster::walk_box(&segments);
+        // The fill's segments are converted straight onto the queue's and
+        // walked there.
+        let first = self.queue_segments.len();
+        rasterize::segments_into(fill, &mut self.queue_segments);
+        let segments = &self.queue_segments[first..];
+        let b = raster::walk_box(segments);
         let slot = self.pool.assign(b.rows + 1);
         let items_first = self.queue_items.len();
         let bound =
-            raster::walk_open_and_items(&segments, &b, &mut self.bound_rows, &mut self.queue_items);
+            raster::walk_open_and_items(segments, &b, &mut self.bound_rows, &mut self.queue_items);
+        let len = segments.len();
         self.set_bound(slot, bound);
         let q = QueuedFill {
             slot,
-            first: self.queue_segments.len(),
-            len: segments.len(),
+            first,
+            len,
             rule: rasterize::rule_word(fill.rule),
             pieces: b.pieces,
             items_first,
@@ -907,7 +910,6 @@ impl MetalRenderer {
             rows: b.rows,
             columns: b.columns,
         };
-        self.queue_segments.extend_from_slice(&segments);
         self.queue.push(q);
         self.new_id(slot)
     }
@@ -964,24 +966,25 @@ impl MetalRenderer {
 
     /// Rasterizes the queue (design/007, "Rasterize: deferred, batched,
     /// written into the pool"), and first compacts the pool if a release
-    /// asked for it; nothing when there is neither. Without `into`,
-    /// commits without waiting: one command buffer for the compaction, the
-    /// pool's growth and every chain, and one per fill over the piece
-    /// capacity (more if its merged partial sums reach the merge's
-    /// capacity). With `into`, a render's command buffer not yet
-    /// committed, the chains are encoded into it instead, and so are the
-    /// compaction and growth unless a fill is chunked: then they go into a
-    /// command buffer of their own committed before the chunked fills',
-    /// all of which are committed before the caller commits `into`.
-    /// Records the flush log (its command buffers being those it
-    /// committed itself) and returns it.
+    /// asked for it; nothing when there is neither. Commits without
+    /// waiting, in the order the work runs: first each fill over the piece
+    /// capacity, in queue order, in command buffers of its own (one, more
+    /// if its merged partial sums reach the merge's capacity); then every
+    /// chain in one command buffer, the flush's own, or with `into`, a
+    /// render's command buffer not yet committed, the render's, which the
+    /// caller commits after. The compaction and the pool's growth go
+    /// before all of it: into the first chunked fill's first command
+    /// buffer, else into the chains' command buffer. So the sorts execute
+    /// in the order they are encoded, as the sorter requires. Records the
+    /// flush log (its command buffers being those it committed itself)
+    /// and returns it.
     ///
     /// The queue is cut, in order, into chains: a chain ends before the
     /// fill whose piece bound would take the chain's sum past the piece
     /// capacity, or whose bound would take the key's widths past
     /// `BATCH_PIECE_MAX_BITS` (or the forced limit). A fill whose own
     /// bound exceeds the capacity is left out of the chains and
-    /// rasterized in chunks after them.
+    /// rasterized in chunks before them.
     ///
     /// # Panics
     ///
@@ -1029,15 +1032,15 @@ impl MetalRenderer {
         }
 
         let mut created = 0u32;
-        // `own` holds what is not encoded into `into`: everything without
-        // it, else the compaction and growth when a chunked fill's
-        // command buffers run before `into`.
+        // `own` is the flush's own command buffer. With a chunked fill it
+        // holds the compaction and growth and becomes that fill's first
+        // command buffer; else, without `into`, it holds the compaction,
+        // growth and chains.
         let own = self.kernels.command_buffer();
         let pre: &CommandBuffer = match into {
             Some(into) if chunked.is_empty() => into,
             _ => &own,
         };
-        let chain_cb: &CommandBuffer = into.unwrap_or(&own);
         let mut encoded = false;
         if self.pool.compact_pending {
             self.pool.encode_compact(&self.kernels, pre, &mut created);
@@ -1057,6 +1060,49 @@ impl MetalRenderer {
             .pool
             .encode_grow(&self.kernels, pre, entries, row_words, &mut created);
 
+        // Only fills need the sorter: a compaction alone runs at every
+        // selection.
+        let sort = self.sort.as_ref().map(|s| &s.sorter);
+        let sorter = || sort.expect("rasterize on the GPU sorts on the GPU");
+        let device = &*self.kernels.device;
+        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+
+        // The chunked fills, committed in queue order, the first in `own`
+        // after the compaction and growth. They are encoded before the
+        // chains so that every sort executes in the order it was encoded.
+        let mut own = Some(own);
+        for (&n, &bound) in chunked.iter().zip(&chunk_entries) {
+            let q = &self.queue[n];
+            let segments = &self.queue_segments[q.first..q.first + q.len];
+            let into = raster::IntoPool {
+                pool: self.pool.target(),
+                slot: q.slot,
+                first: own.take(),
+            };
+            let (committed, last, chunks) = raster::rasterize_into_pool(
+                &self.kernels,
+                sorter(),
+                keys,
+                segments,
+                q.rule,
+                self.piece_capacity,
+                into,
+            );
+            log.command_buffers += committed;
+            self.last_chunks = chunks;
+            self.flush_cbs.push(last);
+            log.chunked_fills += 1;
+            self.pool.flushed(&[q.slot], bound, u64::from(q.rows) + 1);
+        }
+        // The chains' command buffer: `into`; else `own` if no fill was
+        // chunked, or a new one if there are chains.
+        let chain_own = match (into, own) {
+            (None, Some(own)) => Some(own),
+            (None, None) if !chains.is_empty() => Some(self.kernels.command_buffer()),
+            _ => None,
+        };
+        let chain_cb: Option<&CommandBuffer> = into.or(chain_own.as_deref());
+
         // The chains' tables, each at an aligned offset.
         let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
         let mut layout = Vec::with_capacity(chains.len());
@@ -1072,7 +1118,6 @@ impl MetalRenderer {
             ends[4] += align(size_of::<BatchItem>() * items);
             layout.push((at, segments, items));
         }
-        let device = &self.kernels.device;
         let [b0, b1, b2, b3, b4] = &mut self.staging;
         let staging = [
             b0.reserve(device, ends[0], &mut created),
@@ -1085,29 +1130,30 @@ impl MetalRenderer {
         let mut uploaded = 0u64;
         self.last_chained.clear();
         for (c, &(at, segment_count, item_count)) in chains.iter().zip(&layout) {
-            let (mut s, mut row_base) = (0usize, 0u32);
+            let (mut s, mut items, mut row_base) = (0usize, 0usize, 0u32);
             let (mut rows, mut columns) = (0, 0);
-            let mut fills = Vec::with_capacity(c.len());
-            self.chain_items.clear();
             for (local, &n) in c.iter().enumerate() {
                 let q = &self.queue[n];
                 let segments = &self.queue_segments[q.first..q.first + q.len];
                 write_at(&staging[0], at[0] + size_of::<Segment>() * s, segments);
-                write_at(&staging[1], at[1] + 4 * s, &vec![local as u32; q.len]);
+                fill_at(&staging[1], at[1] + 4 * s, q.len, local as u32);
                 // The fill's items, renumbered to the chain's segments.
                 let base = s as u32;
-                self.chain_items.extend(
-                    self.queue_items[q.items_first..q.items_first + q.items_len]
-                        .iter()
-                        .map(|i| BatchItem {
-                            segment: base + i.segment,
-                            first: i.first,
-                        }),
+                let fill_items = &self.queue_items[q.items_first..q.items_first + q.items_len];
+                write_each(
+                    &staging[4],
+                    at[4] + size_of::<BatchItem>() * items,
+                    fill_items.len(),
+                    |k| BatchItem {
+                        segment: base + fill_items[k].segment,
+                        first: fill_items[k].first,
+                    },
                 );
                 self.last_chained
                     .push((q.first, q.items_first, q.items_len));
                 s += q.len;
-                fills.push(BatchFill {
+                items += q.items_len;
+                let fill = BatchFill {
                     row0: q.row0,
                     column0: q.column0,
                     rows: q.rows,
@@ -1116,14 +1162,13 @@ impl MetalRenderer {
                     header: q.slot,
                     rule: q.rule,
                     reserved0: 0,
-                });
+                };
+                write_at(&staging[2], at[2] + size_of::<BatchFill>() * local, &[fill]);
                 row_base += q.rows + 1;
                 rows = rows.max(q.rows);
                 columns = columns.max(q.columns);
             }
-            write_at(&staging[2], at[2], &fills);
-            debug_assert_eq!(self.chain_items.len(), item_count);
-            write_at(&staging[4], at[4], &self.chain_items);
+            debug_assert_eq!(items, item_count);
             log.items += item_count as u32;
             let mut rc = [0u32; raster::RC_WORDS];
             rc[raster::RC_ITEMS as usize] = item_count as u32;
@@ -1141,15 +1186,10 @@ impl MetalRenderer {
                 BatchPieceKey::for_batch(c.len() as u32, rows, columns),
             ));
         }
-        // Only fills need the sorter: a compaction alone runs at every
-        // selection.
-        let sort = self.sort.as_ref().map(|s| &s.sorter);
-        let sorter = || sort.expect("rasterize on the GPU sorts on the GPU");
-        let device = &*self.kernels.device;
-        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
         for (&(at, item_count, fill_count, row_words, key), &bound) in
             inputs.iter().zip(&chain_entries)
         {
+            let chain_cb = chain_cb.expect("a command buffer for the chains");
             let input = ChainInput {
                 segments: (&staging[0], at[0]),
                 fill_of: (&staging[1], at[1]),
@@ -1198,44 +1238,12 @@ impl MetalRenderer {
             .sum();
         self.pool
             .flushed(&flushed, chain_entries.iter().sum(), chain_rows);
-        let mut first = None;
-        if into.is_some() {
-            if encoded && !chunked.is_empty() {
-                // The compaction and growth go before the chunked fills.
-                first = Some(own);
-            }
-        } else if encoded || !chains.is_empty() {
-            if chains.is_empty() && !chunked.is_empty() {
-                // The compaction and growth go before the chunked fills.
-                first = Some(own);
-            } else {
-                own.commit();
-                log.command_buffers += 1;
-                self.flush_cbs.push(own);
-            }
-        }
-        for (&n, &bound) in chunked.iter().zip(&chunk_entries) {
-            let q = &self.queue[n];
-            let segments = &self.queue_segments[q.first..q.first + q.len];
-            let into = raster::IntoPool {
-                pool: self.pool.target(),
-                slot: q.slot,
-                first: first.take(),
-            };
-            let (committed, last, chunks) = raster::rasterize_into_pool(
-                &self.kernels,
-                sorter(),
-                keys,
-                segments,
-                q.rule,
-                self.piece_capacity,
-                into,
-            );
-            log.command_buffers += committed;
-            self.last_chunks = chunks;
-            self.flush_cbs.push(last);
-            log.chunked_fills += 1;
-            self.pool.flushed(&[q.slot], bound, u64::from(q.rows) + 1);
+        if let Some(own) = chain_own
+            && (encoded || !chains.is_empty())
+        {
+            own.commit();
+            log.command_buffers += 1;
+            self.flush_cbs.push(own);
         }
         log.buffers_created = created;
         self.flush_uploaded = uploaded;
@@ -2176,7 +2184,7 @@ pub mod testing {
         fn with_stages_in_pool(stages: Stages) -> Option<Self> {
             let gpu_sort = stages != Stages::Composite;
             let device = MTLCreateSystemDefaultDevice()?;
-            let pool = GpuPool::new(&device, POOL_START.0, POOL_START.1);
+            let pool = GpuPool::new(&device, POOL_START.0, POOL_START.1, POOL_START.2);
             Some(Self {
                 stages,
                 sort: gpu_sort.then(|| SortStage::new(&device)),
@@ -2208,7 +2216,6 @@ pub mod testing {
                 queue_segments: Vec::new(),
                 queue_items: Vec::new(),
                 bound_rows: Vec::new(),
-                chain_items: Vec::new(),
                 last_segments: Vec::new(),
                 last_items: Vec::new(),
                 last_chained: Vec::new(),
@@ -2362,9 +2369,10 @@ pub mod testing {
         }
 
         /// The chunks the last rasterize on the GPU took; 0 before the
-        /// first. A flush counts as rasterizing its fills in order, chains
-        /// first: 1 for a fill in a chain, its chunks for a fill over the
-        /// piece capacity.
+        /// first. A flush counts as rasterizing its fills in the order they
+        /// run, the fills over the piece capacity first, then the chains:
+        /// its chunks for a fill over the capacity, 1 for a fill in a
+        /// chain.
         pub fn rasterize_chunks(&self) -> u32 {
             self.last_chunks
         }
