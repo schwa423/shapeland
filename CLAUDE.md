@@ -33,6 +33,10 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
   characterization, etc.): a charter doc first, findings doc when run.
 - When a conversation resolves an open question or makes a decision, update
   these files in the same session — don't let chat outrun the docs.
+- After a long stretch of work without Josh (a milestone of an unattended
+  run, for example), report the choices made along the way as well as the
+  results, filtered by the criteria of D-34 in `plan/decisions.md`; the
+  milestone report carries the same list.
 
 ## Workflow (provisional — D-3, revisit at OQ-13)
 
