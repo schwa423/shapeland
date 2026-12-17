@@ -1,3 +1,6 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 // The segment and composite kernels (design/006, "Stage 1"). This source
 // follows the header that `spinext_metal::msl::header()` generates from
 // `spinext_core::layout`; every layout number below comes from it.
@@ -28,16 +31,14 @@ struct SegmentParams {
     // The opaque skip (design/007, "The opaque skip (R41)"): T, the shift
     // and width of a key's instance index, 1 when the skip is on, and the
     // counts buffer's word after which the keys skipped are added (the
-    // word before is place's solid count), or NO_SEGMENT_STATS.
+    // word before is place's solid count), or NO_STATS (from the generated
+    // header) for a pass that counts nothing.
     uint tile;
     uint k_shift;
     uint instance_bits;
     uint skip;
     uint stats;
 };
-
-// The stats word of a pass that counts nothing.
-constant uint NO_SEGMENT_STATS = 0xffffffffu;
 
 // A key's instance index.
 static inline uint key_instance(ulong key, constant SegmentParams& p) {
@@ -128,7 +129,7 @@ kernel void segment(device const ulong* keys [[buffer(0)]],
         }
     }
     ranges[gid] = range;
-    if (p.skip != 0u && p.stats != NO_SEGMENT_STATS) {
+    if (p.skip != 0u && p.stats != NO_STATS) {
         uint sum = simd_sum(skipped);
         if (simd_is_first() && sum > 0u) {
             atomic_fetch_add_explicit(&counts[p.stats + 1u], sum, memory_order_relaxed);
@@ -366,6 +367,10 @@ static inline uint ancestor_at(device const GroupRow* groups, uint g, uint d) {
 // target, or, on a push beyond MAX_LEVELS levels, sets the error word and
 // writes nothing. Writes nothing when the count buffer's total exceeds
 // the keys given (an overflowed pass).
+//
+// The stack is in thread memory rather than threadgroup memory: in the
+// exact mode MAX_LEVELS (33) levels of 4 bytes for 256 threads is 33 KB,
+// above the 32 KB a threadgroup has.
 kernel void composite(device const ulong* keys [[buffer(0)]],
                       device const TileRange* ranges [[buffer(1)]],
                       device const uint* records [[buffer(2)]],

@@ -50,30 +50,14 @@ use crate::metal::{
 use crate::model::batch::batch_items;
 use crate::model::packed::RasterBound;
 use crate::model::rasterize::{RasterBuffers, push_segment_items};
+use crate::msl::{NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE, RC_MAX_I, RC_MIN_I};
+// The counts buffer's words, as the generated header gives them to
+// `rasterize.metal`.
+pub(crate) use crate::msl::{RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 
-/// The rasterize kernels' source, after the generated header.
+/// The rasterize kernels' source, after the generated header, the batch
+/// structs and the block scan ([`crate::msl::with_scan()`]).
 pub const RASTER_SOURCE: &str = include_str!("rasterize.metal");
-
-/// Threads per threadgroup of every rasterize kernel (`RASTER_THREADS`).
-const RASTER_THREADS: usize = 256;
-
-/// Values per block of the scan (`SCAN_BLOCK`).
-const SCAN_BLOCK: usize = 1024;
-
-/// Words of the counts buffer, as `rasterize.metal` names them.
-pub(crate) const RC_KEYS: u32 = 0;
-pub(crate) const RC_RUNS: u32 = 1;
-pub(crate) const RC_ENTRIES: u32 = 2;
-const RC_MIN_I: u32 = 3;
-const RC_MAX_I: u32 = 4;
-/// The items (design/008) that count and emit run over.
-pub(crate) const RC_ITEMS: u32 = 6;
-const RC_BASE: u32 = 7;
-/// The counts buffer's length in words.
-pub(crate) const RC_WORDS: usize = 8;
-
-/// `NO_WORD`: a link that adds one word only.
-const NO_WORD: u32 = u32::MAX;
 
 /// The piece capacity a renderer starts with: 2^21 pieces (design/007,
 /// "Bounds and chunks"), the sorter's maximum, 16 MB in each of `A` and
@@ -118,7 +102,11 @@ impl RasterPipelines {
     ///
     /// As [`make_pipeline`] does, or if the source does not compile.
     pub(crate) fn new(device: &Device) -> Self {
-        let source = format!("{}\n{RASTER_SOURCE}", crate::msl::batch_declarations());
+        let source = format!(
+            "{}\n{}",
+            crate::msl::batch_declarations(),
+            crate::msl::with_scan("RASTER_THREADS", RASTER_SOURCE)
+        );
         let library = compile(device, &source).unwrap_or_else(|e| panic!("rasterize.metal: {e}"));
         let make = |name: &str| make_pipeline(device, &library, name, RASTER_THREADS);
         Self {
@@ -348,7 +336,7 @@ impl Encoder<'_> {
         bound: usize,
     ) {
         let p = &self.k.raster;
-        let blocks = bound.div_ceil(SCAN_BLOCK).max(1);
+        let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
         let sums = private_buffer(self.device(), 4 * blocks);
         let sp = upload(self.device(), &[len_word, total_word]);
         let cb = self.command_buffer;

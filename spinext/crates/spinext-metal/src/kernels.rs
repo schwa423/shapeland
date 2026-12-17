@@ -20,33 +20,30 @@ use crate::metal::{
     pipeline,
 };
 use crate::model::place::Damage;
+use crate::msl::{self, NO_STATS, PLACE_SCAN_BLOCK, PLACE_THREADS};
 use crate::raster::RasterPipelines;
 use crate::renderer::testing::LevelType;
 
 /// The segment and composite kernels' source, after the generated header.
-pub const SOURCE: &str = include_str!("composite.metal");
+pub const COMPOSITE_SOURCE: &str = include_str!("composite.metal");
 
 /// The segment and composite kernels' source with the composite kernel's
-/// level type `level`: [`SOURCE`] itself for the exact mode, else
-/// [`SOURCE`] after a `#define` of the macro that selects the variant.
+/// level type `level`: [`COMPOSITE_SOURCE`] itself for the exact mode,
+/// else [`COMPOSITE_SOURCE`] after a `#define` of the macro that selects
+/// the variant.
 pub fn composite_source(level: LevelType) -> String {
     let mut source = match level {
         LevelType::Exact => String::new(),
         LevelType::Int16 => "#define SPINEXT_LEVEL_INT16 1\n".to_owned(),
         LevelType::Float16 => "#define SPINEXT_LEVEL_FLOAT16 1\n".to_owned(),
     };
-    source.push_str(SOURCE);
+    source.push_str(COMPOSITE_SOURCE);
     source
 }
 
-/// The place kernels' source, after the generated header.
+/// The place kernels' source, after the generated header and the block
+/// scan ([`msl::with_scan()`]).
 pub const PLACE_SOURCE: &str = include_str!("place.metal");
-
-/// Threads per threadgroup of every place kernel (`PLACE_THREADS`).
-const PLACE_THREADS: usize = 256;
-
-/// Flags per block of place's scan (`SCAN_BLOCK`).
-const SCAN_BLOCK: usize = 1024;
 
 /// The word of [`segment_params`] holding the keys given.
 pub const SEGMENT_KEYS_WORD: u32 = 0;
@@ -63,10 +60,6 @@ fn composite_threads() -> usize {
 
 /// Threads per threadgroup of the segment kernel.
 const SEGMENT_THREADS: usize = 64;
-
-/// The stats word of [`place_params`] and [`segment_params`] when the
-/// pass's counts buffer has no stats words: nothing is counted.
-pub const NO_STATS: u32 = u32::MAX;
 
 /// The opaque skip's settings for one pass (design/007, "The opaque skip
 /// (R41)").
@@ -310,7 +303,7 @@ pub fn place_params(
         damage.tx0,
         damage.ty0,
         damage.width(),
-        (candidates as usize).div_ceil(SCAN_BLOCK) as u32,
+        (candidates as usize).div_ceil(PLACE_SCAN_BLOCK) as u32,
         shifts.ty,
         shifts.tx,
         shifts.k,
@@ -393,7 +386,7 @@ pub fn given_words(capacity: u32) -> [u32; 3] {
 /// candidates: flags, positions and the scan blocks' sums.
 pub fn scratch_bytes(candidates: u32) -> [usize; 3] {
     let n = (candidates as usize).max(1);
-    [4 * n, 4 * n, 4 * n.div_ceil(SCAN_BLOCK)]
+    [4 * n, 4 * n, 4 * n.div_ceil(PLACE_SCAN_BLOCK)]
 }
 
 /// The scratch buffers place needs for `candidates` candidates: flags,
@@ -493,9 +486,10 @@ impl Kernels {
     /// per threadgroup or needs more than 16 KB of threadgroup memory:
     /// the renderer targets Apple GPU family 7 and has no fallback.
     pub fn new(device: Retained<Device>) -> Self {
-        let library = compile(&device, SOURCE).unwrap_or_else(|e| panic!("composite.metal: {e}"));
-        let place_library =
-            compile(&device, PLACE_SOURCE).unwrap_or_else(|e| panic!("place.metal: {e}"));
+        let library =
+            compile(&device, COMPOSITE_SOURCE).unwrap_or_else(|e| panic!("composite.metal: {e}"));
+        let place_library = compile(&device, &msl::with_scan("PLACE_THREADS", PLACE_SOURCE))
+            .unwrap_or_else(|e| panic!("place.metal: {e}"));
         let make_in = |library: &crate::metal::Library, name: &str, threads: usize| {
             make_pipeline(&device, library, name, threads)
         };
@@ -575,7 +569,7 @@ impl Kernels {
         if candidates > 0 {
             let n = candidates as usize;
             let groups = n.div_ceil(PLACE_THREADS);
-            let blocks = n.div_ceil(SCAN_BLOCK);
+            let blocks = n.div_ceil(PLACE_SCAN_BLOCK);
             let tables = [
                 b.items,
                 b.instances,

@@ -1,17 +1,28 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 // The place kernels (design/006, "Stage 3: place"). This source follows
 // the header that `spinext_metal::msl::header()` generates from
-// `spinext_core::layout`; every layout number below comes from it.
+// `spinext_core::layout`; every layout number below comes from it, as
+// do PLACE_THREADS, the threads per threadgroup, and NO_STATS, the stats
+// word of a pass that counts nothing, which `spinext_metal::msl` defines
+// for the Rust that dispatches these kernels too.
 //
 // One thread takes one (item, tile) candidate. Five dispatches give every
 // key a position fixed by the frame alone:
 //
-// - place_count writes 1 for a candidate with a key, else 0;
-// - place_reduce, place_scan_sums and place_scan_blocks turn those flags
-//   into exclusive positions (a reduce-then-scan over blocks of
-//   SCAN_BLOCK flags) and write the total to the counts buffer;
-// - place_write recomputes each candidate with a key, adds it to its tile
-//   row's count, and writes its key and record at its position when the
-//   position is below the capacity.
+// - `place_count()` writes 1 for a candidate with a key, else 0;
+// - `place_reduce()`, `place_scan_sums()` and `place_scan_blocks()` turn
+//   those flags into exclusive positions (a reduce-then-scan over blocks
+//   of SCAN_BLOCK flags) and write the total to the counts buffer;
+// - `place_write()` recomputes each candidate with a key, adds it to its
+//   tile row's count, and writes its key and record at its position when
+//   the position is below the capacity.
+//
+// Keys are counted, scanned and written at their scanned positions
+// rather than appended through an atomic counter, so that the keys and
+// records come out in the same order on every run: a stage's output then
+// compares byte for byte with the model's and with a repeated run.
 //
 // Keys are packed at shifts the parameters give (design/007, "Keys packed
 // into the bits a frame uses"): the tile counted from a key origin, the
@@ -20,28 +31,21 @@
 // render's pass never drops a key.
 //
 // With the opaque skip on (design/007, "The opaque skip (R41)"),
-// place_write also marks each record whose key is solid in its tile: row
-// 0's `first` becomes RECORD_SOLID | k0 (see `solid_start`), and the
+// `place_write()` also marks each record whose key is solid in its tile:
+// row 0's `first` becomes RECORD_SOLID | k0 (see `solid_mark()`), and the
 // marked keys are added to the counts buffer's stats word when there is
 // one.
 //
-// place_given then writes min(total, capacity) into the segment and
+// `place_given()` then writes min(total, capacity) into the segment and
 // composite kernels' parameters, the keys they may read.
 //
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
 // starts: T, a binary search's 33 halvings, the scan's 8 steps and 4
-// values per thread, place_scan_sums' chunk count, and a group chain's
-// MAX_LEVELS - 1 groups. place_count and
-// place_write use no threadgroup memory; the three scan kernels use
-// PLACE_THREADS words (1 KB).
-
-// Threads per threadgroup of every place kernel.
-constant uint PLACE_THREADS = 256u;
-// Flags each scan thread takes.
-constant uint SCAN_PER_THREAD = 4u;
-// Flags per scan block: PLACE_THREADS · SCAN_PER_THREAD.
-constant uint SCAN_BLOCK = 1024u;
+// values per thread, `place_scan_sums()`' chunk count, and a group
+// chain's MAX_LEVELS - 1 groups. `place_count()` and `place_write()` use
+// no threadgroup memory; the three scan kernels use PLACE_THREADS words
+// (1 KB).
 
 // The place kernels' parameters, words of their parameter buffer.
 struct PlaceParams {
@@ -80,8 +84,6 @@ struct PlaceParams {
     uint reserved0;
 };
 
-// The stats word of a pass that counts nothing.
-constant uint NO_STATS = 0xffffffffu;
 // The carry whose accumulated value 64·carry is full coverage, 2048
 // (R32, R33).
 constant uint FULL_CARRY = 32u;
@@ -323,104 +325,45 @@ kernel void place_count(device const PlaceItem* items [[buffer(0)]],
     flags[gid] = key ? 1u : 0u;
 }
 
-// The exclusive prefix sum of one value per thread across the threadgroup
-// (Hillis and Steele, 8 steps over PLACE_THREADS words of `tmp`); sets
-// `total` to the sum of every thread's value.
-static inline uint group_exclusive(uint v, uint lid, threadgroup uint* tmp, thread uint& total) {
-    tmp[lid] = v;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint off = 1u; off < PLACE_THREADS; off <<= 1u) {
-        uint add = lid >= off ? tmp[lid - off] : 0u;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        tmp[lid] += add;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    uint inclusive = tmp[lid];
-    total = tmp[PLACE_THREADS - 1u];
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    return inclusive - v;
-}
-
 // Reduce: one threadgroup per scan block writes the sum of its flags to
-// `sums`.
+// `sums` (`scan_reduce()`).
 kernel void place_reduce(device const uint* flags [[buffer(0)]],
                          constant PlaceParams& p [[buffer(1)]],
                          device uint* sums [[buffer(2)]],
                          uint group [[threadgroup_position_in_grid]],
                          uint lid [[thread_position_in_threadgroup]]) {
-    threadgroup uint tmp[PLACE_THREADS];
-    uint at = group * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-    uint v = 0u;
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        if (at + q < p.candidates) {
-            v += flags[at + q];
-        }
-    }
-    uint total;
-    group_exclusive(v, lid, tmp, total);
+    threadgroup uint tmp[SCAN_THREADS];
+    uint total = scan_reduce(flags, p.candidates, group, lid, tmp);
     if (lid == 0u) {
         sums[group] = total;
     }
 }
 
 // Scan of the reductions: one threadgroup turns the blocks' sums, in
-// place, into each block's exclusive start, SCAN_BLOCK sums per chunk, and
-// writes the total to the counts buffer.
+// place, into each block's exclusive start (`scan_sums()`), and writes the
+// total to the counts buffer.
 kernel void place_scan_sums(device uint* sums [[buffer(0)]],
                             constant PlaceParams& p [[buffer(1)]],
                             device uint* counts [[buffer(2)]],
                             uint lid [[thread_position_in_threadgroup]]) {
-    threadgroup uint tmp[PLACE_THREADS];
-    uint chunks = (p.blocks + SCAN_BLOCK - 1u) / SCAN_BLOCK;
-    uint carry = 0u;
-    for (uint chunk = 0u; chunk < chunks; ++chunk) {
-        uint at = chunk * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-        uint v[SCAN_PER_THREAD];
-        uint sum = 0u;
-        for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-            v[q] = at + q < p.blocks ? sums[at + q] : 0u;
-            sum += v[q];
-        }
-        uint total;
-        uint start = carry + group_exclusive(sum, lid, tmp, total);
-        for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-            if (at + q < p.blocks) {
-                sums[at + q] = start;
-            }
-            start += v[q];
-        }
-        carry += total;
-    }
+    threadgroup uint tmp[SCAN_THREADS];
+    uint total = scan_sums(sums, p.blocks, lid, tmp);
     if (lid == 0u) {
-        counts[COUNT_TOTAL] = carry;
+        counts[COUNT_TOTAL] = total;
     }
 }
 
 // Scan within blocks: one threadgroup per scan block writes each flag's
 // exclusive position, its block's start plus the flags before it in the
-// block.
+// block (`scan_blocks()`).
 kernel void place_scan_blocks(device const uint* flags [[buffer(0)]],
                               constant PlaceParams& p [[buffer(1)]],
                               device const uint* starts [[buffer(2)]],
                               device uint* positions [[buffer(3)]],
                               uint group [[threadgroup_position_in_grid]],
                               uint lid [[thread_position_in_threadgroup]]) {
-    threadgroup uint tmp[PLACE_THREADS];
-    uint at = group * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-    uint v[SCAN_PER_THREAD];
-    uint sum = 0u;
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        v[q] = at + q < p.candidates ? flags[at + q] : 0u;
-        sum += v[q];
-    }
-    uint total;
-    uint start = starts[group] + group_exclusive(sum, lid, tmp, total);
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        if (at + q < p.candidates) {
-            positions[at + q] = start;
-        }
-        start += v[q];
-    }
+    threadgroup uint tmp[SCAN_THREADS];
+    scan_blocks(flags, p.candidates, starts, positions, group, lid, tmp);
 }
 
 // Write: one thread per candidate with a key adds it to its tile row's

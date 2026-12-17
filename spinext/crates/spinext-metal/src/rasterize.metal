@@ -1,3 +1,6 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 // The rasterize kernels (design/006, "Stage 4"). This source follows the
 // header that `spinext_metal::msl::header()` generates from
 // `spinext_core::layout`; every layout number below comes from it.
@@ -5,62 +8,67 @@
 // A fill's segments become pieces (R24 to R26) and the sorted pieces an
 // entry list, a row table and a header:
 //
-// - raster_count writes each item's piece count: an item (design/008) is
-//   at most ITEM_CELLS consecutive cells of one segment along its major
-//   axis, the CPU's item table lists them in segment order, and a thread
-//   walks at most 2 ITEM_CELLS pieces;
-// - the scan (raster_scan_reduce, raster_scan_sums, raster_scan_blocks, a
-//   reduce-then-scan over blocks of SCAN_BLOCK words) turns the counts
-//   into each item's first position and writes the total;
-// - raster_emit writes each item's pieces at its position, in order of
-//   parameter, as PIECE_KEY words, so that each segment's pieces come in
-//   order of parameter and segments in order;
+// - `raster_count()` writes each cell run's piece count: a cell run (a
+//   `BatchItem`, design/008) is at most ITEM_CELLS consecutive cells of
+//   one segment along its major axis, the CPU's table lists them in
+//   segment order, and a thread walks at most 2·ITEM_CELLS pieces;
+// - the scan (`raster_scan_reduce()`, `raster_scan_sums()`,
+//   `raster_scan_blocks()`, a reduce-then-scan over blocks of SCAN_BLOCK
+//   words) turns the counts into each cell run's first position and
+//   writes the total;
+// - `raster_emit()` writes each cell run's pieces at its position, in
+//   order of parameter, as PIECE_KEY words, so that each segment's pieces
+//   come in order of parameter and segments in order;
 // - `spinext-sort` sorts them on bits PIECE_SORT_LO to 63;
-// - raster_heads flags the first key of each pixel's run, and the scan
-//   numbers the runs; raster_run_starts writes where each run starts;
-//   raster_run_sums sums each run's cover and area and flags the runs
-//   that do not sum to (0, 0), and the scan numbers those; raster_compact
-//   writes them as entries (or, for a fill rasterized in chunks, as
-//   partial sums with merge keys); raster_rows writes the row table and
-//   each row's running cover sum; raster_header writes the header.
+// - `raster_heads()` flags the first key of each pixel's run, and the
+//   scan numbers the runs; `raster_run_starts()` writes where each run
+//   starts; `raster_run_sums()` sums each run's cover and area and flags
+//   the runs that do not sum to (0, 0), and the scan numbers those;
+//   `raster_compact()` writes them as entries (or, for a fill rasterized
+//   in chunks, as partial sums with merge keys); `raster_rows()` writes
+//   the row table and each row's running cover sum; `raster_header()`
+//   writes the header.
+//
+// Pieces are counted, scanned and written at their scanned positions,
+// and runs and entries numbered by a scan, rather than appended through
+// an atomic counter, so that every buffer comes out in the same order on
+// every run: a stage's output then compares byte for byte with the
+// model's and with a repeated run.
 //
 // A merge key is a sorted key's pixel bits (PIECE_SORT_LO to 63) with the
 // index of a partial sum in the bits below; the same reduce kernels read
 // its value from that index when RasterParams::from_values is set.
 //
 // The counts buffer `rc` holds the stage's sizes, each written by one
-// dispatch and read by later ones (RC_* below).
+// dispatch and read by later ones: its words RC_KEYS to RC_BASE, the
+// threads per threadgroup RASTER_THREADS, FILL_WORDS and NO_WORD come
+// from the generated header, where `spinext_metal::msl` defines them for
+// the Rust that dispatches these kernels too.
 //
 // A batch (design/007, "Rasterize: deferred, batched, written into the
-// pool") runs one chain for all its fills: batch_init resets each fill's
-// column bounds; raster_count and the scan as above; batch_emit writes
-// every item's pieces as batch piece keys (the fill's index in the
-// batch, the row and column relative to its bound, cover and area, at
-// the widths of BatchParams); `spinext-sort` sorts them on bits lo to 63;
-// batch_heads, the scan, raster_run_starts, raster_run_sums and the scan
-// number the runs and the kept runs; batch_compact writes each kept run
-// as an entry at the pool's end with its fill and row; batch_prefix
-// writes the running cover sums; batch_header writes each fill's header
-// at its slot; batch_row_words writes every row word of the batch's
-// fills; batch_advance moves the pool's state past the batch. The pool
-// kernels copy a grown buffer (pool_copy), move the held rasters to the
-// front of new buffers (pool_compact), and place a raster rasterized in
-// chunks at the pool's end (raster_into_pool); raster_link carries a
-// count from one counts buffer to another.
+// pool") runs one chain for all its fills: `batch_init()` resets each
+// fill's column bounds; `raster_count()` and the scan as above;
+// `batch_emit()` writes every cell run's pieces as batch piece keys (the
+// fill's index in the batch, the row and column relative to its bound,
+// cover and area, at the widths of BatchParams); `spinext-sort` sorts
+// them on bits lo to 63; `batch_heads()`, the scan,
+// `raster_run_starts()`, `raster_run_sums()` and the scan number the runs
+// and the kept runs; `batch_compact()` writes each kept run as an entry
+// at the pool's end with its fill and row; `batch_prefix()` writes the
+// running cover sums; `batch_header()` writes each fill's header at its
+// slot; `batch_row_words()` writes every row word of the batch's fills;
+// `batch_advance()` moves the pool's state past the batch. The pool
+// kernels copy a grown buffer (`pool_copy()`), move the held rasters to
+// the front of new buffers (`pool_compact()`), and place a raster
+// rasterized in chunks at the pool's end (`raster_into_pool()`);
+// `raster_link()` carries a count from one counts buffer to another.
 //
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
-// starts: an item's 2 ITEM_CELLS cuts, a run's keys, an entry's rows
+// starts: a cell run's 2·ITEM_CELLS cuts, a run's keys, an entry's rows
 // and the entries after it, the scan's 8 steps and 4 values per thread,
-// and raster_scan_sums' chunk count. The three scan kernels use
+// and `raster_scan_sums()`' chunk count. The three scan kernels use
 // RASTER_THREADS words (1 KB) of threadgroup memory; the others use none.
-
-// Threads per threadgroup of every rasterize kernel.
-constant uint RASTER_THREADS = 256u;
-// Values each scan thread takes.
-constant uint SCAN_PER_THREAD = 4u;
-// Values per scan block: RASTER_THREADS · SCAN_PER_THREAD.
-constant uint SCAN_BLOCK = 1024u;
 
 // Subpixels per pixel (R2).
 constant long SUB = 32;
@@ -68,31 +76,15 @@ constant long SUB = 32;
 // The bits of a merge key below its pixel: a partial sum's index.
 constant ulong INDEX_MASK = (1ul << PIECE_SORT_LO) - 1ul;
 
-// Words of the counts buffer.
-// The keys the reduce takes: the pieces, or the merge keys.
-constant uint RC_KEYS = 0u;
-// The runs of equal pixel among the sorted keys.
-constant uint RC_RUNS = 1u;
-// The runs that do not sum to (0, 0): entries or partial sums written.
-constant uint RC_ENTRIES = 2u;
-// The least and greatest column of the entries, as int.
-constant uint RC_MIN_I = 3u;
-constant uint RC_MAX_I = 4u;
-// Nonzero when some row's covers do not sum to zero.
-constant uint RC_OPEN = 5u;
-// The items (design/008): the rows of the item table.
-constant uint RC_ITEMS = 6u;
-// The first slot raster_compact writes partial sums to.
-constant uint RC_BASE = 7u;
-
 // The reduce kernels' parameters, words of their parameter buffer.
 struct RasterParams {
     // RULE_NON_ZERO or RULE_EVEN_ODD, for the header.
     uint rule;
     // 1: a key is a merge key, its value the partial sum at its index.
     uint from_values;
-    // 1: raster_compact writes merge keys and partial sums, else entries,
-    // the first at the slot word RC_BASE of the counts buffer holds.
+    // 1: `raster_compact()` writes merge keys and partial sums, else
+    // entries, the first at the slot word RC_BASE of the counts buffer
+    // holds.
     uint to_partials;
     // The row starts the row table's buffer holds.
     uint rows_cap;
@@ -114,8 +106,8 @@ static inline long floor_div(long a, long b) {
 }
 
 // R3's rhu(n, d), the integer nearest n / d with ties toward +∞, for
-// d > 0 with |2n + d| < 2^31 and 2d < 2^31 (see walk): a 32-bit
-// division, floored whatever the sign of 2n + d.
+// d > 0 with |2n + d| < 2^31 and 2d < 2^31 (see `walk()`): a 32-bit
+// division, ⌊(2n + d) / 2d⌋ whatever the sign of 2n + d.
 static inline int anchored_rhu(int n, int d) {
     int a = 2 * n + d;
     int b = 2 * d;
@@ -123,8 +115,8 @@ static inline int anchored_rhu(int n, int d) {
     return q * b > a ? q - 1 : q;
 }
 
-// A family of grid lines' cuts measured from an item's anchor: the cut of
-// line L is base + rhu(n0 + mul (L - from), den), den > 0.
+// A family of grid lines' cuts measured from a cell run's anchor: the cut
+// of line L is base + rhu(n0 + mul·(L − from), den), den > 0.
 struct AnchoredCuts {
     long base;
     int n0;
@@ -183,9 +175,9 @@ static inline uint batch_get(ulong key, uint shift, uint bits) {
     return bits == 0u ? 0u : uint((key >> shift) & ((1ul << bits) - 1ul));
 }
 
-// How walk packs a piece: as a PIECE_KEY, or (batch) as a batch piece key
-// with the fill field given in place and the row and column relative to
-// the fill's bound.
+// How `walk()` packs a piece: as a PIECE_KEY, or (batch) as a batch piece
+// key with the fill field given in place and the row and column relative
+// to the fill's bound.
 struct KeyPack {
     bool batch;
     ulong fill;
@@ -218,15 +210,15 @@ static inline int piece_field(ulong key, uint shift, ulong mask, uint bias) {
     return int((key >> shift) & mask) - int(bias);
 }
 
-// The walk's state where an item starts (design/008, "The start
+// The walk's state where a cell run starts (design/008, "The start
 // state"): the point, and the row and column cuts consumed.
 struct ItemStart {
     long x;
     long y;
     uint a;
     uint b;
-    // The anchor (walk's anchored cuts): a major line `u` through which the
-    // segment passes at v = q + r / d exactly, 0 <= r < d.
+    // The anchor (`walk()`'s anchored cuts): a major line `u` through which
+    // the segment passes at v = q + r / d exactly, 0 ≤ r < d.
     long u;
     long q;
     long r;
@@ -287,30 +279,37 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
     return st;
 }
 
-// R24, R25: walks the pieces of item `item` of segment `s` in order of
-// parameter (a row and a column cut at the same parameter counted once)
-// and returns how many there are: from the start of the item's first
-// cell (item_start) until the cut of the major line that ends its last
-// cell, or, for the item holding the segment's last cell, through every
-// cut and then to (x1, y1). With `emit`, writes the n-th piece to
-// keys[at + n], packed as `k` says. A cell holds at most 2 pieces, so
-// the loop takes at most 2 ITEM_CELLS steps.
+// R24, R25: walks the pieces of cell run `item` of segment `s` in order
+// of parameter (a row and a column cut at the same parameter counted
+// once) and returns how many there are: from the start of the cell run's
+// first cell (`item_start()`) until the cut of the major line that ends
+// its last cell, or, for the cell run holding the segment's last cell,
+// through every cut and then to (x1, y1). With `emit`, writes the n-th
+// piece to keys[at + n], packed as `k` says. A cell holds at most 2
+// pieces, so the loop takes at most 2·ITEM_CELLS steps.
 //
-// Each cut is measured from the item's anchor (U, q, r), through which the
-// segment passes at (U, q + r / d) exactly: with u the major coordinate, v
-// the other, du = u1 - u0, dv = v1 - v0, d = |du| and s the sign of du, a
-// major line U' is cut at v' = q + rhu(r + s dv (U' - U), d) and a minor
-// line V' at u' = U + rhu(du (V' - q) - s r, dv), each R24's rhu of the
-// full numerator. Every cut the item walks lies between its first point
-// and its end, so its exact major coordinate is within
-// 32 ITEM_CELLS = 256 of U (cell 0's first major line is within 32 of u0,
+// Each cut is measured from the cell run's anchor (U, q, r), through
+// which the segment passes at (U, q + r / d) exactly: with u the major
+// coordinate, v the other, du = u1 − u0, dv = v1 − v0, d = |du| and s the
+// sign of du, the cut of a major line U′ is
+// v′ = q + rhu(r + s·dv·(U′ − U), d) and the cut of a minor line V′ is
+// u′ = U + rhu(du·(V′ − q) − s·r, dv), each equal to R24's rhu of the
+// full numerator.
+//
+// The bound, with B = ITEM_CELLS: every cut the cell run walks lies
+// between its first point and its end (the major line ending its last
+// cell, or (x1, y1)), so its exact major coordinate is within
+// 32·cells ≤ 32·B of U (cell 0's first major line is within 32 of u0,
 // and the last cell ends within 32 of its major line). A major cut's
-// exact quotient is r / d + s dv (U' - U) / d with |dv| <= d, in
-// (-256, 257); a minor cut's is u' - U, within 256. So every quotient has
-// magnitude at most 257 and, with d <= 2^21 under R7,
-// |2n + d| < 515 2^21 < 2^31; the products du (V' - q) and dv (U' - U)
-// are below 2^30. All of it is 32-bit. `anchored_item_points` in the
-// model checks these bounds.
+// numerator is n = r + s·dv·(U′ − U) with 0 ≤ r < d and |dv| ≤ d, so
+// |dv·(U′ − U)| ≤ 32·B·d and |2n + d| < (64·B + 3)·d; a minor cut's
+// exact quotient is u′ − U, within 32·B, so |2n + |dv|| ≤ (64·B + 1)·|dv|.
+// With d ≤ 2^21 under R7 and (64·B + 3)·2^21 < 2^31 (asserted beside
+// `spinext_core::layout::ITEM_CELLS`), every numerator 2n + d and divisor
+// 2d fits 32 bits, and the products du·(V′ − q) (which is
+// dv·(u′ − U) + s·r for the exact u′) and dv·(U′ − U), at most
+// (32·B + 1)·2^21, are below 2^30. All of it is 32-bit.
+// `anchored_item_points()` in the model checks these bounds.
 static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
                         thread const KeyPack& k) {
     long x0 = long(s.x0);
@@ -328,8 +327,8 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     long den_c = abs(dx);
     bool major_y = den_r >= den_c;
     Lines major = major_y ? rows : cols;
-    // The major lines consumed when the item ends; the last item (whose
-    // cells reach the segment's M + 1) runs to the end instead.
+    // The major lines consumed when the cell run ends; the last cell run
+    // (whose cells reach the segment's M + 1) runs to the end instead.
     uint end = item.first + ITEM_CELLS;
     bool last = end > major.count;
     ItemStart st = item_start(x0, y0, x1, y1, major_y, major, item.first);
@@ -342,8 +341,8 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     int s_u = du > 0 ? 1 : -1;
     int s_v = dv < 0 ? -1 : 1;
     int r = int(st.r);
-    // Major lines: q + rhu(r + s dv (U' - U), d). Minor lines, with the
-    // sign of dv moved to the numerator: U + rhu(sv (du (V' - q) - s r), |dv|).
+    // Major lines: q + rhu(r + s·dv·(U′ − U), d). Minor lines, with the
+    // sign of dv moved to the numerator: U + rhu(sv·(du·(V′ − q) − s·r), |dv|).
     AnchoredCuts major_cuts = {st.q, r, s_u * int(dv), int(st.u), int(abs(du))};
     AnchoredCuts minor_cuts = {st.u, -s_v * s_u * r, s_v * int(du), int(st.q), int(abs(dv))};
     AnchoredCuts row_cuts = major_y ? major_cuts : minor_cuts;
@@ -365,9 +364,9 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
         } else if (a >= rows.count) {
             order = 1;
         } else {
-            long r = abs(yy - y0) * den_c;
-            long c = abs(xx - x0) * den_r;
-            order = r < c ? -1 : (r > c ? 1 : 0);
+            long row_t = abs(yy - y0) * den_c;
+            long col_t = abs(xx - x0) * den_r;
+            order = row_t < col_t ? -1 : (row_t > col_t ? 1 : 0);
         }
         long xb;
         long yb;
@@ -405,7 +404,7 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
 // The packing of design/006's per-fill pieces.
 constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
 
-// Count: one thread per item writes its number of pieces.
+// Count: one thread per cell run writes its number of pieces.
 kernel void raster_count(device const Segment* segments [[buffer(0)]],
                          device const BatchItem* items [[buffer(1)]],
                          device const uint* rc [[buffer(2)]],
@@ -419,7 +418,7 @@ kernel void raster_count(device const Segment* segments [[buffer(0)]],
     counts[gid] = walk(segments[item.segment], item, false, nullptr, 0u, k);
 }
 
-// Emit: one thread per item writes its pieces from its position.
+// Emit: one thread per cell run writes its pieces from its position.
 kernel void raster_emit(device const Segment* segments [[buffer(0)]],
                         device const BatchItem* items [[buffer(1)]],
                         device const uint* rc [[buffer(2)]],
@@ -436,26 +435,12 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
 
 // ---------------------------------------------------------------- scan
 
-// The exclusive prefix sum of one value per thread across the threadgroup
-// (Hillis and Steele, 8 steps over RASTER_THREADS words of `tmp`); sets
-// `total` to the sum of every thread's value.
-static inline uint group_exclusive(uint v, uint lid, threadgroup uint* tmp, thread uint& total) {
-    tmp[lid] = v;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint off = 1u; off < RASTER_THREADS; off <<= 1u) {
-        uint add = lid >= off ? tmp[lid - off] : 0u;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        tmp[lid] += add;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    uint inclusive = tmp[lid];
-    total = tmp[RASTER_THREADS - 1u];
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    return inclusive - v;
-}
+// The scan's three kernels read the length from word `len_word` of the
+// counts buffer and call `scan.metal`'s functions; a block past the
+// length writes nothing.
 
 // Reduce: one threadgroup per scan block writes the sum of its values to
-// `sums`. A block past the length writes nothing.
+// `sums` (`scan_reduce()`).
 kernel void raster_scan_reduce(device const uint* values [[buffer(0)]],
                                constant ScanParams& sp [[buffer(1)]],
                                device const uint* rc [[buffer(2)]],
@@ -466,58 +451,31 @@ kernel void raster_scan_reduce(device const uint* values [[buffer(0)]],
     if (group * SCAN_BLOCK >= len) {
         return;
     }
-    threadgroup uint tmp[RASTER_THREADS];
-    uint at = group * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-    uint v = 0u;
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        if (at + q < len) {
-            v += values[at + q];
-        }
-    }
-    uint total;
-    group_exclusive(v, lid, tmp, total);
+    threadgroup uint tmp[SCAN_THREADS];
+    uint total = scan_reduce(values, len, group, lid, tmp);
     if (lid == 0u) {
         sums[group] = total;
     }
 }
 
 // Scan of the reductions: one threadgroup turns the blocks' sums, in
-// place, into each block's exclusive start, SCAN_BLOCK sums per chunk, and
-// writes the total to word `total_word` of the counts buffer.
+// place, into each block's exclusive start (`scan_sums()`), and writes the
+// total to word `total_word` of the counts buffer.
 kernel void raster_scan_sums(device uint* sums [[buffer(0)]],
                              constant ScanParams& sp [[buffer(1)]],
                              device uint* rc [[buffer(2)]],
                              uint lid [[thread_position_in_threadgroup]]) {
-    threadgroup uint tmp[RASTER_THREADS];
+    threadgroup uint tmp[SCAN_THREADS];
     uint blocks = (rc[sp.len_word] + SCAN_BLOCK - 1u) / SCAN_BLOCK;
-    uint chunks = (blocks + SCAN_BLOCK - 1u) / SCAN_BLOCK;
-    uint carry = 0u;
-    for (uint chunk = 0u; chunk < chunks; ++chunk) {
-        uint at = chunk * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-        uint v[SCAN_PER_THREAD];
-        uint sum = 0u;
-        for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-            v[q] = at + q < blocks ? sums[at + q] : 0u;
-            sum += v[q];
-        }
-        uint total;
-        uint start = carry + group_exclusive(sum, lid, tmp, total);
-        for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-            if (at + q < blocks) {
-                sums[at + q] = start;
-            }
-            start += v[q];
-        }
-        carry += total;
-    }
+    uint total = scan_sums(sums, blocks, lid, tmp);
     if (lid == 0u) {
-        rc[sp.total_word] = carry;
+        rc[sp.total_word] = total;
     }
 }
 
 // Scan within blocks: one threadgroup per scan block writes each value's
 // exclusive position, its block's start plus the values before it in the
-// block. A block past the length writes nothing.
+// block (`scan_blocks()`).
 kernel void raster_scan_blocks(device const uint* values [[buffer(0)]],
                                constant ScanParams& sp [[buffer(1)]],
                                device const uint* rc [[buffer(2)]],
@@ -529,22 +487,8 @@ kernel void raster_scan_blocks(device const uint* values [[buffer(0)]],
     if (group * SCAN_BLOCK >= len) {
         return;
     }
-    threadgroup uint tmp[RASTER_THREADS];
-    uint at = group * SCAN_BLOCK + lid * SCAN_PER_THREAD;
-    uint v[SCAN_PER_THREAD];
-    uint sum = 0u;
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        v[q] = at + q < len ? values[at + q] : 0u;
-        sum += v[q];
-    }
-    uint total;
-    uint start = starts[group] + group_exclusive(sum, lid, tmp, total);
-    for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
-        if (at + q < len) {
-            positions[at + q] = start;
-        }
-        start += v[q];
-    }
+    threadgroup uint tmp[SCAN_THREADS];
+    scan_blocks(values, len, starts, positions, group, lid, tmp);
 }
 
 // -------------------------------------------------------------- reduce
@@ -610,7 +554,7 @@ kernel void raster_run_sums(device const ulong* keys [[buffer(0)]],
 }
 
 // Compact: one thread per kept run writes it at its number among the kept
-// runs: as an entry (prefix 0 until raster_rows) with its row, folding its
+// runs: as an entry (prefix 0 until `raster_rows()`) with its row, folding its
 // column into the counts buffer's least and greatest; or, with
 // to_partials, as a merge key and partial sum at slot base + number.
 kernel void raster_compact(device const ulong* keys [[buffer(0)]],
@@ -749,10 +693,6 @@ struct BatchParams {
     uint column_bits;
 };
 
-// Words per fill of the fill scratch: the least and greatest column of
-// its entries, and nonzero when some row's covers do not sum to zero.
-constant uint FILL_WORDS = 3u;
-
 // The least index in [lo, hi) whose value is at least v, or hi, over
 // values that do not decrease: a binary search of at most 32 steps.
 static inline uint lower_bound(device const uint* values, uint lo, uint hi, uint v) {
@@ -779,7 +719,7 @@ kernel void batch_init(constant BatchParams& p [[buffer(0)]],
     atomic_store_explicit(&scratch[FILL_WORDS * gid + 2u], 0, memory_order_relaxed);
 }
 
-// Emit: one thread per item writes its pieces from its position, as
+// Emit: one thread per cell run writes its pieces from its position, as
 // batch piece keys of its segment's fill.
 kernel void batch_emit(device const Segment* segments [[buffer(0)]],
                        device const BatchItem* items [[buffer(1)]],
@@ -823,7 +763,7 @@ kernel void batch_heads(device const ulong* keys [[buffer(0)]],
 }
 
 // Compact: one thread per kept run writes it as an entry (prefix 0 until
-// batch_prefix) at the pool's end plus its number among the kept runs,
+// `batch_prefix()`) at the pool's end plus its number among the kept runs,
 // with its fill and row (relative to the fill's bound), and folds its
 // column into its fill's least and greatest.
 kernel void batch_compact(device const ulong* keys [[buffer(0)]],
@@ -1075,7 +1015,7 @@ kernel void pool_compact(device const CompactRow* table [[buffer(0)]],
     }
 }
 
-// Where raster_into_pool places a raster.
+// Where `raster_into_pool()` places a raster.
 struct IntoPool {
     // Its slot.
     uint slot;
@@ -1113,15 +1053,14 @@ kernel void raster_into_pool(device const RasterHeader* header [[buffer(0)]],
     }
 }
 
-// Which words raster_link adds and where it writes the sum.
+// Which words `raster_link()` adds and where it writes the sum.
 struct LinkParams {
     uint a;
-    // NO_WORD: add nothing.
+    // NO_WORD (u32::MAX, from the generated header): add nothing, a link
+    // that carries one word only.
     uint b;
     uint dst;
 };
-
-constant uint NO_WORD = 0xffffffffu;
 
 // Link: one thread writes word `a` of `src`, plus word `b` unless it is
 // NO_WORD, to word `dst` of `dst`.

@@ -9,15 +9,15 @@
 // No kernel uses atomics, and every loop runs a number of times fixed
 // before it starts: READ_ITEMS, or a block's key count.
 //
-// `src/metal/bounds.rs` prepends `#define READ_ITEMS <keys>u` to this
-// source.
+// `src/metal/testing/bounds.rs` prepends `#define READ_ITEMS <keys>u` to
+// this source.
 
 #include <metal_stdlib>
 using namespace metal;
 
 #define STREAMS 256u
 
-// Matches `BoundParams` in `src/metal/bounds.rs`.
+// Matches `BoundParams` in `src/metal/testing/bounds.rs`.
 struct BoundParams {
     uint count;      // keys, at most 2^28
     uint block_size; // keys per block, for `bound_copy_blocked` and the
@@ -88,7 +88,7 @@ kernel void bound_copy_blocked(device const ulong *src [[buffer(0)]],
 
 // The destination of key `i` of `count` under `pattern`. Each pattern is
 // a permutation of 0 to count - 1. Matches `destination` in
-// `src/metal/bounds.rs`.
+// `src/metal/testing/bounds.rs`.
 static uint destination(uint i, uint count, uint block_size, uint pattern) {
     if (pattern == 1u) {
         // Within each whole block, index j goes to (j * 167 + 89) mod
@@ -131,7 +131,8 @@ kernel void bound_scatter(device const ulong *src [[buffer(0)]],
 // place. Thread `i` writes key `i`, so consecutive lanes write consecutive
 // addresses within a run: the pattern a scatter that stages its block in
 // local sorted order writes when every digit holds the same number of a
-// block's keys. Matches `staged_destination` in `src/metal/bounds.rs`.
+// block's keys. Matches `staged_destination` in
+// `src/metal/testing/bounds.rs`.
 kernel void bound_scatter_staged(device const ulong *src [[buffer(0)]],
                                  device ulong *dst [[buffer(1)]],
                                  constant BoundParams &p [[buffer(2)]],
