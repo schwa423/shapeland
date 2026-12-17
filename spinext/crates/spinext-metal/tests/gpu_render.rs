@@ -26,14 +26,17 @@
 //!   the fills they use, and the stack bound (a depth-32 chain renders as
 //!   `cpu` does; a frame built past validation with a chain of 33 sets
 //!   the error word and changes no pixel outside D_T).
-//! - `forced_capacity::*`: at the place and all selections, a capacity
-//!   of a few keys (`stage_check::forced_capacity`) makes every play of
-//!   the equals-`cpu` cases grow and band as the model says, and changes
-//!   no byte against `cpu`; and the banded plays
-//!   (`stage_check::banded_play`), whose every damaged pixel changes each
-//!   frame, at a forced capacity that draws three bands or more, a row
-//!   split by columns in some, equal `cpu` frame by frame and pass as
-//!   many times and band as often as the model says.
+//! - `forced_capacity::*`: at the place and all selections (design/007,
+//!   "Capacity without a measuring pass"), every play of the equals-`cpu`
+//!   cases with the most keys one pass holds forced small (from the
+//!   model's candidates), and the banded plays (`stage_check::banded_frames`,
+//!   whose every damaged pixel changes each frame) at a capacity of whole
+//!   tile rows and at one that splits a row by columns: every render's key
+//!   log equals the model's bands (each band's tiles, candidates and
+//!   capacity, sorted bits and sort passes), no tile is rendered twice,
+//!   every frame equals `cpu`'s, and at the place selection every band's
+//!   place, sort and segment equal the model's packed stages; unforced,
+//!   every render is one pass whose capacity is its candidates.
 //! - `repeated::*`: SEQUENCE_SEEDS' sequences and the six generated
 //!   cases, all stages on the GPU, retained rasters and minimal damage, a
 //!   new renderer each run, every frame compared with run 1 and with
@@ -340,9 +343,9 @@ selection!(
 );
 selection!(all, "all", "The whole pipeline on the GPU.");
 
-/// A forced capacity of a few keys makes every play grow and band, and
-/// changes no byte against `cpu`; frames that change every pixel draw in
-/// three bands or more, equal to `cpu`'s.
+/// A forced small key capacity draws frames in the model's bands from
+/// candidates, each fitting it, and changes no byte against `cpu`;
+/// unforced, every render is one pass at its candidates.
 mod forced_capacity {
     use super::*;
 
@@ -437,16 +440,24 @@ mod repeated {
 mod cases {
     use objc2::rc::autoreleasepool;
     use spinext_core::layout::TILE;
+    use std::collections::BTreeMap;
+
+    use spinext_core::layout::{MAX_KEY_CAPACITY, PlaceItem};
     use spinext_core::{
-        Color, FillRule, Frame, Group, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
+        Color, Error, FillRule, Frame, Group, PreparedFill, RasterId, RasterValue, Rect, Renderer,
+        SurfaceSize, Target, TileSize,
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+    use spinext_metal::model::band::Band;
     use spinext_metal::model::composite::{self, CompositeInputs, Rgba8};
+    use spinext_metal::model::packed::{self, RasterBound};
     use spinext_metal::model::place::{self, Damage};
+    use spinext_metal::model::pool::RasterPool;
+    use spinext_metal::model::rasterize::RasterBuffers;
     use spinext_metal::model::{rasterize, sort};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{Capacity, Stages};
+    use spinext_metal::renderer::testing::{KeyLog, KeyPass, Stages};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::conformance::{
         self, Check, Report, SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE,
@@ -461,10 +472,10 @@ mod cases {
     };
     use super::harness::{NO_DEVICE, PASSED};
     use super::stage_check::{
-        BANDED_PLAYS, BANDED_SURFACE, MODES, Staged, all_staged, assert_buffers_equal,
-        banded_fills, banded_frames, banded_play, composite_buffers, fill, forced_capacity,
-        place_buffers, rasterize_buffers, rect, scenes, segment_buffers, sort_buffers,
-        target_pattern,
+        BANDED_PLAYS, BandedCapacity, MODES, Staged, all_staged, assert_buffers_equal,
+        banded_fills, banded_frames, composite_buffers, fill, packed_place_buffers,
+        packed_sort_buffers, place_buffers, rasterize_buffers, rect, scenes, segment_buffers,
+        sort_buffers, target_pattern,
     };
 
     pub fn run(case: &str) {
@@ -845,6 +856,303 @@ mod cases {
 
     // ------------------------------------------------- forced capacity
 
+    /// What a renderer under [`Planned`] reports of its keys.
+    trait KeyLogged: Renderer {
+        /// The last render's key log; `None` for `cpu`, which has none.
+        fn logged(&self) -> Option<KeyLog>;
+    }
+
+    impl KeyLogged for CpuRenderer {
+        fn logged(&self) -> Option<KeyLog> {
+            None
+        }
+    }
+
+    impl KeyLogged for MetalRenderer {
+        fn logged(&self) -> Option<KeyLog> {
+            Some(self.key_log())
+        }
+    }
+
+    /// A raster a [`Planned`] renderer holds, as the model has it.
+    struct HeldRaster {
+        /// The model's raster: its header gives the exact bound.
+        raster: RasterBuffers,
+        /// The bound the renderer records when it queues the fill.
+        queued_bound: RasterBound,
+        /// Queued and not yet flushed (all stages on the GPU only).
+        queued: bool,
+        /// Its header known to the CPU, so the exact bound is used.
+        learned: bool,
+    }
+
+    /// One render as the model plans it (design/007, "Capacity without a
+    /// measuring pass").
+    struct Plan {
+        /// The key log the renderer must report.
+        log: KeyLog,
+        /// The most candidates any one damaged tile has.
+        largest_tile: u64,
+        /// The most candidates any one tile row of D_T's box has.
+        largest_row: u64,
+    }
+
+    /// `inner` with the model's plan of every render beside it: the
+    /// bound of each raster as the renderer knows it (with all stages on
+    /// the GPU, the queued fill's bound until a release or raster value
+    /// read has read its header; the header's otherwise), the place items from
+    /// those bounds, one pass when their candidates fit `max`, else the
+    /// bands of `packed::candidate_bands`, each pass's capacity its
+    /// candidates and its key `packed::frame_key`'s. A Metal renderer's
+    /// key log must equal the plan after every render; with `stage_gpu`,
+    /// every band of a banded render also runs place, sort and segment
+    /// alone on that renderer, equal to the model's packed stages.
+    struct Planned<'a, R> {
+        what: String,
+        inner: R,
+        stages: Stages,
+        max: u32,
+        held: BTreeMap<RasterId, HeldRaster>,
+        plans: Vec<Plan>,
+        stage_gpu: Option<&'a mut MetalRenderer>,
+    }
+
+    impl<'a, R: KeyLogged> Planned<'a, R> {
+        fn new(what: &str, inner: R, stages: Stages, max: u32) -> Self {
+            Self {
+                what: what.to_string(),
+                inner,
+                stages,
+                max,
+                held: BTreeMap::new(),
+                plans: Vec::new(),
+                stage_gpu: None,
+            }
+        }
+
+        /// What a release or read of `raster` does to the bounds: flushes
+        /// the queue when `raster` is queued, then reads the header of
+        /// every raster flushed.
+        fn sync(&mut self, raster: RasterId) {
+            if self.held[&raster].queued {
+                self.held.values_mut().for_each(|h| h.queued = false);
+            }
+            for h in self.held.values_mut() {
+                h.learned |= !h.queued;
+            }
+        }
+
+        /// The renders drawn in more than one pass.
+        fn banded(&self) -> usize {
+            self.plans.iter().filter(|p| p.log.passes.len() > 1).count()
+        }
+
+        /// The model's plan of rendering `frame` at tile size `tile`.
+        fn plan(&mut self, frame: &Frame, tile: TileSize) -> Plan {
+            let what = format!("{}, frame {}", self.what, self.plans.len());
+            let ids: Vec<RasterId> = self.held.keys().copied().collect();
+            let bounds: Vec<RasterBound> = self
+                .held
+                .values()
+                .map(|h| {
+                    if h.learned {
+                        RasterBound::of_header(&h.raster.header)
+                    } else {
+                        h.queued_bound
+                    }
+                })
+                .collect();
+            let tables = place::frame_tables(frame, |id| {
+                ids.binary_search(&id).expect("a held raster") as u32
+            });
+            let size = frame.size;
+            let damage = Damage::of(&frame.damage, tile, size);
+            let mut plan = Plan {
+                log: KeyLog {
+                    max_capacity: self.max,
+                    ..KeyLog::default()
+                },
+                largest_tile: 0,
+                largest_row: 0,
+            };
+            if damage.tiles.is_empty() {
+                return plan;
+            }
+            let items = packed::place_items_from_bounds(&tables, &bounds, &damage, tile, size);
+            plan.log.candidates = packed::candidates(&items);
+            plan.largest_row = packed::candidates_per_row(&items, &damage)
+                .into_iter()
+                .max()
+                .unwrap_or(0);
+            plan.largest_tile = largest_tile(&items, &damage);
+            let mut passes = Vec::new();
+            match packed::key_capacity(plan.log.candidates, self.max) {
+                Some(_) => passes.push((Band::of(&damage), damage.clone(), items)),
+                None => {
+                    for band in packed::candidate_bands(&items, &damage, self.max) {
+                        let d = damage.band(band);
+                        if d.tiles.is_empty() {
+                            continue;
+                        }
+                        let items =
+                            packed::place_items_from_bounds(&tables, &bounds, &d, tile, size);
+                        passes.push((band, d, items));
+                    }
+                }
+            }
+            for (band, d, items) in &passes {
+                let candidates = packed::candidates(items);
+                assert!(
+                    candidates <= u64::from(self.max),
+                    "{what}: the model's band {band:?} holds {candidates} candidates, over {}",
+                    self.max
+                );
+                let key = packed::frame_key(&tables, items, d);
+                plan.log.passes.push(KeyPass {
+                    band: *band,
+                    candidates,
+                    capacity: u32::try_from(candidates).expect("candidates within a pass"),
+                    sorted_bits: key.sorted_bits(),
+                    sort_passes: key.sorted_bits().div_ceil(8),
+                });
+            }
+            for &word in &damage.tiles {
+                let tx = TILE.field("tx").get(word.into()) as u32;
+                let ty = TILE.field("ty").get(word.into()) as u32;
+                let n = passes.iter().filter(|p| p.0.contains(tx, ty)).count();
+                assert_eq!(n, 1, "{what}: the model's tile ({tx}, {ty}) in {n} bands");
+            }
+            if let (Some(gpu), true) = (self.stage_gpu.as_deref_mut(), passes.len() > 1) {
+                let mut pool = RasterPool::default();
+                for (n, h) in self.held.values().enumerate() {
+                    assert_eq!(pool.add(h.raster.clone()), n as u32, "header index");
+                }
+                let view = pool.view();
+                for (n, (band, d, items)) in passes.iter().enumerate() {
+                    let what = format!("{what}, band {n} {band:?}");
+                    let key = packed::frame_key(&tables, items, d);
+                    let placed = packed::place_packed(items, &tables, &view, d, tile, key);
+                    let got = gpu.run_place_packed(items, &tables, &view, d, tile, key);
+                    assert_buffers_equal(
+                        &what,
+                        &packed_place_buffers(&got, tile, key),
+                        &packed_place_buffers(&placed, tile, key),
+                    );
+                    let sorted = packed::sort_packed(&placed.keys, key);
+                    let got = gpu.run_sort_packed(&placed.keys, key);
+                    assert_buffers_equal(
+                        &what,
+                        &packed_sort_buffers(&got, key),
+                        &packed_sort_buffers(&sorted, key),
+                    );
+                    let ranges = packed::segment_packed(&sorted, d, key);
+                    let got = gpu.run_segment_packed(&sorted, d, key);
+                    assert_buffers_equal(&what, &segment_buffers(&got), &segment_buffers(&ranges));
+                }
+            }
+            plan
+        }
+    }
+
+    /// The most candidates any one tile of D_T's box has: the items whose
+    /// rectangle holds it.
+    fn largest_tile(items: &[PlaceItem], damage: &Damage) -> u64 {
+        let w = (damage.tx1 - damage.tx0) as usize;
+        let mut counts = vec![0u64; w * (damage.ty1 - damage.ty0) as usize];
+        for i in items {
+            for ty in i.ty0..i.ty1 {
+                let row = (ty - damage.ty0) as usize * w;
+                for tx in i.tx0..i.tx1 {
+                    counts[row + (tx - damage.tx0) as usize] += 1;
+                }
+            }
+        }
+        counts.into_iter().max().unwrap_or(0)
+    }
+
+    impl<R: KeyLogged> Renderer for Planned<'_, R> {
+        fn name(&self) -> &str {
+            self.inner.name()
+        }
+
+        fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+            let id = self.inner.rasterize(fill)?;
+            let segments = rasterize::segments_of(fill);
+            let (raster, _) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
+            let queued = self.stages == Stages::All;
+            self.held.insert(
+                id,
+                HeldRaster {
+                    raster,
+                    queued_bound: RasterBound::of_segments(&segments),
+                    queued,
+                    learned: !queued,
+                },
+            );
+            Ok(id)
+        }
+
+        fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+            self.inner.release(raster)?;
+            self.sync(raster);
+            self.held.remove(&raster);
+            Ok(())
+        }
+
+        fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+            let value = self.inner.raster_value(raster)?;
+            self.sync(raster);
+            Ok(value)
+        }
+
+        fn render(
+            &mut self,
+            frame: &Frame,
+            tile: TileSize,
+            target: &mut Target,
+        ) -> Result<(), Error> {
+            let plan = self.plan(frame, tile);
+            self.inner.render(frame, tile, target)?;
+            // A render flushes the queue; it reads no header.
+            self.held.values_mut().for_each(|h| h.queued = false);
+            if let Some(log) = self.inner.logged() {
+                assert_eq!(
+                    log,
+                    plan.log,
+                    "{}, frame {}: the key log differs from the model's",
+                    self.what,
+                    self.plans.len()
+                );
+            }
+            self.plans.push(plan);
+            Ok(())
+        }
+    }
+
+    /// The capacity a forced play uses, from the model's plans of the
+    /// play unforced: the most candidates of any one tile, or a quarter
+    /// of the largest render's, or 2, whichever is most, so that every
+    /// band holds a tile and the largest render needs a few bands.
+    fn forced_max(what: &str, plans: &[Plan]) -> u32 {
+        let largest = plans.iter().map(|p| p.log.candidates).max().unwrap_or(0);
+        let tile = plans.iter().map(|p| p.largest_tile).max().unwrap_or(0);
+        let max = tile.max(largest / 4).max(2);
+        assert!(
+            largest > max,
+            "{what}: no render's {largest} candidates exceed a capacity of {max}"
+        );
+        u32::try_from(max)
+            .expect("a capacity within u32")
+            .min(MAX_KEY_CAPACITY)
+    }
+
+    /// For each case, tile size and mode: the play beside `cpu` (whose
+    /// plans choose the capacity), then on the GPU with the maximum key
+    /// capacity forced to [`forced_max`], every render's key log equal to
+    /// the model's bands, some render banded, every frame equal to
+    /// `cpu`'s; at the place selection every band's place, sort and
+    /// segment equal the model's. Then unforced: every render one pass
+    /// whose capacity is its candidates, every frame equal to `cpu`'s.
     fn capacity(stages: Stages, set: &str) {
         if set == "banded" {
             return banded(stages);
@@ -855,86 +1163,141 @@ mod cases {
             "multiapp_rounded" => rounded_multiapp_cases(),
             _ => panic!("unknown case set {set}"),
         };
+        let mut stage_gpu = renderer(stages);
         for case in &cases {
             for tile in TileSize::ALL {
                 for (reuse, damage) in MODES {
-                    let forced = forced_capacity(&case.sequence, reuse, damage, tile);
-                    let what = format!(
-                        "{}, T{}, {reuse:?} {damage:?}, forced capacity {} to {}",
-                        case.name,
-                        tile.pixels(),
-                        forced.start,
-                        forced.max
-                    );
-                    let mut cpu = CpuRenderer::new();
+                    let what = format!("{}, T{}, {reuse:?} {damage:?}", case.name, tile.pixels());
+                    let mut cpu = Planned::new(&what, CpuRenderer::new(), stages, MAX_KEY_CAPACITY);
                     let want = play_ok(&what, &case.sequence, &mut cpu, reuse, damage, tile);
+                    let max = forced_max(&what, &cpu.plans);
+
+                    let forced_what = format!("{what}, capacity forced to {max}");
                     let mut r = renderer(stages);
-                    r.force_capacity(Capacity {
-                        start: forced.start,
-                        max: forced.max,
-                    });
-                    let got = play_ok(&what, &case.sequence, &mut r, reuse, damage, tile);
-                    assert_frames_equal(&what, &got, &want);
-                    let log = r.pass_log();
-                    assert_eq!(
-                        (log.grows > 0, log.banded_renders > 0),
-                        (forced.grows, forced.bands),
-                        "{what}: (grew, banded) differs from the model's: {log:?}"
+                    r.force_key_capacity(max);
+                    let mut forced = Planned::new(&forced_what, r, stages, max);
+                    if stages == Stages::Place {
+                        forced.stage_gpu = Some(&mut stage_gpu);
+                    }
+                    let got = play_ok(
+                        &forced_what,
+                        &case.sequence,
+                        &mut forced,
+                        reuse,
+                        damage,
+                        tile,
                     );
-                    assert!(
-                        forced.grows && forced.bands,
-                        "{what}: the play does not both grow and band"
+                    assert_frames_equal(&forced_what, &got, &want);
+                    assert!(forced.banded() > 0, "{forced_what}: no render banded");
+
+                    let mut unforced =
+                        Planned::new(&what, renderer(stages), stages, MAX_KEY_CAPACITY);
+                    let got = play_ok(&what, &case.sequence, &mut unforced, reuse, damage, tile);
+                    assert_frames_equal(&what, &got, &want);
+                    for (k, p) in unforced.plans.iter().enumerate() {
+                        assert!(
+                            p.log.passes.len() <= 1
+                                && p.log
+                                    .passes
+                                    .iter()
+                                    .all(|q| u64::from(q.capacity) == q.candidates),
+                            "{what}, frame {k}: unforced, not one pass at its candidates: {:?}",
+                            p.log
+                        );
+                    }
+                    println!(
+                        "{forced_what}: {} of {} renders banded",
+                        forced.banded(),
+                        forced.plans.len()
                     );
                 }
             }
         }
     }
 
-    /// The banded plays at each tile size: every frame equals `cpu`'s,
-    /// and the pass log equals the model's.
-    ///
-    /// Mutation checked, each in `model::band::bands` (so the model's
-    /// predicted log changes with it and only the pixels can tell): the
-    /// last band not drawn, the first band not drawn, and a split row's
-    /// second half not drawn each fail `forced_capacity::place_banded`
-    /// and `place_generated` on a frame that differs from `cpu`'s.
+    /// The banded plays at each tile size, at a capacity from the
+    /// model's candidates: the largest tile row's or a quarter of the
+    /// largest render's, whichever is more (bands of whole rows), or one
+    /// less than the largest tile row's (that row split by columns).
+    /// Every render's key log equals the model's bands, every frame
+    /// equals `cpu`'s, some render is banded, and at the second capacity
+    /// some band is part of a row. At the place selection every band's
+    /// place, sort and segment equal the model's.
     fn banded(stages: Stages) {
+        let fills = banded_fills();
+        let mut stage_gpu = renderer(stages);
         for tile in TileSize::ALL {
             for (damage, capacity) in BANDED_PLAYS {
-                let want_log = banded_play(damage, capacity, tile);
-                let what = format!(
-                    "banded, T{}, {damage:?} {capacity:?}, forced capacity {}",
-                    tile.pixels(),
-                    want_log.capacity
+                let frames = banded_frames(damage);
+                let what = format!("banded, T{}, {damage:?} {capacity:?}", tile.pixels());
+                let mut cpu = Planned::new(&what, CpuRenderer::new(), stages, MAX_KEY_CAPACITY);
+                let mut want = Vec::new();
+                play_frames(&mut cpu, &fills, &frames, tile, &mut want);
+                let row = cpu.plans.iter().map(|p| p.largest_row).max().unwrap_or(0);
+                let largest = cpu
+                    .plans
+                    .iter()
+                    .map(|p| p.log.candidates)
+                    .max()
+                    .unwrap_or(0);
+                let largest_tile = cpu.plans.iter().map(|p| p.largest_tile).max().unwrap_or(0);
+                let max = match capacity {
+                    BandedCapacity::Rows => row.max(largest / 4),
+                    BandedCapacity::Split => row - 1,
+                };
+                assert!(
+                    max >= largest_tile.max(1),
+                    "{what}: a capacity of {max} below the largest tile's {largest_tile}"
                 );
-                let mut cpu = CpuRenderer::new();
+                let max = u32::try_from(max).expect("a capacity within u32");
+                let what = format!("{what}, capacity forced to {max}");
                 let mut r = renderer(stages);
-                for (n, f) in banded_fills().iter().enumerate() {
-                    let id = RasterId(n as u32);
-                    assert_eq!(cpu.rasterize(f).expect("cpu rasterize"), id);
-                    assert_eq!(r.rasterize(f).expect("rasterize"), id);
+                r.force_key_capacity(max);
+                let mut forced = Planned::new(&what, r, stages, max);
+                if stages == Stages::Place {
+                    forced.stage_gpu = Some(&mut stage_gpu);
                 }
-                r.force_capacity(Capacity {
-                    start: want_log.capacity,
-                    max: want_log.capacity,
-                });
-                let mut got = Target::new(BANDED_SURFACE);
-                let mut want = Target::new(BANDED_SURFACE);
-                for (k, frame) in banded_frames(damage).iter().enumerate() {
-                    cpu.render(frame, tile, &mut want).expect("cpu render");
-                    r.render(frame, tile, &mut got).expect("render");
-                    let cmp = compare_exact(&got, &want);
+                let mut got = Vec::new();
+                play_frames(&mut forced, &fills, &frames, tile, &mut got);
+                for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                    let cmp = compare_exact(g, w);
                     assert!(cmp.equal(), "{what}, frame {k}: differs from cpu: {cmp}");
                 }
-                let log = r.pass_log();
-                assert_eq!(
-                    (log.passes, log.grows, log.banded_renders),
-                    (want_log.passes, 0, want_log.banded_renders),
-                    "{what}: the pass log differs from the model's {want_log:?}"
-                );
-                let bands: Vec<usize> = want_log.bands.iter().map(Vec::len).collect();
-                println!("{what}: {log:?}, bands per render {bands:?}");
+                assert!(forced.banded() > 0, "{what}: no render banded");
+                let split = forced.plans.iter().any(|p| {
+                    p.log.passes.iter().any(|a| {
+                        a.band.height() == 1
+                            && p.log
+                                .passes
+                                .iter()
+                                .any(|b| b.band.ty0 == a.band.ty0 && b != a)
+                    })
+                });
+                if capacity == BandedCapacity::Split {
+                    assert!(split, "{what}: no row split by columns");
+                }
+                let bands: Vec<usize> = forced.plans.iter().map(|p| p.log.passes.len()).collect();
+                println!("{what}: passes per render {bands:?}");
             }
+        }
+    }
+
+    /// Rasterizes `fills` on `r` (fill `n` as `RasterId(n)`) and renders
+    /// `frames` in turn into one target, pushing each frame's pixels.
+    fn play_frames<R: KeyLogged>(
+        r: &mut Planned<'_, R>,
+        fills: &[PreparedFill],
+        frames: &[Frame],
+        tile: TileSize,
+        out: &mut Vec<Target>,
+    ) {
+        for (n, f) in fills.iter().enumerate() {
+            assert_eq!(r.rasterize(f).expect("rasterize"), RasterId(n as u32));
+        }
+        let mut target = Target::new(frames[0].size);
+        for frame in frames {
+            r.render(frame, tile, &mut target).expect("render");
+            out.push(target.clone());
         }
     }
 

@@ -22,9 +22,7 @@
 //!
 //! Mutations checked: a frame table written into a new buffer each
 //! render (`Persistent::write` dropping the buffer first) fails `steady`
-//! on buffers created; the pool uploaded whole after any added raster
-//! (`sync_pool` treating every sync as a full one) fails `added_raster`
-//! on bytes uploaded; `render_in_place` waiting for its own pass fails
+//! on buffers created; `render_in_place` waiting for its own pass fails
 //! `steady` on the in-place waits; an `InPlace` that does not wait for
 //! the renders issued before it fails `in_place/generated` back to back
 //! (GPU writes reach the CPU when their own command buffer completes);

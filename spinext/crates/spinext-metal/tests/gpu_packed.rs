@@ -19,8 +19,9 @@
 //!   draws in one pass over D_T's box, renders no tile twice, holds its
 //!   candidates, and sorts ⌈sorted bits / 8⌉ passes with the narrowest
 //!   key for the box, the instance count and the clip groups.
-//! - Sort passes on the Glyph scene at T16: 4 over the whole surface, 3
-//!   over 640 × 400.
+//! - Sort passes on the Glyph scene at 1280 × 800, T16: 4 over the
+//!   whole surface, 3 over the timing programs' 640 × 400 damage, each
+//!   ⌈sorted bits / 8⌉ of the model's key.
 //! - A forced small capacity: frames whose candidates exceed it draw in
 //!   bands that each fit it and together cover D_T once, render no tile
 //!   twice, and equal `cpu`.
@@ -115,8 +116,9 @@ fn multiapp_rounded_equal_cpu_in_one_pass() {
     run_in_child("packed/multiapp_rounded", MULTIAPP);
 }
 
-/// The Glyph scene at T16 sorts in 4 passes over the whole surface and 3
-/// over 640 × 400, plain and rounded.
+/// The Glyph scene at 1280 × 800, T16, sorts in 4 passes over the whole
+/// surface and 3 over the timing programs' 640 × 400 damage, plain and
+/// rounded, each ⌈sorted bits / 8⌉ of the model's key.
 #[test]
 fn glyph_sort_passes() {
     run_in_child("packed/glyph_passes", GLYPH);
@@ -163,12 +165,14 @@ mod cases {
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::model::band::Band;
-    use spinext_metal::model::place::Damage;
+    use spinext_metal::model::packed;
+    use spinext_metal::model::place::{self, Damage};
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::KeyLog;
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
-    use spinext_testkit::scene::FillId;
+    use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
+    use spinext_testkit::scene::{FillId, SceneDesc};
 
     use super::common::{
         Case, first_instance, generated_cases, multiapp_cases, play_beside, rounded_multiapp_cases,
@@ -177,7 +181,7 @@ mod cases {
     use super::harness::{NO_DEVICE, PASSED};
     use super::stage_check::{
         BandedDamage, all_packed_staged, assert_buffers_equal, banded_fills, banded_frames,
-        composite_buffers, packed_place_buffers, packed_sort_buffers, segment_buffers,
+        composite_buffers, fill_bounds, packed_place_buffers, packed_sort_buffers, segment_buffers,
     };
 
     pub fn run(case: &str) {
@@ -394,30 +398,79 @@ mod cases {
         f
     }
 
+    /// The Glyph multi-app scene as the timing programs build it:
+    /// 1280 × 800, plain or rounded.
+    fn glyph_scene(rounded: bool) -> SceneDesc {
+        let mut app = MultiApp::new(Config {
+            granularity: Granularity::Glyph,
+            ..Config::default()
+        })
+        .expect("synthetic glyphs need no font");
+        app.set_window_radius(rounded.then_some(WINDOW_RADIUS));
+        app.scene().0
+    }
+
+    /// The timing programs' 640 × 400 damage (`reference_timing.rs`,
+    /// `window_damage`).
+    fn timing_window(size: SurfaceSize) -> Rect {
+        let (w, h) = (size.width as i32, size.height as i32);
+        Rect::new(w / 3 + 1, h / 3 + 1, w / 3 + 1 + w / 2, h / 3 + 1 + h / 2)
+    }
+
+    /// The Glyph scene at 1280 × 800, T16, plain and rounded, each damage
+    /// on a fresh renderer: one pass sorting 4 radix passes over the whole
+    /// surface and 3 over the timing window, each ⌈sorted bits / 8⌉ of
+    /// the model's key for the frame (the queued fills' bounds, as a
+    /// first render has them), with the narrowest key ([`check_log`]).
     fn glyph_passes() {
         let tile = TileSize::ALL[2];
+        assert_eq!(tile.pixels(), 16);
         for rounded in [false, true] {
-            let case = glyph_case(rounded);
-            let fills = prepared(&case.sequence);
-            let mut r = renderer();
-            let ids = rasterize_all(&mut r, &fills);
-            let frame = case
-                .sequence
-                .initial
-                .to_frame(&ids)
-                .expect("every fill held");
-            let size = frame.size;
+            let desc = glyph_scene(rounded);
+            let fills: Vec<PreparedFill> = desc
+                .fills
+                .values()
+                .map(|f| spinext_core::prepare(f).expect("a valid fill"))
+                .collect();
+            let bounds = fill_bounds(&fills);
+            let size = desc.frame.size;
+            assert_eq!((size.width, size.height), (1280, 800), "the timing size");
             for (name, damage, passes) in [
-                ("whole", vec![Rect::of_surface(size)], 4),
-                ("640x400", window(size), 3),
+                ("whole", Rect::of_surface(size), 4),
+                ("640x400", timing_window(size), 3),
             ] {
-                let what = format!("{}, T16, {name}", case.name);
-                let frame = damaged(&frame, &damage);
+                assert!(
+                    name == "whole" || (damage.x1 - damage.x0, damage.y1 - damage.y0) == (640, 400),
+                    "the window's size"
+                );
+                let what = format!("Glyph, rounded {rounded}, 1280x800, T16, {name}");
+                let mut r = renderer();
+                let ids: BTreeMap<FillId, RasterId> = desc
+                    .fills
+                    .keys()
+                    .copied()
+                    .zip(r.rasterize_all(&fills).expect("the fills rasterize"))
+                    .collect();
+                let mut frame = desc.to_frame(&ids).expect("every fill held");
+                frame.damage = vec![damage];
+                // The model's key: fill n is header n of the bounds.
+                let order: Vec<RasterId> = ids.values().copied().collect();
+                let tables = place::frame_tables(&frame, |id| {
+                    order.iter().position(|&o| o == id).expect("held") as u32
+                });
+                let d = Damage::of(&frame.damage, tile, size);
+                let items = packed::place_items_from_bounds(&tables, &bounds, &d, tile, size);
+                let key = packed::frame_key(&tables, &items, &d);
                 let mut target = Target::new(size);
                 r.render(&frame, tile, &mut target).expect("render");
                 let log = r.key_log();
                 println!("{what}: {log:?}");
                 assert_eq!(check_log(&what, &log, &frame, tile), 1, "{what}: one pass");
+                assert_eq!(
+                    log.passes[0].sort_passes,
+                    key.sorted_bits().div_ceil(8),
+                    "{what}: sort passes against the model's key {key:?}"
+                );
                 assert_eq!(log.passes[0].sort_passes, passes, "{what}: sort passes");
             }
         }
