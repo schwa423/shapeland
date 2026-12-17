@@ -384,7 +384,7 @@ section.
   device, a kernel's compile errors need a GPU run, and "this
   refactoring generates the same code" could not be checked by
   compilation (the shared scan of step s4-f8 was checked by
-  comparing token streams and timings instead); (b) timing on a
+  comparing token streams and timings instead); (b) [designed: design/009, approved by D-39] timing on a
   machine in use: small and retained frames time bimodally from
   run to run (a row at its value or about 2 to 2.7 times it, old
   binary and new alike,

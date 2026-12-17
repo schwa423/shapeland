@@ -544,3 +544,32 @@ Also, on D-37 item 4: Josh holds the `damage` parameter of
 `render_in_place()` as it is. Which damage a render takes ties into
 Shapeland's overall damage design, not only into how the harness
 presents a target.
+
+## D-39 — design/009 approved: the Spinext timing harness
+
+*2026-12-17.* Josh approved
+[design/009](../design/009-spinext-timing-harness.md): one program in
+a crate of its own (`spinext-timing`) replacing the timing examples,
+the measuring thread on a production-like profile (D-35), the
+machine's state recorded, comparisons of two builds as a built-in
+alternated operation, and an early experiment (three variants) that
+names the reference host for reported figures. His conditions and
+answers:
+
+- Every workload stays runnable from the command line and from the
+  windowed app; the same core tests run in both.
+- The display-paced cadence runs at 120 Hz from the start.
+- Its questions as recommended (among them: the workgroup interval in
+  the profile; no private API for the GPU clock unless the experiment
+  leaves the slow state unexplained; AC power required). The machine
+  is set to High Power when plugged in.
+- The baselines stay offscreen for now; if Spinext's performance
+  improves significantly, presenting the baselines in the same window
+  becomes the fair comparison.
+- The renderer should write the layout the platform presents directly
+  (configurable, or BGRA by default), not coupled to the first
+  harness: OQ-36.
+
+CLAUDE.md's exception for timing baselines names the harness's
+`baselines` feature beside dev-dependencies, as the design requires.
+

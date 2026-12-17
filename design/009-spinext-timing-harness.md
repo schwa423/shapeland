@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Draft
+Status: Approved (2026-12-17)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -175,7 +175,7 @@ harness sets the profile in each worker through a start hook, below).
 **Production-like profile, as the harness applies it:** process
 activity `NSActivityUserInteractive`; measuring thread at
 user-interactive QoS, then time-constraint policy with period = the
-frame period (16.67 ms at 60 Hz), constraint = period, computation =
+frame period (8.33 ms at 120 Hz, the display's rate), constraint = period, computation =
 half the period; joined to a workgroup interval whose deadline per
 frame is the frame's start plus its period (paced) or plus the
 display's next target time (display-paced). b2b blocks run the same
@@ -200,11 +200,12 @@ What it is:
   `framebufferOnly` YES, opaque, drawable size 1280 × 800 pixels.
 - A render thread of its own carrying the thread profile, owning the
   renderer (the renderer is not `Send`) and a run loop with a
-  `CAMetalDisplayLink` (macOS 14) at `preferredFrameRateRange` 60 Hz.
-  This machine's display is a 120 Hz ProMotion panel; the 60 Hz request
-  is best effort [A8], so the period actually delivered is recorded per
-  frame (the updates' `targetPresentationTimestamp` deltas). A 120 Hz
-  cadence is a later block, not in the experiment.
+  `CAMetalDisplayLink` (macOS 14) at `preferredFrameRateRange` 120 Hz,
+  the rate of this machine's ProMotion panel. The request is best
+  effort [A8], so the period actually delivered is recorded per frame
+  (the updates' `targetPresentationTimestamp` deltas). A frame that
+  misses its 8.33 ms period is counted and reported as a missed frame,
+  not dropped from the samples. A 60 Hz cadence is a later block.
 - The main thread runs the `winit` event loop only.
 
 How a renderer's output reaches the drawable:
@@ -342,11 +343,13 @@ A/B by alternated runs with a bootstrap interval on the ratio.
 
 - **Warm-up:** b2b blocks as today (at least 30 frames and 0.5 s, until
   the median of the last 8 is within 3% of the 8 before, at most 2 s);
-  paced and display-paced blocks: 60 frames at their cadence, then the
-  timed frames continue the cadence.
-- **Samples per block:** 31 b2b (as S4); 121 paced or display-paced
-  (two seconds at 60 Hz, enough to estimate the share of E-core starts
-  to about ±5 points).
+  paced and display-paced blocks: 120 frames at their cadence, then
+  the timed frames continue the cadence.
+- **Samples per block:** 31 b2b (as S4); 241 paced or display-paced
+  (two seconds at 120 Hz, enough to estimate the share of E-core
+  starts to about ±3 points). The paced cadence's period is the
+  display's, 8.33 ms; a paced block at S4's 16.7 ms is kept on the
+  command line so that S4's paced figures have a like-for-like row.
 - **Runs:** 20 per configuration by default; blocks within a run in an
   order rotated from run to run.
 - **Reported per row:** median of run medians; first and third
@@ -400,8 +403,9 @@ V3 is built on V2's profile, so V3 against V2 isolates the window.
 Workload per run (about 40 s): the s4f2 stage set (`stage_timing.rs`'s
 blocks, b2b, Glyph and Glyph rounded, 121 rows; where the slow state was
 characterized), then `metal`'s full redraw with paths retained, Glyph,
-Line, Paragraph, at the paced cadence (V1, V2: 16.7 ms sleep) or
-display-paced (V3), 121 frames each. All at T16, 1280 × 800.
+Line, Paragraph, at the paced cadence (V1, V2: 8.33 ms sleep) or
+display-paced at 120 Hz (V3), 241 frames each. All at T16,
+1280 × 800.
 
 Order: V1 V2 V3, V3 V2 V1, repeated ten times (60 runs, about an hour
 with gaps). The agent runs V1 and V2 itself; V3 if its launch is
@@ -585,7 +589,11 @@ unmodified as a baseline.
 | Q10 | Data format | TSV, three files per invocation; JSON lines | TSV |
 | Q11 | Power settings for runs | AC power required, energy mode as you leave it, recorded; High Power mode required (you set it by hand) | AC required; energy mode recorded, your choice whether to set High Power |
 
-Answered (Josh, 2026-12-17): Q3, Q6 and Q11 as recommended. The
+Answered (Josh, 2026-12-17): every question as recommended, and the
+display-paced cadence at 120 Hz from the start. On Q8: the baselines
+stay offscreen in this design; if Spinext's figures improve to where
+the comparison is close, presenting the baselines in the same window
+is the fair comparison and becomes a step of its own. The
 machine is set to High Power when plugged in; the harness records the
 energy mode and marks a run made in another mode. The command-line
 host stays whatever t4 shows (goal 5).
@@ -619,8 +627,10 @@ From documentation, only believed; t4 or the step named measures it:
   GPU's performance state (t4, through the GPU probe).
 - Whether a launch by `open` from an agent's shell comes frontmost under
   cooperative activation (t3).
-- Whether `CAMetalDisplayLink` delivers 60 Hz on this 120 Hz ProMotion
-  display when asked (t3).
+- Whether `CAMetalDisplayLink` delivers a steady 120 Hz to this
+  process on the ProMotion display, and whether the full redraws
+  (2.4 to 5.8 ms of wall time back to back in S4) hold an 8.33 ms
+  period when paced (t3, t4).
 - Whether `MTLCreateSystemDefaultDevice` returns the renderer's device
   object, so the layer and renderer share it (t3 asserts it; H2
   provides the device if not).

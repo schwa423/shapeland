@@ -56,7 +56,9 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
   Timing baselines in Spinext are outside this rule: a Spinext crate may
   name a baseline renderer and what it needs to run (`vello_cpu`,
   `vello_hybrid`, `vello_common`, `vello`, `wgpu`, `pollster`) as
-  dev-dependencies to time it (D-18, design/003, design/007 Q1, D-37).
+  dev-dependencies, or as optional dependencies of the timing harness
+  behind its `baselines` feature, to time it (D-18, design/003,
+  design/007 Q1, D-37, design/009).
 - Keep the core-portable subset (scene graph, sessions, linking, damage
   rects) modular and free of prototype-only features (2.5D lighting,
   effects), per plan/background.md "Portability to Fuchsia".
