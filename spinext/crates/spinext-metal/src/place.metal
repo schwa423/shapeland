@@ -122,6 +122,9 @@ static inline bool place_candidate(PlaceItem item,
     bool edge = false;
     bool any = false;
     for (uint r = 0u; r < t; ++r) {
+        if (!write) {
+            return true;
+        }
         long rr = long(ty) * long(t) + long(r) - dy - long(h.j0);
         uint first = 0u;
         uint n = 0u;
