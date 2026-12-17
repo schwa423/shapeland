@@ -377,3 +377,17 @@ fill is queued; finding items on the GPU is the form to take if
 segments come to live on the GPU (OQ-31). Found by measurement after
 design/007's step p4: one rectangle's two 576-piece edges set the
 emit stage's time (2.2 of a 4.9 ms full redraw).
+
+## D-31 — Spinext's S4 closes as a first version after the division-free emit
+
+*2026-12-16.* Shown the full redraw timed like for like (every path
+new, flattening inside the frame: met on the Glyph scenes, missed on
+Line and Paragraph at 1.14 to 1.40 times the best reference back to
+back, flattening being 63% of that frame's CPU time), Josh chose to
+make the fix and then close the milestone. Built before the S4 panel
+review: the emit kernel without a 64-bit division per piece (the
+option design/008's open question names), and, as the main session
+read "the fix" and said so in chat, one bounds walk in place of
+three when a fill is queued. S4 then closes with the miss on goal 1
+stated and its cause named; flattening (path creation, OQ-31) gets
+a design of its own after S4.
