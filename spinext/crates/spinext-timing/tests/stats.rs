@@ -569,6 +569,44 @@ fn established_band() {
     assert!(!v.established);
 }
 
+/// The rule needs both parts: a ratio outside 0.98 to 1.02 is not
+/// established while the 95% interval contains 1. Data by construction:
+/// A's 16 run medians are 60, 65, ..., 135 (step 5, a spread of about 23%
+/// relative standard deviation: population sd of 16 evenly spaced values
+/// is 5 × sqrt((16² - 1) / 12) = 23.0, over a median of 100), whose upper
+/// median (rank 8) is 100; B's are A's times 1.05 (then 0.95), upper
+/// median 105 (95), ratio 1.05 (0.95), outside the band. Resampled
+/// medians of so wide a set range over tens of percent, so the interval
+/// contains 1; the test asserts both facts before the verdict, so it
+/// cannot pass vacuously. Also with 20 runs a side.
+///
+/// Mutation checked: `established()` without `i.excludes_one() &&`
+/// (established whenever there are enough runs and the ratio is outside
+/// the band) fails `assert!(!v.established, ...)` at factor 1.05, n = 16.
+#[test]
+fn established_needs_interval_excluding_one() {
+    let rule = EstablishedRule::default();
+    for n in [16usize, 20] {
+        let a: Vec<f64> = (0..n).map(|i| 60.0 + 5.0 * i as f64).collect();
+        for factor in [1.05, 0.95] {
+            let b: Vec<f64> = a.iter().map(|x| x * factor).collect();
+            let v = established(&a, &b, &rule);
+            assert!(v.enough_runs);
+            let iv = v.interval.unwrap();
+            assert!(
+                iv.ratio < rule.band_lo || iv.ratio > rule.band_hi,
+                "n {n} factor {factor}: ratio {} inside the band",
+                iv.ratio
+            );
+            assert!(
+                iv.lo <= 1.0 && 1.0 <= iv.hi && !iv.excludes_one(),
+                "n {n} factor {factor}: interval {iv:?} excludes 1"
+            );
+            assert!(!v.established, "n {n} factor {factor}: established");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // Fisher's exact test, one-sided ("greater")
 

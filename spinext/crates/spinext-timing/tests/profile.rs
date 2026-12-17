@@ -192,22 +192,27 @@ fn time_constraint_set_and_read_back() {
     }
 }
 
-/// `timeshare()`'s documentation: "a time-constraint thread is not"
-/// timeshare. Under the policy the readback should be `false`.
+/// `timeshare()`'s documentation: the item is recorded, not a readback of
+/// the time-constraint policy; on macOS 26.6.2 a thread under the policy
+/// still reads `true` with the default flag set, as a thread that set
+/// nothing does. So under the policy the readback is `true` with
+/// `is_default` set, and the same thread before it set anything reads
+/// `true` too. (Its default flag is not asserted: on this machine a
+/// thread that set nothing reads `is_default` false, so the doc's "as a
+/// thread that set nothing does" holds for the value only.)
 ///
-/// Fails on the code as it is: under the time-constraint policy
-/// `thread_policy_get(THREAD_EXTENDED_POLICY)` reads back its default
-/// (`timeshare true`, `is_default` true), so the documented contract does
-/// not hold; the builder reports the item as recorded, not a readback.
+/// Mutation checked: `timeshare()` reporting `is_default` inverted
+/// (`get_default == 0`) fails
+/// `assert_eq!(r.timeshare_under, expected)` (left `is_default: false`).
 #[test]
-#[ignore = "finding: timeshare() reads true (default) under the time-constraint policy, against its doc"]
-fn timeshare_false_under_time_constraint() {
+fn timeshare_recorded_under_time_constraint() {
     let r = time_constraint_round(PERIOD_NS);
-    assert!(
-        !r.timeshare_under.value,
-        "timeshare under the time-constraint policy: {} (is_default {})",
-        r.timeshare_under.value, r.timeshare_under.is_default
-    );
+    let expected = profile::PolicyReadback {
+        value: true,
+        is_default: true,
+    };
+    assert_eq!(r.timeshare_under, expected);
+    assert!(r.timeshare_before.value);
 }
 
 /// `Timebase` conversions round down, as documented: on 125/3, 1 tick is
@@ -233,7 +238,6 @@ fn timebase_conversions() {
 
 /// What the workgroup thread observed.
 struct WgReadback {
-    join_without_policy_refused: bool,
     joined: bool,
     second_join_while_member_refused: bool,
     start: Result<(), String>,
@@ -243,8 +247,7 @@ struct WgReadback {
     under_policy: Duration,
 }
 
-/// On a fresh thread: try to join without the time-constraint policy
-/// (documented: only real-time threads can join); set the policy; create
+/// On a fresh thread: set the time-constraint policy; create
 /// two workgroups, join one, read membership back by joining the second
 /// (refused while a member), start an interval for one 8.33 ms period,
 /// start again (refused: one is started), finish, leave, then join the
@@ -253,13 +256,6 @@ fn workgroup_round() -> WgReadback {
     on_thread(|| {
         let wg = Workgroup::create("spinext-timing t1t").unwrap();
         let wg2 = Workgroup::create("spinext-timing t1t second").unwrap();
-        let join_without_policy_refused = match wg.join() {
-            Ok(m) => {
-                m.leave();
-                false
-            }
-            Err(_) => true,
-        };
         let tb = profile::timebase().unwrap();
         let ticks = u32::try_from(tb.ns_to_ticks(PERIOD_NS)).unwrap();
         let t0 = Instant::now();
@@ -288,7 +284,6 @@ fn workgroup_round() -> WgReadback {
         let second_join_after_leave = wg2.join().map(|m2| m2.leave()).map_err(|e| e.0);
         profile::set_standard_policy().unwrap();
         WgReadback {
-            join_without_policy_refused,
             joined,
             second_join_while_member_refused,
             start,
@@ -319,22 +314,52 @@ fn workgroup_join_interval_leave() {
     assert_eq!(r.second_join_after_leave, Ok(()));
 }
 
-/// `Workgroup::join`'s documentation: "Only real-time threads can join, so
-/// the time-constraint policy must be set first." A thread without the
-/// policy should be refused.
+/// `Workgroup::join`'s documentation: the system does not require the
+/// time-constraint policy (a thread without it joins too on macOS
+/// 26.6.2), and a thread already a member of a workgroup is refused. On a
+/// thread that never sets the policy: `join` gives a membership or an
+/// `Unavailable` with a non-empty reason. With a membership, a second
+/// workgroup's join is refused while it is held, and after `leave` the
+/// same workgroup can be joined again (so `leave` did leave). The thread
+/// reads the default time-constraint policy throughout.
 ///
-/// Fails on the code as it is: on macOS 26.6.2 `os_workgroup_join` on a
-/// thread with no time-constraint policy succeeds, so `join` returns a
-/// membership; the documentation states a rule the system does not
-/// enforce here (or `join` should refuse such a thread itself).
+/// Mutation checked: `Membership::leave` not calling `os_workgroup_leave`
+/// fails the test, though not at an assertion: the test process stops
+/// with SIGTRAP (the system traps on the thread that is still a member),
+/// so `cargo test` reports the test binary failed.
 #[test]
-#[ignore = "finding: Workgroup::join succeeds on a thread without the time-constraint policy, against its doc"]
-fn workgroup_join_needs_time_constraint() {
-    let r = workgroup_round();
-    assert!(
-        r.join_without_policy_refused,
-        "a thread without the time-constraint policy joined"
-    );
+fn workgroup_join_without_policy() {
+    let (join, second_refused, rejoin, policy_default) = on_thread(|| {
+        let wg = Workgroup::create("spinext-timing t1t no policy").unwrap();
+        let wg2 = Workgroup::create("spinext-timing t1t no policy second").unwrap();
+        let mut second_refused = None;
+        let mut rejoin = None;
+        let join = match wg.join() {
+            Ok(m) => {
+                second_refused = Some(match wg2.join() {
+                    Ok(m2) => {
+                        m2.leave();
+                        false
+                    }
+                    Err(_) => true,
+                });
+                m.leave();
+                rejoin = Some(wg.join().map(|m| m.leave()).map_err(|e| e.0));
+                Ok(())
+            }
+            Err(e) => Err(e.0),
+        };
+        let policy_default = profile::time_constraint().unwrap().is_default;
+        (join, second_refused, rejoin, policy_default)
+    });
+    assert!(policy_default);
+    match join {
+        Ok(()) => {
+            assert_eq!(second_refused, Some(true), "a second join while a member");
+            assert_eq!(rejoin, Some(Ok(())));
+        }
+        Err(reason) => assert!(!reason.trim().is_empty(), "refused with no reason"),
+    }
 }
 
 // ---------------------------------------------------------------------

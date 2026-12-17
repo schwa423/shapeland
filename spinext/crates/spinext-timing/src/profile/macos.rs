@@ -315,8 +315,9 @@ pub fn set_standard_policy() -> Item<()> {
 /// Whether the calling thread is timeshare
 /// (`thread_policy_get(THREAD_EXTENDED_POLICY)`'s `timeshare`). It is
 /// recorded, and is not a readback of the time-constraint policy: on
-/// macOS 26.6.2 a thread under the time-constraint policy still reads
-/// `true` with the default flag set, as a thread that set nothing does.
+/// macOS 26.6.2 a thread under the time-constraint policy reads `true`
+/// with the default flag set; a thread that set nothing also reads
+/// `true`, with the default flag clear.
 pub fn timeshare() -> Item<PolicyReadback<bool>> {
     let mut p = libc::thread_extended_policy_data_t { timeshare: 0 };
     let mut count = (size_of::<libc::thread_extended_policy_data_t>()
