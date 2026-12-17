@@ -553,15 +553,20 @@ fn anchored_rhu(n: i64, d: i64, bits: u32) -> i64 {
 /// u′ = U + rhu(du·(V′ − q) − s·r, dv), each equal to R24's rhu of the
 /// full numerator.
 ///
-/// The bound: every cut the item walks lies between its first point and
-/// its end (the major line ending its last cell, or (x1, y1)), so its
-/// exact major coordinate is within 32·cells ≤ 256 of U (cell 0's first
-/// major line is within 32 of u0, and the last cell ends within 32 of
-/// its major line). A major cut's exact quotient is
-/// r / d + s·dv·(U′ − U) / d with |dv| ≤ d, so it lies in (−256, 257);
-/// a minor cut's is u′ − U, within 256. Hence |rhu| ≤ 257 < 2^9, and
-/// with d ≤ 2^21 under R7, |2n + d| < 515·2^21 < 2^31 (and
-/// |2n + |dv|| ≤ 513·|dv| for a minor cut). `anchored_rhu()` checks both.
+/// The bound, with B = [`ITEM_CELLS`]: every cut the item walks lies
+/// between its first point and its end (the major line ending its last
+/// cell, or (x1, y1)), so its exact major coordinate is within
+/// 32·cells ≤ 32·B of U (cell 0's first major line is within 32 of u0,
+/// and the last cell ends within 32 of its major line). A major cut's
+/// numerator is n = r + s·dv·(U′ − U) with 0 ≤ r < d and |dv| ≤ d, so
+/// |dv·(U′ − U)| ≤ 32·B·d and |2n + d| < (64·B + 3)·d; a minor cut's
+/// exact quotient is u′ − U, within 32·B, so |2n + |dv|| ≤ (64·B + 1)·|dv|.
+/// With d ≤ 2^21 under R7 and (64·B + 3)·2^21 < 2^31 (asserted beside
+/// [`ITEM_CELLS`]), every numerator 2n + d and divisor 2d fits 32 bits,
+/// and the products du·(V′ − q) (which is dv·(u′ − U) + s·r for the
+/// exact u′) and dv·(U′ − U), at most (32·B + 1)·2^21, are below 2^30. Every quotient has
+/// |rhu| ≤ 32·B + 1, 257 < 2^9 at B = 8. `anchored_rhu()` checks the 32
+/// bits and the quotient's bits.
 ///
 /// # Panics
 ///

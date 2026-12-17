@@ -571,7 +571,7 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 }
 
 /// Rasterizes `segments` under fill rule `rule` in chunks of at most
-/// `capacity` pieces' bound, as [`rasterize`] does, and places the raster
+/// `capacity` pieces' bound, as [`rasterize()`] does, and places the raster
 /// at the end of `into.pool` (header at `into.header`, the fill's rows + 1
 /// row words), advancing the pool's state, without waiting for it unless
 /// the merged partial sums' bound reaches the merge's capacity (then it
@@ -580,7 +580,7 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 ///
 /// # Panics
 ///
-/// As [`rasterize`].
+/// As [`rasterize()`].
 pub(crate) fn rasterize_into_pool(
     k: &Kernels,
     sorter: &MetalSorter,
@@ -644,7 +644,7 @@ pub(crate) fn fill_box(segments: &[Segment]) -> (i32, i32, u32, u32) {
     }
 }
 
-/// What [`walk_box`] finds of a fill: its box as [`fill_box`] returns it
+/// What [`walk_box()`] finds of a fill: its box as [`fill_box()`] returns it
 /// and its piece bound as [`fill_bound`] returns it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FillBox {
@@ -669,7 +669,7 @@ fn crossed(a: i32, b: i32) -> u64 {
 }
 
 /// The first walk of a fill's segments: its box (equal to
-/// [`fill_box`]'s) and its piece bound (equal to [`fill_bound`]'s), both
+/// [`fill_box()`]'s) and its piece bound (equal to [`fill_bound()`]'s), both
 /// over the segments that are not horizontal.
 pub(crate) fn walk_box(segments: &[Segment]) -> FillBox {
     let (mut r0, mut r1, mut c0, mut c1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
@@ -700,7 +700,7 @@ pub(crate) fn walk_box(segments: &[Segment]) -> FillBox {
     }
 }
 
-/// The second walk of a fill's segments, after [`walk_box`] gave `b`:
+/// The second walk of a fill's segments, after [`walk_box()`] gave `b`:
 /// appends the fill's item table to `items` (each segment's
 /// [`push_segment_items`], numbered by its index in `segments`) and
 /// returns the fill's [`RasterBound`], equal to

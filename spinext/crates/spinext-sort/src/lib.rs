@@ -16,12 +16,12 @@
 //!   passes the kernels run;
 //! - the test [`suite`], which every implementation of
 //!   [`suite::SorterUnderTest`] must pass;
-//! - on macOS, `metal`, the Metal sorter: `MetalSorter` (`new`, `sort`,
-//!   `sort_indirect`, `block_size`, `max_count`, `path`), the `Path` it
-//!   runs and that path's options (`Count`, `WriteOut`, `PostOrder`,
-//!   `LookBackOptions`), the `IndirectCount` an indirect sort reads, the
-//!   [`ResultBuffer`] a sort returns, the errors [`SortError`] and
-//!   `CreateError`, and the type names `Device`, `Buffer` and
+//! - on macOS, `metal`, the Metal sorter: `MetalSorter` (`new()`,
+//!   `sort()`, `sort_indirect()`, `block_size()`, `max_count()`, `path()`),
+//!   the `Path` it runs and that path's options (`Count`, `WriteOut`,
+//!   `PostOrder`, `LookBackOptions`), the `IndirectCount` an indirect sort
+//!   reads, the [`ResultBuffer`] a sort returns, the errors [`SortError`]
+//!   and `CreateError`, and the type names `Device`, `Buffer` and
 //!   `CommandBuffer`; and `metal::testing`, for this crate's tests and
 //!   measurement program and not a stable interface (stage encoders,
 //!   the suite's adapter, bound kernels, timestamps, buffer helpers).

@@ -1,10 +1,10 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The GPU test harness, shared by the GPU test files (`gpu.rs`, where it
-//! is described and tests itself, and `gpu_render.rs`): each case runs in
-//! a child process under Metal's validation layers, with a timeout, one
-//! at a time, and only when `SPINEXT_REQUIRE_METAL=1` is set (D-21).
+//! The GPU test harness, shared by the `gpu*.rs` test files (`gpu.rs`
+//! describes it and tests it): each case runs in a child process under
+//! Metal's validation layers, with a timeout, one at a time, and only
+//! when `SPINEXT_REQUIRE_METAL=1` is set (D-21).
 
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]

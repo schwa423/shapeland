@@ -538,8 +538,10 @@ impl Kernels {
         objc2::rc::Weak::from_retained(&self.queue)
     }
 
-    /// A new command buffer on the queue. Metal returns it autoreleased
-    /// and it holds the queue; the autorelease is drained here, so that it
+    /// A new command buffer on the queue, which retains the buffers its
+    /// commands use: `spinext-sort`'s sorter refuses a command buffer
+    /// with unretained references. Metal returns it autoreleased and it
+    /// holds the queue; the autorelease is drained here, so that it
     /// lives only as long as the returned reference whether or not the
     /// caller drains a pool (as `metal::compute_encoder` does).
     pub fn command_buffer(&self) -> Retained<CommandBuffer> {

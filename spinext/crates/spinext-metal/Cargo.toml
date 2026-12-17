@@ -3,7 +3,7 @@
 
 [package]
 name = "spinext-metal"
-description = "Spinext's Metal implementation (design/006): the MSL declarations generated from spinext-core's layouts on every host, and Metal helpers and kernels (macOS)"
+description = "Spinext's Metal renderer (design/006): its kernels and the Rust that drives them on macOS, and on every host the staged model they are checked against and the MSL declarations generated from spinext-core's layouts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

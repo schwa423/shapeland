@@ -5,9 +5,9 @@
 //! "Rasterize: deferred, batched, written into the pool"), re-exported
 //! from [`crate::renderer::testing`]. Not a stable interface.
 //!
-//! `rasterize` and `rasterize_all` validate and queue; the queue is
-//! flushed by the next render, by `raster_value` or `release` of a
-//! queued fill, or by [`MetalRenderer::flush`]. A flush cuts the queue,
+//! `rasterize()` and `rasterize_all()` validate and queue; the queue is
+//! flushed by the next render, by `raster_value()` or `release()` of a
+//! queued fill, or by [`MetalRenderer::flush()`]. A flush cuts the queue,
 //! in queue order, into chains whose summed piece bounds fit the piece
 //! capacity (`force_piece_capacity` forces it, as for design/006's
 //! chunks); a fill whose own bound exceeds the capacity is taken out of
@@ -36,11 +36,12 @@ use crate::kernels::{bytes_of, upload};
 use crate::metal::{Buffer, CommandBuffer, ComputeEncoder, commit_and_wait, compute_encoder};
 use crate::model::batch::{BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
+use crate::msl::{RASTER_SCAN_BLOCK, RASTER_THREADS};
 use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 use crate::renderer::MetalRenderer;
 
-/// What the last flush did: an explicit [`MetalRenderer::flush`], or the
-/// flush a render, `raster_value` or `release` makes of a non-empty
+/// What the last flush did: an explicit [`MetalRenderer::flush()`], or the
+/// flush a render, `raster_value()` or `release()` makes of a non-empty
 /// queue. Counts only the queue's rasterizing (and a compaction encoded
 /// with it), not a render's stages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -248,7 +249,7 @@ impl MetalRenderer {
     /// three passes over all of them, and returns each pass's wall time
     /// in microseconds: the segments (converted, then copied into
     /// `segments`), the bounds (the first walk of each fill's segments,
-    /// `raster::walk_box`: its box and piece bound) and the items (the
+    /// `raster::walk_box()`: its box and piece bound) and the items (the
     /// second walk, `raster::walk_open_and_items`, which builds the item
     /// table into `items` and computes the `RasterBound`'s `open` in the
     /// same pass; that walk is counted here, in the items). Both lists are
@@ -375,11 +376,6 @@ pub struct BatchStageTimes {
     pub reduce: f64,
 }
 
-/// Threads per threadgroup of the rasterize kernels, as `batch` encodes them.
-const STAGE_THREADS: usize = 256;
-/// Values per scan block, as `batch` encodes the scan.
-const STAGE_SCAN_BLOCK: usize = 1024;
-
 /// Commits `command_buffer`, waits, and returns its GPU time in seconds.
 fn timed(command_buffer: &CommandBuffer) -> f64 {
     if let Err(e) = commit_and_wait(command_buffer) {
@@ -431,7 +427,7 @@ impl MetalRenderer {
             .max()
             .unwrap_or(0);
         let longest = bound.max(cell_run_count);
-        let blocks = longest.div_ceil(STAGE_SCAN_BLOCK).max(1);
+        let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
         let zeros = |words: usize| upload(device, &vec![0u32; words.max(1)]);
         BatchStages {
             cell_run_count,
@@ -494,19 +490,19 @@ impl MetalRenderer {
             timed(&cb)
         };
         let scan = |encoder: &ComputeEncoder, values: &Buffer, words: [u32; 2], bound: usize| {
-            let blocks = bound.div_ceil(STAGE_SCAN_BLOCK).max(1);
+            let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
             let sp = bytes_of(&words);
             run(
                 encoder,
                 &p.scan_reduce,
                 &[Arg::Buf(values), Arg::Bytes(sp), rc(), Arg::Buf(&s.sums)],
-                blocks * STAGE_THREADS,
+                blocks * RASTER_THREADS,
             );
             run(
                 encoder,
                 &p.scan_sums,
                 &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc()],
-                STAGE_THREADS,
+                RASTER_THREADS,
             );
             run(
                 encoder,
@@ -518,7 +514,7 @@ impl MetalRenderer {
                     Arg::Buf(&s.sums),
                     Arg::Buf(&s.positions),
                 ],
-                blocks * STAGE_THREADS,
+                blocks * RASTER_THREADS,
             );
         };
         let mut t = BatchStageTimes {

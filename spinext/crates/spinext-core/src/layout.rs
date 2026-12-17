@@ -1025,7 +1025,16 @@ pub const BATCH_STRUCTS: &[StructLayout] =
 /// cells are cut into runs of `ITEM_CELLS` along its major axis, the last
 /// run of a segment holding the 1 to `ITEM_CELLS` cells left. A cell
 /// holds at most 2 pieces, so an item has at most 2·`ITEM_CELLS`.
+///
+/// 8 is chosen, not measured: it bounds one count or emit thread's work
+/// to 16 pieces while keeping the item table small, and is open to
+/// change on measurement (D-30). Any value must keep the emit kernel's
+/// anchored division in 32 bits, which needs
+/// (64·`ITEM_CELLS` + 3)·2^21 < 2^31 (the derivation is at
+/// `spinext_metal::model::rasterize::anchored_item_points()`), so
+/// `ITEM_CELLS` ≤ 15; the assertion below stops the build otherwise.
 pub const ITEM_CELLS: u32 = 8;
+const _: () = assert!((64 * ITEM_CELLS as u64 + 3) << 21 < 1 << 31);
 
 /// One item of a batch (design/008, "The item table"): a run of at
 /// most [`ITEM_CELLS`] consecutive cells of one segment that is not

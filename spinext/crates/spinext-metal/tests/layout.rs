@@ -208,3 +208,67 @@ fn packed_integers_and_constants_match() {
         );
     }
 }
+
+/// The generated header carries each of this crate's kernel constants
+/// (`msl::KERNEL_CONSTANTS`) with the value of its Rust constant, so the
+/// kernels and the Rust that dispatches them agree on threadgroup sizes,
+/// scan blocks, the counts buffer's words and the sentinels.
+///
+/// Mutation checked: giving `RC_ENTRIES`'s entry in
+/// `msl::KERNEL_CONSTANTS` the value `RC_ENTRIES + 1`, the MSL side only,
+/// fails this test with `RC_ENTRIES` named.
+#[test]
+fn kernel_constants_match_the_rust_values() {
+    let (_, constants) = parse(&msl::header());
+    let expected = [
+        ("RASTER_THREADS", msl::RASTER_THREADS as u64),
+        ("PLACE_THREADS", msl::PLACE_THREADS as u64),
+        ("SCAN_PER_THREAD", msl::SCAN_PER_THREAD as u64),
+        ("RC_KEYS", u64::from(msl::RC_KEYS)),
+        ("RC_RUNS", u64::from(msl::RC_RUNS)),
+        ("RC_ENTRIES", u64::from(msl::RC_ENTRIES)),
+        ("RC_MIN_I", u64::from(msl::RC_MIN_I)),
+        ("RC_MAX_I", u64::from(msl::RC_MAX_I)),
+        ("RC_OPEN", u64::from(msl::RC_OPEN)),
+        ("RC_ITEMS", u64::from(msl::RC_ITEMS)),
+        ("RC_BASE", u64::from(msl::RC_BASE)),
+        ("FILL_WORDS", msl::FILL_WORDS as u64),
+        ("NO_WORD", u64::from(msl::NO_WORD)),
+        ("NO_STATS", u64::from(msl::NO_STATS)),
+    ];
+    for (name, value) in expected {
+        assert_eq!(
+            constants.get(name),
+            Some(&("uint".to_owned(), value)),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        msl::KERNEL_CONSTANTS.len(),
+        expected.len(),
+        "every kernel constant checked"
+    );
+    for c in msl::KERNEL_CONSTANTS {
+        assert!(
+            CONSTANTS.iter().all(|l| l.name != c.name),
+            "{} is a layout constant too",
+            c.name
+        );
+    }
+    // The counts buffer holds every word the kernels name.
+    let last = expected[3..11].iter().map(|&(_, v)| v).max().unwrap();
+    assert!(last < msl::RC_WORDS as u64, "RC_WORDS");
+    // `scan.metal`'s SCAN_BLOCK is SCAN_THREADS · SCAN_PER_THREAD.
+    assert_eq!(
+        msl::RASTER_SCAN_BLOCK,
+        msl::RASTER_THREADS * msl::SCAN_PER_THREAD
+    );
+    assert_eq!(
+        msl::PLACE_SCAN_BLOCK,
+        msl::PLACE_THREADS * msl::SCAN_PER_THREAD
+    );
+    assert!(
+        msl::with_scan("PLACE_THREADS", "")
+            .starts_with("constant uint SCAN_THREADS = PLACE_THREADS;")
+    );
+}

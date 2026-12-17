@@ -45,13 +45,8 @@ use crate::metal::{
 use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
 use crate::model::rasterize::RasterBuffers;
+use crate::msl::{FILL_WORDS, RASTER_SCAN_BLOCK, RASTER_THREADS};
 use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
-
-/// Threads per threadgroup of every rasterize kernel (`RASTER_THREADS`).
-const THREADS: usize = 256;
-
-/// Values per block of the scan (`SCAN_BLOCK`).
-const SCAN_BLOCK: usize = 1024;
 
 /// Dispatches of [`encode_emit`].
 const EMIT_DISPATCHES: u32 = 6;
@@ -59,14 +54,15 @@ const EMIT_DISPATCHES: u32 = 6;
 /// Dispatches of [`encode_sort_reduce`], the sort's own excluded.
 const REDUCE_DISPATCHES: u32 = 14;
 
-/// Words per fill of the chain's fill scratch (`FILL_WORDS`).
-const FILL_WORDS: usize = 3;
-
 /// The alignment of a chain's tables in the staging buffers, in bytes.
+/// Each table is bound at its offset, and 256 bytes is an offset Metal
+/// accepts for a buffer argument in any address space on every Mac GPU;
+/// chosen, not measured.
 pub(crate) const TABLE_ALIGN: usize = 256;
 
 /// The capacities a renderer's pool starts with: entries, row words and
-/// header slots.
+/// header slots. Chosen, not measured: about 1.2 MB in all, and each
+/// array grows by doubling when a flush needs more.
 pub(crate) const POOL_START: (u32, u32, u32) = (1 << 16, 1 << 14, 1 << 12);
 
 /// A kernel argument.
@@ -81,7 +77,7 @@ pub(crate) enum Arg<'a> {
 }
 
 /// Encodes `pipeline` on `threads` threads (in whole threadgroups of
-/// [`THREADS`], at least one) with `args` at indices 0, 1, and so on.
+/// [`RASTER_THREADS`], at least one) with `args` at indices 0, 1, and so on.
 pub(crate) fn run(encoder: &ComputeEncoder, pipeline: &Pipeline, args: &[Arg<'_>], threads: usize) {
     encoder.setComputePipelineState(pipeline);
     for (index, arg) in args.iter().enumerate() {
@@ -114,8 +110,8 @@ pub(crate) fn run(encoder: &ComputeEncoder, pipeline: &Pipeline, args: &[Arg<'_>
         depth: 1,
     };
     encoder.dispatchThreadgroups_threadsPerThreadgroup(
-        size(threads.div_ceil(THREADS).max(1)),
-        size(THREADS),
+        size(threads.div_ceil(RASTER_THREADS).max(1)),
+        size(RASTER_THREADS),
     );
 }
 
@@ -333,7 +329,7 @@ impl ChainScratch {
     fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
         let pieces = input.pieces_bound;
         let longest = pieces.max(input.cell_run_count);
-        let blocks = longest.div_ceil(SCAN_BLOCK).max(1);
+        let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
         let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
         Scratch {
             counts: r(&mut self.counts, 4 * input.cell_run_count),
@@ -421,19 +417,19 @@ fn scan(
     bound: usize,
 ) {
     let p = &k.raster;
-    let blocks = bound.div_ceil(SCAN_BLOCK).max(1);
+    let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
     let sp = bytes_of(&words);
     run(
         encoder,
         &p.scan_reduce,
         &[Arg::Buf(values), Arg::Bytes(sp), rc, Arg::Buf(&s.sums)],
-        blocks * THREADS,
+        blocks * RASTER_THREADS,
     );
     run(
         encoder,
         &p.scan_sums,
         &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc],
-        THREADS,
+        RASTER_THREADS,
     );
     run(
         encoder,
@@ -445,7 +441,7 @@ fn scan(
             Arg::Buf(&s.sums),
             Arg::Buf(&s.positions),
         ],
-        blocks * THREADS,
+        blocks * RASTER_THREADS,
     );
 }
 

@@ -78,13 +78,18 @@ use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer,
 use self::testing::{FlushLog, FrameLog, KeyLog, KeyPass, PassLog, Stages};
 
 /// The sort path design/006 chose ("The sort"): the ranking scatter with
-/// the threadgroup count and the direct write.
+/// the threadgroup count and the direct write. No threadgroup of it waits
+/// on another's progress, so it cannot stall on a GPU that does not run
+/// every threadgroup at once, and it was the fastest of the measured
+/// paths at the key counts a render sorts.
 const SORT_PATH: Path = Path::Ranking {
     count: Count::Threadgroup,
     write: WriteOut::Direct,
 };
 
-/// Keys per block of the sort (design/006, "The sort").
+/// Keys per block of the sort (design/006, "The sort"): with the ranking
+/// scatter, blocks of 1024 were as fast as blocks of 256 at 2^16 keys and
+/// are the size the path was measured at above that.
 const SORT_BLOCK: usize = 1024;
 
 /// The sets of frame buffers: one render may be encoded while the one
@@ -694,14 +699,14 @@ struct PassPlan {
 /// for.
 type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
 
-/// A render committed by [`MetalRenderer::render_in_place`]: its pixels
+/// A render committed by [`MetalRenderer::render_in_place()`]: its pixels
 /// are in the renderer's target buffer once it completes.
 ///
 /// It holds the target buffer, not the renderer, so the renderer may
 /// render again before it completes; that render is encoded after this
 /// one on the same queue, so it sees this one's pixels. The renderer
 /// keeps one target buffer per surface size, shared by
-/// [`MetalRenderer::render`] and [`MetalRenderer::render_in_place`].
+/// [`MetalRenderer::render()`] and [`MetalRenderer::render_in_place()`].
 ///
 /// [`Self::pixels`] copies the whole W × H surface after waiting for
 /// every render issued into the target buffer up to the read, so the
@@ -816,14 +821,14 @@ impl InPlace {
 /// stays on the CPU").
 ///
 /// Its pixels and raster values equal `cpu`'s. Validation, damage growth,
-/// the frame tables and allocation stay on the CPU. `rasterize` and
-/// `rasterize_all` queue fills; the next render rasterizes the queue in
+/// the frame tables and allocation stay on the CPU. `rasterize()` and
+/// `rasterize_all()` queue fills; the next render rasterizes the queue in
 /// its own command buffer, ahead of its passes (design/007, "The
 /// frame"), and reads nothing of it back: place reads the headers from
 /// the pool on the GPU, and the CPU builds the place items from the
-/// bounds it recorded when the fills were queued. `render` waits for its
+/// bounds it recorded when the fills were queued. `render()` waits for its
 /// command buffer and copies the damaged tiles back;
-/// [`Self::render_in_place`] does neither. A command
+/// [`Self::render_in_place()`] does neither. A command
 /// buffer that does not complete, or a kernel that sets the counts
 /// buffer's error word, is an internal error and panics, with the error's
 /// text in the message.
@@ -1004,18 +1009,18 @@ impl MetalRenderer {
         })
     }
 
-    /// Validates as [`Renderer::render`] does, without a target, and
+    /// Validates as [`Renderer::render()`] does, without a target, and
     /// validates `damage` as the frame's damage is validated (its count,
     /// then each rectangle's range, the error naming its index in
-    /// `damage`); then encodes and commits the same work as `render`
+    /// `damage`); then encodes and commits the same work as `render()`
     /// with `damage`, the damage rendered, in place of the frame's own
     /// into the renderer's target buffer, and returns without waiting and
     /// without copying pixels. The returned [`InPlace`] waits for the
-    /// render and reads the target buffer. A render issued before this
-    /// one completed is encoded after it on the same queue.
+    /// render and reads the target buffer. A render issued while this one
+    /// runs is encoded after it on the same queue.
     ///
-    /// What the CPU knows of a raster: from `rasterize` until a release
-    /// or a `raster_value` read, the bound recorded when its fill was
+    /// What the CPU knows of a raster: from `rasterize()` until a release
+    /// or a `raster_value()` read, the bound recorded when its fill was
     /// queued (from the fill's segments), which a render's flush does not
     /// change; once a release or a raster-value read waits for the flush,
     /// its exact extents, read from its header. A frame's place items,
@@ -1035,7 +1040,7 @@ impl MetalRenderer {
     ///
     /// # Errors
     ///
-    /// As [`Renderer::render`], except that there is no target to
+    /// As [`Renderer::render()`], except that there is no target to
     /// mismatch; and [`Error::TooManyDamageRects`] or
     /// [`Error::DamageOutOfRange`] for `damage` as for the frame's.
     ///
@@ -1668,7 +1673,7 @@ impl MetalRenderer {
             }
             return (0, None);
         }
-        // Validation has checked every id (`render_unchecked`'s caller
+        // Validation has checked every id (`render_unchecked()`'s caller
         // promises it); the assert keeps a released one from reaching the
         // GPU as a header slot.
         let rasters = &self.rasters;
@@ -2138,8 +2143,8 @@ impl Renderer for MetalRenderer {
 
     /// Validates the fill as `validate_prepared_fill` does, then, at
     /// [`Stages::All`], queues it and returns its id: its raster exists on
-    /// the GPU once the next flush (the next render, `raster_value` or
-    /// `release` of it, or [`MetalRenderer::flush`]) completes. Below
+    /// the GPU once the next flush (the next render, `raster_value()` or
+    /// `release()` of it, or [`MetalRenderer::flush()`]) completes. Below
     /// [`Stages::All`], rasterizes it on the model and writes it into the
     /// pool at once.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
@@ -2153,7 +2158,7 @@ impl Renderer for MetalRenderer {
 
     /// Validates every fill first, failing with the first invalid fill's
     /// error and queueing nothing, then does what one
-    /// [`Renderer::rasterize`] call per fill would, in slice order.
+    /// [`Renderer::rasterize()`] call per fill would, in slice order.
     fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
         for fill in fills {
             validate_prepared_fill(fill)?;
@@ -2205,22 +2210,16 @@ impl Renderer for MetalRenderer {
         Ok(value)
     }
 
-    /// Validates as `validate_render` does, then flushes the queue and
+    /// Validates as `validate_render()` does, then flushes the queue and
     /// runs place, sort, segment and composite at tile size `tile` (each
     /// on the model when it is not selected), rendering in bands when the
     /// candidates exceed one pass, waits once, and copies the target
     /// buffer's pixels of D_T into `target`.
     ///
-    /// What the CPU knows of a raster: from `rasterize` until a release
-    /// or a `raster_value` read, the bound recorded when its fill was
-    /// queued (from the fill's segments), which a render's flush does not
-    /// change; once a release or a raster-value read waits for the flush,
-    /// its exact extents, read from its header. A frame's place items,
-    /// candidates and key capacity come from those bounds, so nothing the
-    /// frame encodes waits for a value only the GPU knows, and the queued
-    /// fills' rasterizing and the frame's passes go into one command
-    /// buffer, committed once.
-    /// Below [`Stages::Place`] the flush has a command buffer of its own,
+    /// What the CPU knows of a raster, and why the queued fills'
+    /// rasterizing and the frame's passes go into one command buffer, is
+    /// as [`MetalRenderer::render_in_place()`] says. Below
+    /// [`Stages::Place`] the flush has a command buffer of its own,
     /// waited for before the model places.
     ///
     /// # Panics
@@ -2257,7 +2256,7 @@ pub mod testing {
 
     use super::MetalRenderer;
     use crate::kernels::{
-        CompositeBindings, KeyShifts, NO_STATS, PlaceBindings, Skip, candidates, composite_params,
+        CompositeBindings, KeyShifts, PlaceBindings, Skip, candidates, composite_params,
         place_params, place_scratch, segment_params, upload, values_of,
     };
     use crate::metal::{commit_and_wait, read_shared, read_shared_range};
@@ -2265,6 +2264,7 @@ pub mod testing {
     use crate::model::place::{Damage, FrameTables, Placed};
     use crate::model::pool::PoolView;
     use crate::model::rasterize::RasterBuffers;
+    use crate::msl::NO_STATS;
 
     use core::cell::RefCell;
 
@@ -2345,8 +2345,8 @@ pub mod testing {
     }
 
     /// What the last render did (design/007, "Rules every stage obeys"):
-    /// counted from the start of each `render`, `render_in_place` and
-    /// `render_unchecked` call to its end, the flush of the queue it
+    /// counted from the start of each `render()`, `render_in_place()` and
+    /// `render_unchecked()` call to its end, the flush of the queue it
     /// makes included. A token's own wait ([`super::InPlace::wait`]) is
     /// not counted.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2425,7 +2425,7 @@ pub mod testing {
             self.frame_log
         }
 
-        /// Renders as `render` does but without `validate_render`, for
+        /// Renders as `render()` does but without `validate_render()`, for
         /// frames built past validation (a chain of groups deeper than R7
         /// allows), and without panicking on the error word: returns the
         /// counts buffer's error word, non-zero when a kernel stopped on
@@ -2446,7 +2446,7 @@ pub mod testing {
         /// Sets (`on`) or clears the forced error word: while set, every
         /// pass of a render starts with its counts buffer's error word set,
         /// as a kernel sets it on an internal error, so that the paths
-        /// that read the word see it set: `render` panics, and so does an
+        /// that read the word see it set: `render()` panics, and so does an
         /// [`super::InPlace`]'s wait, or a later render that reclaims the
         /// in-place render's frame slot first.
         pub fn force_error_word(&mut self, on: bool) {
@@ -2850,9 +2850,9 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 }
 ";
 
-    /// What a [`Probe`] recorded of one render: one entry per `render`
-    /// or `render_unchecked` call that drew a damaged tile, whatever its
-    /// passes (bands). `render_in_place` records nothing.
+    /// What a [`Probe`] recorded of one render: one entry per `render()`
+    /// or `render_unchecked()` call that drew a damaged tile, whatever its
+    /// passes (bands). `render_in_place()` records nothing.
     #[derive(Clone, Debug, PartialEq)]
     pub struct RenderTimes {
         /// The render's command buffer's GPU time in seconds:
