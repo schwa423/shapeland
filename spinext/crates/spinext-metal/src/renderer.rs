@@ -35,15 +35,18 @@
 //! shared by every render and ordered by Metal's hazard tracking.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
+use objc2_metal::{
+    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLDevice, MTLResourceOptions,
+};
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
     COUNT_TOTAL, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
 };
+use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
     TileSize, validate_frame, validate_prepared_fill, validate_render,
@@ -58,7 +61,9 @@ use crate::kernels::{
     composite_params, given_words, place_params, record_bytes, scratch_bytes, segment_params,
     values_of,
 };
-use crate::metal::{Buffer, CommandBuffer, Device, is_finished, read_shared_range, wait};
+use crate::metal::{
+    Buffer, CommandBuffer, Device, is_finished, keep_flush, read_shared_range, wait,
+};
 use crate::model::band::Band;
 use crate::model::packed::{self, RasterBound};
 use crate::model::place::{self, Damage, FrameTables};
@@ -503,14 +508,26 @@ struct PassPlan {
     candidates: u64,
 }
 
+/// The renders issued into one target buffer and not seen finished when
+/// the last was issued, oldest first: what a read of the buffer waits
+/// for.
+type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
+
 /// A render committed by [`MetalRenderer::render_in_place`]: its pixels
 /// are in the renderer's target buffer once it completes.
 ///
 /// It holds the target buffer, not the renderer, so the renderer may
 /// render again before it completes; that render is encoded after this
-/// one on the same queue, so it sees this one's pixels. [`Self::pixels`]
-/// read after a later render was issued may include that render's
-/// pixels.
+/// one on the same queue, so it sees this one's pixels. The renderer
+/// keeps one target buffer per surface size, shared by
+/// [`MetalRenderer::render`] and [`MetalRenderer::render_in_place`].
+///
+/// [`Self::pixels`] copies the whole W × H surface after waiting for
+/// every render issued into the target buffer up to the read, so the
+/// pixels read after a later render was issued are that render's within
+/// its damaged tiles, never a mix of two renders. Outside the frame's
+/// damaged tiles they are what earlier renders of that size left,
+/// through either entry point.
 #[must_use = "a render in place is read through its token"]
 pub struct InPlace {
     /// `None` when there was nothing to render (a frame with no damaged
@@ -522,6 +539,9 @@ pub struct InPlace {
     /// completed too.
     earlier: Vec<Retained<CommandBuffer>>,
     target: Retained<Buffer>,
+    /// The renders issued into `target`, shared with the renderer, which
+    /// adds each later one.
+    writers: Writers,
     size: SurfaceSize,
     /// The passes' counts buffers, the slot's generation, and its value
     /// when the render was issued.
@@ -583,19 +603,29 @@ impl InPlace {
         }
     }
 
-    /// Waits for the render, then copies the target buffer: W × H `RGBA8`
-    /// pixels, row by row from the top, as [`Target::as_bytes`] lays them
-    /// out.
+    /// Waits for the render, and for every render issued up to this call
+    /// into the same target buffer, then copies the whole target buffer:
+    /// W × H `RGBA8` pixels, row by row from the top, as
+    /// [`Target::as_bytes`] lays them out.
     ///
     /// # Panics
     ///
-    /// As [`Self::wait`].
+    /// As [`Self::wait`], and if a later render's command buffer does not
+    /// complete.
     pub fn pixels(&self) -> Vec<u8> {
         self.wait();
+        let writers = self.writers.lock().expect("the writers' lock").clone();
+        for command_buffer in &writers {
+            if let Err(e) = wait(command_buffer) {
+                panic!("internal error: a render's command buffer did not complete: {e}");
+            }
+        }
         let len = 4 * self.size.width as usize * self.size.height as usize;
         // SAFETY: shared storage holding the surface's pixels, written by
-        // no pending GPU work of this render (waited for above); a later
-        // render may write it, as the type's documentation says.
+        // no pending GPU work: every render issued into it up to here has
+        // completed (waited for above), and none is issued during the
+        // copy: neither the token nor the renderer is `Send`, so the
+        // renderer lives on the thread running this call.
         unsafe { read_shared_range(&self.target, 0, len) }
     }
 }
@@ -693,9 +723,10 @@ pub struct MetalRenderer {
     staging: [Grown; 5],
     /// The chains' scratch buffers.
     pub(crate) chain: ChainScratch,
-    /// The target buffer and its surface, kept between renders of one
+    /// The target buffer, its surface, and the renders issued into it
+    /// that an [`InPlace`] read waits for, kept between renders of one
     /// surface size.
-    target: Option<(SurfaceSize, Retained<Buffer>)>,
+    target: Option<(SurfaceSize, Retained<Buffer>, Writers)>,
     /// What [`testing`] records of each pass; `None` records nothing.
     probe: Option<testing::Probe>,
 }
@@ -719,12 +750,15 @@ impl MetalRenderer {
         Self::with_stages(Stages::All)
     }
 
-    /// Validates as [`Renderer::render`] does, without a target, then
-    /// encodes and commits the same work as `render` with `damage` in
-    /// place of the frame's own into the renderer's target buffer, and
-    /// returns without waiting and without copying pixels. The returned [`InPlace`] waits for the render and reads
-    /// the target buffer. A render issued before this one completed is
-    /// encoded after it on the same queue.
+    /// Validates as [`Renderer::render`] does, without a target, and
+    /// validates `damage` as the frame's damage is validated (its count,
+    /// then each rectangle's range, the error naming its index in
+    /// `damage`); then encodes and commits the same work as `render`
+    /// with `damage`, the damage rendered, in place of the frame's own
+    /// into the renderer's target buffer, and returns without waiting and
+    /// without copying pixels. The returned [`InPlace`] waits for the
+    /// render and reads the target buffer. A render issued before this
+    /// one completed is encoded after it on the same queue.
     ///
     /// What the CPU knows of a raster: from `rasterize` until a release
     /// or a `raster_value` read, the bound recorded when its fill was
@@ -748,12 +782,15 @@ impl MetalRenderer {
     /// # Errors
     ///
     /// As [`Renderer::render`], except that there is no target to
-    /// mismatch.
+    /// mismatch; and [`Error::TooManyDamageRects`] or
+    /// [`Error::DamageOutOfRange`] for `damage` as for the frame's.
     ///
     /// # Panics
     ///
     /// On an internal error: a command buffer that does not complete, or
-    /// a set error word.
+    /// a set error word. The error word of a render whose token was
+    /// dropped unread is reported by a later render that reclaims its
+    /// slot.
     pub fn render_in_place(
         &mut self,
         frame: &Frame,
@@ -761,9 +798,19 @@ impl MetalRenderer {
         damage: &[Rect],
     ) -> Result<InPlace, Error> {
         validate_frame(frame, |id| self.rasters.contains_key(&id))?;
+        if damage.len() > MAX_DAMAGE_RECTS {
+            return Err(Error::TooManyDamageRects {
+                count: damage.len(),
+            });
+        }
+        for (index, rect) in damage.iter().enumerate() {
+            if !rect.in_range() {
+                return Err(Error::DamageOutOfRange { index, rect: *rect });
+            }
+        }
         let (error, issued) = self.render_stages(frame, tile, damage, None);
         assert_eq!(error, 0, "internal error: composite set the error word");
-        let target = self.target_buffer(frame.size);
+        let (target, writers) = self.target_buffer(frame.size);
         let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = self
             .slots
             .iter()
@@ -783,6 +830,7 @@ impl MetalRenderer {
                     command_buffer: Some(issued.command_buffer),
                     earlier,
                     target,
+                    writers,
                     size: frame.size,
                     error: Some((issued.counts, generation, at)),
                 }
@@ -791,6 +839,7 @@ impl MetalRenderer {
                 command_buffer: None,
                 earlier,
                 target,
+                writers,
                 size: frame.size,
                 error: None,
             },
@@ -1289,15 +1338,16 @@ impl MetalRenderer {
 
     /// The target buffer for a surface of `size`, made (zeroed) when the
     /// size changes.
-    fn target_buffer(&mut self, size: SurfaceSize) -> Retained<Buffer> {
+    fn target_buffer(&mut self, size: SurfaceSize) -> (Retained<Buffer>, Writers) {
         match &self.target {
-            Some((s, buffer)) if *s == size => buffer.clone(),
+            Some((s, buffer, writers)) if *s == size => (buffer.clone(), writers.clone()),
             _ => {
                 let pixels = size.width as usize * size.height as usize;
                 let mut buffer = Persistent::shared();
                 let buffer = buffer.zero(&self.kernels.device, &mut self.frame_log, 4 * pixels);
-                self.target = Some((size, buffer.clone()));
-                buffer
+                let writers = Writers::default();
+                self.target = Some((size, buffer.clone(), writers.clone()));
+                (buffer, writers)
             }
         }
     }
@@ -1333,9 +1383,17 @@ impl MetalRenderer {
             ..KeyLog::default()
         };
         self.skip_stats.clear();
-        // Flushes that finished need no wait; one still running is waited
-        // for only if this render flushes again (its staging buffers).
-        self.flush_cbs.retain(|c| !is_finished(c));
+        // Flushes that finished need no wait, though each one's status is
+        // still checked (one that ended in error panics); one still running
+        // is waited for only if this render flushes again (its staging
+        // buffers).
+        self.flush_cbs.retain(|c| {
+            let status = c.status();
+            let error = (status == MTLCommandBufferStatus::Error)
+                .then(|| c.error().map(|e| e.localizedDescription().to_string()))
+                .flatten();
+            keep_flush(status, error.as_deref())
+        });
         // With place on the GPU, the flush is encoded into the frame's
         // command buffer, ahead of its passes; below, the model reads the
         // pool from the CPU, so the flush runs (and is waited for) first.
@@ -1352,7 +1410,7 @@ impl MetalRenderer {
         }
         let size = frame.size;
         let damage = Damage::of(damage, tile, size);
-        let target_buffer = self.target_buffer(size);
+        let (target_buffer, writers) = self.target_buffer(size);
         if damage.tiles.is_empty() {
             if let Some(cb) = frame_cb.filter(|_| joined) {
                 // The flush alone.
@@ -1394,6 +1452,11 @@ impl MetalRenderer {
                 .collect(),
         };
         let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
+        {
+            let mut writers = writers.lock().expect("the writers' lock");
+            writers.retain(|c| !is_finished(c));
+            writers.push(issued.command_buffer.clone());
+        }
         if joined {
             // A raster read or release waits for the flush in it.
             self.flush_cbs.push(issued.command_buffer.clone());
@@ -2398,6 +2461,9 @@ pub mod testing {
 
         /// The sort stage alone on the GPU on bits `lo` (below 64) to 63.
         pub(crate) fn sort_alone(&mut self, keys: &[u64], lo: u32) -> Vec<u64> {
+            // `reserve` and `load` write `A`, which no render in flight may
+            // still be using.
+            self.wait_all();
             let k = &self.kernels;
             let s = self
                 .sort

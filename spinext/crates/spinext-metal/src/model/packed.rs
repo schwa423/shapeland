@@ -131,6 +131,12 @@ impl RasterBound {
 /// clip rectangle, the surface and D_T's box, as there; `prefix` the
 /// exclusive prefix of the rectangles' tile counts. Each rectangle holds
 /// design/006's for the same raster.
+///
+/// The prefix is summed in u64, as the whole damage's candidates may
+/// exceed u32 (a frame then drawn in bands, whose items are built
+/// again); an item's `prefix` is exact while it fits in u32 and
+/// `u32::MAX` past that. Every prefix of a pass whose candidates fit
+/// its capacity (at most `u32::MAX`) is exact.
 pub fn place_items_from_bounds(
     tables: &FrameTables,
     bounds: &[RasterBound],
@@ -149,7 +155,7 @@ pub fn place_items_from_bounds(
     }
     let t = i64::from(tile.pixels());
     let (w, h) = (i64::from(size.width), i64::from(size.height));
-    let mut prefix = 0u32;
+    let mut prefix = 0u64;
     items
         .into_iter()
         .map(|(who, header, k)| {
@@ -186,13 +192,13 @@ pub fn place_items_from_bounds(
                 who,
                 header,
                 k,
-                prefix,
+                prefix: u32::try_from(prefix).unwrap_or(u32::MAX),
                 tx0: rect[0],
                 ty0: rect[1],
                 tx1: rect[2],
                 ty1: rect[3],
             };
-            prefix += (rect[2] - rect[0]) * (rect[3] - rect[1]);
+            prefix += u64::from(rect[2] - rect[0]) * u64::from(rect[3] - rect[1]);
             item
         })
         .collect()

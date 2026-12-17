@@ -260,6 +260,24 @@ pub fn completion(status: MTLCommandBufferStatus, error: Option<&str>) -> Result
     }
 }
 
+/// Whether to keep waiting for a flush command buffer last seen with
+/// `status` (and with `error`'s text if it has one): true while it has not
+/// finished, false once it completed.
+///
+/// # Panics
+///
+/// If it ended in error: the pool it writes may be half written.
+pub fn keep_flush(status: MTLCommandBufferStatus, error: Option<&str>) -> bool {
+    match status {
+        MTLCommandBufferStatus::Completed => false,
+        MTLCommandBufferStatus::Error => {
+            let e = completion(status, error).expect_err("an error status");
+            panic!("internal error: rasterize's command buffer did not complete: {e}");
+        }
+        _ => true,
+    }
+}
+
 /// A copy of `len` bytes of a buffer of shared storage, from byte
 /// `offset`.
 ///
@@ -300,4 +318,38 @@ pub fn private_buffer(device: &Device, bytes: usize) -> Retained<Buffer> {
     device
         .newBufferWithLength_options(bytes.max(4), MTLResourceOptions::StorageModePrivate)
         .expect("a private buffer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flush that completed is dropped.
+    #[test]
+    fn keep_flush_drops_a_completed_flush() {
+        assert!(!keep_flush(MTLCommandBufferStatus::Completed, None));
+    }
+
+    /// A flush that ended in error panics with its error's text.
+    ///
+    /// Mutation checked: `keep_flush` returning false for `Error` fails
+    /// this test (no panic).
+    #[test]
+    #[should_panic(expected = "internal error: rasterize's command buffer did not complete: boom")]
+    fn keep_flush_panics_on_an_error() {
+        keep_flush(MTLCommandBufferStatus::Error, Some("boom"));
+    }
+
+    /// A flush that has not finished is kept.
+    #[test]
+    fn keep_flush_keeps_an_unfinished_flush() {
+        for status in [
+            MTLCommandBufferStatus::NotEnqueued,
+            MTLCommandBufferStatus::Enqueued,
+            MTLCommandBufferStatus::Committed,
+            MTLCommandBufferStatus::Scheduled,
+        ] {
+            assert!(keep_flush(status, None), "status {}", status.0);
+        }
+    }
 }

@@ -1007,7 +1007,10 @@ impl GpuPool {
                 )
                 .expect("a pool buffer");
             *created += 1;
-            let words = (sizes[i] * cap as usize / 4) as u32;
+            // Past 2^32 words the old buffer would be a 16 GiB entry
+            // buffer, out of reach in practice.
+            let words =
+                u32::try_from(sizes[i] * cap as usize / 4).expect("a pool copy within 2^32 words");
             let encoder = compute_encoder(command_buffer);
             run(
                 &encoder,

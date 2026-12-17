@@ -737,6 +737,43 @@ fn key_capacity_is_the_candidate_count() {
     assert_eq!(packed::key_capacity(u64::MAX, MAX_KEY_CAPACITY), None);
 }
 
+/// Place items for a whole-surface damage whose candidates exceed
+/// u32: 1025 instances of one 8192 × 8192 raster at T4 over an 8192 ×
+/// 8192 surface, 1025 · 2^22 candidates in all, build without
+/// overflowing the running prefix (in a debug build too), and each
+/// item's prefix is exact while it fits in u32.
+///
+/// Mutation checked: the running prefix back to `u32` with `+=` fails
+/// this test in a debug build (an add overflow panic).
+#[test]
+fn place_items_from_bounds_past_u32_candidates() {
+    let size = spinext_core::SurfaceSize::new(8192, 8192);
+    let mut frame = Frame::new(size, spinext_core::Color::TRANSPARENT);
+    let instance = spinext_core::Instance {
+        raster: RasterId(0),
+        dx: 0,
+        dy: 0,
+        color: spinext_core::Color::TRANSPARENT,
+        opacity: 255,
+        clip: Rect::of_surface(size),
+        group: 0,
+    };
+    frame.instances = vec![instance; 1025];
+    let tables = place::frame_tables(&frame, |_| 0);
+    let bounds = [RasterBound {
+        row0: 0,
+        column0: 0,
+        rows: 8192,
+        columns: 8192,
+        open: false,
+    }];
+    let damage = Damage::of(&frame.damage, TileSize::T4, size);
+    let items = packed::place_items_from_bounds(&tables, &bounds, &damage, TileSize::T4, size);
+    assert_eq!(items.len(), 1025);
+    assert_eq!(packed::candidates(&items), 1025 << 22);
+    assert_eq!(items[1023].prefix, 1023 << 22);
+}
+
 // ------------------------------------------------------------- bounds
 
 /// A fill's bound from its segments holds its raster's rows and entry
