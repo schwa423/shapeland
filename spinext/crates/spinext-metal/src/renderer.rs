@@ -601,9 +601,9 @@ impl InPlace {
 ///
 /// Its pixels and raster values equal `cpu`'s. Validation, damage growth,
 /// the frame tables and allocation stay on the CPU. `rasterize` and
-/// `rasterize_all` queue fills; the next render rasterizes the queue in a
-/// command buffer committed before its own (design/007, step p7, joins
-/// the two), and reads nothing of it back: place reads the headers from
+/// `rasterize_all` queue fills; the next render rasterizes the queue in
+/// its own command buffer, ahead of its passes (design/007, "The
+/// frame"), and reads nothing of it back: place reads the headers from
 /// the pool on the GPU, and the CPU builds the place items from the
 /// bounds it recorded when the fills were queued. `render` waits for its
 /// command buffer and copies the damaged tiles back;
@@ -700,10 +700,22 @@ impl MetalRenderer {
 
     /// Validates as [`Renderer::render`] does, without a target, then
     /// encodes and commits the same work as `render` with `damage` in
-    /// place of the frame's own into the renderer's target buffer, and returns without waiting and without copying
-    /// pixels. The returned [`InPlace`] waits for the render and reads
+    /// place of the frame's own into the renderer's target buffer, and
+    /// returns without waiting and without copying pixels. The returned [`InPlace`] waits for the render and reads
     /// the target buffer. A render issued before this one completed is
     /// encoded after it on the same queue.
+    ///
+    /// What the CPU knows of a raster: from `rasterize` until a release
+    /// or a `raster_value` read, the bound recorded when its fill was
+    /// queued (from the fill's segments), which a render's flush does not
+    /// change; once a release or a raster-value read waits for the flush,
+    /// its exact extents, read from its header. A frame's place items,
+    /// candidates and key capacity come from those bounds, so nothing the
+    /// frame encodes waits for a value only the GPU knows, and the queued
+    /// fills' rasterizing and the frame's passes go into one command
+    /// buffer, committed once.
+    /// A fill over the piece capacity is rasterized in command buffers of
+    /// its own, committed before the frame's.
     ///
     /// It waits inside only when it cannot avoid it: when both frame
     /// slots ([`SLOTS`]) hold renders still running (for the older), when
@@ -871,11 +883,17 @@ impl MetalRenderer {
 
     /// Rasterizes the queue (design/007, "Rasterize: deferred, batched,
     /// written into the pool"), and first compacts the pool if a release
-    /// asked for it; nothing when there is neither. Commits without
-    /// waiting: one command buffer for the compaction, the pool's growth
-    /// and every chain, and one per fill over the piece capacity (more if
-    /// its merged partial sums reach the merge's capacity). Records the
-    /// flush log and returns it.
+    /// asked for it; nothing when there is neither. Without `into`,
+    /// commits without waiting: one command buffer for the compaction, the
+    /// pool's growth and every chain, and one per fill over the piece
+    /// capacity (more if its merged partial sums reach the merge's
+    /// capacity). With `into`, a render's command buffer not yet
+    /// committed, the chains are encoded into it instead, and so are the
+    /// compaction and growth unless a fill is chunked: then they go into a
+    /// command buffer of their own committed before the chunked fills',
+    /// all of which are committed before the caller commits `into`.
+    /// Records the flush log (its command buffers being those it
+    /// committed itself) and returns it.
     ///
     /// The queue is cut, in order, into chains: a chain ends before the
     /// fill whose piece bound would take the chain's sum past the piece
@@ -887,7 +905,7 @@ impl MetalRenderer {
     ///
     /// At a selection without the sort on the GPU with fills queued, or
     /// if an earlier flush did not complete.
-    pub(crate) fn flush_queue(&mut self) -> Option<FlushLog> {
+    pub(crate) fn flush_queue(&mut self, into: Option<&CommandBuffer>) -> Option<FlushLog> {
         if self.queue.is_empty() && !self.pool.compact_pending {
             return None;
         }
@@ -929,11 +947,18 @@ impl MetalRenderer {
         }
 
         let mut created = 0u32;
-        let command_buffer = self.kernels.command_buffer();
+        // `own` holds what is not encoded into `into`: everything without
+        // it, else the compaction and growth when a chunked fill's
+        // command buffers run before `into`.
+        let own = self.kernels.command_buffer();
+        let pre: &CommandBuffer = match into {
+            Some(into) if chunked.is_empty() => into,
+            _ => &own,
+        };
+        let chain_cb: &CommandBuffer = into.unwrap_or(&own);
         let mut encoded = false;
         if self.pool.compact_pending {
-            self.pool
-                .encode_compact(&self.kernels, &command_buffer, &mut created);
+            self.pool.encode_compact(&self.kernels, pre, &mut created);
             encoded = true;
         }
         let chain_entries: Vec<u64> = chains
@@ -946,13 +971,9 @@ impl MetalRenderer {
             .collect();
         let row_words: u64 = self.queue.iter().map(|q| u64::from(q.rows) + 1).sum();
         let entries: u64 = chain_entries.iter().chain(&chunk_entries).sum();
-        encoded |= self.pool.encode_grow(
-            &self.kernels,
-            &command_buffer,
-            entries,
-            row_words,
-            &mut created,
-        );
+        encoded |= self
+            .pool
+            .encode_grow(&self.kernels, pre, entries, row_words, &mut created);
 
         // The chains' tables, each at an aligned offset.
         let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
@@ -1039,7 +1060,7 @@ impl MetalRenderer {
             };
             log.dispatches += encode_emit(
                 &self.kernels,
-                &command_buffer,
+                chain_cb,
                 &mut self.chain,
                 keys,
                 &input,
@@ -1048,7 +1069,7 @@ impl MetalRenderer {
             let reduced = encode_sort_reduce(
                 &self.kernels,
                 sorter(),
-                &command_buffer,
+                chain_cb,
                 &mut self.chain,
                 keys,
                 &input,
@@ -1074,14 +1095,19 @@ impl MetalRenderer {
         self.pool
             .flushed(&flushed, chain_entries.iter().sum(), chain_rows);
         let mut first = None;
-        if encoded || !chains.is_empty() {
+        if into.is_some() {
+            if encoded && !chunked.is_empty() {
+                // The compaction and growth go before the chunked fills.
+                first = Some(own);
+            }
+        } else if encoded || !chains.is_empty() {
             if chains.is_empty() && !chunked.is_empty() {
                 // The compaction and growth go before the chunked fills.
-                first = Some(command_buffer);
+                first = Some(own);
             } else {
-                command_buffer.commit();
+                own.commit();
                 log.command_buffers += 1;
-                self.flush_cbs.push(command_buffer);
+                self.flush_cbs.push(own);
             }
         }
         for (&n, &bound) in chunked.iter().zip(&chunk_entries) {
@@ -1231,15 +1257,30 @@ impl MetalRenderer {
         // Flushes that finished need no wait; one still running is waited
         // for only if this render flushes again (its staging buffers).
         self.flush_cbs.retain(|c| !is_finished(c));
-        if let Some(flush) = self.flush_queue() {
+        // With place on the GPU, the flush is encoded into the frame's
+        // command buffer, ahead of its passes; below, the model reads the
+        // pool from the CPU, so the flush runs (and is waited for) first.
+        let frame_cb = self.gpu_place().then(|| self.kernels.command_buffer());
+        let mut joined = false;
+        if !self.queue.is_empty() || self.pool.compact_pending {
+            self.frame_log.waits += self.wait_flushes();
+        }
+        if let Some(flush) = self.flush_queue(frame_cb.as_deref()) {
             self.frame_log.command_buffers += flush.command_buffers;
             self.frame_log.buffers_created += flush.buffers_created;
             self.frame_log.bytes_uploaded += self.flush_uploaded;
+            joined = frame_cb.is_some();
         }
         let size = frame.size;
         let damage = Damage::of(damage, tile, size);
         let target_buffer = self.target_buffer(size);
         if damage.tiles.is_empty() {
+            if let Some(cb) = frame_cb.filter(|_| joined) {
+                // The flush alone.
+                cb.commit();
+                self.frame_log.command_buffers += 1;
+                self.flush_cbs.push(cb);
+            }
             return (0, None);
         }
         let rasters = &self.rasters;
@@ -1273,7 +1314,11 @@ impl MetalRenderer {
                 })
                 .collect(),
         };
-        let issued = self.issue(&tables, &plans, tile, size, &target_buffer);
+        let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
+        if joined {
+            // A raster read or release waits for the flush in it.
+            self.flush_cbs.push(issued.command_buffer.clone());
+        }
         self.log.passes += plans.len() as u32;
         if plans.len() > 1 {
             self.log.banded_renders += 1;
@@ -1314,7 +1359,9 @@ impl MetalRenderer {
     /// else on the model), the sort on the pass key's sorted bits (on the
     /// GPU at [`Stages::Sort`] and later, else on the model), segment and
     /// composite into `target_buffer`. Every buffer is grown first to the
-    /// most candidates a pass has, which no pass's keys exceed.
+    /// most candidates a pass has, which no pass's keys exceed. The passes
+    /// are encoded into `command_buffer` when given (after what it already
+    /// holds: the frame's flush), else into a new one.
     fn issue(
         &mut self,
         tables: &FrameTables,
@@ -1322,6 +1369,7 @@ impl MetalRenderer {
         tile: TileSize,
         size: SurfaceSize,
         target_buffer: &Buffer,
+        command_buffer: Option<Retained<CommandBuffer>>,
     ) -> Issued {
         let gpu_place = self.gpu_place();
         if !gpu_place {
@@ -1380,7 +1428,7 @@ impl MetalRenderer {
         if marks.is_some() {
             log.compute_passes += testing::MARKS as u32;
         }
-        let mut command_buffer = k.command_buffer();
+        let mut command_buffer = command_buffer.unwrap_or_else(|| k.command_buffer());
         log.command_buffers += 1;
         let instances = slot.instances.write(device, log, &tables.instances);
         let groups = slot.groups.write(device, log, &tables.groups);
@@ -1669,7 +1717,7 @@ impl Renderer for MetalRenderer {
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(slot) {
-            self.flush_queue();
+            self.flush_queue(None);
         }
         self.sync_pool();
         self.rasters.remove(&raster);
@@ -1683,7 +1731,7 @@ impl Renderer for MetalRenderer {
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
         let slot = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(slot) {
-            self.flush_queue();
+            self.flush_queue(None);
         }
         self.sync_pool();
         let (h, starts, entries) = self.pool.raster(slot);
@@ -1698,10 +1746,22 @@ impl Renderer for MetalRenderer {
     }
 
     /// Validates as `validate_render` does, then flushes the queue and
-    /// runs place, sort, segment and composite at tile size `tile` (each on the model when
-    /// it is not selected), growing the key capacity or rendering in
-    /// bands when a pass overflows, waits, and copies the target buffer's
-    /// pixels of D_T into `target`.
+    /// runs place, sort, segment and composite at tile size `tile` (each
+    /// on the model when it is not selected), rendering in bands when the
+    /// candidates exceed one pass, waits once, and copies the target
+    /// buffer's pixels of D_T into `target`.
+    ///
+    /// What the CPU knows of a raster: from `rasterize` until a release
+    /// or a `raster_value` read, the bound recorded when its fill was
+    /// queued (from the fill's segments), which a render's flush does not
+    /// change; once a release or a raster-value read waits for the flush,
+    /// its exact extents, read from its header. A frame's place items,
+    /// candidates and key capacity come from those bounds, so nothing the
+    /// frame encodes waits for a value only the GPU knows, and the queued
+    /// fills' rasterizing and the frame's passes go into one command
+    /// buffer, committed once.
+    /// Below [`Stages::Place`] the flush has a command buffer of its own,
+    /// waited for before the model places.
     ///
     /// # Panics
     ///
@@ -1830,8 +1890,9 @@ pub mod testing {
 
     /// What the last render did (design/007, "Rules every stage obeys"):
     /// counted from the start of each `render`, `render_in_place` and
-    /// `render_unchecked` call to its end. A token's own wait
-    /// ([`super::InPlace::wait`]) is not counted.
+    /// `render_unchecked` call to its end, the flush of the queue it
+    /// makes included. A token's own wait ([`super::InPlace::wait`]) is
+    /// not counted.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct FrameLog {
         /// Metal buffers created: persistent buffers made or grown, the
@@ -1840,10 +1901,13 @@ pub mod testing {
         /// Bytes the CPU wrote into Metal buffers: frame tables,
         /// parameters, zeroed counts, raster pool uploads.
         pub bytes_uploaded: u64,
-        /// Command buffers committed.
+        /// Command buffers committed: the frame's, which holds its flush,
+        /// and those a chunked fill's rasterizing takes (or, below
+        /// [`Stages::Place`], the flush's own).
         pub command_buffers: u32,
-        /// Waits that blocked for a command buffer: the render's own, and
-        /// waits for an earlier render still running.
+        /// Waits that blocked for a command buffer: the render's own,
+        /// waits for an earlier render still running, and for an earlier
+        /// flush still running when the render flushes again.
         pub waits: u32,
         /// Compute passes (compute command encoders) encoded, the probe's
         /// markers included.

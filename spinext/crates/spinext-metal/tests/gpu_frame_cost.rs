@@ -19,6 +19,13 @@
 //!   scenes (plain and rounded) at each tile size, with each step's
 //!   partial damage, both waited for one at a time and issued three at a
 //!   time back to back.
+//! - A full redraw of the Glyph scene (every raster released,
+//!   `rasterize_all`, a whole-surface render) is one command buffer,
+//!   waited for once through `render` and not at all through
+//!   `render_in_place` (design/007, step p7), and its pixels equal
+//!   `cpu`'s: as it comes, with the batch cut into several chains, with
+//!   a pool growth, with a compaction; and so is each frame of
+//!   rasterize, render, rasterize more, render again.
 //!
 //! Mutations checked: a frame table written into a new buffer each
 //! render (`Persistent::write` dropping the buffer first) fails `steady`
@@ -27,6 +34,10 @@
 //! the renders issued before it fails `in_place/generated` back to back
 //! (GPU writes reach the CPU when their own command buffer completes);
 //! composite left out of the pass fails `in_place/generated` on pixels.
+//! The flush committed in a command buffer of its own fails
+//! `full_redraw` on command buffers (2); `render_in_place` waiting for
+//! its render fails it on waits; the frame's passes committed before the
+//! flush's chains fails it on pixels.
 //! Not caught: `free_slot` reusing a slot whose render still runs
 //! without waiting for it, since on these scenes the older render has
 //! finished by the time a third is encoded.
@@ -71,6 +82,13 @@ fn added_raster() {
     run_in_child("frame_cost/added_raster", COST_TIMEOUT);
 }
 
+/// A full redraw of the Glyph scene, through `render` and
+/// `render_in_place`, is one command buffer with its flush.
+#[test]
+fn full_redraw() {
+    run_in_child("frame_cost/full_redraw", COST_TIMEOUT);
+}
+
 /// `render_in_place` equals `render` and `cpu` on the generated
 /// sequences.
 #[test]
@@ -95,10 +113,13 @@ mod cases {
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+    use spinext_metal::model::batch::{FillSegments, batch_tables};
+    use spinext_metal::model::rasterize;
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::{CHAIN_COUNT_BYTES, FrameLog};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
+    use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
     use spinext_testkit::scene::FillId;
 
     use super::common::{
@@ -114,6 +135,7 @@ mod cases {
         match case {
             "frame_cost/steady" => steady(),
             "frame_cost/added_raster" => added_raster(),
+            "frame_cost/full_redraw" => full_redraw(),
             "in_place/generated" => in_place(&generated_cases()),
             "in_place/multiapp" => {
                 let mut cases = multiapp_cases(None);
@@ -284,6 +306,174 @@ mod cases {
                 released.bytes_uploaded, steady.bytes_uploaded,
                 "{what}: a render after a release: {released:?}"
             );
+        }
+    }
+
+    /// How a full-redraw frame is rendered.
+    #[derive(Clone, Copy, Debug)]
+    enum Mode {
+        /// `render`, waited for.
+        Render,
+        /// `render_in_place`, then the token's wait.
+        InPlace,
+    }
+
+    /// What is forced on a fresh renderer before the full redraws.
+    #[derive(Clone, Copy, Debug)]
+    enum Variant {
+        /// Nothing.
+        Plain,
+        /// A piece capacity that cuts the batch into at least 3 chains.
+        Cut,
+        /// A pool of 1 entry and 1 row word, so that the first frame grows
+        /// it.
+        Grown,
+    }
+
+    /// The piece bound of `fill` alone, as a flush computes it.
+    fn piece_bound(fill: &PreparedFill) -> u64 {
+        let segments = rasterize::segments_of(fill);
+        batch_tables(&[FillSegments {
+            segments: &segments,
+            rule: rasterize::rule_word(fill.rule),
+            header: 0,
+        }])
+        .pieces_bound
+    }
+
+    /// Renders `frame`, its damage the whole surface, on `r` by `mode`;
+    /// asserts one command buffer, one wait through `render` and none in
+    /// place, no command buffer of the flush's own, and pixels equal to
+    /// `want`'s.
+    fn redraw(what: &str, r: &mut MetalRenderer, frame: &Frame, mode: Mode, want: &Target) {
+        let size = frame.size;
+        let whole = vec![Rect::of_surface(size)];
+        let mut frame = frame.clone();
+        frame.damage.clone_from(&whole);
+        let (log, pixels) = match mode {
+            Mode::Render => {
+                let mut target = Target::new(size);
+                r.render(&frame, TileSize::ALL[2], &mut target)
+                    .expect("render");
+                (r.frame_log(), target.as_bytes().to_vec())
+            }
+            Mode::InPlace => {
+                let token = r
+                    .render_in_place(&frame, TileSize::ALL[2], &whole)
+                    .expect("render in place");
+                let log = r.frame_log();
+                (log, token.pixels())
+            }
+        };
+        let flush = r.flush_log();
+        println!("{what}: {log:?}; flush {flush:?}");
+        let waits = match mode {
+            Mode::Render => 1,
+            Mode::InPlace => 0,
+        };
+        assert_eq!(
+            (log.command_buffers, log.waits),
+            (1, waits),
+            "{what}: command buffers and waits: {log:?}; flush {flush:?}"
+        );
+        assert_eq!(
+            flush.command_buffers, 0,
+            "{what}: the flush's own: {flush:?}"
+        );
+        assert_pixels(what, "full redraw", &pixels, want);
+    }
+
+    /// The Glyph scene at 1280 × 800 and T16, on a fresh renderer per
+    /// variant and mode: a full redraw (`rasterize_all`, a whole-surface
+    /// render); then every raster released and a full redraw again,
+    /// which compacts the pool; then every other raster released and its
+    /// fill rasterized again, and the frame rendered. Each frame is one
+    /// command buffer, waited for once through `render` and not at all in
+    /// place, with `cpu`'s pixels; the flushes' chains, growth and
+    /// compaction are as the variant forces.
+    fn full_redraw() {
+        let sequence = MultiApp::new(Config {
+            granularity: Granularity::Glyph,
+            ..Config::default()
+        })
+        .expect("synthetic glyphs need no font")
+        .record(&[])
+        .sequence;
+        let fills = prepared(&sequence);
+        let size = sequence.initial.frame.size;
+        assert_eq!(
+            (size.width, size.height),
+            (1280, 800),
+            "the Glyph scene's size"
+        );
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = rasterize_all(&mut cpu, &fills);
+        let mut cpu_frame = sequence
+            .initial
+            .to_frame(&cpu_ids)
+            .expect("every fill held");
+        cpu_frame.damage = vec![Rect::of_surface(size)];
+        let mut want = Target::new(size);
+        cpu.render(&cpu_frame, TileSize::ALL[2], &mut want)
+            .expect("cpu render");
+
+        let bounds: Vec<u64> = fills.values().map(piece_bound).collect();
+        let total: u64 = bounds.iter().sum();
+        let cut = (total / 5)
+            .max(bounds.iter().copied().max().unwrap_or(1))
+            .max(1);
+        for variant in [Variant::Plain, Variant::Cut, Variant::Grown] {
+            for mode in [Mode::Render, Mode::InPlace] {
+                let what = format!("Glyph, {variant:?}, {mode:?}");
+                let mut r = MetalRenderer::new().expect("a Metal device");
+                match variant {
+                    Variant::Plain => {}
+                    Variant::Cut => r.force_piece_capacity(cut as u32),
+                    Variant::Grown => r.force_pool_capacity(1, 1),
+                }
+                let to_frame = |ids: &BTreeMap<FillId, RasterId>| {
+                    sequence.initial.to_frame(ids).expect("every fill held")
+                };
+
+                let mut ids = rasterize_all(&mut r, &fills);
+                let first = format!("{what}, first full redraw");
+                redraw(&first, &mut r, &to_frame(&ids), mode, &want);
+                let flush = r.flush_log();
+                assert_eq!(flush.chunked_fills, 0, "{first}: {flush:?}");
+                match variant {
+                    Variant::Cut => assert!(flush.chains >= 3, "{first}: {flush:?}"),
+                    _ => assert_eq!(flush.chains, 1, "{first}: {flush:?}"),
+                }
+                if matches!(variant, Variant::Grown) {
+                    assert!(r.pool_log().grows > 0, "{first}: {:?}", r.pool_log());
+                }
+
+                for id in ids.values() {
+                    r.release(*id).expect("release");
+                }
+                let compactions = r.pool_log().compactions;
+                ids = rasterize_all(&mut r, &fills);
+                let again = format!("{what}, full redraw after releasing all");
+                redraw(&again, &mut r, &to_frame(&ids), mode, &want);
+                assert_eq!(
+                    r.pool_log().compactions,
+                    compactions + 1,
+                    "{again}: {:?}",
+                    r.pool_log()
+                );
+
+                let half: BTreeMap<FillId, PreparedFill> = fills
+                    .iter()
+                    .step_by(2)
+                    .map(|(&id, f)| (id, f.clone()))
+                    .collect();
+                for id in half.keys() {
+                    r.release(ids[id]).expect("release");
+                }
+                ids.extend(rasterize_all(&mut r, &half));
+                let more = format!("{what}, {} fills rasterized again", half.len());
+                redraw(&more, &mut r, &to_frame(&ids), mode, &want);
+            }
         }
     }
 

@@ -12,7 +12,8 @@
 //! capacity (`force_piece_capacity` forces it, as for design/006's
 //! chunks); a fill whose own bound exceeds the capacity is taken out of
 //! the chains and rasterized in chunks, in a command buffer of its own.
-//! Every chain of a flush is encoded in one command buffer.
+//! Every chain of a flush is encoded in one command buffer: the render's
+//! own for a render's flush (place on the GPU), else the flush's.
 //!
 //! A fresh renderer gives its rasters header slots 0, 1, 2 and so on in
 //! the order they are queued, and reuses a released slot (the last
@@ -46,7 +47,9 @@ pub struct FlushLog {
     /// Fills over the piece capacity, each rasterized in chunks in a
     /// command buffer of its own.
     pub chunked_fills: u32,
-    /// Command buffers committed.
+    /// Command buffers the flush committed itself: 0 for a render's
+    /// flush whose chains (and compaction and growth) went into the
+    /// render's command buffer, plus those of each chunked fill.
     pub command_buffers: u32,
     /// Dispatches of the chains, the sorts' own dispatches and the
     /// chunked fills' excluded: a constant of the code path per chain.
@@ -92,7 +95,7 @@ impl MetalRenderer {
     ///
     /// As a render does, on an internal error.
     pub fn flush(&mut self) {
-        self.flush_log = self.flush_queue().unwrap_or_default();
+        self.flush_log = self.flush_queue(None).unwrap_or_default();
         self.sync_pool();
     }
 
