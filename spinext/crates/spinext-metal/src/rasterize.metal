@@ -345,7 +345,7 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     // Major lines: q + rhu(r + s dv (U' - U), d). Minor lines, with the
     // sign of dv moved to the numerator: U + rhu(sv (du (V' - q) - s r), |dv|).
     AnchoredCuts major_cuts = {st.q, r, s_u * int(dv), int(st.u), int(abs(du))};
-    AnchoredCuts minor_cuts = {st.u, s_v * s_u * r, s_v * int(du), int(st.q), int(abs(dv))};
+    AnchoredCuts minor_cuts = {st.u, -s_v * s_u * r, s_v * int(du), int(st.q), int(abs(dv))};
     AnchoredCuts row_cuts = major_y ? major_cuts : minor_cuts;
     AnchoredCuts col_cuts = major_y ? minor_cuts : major_cuts;
     uint n = 0u;
