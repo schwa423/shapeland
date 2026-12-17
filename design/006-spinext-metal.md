@@ -517,8 +517,8 @@ and 0.248 at 2^16, the same within noise.
 passes on pieces); keys shaped like S4's (clustered tiles, increasing
 instance index); and a sort sharing a command buffer with other
 kernels. The timing step times the chosen path, look-back at 2048 and
-blocks of 256 at the counts the scenes produce, so Q5 can be revisited
-with data.
+blocks of 256 at the counts the scenes produce, on this design's
+unpacked keys (report item 4); Q5 says what data revisits the path.
 
 **The count.** Place's scan writes the total to word 0 of the count
 buffer; `sort_indirect` reads it there with the capacity as its
@@ -587,8 +587,12 @@ tests, with call sites updated, are their check.
 - `spinext-metal` (new): `model` (every host), `msl` (generated
   header), the kernels and `MetalRenderer` (macOS), `testing`,
   `examples/timing.rs`.
-- `spinext-testkit`: no change. `metal` is tested through the same
-  checks as `simd`, from its own tests.
+- `spinext-testkit`: no change for `metal`, which is tested through
+  the same checks as `simd`, from its own tests. Under D-22 the
+  corpus loader maps clip paths on every file, which adds corpus
+  entries to its manifest and goldens and exceptions to
+  `corpus-exceptions.txt`; check 12 runs that corpus on `metal` as on
+  the other renderers.
 
 ## Steps
 
@@ -634,10 +638,20 @@ sort's runs drifted without one), load recorded:
 3. Place and sort as a share of a damage-sized frame, against that
    report's threshold of about a fifth for reconsidering option (e).
 4. The sort at the counts the scenes produce, for the chosen path,
-   look-back at 2048 and blocks of 256 (Q5).
+   look-back at 2048 and blocks of 256, on this design's unpacked
+   keys and pieces (6 and 5 passes). Under design/007 the frame sorts
+   packed keys and pieces in fewer passes (`KeyLog` records the
+   frame's sorted bits and sort passes), so this item compares the
+   three configurations and does not time the frame's sort; Q5 is
+   revisited from a timing on the packed keys (Q5 below).
 5. Clip keys' share of keys and of place and sort time
    (design/005: corner pieces are reconsidered above a few percent).
-6. Rasterize per fill, and batched if Q7 is taken.
+6. Rasterize: every fill of a scene by one `rasterize()` call per
+   fill and by one `rasterize_all()` call (Q7), each followed by the
+   flush that rasterizes the queue. Under design/007 the call only
+   validates and queues the fill, and the queue is rasterized as one
+   batch by the next frame or flush, so for `metal` both rows time
+   the queueing and that flush together.
 7. Key counts beside `cpu`'s counters for the same frames, including
    `keys_skipped`.
 8. How many keys of D_T lie beneath an instance key that is opaque
@@ -704,7 +718,11 @@ at every stage selection a step has reached:
   unstable piece order, a wrong carry, a clip key after its group's
   instances, a dropped last band) must each fail the stage check that
   names their fault, as `spinext-sort/tests/faulty.rs` does for the
-  sort.
+  sort. These run on the model, with no GPU
+  (`spinext-metal/tests/stage_checks.rs`); the dropped band is the
+  model's banded render of each banded play with its last band's pass
+  left out, which must fail the comparison of the target at a pixel
+  of that band.
 - **Capacity**: a forced capacity of a few keys makes every scene grow
   and band, and must change no byte.
 - **Repeated runs**: 200 runs of `SEQUENCE_SEEDS`' sequences
@@ -860,7 +878,11 @@ Each changes what is built. Josh approved the pick in each
    blocks of 1024. (b) Look-back, blocks of 2048. (c) Choose after the
    timing step measures both at S4's counts, building (a) first.
    Pick (a), with the timing step reporting (b) beside it.
-   Revisit: after the timing step, from its item 4. Look-back is also
+   Revisit: when the three paths are timed on the packed keys and
+   pieces `metal` sorts under design/007, at the `lo` each frame
+   uses; the timing step's item 4 times them on this design's
+   unpacked layout only and does not decide it
+   (`spinext/reports/s4.md`, follow-up F2). Look-back is also
    where the leads in `research/radix-sort-comparison.md` apply
    (staging keys in halves, a lighter walk), so a faster look-back
    would reopen this.

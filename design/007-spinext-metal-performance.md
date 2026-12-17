@@ -187,7 +187,7 @@ when the token completes.
 **Conclusion: all fills queued for a frame are rasterized by one
 chain of about 20 dispatches plus one sort, with the fill's index
 leading the piece key; the rasters land in the pool at positions the
-GPU computes; the CPU reads nothing back.**
+GPU computes; neither the flush nor the frame reads anything back.**
 
 *Deferred.* `rasterize(fill)` and `rasterize_all(fills)` validate as
 now (errors are decided on the CPU, before anything is encoded),
@@ -197,6 +197,23 @@ to persistent staging buffers, record a CPU bound for the fill
 fill's raster exists on the GPU after the next frame's command buffer
 completes. `raster_value()` and `release()` of a queued fill first
 flush the queue in a command buffer of its own; only tests do that.
+
+*Waits outside a frame.* `raster_value()` and `release()` of any
+raster wait for every flush still outstanding, a frame that carried
+one included, and then read back the headers and entry counts those
+flushes wrote and the pool's state (`GpuPool::learn`):
+`raster_value()` to read the raster, `release()` so that the
+released raster's size counts toward compaction (Q4). A render with
+queued fills waits likewise for an earlier flush still outstanding
+before it rewrites the staging buffers, of which there is one set.
+So a caller that releases a raster or queues a fill every frame
+blocks the CPU on the previous frame's GPU work at that call; this
+design builds those waits. D-37 item 1 decides that `release()` and
+a render with queued fills must not block (staging double-buffered,
+a release recorded and folded in when the raster's size is next
+learned, a queued fill released by dropping it from the queue); that
+is built in the design that follows S4, from a measurement of what
+the wait costs.
 
 *The piece key* is packed per batch, left-aligned, so that the sort's
 passes cover only bits that vary:
@@ -227,7 +244,7 @@ are appended to in place: reduce writes the batch's entries at the
 pool's end, read from a small state buffer the kernels update, and
 writes each raster's header (bases, sizes, bounds, `open`) at the
 slot the CPU assigned its id. The CPU keeps an upper bound of the
-pool's end (exact after any completed wait) and grows the pool by
+pool's end (exact after each read-back, above) and grows the pool by
 doubling, with a GPU copy, before encoding a batch whose bound might
 not fit. Released rasters leave holes; the pool is compacted by one
 copy kernel when the holes exceed the live size (Q4).
@@ -277,12 +294,18 @@ counts. Place, segment and composite take the shifts as parameters.
 its raster covers the whole tile (every row's carry is full cover
 under the fill rule and no entry lies in the tile), its colour and
 opacity are opaque, it has no clip rectangle cutting the tile, and it
-is at the root level. Segment, which already runs one thread per
-tile, moves the tile's range start up to its last solid key.
-Composite is unchanged and starts from that key. R41 allows exactly
-this, so the bytes are `cpu`'s. The model counts what is skipped; the
-audit's trial found 45 to 72% of keys beneath such a key on the
-multi-app scenes.
+composites onto the root level: every group of its chain has opacity
+255 and either no clip or a clip raster that covers the tile in the
+same sense. Such a group has f_g = 255 throughout the tile and is
+passed through (R48, R40). Segment, which already runs one thread per
+tile, moves the tile's range start up to its last solid key, or back
+from there to the clip key of the outermost clipped group on that
+key's chain, since composite needs that group's clip key; the mark
+carries that group's first instance, at which its clip key sorts.
+Composite is unchanged and starts from the moved start. R41 allows
+exactly this, so the bytes are `cpu`'s. The model counts what is
+skipped; the audit's trial found 45 to 72% of keys beneath such a key
+on the multi-app scenes.
 
 **Composite** keeps design/006's kernel. Its time is work, 1.34 ms
 for the whole surface in the audit's run before the skip; it is
@@ -313,21 +336,31 @@ the call to GPU completion, with no copy back to the CPU for either.
 
 ### The model and the layouts
 
-The staged model changes with the stages: the batch's piece keys and
-their order, the pool written in place, the packed keys, the solid
-mark and the moved range starts. `spinext-core::layout` gains the
-packed forms as parameterized layouts (field widths as data) and the
-batch tables. Each changed Metal stage is compared with the changed
-model byte for byte, as in design/006; the model is compared with
-`cpu` on pixels and on key counts (`keys_skipped` now has a GPU
-counterpart).
+`ModelRenderer` stays design/006's: the whole-renderer reference in
+that design's form (unpacked keys, no opaque skip, bands chosen from
+per-row key counts), compared with `cpu` by its own tests. The changed
+stages are modelled beside it as stage functions (`model::batch`,
+`model::packed`, `model::solid`): the batch's piece keys and their
+order, the pool written in place, the packed keys, capacity and bands
+from candidates, the solid mark and the moved range starts.
+`spinext-core::layout` gains the packed forms as parameterized layouts
+(field widths as data) and the batch tables. Each changed Metal stage
+is compared with those functions byte for byte, as in design/006;
+`metal`'s per-frame pipeline is checked stage by stage, not against
+`ModelRenderer` as a whole. The stage functions are compared with
+design/006's stages on the same frames and with `cpu` on pixels and
+raster values; the keys the skip leaves out are counted by the model
+and on the GPU (`keys_skipped`).
 
 ### Crates touched
 
 - `spinext-core`: `layout` (packed keys, batch tables). The
   `Renderer` trait is unchanged.
-- `spinext-metal`: `model`, the rasterize, place and segment kernels,
-  `renderer.rs`, `raster.rs`, `pool`, the timing example.
+- `spinext-metal`: `model` (the stage functions beside
+  `ModelRenderer`), the rasterize, place and segment kernels,
+  `renderer.rs`, `raster.rs`, `batch.rs` (the pool on the GPU), the
+  timing examples (`reference_timing.rs`, `stage_timing.rs`,
+  `paced_cpu.rs`).
 - `spinext-sort`: none planned. If `lo` alone cannot express a sort
   (Q3), one interface addition.
 - The root workspace's `vello_hybrid` is used by the timing example
@@ -349,9 +382,18 @@ agent.
 | p6 | the opaque skip | pixels equal `cpu`'s; skipped keys equal the model's count |
 | p7 | one command buffer per frame (batch and render together) | pixels; one command buffer and one wait per frame (counted) |
 | p8 | timing against the goals; profile of composite | goals 1 and 2 met, or the gap reported with its cause |
+| p9 | no piece walk on the CPU when a fill is queued (the test log's largest walk computed only when a hook asks); `render()`'s copy back in contiguous spans (per pixel row, one copy per run of adjacent damaged tiles; consecutive full-width tile rows as one range) | all checks, no existing test edited; copy-back cases for every way a full-width range ends, each shown failing a mutation (p9b) |
+| p10 | diagnosis of a paced full redraw's CPU time by part (`examples/paced_cpu.rs`, two test hooks); no change to the renderer's path | the parts measured at both cadences, data and report section committed |
+| p11 | the timing program's full redraw with flattening (`prepare`) inside the timed region, as Terms defines it (`full-new`); full run; report restated | the program's pixel checks, one mutation of the new check shown to stop the timing; goal 1 judged on that frame |
+| p12 | a queued fill's box, piece bound, `RasterBound` and item table from two walks of its segments (the box and piece bound; then `open` and the items, which need the box), with no allocation per fill | every value equal to the reference functions' on fixed and 2,000 seeded random segment lists, a mutation for each; all checks |
+| p13 | final timing run, after p12 and design/008's e4; report restated | every goal of designs 007 and 008 stated met or missed per scene at both cadences |
 
-After p8: the S4 panel review and report that design/006 planned,
-covering both designs.
+p9 to p11 followed p8 without Josh's being asked under Q7, and D-37
+item 5 accepts them. p12 and design/008's e4 (the emit without a
+64-bit division per piece) are what D-31 asked for; its "one bounds
+walk" is the two walks of p12, since `open` needs the box. After
+p13: the S4 panel review and report that design/006 planned, covering
+both designs.
 
 ## Portability notes
 
@@ -375,7 +417,8 @@ in-place render is the first half of OQ-24.
   growth and compaction; packed keys at every field width boundary;
   the solid mark's every condition (a tile one pixel short of
   covered, a translucent colour, a clip cutting the tile, a key
-  inside a group); counts of command buffers, passes and buffer
+  inside a group of opacity below 255 or whose clip cuts the tile);
+  counts of command buffers, passes and buffer
   allocations per frame, read from the renderer's log and asserted.
 - GPU tests follow D-21 as before.
 
