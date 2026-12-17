@@ -300,7 +300,21 @@ section.
   retaining the segments on the GPU (valid up to the scale they were
   flattened for), and sending curves to the GPU and flattening there
   each frame (no range limit, one more GPU stage, as Vello does), is
-  left for then (Josh, 2026-12-16). Status: **Open** — after
+  left for then (Josh, 2026-12-16). Proposed by Josh (2026-12-16),
+  for the flattening design to settle: relax the SPEC's flattening
+  from bit for bit (R19, R47 item 1) to a precision bound, so that a
+  renderer may flatten its own way (SIMD, 32-bit floats on the GPU),
+  and keep everything from flattened input on bit for bit, tested by
+  loading already-flattened paths. That entry exists: every renderer
+  takes a `PreparedFill` (segments on the 1/32 pixel grid and a
+  rule), and R47 items 2 to 11 are stated from it. To settle there:
+  what the relaxed rule still pins (the same path and transform give
+  the same segments within one renderer, which R46's "retained or
+  rebuilt" needs; curve end points exact, so subpaths close and
+  neighbours join; the distance bound; where R21's segment limit is
+  detected), and the test of a renderer's own flattener (its
+  segments read back, checked against the bound, then fed to `cpu`
+  for byte-identical frames). Status: **Open** — after
   design/007's steps.
 
 ## Future directions
