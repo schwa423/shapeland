@@ -28,6 +28,9 @@ pub use crate::kernels::Kernels;
 pub use crate::raster::PARALLEL_SEGMENTS;
 use crate::raster::Raster;
 
+/// A callback run in each worker thread as it starts, given its index.
+type ThreadStart = Box<dyn Fn(usize) + Send + Sync + 'static>;
+
 /// The `simd` renderer: rasterizes prepared fills, retains their rasters
 /// and composites frames, with its work spread over a fixed number of
 /// worker threads. Raster ids are never reused within one renderer.
@@ -86,12 +89,56 @@ impl SimdRenderer {
             n >= 1,
             "SimdRenderer::with_threads_and_kernels: n must be at least 1, got {n}"
         );
+        Self::build(n, kernels, None)
+    }
+
+    /// A renderer as [`SimdRenderer::with_threads`] makes it, with
+    /// exactly `n` worker threads, that runs `start` once in each worker
+    /// thread of its pool as the thread starts, before the thread runs
+    /// any of the renderer's work, with the worker's index (0 to n - 1).
+    /// The call may come after this returns. `start` is never run on the
+    /// calling thread, so with `n` = 1, where all work runs on the
+    /// calling thread, it is never run at all. It is for an embedder (or
+    /// a timing harness) to set each worker's thread profile, such as its
+    /// quality of service; the renderer sets none itself.
+    ///
+    /// ```
+    /// use std::sync::atomic::{AtomicUsize, Ordering};
+    /// use std::sync::Arc;
+    ///
+    /// let started = Arc::new(AtomicUsize::new(0));
+    /// let counter = started.clone();
+    /// let r = spinext_simd::SimdRenderer::with_thread_start(2, move |_worker| {
+    ///     counter.fetch_add(1, Ordering::Relaxed);
+    /// });
+    /// assert_eq!(r.threads(), 2);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If `n` is 0, or if the operating system cannot start the threads.
+    pub fn with_thread_start(n: usize, start: impl Fn(usize) + Send + Sync + 'static) -> Self {
+        assert!(
+            n >= 1,
+            "SimdRenderer::with_thread_start: n must be at least 1, got {n}"
+        );
+        Self::build(n, Kernels::default(), Some(Box::new(start)))
+    }
+
+    /// A renderer with `n` (at least 1) worker threads running `kernels`,
+    /// each worker running `start` as it starts.
+    fn build(n: usize, kernels: Kernels, start: Option<ThreadStart>) -> Self {
         let pool = (n > 1).then(|| {
-            rayon::ThreadPoolBuilder::new()
+            let builder = rayon::ThreadPoolBuilder::new()
                 .num_threads(n)
-                .thread_name(|k| format!("spinext-simd-{k}"))
+                .thread_name(|k| format!("spinext-simd-{k}"));
+            let builder = match start {
+                Some(start) => builder.start_handler(start),
+                None => builder,
+            };
+            builder
                 .build()
-                .expect("SimdRenderer::with_threads_and_kernels: starting the worker threads")
+                .expect("SimdRenderer: starting the worker threads")
         });
         Self {
             threads: n,

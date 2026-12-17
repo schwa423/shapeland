@@ -426,12 +426,14 @@ impl FrameSlot {
 
     /// Waits for the frame slot's last render if it has not finished
     /// (counted in `log`), and frees the frame slot for the CPU to write.
+    /// With `probe`, completes its entry of that render if the render was
+    /// in place and the entry is still open ([`testing::Probe`]).
     ///
     /// # Panics
     ///
     /// If that render's command buffer did not complete, or it was
     /// rendered in place and set its error word.
-    fn reclaim(&mut self, log: &mut FrameLog) {
+    fn reclaim(&mut self, log: &mut FrameLog, probe: Option<&testing::Probe>) {
         let Some(command_buffer) = self.pending.take() else {
             return;
         };
@@ -440,6 +442,9 @@ impl FrameSlot {
         }
         if let Err(e) = wait(&command_buffer) {
             panic!("internal error: the render's command buffer did not complete: {e}");
+        }
+        if let Some(probe) = probe {
+            probe.complete(&command_buffer);
         }
         if self.unread {
             for counts in self.counts() {
@@ -814,12 +819,16 @@ impl InPlace {
 }
 
 /// Reclaims every frame slot, oldest render first, the waits counted in
-/// `log`.
-fn reclaim_all(frame_slots: &mut [FrameSlot; SLOTS], log: &mut FrameLog) {
+/// `log`, completing `probe`'s open entries ([`FrameSlot::reclaim`]).
+fn reclaim_all(
+    frame_slots: &mut [FrameSlot; SLOTS],
+    log: &mut FrameLog,
+    probe: Option<&testing::Probe>,
+) {
     let mut order: Vec<usize> = (0..SLOTS).collect();
     order.sort_by_key(|&i| frame_slots[i].issued);
     for i in order {
-        frame_slots[i].reclaim(log);
+        frame_slots[i].reclaim(log, probe);
     }
 }
 
@@ -1102,6 +1111,9 @@ impl MetalRenderer {
             let earlier = earlier.into_iter().map(|(_, c)| c).collect();
             Ok(match issued {
                 Some(issued) => {
+                    if let Some(probe) = &r.probe {
+                        probe.open(&issued.command_buffer, issued.frame_slot, &issued.counts);
+                    }
                     let frame_slot = &mut r.frame_slots[issued.frame_slot];
                     frame_slot.unread = true;
                     let generation = frame_slot.generation.clone();
@@ -1596,13 +1608,17 @@ impl MetalRenderer {
     /// Waits for every render still running (counted in the frame log)
     /// and frees every frame slot.
     pub(crate) fn wait_all(&mut self) {
-        reclaim_all(&mut self.frame_slots, &mut self.frame_log);
+        reclaim_all(
+            &mut self.frame_slots,
+            &mut self.frame_log,
+            self.probe.as_ref(),
+        );
     }
 
     /// As [`Self::wait_all`], the waits counted in `log` instead of the
     /// frame log.
     pub(crate) fn wait_all_into(&mut self, log: &mut FrameLog) {
-        reclaim_all(&mut self.frame_slots, log);
+        reclaim_all(&mut self.frame_slots, log, self.probe.as_ref());
     }
 
     /// A frame slot free for the CPU to write: the first whose last
@@ -1615,7 +1631,7 @@ impl MetalRenderer {
                     .min_by_key(|&i| self.frame_slots[i].issued)
                     .expect("at least one frame slot")
             });
-        self.frame_slots[i].reclaim(&mut self.frame_log);
+        self.frame_slots[i].reclaim(&mut self.frame_log, self.probe.as_ref());
         i
     }
 
@@ -1798,14 +1814,7 @@ impl MetalRenderer {
         self.wait_all();
         let error = issued.counts.iter().fold(0, |e, c| e | error_word(c));
         if let Some(probe) = &self.probe {
-            let keys = issued
-                .counts
-                .iter()
-                // SAFETY: shared storage, and its command buffer has
-                // completed.
-                .map(|c| values_of::<u32>(&unsafe { read_shared_range(c, 0, 4) })[0])
-                .sum();
-            probe.record(&issued.command_buffer, keys);
+            probe.record(&issued.command_buffer, issued.frame_slot, &issued.counts);
         }
         copy_damaged(&target_buffer, &plans_damage(&plans), tile, size, target);
         (error, None)
@@ -1880,7 +1889,7 @@ impl MetalRenderer {
         let marks = probe.as_ref().filter(|p| p.samples_stages());
         let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
             if let Some(p) = marks {
-                p.mark(command_buffer, i, buffers);
+                p.mark(command_buffer, index, i, buffers);
             }
         };
         if marks.is_some() {
@@ -2358,7 +2367,7 @@ pub mod testing {
     use objc2::runtime::ProtocolObject;
     use objc2_foundation::NSRange;
     use objc2_metal::{
-        MTLCommandBuffer, MTLCommandEncoder, MTLCommonCounterSetTimestamp,
+        MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommonCounterSetTimestamp,
         MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterErrorValue,
         MTLCounterSampleBuffer, MTLCounterSampleBufferDescriptor, MTLCounterSamplingPoint,
         MTLCounterSet, MTLDevice, MTLSize, MTLStorageMode,
@@ -2465,7 +2474,10 @@ pub mod testing {
         /// of each reclaimed frame slot whose last render was in place;
         /// below [`Stages::Place`], the pool's headers, row words and
         /// state, which the model reads; the counts word a chunked fill
-        /// waits for; and the probe's key counts and samples. A steady
+        /// waits for; and the probe's key counts and samples, of the
+        /// render's own passes (`render()`, `render_unchecked()`) and of
+        /// an in-place render whose frame slot the call reclaims while
+        /// its entry is open ([`Probe`]). A steady
         /// `render_in_place()` reads only the error words of the frame
         /// slot it reuses when an in-place render last used it and has
         /// not been reclaimed: 4 bytes for that render's one pass, else 0.
@@ -2691,10 +2703,34 @@ pub mod testing {
         /// Stops recording; drops the record.
         fn clear_probe(&mut self);
 
-        /// The renders recorded since the probe was set or this was last
-        /// called, oldest first, one entry per render ([`RenderTimes`]);
-        /// empty without a probe.
+        /// The renders recorded since the probe was set and not yet
+        /// returned, oldest first (in the order they were issued), one
+        /// entry per render ([`RenderTimes`]), up to but not including the
+        /// first render in place whose command buffer has not completed at
+        /// this call (checked without waiting): that render and every
+        /// later one are returned by a later call. So after
+        /// [`super::InPlace::wait`] on the token of the last render issued,
+        /// or after a `render()`, every render recorded is returned. Empty
+        /// without a probe. Reads the key counts and samples of the
+        /// renders in place it completes ([`Probe`]), and waits for
+        /// nothing.
         fn take_render_times(&mut self) -> Vec<RenderTimes>;
+
+        /// The target buffer `token` refers to: the renderer's target
+        /// buffer when the render was issued (a later size change makes the
+        /// renderer a new one; the token keeps its own), W × H `RGBA8`
+        /// pixels laid out as [`super::InPlace::pixels`] returns them.
+        /// Borrowed for as long as the token lives, which holds it. Its
+        /// contents are the pixels `pixels()` would return once
+        /// [`super::InPlace::wait`] has returned and every render issued
+        /// into it up to the read has completed; a render issued later
+        /// writes it on the GPU, so a read meanwhile sees a mix. Nothing
+        /// may be written to it.
+        fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer;
+
+        /// The Metal device the renderer runs on, whose objects its
+        /// buffers and command queue are.
+        fn device(&self) -> &Device;
 
         /// What the last render did with keys.
         fn key_log(&self) -> KeyLog;
@@ -3021,6 +3057,14 @@ pub mod testing {
 
         fn take_render_times(&mut self) -> Vec<RenderTimes> {
             MetalRenderer::take_render_times(self)
+        }
+
+        fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
+            MetalRenderer::in_place_buffer(self, token)
+        }
+
+        fn device(&self) -> &Device {
+            MetalRenderer::device(self)
         }
 
         fn key_log(&self) -> KeyLog {
@@ -3571,9 +3615,11 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 }
 ";
 
-    /// What a [`Probe`] recorded of one render: one entry per `render()`
-    /// or `render_unchecked()` call that drew a damaged tile, whatever its
-    /// passes (bands). `render_in_place()` records nothing.
+    /// What a [`Probe`] recorded of one render: one entry per `render()`,
+    /// `render_unchecked()` or `render_in_place()` call that drew a
+    /// damaged tile, whatever its passes (bands). [`Self::in_place`] says
+    /// which entry point made it: `render_in_place()`, or one of the
+    /// other two (which are not told apart).
     #[derive(Clone, Debug, PartialEq)]
     pub struct RenderTimes {
         /// The render's command buffer's GPU time in seconds:
@@ -3581,6 +3627,16 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         /// It holds every pass of the render and, when the render
         /// flushed queued fills into it, that flush's rasterizing too.
         pub gpu_seconds: f64,
+        /// The command buffer's `GPUStartTime` as the driver reports it:
+        /// host time in seconds, on the clock of `CACurrentMediaTime`
+        /// (Mach absolute time converted to seconds).
+        pub gpu_start: f64,
+        /// The command buffer's `GPUEndTime`, on the same clock as
+        /// [`Self::gpu_start`]. [`Self::gpu_seconds`] is
+        /// `gpu_end - gpu_start`.
+        pub gpu_end: f64,
+        /// Whether `render_in_place()` made the entry.
+        pub in_place: bool,
         /// The render's true key count: word `COUNT_TOTAL` of each pass's
         /// counts, summed over its passes.
         pub keys: u32,
@@ -3590,13 +3646,29 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         pub marks: Option<[[Option<u64>; 2]; MARKS]>,
     }
 
-    /// The marker pipeline and its counter sample buffer.
+    /// The marker pipeline and its counter sample buffers, one per frame
+    /// slot ([`super::SLOTS`]): a render samples into its frame slot's,
+    /// which no later render writes before the frame slot is reclaimed.
     struct Marker {
         pipeline: Retained<Pipeline>,
-        samples: Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>,
+        samples: Vec<Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>>,
     }
 
-    /// Records each render's command-buffer time and key count
+    /// One recorded render: completed, or an in-place render whose
+    /// command buffer had not been seen completed yet.
+    enum Entry {
+        Done(RenderTimes),
+        Open {
+            command_buffer: Retained<CommandBuffer>,
+            /// Its frame slot, whose sample buffer it wrote.
+            slot: usize,
+            /// Its passes' counts buffers, the frame slot's, which a
+            /// later render rewrites only after reclaiming the frame slot.
+            counts: Vec<Retained<Buffer>>,
+        },
+    }
+
+    /// Records each render's command-buffer times and key count
     /// ([`RenderTimes`]) and, when it samples stages, GPU timestamps at
     /// the stage boundaries ([`MARKS`]) of its first pass: one compute
     /// pass of one thread per boundary, in the render's command buffer,
@@ -3605,9 +3677,28 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
     /// The markers add work and order the stages, so a sampled render's
     /// times are read beside an unsampled one's. A probe changes no pixel
     /// and no key.
+    ///
+    /// A `render()` or `render_unchecked()` waits for its command buffer
+    /// anyway, and is recorded complete at once: its key counts (4 bytes
+    /// per pass) and samples are read then, counted in its
+    /// [`FrameLog::bytes_read_back`]. A `render_in_place()` call is not
+    /// waited for, and the probe adds no wait and no read to it: its entry
+    /// is opened when it is issued and completed, its key counts and
+    /// samples read, at the first of these after its command buffer has
+    /// completed:
+    ///
+    /// - [`Hooks::take_render_times`], if its command buffer has completed
+    ///   by then (checked without waiting): the read is that call's, no
+    ///   render's;
+    /// - the reclaiming of its frame slot by a later render, or by any
+    ///   call that waits for every render: the read is counted in that
+    ///   call's [`FrameLog::bytes_read_back`], 4 bytes per pass and the
+    ///   samples, beside the 4 bytes per pass of the error words it reads
+    ///   without a probe. A caller that takes the times after each
+    ///   [`super::InPlace::wait`] meets only the first case.
     pub struct Probe {
         marker: Option<Marker>,
-        log: RefCell<Vec<RenderTimes>>,
+        log: RefCell<Vec<Entry>>,
     }
 
     impl core::fmt::Debug for Probe {
@@ -3641,9 +3732,13 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 descriptor.setStorageMode(MTLStorageMode::Shared);
                 // SAFETY: a small positive count.
                 unsafe { descriptor.setSampleCount(2 * MARKS) };
-                let samples = device
-                    .newCounterSampleBufferWithDescriptor_error(&descriptor)
-                    .map_err(|e| e.localizedDescription().to_string())?;
+                let samples = (0..super::SLOTS)
+                    .map(|_| {
+                        device
+                            .newCounterSampleBufferWithDescriptor_error(&descriptor)
+                            .map_err(|e| e.localizedDescription().to_string())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let library = compile(device, MARK_SOURCE)?;
                 let pipeline = pipeline(device, &library, "probe_mark")?;
                 Some(Marker { pipeline, samples })
@@ -3662,10 +3757,12 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         }
 
         /// Encodes marker `index` with `buffers` (at least one, at most
-        /// [`MARK_BUFFERS`]) bound, when the probe samples stages.
+        /// [`MARK_BUFFERS`]) bound, sampling into frame slot `slot`'s
+        /// sample buffer, when the probe samples stages.
         pub(super) fn mark(
             &self,
             command_buffer: &CommandBuffer,
+            slot: usize,
             index: usize,
             buffers: &[&Buffer],
         ) {
@@ -3682,7 +3779,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                         .sampleBufferAttachments()
                         .objectAtIndexedSubscript(0)
                 };
-                attachment.setSampleBuffer(Some(&m.samples));
+                attachment.setSampleBuffer(Some(&m.samples[slot]));
                 // SAFETY: both indices are below the buffer's 2 · MARKS
                 // samples.
                 unsafe {
@@ -3710,16 +3807,109 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             });
         }
 
-        /// Records a completed render's command buffer and key count, and
-        /// its markers' timestamps when the probe samples stages.
-        pub(super) fn record(&self, command_buffer: &CommandBuffer, keys: u32) {
-            let gpu_seconds = command_buffer.GPUEndTime() - command_buffer.GPUStartTime();
+        /// Records a completed `render()` or `render_unchecked()` in
+        /// frame slot `slot` whose passes' counts buffers are `counts`.
+        pub(super) fn record(
+            &self,
+            command_buffer: &CommandBuffer,
+            slot: usize,
+            counts: &[Retained<Buffer>],
+        ) {
+            let times = self.times(command_buffer, slot, counts, false);
+            self.log.borrow_mut().push(Entry::Done(times));
+        }
+
+        /// Opens the entry of a render in place just issued in frame slot
+        /// `slot`, whose passes' counts buffers are `counts`; nothing is
+        /// read.
+        pub(super) fn open(
+            &self,
+            command_buffer: &Retained<CommandBuffer>,
+            slot: usize,
+            counts: &[Retained<Buffer>],
+        ) {
+            self.log.borrow_mut().push(Entry::Open {
+                command_buffer: command_buffer.clone(),
+                slot,
+                counts: counts.to_vec(),
+            });
+        }
+
+        /// Completes the open entry of `command_buffer`, which has
+        /// completed, if there is one.
+        pub(super) fn complete(&self, command_buffer: &CommandBuffer) {
+            let mut log = self.log.borrow_mut();
+            let found = log.iter().position(|e| {
+                matches!(e, Entry::Open { command_buffer: c, .. } if core::ptr::eq(&**c, command_buffer))
+            });
+            if let Some(i) = found {
+                self.complete_at(&mut log, i);
+            }
+        }
+
+        /// Completes entry `i`, open and its command buffer completed.
+        fn complete_at(&self, log: &mut [Entry], i: usize) {
+            let Entry::Open {
+                command_buffer,
+                slot,
+                counts,
+            } = &log[i]
+            else {
+                return;
+            };
+            let times = self.times(command_buffer, *slot, counts, true);
+            log[i] = Entry::Done(times);
+        }
+
+        /// The entries recorded and not yet taken, oldest first, up to the
+        /// first whose command buffer has not completed: open entries
+        /// before it are completed here, without waiting.
+        fn take(&self) -> Vec<RenderTimes> {
+            let mut log = self.log.borrow_mut();
+            let mut done = 0;
+            while done < log.len() {
+                if let Entry::Open { command_buffer, .. } = &log[done] {
+                    if command_buffer.status() != MTLCommandBufferStatus::Completed {
+                        break;
+                    }
+                    self.complete_at(&mut log, done);
+                }
+                done += 1;
+            }
+            log.drain(..done)
+                .map(|e| match e {
+                    Entry::Done(times) => times,
+                    Entry::Open { .. } => unreachable!("entries before `done` are complete"),
+                })
+                .collect()
+        }
+
+        /// The times of a completed render in frame slot `slot`: its
+        /// command buffer's GPU times, its key count read from `counts`,
+        /// and its markers' timestamps when the probe samples stages.
+        fn times(
+            &self,
+            command_buffer: &CommandBuffer,
+            slot: usize,
+            counts: &[Retained<Buffer>],
+            in_place: bool,
+        ) -> RenderTimes {
+            let (gpu_start, gpu_end) = (command_buffer.GPUStartTime(), command_buffer.GPUEndTime());
+            let keys = counts
+                .iter()
+                // SAFETY: shared storage, and its command buffer has
+                // completed.
+                .map(|c| {
+                    let at = 4 * COUNT_TOTAL as usize;
+                    values_of::<u32>(&unsafe { read_shared_range(c, at, 4) })[0]
+                })
+                .sum();
             let marks = self.marker.as_ref().map(|m| {
                 // SAFETY: the range lies within the buffer's 2 · MARKS
                 // samples, which has shared storage, and the command
                 // buffer that wrote them has completed.
                 let data = unsafe {
-                    m.samples.resolveCounterRange(NSRange {
+                    m.samples[slot].resolveCounterRange(NSRange {
                         location: 0,
                         length: 2 * MARKS,
                     })
@@ -3734,11 +3924,14 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 }
                 out
             });
-            self.log.borrow_mut().push(RenderTimes {
-                gpu_seconds,
+            RenderTimes {
+                gpu_seconds: gpu_end - gpu_start,
+                gpu_start,
+                gpu_end,
+                in_place,
                 keys,
                 marks,
-            });
+            }
         }
     }
 
@@ -3763,10 +3956,17 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 
         /// See [`crate::renderer::testing::Hooks::take_render_times`].
         pub(crate) fn take_render_times(&mut self) -> Vec<RenderTimes> {
-            self.probe
-                .as_ref()
-                .map(|p| p.log.take())
-                .unwrap_or_default()
+            self.probe.as_ref().map(Probe::take).unwrap_or_default()
+        }
+
+        /// See [`crate::renderer::testing::Hooks::in_place_buffer`].
+        pub(crate) fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
+            &token.target
+        }
+
+        /// See [`crate::renderer::testing::Hooks::device`].
+        pub(crate) fn device(&self) -> &Device {
+            &self.kernels.device
         }
     }
 }
