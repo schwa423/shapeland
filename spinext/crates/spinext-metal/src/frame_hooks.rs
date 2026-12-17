@@ -28,7 +28,8 @@ use spinext_core::{SurfaceSize, TileSize};
 
 use spinext_core::layout::MAX_KEY_CAPACITY;
 
-use crate::kernels::KeyShifts;
+use crate::kernels::{KeyShifts, values_of};
+use crate::metal::read_shared_range;
 use crate::model::band::Band;
 use crate::model::composite::CompositeInputs;
 use crate::model::packed;
@@ -113,7 +114,7 @@ impl MetalRenderer {
         let capacity =
             u32::try_from(packed::candidates(items)).expect("a pass's candidates within 2^32");
         let shifts = KeyShifts::packed(key, damage);
-        self.place_alone(items, tables, pool, damage, tile, capacity, &shifts)
+        self.place_alone(items, tables, pool, damage, tile, capacity, &shifts, None)
     }
 
     /// The sort stage alone on the GPU on packed keys, as the model's
@@ -144,7 +145,7 @@ impl MetalRenderer {
         key: FrameKey,
     ) -> Vec<TileRange> {
         let total = sorted.len() as u32;
-        self.segment_alone(sorted, damage, total, &KeyShifts::packed(key, damage))
+        self.segment_alone(sorted, damage, total, &KeyShifts::packed(key, damage), None)
     }
 
     /// The composite kernel alone on the GPU on packed keys, as the
@@ -163,8 +164,13 @@ impl MetalRenderer {
 }
 
 /// Test hooks of the opaque skip (design/007, "The opaque skip (R41)"):
-/// place marks each solid key's record ([`crate::model::solid`]) and
-/// segment moves each tile's range start up to its last solid key. The
+/// place marks each solid key's record with `RECORD_SOLID` and its `k0`
+/// (the conditions are [`crate::model::solid`]'s: an opaque instance
+/// whose raster covers the tile fully, inside its clip rectangle, every
+/// group of whose chain has opacity 255 and no clip or a clip covering
+/// the tile fully), and segment moves each tile's range start up to the
+/// key at `k0` of its last solid key (that key, or the clip key of the
+/// outermost clipped group on its chain). The
 /// stage functions take the arguments of the model's function for that
 /// stage in [`crate::model::solid`] and return what it returns.
 impl MetalRenderer {
@@ -174,14 +180,31 @@ impl MetalRenderer {
     /// [`crate::model::solid::keys_skipped`] for each pass. 0 after a
     /// render with no damaged tile.
     pub fn keys_skipped(&self) -> u64 {
-        unimplemented!("p6")
+        self.skip_stat(1)
     }
 
     /// The keys place marked solid in the last render, over all its
     /// passes, as [`Self::keys_skipped`] counts them: the sum of
     /// [`crate::model::solid::solid_keys`] for each pass.
     pub fn solid_keys(&self) -> u64 {
-        unimplemented!("p6")
+        self.skip_stat(0)
+    }
+
+    /// The sum over the last render's passes of stats word `at` (0 the
+    /// keys marked solid, 1 the keys skipped), read from their counts
+    /// buffers.
+    fn skip_stat(&self, at: u32) -> u64 {
+        self.skip_stats
+            .iter()
+            .map(|(counts, stats)| {
+                let offset = 4 * (stats + at) as usize;
+                // SAFETY: shared storage; the caller's render has
+                // completed (`render` waits, and an in-place render's
+                // token has completed by this method's contract).
+                let bytes = unsafe { read_shared_range(counts, offset, 4) };
+                u64::from(values_of::<u32>(&bytes)[0])
+            })
+            .sum()
     }
 
     /// The place stage alone on the GPU on packed keys with the solid
@@ -198,8 +221,19 @@ impl MetalRenderer {
         size: SurfaceSize,
         key: FrameKey,
     ) -> Placed {
-        let _ = (items, tables, pool, damage, tile, size, key);
-        unimplemented!("p6")
+        let capacity =
+            u32::try_from(packed::candidates(items)).expect("a pass's candidates within 2^32");
+        let shifts = KeyShifts::packed(key, damage);
+        self.place_alone(
+            items,
+            tables,
+            pool,
+            damage,
+            tile,
+            capacity,
+            &shifts,
+            Some(size),
+        )
     }
 
     /// The segment kernel alone on the GPU on packed keys with the opaque
@@ -213,7 +247,8 @@ impl MetalRenderer {
         key: FrameKey,
         tile: TileSize,
     ) -> Vec<TileRange> {
-        let _ = (sorted, records, damage, key, tile);
-        unimplemented!("p6")
+        let total = sorted.len() as u32;
+        let shifts = KeyShifts::packed(key, damage);
+        self.segment_alone(sorted, damage, total, &shifts, Some((records, tile)))
     }
 }

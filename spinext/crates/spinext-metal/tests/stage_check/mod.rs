@@ -1606,7 +1606,8 @@ fn solid_frame(size: SurfaceSize, groups: Vec<Group>, instances: Vec<Instance>) 
 }
 
 /// The hand-made frames: each where the skip must not happen differs
-/// from "opaque", where it must, by one property; then frames where it
+/// from one where it must by one property ("opaque", or for groups a
+/// pass-through group with or without a clip); then frames where it
 /// must.
 pub fn solid_cases() -> Vec<SolidCase> {
     let r = |n| RasterId(n);
@@ -1683,7 +1684,7 @@ pub fn solid_cases() -> Vec<SolidCase> {
             want: all,
         },
         SolidCase {
-            name: "in a group of opacity 255 without a clip",
+            name: "in a pass-through group without a clip",
             fills: vec![base(), base()],
             frame: solid_frame(
                 size,
@@ -1696,10 +1697,10 @@ pub fn solid_cases() -> Vec<SolidCase> {
                     },
                 ],
             ),
-            want: none,
+            want: all,
         },
         SolidCase {
-            name: "in a group of opacity 255 with a clip covering every tile",
+            name: "in a pass-through group whose clip covers every tile",
             fills: vec![base(), base()],
             frame: solid_frame(
                 size,
@@ -1712,7 +1713,7 @@ pub fn solid_cases() -> Vec<SolidCase> {
                     },
                 ],
             ),
-            want: none,
+            want: all,
         },
         SolidCase {
             name: "the opaque fill as a clip",
@@ -1845,6 +1846,88 @@ pub fn solid_cases() -> Vec<SolidCase> {
         frame: solid_frame(small, vec![], vec![under, opaque(r(1), OPAQUE)]),
         want: |t, tx, _| u32::from((tx + 1) * t <= 30),
     });
+    // Groups on the opaque instance's chain: each differs from "in a
+    // pass-through group without a clip" or "in a pass-through group
+    // whose clip covers every tile" by one property. Fill 2 is a clip
+    // whose rows from 30 down are empty.
+    let grouped = |groups: Vec<Group>, g: u32| {
+        solid_frame(
+            size,
+            groups,
+            vec![
+                under,
+                Instance {
+                    group: g,
+                    ..opaque(r(1), OPAQUE)
+                },
+            ],
+        )
+    };
+    let fills3 = || {
+        vec![
+            base(),
+            base(),
+            fill(rect(-4, -4, 40, 30), FillRule::NonZero),
+        ]
+    };
+    cases.extend([
+        SolidCase {
+            name: "in a group of opacity 254",
+            fills: fills3(),
+            frame: grouped(vec![group(0, 254, None)], 1),
+            want: none,
+        },
+        SolidCase {
+            name: "in a group whose clip cuts the bottom tiles",
+            fills: fills3(),
+            frame: grouped(vec![group(0, 255, Some((r(2), 0, 0)))], 1),
+            want: |t, _, ty| u32::from((ty + 1) * t <= 30),
+        },
+        SolidCase {
+            name: "in a pass-through group nested in a group of opacity 254",
+            fills: fills3(),
+            frame: grouped(vec![group(0, 254, None), group(1, 255, None)], 2),
+            want: none,
+        },
+        SolidCase {
+            name: "in a pass-through group nested in a pass-through group",
+            fills: fills3(),
+            frame: grouped(vec![group(0, 255, None), group(1, 255, None)], 2),
+            want: all,
+        },
+        SolidCase {
+            name: "in nested groups whose clips both cover every tile",
+            fills: fills3(),
+            frame: grouped(
+                vec![
+                    group(0, 255, Some((r(1), 0, 0))),
+                    group(1, 255, Some((r(1), 0, 0))),
+                ],
+                2,
+            ),
+            // The outer group's clip key stays: only `under` is skipped.
+            want: all,
+        },
+        SolidCase {
+            name: "a clipped group's earlier instance stays",
+            fills: fills3(),
+            frame: solid_frame(
+                size,
+                vec![group(0, 255, Some((r(1), 0, 0)))],
+                vec![
+                    under,
+                    instance(r(0), 0, 0, TRANSLUCENT, 1),
+                    Instance {
+                        group: 1,
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            // The range starts at the group's clip key, before its first
+            // (translucent) instance: only `under` is skipped.
+            want: all,
+        },
+    ]);
     cases
 }
 

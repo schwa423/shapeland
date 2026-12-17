@@ -292,7 +292,7 @@ pub mod testing {
     };
     pub use super::pool::PoolBuffers;
     pub use super::solid::{
-        is_marked, is_solid, keys_skipped, place_solid, segment_solid, solid_keys,
+        is_marked, is_solid, keys_skipped, place_solid, segment_solid, solid_keys, solid_start,
     };
 
     use super::ModelRenderer;

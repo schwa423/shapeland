@@ -20,8 +20,8 @@
 //!   `cpu`'s pixels over D_T, and after each the keys skipped and the
 //!   keys marked solid equal the model's for that frame.
 //! - The Glyph multi-app scene at 1280 × 800 (as the timing programs
-//!   build it), T16, whole surface: the keys skipped equal the model's
-//!   and are more than a third of its keys.
+//!   build it), plain and rounded, T16, whole surface: the keys skipped
+//!   equal the model's and are more than a third of its keys.
 //! - A steady frame creates no buffer and still skips; `render_in_place`
 //!   straight after `rasterize_all` makes no wait and, once its token
 //!   completes, has skipped the model's count.
@@ -73,14 +73,12 @@ fn child() {
 
 /// Place with the solid mark: keys, records and counts.
 #[test]
-#[ignore = "p6"]
 fn stage_place() {
     run_in_child("solid/stage_place", STAGE);
 }
 
 /// Segment with the skip: the moved tile ranges.
 #[test]
-#[ignore = "p6"]
 fn stage_segment() {
     run_in_child("solid/stage_segment", STAGE);
 }
@@ -88,7 +86,6 @@ fn stage_segment() {
 /// Composite from the moved ranges and marked records: the whole target
 /// buffer and the counts.
 #[test]
-#[ignore = "p6"]
 fn stage_composite() {
     run_in_child("solid/stage_composite", STAGE);
 }
@@ -98,35 +95,31 @@ fn stage_composite() {
 /// The hand-made frames equal `cpu` and skip the model's count, through
 /// both renders.
 #[test]
-#[ignore = "p6"]
 fn hand_made_equal_cpu_and_skip_the_models_count() {
     run_in_child("solid/hand", HAND);
 }
 
 /// The generated sequences.
 #[test]
-#[ignore = "p6"]
 fn generated_equal_cpu_and_skip_the_models_count() {
     run_in_child("solid/generated", GENERATED);
 }
 
 /// The multi-app scenes, plain windows.
 #[test]
-#[ignore = "p6"]
 fn multiapp_equal_cpu_and_skip_the_models_count() {
     run_in_child("solid/multiapp", MULTIAPP);
 }
 
 /// The multi-app scenes, rounded windows.
 #[test]
-#[ignore = "p6"]
 fn multiapp_rounded_equal_cpu_and_skip_the_models_count() {
     run_in_child("solid/multiapp_rounded", MULTIAPP);
 }
 
-/// The Glyph scene at T16 skips more than a third of its keys.
+/// The Glyph scene at T16, plain and rounded, skips more than a third
+/// of its keys.
 #[test]
-#[ignore = "p6"]
 fn glyph_skips_over_a_third_of_its_keys() {
     run_in_child("solid/glyph", GLYPH);
 }
@@ -136,7 +129,6 @@ fn glyph_skips_over_a_third_of_its_keys() {
 /// A steady frame creates no buffer; `render_in_place` after
 /// `rasterize_all` makes no wait.
 #[test]
-#[ignore = "p6"]
 fn steady_frame_creates_no_buffer_and_in_place_makes_no_wait() {
     run_in_child("solid/steady", GLYPH);
 }
@@ -155,7 +147,7 @@ mod cases {
     use spinext_metal::renderer::MetalRenderer;
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
-    use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
+    use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
     use spinext_testkit::scene::FillId;
 
     use super::common::{
@@ -375,14 +367,15 @@ mod cases {
     // ---------------------------------------------------- the Glyph
 
     /// The Glyph multi-app scene as the timing programs build it (1280 ×
-    /// 800, plain windows): its fills in id order and its frame with the
-    /// whole surface damaged, fill `n` as `RasterId(n)`.
-    fn glyph_frame() -> (Vec<PreparedFill>, Frame) {
+    /// 800, windows rounded when `rounded`): its fills in id order and its
+    /// frame with the whole surface damaged, fill `n` as `RasterId(n)`.
+    fn glyph_frame(rounded: bool) -> (Vec<PreparedFill>, Frame) {
         let mut app = MultiApp::new(Config {
             granularity: Granularity::Glyph,
             ..Config::default()
         })
         .expect("synthetic glyphs need no font");
+        app.set_window_radius(rounded.then_some(WINDOW_RADIUS));
         let desc = app.scene().0;
         let fills: Vec<PreparedFill> = desc
             .fills
@@ -420,24 +413,27 @@ mod cases {
     }
 
     fn glyph() {
-        let (fills, frame) = glyph_frame();
-        assert_eq!(frame.size, SurfaceSize::new(1280, 800), "the Glyph surface");
-        let tile = TileSize::T16;
-        let model = SolidStaged::run("Glyph", &fills, &frame, tile);
-        let keys = model.packed.placed.keys.len() as u64;
-        let mut r = queued(&fills);
-        let mut target = Target::new(frame.size);
-        r.render(&frame, tile, &mut target).expect("render");
-        let skipped = r.keys_skipped();
-        println!(
-            "Glyph, T16, whole: {skipped} of {keys} keys skipped, {} solid",
-            r.solid_keys()
-        );
-        assert_eq!(skipped, model.skipped, "Glyph: keys skipped");
-        assert!(
-            3 * skipped > keys,
-            "Glyph: {skipped} of {keys} keys skipped, not more than a third"
-        );
+        for rounded in [false, true] {
+            let (fills, frame) = glyph_frame(rounded);
+            let what = format!("Glyph, rounded {rounded}, T16, whole");
+            assert_eq!(frame.size, SurfaceSize::new(1280, 800), "{what}: surface");
+            let tile = TileSize::T16;
+            let model = SolidStaged::run(&what, &fills, &frame, tile);
+            let keys = model.packed.placed.keys.len() as u64;
+            let mut r = queued(&fills);
+            let mut target = Target::new(frame.size);
+            r.render(&frame, tile, &mut target).expect("render");
+            let skipped = r.keys_skipped();
+            println!(
+                "{what}: {skipped} of {keys} keys skipped, {} solid",
+                r.solid_keys()
+            );
+            assert_eq!(skipped, model.skipped, "{what}: keys skipped");
+            assert!(
+                3 * skipped > keys,
+                "{what}: {skipped} of {keys} keys skipped, not more than a third"
+            );
+        }
     }
 
     /// The Glyph scene, plain, at each tile size, whole and 640 × 400:
@@ -447,7 +443,7 @@ mod cases {
     /// buffer and skips the same keys; with both frame slots used once,
     /// two renders in place issued back to back create no buffer.
     fn steady() {
-        let (fills, whole) = glyph_frame();
+        let (fills, whole) = glyph_frame(false);
         let size = whole.size;
         for tile in TileSize::ALL {
             for (name, damage) in [

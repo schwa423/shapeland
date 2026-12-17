@@ -400,18 +400,29 @@ pub struct RecordRow {
 }
 layout!(RecordRow, [first: U32, n: U32, carry: I32]);
 
-/// The `first` of a *solid* record's row 0 (design/007, "The opaque
-/// skip"): place writes it there, in place of the pool index, when the
-/// key is solid in its tile, and segment reads it to move the tile's
-/// range start up to its last solid key.
+/// The mark of a *solid* record (design/007, "The opaque skip"), in its
+/// row 0's `first`: place writes `RECORD_SOLID | k0` there, in place of
+/// the pool index, when the key is solid in its tile, where `k0`
+/// ([`RECORD_SOLID_START`]'s bits) is the instance index at which the
+/// tile's range may start: the first instance of the outermost group
+/// with a clip on the key's chain, whose clip key composite still needs,
+/// or the key's own instance when its chain has no group with a clip.
+/// Segment reads it to move the tile's range start up to the first key
+/// of the range whose instance index is `k0` (a clip key sorts before
+/// the instance keys of its index), at or before the last solid key.
 ///
 /// The word is free in a solid record: a solid key has no entry in any
 /// row of its tile on the surface, so every such row has `n` 0 and its
 /// `first` is never read, and row 0 is always on the surface. No other
-/// record holds it, since a pool index is below the pool's entry count.
-/// A record's other words, and every word of a record that is not
-/// solid, are as place writes them without the mark.
-pub const RECORD_SOLID: u32 = u32::MAX;
+/// record has the bit, since a pool index is below the pool's entry
+/// count, which is below 2^31. A record's other words, and every word of
+/// a record that is not solid, are as place writes them without the
+/// mark.
+pub const RECORD_SOLID: u32 = 1 << 31;
+
+/// The bits of a solid record's row 0 `first` below [`RECORD_SOLID`]
+/// that hold `k0`, an instance index (below 2^20, `MAX_INSTANCES`).
+pub const RECORD_SOLID_START: u32 = RECORD_SOLID - 1;
 
 /// The keys of one tile in the sorted keys: `start..end`. 8 bytes.
 #[repr(C)]
@@ -684,6 +695,14 @@ pub const CONSTANTS: &[Constant] = &[
     Constant {
         name: "MAX_KEY_CAPACITY",
         value: MAX_KEY_CAPACITY,
+    },
+    Constant {
+        name: "RECORD_SOLID",
+        value: RECORD_SOLID,
+    },
+    Constant {
+        name: "RECORD_SOLID_START",
+        value: RECORD_SOLID_START,
     },
 ];
 

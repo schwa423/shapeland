@@ -25,7 +25,25 @@ struct SegmentParams {
     uint column_bits;
     uint origin_tx;
     uint origin_ty;
+    // The opaque skip (design/007, "The opaque skip (R41)"): T, the shift
+    // and width of a key's instance index, 1 when the skip is on, and the
+    // counts buffer's word after which the keys skipped are added (the
+    // word before is place's solid count), or NO_SEGMENT_STATS.
+    uint tile;
+    uint k_shift;
+    uint instance_bits;
+    uint skip;
+    uint stats;
 };
+
+// The stats word of a pass that counts nothing.
+constant uint NO_SEGMENT_STATS = 0xffffffffu;
+
+// A key's instance index.
+static inline uint key_instance(ulong key, constant SegmentParams& p) {
+    ulong mask = p.instance_bits >= 32u ? 0xfffffffful : ((1ul << p.instance_bits) - 1ul);
+    return uint((key >> p.k_shift) & mask);
+}
 
 // The bits of a key from `lo` up, which name its tile.
 static inline ulong key_tile(ulong key, uint lo) {
@@ -52,10 +70,18 @@ static inline uint lower_bound(device const ulong* keys, uint n, ulong tile, uin
 // that tile, found by two binary searches, or (0, 0) for a tile with no
 // keys and for every tile when the count buffer's total exceeds the keys
 // given (an overflowed pass).
+//
+// With the skip on, the run's start then moves up to its last key whose
+// record carries the solid mark, and back from there over the keys whose
+// instance index is at least the mark's k0 (the clip keys and instances
+// of the solid key's chain that composite still needs; keys sort by
+// instance index within a tile). Both walks are bounded by the keys
+// given. The keys skipped are added to the stats word when there is one.
 kernel void segment(device const ulong* keys [[buffer(0)]],
-                    device const uint* counts [[buffer(1)]],
+                    device atomic_uint* counts [[buffer(1)]],
                     constant SegmentParams& p [[buffer(2)]],
                     device TileRange* ranges [[buffer(3)]],
+                    device const uint* records [[buffer(4)]],
                     uint gid [[thread_position_in_grid]]) {
     uint tiles = p.width * p.height;
     if (gid >= tiles) {
@@ -64,18 +90,50 @@ kernel void segment(device const ulong* keys [[buffer(0)]],
     TileRange range;
     range.start = 0u;
     range.end = 0u;
-    if (counts[COUNT_TOTAL] <= p.keys) {
+    uint skipped = 0u;
+    if (atomic_load_explicit(&counts[COUNT_TOTAL], memory_order_relaxed) <= p.keys) {
         ulong tx = ulong(p.tx0 + gid % p.width - p.origin_tx);
         ulong ty = ulong(p.ty0 + gid / p.width - p.origin_ty);
         ulong tile = (ty << p.column_bits) | tx;
         uint start = lower_bound(keys, p.keys, tile, p.tile_lo);
         uint end = lower_bound(keys, p.keys, tile + 1ul, p.tile_lo);
+        if (start < end && p.skip != 0u) {
+            uint words = RECORD_HEAD_WORDS + RECORD_ROW_WORDS * p.tile;
+            uint at = end;
+            uint mark = 0u;
+            for (uint step = 0u; step < p.keys && at > start; ++step) {
+                at -= 1u;
+                uint rec = uint((keys[at] >> KEY_RECORD_SHIFT) & KEY_RECORD_MASK) * words;
+                uint first = records[rec + RECORD_HEAD_WORDS];
+                if ((first & RECORD_SOLID) != 0u) {
+                    mark = first;
+                    break;
+                }
+            }
+            if (mark != 0u) {
+                uint k0 = mark & RECORD_SOLID_START;
+                for (uint step = 0u; step < p.keys && at > start; ++step) {
+                    if (key_instance(keys[at - 1u], p) < k0) {
+                        break;
+                    }
+                    at -= 1u;
+                }
+                skipped = at - start;
+                start = at;
+            }
+        }
         if (start < end) {
             range.start = start;
             range.end = end;
         }
     }
     ranges[gid] = range;
+    if (p.skip != 0u && p.stats != NO_SEGMENT_STATS) {
+        uint sum = simd_sum(skipped);
+        if (simd_is_first() && sum > 0u) {
+            atomic_fetch_add_explicit(&counts[p.stats + 1u], sum, memory_order_relaxed);
+        }
+    }
 }
 
 // ----------------------------------------------------------- composite

@@ -19,13 +19,20 @@
 // the KEY_RECORD bits. The CPU sizes the capacity to the candidates, so a
 // render's pass never drops a key.
 //
+// With the opaque skip on (design/007, "The opaque skip (R41)"),
+// place_write also marks each record whose key is solid in its tile: row
+// 0's `first` becomes RECORD_SOLID | k0 (see `solid_start`), and the
+// marked keys are added to the counts buffer's stats word when there is
+// one.
+//
 // place_given then writes min(total, capacity) into the segment and
 // composite kernels' parameters, the keys they may read.
 //
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
 // starts: T, a binary search's 33 halvings, the scan's 8 steps and 4
-// values per thread, and place_scan_sums' chunk count. place_count and
+// values per thread, place_scan_sums' chunk count, and a group chain's
+// MAX_LEVELS - 1 groups. place_count and
 // place_write use no threadgroup memory; the three scan kernels use
 // PLACE_THREADS words (1 KB).
 
@@ -63,8 +70,21 @@ struct PlaceParams {
     // The tile the key's tile fields count from.
     uint key_tx0;
     uint key_ty0;
+    // The surface's size in pixels.
+    uint width;
+    uint height;
+    // 1 when place marks solid records, else 0.
+    uint skip;
+    // The counts buffer's word for the keys marked solid, or NO_STATS.
+    uint stats;
     uint reserved0;
 };
+
+// The stats word of a pass that counts nothing.
+constant uint NO_STATS = 0xffffffffu;
+// The carry whose accumulated value 64·carry is full coverage, 2048
+// (R32, R33).
+constant uint FULL_CARRY = 32u;
 
 // The item of candidate `c`: the last of `n` items whose prefix is at most
 // `c`. Item 0's prefix is 0, so there is one. At most 33 halvings.
@@ -163,6 +183,111 @@ static inline bool place_candidate(PlaceItem item,
         record[0] = who | (edge ? (1u << WHO_EDGE_SHIFT) : 0u);
     }
     return any;
+}
+
+// Whether `carry`, a sum of covers left of a tile, gives coverage 255
+// under `rule` (R32, R33).
+static inline bool full_carry(int carry, uint rule) {
+    uint c = uint(abs(carry));
+    return rule == RULE_EVEN_ODD ? (c % 64u) == FULL_CARRY : c >= FULL_CARRY;
+}
+
+// Whether the clip raster of group `g` covers surface tile (tx, ty) fully
+// in each of its `rows` rows on the surface: in each, no entry lies in the
+// tile's columns moved back by the clip's offset and the covers left of
+// them sum to full coverage.
+static inline bool clip_covers(GroupRow g,
+                               uint tx,
+                               uint ty,
+                               uint rows,
+                               device const RasterHeader* headers,
+                               device const Entry* entries,
+                               device const uint* row_starts,
+                               uint t) {
+    RasterHeader h = headers[g.clip_header];
+    long c0 = long(tx) * long(t) - long(g.clip_dx);
+    long c1 = c0 + long(t);
+    for (uint r = 0u; r < rows; ++r) {
+        long rr = long(ty) * long(t) + long(r) - long(g.clip_dy) - long(h.j0);
+        if (rr < 0 || rr >= long(h.rows)) {
+            return false;
+        }
+        uint at = h.row_base + uint(rr);
+        uint s = row_starts[at];
+        uint len = row_starts[at + 1u] - s;
+        uint base = h.entry_base + s;
+        uint a = first_at_or_right(entries, base, len, c0);
+        uint b = first_at_or_right(entries, base, len, c1);
+        int carry = a > 0u ? entries[base + a - 1u].prefix : 0;
+        if (b != a || !full_carry(carry, h.rule)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The opaque skip's test of the key whose record (as place writes it
+// without the mark) is `record`, in surface tile (tx, ty): RECORD_SOLID |
+// k0 when the key is solid there, else 0. Solid: an instance key whose
+// instance has opacity 255 and colour alpha 255, whose clip rectangle
+// holds the tile's pixels on the surface, whose record has no entry and a
+// full carry in every row of the tile on the surface, and every group of
+// whose chain has opacity 255 and no clip or a clip covering the tile
+// fully, so that the instance composites onto the root level (R48, R40).
+// k0 is the first instance of the outermost group with a clip on the
+// chain, or the key's own instance. The chain has at most MAX_LEVELS - 1
+// groups (R7).
+static inline uint solid_mark(device const uint* record,
+                              uint tx,
+                              uint ty,
+                              device const InstanceRow* instances,
+                              device const GroupRow* groups,
+                              device const RasterHeader* headers,
+                              device const Entry* entries,
+                              device const uint* row_starts,
+                              constant PlaceParams& p) {
+    uint who = record[0];
+    if (((who >> WHO_CLIP_SHIFT) & WHO_CLIP_MASK) == 1u) {
+        return 0u;
+    }
+    uint k = (who >> WHO_INDEX_SHIFT) & WHO_INDEX_MASK;
+    InstanceRow ins = instances[k];
+    if (ins.opacity != 255u || (ins.color >> 24) != 255u) {
+        return 0u;
+    }
+    uint t = p.tile;
+    long x0 = long(tx) * long(t);
+    long y0 = long(ty) * long(t);
+    long x1 = min(x0 + long(t), long(p.width));
+    long y1 = min(y0 + long(t), long(p.height));
+    if (long(ins.clip_x0) > x0 || long(ins.clip_y0) > y0 || long(ins.clip_x1) < x1 ||
+        long(ins.clip_y1) < y1) {
+        return 0u;
+    }
+    uint rows = uint(y1 - y0);
+    uint rule = headers[ins.header].rule;
+    for (uint r = 0u; r < rows; ++r) {
+        uint w = RECORD_HEAD_WORDS + RECORD_ROW_WORDS * r;
+        if (record[w + 1u] != 0u || !full_carry(as_type<int>(record[w + 2u]), rule)) {
+            return 0u;
+        }
+    }
+    uint k0 = k;
+    uint g = ins.group;
+    for (uint step = 0u; step < MAX_LEVELS - 1u && g != 0u; ++step) {
+        GroupRow row = groups[g];
+        if (row.opacity != 255u) {
+            return 0u;
+        }
+        if (row.clip_header != NO_CLIP) {
+            if (!clip_covers(row, tx, ty, rows, headers, entries, row_starts, t)) {
+                return 0u;
+            }
+            k0 = row.first_instance;
+        }
+        g = row.parent;
+    }
+    return RECORD_SOLID | k0;
 }
 
 // Whether surface tile (tx, ty), in D_T's box, is damaged.
@@ -329,8 +454,19 @@ kernel void place_write(device const PlaceItem* items [[buffer(0)]],
         return;
     }
     uint words = RECORD_HEAD_WORDS + RECORD_ROW_WORDS * p.tile;
+    device uint* record = records + pos * words;
     place_candidate(item, tx, ty, instances, groups, headers, entries, row_starts, p.tile, true,
-                    records + pos * words);
+                    record);
+    if (p.skip != 0u) {
+        uint mark = solid_mark(record, tx, ty, instances, groups, headers, entries, row_starts, p);
+        if (mark != 0u) {
+            record[RECORD_HEAD_WORDS] = mark;
+        }
+        uint solid = simd_sum(mark != 0u ? 1u : 0u);
+        if (p.stats != NO_STATS && simd_is_first() && solid > 0u) {
+            atomic_fetch_add_explicit(&counts[p.stats], solid, memory_order_relaxed);
+        }
+    }
     bool clip = ((item.who >> WHO_CLIP_SHIFT) & WHO_CLIP_MASK) == 1u;
     ulong slot = clip ? ulong(SLOT_CLIP) : ulong(SLOT_INSTANCE);
     ulong key = (ulong(ty - p.key_ty0) << p.ty_shift) | (ulong(tx - p.key_tx0) << p.tx_shift) |

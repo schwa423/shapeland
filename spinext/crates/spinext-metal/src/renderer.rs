@@ -54,8 +54,9 @@ use crate::batch::{
     encode_sort_reduce, write_at,
 };
 use crate::kernels::{
-    CompositeBindings, Given, Kernels, KeyShifts, PlaceBindings, Plain, bytes_of, composite_params,
-    given_words, place_params, record_bytes, scratch_bytes, segment_params, values_of,
+    CompositeBindings, Given, Kernels, KeyShifts, PlaceBindings, Plain, Skip, bytes_of,
+    composite_params, given_words, place_params, record_bytes, scratch_bytes, segment_params,
+    values_of,
 };
 use crate::metal::{Buffer, CommandBuffer, Device, is_finished, read_shared_range, wait};
 use crate::model::band::Band;
@@ -63,6 +64,7 @@ use crate::model::packed::{self, RasterBound};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
+use crate::model::solid;
 use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
@@ -623,6 +625,10 @@ pub struct MetalRenderer {
     frame_log: FrameLog,
     /// What the last render did with keys ([`testing::KeyLog`]).
     pub(crate) key_log: KeyLog,
+    /// The last render's passes' counts buffers, each with the index of
+    /// its opaque skip stats words: the keys marked solid, then the keys
+    /// skipped.
+    pub(crate) skip_stats: Vec<(Retained<Buffer>, u32)>,
     /// Each header slot's bound as the CPU knows it without a read-back:
     /// from its fill's segments when queued, exact once its header is
     /// read.
@@ -1221,6 +1227,7 @@ impl MetalRenderer {
             max_capacity: self.max_capacity,
             ..KeyLog::default()
         };
+        self.skip_stats.clear();
         // Flushes that finished need no wait; one still running is waited
         // for only if this render flushes again (its staging buffers).
         self.flush_cbs.retain(|c| !is_finished(c));
@@ -1337,6 +1344,7 @@ impl MetalRenderer {
             sort,
             frame_log: log,
             key_log,
+            skip_stats,
             records,
             scratch,
             ranges,
@@ -1404,21 +1412,28 @@ impl MetalRenderer {
             let key = packed::frame_key(tables, &plan.items, damage);
             let shifts = KeyShifts::packed(key, damage);
             let rows = COUNT_ROWS as usize + damage.height() as usize;
+            // The opaque skip's stats words follow the tile rows' counts.
+            let skip = Skip {
+                on: true,
+                stats: rows as u32,
+            };
             let (counts, keys, records, seg_params, comp_params) = if gpu_place {
                 let params = pb.place_params.write(
                     device,
                     log,
-                    &place_params(&plan.items, capacity, tile, damage, &shifts),
+                    &place_params(&plan.items, capacity, tile, size, damage, &shifts, skip),
                 );
                 let items = pb.items.write(device, log, &plan.items);
                 let bitmask = pb.bitmask.write(device, log, &damage.bitmask);
-                let counts = pb.counts.zero(device, log, 4 * rows);
+                let counts = pb.counts.zero(device, log, 4 * (rows + 2));
                 let s = sort.as_ref().expect("place on the GPU sorts on the GPU");
                 let records = records.clone().expect("records for place on the GPU");
                 mark(&command_buffer, 0, &[&counts, &s.a, &records]);
-                let seg_params =
-                    pb.segment_params
-                        .write(device, log, &segment_params(0, damage, &shifts));
+                let seg_params = pb.segment_params.write(
+                    device,
+                    log,
+                    &segment_params(0, damage, &shifts, tile, skip),
+                );
                 let comp_params = pb.composite_params.write(
                     device,
                     log,
@@ -1467,8 +1482,11 @@ impl MetalRenderer {
                     row_starts: &held.row_starts,
                     headers: &pool.mirror,
                 };
-                let placed = packed::place_packed(&plan.items, tables, &view, damage, tile, key);
-                let counts = pb.counts.write(device, log, &placed.counts);
+                let placed =
+                    solid::place_solid(&plan.items, tables, &view, damage, tile, size, key);
+                let mut words = placed.counts.clone();
+                words.extend([solid::solid_keys(&placed.records, tile) as u32, 0]);
+                let counts = pb.counts.write(device, log, &words);
                 mark(&command_buffer, 0, &[&counts]);
                 mark(&command_buffer, 1, &[&counts]);
                 let keys = match sort.as_ref() {
@@ -1484,9 +1502,11 @@ impl MetalRenderer {
                     }
                 };
                 let n = placed.keys.len() as u32;
-                let seg_params =
-                    pb.segment_params
-                        .write(device, log, &segment_params(n, damage, &shifts));
+                let seg_params = pb.segment_params.write(
+                    device,
+                    log,
+                    &segment_params(n, damage, &shifts, tile, skip),
+                );
                 let comp_params = pb.composite_params.write(
                     device,
                     log,
@@ -1504,6 +1524,7 @@ impl MetalRenderer {
                 &counts,
                 &seg_params,
                 &ranges,
+                &records,
                 box_tiles,
             );
             mark(&command_buffer, 3, &[&ranges]);
@@ -1527,6 +1548,7 @@ impl MetalRenderer {
             );
             log.compute_passes += 2;
             mark(&command_buffer, 4, &[target_buffer, &counts]);
+            skip_stats.push((counts.clone(), skip.stats));
             counts_out.push(counts);
             key_log.passes.push(KeyPass {
                 band: plan.band,
@@ -1713,14 +1735,14 @@ pub mod testing {
         COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange,
         record_words,
     };
-    use spinext_core::{Frame, Target, TileSize};
+    use spinext_core::{Frame, SurfaceSize, Target, TileSize};
 
     use super::{
         ChainScratch, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, Slot, SortStage,
     };
     use crate::kernels::{
-        CompositeBindings, Kernels, KeyShifts, PlaceBindings, candidates, composite_params,
-        place_params, place_scratch, segment_params, upload, values_of,
+        CompositeBindings, Kernels, KeyShifts, NO_STATS, PlaceBindings, Skip, candidates,
+        composite_params, place_params, place_scratch, segment_params, upload, values_of,
     };
     use crate::metal::{
         MTLCreateSystemDefaultDevice, commit_and_wait, read_shared, read_shared_range,
@@ -1869,6 +1891,7 @@ pub mod testing {
                 log: PassLog::default(),
                 frame_log: FrameLog::default(),
                 key_log: KeyLog::default(),
+                skip_stats: Vec::new(),
                 bounds: Vec::new(),
                 records: Persistent::private(),
                 scratch: [
@@ -2018,10 +2041,12 @@ pub mod testing {
             capacity: u32,
         ) -> Placed {
             let shifts = KeyShifts::key();
-            self.place_alone(items, tables, pool, damage, tile, capacity, &shifts)
+            self.place_alone(items, tables, pool, damage, tile, capacity, &shifts, None)
         }
 
-        /// The place stage alone on the GPU, keys packed at `shifts`.
+        /// The place stage alone on the GPU, keys packed at `shifts`,
+        /// with the opaque skip's solid mark on a surface of `solid`'s
+        /// size when it is given.
         #[allow(clippy::too_many_arguments)]
         pub(crate) fn place_alone(
             &mut self,
@@ -2032,6 +2057,7 @@ pub mod testing {
             tile: TileSize,
             capacity: u32,
             shifts: &KeyShifts,
+            solid: Option<SurfaceSize>,
         ) -> Placed {
             let k = &self.kernels;
             let device = &k.device;
@@ -2047,7 +2073,21 @@ pub mod testing {
                 upload(device, pool.entries),
                 upload(device, pool.row_starts),
                 upload(device, &damage.bitmask),
-                upload(device, &place_params(items, capacity, tile, damage, shifts)),
+                upload(
+                    device,
+                    &place_params(
+                        items,
+                        capacity,
+                        tile,
+                        solid.unwrap_or(SurfaceSize::new(0, 0)),
+                        damage,
+                        shifts,
+                        Skip {
+                            on: solid.is_some(),
+                            stats: NO_STATS,
+                        },
+                    ),
+                ),
                 upload(device, &vec![0u32; rows]),
                 upload(device, &vec![0u64; capacity as usize]),
                 upload(device, &vec![0u32; capacity as usize * words]),
@@ -2149,17 +2189,19 @@ pub mod testing {
             damage: &Damage,
             total: u32,
         ) -> Vec<TileRange> {
-            self.segment_alone(sorted, damage, total, &KeyShifts::key())
+            self.segment_alone(sorted, damage, total, &KeyShifts::key(), None)
         }
 
         /// The segment kernel alone on the GPU, keys' tiles read at
-        /// `shifts`.
+        /// `shifts`, with the opaque skip reading `solid`'s records (at
+        /// its tile size) when it is given.
         pub(crate) fn segment_alone(
             &mut self,
             sorted: &[u64],
             damage: &Damage,
             total: u32,
             shifts: &KeyShifts,
+            solid: Option<(&[u32], TileSize)>,
         ) -> Vec<TileRange> {
             let tiles = (damage.width() * damage.height()) as usize;
             if tiles == 0 {
@@ -2171,10 +2213,32 @@ pub mod testing {
             let mut counts = [0u32; 2];
             counts[COUNT_TOTAL as usize] = total;
             let counts = upload(device, &counts);
-            let params = upload(device, &segment_params(sorted.len() as u32, damage, shifts));
+            let (records, tile, skip) = match solid {
+                Some((records, tile)) => (
+                    upload(device, records),
+                    tile,
+                    Skip {
+                        on: true,
+                        stats: NO_STATS,
+                    },
+                ),
+                None => (upload(device, &[0u32]), TileSize::T16, Skip::OFF),
+            };
+            let params = upload(
+                device,
+                &segment_params(sorted.len() as u32, damage, shifts, tile, skip),
+            );
             let ranges = upload(device, &vec![u64::MAX; tiles]);
             let command_buffer = k.command_buffer();
-            k.encode_segment(&command_buffer, &keys, &counts, &params, &ranges, tiles);
+            k.encode_segment(
+                &command_buffer,
+                &keys,
+                &counts,
+                &params,
+                &ranges,
+                &records,
+                tiles,
+            );
             if let Err(e) = commit_and_wait(&command_buffer) {
                 panic!("internal error: segment's command buffer did not complete: {e}");
             }

@@ -43,6 +43,30 @@ pub const COMPOSITE_KEYS_WORD: u32 = 4;
 /// Threads per threadgroup of the segment kernel.
 const SEGMENT_THREADS: usize = 64;
 
+/// The stats word of [`place_params`] and [`segment_params`] when the
+/// pass's counts buffer has no stats words: nothing is counted.
+pub const NO_STATS: u32 = u32::MAX;
+
+/// The opaque skip's settings for one pass (design/007, "The opaque skip
+/// (R41)").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Skip {
+    /// Whether place marks solid records and segment moves range starts.
+    pub on: bool,
+    /// The counts buffer's word that place adds the keys it marks solid
+    /// to, and the word after it that segment adds the keys it skips to;
+    /// [`NO_STATS`] for none.
+    pub stats: u32,
+}
+
+impl Skip {
+    /// No skip: place and segment as without it.
+    pub const OFF: Self = Self {
+        on: false,
+        stats: NO_STATS,
+    };
+}
+
 /// The most threadgroup memory a kernel may use, so that shader
 /// validation (which about doubles it) still fits in 32 KB (design/006,
 /// "What runs under validation").
@@ -137,6 +161,8 @@ pub struct KeyShifts {
     pub slot_bits: u32,
     /// The width of `tx`.
     pub column_bits: u32,
+    /// The width of `k`.
+    pub instance_bits: u32,
     /// The lowest bit of the tile: 64 when the key has no tile bits.
     pub tile_lo: u32,
     /// The tile the key's `tx` and `ty` count from.
@@ -161,6 +187,7 @@ impl KeyShifts {
             slot: slot.min(63),
             slot_bits: key.slot_bits,
             column_bits: key.column_bits,
+            instance_bits: key.instance_bits,
             tile_lo: key.tile_lo(),
             origin_tx: damage.tx0,
             origin_ty: damage.ty0,
@@ -177,6 +204,7 @@ impl KeyShifts {
             slot: KEY.field("slot").shift,
             slot_bits: KEY.field("slot").width,
             column_bits: KEY.field("tx").width,
+            instance_bits: KEY.field("k").width,
             tile_lo: KEY.field("tx").shift,
             origin_tx: 0,
             origin_ty: 0,
@@ -186,8 +214,16 @@ impl KeyShifts {
 
 /// The segment kernel's parameters (`SegmentParams` in the source): the
 /// sorted keys given, D_T's box (left and top tile, width and height in
-/// tiles), then where a key holds its tile.
-pub fn segment_params(keys: u32, damage: &Damage, shifts: &KeyShifts) -> [u32; 9] {
+/// tiles), then where a key holds its tile, then the opaque skip's
+/// settings: T, where a key holds its instance index, whether the skip is
+/// on and its stats word.
+pub fn segment_params(
+    keys: u32,
+    damage: &Damage,
+    shifts: &KeyShifts,
+    tile: TileSize,
+    skip: Skip,
+) -> [u32; 14] {
     [
         keys,
         damage.tx0,
@@ -198,6 +234,11 @@ pub fn segment_params(keys: u32, damage: &Damage, shifts: &KeyShifts) -> [u32; 9
         shifts.column_bits,
         shifts.origin_tx,
         shifts.origin_ty,
+        tile.pixels(),
+        shifts.k,
+        shifts.instance_bits,
+        u32::from(skip.on),
+        skip.stats,
     ]
 }
 
@@ -226,14 +267,17 @@ pub fn composite_params(
 
 /// The place kernels' parameters (`PlaceParams` in the source): the
 /// candidates, the items, the capacity, T, D_T's box (left and top tile,
-/// width in tiles), the scan's blocks, then the key's shifts and origin.
+/// width in tiles), the scan's blocks, then the key's shifts and origin,
+/// then the surface's size and the opaque skip's settings.
 pub fn place_params(
     items: &[PlaceItem],
     capacity: u32,
     tile: TileSize,
+    size: SurfaceSize,
     damage: &Damage,
     shifts: &KeyShifts,
-) -> [u32; 16] {
+    skip: Skip,
+) -> [u32; 20] {
     let candidates = candidates(items);
     [
         candidates,
@@ -251,6 +295,10 @@ pub fn place_params(
         shifts.slot_bits,
         shifts.origin_tx,
         shifts.origin_ty,
+        size.width,
+        size.height,
+        u32::from(skip.on),
+        skip.stats,
         0,
     ]
 }
@@ -545,7 +593,10 @@ impl Kernels {
     }
 
     /// Encodes the segment kernel: one thread per tile of D_T's box
-    /// (`tiles` of them) writes its range into `ranges`.
+    /// (`tiles` of them) writes its range into `ranges`, moved by the
+    /// opaque skip when its parameters turn it on (reading place's
+    /// `records`).
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_segment(
         &self,
         command_buffer: &CommandBuffer,
@@ -553,12 +604,13 @@ impl Kernels {
         counts: &Buffer,
         params: &Buffer,
         ranges: &Buffer,
+        records: &Buffer,
         tiles: usize,
     ) {
         dispatch(
             command_buffer,
             &self.segment,
-            &[keys, counts, params, ranges],
+            &[keys, counts, params, ranges, records],
             tiles.div_ceil(SEGMENT_THREADS),
             SEGMENT_THREADS,
         );
