@@ -999,8 +999,22 @@ impl FrameKey {
     /// If a width exceeds [`KEY`]'s for its field (11, 11, 20 and 1); the
     /// widths then sum to at most [`FRAME_KEY_MAX_BITS`].
     pub fn new(row_bits: u32, column_bits: u32, instance_bits: u32, slot_bits: u32) -> Self {
-        let _ = (row_bits, column_bits, instance_bits, slot_bits);
-        unimplemented!("p5")
+        let (ty, tx, k, slot) = (
+            KEY.field("ty").width,
+            KEY.field("tx").width,
+            KEY.field("k").width,
+            KEY.field("slot").width,
+        );
+        assert!(
+            row_bits <= ty && column_bits <= tx && instance_bits <= k && slot_bits <= slot,
+            "a frame key field is wider than KEY's"
+        );
+        Self {
+            row_bits,
+            column_bits,
+            instance_bits,
+            slot_bits,
+        }
     }
 
     /// The narrowest key for a pass over a damage box of `box_rows` tile
@@ -1018,26 +1032,30 @@ impl FrameKey {
     /// As [`FrameKey::new`]: a box over 2048 tiles a side, or over 2^20
     /// instances.
     pub fn for_frame(box_rows: u32, box_columns: u32, instances: u32, clip_group: bool) -> Self {
-        let _ = (box_rows, box_columns, instances, clip_group);
-        unimplemented!("p5")
+        Self::new(
+            bits_for(box_rows),
+            bits_for(box_columns),
+            bits_for(instances),
+            u32::from(clip_group),
+        )
     }
 
     /// The number of sorted bits: the four widths' sum.
     pub fn sorted_bits(self) -> u32 {
-        unimplemented!("p5")
+        self.row_bits + self.column_bits + self.instance_bits + self.slot_bits
     }
 
     /// The lowest sorted bit, the sort's `lo`: 64 minus
     /// [`FrameKey::sorted_bits`]. 64 when every width is 0, and then the
     /// sort has nothing to do.
     pub fn lo(self) -> u32 {
-        unimplemented!("p5")
+        64 - self.sorted_bits()
     }
 
     /// The radix passes of a sort on bits [`FrameKey::lo`] to 63:
     /// ⌈[`FrameKey::sorted_bits`] / 8⌉.
     pub fn sort_passes(self) -> u32 {
-        unimplemented!("p5")
+        self.sorted_bits().div_ceil(8)
     }
 
     /// The lowest bit of the tile: `lo` plus `instance_bits` plus
@@ -1045,7 +1063,32 @@ impl FrameKey {
     /// they agree on every bit from it to 63; 64 when `row_bits` and
     /// `column_bits` are both 0 (a box of one tile).
     pub fn tile_lo(self) -> u32 {
-        unimplemented!("p5")
+        self.lo() + self.instance_bits + self.slot_bits
+    }
+
+    /// The `ty`, `tx`, `k` and `slot` fields, in that order.
+    fn sorted_fields(self) -> [BitField; 4] {
+        let slot = BitField {
+            name: "slot",
+            shift: self.lo(),
+            width: self.slot_bits,
+        };
+        let k = BitField {
+            name: "k",
+            shift: slot.shift + slot.width,
+            width: self.instance_bits,
+        };
+        let tx = BitField {
+            name: "tx",
+            shift: k.shift + k.width,
+            width: self.column_bits,
+        };
+        let ty = BitField {
+            name: "ty",
+            shift: tx.shift + tx.width,
+            width: self.row_bits,
+        };
+        [ty, tx, k, slot]
     }
 
     /// `fields` as a key of this layout.
@@ -1056,14 +1099,60 @@ impl FrameKey {
     /// [`SLOT_CLIP`] nor [`SLOT_INSTANCE`] or is [`SLOT_CLIP`] at
     /// `slot_bits` 0, or `record` is not below 2^[`FRAME_KEY_RECORD_BITS`].
     pub fn pack(self, fields: FrameKeyFields) -> u64 {
-        let _ = fields;
-        unimplemented!("p5")
+        assert!(
+            fields.slot == SLOT_CLIP || fields.slot == SLOT_INSTANCE,
+            "a frame key's slot is neither SLOT_CLIP nor SLOT_INSTANCE"
+        );
+        assert!(
+            self.slot_bits == 1 || fields.slot == SLOT_INSTANCE,
+            "a clip key in a frame key without a slot bit"
+        );
+        assert!(
+            fields.record < 1 << FRAME_KEY_RECORD_BITS,
+            "a frame key's record does not fit its width"
+        );
+        let mut key = u64::from(fields.record);
+        let values = [fields.ty, fields.tx, fields.k, fields.slot];
+        for (field, value) in self.sorted_fields().into_iter().zip(values) {
+            if field.width == 0 {
+                assert!(
+                    value == 0 || field.name == "slot",
+                    "a frame key's {} does not fit its width",
+                    field.name
+                );
+                continue;
+            }
+            assert!(
+                u64::from(value) <= field.mask(),
+                "a frame key's {} does not fit its width",
+                field.name
+            );
+            key |= field.put(u64::from(value));
+        }
+        key
     }
 
     /// The fields `key` holds: the inverse of [`FrameKey::pack`].
     pub fn unpack(self, key: u64) -> FrameKeyFields {
-        let _ = key;
-        unimplemented!("p5")
+        let get = |field: BitField| {
+            if field.width == 0 {
+                0
+            } else {
+                field.get(key) as u32
+            }
+        };
+        let [ty, tx, k, slot] = self.sorted_fields();
+        FrameKeyFields {
+            ty: get(ty),
+            tx: get(tx),
+            k: get(k),
+            slot: if self.slot_bits == 0 {
+                SLOT_INSTANCE
+            } else {
+                get(slot)
+            },
+            record: (key & ((1 << FRAME_KEY_RECORD_BITS) - 1)) as u32,
+        }
     }
 }
 

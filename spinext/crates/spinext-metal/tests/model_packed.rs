@@ -542,7 +542,6 @@ fn check_sequence(name: &str, sequence: &Sequence) {
 /// at every width; a value one past its width, a clip slot at slot
 /// width 0, and a width past `KEY`'s are refused.
 #[test]
-#[ignore = "p5"]
 fn frame_key_packs_at_width_boundaries() {
     // Called outside `catch_unwind`, so that an unimplemented key fails
     // here and not as a refusal.
@@ -657,7 +656,6 @@ fn frame_key_packs_at_width_boundaries() {
 /// Packed keys sort as `KEY`s do: in (ty, tx, k, slot) order, at every
 /// split of the widths.
 #[test]
-#[ignore = "p5"]
 fn frame_keys_sort_in_key_order() {
     let key = FrameKey::new(3, 4, 5, 1);
     // A fixed linear congruential sequence of fields that fit.
@@ -690,7 +688,6 @@ fn frame_keys_sort_in_key_order() {
 /// scene at T16 (50 × 80 tiles, or 26 × 40 for the 640 × 400 damage, of
 /// 2,223 instances).
 #[test]
-#[ignore = "p5"]
 fn frame_key_widths_are_the_smallest_that_fit() {
     let counts = [
         0u32, 1, 2, 3, 4, 5, 7, 8, 9, 50, 80, 1023, 1024, 1025, 2047, 2048,
@@ -726,7 +723,6 @@ fn frame_key_widths_are_the_smallest_that_fit() {
 
 /// The capacity is the candidate count while it fits the maximum.
 #[test]
-#[ignore = "p5"]
 fn key_capacity_is_the_candidate_count() {
     assert_eq!(packed::key_capacity(0, MAX_KEY_CAPACITY), Some(0));
     assert_eq!(packed::key_capacity(37, MAX_KEY_CAPACITY), Some(37));
@@ -746,7 +742,6 @@ fn key_capacity_is_the_candidate_count() {
 /// A fill's bound from its segments holds its raster's rows and entry
 /// columns and has its `open`; the bound from its header is exact.
 #[test]
-#[ignore = "p5"]
 fn bounds_hold_the_rasters() {
     let mut sets: Vec<(String, Vec<PreparedFill>)> = scenes()
         .into_iter()
@@ -809,7 +804,6 @@ fn bounds_hold_the_rasters() {
 
 /// The per-stage scenes at every tile size and damage list.
 #[test]
-#[ignore = "p5"]
 fn packed_stages_on_the_per_stage_scenes() {
     for scene in scenes() {
         let (pool, bounds) = hold(&scene.fills);
@@ -833,7 +827,6 @@ fn packed_stages_on_the_per_stage_scenes() {
 
 /// The generated sequences, half of them with group clips.
 #[test]
-#[ignore = "p5"]
 fn packed_stages_on_the_generated_sequences() {
     for case in generated_cases() {
         check_sequence(&case.name, &case.sequence);
@@ -842,7 +835,6 @@ fn packed_stages_on_the_generated_sequences() {
 
 /// The multi-app scenes, plain windows.
 #[test]
-#[ignore = "p5"]
 fn packed_stages_on_the_multiapp_scenes() {
     for case in multiapp_cases(None) {
         check_sequence(&case.name, &case.sequence);
@@ -851,7 +843,6 @@ fn packed_stages_on_the_multiapp_scenes() {
 
 /// The multi-app scenes, rounded windows (clip groups).
 #[test]
-#[ignore = "p5"]
 fn packed_stages_on_the_rounded_multiapp_scenes() {
     for case in rounded_multiapp_cases() {
         check_sequence(&case.name, &case.sequence);
@@ -865,7 +856,6 @@ fn packed_stages_on_the_rounded_multiapp_scenes() {
 /// generated sequences and the multi-app scenes' first frames, at every
 /// tile size.
 #[test]
-#[ignore = "p5"]
 fn bands_fit_the_capacity_and_give_cpus_pixels() {
     let mut banded = 0;
     let mut run = |what: &str, fills: &[PreparedFill], frames: &[Frame]| {

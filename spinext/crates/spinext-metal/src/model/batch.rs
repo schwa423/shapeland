@@ -47,7 +47,7 @@ fn piece_bound(s: &Segment) -> u64 {
 
 /// A fill's bound over its segments that are not horizontal: (row0,
 /// column0, rows, columns), all 0 when there are none.
-fn fill_bound(segments: &[Segment]) -> (i32, i32, u32, u32) {
+pub(crate) fn fill_bound(segments: &[Segment]) -> (i32, i32, u32, u32) {
     let mut bound: Option<(i32, i32, i32, i32)> = None;
     for s in segments.iter().filter(|s| s.y0 != s.y1) {
         let (ra, rb) = (s.y0.div_euclid(SUB), s.y1.div_euclid(SUB));

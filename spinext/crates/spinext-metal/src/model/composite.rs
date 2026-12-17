@@ -243,6 +243,20 @@ impl<L: Level> TileState<L> {
 /// the keys (an overflowed pass). A push beyond [`MAX_LEVELS`] sets the
 /// count buffer's error word and stops.
 pub fn composite<L: Level>(inp: &CompositeInputs<'_>, target: &mut [u32], counts: &mut [u32]) {
+    composite_with::<L>(inp, target, counts, |key| {
+        let f = unpack_key(key);
+        (f.slot, f.record)
+    });
+}
+
+/// [`composite`] with each key's slot and record index read by
+/// `slot_record`.
+pub(crate) fn composite_with<L: Level>(
+    inp: &CompositeInputs<'_>,
+    target: &mut [u32],
+    counts: &mut [u32],
+    slot_record: impl Fn(u64) -> (u32, u32),
+) {
     if counts[COUNT_TOTAL as usize] as usize > inp.sorted_keys.len() {
         return;
     }
@@ -252,7 +266,7 @@ pub fn composite<L: Level>(inp: &CompositeInputs<'_>, target: &mut [u32], counts
         let tx = TILE.field("tx").get(word.into()) as u32;
         let ty = TILE.field("ty").get(word.into()) as u32;
         let range = inp.tile_ranges[inp.damage.index(tx, ty)];
-        if composite_tile(inp, &mut state, tx, ty, range).is_err() {
+        if composite_tile(inp, &mut state, tx, ty, range, &slot_record).is_err() {
             counts[COUNT_ERROR as usize] = 1;
             return;
         }
@@ -284,6 +298,7 @@ fn composite_tile<L: Level>(
     tx: u32,
     ty: u32,
     range: TileRange,
+    slot_record: &impl Fn(u64) -> (u32, u32),
 ) -> Result<(), StackOverflow> {
     let t = inp.tile.pixels() as usize;
     let words = record_words(t as u32) as usize;
@@ -291,11 +306,11 @@ fn composite_tile<L: Level>(
     state.reset(L::from_rgba8(inp.background));
     let mut chain: Vec<u32> = Vec::with_capacity(MAX_LEVELS as usize);
     for &key in &inp.sorted_keys[range.start as usize..range.end as usize] {
-        let f = unpack_key(key);
-        let rec = f.record as usize * words;
+        let (slot, record) = slot_record(key);
+        let rec = record as usize * words;
         let who = inp.records[rec];
         let index = WHO.field("index").get(who.into()) as u32;
-        if f.slot == SLOT_CLIP {
+        if slot == SLOT_CLIP {
             let depth = inp.groups[index as usize].depth as usize;
             if depth >= state.clips.len() {
                 return Err(StackOverflow);

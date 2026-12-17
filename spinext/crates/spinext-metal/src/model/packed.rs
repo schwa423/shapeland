@@ -23,13 +23,22 @@
 //! extra candidates of a larger rectangle lie outside the raster or the
 //! damage and write nothing.
 
-use spinext_core::layout::{FrameKey, PlaceItem, RasterHeader, Segment, TileRange};
+use spinext_core::layout::{
+    FrameKey, FrameKeyFields, NO_CLIP, PlaceItem, RasterHeader, Segment, TileRange, WHO,
+};
 use spinext_core::{SurfaceSize, TileSize};
 
 use super::band::Band;
-use super::composite::{CompositeInputs, Level};
-use super::place::{Damage, FrameTables, Placed};
+use super::batch::fill_bound;
+use super::composite::{CompositeInputs, Level, composite_with};
+use super::place::{
+    Damage, FrameTables, KeyFields, NO_INSTANCE, Placed, clip_who, item_geometry, place_with,
+    tiles_of,
+};
 use super::pool::PoolView;
+
+/// Subpixels per pixel (R2).
+const SUB: i64 = spinext_core::limits::SUBPIXELS_PER_PIXEL as i64;
 
 /// What the CPU knows of a raster without reading it back: a box of
 /// pixel rows and columns holding every entry, and whether some row's
@@ -59,16 +68,58 @@ impl RasterBound {
     /// not 0. Equal to the raster's header's `open`, and its box holds
     /// the header's rows and columns `i0` to `i1`.
     pub fn of_segments(segments: &[Segment]) -> Self {
-        let _ = segments;
-        unimplemented!("p5")
+        let (row0, column0, rows, columns) = fill_bound(segments);
+        // Each row's net signed vertical extent, as a difference array
+        // for the rows a segment crosses whole plus its partial rows.
+        let n = rows as usize;
+        let mut net = vec![0i64; n + 1];
+        let mut whole = vec![0i64; n + 1];
+        for s in segments.iter().filter(|s| s.y0 != s.y1) {
+            let sign = if s.y1 > s.y0 { 1 } else { -1 };
+            let (lo, hi) = (i64::from(s.y0.min(s.y1)), i64::from(s.y0.max(s.y1)));
+            let ra = lo.div_euclid(SUB);
+            let rb = (hi - 1).div_euclid(SUB);
+            let at = |r: i64| (r - i64::from(row0)) as usize;
+            if ra == rb {
+                net[at(ra)] += sign * (hi - lo);
+            } else {
+                net[at(ra)] += sign * (SUB * (ra + 1) - lo);
+                net[at(rb)] += sign * (hi - SUB * rb);
+                whole[at(ra + 1)] += sign * SUB;
+                whole[at(rb)] -= sign * SUB;
+            }
+        }
+        let mut running = 0i64;
+        let mut open = false;
+        for r in 0..n {
+            running += whole[r];
+            open |= net[r] + running != 0;
+        }
+        Self {
+            row0,
+            column0,
+            rows,
+            columns,
+            open,
+        }
     }
 
     /// The exact bound of a raster whose header the CPU already has:
     /// `row0` `j0`, `rows` its rows, `column0` `i0`, `columns`
     /// `i1 − i0 + 1` (0 when `rows` is 0), `open` its `open`.
     pub fn of_header(header: &RasterHeader) -> Self {
-        let _ = header;
-        unimplemented!("p5")
+        let columns = if header.rows == 0 {
+            0
+        } else {
+            (i64::from(header.i1) - i64::from(header.i0) + 1) as u32
+        };
+        Self {
+            row0: header.j0,
+            column0: header.i0,
+            rows: header.rows,
+            columns,
+            open: header.open == 1,
+        }
     }
 }
 
@@ -87,15 +138,75 @@ pub fn place_items_from_bounds(
     tile: TileSize,
     size: SurfaceSize,
 ) -> Vec<PlaceItem> {
-    let _ = (tables, bounds, damage, tile, size);
-    unimplemented!("p5")
+    let mut items = Vec::new();
+    for (g, row) in tables.groups.iter().enumerate().skip(1) {
+        if row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE {
+            items.push((clip_who(g as u32), row.clip_header, row.first_instance));
+        }
+    }
+    for (k, row) in tables.instances.iter().enumerate() {
+        items.push((k as u32, row.header, k as u32));
+    }
+    let t = i64::from(tile.pixels());
+    let (w, h) = (i64::from(size.width), i64::from(size.height));
+    let mut prefix = 0u32;
+    items
+        .into_iter()
+        .map(|(who, header, k)| {
+            let b = &bounds[header as usize];
+            let (dx, dy, clip) = item_geometry(tables, who);
+            let clip = clip.unwrap_or([0, 0, w, h]);
+            let mut rect = [0u32; 4];
+            if b.rows > 0 && b.columns > 0 {
+                let x0 = i64::from(b.column0) + dx;
+                let x1 = if b.open {
+                    i64::MAX / 2
+                } else {
+                    x0 + i64::from(b.columns)
+                };
+                let y0 = i64::from(b.row0) + dy;
+                let y1 = y0 + i64::from(b.rows);
+                let (cx0, cy0) = (clip[0].max(0), clip[1].max(0));
+                let (cx1, cy1) = (clip[2].min(w), clip[3].min(h));
+                if cx0 < cx1 && cy0 < cy1 {
+                    let (bx0, bx1) = tiles_of(x0, x1, t);
+                    let (by0, by1) = tiles_of(y0, y1, t);
+                    let (ux0, ux1) = tiles_of(cx0, cx1, t);
+                    let (uy0, uy1) = tiles_of(cy0, cy1, t);
+                    let tx0 = bx0.max(ux0).max(damage.tx0.into());
+                    let tx1 = bx1.min(ux1).min(damage.tx1.into());
+                    let ty0 = by0.max(uy0).max(damage.ty0.into());
+                    let ty1 = by1.min(uy1).min(damage.ty1.into());
+                    if tx0 < tx1 && ty0 < ty1 {
+                        rect = [tx0 as u32, ty0 as u32, tx1 as u32, ty1 as u32];
+                    }
+                }
+            }
+            let item = PlaceItem {
+                who,
+                header,
+                k,
+                prefix,
+                tx0: rect[0],
+                ty0: rect[1],
+                tx1: rect[2],
+                ty1: rect[3],
+            };
+            prefix += (rect[2] - rect[0]) * (rect[3] - rect[1]);
+            item
+        })
+        .collect()
 }
 
 /// The candidates of `items`: the sum of their rectangles' tile counts,
 /// one place thread each.
 pub fn candidates(items: &[PlaceItem]) -> u64 {
-    let _ = items;
-    unimplemented!("p5")
+    items.iter().map(area).sum()
+}
+
+/// An item's tile count.
+fn area(i: &PlaceItem) -> u64 {
+    u64::from(i.tx1 - i.tx0) * u64::from(i.ty1 - i.ty0)
 }
 
 /// The candidates of `items` in each tile row of D_T's box, from its
@@ -103,23 +214,33 @@ pub fn candidates(items: &[PlaceItem]) -> u64 {
 /// `damage.ty0 + r`, the rectangle's width. They sum to
 /// [`candidates`].
 pub fn candidates_per_row(items: &[PlaceItem], damage: &Damage) -> Vec<u64> {
-    let _ = (items, damage);
-    unimplemented!("p5")
+    let mut rows = vec![0u64; damage.height() as usize];
+    for i in items {
+        for ty in i.ty0..i.ty1 {
+            rows[(ty - damage.ty0) as usize] += u64::from(i.tx1 - i.tx0);
+        }
+    }
+    rows
 }
 
 /// The candidates of `items` whose tile lies in `band`: the sum of the
 /// rectangles' intersections with it.
 pub fn band_candidates(items: &[PlaceItem], band: Band) -> u64 {
-    let _ = (items, band);
-    unimplemented!("p5")
+    items
+        .iter()
+        .map(|i| {
+            let w = i.tx1.min(band.tx1).saturating_sub(i.tx0.max(band.tx0));
+            let h = i.ty1.min(band.ty1).saturating_sub(i.ty0.max(band.ty0));
+            u64::from(w) * u64::from(h)
+        })
+        .sum()
 }
 
 /// The key capacity of one pass over `candidates` candidates, at most
 /// `max` keys: `Some(candidates)` when it fits, which no pass can
 /// overflow, or `None` when the frame must be drawn in bands.
 pub fn key_capacity(candidates: u64, max: u32) -> Option<u32> {
-    let _ = (candidates, max);
-    unimplemented!("p5")
+    (candidates <= u64::from(max)).then_some(candidates as u32)
 }
 
 /// The bands of a frame whose candidates exceed `capacity`, from the
@@ -136,23 +257,78 @@ pub fn key_capacity(candidates: u64, max: u32) -> Option<u32> {
 /// If a single tile has more candidates than `capacity`: the caller
 /// gives a capacity of at least the most items any one tile meets.
 pub fn candidate_bands(items: &[PlaceItem], damage: &Damage, capacity: u32) -> Vec<Band> {
-    let _ = (items, damage, capacity);
-    unimplemented!("p5")
+    let whole = Band::of(damage);
+    if candidates(items) <= u64::from(capacity) {
+        return vec![whole];
+    }
+    let per_row = candidates_per_row(items, damage);
+    let cap = u64::from(capacity);
+    let mut bands = Vec::new();
+    let mut r = 0;
+    while r < per_row.len() {
+        let row = Band {
+            ty0: whole.ty0 + r as u32,
+            ty1: whole.ty0 + r as u32 + 1,
+            ..whole
+        };
+        if per_row[r] > cap {
+            split_columns(items, row, cap, &mut bands);
+            r += 1;
+            continue;
+        }
+        let mut end = r;
+        let mut sum = 0u64;
+        while end < per_row.len() && sum + per_row[end] <= cap {
+            sum += per_row[end];
+            end += 1;
+        }
+        bands.push(Band {
+            ty1: whole.ty0 + end as u32,
+            ..row
+        });
+        r = end;
+    }
+    bands
+}
+
+/// Appends `band`, one tile row whose candidates exceed `capacity`, as
+/// column halves, each split again while its candidates exceed it. The
+/// depth is at most log₂ of the band's width.
+fn split_columns(items: &[PlaceItem], band: Band, capacity: u64, bands: &mut Vec<Band>) {
+    assert!(
+        band.width() > 1,
+        "tile ({}, {}) has more candidates than one pass's capacity of {capacity}",
+        band.tx0,
+        band.ty0
+    );
+    let mid = band.tx0 + band.width() / 2;
+    for half in [Band { tx1: mid, ..band }, Band { tx0: mid, ..band }] {
+        if band_candidates(items, half) > capacity {
+            split_columns(items, half, capacity, bands);
+        } else {
+            bands.push(half);
+        }
+    }
 }
 
 /// Whether a frame's key has a slot bit: some item is a clipped group's
 /// (its `who` has the clip bit).
 pub fn has_clip_items(items: &[PlaceItem]) -> bool {
-    let _ = items;
-    unimplemented!("p5")
+    items
+        .iter()
+        .any(|i| WHO.field("clip").get(i.who.into()) == 1)
 }
 
 /// The key of a pass over `damage` in a frame of `tables` whose items
 /// are `items`: [`FrameKey::for_frame`] of the box's rows and columns,
 /// the instance count and [`has_clip_items`].
 pub fn frame_key(tables: &FrameTables, items: &[PlaceItem], damage: &Damage) -> FrameKey {
-    let _ = (tables, items, damage);
-    unimplemented!("p5")
+    FrameKey::for_frame(
+        damage.height(),
+        damage.width(),
+        tables.instances.len() as u32,
+        has_clip_items(items),
+    )
 }
 
 /// The place stage on packed keys: as [`super::place::place`] at a
@@ -168,24 +344,58 @@ pub fn place_packed(
     tile: TileSize,
     key: FrameKey,
 ) -> Placed {
-    let _ = (items, tables, pool, damage, tile, key);
-    unimplemented!("p5")
+    let capacity = u32::try_from(candidates(items)).expect("a pass within 2^32 candidates");
+    place_with(
+        items,
+        tables,
+        pool,
+        damage,
+        tile,
+        capacity,
+        |f: KeyFields| {
+            key.pack(FrameKeyFields {
+                ty: f.ty - damage.ty0,
+                tx: f.tx - damage.tx0,
+                k: f.k,
+                slot: f.slot,
+                record: f.record,
+            })
+        },
+    )
 }
 
 /// The sort stage on packed keys: `spinext_sort::sort_reference` on bits
 /// `key.lo()` to 63, the bytes `sort_indirect` must give; the keys
 /// unchanged when `key` has no sorted bits.
 pub fn sort_packed(keys: &[u64], key: FrameKey) -> Vec<u64> {
-    let _ = (keys, key);
-    unimplemented!("p5")
+    let mut sorted = keys.to_vec();
+    if key.sorted_bits() > 0 {
+        spinext_sort::sort_reference(&mut sorted, key.lo());
+    }
+    sorted
 }
 
 /// The segment stage on packed keys: as [`super::sort::segment`] with
 /// every key's tile read through `key` (from bit [`FrameKey::tile_lo`])
 /// and counted from D_T's box, for a pass that did not overflow.
 pub fn segment_packed(sorted: &[u64], damage: &Damage, key: FrameKey) -> Vec<TileRange> {
-    let _ = (sorted, damage, key);
-    unimplemented!("p5")
+    let mut ranges = vec![TileRange::default(); (damage.width() * damage.height()) as usize];
+    let tile_of = |k: u64| k.checked_shr(key.tile_lo()).unwrap_or(0);
+    let mut start = 0;
+    while start < sorted.len() {
+        let tile = tile_of(sorted[start]);
+        let mut end = start + 1;
+        while end < sorted.len() && tile_of(sorted[end]) == tile {
+            end += 1;
+        }
+        let f = key.unpack(sorted[start]);
+        ranges[damage.index(f.tx + damage.tx0, f.ty + damage.ty0)] = TileRange {
+            start: start as u32,
+            end: end as u32,
+        };
+        start = end;
+    }
+    ranges
 }
 
 /// The composite stage on packed keys: as
@@ -197,6 +407,8 @@ pub fn composite_packed<L: Level>(
     target: &mut [u32],
     counts: &mut [u32],
 ) {
-    let _ = (inp, key, target, counts);
-    unimplemented!("p5")
+    composite_with::<L>(inp, target, counts, |k| {
+        let f = key.unpack(k);
+        (f.slot, f.record)
+    });
 }

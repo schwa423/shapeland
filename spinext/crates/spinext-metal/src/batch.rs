@@ -895,10 +895,12 @@ impl GpuPool {
     }
 
     /// Reads what the flushes since the last call wrote: the headers and
-    /// entry counts of their rasters and the state. Every command buffer
-    /// that writes the pool must have completed.
-    pub(crate) fn learn(&mut self) {
-        for slot in core::mem::take(&mut self.unlearned) {
+    /// entry counts of their rasters and the state; returns the slots
+    /// learned. Every command buffer that writes the pool must have
+    /// completed.
+    pub(crate) fn learn(&mut self) -> Vec<u32> {
+        let slots = core::mem::take(&mut self.unlearned);
+        for &slot in &slots {
             let h: RasterHeader =
                 read_at(&self.headers, slot as usize * size_of::<RasterHeader>(), 1)[0];
             let n = read_at::<u32>(&self.rows, 4 * (h.row_base + h.rows) as usize, 1)[0];
@@ -912,6 +914,7 @@ impl GpuPool {
             self.end = (s.entry_end.into(), s.row_end.into());
             self.exact = true;
         }
+        slots
     }
 
     /// Releases the held raster of `slot`, learned; the next flush

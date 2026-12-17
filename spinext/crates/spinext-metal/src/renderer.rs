@@ -14,12 +14,18 @@
 //! during bring-up"); its rasters are written into the GPU pool from the
 //! CPU.
 //!
-//! A render is one pass when its keys fit the key capacity. A pass whose
-//! keys exceed it draws nothing; the capacity then doubles up to its
-//! maximum and the frame renders again, or, past the maximum, renders in
-//! bands chosen from that pass's per-row counts by
-//! [`crate::model::band::bands`] (design/006, "Capacity, overflow and
-//! bands").
+//! A render builds its place items from what the CPU knows of each raster
+//! without reading the pool back ([`RasterBound`]: the bound recorded
+//! when its fill was queued, or the exact extents of a header already
+//! read), and sizes the key and record buffers to their candidates before
+//! encoding, so that no pass overflows (design/007, "Capacity without a
+//! measuring pass"). A frame whose candidates exceed the most one pass
+//! holds is drawn in bands chosen from the per-tile-row candidates by
+//! [`packed::candidate_bands`], every band in the render's command
+//! buffer. Each pass's keys are packed into the bits its damage box, the
+//! instance count and the clip groups need ([`packed::frame_key`]), and
+//! the sort runs on those bits only (design/007, "Keys packed into the
+//! bits a frame uses").
 //!
 //! Every buffer a render uses persists between renders and grows by
 //! doubling (design/007, "Rules every stage obeys" 3 and 4). The buffers
@@ -36,7 +42,7 @@ use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchPieceKey, COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL,
-    KEY_SORT_LO, MAX_KEY_CAPACITY, Segment, TILE, TileRange,
+    MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
 };
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
@@ -48,19 +54,19 @@ use crate::batch::{
     encode_sort_reduce, write_at,
 };
 use crate::kernels::{
-    CompositeBindings, Given, Kernels, PlaceBindings, Plain, bytes_of, candidates,
-    composite_params, given_words, place_params, record_bytes, scratch_bytes, segment_params,
-    values_of,
+    CompositeBindings, Given, Kernels, KeyShifts, PlaceBindings, Plain, bytes_of, composite_params,
+    given_words, place_params, record_bytes, scratch_bytes, segment_params, values_of,
 };
 use crate::metal::{Buffer, CommandBuffer, Device, is_finished, read_shared_range, wait};
-use crate::model::band::{self, Band};
+use crate::model::band::Band;
+use crate::model::packed::{self, RasterBound};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
-use crate::model::{rasterize, sort};
+use crate::model::rasterize;
 use crate::raster::{self, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
-use self::testing::{FlushLog, FrameLog, PassLog, Stages};
+use self::testing::{FlushLog, FrameLog, KeyLog, KeyPass, PassLog, Stages};
 
 /// The sort path design/006 chose ("The sort"): the ranking scatter with
 /// the threadgroup count and the direct write.
@@ -71,13 +77,6 @@ const SORT_PATH: Path = Path::Ranking {
 
 /// Keys per block of the sort (design/006, "The sort").
 const SORT_BLOCK: usize = 1024;
-
-/// The key capacity a renderer starts with: 2^16 keys, 512 KB in each of
-/// `A` and `B` and 12.8 MB of records at T = 16. The multi-app scenes
-/// place about 2^16 keys over the whole surface at T = 8
-/// (`spinext/reports/s2-measurements.md`, table 4a), so most frames
-/// never grow it.
-const START_CAPACITY: u32 = 1 << 16;
 
 /// The sets of frame buffers: one render may be encoded while the one
 /// before it runs; a third waits for the first.
@@ -218,8 +217,8 @@ impl Persistent {
 /// The sort stage on the GPU: the sorter, made once for
 /// [`MAX_KEY_CAPACITY`] keys so that growth does not remake it, and its
 /// key buffers `A` and `B`, two separate shared buffers with default
-/// hazard tracking, grown with the capacity. The count buffer is the
-/// pass's counts buffer, a third.
+/// hazard tracking, grown by doubling to the most candidates a pass has.
+/// The count buffer is the pass's counts buffer, a third.
 pub(crate) struct SortStage {
     pub(crate) sorter: MetalSorter,
     a: Retained<Buffer>,
@@ -256,13 +255,17 @@ impl SortStage {
         }
     }
 
-    /// Grows `A` and `B` to hold at least `keys` keys; their contents are
-    /// not kept.
+    /// Grows `A` and `B` to hold at least `keys` keys, doubling; their
+    /// contents are not kept.
     fn reserve(&mut self, device: &Device, log: &mut FrameLog, keys: usize) {
         if keys > self.keys {
-            self.a = key_buffer(device, keys);
-            self.b = key_buffer(device, keys);
-            self.keys = keys;
+            let mut n = self.keys.max(1);
+            while n < keys {
+                n *= 2;
+            }
+            self.a = key_buffer(device, n);
+            self.b = key_buffer(device, n);
+            self.keys = n;
             log.buffers_created += 2;
         }
     }
@@ -288,10 +291,11 @@ impl SortStage {
         log.bytes_uploaded += size_of_val(keys) as u64;
     }
 
-    /// Encodes the sort of `A`'s first keys on bits [`KEY_SORT_LO`] to 63,
-    /// as many as word [`COUNT_TOTAL`] of `counts` holds when the command
-    /// buffer runs, clamped to `max_count`, and returns the buffer that
-    /// will hold the result. One compute pass.
+    /// Encodes the sort of `A`'s first keys on bits `lo` to 63, as many
+    /// as word [`COUNT_TOTAL`] of `counts` holds when the command buffer
+    /// runs, clamped to `max_count`, and returns the buffer that will hold
+    /// the result and whether a compute pass was encoded: none when `lo`
+    /// is 64 (no sorted bits; the keys stay in `A`) or `max_count` is 0.
     ///
     /// # Panics
     ///
@@ -302,7 +306,11 @@ impl SortStage {
         command_buffer: &CommandBuffer,
         counts: &Buffer,
         max_count: u32,
-    ) -> Retained<Buffer> {
+        lo: u32,
+    ) -> (Retained<Buffer>, bool) {
+        if lo >= 64 {
+            return (self.a.clone(), false);
+        }
         let count = IndirectCount {
             buffer: counts,
             offset: 4 * COUNT_TOTAL as usize,
@@ -310,12 +318,13 @@ impl SortStage {
         };
         let result = self
             .sorter
-            .sort_indirect(command_buffer, &self.a, &self.b, count, KEY_SORT_LO)
+            .sort_indirect(command_buffer, &self.a, &self.b, count, lo)
             .unwrap_or_else(|e| panic!("internal error: the sort was refused: {e}"));
-        match result {
+        let buffer = match result {
             ResultBuffer::A => self.a.clone(),
             ResultBuffer::B => self.b.clone(),
-        }
+        };
+        (buffer, max_count > 0)
     }
 }
 
@@ -335,6 +344,14 @@ struct Slot {
     generation: Arc<AtomicU64>,
     instances: Persistent,
     groups: Persistent,
+    /// One set per pass of a render: one, or one per band.
+    passes: Vec<PassBuffers>,
+    /// The sets `pending` used.
+    used: usize,
+}
+
+/// The buffers the CPU writes for one pass of a render.
+struct PassBuffers {
     items: Persistent,
     bitmask: Persistent,
     place_params: Persistent,
@@ -349,15 +366,9 @@ struct Slot {
     model_records: Persistent,
 }
 
-impl Slot {
+impl PassBuffers {
     fn new() -> Self {
         Self {
-            pending: None,
-            issued: 0,
-            unread: false,
-            generation: Arc::new(AtomicU64::new(0)),
-            instances: Persistent::shared(),
-            groups: Persistent::shared(),
             items: Persistent::shared(),
             bitmask: Persistent::shared(),
             place_params: Persistent::shared(),
@@ -369,6 +380,29 @@ impl Slot {
             model_keys: Persistent::shared(),
             model_records: Persistent::shared(),
         }
+    }
+}
+
+impl Slot {
+    fn new() -> Self {
+        Self {
+            pending: None,
+            issued: 0,
+            unread: false,
+            generation: Arc::new(AtomicU64::new(0)),
+            instances: Persistent::shared(),
+            groups: Persistent::shared(),
+            passes: Vec::new(),
+            used: 0,
+        }
+    }
+
+    /// The counts buffers of `pending`'s passes.
+    fn counts(&self) -> Vec<Retained<Buffer>> {
+        self.passes[..self.used]
+            .iter()
+            .map(|p| p.counts.get().clone())
+            .collect()
     }
 
     /// Whether the slot's last render has finished on the GPU (or there
@@ -395,11 +429,13 @@ impl Slot {
             panic!("internal error: the render's command buffer did not complete: {e}");
         }
         if self.unread {
-            assert_eq!(
-                error_word(self.counts.get()),
-                0,
-                "internal error: composite set the error word"
-            );
+            for counts in self.counts() {
+                assert_eq!(
+                    error_word(&counts),
+                    0,
+                    "internal error: composite set the error word"
+                );
+            }
             self.unread = false;
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
@@ -442,25 +478,22 @@ fn error_word(counts: &Buffer) -> u32 {
     values_of(&unsafe { read_shared_range(counts, 4 * COUNT_ERROR as usize, 4) })[0]
 }
 
-/// One pass committed to the GPU.
+/// A render committed to the GPU.
 struct Issued {
     command_buffer: Retained<CommandBuffer>,
     /// The frame slot it uses.
     slot: usize,
-    /// Whether its keys cannot exceed the capacity, so that it cannot
-    /// overflow.
-    bounded: bool,
+    /// Its passes' counts buffers.
+    counts: Vec<Retained<Buffer>>,
 }
 
-/// What one pass left in its counts buffer.
-struct PassResult {
-    /// The true number of keys, which exceeds the capacity when the pass
-    /// overflowed and drew nothing.
-    total: u32,
-    /// Each tile row's keys, from the top of the pass's box.
-    rows: Vec<u32>,
-    /// The error word.
-    error: u32,
+/// One pass of a render, planned on the CPU: the tiles it covers, its
+/// damage and place items, and its candidates.
+struct PassPlan {
+    band: Band,
+    damage: Damage,
+    items: Vec<PlaceItem>,
+    candidates: u64,
 }
 
 /// A render committed by [`MetalRenderer::render_in_place`]: its pixels
@@ -473,8 +506,8 @@ struct PassResult {
 /// pixels.
 #[must_use = "a render in place is read through its token"]
 pub struct InPlace {
-    /// `None` when the render was waited for already (a frame with no
-    /// damaged tile, or one that grew the capacity or drew in bands).
+    /// `None` when there was nothing to render (a frame with no damaged
+    /// tile).
     command_buffer: Option<Retained<CommandBuffer>>,
     /// The renders issued before it and not finished then. The GPU's
     /// writes reach the CPU when their command buffer completes, so the
@@ -483,9 +516,9 @@ pub struct InPlace {
     earlier: Vec<Retained<CommandBuffer>>,
     target: Retained<Buffer>,
     size: SurfaceSize,
-    /// The counts buffer, the slot's generation, and its value when the
-    /// render was issued.
-    error: Option<(Retained<Buffer>, Arc<AtomicU64>, u64)>,
+    /// The passes' counts buffers, the slot's generation, and its value
+    /// when the render was issued.
+    error: Option<(Vec<Retained<Buffer>>, Arc<AtomicU64>, u64)>,
 }
 
 impl core::fmt::Debug for InPlace {
@@ -532,11 +565,13 @@ impl InPlace {
             // A slot reused since was reclaimed by the renderer, which
             // read this render's error word then.
             if generation.load(Ordering::Acquire) == *issued {
-                assert_eq!(
-                    error_word(counts),
-                    0,
-                    "internal error: composite set the error word"
-                );
+                for counts in counts {
+                    assert_eq!(
+                        error_word(counts),
+                        0,
+                        "internal error: composite set the error word"
+                    );
+                }
             }
         }
     }
@@ -565,10 +600,12 @@ impl InPlace {
 /// Its pixels and raster values equal `cpu`'s. Validation, damage growth,
 /// the frame tables and allocation stay on the CPU. `rasterize` and
 /// `rasterize_all` queue fills; the next render rasterizes the queue in a
-/// command buffer before its own, waits for it and reads the new rasters'
-/// headers, which place needs on the CPU (design/007, step p7, joins the
-/// two). `render` waits for its command buffer and copies the damaged
-/// tiles back; [`Self::render_in_place`] does neither. A command
+/// command buffer committed before its own (design/007, step p7, joins
+/// the two), and reads nothing of it back: place reads the headers from
+/// the pool on the GPU, and the CPU builds the place items from the
+/// bounds it recorded when the fills were queued. `render` waits for its
+/// command buffer and copies the damaged tiles back;
+/// [`Self::render_in_place`] does neither. A command
 /// buffer that does not complete, or a kernel that sets the counts
 /// buffer's error word, is an internal error and panics, with the error's
 /// text in the message.
@@ -577,17 +614,21 @@ pub struct MetalRenderer {
     pub(crate) kernels: Kernels,
     /// The sort on the GPU; `None` when the model sorts.
     pub(crate) sort: Option<SortStage>,
-    /// The key capacity of the next pass.
-    capacity: u32,
-    /// The most the capacity grows to.
-    max_capacity: u32,
-    /// What the capacity did since the renderer was made or its capacity
-    /// forced.
-    log: PassLog,
+    /// The most keys one pass holds.
+    pub(crate) max_capacity: u32,
+    /// The passes and banded renders since the renderer was made or its
+    /// capacity forced.
+    pub(crate) log: PassLog,
     /// What the last render did ([`testing::FrameLog`]).
     frame_log: FrameLog,
+    /// What the last render did with keys ([`testing::KeyLog`]).
+    pub(crate) key_log: KeyLog,
+    /// Each header slot's bound as the CPU knows it without a read-back:
+    /// from its fill's segments when queued, exact once its header is
+    /// read.
+    bounds: Vec<RasterBound>,
     /// The records place writes on the GPU, private, grown with the
-    /// capacity and the tile size.
+    /// candidates and the tile size.
     records: Persistent,
     /// Place's scratch: flags, positions, the scan blocks' sums.
     scratch: [Persistent; 3],
@@ -637,7 +678,6 @@ impl core::fmt::Debug for MetalRenderer {
         f.debug_struct("MetalRenderer")
             .field("stages", &self.stages)
             .field("kernels", &self.kernels)
-            .field("capacity", &self.capacity)
             .field("max_capacity", &self.max_capacity)
             .field("rasters", &self.rasters.len())
             .finish_non_exhaustive()
@@ -646,9 +686,8 @@ impl core::fmt::Debug for MetalRenderer {
 
 impl MetalRenderer {
     /// A renderer on the system's default Metal device holding no
-    /// rasters, every stage on the GPU, with the starting key capacity
-    /// design/006 gives ("Capacity, overflow and bands"). `None` when
-    /// there is no default device.
+    /// rasters, every stage on the GPU, one pass holding at most
+    /// `MAX_KEY_CAPACITY` keys. `None` when there is no default device.
     pub fn new() -> Option<Self> {
         Self::with_stages(Stages::All)
     }
@@ -660,13 +699,12 @@ impl MetalRenderer {
     /// the target buffer. A render issued before this one completed is
     /// encoded after it on the same queue.
     ///
-    /// It waits inside when it cannot avoid it: when the frame's
-    /// candidate keys exceed the key capacity (the pass's key count is
-    /// read to grow the capacity or draw in bands); when both frame
-    /// slots ([`SLOTS`]) hold renders still running (for the older); and
-    /// before rasters added or released since the last render are
-    /// uploaded while a render runs. The target buffer is made, zeroed,
-    /// when the surface size changes.
+    /// It waits inside only when it cannot avoid it: when both frame
+    /// slots ([`SLOTS`]) hold renders still running (for the older), when
+    /// fills are queued while an earlier flush still runs (its staging
+    /// buffers are rewritten), and below [`Stages::Place`], where the
+    /// model reads the pool. It reads nothing back. The target buffer is
+    /// made, zeroed, when the surface size changes.
     ///
     /// # Errors
     ///
@@ -707,7 +745,7 @@ impl MetalRenderer {
                     earlier,
                     target,
                     size: frame.size,
-                    error: Some((slot.counts.get().clone(), generation, at)),
+                    error: Some((issued.counts, generation, at)),
                 }
             }
             None => InPlace {
@@ -758,6 +796,7 @@ impl MetalRenderer {
         let segments = rasterize::segments_of(fill);
         let (row0, column0, rows, columns) = raster::fill_box(&segments);
         let slot = self.pool.assign(rows + 1);
+        self.set_bound(slot, RasterBound::of_segments(&segments));
         let q = QueuedFill {
             slot,
             first: self.queue_segments.len(),
@@ -811,7 +850,17 @@ impl MetalRenderer {
             }
         }
         self.pool.cpu_add(slot, &raster);
+        self.set_bound(slot, RasterBound::of_header(&raster.header));
         self.new_id(slot)
+    }
+
+    /// Records header slot `slot`'s bound.
+    fn set_bound(&mut self, slot: u32, bound: RasterBound) {
+        let at = slot as usize;
+        if self.bounds.len() <= at {
+            self.bounds.resize(at + 1, RasterBound::default());
+        }
+        self.bounds[at] = bound;
     }
 
     /// Rasterizes the queue (design/007, "Rasterize: deferred, batched,
@@ -1080,10 +1129,14 @@ impl MetalRenderer {
     }
 
     /// Waits for the flushes committed and reads what they wrote of the
-    /// pool (`GpuPool::learn`); returns the waits that blocked.
+    /// pool (`GpuPool::learn`), each learned raster's bound becoming its
+    /// header's; returns the waits that blocked.
     pub(crate) fn sync_pool(&mut self) -> u32 {
         let blocked = self.wait_flushes();
-        self.pool.learn();
+        for slot in self.pool.learn() {
+            let bound = RasterBound::of_header(&self.pool.mirror[slot as usize]);
+            self.set_bound(slot, bound);
+        }
         blocked
     }
 
@@ -1138,33 +1191,24 @@ impl MetalRenderer {
         }
     }
 
-    /// Grows the sort's key buffers and place's records to the capacity
-    /// at tile size `tile`.
-    fn reserve(&mut self, tile: TileSize) {
-        let device = &self.kernels.device;
-        if let Some(s) = &mut self.sort {
-            s.reserve(device, &mut self.frame_log, self.capacity as usize);
-        }
-        if matches!(self.stages, Stages::Place | Stages::All) {
-            let need = record_bytes(self.capacity, tile).max(4);
-            self.records.reserve(device, &mut self.frame_log, need);
-        }
-    }
-
     /// Runs the stages on `frame` with damage `damage` in place of its
-    /// own, at tile size `tile`, without checking it, growing the capacity or drawing in bands when a pass
-    /// overflows, and returns the error word, set if any waited pass set
-    /// it.
+    /// own, at tile size `tile`, without checking it, and returns the
+    /// error word, set if any pass set it, when the render was waited for.
     ///
-    /// With `target`, every pass is waited for and the target buffer's
-    /// pixels of D_T are copied into `target`. Without, a first pass that
-    /// cannot overflow is committed and returned without waiting; any
-    /// other is waited for.
+    /// The place items come from the CPU's bounds, so their candidates
+    /// bound the keys: one pass when they fit the most one pass holds,
+    /// else one per band of [`packed::candidate_bands`], all in one
+    /// command buffer (below [`Stages::Place`], one per band, each waited
+    /// for but the last).
+    ///
+    /// With `target`, the render is waited for and the target buffer's
+    /// pixels of D_T are copied into `target`. Without, it is committed
+    /// and returned without waiting.
     ///
     /// # Panics
     ///
-    /// If a command buffer does not complete, or one tile has more keys
-    /// than the capacity's maximum.
+    /// If a command buffer does not complete, or one tile has more
+    /// candidates than one pass holds.
     fn render_stages(
         &mut self,
         frame: &Frame,
@@ -1173,7 +1217,13 @@ impl MetalRenderer {
         target: Option<&mut Target>,
     ) -> (u32, Option<Issued>) {
         self.frame_log = FrameLog::default();
-        self.frame_log.waits += self.wait_flushes();
+        self.key_log = KeyLog {
+            max_capacity: self.max_capacity,
+            ..KeyLog::default()
+        };
+        // Flushes that finished need no wait; one still running is waited
+        // for only if this render flushes again (its staging buffers).
+        self.flush_cbs.retain(|c| !is_finished(c));
         if let Some(flush) = self.flush_queue() {
             self.frame_log.command_buffers += flush.command_buffers;
             self.frame_log.buffers_created += flush.buffers_created;
@@ -1187,136 +1237,106 @@ impl MetalRenderer {
         }
         let rasters = &self.rasters;
         let tables = place::frame_tables(frame, |id| rasters[&id]);
-        self.frame_log.waits += self.sync_pool();
-        self.reserve(tile);
-
-        let mut log = PassLog::default();
-        let first = self.issue(&tables, &damage, tile, size, &target_buffer);
-        log.passes += 1;
-        let mut error = 0;
-        let mut pending = None;
-        if first.bounded && target.is_none() {
-            pending = Some(first);
-        } else {
-            let first = self.finish(&first, damage.height());
-            error = first.error;
-            if first.total > self.capacity {
-                if self.capacity < self.max_capacity {
-                    let mut c = self.capacity;
-                    while c < first.total && c < self.max_capacity {
-                        c = c.saturating_mul(2);
+        let items = packed::place_items_from_bounds(&tables, &self.bounds, &damage, tile, size);
+        let candidates = packed::candidates(&items);
+        self.key_log.candidates = candidates;
+        let plans = match packed::key_capacity(candidates, self.max_capacity) {
+            Some(_) => vec![PassPlan {
+                band: Band::of(&damage),
+                damage,
+                items,
+                candidates,
+            }],
+            None => packed::candidate_bands(&items, &damage, self.max_capacity)
+                .into_iter()
+                .filter_map(|band| {
+                    let d = damage.band(band);
+                    if d.tiles.is_empty() {
+                        return None;
                     }
-                    self.capacity = c.min(self.max_capacity);
-                    log.grows += 1;
-                    self.reserve(tile);
-                }
-                if first.total <= self.capacity {
-                    let again = self.pass(&tables, &damage, tile, size, &target_buffer);
-                    log.passes += 1;
-                    error |= again.error;
-                    assert_eq!(
-                        again.total, first.total,
-                        "internal error: the same frame placed a different key count"
-                    );
-                } else {
-                    let drawn = band::bands(Band::of(&damage), &first.rows, self.capacity, |b| {
-                        let p = self.pass(&tables, &damage.band(b), tile, size, &target_buffer);
-                        log.passes += 1;
-                        error |= p.error;
-                        p.total
-                    });
-                    if drawn.len() > 1 {
-                        log.banded_renders += 1;
-                    }
-                }
-            }
+                    let items =
+                        packed::place_items_from_bounds(&tables, &self.bounds, &d, tile, size);
+                    let candidates = packed::candidates(&items);
+                    Some(PassPlan {
+                        band,
+                        damage: d,
+                        items,
+                        candidates,
+                    })
+                })
+                .collect(),
+        };
+        let issued = self.issue(&tables, &plans, tile, size, &target_buffer);
+        self.log.passes += plans.len() as u32;
+        if plans.len() > 1 {
+            self.log.banded_renders += 1;
         }
-        self.log.passes += log.passes;
-        self.log.grows += log.grows;
-        self.log.banded_renders += log.banded_renders;
+        self.key_log.repeated = plans.iter().enumerate().any(|(n, a)| {
+            plans[n + 1..].iter().any(|b| {
+                a.band.tx0 < b.band.tx1
+                    && b.band.tx0 < a.band.tx1
+                    && a.band.ty0 < b.band.ty1
+                    && b.band.ty0 < a.band.ty1
+            })
+        });
 
-        if let Some(target) = target {
-            // Earlier renders' writes reach the CPU when their command
-            // buffers complete.
-            self.wait_all();
-            copy_damaged(&target_buffer, &damage, tile, size, target);
-        }
-        (error, pending)
-    }
-
-    /// One pass over `damage`, waited for (see [`Self::issue`]).
-    fn pass(
-        &mut self,
-        tables: &FrameTables,
-        damage: &Damage,
-        tile: TileSize,
-        size: SurfaceSize,
-        target_buffer: &Buffer,
-    ) -> PassResult {
-        if damage.tiles.is_empty() {
-            return PassResult {
-                total: 0,
-                rows: vec![0; damage.height() as usize],
-                error: 0,
-            };
-        }
-        let issued = self.issue(tables, damage, tile, size, target_buffer);
-        self.finish(&issued, damage.height())
-    }
-
-    /// Waits for a pass of a box `height` tiles tall, and reads its
-    /// counts.
-    ///
-    /// # Panics
-    ///
-    /// If its command buffer does not complete.
-    fn finish(&mut self, issued: &Issued, height: u32) -> PassResult {
-        self.frame_log.waits += 1;
-        if let Err(e) = wait(&issued.command_buffer) {
-            panic!("internal error: the render's command buffer did not complete: {e}");
-        }
-        let counts = self.slots[issued.slot].counts.get();
-        let rows = COUNT_ROWS as usize;
-        // SAFETY: shared storage, and its command buffer has completed.
-        let words: Vec<u32> =
-            values_of(&unsafe { read_shared_range(counts, 0, 4 * (rows + height as usize)) });
+        let Some(target) = target else {
+            return (0, Some(issued));
+        };
+        // Earlier renders' writes reach the CPU when their command
+        // buffers complete; this render's slot is not unread, so its
+        // error words are read here.
+        self.wait_all();
+        let error = issued.counts.iter().fold(0, |e, c| e | error_word(c));
         if let Some(probe) = &self.probe {
-            probe.record(&issued.command_buffer, words[COUNT_TOTAL as usize]);
+            let keys = issued
+                .counts
+                .iter()
+                // SAFETY: shared storage, and its command buffer has
+                // completed.
+                .map(|c| values_of::<u32>(&unsafe { read_shared_range(c, 0, 4) })[0])
+                .sum();
+            probe.record(&issued.command_buffer, keys);
         }
-        PassResult {
-            total: words[COUNT_TOTAL as usize],
-            rows: words[rows..].to_vec(),
-            error: words[COUNT_ERROR as usize],
-        }
+        copy_damaged(&target_buffer, &plans_damage(&plans), tile, size, target);
+        (error, None)
     }
 
-    /// Encodes and commits one pass over `damage` (which has a damaged
-    /// tile) at the current capacity, in one command buffer: place (on
-    /// the GPU at [`Stages::Place`], else on the model), the sort (on the
+    /// Encodes the passes `plans` (each with a damaged tile) of one render
+    /// and commits them: per pass, place (on the GPU at [`Stages::Place`],
+    /// else on the model), the sort on the pass key's sorted bits (on the
     /// GPU at [`Stages::Sort`] and later, else on the model), segment and
-    /// composite into `target_buffer`. When the keys exceed the capacity,
-    /// segment and composite write nothing. Needs [`Self::sync_pool`] and
-    /// [`Self::reserve`] at the capacity.
+    /// composite into `target_buffer`. Every buffer is grown first to the
+    /// most candidates a pass has, which no pass's keys exceed.
     fn issue(
         &mut self,
         tables: &FrameTables,
-        damage: &Damage,
+        plans: &[PassPlan],
         tile: TileSize,
         size: SurfaceSize,
         target_buffer: &Buffer,
     ) -> Issued {
         let gpu_place = self.gpu_place();
         if !gpu_place {
-            // The model's keys are written into `A` by the CPU.
+            // The model reads the pool and writes its keys into `A` from
+            // the CPU.
             self.wait_all();
+            self.frame_log.waits += self.sync_pool();
         }
         let index = self.free_slot();
         self.issued += 1;
-        let capacity = self.capacity;
+        let most = plans.iter().map(|p| p.candidates).max().unwrap_or(0);
+        let most = u32::try_from(most).expect("a pass's candidates within its capacity");
+        let most_tiles = plans
+            .iter()
+            .map(|p| (p.damage.width() * p.damage.height()) as usize)
+            .max()
+            .unwrap_or(0);
         let Self {
             kernels: k,
             sort,
             frame_log: log,
+            key_log,
             records,
             scratch,
             ranges,
@@ -1327,7 +1347,22 @@ impl MetalRenderer {
             ..
         } = self;
         let device = &k.device;
+        if let Some(s) = sort.as_mut() {
+            s.reserve(device, log, most as usize);
+        }
+        let records = gpu_place.then(|| {
+            records.reserve(device, log, record_bytes(most, tile).max(4));
+            records.get().clone()
+        });
+        let [flags, positions, sums] = {
+            let bytes = scratch_bytes(if gpu_place { most } else { 0 });
+            [0, 1, 2].map(|i| scratch[i].reserve(device, log, bytes[i]))
+        };
+        let ranges = ranges.reserve(device, log, most_tiles * size_of::<TileRange>());
         let slot = &mut slots[index];
+        while slot.passes.len() < plans.len() {
+            slot.passes.push(PassBuffers::new());
+        }
         let marks = probe.as_ref().filter(|p| p.samples_stages());
         let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
             if let Some(p) = marks {
@@ -1337,160 +1372,192 @@ impl MetalRenderer {
         if marks.is_some() {
             log.compute_passes += testing::MARKS as u32;
         }
-        let command_buffer = k.command_buffer();
+        let mut command_buffer = k.command_buffer();
         log.command_buffers += 1;
         let instances = slot.instances.write(device, log, &tables.instances);
         let groups = slot.groups.write(device, log, &tables.groups);
         let headers = &pool.headers;
         let entries = &pool.entries;
         let row_starts = &pool.rows;
-        let mirror = pool.mirror.as_slice();
-        let rows = COUNT_ROWS as usize + damage.height() as usize;
-        let (bounded, counts, keys, records, seg_params, comp_params) = if gpu_place {
-            let items = place::place_items(tables, mirror, damage, tile, size);
-            let n = candidates(&items);
-            let params =
-                slot.place_params
-                    .write(device, log, &place_params(&items, capacity, tile, damage));
-            let items = slot.items.write(device, log, &items);
-            let bitmask = slot.bitmask.write(device, log, &damage.bitmask);
-            let [flags, positions, sums] = {
-                let bytes = scratch_bytes(n);
-                [0, 1, 2].map(|i| scratch[i].reserve(device, log, bytes[i]))
+        let mut counts_out = Vec::with_capacity(plans.len());
+        for (n, plan) in plans.iter().enumerate() {
+            // Probe markers sample the first pass only.
+            let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
+                if n == 0 {
+                    mark(command_buffer, i, buffers);
+                }
             };
-            let counts = slot.counts.zero(device, log, 4 * rows);
-            let s = sort.as_ref().expect("place on the GPU sorts on the GPU");
-            let records = records.get().clone();
-            mark(&command_buffer, 0, &[&counts, &s.a, &records]);
-            let seg_params = slot
-                .segment_params
-                .write(device, log, &segment_params(0, damage));
-            let comp_params = slot.composite_params.write(
-                device,
-                log,
-                &composite_params(tile, size, tables.background, 0, damage),
-            );
-            let given = slot.given.write(device, log, &given_words(capacity));
-            log.compute_passes += k.encode_place(
+            if !gpu_place && n > 0 {
+                // The model's keys of this pass are written into `A` from
+                // the CPU: the pass before must be done with it.
+                if let Err(e) = crate::metal::commit_and_wait(&command_buffer) {
+                    panic!("internal error: the render's command buffer did not complete: {e}");
+                }
+                log.waits += 1;
+                command_buffer = k.command_buffer();
+                log.command_buffers += 1;
+            }
+            let damage = &plan.damage;
+            let pb = &mut slot.passes[n];
+            let capacity =
+                u32::try_from(plan.candidates).expect("a pass's candidates within its capacity");
+            let key = packed::frame_key(tables, &plan.items, damage);
+            let shifts = KeyShifts::packed(key, damage);
+            let rows = COUNT_ROWS as usize + damage.height() as usize;
+            let (counts, keys, records, seg_params, comp_params) = if gpu_place {
+                let params = pb.place_params.write(
+                    device,
+                    log,
+                    &place_params(&plan.items, capacity, tile, damage, &shifts),
+                );
+                let items = pb.items.write(device, log, &plan.items);
+                let bitmask = pb.bitmask.write(device, log, &damage.bitmask);
+                let counts = pb.counts.zero(device, log, 4 * rows);
+                let s = sort.as_ref().expect("place on the GPU sorts on the GPU");
+                let records = records.clone().expect("records for place on the GPU");
+                mark(&command_buffer, 0, &[&counts, &s.a, &records]);
+                let seg_params =
+                    pb.segment_params
+                        .write(device, log, &segment_params(0, damage, &shifts));
+                let comp_params = pb.composite_params.write(
+                    device,
+                    log,
+                    &composite_params(tile, size, tables.background, 0, damage, &shifts),
+                );
+                let given = pb.given.write(device, log, &given_words(capacity));
+                log.compute_passes += k.encode_place(
+                    &command_buffer,
+                    &PlaceBindings {
+                        items: &items,
+                        instances: &instances,
+                        groups: &groups,
+                        headers,
+                        entries,
+                        row_starts,
+                        bitmask: &bitmask,
+                        params: &params,
+                        flags: &flags,
+                        positions: &positions,
+                        sums: &sums,
+                        counts: &counts,
+                        keys: &s.a,
+                        records: &records,
+                    },
+                    capacity,
+                    Some(&Given {
+                        words: &given,
+                        segment_params: &seg_params,
+                        composite_params: &comp_params,
+                    }),
+                );
+                mark(
+                    &command_buffer,
+                    1,
+                    &[&counts, &s.a, &records, &seg_params, &comp_params],
+                );
+                let (keys, sorted) = s.encode(&command_buffer, &counts, capacity, key.lo());
+                log.compute_passes += u32::from(sorted);
+                (counts, keys, records, seg_params, comp_params)
+            } else {
+                // The model reads the pool from the CPU: every render and
+                // flush was waited for above.
+                let held = pool.read_all();
+                let view = PoolView {
+                    entries: &held.entries,
+                    row_starts: &held.row_starts,
+                    headers: &pool.mirror,
+                };
+                let placed = packed::place_packed(&plan.items, tables, &view, damage, tile, key);
+                let counts = pb.counts.write(device, log, &placed.counts);
+                mark(&command_buffer, 0, &[&counts]);
+                mark(&command_buffer, 1, &[&counts]);
+                let keys = match sort.as_ref() {
+                    Some(s) => {
+                        s.load(log, &placed.keys);
+                        let (keys, sorted) = s.encode(&command_buffer, &counts, capacity, key.lo());
+                        log.compute_passes += u32::from(sorted);
+                        keys
+                    }
+                    None => {
+                        pb.model_keys
+                            .write(device, log, &packed::sort_packed(&placed.keys, key))
+                    }
+                };
+                let n = placed.keys.len() as u32;
+                let seg_params =
+                    pb.segment_params
+                        .write(device, log, &segment_params(n, damage, &shifts));
+                let comp_params = pb.composite_params.write(
+                    device,
+                    log,
+                    &composite_params(tile, size, tables.background, n, damage, &shifts),
+                );
+                let records = pb.model_records.write(device, log, &placed.records);
+                (counts, keys, records, seg_params, comp_params)
+            };
+            let box_tiles = (damage.width() * damage.height()) as usize;
+            let damaged = pb.damaged.write(device, log, &damage.tiles);
+            mark(&command_buffer, 2, &[&keys, &counts]);
+            k.encode_segment(
                 &command_buffer,
-                &PlaceBindings {
-                    items: &items,
+                &keys,
+                &counts,
+                &seg_params,
+                &ranges,
+                box_tiles,
+            );
+            mark(&command_buffer, 3, &[&ranges]);
+            k.encode_composite(
+                &command_buffer,
+                &CompositeBindings {
+                    keys: &keys,
+                    ranges: &ranges,
+                    records: &records,
+                    entries,
+                    headers,
                     instances: &instances,
                     groups: &groups,
-                    headers,
-                    entries,
-                    row_starts,
-                    bitmask: &bitmask,
-                    params: &params,
-                    flags: &flags,
-                    positions: &positions,
-                    sums: &sums,
+                    damaged: &damaged,
+                    params: &comp_params,
                     counts: &counts,
-                    keys: &s.a,
-                    records: &records,
+                    target: target_buffer,
                 },
-                n,
-                Some(&Given {
-                    words: &given,
-                    segment_params: &seg_params,
-                    composite_params: &comp_params,
-                }),
+                tile,
+                damage.tiles.len(),
             );
-            mark(
-                &command_buffer,
-                1,
-                &[&counts, &s.a, &records, &seg_params, &comp_params],
-            );
-            let keys = s.encode(&command_buffer, &counts, capacity);
-            log.compute_passes += 1;
-            (
-                n <= capacity,
-                counts,
-                keys,
-                records,
-                seg_params,
-                comp_params,
-            )
-        } else {
-            let items = place::place_items(tables, mirror, damage, tile, size);
-            // The model reads the pool from the CPU: every render and
-            // flush was waited for above.
-            let held = pool.read_all();
-            let view = PoolView {
-                entries: &held.entries,
-                row_starts: &held.row_starts,
-                headers: mirror,
-            };
-            let placed = place::place(&items, tables, &view, damage, tile, capacity);
-            let bounded = placed.counts[COUNT_TOTAL as usize] <= capacity;
-            let counts = slot.counts.write(device, log, &placed.counts);
-            mark(&command_buffer, 0, &[&counts]);
-            mark(&command_buffer, 1, &[&counts]);
-            let keys = match sort.as_ref() {
-                Some(s) => {
-                    s.load(log, &placed.keys);
-                    log.compute_passes += 1;
-                    s.encode(&command_buffer, &counts, capacity)
-                }
-                None => slot
-                    .model_keys
-                    .write(device, log, &sort::sort_keys(&placed.keys)),
-            };
-            // The keys place wrote: min(total, capacity).
-            let n = placed.keys.len() as u32;
-            let seg_params = slot
-                .segment_params
-                .write(device, log, &segment_params(n, damage));
-            let comp_params = slot.composite_params.write(
-                device,
-                log,
-                &composite_params(tile, size, tables.background, n, damage),
-            );
-            let records = slot.model_records.write(device, log, &placed.records);
-            (bounded, counts, keys, records, seg_params, comp_params)
-        };
-        let box_tiles = (damage.width() * damage.height()) as usize;
-        let ranges = ranges.reserve(device, log, box_tiles * size_of::<TileRange>());
-        let damaged = slot.damaged.write(device, log, &damage.tiles);
-        mark(&command_buffer, 2, &[&keys, &counts]);
-        k.encode_segment(
-            &command_buffer,
-            &keys,
-            &counts,
-            &seg_params,
-            &ranges,
-            box_tiles,
-        );
-        mark(&command_buffer, 3, &[&ranges]);
-        k.encode_composite(
-            &command_buffer,
-            &CompositeBindings {
-                keys: &keys,
-                ranges: &ranges,
-                records: &records,
-                entries,
-                headers,
-                instances: &instances,
-                groups: &groups,
-                damaged: &damaged,
-                params: &comp_params,
-                counts: &counts,
-                target: target_buffer,
-            },
-            tile,
-            damage.tiles.len(),
-        );
-        log.compute_passes += 2;
-        mark(&command_buffer, 4, &[target_buffer, &counts]);
+            log.compute_passes += 2;
+            mark(&command_buffer, 4, &[target_buffer, &counts]);
+            counts_out.push(counts);
+            key_log.passes.push(KeyPass {
+                band: plan.band,
+                candidates: plan.candidates,
+                capacity,
+                sorted_bits: key.sorted_bits(),
+                sort_passes: key.sort_passes(),
+            });
+        }
         command_buffer.commit();
         slot.pending = Some(command_buffer.clone());
+        slot.used = plans.len();
         slot.issued = *issued;
         slot.unread = false;
         Issued {
             command_buffer,
             slot: index,
-            bounded,
+            counts: counts_out,
         }
+    }
+}
+
+/// The damaged tiles of every pass of `plans`, in one [`Damage`] whose
+/// tile list [`copy_damaged`] reads.
+fn plans_damage(plans: &[PassPlan]) -> Damage {
+    Damage {
+        tiles: plans
+            .iter()
+            .flat_map(|p| p.damage.tiles.iter().copied())
+            .collect(),
+        ..Damage::default()
     }
 }
 
@@ -1643,17 +1710,17 @@ pub mod testing {
     use std::collections::BTreeMap;
 
     use spinext_core::layout::{
-        COUNT_ROWS, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange, record_words,
+        COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange,
+        record_words,
     };
     use spinext_core::{Frame, Target, TileSize};
 
     use super::{
-        ChainScratch, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, START_CAPACITY, Slot,
-        SortStage,
+        ChainScratch, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, Slot, SortStage,
     };
     use crate::kernels::{
-        CompositeBindings, Kernels, PlaceBindings, candidates, composite_params, place_params,
-        place_scratch, segment_params, upload, values_of,
+        CompositeBindings, Kernels, KeyShifts, PlaceBindings, candidates, composite_params,
+        place_params, place_scratch, segment_params, upload, values_of,
     };
     use crate::metal::{
         MTLCreateSystemDefaultDevice, commit_and_wait, read_shared, read_shared_range,
@@ -1712,27 +1779,28 @@ pub mod testing {
         }
     }
 
-    /// A forced key capacity, so that the grow and band paths run on
-    /// ordinary scenes (design/006, "Capacity, overflow and bands").
+    /// A forced key capacity, so that the band path runs on ordinary
+    /// scenes. Since design/007 a pass's capacity is its candidate count
+    /// and never grows; only `max` has an effect.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Capacity {
-        /// The capacity of the next pass, in keys, at least 1.
+        /// Kept for design/006's tests; ignored. At least 1.
         pub start: u32,
-        /// The most it grows to, in place of 2^21, at least `start`. A
-        /// frame whose keys exceed it renders in bands. Every tile of
-        /// every frame rendered must have at most `max` keys, since a
-        /// band holds at least one tile.
+        /// The most keys one pass holds, in place of 2^21, at least
+        /// `start`. A frame whose candidates exceed it renders in bands.
+        /// Every tile of every frame rendered must meet at most `max`
+        /// place items, since a band holds at least one tile.
         pub max: u32,
     }
 
-    /// What the capacity did over every render since the renderer was
-    /// made or its capacity forced.
+    /// The passes over every render since the renderer was made or its
+    /// capacity forced.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct PassLog {
-        /// Render passes run: one per band, plus one per pass that
-        /// overflowed.
+        /// Render passes run: one per band.
         pub passes: u32,
-        /// Passes that overflowed and made the capacity grow.
+        /// Always 0: no pass overflows, so the capacity never grows
+        /// (design/007, "Capacity without a measuring pass").
         pub grows: u32,
         /// Renders drawn in more than one band.
         pub banded_renders: u32,
@@ -1797,10 +1865,11 @@ pub mod testing {
                 stages,
                 sort: gpu_sort.then(|| SortStage::new(&device)),
                 kernels: Kernels::new(device),
-                capacity: START_CAPACITY,
                 max_capacity: MAX_KEY_CAPACITY,
                 log: PassLog::default(),
                 frame_log: FrameLog::default(),
+                key_log: KeyLog::default(),
+                bounds: Vec::new(),
                 records: Persistent::private(),
                 scratch: [
                     Persistent::private(),
@@ -1833,9 +1902,9 @@ pub mod testing {
             })
         }
 
-        /// Forces the key capacity: the next pass holds `capacity.start`
-        /// keys, an overflow doubles it up to `capacity.max`, and a frame
-        /// that needs more renders in bands. Resets [`Self::pass_log`].
+        /// Forces the most keys one pass holds to `capacity.max`, as
+        /// `force_key_capacity` does; a frame whose candidates exceed it
+        /// renders in bands. Resets [`Self::pass_log`].
         ///
         /// # Panics
         ///
@@ -1848,7 +1917,6 @@ pub mod testing {
                     && capacity.max <= MAX_KEY_CAPACITY,
                 "a forced capacity of {capacity:?}"
             );
-            self.capacity = capacity.start;
             self.max_capacity = capacity.max;
             self.log = PassLog::default();
         }
@@ -1860,8 +1928,8 @@ pub mod testing {
             QueueWeak(self.kernels.queue_weak())
         }
 
-        /// What the key capacity did since the renderer was made or its
-        /// capacity last forced.
+        /// The passes since the renderer was made or its capacity last
+        /// forced.
         pub fn pass_log(&self) -> PassLog {
             self.log
         }
@@ -1949,6 +2017,22 @@ pub mod testing {
             tile: TileSize,
             capacity: u32,
         ) -> Placed {
+            let shifts = KeyShifts::key();
+            self.place_alone(items, tables, pool, damage, tile, capacity, &shifts)
+        }
+
+        /// The place stage alone on the GPU, keys packed at `shifts`.
+        #[allow(clippy::too_many_arguments)]
+        pub(crate) fn place_alone(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            capacity: u32,
+            shifts: &KeyShifts,
+        ) -> Placed {
             let k = &self.kernels;
             let device = &k.device;
             let n = candidates(items);
@@ -1963,7 +2047,7 @@ pub mod testing {
                 upload(device, pool.entries),
                 upload(device, pool.row_starts),
                 upload(device, &damage.bitmask),
-                upload(device, &place_params(items, capacity, tile, damage)),
+                upload(device, &place_params(items, capacity, tile, damage, shifts)),
                 upload(device, &vec![0u32; rows]),
                 upload(device, &vec![0u64; capacity as usize]),
                 upload(device, &vec![0u32; capacity as usize * words]),
@@ -2029,6 +2113,11 @@ pub mod testing {
         /// At a selection without the sort on the GPU, or for more than
         /// `MAX_KEY_CAPACITY` keys.
         pub fn run_sort(&mut self, keys: &[u64]) -> Vec<u64> {
+            self.sort_alone(keys, KEY_SORT_LO)
+        }
+
+        /// The sort stage alone on the GPU on bits `lo` (below 64) to 63.
+        pub(crate) fn sort_alone(&mut self, keys: &[u64], lo: u32) -> Vec<u64> {
             let k = &self.kernels;
             let s = self
                 .sort
@@ -2041,7 +2130,7 @@ pub mod testing {
             counts[COUNT_TOTAL as usize] = keys.len() as u32;
             let counts = upload(&k.device, &counts);
             let command_buffer = k.command_buffer();
-            let result = s.encode(&command_buffer, &counts, s.keys as u32);
+            let (result, _) = s.encode(&command_buffer, &counts, s.keys as u32, lo);
             if let Err(e) = commit_and_wait(&command_buffer) {
                 panic!("internal error: the sort's command buffer did not complete: {e}");
             }
@@ -2060,6 +2149,18 @@ pub mod testing {
             damage: &Damage,
             total: u32,
         ) -> Vec<TileRange> {
+            self.segment_alone(sorted, damage, total, &KeyShifts::key())
+        }
+
+        /// The segment kernel alone on the GPU, keys' tiles read at
+        /// `shifts`.
+        pub(crate) fn segment_alone(
+            &mut self,
+            sorted: &[u64],
+            damage: &Damage,
+            total: u32,
+            shifts: &KeyShifts,
+        ) -> Vec<TileRange> {
             let tiles = (damage.width() * damage.height()) as usize;
             if tiles == 0 {
                 return Vec::new();
@@ -2070,7 +2171,7 @@ pub mod testing {
             let mut counts = [0u32; 2];
             counts[COUNT_TOTAL as usize] = total;
             let counts = upload(device, &counts);
-            let params = upload(device, &segment_params(sorted.len() as u32, damage));
+            let params = upload(device, &segment_params(sorted.len() as u32, damage, shifts));
             let ranges = upload(device, &vec![u64::MAX; tiles]);
             let command_buffer = k.command_buffer();
             k.encode_segment(&command_buffer, &keys, &counts, &params, &ranges, tiles);
@@ -2097,6 +2198,18 @@ pub mod testing {
             target: &mut [u32],
             counts: &mut [u32],
         ) {
+            self.composite_alone(inputs, &KeyShifts::key(), target, counts);
+        }
+
+        /// The composite kernel alone on the GPU, keys' slots read at
+        /// `shifts`.
+        pub(crate) fn composite_alone(
+            &mut self,
+            inputs: &CompositeInputs<'_>,
+            shifts: &KeyShifts,
+            target: &mut [u32],
+            counts: &mut [u32],
+        ) {
             let damage = inputs.damage;
             if damage.tiles.is_empty() {
                 return;
@@ -2119,6 +2232,7 @@ pub mod testing {
                     inputs.background,
                     inputs.sorted_keys.len() as u32,
                     damage,
+                    shifts,
                 ),
             );
             let counts_buffer = upload(device, counts);

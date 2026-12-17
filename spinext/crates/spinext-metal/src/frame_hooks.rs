@@ -26,8 +26,12 @@
 use spinext_core::TileSize;
 use spinext_core::layout::{FrameKey, PlaceItem, TileRange};
 
+use spinext_core::layout::MAX_KEY_CAPACITY;
+
+use crate::kernels::KeyShifts;
 use crate::model::band::Band;
 use crate::model::composite::CompositeInputs;
+use crate::model::packed;
 use crate::model::place::{Damage, FrameTables, Placed};
 use crate::model::pool::PoolView;
 use crate::renderer::MetalRenderer;
@@ -76,7 +80,7 @@ pub struct KeyLog {
 impl MetalRenderer {
     /// What the last render did with keys.
     pub fn key_log(&self) -> KeyLog {
-        unimplemented!("p5")
+        self.key_log.clone()
     }
 
     /// Forces the most keys one pass holds to `max`, in place of
@@ -88,8 +92,11 @@ impl MetalRenderer {
     ///
     /// If `max` is 0 or above `MAX_KEY_CAPACITY`.
     pub fn force_key_capacity(&mut self, max: u32) {
-        let _ = max;
-        unimplemented!("p5")
+        assert!(
+            (1..=MAX_KEY_CAPACITY).contains(&max),
+            "a forced key capacity of {max}"
+        );
+        self.max_capacity = max;
     }
 
     /// The place stage alone on the GPU on packed keys, as the model's
@@ -103,8 +110,10 @@ impl MetalRenderer {
         tile: TileSize,
         key: FrameKey,
     ) -> Placed {
-        let _ = (items, tables, pool, damage, tile, key);
-        unimplemented!("p5")
+        let capacity =
+            u32::try_from(packed::candidates(items)).expect("a pass's candidates within 2^32");
+        let shifts = KeyShifts::packed(key, damage);
+        self.place_alone(items, tables, pool, damage, tile, capacity, &shifts)
     }
 
     /// The sort stage alone on the GPU on packed keys, as the model's
@@ -116,8 +125,14 @@ impl MetalRenderer {
     /// At a selection without the sort on the GPU, or for more than
     /// `MAX_KEY_CAPACITY` keys.
     pub fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
-        let _ = (keys, key);
-        unimplemented!("p5")
+        assert!(
+            self.sort.is_some(),
+            "run_sort_packed needs a selection with the sort on the GPU"
+        );
+        if key.sorted_bits() == 0 {
+            return keys.to_vec();
+        }
+        self.sort_alone(keys, key.lo())
     }
 
     /// The segment kernel alone on the GPU on packed keys, as the model's
@@ -128,8 +143,8 @@ impl MetalRenderer {
         damage: &Damage,
         key: FrameKey,
     ) -> Vec<TileRange> {
-        let _ = (sorted, damage, key);
-        unimplemented!("p5")
+        let total = sorted.len() as u32;
+        self.segment_alone(sorted, damage, total, &KeyShifts::packed(key, damage))
     }
 
     /// The composite kernel alone on the GPU on packed keys, as the
@@ -142,7 +157,7 @@ impl MetalRenderer {
         target: &mut [u32],
         counts: &mut [u32],
     ) {
-        let _ = (inputs, key, target, counts);
-        unimplemented!("p5")
+        let shifts = KeyShifts::packed(key, inputs.damage);
+        self.composite_alone(inputs, &shifts, target, counts);
     }
 }

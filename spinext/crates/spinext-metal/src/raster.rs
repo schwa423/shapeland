@@ -64,9 +64,11 @@ pub(crate) const RC_WORDS: usize = 8;
 /// `NO_WORD`: a link that adds one word only.
 const NO_WORD: u32 = u32::MAX;
 
-/// The piece capacity a renderer starts with: 2^20 pieces, 8 MB in each
-/// of `A` and `B`. A fill whose bound exceeds it is rasterized in chunks.
-pub const PIECE_CAPACITY: u32 = 1 << 20;
+/// The piece capacity a renderer starts with: 2^21 pieces (design/007,
+/// "Bounds and chunks"), the sorter's maximum, 16 MB in each of `A` and
+/// `B` when reached. A fill whose bound exceeds it is rasterized in
+/// chunks.
+pub const PIECE_CAPACITY: u32 = 1 << 21;
 
 /// The most merge keys of a chunked rasterize: the sorter's maximum.
 const MERGE_CAPACITY: usize = MAX_KEY_CAPACITY as usize;

@@ -13,6 +13,12 @@
 //   row's count, and writes its key and record at its position when the
 //   position is below the capacity.
 //
+// Keys are packed at shifts the parameters give (design/007, "Keys packed
+// into the bits a frame uses"): the tile counted from a key origin, the
+// instance index, the slot when the pass has one, and the record index in
+// the KEY_RECORD bits. The CPU sizes the capacity to the candidates, so a
+// render's pass never drops a key.
+//
 // place_given then writes min(total, capacity) into the segment and
 // composite kernels' parameters, the keys they may read.
 //
@@ -46,6 +52,18 @@ struct PlaceParams {
     uint box_width;
     // Scan blocks: ceil(candidates / SCAN_BLOCK).
     uint blocks;
+    // The key's fields' shifts, each at most 63; a field of width 0 holds
+    // 0 there.
+    uint ty_shift;
+    uint tx_shift;
+    uint k_shift;
+    uint slot_shift;
+    // 1 when the key has a slot bit, else 0 (no clip keys).
+    uint slot_bits;
+    // The tile the key's tile fields count from.
+    uint key_tx0;
+    uint key_ty0;
+    uint reserved0;
 };
 
 // The item of candidate `c`: the last of `n` items whose prefix is at most
@@ -315,9 +333,12 @@ kernel void place_write(device const PlaceItem* items [[buffer(0)]],
                     records + pos * words);
     bool clip = ((item.who >> WHO_CLIP_SHIFT) & WHO_CLIP_MASK) == 1u;
     ulong slot = clip ? ulong(SLOT_CLIP) : ulong(SLOT_INSTANCE);
-    keys[pos] = (ulong(ty) << KEY_TY_SHIFT) | (ulong(tx) << KEY_TX_SHIFT) |
-                (ulong(item.k) << KEY_K_SHIFT) | (slot << KEY_SLOT_SHIFT) |
-                (ulong(pos) << KEY_RECORD_SHIFT);
+    ulong key = (ulong(ty - p.key_ty0) << p.ty_shift) | (ulong(tx - p.key_tx0) << p.tx_shift) |
+                (ulong(item.k) << p.k_shift) | (ulong(pos) << KEY_RECORD_SHIFT);
+    if (p.slot_bits != 0u) {
+        key |= slot << p.slot_shift;
+    }
+    keys[pos] = key;
 }
 
 // The keys the segment and composite kernels may read, min(total,

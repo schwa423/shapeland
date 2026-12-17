@@ -213,7 +213,7 @@ pub fn clip_who(g: u32) -> u32 {
 
 /// The raster offset and clip rectangle (none for a group's clip) of the
 /// item `who` names.
-fn item_geometry(tables: &FrameTables, who: u32) -> (i64, i64, Option<[i64; 4]>) {
+pub(crate) fn item_geometry(tables: &FrameTables, who: u32) -> (i64, i64, Option<[i64; 4]>) {
     let index = WHO.field("index").get(who.into()) as usize;
     if WHO.field("clip").get(who.into()) == 1 {
         let g = &tables.groups[index];
@@ -226,7 +226,7 @@ fn item_geometry(tables: &FrameTables, who: u32) -> (i64, i64, Option<[i64; 4]>)
 }
 
 /// The tiles [⌊a / T⌋, ⌈b / T⌉) that meet the pixels [a, b).
-fn tiles_of(a: i64, b: i64, t: i64) -> (i64, i64) {
+pub(crate) fn tiles_of(a: i64, b: i64, t: i64) -> (i64, i64) {
     (a.div_euclid(t), -(-b).div_euclid(t))
 }
 
@@ -441,6 +441,20 @@ pub fn place(
     tile: TileSize,
     capacity: u32,
 ) -> Placed {
+    place_with(items, tables, pool, damage, tile, capacity, pack_key)
+}
+
+/// [`place`] with each key made by `pack` from its fields (`ty` and `tx`
+/// the surface tile's, `record` its position).
+pub(crate) fn place_with(
+    items: &[PlaceItem],
+    tables: &FrameTables,
+    pool: &PoolView<'_>,
+    damage: &Damage,
+    tile: TileSize,
+    capacity: u32,
+    pack: impl Fn(KeyFields) -> u64,
+) -> Placed {
     let t = tile.pixels();
     let candidates = items
         .last()
@@ -485,7 +499,7 @@ pub fn place(
         if p >= capacity {
             continue;
         }
-        keys[p as usize] = pack_key(KeyFields {
+        keys[p as usize] = pack(KeyFields {
             ty: cand.ty,
             tx: cand.tx,
             k: cand.k,

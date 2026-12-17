@@ -17,21 +17,29 @@ struct SegmentParams {
     uint ty0;
     uint width;
     uint height;
+    // The lowest bit of a key's tile (64 when the key has no tile bits),
+    // the width of its column field, and the tile its tile fields count
+    // from: a key's tile is ((ty - origin_ty) << column_bits) | (tx -
+    // origin_tx).
+    uint tile_lo;
+    uint column_bits;
+    uint origin_tx;
+    uint origin_ty;
 };
 
-// The sorted bits of a key that name its tile: (ty, tx).
-static inline ulong key_tile(ulong key) {
-    return key >> KEY_TX_SHIFT;
+// The bits of a key from `lo` up, which name its tile.
+static inline ulong key_tile(ulong key, uint lo) {
+    return lo >= 64u ? 0ul : key >> lo;
 }
 
 // The first of `n` sorted keys whose tile is at or after `tile`. At most
 // 33 halvings: n is below 2^32.
-static inline uint lower_bound(device const ulong* keys, uint n, ulong tile) {
+static inline uint lower_bound(device const ulong* keys, uint n, ulong tile, uint lo_bit) {
     uint lo = 0;
     uint hi = n;
     for (uint step = 0; step < 33u && lo < hi; ++step) {
         uint mid = lo + (hi - lo) / 2u;
-        if (key_tile(keys[mid]) < tile) {
+        if (key_tile(keys[mid], lo_bit) < tile) {
             lo = mid + 1u;
         } else {
             hi = mid;
@@ -57,11 +65,11 @@ kernel void segment(device const ulong* keys [[buffer(0)]],
     range.start = 0u;
     range.end = 0u;
     if (counts[COUNT_TOTAL] <= p.keys) {
-        ulong tx = ulong(p.tx0 + gid % p.width);
-        ulong ty = ulong(p.ty0 + gid / p.width);
-        ulong tile = key_tile((ty << KEY_TY_SHIFT) | (tx << KEY_TX_SHIFT));
-        uint start = lower_bound(keys, p.keys, tile);
-        uint end = lower_bound(keys, p.keys, tile + 1ul);
+        ulong tx = ulong(p.tx0 + gid % p.width - p.origin_tx);
+        ulong ty = ulong(p.ty0 + gid / p.width - p.origin_ty);
+        ulong tile = (ty << p.column_bits) | tx;
+        uint start = lower_bound(keys, p.keys, tile, p.tile_lo);
+        uint end = lower_bound(keys, p.keys, tile + 1ul, p.tile_lo);
         if (start < end) {
             range.start = start;
             range.end = end;
@@ -143,6 +151,10 @@ struct CompositeParams {
     uint tx0;
     uint ty0;
     uint box_width;
+    // The key's slot bit and whether it has one (1) or not (0, every key
+    // an instance key).
+    uint slot_shift;
+    uint slot_bits;
 };
 
 // The coverage, under `rule`, of raster column `i` in row `r` of the tile
@@ -254,7 +266,8 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
         ulong key = keys[k];
         uint rec = uint((key >> KEY_RECORD_SHIFT) & KEY_RECORD_MASK) * words;
         uint index = (records[rec] >> WHO_INDEX_SHIFT) & WHO_INDEX_MASK;
-        if (uint((key >> KEY_SLOT_SHIFT) & KEY_SLOT_MASK) == SLOT_CLIP) {
+        uint slot = p.slot_bits == 0u ? SLOT_INSTANCE : uint((key >> p.slot_shift) & 1ul);
+        if (slot == SLOT_CLIP) {
             uint depth = groups[index].depth;
             if (depth >= MAX_LEVELS) {
                 set_error(counts);

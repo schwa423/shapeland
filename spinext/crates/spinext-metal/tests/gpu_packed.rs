@@ -72,28 +72,24 @@ fn child() {
 
 /// Place on packed keys: keys, records and counts.
 #[test]
-#[ignore = "p5"]
 fn stage_place() {
     run_in_child("packed/stage_place", STAGE);
 }
 
 /// The sort on bits `lo` to 63 of packed keys.
 #[test]
-#[ignore = "p5"]
 fn stage_sort() {
     run_in_child("packed/stage_sort", STAGE);
 }
 
 /// Segment on packed keys: the tile ranges.
 #[test]
-#[ignore = "p5"]
 fn stage_segment() {
     run_in_child("packed/stage_segment", STAGE);
 }
 
 /// Composite on packed keys: the whole target buffer and the counts.
 #[test]
-#[ignore = "p5"]
 fn stage_composite() {
     run_in_child("packed/stage_composite", STAGE);
 }
@@ -103,21 +99,18 @@ fn stage_composite() {
 /// The generated sequences equal `cpu`, one pass per render, sort passes
 /// from the key's bits.
 #[test]
-#[ignore = "p5"]
 fn generated_equal_cpu_in_one_pass() {
     run_in_child("packed/generated", GENERATED);
 }
 
 /// The multi-app scenes, plain windows.
 #[test]
-#[ignore = "p5"]
 fn multiapp_equal_cpu_in_one_pass() {
     run_in_child("packed/multiapp", MULTIAPP);
 }
 
 /// The multi-app scenes, rounded windows.
 #[test]
-#[ignore = "p5"]
 fn multiapp_rounded_equal_cpu_in_one_pass() {
     run_in_child("packed/multiapp_rounded", MULTIAPP);
 }
@@ -125,7 +118,6 @@ fn multiapp_rounded_equal_cpu_in_one_pass() {
 /// The Glyph scene at T16 sorts in 4 passes over the whole surface and 3
 /// over 640 × 400, plain and rounded.
 #[test]
-#[ignore = "p5"]
 fn glyph_sort_passes() {
     run_in_child("packed/glyph_passes", GLYPH);
 }
@@ -135,14 +127,12 @@ fn glyph_sort_passes() {
 /// The banded frames at a capacity of their item count draw in bands
 /// that fit and equal `cpu`.
 #[test]
-#[ignore = "p5"]
 fn forced_capacity_banded_frames() {
     run_in_child("packed/forced_banded", FORCED);
 }
 
 /// The generated sequences at a capacity of their item count.
 #[test]
-#[ignore = "p5"]
 fn forced_capacity_generated() {
     run_in_child("packed/forced_generated", FORCED);
 }
@@ -152,14 +142,12 @@ fn forced_capacity_generated() {
 /// `render_in_place` straight after `rasterize_all` waits for nothing and
 /// gives `cpu`'s pixels after its own wait.
 #[test]
-#[ignore = "p5"]
 fn in_place_after_rasterize_all_makes_no_wait() {
     run_in_child("packed/in_place_unflushed", MULTIAPP);
 }
 
 /// A steady frame creates no buffer and renders in one pass.
 #[test]
-#[ignore = "p5"]
 fn steady_frame_creates_no_buffer() {
     run_in_child("packed/steady", GLYPH);
 }

@@ -10,8 +10,8 @@
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandEncoder, MTLCommandQueue, MTLComputePipelineState, MTLDevice};
 use spinext_core::layout::{
-    BatchFill, Entry, GroupRow, InstanceRow, PlaceItem, PoolState, RasterHeader, Segment,
-    TileRange, record_words,
+    BatchFill, Entry, FrameKey, GroupRow, InstanceRow, KEY, PlaceItem, PoolState, RasterHeader,
+    Segment, TileRange, record_words,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
@@ -119,16 +119,85 @@ pub fn upload<T: Plain>(device: &Device, values: &[T]) -> Retained<Buffer> {
     }
 }
 
+/// Where a pass's keys hold their fields, as the place, segment and
+/// composite kernels take them: place packs the tile (counted from the
+/// origin), the instance index and the slot at these shifts, segment
+/// reads the tile from bit `tile_lo` up, composite reads the slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyShifts {
+    /// The shift of `ty`, at most 63.
+    pub ty: u32,
+    /// The shift of `tx`, at most 63.
+    pub tx: u32,
+    /// The shift of `k`, at most 63.
+    pub k: u32,
+    /// The shift of `slot`, at most 63.
+    pub slot: u32,
+    /// 1 when the key has a slot bit, else 0.
+    pub slot_bits: u32,
+    /// The width of `tx`.
+    pub column_bits: u32,
+    /// The lowest bit of the tile: 64 when the key has no tile bits.
+    pub tile_lo: u32,
+    /// The tile the key's `tx` and `ty` count from.
+    pub origin_tx: u32,
+    /// As `origin_tx`, for `ty`.
+    pub origin_ty: u32,
+}
+
+impl KeyShifts {
+    /// The shifts of `key` for a pass over `damage`, whose box's top-left
+    /// tile is the origin. A field of width 0 holds 0, so its shift is
+    /// clamped to 63.
+    pub fn packed(key: FrameKey, damage: &Damage) -> Self {
+        let slot = key.lo();
+        let k = slot + key.slot_bits;
+        let tx = k + key.instance_bits;
+        let ty = tx + key.column_bits;
+        Self {
+            ty: ty.min(63),
+            tx: tx.min(63),
+            k: k.min(63),
+            slot: slot.min(63),
+            slot_bits: key.slot_bits,
+            column_bits: key.column_bits,
+            tile_lo: key.tile_lo(),
+            origin_tx: damage.tx0,
+            origin_ty: damage.ty0,
+        }
+    }
+
+    /// The shifts of design/006's [`KEY`], whose tile counts from tile
+    /// (0, 0): the stage hooks of that layout.
+    pub fn key() -> Self {
+        Self {
+            ty: KEY.field("ty").shift,
+            tx: KEY.field("tx").shift,
+            k: KEY.field("k").shift,
+            slot: KEY.field("slot").shift,
+            slot_bits: KEY.field("slot").width,
+            column_bits: KEY.field("tx").width,
+            tile_lo: KEY.field("tx").shift,
+            origin_tx: 0,
+            origin_ty: 0,
+        }
+    }
+}
+
 /// The segment kernel's parameters (`SegmentParams` in the source): the
-/// sorted keys given, then D_T's box (left and top tile, width and height
-/// in tiles).
-pub fn segment_params(keys: u32, damage: &Damage) -> [u32; 5] {
+/// sorted keys given, D_T's box (left and top tile, width and height in
+/// tiles), then where a key holds its tile.
+pub fn segment_params(keys: u32, damage: &Damage, shifts: &KeyShifts) -> [u32; 9] {
     [
         keys,
         damage.tx0,
         damage.ty0,
         damage.width(),
         damage.height(),
+        shifts.tile_lo,
+        shifts.column_bits,
+        shifts.origin_tx,
+        shifts.origin_ty,
     ]
 }
 
@@ -139,7 +208,8 @@ pub fn composite_params(
     background: u32,
     keys: u32,
     damage: &Damage,
-) -> [u32; 8] {
+    shifts: &KeyShifts,
+) -> [u32; 10] {
     [
         tile.pixels(),
         size.width,
@@ -149,18 +219,21 @@ pub fn composite_params(
         damage.tx0,
         damage.ty0,
         damage.width(),
+        shifts.slot,
+        shifts.slot_bits,
     ]
 }
 
 /// The place kernels' parameters (`PlaceParams` in the source): the
 /// candidates, the items, the capacity, T, D_T's box (left and top tile,
-/// width in tiles) and the scan's blocks.
+/// width in tiles), the scan's blocks, then the key's shifts and origin.
 pub fn place_params(
     items: &[PlaceItem],
     capacity: u32,
     tile: TileSize,
     damage: &Damage,
-) -> [u32; 8] {
+    shifts: &KeyShifts,
+) -> [u32; 16] {
     let candidates = candidates(items);
     [
         candidates,
@@ -171,6 +244,14 @@ pub fn place_params(
         damage.ty0,
         damage.width(),
         (candidates as usize).div_ceil(SCAN_BLOCK) as u32,
+        shifts.ty,
+        shifts.tx,
+        shifts.k,
+        shifts.slot,
+        shifts.slot_bits,
+        shifts.origin_tx,
+        shifts.origin_ty,
+        0,
     ]
 }
 
