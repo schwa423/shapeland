@@ -211,12 +211,12 @@ struct ItemStart {
 // The start of cell `cell` of the segment (x0, y0) -> (x1, y1), whose
 // major axis is y when `major_y`, cut by the major lines `major`: for
 // cell 0 the start point with nothing consumed; else, with U the major
-// line cell - 1, u the major coordinate and v the other,
-// N = v0 (u1 - U) + v1 (U - u0) over d = |u1 - u0| (N negated when
-// u1 < u0), q = floor(N / d) and r = N - q d, the point (U, q + [2r >= d])
+// line cell − 1, u the major coordinate and v the other,
+// N = v0·(u1 − U) + v1·(U − u0) over d = |u1 − u0| (N negated when
+// u1 < u0), q = ⌊N / d⌋ and r = N − q·d, the point (U, q + [2r ≥ d])
 // (R24's rounding), `cell` major lines consumed, and the minor lines at
-// or before the point: floor(q / 32) - floor(v0 / 32) when v increases,
-// ceil(v0 / 32) - ceil(ceil(N / d) / 32) when it decreases. One 64-bit
+// or before the point: ⌊q / 32⌋ − ⌊v0 / 32⌋ when v increases,
+// ⌈v0 / 32⌉ − ⌈⌈N / d⌉ / 32⌉ when it decreases. One 64-bit
 // division; |N| < 2^43 under R7. The anchor is (U, q, r), or (u0, v0, 0)
 // for cell 0.
 static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool major_y,
