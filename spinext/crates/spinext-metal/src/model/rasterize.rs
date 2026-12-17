@@ -500,6 +500,148 @@ pub fn count_item_pieces(s: &Segment, first: u32, cells: u32) -> u32 {
     points - 1
 }
 
+// ------------------------------------------------------ anchored walk
+
+/// The anchored walk's divisions have |quotient| < 2^`ANCHOR_QUOTIENT_BITS`
+/// for items of at most [`ITEM_CELLS`] cells (see [`anchored_item_points`]).
+pub const ANCHOR_QUOTIENT_BITS: u32 = 9;
+
+/// rhu(n, d) (R3) of a numerator measured from an item's anchor: the
+/// division the kernel does in 32 bits.
+///
+/// # Panics
+///
+/// If d is 0, if |2n + |d|| or 2|d| is not below 2^31, or if the quotient's
+/// magnitude is not below 2^`bits`.
+fn anchored_rhu(n: i64, d: i64, bits: u32) -> i64 {
+    assert!(d != 0, "an anchored cut over 0");
+    let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+    let (a, b) = (2 * n + d, 2 * d);
+    assert!(
+        a.abs() < 1 << 31 && b < 1 << 31,
+        "anchored numerator {a} over {b} exceeds 32 bits"
+    );
+    let q = floor_div(a, b);
+    assert!(
+        q.abs() < 1 << bits,
+        "anchored quotient {q} exceeds {bits} bits"
+    );
+    q
+}
+
+/// The points of [`item_points`] of the same arguments, every cut point
+/// measured from the item's anchor rather than from the segment's start.
+///
+/// With u the major coordinate, v the other, du = u1 − u0, dv = v1 − v0,
+/// d = |du| and s the sign of du, the anchor is a major line U with
+/// q and r (0 ≤ r < d) such that the segment passes through
+/// (U, q + r / d) exactly: for cell 0, U = u0, q = v0, r = 0; for cell
+/// c > 0, U is major line c − 1 and q, r are [`cell_start`]'s quotient
+/// and remainder of N / d. The cut of a major line U′ is then
+/// v′ = q + rhu(r + s·dv·(U′ − U), d) and the cut of a minor line V′ is
+/// u′ = U + rhu(du·(V′ − q) − s·r, dv), each equal to R24's rhu of the
+/// full numerator.
+///
+/// The bound: every cut the item walks lies between its first point and
+/// its end (the major line ending its last cell, or (x1, y1)), so its
+/// exact major coordinate is within 32·cells ≤ 256 of U (cell 0's first
+/// major line is within 32 of u0, and the last cell ends within 32 of
+/// its major line). A major cut's exact quotient is
+/// r / d + s·dv·(U′ − U) / d with |dv| ≤ d, so it lies in (−256, 257);
+/// a minor cut's is u′ − U, within 256. Hence |rhu| ≤ 257 < 2^9, and
+/// with d ≤ 2^21 under R7, |2n + d| < 515·2^21 < 2^31 (and
+/// |2n + |dv|| ≤ 513·|dv| for a minor cut). [`anchored_rhu`] checks both.
+///
+/// # Panics
+///
+/// As [`item_points`], if `cells` exceeds [`ITEM_CELLS`], or if a cut
+/// exceeds the bound above.
+pub fn anchored_item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i64)> {
+    let total = cell_count(s);
+    assert!(cells > 0, "an item of no cells");
+    assert!(cells <= ITEM_CELLS, "an item of {cells} cells");
+    assert!(first < total, "cell {first} of a segment of {total} cells");
+    let end = u64::from(first) + u64::from(cells);
+    let last = end >= u64::from(total);
+    let (x0, y0, x1, y1) = ends(s);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let rows = lines_of(y0, y1);
+    let cols = lines_of(x0, x1);
+    let (den_r, den_c) = (dy.abs(), dx.abs());
+    let st = cell_start(s, first);
+    let axis = major_axis(s);
+    let (u0, v0, u1, v1) = match axis {
+        MajorAxis::Y => (y0, x0, y1, x1),
+        MajorAxis::X => (x0, y0, x1, y1),
+    };
+    let (du, dv) = (u1 - u0, v1 - v0);
+    let (d, sign) = (du.abs(), du.signum());
+    let (anchor, q, r) = if first == 0 {
+        (u0, v0, 0)
+    } else {
+        let major = lines_of(u0, u1);
+        let u = major.first + i64::from(first - 1) * major.step;
+        let n = (v0 * (u1 - u) + v1 * (u - u0)) * sign;
+        let q = floor_div(n, d);
+        (u, q, n - q * d)
+    };
+    let major_cut =
+        |line: i64| q + anchored_rhu(r + sign * dv * (line - anchor), d, ANCHOR_QUOTIENT_BITS);
+    let minor_cut =
+        |line: i64| anchor + anchored_rhu(du * (line - q) - sign * r, dv, ANCHOR_QUOTIENT_BITS);
+    let (mut a, mut b) = match axis {
+        MajorAxis::Y => (u64::from(st.major), u64::from(st.minor)),
+        MajorAxis::X => (u64::from(st.minor), u64::from(st.major)),
+    };
+    let mut out = vec![(st.x, st.y)];
+    for _ in 0..2 * u64::from(cells) {
+        let major = match axis {
+            MajorAxis::Y => a,
+            MajorAxis::X => b,
+        };
+        if (!last && major >= end) || (a >= rows.count && b >= cols.count) {
+            break;
+        }
+        let yy = rows.first + a as i64 * rows.step;
+        let xx = cols.first + b as i64 * cols.step;
+        let order = if b >= cols.count {
+            Ordering::Less
+        } else if a >= rows.count {
+            Ordering::Greater
+        } else {
+            ((yy - y0).abs() * den_c).cmp(&((xx - x0).abs() * den_r))
+        };
+        match order {
+            Ordering::Less => {
+                let x = match axis {
+                    MajorAxis::Y => major_cut(yy),
+                    MajorAxis::X => minor_cut(yy),
+                };
+                out.push((x, yy));
+                a += 1;
+            }
+            Ordering::Greater => {
+                let y = match axis {
+                    MajorAxis::Y => minor_cut(xx),
+                    MajorAxis::X => major_cut(xx),
+                };
+                out.push((xx, y));
+                b += 1;
+            }
+            Ordering::Equal => {
+                // The same lattice point, exact in both coordinates.
+                out.push((xx, yy));
+                a += 1;
+                b += 1;
+            }
+        }
+    }
+    if last {
+        out.push((x1, y1));
+    }
+    out
+}
+
 /// Appends the items of `s`, the batch's segment number `segment`, to
 /// `out`: as [`segment_items`].
 pub(crate) fn push_segment_items(s: &Segment, segment: u32, out: &mut Vec<BatchItem>) {

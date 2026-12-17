@@ -122,6 +122,33 @@ static inline long rhu(long n, long d) {
     return floor_div(2 * n + d, 2 * d);
 }
 
+// The anchored walk's divisions have |quotient| < 2^ANCHOR_QUOTIENT_BITS
+// (see walk).
+constant int ANCHOR_QUOTIENT_BITS = 9;
+
+// rhu(n, d) for d > 0 with |2n + d| < 2^31 and 2d < 2^31: a 32-bit
+// division, floored whatever the sign of 2n + d.
+static inline int anchored_rhu(int n, int d) {
+    int a = 2 * n + d;
+    int b = 2 * d;
+    int q = a / b;
+    return q * b > a ? q - 1 : q;
+}
+
+// A family of grid lines' cuts measured from an item's anchor: the cut of
+// line L is base + rhu(n0 + mul (L - from), den), den > 0.
+struct AnchoredCuts {
+    long base;
+    int n0;
+    int mul;
+    int from;
+    int den;
+};
+
+static inline long anchored_cut(thread const AnchoredCuts& c, long line) {
+    return c.base + long(anchored_rhu(c.n0 + c.mul * (int(line) - c.from), c.den));
+}
+
 // The grid lines (multiples of SUB) strictly between `from` and `to`, in
 // order from `from`: the first, the step between them, and how many.
 struct Lines {
@@ -210,6 +237,11 @@ struct ItemStart {
     long y;
     uint a;
     uint b;
+    // The anchor (walk's anchored cuts): a major line `u` through which the
+    // segment passes at v = q + r / d exactly, 0 <= r < d.
+    long u;
+    long q;
+    long r;
 };
 
 // The start of cell `cell` of the segment (x0, y0) -> (x1, y1), whose
@@ -221,7 +253,8 @@ struct ItemStart {
 // (R24's rounding), `cell` major lines consumed, and the minor lines at
 // or before the point: floor(q / 32) - floor(v0 / 32) when v increases,
 // ceil(v0 / 32) - ceil(ceil(N / d) / 32) when it decreases. One 64-bit
-// division; |N| < 2^43 under R7.
+// division; |N| < 2^43 under R7. The anchor is (U, q, r), or (u0, v0, 0)
+// for cell 0.
 static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool major_y,
                                    Lines major, uint cell) {
     ItemStart st;
@@ -230,6 +263,9 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
         st.y = y0;
         st.a = 0u;
         st.b = 0u;
+        st.u = major_y ? y0 : x0;
+        st.q = major_y ? x0 : y0;
+        st.r = 0;
         return st;
     }
     long u0 = major_y ? y0 : x0;
@@ -257,6 +293,9 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
     st.y = major_y ? u : v;
     st.a = major_y ? cell : uint(minor);
     st.b = major_y ? uint(minor) : cell;
+    st.u = u;
+    st.q = q;
+    st.r = r;
     return st;
 }
 
@@ -268,6 +307,22 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
 // cut and then to (x1, y1). With `emit`, writes the n-th piece to
 // keys[at + n], packed as `k` says. A cell holds at most 2 pieces, so
 // the loop takes at most 2 ITEM_CELLS steps.
+//
+// Each cut is measured from the item's anchor (U, q, r), through which the
+// segment passes at (U, q + r / d) exactly: with u the major coordinate, v
+// the other, du = u1 - u0, dv = v1 - v0, d = |du| and s the sign of du, a
+// major line U' is cut at v' = q + rhu(r + s dv (U' - U), d) and a minor
+// line V' at u' = U + rhu(du (V' - q) - s r, dv), each R24's rhu of the
+// full numerator. Every cut the item walks lies between its first point
+// and its end, so its exact major coordinate is within
+// 32 ITEM_CELLS = 256 of U (cell 0's first major line is within 32 of u0,
+// and the last cell ends within 32 of its major line). A major cut's
+// exact quotient is r / d + s dv (U' - U) / d with |dv| <= d, in
+// (-256, 257); a minor cut's is u' - U, within 256. So every quotient has
+// magnitude at most 257 < 2^ANCHOR_QUOTIENT_BITS and, with d <= 2^21 under
+// R7, |2n + d| < 515 2^21 < 2^31; the products du (V' - q) and
+// dv (U' - U) are below 2^30. All of it is 32-bit.
+// `anchored_item_points` in the model checks these bounds.
 static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
                         thread const KeyPack& k) {
     long x0 = long(s.x0);
@@ -294,6 +349,17 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     long ya = st.y;
     uint a = st.a;
     uint b = st.b;
+    long du = major_y ? dy : dx;
+    long dv = major_y ? dx : dy;
+    int s_u = du > 0 ? 1 : -1;
+    int s_v = dv < 0 ? -1 : 1;
+    int r = int(st.r);
+    // Major lines: q + rhu(r + s dv (U' - U), d). Minor lines, with the
+    // sign of dv moved to the numerator: U + rhu(sv (du (V' - q) - s r), |dv|).
+    AnchoredCuts major_cuts = {st.q, r, s_u * int(dv), int(st.u), int(abs(du))};
+    AnchoredCuts minor_cuts = {st.u, -s_v * s_u * r, s_v * int(du), int(st.q), int(abs(dv))};
+    AnchoredCuts row_cuts = major_y ? major_cuts : minor_cuts;
+    AnchoredCuts col_cuts = major_y ? minor_cuts : major_cuts;
     uint n = 0u;
     for (uint step = 0u; step < 2u * ITEM_CELLS; ++step) {
         if (!last && (major_y ? a : b) >= end) {
@@ -318,12 +384,12 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
         long xb;
         long yb;
         if (order < 0) {
-            xb = rhu(x0 * (y1 - yy) + x1 * (yy - y0), dy);
+            xb = anchored_cut(row_cuts, yy);
             yb = yy;
             a += 1u;
         } else if (order > 0) {
             xb = xx;
-            yb = rhu(y0 * (x1 - xx) + y1 * (xx - x0), dx);
+            yb = anchored_cut(col_cuts, xx);
             b += 1u;
         } else {
             // The same lattice point, exact in both coordinates.
