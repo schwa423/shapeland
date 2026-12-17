@@ -1,185 +1,297 @@
-# S4: `metal`'s performance against design/007's and design/008's goals (step p8, e3)
+# S4: `metal`'s performance against design/007's and design/008's goals
 
-Data: `spinext/reports/data/p8-reference/`: `reference-timing.tsv` and
-`samples.tsv` (the full run), `stages.tsv` (per-stage GPU time, the
-composite decomposition, the paced parts of `render()`), `qos-interactive/`
-and `qos-default/` (the two short runs of the QoS check). All on an Apple
-M1 Max (64 GiB, macOS 26.6.2), commit `385c334` with this step's
-uncommitted changes (timing program and test hooks only), release build,
-Metal validation off, 1280 × 800, tile size T16. The full run took 314 s
-after a 90 s pause; load average 1.62 at its start, 1.36 at its end; no
-other program of ours ran. Every `metal` figure is of a frame whose pixels
-equal `cpu`'s (checked before timing); every reference figure is of a frame
-within the reference checks' bounds.
+## Data and conditions
 
-Programs: `examples/reference_timing.rs` (changed: `--qos
-interactive|default`, default `interactive`, recorded in the header;
-`--samples` writes every timed run), `examples/stage_timing.rs` (new,
-diagnostic), and additions to `src/batch_hooks.rs`: `batch_stages`,
-`time_batch_stages`, `batch_stages_output`, `BatchStages::keep_pieces`,
-`time_compaction` (types `BatchStages`, `BatchStageTimes`). No kernel,
-model or renderer path changed. QoS is set with
-`pthread_set_qos_class_self_np` declared in the example; no crate was
-added.
+Main data: `spinext/reports/data/p9-reference/reference-timing.tsv`, the
+full timing run at commit `fc1809a` (step p9's changes included). Apple
+M1 Max, 64 GiB, macOS 26.6.2; release build; Metal validation off;
+1280 × 800; `metal` at tile size T16. The run took 315 s after a 90 s
+pause; load average 4.08 at its start and 1.52 at its end; no other
+program of ours ran. The measuring thread ran at
+`QOS_CLASS_USER_INTERACTIVE` (checked in every child process). Every
+`metal` figure is of a frame whose pixels equal `cpu`'s (checked before
+timing); every reference figure is of a frame within the reference
+checks' bounds (mean difference per channel at most 1, at most 2% of
+pixels with a channel more than 16 apart).
 
-Conventions: medians of 62 runs (two halves of 31 in opposite block
-orders) for `reference-timing.tsv`, of 31 for `stages.tsv`. "b2b": back to
-back after a warm-up; "16.7ms": one frame per 16.7 ms. A figure marked
-"halves a/b" had half medians more than 15% apart. QoS of the measuring
-thread: `QOS_CLASS_USER_INTERACTIVE` throughout. `metal` is `render()`
-with the copy of the target back to a `Target`; `metal_in_place` is
-`render_in_place` and its wait, no copy. The references have no read-back.
-`metal`'s full redraw is `rasterize_all` plus `render()`; its wall
-therefore includes the copy back, which the references' do not.
+Earlier data: `spinext/reports/data/p8-reference/`, the full run at
+commit `385c334` (before step p9), same machine and settings, load
+average 1.62 at its start and 1.36 at its end, with `stages.tsv` (per-stage
+GPU time, the composite decomposition, the paced parts of `render()`)
+and two short runs of the QoS check. Figures taken from it are marked
+"p8 run" where they appear; they were not remeasured at `fc1809a`.
+Step p9 changed only CPU code (`queue_fill`, `copy_damaged`); no kernel
+and no GPU command changed.
+
+Terms:
+
+- **Full redraw**: every fill rasterized (`rasterize_all`, then the flush
+  that runs the rasterize chain on the GPU), then a whole-surface render.
+- **Retained frame**: a render only, reusing the rasters already on the
+  GPU; damage is either the whole surface or a 640 × 400 rectangle
+  ("window").
+- **`metal`**: `render()`, which renders and then copies the damaged
+  tiles of the GPU target back into the caller's `Target` ("with the copy
+  back"). **`metal_in_place`**: `render_in_place` and its wait, which
+  leaves the pixels in the renderer's GPU buffer ("in place"). `metal`'s
+  full redraw includes the copy back; the references have no read-back.
+- **References**: `vello_hybrid` (CPU strip generation, GPU fine
+  rasterization) and the compute Vello, same scene, same revision. The
+  reference at a cadence is the faster of the two at that cadence. For
+  the window, the reference is `vello_hybrid` rendering the region with
+  the scene culled to it by the caller ("culled").
+- **Cadences**: "b2b", back to back after a warm-up; "16.7 ms" or
+  "paced", one frame every 16.7 ms after 30 paced frames.
+- **Measures**: wall, call start to GPU completion; CPU, the calling
+  thread's CPU time; GPU, the command buffers' GPU start to end;
+  `gpu_render`, the full redraw's render command buffer alone.
+- Each figure is the median of 62 runs in two halves of 31, the
+  configuration's blocks run in opposite orders in the two halves.
+  "halves a/b" follows a figure whose two half medians are more than 15%
+  apart. A ratio is `metal` over the reference.
+- Rasterize terms (design/008): a **segment** is one line of a fill's
+  outline; an **item** is a piece of a segment that one GPU thread walks
+  (at most 16 tile crossings); a **piece** is the part of a segment inside
+  one tile; **emit** writes the pieces, **sort** orders them, **reduce**
+  turns them into per-tile coverage entries. Render terms: **place**
+  puts each instance's raster tiles on the surface as keys, **sort**
+  orders the keys by tile, **segment** finds each tile's key range,
+  **composite** blends each tile's keys into pixels.
 
 ## Goals
 
-The reference at a cadence is the faster of `vello_hybrid` and the compute
-Vello at that cadence for the same frame.
+### design/007 goal 1: full redraw in at most the reference's time
 
-### design/007 goal 1: full redraw at most the reference's time
+The target on the Glyph scene is 3 ms back to back; a first version
+within 2 to 3 times the reference was accepted as a start.
 
 | Scene | b2b: `metal` / reference | met | 16.7 ms: `metal` / reference | met |
 |---|---|---|---|---|
-| glyph | 2.87 / 4.60 ms | yes; also the 3 ms target | 8.26 (halves 7.03/8.77) / 7.21 ms | no, 1.15× |
-| line | 5.18 / 4.58 ms | no, 1.13× | 10.53 / 7.25 ms | no, 1.45× |
-| paragraph | 5.36 / 4.59 ms | no, 1.17× | 10.22 / 6.35 (halves 7.18/6.18) ms | no, 1.61× |
-| glyph-rounded | 2.89 / 6.49 ms | yes | 8.11 (halves 7.72/8.92) / 8.51 ms | yes |
-| line-rounded | 5.23 / 5.60 ms | yes | 10.87 / 6.28 ms | no, 1.73× |
-| paragraph-rounded | 5.41 / 5.64 (halves 5.66/4.24) ms | yes | 10.93 / 7.50 ms | no, 1.46× |
+| glyph | 2.40 / 4.60 ms (`vello_hybrid`) | yes; also the 3 ms target | 7.30 / 7.51 ms (`vello_hybrid`) | yes |
+| line | 3.56 / 4.55 ms (`vello_hybrid`) | yes | 8.76 / 7.39 ms (`vello_hybrid`) | no, 1.19× |
+| paragraph | 3.67 / 4.71 ms (`vello_hybrid`) | yes | 10.42 / 7.34 ms (`vello_hybrid`) | no, 1.42× |
+| glyph-rounded | 2.40 / 6.51 ms (`vello_hybrid`) | yes | 7.06 / 8.61 ms (`vello_hybrid`) | yes |
+| line-rounded | 3.60 / 5.59 ms (Vello) | yes | 9.34 / 8.25 ms (Vello) | no, 1.13× |
+| paragraph-rounded | 3.74 / 5.68 ms (Vello) | yes | 9.21 (halves 8.66/10.06) / 6.40 ms (Vello) | no, 1.44× |
 
-Every scene is within the 2 to 3 times accepted for a first version (the
-largest ratio is 1.73).
+Met back to back on all six scenes. At 16.7 ms met on Glyph and Glyph
+rounded, not met on the other four; the largest ratio is 1.44, within
+the 2 to 3 times accepted for a first version.
 
 ### design/007 goal 2: retained frames faster than the reference's frame
 
-Whole-surface damage, against the reference's full frame:
+Whole-surface damage, against the reference's full frame (a reference
+retains nothing, so its full frame is its retained frame):
 
 | Scene | b2b: in place / with copy back / reference | 16.7 ms: in place / with copy back / reference |
 |---|---|---|
-| glyph | 1.21 / 1.49 / 4.60 ms | 4.00 / 7.94 / 7.21 ms |
-| line | 1.00 / 1.29 / 4.58 ms | 3.22 / 7.52 / 7.25 ms |
-| paragraph | 0.98 / 1.29 / 4.59 ms | 2.99 / 7.49 / 6.35 ms |
-| glyph-rounded | 1.25 / 1.50 / 6.49 ms | 3.92 / 6.81 / 8.51 ms |
-| line-rounded | 1.06 / 1.34 / 5.60 ms | 3.31 / 7.41 / 6.28 ms |
-| paragraph-rounded | 1.04 / 1.33 / 5.64 ms | 3.29 / 7.39 / 7.50 ms |
+| glyph | 1.25 / 1.34 / 4.60 ms | 3.86 / 4.60 / 7.51 ms |
+| line | 1.01 / 1.12 / 4.55 ms | 3.10 / 3.84 / 7.39 ms |
+| paragraph | 0.98 / 1.12 / 4.71 ms | 3.07 / 3.77 / 7.34 ms |
+| glyph-rounded | 1.25 / 1.37 / 6.51 ms | 4.00 / 4.58 / 8.61 ms |
+| line-rounded | 1.06 / 1.17 / 5.59 ms | 3.25 / 3.73 (halves 3.40/3.98) / 8.25 ms |
+| paragraph-rounded | 1.05 / 1.16 / 5.68 ms | 3.32 / 3.73 / 6.40 ms |
 
-Met in place at both cadences for every scene. With the copy back, met
-back to back; at 16.7 ms not met on glyph, line, paragraph and
-line-rounded (the copy back's CPU time, below).
+Met on every scene at both cadences, in place and with the copy back.
+The largest ratio is 0.61 (Glyph, with the copy back, 16.7 ms).
 
-640 × 400 damage, target 1 ms back to back; the reference is
-`vello_hybrid` with its caller culling to the region:
+640 × 400 damage, against `vello_hybrid` culled to the region; target 1
+ms back to back:
 
 | Scene | b2b: in place / with copy back / reference | 16.7 ms: in place / with copy back / reference |
 |---|---|---|
-| glyph | 0.85 / 0.93 / 3.43 ms | 3.16 / 4.80 / 6.03 ms |
-| line | 0.70 / 0.81 / 3.70 ms | 2.44 / 4.09 / 6.36 (halves 7.97/6.10) ms |
-| paragraph | 0.71 / 0.81 / 3.66 ms | 2.42 / 3.58 (halves 3.80/3.23) / 6.37 ms |
-| glyph-rounded | 0.88 / 0.95 / 3.37 ms | 3.19 / 4.66 / 7.47 ms |
-| line-rounded | 0.76 / 0.85 / 3.90 ms | 2.39 / 4.08 / 8.27 ms |
-| paragraph-rounded | 0.74 / 0.84 / 3.97 (halves 3.83/5.28) ms | 2.46 / 3.98 / 8.00 ms |
+| glyph | 0.85 / 0.95 / 3.42 ms | 3.18 (halves 2.87/3.31) / 3.82 / 5.95 ms |
+| line | 0.73 / 0.83 / 3.72 ms | 2.41 / 3.13 / 6.42 ms |
+| paragraph | 0.70 / 0.80 / 3.65 ms | 2.59 / 3.09 / 6.33 ms |
+| glyph-rounded | 0.88 / 0.96 / 5.02 (halves 3.39/5.29) ms | 3.24 / 3.75 / 7.37 ms |
+| line-rounded | 0.76 / 0.86 / 3.84 ms | 2.46 / 3.19 / 7.66 ms |
+| paragraph-rounded | 0.75 / 0.85 / 3.92 ms | 2.42 / 3.05 / 8.32 ms |
 
-The 1 ms target is met back to back on every scene, in place and with the
-copy back. Faster than the reference at both cadences on every scene. At
-16.7 ms every retained frame is above 1 ms (2.4 to 3.2 ms in place).
+Faster than the reference at both cadences on every scene; the largest
+ratio is 0.64 (Glyph, with the copy back, 16.7 ms). The 1 ms target is
+met back to back on every scene, in place and with the copy back (0.96
+ms the largest median). At 16.7 ms every window frame is above 1 ms
+(2.41 to 3.24 ms in place).
 
 ### design/007 goal 3: structure
 
-Not measured by timing. The frame and flush logs' checks
-(`dispatches_do_not_follow_the_fill_count`,
+Checked by tests, not by timing: `dispatches_do_not_follow_the_fill_count`,
 `second_flush_creates_no_buffer`, `glyph_scene_flushes_as_one_chain` and
-the frame-log checks of earlier steps) are unchanged at this commit;
-`cargo test -p spinext-metal --release` passes without Metal (272 passed);
-the GPU cases were not run in this step.
+the frame-log checks of earlier steps assert one command buffer per frame
+and no buffer created in the steady state, independent of the fill
+count. Since step p9, `queue_fill` does no per-piece or per-item walk on
+the CPU; the test hook's `largest_walk` is computed from the last
+flush's segments and items only when a test asks for it.
 
 ### design/007 goal 4 and design/008 goals 1 and 2
 
-Not re-checked here beyond the timing programs' own checks: `metal`'s
-pixels equal `cpu`'s for every timed frame; the stage-timed chain's
-emitted pieces, sorted pieces and pool equal `run_batch`'s before and
-after timing for the three batches below.
+Checked by tests and by the timing programs' own checks, not by timing:
+`metal`'s pixels equal `cpu`'s for every timed frame of this run; on the
+p8 run, the stage-timed chain's emitted pieces, sorted pieces and pool
+equaled `run_batch`'s before and after timing for the three batches
+below.
 
 ### design/008 goal 3: the Glyph batch's rasterize about 0.5 ms of GPU
 
-Not met: 0.64 ms (sum of the stages committed and waited separately, b2b
-warm), of which emit 0.188 ms against design/008's estimate of about
-0.065 ms. In the full redraw's render command buffer the flush is about
-0.65 ms (the place interval, 806 µs, less the retained frame's place,
-155 µs). The batch of three worst-case segments (a full-height vertical
-edge, a full-surface diagonal, a full-width near-horizontal line, each
-closed by its reverse: 6 segments, 840 items, 8002 pieces): emit 95 µs,
-the chain 379 µs. What one such segment adds to a batch the size of
-Glyph's was not measured.
+Not met, on the p8 run (GPU unchanged since): 0.64 ms, the sum of the
+stages each committed and waited separately (b2b, warm), of which emit
+0.188 ms against design/008's estimate of about 0.065 ms. In the full
+redraw's render command buffer the flush is about 0.65 ms (the place
+interval, 806 µs, less the retained frame's place, 155 µs). A batch of
+three worst-case segments (a full-height vertical edge, a full-surface
+diagonal, a full-width near-horizontal line, each closed by its reverse:
+6 segments, 840 items, 8002 pieces): emit 95 µs, the chain 379 µs. What
+one such segment adds to a batch the size of Glyph's was not measured.
 
-The e2 builder's figures (flush 1.71 ms, emit 0.74 ms) came from the
-GPU time of the flush's own command buffer in a loop of `rasterize_all`,
-`flush`, `release`, `flush`; this step did not reproduce that method, and
-the difference from 0.64 ms is not explained.
+## design/007's Goals table, at `fc1809a`
 
-## The design/007 table with this run's numbers
+Glyph, wall, b2b / 16.7 ms:
 
-Glyph, wall, b2b / 16.7 ms; `vello_hybrid` throughput GPU in brackets.
-
-| Frame | `vello_hybrid` | compute Vello | `metal` at p8 | Target, b2b |
+| Frame | `vello_hybrid` | compute Vello | `metal` | Target, b2b |
 |---|---|---|---|---|
-| full redraw | 4.60 / 7.21 ms | 8.98 / 8.63 ms | 2.87 / 8.26 ms | 3 ms |
-| retained, whole surface | 4.60 / 7.21 ms: it retains nothing | 8.98 / 8.63 ms | 1.21 / 4.00 ms in place; 1.49 / 7.94 ms with the copy back | below 3 ms |
-| retained, 640 × 400 damage | 3.43 / 6.03 ms culled; 4.60 / 7.32 ms not | not measured | 0.85 / 3.16 ms in place; 0.93 / 4.80 ms with the copy back | 1 ms |
+| full redraw | 4.60 / 7.51 ms | 7.32 / 8.91 ms | 2.40 / 7.30 ms | 3 ms |
+| retained, whole surface | 4.60 / 7.51 ms: it retains nothing | 7.32 / 8.91 ms | 1.25 / 3.86 ms in place; 1.34 / 4.60 ms with the copy back | below 3 ms |
+| retained, 640 × 400 damage | 3.42 / 5.95 ms culled; 4.59 / 7.50 ms not | not measured | 0.85 / 3.18 ms in place; 0.95 / 3.82 ms with the copy back | 1 ms |
 
-All six scenes (ms; `metal` full is with the copy back; "ip" in place):
+All six scenes (ms; `metal` full is with the copy back, its CPU and
+`gpu_render` in brackets; "ip" in place):
 
 | Scene, cadence | vh full | vh window culled | Vello full | metal full (cpu, gpu_render) | retained whole ip / copy back | window ip / copy back |
 |---|---|---|---|---|---|---|
-| glyph b2b | 4.60 | 3.43 | 8.98 | 2.87 (1.14, 1.45) | 1.21 / 1.49 | 0.85 / 0.93 |
-| line b2b | 4.58 | 3.70 | 5.66 | 5.18 (2.61, 1.94) | 1.00 / 1.29 | 0.70 / 0.81 |
-| paragraph b2b | 4.59 | 3.66 | 6.03 | 5.36 (2.72, 2.03) | 0.98 / 1.29 | 0.71 / 0.81 |
-| glyph-rounded b2b | 6.49 | 3.37 | 8.79 (halves 8.83/7.50) | 2.89 (1.14, 1.48) | 1.25 / 1.50 | 0.88 / 0.95 |
-| line-rounded b2b | 6.45 | 3.90 | 5.60 | 5.23 (2.60, 2.01) | 1.06 / 1.34 | 0.76 / 0.85 |
-| paragraph-rounded b2b | 6.49 | 3.97 (halves 3.83/5.28) | 5.64 (halves 5.66/4.24) | 5.41 (2.73, 2.06) | 1.04 / 1.33 | 0.74 / 0.84 |
-| glyph 16.7 ms | 7.21 | 6.03 | 8.63 | 8.26 (4.50, 2.83) | 4.00 / 7.94 | 3.16 / 4.80 |
-| line 16.7 ms | 7.25 | 6.36 (halves 7.97/6.10) | 7.43 | 10.53 (5.66, 4.36) | 3.22 / 7.52 | 2.44 / 4.09 |
-| paragraph 16.7 ms | 7.24 | 6.37 | 6.35 (halves 7.18/6.18) | 10.22 (5.71, 3.88) | 2.99 / 7.49 | 2.42 / 3.58 |
-| glyph-rounded 16.7 ms | 8.63 | 7.47 | 8.51 | 8.11 (4.56, 3.12) | 3.92 / 6.81 | 3.19 / 4.66 |
-| line-rounded 16.7 ms | 8.54 | 8.27 | 6.28 | 10.87 (5.99, 3.83) | 3.31 / 7.41 | 2.39 / 4.08 |
-| paragraph-rounded 16.7 ms | 8.73 | 8.00 | 7.50 | 10.93 (5.75, 4.23) | 3.29 / 7.39 | 2.46 / 3.98 |
+| glyph b2b | 4.60 | 3.42 | 7.32 | 2.40 (0.71, 1.43) | 1.25 / 1.34 | 0.85 / 0.95 |
+| line b2b | 4.55 | 3.72 | 5.71 | 3.56 (1.33, 1.95) | 1.01 / 1.12 | 0.73 / 0.83 |
+| paragraph b2b | 4.71 | 3.65 | 5.74 | 3.67 (1.44, 1.95) | 0.98 / 1.12 | 0.70 / 0.80 |
+| glyph-rounded b2b | 6.51 | 5.02 (halves 3.39/5.29) | 8.72 | 2.40 (0.71, 1.43) | 1.25 / 1.37 | 0.88 / 0.96 |
+| line-rounded b2b | 6.52 | 3.84 | 5.59 | 3.60 (1.33, 2.00) | 1.06 / 1.17 | 0.76 / 0.86 |
+| paragraph-rounded b2b | 6.47 | 3.92 | 5.68 | 3.74 (1.40, 2.07) | 1.05 / 1.16 | 0.75 / 0.85 |
+| glyph 16.7 ms | 7.51 | 5.95 | 8.91 | 7.30 (3.38, 3.39) | 3.86 / 4.60 | 3.18 (halves 2.87/3.31) / 3.82 |
+| line 16.7 ms | 7.39 | 6.42 | 8.35 | 8.76 (3.74, 3.92) | 3.10 / 3.84 | 2.41 / 3.13 |
+| paragraph 16.7 ms | 7.34 | 6.33 | 8.11 | 10.42 (5.14, 4.13) | 3.07 / 3.77 | 2.59 / 3.09 |
+| glyph-rounded 16.7 ms | 8.61 | 7.37 | 9.16 | 7.06 (3.58 (halves 3.72/2.57), 3.00) | 4.00 / 4.58 | 3.24 / 3.75 |
+| line-rounded 16.7 ms | 8.65 | 7.66 | 8.25 | 9.34 (4.69, 3.94) | 3.25 / 3.73 (halves 3.40/3.98) | 2.46 / 3.19 |
+| paragraph-rounded 16.7 ms | 8.63 | 8.32 | 6.40 | 9.21 (halves 8.66/10.06) (4.12 (halves 3.40/4.69), 4.28 (halves 3.74/4.51)) | 3.32 / 3.73 | 2.42 / 3.05 |
 
-GPU by throughput (b2b): `vello_hybrid` 0.32 ms (rounded 0.77 to
-0.87), compute Vello 1.14 to 2.01 ms; `metal` retained whole-surface
-render command buffer 0.71 to 0.79 ms. Half medians of the 16.7 ms full
-redraw on Glyph: cpu 3.52 / 5.32 ms, gpu_render in the TSV.
+GPU per frame by throughput (b2b, batched): `vello_hybrid` 0.32 ms
+(rounded scenes 0.77 to 0.87 ms), compute Vello 1.22 to 1.95 ms;
+`metal`'s retained whole-surface render command buffer 0.68 to 0.78 ms.
 
-## The measuring thread and the two modes of paced CPU time
+## The paced copy back: cause and fix
 
-Both short runs (`--only glyph/metal --pause 30 --samples`, load average
-3.80 and 2.63 at their starts) report `QOS_CLASS_USER_INTERACTIVE` from
-`qos_class_self` in the child: with `--qos default` the child already
-starts at that class, so the two settings ran the measuring thread at the
-same class. The paced CPU time of `render()` with the copy back on the
-retained whole-surface frame keeps its spread in both: about 0.9 to 1.5
-ms in some runs and 3 to 8 ms in others (every run in `samples.tsv`); the
-full run shows the same (0.9 to 8.1 ms). `render_in_place` and its wait
-stay at 0.3 to 1.6 ms CPU.
+Cause (p8 run). `copy_damaged` copied the damaged tiles into the
+caller's `Target` one tile row of pixels at a time: 64 bytes per copy at
+T16, 64,000 copies for the whole surface. On the paced path that loop
+had two modes. Parts of `render()` at 16.7 ms (`stages.tsv`, 61 paced
+frames after 30), CPU median (min, max):
 
-The parts of `render()` on the paced path (`stages.tsv`, `paced` rows;
-61 paced frames after 30):
-
-| Part, 16.7 ms | CPU median (min, max) |
+| Part, 16.7 ms, p8 run | CPU |
 |---|---|
 | `render()` with copy back | 3.59 ms (0.81, 6.98) |
 | `render_in_place` and wait | 1.18 ms (0.34, 1.63) |
-| the whole target copied in one piece (`InPlace::pixels`, 4 MB) | 0.25 ms (0.12, 0.47) |
-| a 4 MB copy in 64-byte rows per tile, as `copy_damaged` does, no GPU work at all | 5.50 ms (0.61, 7.16) |
+| the whole target copied in one piece (4 MB) | 0.25 ms (0.12, 0.47) |
+| the 4 MB copy in 64-byte rows per tile, no GPU work at all | 5.50 ms (0.61, 7.16) |
 
-No page fault occurred in any part (`getrusage` minor faults 0); voluntary
-context switches 0. The 6 ms mode is the copy of the damaged tiles into
-the caller's `Target`, 64 000 copies of 64 bytes, on the paced path: the
-same loop with no GPU work has the same two modes, and the same bytes
-copied contiguously take 0.12 to 0.47 ms. The fix is in the renderer
-(`copy_damaged`), not in the timing program, so nothing was changed.
-Which core or clock state the slow mode runs in was not measured.
+No page fault and no voluntary context switch occurred in any part. The
+same loop with no GPU work had the same two modes; the same bytes copied
+contiguously did not. Setting the measuring thread's QoS class did not
+change it (both settings ran at `QOS_CLASS_USER_INTERACTIVE`).
 
-## Per-stage GPU time (b2b, warm, Glyph; plain and rounded)
+Fix (step p9). `copy_damaged` now makes, per pixel row, one copy for each
+run of adjacent damaged tiles, and one copy for a run of pixel rows when
+the damaged tiles span the surface's width. The same bytes are copied,
+and nothing outside the damaged tiles is written.
+
+Before (p8 run) and after (this run), retained whole surface: the copy
+back's cost as `metal` less `metal_in_place`, and `metal`'s CPU time:
+
+| Scene | 16.7 ms: copy back wall, before → after | 16.7 ms: `metal` CPU median (min, max), before → after | b2b: copy back wall, before → after |
+|---|---|---|---|
+| glyph | 3.95 → 0.75 ms | 5.35 (halves 4.89/5.81) (0.91, 8.10) → 1.94 (0.62, 2.10) ms | 0.28 → 0.09 ms |
+| line | 4.30 → 0.74 ms | 4.54 (halves 3.89/4.68) (0.53, 6.38) → 1.12 (0.40, 1.30) ms | 0.30 → 0.11 ms |
+| paragraph | 4.49 → 0.70 ms | 4.69 (0.96, 5.93) → 1.17 (0.33, 1.28) ms | 0.31 → 0.14 ms |
+| glyph-rounded | 2.90 → 0.57 ms | 4.33 (halves 4.65/3.74) (0.84, 6.90) → 1.87 (0.65, 2.14) ms | 0.25 → 0.12 ms |
+| line-rounded | 4.09 → 0.48 ms | 4.85 (0.55, 7.48) → 1.10 (0.37, 1.34) ms | 0.28 → 0.11 ms |
+| paragraph-rounded | 4.10 → 0.41 ms | 4.77 (0.66, 7.53) → 1.12 (0.35, 1.40) ms | 0.29 → 0.11 ms |
+
+The retained whole-surface frame with the copy back went from 7.94 to
+4.60 ms on Glyph at 16.7 ms, and from 1.18 times the reference (Paragraph
+and Line rounded, the largest) to at most 0.61 times on every scene.
+
+## The CPU piece walk at queue time: cause and fix
+
+Cause (found after the p8 run). To fill the test log's `largest_walk`,
+`queue_fill` called `count_item_pieces` for every item of every queued
+fill: the per-piece walk that design/008 moved to the GPU, done again on
+the CPU in the production path. Design/008 gives the CPU only the item
+table (8 bytes per item, no walk).
+
+Fix (step p9). A flush keeps its segment and item lists (swapped, so the
+steady state allocates nothing), and `largest_walk` is computed from
+them only when a test hook asks, over every chain of the last flush.
+
+Before (p8 run) and after (this run), full redraw, b2b, ms:
+
+| Scene | CPU before → after | wall before → after |
+|---|---|---|
+| glyph | 1.14 → 0.71 | 2.87 → 2.40 |
+| line | 2.61 → 1.33 | 5.18 → 3.56 |
+| paragraph | 2.72 → 1.44 | 5.36 → 3.67 |
+| glyph-rounded | 1.14 → 0.71 | 2.89 → 2.40 |
+| line-rounded | 2.60 → 1.33 | 5.23 → 3.60 |
+| paragraph-rounded | 2.73 → 1.40 | 5.41 → 3.74 |
+
+At 16.7 ms the full redraw's wall went from 8.26 to 7.30 ms on Glyph and
+from 10.53 to 8.76 ms on Line; Paragraph's went from 10.22 to 10.42 ms.
+
+## CPU time per flush by part (Glyph and Line)
+
+Timed by step p9's builder inside its short timing run (Glyph and Line
+only, at `fc1809a`'s code), not in this run; µs per flush, Glyph / Line:
+
+| Part | Glyph | Line |
+|---|---|---|
+| segments (copying the fills' segments) | 14 | 28 |
+| bound (three separate walks of a fill's segments: `fill_box`, `RasterBound::of_segments`, `fill_bound`) | 122 | 568 |
+| items (building the item table, `push_segment_items`) | 62 | 335 |
+| queue | 19 | 24 |
+| staging (writing the GPU's input buffers) | 37 | 81 |
+| sum | 254 | 1036 |
+
+Glyph has 11,693 segments, Line 73,709 (6.30 times as many). Per segment
+the bound costs 10.4 ns on Glyph and 7.7 ns on Line, the item table 5.3
+and 4.5 ns. The bound and the item table are 72% of Glyph's sum and 87%
+of Line's. Against this run's full redraw CPU time back to back (0.71
+and 1.33 ms) the parts sum to 0.25 and 1.04 ms (different runs).
+
+## What remains largest, and what would lower it (not built)
+
+- **Paced full redraw CPU.** At 16.7 ms the full redraw's CPU time is
+  3.38 to 5.14 ms, 2.8 to 5.0 times its back-to-back value on the same
+  scene (Glyph 3.38 against 0.71 ms; Paragraph 5.14 against 1.44 ms).
+  The in-place retained frame shows the same pattern (6.3 to 9.1 times).
+  On the four scenes that miss goal 1 at 16.7 ms it is 3.74 to 5.14 ms
+  of 8.76 to 10.42 ms wall.
+  Not explained: which core or clock state the paced frames run in was
+  not measured.
+- **Full redraw GPU** (Glyph b2b, 1.43 ms in the render command buffer;
+  stage figures from the p8 run): the two sorts (flush 256 µs, render 266
+  µs, 4 passes each at about 32 µs fixed per pass, dependent), composite
+  400 µs, emit 188 µs, reduce 157 µs, place 155 µs.
+  - Emit: computing each piece's end point without the per-piece 64-bit
+    division (`rhu`), by an incremental remainder along the item as
+    design/008 names, which keeps the integers exact. A float division
+    in its place took emit from 188 to 83 µs on the p8 run (the
+    diagnosis below), so the division is about 105 µs of the 188.
+  - The two sorts: fewer passes from narrower keys.
+  - Composite: its fixed part (about 40 µs) and the tiles with no key or
+    one solid key (about 175 µs of separate time on Glyph), which could
+    be written by a cheaper path than a composite thread group per tile.
+- **The three bound walks** (122 µs Glyph, 568 µs Line per flush): one
+  walk of a fill's segments could produce `fill_box`, the raster bound
+  and the fill bound together.
+- **The item table** (62 µs Glyph, 335 µs Line per flush) is the second
+  largest CPU part; it was not restructured.
+
+## Per-stage GPU time (p8 run; b2b, warm, Glyph; plain and rounded)
 
 ### Rasterize (the flush's chain), each stage in its own command buffer
 
@@ -194,13 +306,12 @@ Which core or clock state the slow mode runs in was not measured.
 | sum | 643.7 µs | 639.9 µs | 378.6 µs |
 | compaction (after every raster released) | 5.2 µs | | |
 
-Glyph: 385 fills, 11 693 segments, 12 009 items, 41 609 pieces, 26 887
-entries. Glyph rounded: 386, 11 733, 12 183, 42 837, 28 083.
+Glyph: 385 fills, 11,693 segments, 12,009 items, 41,609 pieces, 26,887
+entries. Glyph rounded: 386, 11,733, 12,183, 42,837, 28,083.
 
-What emit's time is made of (throwaway kernel variants in a detached
-checkout of `385c334` with this step's hooks and example, under
-`/private/tmp/.../scratchpad/p8-diag`, removed after; the tree's kernels
-are unchanged). Emit's GPU time, b2b, 31 runs:
+What emit's time is made of (p8 run; kernel variants built in a separate
+checkout and discarded; the tree's kernels are unchanged). Emit's GPU
+time, b2b, 31 runs:
 
 | Variant of `rasterize.metal` | glyph | worst-case batch |
 |---|---|---|
@@ -218,7 +329,7 @@ rest of the walk; it was not split further. The worst-case batch (840
 threads of at most 16 steps) takes 95 µs, which is the time of one
 thread's walk.
 
-### Render, stage-boundary sampled
+### Render, stage-boundary sampled (p8 run)
 
 Timestamp counters at one-thread marker passes before place and after
 place, sort, segment and composite (1 tick = 1 ns; ticks over the command
@@ -238,10 +349,10 @@ Glyph), 1599 against 1454 µs (full redraw).
 The flush's chain runs in the render's command buffer before place, and
 marker 0 is not ordered after it, so the full redraw's first interval
 holds both: flush about 650 µs (Glyph) and 634 µs (rounded) by
-difference. Retained Glyph: 18 278 candidates, 16 971 keys placed, 4786
+difference. Retained Glyph: 18,278 candidates, 16,971 keys placed, 4786
 marked solid, 7491 skipped.
 
-## What composite's time is made of (retained whole surface)
+## What composite's time is made of (p8 run; retained whole surface)
 
 Tiles classed by their key range after the opaque skip, from the staged
 model (`place_solid`, `sort_packed`, `segment_solid`), then composite's
@@ -260,7 +371,7 @@ alone (one rectangle per tile; pixels equal `cpu`'s):
 
 | Glyph rounded | tiles | keys | composite |
 |---|---|---|---|
-| whole surface | 4000 | 13 340 | 408.8 µs |
+| whole surface | 4000 | 13,340 | 408.8 µs |
 | one tile | 1 | | 45.0 µs |
 | two corner tiles | 2 | | 41.5 µs |
 | no key | 290 | 0 | 96.9 µs |
@@ -274,39 +385,25 @@ About 40 µs of composite does not depend on the damaged tiles or the box
 (0.10), more than 4 keys 84 µs (0.24). The classes' excesses sum to 492
 µs against the whole surface's 360 µs above the fixed part: run together,
 the classes' tiles overlap on the GPU. The tiles with one to four keys
-are the largest share on both scenes. No kernel was changed.
+are the largest share on both scenes.
 
-## What remains largest, and what would lower it (not built)
+## Not measured or not explained
 
-- Paced frames with the copy back: the CPU copy of the damaged tiles in
-  64-byte rows (up to about 7 ms at 16.7 ms). Copying whole rows of the
-  damage box when its tiles span the row, or one copy per damage
-  rectangle row, or leaving the pixels in the renderer's buffer
-  (`render_in_place`) would lower it.
-- Full redraw GPU, Glyph b2b (1.45 ms in the render command buffer): the
-  two sorts (flush 256 µs, render 266 µs, 4 passes each at about 32 µs
-  fixed per pass and dependent), composite 400 µs, emit 188 µs, reduce
-  157 µs, place 155 µs. Emit: computing each piece's end point without a
-  64-bit division (the cut's coordinate by an incremental remainder
-  along the item, which keeps the integers exact) would remove most of
-  about 105 µs. Sort: fewer passes from narrower keys.
-- Retained whole-surface GPU (0.76 ms Glyph): composite 400 µs, sort 266
-  µs, place 155 µs. Composite: its fixed 40 µs and the per-tile cost of
-  tiles with no key or one solid key (about 175 µs of separate time
-  together on Glyph), which could be written by a cheaper path than a
-  composite thread group per tile.
-- Line and Paragraph full redraws (5.2 to 5.4 ms b2b, CPU 2.6 to 2.7
-  ms, render GPU 1.9 to 2.1 ms) were not decomposed per stage in this
-  step.
-
-## Not measured
-
-- Per-stage times at 16.7 ms; per-stage times of Line and Paragraph.
-- The flush's GPU time in its own command buffer in the normal path (only
-  by difference inside the full redraw's render command buffer).
+- The e2 builder's figures (flush 1.71 ms, emit 0.74 ms), from the GPU
+  time of the flush's own command buffer in a loop of `rasterize_all`,
+  `flush`, `release`, `flush`, were not reproduced; the difference from
+  the 0.64 ms stage sum is not explained.
+- The compute Vello's wall time: it exceeds its CPU and GPU time
+  together, and the rest is not explained. Its b2b full frame on Glyph
+  was 8.98 ms on the p8 run and 7.32 ms on this one.
+- Per-stage GPU times of Line and Paragraph; per-stage times at 16.7 ms.
+- The flush's GPU time in its own command buffer in the normal path
+  (only by difference inside the full redraw's render command buffer).
 - What one worst-case segment adds to a batch the size of Glyph's.
-- design/007 goal 3 by counters in this run, and the GPU stage checks
-  (Metal tests not run in this step).
-- Which core or clock state produces the slow mode of the paced copy.
-- The cause of the difference between the e2 builder's flush figures and
-  this step's.
+- design/007 goal 3 by timing or counters in a timed run; it is checked
+  by tests.
+- Why paced frames take several times their back-to-back CPU time
+  (full redraw and in-place retained frame), and which core or clock
+  state they run in.
+- The CPU parts per flush were timed only on Glyph and Line, and in a
+  different run from this one.
