@@ -67,9 +67,6 @@ pub(crate) const TABLE_ALIGN: usize = 256;
 /// The capacities a renderer's pool starts with: entries and row words.
 pub(crate) const POOL_START: (u32, u32) = (1 << 16, 1 << 14);
 
-/// The header slots a pool's header buffer starts with.
-const HEADER_START: u32 = 64;
-
 /// A kernel argument.
 #[derive(Clone, Copy)]
 pub(crate) enum Arg<'a> {
@@ -823,13 +820,13 @@ impl GpuPool {
         Self {
             entries: zeroed(device, size_of::<Entry>() * entries as usize),
             rows: zeroed(device, 4 * row_words as usize),
-            headers: zeroed(device, size_of::<RasterHeader>() * HEADER_START as usize),
+            headers: zeroed(device, size_of::<RasterHeader>() * row_words as usize),
             state: zeroed(device, size_of::<PoolState>()),
             spare: [Grown::shared(), Grown::shared(), Grown::shared()],
             table: Grown::shared(),
             entry_cap: entries,
             row_cap: row_words,
-            header_cap: HEADER_START,
+            header_cap: row_words,
             end: (0, 0),
             exact: true,
             mirror: Vec::new(),
@@ -934,9 +931,12 @@ impl GpuPool {
 
     /// Encodes into `command_buffer` the growth of each buffer that might
     /// not hold the pool after `entries` more entries and `row_words` more
-    /// row words, and of the headers to every slot: a new buffer of twice
-    /// the length (repeatedly) and a copy of the old. Returns whether
-    /// anything grew.
+    /// row words: a new buffer of twice the length (repeatedly) and a copy
+    /// of the old. The headers hold as many slots as the row buffer holds
+    /// words, which is at least the slots: a slot is made only when none
+    /// is free, so every slot once held a raster at the same time as the
+    /// others, each with at least one row word, and capacities never
+    /// shrink. Returns whether anything grew.
     pub(crate) fn encode_grow(
         &mut self,
         k: &Kernels,
@@ -945,11 +945,8 @@ impl GpuPool {
         row_words: u64,
         created: &mut u32,
     ) -> bool {
-        let need = [
-            self.end.0 + entries,
-            self.end.1 + row_words,
-            self.mirror.len() as u64,
-        ];
+        let rows = (self.end.1 + row_words).max(self.mirror.len() as u64);
+        let need = [self.end.0 + entries, rows, rows];
         let sizes = [size_of::<Entry>(), 4, size_of::<RasterHeader>()];
         let mut grew = false;
         for (i, &need) in need.iter().enumerate() {

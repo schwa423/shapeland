@@ -7,11 +7,12 @@
 //! Segment and composite run on the GPU ([`crate::kernels`]); the sort
 //! does at the [`Stages::Sort`] selection and later ones (`spinext-sort`'s
 //! [`MetalSorter`], through `sort_indirect`), place at [`Stages::Place`]
-//! and [`Stages::All`], and rasterize at [`Stages::All`]
-//! ([`crate::raster`]), the default. At the shorter selections the stages
-//! not selected run on the staged model, whose buffers are copied into
-//! Metal buffers (design/006, "Feeding stages from the model during
-//! bring-up").
+//! and [`Stages::All`], and rasterize at [`Stages::All`] (batched and
+//! deferred, [`crate::batch`]), the default. At the shorter selections
+//! the stages not selected run on the staged model, whose buffers are
+//! copied into Metal buffers (design/006, "Feeding stages from the model
+//! during bring-up"); its rasters are written into the GPU pool from the
+//! CPU.
 //!
 //! A render is one pass when its keys fit the key capacity. A pass whose
 //! keys exceed it draws nothing; the capacity then doubles up to its
@@ -562,9 +563,12 @@ impl InPlace {
 /// stays on the CPU").
 ///
 /// Its pixels and raster values equal `cpu`'s. Validation, damage growth,
-/// the frame tables and allocation stay on the CPU; `render` and
-/// `rasterize` wait for their command buffers, and `render` copies the
-/// damaged tiles back; [`Self::render_in_place`] does neither. A command
+/// the frame tables and allocation stay on the CPU. `rasterize` and
+/// `rasterize_all` queue fills; the next render rasterizes the queue in a
+/// command buffer before its own, waits for it and reads the new rasters'
+/// headers, which place needs on the CPU (design/007, step p7, joins the
+/// two). `render` waits for its command buffer and copies the damaged
+/// tiles back; [`Self::render_in_place`] does neither. A command
 /// buffer that does not complete, or a kernel that sets the counts
 /// buffer's error word, is an internal error and panics, with the error's
 /// text in the message.
@@ -614,6 +618,8 @@ pub struct MetalRenderer {
     flush_cbs: Vec<Retained<CommandBuffer>>,
     /// What the last flush did.
     pub(crate) flush_log: FlushLog,
+    /// The bytes the last flush wrote into the staging buffers.
+    flush_uploaded: u64,
     /// The chains' tables as the CPU writes them: segments, fill words,
     /// fill tables, counts buffers.
     staging: [Grown; 4],
@@ -915,6 +921,7 @@ impl MetalRenderer {
             b3.reserve(device, ends[3], &mut created),
         ];
         let mut inputs = Vec::with_capacity(chains.len());
+        let mut uploaded = 0u64;
         for (c, &(at, segment_count)) in chains.iter().zip(&layout) {
             let (mut s, mut row_base) = (0usize, 0u32);
             let (mut rows, mut columns) = (0, 0);
@@ -943,6 +950,10 @@ impl MetalRenderer {
             let mut rc = [0u32; raster::RC_WORDS];
             rc[raster::RC_SEGMENTS as usize] = segment_count as u32;
             write_at(&staging[3], at[3], &rc);
+            uploaded += (size_of::<Segment>() * segment_count
+                + 4 * segment_count
+                + size_of::<BatchFill>() * c.len()
+                + 4 * raster::RC_WORDS) as u64;
             inputs.push((
                 at,
                 segment_count,
@@ -994,6 +1005,7 @@ impl MetalRenderer {
                 log.sort_passes += passes;
             }
             log.chains += 1;
+            self.last_chunks = 1;
         }
         let mut flushed: Vec<u32> = Vec::with_capacity(self.queue.len());
         for c in &chains {
@@ -1025,7 +1037,7 @@ impl MetalRenderer {
                 slot: q.slot,
                 first: first.take(),
             };
-            let (committed, last) = raster::rasterize_into_pool(
+            let (committed, last, chunks) = raster::rasterize_into_pool(
                 &self.kernels,
                 sorter(),
                 keys,
@@ -1035,11 +1047,13 @@ impl MetalRenderer {
                 into,
             );
             log.command_buffers += committed;
+            self.last_chunks = chunks;
             self.flush_cbs.push(last);
             log.chunked_fills += 1;
             self.pool.flushed(&[q.slot], bound, u64::from(q.rows) + 1);
         }
         log.buffers_created = created;
+        self.flush_uploaded = uploaded;
         self.queue.clear();
         self.queue_segments.clear();
         self.flush_log = log;
@@ -1163,6 +1177,7 @@ impl MetalRenderer {
         if let Some(flush) = self.flush_queue() {
             self.frame_log.command_buffers += flush.command_buffers;
             self.frame_log.buffers_created += flush.buffers_created;
+            self.frame_log.bytes_uploaded += self.flush_uploaded;
         }
         let size = frame.size;
         let damage = Damage::of(damage, tile, size);
@@ -1804,6 +1819,7 @@ pub mod testing {
                 queue_segments: Vec::new(),
                 flush_cbs: Vec::new(),
                 flush_log: FlushLog::default(),
+                flush_uploaded: 0,
                 staging: [
                     Grown::shared(),
                     Grown::shared(),
@@ -1911,7 +1927,9 @@ pub mod testing {
         }
 
         /// The chunks the last rasterize on the GPU took; 0 before the
-        /// first.
+        /// first. A flush counts as rasterizing its fills in order, chains
+        /// first: 1 for a fill in a chain, its chunks for a fill over the
+        /// piece capacity.
         pub fn rasterize_chunks(&self) -> u32 {
             self.last_chunks
         }

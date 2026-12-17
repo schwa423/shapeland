@@ -22,6 +22,11 @@
 //! next chunk or, after the last, to the entries. The partial sums of one
 //! pixel add to the sum of its pieces, so the raster equals the
 //! unchunked one.
+//!
+//! The renderer rasterizes queued fills in batches ([`crate::batch`]);
+//! the per-fill path here serves the test seam `run_rasterize` and fills
+//! over the piece capacity, whose raster `rasterize_into_pool` places in
+//! the pool.
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
@@ -560,8 +565,8 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 /// at the end of `into.pool` (header at `into.slot`, the fill's rows + 1
 /// row words), advancing the pool's state, without waiting for it unless
 /// the merged partial sums' bound reaches the merge's capacity (then it
-/// waits for the count). Returns the command buffers committed and the
-/// last of them.
+/// waits for the count). Returns the command buffers committed, the last
+/// of them, and the chunks.
 ///
 /// # Panics
 ///
@@ -574,7 +579,7 @@ pub(crate) fn rasterize_into_pool(
     rule: u32,
     capacity: u32,
     into: IntoPool<'_>,
-) -> (u32, Retained<CommandBuffer>) {
+) -> (u32, Retained<CommandBuffer>, u32) {
     let bounds: Vec<u64> = segments.iter().map(piece_bound).collect();
     let chunks = Chunks {
         k,
@@ -590,6 +595,7 @@ pub(crate) fn rasterize_into_pool(
     (
         out.command_buffers,
         out.last.expect("a raster placed in the pool"),
+        out.chunks,
     )
 }
 

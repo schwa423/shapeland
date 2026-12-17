@@ -83,14 +83,17 @@ impl MetalRenderer {
 
     /// Rasterizes the queue now, in a command buffer of its own (two if a
     /// fill is chunked), and waits. With an empty queue, runs only a
-    /// pending compaction, if any.
+    /// pending compaction, if any. After the wait the pool's bound is made
+    /// exact (its state and the new rasters' headers are read, as a
+    /// render does before it places); that read is not the flush's and
+    /// is not in [`Self::flush_log`].
     ///
     /// # Panics
     ///
     /// As a render does, on an internal error.
     pub fn flush(&mut self) {
         self.flush_log = self.flush_queue().unwrap_or_default();
-        self.wait_flushes();
+        self.sync_pool();
     }
 
     /// What the last flush did.
