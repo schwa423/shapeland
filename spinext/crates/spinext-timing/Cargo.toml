@@ -1,0 +1,38 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-timing"
+description = "Spinext's timing harness (design/009): statistics, TSV files, the machine's state and the measuring thread's profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# The machine state and thread profile, macOS only: on other hosts those
+# modules record every item as unavailable.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSDate",
+    "NSProcessInfo",
+    "NSString",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFData",
+    "CFNumber",
+    "CFString",
+] }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "spinext-timing"
+path = "src/bin/spinext-timing.rs"

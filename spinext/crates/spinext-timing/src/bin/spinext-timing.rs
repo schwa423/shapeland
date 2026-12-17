@@ -1,0 +1,460 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `spinext-timing`, Spinext's timing harness (design/009).
+//!
+//! - `spinext-timing state`: prints the per-run machine state and the CPU
+//!   to core-type map, beside the kernel's P and E CPU counts.
+//! - `spinext-timing profile`: applies the full thread profile (process
+//!   activity, user-interactive QoS, the time-constraint policy for an
+//!   8.33 ms period, a workgroup interval) on a thread that runs a bounded
+//!   amount of work (6 frames of 8.33 ms, under 100 ms in all), reads each
+//!   part back and prints it, then leaves each part and reads that back.
+//!   Exits with status 1 if a part does not read back as set.
+
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use spinext_timing::profile::{
+    self, ACTIVITY_USER_INTERACTIVE, Activity, Membership, PolicyReadback, QosClass,
+    TimeConstraint, Workgroup,
+};
+use spinext_timing::state::{ReadOptions, RunState};
+use spinext_timing::{Item, Unavailable};
+
+/// The frame period the profile is set for: 120 Hz.
+const PERIOD_NS: u64 = 8_333_333;
+/// Frames the profile thread runs under the time-constraint policy.
+const FRAMES: u32 = 6;
+/// Dependent multiply-adds per frame (as `paced_cpu.rs`'s fixed loop).
+const LOOP: u32 = 20_000;
+/// The profile thread leaves the time-constraint policy once this much
+/// time has passed, whatever the frame count.
+const TIME_LIMIT: Duration = Duration::from_millis(80);
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("state") => state(),
+        Some("profile") => profile_cmd(),
+        _ => {
+            eprintln!("usage: spinext-timing state | profile");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn show<T: std::fmt::Display>(item: &Item<T>) -> String {
+    match item {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    }
+}
+
+fn state() -> ExitCode {
+    let s = RunState::read(&ReadOptions::default());
+    for (k, v) in s.items() {
+        println!("{k}: {v}");
+    }
+    let counts = profile::perflevel_counts();
+    println!(
+        "perflevel_counts (hw.perflevel0.logicalcpu P, hw.perflevel1.logicalcpu E): {}",
+        show(&counts.clone().map(|(p, e)| format!("{p} {e}")))
+    );
+    match (&s.core_map, &counts) {
+        (Ok(map), Ok(c)) => {
+            let ok = map.counts() == *c;
+            let (p, e) = map.counts();
+            println!("core_map_counts: P {p} E {e}; equal to perflevel counts: {ok}");
+            if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        _ => {
+            println!("core_map_counts: not compared (an item is unavailable)");
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// One line of the profile report: what was set, what was read back, and
+/// whether they agree.
+struct Check {
+    part: String,
+    expected: String,
+    read: String,
+    ok: bool,
+}
+
+fn check(part: &str, expected: impl ToString, read: impl ToString, ok: bool) -> Check {
+    Check {
+        part: part.to_string(),
+        expected: expected.to_string(),
+        read: read.to_string(),
+        ok,
+    }
+}
+
+fn tc_show(r: &Item<PolicyReadback<TimeConstraint>>) -> String {
+    match r {
+        Ok(p) if p.is_default => format!("default ({})", p.value),
+        Ok(p) => p.value.to_string(),
+        Err(e) => e.to_string(),
+    }
+}
+
+fn ts_show(r: &Item<PolicyReadback<bool>>) -> String {
+    match r {
+        Ok(p) => format!(
+            "timeshare {}{}",
+            p.value,
+            if p.is_default { " (default)" } else { "" }
+        ),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// A fixed loop of `LOOP` dependent multiply-adds.
+fn fixed_loop(seed: f64) -> f64 {
+    let mut x = seed;
+    for _ in 0..LOOP {
+        x = std::hint::black_box(x * 1.000_000_1 + 0.000_000_1);
+    }
+    x
+}
+
+/// Per-frame observations on the profile thread.
+struct Frame {
+    cpu_start: Item<u32>,
+    cpu_end: Item<u32>,
+    start: Item<()>,
+    finish: Item<()>,
+}
+
+fn profile_thread() -> Vec<Check> {
+    let mut c = Vec::new();
+
+    // Defaults, before anything is set.
+    let qos0 = profile::qos_self();
+    let tc0 = profile::time_constraint();
+    let ts0 = profile::timeshare();
+    c.push(check(
+        "default QoS",
+        "(as created)",
+        show(&qos0),
+        qos0.is_ok(),
+    ));
+    c.push(check(
+        "default time-constraint policy",
+        "default",
+        tc_show(&tc0),
+        matches!(tc0, Ok(p) if p.is_default),
+    ));
+    c.push(check(
+        "default extended policy",
+        "timeshare true",
+        ts_show(&ts0),
+        matches!(ts0, Ok(p) if p.value),
+    ));
+
+    // QoS.
+    let set = profile::set_qos_self(QosClass::UserInteractive);
+    let qos = profile::qos_self();
+    c.push(check(
+        "QoS",
+        QosClass::UserInteractive,
+        format!("{} (set: {})", show(&qos), show(&set.clone().map(|_| "ok"))),
+        set.is_ok() && qos == Ok(QosClass::UserInteractive),
+    ));
+
+    // Time-constraint policy.
+    let tb = match profile::timebase() {
+        Ok(tb) => tb,
+        Err(e) => {
+            c.push(check("timebase", "mach_timebase_info", e, false));
+            return c;
+        }
+    };
+    let period = tb.ns_to_ticks(PERIOD_NS) as u32;
+    let policy = TimeConstraint::for_period(period);
+    let set = profile::set_time_constraint(&policy);
+    let tc = profile::time_constraint();
+    c.push(check(
+        "time-constraint policy",
+        policy,
+        format!(
+            "{} (set: {})",
+            tc_show(&tc),
+            show(&set.clone().map(|_| "ok"))
+        ),
+        set.is_ok() && matches!(tc, Ok(p) if !p.is_default && p.value == policy),
+    ));
+    // Not a part of the profile: recorded to show what the extended
+    // policy reports under the time constraint.
+    let ts = profile::timeshare();
+    c.push(check(
+        "extended policy under time constraint (recorded, not set)",
+        "-",
+        ts_show(&ts),
+        ts.is_ok(),
+    ));
+
+    // Workgroup interval: create, join, then frames with interval start
+    // and finish around a fixed amount of work. Membership is read back by
+    // joining a second workgroup: refused while a member of the first,
+    // accepted after leaving it.
+    let wg = Workgroup::create("spinext-timing profile");
+    let probe = Workgroup::create("spinext-timing membership probe");
+    let mut frames = Vec::new();
+    let mut probe_member: Option<Item<()>> = None;
+    let mut probe_left: Option<Item<()>> = None;
+    let mut joined: Option<Item<()>> = None;
+    let mut max_threads = None;
+    let p0 = profile::process_cpu_time();
+    let r0 = profile::rusage_self_cpu_ns();
+    let began = Instant::now();
+    if let (Ok(wg), Ok(probe)) = (&wg, &probe) {
+        max_threads = Some(wg.max_parallel_threads());
+        match wg.join() {
+            Ok(m) => {
+                joined = Some(Ok(()));
+                probe_member = Some(probe.join().map(Membership::leave));
+                for f in 0..FRAMES {
+                    if began.elapsed() >= TIME_LIMIT {
+                        break;
+                    }
+                    let now = profile::now_ticks().unwrap_or(0);
+                    let deadline = now + period as u64;
+                    let cpu_start = profile::cpu_number();
+                    let start = m.interval_start(now, deadline);
+                    std::hint::black_box(fixed_loop(f as f64));
+                    let cpu_end = profile::cpu_number();
+                    let finish = if start.is_ok() {
+                        m.interval_finish()
+                    } else {
+                        Err(Unavailable::new("not started"))
+                    };
+                    frames.push(Frame {
+                        cpu_start,
+                        cpu_end,
+                        start,
+                        finish,
+                    });
+                    // Sleep out the rest of the period.
+                    let left = deadline.saturating_sub(profile::now_ticks().unwrap_or(deadline));
+                    std::thread::sleep(Duration::from_nanos(tb.ticks_to_ns(left)));
+                }
+                m.leave();
+                probe_left = Some(probe.join().map(Membership::leave));
+            }
+            Err(e) => joined = Some(Err(e)),
+        }
+    }
+    let elapsed = began.elapsed();
+    let p1 = profile::process_cpu_time();
+    let r1 = profile::rusage_self_cpu_ns();
+
+    // The policy after the work: demoted or kept.
+    let tc_after = profile::time_constraint();
+
+    c.push(check(
+        "workgroup create",
+        "AudioWorkIntervalCreate, twice",
+        match (&wg, &probe) {
+            (Ok(_), Ok(_)) => format!(
+                "created; max parallel threads {}",
+                max_threads.unwrap_or_default()
+            ),
+            (Err(e), _) | (_, Err(e)) => e.to_string(),
+        },
+        wg.is_ok() && probe.is_ok(),
+    ));
+    let joined = joined.unwrap_or_else(|| Err(Unavailable::new("not attempted")));
+    c.push(check(
+        "workgroup join",
+        "joined",
+        show(&joined.clone().map(|_| "joined")),
+        joined.is_ok(),
+    ));
+    let starts = frames.iter().filter(|f| f.start.is_ok()).count();
+    let finishes = frames.iter().filter(|f| f.finish.is_ok()).count();
+    let first_err = frames
+        .iter()
+        .find_map(|f| f.start.clone().err().or_else(|| f.finish.clone().err()));
+    c.push(check(
+        "workgroup interval start and finish",
+        format!("{} frames, each started and finished", frames.len()),
+        format!(
+            "{starts} started, {finishes} finished{}",
+            first_err.map(|e| format!(" ({e})")).unwrap_or_default()
+        ),
+        !frames.is_empty() && starts == frames.len() && finishes == frames.len(),
+    ));
+    let refused = |r: &Option<Item<()>>| match r {
+        None => "not attempted".to_string(),
+        Some(Ok(())) => "a second workgroup's join accepted".to_string(),
+        Some(Err(e)) => format!("a second workgroup's join refused ({e})"),
+    };
+    c.push(check(
+        "workgroup membership while joined",
+        "a second workgroup's join refused",
+        refused(&probe_member),
+        matches!(probe_member, Some(Err(_))),
+    ));
+    c.push(check(
+        "workgroup leave",
+        "a second workgroup's join accepted",
+        refused(&probe_left),
+        matches!(probe_left, Some(Ok(()))),
+    ));
+    let cpus: Vec<String> = frames
+        .iter()
+        .map(|f| format!("{}>{}", show(&f.cpu_start), show(&f.cpu_end)))
+        .collect();
+    c.push(check(
+        "CPU at each frame's start and end",
+        "pthread_cpu_number_np",
+        cpus.join(" "),
+        frames
+            .iter()
+            .all(|f| f.cpu_start.is_ok() && f.cpu_end.is_ok()),
+    ));
+    c.push(check(
+        "time-constraint policy after the frames",
+        policy,
+        format!(
+            "{} ({:.1} ms of frames)",
+            tc_show(&tc_after),
+            elapsed.as_secs_f64() * 1e3
+        ),
+        matches!(tc_after, Ok(p) if !p.is_default && p.value == policy),
+    ));
+    // The units of proc_pid_rusage, converted from Mach ticks, are checked
+    // against getrusage over the same span: within 20% or 100 us.
+    let (share, units_ok) = match (&p0, &p1, &r0, &r1) {
+        (Ok(a), Ok(b), Ok(ra), Ok(rb)) => {
+            let total = b.total_ns() - a.total_ns();
+            let by_getrusage = rb - ra;
+            let diff = total.abs_diff(by_getrusage);
+            (
+                format!(
+                    "process CPU {} us (getrusage: {} us), on P cores {} us, P share {}",
+                    total / 1000,
+                    by_getrusage / 1000,
+                    (b.p_ns() - a.p_ns()) / 1000,
+                    b.p_share_since(a)
+                        .map(|s| format!("{s:.3}"))
+                        .unwrap_or_else(|| "-".into())
+                ),
+                diff <= 100_000 || diff * 5 <= by_getrusage,
+            )
+        }
+        (Err(e), ..) | (_, Err(e), ..) | (.., Err(e), _) | (.., Err(e)) => (e.to_string(), false),
+    };
+    c.push(check(
+        "process P-core CPU time over the frames",
+        "proc_pid_rusage(RUSAGE_INFO_V6), total agreeing with getrusage",
+        share,
+        units_ok,
+    ));
+
+    // Leave the time-constraint policy.
+    let set = profile::set_standard_policy();
+    let tc = profile::time_constraint();
+    let ts = profile::timeshare();
+    c.push(check(
+        "standard policy (time constraint left)",
+        "default time constraint, timeshare true",
+        format!(
+            "{}; {} (set: {})",
+            tc_show(&tc),
+            ts_show(&ts),
+            show(&set.clone().map(|_| "ok"))
+        ),
+        set.is_ok() && matches!(tc, Ok(p) if p.is_default) && matches!(ts, Ok(p) if p.value),
+    ));
+    c
+}
+
+fn profile_cmd() -> ExitCode {
+    let mut checks = Vec::new();
+    println!("core_map: {}", show(&profile::core_map()));
+    println!(
+        "perflevel_counts (P E): {}",
+        show(&profile::perflevel_counts().map(|(p, e)| format!("{p} {e}")))
+    );
+    println!(
+        "timebase: {}",
+        show(&profile::timebase().map(|t| format!("{}/{}", t.numer, t.denom)))
+    );
+
+    // Process activity.
+    let reason = format!("spinext-timing profile {}", std::process::id());
+    let activity = Activity::begin(ACTIVITY_USER_INTERACTIVE, &reason);
+    let found = profile::activity_assertions();
+    let named = |r: &Item<Vec<String>>| -> Item<Vec<String>> {
+        r.clone()
+            .map(|v| v.into_iter().filter(|l| l.contains(&reason)).collect())
+    };
+    let during = named(&found);
+    checks.push(check(
+        "process activity",
+        format!("options 0x{ACTIVITY_USER_INTERACTIVE:x}, an assertion named {reason:?}"),
+        match (&activity, &during) {
+            (Err(e), _) | (_, Err(e)) => e.to_string(),
+            (Ok(a), Ok(v)) => format!(
+                "options 0x{:x}; {}",
+                a.options(),
+                if v.is_empty() {
+                    "no assertion".to_string()
+                } else {
+                    v.join("; ")
+                }
+            ),
+        },
+        activity.is_ok() && matches!(&during, Ok(v) if !v.is_empty()),
+    ));
+
+    let thread = std::thread::Builder::new()
+        .name("spinext-timing-profile".into())
+        .spawn(profile_thread);
+    match thread.map(|t| t.join()) {
+        Ok(Ok(c)) => checks.extend(c),
+        _ => checks.push(check("profile thread", "ran", "failed", false)),
+    }
+
+    if let Ok(a) = activity {
+        a.end();
+    }
+    let after = named(&profile::activity_assertions());
+    checks.push(check(
+        "process activity ended",
+        "no assertion",
+        match &after {
+            Ok(v) if v.is_empty() => "no assertion".to_string(),
+            Ok(v) => v.join("; "),
+            Err(e) => e.to_string(),
+        },
+        matches!(&after, Ok(v) if v.is_empty()),
+    ));
+
+    let mut all = true;
+    for ch in &checks {
+        all &= ch.ok;
+        println!(
+            "{}: {}\n  set: {}\n  read back: {}",
+            ch.part,
+            if ch.ok { "ok" } else { "DIFFERS" },
+            ch.expected,
+            ch.read
+        );
+    }
+    println!("every part read back as set: {all}");
+    if all {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

@@ -1,0 +1,51 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Spinext's timing harness (`design/009-spinext-timing-harness.md`).
+//!
+//! - [`stats`]: medians and quartiles in the upper convention, the median
+//!   of run medians, slow detection, the bootstrap interval of a ratio of
+//!   medians, the "established" rule, Fisher's exact test. Pure Rust,
+//!   every host.
+//! - [`tsv`]: the three files `runs.tsv`, `samples.tsv`, `summary.tsv`.
+//!   Every host.
+//! - [`state`]: the machine's per-run state (design/009, "Machine
+//!   state").
+//! - [`profile`]: the measuring thread's profile (design/009, "The thread
+//!   profile"): quality of service, the time-constraint policy, a
+//!   workgroup interval, the process activity; the calling thread's CPU,
+//!   the CPU to core-type map, the process's P-core CPU time.
+//!
+//! [`state`] and [`profile`] read the machine on macOS; on other hosts
+//! every item they read is [`Unavailable`], so the crate builds and its
+//! pure parts are tested everywhere.
+
+use std::fmt;
+
+pub mod profile;
+pub mod state;
+pub mod stats;
+pub mod tsv;
+
+/// Why an item could not be read or a part of the profile could not be
+/// applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unavailable(pub String);
+
+impl Unavailable {
+    /// An `Unavailable` with `reason`.
+    pub fn new(reason: impl Into<String>) -> Self {
+        Unavailable(reason.into())
+    }
+}
+
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unavailable: {}", self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// An item as read: its value, or why it is unavailable.
+pub type Item<T> = Result<T, Unavailable>;
