@@ -10,6 +10,13 @@ is the subject of the companion report,
 [s4-metal-performance.md](s4-metal-performance.md), and is not repeated
 here.
 
+The run reported here is the second of this program. The first (commit
+`a290a11`, data in git at `e5dc599`) was followed by a round of review
+fixes to the renderer and to the program's notes; the program was then
+run again and its output replaced the first run's files. Every figure
+below is from the second run. The section "Against the earlier run"
+says which figures moved between the two.
+
 ## Data and conditions
 
 Data: `spinext/reports/s4-data/`, eight TSV files, each beginning with
@@ -21,15 +28,15 @@ program), `item4-sort.tsv`, `item6-rasterize.tsv`, `item7-keys.tsv`,
 computed from these files; ratios and shares are ratios of medians
 unless marked otherwise.
 
-- Commit `a290a11`; run at 2026-12-17 07:47 UTC.
+- Commit `e0f0867`; run at 2026-12-17 14:59 UTC.
 - Apple M1 Max, 64 GiB, macOS 26.6.2 (25G83); release build.
 - Each of the 84 configurations (78 render configurations and 6
   rasterize configurations) ran in its own child process with every
   `MTL_*` variable removed, so Metal's API and shader validation were
   off. The run paused 90 s before the first child and 2 s before each
-  child. It took 248 s after the first pause. The 1-, 5- and 15-minute
-  load averages were 1.37, 1.77 and 1.96 at its start and 1.18, 1.39
-  and 1.71 at its end.
+  child. It took 246 s after the first pause. The 1-, 5- and 15-minute
+  load averages were 1.28, 1.50 and 1.97 at its start and 1.48, 1.46
+  and 1.79 at its end.
 - Every time is the median of 31 timed runs after 3 untimed ones; the
   files also keep the minimum and maximum. In a render child each timed
   run renders the frame once on each *row kind* in a fixed order:
@@ -48,15 +55,16 @@ unless marked otherwise.
 
 **Spread.** The `metal` rows vary more from run to run than the CPU
 rows. Over the 78 render configurations, the median over the
-configurations of (median / fastest run) is 1.22 for `metal`'s wall
-time, 1.59 for its command-buffer time and 1.34 for composite's time,
-and reaches 1.89, 2.49 and 2.38. For `cpu` it is 1.00 (largest 1.21) and
-for `simd` 1.12 (largest 2.01). Some `metal` comparisons between rows
+configurations of (median / fastest run) is 1.20 for `metal`'s wall
+time, 1.50 for its command-buffer time and 1.30 for composite's time,
+and reaches 1.75, 2.12 and 1.94. For `cpu` it is 1.00 (largest 1.22) and
+for `simd` 1.13 (largest 2.34). Some `metal` comparisons between rows
 are therefore not monotonic where one would expect them to be: for
-example the Glyph scene at 640 × 400 takes 679 µs of sampled
-command-buffer time at T = 8 and 1,165 µs at T = 16, with fewer keys at
-T = 16. Single-row comparisons of `metal` figures below carry that
-spread; statements are made on ranges over many rows where possible.
+example drag step 15 with text as paragraphs takes 856 µs of sampled
+command-buffer time at T = 8 and 1,187 µs at T = 16, with 29,604 keys at
+T = 8 and 8,300 at T = 16. Single-row comparisons of `metal` figures
+below carry that spread; statements are made on ranges over many rows
+where possible.
 
 ## Terms
 
@@ -110,7 +118,7 @@ spread; statements are made on ranges over many rows where possible.
   ns; the ratio of the markers' span to the command buffer's time was
   1.0 in every row). The markers serialize the stages, so the sampled
   command buffer is not the unsampled one: over the 78 configurations
-  sampled over unsampled is 0.85 to 1.56, median 1.11.
+  sampled over unsampled is 0.87 to 1.66, median 1.11.
 - **Wall time**: `render()`'s elapsed time on the calling thread. For
   `metal` it holds validation, building the frame tables, encoding, the
   GPU's work, the wait and the copy of the damaged tiles into the
@@ -132,55 +140,55 @@ buffer, sampled" are from the sampled renderer; "command buffer" and
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 53,691 | 350 | 445 | 66 | 668 | 1,609 | 1,661 | 2,893 | 762 | 19,493 |
-| whole | 16 | 16,971 | 329 | 462 | 49 | 791 | 1,651 | 1,603 | 2,665 | 723 | 20,093 |
-| 640 × 400 | 8 | 17,596 | 149 | 281 | 41 | 190 | 679 | 596 | 1,626 | 451 | 6,603 |
-| 640 × 400 | 16 | 5,986 | 284 | 377 | 56 | 407 | 1,165 | 1,022 | 1,876 | 442 | 6,896 |
+| whole | 8 | 53,691 | 291 | 387 | 50 | 482 | 1,242 | 1,181 | 2,093 | 751 | 20,103 |
+| whole | 16 | 16,971 | 236 | 391 | 47 | 516 | 1,210 | 1,346 | 2,223 | 707 | 19,504 |
+| 640 × 400 | 8 | 17,596 | 134 | 277 | 40 | 180 | 646 | 555 | 1,440 | 467 | 6,423 |
+| 640 × 400 | 16 | 5,986 | 142 | 227 | 42 | 204 | 628 | 518 | 1,352 | 451 | 6,664 |
 
 **Line** (209 instances)
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 51,848 | 446 | 376 | 63 | 701 | 1,626 | 1,529 | 2,584 | 507 | 20,319 |
-| whole | 16 | 14,794 | 270 | 290 | 45 | 503 | 1,134 | 1,228 | 2,070 | 499 | 20,596 |
-| 640 × 400 | 8 | 16,967 | 162 | 223 | 33 | 189 | 625 | 534 | 1,365 | 260 | 6,645 |
-| 640 × 400 | 16 | 5,217 | 197 | 187 | 36 | 182 | 598 | 511 | 1,295 | 265 | 6,927 |
+| whole | 8 | 51,848 | 318 | 314 | 51 | 487 | 1,196 | 1,174 | 2,147 | 525 | 20,000 |
+| whole | 16 | 14,794 | 258 | 297 | 46 | 510 | 1,125 | 1,298 | 2,192 | 507 | 19,995 |
+| 640 × 400 | 8 | 16,967 | 146 | 217 | 40 | 178 | 600 | 515 | 1,342 | 292 | 6,441 |
+| 640 × 400 | 16 | 5,217 | 191 | 196 | 40 | 188 | 620 | 504 | 1,322 | 290 | 6,715 |
 
 **Paragraph** (194 instances)
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 51,848 | 451 | 415 | 76 | 742 | 1,662 | 1,686 | 2,774 | 535 | 20,077 |
-| whole | 16 | 14,621 | 264 | 299 | 48 | 502 | 1,134 | 1,244 | 2,107 | 515 | 19,995 |
-| 640 × 400 | 8 | 16,967 | 147 | 221 | 40 | 178 | 597 | 560 | 1,425 | 295 | 6,446 |
-| 640 × 400 | 16 | 5,183 | 217 | 225 | 37 | 187 | 703 | 574 | 1,362 | 282 | 6,714 |
+| whole | 8 | 51,848 | 317 | 316 | 53 | 632 | 1,311 | 1,260 | 2,173 | 525 | 19,994 |
+| whole | 16 | 14,621 | 281 | 313 | 47 | 552 | 1,232 | 1,275 | 2,090 | 506 | 19,989 |
+| 640 × 400 | 8 | 16,967 | 146 | 217 | 40 | 178 | 596 | 512 | 1,341 | 291 | 6,450 |
+| 640 × 400 | 16 | 5,183 | 185 | 196 | 40 | 184 | 620 | 506 | 1,312 | 284 | 6,714 |
 
 **Glyph rounded** (2223 instances)
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 69,529 | 420 | 458 | 58 | 618 | 1,588 | 1,878 | 3,149 | 1,134 | 24,558 |
-| whole | 16 | 21,039 | 472 | 604 | 80 | 1,079 | 2,282 | 1,898 | 3,059 | 1,059 | 24,554 |
-| 640 × 400 | 8 | 23,885 | 154 | 290 | 44 | 206 | 700 | 621 | 1,718 | 596 | 8,102 |
-| 640 × 400 | 16 | 7,647 | 159 | 232 | 42 | 218 | 671 | 575 | 1,562 | 578 | 8,419 |
+| whole | 8 | 69,529 | 475 | 462 | 64 | 617 | 1,626 | 1,856 | 2,902 | 1,107 | 24,572 |
+| whole | 16 | 21,039 | 350 | 480 | 54 | 680 | 1,644 | 1,482 | 2,480 | 1,053 | 24,545 |
+| 640 × 400 | 8 | 23,885 | 151 | 281 | 43 | 189 | 680 | 588 | 1,493 | 590 | 8,098 |
+| 640 × 400 | 16 | 7,647 | 154 | 206 | 42 | 199 | 614 | 603 | 1,398 | 579 | 8,413 |
 
 **Line rounded** (209 instances)
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 67,686 | 638 | 489 | 90 | 987 | 2,254 | 2,124 | 3,135 | 885 | 25,040 |
-| whole | 16 | 18,862 | 438 | 402 | 58 | 852 | 1,789 | 1,703 | 2,596 | 840 | 25,059 |
-| 640 × 400 | 8 | 23,256 | 204 | 260 | 41 | 202 | 735 | 579 | 1,487 | 418 | 8,136 |
-| 640 × 400 | 16 | 6,878 | 236 | 225 | 41 | 216 | 739 | 616 | 1,489 | 416 | 8,455 |
+| whole | 8 | 67,686 | 473 | 355 | 68 | 618 | 1,535 | 1,730 | 2,689 | 906 | 25,052 |
+| whole | 16 | 18,862 | 415 | 402 | 60 | 847 | 1,752 | 1,580 | 2,472 | 851 | 25,060 |
+| 640 × 400 | 8 | 23,256 | 231 | 290 | 45 | 224 | 834 | 807 | 1,545 | 414 | 8,122 |
+| 640 × 400 | 16 | 6,878 | 202 | 202 | 40 | 195 | 651 | 528 | 1,359 | 408 | 8,450 |
 
 **Paragraph rounded** (194 instances)
 
 | damage | T | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| whole | 8 | 67,686 | 536 | 432 | 80 | 803 | 1,885 | 1,765 | 2,944 | 887 | 25,042 |
-| whole | 16 | 18,689 | 430 | 388 | 55 | 650 | 1,569 | 1,487 | 2,362 | 838 | 25,033 |
-| 640 × 400 | 8 | 23,256 | 178 | 221 | 41 | 189 | 642 | 547 | 1,503 | 417 | 8,124 |
-| 640 × 400 | 16 | 6,844 | 199 | 202 | 40 | 196 | 648 | 529 | 1,395 | 404 | 8,447 |
+| whole | 8 | 67,686 | 605 | 480 | 79 | 799 | 1,998 | 1,908 | 2,869 | 889 | 25,063 |
+| whole | 16 | 18,689 | 334 | 332 | 50 | 767 | 1,502 | 1,672 | 2,518 | 849 | 25,056 |
+| 640 × 400 | 8 | 23,256 | 172 | 218 | 42 | 186 | 627 | 609 | 1,446 | 417 | 8,118 |
+| 640 × 400 | 16 | 6,844 | 196 | 201 | 41 | 194 | 647 | 520 | 1,324 | 401 | 8,440 |
 
 ### Recording steps
 
@@ -190,121 +198,138 @@ buffer, sampled" are from the sampled renderer; "command buffer" and
 
 | text as | step | T | damage rects | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| glyph | 1 | 8 | 3 | 74 | 132 | 228 | 42 | 73 | 510 | 361 | 862 | 221 | 739 |
-| glyph | 1 | 16 | 3 | 60 | 156 | 225 | 40 | 78 | 530 | 373 | 896 | 232 | 845 |
-| glyph | 15 | 8 | 3 | 74 | 96 | 115 | 31 | 48 | 302 | 193 | 694 | 199 | 199 |
-| glyph | 15 | 16 | 3 | 49 | 224 | 179 | 43 | 94 | 582 | 441 | 959 | 248 | 254 |
-| glyph | 29 | 8 | 3 | 29 | 136 | 154 | 37 | 68 | 428 | 282 | 770 | 206 | 169 |
-| glyph | 29 | 16 | 3 | 20 | 216 | 177 | 43 | 91 | 563 | 387 | 965 | 205 | 192 |
-| line | 1 | 8 | 4 | 716 | 132 | 200 | 38 | 73 | 463 | 322 | 637 | 85 | 1,320 |
-| line | 1 | 16 | 4 | 269 | 333 | 298 | 44 | 125 | 844 | 683 | 1,019 | 84 | 1,558 |
-| line | 15 | 8 | 4 | 938 | 201 | 205 | 46 | 99 | 581 | 422 | 729 | 99 | 478 |
-| line | 15 | 16 | 4 | 346 | 355 | 219 | 47 | 131 | 789 | 611 | 954 | 101 | 681 |
-| line | 29 | 8 | 4 | 54 | 95 | 106 | 28 | 43 | 290 | 190 | 497 | 63 | 31 |
-| line | 29 | 16 | 4 | 22 | 125 | 116 | 30 | 54 | 346 | 231 | 548 | 45 | 38 |
-| paragraph | 1 | 8 | 3 | 1,938 | 200 | 291 | 46 | 138 | 708 | 543 | 1,137 | 141 | 1,832 |
-| paragraph | 1 | 16 | 3 | 704 | 246 | 242 | 40 | 149 | 694 | 553 | 1,214 | 141 | 2,099 |
-| paragraph | 15 | 8 | 3 | 1,941 | 196 | 285 | 43 | 134 | 698 | 535 | 869 | 124 | 895 |
-| paragraph | 15 | 16 | 3 | 701 | 289 | 187 | 43 | 170 | 721 | 583 | 902 | 149 | 1,182 |
-| paragraph | 29 | 8 | 4 | 2,587 | 170 | 264 | 42 | 137 | 640 | 508 | 862 | 118 | 1,201 |
-| paragraph | 29 | 16 | 4 | 907 | 273 | 275 | 40 | 160 | 781 | 666 | 1,254 | 148 | 1,480 |
+| glyph | 1 | 8 | 3 | 74 | 190 | 311 | 44 | 88 | 677 | 510 | 848 | 237 | 736 |
+| glyph | 1 | 16 | 3 | 60 | 250 | 321 | 46 | 107 | 773 | 590 | 922 | 246 | 850 |
+| glyph | 15 | 8 | 3 | 74 | 117 | 139 | 35 | 65 | 375 | 226 | 598 | 191 | 194 |
+| glyph | 15 | 16 | 3 | 49 | 292 | 235 | 50 | 115 | 738 | 557 | 907 | 250 | 262 |
+| glyph | 29 | 8 | 3 | 29 | 213 | 233 | 47 | 92 | 632 | 452 | 820 | 219 | 179 |
+| glyph | 29 | 16 | 3 | 20 | 289 | 231 | 47 | 119 | 728 | 551 | 920 | 203 | 199 |
+| line | 1 | 8 | 4 | 716 | 153 | 240 | 40 | 83 | 547 | 408 | 701 | 79 | 1,326 |
+| line | 1 | 16 | 4 | 269 | 231 | 248 | 40 | 109 | 659 | 508 | 822 | 85 | 1,428 |
+| line | 15 | 8 | 4 | 938 | 102 | 131 | 33 | 69 | 354 | 235 | 533 | 87 | 442 |
+| line | 15 | 16 | 4 | 346 | 171 | 137 | 34 | 81 | 443 | 317 | 610 | 89 | 623 |
+| line | 29 | 8 | 4 | 54 | 176 | 200 | 45 | 82 | 539 | 379 | 671 | 62 | 34 |
+| line | 29 | 16 | 4 | 22 | 190 | 160 | 38 | 79 | 497 | 338 | 653 | 46 | 41 |
+| paragraph | 1 | 8 | 3 | 1,938 | 150 | 254 | 40 | 117 | 594 | 411 | 780 | 123 | 1,827 |
+| paragraph | 1 | 16 | 3 | 704 | 190 | 205 | 39 | 127 | 583 | 456 | 1,102 | 134 | 2,061 |
+| paragraph | 15 | 8 | 3 | 1,941 | 198 | 296 | 47 | 135 | 702 | 538 | 895 | 121 | 892 |
+| paragraph | 15 | 16 | 3 | 701 | 243 | 182 | 43 | 154 | 649 | 490 | 815 | 137 | 1,177 |
+| paragraph | 29 | 8 | 4 | 2,587 | 198 | 294 | 47 | 154 | 724 | 567 | 883 | 121 | 1,199 |
+| paragraph | 29 | 16 | 4 | 907 | 204 | 219 | 39 | 129 | 612 | 464 | 788 | 143 | 1,479 |
 
 **Scroll**
 
 | text as | step | T | damage rects | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| glyph | 1 | 8 | 1 | 27,456 | 219 | 374 | 43 | 230 | 904 | 804 | 1,912 | 637 | 9,523 |
-| glyph | 1 | 16 | 1 | 9,316 | 201 | 281 | 46 | 266 | 826 | 775 | 1,816 | 606 | 9,643 |
-| glyph | 15 | 8 | 1 | 28,593 | 243 | 411 | 47 | 245 | 975 | 824 | 1,976 | 676 | 9,808 |
-| glyph | 15 | 16 | 1 | 9,876 | 230 | 312 | 45 | 323 | 944 | 936 | 1,962 | 637 | 10,021 |
-| glyph | 29 | 8 | 1 | 28,477 | 221 | 380 | 44 | 237 | 905 | 892 | 2,000 | 668 | 9,803 |
-| glyph | 29 | 16 | 1 | 9,868 | 229 | 308 | 48 | 319 | 933 | 875 | 2,049 | 643 | 10,009 |
-| line | 1 | 8 | 1 | 25,386 | 223 | 261 | 43 | 212 | 783 | 610 | 1,634 | 376 | 9,962 |
-| line | 1 | 16 | 1 | 7,269 | 244 | 268 | 42 | 243 | 845 | 621 | 1,497 | 360 | 10,085 |
-| line | 15 | 8 | 1 | 26,338 | 247 | 299 | 44 | 238 | 856 | 699 | 1,681 | 388 | 10,270 |
-| line | 15 | 16 | 1 | 7,647 | 261 | 269 | 43 | 251 | 847 | 819 | 1,661 | 358 | 10,485 |
-| line | 29 | 8 | 1 | 26,267 | 257 | 298 | 42 | 228 | 848 | 643 | 1,682 | 387 | 10,260 |
-| line | 29 | 16 | 1 | 7,627 | 223 | 240 | 42 | 220 | 750 | 629 | 1,511 | 364 | 10,469 |
-| paragraph | 1 | 8 | 1 | 25,382 | 238 | 293 | 47 | 233 | 856 | 619 | 1,587 | 358 | 9,952 |
-| paragraph | 1 | 16 | 1 | 7,122 | 261 | 268 | 40 | 240 | 843 | 804 | 1,618 | 351 | 10,072 |
-| paragraph | 15 | 8 | 1 | 26,332 | 239 | 296 | 41 | 236 | 838 | 751 | 1,705 | 375 | 10,263 |
-| paragraph | 15 | 16 | 1 | 7,450 | 269 | 257 | 43 | 248 | 848 | 821 | 1,683 | 356 | 10,483 |
-| paragraph | 29 | 8 | 1 | 26,263 | 241 | 298 | 44 | 238 | 852 | 840 | 1,754 | 371 | 10,251 |
-| paragraph | 29 | 16 | 1 | 7,409 | 265 | 265 | 41 | 245 | 840 | 822 | 1,661 | 361 | 10,472 |
+| glyph | 1 | 8 | 1 | 27,456 | 202 | 332 | 43 | 196 | 808 | 732 | 1,605 | 644 | 9,515 |
+| glyph | 1 | 16 | 1 | 9,316 | 152 | 232 | 41 | 220 | 660 | 572 | 1,473 | 599 | 9,624 |
+| glyph | 15 | 8 | 1 | 28,593 | 183 | 331 | 43 | 212 | 788 | 722 | 1,658 | 679 | 9,794 |
+| glyph | 15 | 16 | 1 | 9,876 | 194 | 275 | 44 | 280 | 816 | 629 | 1,530 | 625 | 10,002 |
+| glyph | 29 | 8 | 1 | 28,477 | 209 | 375 | 45 | 243 | 909 | 802 | 1,670 | 657 | 9,790 |
+| glyph | 29 | 16 | 1 | 9,868 | 194 | 276 | 43 | 278 | 811 | 761 | 1,627 | 622 | 10,016 |
+| line | 1 | 8 | 1 | 25,386 | 209 | 262 | 42 | 206 | 748 | 625 | 1,488 | 376 | 9,953 |
+| line | 1 | 16 | 1 | 7,269 | 229 | 270 | 42 | 244 | 808 | 853 | 1,648 | 354 | 10,073 |
+| line | 15 | 8 | 1 | 26,338 | 237 | 279 | 45 | 235 | 795 | 753 | 1,623 | 379 | 10,273 |
+| line | 15 | 16 | 1 | 7,647 | 199 | 237 | 41 | 227 | 733 | 587 | 1,430 | 363 | 10,493 |
+| line | 29 | 8 | 1 | 26,267 | 231 | 296 | 44 | 231 | 840 | 820 | 1,644 | 390 | 10,251 |
+| line | 29 | 16 | 1 | 7,627 | 200 | 239 | 40 | 243 | 752 | 594 | 1,437 | 358 | 10,467 |
+| paragraph | 1 | 8 | 1 | 25,382 | 214 | 259 | 42 | 209 | 746 | 636 | 1,529 | 367 | 9,953 |
+| paragraph | 1 | 16 | 1 | 7,122 | 211 | 233 | 41 | 218 | 732 | 600 | 1,433 | 349 | 10,074 |
+| paragraph | 15 | 8 | 1 | 26,332 | 276 | 333 | 51 | 274 | 965 | 748 | 1,642 | 380 | 10,281 |
+| paragraph | 15 | 16 | 1 | 7,450 | 247 | 268 | 45 | 249 | 840 | 615 | 1,525 | 353 | 10,484 |
+| paragraph | 29 | 8 | 1 | 26,263 | 240 | 273 | 42 | 229 | 809 | 739 | 1,521 | 375 | 10,261 |
+| paragraph | 29 | 16 | 1 | 7,409 | 245 | 291 | 47 | 287 | 901 | 805 | 1,649 | 349 | 10,470 |
 
 **Drag**
 
 | text as | step | T | damage rects | keys | place | sort | segment | composite | command buffer, sampled | command buffer | `metal` wall | `simd` wall | `cpu` wall |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| glyph | 1 | 8 | 4 | 30,497 | 221 | 382 | 47 | 255 | 932 | 939 | 2,081 | 680 | 10,646 |
-| glyph | 1 | 16 | 4 | 10,230 | 228 | 299 | 49 | 343 | 953 | 895 | 1,966 | 628 | 10,895 |
-| glyph | 15 | 8 | 4 | 31,811 | 243 | 386 | 47 | 256 | 964 | 882 | 2,054 | 686 | 11,046 |
-| glyph | 15 | 16 | 4 | 10,664 | 210 | 287 | 48 | 301 | 864 | 910 | 1,934 | 632 | 11,184 |
-| glyph | 29 | 8 | 4 | 32,522 | 243 | 382 | 44 | 250 | 950 | 881 | 2,037 | 700 | 11,266 |
-| glyph | 29 | 16 | 4 | 10,973 | 232 | 316 | 52 | 348 | 970 | 1,076 | 2,126 | 648 | 11,407 |
-| line | 1 | 8 | 14 | 28,351 | 283 | 337 | 50 | 290 | 977 | 1,084 | 2,055 | 412 | 11,094 |
-| line | 1 | 16 | 14 | 8,145 | 273 | 271 | 44 | 267 | 880 | 922 | 1,746 | 387 | 11,337 |
-| line | 15 | 8 | 14 | 29,606 | 276 | 310 | 48 | 287 | 936 | 966 | 1,920 | 416 | 11,511 |
-| line | 15 | 16 | 14 | 8,460 | 295 | 300 | 45 | 309 | 978 | 932 | 1,750 | 388 | 11,646 |
-| line | 29 | 8 | 14 | 30,184 | 254 | 300 | 48 | 243 | 862 | 867 | 1,855 | 414 | 11,760 |
-| line | 29 | 16 | 14 | 8,710 | 263 | 275 | 44 | 263 | 877 | 845 | 1,736 | 396 | 11,897 |
-| paragraph | 1 | 8 | 28 | 28,346 | 277 | 325 | 44 | 282 | 962 | 873 | 1,864 | 398 | 11,077 |
-| paragraph | 1 | 16 | 28 | 7,984 | 268 | 270 | 44 | 267 | 871 | 851 | 1,750 | 370 | 11,345 |
-| paragraph | 15 | 8 | 28 | 29,604 | 276 | 324 | 47 | 289 | 964 | 871 | 1,868 | 393 | 11,514 |
-| paragraph | 15 | 16 | 28 | 8,300 | 295 | 289 | 45 | 267 | 930 | 857 | 1,775 | 379 | 11,650 |
-| paragraph | 29 | 8 | 28 | 30,180 | 263 | 297 | 48 | 263 | 880 | 963 | 1,908 | 406 | 11,743 |
-| paragraph | 29 | 16 | 28 | 8,553 | 262 | 273 | 43 | 261 | 866 | 850 | 1,743 | 382 | 11,893 |
+| glyph | 1 | 8 | 4 | 30,497 | 173 | 315 | 43 | 217 | 782 | 694 | 1,737 | 662 | 10,653 |
+| glyph | 1 | 16 | 4 | 10,230 | 230 | 302 | 47 | 334 | 925 | 875 | 1,759 | 636 | 10,889 |
+| glyph | 15 | 8 | 4 | 31,811 | 230 | 374 | 46 | 251 | 927 | 848 | 1,740 | 669 | 11,039 |
+| glyph | 15 | 16 | 4 | 10,664 | 219 | 309 | 48 | 346 | 951 | 902 | 1,782 | 643 | 11,175 |
+| glyph | 29 | 8 | 4 | 32,522 | 251 | 370 | 45 | 251 | 945 | 953 | 1,880 | 713 | 11,695 |
+| glyph | 29 | 16 | 4 | 10,973 | 201 | 284 | 45 | 292 | 846 | 817 | 1,725 | 652 | 11,402 |
+| line | 1 | 8 | 14 | 28,351 | 268 | 311 | 47 | 250 | 898 | 852 | 1,761 | 403 | 11,089 |
+| line | 1 | 16 | 14 | 8,145 | 267 | 289 | 44 | 271 | 909 | 851 | 1,664 | 383 | 11,353 |
+| line | 15 | 8 | 14 | 29,606 | 247 | 301 | 47 | 253 | 865 | 875 | 1,783 | 405 | 11,537 |
+| line | 15 | 16 | 14 | 8,460 | 255 | 291 | 45 | 273 | 895 | 913 | 1,776 | 399 | 11,641 |
+| line | 29 | 8 | 14 | 30,184 | 256 | 302 | 48 | 250 | 872 | 869 | 1,752 | 418 | 11,750 |
+| line | 29 | 16 | 14 | 8,710 | 239 | 275 | 44 | 269 | 844 | 893 | 1,795 | 403 | 11,894 |
+| paragraph | 1 | 8 | 28 | 28,346 | 272 | 304 | 44 | 249 | 882 | 864 | 1,699 | 389 | 11,089 |
+| paragraph | 1 | 16 | 28 | 7,984 | 277 | 300 | 45 | 301 | 928 | 903 | 1,773 | 368 | 11,350 |
+| paragraph | 15 | 8 | 28 | 29,604 | 243 | 298 | 44 | 250 | 856 | 871 | 1,756 | 399 | 11,512 |
+| paragraph | 15 | 16 | 28 | 8,300 | 343 | 362 | 48 | 392 | 1,187 | 1,111 | 1,967 | 375 | 11,661 |
+| paragraph | 29 | 8 | 28 | 30,180 | 256 | 300 | 46 | 244 | 867 | 849 | 1,710 | 410 | 11,772 |
+| paragraph | 29 | 16 | 28 | 8,553 | 247 | 275 | 45 | 265 | 851 | 926 | 1,805 | 388 | 11,898 |
 
 ### Which renderer is fastest, by wall time
 
 | kind of frame | frames | fastest (frames) | `metal` over the fastest | slowest (frames) | `cpu` over `metal` |
 |---|---|---|---|---|---|
-| whole surface | 12 | `simd` 12 | 2.78 to 5.19 | `cpu` 12 | 6.74 to 10.60 |
-| 640 × 400 | 12 | `simd` 12 | 2.70 to 5.25 | `cpu` 12 | 3.68 to 6.05 |
-| typing steps | 18 | `simd` 13, `cpu` 5 | 3.49 to 16.15 | `metal` 10, `cpu` 8 | 0.06 to 2.07 |
-| scroll steps | 18 | `simd` 18 | 2.92 to 4.72 | `cpu` 18 | 4.88 to 6.93 |
-| drag steps | 18 | `simd` 18 | 2.91 to 4.99 | `cpu` 18 | 5.12 to 6.85 |
+| whole surface | 12 | `simd` 12 | 2.35 to 4.32 | `cpu` 12 | 8.47 to 10.14 |
+| 640 × 400 | 12 | `simd` 12 | 2.42 to 4.62 | `cpu` 12 | 4.46 to 6.37 |
+| typing steps | 18 | `simd` 14, `cpu` 4 | 3.13 to 19.79 | `metal` 10, `cpu` 8 | 0.05 to 2.34 |
+| scroll steps | 18 | `simd` 18 | 2.44 to 4.73 | `cpu` 18 | 5.86 to 7.34 |
+| drag steps | 18 | `simd` 18 | 2.60 to 5.25 | `cpu` 18 | 5.93 to 6.89 |
 
 - **Whole surface and 640 × 400** (24 frames): `simd` is fastest on
-  every frame. `metal` takes 2.78 to 5.19 times `simd`'s time on the
-  whole surface and 2.70 to 5.25 times at 640 × 400. `cpu` is slowest on
-  every frame, at 6.74 to 10.60 times `metal`'s time on the whole
-  surface and 3.68 to 6.05 times at 640 × 400.
+  every frame. `metal` takes 2.35 to 4.32 times `simd`'s time on the
+  whole surface and 2.42 to 4.62 times at 640 × 400. `cpu` is slowest on
+  every frame, at 8.47 to 10.14 times `metal`'s time on the whole
+  surface and 4.46 to 6.37 times at 640 × 400.
 - **Scroll and drag steps** (36 frames): `simd` is fastest on every
-  frame; `metal` takes 2.92 to 4.72 times its time on scroll and 2.91 to
-  4.99 times on drag; `cpu` takes 4.88 to 6.93 times `metal`'s.
+  frame; `metal` takes 2.44 to 4.73 times its time on scroll and 2.60 to
+  5.25 times on drag; `cpu` takes 5.86 to 7.34 times `metal`'s.
 - **Typing steps** (18 frames, 20 to 2,587 keys): `simd` is fastest on
-  13 and `cpu` on 5 (Glyph steps 15 at T = 8 and 29 at both sizes, Line
-  step 29 at both sizes; on Glyph step 15 at T = 8 `cpu` and `simd` are
-  within 1%). `metal` takes 3.49 to 16.15 times the fastest renderer's
-  time and is the slowest renderer on 10 of the 18 frames. Its wall time
-  on typing is 497 to 1,254 µs, against 45 to 248 µs for `simd`.
+  14 and `cpu` on 4 (Glyph step 29 and Line step 29, each at both tile
+  sizes; on Glyph step 15 at T = 8 `simd` is fastest by under 2%, 191
+  against 194 µs). `metal` takes 3.13 to 19.79 times the fastest
+  renderer's time and is the slowest renderer on 10 of the 18 frames.
+  Its wall time on typing is 533 to 1,102 µs, against 46 to 250 µs for
+  `simd`.
 - `metal`'s unsampled command-buffer time alone exceeds `simd`'s whole
-  wall time on 76 of 78 frames (the two exceptions are within 3%). Its
-  wall time exceeds its command-buffer time by 306 to 1,270 µs.
+  wall time on 76 of 78 frames (the two exceptions, Glyph rounded at
+  640 × 400 and T = 8 and scroll step 1 with text as glyphs at T = 16,
+  are within 5%). Its wall time exceeds its command-buffer time by 292
+  to 1,046 µs.
 
-### Agreement with earlier figures
+### Against earlier figures
 
-- `cpu` and `simd` agree with [s3-timing.md](s3-timing.md): at T = 16,
-  `simd`'s medians are 1.06 to 1.17 times S3's for the nine multi-app
-  rows S3 reports, and `cpu`'s are 1.01 to 1.04 times S3's four.
-- `metal`'s figures here do not agree with the companion report's
-  back-to-back figures for the same renderer code (its run was at
-  `a620013`; the renderer code changed after it only to add item 9's
-  level types). On Glyph, whole surface, T = 16, every stage here is
-  1.26 (segment) to 2.10 (place) times the companion's, and the
-  unsampled command buffer 2.19 times (1,603 against 732 µs); on Glyph
-  rounded the factors are 1.98 to 2.65. `metal`'s wall time on the
-  twelve multi-app frames at T = 16 is 1.55 to 2.24 times the
-  companion's back-to-back wall time with the copy back, and 0.43 to
-  0.70 times its wall time at one frame per 16.7 ms. These frames ran
-  between `cpu` renders of up to 25 ms, so the GPU here was idle between
-  `metal` renders for longer than back to back and shorter than at
-  16.7 ms. That this explains the difference is not established: the
-  run records no clock state. The stage shares (items 2 and 3) agree
-  with the companion's: on Glyph, whole surface, T = 16, composite is
-  0.479 of the sampled command buffer here and 0.469 there, place and
-  sort 0.479 here and 0.467 there.
+- `cpu` and `simd` beside [s3-timing.md](s3-timing.md): at T = 16,
+  `simd`'s medians are 1.07 to 1.28 times S3's for the nine multi-app
+  rows S3 reports at 8 threads (1.07 to 1.11 for eight of them; 1.28 for
+  Line at 640 × 400, 290 against 226 µs), and `cpu`'s are 0.97 to 1.01
+  times S3's four (Glyph and Line, whole and 640 × 400).
+- `metal`'s figures here differ from the companion program's for the
+  same commit (`e0f0867`; its runs, `reference-timing` and
+  `stage_timing`, are in `spinext/reports/data/s4f-reference/`). That
+  program renders back to back, or one frame every 16.7 ms, with the
+  measuring thread at the user-interactive quality-of-service class (its
+  files' headers say so; this program's headers record no class), and
+  `reference-timing`'s medians are upper medians of 62 runs. On Glyph,
+  whole surface, T = 16, each stage here is 1.23 (composite) to 1.55
+  (place) times the companion's back-to-back stage time (`stages.tsv`,
+  retained whole-surface frame), and the unsampled command buffer 1.83 times
+  (1,346 against 736 µs); on Glyph rounded the stage factors are 1.39 to
+  1.83 and the command buffer's 1.88. `metal`'s wall time on the twelve
+  multi-app frames at T = 16 (whole surface and 640 × 400) is 1.60 to
+  2.27 times the companion's back-to-back wall time with the copy back
+  (`reference-timing.tsv`, frames `retained-whole` and `window`), and
+  0.45 to 0.78 times its wall time at one frame per 16.7 ms. These
+  frames ran between `cpu` renders of up to 25 ms, so the GPU here was
+  idle between `metal` renders for longer than back to back and shorter
+  than at 16.7 ms. That this explains the difference is not
+  established: neither run records the GPU's clock state. The stage
+  shares (items 2 and 3) differ from the companion's by less than 0.05
+  on Glyph, whole surface, T = 16: composite is 0.427 of the sampled
+  command buffer here and 0.472 there, place and sort 0.518 here and
+  0.470 there.
+- The companion's `gpu_render` rows (its `full` and `full-new` frames)
+  are the render command buffer, which also carries the flush's
+  rasterize chain (one command buffer per frame), so they are not a
+  render's GPU time alone and are not compared here. The companion
+  frames compared above, `retained-whole` and `window`, render only.
 
 ## 2. Whether composite is where the time goes
 
@@ -314,36 +339,38 @@ each stage has the largest median.
 
 | kind of frame | T | frames | composite share | median | largest stage (frames) |
 | --- | --- | --- | --- | --- | --- |
-| whole surface | 8 | 6 | 0.39 to 0.45 | 0.43 | composite 6 |
-| whole surface | 16 | 6 | 0.41 to 0.48 | 0.46 | composite 6 |
-| 640 × 400 | 8 | 6 | 0.28 to 0.30 | 0.29 | sort 6 |
-| 640 × 400 | 16 | 6 | 0.27 to 0.35 | 0.30 | sort 3, place 2, composite 1 |
-| typing steps | 8 | 9 | 0.14 to 0.21 | 0.16 | sort 9 |
-| typing steps | 16 | 9 | 0.15 to 0.24 | 0.16 | place 7, sort 2 |
-| scroll steps | 8 | 9 | 0.25 to 0.28 | 0.27 | sort 9 |
-| scroll steps | 16 | 9 | 0.28 to 0.34 | 0.29 | sort 5, composite 2, place 2 |
-| drag steps | 8 | 9 | 0.26 to 0.31 | 0.29 | sort 9 |
-| drag steps | 16 | 9 | 0.29 to 0.36 | 0.31 | composite 4, sort 3, place 2 |
+| whole surface | 8 | 6 | 0.38 to 0.48 | 0.40 | composite 6 |
+| whole surface | 16 | 6 | 0.41 to 0.51 | 0.45 | composite 6 |
+| 640 × 400 | 8 | 6 | 0.27 to 0.30 | 0.29 | sort 6 |
+| 640 × 400 | 16 | 6 | 0.30 to 0.32 | 0.30 | sort 5, place 1 |
+| typing steps | 8 | 9 | 0.13 to 0.21 | 0.17 | sort 9 |
+| typing steps | 16 | 9 | 0.14 to 0.24 | 0.17 | place 5, sort 4 |
+| scroll steps | 8 | 9 | 0.24 to 0.30 | 0.28 | sort 9 |
+| scroll steps | 16 | 9 | 0.30 to 0.34 | 0.32 | sort 6, composite 3 |
+| drag steps | 8 | 9 | 0.27 to 0.29 | 0.28 | sort 9 |
+| drag steps | 16 | 9 | 0.30 to 0.36 | 0.32 | composite 5, sort 4 |
 
-Composite's share of the render's GPU time is 0.14 to 0.48 over the 78
-frames and below one half on every frame. On the whole surface it is
-0.39 to 0.48 and composite is the largest of the four stages on all 12
-frames. On damage-sized frames it is 0.14 to 0.36, and place or sort is
-the largest stage on 59 of the 66; composite is the largest on 7 (one
-640 × 400 frame, two scroll steps and four drag steps, all at T = 16).
-With each row's fastest run in place of its median the ranges are
-similar: 0.41 to 0.50 on the whole surface, 0.27 to 0.34 at 640 × 400
-and 0.11 to 0.34 on the recording steps.
+Composite's share of the render's GPU time is 0.13 to 0.51 over the 78
+frames and below one half on 77 of them; the exception is Paragraph
+rounded, whole surface, T = 16, at 0.51. On the whole surface it is
+0.38 to 0.51 and composite is the largest of the four stages on all 12
+frames. On damage-sized frames it is 0.13 to 0.36, and place or sort is
+the largest stage on 58 of the 66; composite is the largest on 8 (three
+scroll steps and five drag steps, all at T = 16). With each row's
+fastest run in place of its median the ranges are similar: 0.43 to 0.50
+on the whole surface, 0.27 to 0.34 at 640 × 400 and 0.15 to 0.36 on the
+recording steps.
 
 `spinext/reports/s2.md` based S4's order (composite first) on compositing
 being where the work is, measured on `cpu`, and says that if S4's stage
 timings contradict that (compositing not dominant on Metal), that is a
-change of plan and the run stops for Josh. **That condition holds.**
-On `metal`, composite is at most 0.36 of the GPU time of any
-damage-sized frame, where place and sort together take 0.55 to 0.75
-(item 3); on whole-surface frames it is the largest stage but less than
-half of the GPU time. By s2.md's rule this is a change of plan and the
-run stops for Josh.
+change of plan and the run stops for Josh. **That condition holds on
+this run.** On `metal`, composite is at most 0.36 of the GPU time of any
+of the 66 damage-sized frames, where place and sort together take 0.56
+to 0.74 (item 3), and composite is the largest stage on 8 of the 66; on
+the 12 whole-surface frames it is the largest stage and 0.38 to 0.51 of
+the GPU time. By s2.md's rule this is a change of plan on which the run
+stops for Josh; the question is open with him.
 
 ## 3. Place and sort in a damage-sized frame
 
@@ -357,28 +384,28 @@ renderer's wall time, as the program computes it).
 
 | kind of frame | T | frames | place + sort, of GPU | median | place + sort, of `metal` wall | median |
 | --- | --- | --- | --- | --- | --- | --- |
-| whole surface | 8 | 6 | 0.49 to 0.55 | 0.51 | 0.27 to 0.36 | 0.32 |
-| whole surface | 16 | 6 | 0.47 to 0.52 | 0.49 | 0.27 to 0.35 | 0.31 |
-| 640 × 400 | 8 | 6 | 0.61 to 0.63 | 0.63 | 0.26 to 0.31 | 0.27 |
-| 640 × 400 | 16 | 6 | 0.57 to 0.64 | 0.62 | 0.25 to 0.35 | 0.30 |
-| typing steps | 8 | 9 | 0.68 to 0.72 | 0.69 | 0.30 to 0.56 | 0.43 |
-| typing steps | 16 | 9 | 0.66 to 0.75 | 0.70 | 0.40 to 0.62 | 0.44 |
-| scroll steps | 8 | 9 | 0.62 to 0.67 | 0.64 | 0.30 to 0.33 | 0.31 |
-| scroll steps | 16 | 9 | 0.57 to 0.63 | 0.62 | 0.26 to 0.34 | 0.31 |
-| drag steps | 8 | 9 | 0.62 to 0.66 | 0.64 | 0.29 to 0.32 | 0.31 |
-| drag steps | 16 | 9 | 0.55 to 0.63 | 0.61 | 0.26 to 0.34 | 0.31 |
+| whole surface | 8 | 6 | 0.48 to 0.58 | 0.54 | 0.29 to 0.38 | 0.32 |
+| whole surface | 16 | 6 | 0.44 to 0.52 | 0.49 | 0.25 to 0.33 | 0.28 |
+| 640 × 400 | 8 | 6 | 0.61 to 0.64 | 0.62 | 0.27 to 0.34 | 0.28 |
+| 640 × 400 | 16 | 6 | 0.59 to 0.63 | 0.61 | 0.26 to 0.30 | 0.29 |
+| typing steps | 8 | 9 | 0.66 to 0.74 | 0.70 | 0.43 to 0.59 | 0.55 |
+| typing steps | 16 | 9 | 0.65 to 0.74 | 0.70 | 0.36 to 0.62 | 0.54 |
+| scroll steps | 8 | 9 | 0.63 to 0.66 | 0.63 | 0.31 to 0.37 | 0.32 |
+| scroll steps | 16 | 9 | 0.58 to 0.62 | 0.59 | 0.26 to 0.34 | 0.31 |
+| drag steps | 8 | 9 | 0.62 to 0.66 | 0.64 | 0.28 to 0.35 | 0.33 |
+| drag steps | 16 | 9 | 0.56 to 0.62 | 0.61 | 0.28 to 0.36 | 0.30 |
 
 On all 66 damage-sized frames place and sort together exceed a fifth by
-both measures: 0.55 to 0.75 of the sampled command buffer, and 0.25 to
+both measures: 0.56 to 0.74 of the sampled command buffer, and 0.26 to
 0.62 of `metal`'s wall time. The threshold s2.md set for reconsidering
 option (e) is passed on every damage-sized frame.
 
 What an index would save depends on how place and sort scale with the
 keys, which this data shows only in part. On the typing steps, with 20
-to 2,587 keys, place takes 95 to 355 µs and sort 106 to 298 µs; on
-Glyph at 640 × 400 and T = 8, with 17,596 keys, they take 149 and 281
-µs; on Glyph rounded, whole surface, T = 8, with 69,529 keys, 420 and
-458 µs. Place and sort at a few dozen keys take times of the same order
+to 2,587 keys, place takes 102 to 292 µs and sort 131 to 321 µs; on
+Glyph at 640 × 400 and T = 8, with 17,596 keys, they take 134 and 277
+µs; on Glyph rounded, whole surface, T = 8, with 69,529 keys, 475 and
+462 µs. Place and sort at a few dozen keys take times of the same order
 as at tens of thousands; item 4 shows the same for the sort alone. How
 much of each stage's time an index would remove is not measured.
 
@@ -395,59 +422,64 @@ and median fill, with three configurations of `spinext-sort`: the path
 with its default options and blocks of 2048 (design/006 Q5). Its time
 is the command buffer's GPU time, median of 31 runs.
 
-The model's keys are sorted on bits 21 to 63 (design/006's key layout)
-and the pieces on bits 30 to 63. Since design/007 `metal` sorts keys and
-pieces packed into the bits a frame or batch uses, with fewer passes;
-the standalone rows therefore time more passes than the frame's sort
-runs, and are a comparison of the three sort configurations, not a
-measurement of the frame's sort.
+What the standalone rows sort, as the program's notes state: the key
+rows sort the model's unpacked keys, design/006's `KEY` layout, on bits
+`KEY_SORT_LO` (21) to 63; the piece rows sort design/006's piece keys on
+bits `PIECE_SORT_LO` (30) to 63. Since design/007 `metal` sorts keys and
+pieces packed into the bits a frame or batch uses, which takes fewer
+radix passes. The standalone sort therefore runs more passes than the
+frame's sort. These rows measure the three sort configurations against
+each other on the unpacked layout, at the frames' counts; they do not
+measure the frame's sort, and the last column (the frame's sort stage)
+is not a like-for-like comparison with them.
 
 Render keys, 78 key sets grouped by count (µs; ratios per key set):
 
 | keys sorted | key sets | chosen, blocks of 1024 | look-back, blocks of 2048 | chosen, blocks of 256 | look-back over chosen | 256 over 1024 | the frame's sort stage |
 |---|---|---|---|---|---|---|---|
-| 20 to 999 (20 to 938) | 15 | 226 to 358 | 94 to 195 | 224 to 353 | 0.40 to 0.55 | 0.84 to 1.01 | 106 to 298 |
-| 1,000 to 9,999 (1,938 to 9,876) | 24 | 274 to 349 | 226 to 304 | 261 to 316 | 0.75 to 0.92 | 0.88 to 0.98 | 187 to 377 |
-| 10,000 to 29,999 (10,230 to 29,606) | 28 | 316 to 379 | 277 to 306 | 267 to 350 | 0.79 to 0.90 | 0.85 to 0.96 | 221 to 604 |
-| 30,000 to 69,529 (30,180 to 69,529) | 11 | 370 to 405 | 301 to 325 | 334 to 449 | 0.80 to 0.84 | 0.90 to 1.14 | 297 to 489 |
+| 20 to 999 (20 to 938) | 15 | 228 to 548 | 95 to 239 | 226 to 546 | 0.40 to 0.53 | 0.80 to 1.00 | 131 to 321 |
+| 1,000 to 9,999 (1,938 to 9,876) | 24 | 299 to 346 | 226 to 306 | 261 to 321 | 0.74 to 0.93 | 0.87 to 0.96 | 196 to 362 |
+| 10,000 to 29,999 (10,230 to 29,606) | 28 | 347 to 380 | 292 to 308 | 303 to 347 | 0.79 to 0.86 | 0.83 to 0.93 | 217 to 480 |
+| 30,000 to 69,529 (30,180 to 69,529) | 11 | 361 to 397 | 303 to 324 | 337 to 452 | 0.81 to 0.84 | 0.91 to 1.14 | 300 to 480 |
 
 - Look-back with blocks of 2048 is the fastest of the three on 76 of the
-  78 key sets, at 0.40 to 0.92 of the chosen path's time; the chosen
-  path with blocks of 256 is fastest on the other 2 (Glyph at 640 × 400,
-  T = 8, and Line scroll step 15, T = 16). Look-back's advantage is
-  largest below 1,000 keys (0.40 to 0.55).
-- The chosen path takes 226 µs or more at every count, including 20
-  keys, and 405 µs at 69,529: from 20 to 69,529 keys its time does not
-  double. At fewer than 100 keys its medians fall in two groups, 226 to
-  238 µs and 284 to 349 µs, with no relation to the count.
-- Blocks of 256 against 1024: 0.84 to 1.01 of the time below 30,000
-  keys, 0.90 to 1.14 above.
-- The frame's sort stage takes 106 to 604 µs over the 78 frames.
+  78 key sets, at 0.40 to 0.93 of the chosen path's time; the chosen
+  path with blocks of 256 is fastest on the other 2 (Glyph rounded at
+  640 × 400, T = 16, and Line scroll step 15, T = 16). Look-back's
+  advantage is largest below 1,000 keys (0.40 to 0.53).
+- The chosen path takes 228 µs or more at every count, including 20
+  keys (239 µs), and 389 µs at 69,529 keys; its largest median, 548 µs,
+  is at 74 keys (Glyph typing step 15, T = 8). At fewer than 100 keys
+  its medians fall in two groups, 228 to 244 µs (5 key sets) and 380 to
+  548 µs (3 key sets), with no relation to the count.
+- Blocks of 256 against 1024: 0.80 to 1.00 of the time below 30,000
+  keys, 0.91 to 1.14 above.
+- The frame's sort stage takes 131 to 480 µs over the 78 frames.
 
 Pieces (µs):
 
 | scene | input | pieces | chosen 1024 | look-back 2048 | chosen 256 |
 |---|---|---|---|---|---|
-| glyph | pieces_largest | 3,286 | 262 | 213 | 246 |
-| glyph | pieces_median | 56 | 190 | 82 | 193 |
-| line | pieces_largest | 5,953 | 276 | 231 | 260 |
-| line | pieces_median | 528 | 230 | 122 | 208 |
-| paragraph | pieces_largest | 26,111 | 321 | 266 | 285 |
-| paragraph | pieces_median | 354 | 214 | 104 | 199 |
-| glyph-rounded | pieces_largest | 3,286 | 267 | 216 | 248 |
-| glyph-rounded | pieces_median | 56 | 195 | 84 | 194 |
-| line-rounded | pieces_largest | 5,953 | 277 | 229 | 262 |
-| line-rounded | pieces_median | 528 | 226 | 120 | 204 |
-| paragraph-rounded | pieces_largest | 26,111 | 316 | 265 | 285 |
-| paragraph-rounded | pieces_median | 357 | 212 | 105 | 200 |
+| glyph | pieces_largest | 3,286 | 268 | 213 | 243 |
+| glyph | pieces_median | 56 | 194 | 83 | 194 |
+| line | pieces_largest | 5,953 | 280 | 233 | 265 |
+| line | pieces_median | 528 | 229 | 124 | 206 |
+| paragraph | pieces_largest | 26,111 | 315 | 265 | 287 |
+| paragraph | pieces_median | 354 | 214 | 104 | 197 |
+| glyph-rounded | pieces_largest | 3,286 | 268 | 213 | 246 |
+| glyph-rounded | pieces_median | 56 | 191 | 83 | 188 |
+| line-rounded | pieces_largest | 5,953 | 277 | 231 | 262 |
+| line-rounded | pieces_median | 528 | 227 | 124 | 207 |
+| paragraph-rounded | pieces_largest | 26,111 | 315 | 264 | 289 |
+| paragraph-rounded | pieces_median | 357 | 212 | 103 | 202 |
 
-On pieces too, look-back is fastest on every input, at 0.43 to 0.53 of
-the chosen path's time for the median fills (56 to 528 pieces) and 0.81
+On pieces too, look-back is fastest on every input, at 0.43 to 0.54 of
+the chosen path's time for the median fills (56 to 528 pieces) and 0.80
 to 0.84 for the largest (3,286 to 26,111 pieces).
 
 Design/006 Q5 is to be revisited from this item. The data measures the
-three configurations on design/006's key layout only; it does not decide
-Q5.
+three configurations on design/006's unpacked layout only, not on the
+packed keys and pieces `metal` sorts; it does not decide Q5.
 
 ## 5. Clip keys
 
@@ -457,18 +489,18 @@ is the sum of the two stages' medians (µs) from the sampled renderer.
 
 | scene | damage | T | keys, plain | keys, rounded | clip keys | clip keys over keys | clip span keys over clip keys | place + sort, plain | place + sort, rounded | rounded over plain |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Glyph | whole | 8 | 53,691 | 69,529 | 15,838 | 0.228 | 0.976 | 795 | 878 | 1.10 |
-| Glyph | whole | 16 | 16,971 | 21,039 | 4,068 | 0.193 | 0.953 | 791 | 1,077 | 1.36 |
-| Glyph | 640 × 400 | 8 | 17,596 | 23,885 | 6,289 | 0.263 | 0.976 | 430 | 444 | 1.03 |
-| Glyph | 640 × 400 | 16 | 5,986 | 7,647 | 1,661 | 0.217 | 0.954 | 661 | 391 | 0.59 |
-| Line | whole | 8 | 51,848 | 67,686 | 15,838 | 0.234 | 0.976 | 822 | 1,127 | 1.37 |
-| Line | whole | 16 | 14,794 | 18,862 | 4,068 | 0.216 | 0.953 | 561 | 840 | 1.50 |
-| Line | 640 × 400 | 8 | 16,967 | 23,256 | 6,289 | 0.270 | 0.976 | 384 | 464 | 1.21 |
-| Line | 640 × 400 | 16 | 5,217 | 6,878 | 1,661 | 0.241 | 0.954 | 383 | 460 | 1.20 |
-| Paragraph | whole | 8 | 51,848 | 67,686 | 15,838 | 0.234 | 0.976 | 867 | 968 | 1.12 |
-| Paragraph | whole | 16 | 14,621 | 18,689 | 4,068 | 0.218 | 0.953 | 563 | 817 | 1.45 |
-| Paragraph | 640 × 400 | 8 | 16,967 | 23,256 | 6,289 | 0.270 | 0.976 | 368 | 399 | 1.08 |
-| Paragraph | 640 × 400 | 16 | 5,183 | 6,844 | 1,661 | 0.243 | 0.954 | 442 | 401 | 0.91 |
+| Glyph | whole | 8 | 53,691 | 69,529 | 15,838 | 0.228 | 0.976 | 679 | 936 | 1.38 |
+| Glyph | whole | 16 | 16,971 | 21,039 | 4,068 | 0.193 | 0.953 | 627 | 830 | 1.32 |
+| Glyph | 640 × 400 | 8 | 17,596 | 23,885 | 6,289 | 0.263 | 0.976 | 411 | 433 | 1.05 |
+| Glyph | 640 × 400 | 16 | 5,986 | 7,647 | 1,661 | 0.217 | 0.954 | 369 | 360 | 0.98 |
+| Line | whole | 8 | 51,848 | 67,686 | 15,838 | 0.234 | 0.976 | 632 | 829 | 1.31 |
+| Line | whole | 16 | 14,794 | 18,862 | 4,068 | 0.216 | 0.953 | 555 | 817 | 1.47 |
+| Line | 640 × 400 | 8 | 16,967 | 23,256 | 6,289 | 0.270 | 0.976 | 364 | 522 | 1.43 |
+| Line | 640 × 400 | 16 | 5,217 | 6,878 | 1,661 | 0.241 | 0.954 | 388 | 404 | 1.04 |
+| Paragraph | whole | 8 | 51,848 | 67,686 | 15,838 | 0.234 | 0.976 | 634 | 1,084 | 1.71 |
+| Paragraph | whole | 16 | 14,621 | 18,689 | 4,068 | 0.218 | 0.953 | 594 | 665 | 1.12 |
+| Paragraph | 640 × 400 | 8 | 16,967 | 23,256 | 6,289 | 0.270 | 0.976 | 363 | 390 | 1.08 |
+| Paragraph | 640 × 400 | 16 | 5,183 | 6,844 | 1,661 | 0.243 | 0.954 | 381 | 397 | 1.04 |
 
 - Clip keys are 0.19 to 0.27 of the keys of the rounded frames (1,661 to
   15,838 clip keys); 0.95 to 0.98 of them are span keys. design/005
@@ -476,14 +508,14 @@ is the sum of the two stages' medians (µs) from the sampled renderer.
   clip keys cost more than a few percent of a frame: by count they are
   above a few percent of the keys. The recording steps have no
   clip keys (their scenes have no rounded windows).
-- Rounded over plain, place and sort take 0.59 to 1.50 times as long
-  (median 1.16) for 1.24 to 1.37 times the keys. Two of the twelve pairs
-  are below 1 (Glyph at 640 × 400, T = 16: 0.59; Paragraph at 640 × 400,
-  T = 16: 0.91), which the clip keys cannot cause; the spread described
-  under "Data and conditions" is larger than the effect on those pairs.
-  The data does not separate clip keys' share of place and sort time
-  from that spread on single pairs; over the twelve pairs the median
-  increase is 16% of the plain frame's place and sort time.
+- Rounded over plain, place and sort take 0.98 to 1.71 times as long
+  (median 1.22) for 1.24 to 1.37 times the keys. One of the twelve pairs
+  is below 1 (Glyph at 640 × 400, T = 16: 0.98), which the clip keys
+  cannot cause; the spread described under "Data and conditions" is
+  larger than the effect on that pair. The data does not separate clip
+  keys' share of place and sort time from that spread on single pairs;
+  over the twelve pairs the median increase is 22% of the plain frame's
+  place and sort time.
 
 ## 6. Rasterize per fill and batched
 
@@ -501,25 +533,25 @@ emits them.
 
 | scene | fills | segments | pieces | `metal` per fill | `metal` batched | `simd` per fill | `simd` batched | `cpu` per fill |
 |---|---|---|---|---|---|---|---|---|
-| glyph | 385 | 11,693 | 41,609 | 2,135 | 1,788 | 1,098 | 1,092 | 3,527 |
-| line | 122 | 73,709 | 180,876 | 3,376 | 2,722 | 2,643 | 2,681 | 17,112 |
-| paragraph | 107 | 78,165 | 190,981 | 4,194 | 3,794 | 3,382 | 3,376 | 18,750 |
-| glyph-rounded | 386 | 11,733 | 42,837 | 2,163 | 1,858 | 1,129 | 1,120 | 3,639 |
-| line-rounded | 123 | 73,749 | 182,104 | 3,318 | 2,595 | 2,701 | 2,735 | 17,229 |
-| paragraph-rounded | 108 | 78,205 | 192,209 | 4,209 | 3,279 | 3,379 | 3,399 | 18,876 |
+| glyph | 385 | 11,693 | 41,609 | 1,832 | 1,437 | 1,093 | 1,086 | 3,545 |
+| line | 122 | 73,709 | 180,876 | 3,440 | 2,519 | 2,661 | 2,690 | 17,222 |
+| paragraph | 107 | 78,165 | 190,981 | 4,105 | 3,668 | 3,371 | 3,348 | 18,865 |
+| glyph-rounded | 386 | 11,733 | 42,837 | 1,953 | 1,604 | 1,139 | 1,130 | 3,648 |
+| line-rounded | 123 | 73,749 | 182,104 | 3,085 | 2,564 | 2,710 | 2,732 | 17,321 |
+| paragraph-rounded | 108 | 78,205 | 192,209 | 4,084 | 3,278 | 3,403 | 3,388 | 18,984 |
 
 - `metal` batched is faster than `metal` per fill on every scene: per
-  fill takes 1.11 to 1.28 times as long.
-- `metal` batched against `simd`: 1.64 and 1.66 times `simd`'s time on
+  fill takes 1.12 to 1.37 times as long.
+- `metal` batched against `simd`: 1.32 and 1.42 times `simd`'s time on
   Glyph and Glyph rounded (385 and 386 fills, 30 segments per fill on
-  average); 0.95 to 1.12 times on the Line and Paragraph scenes (107 to
+  average); 0.94 to 1.10 times on the Line and Paragraph scenes (107 to
   123 fills, 600 to 731 segments per fill on average). `simd`'s
-  per-fill and batched times agree within 1%, as its batched method is
+  per-fill and batched times agree within 1.1%, as its batched method is
   the per-fill default.
-- `cpu` takes 1.96 to 6.64 times `metal` batched.
-- `metal`'s batched rows vary by 1.55 to 1.91 between the fastest and
-  slowest run, `simd`'s by 1.03 to 1.15. `metal` batched's fastest run
-  is below `simd`'s median on every scene (Glyph 1,036 against 1,092
+- `cpu` takes 2.27 to 6.84 times `metal` batched.
+- `metal`'s batched rows vary by 1.62 to 1.92 between the fastest and
+  slowest run, `simd`'s by 1.03 to 1.14. `metal` batched's fastest run
+  is below `simd`'s median on every scene (Glyph 965 against 1,086
   µs).
 
 ## 7. Key counts beside `cpu`'s counters
@@ -605,8 +637,11 @@ and every group of whose chain has opacity 255 and no clip or a clip
 that covers the tile fully, so that the instance composites onto the
 root level and hides everything beneath it (SPEC R41). The share is
 that count over the frame's keys. It is computed on the CPU from the
-model's frame; it measures what stopping below opaque content could
-leave out, not time.
+model's frame with the opaque skip off, as the program's notes state.
+It measures what stopping below opaque content could leave out, not
+time, and it is not the number of keys `metal` skips: `metal` skips
+the keys under a key it has marked *solid*, a narrower condition
+described below.
 
 | scene | damage | T | keys | beneath an opaque root key | share |
 |---|---|---|---|---|---|
@@ -653,7 +688,7 @@ The share is 0.45 to 0.52 on the plain scenes' whole surface, 0.54 to
 0.63 on the rounded scenes' whole surface, 0.57 to 0.72 at 640 × 400,
 0.53 to 0.68 on scroll and drag steps and 0.25 to 0.73 on typing steps.
 
-What `metal` does now: design/007 built the exact form of this skip.
+What `metal` does: design/007 built the exact form of this skip.
 Place marks a key *solid* when its raster covers the whole tile with no
 edge in it, its colour and opacity are opaque, no clip rectangle cuts
 the tile, and every group of its chain has opacity 255 and no clip or a
@@ -662,18 +697,21 @@ to the last solid key (or to the clip key of the outermost clipped group
 on that key's chain), and composite starts there. The skip is on in
 every `metal` render of this run. The program does not record how many
 keys `metal` skipped, and no row times a render with the skip off, so
-this data shows no time saved by the skip. For comparison, the companion's stage-timing
-data (`spinext/reports/data/p13-reference/stages.tsv`, its header) gives
-the keys `metal` skipped on the retained whole-surface Glyph frames at
-T = 16: 7,491 of 16,971 keys (0.441) on Glyph, where the model's count
-here is 7,577 (0.446), and 7,699 of 21,039 (0.366) on Glyph rounded,
-where the model's count is 11,365 (0.540). The two counts differ in
-their conditions: the skip keeps everything from the outermost clipped
+this data shows no time saved by the skip.
+
+For comparison, the companion program's stage data for the same commit
+(`spinext/reports/data/s4f-reference/stages.tsv`, its header) gives the
+keys `metal` skipped on the retained whole-surface frames at T = 16:
+7,491 of 16,971 keys (0.441) on Glyph, where the model's count here is
+7,577 (0.446), and 7,699 of 21,039 (0.366) on Glyph rounded, where the
+model's count is 11,365 (0.540). The two counts differ in their
+conditions: the skip keeps everything from the outermost clipped
 group's clip key on and needs a tile with no edge of the solid key's
-raster, while the model counts every key before the opaque key. On the
-rounded scene, where every window is a clipped group, the skip leaves
-out 0.677 of what the model counts. The two runs differ (the
-companion's was back to back), but the counts do not depend on timing.
+raster, while the model counts every key before the opaque root key.
+On the rounded scene, where every window is a clipped group, the skip
+leaves out 0.677 of what the model counts. The two programs' runs
+differ (the companion's was back to back), but the counts do not depend
+on timing.
 
 ## 9. Composite with the two timing-only level types
 
@@ -692,30 +730,30 @@ pixel differences (multi-app scenes):
 
 | scene | damage | T | composite, exact | int16 | float16 | exact, fastest run | int16 | float16 | pixels of D_T | differing, int16 | differing, float16 | largest channel difference |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Glyph | whole | 8 | 668 | 575 | 667 | 413 | 425 | 415 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Glyph | whole | 16 | 791 | 810 | 795 | 422 | 414 | 413 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Glyph | 640 × 400 | 8 | 190 | 177 | 173 | 159 | 159 | 156 | 264,384 | 3,978 | 4,105 | 1 |
-| Glyph | 640 × 400 | 16 | 407 | 333 | 253 | 171 | 168 | 166 | 272,896 | 4,186 | 4,324 | 1 |
-| Line | whole | 8 | 701 | 572 | 721 | 419 | 417 | 421 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Line | whole | 16 | 503 | 507 | 586 | 431 | 428 | 417 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Line | 640 × 400 | 8 | 189 | 166 | 165 | 162 | 154 | 156 | 264,384 | 3,978 | 4,105 | 1 |
-| Line | 640 × 400 | 16 | 182 | 178 | 173 | 165 | 158 | 165 | 272,896 | 4,186 | 4,324 | 1 |
-| Paragraph | whole | 8 | 742 | 754 | 746 | 417 | 426 | 425 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Paragraph | whole | 16 | 502 | 505 | 592 | 424 | 408 | 425 | 1,024,000 | 25,029 | 27,459 | 1 |
-| Paragraph | 640 × 400 | 8 | 178 | 166 | 170 | 160 | 157 | 159 | 264,384 | 3,978 | 4,105 | 1 |
-| Paragraph | 640 × 400 | 16 | 187 | 179 | 179 | 169 | 164 | 170 | 272,896 | 4,186 | 4,324 | 1 |
-| Glyph rounded | whole | 8 | 618 | 632 | 628 | 464 | 466 | 460 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Glyph rounded | whole | 16 | 1,079 | 910 | 1,092 | 465 | 435 | 444 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Glyph rounded | 640 × 400 | 8 | 206 | 197 | 192 | 172 | 164 | 163 | 264,384 | 3,978 | 4,105 | 1 |
-| Glyph rounded | 640 × 400 | 16 | 218 | 213 | 206 | 179 | 171 | 173 | 272,896 | 4,186 | 4,324 | 1 |
-| Line rounded | whole | 8 | 987 | 938 | 999 | 467 | 456 | 456 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Line rounded | whole | 16 | 852 | 857 | 843 | 467 | 467 | 475 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Line rounded | 640 × 400 | 8 | 202 | 185 | 186 | 169 | 162 | 163 | 264,384 | 3,978 | 4,105 | 1 |
-| Line rounded | 640 × 400 | 16 | 216 | 198 | 197 | 176 | 169 | 168 | 272,896 | 4,186 | 4,324 | 1 |
-| Paragraph rounded | whole | 8 | 803 | 1,001 | 997 | 452 | 455 | 458 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Paragraph rounded | whole | 16 | 650 | 655 | 653 | 442 | 440 | 455 | 1,024,000 | 25,143 | 27,592 | 1 |
-| Paragraph rounded | 640 × 400 | 8 | 189 | 168 | 170 | 164 | 162 | 164 | 264,384 | 3,978 | 4,105 | 1 |
-| Paragraph rounded | 640 × 400 | 16 | 196 | 178 | 178 | 172 | 169 | 167 | 272,896 | 4,186 | 4,324 | 1 |
+| Glyph | whole | 8 | 482 | 495 | 564 | 424 | 432 | 421 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Glyph | whole | 16 | 516 | 521 | 517 | 422 | 415 | 433 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Glyph | 640 × 400 | 8 | 180 | 163 | 163 | 161 | 152 | 158 | 264,384 | 3,978 | 4,105 | 1 |
+| Glyph | 640 × 400 | 16 | 204 | 174 | 175 | 170 | 165 | 164 | 272,896 | 4,186 | 4,324 | 1 |
+| Line | whole | 8 | 487 | 486 | 568 | 436 | 420 | 418 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Line | whole | 16 | 510 | 506 | 525 | 444 | 439 | 412 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Line | 640 × 400 | 8 | 178 | 165 | 165 | 170 | 160 | 158 | 264,384 | 3,978 | 4,105 | 1 |
+| Line | 640 × 400 | 16 | 188 | 168 | 174 | 177 | 163 | 162 | 272,896 | 4,186 | 4,324 | 1 |
+| Paragraph | whole | 8 | 632 | 486 | 572 | 432 | 415 | 435 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Paragraph | whole | 16 | 552 | 502 | 506 | 416 | 414 | 422 | 1,024,000 | 25,029 | 27,459 | 1 |
+| Paragraph | 640 × 400 | 8 | 178 | 166 | 162 | 171 | 160 | 156 | 264,384 | 3,978 | 4,105 | 1 |
+| Paragraph | 640 × 400 | 16 | 184 | 169 | 177 | 178 | 161 | 166 | 272,896 | 4,186 | 4,324 | 1 |
+| Glyph rounded | whole | 8 | 617 | 628 | 625 | 487 | 451 | 461 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Glyph rounded | whole | 16 | 680 | 681 | 677 | 453 | 446 | 446 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Glyph rounded | 640 × 400 | 8 | 189 | 171 | 173 | 171 | 163 | 164 | 264,384 | 3,978 | 4,105 | 1 |
+| Glyph rounded | 640 × 400 | 16 | 199 | 180 | 187 | 191 | 173 | 173 | 272,896 | 4,186 | 4,324 | 1 |
+| Line rounded | whole | 8 | 618 | 624 | 620 | 452 | 465 | 469 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Line rounded | whole | 16 | 847 | 851 | 843 | 541 | 548 | 465 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Line rounded | 640 × 400 | 8 | 224 | 170 | 171 | 167 | 162 | 165 | 264,384 | 3,978 | 4,105 | 1 |
+| Line rounded | 640 × 400 | 16 | 195 | 176 | 178 | 172 | 170 | 166 | 272,896 | 4,186 | 4,324 | 1 |
+| Paragraph rounded | whole | 8 | 799 | 806 | 802 | 451 | 462 | 460 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Paragraph rounded | whole | 16 | 767 | 655 | 647 | 455 | 448 | 440 | 1,024,000 | 25,143 | 27,592 | 1 |
+| Paragraph rounded | 640 × 400 | 8 | 186 | 168 | 170 | 166 | 163 | 161 | 264,384 | 3,978 | 4,105 | 1 |
+| Paragraph rounded | 640 × 400 | 16 | 194 | 177 | 178 | 189 | 168 | 171 | 272,896 | 4,186 | 4,324 | 1 |
 
 By kind of frame (ratios are variant over exact, per frame; the last
 three columns are the differing pixels as a share of the pixels of D_T,
@@ -723,29 +761,34 @@ and the largest difference in one 8-bit channel):
 
 | kind of frame | frames | int16 over exact, medians | median | float16 over exact, medians | median | int16 over exact, fastest runs | float16 over exact, fastest runs | differing pixels over D_T, int16 | float16 | largest channel difference |
 |---|---|---|---|---|---|---|---|---|---|---|
-| whole surface | 12 | 0.82 to 1.25 | 1.01 | 0.99 to 1.24 | 1.01 | 0.94 to 1.03 | 0.96 to 1.03 | 0.024 to 0.025 | 0.027 | 1 |
-| 640 × 400 | 12 | 0.82 to 0.98 | 0.93 | 0.62 to 0.96 | 0.92 | 0.95 to 1.00 | 0.95 to 1.01 | 0.015 | 0.016 | 1 |
-| typing steps | 18 | 0.92 to 1.06 | 0.98 | 0.93 to 1.16 | 1.00 | 0.77 to 1.19 | 0.91 to 1.22 | 0.017 to 0.080 | 0.018 to 0.076 | 1 |
-| scroll steps | 18 | 0.86 to 1.05 | 0.99 | 0.91 to 1.08 | 0.97 | 0.91 to 1.01 | 0.91 to 1.01 | 0.067 to 0.069 | 0.068 to 0.070 | 1 |
-| drag steps | 18 | 0.97 to 1.52 | 0.99 | 0.86 to 1.52 | 0.98 | 0.96 to 1.03 | 0.96 to 1.02 | 0.057 to 0.060 | 0.064 to 0.079 | 1 |
+| whole surface | 12 | 0.77 to 1.03 | 1.00 | 0.84 to 1.17 | 1.00 | 0.93 to 1.03 | 0.86 to 1.04 | 0.024 to 0.025 | 0.027 | 1 |
+| 640 × 400 | 12 | 0.76 to 0.93 | 0.91 | 0.76 to 0.96 | 0.91 | 0.89 to 0.99 | 0.91 to 0.99 | 0.015 | 0.016 | 1 |
+| typing steps | 18 | 0.87 to 1.03 | 0.99 | 0.90 to 1.03 | 0.99 | 0.68 to 1.00 | 0.78 to 1.02 | 0.017 to 0.080 | 0.018 to 0.076 | 1 |
+| scroll steps | 18 | 0.92 to 1.13 | 0.98 | 0.95 to 1.18 | 0.98 | 0.92 to 1.01 | 0.90 to 1.04 | 0.067 to 0.069 | 0.068 to 0.070 | 1 |
+| drag steps | 18 | 0.86 to 1.00 | 0.98 | 0.79 to 1.13 | 0.97 | 0.93 to 1.02 | 0.92 to 1.02 | 0.057 to 0.060 | 0.064 to 0.079 | 1 |
 
-- Time. Over the 78 frames, int16's composite median is 0.82 to 1.52
-  times the exact mode's (median 0.98) and float16's 0.62 to 1.52
-  (median 0.98); with fastest runs, 0.77 to 1.19 (median 0.98) and 0.91
-  to 1.22 (median 0.99). The fastest-run ratios are within 5% of 1 on 66
-  (int16) and 68 (float16) of the 78 frames. The exact mode's own
-  composite varies by 1.10 to 2.38 between its median and its fastest
-  run. float16 over int16, fastest runs: 0.93 to 1.26, median 1.01.
-  At 640 × 400 both variants are faster than the exact mode in their
-  medians on every frame (0.62 to 0.98), and their fastest-run ratios
-  are 0.95 to 1.01; the exact renderer always ran before the variants in
-  each run, and the data does not separate that order from the level
-  type.
-- What this shows: on these frames, changing the level type to 16-bit
-  integers or float16 changes composite's time by less than the run's
-  spread; neither variant is measurably slower than the exact mode, and
-  neither is measurably faster than the other. This is the first data
-  for OQ-28 and decides nothing.
+- Time. Over the 78 frames, int16's composite median is 0.76 to 1.13
+  times the exact mode's (median 0.98) and float16's 0.76 to 1.18
+  (median 0.98); with fastest runs, 0.68 to 1.03 (median 0.97) and 0.78
+  to 1.04 (median 0.97). No fastest-run ratio is above 1.05; they are
+  within 5% of 1 on 51 (int16) and 54 (float16) of the 78 frames and
+  below 0.95 on 27 and 24. The exact mode's own composite varies by
+  1.03 to 1.94 between its median and its fastest run. float16 over
+  int16, fastest runs: 0.85 to 1.22, median 1.00. At 640 × 400 both
+  variants are below the exact mode on every frame, in medians (0.76 to
+  0.96) and in fastest runs (0.89 to 0.99).
+- Run order. The exact renderer always ran before the variants in each
+  run. The variants' place stage, whose kernels the level type does not
+  change, is also below the exact renderer's: the median over the 78
+  frames of variant over exact is 0.97 (int16) and 0.98 (float16) for
+  place. The data does not separate that order from the level type.
+- What this shows: on these frames neither variant's composite is
+  slower than the exact mode's beyond 5% in fastest runs, and the two
+  variants do not differ from each other (median ratio 1.00). Both are
+  below the exact mode on every 640 × 400 frame, and below it by more
+  than 5% in fastest runs on 27 (int16) and 24 (float16) of the 78
+  frames; whether that is the level type or the run order is not
+  established. This is the first data for OQ-28 and decides nothing.
 - Pixels. Every variant frame differs from the exact mode by at most 1
   in any channel. int16 changes 0.015 to 0.080 of the pixels of D_T and
   float16 0.016 to 0.079: on the whole surface 25,029 (int16) and 27,459
@@ -757,26 +800,31 @@ and the largest difference in one 8-bit channel):
 - **`metal` back to back or paced.** The rows here interleave `metal`
   with CPU renders; the GPU's clock state was not recorded, and the
   difference from the companion's back-to-back figures (item 1) is not
-  explained by measurement. Every figure here is from one run; no second
-  run measures run-to-run agreement of the medians.
+  explained by measurement. The two runs of this program are at
+  different commits (see "Against the earlier run"); no repeat at one
+  commit measures run-to-run agreement of the medians.
 - **`render_in_place`** (no copy back) and `metal`'s CPU time: only
   `render()`'s wall time was timed. Wall time minus command-buffer time
-  (306 to 1,270 µs) is not a CPU measurement.
+  (292 to 1,046 µs) is not a CPU measurement.
 - **Unsampled stage times.** Stage times come only from the sampled
   renderer, whose markers serialize the stages. "place" is everything
   between the first two markers: `encode_place`'s dispatches (count,
   scan, write) and whatever it encodes to hand the key count to the
   later stages' parameters; these are not separated. The stage medians
   sum to 0.92 to 1.01 of the sampled command buffer's median.
-- **The frame's sort passes.** The number of radix passes the frame's
-  sort ran (which depends on the packed key width) is not recorded.
-  Item 4's standalone sorts use design/006's key layout (bits 21 to 63
-  for keys, 30 to 63 for pieces), not the packed keys `metal` sorts, and
+- **The frame's sort on its own.** The number of radix passes the
+  frame's sort ran (which depends on the packed key width) is not
+  recorded, and no row sorts the packed keys alone. Item 4's standalone
+  sorts use design/006's unpacked layout (bits 21 to 63 for keys, 30 to
+  63 for pieces), so they run more passes than the frame's sort, and
   include a command buffer's fixed cost.
-- **Rasterize by stage.** Item 6 has wall time only; the rasterize
-  chain's per-stage GPU time is in the companion report for Glyph only.
+- **Rasterize by stage.** Item 6 has wall time only. The companion
+  program's stage data (`s4f-reference/stages.tsv`) times the rasterize
+  chain by stage for Glyph, Glyph rounded and one set of three fills
+  only.
 - **The opaque skip's saving.** No render was timed with the skip off,
-  and `metal`'s own count of skipped keys was not recorded in this run.
+  and `metal`'s own count of skipped keys was not recorded in this run;
+  item 8's share is the model's count with the skip off.
 - **Clip keys' time on its own.** Clip keys were not timed separately
   from the rest of place and sort; item 5 compares the plain and rounded
   scenes, whose difference on single pairs is within the spread.
@@ -790,3 +838,61 @@ and the largest difference in one 8-bit channel):
   scenes (S3's 32 × 32); recording steps other than 1, 15 and 29;
   scenes with nested groups; `simd`'s parallel `rasterize_all` (D-26,
   deferred).
+
+## Against the earlier run
+
+The earlier run (commit `a290a11`, 2026-12-17 07:47 UTC; its files are
+in git at `e5dc599`) and this one used the same program options,
+configurations and machine. Here a time *moved by more than the spread
+within a run* when this run's median lies outside the earlier run's
+fastest-to-slowest range for the same row and the earlier median lies
+outside this run's range.
+
+- **Counts.** Every count is the same in both runs: the keys of every
+  frame and `cpu`'s counters (item 7), the model's keys beneath opaque
+  content (item 8), the counts sorted (item 4), the fills, segments and
+  pieces (item 6), and the level types' differing pixels (item 9).
+- **`cpu` and `simd`.** No render time moved. This run's medians are
+  0.92 to 1.10 times the earlier ones for `cpu` and 0.87 to 1.12 for
+  `simd`, median 1.00 for both. In item 6 one `cpu` row moved, by 0.5%
+  (Line rounded, 17,229 to 17,321 µs).
+- **`metal` render times.** Of the 1,482 time rows of item 1 (19 per
+  render configuration, without the `passes`, tick-ratio and span rows),
+  49 moved, all of them `metal` rows (the unsampled, sampled or
+  level-type renderers), on 7 of the 78 configurations: 48 on six typing
+  steps (Line step 15 at both tile sizes and Glyph step 15 at T = 8
+  lower; Line step 29 at both tile sizes and Glyph step 29 at T = 8
+  higher) and 1 on Glyph at 640 × 400 and T = 16 (`metal` wall, 1,876 to
+  1,352 µs). On Line step 15 and step 29 at T = 8, 14 and 16 of the 17
+  GPU-side rows of the configuration moved together, in one direction
+  per configuration, while its `cpu` and `simd` rows did not. Over all
+  78 configurations `metal`'s wall-time medians are 0.63 to 1.35 times
+  the earlier ones (median 0.92) and its command-buffer medians 0.51 to
+  1.99 (median 0.97).
+- **Whole-surface frames.** `metal`'s wall-time median is lower on 10
+  of the 12 (new over earlier 0.72 to 1.07, median 0.89) and its
+  command-buffer median on 8 (0.71 to 1.12, median 0.88), but no row
+  moved by more than the spread, and the fastest runs moved less: 0.83
+  to 1.03 (median 0.95) for wall time and 0.97 to 1.13 (median 1.01) for
+  the command buffer.
+- **Standalone sorts and rasterize.** Of item 4's 234 key rows, 7
+  moved, all higher, on three typing configurations (Glyph step 15 at
+  T = 8, Line step 15 and step 1 at T = 16); no piece row moved. No
+  `metal` or `simd` rasterize row moved; `metal` batched is 0.80 to 1.00
+  times its earlier median, within its spread.
+- **Conclusions.** s2.md's condition (item 2) holds in both runs, and
+  place and sort exceed a fifth of every damage-sized frame in both
+  (item 3). Per frame, composite's share changed by -0.059 to +0.096
+  and place and sort's by -0.078 to +0.052 (medians 0.003 and 0.000).
+  What differs from the earlier report's statements: one whole-surface
+  frame now has composite at 0.51 of the GPU time (all were below one
+  half before); composite is the largest stage on 8 damage-sized frames,
+  not 7; on typing `cpu` is fastest on 4 frames, not 5 (Glyph step 15
+  at T = 8, where `cpu` and `simd` were within 1%, now goes to `simd`);
+  and in item 9 the fastest-run ratios are within 5% of 1 on 51 and 54
+  frames, not 66 and 68.
+
+Which of the fixes between the two commits, if any, accounts for a
+difference is not separated by this data; a repeat at one commit would
+measure how much the `metal` medians move between runs of the same
+code.
