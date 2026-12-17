@@ -391,7 +391,17 @@ section.
   paced frames start on efficiency cores, and a run waits by hand
   for the load to fall after a build; D-35: the harness puts the
   renderer's threads on a production thread profile, never an
-  efficiency core; beyond that, a harness that controls or at
+  efficiency core; Josh (2026-12-17): should the harness launch a
+  windowed app, to get what the system gives the foreground
+  application? To try, as variants of one program measured for
+  how often rows land in the slow state: the command-line process
+  as it is; the same with a latency-critical activity assertion
+  and a time-constraint thread; a windowed, frontmost app that
+  presents through a Metal layer at the display's rate (which also
+  paces frames as a compositor is paced, in place of a sleep). The
+  timing runs so far were children of a desktop app's shell, whose
+  own foreground state changed during the day and was not
+  recorded; beyond that, a harness that controls or at
   least records the machine's state (core, GPU power state, other
   GPU clients) and repeats until rows agree; (c) mutation checks
   are done by hand (copy, edit, run the named tests, compare,
