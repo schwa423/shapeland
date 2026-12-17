@@ -54,7 +54,9 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
   the copy in `third_party/fuchsia/`, there to be timed, changes only
   Cargo manifests, D-20).
   Timing baselines in Spinext are outside this rule: a Spinext crate may
-  name `vello_cpu` as a dev-dependency to time it (D-18, design/003).
+  name a baseline renderer and what it needs to run (`vello_cpu`,
+  `vello_hybrid`, `vello_common`, `vello`, `wgpu`, `pollster`) as
+  dev-dependencies to time it (D-18, design/003, design/007 Q1, D-37).
 - Keep the core-portable subset (scene graph, sessions, linking, damage
   rects) modular and free of prototype-only features (2.5D lighting,
   effects), per plan/background.md "Portability to Fuchsia".

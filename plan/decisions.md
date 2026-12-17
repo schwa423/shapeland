@@ -468,3 +468,62 @@ of published GPU sort implementations. It is a research investigation
 (charter first, then findings, under `research/`); what it changes in
 the sort, and whether builders may then read published source, is for
 the design that follows it.
+
+## D-37 — Josh's answers to the questions S4's review left for him
+
+*2026-12-17.* Thirteen questions waited for Josh when S4 closed
+([s4.md](../spinext/reports/s4.md), "Waiting for Josh"; the ledger
+ids are the review's). His answers:
+
+1. **`release()` must not block** (D4). Releasing a held raster, and a
+   render with queued fills, are not to wait for the previous frame's
+   GPU work: staging is double-buffered, a release is recorded and
+   folded in when its size is next learned, a queued fill is released
+   by dropping it from the queue. It changes what design/007
+   specifies; it is built from a measurement of what the wait costs,
+   in the design that follows S4.
+2. **Test hooks move behind an extension trait** in
+   `spinext_metal::renderer::testing` (D9), so that a caller must
+   import it. Which methods stay production API is the main session's
+   to analyze; its list: `new()`, `render_in_place()`, `InPlace`'s
+   methods, the `Renderer` trait, `queued_fills()` and `flush()`
+   (a caller that schedules its own work needs both; whether a
+   production flush may wait is settled with item 1). The logs
+   (`frame_log`, `key_log`, `flush_log`, `pool_log`), the statistics
+   that read the GPU back (`keys_skipped`, `solid_keys`) and the timing
+   probe are hooks: what a production caller observes is to be
+   designed, not inherited from the tests' seams.
+3. **What `InPlace` promises** (A3) stays as built (a read waits for
+   every render issued before it) until the windowed timing harness
+   shows how a target is presented; that decides between one buffer
+   with a weaker stated contract and a buffer per frame slot.
+4. **`render_in_place()`'s `damage` parameter** (A4): Josh took the
+   main session's pick (drop it) and asked whether there are cons.
+   There is one: with a target buffer per frame slot, or a swapchain,
+   the damage to render into a buffer is the union of the damage since
+   that buffer was last drawn, not the frame's own. So it is held with
+   item 3.
+5. **Steps p9 to p11 are accepted** (E1): the copy-back removed, the
+   piece walk at queue time removed, `paced_cpu.rs` added, the timing
+   program's full redraw corrected to time flattening. They followed
+   design/007's p8 without Josh's being asked; D-31 followed them.
+6. **A test agent reviews `gpu_frame_cost.rs`** against design/007's
+   testing plan (E2): the implementing agents wrote it, D-19 covering
+   only the unit tests of a step that optimizes.
+7. **design/006 and design/007 are amended to what was built** (F1),
+   as one amendment drafted for Josh's review.
+8. **CLAUDE.md's exception for timing baselines is widened** (F4) to
+   the crates the baselines need. Josh: at some point the baselines
+   will probably be removed, and Spinext improved against itself.
+9. **`clip_paths_for()` and its test are deleted** (C8).
+10. **The forced-capacity test is restated** to what it checks, without
+    `Forced::grows` (D11); one assertion goes with the removed path.
+11. **`FrameKey` and `BatchPieceKey` get private fields with getters**
+    (D12).
+12. **`keep_flush()`'s panic text is reworded**, and its test's
+    expected string follows (C28).
+13. **Retained stage outputs are called intermediates** (OQ-31).
+
+Josh also said to proceed in the order proposed in s4.md's "What comes
+next", the timing harness first.
+

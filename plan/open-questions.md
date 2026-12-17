@@ -346,9 +346,10 @@ section.
   three per curve) where the hardware operation gives the same
   bits; a restructured or 2-lane f64 SIMD flattener would still
   satisfy R19 bit for bit, so only 32-bit or GPU flattening needs
-  the relaxed rule above. A generic name for "stage outputs" kept
-  by that layer is wanted (Josh, 2026-12-17; candidates:
-  intermediates, stage products, stage outputs). Status: **Open**
+  the relaxed rule above. The stage outputs kept by that layer
+  are called intermediates (D-37 item 13; OQ-28's notes use the
+  word for the pixel values between blends, so a design that
+  needs both says which). Status: **Open**
   — after design/007's steps.
 
 - **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
