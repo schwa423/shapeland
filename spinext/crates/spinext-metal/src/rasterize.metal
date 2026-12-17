@@ -126,13 +126,22 @@ static inline long rhu(long n, long d) {
 // (see walk).
 constant int ANCHOR_QUOTIENT_BITS = 9;
 
-// rhu(n, d) for d > 0 with |2n + d| < 2^31 and 2d < 2^31: a 32-bit
-// division, floored whatever the sign of 2n + d.
+// rhu(n, d) for d > 0 with |2n + d| < 2^31, 2d < 2^31 and |rhu| below
+// 2^ANCHOR_QUOTIENT_BITS: a restoring division of ANCHOR_QUOTIENT_BITS + 1
+// steps on 64-bit values, of the numerator offset by 2^ANCHOR_QUOTIENT_BITS
+// times the denominator so that it is not negative.
 static inline int anchored_rhu(int n, int d) {
-    int a = 2 * n + d;
-    int b = 2 * d;
-    int q = a / b;
-    return q * b > a ? q - 1 : q;
+    long b = 2 * long(d);
+    long a = 2 * long(n) + long(d) + (b << ANCHOR_QUOTIENT_BITS);
+    int q = 0;
+    for (int i = ANCHOR_QUOTIENT_BITS; i >= 0; --i) {
+        long t = b << i;
+        if (a >= t) {
+            a -= t;
+            q += 1 << i;
+        }
+    }
+    return q - (1 << ANCHOR_QUOTIENT_BITS);
 }
 
 // A family of grid lines' cuts measured from an item's anchor: the cut of
