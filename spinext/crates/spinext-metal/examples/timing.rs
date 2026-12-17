@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Timing of `metal` beside `cpu` and `simd`: the data for items 1 to 8
+//! Timing of `metal` beside `cpu` and `simd`: the data for items 1 to 9
 //! of S4's report (design/006, "What S4's report must show").
 //!
 //! ```text
@@ -41,16 +41,23 @@
 //! kind* ([`Kind`]): `metal`, `render()`'s wall time and its command
 //! buffers' GPU time; `metal_sampled`, a second Metal renderer whose
 //! renders carry stage markers (`MetalRenderer::set_probe`), the GPU
-//! time of each stage and of the command buffer; `cpu` and `simd`,
-//! `render()`'s wall time. A variant of the composite pipeline is timed
-//! on the same frames by adding a kind. The same child writes the key
+//! time of each stage and of the command buffer; `metal_sampled_int16`
+//! and `metal_sampled_float16`, as `metal_sampled` with the composite
+//! kernel's timing-only level types (`testing::LevelType`, item 9); `cpu`
+//! and `simd`, `render()`'s wall time. The two level types are not
+//! checked against `cpu`: one extra render of each, before timing, is
+//! compared with the exact mode's frame, and the pixels of D_T that
+//! differ and the largest difference in a channel are written (item 9).
+//! The same child writes the key
 //! counts beside `cpu`'s counters (item 7), the keys beneath opaque
 //! content counted by the model (item 8), and times the sort alone on
 //! the keys place wrote (item 4).
 //!
 //! A rasterize child checks every fill's raster value from `metal` (one
 //! call per fill and `rasterize_all`) and `simd` against `cpu`'s, then
-//! times rasterizing every fill per fill and batched, and times the
+//! times rasterizing every fill per fill and batched (for `metal`, whose
+//! `rasterize` queues, through the `flush` that rasterizes the queue on
+//! the GPU and waits), and times the
 //! piece sort alone on the pieces of the scene's largest fill and of
 //! its median fill (item 4).
 //!
@@ -92,7 +99,7 @@ mod imp {
     use spinext_metal::model::ModelRenderer;
     use spinext_metal::model::rasterize::{emit_pieces, segments_of};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{MARKS, PassTimes};
+    use spinext_metal::renderer::testing::{LevelType, MARKS, PassTimes};
     use spinext_simd::{Kernels, SimdRenderer};
     use spinext_sort::metal::{
         Count, IndirectCount, LookBackOptions, MetalSorter, Path, ResultBuffer, WriteOut,
@@ -159,6 +166,8 @@ mod imp {
                 "kind",
                 "metal: MetalRenderer, probe recording command-buffer times only; \
                  metal_sampled: a second MetalRenderer whose render passes carry stage markers; \
+                 metal_sampled_int16, metal_sampled_float16: as metal_sampled, with the composite kernel's \
+                 timing-only level type (16-bit integer, float16; item 9; not checked against cpu); \
                  cpu: CpuRenderer; simd: SimdRenderer, vector kernels, 8 worker threads",
             ),
             (
@@ -168,7 +177,7 @@ mod imp {
                  place, sort, segment, composite: GPU time between the stage markers, \
                  1 tick = 1 ns (check tick_ratio); span: first marker's start to last marker's end; \
                  tick_ratio: span in ticks over gpu_cb in ns (1.0 when ticks are ns; value columns hold the ratio); \
-                 passes: render passes per render (value columns hold the count)",
+                 passes: render passes per render, from MetalRenderer::pass_log (value columns hold the count)",
             ),
             ("runs", "timed runs"),
             ("median_us", "median over the runs, microseconds"),
@@ -216,7 +225,8 @@ mod imp {
             ("pieces", "pieces, all fills"),
             (
                 "kind",
-                "metal, simd (vector kernels, 8 worker threads) or cpu",
+                "metal (rasterize() queues; the time includes the flush() that rasterizes the queue on the GPU and waits), \
+                 simd (vector kernels, 8 worker threads) or cpu",
             ),
             (
                 "mode",
@@ -272,6 +282,30 @@ mod imp {
                 "keys before the last opaque root key of their tile",
             ),
             ("share", "beneath_opaque over keys"),
+        ],
+    };
+
+    const ITEM9: FileSpec = FileSpec {
+        name: "item9-levels.tsv",
+        about: "item 9: the composite kernel's timing-only level types against the exact mode, from one untimed render of each on the configuration's frame; their composite times are item1-render.tsv's metal_sampled_int16 and metal_sampled_float16 rows",
+        columns: &[
+            ("config", "the configuration's name"),
+            ("scene", "multi-app scene or recording step"),
+            ("tile", "tile size T"),
+            ("damage", "damage label"),
+            ("level", "int16 or float16"),
+            (
+                "dt_pixels",
+                "pixels of D_T (the damaged tiles, within the surface)",
+            ),
+            (
+                "pixels_differing",
+                "pixels of D_T whose RGBA8 value differs from the exact mode's",
+            ),
+            (
+                "max_channel_diff",
+                "the largest absolute difference in one channel, 8-bit levels",
+            ),
         ],
     };
 
@@ -714,6 +748,92 @@ mod imp {
         passes.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6
     }
 
+    /// Render passes `r` ran since `before` was read from its pass log.
+    fn passes_since(r: &MetalRenderer, before: u32) -> f64 {
+        f64::from(r.pass_log().passes - before)
+    }
+
+    /// A kind named `name` timing renders of `frame` on `r`, whose probe
+    /// samples stages: the command buffer's GPU time and each stage's.
+    fn sampled_kind<'a>(
+        name: &'static str,
+        r: &'a mut MetalRenderer,
+        frame: &'a Frame,
+        tile: TileSize,
+    ) -> Kind<'a> {
+        let mut target = Target::new(frame.size);
+        Kind {
+            name,
+            run: Box::new(move || {
+                let before = r.pass_log().passes;
+                r.render(frame, tile, &mut target).expect("renders");
+                let passes = r.take_pass_times();
+                let cb = sum_gpu_us(&passes);
+                let last = passes.last().expect("a pass");
+                let (st, span) = last
+                    .marks
+                    .as_ref()
+                    .and_then(stage_times)
+                    .expect("every stage marker sampled");
+                vec![
+                    ("gpu_cb", cb),
+                    ("place", st[0]),
+                    ("sort", st[1]),
+                    ("segment", st[2]),
+                    ("composite", st[3]),
+                    ("span", span),
+                    ("tick_ratio", span / (last.gpu_seconds * 1e6)),
+                    ("passes", passes_since(r, before)),
+                ]
+            }),
+        }
+    }
+
+    /// The pixels of D_T, the tiles of size `tile` that meet a rectangle
+    /// of `damage`, within a surface of `size`: one flag per pixel.
+    fn dt_mask(damage: &[Rect], size: SurfaceSize, tile: TileSize) -> Vec<bool> {
+        let (w, h) = (size.width as i32, size.height as i32);
+        let t = tile.pixels() as i32;
+        let mut mask = vec![false; (w * h) as usize];
+        for r in damage {
+            let (x0, y0) = (r.x0.max(0), r.y0.max(0));
+            let (x1, y1) = (r.x1.min(w), r.y1.min(h));
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let (tx0, ty0) = (x0 / t, y0 / t);
+            let (tx1, ty1) = ((x1 - 1) / t + 1, (y1 - 1) / t + 1);
+            for y in ty0 * t..(ty1 * t).min(h) {
+                for x in tx0 * t..(tx1 * t).min(w) {
+                    mask[(y * w + x) as usize] = true;
+                }
+            }
+        }
+        mask
+    }
+
+    /// The pixels of `mask` whose RGBA8 values differ between `a` and
+    /// `b`, and the largest absolute difference in one channel over them.
+    fn differences(a: &[u8], b: &[u8], mask: &[bool]) -> (u64, u8) {
+        let mut pixels = 0;
+        let mut largest = 0;
+        for ((pa, pb), &m) in a
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0.iter())
+            .zip(mask)
+        {
+            if m && pa != pb {
+                pixels += 1;
+                for (x, y) in pa.iter().zip(pb) {
+                    largest = largest.max(x.abs_diff(*y));
+                }
+            }
+        }
+        (pixels, largest)
+    }
+
     fn render_child(config: &str, runs: usize) {
         let parts: Vec<&str> = config.split('/').collect();
         let [_, scene, damage_label, tile] = parts[..] else {
@@ -786,6 +906,47 @@ mod imp {
             &reference,
         );
         sampled.take_pass_times();
+
+        // Item 9: the timing-only level types, each on a renderer of its
+        // own with the same probe as `sampled`, compared with the exact
+        // mode's frame (which equals cpu's) over D_T; not checked.
+        let mask = dt_mask(&damage, desc.frame.size, tile);
+        let dt_pixels = mask.iter().filter(|&&m| m).count();
+        let mut variants = Vec::new();
+        for (level, name, kind) in [
+            (LevelType::Int16, "int16", "metal_sampled_int16"),
+            (LevelType::Float16, "float16", "metal_sampled_float16"),
+        ] {
+            let mut r = MetalRenderer::new().expect("a Metal device");
+            r.set_level_type(level);
+            if let Err(e) = r.set_probe(true) {
+                panic!("stage-boundary sampling is not available on this device: {e}");
+            }
+            let frame = frame_on(&mut r, &desc, &fills);
+            let bytes = render_once(&mut r, &frame, tile);
+            r.take_pass_times();
+            let (pixels, largest) = differences(&bytes, &reference, &mask);
+            let outside = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(reference.as_chunks::<4>().0)
+                .zip(&mask)
+                .filter(|((a, b), m)| !**m && a != b)
+                .count();
+            assert_eq!(outside, 0, "{name} on {config}: pixels outside D_T differ");
+            row(
+                &ITEM9,
+                &format!(
+                    "{config}\t{scene}\t{}\t{damage_label}\t{name}\t{dt_pixels}\t{pixels}\t{largest}",
+                    tile.pixels()
+                ),
+            );
+            eprintln!(
+                "{config}: {name}: {pixels} of {dt_pixels} pixels of D_T differ, by at most {largest}"
+            );
+            variants.push((kind, r, frame));
+        }
         eprintln!("{config}: checked; timing");
 
         // Items 7 and 8, from the frame just checked.
@@ -837,6 +998,7 @@ mod imp {
             kinds.push(Kind {
                 name: "metal",
                 run: Box::new(move || {
+                    let before = r.pass_log().passes;
                     let start = Instant::now();
                     r.render(f, tile, &mut target).expect("renders");
                     let wall = micros(start.elapsed());
@@ -844,38 +1006,19 @@ mod imp {
                     vec![
                         ("wall", wall),
                         ("gpu_cb", sum_gpu_us(&passes)),
-                        ("passes", passes.len() as f64),
+                        ("passes", passes_since(r, before)),
                     ]
                 }),
             });
         }
-        {
-            let mut target = Target::new(size);
-            let (r, f) = (&mut sampled, &sampled_frame);
-            kinds.push(Kind {
-                name: "metal_sampled",
-                run: Box::new(move || {
-                    r.render(f, tile, &mut target).expect("renders");
-                    let passes = r.take_pass_times();
-                    let cb = sum_gpu_us(&passes);
-                    let last = passes.last().expect("a pass");
-                    let (st, span) = last
-                        .marks
-                        .as_ref()
-                        .and_then(stage_times)
-                        .expect("every stage marker sampled");
-                    vec![
-                        ("gpu_cb", cb),
-                        ("place", st[0]),
-                        ("sort", st[1]),
-                        ("segment", st[2]),
-                        ("composite", st[3]),
-                        ("span", span),
-                        ("tick_ratio", span / (last.gpu_seconds * 1e6)),
-                        ("passes", passes.len() as f64),
-                    ]
-                }),
-            });
+        kinds.push(sampled_kind(
+            "metal_sampled",
+            &mut sampled,
+            &sampled_frame,
+            tile,
+        ));
+        for (kind, r, frame) in &mut variants {
+            kinds.push(sampled_kind(kind, r, frame, tile));
         }
         {
             let mut target = Target::new(size);
@@ -970,9 +1113,16 @@ mod imp {
         }
         eprintln!("{config}: checked; timing");
 
+        // `metal`'s rasterize queues; its flush rasterizes the queue on
+        // the GPU and waits. The other renderers rasterize in the call.
+        fn flush_metal(r: &mut MetalRenderer) {
+            r.flush();
+        }
+        fn no_flush<R>(_: &mut R) {}
         fn per_fill<'a, R: Renderer>(
             r: &'a mut R,
             list: &'a [PreparedFill],
+            settle: fn(&mut R),
         ) -> Box<dyn FnMut() -> Vec<(&'static str, f64)> + 'a> {
             Box::new(move || {
                 let start = Instant::now();
@@ -980,6 +1130,7 @@ mod imp {
                     .iter()
                     .map(|f| r.rasterize(f).expect("rasterizes"))
                     .collect();
+                settle(r);
                 let t = micros(start.elapsed());
                 for id in ids {
                     r.release(id).expect("held");
@@ -990,10 +1141,12 @@ mod imp {
         fn batched<'a, R: Renderer>(
             r: &'a mut R,
             list: &'a [PreparedFill],
+            settle: fn(&mut R),
         ) -> Box<dyn FnMut() -> Vec<(&'static str, f64)> + 'a> {
             Box::new(move || {
                 let start = Instant::now();
                 let ids = r.rasterize_all(list).expect("rasterizes");
+                settle(r);
                 let t = micros(start.elapsed());
                 for id in ids {
                     r.release(id).expect("held");
@@ -1006,23 +1159,23 @@ mod imp {
         let mut kinds = vec![
             Kind {
                 name: "metal",
-                run: per_fill(&mut metal, &list),
+                run: per_fill(&mut metal, &list, flush_metal),
             },
             Kind {
                 name: "metal",
-                run: batched(&mut metal2, &list),
+                run: batched(&mut metal2, &list, flush_metal),
             },
             Kind {
                 name: "simd",
-                run: per_fill(&mut simd, &list),
+                run: per_fill(&mut simd, &list, no_flush),
             },
             Kind {
                 name: "simd",
-                run: batched(&mut simd2, &list),
+                run: batched(&mut simd2, &list, no_flush),
             },
             Kind {
                 name: "cpu",
-                run: per_fill(&mut cpu, &list),
+                run: per_fill(&mut cpu, &list, no_flush),
             },
         ];
         for (kind, mode, s) in interleave(&mut kinds, runs) {
@@ -1301,7 +1454,7 @@ mod imp {
         assert!(!chosen.is_empty(), "--only matches no configuration");
         fs::create_dir_all(&a.out).expect("the output directory");
         let mut header = vec![
-            "spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 8".to_owned(),
+            "spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9".to_owned(),
         ];
         if cfg!(debug_assertions) {
             header.push("WARNING: a debug build; the figures are not representative".to_owned());
@@ -1382,7 +1535,7 @@ mod imp {
         let item1 = fields(&ITEM1);
         let item7 = fields(&ITEM7);
         let derived = [(SHARES, shares(&item1)), (CLIPS, clips(&item1, &item7))];
-        for spec in [ITEM1, ITEM4, ITEM6, ITEM7, ITEM8] {
+        for spec in [ITEM1, ITEM4, ITEM6, ITEM7, ITEM8, ITEM9] {
             write_file(
                 &a.out,
                 &header,

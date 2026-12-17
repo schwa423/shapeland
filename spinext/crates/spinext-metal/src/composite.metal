@@ -162,8 +162,98 @@ static inline uint coverage(long v, uint rule) {
 }
 
 // The element type of a stack level, with the operations R38 to R40
-// apply to it: four premultiplied bytes r, g, b, a, as SPEC requires.
-// OQ-28 would change this type and these five functions, not the kernel.
+// apply to it. With no macro defined it is the exact mode: four
+// premultiplied bytes r, g, b, a, as SPEC requires. SPINEXT_LEVEL_INT16
+// and SPINEXT_LEVEL_FLOAT16 select two variants for timing only
+// (design/006, "What S4's report must show" item 9; OQ-28): no test runs
+// them and their pixels need not equal SPEC's. Each changes only this
+// type and these five functions, not the kernel. Coverage `cov`, opacity
+// `o` and a group's factor `f` enter every mode as 8-bit integers 0..255,
+// as the exact mode reads them.
+#if defined(SPINEXT_LEVEL_INT16)
+
+// 16-bit integer levels (OQ-28 candidate B): each channel holds
+// v16 = 257·v8 for an 8-bit value v8, so 0..65535 spans 0..255.
+// - Widening: a colour byte c becomes c·257 (exact); the background too.
+// - R38: s16 = round(cov·o·65535 / 65025), formed as (cov·o·257 + 127) /
+//   255 in integers; src = round(c16·s16 / 65535) per channel.
+// - R39: out = src + round(dst·(65535 − src_a) / 65535).
+// - R40 step 4: t' = round(t·(257·f) / 65535).
+// - Every round(v / 65535) is div65535 below, the integer nearest v /
+//   65535 for 0 ≤ v ≤ 65535²; no ties arise.
+// - Store: the 8-bit value is round(v16 / 257) = (v16 + 128) / 257, once
+//   per pixel; no ties arise.
+// A level is 8 bytes; the stack of MAX_LEVELS levels is 264 bytes per
+// thread (the exact mode's is 132).
+typedef ushort4 level_t;
+
+static inline uint4 div65535(uint4 v) {
+    uint4 a = v + 32768u;
+    return (a + (a >> 16)) >> 16;
+}
+
+static inline level_t level_from_rgba8(uint word) {
+    return level_t(uint4(as_type<uchar4>(word)) * 257u);
+}
+
+static inline level_t level_source(uint cov, uint o, uint color) {
+    uint s = (cov * o * 257u + 127u) / 255u;
+    return level_t(div65535(uint4(level_from_rgba8(color)) * s));
+}
+
+static inline level_t level_over(level_t src, level_t dst) {
+    uint inv = 65535u - uint(src.a);
+    return level_t(uint4(src) + div65535(uint4(dst) * inv));
+}
+
+static inline level_t level_scale(level_t t, uint f) {
+    return level_t(div65535(uint4(t) * (f * 257u)));
+}
+
+static inline uint level_to_rgba8(level_t l) {
+    return as_type<uint>(uchar4((uint4(l) + 128u) / 257u));
+}
+
+#elif defined(SPINEXT_LEVEL_FLOAT16)
+
+// float16 levels: each channel holds a `half` in [0, 1], 1 standing for
+// 255. Conversions to half round to nearest even (MSL's default).
+// - Widening: src = half4(float4(c)·(float(cov·o) / 65025)) per channel
+//   c, computed in float and rounded to half once; the background is
+//   half4(float4(c) / 255).
+// - R39: out = src + dst·(1 − src_a), in half arithmetic, each operation
+//   rounded to half (the compiler may fuse the multiply and add).
+// - R40 step 4: t' = t·half(f / 255), in half arithmetic.
+// - Store: the 8-bit value is rint(clamp(float(v), 0, 1)·255), round to
+//   nearest even, once per pixel.
+// A level is 8 bytes; the stack of MAX_LEVELS levels is 264 bytes per
+// thread (the exact mode's is 132).
+typedef half4 level_t;
+
+static inline level_t level_from_rgba8(uint word) {
+    return level_t(float4(as_type<uchar4>(word)) / 255.0f);
+}
+
+static inline level_t level_source(uint cov, uint o, uint color) {
+    float s = float(cov * o) / 65025.0f;
+    return level_t(float4(as_type<uchar4>(color)) * s);
+}
+
+static inline level_t level_over(level_t src, level_t dst) {
+    return src + dst * (1.0h - src.a);
+}
+
+static inline level_t level_scale(level_t t, uint f) {
+    return t * half(float(f) / 255.0f);
+}
+
+static inline uint level_to_rgba8(level_t l) {
+    return as_type<uint>(uchar4(rint(clamp(float4(l), 0.0f, 1.0f) * 255.0f)));
+}
+
+#else
+
+// The exact mode.
 typedef uchar4 level_t;
 
 // A colour given as an RGBA8 word: its bytes in memory r, g, b, a.
@@ -193,6 +283,8 @@ static inline level_t level_scale(level_t t, uint f) {
 static inline uint level_to_rgba8(level_t l) {
     return as_type<uint>(l);
 }
+
+#endif
 
 // The composite kernel's parameters, words of its parameter buffer.
 struct CompositeParams {

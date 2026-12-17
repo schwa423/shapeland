@@ -1981,6 +1981,24 @@ pub mod testing {
         All,
     }
 
+    /// The element type of the composite kernel's stack levels, with its
+    /// blend functions (`composite.metal`): the exact mode, which every
+    /// renderer uses unless [`MetalRenderer::set_level_type`] changes it,
+    /// and two variants for timing only (design/006, "What S4's report
+    /// must show" item 9). A renderer with a variant does not render as
+    /// SPEC requires: no test runs one and its pixels are not compared
+    /// with `cpu`'s.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum LevelType {
+        /// Four premultiplied bytes per level, as SPEC section 6 requires.
+        Exact,
+        /// 16 bits per channel, rounded to 8 bits once when stored.
+        Int16,
+        /// `half` per channel in [0, 1], rounded to 8 bits once when
+        /// stored.
+        Float16,
+    }
+
     /// A weak reference to a renderer's command queue.
     pub struct QueueWeak(
         objc2::rc::Weak<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandQueue>>,
@@ -2151,6 +2169,19 @@ pub mod testing {
             );
             self.max_capacity = capacity.max;
             self.log = PassLog::default();
+        }
+
+        /// Recompiles the composite kernel with level type `level`, for
+        /// timing only ([`LevelType`]); later renders composite with it.
+        /// A render already committed keeps the pipeline it was encoded
+        /// with (its command buffer holds it).
+        ///
+        /// # Panics
+        ///
+        /// If the kernel does not compile, cannot run T² = 256 threads per
+        /// threadgroup or needs more than 16 KB of threadgroup memory.
+        pub fn set_level_type(&mut self, level: LevelType) {
+            objc2::rc::autoreleasepool(|_| self.kernels.set_composite_level(level));
         }
 
         /// Whether the renderer's command queue is still alive, through a

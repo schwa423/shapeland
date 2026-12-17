@@ -21,9 +21,23 @@ use crate::metal::{
 };
 use crate::model::place::Damage;
 use crate::raster::RasterPipelines;
+use crate::renderer::testing::LevelType;
 
 /// The segment and composite kernels' source, after the generated header.
 pub const SOURCE: &str = include_str!("composite.metal");
+
+/// The segment and composite kernels' source with the composite kernel's
+/// level type `level`: [`SOURCE`] itself for the exact mode, else
+/// [`SOURCE`] after a `#define` of the macro that selects the variant.
+pub fn composite_source(level: LevelType) -> String {
+    let mut source = match level {
+        LevelType::Exact => String::new(),
+        LevelType::Int16 => "#define SPINEXT_LEVEL_INT16 1\n".to_owned(),
+        LevelType::Float16 => "#define SPINEXT_LEVEL_FLOAT16 1\n".to_owned(),
+    };
+    source.push_str(SOURCE);
+    source
+}
 
 /// The place kernels' source, after the generated header.
 pub const PLACE_SOURCE: &str = include_str!("place.metal");
@@ -39,6 +53,13 @@ pub const SEGMENT_KEYS_WORD: u32 = 0;
 
 /// The word of [`composite_params`] holding the keys given.
 pub const COMPOSITE_KEYS_WORD: u32 = 4;
+
+/// Threads per threadgroup the composite kernel must run: T² at the
+/// largest tile size.
+fn composite_threads() -> usize {
+    let max_tile = TileSize::ALL.iter().map(|t| t.pixels()).max().unwrap_or(16) as usize;
+    max_tile * max_tile
+}
 
 /// Threads per threadgroup of the segment kernel.
 const SEGMENT_THREADS: usize = 64;
@@ -489,8 +510,7 @@ impl Kernels {
             given: make_in(&place_library, "place_given", 1),
         };
         let segment = make("segment", SEGMENT_THREADS);
-        let max_tile = TileSize::ALL.iter().map(|t| t.pixels()).max().unwrap_or(16) as usize;
-        let composite = make("composite", max_tile * max_tile);
+        let composite = make("composite", composite_threads());
         let raster = RasterPipelines::new(&device);
         let queue = device.newCommandQueue().expect("a command queue");
         Self {
@@ -501,6 +521,19 @@ impl Kernels {
             place,
             raster,
         }
+    }
+
+    /// Replaces the composite pipeline with one compiled with level type
+    /// `level` ([`composite_source`]); the exact mode's is the one
+    /// [`Self::new`] makes.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`] does, for the composite kernel.
+    pub(crate) fn set_composite_level(&mut self, level: LevelType) {
+        let library = compile(&self.device, &composite_source(level))
+            .unwrap_or_else(|e| panic!("composite.metal ({level:?}): {e}"));
+        self.composite = make_pipeline(&self.device, &library, "composite", composite_threads());
     }
 
     /// A weak reference to the queue, which is freed once nothing holds
