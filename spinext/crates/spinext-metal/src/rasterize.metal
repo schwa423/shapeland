@@ -379,9 +379,6 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
     BatchItem item = items[gid];
     walk(segments[item.segment], item, true, keys, positions[gid], k);
 }
-    KeyPack k = PLAIN;
-    walk(segments[item.segment], item, true, keys, positions[gid], k);
-}
 
 // ---------------------------------------------------------------- scan
 
