@@ -877,9 +877,8 @@ kernel void batch_row_words(device const BatchFill* fills [[buffer(0)]],
         }
     }
     uint r = gid - fills[lo].row_base;
-    uint m = lo == 0u ? 0u : lo - 1u;
-    uint first = scratch[FILL_WORDS * m + 3u];
-    uint end = scratch[FILL_WORDS * m + 4u];
+    uint first = scratch[FILL_WORDS * lo + 3u];
+    uint end = scratch[FILL_WORDS * lo + 4u];
     uint value = 0u;
     if (first < end) {
         value = lower_bound(entry_row, first, end, entry_row[first] + r) - first;
