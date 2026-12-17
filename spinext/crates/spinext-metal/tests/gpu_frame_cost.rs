@@ -214,7 +214,10 @@ fn frame_damage_is_validated() {
 /// Mutations checked: `render_in_place()` reading its pass's error word
 /// before returning fails this test on bytes read back (4 on a fresh
 /// renderer); `render()` waiting for its own command buffer a second
-/// time before the copy fails it on waits made (2).
+/// time before the copy fails it on waits made (2);
+/// `render_in_place()` calling `crate::metal::count_read(4)` after
+/// `render_stages()` returns (accounting only) fails it on bytes read
+/// back (8 for a steady render in place).
 #[test]
 fn read_back_and_waits() {
     run_in_child("frame_cost/read_back_and_waits", COST_TIMEOUT);

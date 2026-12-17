@@ -1087,41 +1087,43 @@ impl MetalRenderer {
                 return Err(Error::DamageOutOfRange { index, rect: *rect });
             }
         }
-        let (error, issued) = self.render_stages(frame, tile, damage, None);
-        assert_eq!(error, 0, "internal error: composite set the error word");
-        let (target, writers) = self.target_buffer(frame.size);
-        let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = self
-            .frame_slots
-            .iter()
-            .enumerate()
-            .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.frame_slot != *i) && !s.is_free())
-            .filter_map(|(_, s)| Some((s.issued, s.pending.clone()?)))
-            .collect();
-        earlier.sort_by_key(|(at, _)| *at);
-        let earlier = earlier.into_iter().map(|(_, c)| c).collect();
-        Ok(match issued {
-            Some(issued) => {
-                let frame_slot = &mut self.frame_slots[issued.frame_slot];
-                frame_slot.unread = true;
-                let generation = frame_slot.generation.clone();
-                let at = generation.load(Ordering::Acquire);
-                InPlace {
-                    command_buffer: Some(issued.command_buffer),
+        self.count_reads_and_waits(|r| {
+            let (error, issued) = r.render_stages(frame, tile, damage, None);
+            assert_eq!(error, 0, "internal error: composite set the error word");
+            let (target, writers) = r.target_buffer(frame.size);
+            let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = r
+                .frame_slots
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.frame_slot != *i) && !s.is_free())
+                .filter_map(|(_, s)| Some((s.issued, s.pending.clone()?)))
+                .collect();
+            earlier.sort_by_key(|(at, _)| *at);
+            let earlier = earlier.into_iter().map(|(_, c)| c).collect();
+            Ok(match issued {
+                Some(issued) => {
+                    let frame_slot = &mut r.frame_slots[issued.frame_slot];
+                    frame_slot.unread = true;
+                    let generation = frame_slot.generation.clone();
+                    let at = generation.load(Ordering::Acquire);
+                    InPlace {
+                        command_buffer: Some(issued.command_buffer),
+                        earlier,
+                        target,
+                        writers,
+                        size: frame.size,
+                        error: Some((issued.counts, generation, at)),
+                    }
+                }
+                None => InPlace {
+                    command_buffer: None,
                     earlier,
                     target,
                     writers,
                     size: frame.size,
-                    error: Some((issued.counts, generation, at)),
-                }
-            }
-            None => InPlace {
-                command_buffer: None,
-                earlier,
-                target,
-                writers,
-                size: frame.size,
-                error: None,
-            },
+                    error: None,
+                },
+            })
         })
     }
 
@@ -1283,6 +1285,7 @@ impl MetalRenderer {
         if self.queue.is_empty() && !self.pool.compact_pending {
             return None;
         }
+        let call = crate::metal::tally();
         // The staging buffers are written below: earlier flushes must be
         // done with them (they are, unless the caller did not wait).
         self.wait_flushes();
@@ -1311,6 +1314,7 @@ impl MetalRenderer {
         core::mem::swap(&mut self.queue_cell_runs, &mut self.last_cell_runs);
         self.queue_segments.clear();
         self.queue_cell_runs.clear();
+        log.bytes_read_back = crate::metal::tally().since(call).bytes_read;
         self.flush_log = log;
         Some(log)
     }
@@ -1631,6 +1635,20 @@ impl MetalRenderer {
         }
     }
 
+    /// Runs `f`, then sets the frame log's bytes read back and waits
+    /// made to what the thread's [`crate::metal::Tally`] counted during
+    /// it. `render()`, `render_in_place()` and `render_unchecked()` run
+    /// all they do after validating the frame inside it, so that every
+    /// read and wait of the call is counted.
+    fn count_reads_and_waits<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let start = crate::metal::tally();
+        let out = f(self);
+        let counted = crate::metal::tally().since(start);
+        self.frame_log.bytes_read_back = counted.bytes_read;
+        self.frame_log.waits_made = counted.waits as u32;
+        out
+    }
+
     /// Runs the stages on `frame` with damage `damage` in place of its
     /// own, at tile size `tile`, without checking it, and returns the
     /// error word, set if any pass set it, when the render was waited for.
@@ -1645,31 +1663,16 @@ impl MetalRenderer {
     /// pixels of D_T are copied into `target`. Without, it is committed
     /// and returned without waiting.
     ///
-    /// The frame log's bytes read back and waits made are what the
-    /// thread's [`crate::metal::Tally`] counted during the call.
+    /// Resets the frame log and fills it, but for its bytes read back
+    /// and waits made: those cover the whole entry point that calls it
+    /// (`render()`, `render_in_place()`, `render_unchecked()`), which
+    /// runs it inside [`Self::count_reads_and_waits`].
     ///
     /// # Panics
     ///
     /// If a command buffer does not complete, or one tile has more
     /// candidates than one pass holds.
     fn render_stages(
-        &mut self,
-        frame: &Frame,
-        tile: TileSize,
-        damage: &[Rect],
-        target: Option<&mut Target>,
-    ) -> (u32, Option<Issued>) {
-        let start = crate::metal::tally();
-        let out = self.run_stages(frame, tile, damage, target);
-        let counted = crate::metal::tally().since(start);
-        self.frame_log.bytes_read_back = counted.bytes_read;
-        self.frame_log.waits_made = counted.waits as u32;
-        out
-    }
-
-    /// [`Self::render_stages`] but for the frame log's bytes read back
-    /// and waits made.
-    fn run_stages(
         &mut self,
         frame: &Frame,
         tile: TileSize,
@@ -2306,8 +2309,10 @@ impl Renderer for MetalRenderer {
     /// a set error word.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
         validate_render(frame, target, |id| self.header_of(id).is_some())?;
-        let (error, _) = self.render_stages(frame, tile, &frame.damage, Some(target));
-        assert_eq!(error, 0, "internal error: composite set the error word");
+        self.count_reads_and_waits(|r| {
+            let (error, _) = r.render_stages(frame, tile, &frame.damage, Some(target));
+            assert_eq!(error, 0, "internal error: composite set the error word");
+        });
         Ok(())
     }
 }
@@ -3191,8 +3196,9 @@ pub mod testing {
             tile: TileSize,
             target: &mut Target,
         ) -> u32 {
-            self.render_stages(frame, tile, &frame.damage, Some(target))
-                .0
+            self.count_reads_and_waits(|r| {
+                r.render_stages(frame, tile, &frame.damage, Some(target)).0
+            })
         }
 
         /// See [`crate::renderer::testing::Hooks::force_error_word`].
