@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -316,9 +316,9 @@ Per run (start and end, and every 10 s for those marked so):
 | Thermal state | `NSProcessInfo.thermalState` [A10]; `pmset -g therm` (warning levels) |
 | Low-power mode | `NSProcessInfo.isLowPowerModeEnabled`; `pmset -g` field `powermode` (0 automatic, 1 low, 2 high on this model) |
 | Power source, battery | `pmset -g batt` |
-| Frontmost app (every 1 s) | `lsappinfo front`, `lsappinfo info -only name -only pid` |
+| Frontmost app (every 1 s) | `lsappinfo front`, `lsappinfo info -only name -only pid`; `runs.tsv` holds whether it is the harness, the name goes to the local file (below) |
 | Display refresh rate | `CGDisplayCopyDisplayMode` and `CGDisplayModeGetRefreshRate` (CoreGraphics, declared by the harness); in the window, the measured display-link period |
-| Other GPU clients | `ioreg -r -c AGXAccelerator -l`: each user client's `IOUserClientCreator` ("pid N, name"). It lists processes holding a GPU connection, not which are submitting work |
+| Other GPU clients | `ioreg -r -c AGXAccelerator -l`: each user client's `IOUserClientCreator` ("pid N, name"). It lists processes holding a GPU connection, not which are submitting work; `runs.tsv` holds their count, the names go to the local file (below) |
 | GPU busy before the run | the same node's `PerformanceStatistics`, "Device Utilization %", sampled for 2 s with the harness idle: other clients' load |
 | GPU clock | not read (private or root); proxy: the GPU calibration probe before and after every block, and at the cadence in paced blocks |
 | Game Mode | `gamepolicyctl game-mode status`, when Xcode is installed |
@@ -392,6 +392,12 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   sample, long format: run, block, sample index, every per-sample
   item), `summary.tsv` (one row per block row, the figures above). No
   JSON; the existing reports and the hand analyses in s4f2 read TSV.
+- **Process names stay on the machine (D-41):** the data files are
+  committed to a public repository, so they name no process but the
+  harness. The names of the GPU's clients and of the frontmost app,
+  per run, go to a fourth file, `names.local.tsv`, beside the others;
+  `*.local.tsv` is ignored by git. A slow run is traced to a program
+  from that file, on the machine that made it.
 
 ### The experiment (t4)
 

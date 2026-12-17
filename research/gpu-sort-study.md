@@ -1,5 +1,5 @@
 # Charter: a design study of published GPU sorts, for Spinext's sort
-Status: Draft (charter; not yet approved)
+Status: Approved (2026-12-17, D-42)
 Date: 2026-12-17 · From: D-36 · Feeds: the sort design that follows ·
 Related: [radix-sort.md](radix-sort.md) and its findings, OQ-31
 
@@ -145,7 +145,7 @@ over Fuchsia's own and are not read.
   results in prose, tables and diagrams, with citations; no quotation
   beyond a line or two; licence noted per source. No code is copied.
 - Nothing under `//private/` is quoted; nothing in the Fuchsia checkout
-  is modified; what of it is read is decision 2 (design/003 bars
+  is modified; what of it is read is item 2 below (design/003 bars
   builders, not researchers, from Spinel's source).
 
 ## Deliverable
@@ -157,23 +157,18 @@ measurement that would confirm it; "Not known". The sort design takes
 the candidate structures, their dispatch and memory costs at Spinext's
 sizes, and a reading list it may give builders.
 
-## Decisions needed from the owner
+## Scope decided (D-42)
 
-1. **Sources and downloads.** (i) The repo's citations only; (ii) those
-   plus the "memory" entries, fetched as the list approved here;
-   (iii) open search. **Pick (ii):** it reaches Q3, Q7 and Q8, which no
-   existing doc covers, and every fetch is on an approved list.
-2. **The Fuchsia checkout.** (i) Not read; (ii) Spinel's place and sort
-   call sites and Forma's sort, not `radix_sort` again; (iii) all.
-   **Pick (ii):** `radix_sort` is read twice already; Q8 needs how the
-   renderers use a sort.
-3. **The timing harness.** (i) Wait for it; (ii) run in parallel and
-   add the baseline when it lands. **Pick (ii):** the study is reading,
-   and the harness's first step is being built now.
-4. **Incremental sorting (D-33).** (i) In this study, with a design;
-   (ii) techniques and costs only (Q7), the index left to the flattening
-   design; (iii) out. **Pick (ii):** that design needs the cost model,
-   and designing the index here would duplicate it.
+1. **Sources and downloads:** the repo's citations plus the "memory"
+   entries of the table above. Each fetch is on a list the owner
+   approves before it is made.
+2. **The Fuchsia checkout:** the research agent reads Spinel's place
+   and sort call sites and Forma's sort, and does not read
+   `radix_sort` again. Builders stay barred (design/003).
+3. **The timing harness:** the study runs in parallel with it, and
+   adds the baseline when the harness can take it.
+4. **Incremental sorting (D-33):** techniques and costs only (Q7); the
+   persistent key index is designed in the flattening design.
 
 ## Not known
 

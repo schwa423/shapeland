@@ -594,3 +594,25 @@ blocks also at the cadence, in frame slots that carry no timed frame.
 OQ-35 (how figures are stated if the GPU's performance state explains
 the slow state) is considered if the experiment points there.
 
+
+## D-41 — Committed timing data names no process but the harness
+
+*2026-12-17.* design/009's machine state records the name of every
+process holding a GPU connection and of the frontmost app, and the
+data files are committed to a public repository. Josh chose: the
+committed files hold only the count of GPU clients and whether the
+harness itself is frontmost; the names go to a local file beside
+them that git ignores (`names.local.tsv`). design/009 is amended
+accordingly, with his yes.
+
+## D-42 — The GPU sort study's charter is approved
+
+*2026-12-17.* Josh approved `research/gpu-sort-study.md` (D-36) with
+the scope it recommended: sources are the repo's citations plus a
+named list of further papers and projects, each fetch on a list he
+approves first; in the Fuchsia checkout the research agent reads how
+Spinel and Forma call and use their sorts, not the radix sort again,
+and builders stay barred; the study runs in parallel with the timing
+harness and adds a baseline when the harness can take it; for
+incremental sorting (D-33) it gathers techniques and costs only, and
+the persistent key index is designed in the flattening design.

@@ -7,3 +7,6 @@
 
 # Spinext correctness corpus, fetched by spinext/scripts/fetch-corpus.sh.
 /spinext/corpus/
+
+# Timing data that names processes on the machine that made it (D-41).
+*.local.tsv
