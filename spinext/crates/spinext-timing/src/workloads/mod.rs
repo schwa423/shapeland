@@ -1,0 +1,474 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The workloads the harness times (design/009, "Structure"), and the
+//! pure functions that turn what they observed into TSV rows.
+//!
+//! A workload sees its host only through the frame-start callback the
+//! host gives it: a loop (b2b) or a sleep to a period (paced). On macOS
+//! the workloads are `metal`'s stage set (the blocks of
+//! `spinext-metal/examples/stage_timing.rs`) and `metal`'s paced full
+//! redraw with paths retained, rendered in place; [`run_units`] runs them.
+//! The types and functions here that hold no GPU state are plain Rust on
+//! every host.
+//!
+//! Each block yields [`FrameObs`], one per timed frame or stage sample,
+//! and [`ProbeObs`], one per calibration probe. [`frame_records`] and
+//! [`probe_records`] turn them into `samples.tsv` rows, [`summarize`]
+//! turns those into `summary.tsv` rows, [`gpu_within_wall`] checks a row's
+//! GPU times against its wall span.
+
+use std::collections::BTreeMap;
+
+use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
+use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
+use crate::tsv::{SampleRecord, SummaryRecord};
+
+#[cfg(target_os = "macos")]
+pub mod gpu_probe;
+#[cfg(target_os = "macos")]
+mod host;
+#[cfg(target_os = "macos")]
+mod paced;
+#[cfg(target_os = "macos")]
+mod stages;
+
+#[cfg(target_os = "macos")]
+pub use host::{RunOutput, run_units};
+
+/// The thread profile of a run (design/009, "The experiment").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// User-interactive quality of service only.
+    V1,
+    /// V1, the process activity `NSActivityUserInteractive`, the
+    /// time-constraint policy at the block's period (b2b blocks: the
+    /// display's), and on paced blocks a workgroup interval started and
+    /// finished around each frame with the frame's deadline.
+    V2,
+}
+
+impl Profile {
+    /// `v1` or `v2`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::V1 => "v1",
+            Profile::V2 => "v2",
+        }
+    }
+
+    /// The profile `v1` or `v2` names.
+    pub fn parse(s: &str) -> Option<Profile> {
+        match s {
+            "v1" => Some(Profile::V1),
+            "v2" => Some(Profile::V2),
+            _ => None,
+        }
+    }
+}
+
+/// A unit of a run: a group of blocks that share setup, run in an order
+/// rotated from run to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    /// The stage set's `flush` blocks: Glyph's, Glyph rounded's and the
+    /// three worst-case segments' rasterize chains, and the compaction.
+    Flush,
+    /// The stage set's `render` and `composite` blocks of a scene
+    /// (`glyph` or `glyph-rounded`).
+    Render(&'static str),
+    /// The stage set's `paced` blocks: Glyph's retained whole-surface
+    /// render, in-place render and copy, at 16.7 ms.
+    StagePaced,
+    /// `metal`'s paced full redraw of a scene (`glyph`, `line`,
+    /// `paragraph`).
+    Paced(&'static str),
+}
+
+impl Unit {
+    /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
+    /// `paced:line`, ...
+    pub fn name(self) -> String {
+        match self {
+            Unit::Flush => "flush".into(),
+            Unit::Render(s) => format!("render:{s}"),
+            Unit::StagePaced => "stage-paced".into(),
+            Unit::Paced(s) => format!("paced:{s}"),
+        }
+    }
+}
+
+/// The stage set's units, in `stage_timing.rs`'s order.
+pub const STAGE_UNITS: [Unit; 4] = [
+    Unit::Flush,
+    Unit::Render("glyph"),
+    Unit::Render("glyph-rounded"),
+    Unit::StagePaced,
+];
+
+/// The paced full redraw's units.
+pub const PACED_UNITS: [Unit; 3] = [
+    Unit::Paced("glyph"),
+    Unit::Paced("line"),
+    Unit::Paced("paragraph"),
+];
+
+/// `units` rotated left by `rotation` (modulo their number): the order
+/// of a run, rotated from run to run.
+///
+/// ```
+/// use spinext_timing::workloads::{rotated, Unit};
+/// let u = [Unit::Flush, Unit::StagePaced, Unit::Paced("line")];
+/// assert_eq!(rotated(&u, 4), vec![Unit::StagePaced, Unit::Paced("line"), Unit::Flush]);
+/// ```
+pub fn rotated(units: &[Unit], rotation: usize) -> Vec<Unit> {
+    if units.is_empty() {
+        return Vec::new();
+    }
+    let k = rotation % units.len();
+    units[k..].iter().chain(&units[..k]).copied().collect()
+}
+
+/// The workloads' parameters (design/009's defaults).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Params {
+    /// Surface width, pixels. Default 1280.
+    pub width: u32,
+    /// Surface height, pixels. Default 800.
+    pub height: u32,
+    /// Tile size T: 4, 8 or 16. Default 16.
+    pub tile: u32,
+    /// The paced full redraw's period, nanoseconds. Default 8,333,333
+    /// (120 Hz); 16,666,667 selects S4's 60 Hz.
+    pub period_ns: u64,
+    /// Timed samples of a b2b block, and of the stage set's 16.7 ms
+    /// blocks. Default 31.
+    pub b2b_samples: usize,
+    /// Timed frames of a paced full-redraw block. Default 241.
+    pub paced_frames: usize,
+    /// Warm-up frames of a paced full-redraw block, at its cadence.
+    /// Default 120.
+    pub paced_warmup: usize,
+    /// One frame slot in every `probe_every` of a paced block is a probe
+    /// slot. Default 30.
+    pub probe_every: u32,
+    /// The GPU probe's work factor: 1, 2 or 4. Default 1.
+    pub probe_factor: u32,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            width: 1280,
+            height: 800,
+            tile: 16,
+            period_ns: 8_333_333,
+            b2b_samples: 31,
+            paced_frames: 241,
+            paced_warmup: 120,
+            probe_every: 30,
+            probe_factor: 1,
+        }
+    }
+}
+
+/// The stage set's paced blocks' period, as `stage_timing.rs`: 16.7 ms.
+pub const STAGE_PACED_PERIOD_NS: u64 = 16_667_000;
+/// The stage set's paced blocks' warm-up frames, as `stage_timing.rs`.
+pub const STAGE_PACED_WARMUP: usize = 30;
+
+/// One timed sample of a block (a frame, or one run of a stage's
+/// command buffers) as observed: its rows' values and the per-sample
+/// items, each read outside the timed region.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrameObs {
+    /// The sample's index within the block, from 0.
+    pub sample: u32,
+    /// The rows' values, microseconds, in the block's row order.
+    pub rows: Vec<(String, f64)>,
+    /// Wall start, Mach ticks.
+    pub wall_start: u64,
+    /// Wall end, Mach ticks.
+    pub wall_end: u64,
+    /// The measuring thread's CPU time over the sample, nanoseconds.
+    pub thread_cpu_ns: Option<u64>,
+    /// The CPU at the start.
+    pub cpu_start: Option<u32>,
+    /// The CPU at the end.
+    pub cpu_end: Option<u32>,
+    /// The process's CPU time before the sample (paced blocks only).
+    pub process_start: Option<ProcessCpuTime>,
+    /// The process's CPU time after the sample (paced blocks only).
+    pub process_end: Option<ProcessCpuTime>,
+    /// The render's command buffer's `GPUStartTime` and `GPUEndTime`,
+    /// host seconds; `None` for a sample with no recorded render.
+    pub gpu: Option<(f64, f64)>,
+}
+
+/// When a calibration probe ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeWhen {
+    /// Before the block's warm-up.
+    Before,
+    /// After its last timed sample.
+    After,
+    /// In a probe slot of a paced block.
+    Cadence,
+}
+
+impl ProbeWhen {
+    /// `before`, `after` or `cadence`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProbeWhen::Before => "before",
+            ProbeWhen::After => "after",
+            ProbeWhen::Cadence => "cadence",
+        }
+    }
+}
+
+/// One calibration probe: the fixed CPU loop timed by thread CPU time,
+/// then the GPU kernel timed by its command buffer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeObs {
+    /// When it ran.
+    pub when: ProbeWhen,
+    /// Its index among the block's probes of the same `when`, from 0.
+    pub index: u32,
+    /// The fixed loop's thread CPU time, nanoseconds.
+    pub cpu_loop_ns: Option<u64>,
+    /// The kernel's command buffer's `GPUStartTime` and `GPUEndTime`,
+    /// host seconds.
+    pub gpu: Option<(f64, f64)>,
+    /// Wall start of the whole probe (loop and kernel), Mach ticks.
+    pub wall_start: u64,
+    /// Wall end of the whole probe, Mach ticks.
+    pub wall_end: u64,
+}
+
+/// What one block yielded.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockResult {
+    /// The block's name, as `samples.tsv`'s `block`.
+    pub name: String,
+    /// Its timed samples.
+    pub frames: Vec<FrameObs>,
+    /// Its calibration probes.
+    pub probes: Vec<ProbeObs>,
+    /// Block-level items for `runs.tsv` (the profile read back, missed
+    /// frames, the P-core share over the block, the pixel check), each
+    /// written as the column `{block}::{name}`.
+    pub items: Vec<(String, String)>,
+}
+
+/// The `samples.tsv` rows of `frames`, one per frame and row, in frame
+/// order: `value_us` the row's value; the core types from `core_map`;
+/// `process_cpu_ns` and `process_p_cpu_ns` the differences of the
+/// process's CPU times when both are present; GPU start and end when the
+/// frame has them. A pure function.
+///
+/// ```
+/// use spinext_timing::workloads::{frame_records, FrameObs};
+/// let f = FrameObs { rows: vec![("wall".into(), 5.0)], wall_start: 1, wall_end: 2, ..FrameObs::default() };
+/// let r = frame_records(3, "b", &[f], None);
+/// assert_eq!((r[0].run, r[0].row.as_str(), r[0].value_us), (3, "wall", Some(5.0)));
+/// ```
+pub fn frame_records(
+    run: u32,
+    block: &str,
+    frames: &[FrameObs],
+    core_map: Option<&CoreMap>,
+) -> Vec<SampleRecord> {
+    let core = |cpu: Option<u32>| -> Option<CoreType> { core_map?.core_type(cpu?) };
+    let mut out = Vec::new();
+    for f in frames {
+        let (pcpu, pp) = match (&f.process_start, &f.process_end) {
+            (Some(a), Some(b)) => (
+                b.total_ns().checked_sub(a.total_ns()),
+                b.p_ns().checked_sub(a.p_ns()),
+            ),
+            _ => (None, None),
+        };
+        for (row, value) in &f.rows {
+            out.push(SampleRecord {
+                run,
+                block: block.to_string(),
+                row: row.clone(),
+                sample: f.sample,
+                value_us: Some(*value),
+                wall_start: Some(f.wall_start),
+                wall_end: Some(f.wall_end),
+                thread_cpu_ns: f.thread_cpu_ns,
+                cpu_start: f.cpu_start,
+                cpu_end: f.cpu_end,
+                core_start: core(f.cpu_start),
+                core_end: core(f.cpu_end),
+                process_cpu_ns: pcpu,
+                process_p_cpu_ns: pp,
+                gpu_start_s: f.gpu.map(|g| g.0),
+                gpu_end_s: f.gpu.map(|g| g.1),
+                ..SampleRecord::default()
+            });
+        }
+    }
+    out
+}
+
+/// The `samples.tsv` rows of `probes`: for each probe, rows
+/// `probe_{when}_cpu_loop_us` (the loop's thread CPU time),
+/// `probe_{when}_gpu_us` (the kernel's command-buffer time, with its GPU
+/// start and end) and `probe_{when}_wall_us` (the whole probe's wall
+/// time, its ticks converted with `tb`), `when` being `before`, `after`
+/// or `cadence`, the sample index the probe's index. A missing
+/// measurement gives no row. A pure function.
+///
+/// ```
+/// use spinext_timing::profile::Timebase;
+/// use spinext_timing::workloads::{probe_records, ProbeObs, ProbeWhen};
+/// let p = ProbeObs { when: ProbeWhen::After, index: 0, cpu_loop_ns: Some(30_000),
+///     gpu: Some((1.0, 1.0002)), wall_start: 0, wall_end: 24_000 };
+/// let r = probe_records(1, "b", &[p], Timebase { numer: 125, denom: 3 });
+/// let rows: Vec<&str> = r.iter().map(|r| r.row.as_str()).collect();
+/// assert_eq!(rows, ["probe_after_cpu_loop_us", "probe_after_gpu_us", "probe_after_wall_us"]);
+/// assert_eq!(r[0].value_us, Some(30.0));
+/// ```
+pub fn probe_records(
+    run: u32,
+    block: &str,
+    probes: &[ProbeObs],
+    tb: Timebase,
+) -> Vec<SampleRecord> {
+    let mut out = Vec::new();
+    for p in probes {
+        let w = p.when.name();
+        let base = SampleRecord {
+            run,
+            block: block.to_string(),
+            sample: p.index,
+            wall_start: Some(p.wall_start),
+            wall_end: Some(p.wall_end),
+            ..SampleRecord::default()
+        };
+        if let Some(ns) = p.cpu_loop_ns {
+            out.push(SampleRecord {
+                row: format!("probe_{w}_cpu_loop_us"),
+                value_us: Some(ns as f64 / 1e3),
+                thread_cpu_ns: Some(ns),
+                ..base.clone()
+            });
+        }
+        if let Some((s, e)) = p.gpu {
+            out.push(SampleRecord {
+                row: format!("probe_{w}_gpu_us"),
+                value_us: Some((e - s) * 1e6),
+                gpu_start_s: Some(s),
+                gpu_end_s: Some(e),
+                ..base.clone()
+            });
+        }
+        out.push(SampleRecord {
+            row: format!("probe_{w}_wall_us"),
+            value_us: Some(tb.ticks_to_ns(p.wall_end.saturating_sub(p.wall_start)) as f64 / 1e3),
+            ..base
+        });
+    }
+    out
+}
+
+/// Mach ticks as host seconds (the clock of `GPUStartTime`).
+pub fn ticks_to_seconds(tb: Timebase, ticks: u64) -> f64 {
+    tb.ticks_to_ns(ticks) as f64 / 1e9
+}
+
+/// Whether a row's GPU start and end lie within its wall span: `None`
+/// when it lacks either; else `wall_start <= gpu_start <= gpu_end <=
+/// wall_end`, the wall times converted from ticks with `tb`. A pure
+/// function.
+///
+/// ```
+/// use spinext_timing::profile::Timebase;
+/// use spinext_timing::tsv::SampleRecord;
+/// use spinext_timing::workloads::gpu_within_wall;
+/// let tb = Timebase { numer: 1, denom: 1 };
+/// let r = SampleRecord { wall_start: Some(1_000_000_000), wall_end: Some(2_000_000_000),
+///     gpu_start_s: Some(1.2), gpu_end_s: Some(1.9), ..SampleRecord::default() };
+/// assert_eq!(gpu_within_wall(&r, tb), Some(true));
+/// ```
+pub fn gpu_within_wall(r: &SampleRecord, tb: Timebase) -> Option<bool> {
+    let (ws, we) = (r.wall_start?, r.wall_end?);
+    let (gs, ge) = (r.gpu_start_s?, r.gpu_end_s?);
+    let (ws, we) = (ticks_to_seconds(tb, ws), ticks_to_seconds(tb, we));
+    Some(ws <= gs && gs <= ge && ge <= we)
+}
+
+/// The `summary.tsv` rows of `samples` (any number of runs): one per
+/// (block, row) in the order first seen, with the median, quartiles and
+/// pooled median of the run medians and samples (`stats`), the share of
+/// runs whose median is slow by `slow.row`, and, for rows whose samples
+/// carry the process's CPU times (paced blocks), the share of samples
+/// whose `core_start` is E among those with one, and the P-core share of
+/// the process's CPU time over the samples. A row with `runs` 1 is one
+/// run's value. A pure function.
+///
+/// ```
+/// use spinext_timing::stats::SlowThresholds;
+/// use spinext_timing::tsv::SampleRecord;
+/// use spinext_timing::workloads::summarize;
+/// let s = |run, v| SampleRecord { run, block: "b".into(), row: "r".into(),
+///     value_us: Some(v), ..SampleRecord::default() };
+/// let rows = summarize(&[s(1, 1.0), s(1, 3.0), s(2, 10.0)], &SlowThresholds::default());
+/// assert_eq!((rows[0].runs, rows[0].median_us), (2, 10.0));
+/// ```
+pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<SummaryRecord> {
+    let mut order: Vec<(String, String)> = Vec::new();
+    let mut by_row: BTreeMap<(String, String), Vec<&SampleRecord>> = BTreeMap::new();
+    for s in samples {
+        let key = (s.block.clone(), s.row.clone());
+        let v = by_row.entry(key.clone()).or_default();
+        if v.is_empty() {
+            order.push(key);
+        }
+        v.push(s);
+    }
+    let mut out = Vec::new();
+    for key in order {
+        let rows = &by_row[&key];
+        let mut per_run: BTreeMap<u32, Vec<f64>> = BTreeMap::new();
+        for s in rows {
+            if let Some(v) = s.value_us {
+                per_run.entry(s.run).or_default().push(v);
+            }
+        }
+        let runs: Vec<Vec<f64>> = per_run.into_values().collect();
+        let medians = run_medians(&runs);
+        let Some(q) = quartiles(&medians) else {
+            continue;
+        };
+        let paced = rows.iter().any(|s| s.process_cpu_ns.is_some());
+        let (e_start_share, p_cpu_share) = if paced {
+            let with_core: Vec<_> = rows.iter().filter_map(|s| s.core_start).collect();
+            let e = (!with_core.is_empty()).then(|| {
+                with_core.iter().filter(|&&c| c == CoreType::E).count() as f64
+                    / with_core.len() as f64
+            });
+            let total: u64 = rows.iter().filter_map(|s| s.process_cpu_ns).sum();
+            let p: u64 = rows.iter().filter_map(|s| s.process_p_cpu_ns).sum();
+            (e, (total > 0).then(|| p as f64 / total as f64))
+        } else {
+            (None, None)
+        };
+        out.push(SummaryRecord {
+            block: key.0.clone(),
+            row: key.1.clone(),
+            runs: medians.len() as u32,
+            median_us: q.median,
+            q1_us: q.q1,
+            q3_us: q.q3,
+            pooled_median_us: pooled_median(&runs).unwrap_or(q.median),
+            slow_share: slow_share(&medians, slow.row),
+            e_start_share,
+            p_cpu_share,
+        });
+    }
+    out
+}

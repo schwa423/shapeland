@@ -274,13 +274,16 @@ pub struct RunState {
     pub power_source: Item<String>,
     /// `pmset -g batt`'s internal battery status.
     pub battery: Item<String>,
-    /// `lsappinfo front` and `lsappinfo info -only name -only pid`.
+    /// `lsappinfo front` and `lsappinfo info -only name -only pid`. Its
+    /// name is written only by [`RunState::names`]; [`RunState::items`]
+    /// says whether it is the harness.
     pub frontmost: Item<Frontmost>,
     /// The main display's mode's refresh rate
     /// (`CGDisplayModeGetRefreshRate`), Hz.
     pub display_refresh_hz: Item<f64>,
     /// `ioreg -r -c AGXAccelerator -l`: the GPU's user clients, as
-    /// [`parse_ioreg_gpu_clients`].
+    /// [`parse_ioreg_gpu_clients`]. The list is written only by
+    /// [`RunState::names`]; [`RunState::items`] gives its length.
     pub gpu_clients: Item<Vec<String>>,
     /// The same node's "Device Utilization %", sampled as [`ReadOptions`]
     /// says, before the run.
@@ -348,9 +351,42 @@ impl RunState {
         platform::read(options)
     }
 
-    /// Every item as a `(name, value)` pair, in a fixed order; an
+    /// Every item as a `(name, value)` pair, in this order; an
     /// unavailable item's value is `unavailable: reason`. These are the
-    /// `runs.tsv` items.
+    /// `runs.tsv` items, and they name no process but the harness (D-41):
+    /// the frontmost application and the GPU's clients appear only as
+    /// `frontmost_is_harness` and `gpu_client_count`, their names in
+    /// [`Self::names`].
+    ///
+    /// | Name | Value |
+    /// |---|---|
+    /// | `load_average` | the 1, 5 and 15 minute averages, two decimals, separated by spaces: `1.52 1.70 1.81` |
+    /// | `thermal_state` | `nominal`, `fair`, `serious`, `critical`, or the state's number |
+    /// | `thermal_warnings` | as [`parse_pmset_therm`]: `pmset -g therm`'s nonempty lines joined with `"; "` |
+    /// | `low_power_mode` | `true` or `false` |
+    /// | `power_mode` | the number and its name: `2 (high)`, as [`power_mode_name`] |
+    /// | `power_source` | `pmset -g batt`'s source: `AC Power`, `Battery Power` |
+    /// | `battery` | the internal battery's status, as [`parse_pmset_batt`] |
+    /// | `frontmost_is_harness` | `true` when the frontmost application's pid is this process's, else `false` |
+    /// | `display_refresh_hz` | the main display mode's rate, as Rust prints an `f64`: `120` |
+    /// | `gpu_client_count` | the number of distinct GPU user clients (`IOUserClientCreator` values), a decimal integer |
+    /// | `gpu_utilization_pct` | the samples of "Device Utilization %", integers separated by spaces |
+    /// | `gpu_clock` | always `unavailable: ...` (a private interface or root) |
+    /// | `game_mode` | the first line of `gamepolicyctl game-mode status`: `Game mode is off.` |
+    /// | `thread_qos` | the reading thread's class: `user-interactive`, ..., as [`QosClass`] prints |
+    /// | `thread_time_constraint` | `period P computation C constraint K preemptible B`, or `default (...)` of the same form |
+    /// | `thread_timeshare` | `true` or `false`, with ` (default)` when the value is the default |
+    /// | `activity_assertions` | this process's `pmset -g assertions` lines joined with `"; "`, or `none` |
+    /// | `commit` | the commit's 40 hexadecimal digits |
+    /// | `commit_source` | `build-rev.sh` or `source tree at run time` |
+    /// | `dirty` | `true` or `false` |
+    /// | `binary_sha256` | 64 hexadecimal digits |
+    /// | `build_profile` | `release` or `debug` |
+    /// | `mtl_variables` | the `MTL_*` variable names joined with `"; "`, or `none` |
+    /// | `model` | `sysctl hw.model`: `MacBookPro18,2` |
+    /// | `macos_version` | `26.6.2 (25G83)` |
+    /// | `core_map` | `cpu:type` pairs separated by spaces: `0:E 1:E 2:P` |
+    /// | `uptime_s` | whole seconds since boot |
     pub fn items(&self) -> Vec<(String, String)> {
         let policy = |p: &PolicyReadback<TimeConstraint>| {
             if p.is_default {
@@ -397,14 +433,19 @@ impl RunState {
             ),
             ("battery", format_item(&self.battery, String::clone)),
             (
-                "frontmost",
-                format_item(&self.frontmost, Frontmost::to_string),
+                "frontmost_is_harness",
+                format_item(&self.frontmost, |f| {
+                    (f.pid == std::process::id()).to_string()
+                }),
             ),
             (
                 "display_refresh_hz",
                 format_item(&self.display_refresh_hz, f64::to_string),
             ),
-            ("gpu_clients", format_item(&self.gpu_clients, list)),
+            (
+                "gpu_client_count",
+                format_item(&self.gpu_clients, |v| v.len().to_string()),
+            ),
             (
                 "gpu_utilization_pct",
                 format_item(&self.gpu_utilization, |v| {
@@ -459,6 +500,33 @@ impl RunState {
             ),
         ];
         v.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+}
+
+impl RunState {
+    /// The items that name processes (D-41), for the local file
+    /// `names.local.tsv` only, never `runs.tsv`: `frontmost` (the
+    /// application's name and pid, as [`Frontmost`] prints it) and
+    /// `gpu_clients` (the `IOUserClientCreator` values, `pid N, name`,
+    /// joined with `"; "`, or `none`). An unavailable item's value is
+    /// `unavailable: reason`.
+    pub fn names(&self) -> Vec<(String, String)> {
+        vec![
+            (
+                "frontmost".to_string(),
+                format_item(&self.frontmost, Frontmost::to_string),
+            ),
+            (
+                "gpu_clients".to_string(),
+                format_item(&self.gpu_clients, |v| {
+                    if v.is_empty() {
+                        "none".to_string()
+                    } else {
+                        v.join("; ")
+                    }
+                }),
+            ),
+        ]
     }
 }
 

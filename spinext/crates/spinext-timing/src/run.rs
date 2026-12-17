@@ -1,0 +1,516 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `spinext-timing run`: one invocation is one run (design/009,
+//! "Measurement method"). It appends its row to `DIR/runs.tsv`, its
+//! samples to `DIR/samples.tsv` and the names of other processes to
+//! `DIR/names.local.tsv` (D-41; git ignores `*.local.tsv`), and rewrites
+//! `DIR/summary.tsv` from every run in `DIR`.
+//!
+//! ```text
+//! spinext-timing run --out DIR [--profile v1|v2] [--blocks LIST]
+//!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
+//!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
+//! ```
+//!
+//! - `--profile`: the thread profile, `v1` (default) or `v2`
+//!   ([`Profile`]).
+//! - `--blocks`: a comma-separated list of `stages` (the stage set's
+//!   units), `paced` (the paced full redraws) or unit names (`flush`,
+//!   `render:glyph`, `render:glyph-rounded`, `stage-paced`, `paced:glyph`,
+//!   `paced:line`, `paced:paragraph`); default `stages,paced`. The units
+//!   run in that order rotated left by the number of runs already in
+//!   `runs.tsv`.
+//! - `--size` (default `1280x800`) and `--tile` (default 16): every
+//!   workload's surface and tile size.
+//! - `--period-ms`: the paced full redraw's period, rounded to the period
+//!   of the nearest whole rate in Hz: 8.33 (default) gives 120 Hz, 16.7
+//!   gives 60 Hz.
+//! - `--samples` (default 31): timed samples of a b2b block and of the
+//!   stage set's 16.7 ms blocks; `--paced-frames` (default 241) and
+//!   `--warmup` (default 120): the paced full redraw's timed and warm-up
+//!   frames. Each from 1 to [`MAX_SAMPLES`].
+//! - `--probe-factor`: the GPU probe's work factor (default 1).
+
+use std::path::{Path, PathBuf};
+
+use crate::state::RunState;
+use crate::stats::{EstablishedRule, SlowThresholds};
+use crate::tsv::{
+    self, RunRecord, RunsFile, SampleRecord, SamplesFile, SummaryFile, field, read_table,
+    write_table,
+};
+use crate::workloads::{self, BlockResult, PACED_UNITS, Params, Profile, STAGE_UNITS, Unit};
+
+/// The most samples or frames a block may be given: every block's
+/// number of frames is fixed and bounded.
+pub const MAX_SAMPLES: usize = 10_000;
+
+/// The arguments of one run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunArgs {
+    /// The output directory.
+    pub out: PathBuf,
+    /// The thread profile.
+    pub profile: Profile,
+    /// The units selected, in their unrotated order.
+    pub units: Vec<Unit>,
+    /// The workloads' parameters.
+    pub params: Params,
+}
+
+fn unit_by_name(name: &str) -> Option<Unit> {
+    STAGE_UNITS
+        .iter()
+        .chain(&PACED_UNITS)
+        .copied()
+        .find(|u| u.name() == name)
+}
+
+fn count(v: &str, flag: &str) -> Result<usize, String> {
+    let n: usize = v
+        .parse()
+        .map_err(|_| format!("{flag}: not a count: {v:?}"))?;
+    if n == 0 || n > MAX_SAMPLES {
+        return Err(format!("{flag}: {n} is not within 1 to {MAX_SAMPLES}"));
+    }
+    Ok(n)
+}
+
+/// The period of the whole rate in Hz nearest `1000 / ms`, nanoseconds,
+/// rounded to the nearest nanosecond; `None` outside 1 to 1000 Hz.
+///
+/// ```
+/// use spinext_timing::run::period_ns_of_ms;
+/// assert_eq!(period_ns_of_ms(8.33), Some(8_333_333));
+/// assert_eq!(period_ns_of_ms(16.7), Some(16_666_667));
+/// ```
+pub fn period_ns_of_ms(ms: f64) -> Option<u64> {
+    let hz = (1000.0 / ms).round();
+    if !(1.0..=1000.0).contains(&hz) {
+        return None;
+    }
+    Some((1e9 / hz).round() as u64)
+}
+
+/// Parses `run`'s arguments (those after `run`), as the module says.
+///
+/// ```
+/// use spinext_timing::run::parse_run_args;
+/// let a = parse_run_args(&["--out".into(), "d".into(), "--blocks".into(), "paced:line".into()]).unwrap();
+/// assert_eq!(a.units.len(), 1);
+/// assert_eq!(a.params.paced_frames, 241);
+/// ```
+pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+    let mut out = None;
+    let mut profile = Profile::V1;
+    let mut units: Vec<Unit> = STAGE_UNITS.iter().chain(&PACED_UNITS).copied().collect();
+    let mut p = Params::default();
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || {
+            it.next()
+                .map(String::as_str)
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match flag.as_str() {
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--profile" => {
+                let v = value()?;
+                profile = Profile::parse(v).ok_or_else(|| format!("--profile: {v:?}"))?;
+            }
+            "--blocks" => {
+                units.clear();
+                for name in value()?.split(',') {
+                    match name {
+                        "stages" => units.extend(STAGE_UNITS),
+                        "paced" => units.extend(PACED_UNITS),
+                        n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
+                    }
+                }
+            }
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .ok_or_else(|| format!("--size: {v:?} is not WxH"))?;
+                if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
+                    return Err(format!("--size: {v} out of range"));
+                }
+                (p.width, p.height) = (w, h);
+            }
+            "--tile" => {
+                p.tile = match value()? {
+                    "4" => 4,
+                    "8" => 8,
+                    "16" => 16,
+                    v => return Err(format!("--tile: {v:?} (4, 8 or 16)")),
+                }
+            }
+            "--period-ms" => {
+                let v = value()?;
+                p.period_ns = v
+                    .parse()
+                    .ok()
+                    .and_then(period_ns_of_ms)
+                    .ok_or_else(|| format!("--period-ms: {v:?}"))?;
+            }
+            "--samples" => p.b2b_samples = count(value()?, flag)?,
+            "--paced-frames" => p.paced_frames = count(value()?, flag)?,
+            "--warmup" => p.paced_warmup = count(value()?, flag)?,
+            "--probe-factor" => {
+                p.probe_factor = match value()? {
+                    "1" => 1,
+                    "2" => 2,
+                    "4" => 4,
+                    v => return Err(format!("--probe-factor: {v:?} (1, 2 or 4)")),
+                }
+            }
+            f => return Err(format!("unknown argument {f:?}")),
+        }
+    }
+    Ok(RunArgs {
+        out: out.ok_or("--out DIR is required")?,
+        profile,
+        units,
+        params: p,
+    })
+}
+
+/// The `runs.tsv` items of a block's items: `{block}::{name}`.
+pub fn block_items(b: &BlockResult) -> Vec<(String, String)> {
+    b.items
+        .iter()
+        .map(|(k, v)| (format!("{}::{k}", b.name), v.clone()))
+        .collect()
+}
+
+/// The per-run items read again at the run's end, written as
+/// `end_{name}`.
+pub const END_ITEMS: [&str; 9] = [
+    "load_average",
+    "thermal_state",
+    "thermal_warnings",
+    "low_power_mode",
+    "power_mode",
+    "power_source",
+    "frontmost_is_harness",
+    "gpu_client_count",
+    "gpu_utilization_pct",
+];
+
+/// The run's flags from its start state: `command-line`, then
+/// `dirty-tree` when the tree had uncommitted changes, `not-ac-power`
+/// when the power source is not `AC Power`, `power-mode-not-high` when
+/// `power_mode` is not 2 (high), each separated by a space.
+pub fn run_flags(items: &[(String, String)]) -> String {
+    let get = |k: &str| items.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let mut f = vec!["command-line"];
+    if get("dirty") == Some("true") {
+        f.push("dirty-tree");
+    }
+    if get("power_source") != Some("AC Power") {
+        f.push("not-ac-power");
+    }
+    if !get("power_mode").is_some_and(|m| m.starts_with("2 ")) {
+        f.push("power-mode-not-high");
+    }
+    f.join(" ")
+}
+
+/// The `names.local.tsv` rows of a state read at `when` (`start` or
+/// `end`): `run`, `when`, `item`, `value`, from [`RunState::names`].
+pub fn name_rows(run: u32, when: &str, state: &RunState) -> Vec<Vec<String>> {
+    state
+        .names()
+        .into_iter()
+        .map(|(k, v)| vec![field(run), field(when), field(k), field(v)])
+        .collect()
+}
+
+/// The columns of `names.local.tsv`.
+pub const NAME_COLUMNS: [&str; 4] = ["run", "when", "item", "value"];
+
+fn read_file<T>(
+    path: &Path,
+    read: impl FnOnce(std::io::BufReader<std::fs::File>) -> Result<T, tsv::TsvError>,
+) -> Result<Option<T>, String> {
+    match std::fs::File::open(path) {
+        Ok(f) => read(std::io::BufReader::new(f))
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn write_file(
+    path: &Path,
+    write: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    write(&mut bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The summary of `samples` (every run in the directory): the rows of
+/// [`workloads::summarize`] and a header with the method's parameters
+/// and the number of runs.
+pub fn summary_file(samples: &[SampleRecord], runs: usize) -> SummaryFile {
+    let slow = SlowThresholds::default();
+    let mut header = vec![
+        (
+            String::new(),
+            "spinext-timing run: per block row, over the runs in this directory (design/009)"
+                .into(),
+        ),
+        ("runs".into(), runs.to_string()),
+        (
+            "single_run".into(),
+            "a row with runs = 1 is one run's value, not a reported figure".into(),
+        ),
+        (
+            "units".into(),
+            "microseconds; rows named *_share are fractions".into(),
+        ),
+    ];
+    header.extend(tsv::method_params(&slow, &EstablishedRule::default()));
+    SummaryFile {
+        header,
+        rows: workloads::summarize(samples, &slow),
+    }
+}
+
+/// What [`execute`] reports.
+pub struct Report {
+    /// The run's number in the directory.
+    pub run: u32,
+    /// The blocks run.
+    pub blocks: usize,
+    /// Rows written to `samples.tsv`.
+    pub samples: usize,
+    /// Lines for the terminal: per paced block, its missed frames and
+    /// probe slots. No process name but the harness's.
+    pub lines: Vec<String>,
+}
+
+/// Writes one finished run's files into `out`: appends `record` to
+/// `runs.tsv`, `samples` to `samples.tsv` and `names` (rows of
+/// [`NAME_COLUMNS`]) to `names.local.tsv`, each made with a header if
+/// new, and rewrites `summary.tsv` from every sample in `samples.tsv`.
+/// `timebase` (`numer/denom`) goes into a new `samples.tsv`'s header.
+pub fn write_run(
+    out: &Path,
+    record: RunRecord,
+    samples: Vec<SampleRecord>,
+    names: Vec<Vec<String>>,
+    timebase: String,
+) -> Result<(), String> {
+    let runs_path = out.join("runs.tsv");
+    let mut runs = read_file(&runs_path, RunsFile::read)?.unwrap_or_else(|| RunsFile {
+        header: vec![(
+            String::new(),
+            "spinext-timing run: one row per run (design/009); items as RunState::items \
+                 documents, `end_` items read again at the run's end, `{block}::{item}` items per \
+                 block; no process name but the harness's (D-41)"
+                .into(),
+        )],
+        runs: Vec::new(),
+    });
+    runs.runs.push(record);
+    write_file(&runs_path, |w| runs.write(w))?;
+
+    let samples_path = out.join("samples.tsv");
+    let mut file = read_file(&samples_path, SamplesFile::read)?.unwrap_or_else(|| SamplesFile {
+        header: vec![
+            (
+                String::new(),
+                "spinext-timing run: one row per sample (design/009); value_us microseconds; \
+                 wall_start and wall_end Mach ticks; gpu_start_s and gpu_end_s host seconds; \
+                 probe_* rows are calibration probes, not samples"
+                    .into(),
+            ),
+            ("timebase".into(), timebase),
+        ],
+        samples: Vec::new(),
+    });
+    file.samples.extend(samples);
+    write_file(&samples_path, |w| file.write(w))?;
+
+    let names_path = out.join("names.local.tsv");
+    let mut table = read_file(&names_path, read_table)?.unwrap_or_default();
+    if table.columns.is_empty() {
+        table.header = vec![(
+            String::new(),
+            "process names per run (D-41): local to this machine, never committed".into(),
+        )];
+    }
+    table.rows.extend(names);
+    write_file(&names_path, |w| {
+        write_table(w, &table.header, &NAME_COLUMNS, &table.rows)
+    })?;
+
+    let summary = summary_file(&file.samples, runs.runs.len());
+    write_file(&out.join("summary.tsv"), |w| summary.write(w))
+}
+
+/// Runs one run as `args` says and writes its files. Stops at the first
+/// error (a frame whose pixels differ from `cpu`'s names its block),
+/// writing nothing.
+#[cfg(target_os = "macos")]
+pub fn execute(args: &RunArgs) -> Result<Report, String> {
+    use crate::profile::{self, ACTIVITY_USER_INTERACTIVE, Activity};
+    use crate::state::ReadOptions;
+
+    std::fs::create_dir_all(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
+    let earlier = read_file(&args.out.join("runs.tsv"), RunsFile::read)?;
+    let earlier_runs = earlier.as_ref().map_or(0, |f| f.runs.len());
+    let run = earlier
+        .as_ref()
+        .and_then(|f| f.runs.iter().map(|r| r.run).max())
+        .unwrap_or(0)
+        + 1;
+    let units = workloads::rotated(&args.units, earlier_runs);
+
+    // The state before any GPU work of the harness's.
+    let start = RunState::read(&ReadOptions::default());
+    let display_period_ns = start
+        .display_refresh_hz
+        .as_ref()
+        .ok()
+        .filter(|hz| **hz > 0.0)
+        .map_or(8_333_333, |hz| (1e9 / hz).round() as u64);
+    let core_map = start.core_map.clone().ok();
+    let tb = profile::timebase().map_err(|e| e.to_string())?;
+
+    let reason = format!("spinext-timing run {}", std::process::id());
+    let activity = match args.profile {
+        Profile::V2 => Some(Activity::begin(ACTIVITY_USER_INTERACTIVE, &reason)),
+        Profile::V1 => None,
+    };
+    let (params, profile, list) = (args.params, args.profile, units.clone());
+    let joined = std::thread::Builder::new()
+        .name("spinext-timing-measure".into())
+        .spawn(move || workloads::run_units(&list, &params, profile, display_period_ns))
+        .map_err(|e| format!("the measuring thread: {e}"))?
+        .join();
+    let mut run_items: Vec<(String, String)> = Vec::new();
+    if let Some(a) = activity {
+        let found = profile::activity_assertions();
+        run_items.push((
+            "activity".into(),
+            match (&a, &found) {
+                (Ok(a), Ok(v)) => format!(
+                    "options 0x{:x}; {} assertion(s) named for it",
+                    a.options(),
+                    v.iter().filter(|l| l.contains(&reason)).count()
+                ),
+                (Err(e), _) | (_, Err(e)) => e.to_string(),
+            },
+        ));
+        if let Ok(a) = a {
+            a.end();
+        }
+    }
+    let output = match joined {
+        Ok(r) => r?,
+        Err(_) => return Err("the measuring thread panicked".into()),
+    };
+    let end = RunState::read(&ReadOptions {
+        gpu_samples: 1,
+        gpu_interval: std::time::Duration::ZERO,
+    });
+
+    // runs.tsv.
+    let start_items = start.items();
+    let flags = run_flags(&start_items);
+    let mut items: Vec<(String, String)> = start_items;
+    let end_items = end.items();
+    items.extend(
+        end_items
+            .into_iter()
+            .filter(|(k, _)| END_ITEMS.contains(&k.as_str()))
+            .map(|(k, v)| (format!("end_{k}"), v)),
+    );
+    let p = &args.params;
+    items.push(("profile".into(), args.profile.name().into()));
+    items.push((
+        "units".into(),
+        units.iter().map(|u| u.name()).collect::<Vec<_>>().join(" "),
+    ));
+    items.push((
+        "params".into(),
+        format!(
+            "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
+             probe_factor {}",
+            p.width,
+            p.height,
+            p.tile,
+            p.period_ns,
+            p.b2b_samples,
+            p.paced_frames,
+            p.paced_warmup,
+            p.probe_every,
+            p.probe_factor
+        ),
+    ));
+    items.push(("display_period_ns".into(), display_period_ns.to_string()));
+    items.extend(run_items);
+    items.extend(output.items);
+    let mut samples = Vec::new();
+    let mut lines = Vec::new();
+    for b in &output.blocks {
+        items.extend(block_items(b));
+        samples.extend(workloads::frame_records(
+            run,
+            &b.name,
+            &b.frames,
+            core_map.as_ref(),
+        ));
+        samples.extend(workloads::probe_records(run, &b.name, &b.probes, tb));
+        if let Some((_, m)) = b.items.iter().find(|(k, _)| k == "missed_frames") {
+            let slots = b
+                .items
+                .iter()
+                .find(|(k, _)| k == "probe_slots")
+                .map_or("-", |(_, v)| v.as_str());
+            lines.push(format!(
+                "{}: missed frames {m}, probe slots {slots}",
+                b.name
+            ));
+        }
+    }
+    let build = start
+        .build
+        .as_ref()
+        .map_or_else(|_| "unknown".to_string(), |b| b.commit.clone());
+    let record = RunRecord {
+        run,
+        build,
+        flags,
+        items: items.into_iter().collect(),
+    };
+    let mut names = name_rows(run, "start", &start);
+    names.extend(name_rows(run, "end", &end));
+    let n = samples.len();
+    write_run(
+        &args.out,
+        record,
+        samples,
+        names,
+        format!("{}/{}", tb.numer, tb.denom),
+    )?;
+    Ok(Report {
+        run,
+        blocks: output.blocks.len(),
+        samples: n,
+        lines,
+    })
+}
+
+/// Off macOS a run cannot be made: the workloads need Metal.
+#[cfg(not(target_os = "macos"))]
+pub fn execute(_args: &RunArgs) -> Result<Report, String> {
+    Err("spinext-timing run needs macOS and a Metal device".into())
+}

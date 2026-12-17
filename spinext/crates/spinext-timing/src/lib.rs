@@ -15,6 +15,10 @@
 //!   profile"): quality of service, the time-constraint policy, a
 //!   workgroup interval, the process activity; the calling thread's CPU,
 //!   the CPU to core-type map, the process's P-core CPU time.
+//! - [`workloads`]: the workloads and the pure functions that turn what
+//!   they observed into TSV rows; on macOS, `metal`'s stage set and paced
+//!   full redraw, the calibration probes and the command-line host.
+//! - [`run`]: the `run` subcommand: its arguments, one run, its files.
 //!
 //! [`state`] and [`profile`] read the machine on macOS; on other hosts
 //! every item they read is [`Unavailable`], so the crate builds and its
@@ -23,9 +27,11 @@
 use std::fmt;
 
 pub mod profile;
+pub mod run;
 pub mod state;
 pub mod stats;
 pub mod tsv;
+pub mod workloads;
 
 /// Why an item could not be read or a part of the profile could not be
 /// applied.

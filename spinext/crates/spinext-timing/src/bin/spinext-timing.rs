@@ -3,14 +3,36 @@
 
 //! `spinext-timing`, Spinext's timing harness (design/009).
 //!
-//! - `spinext-timing state`: prints the per-run machine state and the CPU
-//!   to core-type map, beside the kernel's P and E CPU counts.
+//! - `spinext-timing state`: prints the per-run machine state, one line
+//!   `name: value` per item of `RunState::items` (which name no process
+//!   but the harness), then `perflevel_counts (hw.perflevel0.logicalcpu
+//!   P, hw.perflevel1.logicalcpu E): P E` and `core_map_counts: P p E e;
+//!   equal to perflevel counts: BOOL`. Exits with status 1 if the counts
+//!   differ.
 //! - `spinext-timing profile`: applies the full thread profile (process
 //!   activity, user-interactive QoS, the time-constraint policy for an
 //!   8.33 ms period, a workgroup interval) on a thread that runs a bounded
 //!   amount of work (6 frames of 8.33 ms, under 100 ms in all), reads each
 //!   part back and prints it, then leaves each part and reads that back.
-//!   Exits with status 1 if a part does not read back as set.
+//!   It prints `core_map: ...`, `perflevel_counts (P E): ...` and
+//!   `timebase: numer/denom`; then for each part three lines, `PART: ok`
+//!   (or `PART: DIFFERS`), `  set: ...` and `  read back: ...`, the parts
+//!   being, in order: `process activity`, `default QoS`, `default
+//!   time-constraint policy`, `default extended policy`, `QoS`,
+//!   `time-constraint policy`, `extended policy under time constraint
+//!   (recorded, not set)`, `workgroup create`, `workgroup join`,
+//!   `workgroup interval start and finish`, `workgroup membership while
+//!   joined`, `workgroup leave`, `CPU at each frame's start and end`,
+//!   `time-constraint policy after the frames`, `process P-core CPU time
+//!   over the frames`, `standard policy (time constraint left)`, `process
+//!   activity ended`; last `every part read back as set: BOOL`. Exits with
+//!   status 1 if a part does not read back as set.
+//! - `spinext-timing run --out DIR ...`: one run of the workloads
+//!   (`spinext_timing::run` documents the arguments and files). Prints
+//!   the run's number, its blocks and rows, and each paced block's missed
+//!   frames; exits with status 1, writing nothing, if a frame's pixels
+//!   differ from `cpu`'s (naming the block) or another error stops it,
+//!   and with status 2 on bad arguments.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -37,9 +59,39 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("state") => state(),
         Some("profile") => profile_cmd(),
+        Some("run") => run_cmd(&args[1..]),
         _ => {
-            eprintln!("usage: spinext-timing state | profile");
+            eprintln!("usage: spinext-timing state | profile | run --out DIR [options]");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn run_cmd(args: &[String]) -> ExitCode {
+    let parsed = match spinext_timing::run::parse_run_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("spinext-timing run: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match spinext_timing::run::execute(&parsed) {
+        Ok(r) => {
+            println!(
+                "run {}: {} blocks, {} rows written to {}",
+                r.run,
+                r.blocks,
+                r.samples,
+                parsed.out.display()
+            );
+            for l in r.lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("spinext-timing run: stopped: {e}");
+            ExitCode::FAILURE
         }
     }
 }
