@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -84,7 +84,14 @@ too, and read access to the target buffer and, later, the command queue
   fixed GPU kernel (one dispatch of known work) timed by its command
   buffer. They measure the machine's speed beside the workload: a slow
   probe marks a slow clock, a fast probe beside a slow workload points
-  at the workload.
+  at the workload. Both run before and after every block. In a paced
+  or display-paced block they also run at the cadence itself: one
+  probe frame in every 30, in a frame slot that carries no timed
+  frame, so that the state the paced frames meet (a GPU or core that
+  idled down in the gap) is measured, not the state before the
+  warm-up. Probe frames are not samples; their cost (estimated at 2
+  to 5 ms per block before and after, under 1% of a block) is
+  reported once measured.
 - **Variant:** one way of running the harness, V1 to V3 in the
   experiment.
 - **A/B comparison:** the same blocks run by two builds, alternated.
@@ -313,7 +320,7 @@ Per run (start and end, and every 10 s for those marked so):
 | Display refresh rate | `CGDisplayCopyDisplayMode` and `CGDisplayModeGetRefreshRate` (CoreGraphics, declared by the harness); in the window, the measured display-link period |
 | Other GPU clients | `ioreg -r -c AGXAccelerator -l`: each user client's `IOUserClientCreator` ("pid N, name"). It lists processes holding a GPU connection, not which are submitting work |
 | GPU busy before the run | the same node's `PerformanceStatistics`, "Device Utilization %", sampled for 2 s with the harness idle: other clients' load |
-| GPU clock | not read (private or root); proxy: the GPU calibration probe before every block |
+| GPU clock | not read (private or root); proxy: the GPU calibration probe before and after every block, and at the cadence in paced blocks |
 | Game Mode | `gamepolicyctl game-mode status`, when Xcode is installed |
 | Thread profile | `qos_class_self`, `thread_policy_get` (both policies), workgroup join result, the activity's options |
 | Build | commit, dirty flag, binary hash, build profile, `MTL_*` variables removed (as today) |
@@ -604,12 +611,12 @@ host stays whatever t4 shows (goal 5).
   `plan/open-questions.md`.)
 
 - **OQ-34 — Who sets the renderer's thread profile in production.**
-  Spinext owns no threads by direction (OQ-31's proposal of a pool the
-  enclosing layer provides); the profile the harness applies (D-35) is
-  then the embedder's. Whether Spinext states a required profile, or a
-  workgroup its callers join, is for the flattening and threading
-  design.
-- **OQ-35 — The GPU's performance state.** macOS has no public way to
+  Resolved by D-40: the embedder. Spinext owns no threads and sets no
+  scheduler policy; it documents what it expects of the threads it
+  runs on and takes a per-frame deadline from its caller. The harness
+  plays the embedder.
+- **OQ-35 — The GPU's performance state** (to be considered if t4
+  points there; Josh, 2026-12-17). macOS has no public way to
   read or request it; a compositor-class client's GPU priority is not
   reachable by a user process. If t4 points at the GPU clock, how
   Spinext's figures should be stated (best state, typical state, or

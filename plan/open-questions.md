@@ -601,3 +601,15 @@ section.
   compute; a drawable is a texture), which is D-37 item 3's
   question. Status: **Open**.
 
+- **OQ-34 — Who sets the renderer's thread profile in production.**
+  Raised by design/009. **Resolved** by D-40: the embedder; Spinext
+  documents its expectation and takes a per-frame deadline.
+
+- **OQ-35 — How Spinext's figures are stated if the GPU's
+  performance state explains the slow state.** Raised by design/009:
+  macOS has no public way to read or request the state, and a
+  lightly loaded compositor may live in the slow one. Best state,
+  typical state under real pacing, or both. Status: **Open**, to be
+  considered if design/009's experiment (t4) points there (Josh,
+  2026-12-17).
+

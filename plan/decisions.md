@@ -573,3 +573,24 @@ answers:
 CLAUDE.md's exception for timing baselines names the harness's
 `baselines` feature beside dev-dependencies, as the design requires.
 
+## D-40 — The embedder sets the thread profile; Spinext takes a deadline. Probes after blocks and at the cadence
+
+*2026-12-17.* On design/009's OQ-34, Josh took the main session's
+suggestion: Spinext owns no threads and sets no scheduler policy. It
+offers two things: a documented expectation (the render thread, and
+worker threads an embedder lends, are not to run on efficiency cores,
+with the measured cost when they do), and a per-frame deadline passed
+in by the caller, which the embedder maps onto its platform's
+mechanism (a workgroup interval on macOS, a deadline profile on
+Fuchsia) and which Spinext only passes through to work it starts on
+lent threads. Spinext does not create or join workgroups. It is
+designed where lent threads first appear, in the flattening and
+threading design (OQ-31).
+
+design/009 is amended, with Josh's yes: the calibration probes run
+after every block as well as before, and in paced and display-paced
+blocks also at the cadence, in frame slots that carry no timed frame.
+
+OQ-35 (how figures are stated if the GPU's performance state explains
+the slow state) is considered if the experiment points there.
+
