@@ -104,27 +104,28 @@ Goals:
    `cpu`'s.
 
 Reference numbers and targets for the Glyph scene (M1 Max, quiet
-machine, medians of 31; wall time of a waited frame, back to back and
-then at one frame per 16.7 ms; step p1's run, data in
-`spinext/reports/data/p1-reference/`, `metal` as of step p2):
+machine, medians of 62; wall time of a waited frame, back to back and
+then at one frame per 16.7 ms; every block warmed up or led in first
+and run in both orders; data in
+`spinext/reports/data/p4-reference/`, `metal` as of step p4):
 
-| Frame | `vello_hybrid` | compute Vello | `metal` at p2 | Target, back to back |
+| Frame | `vello_hybrid` | compute Vello | `metal` at p4 | Target, back to back |
 |---|---|---|---|---|
-| full redraw | 4.9 / 7.5 ms | 6.9 / 7.7 ms | 142 / 143 ms | 3 ms |
-| retained, whole surface | 4.9 / 7.5 ms: it retains nothing | 6.9 / 7.7 ms | 1.3 / 4.5 ms in place; 1.6 / 6.4 ms with the copy back | below 3 ms |
-| retained, 640 × 400 damage | 3.1 / 7.9 ms when its caller culls the scene to the region, 4.6 / 7.3 ms otherwise | not measured | 1.7 / 3.5 ms in place; 4.3 / 4.5 ms with the copy back | 1 ms |
+| full redraw | 4.4 / 6.4 ms | 6.0 / 8.8 ms | 4.9 / 12.4 ms | 3 ms |
+| retained, whole surface | 4.4 / 6.4 ms: it retains nothing | 6.0 / 8.8 ms | 1.4 / 4.2 ms in place; 1.6 / 4.9 ms with the copy back | below 3 ms |
+| retained, 640 × 400 damage | 2.9 / 4.8 ms when its caller culls the scene to the region, 4.4 / 6.4 ms otherwise | not measured | 1.0 / 3.2 ms in place; 1.1 / 3.4 ms with the copy back | 1 ms |
 
-`vello_hybrid`'s cost is CPU: 3.4 of its 4.9 ms, most of it
+`vello_hybrid`'s cost is CPU: 3.1 of its 4.4 ms, most of it
 single-threaded strip generation, repeated every frame. Its GPU part
-is about 0.3 ms per frame when frames are batched. That is what a
+is about 0.35 ms per frame when frames are batched. That is what a
 retained frame of `metal` competes with on the GPU side, so `metal`'s
 own fixed cost per frame must stay well under it. The compute Vello
-spends 0.86 ms of CPU and 1.8 ms of GPU per frame; the rest of its
+spends 0.96 ms of CPU and 1.9 ms of GPU per frame; the rest of its
 waited wall time is in neither and is not explained, so its figure to
-beat is taken as the sum, 2.7 ms. At one frame per 16.7 ms every
-renderer is slower (the GPU and CPU clocks drop between frames) and
-the goals apply at each cadence against the reference at that
-cadence.
+beat is taken as the sum, 2.9 ms. At one frame per 16.7 ms every
+renderer is slower (the GPU and CPU clocks drop between frames), the
+figures depend more on what ran before them, and the goals apply at
+each cadence against the reference at that cadence.
 
 Non-goals:
 
