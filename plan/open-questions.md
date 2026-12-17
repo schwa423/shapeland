@@ -413,7 +413,24 @@ section.
   a test, so those paths are checked by reading; (e) the GPU suite
   takes about five minutes and every check of a step reruns all of
   it; a hung kernel costs a case its full 180 s limit; selection by
-  the stage a change touches, and a shorter watchdog; (f) one GPU
+  the stage a change touches, and a shorter watchdog; Josh
+  (2026-12-17) asks how much the suite's size slows development,
+  and whether a smaller representative suite while iterating, with
+  the full suite at milestone boundaries, is desirable or lets bugs
+  through. Measured at `457555c`: the GPU suite's tests take 368 s,
+  of which one file (`gpu_render`, the whole pipeline against `cpu`
+  on goldens, corpus and sequences) is 234 s and the next two 31 s
+  and 29 s; the no-GPU tests of `spinext-metal` and `spinext-core`
+  55 s; where `gpu_render`'s time goes (a child process and a
+  device per case, kernel compilation, the renders themselves) is
+  not measured. The main session's recommendation, not decided:
+  builders already iterate on the tests they name; keep the full
+  suite as the gate on every commit of renderer code, since the
+  bugs it exists for are rare-input ones a sample misses; select by
+  what a change can reach (no CPU presubmit for a change confined
+  to `spinext-metal`), and make the full suite cheaper (profile
+  `gpu_render`, share a device across cases while keeping the
+  watchdog, compile kernels once); (f) one GPU
   shared by convention (a lock directory made by hand around each
   command); (g) the git configuration opens a GUI on a plain
   `git diff`, so every agent must be told to pass `--no-ext-diff`;
