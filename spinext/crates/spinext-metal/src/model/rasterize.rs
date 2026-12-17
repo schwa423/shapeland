@@ -13,7 +13,7 @@
 use core::cmp::Ordering;
 
 use spinext_core::layout::{
-    Entry, PIECE_AREA_BIAS, PIECE_COVER_BIAS, PIECE_KEY, PIECE_SORT_LO, PIECE_XY_BIAS,
+    BatchItem, Entry, PIECE_AREA_BIAS, PIECE_COVER_BIAS, PIECE_KEY, PIECE_SORT_LO, PIECE_XY_BIAS,
     RULE_EVEN_ODD, RULE_NON_ZERO, RasterHeader, Segment,
 };
 use spinext_core::{FillRule, PreparedFill};
@@ -225,6 +225,115 @@ pub(crate) fn segment_pieces(s: &Segment, mut emit: impl FnMut(i64, i64, i64, i6
         let (px, py, cover, area) = piece(xa, ya, xb, yb);
         emit(px, py, cover, area);
     }
+}
+
+// --------------------------------------------------------------- items
+
+/// A segment's major axis (design/008, "Terms"): the axis along which
+/// its cells are cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MajorAxis {
+    /// |x1 − x0| > |y1 − y0|: the major lines are pixel columns.
+    X,
+    /// |y1 − y0| ≥ |x1 − x0|: the major lines are pixel rows.
+    Y,
+}
+
+/// The major axis of `s`: y when |y1 − y0| ≥ |x1 − x0|, else x. Defined
+/// for every segment; a horizontal one that is not a point has x.
+pub fn major_axis(s: &Segment) -> MajorAxis {
+    let _ = s;
+    unimplemented!("e1")
+}
+
+/// The cells of `s` along its major axis: M + 1, M being the multiples
+/// of 32 strictly between its end points' major coordinates. 0 for a
+/// horizontal segment (R23), which has no pieces and no item; 1 for a
+/// segment that crosses no major line.
+pub fn cell_count(s: &Segment) -> u32 {
+    let _ = s;
+    unimplemented!("e1")
+}
+
+/// The state the serial walk of a segment's pieces has where a cell
+/// starts (design/008, "The start state").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CellStart {
+    /// The point on the major line, as R24 rounds it (the start point
+    /// for cell 0): the first point of the cell's first piece.
+    pub x: i64,
+    /// As `x`.
+    pub y: i64,
+    /// The major lines consumed: the cell's index.
+    pub major: u32,
+    /// The minor lines consumed: those whose parameter is at most the
+    /// point's, a minor line through the same lattice point included.
+    pub minor: u32,
+}
+
+/// The walk's state at the start of cell `cell` of `s`, in closed form
+/// (design/008's F2): for cell c > 0, with U the major line c − 1, u the
+/// major coordinate and v the other, N = v0·(u1 − U) + v1·(U − u0) and
+/// d = |u1 − u0| (N negated when u1 < u0), q = ⌊N / d⌋ and r = N − q·d,
+/// the point is (U, q + [2r ≥ d]) and the minor lines consumed follow
+/// from q, ⌈N / d⌉ and v0 by floors of divisions by 32. Cell 0 starts at
+/// (x0, y0) with nothing consumed.
+///
+/// # Panics
+///
+/// If `cell` is not below [`cell_count`] of `s`.
+pub fn cell_start(s: &Segment, cell: u32) -> CellStart {
+    let _ = (s, cell);
+    unimplemented!("e1")
+}
+
+/// The points of the pieces of cells `first` to `first + cells − 1` of
+/// `s` (those past its last cell omitted), in order of parameter: the
+/// [`cell_start`] of `first`, every cut point after it up to the major
+/// line ending the item's last cell (the cut there included), or up to
+/// (x1, y1) when the item holds the segment's last cell. Consecutive
+/// items share their boundary point, so the points of a segment's items,
+/// each item's first point after the first item's dropped, are R25's
+/// points of the segment.
+///
+/// # Panics
+///
+/// If `cells` is 0 or `first` is not below [`cell_count`] of `s`.
+pub fn item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i64)> {
+    let _ = (s, first, cells);
+    unimplemented!("e1")
+}
+
+/// Calls `emit` with (px, py, cover, area) of each piece of the item of
+/// `cells` cells starting at cell `first` of `s`, in order of parameter
+/// (R26 of consecutive [`item_points`]), walking from [`cell_start`]:
+/// at most 2·`cells` pieces, at least 1.
+///
+/// # Panics
+///
+/// As [`item_points`].
+pub fn item_pieces(s: &Segment, first: u32, cells: u32, emit: impl FnMut(i64, i64, i64, i64)) {
+    let _ = (s, first, cells, emit);
+    unimplemented!("e1")
+}
+
+/// The count step of one item: the number of pieces [`item_pieces`]
+/// emits for the same arguments.
+///
+/// # Panics
+///
+/// As [`item_points`].
+pub fn count_item_pieces(s: &Segment, first: u32, cells: u32) -> u32 {
+    let _ = (s, first, cells);
+    unimplemented!("e1")
+}
+
+/// The items of `s`, the batch's segment number `segment`: ⌈cells / B⌉
+/// of them, B being [`spinext_core::layout::ITEM_CELLS`], with `first`
+/// 0, B, 2B and so on; none for a horizontal segment.
+pub fn segment_items(s: &Segment, segment: u32) -> Vec<BatchItem> {
+    let _ = (s, segment);
+    unimplemented!("e1")
 }
 
 /// The piece sort: a stable sort on bits [`PIECE_SORT_LO`] to 63, so a

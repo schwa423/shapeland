@@ -284,7 +284,21 @@ pub mod testing {
     };
     use spinext_core::{RasterId, SurfaceSize, TileSize};
 
-    pub use super::batch::{BatchRun, FillSegments, rasterize_batch};
+    pub use super::batch::{
+        BatchRun, FillSegments, batch_items, emit_batch_items, item_counts, rasterize_batch,
+    };
+    pub use super::rasterize::{
+        CellStart, MajorAxis, cell_count, cell_start, count_item_pieces, item_pieces, item_points,
+        major_axis, segment_items,
+    };
+
+    /// Calls `emit` with (px, py, cover, area) of each piece of `s` in
+    /// order of parameter (R24 to R26), walking the whole segment: the
+    /// reference the item form is compared with. Never for a horizontal
+    /// segment (R23).
+    pub fn segment_pieces(s: &spinext_core::layout::Segment, emit: impl FnMut(i64, i64, i64, i64)) {
+        super::rasterize::segment_pieces(s, emit);
+    }
     pub use super::packed::{
         RasterBound, band_candidates, candidate_bands, candidates, candidates_per_row,
         composite_packed, frame_key, has_clip_items, key_capacity, place_items_from_bounds,

@@ -704,6 +704,10 @@ pub const CONSTANTS: &[Constant] = &[
         name: "RECORD_SOLID_START",
         value: RECORD_SOLID_START,
     },
+    Constant {
+        name: "ITEM_CELLS",
+        value: ITEM_CELLS,
+    },
 ];
 
 /// The 32-bit words of one record at tile size `tile` (T): 1 + 3·T.
@@ -968,7 +972,38 @@ layout!(PoolState, [entry_end: U32, row_end: U32]);
 /// keeps [`STRUCTS`]'s rules: 32-bit words, contiguous, in declaration
 /// order. [`RasterHeader`] is unchanged: a batch writes design/006's
 /// headers.
-pub const BATCH_STRUCTS: &[StructLayout] = &[BatchFill::LAYOUT, PoolState::LAYOUT];
+pub const BATCH_STRUCTS: &[StructLayout] =
+    &[BatchFill::LAYOUT, PoolState::LAYOUT, BatchItem::LAYOUT];
+
+/// B, the most cells of one [`BatchItem`] (design/008): a segment's
+/// cells are cut into runs of `ITEM_CELLS` along its major axis, the last
+/// run of a segment holding the 1 to `ITEM_CELLS` cells left. A cell
+/// holds at most 2 pieces, so an item has at most 2·`ITEM_CELLS`.
+pub const ITEM_CELLS: u32 = 8;
+
+/// One item of a batch (design/008, "The item table"): at most
+/// [`ITEM_CELLS`] consecutive cells of one segment that is not
+/// horizontal, the unit of work of one count or emit thread. 8 bytes.
+///
+/// A segment's **major axis** is y when |y1 − y0| ≥ |x1 − x0|, else x;
+/// the multiples of 32 strictly between its end points' major
+/// coordinates are its **major lines**, M of them, which cut it into
+/// M + 1 **cells**, cell c running from major line c − 1 (or the start)
+/// to major line c (or the end), in travel order. The segment's items
+/// have `first` 0, B, 2B and so on, ⌈(M + 1) / B⌉ of them, and a
+/// horizontal segment has none. The batch's items come in segment
+/// order, so their pieces, concatenated, are the segment's pieces in
+/// order of parameter (R25).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct BatchItem {
+    /// The index in the batch of the item's segment.
+    pub segment: u32,
+    /// The item's first cell: a multiple of [`ITEM_CELLS`] below the
+    /// segment's cell count.
+    pub first: u32,
+}
+layout!(BatchItem, [segment: U32, first: U32]);
 
 // --------------------------------------------------------- frame keys
 

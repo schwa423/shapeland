@@ -32,6 +32,7 @@ use crate::model::batch::{BatchRun, FillSegments};
 use crate::model::pool::PoolBuffers;
 use crate::raster::PieceKeys;
 use crate::renderer::MetalRenderer;
+use spinext_core::layout::BatchItem;
 
 /// What the last flush did: an explicit [`MetalRenderer::flush`], or the
 /// flush a render, `raster_value` or `release` makes of a non-empty
@@ -63,6 +64,13 @@ pub struct FlushLog {
     pub buffers_created: u32,
     /// Bytes the CPU read back from Metal buffers.
     pub bytes_read_back: u64,
+    /// Items (design/008) of the chains: the rows of their item tables,
+    /// the chunked fills' excluded.
+    pub items: u32,
+    /// The most pieces any one emit thread of the chains walked: the
+    /// largest per-item count, at most 2·`ITEM_CELLS`; 0 when the chains
+    /// have no item.
+    pub largest_walk: u32,
 }
 
 /// The pool's capacity and what it did since the renderer was made.
@@ -130,6 +138,22 @@ impl MetalRenderer {
             .expect("rasterize on the GPU sorts on the GPU")
             .sorter;
         batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool)
+    }
+
+    /// [`Self::run_batch`], also returning, read back from the GPU's
+    /// buffers after the chain, the item table (design/008) and the count
+    /// step's output, one word per item: its number of pieces.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::run_batch`].
+    pub fn run_batch_items(
+        &mut self,
+        fills: &[FillSegments<'_>],
+        pool: &mut PoolBuffers,
+    ) -> (BatchRun, Vec<BatchItem>, Vec<u32>) {
+        let _ = (fills, pool);
+        unimplemented!("e1")
     }
 
     /// The renderer's pool read back, after waiting for work already

@@ -17,7 +17,9 @@
 //! entries in the same order, the same row table and the same header,
 //! with `entry_base` and `row_base` its positions in the pool.
 
-use spinext_core::layout::{BatchFill, BatchPiece, BatchPieceKey, RasterHeader, Segment};
+use spinext_core::layout::{
+    BatchFill, BatchItem, BatchPiece, BatchPieceKey, RasterHeader, Segment,
+};
 
 use super::pool::PoolBuffers;
 use super::rasterize::{reduce_runs, segment_pieces};
@@ -100,6 +102,10 @@ pub struct Batch {
     /// The row words the batch takes in the pool: the sum over its fills
     /// of `rows + 1`.
     pub row_words: u32,
+    /// The item table (design/008): [`batch_items`] of
+    /// [`Batch::segments`], one row per item, the items of each segment
+    /// in segment order. Count and emit run one thread per item.
+    pub items: Vec<BatchItem>,
 }
 
 /// The batch tables and bounds for `fills`, in order. A batch of no fills
@@ -179,6 +185,36 @@ pub fn emit_batch(batch: &Batch) -> Vec<u64> {
         });
     }
     out
+}
+
+/// The item table of a batch's `segments`: each segment's
+/// [`super::rasterize::segment_items`], with its index in `segments`,
+/// appended in segment order. Horizontal segments have no item.
+pub fn batch_items(segments: &[Segment]) -> Vec<BatchItem> {
+    let _ = segments;
+    unimplemented!("e1")
+}
+
+/// The count step over items: per row of [`Batch::items`], the number of
+/// pieces of that item ([`super::rasterize::count_item_pieces`] with
+/// `ITEM_CELLS` cells), at most 2·`ITEM_CELLS`.
+pub fn item_counts(batch: &Batch) -> Vec<u32> {
+    let _ = batch;
+    unimplemented!("e1")
+}
+
+/// Count, scan and emit over items: [`item_counts`], their exclusive
+/// scan as each item's first position, and each item's pieces
+/// ([`super::rasterize::item_pieces`]) written from there, packed as
+/// [`emit_batch`] packs them. Equal, word for word, to [`emit_batch`]
+/// of the same batch, which walks whole segments and is the reference.
+///
+/// # Panics
+///
+/// If [`Batch::items`] is not [`batch_items`] of [`Batch::segments`].
+pub fn emit_batch_items(batch: &Batch) -> Vec<u64> {
+    let _ = batch;
+    unimplemented!("e1")
 }
 
 /// The piece sort: a stable sort on bits `key.lo()` to 63, so that the

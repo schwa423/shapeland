@@ -1987,3 +1987,172 @@ pub fn all_solid_staged() -> Vec<SolidStaged> {
     }
     runs
 }
+
+// -------------------------------------------------------- batch items
+
+use spinext_core::layout::BatchItem;
+
+fn batch_item_field(i: &BatchItem, f: &str) -> u32 {
+    match f {
+        "segment" => i.segment,
+        "first" => i.first,
+        _ => panic!("BatchItem has no field {f}"),
+    }
+}
+
+/// The item side of a batch (design/008): the item table and the count
+/// step's output, one word per item.
+pub fn item_buffers(items: &[BatchItem], counts: &[u32]) -> Vec<Buffer> {
+    vec![
+        Buffer::structs("batch items", BatchItem::LAYOUT, items, batch_item_field),
+        Buffer::words32("item counts", Kind::Words("count"), counts),
+    ]
+}
+
+/// The surface the long segments span: 1280 × 800 pixels.
+pub const LONG_SURFACE: SurfaceSize = SurfaceSize::new(1280, 800);
+
+/// `segments` and each of them reversed, as one open fill under
+/// NonZero.
+fn both_ways(segments: &[Segment]) -> PreparedFill {
+    fill(
+        segments.iter().flat_map(|&s| [s, reversed(s)]).collect(),
+        FillRule::NonZero,
+    )
+}
+
+/// Fills of long segments across [`LONG_SURFACE`], each segment also
+/// reversed (design/008, "Steps"): a full-height vertical edge, the
+/// full-surface diagonals, a full-width near-horizontal line, and
+/// segments through grid corners (lattice points of the 32-subpixel
+/// grid), at slopes 1, 2, 2/3 and 1/3, with end points on and off the
+/// grid.
+pub fn long_fills() -> Vec<(&'static str, PreparedFill)> {
+    let (w, h) = (
+        LONG_SURFACE.width as i32 * S,
+        LONG_SURFACE.height as i32 * S,
+    );
+    vec![
+        (
+            "full-height vertical edge",
+            both_ways(&[Segment::new(20_000, 0, 20_000, h)]),
+        ),
+        (
+            "full-surface diagonals",
+            both_ways(&[Segment::new(0, 0, w, h), Segment::new(w, 0, 0, h)]),
+        ),
+        (
+            "full-width near-horizontal line",
+            both_ways(&[Segment::new(0, h / 2 + 5, w, h / 2 + 40)]),
+        ),
+        (
+            "through grid corners",
+            both_ways(&[
+                Segment::new(10 * S, 10 * S, 500 * S, 500 * S),
+                Segment::new(3 * S - 7, 3 * S - 7, 400 * S + 11, 400 * S + 11),
+                Segment::new(0, 0, 300 * S, 600 * S),
+                Segment::new(S + 13, 2 * S + 26, 301 * S + 13, 602 * S + 26),
+                Segment::new(0, 0, 600 * S, 400 * S),
+                Segment::new(-5 * S, 7 * S, 895 * S, 307 * S),
+            ]),
+        ),
+    ]
+}
+
+/// R20's largest coordinate.
+const LIMIT: i32 = 1 << 20;
+
+/// `f` moved by (`dx`, `dy`) pixels.
+fn moved_by(f: &PreparedFill, dx: i32, dy: i32) -> PreparedFill {
+    fill(
+        f.segments
+            .iter()
+            .map(|s| Segment::new(s.x0 + dx * S, s.y0 + dy * S, s.x1 + dx * S, s.y1 + dy * S))
+            .collect(),
+        f.rule,
+    )
+}
+
+/// A triangle over the whole of R20's range.
+fn huge_triangle() -> PreparedFill {
+    fill(
+        vec![
+            Segment::new(-LIMIT, -LIMIT, LIMIT, LIMIT),
+            Segment::new(LIMIT, LIMIT, -LIMIT, LIMIT),
+            Segment::new(-LIMIT, LIMIT, -LIMIT, -LIMIT),
+        ],
+        FillRule::NonZero,
+    )
+}
+
+/// The hand-made batches of `model_batch.rs` and `gpu_batch.rs`, by
+/// name: each small fill alone, the huge fill alone, pairs, the same fill
+/// twice, every hand-made fill, and 330 small fills moved about with the
+/// huge one last.
+pub fn hand_fill_batches() -> Vec<(String, Vec<PreparedFill>)> {
+    let one_piece = fill(vec![Segment::new(8, 40, 8, 52)], FillRule::NonZero);
+    let small: Vec<(&str, PreparedFill)> = vec![
+        ("empty", fill(vec![], FillRule::NonZero)),
+        (
+            "only horizontal",
+            fill(
+                vec![Segment::new(0, 5 * S, 10 * S, 5 * S)],
+                FillRule::EvenOdd,
+            ),
+        ),
+        ("only cancelling", only_cancelling(FillRule::NonZero)),
+        ("cancel rows, non-zero", cancel_rows(FillRule::NonZero)),
+        ("cancel rows, even-odd", cancel_rows(FillRule::EvenOdd)),
+        ("open twice", open_twice(FillRule::NonZero)),
+        ("one piece", one_piece.clone()),
+        ("triangle", triangle()),
+        ("overlap", overlap()),
+        ("horizontal pieces", horizontal_pieces(FillRule::NonZero)),
+        ("negative", fill(rect(-20, -7, -3, 5), FillRule::NonZero)),
+    ];
+    let mut out: Vec<(String, Vec<PreparedFill>)> = small
+        .iter()
+        .map(|(name, f)| (format!("{name} alone"), vec![f.clone()]))
+        .collect();
+    out.push(("huge alone".into(), vec![huge_triangle()]));
+    out.push((
+        "empty, triangle".into(),
+        vec![fill(vec![], FillRule::EvenOdd), triangle()],
+    ));
+    out.push(("triangle twice".into(), vec![triangle(), triangle()]));
+    out.push((
+        "one piece, huge, one piece".into(),
+        vec![one_piece.clone(), huge_triangle(), one_piece],
+    ));
+    let mut all: Vec<PreparedFill> = small.iter().map(|(_, f)| f.clone()).collect();
+    all.push(huge_triangle());
+    all.push(triangle());
+    out.push(("every hand-made fill".into(), all));
+    let mut many = Vec::new();
+    for k in 0..330 {
+        let f = &small[k % small.len()].1;
+        many.push(moved_by(
+            f,
+            (k as i32 * 37) % 211 - 90,
+            (k as i32 * 53) % 149 - 60,
+        ));
+    }
+    many.push(huge_triangle());
+    out.push(("330 small fills and the huge one".into(), many));
+    out
+}
+
+/// The batches of long segments: each of [`long_fills`] alone, and all
+/// of them together.
+pub fn long_fill_batches() -> Vec<(String, Vec<PreparedFill>)> {
+    let long = long_fills();
+    let mut out: Vec<(String, Vec<PreparedFill>)> = long
+        .iter()
+        .map(|(name, f)| ((*name).to_owned(), vec![f.clone()]))
+        .collect();
+    out.push((
+        "every long fill".into(),
+        long.into_iter().map(|(_, f)| f).collect(),
+    ));
+    out
+}
