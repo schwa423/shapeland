@@ -172,6 +172,19 @@ fn flush_straight_after_a_frame_carrying_a_batch() {
     run_in_child("batch/after_frame_flush", GLYPHS);
 }
 
+/// `rasterize_all` of 200 rectangles, then `render_in_place` of a frame
+/// of them with an empty damage argument, its token not waited for, then
+/// at once `raster_value` of each is `cpu`'s. The frame draws no tile, so
+/// its command buffer holds only the batch, and the reads wait for it.
+///
+/// Mutation checked: with the frame's command buffer not kept as a flush
+/// when the damage is empty, the reads do not wait for the batch and
+/// this case fails.
+#[test]
+fn raster_value_straight_after_an_empty_damage_frame_carrying_a_batch() {
+    run_in_child("batch/after_frame_empty_damage", SMALL);
+}
+
 // -------------------------------------------------------------- counts
 
 /// The Glyph scene's fills flush as one chain: one command buffer, one
@@ -289,6 +302,7 @@ mod cases {
             "after_frame_values" => after_frame_values(),
             "after_frame_release" => after_frame_release(),
             "after_frame_flush" => after_frame_flush(),
+            "after_frame_empty_damage" => after_frame_empty_damage(),
             "one_chain" => one_chain(),
             "dispatches" => dispatches(),
             "no_buffer" => no_buffer(),
@@ -1125,6 +1139,30 @@ mod cases {
             assert_pools_equal(&a.what, &a.r.pool(), &model_pool(&[&prepared]));
             a.token.wait();
         }
+    }
+
+    fn after_frame_empty_damage() {
+        let what = "200 rectangles, a frame with empty damage";
+        let size = SurfaceSize::new(256, 256);
+        let prepared: Vec<PreparedFill> = (0..200)
+            .map(|k| {
+                let (x, y) = (k % 20 * 12, k / 20 * 24);
+                fill(rect(x, y, x + 3 + k % 7, y + 5 + k % 11), FillRule::NonZero)
+            })
+            .collect();
+        let mut r = fresh();
+        let ids = r
+            .rasterize_all(&prepared)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &prepared);
+        let token = r
+            .render_in_place(&frame_of(&ids, size), AFTER_TILE, &[])
+            .unwrap_or_else(|e| panic!("{what}: render_in_place: {e}"));
+        assert_eq!(r.queued_fills(), 0, "{what}: the frame took the queue");
+        let n = ids.len();
+        assert_values_cpu(what, &mut r, &ids, &mut cpu, &cpu_ids, 0..n);
+        token.wait();
     }
 
     // ---------------------------------------------------------- counts

@@ -523,7 +523,7 @@ fn hand_made_frames_skip_exactly_where_they_must() {
             must_not += 1;
         }
     }
-    assert_eq!((must, must_not), (22, 5), "cases with and without a skip");
+    assert_eq!((must, must_not), (27, 5), "cases with and without a skip");
 }
 
 // ------------------------------------------------------------- scenes

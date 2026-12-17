@@ -1963,6 +1963,94 @@ pub fn solid_cases() -> Vec<SolidCase> {
             want: all,
         },
     ]);
+    // A red opaque instance under a blue opaque one whose fill is
+    // [`beyond`]'s rectangle and a sliver from (2, 8.25) to (14, 8.75),
+    // both clockwise, so the sliver's left edge runs the same way as the
+    // rectangle's. Row 8 carries 48 into the tiles between x = 2 and
+    // x = 14 that hold no entry (at T4, the tiles from x = 4 to x = 11):
+    // under even-odd 48 mod 64 is not 32, so the blue key is not solid
+    // there and the red stays (cpu gives row 8 there half blue over red);
+    // under non-zero 48 ≥ 32 is full and the red is skipped.
+    //
+    // Mutation checked: with the even-odd test `(c % 64) >= 32` in place
+    // of `== 32`, in `place.metal` and in `model/solid.rs` each, the
+    // even-odd case fails at T4 (the mark, and row 8's pixels).
+    const SOLID_RED: Color = Color::new(255, 0, 0, 255);
+    const SOLID_BLUE: Color = Color::new(0, 0, 255, 255);
+    let sliver_fill = |rule| {
+        let (x0, y0, x1, y1) = (2 * S, 8 * S + S / 4, 14 * S, 8 * S + 3 * S / 4);
+        let mut s = beyond();
+        s.extend([
+            Segment::new(x0, y0, x1, y0),
+            Segment::new(x1, y0, x1, y1),
+            Segment::new(x1, y1, x0, y1),
+            Segment::new(x0, y1, x0, y0),
+        ]);
+        vec![base(), fill(s, rule)]
+    };
+    let red_blue = solid_frame(
+        size,
+        vec![],
+        vec![opaque(r(0), SOLID_RED), opaque(r(1), SOLID_BLUE)],
+    );
+    cases.extend([
+        SolidCase {
+            name: "even-odd, a sliver carrying 48 into row 8",
+            fills: sliver_fill(FillRule::EvenOdd),
+            frame: red_blue.clone(),
+            // Not solid in row 8's tiles from x = 2 to x = 14.
+            want: |t, tx, ty| u32::from(!(ty == 8 / t && tx * t <= 14 && (tx + 1) * t > 2)),
+        },
+        SolidCase {
+            name: "non-zero, a sliver carrying 48 into row 8",
+            fills: sliver_fill(FillRule::NonZero),
+            frame: red_blue,
+            // Not solid only in row 8's tiles holding the sliver's
+            // vertical edges.
+            want: |t, tx, ty| u32::from(!(ty == 8 / t && (tx == 2 / t || tx == 14 / t))),
+        },
+    ]);
+    // A red opaque instance under an opaque one whose clip rectangle is
+    // one pixel inside the surface on one side: the tiles on that side
+    // keep the red (cpu gives that column or row red).
+    //
+    // Mutation checked: with the left, top or right comparison of the
+    // clip rectangle with the tile loosened by one, in `place.metal` and
+    // in `model/solid.rs` each, the case of that side fails (the mark,
+    // and the pixels of the cut tiles).
+    let clipped = |clip: Rect| {
+        solid_frame(
+            size,
+            vec![],
+            vec![
+                opaque(r(0), SOLID_RED),
+                Instance {
+                    clip,
+                    ..opaque(r(1), OPAQUE)
+                },
+            ],
+        )
+    };
+    cases.extend([
+        SolidCase {
+            name: "clip rectangle cuts the left tiles",
+            fills: vec![base(), base()],
+            frame: clipped(Rect::new(1, 0, 32, 32)),
+            want: |_, tx, _| u32::from(tx != 0),
+        },
+        SolidCase {
+            name: "clip rectangle cuts the top tiles",
+            fills: vec![base(), base()],
+            frame: clipped(Rect::new(0, 1, 32, 32)),
+            want: |_, _, ty| u32::from(ty != 0),
+        },
+        SolidCase {
+            name: "clip rectangle cuts the right tiles",
+            fills: vec![base(), base()],
+            frame: clipped(Rect::new(0, 0, 31, 32)),
+            want: |t, tx, _| u32::from(tx != 31 / t),
+        },
+    ]);
     cases
 }
 

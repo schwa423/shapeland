@@ -22,21 +22,25 @@
 //! - the forced capacity the GPU tests use makes every play of the
 //!   equals-`cpu` cases grow and then band;
 //! - the banded plays change every damaged pixel each frame and draw
-//!   at least three bands, a row split by columns in the split plays.
-//!
-//! The faulty case "the last band's keys dropped" is not here: the model
-//! renders no bands (step s4-8 adds them to the renderer).
+//!   at least three bands, a row split by columns in the split plays;
+//! - the model's banded renders, with the last band's pass dropped, fail
+//!   the comparison of the target at a pixel of that band.
 
 mod common;
 mod stage_check;
 
 use spinext_core::layout::{
-    COUNT_TOTAL, KEY, PIECE_KEY, PIECE_SORT_LO, SLOT_CLIP, SLOT_INSTANCE, TILE, record_words,
+    COUNT_ROWS, COUNT_TOTAL, KEY, PIECE_KEY, PIECE_SORT_LO, SLOT_CLIP, SLOT_INSTANCE, TILE,
+    record_words,
 };
 use spinext_core::{FillRule, RasterId, Renderer, Target, TileSize, in_written_set};
 use spinext_cpu::CpuRenderer;
 use spinext_metal::model::ModelRenderer;
-use spinext_metal::model::rasterize;
+use spinext_metal::model::band::{self, Band};
+use spinext_metal::model::composite::{self, CompositeInputs, Rgba8};
+use spinext_metal::model::place::{self, Damage};
+use spinext_metal::model::pool::RasterPool;
+use spinext_metal::model::{rasterize, sort};
 
 use common::{generated_cases, multiapp_cases, rounded_multiapp_cases};
 use stage_check::{
@@ -635,4 +639,131 @@ fn a_missing_key_is_named() {
         s.placed.counts[COUNT_TOTAL as usize] as usize, n,
         "the count is the keys"
     );
+}
+
+/// One pass of the model's stage functions over `damage` (part of
+/// `frame`'s D_T) at `capacity`, compositing into `target`; returns its
+/// key count. Segment and composite write nothing when the keys exceed
+/// the capacity, as in the model.
+fn band_pass(
+    pool: &RasterPool,
+    frame: &spinext_core::Frame,
+    damage: &Damage,
+    tile: TileSize,
+    capacity: u32,
+    target: &mut [u32],
+) -> u32 {
+    let size = frame.size;
+    let tables = place::frame_tables(frame, |id| id.0);
+    let view = pool.view();
+    let items = place::place_items(&tables, view.headers, damage, tile, size);
+    let mut placed = place::place(&items, &tables, &view, damage, tile, capacity);
+    let total = placed.counts[COUNT_TOTAL as usize];
+    let sorted = sort::sort_keys(&placed.keys);
+    let ranges = sort::segment(&sorted, damage, total);
+    composite::composite::<Rgba8>(
+        &CompositeInputs {
+            tile,
+            size,
+            background: tables.background,
+            sorted_keys: &sorted,
+            tile_ranges: &ranges,
+            records: &placed.records,
+            pool: view,
+            instances: &tables.instances,
+            groups: &tables.groups,
+            damage,
+        },
+        target,
+        &mut placed.counts,
+    );
+    total
+}
+
+/// A dropped last band: each banded play's renders drawn in bands by the
+/// model's stage functions, from the target the model held before the
+/// render, with the last band's pass left out. Drawn with every band, the
+/// target is the model's own; with the last left out, the comparison of
+/// the target fails at a pixel of the last band, which it names by its
+/// coordinates.
+///
+/// Mutation checked: with no band left out, the comparison passes and
+/// this case fails.
+#[test]
+fn a_dropped_last_band_is_named() {
+    let mut checked = 0;
+    for tile in TileSize::ALL {
+        let t = tile.pixels();
+        for (damage, capacity) in BANDED_PLAYS {
+            let p = banded_play(damage, capacity, tile);
+            let what = format!("T{t}, {damage:?} {capacity:?}");
+            let fills = banded_fills();
+            let mut pool = RasterPool::default();
+            let mut m = ModelRenderer::new();
+            for (n, f) in fills.iter().enumerate() {
+                let (buffers, _) =
+                    rasterize::rasterize(&rasterize::segments_of(f), rasterize::rule_word(f.rule));
+                assert_eq!(pool.add(buffers), n as u32, "header index of fill {n}");
+                assert_eq!(m.rasterize(f).expect("model rasterize"), RasterId(n as u32));
+            }
+            m.force_capacity(p.capacity);
+            let size = BANDED_SURFACE;
+            let w = size.width;
+            let mut target = Target::new(size);
+            for (k, frame) in banded_frames(damage).iter().enumerate() {
+                let what = format!("{what}, frame {k}");
+                let before = match m.target() {
+                    [] => vec![0; (w * size.height) as usize],
+                    held => held.to_vec(),
+                };
+                m.render(frame, tile, &mut target).expect("model render");
+                if p.bands[k].len() < 2 {
+                    continue;
+                }
+                let d = Damage::of(&frame.damage, tile, size);
+                let mut scratch = before.clone();
+                let whole = band_pass(&pool, frame, &d, tile, p.capacity, &mut scratch);
+                assert!(whole > p.capacity, "{what}: the render fits one pass");
+                let placed_rows = {
+                    let tables = place::frame_tables(frame, |id| id.0);
+                    let view = pool.view();
+                    let items = place::place_items(&tables, view.headers, &d, tile, size);
+                    place::place(&items, &tables, &view, &d, tile, p.capacity).counts
+                        [COUNT_ROWS as usize..]
+                        .to_vec()
+                };
+                let bands = band::bands(Band::of(&d), &placed_rows, p.capacity, |b| {
+                    band_pass(&pool, frame, &d.band(b), tile, p.capacity, &mut scratch)
+                });
+                assert_eq!(bands, p.bands[k], "{what}: the play's bands");
+                assert_eq!(scratch, m.target(), "{what}: every band drawn");
+
+                let (last, kept) = bands.split_last().expect("bands");
+                let mut faulty = before.clone();
+                for &b in kept {
+                    band_pass(&pool, frame, &d.band(b), tile, p.capacity, &mut faulty);
+                }
+                let got = composite_buffers(&faulty, &[], w);
+                let want = composite_buffers(m.target(), &[], w);
+                let mismatch = match compare(&got, &want) {
+                    Ok(()) => panic!("{what}: the target without the last band passed"),
+                    Err(mismatch) => mismatch,
+                };
+                let text = mismatch.to_string();
+                assert_eq!(mismatch.buffer, "target", "{what}: {text}");
+                let q = mismatch.element as u32;
+                let (x, y) = (q % w, q / w);
+                assert!(
+                    last.contains(x / t, y / t) && !kept.iter().any(|b| b.contains(x / t, y / t)),
+                    "{what}: pixel ({x}, {y}) is not in the last band {last:?}: {text}"
+                );
+                assert!(
+                    text.contains(&format!("pixel x {x}, y {y}")),
+                    "{what}: the message does not name the pixel: {text}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "no banded render checked");
 }

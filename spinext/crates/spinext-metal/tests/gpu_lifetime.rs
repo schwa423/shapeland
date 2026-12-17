@@ -71,6 +71,17 @@ fn dropped_renderers_free_their_queues() {
     run_in_child("lifetime/renderers", TIMEOUT);
 }
 
+/// As [`dropped_renderers_free_their_queues`], with each renderer's batch
+/// rasterized (`flush`) before the renderer is dropped.
+///
+/// Mutation checked: with `flush_queue` leaking a retained command buffer
+/// each time it makes one of its own, this case fails at renderer 2 with
+/// 2 live queues.
+#[test]
+fn dropped_renderers_free_their_queues_after_a_flush() {
+    run_in_child("lifetime/flushed", TIMEOUT);
+}
+
 #[cfg(target_os = "macos")]
 mod cases {
     use spinext_core::{PreparedFill, Renderer, TileSize};
@@ -102,14 +113,16 @@ mod cases {
         }
         match case {
             "lifetime/renderers" => renderers(),
+            "lifetime/flushed" => flushed(),
             _ => panic!("unknown GPU case {case}"),
         }
         println!("{PASSED}: {case}");
     }
 
     /// Makes [`RENDERERS`] renderers in turn, each playing a small
-    /// sequence and rasterizing three of its fills in one batch, with no
-    /// autorelease pool drained here, and bounds the queues left alive.
+    /// sequence and queueing three of its fills in one batch, dropped
+    /// with the batch still queued, with no autorelease pool drained
+    /// here, and bounds the queues left alive.
     fn renderers() {
         let sequence = &generated_cases()[0].sequence;
         let fills: Vec<PreparedFill> = sequence_fills(sequence)
@@ -155,5 +168,44 @@ mod cases {
             "resident memory grew {grown} KB from renderer {RSS_FROM} to {RENDERERS}, \
              more than {RSS_BOUND_KB} KB"
         );
+    }
+    /// Makes [`RENDERERS`] renderers in turn, each playing a small
+    /// sequence, then rasterizing three of its fills in one batch with
+    /// `flush` before it is dropped, with no autorelease pool drained
+    /// here, and bounds the queues left alive.
+    fn flushed() {
+        let sequence = &generated_cases()[0].sequence;
+        let fills: Vec<PreparedFill> = sequence_fills(sequence)
+            .values()
+            .take(3)
+            .map(|fill| spinext_core::prepare(fill).expect("a valid fill"))
+            .collect();
+        assert_eq!(fills.len(), 3, "the sequence has three fills");
+        let mut queues = Vec::with_capacity(RENDERERS);
+        for n in 1..=RENDERERS {
+            let what = format!("flushed renderer {n} of {RENDERERS}");
+            let mut r = MetalRenderer::with_stages(Stages::All).expect("a Metal device");
+            queues.push(r.queue_weak());
+            play_ok(
+                &what,
+                sequence,
+                &mut r,
+                Reuse::Retain,
+                DamageMode::Minimal,
+                TileSize::ALL[n % 3],
+            );
+            let ids = r.rasterize_all(&fills).expect("the fills rasterize");
+            assert_eq!(ids.len(), fills.len(), "{what}: one raster per fill");
+            assert_eq!(r.queued_fills(), 3, "{what}: the batch is queued");
+            r.flush();
+            assert_eq!(r.queued_fills(), 0, "{what}: the flush took the batch");
+            drop(r);
+            let live = queues.iter().filter(|q| q.is_alive()).count();
+            assert!(
+                live <= LIVE_BOUND,
+                "{what}: {live} queues of dropped renderers alive, more than {LIVE_BOUND}"
+            );
+        }
+        println!("{RENDERERS} flushed renderers made and dropped; queues bounded");
     }
 }
