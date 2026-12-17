@@ -803,7 +803,9 @@ kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
     }
 }
 
-// Header: one thread per fill writes its raster's header at its slot. A
+// Header: one thread per fill writes its raster's header at its slot, and
+// its entries' range [first, end) to its scratch words 3 and 4 for
+// `batch_row_words()`, which the chain dispatches after this kernel. A
 // fill with no entry has j0 0, rows 0, i0 0 and i1 -1, its entry_base
 // where its entries would start.
 kernel void batch_header(device const BatchFill* fills [[buffer(0)]],
@@ -821,6 +823,8 @@ kernel void batch_header(device const BatchFill* fills [[buffer(0)]],
     uint n = rc[RC_ENTRIES];
     uint first = lower_bound(entry_fill, 0u, n, gid);
     uint end = lower_bound(entry_fill, first, n, gid + 1u);
+    atomic_store_explicit(&scratch[FILL_WORDS * gid + 3u], int(first), memory_order_relaxed);
+    atomic_store_explicit(&scratch[FILL_WORDS * gid + 4u], int(end), memory_order_relaxed);
     BatchFill b = fills[gid];
     RasterHeader h;
     h.entry_base = state->entry_end + first;
@@ -847,12 +851,14 @@ kernel void batch_header(device const BatchFill* fills [[buffer(0)]],
 // Row words: one thread per row word of the batch. Word r of a fill's
 // rows + 1 holds the number of its entries in rows above its raster's
 // row r: the row table, then, past the raster's last row, its entry
-// count.
+// count. A fill's entries are the range [first, end) that `batch_header()`
+// stored in its scratch words 3 and 4: the chain dispatches it before this
+// kernel.
 kernel void batch_row_words(device const BatchFill* fills [[buffer(0)]],
                             constant BatchParams& p [[buffer(1)]],
                             device const uint* rc [[buffer(2)]],
                             device const PoolState* state [[buffer(3)]],
-                            device const uint* entry_fill [[buffer(4)]],
+                            device const uint* scratch [[buffer(4)]],
                             device const uint* entry_row [[buffer(5)]],
                             device uint* row_words [[buffer(6)]],
                             uint gid [[thread_position_in_grid]]) {
@@ -871,9 +877,8 @@ kernel void batch_row_words(device const BatchFill* fills [[buffer(0)]],
         }
     }
     uint r = gid - fills[lo].row_base;
-    uint n = rc[RC_ENTRIES];
-    uint first = lower_bound(entry_fill, 0u, n, lo);
-    uint end = lower_bound(entry_fill, first, n, lo + 1u);
+    uint first = scratch[FILL_WORDS * lo + 3u];
+    uint end = scratch[FILL_WORDS * lo + 4u];
     uint value = 0u;
     if (first < end) {
         value = lower_bound(entry_row, first, end, entry_row[first] + r) - first;

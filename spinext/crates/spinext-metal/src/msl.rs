@@ -72,9 +72,11 @@ pub const RC_BASE: u32 = 7;
 pub const RC_WORDS: usize = 8;
 
 /// Words per fill of a batch's fill scratch: the least and greatest
-/// column of its entries, and nonzero when some row's covers do not sum
-/// to zero.
-pub const FILL_WORDS: usize = 3;
+/// column of its entries, nonzero when some row's covers do not sum to
+/// zero, and the first and one past the last of its entries among the
+/// batch's (`batch_header()` writes them, `batch_row_words()` reads
+/// them).
+pub const FILL_WORDS: usize = 5;
 
 /// The `b` word of `raster_link()`'s parameters that adds nothing: a
 /// link that carries one word only.
