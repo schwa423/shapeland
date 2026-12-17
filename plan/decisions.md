@@ -363,3 +363,17 @@ a retained whole-surface frame, 1 ms for a retained frame with a
 640 × 400 damage; a first version within 2 to 3 times is a start.
 The S4 panel review and report follow design/007's last step and
 cover both designs.
+
+## D-30 — Spinext's rasterize emit does bounded work per thread (design/008)
+
+*2026-12-16.* Josh approved design/008, which amends design/007's
+"count and emit run one thread per segment", with the pick in each
+of its choices: (Q1) count and emit run one thread per item, a run
+of cells of one segment along its major axis, started from a state
+computed directly, the pieces and their order unchanged; (Q2) an
+item is at most 8 cells (16 pieces), the timing step free to change
+the number on measurement; (Q3) the CPU builds the item table when a
+fill is queued; finding items on the GPU is the form to take if
+segments come to live on the GPU (OQ-31). Found by measurement after
+design/007's step p4: one rectangle's two 576-piece edges set the
+emit stage's time (2.2 of a 4.9 ms full redraw).

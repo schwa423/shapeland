@@ -1,6 +1,6 @@
 # 008: Spinext's rasterize emit, bounded work per thread
 
-Status: Draft
+Status: Approved (2026-12-16)
 Amends: [design/007](007-spinext-metal-performance.md), "Rasterize:
 deferred, batched, written into the pool" (the sentence "Count and
 emit run one thread per segment of the batch")
@@ -161,7 +161,9 @@ per-segment walk, which stays as the reference inside the model.
   segment at queue time anyway. It is the form to take if segments
   come to live on the GPU (OQ-31).
 
-## Choices for Josh
+## Choices made at approval
+
+Josh approved the pick in each, 2026-12-16 (D-30).
 
 1. **Q1, the cure:** items of 8 cells built by the CPU, as above.
    Pick: yes.
