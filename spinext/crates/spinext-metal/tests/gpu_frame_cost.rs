@@ -107,7 +107,7 @@ fn in_place_multiapp() {
 mod cases {
     use std::collections::BTreeMap;
 
-    use spinext_core::layout::{BatchFill, Segment};
+    use spinext_core::layout::{BatchFill, BatchItem, Segment};
     use spinext_core::{
         Frame, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
     };
@@ -115,6 +115,7 @@ mod cases {
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::model::batch::{FillSegments, batch_tables};
     use spinext_metal::model::rasterize;
+    use spinext_metal::model::testing::batch_items;
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::{CHAIN_COUNT_BYTES, FrameLog};
     use spinext_testkit::compare::compare_exact;
@@ -262,18 +263,23 @@ mod cases {
 
     /// The bytes a flush of `fill` alone writes (design/007, "Rasterize:
     /// deferred, batched, written into the pool"): its segments, one fill
-    /// word per segment, its row of the fill table and the chain's
-    /// counts words. No raster bytes: rasterize writes the raster into
-    /// the pool on the GPU.
+    /// word per segment, its item table (design/008, "The item table":
+    /// one [`BatchItem`] per item, as the model counts them), its row of
+    /// the fill table and the chain's counts words. No raster bytes:
+    /// rasterize writes the raster into the pool on the GPU.
     fn batch_bytes(fill: &PreparedFill) -> u64 {
-        let segments = fill.segments.len();
-        (segments * (size_of::<Segment>() + 4) + size_of::<BatchFill>()) as u64 + CHAIN_COUNT_BYTES
+        let segments = rasterize::segments_of(fill);
+        let items = batch_items(&segments).len();
+        (segments.len() * (size_of::<Segment>() + 4)
+            + items * size_of::<BatchItem>()
+            + size_of::<BatchFill>()) as u64
+            + CHAIN_COUNT_BYTES
     }
 
     /// At T16, whole and windowed: a steady render uploads the frame
     /// tables, S bytes; after one more fill is queued (one not in the
     /// frame), the next render of the same frame flushes it, uploading S
-    /// plus that fill's segments and batch tables and none of its
+    /// plus that fill's segments, items and batch tables and none of its
     /// raster, and creates no buffer; after its release, S again.
     fn added_raster() {
         let (mut r, frame, fills) = glyph_scene();
