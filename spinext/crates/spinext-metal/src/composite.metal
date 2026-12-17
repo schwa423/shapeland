@@ -11,34 +11,9 @@
 
 // ------------------------------------------------------------- segment
 
-// The segment kernel's parameters, words of its parameter buffer.
-struct SegmentParams {
-    // The sorted keys given: min(total, capacity).
-    uint keys;
-    // D_T's box: its top-left tile and its size in tiles.
-    uint tx0;
-    uint ty0;
-    uint width;
-    uint height;
-    // The lowest bit of a key's tile (64 when the key has no tile bits),
-    // the width of its column field, and the tile its tile fields count
-    // from: a key's tile is ((ty - origin_ty) << column_bits) | (tx -
-    // origin_tx).
-    uint tile_lo;
-    uint column_bits;
-    uint origin_tx;
-    uint origin_ty;
-    // The opaque skip (design/007, "The opaque skip (R41)"): T, the shift
-    // and width of a key's instance index, 1 when the skip is on, and the
-    // counts buffer's word after which the keys skipped are added (the
-    // word before is place's solid count), or NO_STATS (from the generated
-    // header) for a pass that counts nothing.
-    uint tile;
-    uint k_shift;
-    uint instance_bits;
-    uint skip;
-    uint stats;
-};
+// The parameter structs SegmentParams and CompositeParams come from the
+// declarations generated from `spinext_metal::msl::KERNEL_STRUCTS`, after
+// the header; their Rust declarations document their fields.
 
 // A key's instance index.
 static inline uint key_instance(ulong key, constant SegmentParams& p) {
@@ -286,27 +261,6 @@ static inline uint level_to_rgba8(level_t l) {
 }
 
 #endif
-
-// The composite kernel's parameters, words of its parameter buffer.
-struct CompositeParams {
-    // The tile size T.
-    uint tile;
-    // The surface: the target buffer is width × height RGBA8 words.
-    uint width;
-    uint height;
-    // The background colour, RGBA8.
-    uint background;
-    // The sorted keys given: min(total, capacity).
-    uint keys;
-    // D_T's box: its top-left tile and its width in tiles.
-    uint tx0;
-    uint ty0;
-    uint box_width;
-    // The key's slot bit and whether it has one (1) or not (0, every key
-    // an instance key).
-    uint slot_shift;
-    uint slot_bits;
-};
 
 // The coverage, under `rule`, of raster column `i` in row `r` of the tile
 // whose record starts at word `rec` (R31): V = 64·(carry + the covers of

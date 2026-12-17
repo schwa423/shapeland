@@ -47,42 +47,9 @@
 // no threadgroup memory; the three scan kernels use PLACE_THREADS words
 // (1 KB).
 
-// The place kernels' parameters, words of their parameter buffer.
-struct PlaceParams {
-    // The candidates: the last item's prefix plus its tile count.
-    uint candidates;
-    // The place items.
-    uint items;
-    // The most keys and records written.
-    uint capacity;
-    // The tile size T.
-    uint tile;
-    // D_T's box: its top-left tile and its width in tiles.
-    uint tx0;
-    uint ty0;
-    uint box_width;
-    // Scan blocks: ceil(candidates / SCAN_BLOCK).
-    uint blocks;
-    // The key's fields' shifts, each at most 63; a field of width 0 holds
-    // 0 there.
-    uint ty_shift;
-    uint tx_shift;
-    uint k_shift;
-    uint slot_shift;
-    // 1 when the key has a slot bit, else 0 (no clip keys).
-    uint slot_bits;
-    // The tile the key's tile fields count from.
-    uint key_tx0;
-    uint key_ty0;
-    // The surface's size in pixels.
-    uint width;
-    uint height;
-    // 1 when place marks solid records, else 0.
-    uint skip;
-    // The counts buffer's word for the keys marked solid, or NO_STATS.
-    uint stats;
-    uint reserved0;
-};
+// PlaceParams comes from the declarations generated from
+// `spinext_metal::msl::KERNEL_STRUCTS`, after the header; its Rust
+// declaration documents its fields.
 
 // The carry whose accumulated value 64·carry is full coverage, 2048
 // (R32, R33).

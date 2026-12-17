@@ -76,26 +76,10 @@ constant long SUB = 32;
 // The bits of a merge key below its pixel: a partial sum's index.
 constant ulong INDEX_MASK = (1ul << PIECE_SORT_LO) - 1ul;
 
-// The reduce kernels' parameters, words of their parameter buffer.
-struct RasterParams {
-    // RULE_NON_ZERO or RULE_EVEN_ODD, for the header.
-    uint rule;
-    // 1: a key is a merge key, its value the partial sum at its index.
-    uint from_values;
-    // 1: `raster_compact()` writes merge keys and partial sums, else
-    // entries, the first at the slot word RC_BASE of the counts buffer
-    // holds.
-    uint to_partials;
-    // The row starts the row table's buffer holds.
-    uint rows_cap;
-};
-
-// A scan's parameters: which word of the counts buffer holds its length
-// and which word it writes its total to.
-struct ScanParams {
-    uint len_word;
-    uint total_word;
-};
+// The structs RasterParams, ScanParams, BatchParams, CompactRow,
+// CompactParams, IntoPool and LinkParams come from the declarations
+// generated from `spinext_metal::msl::KERNEL_STRUCTS`, after the header;
+// their Rust declarations document their fields.
 
 // ------------------------------------------------------------- pieces
 
@@ -676,23 +660,6 @@ kernel void raster_header(device const int* entry_rows [[buffer(0)]],
 
 // ------------------------------------------------------------- batches
 
-// The batch kernels' parameters.
-struct BatchParams {
-    // The batch's fills.
-    uint fills;
-    // The batch's row words: the sum over its fills of rows + 1.
-    uint row_words;
-    // The lowest sorted bit; 64 when the key has no sorted bits.
-    uint lo;
-    // Each field's shift and width.
-    uint fill_shift;
-    uint fill_bits;
-    uint row_shift;
-    uint row_bits;
-    uint column_shift;
-    uint column_bits;
-};
-
 // The least index in [lo, hi) whose value is at least v, or hi, over
 // values that do not decrease: a binary search of at most 32 steps.
 static inline uint lower_bound(device const uint* values, uint lo, uint hi, uint v) {
@@ -939,27 +906,6 @@ kernel void pool_copy(device const uint* src [[buffer(0)]],
     }
 }
 
-// One held raster of a compaction: its slot, where its entries and row
-// words are and go, and how many.
-struct CompactRow {
-    uint slot;
-    uint src_entry;
-    uint dst_entry;
-    uint entries;
-    uint src_row;
-    uint dst_row;
-    uint rows;
-    uint reserved;
-};
-
-struct CompactParams {
-    // The rows of the table.
-    uint rasters;
-    // The entries and row words held, which the new arrays hold.
-    uint entries;
-    uint row_words;
-};
-
 // The last row of `table` whose destination (entries, or row words) is at
 // most g: a binary search of at most 32 steps.
 static inline uint compact_row(device const CompactRow* table, uint rasters, uint g, bool entries) {
@@ -1015,14 +961,6 @@ kernel void pool_compact(device const CompactRow* table [[buffer(0)]],
     }
 }
 
-// Where `raster_into_pool()` places a raster.
-struct IntoPool {
-    // Its slot.
-    uint slot;
-    // Its row words: its bound's rows + 1.
-    uint row_words;
-};
-
 // Into the pool: one thread per entry and row word places a raster made
 // by the per-fill kernels (its header, entries and row table, the counts
 // buffer's RC_ENTRIES entries) at the pool's end: entries, then the row
@@ -1052,15 +990,6 @@ kernel void raster_into_pool(device const RasterHeader* header [[buffer(0)]],
         headers[p.slot] = h;
     }
 }
-
-// Which words `raster_link()` adds and where it writes the sum.
-struct LinkParams {
-    uint a;
-    // NO_WORD (u32::MAX, from the generated header): add nothing, a link
-    // that carries one word only.
-    uint b;
-    uint dst;
-};
 
 // Link: one thread writes word `a` of `src`, plus word `b` unless it is
 // NO_WORD, to word `dst` of `dst`.

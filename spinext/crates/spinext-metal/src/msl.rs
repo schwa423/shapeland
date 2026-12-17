@@ -11,7 +11,10 @@
 //! width and mask; and every shared constant: `spinext_core::layout`'s
 //! [`CONSTANTS`] and this crate's [`KERNEL_CONSTANTS`], the numbers its
 //! kernels and the Rust that dispatches them must agree on. Every kernel
-//! source starts with it ([`kernel_source()`]).
+//! source starts with it, followed by the structs of this crate's
+//! [`KERNEL_STRUCTS`], its kernels' parameters, declared the same way
+//! ([`kernel_source()`]): Rust fills each by field name and the kernel
+//! reads it by field name.
 //!
 //! The generator lives here rather than in `spinext-core` because MSL is
 //! this backend's language: core keeps the backend-neutral numbers, and
@@ -21,8 +24,10 @@
 
 use core::fmt::Write;
 
+use core::mem::{align_of, offset_of, size_of};
+
 use spinext_core::layout::{
-    BATCH_STRUCTS, CONSTANTS, Constant, PACKED, PackedLayout, STRUCTS, Scalar, StructLayout,
+    BATCH_STRUCTS, CONSTANTS, Constant, Field, PACKED, PackedLayout, STRUCTS, Scalar, StructLayout,
 };
 
 /// Threads per threadgroup of every rasterize kernel.
@@ -137,6 +142,328 @@ pub const KERNEL_CONSTANTS: &[Constant] = &[
         name: "NO_STATS",
         value: NO_STATS,
     },
+];
+
+/// The layout of a `#[repr(C)]` struct of `u32` fields, its fields listed
+/// in the order the generated MSL declares them: `LAYOUT`, as
+/// `spinext_core::layout` describes its structs. The offsets, size and
+/// alignment are the Rust compiler's.
+macro_rules! kernel_layout {
+    ($t:ident, [$($name:ident),* $(,)?]) => {
+        impl $t {
+            /// This type's layout, its fields in declaration order.
+            pub const LAYOUT: StructLayout = StructLayout {
+                name: stringify!($t),
+                size: size_of::<$t>(),
+                align: align_of::<$t>(),
+                fields: &[$(Field {
+                    name: stringify!($name),
+                    offset: offset_of!($t, $name),
+                    scalar: Scalar::U32,
+                }),*],
+            };
+        }
+    };
+}
+
+/// The place kernels' parameters (`place.metal`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaceParams {
+    /// The candidates: the last item's prefix plus its tile count.
+    pub candidates: u32,
+    /// The place items.
+    pub items: u32,
+    /// The most keys and records written.
+    pub capacity: u32,
+    /// The tile size T.
+    pub tile: u32,
+    /// D_T's box: its left tile.
+    pub tx0: u32,
+    /// D_T's box: its top tile.
+    pub ty0: u32,
+    /// D_T's box: its width in tiles.
+    pub box_width: u32,
+    /// Scan blocks: ⌈candidates / `SCAN_BLOCK`⌉.
+    pub blocks: u32,
+    /// The shift of the key's `ty`, at most 63; a field of width 0 holds
+    /// 0 there.
+    pub ty_shift: u32,
+    /// As `ty_shift`, for `tx`.
+    pub tx_shift: u32,
+    /// As `ty_shift`, for the instance index `k`.
+    pub k_shift: u32,
+    /// As `ty_shift`, for the slot bit.
+    pub slot_shift: u32,
+    /// 1 when the key has a slot bit, else 0 (no clip keys).
+    pub slot_bits: u32,
+    /// The tile the key's `tx` counts from.
+    pub key_tx0: u32,
+    /// The tile the key's `ty` counts from.
+    pub key_ty0: u32,
+    /// The surface's width in pixels.
+    pub width: u32,
+    /// The surface's height in pixels.
+    pub height: u32,
+    /// 1 when place marks solid records, else 0.
+    pub skip: u32,
+    /// The counts buffer's word for the keys marked solid, or
+    /// [`NO_STATS`].
+    pub stats: u32,
+    /// Unused: zero.
+    pub reserved0: u32,
+}
+kernel_layout!(
+    PlaceParams,
+    [
+        candidates, items, capacity, tile, tx0, ty0, box_width, blocks, ty_shift, tx_shift,
+        k_shift, slot_shift, slot_bits, key_tx0, key_ty0, width, height, skip, stats, reserved0,
+    ]
+);
+
+/// The segment kernel's parameters (`composite.metal`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SegmentParams {
+    /// The sorted keys given: min(total, capacity). `place_given()`
+    /// writes it on the GPU.
+    pub keys: u32,
+    /// D_T's box: its left tile.
+    pub tx0: u32,
+    /// D_T's box: its top tile.
+    pub ty0: u32,
+    /// D_T's box: its width in tiles.
+    pub width: u32,
+    /// D_T's box: its height in tiles.
+    pub height: u32,
+    /// The lowest bit of a key's tile, 64 when the key has no tile bits.
+    /// A key's tile is ((ty - origin_ty) << column_bits) | (tx -
+    /// origin_tx).
+    pub tile_lo: u32,
+    /// The width of a key's column field.
+    pub column_bits: u32,
+    /// The tile a key's `tx` counts from.
+    pub origin_tx: u32,
+    /// The tile a key's `ty` counts from.
+    pub origin_ty: u32,
+    /// The opaque skip (design/007, "The opaque skip (R41)"): T.
+    pub tile: u32,
+    /// The shift of a key's instance index.
+    pub k_shift: u32,
+    /// The width of a key's instance index.
+    pub instance_bits: u32,
+    /// 1 when the opaque skip is on, else 0.
+    pub skip: u32,
+    /// The counts buffer's word after which the keys skipped are added
+    /// (the word before is place's solid count), or [`NO_STATS`] for a
+    /// pass that counts nothing.
+    pub stats: u32,
+}
+kernel_layout!(
+    SegmentParams,
+    [
+        keys,
+        tx0,
+        ty0,
+        width,
+        height,
+        tile_lo,
+        column_bits,
+        origin_tx,
+        origin_ty,
+        tile,
+        k_shift,
+        instance_bits,
+        skip,
+        stats,
+    ]
+);
+
+/// The composite kernel's parameters (`composite.metal`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompositeParams {
+    /// The tile size T.
+    pub tile: u32,
+    /// The surface's width: the target buffer is width × height `RGBA8`
+    /// words.
+    pub width: u32,
+    /// The surface's height.
+    pub height: u32,
+    /// The background colour, `RGBA8`.
+    pub background: u32,
+    /// The sorted keys given: min(total, capacity). `place_given()`
+    /// writes it on the GPU.
+    pub keys: u32,
+    /// D_T's box: its left tile.
+    pub tx0: u32,
+    /// D_T's box: its top tile.
+    pub ty0: u32,
+    /// D_T's box: its width in tiles.
+    pub box_width: u32,
+    /// The key's slot bit.
+    pub slot_shift: u32,
+    /// 1 when the key has a slot bit, 0 when every key is an instance
+    /// key.
+    pub slot_bits: u32,
+}
+kernel_layout!(
+    CompositeParams,
+    [
+        tile, width, height, background, keys, tx0, ty0, box_width, slot_shift, slot_bits,
+    ]
+);
+
+/// The batch kernels' parameters (`rasterize.metal`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BatchParams {
+    /// The batch's fills.
+    pub fills: u32,
+    /// The batch's row words: the sum over its fills of rows + 1.
+    pub row_words: u32,
+    /// The lowest sorted bit of a batch piece key; 64 when the key has
+    /// no sorted bits.
+    pub lo: u32,
+    /// The shift of the key's fill field.
+    pub fill_shift: u32,
+    /// The width of the key's fill field.
+    pub fill_bits: u32,
+    /// The shift of the key's row field.
+    pub row_shift: u32,
+    /// The width of the key's row field.
+    pub row_bits: u32,
+    /// The shift of the key's column field: `lo`, the column being the
+    /// key's lowest sorted field.
+    pub column_shift: u32,
+    /// The width of the key's column field.
+    pub column_bits: u32,
+}
+kernel_layout!(
+    BatchParams,
+    [
+        fills,
+        row_words,
+        lo,
+        fill_shift,
+        fill_bits,
+        row_shift,
+        row_bits,
+        column_shift,
+        column_bits,
+    ]
+);
+
+/// The reduce kernels' parameters (`rasterize.metal`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RasterParams {
+    /// `RULE_NON_ZERO` or `RULE_EVEN_ODD`, for the header.
+    pub rule: u32,
+    /// 1: a key is a merge key, its value the partial sum at its index.
+    pub from_values: u32,
+    /// 1: `raster_compact()` writes merge keys and partial sums, else
+    /// entries, the first at the slot word [`RC_BASE`] of the counts
+    /// buffer holds.
+    pub to_partials: u32,
+    /// The row starts the row table's buffer holds.
+    pub rows_cap: u32,
+}
+kernel_layout!(RasterParams, [rule, from_values, to_partials, rows_cap]);
+
+/// A rasterize scan's parameters (`rasterize.metal`'s scan kernels).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanParams {
+    /// The counts buffer's word holding the scan's length.
+    pub len_word: u32,
+    /// The counts buffer's word the scan writes its total to.
+    pub total_word: u32,
+}
+kernel_layout!(ScanParams, [len_word, total_word]);
+
+/// One held raster of a pool compaction (`pool_compact()`): its slot,
+/// where its entries and row words are and go, and how many.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompactRow {
+    /// The raster's slot.
+    pub slot: u32,
+    /// Its first entry in the old entry array.
+    pub src_entry: u32,
+    /// Its first entry in the new entry array.
+    pub dst_entry: u32,
+    /// Its entries.
+    pub entries: u32,
+    /// Its first row word in the old row array.
+    pub src_row: u32,
+    /// Its first row word in the new row array.
+    pub dst_row: u32,
+    /// Its row words.
+    pub rows: u32,
+    /// Unused: zero.
+    pub reserved: u32,
+}
+kernel_layout!(
+    CompactRow,
+    [
+        slot, src_entry, dst_entry, entries, src_row, dst_row, rows, reserved,
+    ]
+);
+
+/// The pool compaction's parameters (`pool_compact()`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompactParams {
+    /// The rows of the compaction table.
+    pub rasters: u32,
+    /// The entries held, which the new entry array holds.
+    pub entries: u32,
+    /// The row words held, which the new row array holds.
+    pub row_words: u32,
+}
+kernel_layout!(CompactParams, [rasters, entries, row_words]);
+
+/// Where `raster_into_pool()` places a raster.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IntoPool {
+    /// Its slot.
+    pub slot: u32,
+    /// Its row words: its bound's rows + 1.
+    pub row_words: u32,
+}
+kernel_layout!(IntoPool, [slot, row_words]);
+
+/// Which words `raster_link()` adds and where it writes the sum.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkParams {
+    /// The source's word always read.
+    pub a: u32,
+    /// The source's word added to it, or [`NO_WORD`]: add nothing, a
+    /// link that carries one word only.
+    pub b: u32,
+    /// The destination's word written.
+    pub dst: u32,
+}
+kernel_layout!(LinkParams, [a, b, dst]);
+
+/// The structs that only this crate's kernels and its Rust share: the
+/// kernels' parameter structs and the compaction table's row. Every
+/// kernel source declares them after the generated header
+/// ([`kernel_declarations()`]).
+pub const KERNEL_STRUCTS: &[StructLayout] = &[
+    PlaceParams::LAYOUT,
+    SegmentParams::LAYOUT,
+    CompositeParams::LAYOUT,
+    BatchParams::LAYOUT,
+    RasterParams::LAYOUT,
+    ScanParams::LAYOUT,
+    CompactRow::LAYOUT,
+    CompactParams::LAYOUT,
+    IntoPool::LAYOUT,
+    LinkParams::LAYOUT,
 ];
 
 /// The first line of the generated header.
@@ -254,10 +581,22 @@ pub fn with_scan(threads: &str, body: &str) -> String {
     format!("constant uint SCAN_THREADS = {threads};\n\n{SCAN_SOURCE}\n{body}")
 }
 
-/// A kernel source: the generated header, then `body`.
+/// The MSL structs of [`KERNEL_STRUCTS`], generated as [`header()`]
+/// generates its structs.
+pub fn kernel_declarations() -> String {
+    let mut out = String::new();
+    for s in KERNEL_STRUCTS {
+        write_struct(&mut out, s);
+    }
+    out
+}
+
+/// A kernel source: the generated header, the structs of
+/// [`KERNEL_STRUCTS`] ([`kernel_declarations()`]), then `body`.
 pub fn kernel_source(body: &str) -> String {
     let mut source = header();
     source.push('\n');
+    source.push_str(&kernel_declarations());
     source.push_str(body);
     source
 }

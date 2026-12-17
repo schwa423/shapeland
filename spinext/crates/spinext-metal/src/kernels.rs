@@ -20,7 +20,10 @@ use crate::metal::{
     pipeline,
 };
 use crate::model::place::Damage;
-use crate::msl::{self, NO_STATS, PLACE_SCAN_BLOCK, PLACE_THREADS};
+use crate::msl::{
+    self, BatchParams, CompactParams, CompactRow, CompositeParams, IntoPool, LinkParams, NO_STATS,
+    PLACE_SCAN_BLOCK, PLACE_THREADS, PlaceParams, RasterParams, ScanParams, SegmentParams,
+};
 use crate::raster::RasterPipelines;
 use crate::renderer::testing::LevelType;
 
@@ -45,11 +48,11 @@ pub fn composite_source(level: LevelType) -> String {
 /// scan ([`msl::with_scan()`]).
 pub const PLACE_SOURCE: &str = include_str!("place.metal");
 
-/// The word of [`segment_params`] holding the keys given.
-pub const SEGMENT_KEYS_WORD: u32 = 0;
+/// The word of [`SegmentParams`] holding the keys given.
+pub const SEGMENT_KEYS_WORD: u32 = (core::mem::offset_of!(SegmentParams, keys) / 4) as u32;
 
-/// The word of [`composite_params`] holding the keys given.
-pub const COMPOSITE_KEYS_WORD: u32 = 4;
+/// The word of [`CompositeParams`] holding the keys given.
+pub const COMPOSITE_KEYS_WORD: u32 = (core::mem::offset_of!(CompositeParams, keys) / 4) as u32;
 
 /// Threads per threadgroup the composite kernel must run: T² at the
 /// largest tile size.
@@ -120,6 +123,27 @@ unsafe impl Plain for BatchFill {}
 unsafe impl Plain for PoolState {}
 // SAFETY: as for `Entry`.
 unsafe impl Plain for BatchItem {}
+// SAFETY: each is `#[repr(C)]` with only `u32` fields (`msl`, whose
+// layout table and tests require contiguous words).
+unsafe impl Plain for PlaceParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for SegmentParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for CompositeParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for BatchParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for RasterParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for ScanParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for CompactRow {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for CompactParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for IntoPool {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for LinkParams {}
 
 /// The bytes of `values`.
 pub fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {
@@ -228,37 +252,34 @@ impl KeyShifts {
     }
 }
 
-/// The segment kernel's parameters (`SegmentParams` in the source): the
-/// sorted keys given, D_T's box (left and top tile, width and height in
-/// tiles), then where a key holds its tile, then the opaque skip's
-/// settings: T, where a key holds its instance index, whether the skip is
-/// on and its stats word.
+/// The segment kernel's parameters: the sorted keys given, D_T's box,
+/// where a key holds its tile, and the opaque skip's settings.
 pub fn segment_params(
     keys: u32,
     damage: &Damage,
     shifts: &KeyShifts,
     tile: TileSize,
     skip: Skip,
-) -> [u32; 14] {
-    [
+) -> SegmentParams {
+    SegmentParams {
         keys,
-        damage.tx0,
-        damage.ty0,
-        damage.width(),
-        damage.height(),
-        shifts.tile_lo,
-        shifts.column_bits,
-        shifts.origin_tx,
-        shifts.origin_ty,
-        tile.pixels(),
-        shifts.k,
-        shifts.instance_bits,
-        u32::from(skip.on),
-        skip.stats,
-    ]
+        tx0: damage.tx0,
+        ty0: damage.ty0,
+        width: damage.width(),
+        height: damage.height(),
+        tile_lo: shifts.tile_lo,
+        column_bits: shifts.column_bits,
+        origin_tx: shifts.origin_tx,
+        origin_ty: shifts.origin_ty,
+        tile: tile.pixels(),
+        k_shift: shifts.k,
+        instance_bits: shifts.instance_bits,
+        skip: u32::from(skip.on),
+        stats: skip.stats,
+    }
 }
 
-/// The composite kernel's parameters (`CompositeParams` in the source).
+/// The composite kernel's parameters.
 pub fn composite_params(
     tile: TileSize,
     size: SurfaceSize,
@@ -266,25 +287,24 @@ pub fn composite_params(
     keys: u32,
     damage: &Damage,
     shifts: &KeyShifts,
-) -> [u32; 10] {
-    [
-        tile.pixels(),
-        size.width,
-        size.height,
+) -> CompositeParams {
+    CompositeParams {
+        tile: tile.pixels(),
+        width: size.width,
+        height: size.height,
         background,
         keys,
-        damage.tx0,
-        damage.ty0,
-        damage.width(),
-        shifts.slot,
-        shifts.slot_bits,
-    ]
+        tx0: damage.tx0,
+        ty0: damage.ty0,
+        box_width: damage.width(),
+        slot_shift: shifts.slot,
+        slot_bits: shifts.slot_bits,
+    }
 }
 
-/// The place kernels' parameters (`PlaceParams` in the source): the
-/// candidates, the items, the capacity, T, D_T's box (left and top tile,
-/// width in tiles), the scan's blocks, then the key's shifts and origin,
-/// then the surface's size and the opaque skip's settings.
+/// The place kernels' parameters: the candidates, the items, the
+/// capacity, T, D_T's box, the scan's blocks, the key's shifts and
+/// origin, the surface's size and the opaque skip's settings.
 pub fn place_params(
     items: &[PlaceItem],
     capacity: u32,
@@ -293,30 +313,30 @@ pub fn place_params(
     damage: &Damage,
     shifts: &KeyShifts,
     skip: Skip,
-) -> [u32; 20] {
+) -> PlaceParams {
     let candidates = candidates(items);
-    [
+    PlaceParams {
         candidates,
-        items.len() as u32,
+        items: items.len() as u32,
         capacity,
-        tile.pixels(),
-        damage.tx0,
-        damage.ty0,
-        damage.width(),
-        (candidates as usize).div_ceil(PLACE_SCAN_BLOCK) as u32,
-        shifts.ty,
-        shifts.tx,
-        shifts.k,
-        shifts.slot,
-        shifts.slot_bits,
-        shifts.origin_tx,
-        shifts.origin_ty,
-        size.width,
-        size.height,
-        u32::from(skip.on),
-        skip.stats,
-        0,
-    ]
+        tile: tile.pixels(),
+        tx0: damage.tx0,
+        ty0: damage.ty0,
+        box_width: damage.width(),
+        blocks: (candidates as usize).div_ceil(PLACE_SCAN_BLOCK) as u32,
+        ty_shift: shifts.ty,
+        tx_shift: shifts.tx,
+        k_shift: shifts.k,
+        slot_shift: shifts.slot,
+        slot_bits: shifts.slot_bits,
+        key_tx0: shifts.origin_tx,
+        key_ty0: shifts.origin_ty,
+        width: size.width,
+        height: size.height,
+        skip: u32::from(skip.on),
+        stats: skip.stats,
+        reserved0: 0,
+    }
 }
 
 /// The (item, tile) candidates of `items`: the last item's prefix plus
