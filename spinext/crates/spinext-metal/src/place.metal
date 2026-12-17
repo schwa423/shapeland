@@ -147,6 +147,11 @@ static inline bool place_candidate(PlaceItem item,
             record[w + 1u] = n;
             record[w + 2u] = as_type<uint>(carry);
         }
+        // Count mode needs only whether the candidate has a key, known
+        // once one row does.
+        if (!write && any) {
+            return true;
+        }
     }
     if (write) {
         record[0] = who | (edge ? (1u << WHO_EDGE_SHIFT) : 0u);
