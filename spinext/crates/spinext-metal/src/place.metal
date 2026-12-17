@@ -260,7 +260,7 @@ static inline uint solid_mark(device const uint* record,
     long y0 = long(ty) * long(t);
     long x1 = min(x0 + long(t), long(p.width));
     long y1 = min(y0 + long(t), long(p.height));
-    if (long(ins.clip_x0) > x0 || long(ins.clip_y0) > y0 || long(ins.clip_x1) < x1 ||
+    if (long(ins.clip_x0) > x0 + 1 || long(ins.clip_y0) > y0 || long(ins.clip_x1) < x1 ||
         long(ins.clip_y1) < y1) {
         return 0u;
     }
