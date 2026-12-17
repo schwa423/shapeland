@@ -37,15 +37,19 @@ use std::time::Duration;
 use harness::{CASE_VAR, run_in_child};
 
 /// Renderers made and dropped.
+#[cfg(target_os = "macos")]
 const RENDERERS: usize = 300;
 /// The most queues of dropped renderers that may be alive at once.
+#[cfg(target_os = "macos")]
 const LIVE_BOUND: usize = 1;
 /// The renderer after which resident memory is first read, once
 /// validation's own allocations have levelled off.
+#[cfg(target_os = "macos")]
 const RSS_FROM: usize = 50;
 /// The most resident memory, in KB, may grow from renderer [`RSS_FROM`]
 /// to the last: about 60 KB per renderer is measured with the pools,
 /// about 3.8 MB without.
+#[cfg(target_os = "macos")]
 const RSS_BOUND_KB: u64 = 48 * 1024;
 /// 300 renderers, each a 12-frame play of a small scene and a batch of
 /// three fills, under shader validation: about 30 s at the rates of the
