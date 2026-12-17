@@ -813,25 +813,31 @@ mod imp {
     }
 
     /// The pixels of `mask` whose RGBA8 values differ between `a` and
-    /// `b`, and the largest absolute difference in one channel over them.
-    fn differences(a: &[u8], b: &[u8], mask: &[bool]) -> (u64, u8) {
+    /// `b`, the largest absolute difference in one channel over them, and
+    /// the first pixel with that difference.
+    fn differences(a: &[u8], b: &[u8], mask: &[bool]) -> (u64, u8, usize) {
         let mut pixels = 0;
         let mut largest = 0;
-        for ((pa, pb), &m) in a
+        let mut worst = 0;
+        for (i, ((pa, pb), &m)) in a
             .as_chunks::<4>()
             .0
             .iter()
             .zip(b.as_chunks::<4>().0.iter())
             .zip(mask)
+            .enumerate()
         {
             if m && pa != pb {
                 pixels += 1;
                 for (x, y) in pa.iter().zip(pb) {
-                    largest = largest.max(x.abs_diff(*y));
+                    if x.abs_diff(*y) > largest {
+                        largest = x.abs_diff(*y);
+                        worst = i;
+                    }
                 }
             }
         }
-        (pixels, largest)
+        (pixels, largest, worst)
     }
 
     fn render_child(config: &str, runs: usize) {
@@ -925,7 +931,7 @@ mod imp {
             let frame = frame_on(&mut r, &desc, &fills);
             let bytes = render_once(&mut r, &frame, tile);
             r.take_pass_times();
-            let (pixels, largest) = differences(&bytes, &reference, &mask);
+            let (pixels, largest, worst) = differences(&bytes, &reference, &mask);
             let outside = bytes
                 .as_chunks::<4>()
                 .0
@@ -943,7 +949,12 @@ mod imp {
                 ),
             );
             eprintln!(
-                "{config}: {name}: {pixels} of {dt_pixels} pixels of D_T differ, by at most {largest}"
+                "{config}: {name}: {pixels} of {dt_pixels} pixels of D_T differ, by at most {largest}; \
+                 first at pixel ({}, {}): {:?} against the exact mode's {:?}",
+                worst % desc.frame.size.width as usize,
+                worst / desc.frame.size.width as usize,
+                &bytes[4 * worst..4 * worst + 4],
+                &reference[4 * worst..4 * worst + 4],
             );
             variants.push((kind, r, frame));
         }

@@ -218,9 +218,9 @@ static inline uint level_to_rgba8(level_t l) {
 
 // float16 levels: each channel holds a `half` in [0, 1], 1 standing for
 // 255. Conversions to half round to nearest even (MSL's default).
-// - Widening: src = half4(float4(c)·(float(cov·o) / 65025)) per channel
-//   c, computed in float and rounded to half once; the background is
-//   half4(float4(c) / 255).
+// - Widening: src = half(c·(cov·o / 16581375)) per channel c, 16581375
+//   being 255·65025: computed in float and rounded to half once; the
+//   background is half(c / 255).
 // - R39: out = src + dst·(1 − src_a), in half arithmetic, each operation
 //   rounded to half (the compiler may fuse the multiply and add).
 // - R40 step 4: t' = t·half(f / 255), in half arithmetic.
@@ -235,7 +235,7 @@ static inline level_t level_from_rgba8(uint word) {
 }
 
 static inline level_t level_source(uint cov, uint o, uint color) {
-    float s = float(cov * o) / 65025.0f;
+    float s = float(cov * o) / 16581375.0f;
     return level_t(float4(as_type<uchar4>(color)) * s);
 }
 
