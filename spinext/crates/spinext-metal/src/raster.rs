@@ -37,12 +37,12 @@
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
-    BatchItem, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, RasterHeader, Segment,
+    BatchItem, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, PoolState, RasterHeader, Segment,
 };
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
-use crate::batch::{Arg, PoolTarget, run};
-use crate::kernels::{Kernels, bytes_of, make_pipeline, upload, values_of};
+use crate::batch::{Arg, PoolTarget, read_at, run, write_at};
+use crate::kernels::{Kernels, Plain, bytes_of, make_pipeline, upload, values_of};
 use crate::metal::{
     Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, compute_encoder, dispatch,
     private_buffer, read_shared_range,
@@ -51,8 +51,8 @@ use crate::model::batch::batch_items;
 use crate::model::packed::RasterBound;
 use crate::model::rasterize::{RasterBuffers, push_segment_items};
 use crate::msl::{
-    BatchParams, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE, RC_MAX_I,
-    RC_MIN_I, RasterParams, ScanParams,
+    BatchParams, FILL_WORDS, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE,
+    RC_MAX_I, RC_MIN_I, RasterParams, ScanParams,
 };
 // The counts buffer's words, as the generated header gives them to
 // `rasterize.metal`.
@@ -1151,6 +1151,243 @@ fn into_pool(
         1,
     );
     encoder.endEncoding();
+}
+
+/// One rasterize kernel whose loop length comes from a word an earlier
+/// kernel writes, with the input words a test gives it
+/// ([`crate::renderer::MetalRenderer::run_loop_kernel`]). Each vector is
+/// written at the start of its buffer and must fit it; the rest of the
+/// buffer is zero.
+#[derive(Clone, Debug)]
+pub enum LoopKernel {
+    /// `raster_run_sums()`.
+    RunSums {
+        /// The sorted keys.
+        keys: Vec<u64>,
+        /// Each run's first key.
+        run_start: Vec<u32>,
+        /// With `from_values` set, the partial sums (cover, area) the
+        /// keys, then merge keys, index; else `None`.
+        values: Option<Vec<[i32; 2]>>,
+    },
+    /// `raster_rows()`.
+    Rows {
+        /// Each entry's row.
+        entry_rows: Vec<i32>,
+        /// The entries.
+        entries: Vec<Entry>,
+        /// The row starts the row table holds.
+        rows_cap: usize,
+    },
+    /// `batch_prefix()` of a batch of one fill, the pool's state's
+    /// `entry_end` 0.
+    BatchPrefix {
+        /// Each entry's fill.
+        entry_fill: Vec<u32>,
+        /// Each entry's row.
+        entry_row: Vec<u32>,
+        /// The pool's entries.
+        entries: Vec<Entry>,
+    },
+    /// The scan's three kernels, `raster_scan_reduce()`,
+    /// `raster_scan_sums()` and `raster_scan_blocks()`.
+    Scan {
+        /// The values scanned.
+        values: Vec<u32>,
+        /// The counts word holding the length.
+        len_word: u32,
+        /// The counts word the total goes to.
+        total_word: u32,
+    },
+}
+
+/// What [`LoopKernel`]'s run left.
+#[derive(Clone, Debug)]
+pub struct LoopOutput {
+    /// The command buffer's result: `Err` with its error's text if it did
+    /// not complete.
+    pub completed: Result<(), String>,
+    /// The counts buffer.
+    pub rc: Vec<u32>,
+    /// The kernel's word output: the run sums as cover and area words
+    /// (`RunSums`), the row starts (`Rows`), the fill's scratch words
+    /// (`BatchPrefix`) or the positions (`Scan`).
+    pub words: Vec<u32>,
+    /// The keep flags (`RunSums`); else empty.
+    pub keep: Vec<u32>,
+    /// The entries (`Rows`, `BatchPrefix`); else empty.
+    pub entries: Vec<Entry>,
+}
+
+/// A zeroed shared buffer of `len` values of `T` (at least one) with
+/// `values` written at its start.
+fn seeded<T: Plain>(device: &Device, len: usize, values: &[T]) -> Retained<Buffer> {
+    assert!(
+        values.len() <= len.max(1),
+        "{} input values for a buffer of {len}",
+        values.len()
+    );
+    let buffer = upload(device, &vec![T::default(); len.max(1)]);
+    write_at(&buffer, 0, values);
+    buffer
+}
+
+/// Runs `kernel` alone at key bound `bound` with the counts buffer `rc`:
+/// its buffers sized as the reduce or the chain sizes them for `bound`
+/// (shared, so that the CPU writes the inputs), its parameters holding
+/// the CPU's bounds for `bound`, dispatched as they dispatch it; waits.
+pub(crate) fn run_loop_kernel(
+    k: &Kernels,
+    kernel: &LoopKernel,
+    bound: usize,
+    rc: [u32; RC_WORDS],
+) -> LoopOutput {
+    let device = &*k.device;
+    let p = &k.raster;
+    let size = bound.max(1);
+    let rc_buffer = upload(device, &rc);
+    let command_buffer = k.command_buffer();
+    let groups = bound.div_ceil(RASTER_THREADS).max(1);
+    let one = |pipeline: &Pipeline, buffers: &[&Buffer], groups: usize| {
+        dispatch(&command_buffer, pipeline, buffers, groups, RASTER_THREADS);
+    };
+    let mut keep_buffer = None;
+    let mut entries_buffer = None;
+    let words_buffer = match kernel {
+        LoopKernel::RunSums {
+            keys,
+            run_start,
+            values,
+        } => {
+            // The piece keys as `PieceKeys::reserve` makes them for a
+            // first bound; the merge values at the merge capacity, here
+            // `bound`, or (without `from_values`) one unread value.
+            let key_len = bound.next_power_of_two().min(PIECE_CAPACITY as usize);
+            let keys = seeded(device, key_len.max(bound), keys);
+            let run_start = seeded(device, size, run_start);
+            let (from_values, values_cap, values) = match values {
+                Some(v) => {
+                    let words: Vec<u32> = v.iter().flatten().map(|&x| x as u32).collect();
+                    (true, bound, seeded(device, 2 * bound, &words))
+                }
+                None => (false, 1, seeded::<u32>(device, 2, &[])),
+            };
+            let params = upload(
+                device,
+                &raster_params(0, from_values, false, 1, bound, values_cap),
+            );
+            let run_sums = seeded::<u32>(device, 2 * size, &[]);
+            let keep = seeded::<u32>(device, size, &[]);
+            one(
+                &p.run_sums,
+                &[
+                    &keys, &run_start, &rc_buffer, &params, &values, &run_sums, &keep,
+                ],
+                groups,
+            );
+            keep_buffer = Some((keep, size));
+            (run_sums, 2 * size)
+        }
+        LoopKernel::Rows {
+            entry_rows,
+            entries,
+            rows_cap,
+        } => {
+            let words: Vec<u32> = entry_rows.iter().map(|&r| r as u32).collect();
+            let entry_rows = seeded(device, size, &words);
+            let entries = seeded(device, size, entries);
+            let row_starts = seeded::<u32>(device, *rows_cap, &[]);
+            let params = upload(device, &raster_params(0, false, false, *rows_cap, bound, 1));
+            one(
+                &p.rows,
+                &[&entry_rows, &rc_buffer, &params, &entries, &row_starts],
+                groups,
+            );
+            entries_buffer = Some((entries, size));
+            (row_starts, (*rows_cap).max(1))
+        }
+        LoopKernel::BatchPrefix {
+            entry_fill,
+            entry_row,
+            entries,
+        } => {
+            // `ChainScratch::reserve`'s lengths: a `Grown` of at least
+            // 256 bytes, doubled until it holds the bytes asked for.
+            let grown = |bytes: usize| {
+                let mut n = 256usize;
+                while n < bytes {
+                    n *= 2;
+                }
+                n / 4
+            };
+            let entry_fill = seeded(device, grown(4 * bound), entry_fill);
+            let entry_row = seeded(device, grown(4 * bound), entry_row);
+            let state = upload(device, &[PoolState::default()]);
+            let entries = seeded(device, size, entries);
+            let scratch_len = grown(4 * FILL_WORDS);
+            let scratch = seeded::<u32>(device, scratch_len, &[]);
+            let params = upload(
+                device,
+                &[BatchParams {
+                    fills: 1,
+                    lo: 64,
+                    pieces_cap: size as u32,
+                    ..BatchParams::default()
+                }],
+            );
+            one(
+                &p.batch_prefix,
+                &[
+                    &entry_fill,
+                    &entry_row,
+                    &rc_buffer,
+                    &state,
+                    &entries,
+                    &scratch,
+                    &params,
+                ],
+                groups,
+            );
+            entries_buffer = Some((entries, size));
+            (scratch, scratch_len)
+        }
+        LoopKernel::Scan {
+            values,
+            len_word,
+            total_word,
+        } => {
+            // `Encoder::scan`'s buffers and dispatches for `bound`.
+            let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
+            let values = seeded(device, size, values);
+            let positions = seeded::<u32>(device, size, &[]);
+            let sums = seeded::<u32>(device, blocks, &[]);
+            let sp = upload(
+                device,
+                &[ScanParams {
+                    len_word: *len_word,
+                    total_word: *total_word,
+                    cap: bound as u32,
+                }],
+            );
+            one(&p.scan_reduce, &[&values, &sp, &rc_buffer, &sums], blocks);
+            one(&p.scan_sums, &[&sums, &sp, &rc_buffer], 1);
+            one(
+                &p.scan_blocks,
+                &[&values, &sp, &rc_buffer, &sums, &positions],
+                blocks,
+            );
+            (positions, size)
+        }
+    };
+    let completed = commit_and_wait(&command_buffer);
+    let (words_buffer, words_len) = words_buffer;
+    LoopOutput {
+        completed,
+        rc: read_at(&rc_buffer, 0, RC_WORDS),
+        words: read_at(&words_buffer, 0, words_len),
+        keep: keep_buffer.map_or_else(Vec::new, |(b, n)| read_at(&b, 0, n)),
+        entries: entries_buffer.map_or_else(Vec::new, |(b, n)| read_at(&b, 0, n)),
+    }
 }
 
 #[cfg(test)]

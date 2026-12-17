@@ -2298,6 +2298,7 @@ impl Renderer for MetalRenderer {
 pub mod testing {
     pub use crate::batch_hooks::{FlushLog, PoolLog};
     pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
+    pub use crate::raster::{LoopKernel, LoopOutput};
 
     use spinext_core::layout::{
         BATCH_PIECE_MAX_BITS, COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem,
@@ -2315,7 +2316,7 @@ pub mod testing {
     use crate::model::place::{Damage, FrameTables, Placed};
     use crate::model::pool::PoolView;
     use crate::model::rasterize::RasterBuffers;
-    use crate::msl::NO_STATS;
+    use crate::msl::{NO_STATS, RC_WORDS};
 
     use core::cell::RefCell;
 
@@ -2524,6 +2525,28 @@ pub mod testing {
                 sorted_pieces: out.sorted,
                 raster: out.raster,
             }
+        }
+
+        /// One rasterize kernel whose loop length an earlier kernel writes
+        /// (`raster_run_sums()`, `raster_rows()`, `batch_prefix()` or the
+        /// scan), run alone on the GPU on the words `kernel` gives and the
+        /// counts buffer `rc`: its buffers made as the reduce or the chain
+        /// makes them for key bound `bound`, its parameters holding the
+        /// CPU's bounds for `bound`. Returns the command buffer's result and
+        /// what the kernel wrote ([`LoopOutput`]).
+        ///
+        /// # Panics
+        ///
+        /// If an input vector exceeds its buffer.
+        pub fn run_loop_kernel(
+            &mut self,
+            kernel: &LoopKernel,
+            bound: usize,
+            rc: [u32; RC_WORDS],
+        ) -> LoopOutput {
+            objc2::rc::autoreleasepool(|_| {
+                crate::raster::run_loop_kernel(&self.kernels, kernel, bound, rc)
+            })
         }
 
         /// Forces the piece capacity: a fill whose pieces' bound exceeds
