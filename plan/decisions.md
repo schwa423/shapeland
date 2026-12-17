@@ -616,3 +616,17 @@ and builders stay barred; the study runs in parallel with the timing
 harness and adds a baseline when the harness can take it; for
 incremental sorting (D-33) it gathers techniques and costs only, and
 the persistent key index is designed in the flattening design.
+
+## D-43 — The GPU sort study's fetch list is approved
+
+*2026-12-17.* Under D-42, Josh approved fetching these for the study,
+read through the web, nothing cloned and nothing saved into the
+repository: the papers of Satish et al. 2009, Merrill and Grimshaw
+2010, Stehle and Jacobsen 2017, Onesweep 2022, Decoupled Fallback
+2025, Merrill and Garland 2016, Schmid et al. 2022, Odeh et al. 2012
+(Merge Path), Green et al. 2012 (GPU Merge Path), Ashkiani et al.
+2016 (GPU Multisplit) and Kerbl et al. 2023 (Gaussian splatting); and
+the sources of Gridwise, GPUSorting, FidelityFX's sort, VkRadixSort,
+vulkan_radix_sort, forge-sort, AppleNumericalComputing, CUB's
+segmented and merge sorts, ModernGPU and MLX's sort. Anything outside
+this list needs a new approval.
