@@ -99,7 +99,7 @@ mod imp {
     use spinext_metal::model::ModelRenderer;
     use spinext_metal::model::rasterize::{emit_pieces, segments_of};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{LevelType, MARKS, PassTimes};
+    use spinext_metal::renderer::testing::{LevelType, MARKS, RenderTimes};
     use spinext_simd::{Kernels, SimdRenderer};
     use spinext_sort::metal::{
         Count, IndirectCount, LookBackOptions, MetalSorter, Path, ResultBuffer, WriteOut,
@@ -744,7 +744,7 @@ mod imp {
         Some((st, span))
     }
 
-    fn sum_gpu_us(passes: &[PassTimes]) -> f64 {
+    fn sum_gpu_us(passes: &[RenderTimes]) -> f64 {
         passes.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6
     }
 
@@ -767,7 +767,7 @@ mod imp {
             run: Box::new(move || {
                 let before = r.pass_log().passes;
                 r.render(frame, tile, &mut target).expect("renders");
-                let passes = r.take_pass_times();
+                let passes = r.take_render_times();
                 let cb = sum_gpu_us(&passes);
                 let last = passes.last().expect("a pass");
                 let (st, span) = last
@@ -899,7 +899,7 @@ mod imp {
             &render_once(&mut metal, &metal_frame, tile),
             &reference,
         );
-        let metal_keys = metal.take_pass_times().last().map_or(0, |p| p.keys);
+        let metal_keys = metal.take_render_times().last().map_or(0, |p| p.keys);
         let mut sampled = MetalRenderer::new().expect("a Metal device");
         if let Err(e) = sampled.set_probe(true) {
             panic!("stage-boundary sampling is not available on this device: {e}");
@@ -911,7 +911,7 @@ mod imp {
             &render_once(&mut sampled, &sampled_frame, tile),
             &reference,
         );
-        sampled.take_pass_times();
+        sampled.take_render_times();
 
         // Item 9: the timing-only level types, each on a renderer of its
         // own with the same probe as `sampled`, compared with the exact
@@ -930,7 +930,7 @@ mod imp {
             }
             let frame = frame_on(&mut r, &desc, &fills);
             let bytes = render_once(&mut r, &frame, tile);
-            r.take_pass_times();
+            r.take_render_times();
             let (pixels, largest, worst) = differences(&bytes, &reference, &mask);
             let outside = bytes
                 .as_chunks::<4>()
@@ -1013,7 +1013,7 @@ mod imp {
                     let start = Instant::now();
                     r.render(f, tile, &mut target).expect("renders");
                     let wall = micros(start.elapsed());
-                    let passes = r.take_pass_times();
+                    let passes = r.take_render_times();
                     vec![
                         ("wall", wall),
                         ("gpu_cb", sum_gpu_us(&passes)),

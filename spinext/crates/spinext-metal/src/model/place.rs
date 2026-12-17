@@ -15,7 +15,8 @@
 
 use spinext_core::layout::{
     COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, GroupRow, InstanceRow, KEY, NO_CLIP, PlaceItem,
-    RasterHeader, SLOT_CLIP, SLOT_INSTANCE, TILE, WHO, damage_bit, record_words,
+    RasterHeader, SLOT_CLIP, SLOT_INSTANCE, TILE_TX, TILE_TY, WHO_CLIP, WHO_EDGE, WHO_INDEX,
+    damage_bit, record_words,
 };
 use spinext_core::{Frame, RasterId, Rect, SurfaceSize, TileSize, grow_damage};
 
@@ -36,7 +37,7 @@ pub struct Damage {
     pub tx1: u32,
     /// The box's bottom tile row, exclusive; 0 when D_T is empty.
     pub ty1: u32,
-    /// The damaged tiles as [`TILE`] words, row-major.
+    /// The damaged tiles as [`TILE`](spinext_core::layout::TILE) words, row-major.
     pub tiles: Vec<u32>,
     /// One bit per tile of the box ([`damage_bit`]).
     pub bitmask: Vec<u32>,
@@ -79,6 +80,7 @@ impl Damage {
         }
         let n = (d.width() * d.height()) as usize;
         d.bitmask = vec![0; n.div_ceil(32)];
+        d.tiles.reserve(n);
         for r in &in_tiles {
             for ty in r[1]..r[3] {
                 for tx in r[0]..r[2] {
@@ -90,9 +92,8 @@ impl Damage {
         for ty in d.ty0..d.ty1 {
             for tx in d.tx0..d.tx1 {
                 if d.contains(tx, ty) {
-                    d.tiles.push(
-                        (TILE.field("ty").put(ty.into()) | TILE.field("tx").put(tx.into())) as u32,
-                    );
+                    d.tiles
+                        .push((TILE_TY.put(ty.into()) | TILE_TX.put(tx.into())) as u32);
                 }
             }
         }
@@ -206,16 +207,16 @@ pub fn frame_tables(frame: &Frame, header_of: impl Fn(RasterId) -> u32) -> Frame
     }
 }
 
-/// A [`WHO`] word naming group `g`'s clip.
+/// A [`WHO`](spinext_core::layout::WHO) word naming group `g`'s clip.
 pub fn clip_who(g: u32) -> u32 {
-    (WHO.field("clip").put(1) | WHO.field("index").put(g.into())) as u32
+    (WHO_CLIP.put(1) | WHO_INDEX.put(g.into())) as u32
 }
 
 /// The raster offset and clip rectangle (none for a group's clip) of the
 /// item `who` names.
 pub(crate) fn item_geometry(tables: &FrameTables, who: u32) -> (i64, i64, Option<[i64; 4]>) {
-    let index = WHO.field("index").get(who.into()) as usize;
-    if WHO.field("clip").get(who.into()) == 1 {
+    let index = WHO_INDEX.get(who.into()) as usize;
+    if WHO_CLIP.get(who.into()) == 1 {
         let g = &tables.groups[index];
         (g.clip_dx.into(), g.clip_dy.into(), None)
     } else {
@@ -418,8 +419,8 @@ fn candidate(
     if !any {
         return None;
     }
-    record[0] = item.who | WHO.field("edge").put(edge.into()) as u32;
-    let clip = WHO.field("clip").get(item.who.into()) == 1;
+    record[0] = item.who | WHO_EDGE.put(edge.into()) as u32;
+    let clip = WHO_CLIP.get(item.who.into()) == 1;
     Some(Candidate {
         ty,
         tx,

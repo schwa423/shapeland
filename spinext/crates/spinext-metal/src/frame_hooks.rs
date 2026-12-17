@@ -174,33 +174,35 @@ impl MetalRenderer {
 /// stage functions take the arguments of the model's function for that
 /// stage in [`crate::model::solid`] and return what it returns.
 impl MetalRenderer {
-    /// The keys the opaque skip left out of the last `render` or
-    /// `render_unchecked`, or of the last `render_in_place` once its
-    /// token has completed: the sum over its passes of
-    /// [`crate::model::solid::keys_skipped`] for each pass. 0 after a
-    /// render with no damaged tile.
-    pub fn keys_skipped(&self) -> u64 {
+    /// The keys the opaque skip left out of the last `render`,
+    /// `render_unchecked` or `render_in_place`: the sum over its passes
+    /// of [`crate::model::solid::keys_skipped`] for each pass. 0 after a
+    /// render with no damaged tile. Waits for every render still
+    /// running first.
+    pub fn keys_skipped(&mut self) -> u64 {
         self.skip_stat(1)
     }
 
     /// The keys place marked solid in the last render, over all its
     /// passes, as [`Self::keys_skipped`] counts them: the sum of
-    /// [`crate::model::solid::solid_keys`] for each pass.
-    pub fn solid_keys(&self) -> u64 {
+    /// [`crate::model::solid::solid_keys`] for each pass. Waits for
+    /// every render still running first.
+    pub fn solid_keys(&mut self) -> u64 {
         self.skip_stat(0)
     }
 
     /// The sum over the last render's passes of stats word `at` (0 the
     /// keys marked solid, 1 the keys skipped), read from their counts
-    /// buffers.
-    fn skip_stat(&self, at: u32) -> u64 {
+    /// buffers after waiting for every render still running.
+    fn skip_stat(&mut self, at: u32) -> u64 {
+        self.wait_all();
         self.skip_stats
             .iter()
             .map(|(counts, stats)| {
                 let offset = 4 * (stats + at) as usize;
-                // SAFETY: shared storage; the caller's render has
-                // completed (`render` waits, and an in-place render's
-                // token has completed by this method's contract).
+                // SAFETY: shared storage; `wait_all` above waited for
+                // every render issued, the last one, which wrote these
+                // counts, included.
                 let bytes = unsafe { read_shared_range(counts, offset, 4) };
                 u64::from(values_of::<u32>(&bytes)[0])
             })
@@ -210,7 +212,10 @@ impl MetalRenderer {
     /// The place stage alone on the GPU on packed keys with the solid
     /// mark, as the model's `solid::place_solid`: the keys, records and
     /// counts buffer.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "run_place's inputs, the surface and the key"
+    )]
     pub fn run_place_solid(
         &mut self,
         items: &[PlaceItem],

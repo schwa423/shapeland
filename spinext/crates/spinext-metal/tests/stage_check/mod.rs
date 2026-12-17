@@ -865,7 +865,10 @@ impl Renderer for Probe {
 }
 
 /// The capacity a forced-capacity play of a case uses, and what the model
-/// says that play will do with it.
+/// says that play will do with it. `grows` is still computed because it
+/// is a property of the capacities this helper picks (some render has
+/// more keys than `start`), which a self-test checks; no renderer grows
+/// a pass's capacity now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Forced {
     /// [`FEW_KEYS`], or half of `max` when that is smaller, so that

@@ -631,7 +631,10 @@ impl Kernels {
     /// (`tiles` of them) writes its range into `ranges`, moved by the
     /// opaque skip when its parameters turn it on (reading place's
     /// `records`).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one buffer per binding of the segment kernel"
+    )]
     pub fn encode_segment(
         &self,
         command_buffer: &CommandBuffer,

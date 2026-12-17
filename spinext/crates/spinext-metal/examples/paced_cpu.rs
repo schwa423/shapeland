@@ -332,7 +332,7 @@ mod imp {
             for (_, id) in std::mem::take(&mut self.rasters) {
                 self.r.release(id).expect("releases");
             }
-            self.r.take_pass_times();
+            self.r.take_render_times();
         }
 
         fn queue(&mut self, m: &mut Measures, list: Option<&[PreparedFill]>) {
@@ -343,7 +343,7 @@ mod imp {
         }
 
         fn gpu(&mut self, m: &mut Measures) {
-            let t = self.r.take_pass_times();
+            let t = self.r.take_render_times();
             m.push((
                 "gpu_cb_us".into(),
                 t.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6,

@@ -24,7 +24,7 @@
 //! damage and write nothing.
 
 use spinext_core::layout::{
-    FrameKey, FrameKeyFields, NO_CLIP, PlaceItem, RasterHeader, Segment, TileRange, WHO,
+    FrameKey, FrameKeyFields, NO_CLIP, PlaceItem, RasterHeader, Segment, TileRange, WHO_CLIP,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
@@ -320,9 +320,7 @@ fn split_columns(items: &[PlaceItem], band: Band, capacity: u64, bands: &mut Vec
 /// Whether a frame's key has a slot bit: some item is a clipped group's
 /// (its `who` has the clip bit).
 pub fn has_clip_items(items: &[PlaceItem]) -> bool {
-    items
-        .iter()
-        .any(|i| WHO.field("clip").get(i.who.into()) == 1)
+    items.iter().any(|i| WHO_CLIP.get(i.who.into()) == 1)
 }
 
 /// The key of a pass over `damage` in a frame of `tables` whose items
@@ -386,7 +384,8 @@ pub fn sort_packed(keys: &[u64], key: FrameKey) -> Vec<u64> {
 /// and counted from D_T's box, for a pass that did not overflow.
 pub fn segment_packed(sorted: &[u64], damage: &Damage, key: FrameKey) -> Vec<TileRange> {
     let mut ranges = vec![TileRange::default(); (damage.width() * damage.height()) as usize];
-    let tile_of = |k: u64| k.checked_shr(key.tile_lo()).unwrap_or(0);
+    let tile_lo = key.tile_lo();
+    let tile_of = |k: u64| k.checked_shr(tile_lo).unwrap_or(0);
     let mut start = 0;
     while start < sorted.len() {
         let tile = tile_of(sorted[start]);

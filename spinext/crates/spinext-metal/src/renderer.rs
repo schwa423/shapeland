@@ -35,7 +35,6 @@
 //! shared by every render and ordered by Metal's hazard tracking.
 
 use core::ops::Range;
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -44,8 +43,9 @@ use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLDevice, MTLResourceOptions,
 };
 use spinext_core::layout::{
-    BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, ITEM_CELLS,
-    MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
+    BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
+    COUNT_TOTAL, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE_TX, TILE_TY, TileRange,
+    bits_for,
 };
 use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
@@ -63,7 +63,8 @@ use crate::kernels::{
     values_of,
 };
 use crate::metal::{
-    Buffer, CommandBuffer, Device, is_finished, keep_flush, read_shared_range, wait,
+    Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, is_finished, keep_flush,
+    read_shared_range, wait,
 };
 use crate::model::band::Band;
 use crate::model::packed::{self, RasterBound};
@@ -71,7 +72,7 @@ use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
 use crate::model::solid;
-use crate::raster::{self, PieceKeys};
+use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
 use self::testing::{FlushLog, FrameLog, KeyLog, KeyPass, PassLog, Stages};
@@ -660,22 +661,15 @@ fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
     plan
 }
 
-/// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉
-/// (`BatchPieceKey::for_batch`'s widths).
-fn bits_for(n: u32) -> u32 {
-    if n <= 1 {
-        0
-    } else {
-        32 - (n - 1).leading_zeros()
-    }
-}
-
 /// The error word of a counts buffer whose command buffer has completed.
 fn error_word(counts: &Buffer) -> u32 {
     // SAFETY: shared storage, and the command buffer that wrote it has
     // completed.
     values_of(&unsafe { read_shared_range(counts, 4 * COUNT_ERROR as usize, 4) })[0]
 }
+
+/// The header slot [`MetalRenderer`] records for a released raster's id.
+const RELEASED: u32 = u32::MAX;
 
 /// A render committed to the GPU.
 struct Issued {
@@ -840,8 +834,7 @@ pub struct MetalRenderer {
     pub(crate) sort: Option<SortStage>,
     /// The most keys one pass holds.
     pub(crate) max_capacity: u32,
-    /// The passes and banded renders since the renderer was made or its
-    /// capacity forced.
+    /// The passes and banded renders since the renderer was made.
     pub(crate) log: PassLog,
     /// What the last render did ([`testing::FrameLog`]).
     frame_log: FrameLog,
@@ -881,8 +874,10 @@ pub struct MetalRenderer {
     last_chunks: u32,
     /// The id the next raster gets; ids are never reused.
     pub(crate) next_id: u32,
-    /// Each held or queued raster's header slot in the pool.
-    rasters: BTreeMap<RasterId, u32>,
+    /// Each id's header slot in the pool, indexed by the id: the held or
+    /// queued raster's slot, or [`RELEASED`] once its raster is released.
+    /// Ids are never reused, so it grows by 4 bytes per id ever issued.
+    rasters: Vec<u32>,
     /// The raster pool on the GPU.
     pub(crate) pool: GpuPool,
     /// The fills queued for the next flush, in order.
@@ -927,7 +922,10 @@ impl core::fmt::Debug for MetalRenderer {
             .field("stages", &self.stages)
             .field("kernels", &self.kernels)
             .field("max_capacity", &self.max_capacity)
-            .field("rasters", &self.rasters.len())
+            .field(
+                "rasters",
+                &self.rasters.iter().filter(|&&h| h != RELEASED).count(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -937,7 +935,73 @@ impl MetalRenderer {
     /// rasters, every stage on the GPU, one pass holding at most
     /// `MAX_KEY_CAPACITY` keys. `None` when there is no default device.
     pub fn new() -> Option<Self> {
-        Self::with_stages(Stages::All)
+        Self::build(Stages::All)
+    }
+
+    /// A renderer with only `stages` on the GPU, as [`Self::new`]
+    /// describes otherwise. `None` when there is no default device.
+    ///
+    /// # Panics
+    ///
+    /// If the sorter cannot be created.
+    fn build(stages: Stages) -> Option<Self> {
+        // Compiling the kernels and making the pipelines returns
+        // objects autoreleased (about 0.6 MB per renderer); draining
+        // them here keeps a caller that drains no pool from
+        // accumulating them over many renderers.
+        objc2::rc::autoreleasepool(|_| {
+            let gpu_sort = stages != Stages::Composite;
+            let device = MTLCreateSystemDefaultDevice()?;
+            let pool = GpuPool::new(&device, POOL_START.0, POOL_START.1, POOL_START.2);
+            Some(Self {
+                stages,
+                sort: gpu_sort.then(|| SortStage::new(&device)),
+                kernels: Kernels::new(device),
+                max_capacity: MAX_KEY_CAPACITY,
+                log: PassLog::default(),
+                frame_log: FrameLog::default(),
+                key_log: KeyLog::default(),
+                skip_stats: Vec::new(),
+                bounds: Vec::new(),
+                records: Persistent::private(),
+                scratch: [
+                    Persistent::private(),
+                    Persistent::private(),
+                    Persistent::private(),
+                ],
+                ranges: Persistent::private(),
+                frame_slots: core::array::from_fn(|_| FrameSlot::new()),
+                issued: 0,
+                pieces: None,
+                piece_capacity: PIECE_CAPACITY,
+                piece_max_bits: BATCH_PIECE_MAX_BITS,
+                force_error: false,
+                last_chunks: 0,
+                next_id: 0,
+                rasters: Vec::new(),
+                pool,
+                queue: Vec::new(),
+                queue_segments: Vec::new(),
+                queue_cell_runs: Vec::new(),
+                bound_rows: Vec::new(),
+                last_segments: Vec::new(),
+                last_cell_runs: Vec::new(),
+                last_chained: Vec::new(),
+                flush_cbs: Vec::new(),
+                flush_log: FlushLog::default(),
+                flush_uploaded: 0,
+                staging: Tables {
+                    segments: Grown::shared(),
+                    fill_of: Grown::shared(),
+                    fills: Grown::shared(),
+                    rc: Grown::shared(),
+                    cell_runs: Grown::shared(),
+                },
+                chain: ChainScratch::new(),
+                target: None,
+                probe: None,
+            })
+        })
     }
 
     /// Validates as [`Renderer::render`] does, without a target, and
@@ -987,7 +1051,7 @@ impl MetalRenderer {
         tile: TileSize,
         damage: &[Rect],
     ) -> Result<InPlace, Error> {
-        validate_frame(frame, |id| self.rasters.contains_key(&id))?;
+        validate_frame(frame, |id| self.header_of(id).is_some())?;
         if damage.len() > MAX_DAMAGE_RECTS {
             return Err(Error::TooManyDamageRects {
                 count: damage.len(),
@@ -1111,8 +1175,18 @@ impl MetalRenderer {
             .next_id
             .checked_add(1)
             .expect("raster ids exhausted: ids are never reused");
-        self.rasters.insert(id, header);
+        debug_assert_eq!(self.rasters.len(), id.0 as usize);
+        self.rasters.push(header);
         id
+    }
+
+    /// The header slot of the raster `id` names; `None` when the id was
+    /// never issued or its raster was released.
+    fn header_of(&self, id: RasterId) -> Option<u32> {
+        self.rasters
+            .get(id.0 as usize)
+            .copied()
+            .filter(|&h| h != RELEASED)
     }
 
     /// Rasterizes `fill`, validated, on the model and writes its raster
@@ -1488,7 +1562,7 @@ impl MetalRenderer {
 
     /// Waits for every render still running (counted in the frame log)
     /// and frees every frame slot.
-    fn wait_all(&mut self) {
+    pub(crate) fn wait_all(&mut self) {
         let mut order: Vec<usize> = (0..SLOTS).collect();
         order.sort_by_key(|&i| self.frame_slots[i].issued);
         for i in order {
@@ -1594,8 +1668,15 @@ impl MetalRenderer {
             }
             return (0, None);
         }
+        // Validation has checked every id (`render_unchecked`'s caller
+        // promises it); the assert keeps a released one from reaching the
+        // GPU as a header slot.
         let rasters = &self.rasters;
-        let tables = place::frame_tables(frame, |id| rasters[&id]);
+        let tables = place::frame_tables(frame, |id| {
+            let header = rasters[id.0 as usize];
+            assert_ne!(header, RELEASED, "a frame names released raster {}", id.0);
+            header
+        });
         let items = packed::place_items_from_bounds(&tables, &self.bounds, &damage, tile, size);
         let candidates = packed::candidates(&items);
         self.key_log.candidates = candidates;
@@ -1982,8 +2063,8 @@ fn copy_damaged(
     let columns = w.div_ceil(t);
     let tile_of = |word: u32| {
         (
-            TILE.field("tx").get(word.into()) as u32,
-            TILE.field("ty").get(word.into()) as u32,
+            TILE_TX.get(word.into()) as u32,
+            TILE_TY.get(word.into()) as u32,
         )
     };
     // Pixel rows y0..y1 of whole-width tile rows not yet copied, as one
@@ -2094,12 +2175,12 @@ impl Renderer for MetalRenderer {
     /// raster's size is known; when the pool's holes then exceed its live
     /// size, the next flush compacts it.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
-        let header = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(header) {
             self.flush_queue(None);
         }
         self.sync_pool();
-        self.rasters.remove(&raster);
+        self.rasters[raster.0 as usize] = RELEASED;
         self.pool.release(header);
         Ok(())
     }
@@ -2108,7 +2189,7 @@ impl Renderer for MetalRenderer {
     /// Metal raster pool, after flushing the queue if the raster is queued
     /// and waiting for the flushes committed.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
-        let header = *self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(header) {
             self.flush_queue(None);
         }
@@ -2147,7 +2228,7 @@ impl Renderer for MetalRenderer {
     /// On an internal error: a command buffer that does not complete, or
     /// a set error word.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        validate_render(frame, target, |id| self.header_of(id).is_some())?;
         let (error, _) = self.render_stages(frame, tile, &frame.damage, Some(target));
         assert_eq!(error, 0, "internal error: composite set the error word");
         Ok(())
@@ -2168,30 +2249,22 @@ pub mod testing {
     pub use crate::batch_hooks::{FlushLog, PoolLog};
     pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
 
-    use std::collections::BTreeMap;
-
     use spinext_core::layout::{
         BATCH_PIECE_MAX_BITS, COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem,
         Segment, TileRange, record_words,
     };
     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
 
-    use super::{
-        ChainScratch, FrameSlot, GpuPool, Grown, MetalRenderer, POOL_START, Persistent, SortStage,
-        Tables,
-    };
+    use super::MetalRenderer;
     use crate::kernels::{
-        CompositeBindings, Kernels, KeyShifts, NO_STATS, PlaceBindings, Skip, candidates,
-        composite_params, place_params, place_scratch, segment_params, upload, values_of,
+        CompositeBindings, KeyShifts, NO_STATS, PlaceBindings, Skip, candidates, composite_params,
+        place_params, place_scratch, segment_params, upload, values_of,
     };
-    use crate::metal::{
-        MTLCreateSystemDefaultDevice, commit_and_wait, read_shared, read_shared_range,
-    };
+    use crate::metal::{commit_and_wait, read_shared, read_shared_range};
     use crate::model::composite::CompositeInputs;
     use crate::model::place::{Damage, FrameTables, Placed};
     use crate::model::pool::PoolView;
     use crate::model::rasterize::RasterBuffers;
-    use crate::raster::PIECE_CAPACITY;
 
     use core::cell::RefCell;
 
@@ -2259,29 +2332,11 @@ pub mod testing {
         }
     }
 
-    /// A forced key capacity, so that the band path runs on ordinary
-    /// scenes. Since design/007 a pass's capacity is its candidate count
-    /// and never grows; only `max` has an effect.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Capacity {
-        /// Kept for design/006's tests; ignored. At least 1.
-        pub start: u32,
-        /// The most keys one pass holds, in place of 2^21, at least
-        /// `start`. A frame whose candidates exceed it renders in bands.
-        /// Every tile of every frame rendered must meet at most `max`
-        /// place items, since a band holds at least one tile.
-        pub max: u32,
-    }
-
-    /// The passes over every render since the renderer was made or its
-    /// capacity forced.
+    /// The passes over every render since the renderer was made.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct PassLog {
         /// Render passes run: one per band.
         pub passes: u32,
-        /// Always 0: no pass overflows, so the capacity never grows
-        /// (design/007, "Capacity without a measuring pass").
-        pub grows: u32,
         /// Renders drawn in more than one band.
         pub banded_renders: u32,
     }
@@ -2333,85 +2388,7 @@ pub mod testing {
         ///
         /// If the sorter cannot be created.
         pub fn with_stages(stages: Stages) -> Option<Self> {
-            // Compiling the kernels and making the pipelines returns
-            // objects autoreleased (about 0.6 MB per renderer); draining
-            // them here keeps a caller that drains no pool from
-            // accumulating them over many renderers.
-            objc2::rc::autoreleasepool(|_| Self::with_stages_in_pool(stages))
-        }
-
-        /// [`Self::with_stages`] inside the caller's autorelease pool.
-        fn with_stages_in_pool(stages: Stages) -> Option<Self> {
-            let gpu_sort = stages != Stages::Composite;
-            let device = MTLCreateSystemDefaultDevice()?;
-            let pool = GpuPool::new(&device, POOL_START.0, POOL_START.1, POOL_START.2);
-            Some(Self {
-                stages,
-                sort: gpu_sort.then(|| SortStage::new(&device)),
-                kernels: Kernels::new(device),
-                max_capacity: MAX_KEY_CAPACITY,
-                log: PassLog::default(),
-                frame_log: FrameLog::default(),
-                key_log: KeyLog::default(),
-                skip_stats: Vec::new(),
-                bounds: Vec::new(),
-                records: Persistent::private(),
-                scratch: [
-                    Persistent::private(),
-                    Persistent::private(),
-                    Persistent::private(),
-                ],
-                ranges: Persistent::private(),
-                frame_slots: core::array::from_fn(|_| FrameSlot::new()),
-                issued: 0,
-                pieces: None,
-                piece_capacity: PIECE_CAPACITY,
-                piece_max_bits: BATCH_PIECE_MAX_BITS,
-                force_error: false,
-                last_chunks: 0,
-                next_id: 0,
-                rasters: BTreeMap::new(),
-                pool,
-                queue: Vec::new(),
-                queue_segments: Vec::new(),
-                queue_cell_runs: Vec::new(),
-                bound_rows: Vec::new(),
-                last_segments: Vec::new(),
-                last_cell_runs: Vec::new(),
-                last_chained: Vec::new(),
-                flush_cbs: Vec::new(),
-                flush_log: FlushLog::default(),
-                flush_uploaded: 0,
-                staging: Tables {
-                    segments: Grown::shared(),
-                    fill_of: Grown::shared(),
-                    fills: Grown::shared(),
-                    rc: Grown::shared(),
-                    cell_runs: Grown::shared(),
-                },
-                chain: ChainScratch::new(),
-                target: None,
-                probe: None,
-            })
-        }
-
-        /// Forces the most keys one pass holds to `capacity.max`, as
-        /// `force_key_capacity` does; a frame whose candidates exceed it
-        /// renders in bands. Resets [`Self::pass_log`].
-        ///
-        /// # Panics
-        ///
-        /// If `capacity.start` is 0, or `capacity.max` is below it or above
-        /// `MAX_KEY_CAPACITY`.
-        pub fn force_capacity(&mut self, capacity: Capacity) {
-            assert!(
-                capacity.start >= 1
-                    && capacity.start <= capacity.max
-                    && capacity.max <= MAX_KEY_CAPACITY,
-                "a forced capacity of {capacity:?}"
-            );
-            self.max_capacity = capacity.max;
-            self.log = PassLog::default();
+            Self::build(stages)
         }
 
         /// Recompiles the composite kernel with level type `level`, for
@@ -2434,8 +2411,7 @@ pub mod testing {
             QueueWeak(self.kernels.queue_weak())
         }
 
-        /// The passes since the renderer was made or its capacity last
-        /// forced.
+        /// The passes since the renderer was made.
         pub fn pass_log(&self) -> PassLog {
             self.log
         }
@@ -2558,7 +2534,10 @@ pub mod testing {
         /// The place stage alone on the GPU, keys packed at `shifts`,
         /// with the opaque skip's solid mark on a surface of `solid`'s
         /// size when it is given.
-        #[allow(clippy::too_many_arguments)]
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "run_place's inputs, the shifts and the solid mark"
+        )]
         pub(crate) fn place_alone(
             &mut self,
             items: &[PlaceItem],
@@ -2868,17 +2847,22 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 }
 ";
 
-    /// What a [`Probe`] recorded of one render pass.
+    /// What a [`Probe`] recorded of one render: one entry per `render`
+    /// or `render_unchecked` call that drew a damaged tile, whatever its
+    /// passes (bands). `render_in_place` records nothing.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct PassTimes {
-        /// The pass's command buffer's GPU time in seconds:
+    pub struct RenderTimes {
+        /// The render's command buffer's GPU time in seconds:
         /// `GPUEndTime - GPUStartTime`, host times the driver records.
+        /// It holds every pass of the render and, when the render
+        /// flushed queued fills into it, that flush's rasterizing too.
         pub gpu_seconds: f64,
-        /// The pass's true key count, word `COUNT_TOTAL` of its counts.
+        /// The render's true key count: word `COUNT_TOTAL` of each pass's
+        /// counts, summed over its passes.
         pub keys: u32,
         /// With stage sampling, each marker's ([`MARKS`]) start and end
-        /// timestamps in GPU ticks, `None` where a sample failed; `None`
-        /// without.
+        /// timestamps in GPU ticks in the render's first pass, `None`
+        /// where a sample failed; `None` without.
         pub marks: Option<[[Option<u64>; 2]; MARKS]>,
     }
 
@@ -2888,24 +2872,25 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         samples: Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>,
     }
 
-    /// Records each render pass's command-buffer time and key count and,
-    /// when it samples stages, GPU timestamps at the stage boundaries
-    /// ([`MARKS`]): one compute pass of one thread per boundary, in the
-    /// render's command buffer, with the timestamp counter sampled at its
-    /// start and end (stage-boundary sampling, as `spinext-sort`'s
-    /// measurement does). The markers add work and order the stages, so
-    /// a sampled render's times are read beside an unsampled one's. A
-    /// probe changes no pixel and no key.
+    /// Records each render's command-buffer time and key count
+    /// ([`RenderTimes`]) and, when it samples stages, GPU timestamps at
+    /// the stage boundaries ([`MARKS`]) of its first pass: one compute
+    /// pass of one thread per boundary, in the render's command buffer,
+    /// with the timestamp counter sampled at its start and end
+    /// (stage-boundary sampling, as `spinext-sort`'s measurement does).
+    /// The markers add work and order the stages, so a sampled render's
+    /// times are read beside an unsampled one's. A probe changes no pixel
+    /// and no key.
     pub struct Probe {
         marker: Option<Marker>,
-        log: RefCell<Vec<PassTimes>>,
+        log: RefCell<Vec<RenderTimes>>,
     }
 
     impl core::fmt::Debug for Probe {
         fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             f.debug_struct("Probe")
                 .field("stages", &self.marker.is_some())
-                .field("passes", &self.log.borrow().len())
+                .field("renders", &self.log.borrow().len())
                 .finish()
         }
     }
@@ -2916,7 +2901,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         /// sample at stage boundaries.
         fn new(device: &Device, stages: bool) -> Result<Self, String> {
             let marker = if stages {
-                let name = MTLCommonCounterSetTimestamp_name();
+                let name = timestamp_set_name();
                 let sets = device
                     .counterSets()
                     .ok_or("the device has no counter sets")?;
@@ -3000,7 +2985,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             });
         }
 
-        /// Records a completed pass's command buffer and key count, and
+        /// Records a completed render's command buffer and key count, and
         /// its markers' timestamps when the probe samples stages.
         pub(super) fn record(&self, command_buffer: &CommandBuffer, keys: u32) {
             let gpu_seconds = command_buffer.GPUEndTime() - command_buffer.GPUStartTime();
@@ -3023,7 +3008,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 }
                 out
             });
-            self.log.borrow_mut().push(PassTimes {
+            self.log.borrow_mut().push(RenderTimes {
                 gpu_seconds,
                 keys,
                 marks,
@@ -3032,14 +3017,13 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
     }
 
     /// The name of the device's timestamp counter set.
-    #[allow(non_snake_case)]
-    fn MTLCommonCounterSetTimestamp_name() -> String {
+    fn timestamp_set_name() -> String {
         // SAFETY: a constant `NSString` Metal exports, read only.
         unsafe { MTLCommonCounterSetTimestamp }.to_string()
     }
 
     impl MetalRenderer {
-        /// Starts recording every render pass ([`Probe`]), with GPU
+        /// Starts recording every render ([`Probe`]), with GPU
         /// timestamps at the stage boundaries when `stages`; replaces an
         /// earlier probe and its record. Fails, recording nothing, when
         /// `stages` and the device cannot sample them.
@@ -3054,9 +3038,10 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             self.probe = None;
         }
 
-        /// The passes recorded since the probe was set or this was last
-        /// called, oldest first; empty without a probe.
-        pub fn take_pass_times(&mut self) -> Vec<PassTimes> {
+        /// The renders recorded since the probe was set or this was last
+        /// called, oldest first, one entry per render ([`RenderTimes`]);
+        /// empty without a probe.
+        pub fn take_render_times(&mut self) -> Vec<RenderTimes> {
             self.probe
                 .as_ref()
                 .map(|p| p.log.take())

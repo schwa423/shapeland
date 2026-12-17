@@ -263,7 +263,7 @@ mod imp {
     /// The sampled render's measures: its command buffer, each stage, the
     /// markers' span and the tick ratio.
     fn render_measures(r: &mut MetalRenderer) -> Measures {
-        let passes = r.take_pass_times();
+        let passes = r.take_render_times();
         assert_eq!(passes.len(), 1, "one render pass");
         let p = &passes[0];
         let (st, span) = stage_times(p.marks.as_ref().expect("a stage-sampling probe"));
@@ -427,7 +427,7 @@ mod imp {
                         rasters: &mut BTreeMap<FillId, RasterId>,
                         target: &mut Target| {
                 release(r, rasters);
-                r.take_pass_times();
+                r.take_render_times();
                 *rasters = rasterize_scene(r, &ids, &list);
                 let frame = whole.to_frame(rasters).expect("a frame");
                 r.render(&frame, TILE, target).expect("renders");
@@ -446,7 +446,7 @@ mod imp {
             out.rows("render", scene, "full redraw; b2b warm; sampled", &m);
             let m = timed(runs, || {
                 full(&mut plain, &mut rs[1], &mut target);
-                let p = plain.take_pass_times();
+                let p = plain.take_render_times();
                 vec![(
                     "gpu_cb_plain",
                     p.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6,
@@ -468,8 +468,8 @@ mod imp {
                 .render(&frames[1], TILE, &mut target)
                 .expect("renders");
             check_equal(&format!("{scene} retained"), target.as_bytes(), &cpu);
-            sampled.take_pass_times();
-            plain.take_pass_times();
+            sampled.take_render_times();
+            plain.take_render_times();
             let m = timed(runs, || {
                 sampled
                     .render(&frames[0], TILE, &mut target)
@@ -486,7 +486,7 @@ mod imp {
                 plain
                     .render(&frames[1], TILE, &mut target)
                     .expect("renders");
-                let p = plain.take_pass_times();
+                let p = plain.take_render_times();
                 vec![(
                     "gpu_cb_plain",
                     p.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6,
@@ -625,7 +625,7 @@ mod imp {
                 target.as_bytes(),
                 &cpu,
             );
-            r.take_pass_times();
+            r.take_render_times();
             let m = timed(runs, || {
                 r.render(&frame, TILE, target).expect("renders");
                 render_measures(r)

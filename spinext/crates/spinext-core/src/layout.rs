@@ -531,6 +531,11 @@ pub const TILE: PackedLayout = PackedLayout {
     ],
 };
 
+/// [`TILE`]'s `ty` field.
+pub const TILE_TY: BitField = TILE.field("ty");
+/// [`TILE`]'s `tx` field.
+pub const TILE_TX: BitField = TILE.field("tx");
+
 /// Whose key: a group's clip key (`clip` set, `index` a group), or an
 /// instance key (`index` an instance), with `edge` set for an edge key.
 pub const WHO: PackedLayout = PackedLayout {
@@ -554,6 +559,13 @@ pub const WHO: PackedLayout = PackedLayout {
         },
     ],
 };
+
+/// [`WHO`]'s `clip` field.
+pub const WHO_CLIP: BitField = WHO.field("clip");
+/// [`WHO`]'s `edge` field.
+pub const WHO_EDGE: BitField = WHO.field("edge");
+/// [`WHO`]'s `index` field.
+pub const WHO_INDEX: BitField = WHO.field("index");
 
 /// A colour or a target pixel, its bytes in memory r, g, b, a (R6).
 pub const RGBA8: PackedLayout = PackedLayout {
@@ -765,6 +777,10 @@ pub struct BatchPiece {
 /// so that sorting stably on it orders the pieces by (fill, row,
 /// column) and keeps each pixel's pieces in emission order. A field of
 /// width 0 holds only the value 0 and occupies no bits.
+///
+/// A struct literal must meet [`BatchPieceKey::new`]'s bounds (each
+/// width at most 32, their sum at most [`BATCH_PIECE_MAX_BITS`]);
+/// [`BatchPieceKey::lo`] panics on one that does not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct BatchPieceKey {
     /// The width of `fill`.
@@ -798,6 +814,14 @@ impl BatchPieceKey {
         }
     }
 
+    /// Whether the widths meet [`BatchPieceKey::new`]'s bounds.
+    fn in_bounds(self) -> bool {
+        self.fill_bits <= 32
+            && self.row_bits <= 32
+            && self.column_bits <= 32
+            && self.sorted_bits() <= BATCH_PIECE_MAX_BITS
+    }
+
     /// The narrowest key for a batch of `fills` fills whose tallest
     /// [`BatchFill`] bound has `rows` rows and whose widest has `columns`
     /// columns: each width is the number of bits that hold every value
@@ -820,7 +844,16 @@ impl BatchPieceKey {
     /// The lowest sorted bit, the sort's `lo`: 64 minus
     /// [`BatchPieceKey::sorted_bits`]. 64 when every width is 0, and then
     /// the sort has nothing to do.
+    ///
+    /// # Panics
+    ///
+    /// If the widths do not meet [`BatchPieceKey::new`]'s bounds (a
+    /// struct literal), in release builds too.
     pub fn lo(self) -> u32 {
+        assert!(
+            self.in_bounds(),
+            "a BatchPieceKey's widths exceed BatchPieceKey::new's bounds: {self:?}"
+        );
         64 - self.sorted_bits()
     }
 
@@ -894,8 +927,10 @@ impl BatchPieceKey {
     }
 }
 
-/// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉.
-fn bits_for(n: u32) -> u32 {
+/// The bits that hold every value in 0..n: 0 when n ≤ 1, else ⌈log₂ n⌉
+/// (the widths [`BatchPieceKey::for_batch`] and [`FrameKey::for_frame`]
+/// choose).
+pub fn bits_for(n: u32) -> u32 {
     if n <= 1 {
         0
     } else {
@@ -1048,6 +1083,10 @@ pub struct FrameKeyFields {
 /// as design/006's sort of [`KEY`] does. A field of width 0 occupies no
 /// bits: `ty`, `tx` and `k` then hold only 0, and `slot` holds only
 /// [`SLOT_INSTANCE`] (a pass without clip keys).
+///
+/// A struct literal must meet [`FrameKey::new`]'s bounds (no width over
+/// [`KEY`]'s for its field); [`FrameKey::lo`] panics on one that does
+/// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FrameKey {
     /// The width of `ty`, at most 11.
@@ -1068,22 +1107,27 @@ impl FrameKey {
     /// If a width exceeds [`KEY`]'s for its field (11, 11, 20 and 1); the
     /// widths then sum to at most [`FRAME_KEY_MAX_BITS`].
     pub fn new(row_bits: u32, column_bits: u32, instance_bits: u32, slot_bits: u32) -> Self {
-        let (ty, tx, k, slot) = (
-            KEY.field("ty").width,
-            KEY.field("tx").width,
-            KEY.field("k").width,
-            KEY.field("slot").width,
-        );
-        assert!(
-            row_bits <= ty && column_bits <= tx && instance_bits <= k && slot_bits <= slot,
-            "a frame key field is wider than KEY's"
-        );
-        Self {
+        let key = Self {
             row_bits,
             column_bits,
             instance_bits,
             slot_bits,
-        }
+        };
+        assert!(key.in_bounds(), "a frame key field is wider than KEY's");
+        key
+    }
+
+    /// Whether no width exceeds [`KEY`]'s for its field, as
+    /// [`FrameKey::new`] requires.
+    fn in_bounds(self) -> bool {
+        const TY: u32 = KEY.field("ty").width;
+        const TX: u32 = KEY.field("tx").width;
+        const K: u32 = KEY.field("k").width;
+        const SLOT: u32 = KEY.field("slot").width;
+        self.row_bits <= TY
+            && self.column_bits <= TX
+            && self.instance_bits <= K
+            && self.slot_bits <= SLOT
     }
 
     /// The narrowest key for a pass over a damage box of `box_rows` tile
@@ -1117,7 +1161,16 @@ impl FrameKey {
     /// The lowest sorted bit, the sort's `lo`: 64 minus
     /// [`FrameKey::sorted_bits`]. 64 when every width is 0, and then the
     /// sort has nothing to do.
+    ///
+    /// # Panics
+    ///
+    /// If a width exceeds [`FrameKey::new`]'s bounds (a struct literal),
+    /// in release builds too.
     pub fn lo(self) -> u32 {
+        assert!(
+            self.in_bounds(),
+            "a FrameKey's widths exceed FrameKey::new's bounds: {self:?}"
+        );
         64 - self.sorted_bits()
     }
 
@@ -1298,5 +1351,37 @@ mod tests {
         let key = KEY.field("ty").put(5) | KEY.field("record").put(7);
         assert_eq!(KEY.field("ty").get(key), 5);
         assert_eq!(KEY.field("record").get(key), 7);
+    }
+
+    /// A `FrameKey` literal one bit past `new`'s bound for `ty` panics
+    /// in `lo`, naming the type.
+    ///
+    /// Mutation checked: with `FrameKey::lo`'s assert removed, `lo`
+    /// returns 52 and the test fails ("test did not panic as expected").
+    #[test]
+    #[should_panic(expected = "a FrameKey's widths exceed FrameKey::new's bounds")]
+    fn a_frame_key_literal_past_the_bounds_panics_in_lo() {
+        let key = FrameKey {
+            row_bits: KEY.field("ty").width + 1,
+            ..FrameKey::default()
+        };
+        key.lo();
+    }
+
+    /// A `BatchPieceKey` literal whose widths are each 32 but sum past
+    /// `BATCH_PIECE_MAX_BITS` panics in `lo`, naming the type.
+    ///
+    /// Mutation checked: with `BatchPieceKey::lo`'s assert removed, the
+    /// subtraction overflows instead (a panic with another message in a
+    /// debug build, none in release), and the test fails.
+    #[test]
+    #[should_panic(expected = "a BatchPieceKey's widths exceed BatchPieceKey::new's bounds")]
+    fn a_batch_piece_key_literal_past_the_bounds_panics_in_lo() {
+        let key = BatchPieceKey {
+            fill_bits: 32,
+            row_bits: 32,
+            column_bits: 32,
+        };
+        key.lo();
     }
 }

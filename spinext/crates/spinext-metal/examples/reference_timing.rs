@@ -781,7 +781,7 @@ mod imp {
     /// The GPU time of the render command buffers the probe recorded
     /// since the last call, in microseconds; `None` if none.
     fn probe_gpu_us(r: &mut MetalRenderer) -> Option<f64> {
-        let passes = r.take_pass_times();
+        let passes = r.take_render_times();
         (!passes.is_empty()).then(|| passes.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6)
     }
 
@@ -810,7 +810,7 @@ mod imp {
                 self.r.release(id).expect("releases");
             }
             self.frames.clear();
-            self.r.take_pass_times();
+            self.r.take_render_times();
         }
 
         /// Makes the retained frames over the current rasters if they
@@ -950,7 +950,7 @@ mod imp {
             check_equal("metal", config, name, m.target.as_bytes(), cpu);
         }
         let has_in_place = in_place(&mut m.r, &whole);
-        m.r.take_pass_times();
+        m.r.take_render_times();
         if !has_in_place {
             note(
                 "metal_in_place: MetalRenderer has no render_in_place (with a wait) at this commit; not timed",
@@ -967,7 +967,7 @@ mod imp {
             let pixels = done.expect("an in-place render").pixels();
             check_equal("metal_in_place", config, "full-new", &pixels, &cpu_whole);
         }
-        m.r.take_pass_times();
+        m.r.take_render_times();
         eprintln!("{config}: checked; timing");
 
         let out = Out {
