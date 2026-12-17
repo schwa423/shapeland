@@ -119,6 +119,19 @@ fn render_times_flush_is_longer() {
     run_in_child("render_times/flush", TIMEOUT);
 }
 
+/// A render in place whose command buffer completed before the take,
+/// seen by polling `is_complete()` without waiting: the take itself
+/// completes its entry, waiting for nothing.
+///
+/// Mutation checked: `Probe::take()` treating every open entry as still
+/// open (never completing one itself, so that only a reclaim does) fails
+/// this test: the take returns an earlier render's entry, completed when
+/// its frame slot was reclaimed, whose start is before the call.
+#[test]
+fn render_times_completed_before_the_take() {
+    run_in_child("render_times/completed_before_take", TIMEOUT);
+}
+
 /// The probe adds no wait and no read beyond what its docs name.
 ///
 /// Mutation checked: `render_in_place()` recording no entry fails this
@@ -146,7 +159,7 @@ mod cases {
 
     use objc2_metal::{MTLBuffer, MTLDevice, MTLResource};
     use spinext_core::{Frame, PreparedFill, RasterId, Rect, Renderer, Target, TileSize};
-    use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+    use spinext_metal::metal::{MTLCreateSystemDefaultDevice, tally};
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::{FrameLog, Hooks, RenderTimes};
     use spinext_testkit::generate::Sequence;
@@ -166,6 +179,7 @@ mod cases {
             "render_times/in_place_visibility" => in_place_visibility(),
             "render_times/flush" => flush(),
             "render_times/no_added_wait" => no_added_wait(),
+            "render_times/completed_before_take" => completed_before_take(),
             "render_times/buffer" => buffer(),
             _ => panic!("unknown GPU case {case}"),
         }
@@ -500,6 +514,91 @@ mod cases {
                      {full:?}; steady {steady:?}"
                 );
             }
+        }
+    }
+
+    /// How long [`completed_before_take`] polls for its render to
+    /// complete before it fails.
+    const POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// On the Glyph scene with both frame slots used by renders in place
+    /// and a probe set: a steady render in place whose times are taken
+    /// after its wait gives the reference `(waits_made, bytes_read_back)`.
+    /// Then a render in place is issued and `is_complete()` polled (it
+    /// does not wait), sleeping 1 ms between polls, up to [`POLL`]; then
+    /// the take returns exactly its entry: in place, start below end,
+    /// both inside the host span from just before the call to just after
+    /// the poll saw it complete. The take waits for nothing and reads
+    /// only the entry's key counts (4 bytes per pass), as the thread's
+    /// `metal::tally()` counts every wait and read (the frame log is the
+    /// last render's, not the take's, so it cannot show this). The
+    /// token's wait and a second take then return nothing, and the next
+    /// two steady renders in place (the second reclaims the polled
+    /// render's frame slot, its entry already complete) report the
+    /// reference.
+    fn completed_before_take() {
+        let (mut r, frame, _) = glyph_scene();
+        let damage = frame.damage.clone();
+        let steady = |r: &mut MetalRenderer| -> (u32, u64) {
+            let token = r
+                .render_in_place(&frame, TILE, &damage)
+                .expect("render in place");
+            let log = r.frame_log();
+            token.wait();
+            r.take_render_times();
+            (log.waits_made, log.bytes_read_back)
+        };
+        for _ in 0..2 {
+            timed_in_place(&mut r, &frame);
+        }
+        r.set_probe(false).expect("a probe");
+        for _ in 0..2 {
+            steady(&mut r);
+        }
+        let reference = steady(&mut r);
+        let passes = r.key_log().passes.len() as u64;
+
+        let what = "Glyph, a render in place completed before the take";
+        let before = host_seconds();
+        let token = r
+            .render_in_place(&frame, TILE, &damage)
+            .expect("render in place");
+        let start = std::time::Instant::now();
+        let mut polls = 0u32;
+        while !token.is_complete() {
+            assert!(
+                start.elapsed() < POLL,
+                "{what}: not complete after {POLL:?} of polling ({polls} polls)"
+            );
+            polls += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let after = host_seconds();
+        println!(
+            "{what}: complete after {:.3} ms, {polls} polls",
+            1e3 * (after - before)
+        );
+        let counted = tally();
+        let entries = r.take_render_times();
+        let take = tally().since(counted);
+        assert_entries(what, &entries, &[(before, after)], true);
+        assert_eq!(take.waits, 0, "{what}: the take waited: {take:?}");
+        assert_eq!(
+            take.bytes_read,
+            4 * passes,
+            "{what}: the take read more than the key counts of {passes} passes: {take:?}"
+        );
+        token.wait();
+        assert!(
+            r.take_render_times().is_empty(),
+            "{what}: returned again after the wait"
+        );
+        for k in 0..2 {
+            assert_eq!(
+                steady(&mut r),
+                reference,
+                "{what}: steady render {k} after it: (waits made, bytes read back)"
+            );
         }
     }
 
