@@ -74,9 +74,10 @@
 //! no copy, timed when the renderer has it; the references have no
 //! read-back); `cpu`, the calling thread's CPU time over the same span
 //! (`CLOCK_THREAD_CPUTIME_ID`); `gpu`: for `metal`, the render command
-//! buffers' `GPUEndTime - GPUStartTime` as its probe records them (for
-//! `full` the rasterize command buffers are not included, so the measure
-//! is `gpu_render`); for the references, wgpu gives no reliable per-frame
+//! buffers' `GPUEndTime - GPUStartTime` as its probe records them; for
+//! `full` and `full-new` the measure is `gpu_render`, the render command
+//! buffer, which also carries the flush's rasterize chain (one command
+//! buffer per frame); for the references, wgpu gives no reliable per-frame
 //! GPU time on this machine (research/gpu-2d-state-of-the-art.md 3.2),
 //! so it is taken from throughput: `vello_hybrid`, 1 and 16 renders
 //! encoded beforehand and submitted together, (T16 - T1) / 15; `vello`,
@@ -95,10 +96,13 @@
 //! [`WARM_MIN`] frames and [`WARM_MIN_TIME`] and at most [`WARM_MAX`]; paced, [`PACED_WARMUP`]
 //! frames at the pace. A configuration's blocks run in a fixed order
 //! (noted in the header), then all again in the reverse order. Each row
-//! is the median, minimum and maximum of the union of the two halves,
-//! `--runs` timed runs (31 by default) in each; added columns give the
-//! block's position in each half, each half's median and each half's
-//! warm-up, so a remaining dependence on order shows in the data.
+//! is the upper median, minimum and maximum of the union of the two
+//! halves, `--runs` timed runs (31 by default) in each: with an even
+//! count the upper of the two middle values, at the default the upper
+//! median (the 32nd of 62). Added columns give the block's position in
+//! each half, each half's median (a true median at the default odd
+//! count of 31) and each half's warm-up, so a remaining dependence on
+//! order shows in the data.
 //!
 //! Checks before anything is timed: `metal`'s bytes equal `cpu`'s for each
 //! frame (`metal_in_place`'s `full-new` read from its target buffer); each reference's frame, read back, is compared with `cpu`'s by
@@ -235,12 +239,16 @@ mod imp {
             "measure",
             "wall: call start to GPU completion; cpu: calling thread's CPU time; gpu: metal, its render \
              command buffers' GPUEndTime - GPUStartTime; references, (T16 - T1) / 15 of batched renders; \
-             gpu_render: metal full and full-new, the render command buffer only, rasterize not \
-             included; cpu_prepare: full-new, the calling thread's CPU time of the prepare calls alone",
+             gpu_render: metal full and full-new, the render command buffer, which also carries the \
+             flush's rasterize chain (one command buffer per frame); cpu_prepare: full-new, the calling \
+             thread's CPU time of the prepare calls alone",
         ),
         ("instances", "instances in the frame"),
         ("runs", "timed runs, both halves together"),
-        ("median_us", "median over the runs, microseconds"),
+        (
+            "median_us",
+            "upper median over the runs (the 32nd of 62 at the default runs), microseconds",
+        ),
         ("min_us", "minimum"),
         ("max_us", "maximum"),
         (
@@ -248,8 +256,14 @@ mod imp {
             "the block's position among its configuration's blocks, first half;second half (the second \
              half runs them in reverse)",
         ),
-        ("median_first_us", "median of the first half's runs"),
-        ("median_second_us", "median of the second half's runs"),
+        (
+            "median_first_us",
+            "median of the first half's runs (a true median at the default 31)",
+        ),
+        (
+            "median_second_us",
+            "median of the second half's runs (a true median at the default 31)",
+        ),
         (
             "warmup_frames",
             "untimed frames before the timed runs, first half;second half: b2b and throughput until the \
@@ -264,7 +278,9 @@ mod imp {
 
     // --------------------------------------------------------- measuring
 
-    /// The median, minimum and maximum of a measurement's timed runs.
+    /// The upper median, minimum and maximum of a measurement's timed
+    /// runs: with an even count the median is the upper of the two middle
+    /// values (the 32nd of 62 at the default runs).
     #[derive(Clone, Copy, Debug)]
     struct Stats {
         median: f64,
@@ -433,6 +449,8 @@ mod imp {
         capped: bool,
     }
 
+    /// The median of `v`; with an even count, the upper of the two
+    /// middle values (the upper median).
     fn median(v: &[f64]) -> f64 {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);
@@ -1925,8 +1943,8 @@ mod imp {
             "runs: each block (renderer, frame, cadence) runs in two halves, the configuration's blocks \
              in opposite orders, {} timed runs in each after a warm-up (b2b and throughput: back to back \
              until the median of the last {WARM_WINDOW} is within {}% of the {WARM_WINDOW} before, at \
-             least {WARM_MIN} and {} s, at most {} s; 16.7ms: {PACED_WARMUP} paced); median, minimum and maximum \
-             of both halves' {} runs; throughput rows: of estimates (T{BATCH} - T1) / {}",
+             least {WARM_MIN} and {} s, at most {} s; 16.7ms: {PACED_WARMUP} paced); upper median (the 32nd of \
+             62 at the default runs), minimum and maximum of both halves' {} runs; throughput rows: of estimates (T{BATCH} - T1) / {}",
             a.runs,
             WARM_TOLERANCE * 100.0,
             WARM_MIN_TIME.as_secs_f64(),

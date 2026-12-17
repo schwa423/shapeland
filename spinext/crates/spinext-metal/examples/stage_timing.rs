@@ -13,8 +13,10 @@
 //! Writes `OUT_DIR/stages.tsv`. Every block is warmed up back to back
 //! (at least 30 runs and 0.5 s, until the median of the last 8 runs is
 //! within 3% of the 8 before, at most 2 s), then timed `--runs` times
-//! (31 by default) back to back; rows give the median, minimum and
-//! maximum. The measuring thread runs at `QOS_CLASS_USER_INTERACTIVE`.
+//! (31 by default) back to back; rows give the median (a true median at
+//! the default odd count; with an even count, the upper of the two
+//! middle values), minimum and maximum. The measuring thread runs at
+//! `QOS_CLASS_USER_INTERACTIVE`.
 //!
 //! - `flush` rows: a batch's rasterize chain (Glyph's and Glyph
 //!   rounded's fills, and a batch of three worst-case segments: a
@@ -134,6 +136,8 @@ mod imp {
 
     type Measures = Vec<(&'static str, f64)>;
 
+    /// The median of `v`; with an even count, the upper of the two
+    /// middle values (the upper median).
     fn median(v: &[f64]) -> f64 {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);

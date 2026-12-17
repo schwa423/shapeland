@@ -17,7 +17,9 @@
 //! wall is within 3% of the 8 before, at most 2 s), or paced, one frame
 //! started every 16.7 ms after 30 paced frames, the pace carried on into
 //! the timed frames. Then `--runs` frames (31 by default) are timed;
-//! rows give the median, minimum and maximum. The measuring thread runs
+//! rows give the median (a true median at the default odd count; with
+//! an even count, the upper of the two middle values), minimum and
+//! maximum. The measuring thread runs
 //! at `QOS_CLASS_USER_INTERACTIVE`.
 //!
 //! Every part of a frame is measured by its wall time, the thread's CPU
@@ -181,6 +183,8 @@ mod imp {
         }
     }
 
+    /// The median of `v`; with an even count, the upper of the two
+    /// middle values (the upper median).
     fn median(v: &[f64]) -> f64 {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);

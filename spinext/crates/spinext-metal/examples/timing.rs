@@ -51,7 +51,9 @@
 //! The same child writes the key
 //! counts beside `cpu`'s counters (item 7), the keys beneath opaque
 //! content counted by the model (item 8), and times the sort alone on
-//! the keys place wrote (item 4).
+//! the model's unpacked keys (design/006's `KEY`, sorted from
+//! `KEY_SORT_LO`), not the packed keys `metal` sorts, so the standalone
+//! sort runs more passes than the frame's (item 4).
 //!
 //! A rasterize child checks every fill's raster value from `metal` (one
 //! call per fill and `rasterize_all`) and `simd` against `cpu`'s, then
@@ -188,7 +190,7 @@ mod imp {
 
     const ITEM4: FileSpec = FileSpec {
         name: "item4-sort.tsv",
-        about: "item 4: the sort alone, in its own command buffer, count read on the GPU (sort_indirect), GPU time of the command buffer",
+        about: "item 4: the sort alone, in its own command buffer, count read on the GPU (sort_indirect), GPU time of the command buffer; keys rows sort the model's unpacked keys (design/006's KEY, sorted from KEY_SORT_LO), not the packed keys metal sorts, so they run more passes than the frame's sort",
         columns: &[
             (
                 "config",
@@ -270,7 +272,7 @@ mod imp {
 
     const ITEM8: FileSpec = FileSpec {
         name: "item8-opaque.tsv",
-        about: "item 8: keys of D_T beneath an opaque root key (model testing::keys_beneath_opaque), as a share of keys; nothing is skipped on that account",
+        about: "item 8: keys of D_T beneath an opaque root key (model testing::keys_beneath_opaque), as a share of keys, counted by the model with the opaque skip off; metal skips the keys under a solid mark",
         columns: &[
             ("config", "the configuration's name"),
             ("scene", "multi-app scene or recording step"),
@@ -1063,7 +1065,9 @@ mod imp {
         }
         drop(kinds);
 
-        // Item 4: the keys place wrote for this frame.
+        // Item 4: the model's unpacked keys for this frame (design/006's
+        // `KEY`, sorted from `KEY_SORT_LO`), not the packed keys `metal`
+        // sorts, so this sort runs more passes than the frame's.
         let keys = model.keys().to_vec();
         time_sorts(config, "keys", &keys, KEY_SORT_LO, runs);
     }

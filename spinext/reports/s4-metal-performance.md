@@ -98,10 +98,12 @@ Terms:
   is 1.32 ms on Glyph without markers, against `gpu_render` 1.32 ms for
   full and 1.33 ms for full-new), so `gpu_render` holds the chain and
   the render.
-- Each timing-run figure is the median of 62 runs in two halves of 31,
-  the configuration's blocks run in opposite orders in the two halves.
-  "halves a/b" follows a figure whose two half medians are more than 15%
-  apart. A ratio is `metal` over the reference.
+- Each timing-run figure is the upper median (the 32nd of 62) of 62
+  runs in two halves of 31, the configuration's blocks run in opposite
+  orders in the two halves; the count being even, it is the upper of
+  the two middle values. "halves a/b" follows a figure whose two half
+  medians (true medians, 31 runs each) are more than 15% apart. A ratio
+  is `metal` over the reference.
 - Rasterize terms (design/008): an **item** is a piece of a segment that
   one GPU thread walks (at most 16 tile crossings); a **piece** is the
   part of a segment inside one tile; **count** counts each item's
@@ -210,9 +212,22 @@ Checked by tests, not by timing: `dispatches_do_not_follow_the_fill_count`,
 the frame-log checks assert one command buffer per frame and no buffer
 created in the steady state, independent of the fill count. `queue_fill`
 does no per-piece walk on the CPU; it walks each fill's segments twice
-(see "One bounds walk when a fill is queued") and allocates nothing per
-fill. `segments_of`, which converts a fill's segments for the GPU,
-allocates a vector per fill (see "What remains largest").
+(see "Two walks in place of four when a fill is queued"). It converts
+the fill's segments straight onto the queue's segment list and writes
+its cell runs onto the queue's cell-run list; both lists are kept by
+the renderer and swapped with the last flush's, so `queue_fill`
+allocates nothing per fill once they have grown to the queue's size.
+What it still grows is amortized: the id table by one entry per fill
+(ids are never reused), and the pool's slot tables and the bounds
+table when no released slot is free. `flush_queue()` writes the fills,
+cell runs and fill-of words straight into the staging buffers. What it
+allocates per flush is the plan's lists (the chained fills, the chain
+layouts, and the chunked fills when there are any) and a command
+buffer, the flush's own, made even when the chains go into a render's
+command buffer; with chunked fills and chains and no render's command
+buffer the chains take a second, and each chunked fill after the
+first commits its own (more than one if its merged partial sums reach
+the merge's capacity).
 
 ### design/007 goal 4 and design/008 goals 1 and 2
 
@@ -362,7 +377,7 @@ In the timing runs, the full frame's `gpu_render` b2b went from 1.43 to
 Paragraph (p11 run to this run). Emit is now 50.5 µs above count on
 Glyph (count is the same walk without the cuts and the store).
 
-## One bounds walk when a fill is queued
+## Two walks in place of four when a fill is queued
 
 What it was. `queue_fill` walked a fill's segments three times for its
 bounds (`raster::fill_box`; `RasterBound::of_segments`, which walked
@@ -371,15 +386,22 @@ more for the item table: four walks and two allocations per fill.
 
 What it is. The fill's box comes from one walk (`raster::walk_box`); its
 piece bound, its `RasterBound` (including `open`, which needs the box
-first) and its item table come from a second (`raster::walk_open_and_items`),
-with scratch kept by the renderer, so the steady state allocates nothing
-per fill. Every value equals the reference functions' (checked by unit tests
-against `RasterBound::of_segments`, `raster::fill_box`,
-`raster::fill_bound` and `push_segment_items`).
+first) and its cell runs come from a second (`raster::walk_open_and_items`),
+with scratch kept by the renderer. The segments are converted straight
+onto the queue's segment list and the cell runs written onto its
+cell-run list, both kept and swapped with the last flush's, so the
+steady state allocates nothing per fill beyond the amortized growth of
+the renderer's id, slot and bounds tables (see "design/007 goal 3:
+structure" for what a flush allocates). Every value equals the
+reference functions' (checked by unit tests against
+`RasterBound::of_segments`, `raster::fill_box`, `raster::fill_bound`
+and `push_segment_items`).
 
 Before and after, the builder's CPU time per flush by part (the
 `paced_cpu` program's `parts` variant, back to back, µs; Line 73,709
-segments, Glyph 11,693):
+segments, Glyph 11,693), measured before the segments were converted
+straight onto the queue's list (the segments row then held a vector
+allocated per fill by `segments_of` and its copy onto the queue):
 
 | Part | Line before → after | Glyph before → after |
 |---|---|---|
@@ -672,10 +694,14 @@ the correlation with CPU work per frame.
     tiles with no key or one solid key (about 180 µs of separate time on
     Glyph), which could be written by a cheaper path than a composite
     thread group per tile.
-- **The per-fill segment copy.** `segments_of` allocates a vector per
-  fill and the segments are copied twice (up to 106 µs on Line and 20 µs
-  on Glyph per flush, b2b, builder's figures). One copy into kept
-  scratch would remove the allocation and one copy.
+- **The segment copy.** `queue_fill` converts a fill's segments
+  straight onto the queue's kept segment list, allocating no vector per
+  fill, and `flush_queue()` copies them once, into the staging buffers.
+  The figures (up to 106 µs on Line and 20 µs on Glyph per flush, b2b,
+  builder's figures) were measured before this, when `segments_of`
+  allocated a vector per fill and the segments were copied twice. A
+  flush still allocates the plan's lists and its command buffer
+  ("design/007 goal 3: structure").
 - **The item table** (441 µs on Line, 87 µs on Glyph per flush, b2b,
   builder's figures, including the `open` walk) is the largest part of
   the queue on Line; it was not restructured.
