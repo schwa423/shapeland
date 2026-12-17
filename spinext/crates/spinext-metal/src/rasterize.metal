@@ -253,7 +253,7 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
         st.b = 0u;
         st.u = major_y ? y0 : x0;
         st.q = major_y ? x0 : y0;
-        st.r = 1;
+        st.r = 0;
         return st;
     }
     long u0 = major_y ? y0 : x0;
