@@ -107,6 +107,7 @@ mod cases {
         Color, FillRule, Frame, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
     };
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_metal::renderer::{MetalRenderer, SLOTS};
 
     use super::harness::{NO_DEVICE, PASSED};

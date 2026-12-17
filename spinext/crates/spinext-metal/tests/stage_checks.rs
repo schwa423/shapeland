@@ -20,7 +20,7 @@
 //!   fail the comparison, which names the buffer, the element and the
 //!   field;
 //! - the forced capacity the GPU tests use makes every play of the
-//!   equals-`cpu` cases grow and then band;
+//!   equals-`cpu` cases band;
 //! - the banded plays change every damaged pixel each frame and draw
 //!   at least three bands, a row split by columns in the split plays;
 //! - the model's banded renders, with the last band's pass dropped, fail
@@ -252,11 +252,10 @@ fn scenes_reach_what_the_checks_need() {
 }
 
 /// The forced capacity of the GPU forced-capacity cases: on the model,
-/// every play of the equals-`cpu` cases (each tile size, both modes)
-/// starts below its maximum and has a render with more keys than the
-/// maximum, so the capacity grows and the render bands.
+/// every play of the equals-`cpu` cases (each tile size, both modes) has
+/// a render with more keys than the capacity, so that render bands.
 #[test]
-fn forced_capacity_makes_every_play_grow_and_band() {
+fn forced_capacity_makes_every_play_band() {
     let mut cases = generated_cases();
     cases.extend(multiapp_cases(None));
     cases.extend(rounded_multiapp_cases());
@@ -269,8 +268,7 @@ fn forced_capacity_makes_every_play_grow_and_band() {
                     case.name,
                     tile.pixels()
                 );
-                assert!(1 <= f.start && f.start < f.max, "{what}");
-                assert!(f.grows && f.bands, "{what}");
+                assert!(f.bands, "{what}");
             }
         }
     }

@@ -101,7 +101,7 @@ mod imp {
     use spinext_metal::model::ModelRenderer;
     use spinext_metal::model::rasterize::{emit_pieces, segments_of};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{LevelType, MARKS, RenderTimes};
+    use spinext_metal::renderer::testing::{Hooks, LevelType, MARKS, RenderTimes};
     use spinext_simd::{Kernels, SimdRenderer};
     use spinext_sort::metal::{
         Count, IndirectCount, LookBackOptions, MetalSorter, Path, ResultBuffer, WriteOut,

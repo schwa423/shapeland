@@ -453,7 +453,7 @@ mod cases {
     use spinext_metal::model::rasterize::RasterBuffers;
     use spinext_metal::model::{rasterize, sort};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{KeyLog, KeyPass, Stages};
+    use spinext_metal::renderer::testing::{Hooks, KeyLog, KeyPass, Stages};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::conformance::{
         self, Check, Report, SEQUENCE_SEEDS, SEQUENCE_STEPS, SEQUENCE_SURFACE,

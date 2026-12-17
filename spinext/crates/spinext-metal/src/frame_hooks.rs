@@ -80,20 +80,13 @@ pub struct KeyLog {
 }
 
 impl MetalRenderer {
-    /// What the last render did with keys.
-    pub fn key_log(&self) -> KeyLog {
+    /// See [`crate::renderer::testing::Hooks::key_log`].
+    pub(crate) fn key_log(&self) -> KeyLog {
         self.key_log.clone()
     }
 
-    /// Forces the most keys one pass holds to `max`, in place of
-    /// `MAX_KEY_CAPACITY`, so that frames whose candidates exceed it
-    /// render in bands. Every tile of every frame rendered must meet at
-    /// most `max` place items.
-    ///
-    /// # Panics
-    ///
-    /// If `max` is 0 or above `MAX_KEY_CAPACITY`.
-    pub fn force_key_capacity(&mut self, max: u32) {
+    /// See [`crate::renderer::testing::Hooks::force_key_capacity`].
+    pub(crate) fn force_key_capacity(&mut self, max: u32) {
         assert!(
             (1..=MAX_KEY_CAPACITY).contains(&max),
             "a forced key capacity of {max}"
@@ -101,9 +94,8 @@ impl MetalRenderer {
         self.max_capacity = max;
     }
 
-    /// The place stage alone on the GPU on packed keys, as the model's
-    /// `packed::place_packed`: the keys, records and counts buffer.
-    pub fn run_place_packed(
+    /// See [`crate::renderer::testing::Hooks::run_place_packed`].
+    pub(crate) fn run_place_packed(
         &mut self,
         items: &[PlaceItem],
         tables: &FrameTables,
@@ -118,15 +110,8 @@ impl MetalRenderer {
         self.place_alone(items, tables, pool, damage, tile, capacity, &shifts, None)
     }
 
-    /// The sort stage alone on the GPU on packed keys, as the model's
-    /// `packed::sort_packed`: `sort_indirect` on bits `key.lo()` to 63,
-    /// the count read on the GPU.
-    ///
-    /// # Panics
-    ///
-    /// At a selection without the sort on the GPU, or for more than
-    /// `MAX_KEY_CAPACITY` keys.
-    pub fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
+    /// See [`crate::renderer::testing::Hooks::run_sort_packed`].
+    pub(crate) fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
         assert!(
             self.sort.is_some(),
             "run_sort_packed needs a selection with the sort on the GPU"
@@ -137,9 +122,8 @@ impl MetalRenderer {
         self.sort_alone(keys, key.lo())
     }
 
-    /// The segment kernel alone on the GPU on packed keys, as the model's
-    /// `packed::segment_packed`.
-    pub fn run_segment_packed(
+    /// See [`crate::renderer::testing::Hooks::run_segment_packed`].
+    pub(crate) fn run_segment_packed(
         &mut self,
         sorted: &[u64],
         damage: &Damage,
@@ -149,10 +133,8 @@ impl MetalRenderer {
         self.segment_alone(sorted, damage, total, &KeyShifts::packed(key, damage), None)
     }
 
-    /// The composite kernel alone on the GPU on packed keys, as the
-    /// model's `packed::composite_packed` at `Rgba8`: `target` and
-    /// `counts` are uploaded, written and read back.
-    pub fn run_composite_packed(
+    /// See [`crate::renderer::testing::Hooks::run_composite_packed`].
+    pub(crate) fn run_composite_packed(
         &mut self,
         inputs: &CompositeInputs<'_>,
         key: FrameKey,
@@ -175,20 +157,13 @@ impl MetalRenderer {
 /// stage functions take the arguments of the model's function for that
 /// stage in [`crate::model::solid`] and return what it returns.
 impl MetalRenderer {
-    /// The keys the opaque skip left out of the last `render`,
-    /// `render_unchecked` or `render_in_place`: the sum over its passes
-    /// of [`crate::model::solid::keys_skipped`] for each pass. 0 after a
-    /// render with no damaged tile. Waits for every render still
-    /// running first.
-    pub fn keys_skipped(&mut self) -> u64 {
+    /// See [`crate::renderer::testing::Hooks::keys_skipped`].
+    pub(crate) fn keys_skipped(&mut self) -> u64 {
         self.skip_stat(1)
     }
 
-    /// The keys place marked solid in the last render, over all its
-    /// passes, as [`Self::keys_skipped`] counts them: the sum of
-    /// [`crate::model::solid::solid_keys`] for each pass. Waits for
-    /// every render still running first.
-    pub fn solid_keys(&mut self) -> u64 {
+    /// See [`crate::renderer::testing::Hooks::solid_keys`].
+    pub(crate) fn solid_keys(&mut self) -> u64 {
         self.skip_stat(0)
     }
 
@@ -212,14 +187,12 @@ impl MetalRenderer {
             .sum()
     }
 
-    /// The place stage alone on the GPU on packed keys with the solid
-    /// mark, as the model's `solid::place_solid`: the keys, records and
-    /// counts buffer.
+    /// See [`crate::renderer::testing::Hooks::run_place_solid`].
     #[expect(
         clippy::too_many_arguments,
         reason = "run_place's inputs, the surface and the key"
     )]
-    pub fn run_place_solid(
+    pub(crate) fn run_place_solid(
         &mut self,
         items: &[PlaceItem],
         tables: &FrameTables,
@@ -244,10 +217,8 @@ impl MetalRenderer {
         )
     }
 
-    /// The segment kernel alone on the GPU on packed keys with the opaque
-    /// skip, as the model's `solid::segment_solid`: `records` are place's
-    /// records, marked.
-    pub fn run_segment_solid(
+    /// See [`crate::renderer::testing::Hooks::run_segment_solid`].
+    pub(crate) fn run_segment_solid(
         &mut self,
         sorted: &[u64],
         records: &[u32],

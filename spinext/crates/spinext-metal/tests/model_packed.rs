@@ -168,10 +168,10 @@ fn assert_narrowest(
 ) {
     assert_eq!(
         (
-            key.row_bits,
-            key.column_bits,
-            key.instance_bits,
-            key.slot_bits
+            key.row_bits(),
+            key.column_bits(),
+            key.instance_bits(),
+            key.slot_bits()
         ),
         (
             smallest_width(rows),
@@ -181,13 +181,13 @@ fn assert_narrowest(
         ),
         "{what}: widths for {rows} rows, {columns} columns, {instances} instances, clip {clip}"
     );
-    let sum = key.row_bits + key.column_bits + key.instance_bits + key.slot_bits;
+    let sum = key.row_bits() + key.column_bits() + key.instance_bits() + key.slot_bits();
     assert_eq!(key.sorted_bits(), sum, "{what}: sorted bits");
     assert_eq!(key.lo(), 64 - sum, "{what}: lo");
     assert_eq!(key.sort_passes(), sum.div_ceil(8), "{what}: sort passes");
     assert_eq!(
         key.tile_lo(),
-        64 - key.row_bits - key.column_bits,
+        64 - key.row_bits() - key.column_bits(),
         "{what}: the tile's lowest bit"
     );
 }

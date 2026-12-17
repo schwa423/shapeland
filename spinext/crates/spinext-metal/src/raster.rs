@@ -1156,7 +1156,7 @@ fn into_pool(
 
 /// One rasterize kernel whose loop length comes from a word an earlier
 /// kernel writes, with the input words a test gives it
-/// ([`crate::renderer::MetalRenderer::run_loop_kernel`]). Each vector is
+/// ([`crate::renderer::testing::Hooks::run_loop_kernel`]). Each vector is
 /// written at the start of its buffer and must fit it; the rest of the
 /// buffer is zero.
 #[derive(Clone, Debug)]

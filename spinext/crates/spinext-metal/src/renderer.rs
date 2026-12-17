@@ -2303,20 +2303,22 @@ pub mod testing {
     pub use crate::raster::{LoopKernel, LoopOutput};
 
     use spinext_core::layout::{
-        BATCH_PIECE_MAX_BITS, COUNT_ROWS, COUNT_TOTAL, KEY_SORT_LO, MAX_KEY_CAPACITY, PlaceItem,
-        Segment, TileRange, record_words,
+        BATCH_PIECE_MAX_BITS, BatchItem, COUNT_ROWS, COUNT_TOTAL, FrameKey, KEY_SORT_LO,
+        MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange, record_words,
     };
     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
 
     use super::MetalRenderer;
+    use crate::batch_hooks::{BatchStageTimes, BatchStages};
     use crate::kernels::{
         CompositeBindings, KeyShifts, PlaceBindings, Skip, candidates, composite_params,
         place_params, place_scratch, segment_params, upload, values_of,
     };
     use crate::metal::{commit_and_wait, read_shared, read_shared_range};
+    use crate::model::batch::{BatchRun, FillSegments};
     use crate::model::composite::CompositeInputs;
     use crate::model::place::{Damage, FrameTables, Placed};
-    use crate::model::pool::PoolView;
+    use crate::model::pool::{PoolBuffers, PoolView};
     use crate::model::rasterize::RasterBuffers;
     use crate::msl::{NO_STATS, RC_WORDS};
 
@@ -2355,7 +2357,7 @@ pub mod testing {
 
     /// The element type of the composite kernel's stack levels, with its
     /// blend functions (`composite.metal`): the exact mode, which every
-    /// renderer uses unless [`MetalRenderer::set_level_type`] changes it,
+    /// renderer uses unless [`Hooks::set_level_type`] changes it,
     /// and two variants for timing only (design/006, "What S4's report
     /// must show" item 9). A renderer with a variant does not render as
     /// SPEC requires: no test runs one and its pixels are not compared
@@ -2437,16 +2439,44 @@ pub mod testing {
         pub raster: RasterBuffers,
     }
 
-    impl MetalRenderer {
+    /// The test hooks of [`MetalRenderer`]: the seam through which the
+    /// tests and the timing programs drive one stage alone, force a
+    /// capacity, and read the logs, the statistics read back from the GPU
+    /// and the timing probe. Not a stable interface: what a production
+    /// caller observes is designed apart from these seams. Each method
+    /// forwards to the renderer's crate-private method of the same name.
+    ///
+    /// A hook is reached only with this trait imported:
+    ///
+    /// ```compile_fail,E0624
+    /// use spinext_metal::renderer::MetalRenderer;
+    ///
+    /// fn log(r: &MetalRenderer) -> spinext_metal::renderer::testing::FrameLog {
+    ///     r.frame_log()
+    /// }
+    /// ```
+    ///
+    /// ```no_run
+    /// use spinext_metal::renderer::MetalRenderer;
+    /// use spinext_metal::renderer::testing::Hooks;
+    ///
+    /// fn log(r: &MetalRenderer) -> spinext_metal::renderer::testing::FrameLog {
+    ///     r.frame_log()
+    /// }
+    /// let r = MetalRenderer::new().expect("a Metal device");
+    /// let _ = log(&r);
+    /// ```
+    ///
+    /// Mutation checked: with the inherent `frame_log()` made `pub`, the
+    /// `compile_fail` example compiles and fails as a test.
+    pub trait Hooks: Sized {
         /// [`MetalRenderer::new`] with only `stages` on the GPU. `None`
         /// when there is no default device.
         ///
         /// # Panics
         ///
         /// If the sorter cannot be created.
-        pub fn with_stages(stages: Stages) -> Option<Self> {
-            Self::build(stages)
-        }
+        fn with_stages(stages: Stages) -> Option<Self>;
 
         /// Recompiles the composite kernel with level type `level`, for
         /// timing only ([`LevelType`]); later renders composite with it.
@@ -2457,27 +2487,19 @@ pub mod testing {
         ///
         /// If the kernel does not compile, cannot run T² = 256 threads per
         /// threadgroup or needs more than 16 KB of threadgroup memory.
-        pub fn set_level_type(&mut self, level: LevelType) {
-            objc2::rc::autoreleasepool(|_| self.kernels.set_composite_level(level));
-        }
+        fn set_level_type(&mut self, level: LevelType);
 
         /// Whether the renderer's command queue is still alive, through a
         /// weak reference taken now: once the renderer is dropped, nothing
         /// may keep the queue (a GPU context) alive.
-        pub fn queue_weak(&self) -> QueueWeak {
-            QueueWeak(self.kernels.queue_weak())
-        }
+        fn queue_weak(&self) -> QueueWeak;
 
         /// The passes since the renderer was made.
-        pub fn pass_log(&self) -> PassLog {
-            self.log
-        }
+        fn pass_log(&self) -> PassLog;
 
         /// What the last render did: buffers created, bytes uploaded,
         /// command buffers, waits and compute passes.
-        pub fn frame_log(&self) -> FrameLog {
-            self.frame_log
-        }
+        fn frame_log(&self) -> FrameLog;
 
         /// Renders as `render()` does but without `validate_render()`, for
         /// frames built past validation (a chain of groups deeper than R7
@@ -2487,15 +2509,7 @@ pub mod testing {
         /// Writes only pixels of D_T into `target`, whose values are
         /// unspecified when the error word is set; writes no byte outside
         /// the target buffer. Every raster the frame names must be held.
-        pub fn render_unchecked(
-            &mut self,
-            frame: &Frame,
-            tile: TileSize,
-            target: &mut Target,
-        ) -> u32 {
-            self.render_stages(frame, tile, &frame.damage, Some(target))
-                .0
-        }
+        fn render_unchecked(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> u32;
 
         /// Sets (`on`) or clears the forced error word: while set, every
         /// pass of a render starts with its counts buffer's error word set,
@@ -2503,9 +2517,7 @@ pub mod testing {
         /// that read the word see it set: `render()` panics, and so does an
         /// [`super::InPlace`]'s wait, or a later render that reclaims the
         /// in-place render's frame slot first.
-        pub fn force_error_word(&mut self, on: bool) {
-            self.force_error = on;
-        }
+        fn force_error_word(&mut self, on: bool);
 
         /// The rasterize stage alone on the GPU: count, scan and emit the
         /// pieces of `segments`, sort them and reduce them under fill
@@ -2520,14 +2532,7 @@ pub mod testing {
         /// # Panics
         ///
         /// At a selection without the sort on the GPU.
-        pub fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput {
-            let out = self.gpu_rasterize(segments, rule, true);
-            RasterizeOutput {
-                pieces: out.pieces,
-                sorted_pieces: out.sorted,
-                raster: out.raster,
-            }
-        }
+        fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput;
 
         /// One rasterize kernel whose loop length an earlier kernel writes
         /// (`raster_run_sums()`, `raster_rows()`, `batch_prefix()` or the
@@ -2545,16 +2550,12 @@ pub mod testing {
         /// do not clamp these words, which index the counts buffer and the
         /// fill's scratch words, so the hook checks them before it makes
         /// any buffer.
-        pub fn run_loop_kernel(
+        fn run_loop_kernel(
             &mut self,
             kernel: &LoopKernel,
             bound: usize,
             rc: [u32; RC_WORDS],
-        ) -> LoopOutput {
-            objc2::rc::autoreleasepool(|_| {
-                crate::raster::run_loop_kernel(&self.kernels, kernel, bound, rc)
-            })
-        }
+        ) -> LoopOutput;
 
         /// Forces the piece capacity: a fill whose pieces' bound exceeds
         /// `pieces` is rasterized on the GPU in chunks of segments whose
@@ -2563,13 +2564,7 @@ pub mod testing {
         /// # Panics
         ///
         /// If `pieces` is 0 or above `MAX_KEY_CAPACITY`.
-        pub fn force_piece_capacity(&mut self, pieces: u32) {
-            assert!(
-                (1..=MAX_KEY_CAPACITY).contains(&pieces),
-                "a forced piece capacity of {pieces}"
-            );
-            self.piece_capacity = pieces;
-        }
+        fn force_piece_capacity(&mut self, pieces: u32);
 
         /// Forces the most bits a chain's piece key may give its widths
         /// (fill, row and column), in place of `BATCH_PIECE_MAX_BITS`: a
@@ -2580,7 +2575,616 @@ pub mod testing {
         /// # Panics
         ///
         /// If `bits` is above `BATCH_PIECE_MAX_BITS`.
-        pub fn force_piece_bits(&mut self, bits: u32) {
+        fn force_piece_bits(&mut self, bits: u32);
+
+        /// The chunks the last rasterize on the GPU took; 0 before the
+        /// first. A flush counts as rasterizing its fills in the order they
+        /// run, the fills over the piece capacity first, then the chains:
+        /// its chunks for a fill over the capacity, 1 for a fill in a
+        /// chain.
+        fn rasterize_chunks(&self) -> u32;
+
+        /// The place stage alone on the GPU, as the model's
+        /// `place::place`: from the place items, frame tables, a raster
+        /// pool and the damage, the keys and records written below
+        /// `capacity` (the first min(total, capacity) of each) and the
+        /// counts buffer (true total, error word 0, per-tile-row counts).
+        fn run_place(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            capacity: u32,
+        ) -> Placed;
+
+        /// The sort stage alone on the GPU, as the model's
+        /// `sort::sort_keys`: `keys` sorted stably on bits `KEY_SORT_LO`
+        /// to 63 by `sort_indirect`, the count read on the GPU.
+        ///
+        /// # Panics
+        ///
+        /// At a selection without the sort on the GPU, or for more than
+        /// `MAX_KEY_CAPACITY` keys.
+        fn run_sort(&mut self, keys: &[u64]) -> Vec<u64>;
+
+        /// The segment kernel alone on the GPU, as the model's
+        /// `sort::segment`: one range per tile of D_T's box, every range
+        /// (0, 0) when `total` exceeds the keys given (an overflowed
+        /// pass).
+        fn run_segment(&mut self, sorted: &[u64], damage: &Damage, total: u32) -> Vec<TileRange>;
+
+        /// The composite kernel alone on the GPU, as the model's
+        /// `composite::composite` at `Rgba8`: `target` (W × H `RGBA8`
+        /// words) is uploaded, composite writes the pixels of every
+        /// damaged tile and no other, and the target buffer is read back
+        /// into `target`; `counts` likewise, composite setting its error
+        /// word on a push beyond `MAX_LEVELS`. Writes nothing when the
+        /// count buffer's total exceeds the sorted keys given.
+        fn run_composite(
+            &mut self,
+            inputs: &CompositeInputs<'_>,
+            target: &mut [u32],
+            counts: &mut [u32],
+        );
+
+        /// Starts recording every render ([`Probe`]), with GPU
+        /// timestamps at the stage boundaries when `stages`; replaces an
+        /// earlier probe and its record. Fails, recording nothing, when
+        /// `stages` and the device cannot sample them.
+        fn set_probe(&mut self, stages: bool) -> Result<(), String>;
+
+        /// Stops recording; drops the record.
+        fn clear_probe(&mut self);
+
+        /// The renders recorded since the probe was set or this was last
+        /// called, oldest first, one entry per render ([`RenderTimes`]);
+        /// empty without a probe.
+        fn take_render_times(&mut self) -> Vec<RenderTimes>;
+
+        /// What the last render did with keys.
+        fn key_log(&self) -> KeyLog;
+
+        /// Forces the most keys one pass holds to `max`, in place of
+        /// `MAX_KEY_CAPACITY`, so that frames whose candidates exceed it
+        /// render in bands. Every tile of every frame rendered must meet at
+        /// most `max` place items.
+        ///
+        /// # Panics
+        ///
+        /// If `max` is 0 or above `MAX_KEY_CAPACITY`.
+        fn force_key_capacity(&mut self, max: u32);
+
+        /// The place stage alone on the GPU on packed keys, as the model's
+        /// `packed::place_packed`: the keys, records and counts buffer.
+        fn run_place_packed(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            key: FrameKey,
+        ) -> Placed;
+
+        /// The sort stage alone on the GPU on packed keys, as the model's
+        /// `packed::sort_packed`: `sort_indirect` on bits `key.lo()` to 63,
+        /// the count read on the GPU.
+        ///
+        /// # Panics
+        ///
+        /// At a selection without the sort on the GPU, or for more than
+        /// `MAX_KEY_CAPACITY` keys.
+        fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64>;
+
+        /// The segment kernel alone on the GPU on packed keys, as the model's
+        /// `packed::segment_packed`.
+        fn run_segment_packed(
+            &mut self,
+            sorted: &[u64],
+            damage: &Damage,
+            key: FrameKey,
+        ) -> Vec<TileRange>;
+
+        /// The composite kernel alone on the GPU on packed keys, as the
+        /// model's `packed::composite_packed` at `Rgba8`: `target` and
+        /// `counts` are uploaded, written and read back.
+        fn run_composite_packed(
+            &mut self,
+            inputs: &CompositeInputs<'_>,
+            key: FrameKey,
+            target: &mut [u32],
+            counts: &mut [u32],
+        );
+
+        /// The keys the opaque skip left out of the last `render`,
+        /// `render_unchecked` or `render_in_place`: the sum over its passes
+        /// of [`crate::model::solid::keys_skipped`] for each pass. 0 after a
+        /// render with no damaged tile. Waits for every render still
+        /// running first.
+        fn keys_skipped(&mut self) -> u64;
+
+        /// The keys place marked solid in the last render, over all its
+        /// passes, as [`Self::keys_skipped`] counts them: the sum of
+        /// [`crate::model::solid::solid_keys`] for each pass. Waits for
+        /// every render still running first.
+        fn solid_keys(&mut self) -> u64;
+
+        /// The place stage alone on the GPU on packed keys with the solid
+        /// mark, as the model's `solid::place_solid`: the keys, records and
+        /// counts buffer.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "run_place's inputs, the surface and the key"
+        )]
+        fn run_place_solid(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            size: SurfaceSize,
+            key: FrameKey,
+        ) -> Placed;
+
+        /// The segment kernel alone on the GPU on packed keys with the opaque
+        /// skip, as the model's `solid::segment_solid`: `records` are place's
+        /// records, marked.
+        fn run_segment_solid(
+            &mut self,
+            sorted: &[u64],
+            records: &[u32],
+            damage: &Damage,
+            key: FrameKey,
+            tile: TileSize,
+        ) -> Vec<TileRange>;
+
+        /// What the last flush did.
+        fn flush_log(&self) -> FlushLog;
+
+        /// One batch on the GPU, as the model's
+        /// [`crate::model::batch::rasterize_batch`]: the CPU's tables, emit,
+        /// sort and reduce as one chain, into a pool loaded from `pool`,
+        /// which is then replaced by the pool read back (entries to
+        /// `state.entry_end`, row words to `state.row_end`, headers as many
+        /// as the model leaves). Returns every stage's output read back:
+        /// segments, fill words and fill table from the GPU's buffers, the
+        /// key widths and bounds as the CPU computed them, the pieces after
+        /// emit and after the sort.
+        ///
+        /// Ignores the forced piece capacity and leaves the renderer's own
+        /// pool, queue and rasters as they were.
+        ///
+        /// # Panics
+        ///
+        /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or `pool`'s
+        /// arrays are not as long as its state says.
+        fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun;
+
+        /// [`Self::run_batch`], also returning, read back from the GPU's
+        /// buffers after the chain, the item table (design/008) and the count
+        /// step's output, one word per item: its number of pieces.
+        ///
+        /// # Panics
+        ///
+        /// As [`Self::run_batch`].
+        fn run_batch_items(
+            &mut self,
+            fills: &[FillSegments<'_>],
+            pool: &mut PoolBuffers,
+        ) -> (BatchRun, Vec<BatchItem>, Vec<u32>);
+
+        /// The renderer's pool read back, after waiting for work already
+        /// committed (the queue is not flushed): entries to
+        /// `state.entry_end`, row words to `state.row_end`, and the headers of
+        /// slots 0 to the highest slot ever assigned. A released slot's
+        /// header is unspecified.
+        fn pool(&mut self) -> PoolBuffers;
+
+        /// The pool's capacity and counts.
+        fn pool_log(&self) -> PoolLog;
+
+        /// The CPU's current estimate of the pool's ends, entries and row
+        /// words: an upper bound that the growth of the next flush starts
+        /// from, exact only after a read-back. Waits for nothing and reads
+        /// nothing back.
+        fn pool_estimated_ends(&self) -> (u64, u64);
+
+        /// Sets the pool's capacity, so that growth runs on small scenes:
+        /// `entries` entries, `row_words` row words and as many header slots
+        /// as row words, from which each grows by doubling.
+        ///
+        /// # Panics
+        ///
+        /// If the renderer has ever queued a fill, or either is 0.
+        fn force_pool_capacity(&mut self, entries: u32, row_words: u32);
+
+        /// Flushes the queue, then compacts the pool whatever its holes, in a
+        /// command buffer of its own, and waits. Every held raster keeps its
+        /// value; the pool's ends become its live size. The compaction does not
+        /// change [`Self::flush_log`].
+        ///
+        /// # Panics
+        ///
+        /// As a render does, on an internal error.
+        fn force_compaction(&mut self);
+
+        /// Flushes the queue as a render's flush would without a render: one
+        /// command buffer of its own, committed, not waited for (a later
+        /// render, release or read waits for it). For timing the flush's CPU
+        /// part apart from the render's.
+        fn flush_no_wait(&mut self);
+
+        /// Queues nothing: does the CPU work `queue_fill` does for `fills` in
+        /// three passes over all of them, and returns each pass's wall time
+        /// in microseconds: the segments (converted, then copied into
+        /// `segments`), the bounds (the first walk of each fill's segments,
+        /// `raster::walk_box()`: its box and piece bound) and the items (the
+        /// second walk, `raster::walk_open_and_items`, which builds the item
+        /// table into `items` and computes the `RasterBound`'s `open` in the
+        /// same pass; that walk is counted here, in the items). Both lists are
+        /// cleared first and keep their capacity, as the queue's do; the
+        /// second walk's row scratch is made once per call and reused across
+        /// the fills, as the renderer's is. For timing `queue_fill`'s parts.
+        fn time_queue_parts(
+            fills: &[spinext_core::PreparedFill],
+            segments: &mut Vec<spinext_core::layout::Segment>,
+            items: &mut Vec<BatchItem>,
+        ) -> [f64; 3];
+
+        /// Stages `fills` as one batch into an empty pool for
+        /// [`Self::time_batch_stages`]: the CPU's tables as
+        /// [`crate::model::batch::batch_tables`] makes them, and every buffer
+        /// the chain uses, sized as the flush sizes them.
+        ///
+        /// # Panics
+        ///
+        /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or the
+        /// renderer has no sort on the GPU.
+        fn batch_stages(&mut self, fills: &[FillSegments<'_>]) -> BatchStages;
+
+        /// Runs `s`'s chain on the GPU, the dispatches and arguments of the
+        /// flush's chain, into an empty pool, each stage in a command buffer
+        /// of its own, committed and waited for before the next; returns each
+        /// stage's GPU time. [`Self::batch_stages_output`] then reads what it
+        /// wrote.
+        ///
+        /// # Panics
+        ///
+        /// If a command buffer does not complete, or the sorter refuses its
+        /// arguments.
+        fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes;
+
+        /// What [`Self::time_batch_stages`] of `s` wrote: the pieces after
+        /// emit of the last run after `BatchStages::keep_pieces()`, the pieces
+        /// after the last run's sort, and its pool (entries to
+        /// `state.entry_end`, row words to `state.row_end`, the batch's
+        /// headers), as [`Self::run_batch`] returns them for the same fills
+        /// into an empty pool.
+        fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers);
+
+        /// Flushes the queue, then compacts the pool whatever its holes, as
+        /// [`Self::force_compaction`] does, and returns the compaction's
+        /// command buffer's GPU time in seconds.
+        ///
+        /// # Panics
+        ///
+        /// As [`Self::force_compaction`].
+        fn time_compaction(&mut self) -> f64;
+    }
+
+    impl Hooks for MetalRenderer {
+        fn with_stages(stages: Stages) -> Option<Self> {
+            MetalRenderer::with_stages(stages)
+        }
+
+        fn set_level_type(&mut self, level: LevelType) {
+            MetalRenderer::set_level_type(self, level)
+        }
+
+        fn queue_weak(&self) -> QueueWeak {
+            MetalRenderer::queue_weak(self)
+        }
+
+        fn pass_log(&self) -> PassLog {
+            MetalRenderer::pass_log(self)
+        }
+
+        fn frame_log(&self) -> FrameLog {
+            MetalRenderer::frame_log(self)
+        }
+
+        fn render_unchecked(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> u32 {
+            MetalRenderer::render_unchecked(self, frame, tile, target)
+        }
+
+        fn force_error_word(&mut self, on: bool) {
+            MetalRenderer::force_error_word(self, on)
+        }
+
+        fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput {
+            MetalRenderer::run_rasterize(self, segments, rule)
+        }
+
+        fn run_loop_kernel(
+            &mut self,
+            kernel: &LoopKernel,
+            bound: usize,
+            rc: [u32; RC_WORDS],
+        ) -> LoopOutput {
+            MetalRenderer::run_loop_kernel(self, kernel, bound, rc)
+        }
+
+        fn force_piece_capacity(&mut self, pieces: u32) {
+            MetalRenderer::force_piece_capacity(self, pieces)
+        }
+
+        fn force_piece_bits(&mut self, bits: u32) {
+            MetalRenderer::force_piece_bits(self, bits)
+        }
+
+        fn rasterize_chunks(&self) -> u32 {
+            MetalRenderer::rasterize_chunks(self)
+        }
+
+        fn run_place(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            capacity: u32,
+        ) -> Placed {
+            MetalRenderer::run_place(self, items, tables, pool, damage, tile, capacity)
+        }
+
+        fn run_sort(&mut self, keys: &[u64]) -> Vec<u64> {
+            MetalRenderer::run_sort(self, keys)
+        }
+
+        fn run_segment(&mut self, sorted: &[u64], damage: &Damage, total: u32) -> Vec<TileRange> {
+            MetalRenderer::run_segment(self, sorted, damage, total)
+        }
+
+        fn run_composite(
+            &mut self,
+            inputs: &CompositeInputs<'_>,
+            target: &mut [u32],
+            counts: &mut [u32],
+        ) {
+            MetalRenderer::run_composite(self, inputs, target, counts)
+        }
+
+        fn set_probe(&mut self, stages: bool) -> Result<(), String> {
+            MetalRenderer::set_probe(self, stages)
+        }
+
+        fn clear_probe(&mut self) {
+            MetalRenderer::clear_probe(self)
+        }
+
+        fn take_render_times(&mut self) -> Vec<RenderTimes> {
+            MetalRenderer::take_render_times(self)
+        }
+
+        fn key_log(&self) -> KeyLog {
+            MetalRenderer::key_log(self)
+        }
+
+        fn force_key_capacity(&mut self, max: u32) {
+            MetalRenderer::force_key_capacity(self, max)
+        }
+
+        fn run_place_packed(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            key: FrameKey,
+        ) -> Placed {
+            MetalRenderer::run_place_packed(self, items, tables, pool, damage, tile, key)
+        }
+
+        fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
+            MetalRenderer::run_sort_packed(self, keys, key)
+        }
+
+        fn run_segment_packed(
+            &mut self,
+            sorted: &[u64],
+            damage: &Damage,
+            key: FrameKey,
+        ) -> Vec<TileRange> {
+            MetalRenderer::run_segment_packed(self, sorted, damage, key)
+        }
+
+        fn run_composite_packed(
+            &mut self,
+            inputs: &CompositeInputs<'_>,
+            key: FrameKey,
+            target: &mut [u32],
+            counts: &mut [u32],
+        ) {
+            MetalRenderer::run_composite_packed(self, inputs, key, target, counts)
+        }
+
+        fn keys_skipped(&mut self) -> u64 {
+            MetalRenderer::keys_skipped(self)
+        }
+
+        fn solid_keys(&mut self) -> u64 {
+            MetalRenderer::solid_keys(self)
+        }
+
+        fn run_place_solid(
+            &mut self,
+            items: &[PlaceItem],
+            tables: &FrameTables,
+            pool: &PoolView<'_>,
+            damage: &Damage,
+            tile: TileSize,
+            size: SurfaceSize,
+            key: FrameKey,
+        ) -> Placed {
+            MetalRenderer::run_place_solid(self, items, tables, pool, damage, tile, size, key)
+        }
+
+        fn run_segment_solid(
+            &mut self,
+            sorted: &[u64],
+            records: &[u32],
+            damage: &Damage,
+            key: FrameKey,
+            tile: TileSize,
+        ) -> Vec<TileRange> {
+            MetalRenderer::run_segment_solid(self, sorted, records, damage, key, tile)
+        }
+
+        fn flush_log(&self) -> FlushLog {
+            MetalRenderer::flush_log(self)
+        }
+
+        fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
+            MetalRenderer::run_batch(self, fills, pool)
+        }
+
+        fn run_batch_items(
+            &mut self,
+            fills: &[FillSegments<'_>],
+            pool: &mut PoolBuffers,
+        ) -> (BatchRun, Vec<BatchItem>, Vec<u32>) {
+            MetalRenderer::run_batch_items(self, fills, pool)
+        }
+
+        fn pool(&mut self) -> PoolBuffers {
+            MetalRenderer::pool(self)
+        }
+
+        fn pool_log(&self) -> PoolLog {
+            MetalRenderer::pool_log(self)
+        }
+
+        fn pool_estimated_ends(&self) -> (u64, u64) {
+            MetalRenderer::pool_estimated_ends(self)
+        }
+
+        fn force_pool_capacity(&mut self, entries: u32, row_words: u32) {
+            MetalRenderer::force_pool_capacity(self, entries, row_words)
+        }
+
+        fn force_compaction(&mut self) {
+            MetalRenderer::force_compaction(self)
+        }
+
+        fn flush_no_wait(&mut self) {
+            MetalRenderer::flush_no_wait(self)
+        }
+
+        fn time_queue_parts(
+            fills: &[spinext_core::PreparedFill],
+            segments: &mut Vec<spinext_core::layout::Segment>,
+            items: &mut Vec<BatchItem>,
+        ) -> [f64; 3] {
+            MetalRenderer::time_queue_parts(fills, segments, items)
+        }
+
+        fn batch_stages(&mut self, fills: &[FillSegments<'_>]) -> BatchStages {
+            MetalRenderer::batch_stages(self, fills)
+        }
+
+        fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes {
+            MetalRenderer::time_batch_stages(self, s)
+        }
+
+        fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
+            MetalRenderer::batch_stages_output(self, s)
+        }
+
+        fn time_compaction(&mut self) -> f64 {
+            MetalRenderer::time_compaction(self)
+        }
+    }
+
+    impl MetalRenderer {
+        /// See [`crate::renderer::testing::Hooks::with_stages`].
+        pub(crate) fn with_stages(stages: Stages) -> Option<Self> {
+            Self::build(stages)
+        }
+
+        /// See [`crate::renderer::testing::Hooks::set_level_type`].
+        pub(crate) fn set_level_type(&mut self, level: LevelType) {
+            objc2::rc::autoreleasepool(|_| self.kernels.set_composite_level(level));
+        }
+
+        /// See [`crate::renderer::testing::Hooks::queue_weak`].
+        pub(crate) fn queue_weak(&self) -> QueueWeak {
+            QueueWeak(self.kernels.queue_weak())
+        }
+
+        /// See [`crate::renderer::testing::Hooks::pass_log`].
+        pub(crate) fn pass_log(&self) -> PassLog {
+            self.log
+        }
+
+        /// See [`crate::renderer::testing::Hooks::frame_log`].
+        pub(crate) fn frame_log(&self) -> FrameLog {
+            self.frame_log
+        }
+
+        /// See [`crate::renderer::testing::Hooks::render_unchecked`].
+        pub(crate) fn render_unchecked(
+            &mut self,
+            frame: &Frame,
+            tile: TileSize,
+            target: &mut Target,
+        ) -> u32 {
+            self.render_stages(frame, tile, &frame.damage, Some(target))
+                .0
+        }
+
+        /// See [`crate::renderer::testing::Hooks::force_error_word`].
+        pub(crate) fn force_error_word(&mut self, on: bool) {
+            self.force_error = on;
+        }
+
+        /// See [`crate::renderer::testing::Hooks::run_rasterize`].
+        pub(crate) fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput {
+            let out = self.gpu_rasterize(segments, rule, true);
+            RasterizeOutput {
+                pieces: out.pieces,
+                sorted_pieces: out.sorted,
+                raster: out.raster,
+            }
+        }
+
+        /// See [`crate::renderer::testing::Hooks::run_loop_kernel`].
+        pub(crate) fn run_loop_kernel(
+            &mut self,
+            kernel: &LoopKernel,
+            bound: usize,
+            rc: [u32; RC_WORDS],
+        ) -> LoopOutput {
+            objc2::rc::autoreleasepool(|_| {
+                crate::raster::run_loop_kernel(&self.kernels, kernel, bound, rc)
+            })
+        }
+
+        /// See [`crate::renderer::testing::Hooks::force_piece_capacity`].
+        pub(crate) fn force_piece_capacity(&mut self, pieces: u32) {
+            assert!(
+                (1..=MAX_KEY_CAPACITY).contains(&pieces),
+                "a forced piece capacity of {pieces}"
+            );
+            self.piece_capacity = pieces;
+        }
+
+        /// See [`crate::renderer::testing::Hooks::force_piece_bits`].
+        pub(crate) fn force_piece_bits(&mut self, bits: u32) {
             assert!(
                 bits <= BATCH_PIECE_MAX_BITS,
                 "a forced piece key width limit of {bits} bits"
@@ -2588,21 +3192,13 @@ pub mod testing {
             self.piece_max_bits = bits;
         }
 
-        /// The chunks the last rasterize on the GPU took; 0 before the
-        /// first. A flush counts as rasterizing its fills in the order they
-        /// run, the fills over the piece capacity first, then the chains:
-        /// its chunks for a fill over the capacity, 1 for a fill in a
-        /// chain.
-        pub fn rasterize_chunks(&self) -> u32 {
+        /// See [`crate::renderer::testing::Hooks::rasterize_chunks`].
+        pub(crate) fn rasterize_chunks(&self) -> u32 {
             self.last_chunks
         }
 
-        /// The place stage alone on the GPU, as the model's
-        /// `place::place`: from the place items, frame tables, a raster
-        /// pool and the damage, the keys and records written below
-        /// `capacity` (the first min(total, capacity) of each) and the
-        /// counts buffer (true total, error word 0, per-tile-row counts).
-        pub fn run_place(
+        /// See [`crate::renderer::testing::Hooks::run_place`].
+        pub(crate) fn run_place(
             &mut self,
             items: &[PlaceItem],
             tables: &FrameTables,
@@ -2718,15 +3314,8 @@ pub mod testing {
             }
         }
 
-        /// The sort stage alone on the GPU, as the model's
-        /// `sort::sort_keys`: `keys` sorted stably on bits `KEY_SORT_LO`
-        /// to 63 by `sort_indirect`, the count read on the GPU.
-        ///
-        /// # Panics
-        ///
-        /// At a selection without the sort on the GPU, or for more than
-        /// `MAX_KEY_CAPACITY` keys.
-        pub fn run_sort(&mut self, keys: &[u64]) -> Vec<u64> {
+        /// See [`crate::renderer::testing::Hooks::run_sort`].
+        pub(crate) fn run_sort(&mut self, keys: &[u64]) -> Vec<u64> {
             self.sort_alone(keys, KEY_SORT_LO)
         }
 
@@ -2756,11 +3345,8 @@ pub mod testing {
             values_of(&bytes)
         }
 
-        /// The segment kernel alone on the GPU, as the model's
-        /// `sort::segment`: one range per tile of D_T's box, every range
-        /// (0, 0) when `total` exceeds the keys given (an overflowed
-        /// pass).
-        pub fn run_segment(
+        /// See [`crate::renderer::testing::Hooks::run_segment`].
+        pub(crate) fn run_segment(
             &mut self,
             sorted: &[u64],
             damage: &Damage,
@@ -2832,14 +3418,8 @@ pub mod testing {
             ranges
         }
 
-        /// The composite kernel alone on the GPU, as the model's
-        /// `composite::composite` at `Rgba8`: `target` (W × H `RGBA8`
-        /// words) is uploaded, composite writes the pixels of every
-        /// damaged tile and no other, and the target buffer is read back
-        /// into `target`; `counts` likewise, composite setting its error
-        /// word on a push beyond `MAX_LEVELS`. Writes nothing when the
-        /// count buffer's total exceeds the sorted keys given.
-        pub fn run_composite(
+        /// See [`crate::renderer::testing::Hooks::run_composite`].
+        pub(crate) fn run_composite(
             &mut self,
             inputs: &CompositeInputs<'_>,
             target: &mut [u32],
@@ -3113,25 +3693,20 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
     }
 
     impl MetalRenderer {
-        /// Starts recording every render ([`Probe`]), with GPU
-        /// timestamps at the stage boundaries when `stages`; replaces an
-        /// earlier probe and its record. Fails, recording nothing, when
-        /// `stages` and the device cannot sample them.
-        pub fn set_probe(&mut self, stages: bool) -> Result<(), String> {
+        /// See [`crate::renderer::testing::Hooks::set_probe`].
+        pub(crate) fn set_probe(&mut self, stages: bool) -> Result<(), String> {
             self.probe = None;
             self.probe = Some(Probe::new(&self.kernels.device, stages)?);
             Ok(())
         }
 
-        /// Stops recording; drops the record.
-        pub fn clear_probe(&mut self) {
+        /// See [`crate::renderer::testing::Hooks::clear_probe`].
+        pub(crate) fn clear_probe(&mut self) {
             self.probe = None;
         }
 
-        /// The renders recorded since the probe was set or this was last
-        /// called, oldest first, one entry per render ([`RenderTimes`]);
-        /// empty without a probe.
-        pub fn take_render_times(&mut self) -> Vec<RenderTimes> {
+        /// See [`crate::renderer::testing::Hooks::take_render_times`].
+        pub(crate) fn take_render_times(&mut self) -> Vec<RenderTimes> {
             self.probe
                 .as_ref()
                 .map(|p| p.log.take())

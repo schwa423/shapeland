@@ -141,6 +141,7 @@ mod imp {
         Rect, Renderer, SurfaceSize, Target, TileSize,
     };
     use spinext_cpu::CpuRenderer;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_metal::renderer::{InPlace, MetalRenderer};
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
     use spinext_testkit::scene::{FillId, SceneDesc, clip_fill, fill_bounds};

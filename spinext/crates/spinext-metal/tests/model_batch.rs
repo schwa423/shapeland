@@ -390,7 +390,7 @@ fn key_widths_follow_the_batch() {
         let what = format!("{fills} fills, {rows} rows, {columns} columns");
         assert_eq!(key, BatchPieceKey::new(f, r, c), "{what}");
         assert_eq!(
-            (key.fill_bits, key.row_bits, key.column_bits),
+            (key.fill_bits(), key.row_bits(), key.column_bits()),
             (f, r, c),
             "{what}"
         );
@@ -592,7 +592,7 @@ fn sort_orders_by_fill_row_column() {
         let fills = with_headers(&q, &slots(0, q.len()));
         let batch = batch_tables(&fills);
         let key = batch.key;
-        let bits = key.fill_bits + key.row_bits + key.column_bits;
+        let bits = key.fill_bits() + key.row_bits() + key.column_bits();
         assert!(bits <= BATCH_PIECE_MAX_BITS, "{}", b.name);
         assert_eq!(key.lo(), 64 - bits, "{}: lo", b.name);
         let pieces = emit_batch(&batch);

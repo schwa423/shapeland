@@ -106,6 +106,7 @@ mod cases {
     use spinext_metal::model::rasterize;
     use spinext_metal::model::testing::{FillSegments, batch_items, item_counts, rasterize_batch};
     use spinext_metal::renderer::MetalRenderer;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_testkit::generate::Sequence;
 
     use super::common::{generated_cases, multiapp_cases, rounded_multiapp_cases};

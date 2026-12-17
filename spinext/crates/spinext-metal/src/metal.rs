@@ -272,7 +272,9 @@ pub fn keep_flush(status: MTLCommandBufferStatus, error: Option<&str>) -> bool {
         MTLCommandBufferStatus::Completed => false,
         MTLCommandBufferStatus::Error => {
             let e = completion(status, error).expect_err("an error status");
-            panic!("internal error: rasterize's command buffer did not complete: {e}");
+            panic!(
+                "internal error: a flush's or a joined render's command buffer did not complete: {e}"
+            );
         }
         _ => true,
     }
@@ -335,7 +337,9 @@ mod tests {
     /// Mutation checked: `keep_flush` returning false for `Error` fails
     /// this test (no panic).
     #[test]
-    #[should_panic(expected = "internal error: rasterize's command buffer did not complete: boom")]
+    #[should_panic(
+        expected = "internal error: a flush's or a joined render's command buffer did not complete: boom"
+    )]
     fn keep_flush_panics_on_an_error() {
         keep_flush(MTLCommandBufferStatus::Error, Some("boom"));
     }

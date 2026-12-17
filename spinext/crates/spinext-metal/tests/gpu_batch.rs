@@ -405,6 +405,7 @@ mod cases {
     use spinext_metal::model::batch::{FillSegments, batch_tables, rasterize_batch};
     use spinext_metal::model::pool::PoolBuffers;
     use spinext_metal::model::rasterize;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_metal::renderer::{InPlace, MetalRenderer};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
@@ -1672,14 +1673,14 @@ mod cases {
             .collect();
         let q = queued(&fills[..1]);
         let one = batch_tables(&with_headers(&q, &[0])).key;
-        assert_eq!(one.fill_bits, 0, "one fill's fill bits");
-        let limit = one.row_bits + one.column_bits + 1;
+        assert_eq!(one.fill_bits(), 0, "one fill's fill bits");
+        let limit = one.row_bits() + one.column_bits() + 1;
         for f in &fills[1..] {
             let q = queued(std::slice::from_ref(f));
             let key = batch_tables(&with_headers(&q, &[0])).key;
             assert_eq!(
-                (key.row_bits, key.column_bits),
-                (one.row_bits, one.column_bits),
+                (key.row_bits(), key.column_bits()),
+                (one.row_bits(), one.column_bits()),
                 "the fills' widths are equal"
             );
         }

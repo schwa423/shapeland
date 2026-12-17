@@ -79,7 +79,7 @@ mod imp {
     use spinext_metal::model::rasterize::{rasterize, rule_word, segments_of};
     use spinext_metal::model::solid::{is_marked, place_solid, segment_solid};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::MARKS;
+    use spinext_metal::renderer::testing::{Hooks, MARKS};
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
     use spinext_testkit::scene::{FillId, SceneDesc};
 

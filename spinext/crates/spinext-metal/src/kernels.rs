@@ -217,17 +217,17 @@ impl KeyShifts {
     /// clamped to 63.
     pub fn packed(key: FrameKey, damage: &Damage) -> Self {
         let slot = key.lo();
-        let k = slot + key.slot_bits;
-        let tx = k + key.instance_bits;
-        let ty = tx + key.column_bits;
+        let k = slot + key.slot_bits();
+        let tx = k + key.instance_bits();
+        let ty = tx + key.column_bits();
         Self {
             ty: ty.min(63),
             tx: tx.min(63),
             k: k.min(63),
             slot: slot.min(63),
-            slot_bits: key.slot_bits,
-            column_bits: key.column_bits,
-            instance_bits: key.instance_bits,
+            slot_bits: key.slot_bits(),
+            column_bits: key.column_bits(),
+            instance_bits: key.instance_bits(),
             tile_lo: key.tile_lo(),
             origin_tx: damage.tx0,
             origin_ty: damage.ty0,

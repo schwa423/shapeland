@@ -87,7 +87,7 @@ mod cases {
     use spinext_core::{PreparedFill, Renderer, TileSize};
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::Stages;
+    use spinext_metal::renderer::testing::{Hooks, Stages};
     use spinext_testkit::play::{DamageMode, Reuse};
 
     use super::common::{generated_cases, play_ok, sequence_fills};

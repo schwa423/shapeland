@@ -198,7 +198,7 @@ mod cases {
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::msl::{FILL_WORDS, RC_ENTRIES, RC_KEYS, RC_OPEN, RC_RUNS, RC_WORDS};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{LoopKernel, LoopOutput};
+    use spinext_metal::renderer::testing::{Hooks, LoopKernel, LoopOutput};
 
     use super::harness::{COMMAND_BUFFER_ERROR, NO_DEVICE, PASSED};
 

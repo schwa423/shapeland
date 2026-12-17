@@ -93,6 +93,7 @@ mod imp {
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::renderer::MetalRenderer;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
     use spinext_testkit::scene::{FillId, SceneDesc, clip_fill, fill_bounds};
     use vello_common::kurbo::{self, Affine, BezPath};

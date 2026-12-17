@@ -167,7 +167,7 @@ mod cases {
     use spinext_metal::model::packed;
     use spinext_metal::model::place::{self, Damage};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::KeyLog;
+    use spinext_metal::renderer::testing::{Hooks, KeyLog};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};

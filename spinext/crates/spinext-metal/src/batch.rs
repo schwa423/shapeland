@@ -391,18 +391,18 @@ pub(crate) fn batch_params(
     pieces_bound: usize,
 ) -> BatchParams {
     let lo = key.lo();
-    let row_shift = lo + key.column_bits;
-    let fill_shift = row_shift + key.row_bits;
+    let row_shift = lo + key.column_bits();
+    let fill_shift = row_shift + key.row_bits();
     BatchParams {
         fills,
         row_words,
         lo,
         fill_shift,
-        fill_bits: key.fill_bits,
+        fill_bits: key.fill_bits(),
         row_shift,
-        row_bits: key.row_bits,
+        row_bits: key.row_bits(),
         column_shift: lo,
-        column_bits: key.column_bits,
+        column_bits: key.column_bits(),
         pieces_cap: pieces_bound.max(1) as u32,
     }
 }

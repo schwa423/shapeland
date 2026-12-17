@@ -824,10 +824,6 @@ pub const MODES: [(Reuse, DamageMode); 2] = [
     (Reuse::Rebuild, DamageMode::Full),
 ];
 
-/// The forced capacity's starting size: a few keys, or half the
-/// maximum when that is smaller.
-pub const FEW_KEYS: u32 = 4;
-
 /// The model as a renderer that records each render's key count and the
 /// most keys any one tile had.
 struct Probe {
@@ -864,23 +860,14 @@ impl Renderer for Probe {
     }
 }
 
-/// The capacity a forced-capacity play of a case uses, and what the model
-/// says that play will do with it. `grows` is still computed because it
-/// is a property of the capacities this helper picks (some render has
-/// more keys than `start`), which a self-test checks; no renderer grows
-/// a pass's capacity now.
+/// The most keys one pass holds in a forced-capacity play of a case, and
+/// whether the model says that play renders in bands with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Forced {
-    /// [`FEW_KEYS`], or half of `max` when that is smaller, so that
-    /// `start < max` and the capacity can grow.
-    pub start: u32,
     /// The most keys of any one tile in the play, or a quarter of the
     /// largest render's keys, or 2, whichever is most: so that every band
     /// holds a tile and the largest render needs a few bands.
     pub max: u32,
-    /// Whether some render has more keys than `start` and `max` exceeds
-    /// `start`, so the capacity grows.
-    pub grows: bool,
     /// Whether some render has more keys than `max`, so it renders in
     /// bands.
     pub bands: bool,
@@ -910,11 +897,8 @@ pub fn forced_capacity(
     .expect("the model plays the case");
     let largest = probe.totals.iter().copied().max().unwrap_or(0);
     let max = probe.largest_tile.max(largest / 4).max(2);
-    let start = FEW_KEYS.min(max / 2);
     Forced {
-        start,
         max,
-        grows: largest > start && max > start,
         bands: largest > max,
     }
 }
@@ -939,8 +923,7 @@ pub enum BandedDamage {
     Part,
 }
 
-/// How a banded play's capacity is chosen. Its start and maximum are
-/// equal, so it never grows.
+/// How a banded play's capacity, the most keys one pass holds, is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BandedCapacity {
     /// The play's largest tile row, or a quarter of its largest render,
@@ -1173,9 +1156,9 @@ pub fn batch_piece_layout(key: BatchPieceKey) -> PackedLayout {
     let mut fields = Vec::new();
     let mut shift = 64;
     for (name, width) in [
-        ("fill", key.fill_bits),
-        ("row", key.row_bits),
-        ("column", key.column_bits),
+        ("fill", key.fill_bits()),
+        ("row", key.row_bits()),
+        ("column", key.column_bits()),
     ] {
         shift -= width;
         if width > 0 {
@@ -1291,10 +1274,10 @@ pub fn frame_key_layout(key: FrameKey) -> PackedLayout {
     let mut fields = Vec::new();
     let mut shift = 64;
     for (name, width) in [
-        ("ty", key.row_bits),
-        ("tx", key.column_bits),
-        ("k", key.instance_bits),
-        ("slot", key.slot_bits),
+        ("ty", key.row_bits()),
+        ("tx", key.column_bits()),
+        ("k", key.instance_bits()),
+        ("slot", key.slot_bits()),
     ] {
         shift -= width;
         if width > 0 {

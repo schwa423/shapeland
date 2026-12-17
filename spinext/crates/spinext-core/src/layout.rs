@@ -788,18 +788,14 @@ pub struct BatchPiece {
 /// so that sorting stably on it orders the pieces by (fill, row,
 /// column) and keeps each pixel's pieces in emission order. A field of
 /// width 0 holds only the value 0 and occupies no bits.
-///
-/// A struct literal must meet [`BatchPieceKey::new`]'s bounds (each
-/// width at most 32, their sum at most [`BATCH_PIECE_MAX_BITS`]);
-/// [`BatchPieceKey::lo`] panics on one that does not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct BatchPieceKey {
     /// The width of `fill`.
-    pub fill_bits: u32,
+    fill_bits: u32,
     /// The width of `row`.
-    pub row_bits: u32,
+    row_bits: u32,
     /// The width of `column`.
-    pub column_bits: u32,
+    column_bits: u32,
 }
 
 impl BatchPieceKey {
@@ -823,6 +819,21 @@ impl BatchPieceKey {
             row_bits,
             column_bits,
         }
+    }
+
+    /// The width of `fill`.
+    pub fn fill_bits(self) -> u32 {
+        self.fill_bits
+    }
+
+    /// The width of `row`.
+    pub fn row_bits(self) -> u32 {
+        self.row_bits
+    }
+
+    /// The width of `column`.
+    pub fn column_bits(self) -> u32 {
+        self.column_bits
     }
 
     /// Whether the widths meet [`BatchPieceKey::new`]'s bounds.
@@ -859,7 +870,7 @@ impl BatchPieceKey {
     /// # Panics
     ///
     /// If the widths do not meet [`BatchPieceKey::new`]'s bounds (a
-    /// struct literal), in release builds too.
+    /// struct literal of this module), in release builds too.
     pub fn lo(self) -> u32 {
         assert!(
             self.in_bounds(),
@@ -1103,20 +1114,16 @@ pub struct FrameKeyFields {
 /// as design/006's sort of [`KEY`] does. A field of width 0 occupies no
 /// bits: `ty`, `tx` and `k` then hold only 0, and `slot` holds only
 /// [`SLOT_INSTANCE`] (a pass without clip keys).
-///
-/// A struct literal must meet [`FrameKey::new`]'s bounds (no width over
-/// [`KEY`]'s for its field); [`FrameKey::lo`] panics on one that does
-/// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FrameKey {
     /// The width of `ty`, at most 11.
-    pub row_bits: u32,
+    row_bits: u32,
     /// The width of `tx`, at most 11.
-    pub column_bits: u32,
+    column_bits: u32,
     /// The width of `k`, at most 20.
-    pub instance_bits: u32,
+    instance_bits: u32,
     /// The width of `slot`: 0 or 1.
-    pub slot_bits: u32,
+    slot_bits: u32,
 }
 
 impl FrameKey {
@@ -1135,6 +1142,26 @@ impl FrameKey {
         };
         assert!(key.in_bounds(), "a frame key field is wider than KEY's");
         key
+    }
+
+    /// The width of `ty`, at most 11.
+    pub fn row_bits(self) -> u32 {
+        self.row_bits
+    }
+
+    /// The width of `tx`, at most 11.
+    pub fn column_bits(self) -> u32 {
+        self.column_bits
+    }
+
+    /// The width of `k`, at most 20.
+    pub fn instance_bits(self) -> u32 {
+        self.instance_bits
+    }
+
+    /// The width of `slot`: 0 or 1.
+    pub fn slot_bits(self) -> u32 {
+        self.slot_bits
     }
 
     /// Whether no width exceeds [`KEY`]'s for its field, as
@@ -1184,8 +1211,8 @@ impl FrameKey {
     ///
     /// # Panics
     ///
-    /// If a width exceeds [`FrameKey::new`]'s bounds (a struct literal),
-    /// in release builds too.
+    /// If a width exceeds [`FrameKey::new`]'s bounds (a struct literal of
+    /// this module), in release builds too.
     pub fn lo(self) -> u32 {
         assert!(
             self.in_bounds(),

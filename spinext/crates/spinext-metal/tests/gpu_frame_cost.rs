@@ -137,7 +137,7 @@ mod cases {
     use spinext_metal::model::rasterize;
     use spinext_metal::model::testing::batch_items;
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{CHAIN_COUNT_BYTES, FrameLog};
+    use spinext_metal::renderer::testing::{CHAIN_COUNT_BYTES, FrameLog, Hooks};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp};

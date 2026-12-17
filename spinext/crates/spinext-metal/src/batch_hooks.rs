@@ -97,17 +97,22 @@ pub struct PoolLog {
 }
 
 impl MetalRenderer {
-    /// The number of fills queued and not yet rasterized.
+    /// The number of fills queued and not yet rasterized. A caller that
+    /// schedules its own work reads it to learn whether fills wait for a
+    /// flush, and so whether to [`Self::flush`] them ahead of a frame.
     pub fn queued_fills(&self) -> u32 {
         self.queue.len() as u32
     }
 
     /// Rasterizes the queue now, in a command buffer of its own (two if a
-    /// fill is chunked), and waits. With an empty queue, runs only a
+    /// fill is chunked), and waits. A caller uses it to start the queued
+    /// fills' rasterizing ahead of a frame, so that the frame's render
+    /// does not flush them; the call returns only when that rasterizing
+    /// has completed. With an empty queue, runs only a
     /// pending compaction, if any. After the wait the pool's bound is made
     /// exact (its state and the new rasters' headers are read, as a
     /// render does before it places); that read is not the flush's and
-    /// is not in [`Self::flush_log`].
+    /// is not in [`crate::renderer::testing::Hooks::flush_log`].
     ///
     /// # Panics
     ///
@@ -120,32 +125,20 @@ impl MetalRenderer {
         self.sync_pool();
     }
 
-    /// What the last flush did.
-    pub fn flush_log(&self) -> FlushLog {
+    /// See [`crate::renderer::testing::Hooks::flush_log`].
+    pub(crate) fn flush_log(&self) -> FlushLog {
         FlushLog {
             largest_walk: self.last_largest_walk(),
             ..self.flush_log
         }
     }
 
-    /// One batch on the GPU, as the model's
-    /// [`crate::model::batch::rasterize_batch`]: the CPU's tables, emit,
-    /// sort and reduce as one chain, into a pool loaded from `pool`,
-    /// which is then replaced by the pool read back (entries to
-    /// `state.entry_end`, row words to `state.row_end`, headers as many
-    /// as the model leaves). Returns every stage's output read back:
-    /// segments, fill words and fill table from the GPU's buffers, the
-    /// key widths and bounds as the CPU computed them, the pieces after
-    /// emit and after the sort.
-    ///
-    /// Ignores the forced piece capacity and leaves the renderer's own
-    /// pool, queue and rasters as they were.
-    ///
-    /// # Panics
-    ///
-    /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or `pool`'s
-    /// arrays are not as long as its state says.
-    pub fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
+    /// See [`crate::renderer::testing::Hooks::run_batch`].
+    pub(crate) fn run_batch(
+        &mut self,
+        fills: &[FillSegments<'_>],
+        pool: &mut PoolBuffers,
+    ) -> BatchRun {
         let device = &*self.kernels.device;
         let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
         let sorter = &self
@@ -156,14 +149,8 @@ impl MetalRenderer {
         batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool).0
     }
 
-    /// [`Self::run_batch`], also returning, read back from the GPU's
-    /// buffers after the chain, the item table (design/008) and the count
-    /// step's output, one word per item: its number of pieces.
-    ///
-    /// # Panics
-    ///
-    /// As [`Self::run_batch`].
-    pub fn run_batch_items(
+    /// See [`crate::renderer::testing::Hooks::run_batch_items`].
+    pub(crate) fn run_batch_items(
         &mut self,
         fills: &[FillSegments<'_>],
         pool: &mut PoolBuffers,
@@ -178,18 +165,14 @@ impl MetalRenderer {
         batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool)
     }
 
-    /// The renderer's pool read back, after waiting for work already
-    /// committed (the queue is not flushed): entries to
-    /// `state.entry_end`, row words to `state.row_end`, and the headers of
-    /// slots 0 to the highest slot ever assigned. A released slot's
-    /// header is unspecified.
-    pub fn pool(&mut self) -> PoolBuffers {
+    /// See [`crate::renderer::testing::Hooks::pool`].
+    pub(crate) fn pool(&mut self) -> PoolBuffers {
         self.wait_flushes();
         self.pool.read_all()
     }
 
-    /// The pool's capacity and counts.
-    pub fn pool_log(&self) -> PoolLog {
+    /// See [`crate::renderer::testing::Hooks::pool_log`].
+    pub(crate) fn pool_log(&self) -> PoolLog {
         let (entry_capacity, row_capacity, header_capacity) = self.pool.capacity();
         PoolLog {
             entry_capacity,
@@ -200,22 +183,13 @@ impl MetalRenderer {
         }
     }
 
-    /// The CPU's current estimate of the pool's ends, entries and row
-    /// words: an upper bound that the growth of the next flush starts
-    /// from, exact only after a read-back. Waits for nothing and reads
-    /// nothing back.
-    pub fn pool_estimated_ends(&self) -> (u64, u64) {
+    /// See [`crate::renderer::testing::Hooks::pool_estimated_ends`].
+    pub(crate) fn pool_estimated_ends(&self) -> (u64, u64) {
         self.pool.estimated_ends()
     }
 
-    /// Sets the pool's capacity, so that growth runs on small scenes:
-    /// `entries` entries, `row_words` row words and as many header slots
-    /// as row words, from which each grows by doubling.
-    ///
-    /// # Panics
-    ///
-    /// If the renderer has ever queued a fill, or either is 0.
-    pub fn force_pool_capacity(&mut self, entries: u32, row_words: u32) {
+    /// See [`crate::renderer::testing::Hooks::force_pool_capacity`].
+    pub(crate) fn force_pool_capacity(&mut self, entries: u32, row_words: u32) {
         assert!(
             self.next_id == 0,
             "the pool's capacity is forced before any fill"
@@ -227,15 +201,8 @@ impl MetalRenderer {
         self.pool = GpuPool::new(&self.kernels.device, entries, row_words, row_words);
     }
 
-    /// Flushes the queue, then compacts the pool whatever its holes, in a
-    /// command buffer of its own, and waits. Every held raster keeps its
-    /// value; the pool's ends become its live size. The compaction does not
-    /// change [`Self::flush_log`].
-    ///
-    /// # Panics
-    ///
-    /// As a render does, on an internal error.
-    pub fn force_compaction(&mut self) {
+    /// See [`crate::renderer::testing::Hooks::force_compaction`].
+    pub(crate) fn force_compaction(&mut self) {
         self.flush();
         self.sync_pool();
         let command_buffer = self.kernels.command_buffer();
@@ -247,26 +214,13 @@ impl MetalRenderer {
         }
     }
 
-    /// Flushes the queue as a render's flush would without a render: one
-    /// command buffer of its own, committed, not waited for (a later
-    /// render, release or read waits for it). For timing the flush's CPU
-    /// part apart from the render's.
-    pub fn flush_no_wait(&mut self) {
+    /// See [`crate::renderer::testing::Hooks::flush_no_wait`].
+    pub(crate) fn flush_no_wait(&mut self) {
         self.flush_log = self.flush_queue(None).unwrap_or_default();
     }
 
-    /// Queues nothing: does the CPU work `queue_fill` does for `fills` in
-    /// three passes over all of them, and returns each pass's wall time
-    /// in microseconds: the segments (converted, then copied into
-    /// `segments`), the bounds (the first walk of each fill's segments,
-    /// `raster::walk_box()`: its box and piece bound) and the items (the
-    /// second walk, `raster::walk_open_and_items`, which builds the item
-    /// table into `items` and computes the `RasterBound`'s `open` in the
-    /// same pass; that walk is counted here, in the items). Both lists are
-    /// cleared first and keep their capacity, as the queue's do; the
-    /// second walk's row scratch is made once per call and reused across
-    /// the fills, as the renderer's is. For timing `queue_fill`'s parts.
-    pub fn time_queue_parts(
+    /// See [`crate::renderer::testing::Hooks::time_queue_parts`].
+    pub(crate) fn time_queue_parts(
         fills: &[spinext_core::PreparedFill],
         segments: &mut Vec<spinext_core::layout::Segment>,
         items: &mut Vec<BatchItem>,
@@ -395,16 +349,8 @@ fn timed(command_buffer: &CommandBuffer) -> f64 {
 }
 
 impl MetalRenderer {
-    /// Stages `fills` as one batch into an empty pool for
-    /// [`Self::time_batch_stages`]: the CPU's tables as
-    /// [`crate::model::batch::batch_tables`] makes them, and every buffer
-    /// the chain uses, sized as the flush sizes them.
-    ///
-    /// # Panics
-    ///
-    /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or the
-    /// renderer has no sort on the GPU.
-    pub fn batch_stages(&mut self, fills: &[FillSegments<'_>]) -> BatchStages {
+    /// See [`crate::renderer::testing::Hooks::batch_stages`].
+    pub(crate) fn batch_stages(&mut self, fills: &[FillSegments<'_>]) -> BatchStages {
         let device = &*self.kernels.device;
         let batch = batch_tables(fills);
         assert!(
@@ -460,17 +406,8 @@ impl MetalRenderer {
         }
     }
 
-    /// Runs `s`'s chain on the GPU, the dispatches and arguments of the
-    /// flush's chain, into an empty pool, each stage in a command buffer
-    /// of its own, committed and waited for before the next; returns each
-    /// stage's GPU time. [`Self::batch_stages_output`] then reads what it
-    /// wrote.
-    ///
-    /// # Panics
-    ///
-    /// If a command buffer does not complete, or the sorter refuses its
-    /// arguments.
-    pub fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes {
+    /// See [`crate::renderer::testing::Hooks::time_batch_stages`].
+    pub(crate) fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes {
         let mut rc = [0u32; RC_WORDS];
         rc[RC_ITEMS as usize] = s.cell_run_count as u32;
         write_at(&s.rc, 0, &rc);
@@ -730,13 +667,8 @@ impl MetalRenderer {
         t
     }
 
-    /// What [`Self::time_batch_stages`] of `s` wrote: the pieces after
-    /// emit of the last run after `BatchStages::keep_pieces()`, the pieces
-    /// after the last run's sort, and its pool (entries to
-    /// `state.entry_end`, row words to `state.row_end`, the batch's
-    /// headers), as [`Self::run_batch`] returns them for the same fills
-    /// into an empty pool.
-    pub fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
+    /// See [`crate::renderer::testing::Hooks::batch_stages_output`].
+    pub(crate) fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
         let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
         let pieces = s.pieces.clone();
         let sorted_keys = match s.sorted {
@@ -754,14 +686,8 @@ impl MetalRenderer {
         (pieces, sorted, pool)
     }
 
-    /// Flushes the queue, then compacts the pool whatever its holes, as
-    /// [`Self::force_compaction`] does, and returns the compaction's
-    /// command buffer's GPU time in seconds.
-    ///
-    /// # Panics
-    ///
-    /// As [`Self::force_compaction`].
-    pub fn time_compaction(&mut self) -> f64 {
+    /// See [`crate::renderer::testing::Hooks::time_compaction`].
+    pub(crate) fn time_compaction(&mut self) -> f64 {
         self.flush();
         self.sync_pool();
         let command_buffer = self.kernels.command_buffer();

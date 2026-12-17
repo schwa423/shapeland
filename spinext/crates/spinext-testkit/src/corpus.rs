@@ -14,7 +14,7 @@
 //!
 //! A `clip-path` in a corpus file maps to a group clip (R13, R48) where
 //! the mapping is exact ([`ClipPaths::Map`]), in every directory of the
-//! corpus ([`clip_paths_for`]); where it is not exact the file is
+//! corpus; where it is not exact the file is
 //! [`Unsupported::ClipPathNotExact`].
 //!
 //! A stroked entry is a source of fill outlines for the renderer: the
@@ -207,23 +207,12 @@ pub enum ClipPaths {
     Map,
 }
 
-/// How [`load_svg`] treats the `clip-path`s of the corpus file at `path`:
-/// [`ClipPaths::Map`], for every file wherever it is in the corpus.
-///
-/// The argument goes unused because D-22 maps the clip paths of every
-/// file. The function stays as the one place a rule for some paths
-/// would go, so that [`load_svg`] and the tests that read the corpus
-/// share it.
-pub fn clip_paths_for(_path: &Path) -> ClipPaths {
-    ClipPaths::Map
-}
-
-/// Loads the SVG file at `path`, with its `clip-path`s as
-/// [`clip_paths_for`] gives. Relative references in it resolve against
-/// its directory.
+/// Loads the SVG file at `path`, its `clip-path`s mapped
+/// ([`ClipPaths::Map`]), wherever the file is in the corpus. Relative
+/// references in it resolve against its directory.
 pub fn load_svg(path: &Path) -> Result<CorpusScene, Unsupported> {
     let text = read_svg(path)?;
-    load_svg_str_with(&text, path.parent(), clip_paths_for(path))
+    load_svg_str_with(&text, path.parent(), ClipPaths::Map)
 }
 
 /// Loads an SVG document from a string, refusing every `clip-path`.
@@ -963,29 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn every_corpus_file_maps_clip_paths() {
-        let map = |p: &str| clip_paths_for(Path::new(p));
-        for path in [
-            "/c/tests/masking/clipPath/simple-case.svg",
-            "masking/clipPath/a.svg",
-            "/c/tests/masking/clip-rule/clip-rule=evenodd.svg",
-            "/c/tests/masking/clip/simple-case.svg",
-            "/c/tests/structure/clipPath/a.svg",
-            "/c/tests/masking/clipPath/nested/a.svg",
-            "/c/tests/clipPath/a.svg",
-            "/c/tests/masking/mask/clipPath.svg",
-            "a.svg",
-            "/c/tests/painting/marker/marker-on-line.svg",
-            "/c/tests/painting/context/in-marker.svg",
-            "/c/tests/painting/paint-order/fill-markers-stroke.svg",
-            "/c/tests/structure/symbol/simple-case.svg",
-            "/c/tests/structure/svg/nested-svg.svg",
-            "/c/tests/shapes/rect/simple-case.svg",
-            "/c/tests/filters/filter/simple-case.svg",
-            "/c/tests/text/text/simple-case.svg",
-        ] {
-            assert_eq!(map(path), ClipPaths::Map, "{path}");
-        }
+    fn the_string_loader_refuses_every_clip_path() {
         // The string loader refuses, whatever the content.
         let body = r#"<clipPath id="c"><rect width="2" height="2"/></clipPath>
                       <rect width="4" height="4" clip-path="url(#c)"/>"#;

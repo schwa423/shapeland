@@ -114,6 +114,7 @@ mod cases {
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::renderer::MetalRenderer;
+    use spinext_metal::renderer::testing::Hooks;
     use spinext_testkit::generate::Sequence;
     use spinext_testkit::scene::FillId;
 
