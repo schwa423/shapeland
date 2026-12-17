@@ -14,6 +14,7 @@
 pub mod band;
 pub mod batch;
 pub mod composite;
+pub mod packed;
 pub mod place;
 pub mod pool;
 pub mod rasterize;
@@ -283,6 +284,11 @@ pub mod testing {
     use spinext_core::{RasterId, SurfaceSize, TileSize};
 
     pub use super::batch::{BatchRun, FillSegments, rasterize_batch};
+    pub use super::packed::{
+        RasterBound, band_candidates, candidate_bands, candidates, candidates_per_row,
+        composite_packed, frame_key, has_clip_items, key_capacity, place_items_from_bounds,
+        place_packed, segment_packed, sort_packed,
+    };
     pub use super::pool::PoolBuffers;
 
     use super::ModelRenderer;

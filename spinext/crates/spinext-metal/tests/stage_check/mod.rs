@@ -1274,3 +1274,189 @@ pub fn pool_buffers(pool: &PoolBuffers) -> Vec<Buffer> {
         ),
     ]
 }
+
+// ------------------------------------------------------ the packed keys
+
+use spinext_core::layout::FrameKey;
+use spinext_metal::model::packed::{self, RasterBound};
+
+/// The packed layout of a pass's keys at `key`'s widths, for naming
+/// fields in a comparison: `ty`, `tx`, `k` and `slot` (those of width 0
+/// left out, as they occupy no bits), then `record`. Leaks a small table
+/// per call.
+pub fn frame_key_layout(key: FrameKey) -> PackedLayout {
+    let mut fields = Vec::new();
+    let mut shift = 64;
+    for (name, width) in [
+        ("ty", key.row_bits),
+        ("tx", key.column_bits),
+        ("k", key.instance_bits),
+        ("slot", key.slot_bits),
+    ] {
+        shift -= width;
+        if width > 0 {
+            fields.push(BitField { name, shift, width });
+        }
+    }
+    fields.push(spinext_core::layout::KEY.field("record"));
+    PackedLayout {
+        name: "FRAME_KEY",
+        bits: 64,
+        fields: Vec::leak(fields),
+    }
+}
+
+/// The place stage's output buffers on packed keys at tile size `tile`:
+/// keys named at `key`'s widths, records, counts.
+pub fn packed_place_buffers(placed: &Placed, tile: TileSize, key: FrameKey) -> Vec<Buffer> {
+    vec![
+        Buffer {
+            name: "packed keys",
+            kind: Kind::Packed(frame_key_layout(key)),
+            words: placed.keys.clone(),
+        },
+        Buffer::words32("records", Kind::Records(tile.pixels()), &placed.records),
+        Buffer::words32("counts", Kind::Counts, &placed.counts),
+    ]
+}
+
+/// The sort stage's output buffer on packed keys.
+pub fn packed_sort_buffers(sorted: &[u64], key: FrameKey) -> Vec<Buffer> {
+    vec![Buffer {
+        name: "sorted packed keys",
+        kind: Kind::Packed(frame_key_layout(key)),
+        words: sorted.to_vec(),
+    }]
+}
+
+/// The CPU's bound of each fill of `fills`, by header index, as recorded
+/// when it is queued: [`RasterBound::of_segments`].
+pub fn fill_bounds(fills: &[PreparedFill]) -> Vec<RasterBound> {
+    fills
+        .iter()
+        .map(|f| RasterBound::of_segments(&rasterize::segments_of(f)))
+        .collect()
+}
+
+/// Every buffer of one render on packed keys as the model's packed stage
+/// functions write it, the place items built from the fills' bounds.
+pub struct PackedStaged {
+    /// Names the render in failure messages.
+    pub what: String,
+    /// The tile size.
+    pub tile: TileSize,
+    /// The surface.
+    pub size: SurfaceSize,
+    /// The raster pool: fill `n` has header index `n`.
+    pub pool: RasterPool,
+    /// The fills' bounds, by header index.
+    pub bounds: Vec<RasterBound>,
+    /// The frame tables.
+    pub tables: FrameTables,
+    /// The damaged tiles, bitmask and box.
+    pub damage: Damage,
+    /// The place items from the bounds.
+    pub items: Vec<PlaceItem>,
+    /// The pass's key.
+    pub key: FrameKey,
+    /// Place's output; its counts are composite's input.
+    pub placed: Placed,
+    /// The sorted keys.
+    pub sorted: Vec<u64>,
+    /// The tile ranges.
+    pub ranges: Vec<TileRange>,
+    /// The target buffer before composite: [`target_pattern`].
+    pub target_in: Vec<u32>,
+    /// The target buffer after composite.
+    pub target_out: Vec<u32>,
+    /// The counts buffer after composite.
+    pub counts_out: Vec<u32>,
+}
+
+impl PackedStaged {
+    /// Rasterizes `fills` in order into a raster pool (fill `n` is
+    /// `RasterId(n)` in `frame` and header `n`), takes their bounds, then
+    /// runs the packed place items, key, place, sort, segment and
+    /// composite on `frame` at tile size `tile`, with [`target_pattern`]
+    /// as the target buffer.
+    pub fn run(what: &str, fills: &[PreparedFill], frame: &Frame, tile: TileSize) -> Self {
+        let mut pool = RasterPool::default();
+        for (n, f) in fills.iter().enumerate() {
+            let (buffers, _) =
+                rasterize::rasterize(&rasterize::segments_of(f), rasterize::rule_word(f.rule));
+            assert_eq!(pool.add(buffers), n as u32, "header index of fill {n}");
+        }
+        let bounds = fill_bounds(fills);
+        let size = frame.size;
+        let tables = place::frame_tables(frame, |id| id.0);
+        let damage = Damage::of(&frame.damage, tile, size);
+        let view = pool.view();
+        let items = packed::place_items_from_bounds(&tables, &bounds, &damage, tile, size);
+        let key = packed::frame_key(&tables, &items, &damage);
+        let placed = packed::place_packed(&items, &tables, &view, &damage, tile, key);
+        let sorted = packed::sort_packed(&placed.keys, key);
+        let ranges = packed::segment_packed(&sorted, &damage, key);
+        let target_in = target_pattern(size.width as usize * size.height as usize);
+        let mut target_out = target_in.clone();
+        let mut counts_out = placed.counts.clone();
+        let mut staged = Self {
+            what: format!("{what}, T{}, packed", tile.pixels()),
+            tile,
+            size,
+            pool,
+            bounds,
+            tables,
+            damage,
+            items,
+            key,
+            placed,
+            sorted,
+            ranges,
+            target_in,
+            target_out: Vec::new(),
+            counts_out: Vec::new(),
+        };
+        packed::composite_packed::<Rgba8>(
+            &staged.composite_inputs(),
+            key,
+            &mut target_out,
+            &mut counts_out,
+        );
+        staged.target_out = target_out;
+        staged.counts_out = counts_out;
+        staged
+    }
+
+    /// Composite's inputs: the sorted keys, ranges, records and the rest.
+    pub fn composite_inputs(&self) -> CompositeInputs<'_> {
+        CompositeInputs {
+            tile: self.tile,
+            size: self.size,
+            background: self.tables.background,
+            sorted_keys: &self.sorted,
+            tile_ranges: &self.ranges,
+            records: &self.placed.records,
+            pool: self.pool.view(),
+            instances: &self.tables.instances,
+            groups: &self.tables.groups,
+            damage: &self.damage,
+        }
+    }
+}
+
+/// [`PackedStaged::run`] for every per-stage scene, tile size and damage
+/// list, as [`all_staged`] runs them.
+pub fn all_packed_staged() -> Vec<PackedStaged> {
+    let mut runs = Vec::new();
+    for scene in scenes() {
+        for tile in TileSize::ALL {
+            for (d, damage) in damages().into_iter().enumerate() {
+                let mut frame = scene.frame.clone();
+                frame.damage = damage;
+                let what = format!("{}, damage {d}", scene.name);
+                runs.push(PackedStaged::run(&what, &scene.fills, &frame, tile));
+            }
+        }
+    }
+    runs
+}

@@ -1638,6 +1638,7 @@ impl Renderer for MetalRenderer {
 /// compares the two directly.
 pub mod testing {
     pub use crate::batch_hooks::{FlushLog, PoolLog};
+    pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
 
     use std::collections::BTreeMap;
 

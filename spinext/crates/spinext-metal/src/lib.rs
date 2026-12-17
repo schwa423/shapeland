@@ -9,6 +9,7 @@
 //! the Metal renderer and its test seams.
 
 mod batch_hooks;
+mod frame_hooks;
 pub mod model;
 pub mod msl;
 

@@ -1,0 +1,148 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Test hooks of capacity from candidates and packed keys (design/007,
+//! "Capacity without a measuring pass", "Keys packed into the bits a
+//! frame uses"), re-exported from [`crate::renderer::testing`]. Not a
+//! stable interface.
+//!
+//! A render builds its place items from what the CPU knows of each
+//! raster without a read-back ([`crate::model::packed::RasterBound`]:
+//! the bound recorded when its fill was queued, or the exact extents of a
+//! header already read), sizes the key and record buffers to the
+//! candidate count before encoding, and draws a frame whose candidates
+//! exceed the most one pass holds in bands chosen by
+//! [`crate::model::packed::candidate_bands`], every band in the render's
+//! one command buffer. Each pass's keys are packed by the
+//! [`FrameKey`] of its damage box ([`crate::model::packed::frame_key`]),
+//! and the sort runs ⌈sorted bits / 8⌉ passes.
+//!
+//! The stage functions run one stage alone on the GPU on buffers the
+//! caller supplies, taking the arguments of the model's function for
+//! that stage in [`crate::model::packed`] and returning what it returns.
+
+#![cfg(target_os = "macos")]
+
+use spinext_core::TileSize;
+use spinext_core::layout::{FrameKey, PlaceItem, TileRange};
+
+use crate::model::band::Band;
+use crate::model::composite::CompositeInputs;
+use crate::model::place::{Damage, FrameTables, Placed};
+use crate::model::pool::PoolView;
+use crate::renderer::MetalRenderer;
+
+/// The bytes a flush writes per chain besides its segments, their fill
+/// words and its fill table: the chain's counts words.
+pub const CHAIN_COUNT_BYTES: u64 = 4 * crate::raster::RC_WORDS as u64;
+
+/// One render pass of a frame: the band of tiles it covers and its keys'
+/// capacity and layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPass {
+    /// The tiles the pass covers: D_T's box for a frame drawn in one
+    /// pass, else its band.
+    pub band: Band,
+    /// The pass's candidates, from its place items.
+    pub candidates: u64,
+    /// The key capacity the pass was encoded with: at least
+    /// `candidates`, at most [`KeyLog::max_capacity`]. Its key and record
+    /// buffers hold at least as many keys.
+    pub capacity: u32,
+    /// Its key's sorted bits ([`FrameKey::sorted_bits`]).
+    pub sorted_bits: u32,
+    /// The radix passes its sort ran: ⌈`sorted_bits` / 8⌉, 0 when there
+    /// is nothing to sort.
+    pub sort_passes: u32,
+}
+
+/// What the last `render`, `render_in_place` or `render_unchecked` did
+/// with keys. Empty after a render with no damaged tile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyLog {
+    /// The frame's candidates over all of D_T's box, from the place
+    /// items the CPU built.
+    pub candidates: u64,
+    /// The most keys one pass holds: `MAX_KEY_CAPACITY`, or the forced
+    /// capacity.
+    pub max_capacity: u32,
+    /// The passes in the order encoded: one, or one per band.
+    pub passes: Vec<KeyPass>,
+    /// Whether any tile was rendered by more than one pass of the render
+    /// (the overflow-and-render-again of design/006).
+    pub repeated: bool,
+}
+
+impl MetalRenderer {
+    /// What the last render did with keys.
+    pub fn key_log(&self) -> KeyLog {
+        unimplemented!("p5")
+    }
+
+    /// Forces the most keys one pass holds to `max`, in place of
+    /// `MAX_KEY_CAPACITY`, so that frames whose candidates exceed it
+    /// render in bands. Every tile of every frame rendered must meet at
+    /// most `max` place items.
+    ///
+    /// # Panics
+    ///
+    /// If `max` is 0 or above `MAX_KEY_CAPACITY`.
+    pub fn force_key_capacity(&mut self, max: u32) {
+        let _ = max;
+        unimplemented!("p5")
+    }
+
+    /// The place stage alone on the GPU on packed keys, as the model's
+    /// `packed::place_packed`: the keys, records and counts buffer.
+    pub fn run_place_packed(
+        &mut self,
+        items: &[PlaceItem],
+        tables: &FrameTables,
+        pool: &PoolView<'_>,
+        damage: &Damage,
+        tile: TileSize,
+        key: FrameKey,
+    ) -> Placed {
+        let _ = (items, tables, pool, damage, tile, key);
+        unimplemented!("p5")
+    }
+
+    /// The sort stage alone on the GPU on packed keys, as the model's
+    /// `packed::sort_packed`: `sort_indirect` on bits `key.lo()` to 63,
+    /// the count read on the GPU.
+    ///
+    /// # Panics
+    ///
+    /// At a selection without the sort on the GPU, or for more than
+    /// `MAX_KEY_CAPACITY` keys.
+    pub fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
+        let _ = (keys, key);
+        unimplemented!("p5")
+    }
+
+    /// The segment kernel alone on the GPU on packed keys, as the model's
+    /// `packed::segment_packed`.
+    pub fn run_segment_packed(
+        &mut self,
+        sorted: &[u64],
+        damage: &Damage,
+        key: FrameKey,
+    ) -> Vec<TileRange> {
+        let _ = (sorted, damage, key);
+        unimplemented!("p5")
+    }
+
+    /// The composite kernel alone on the GPU on packed keys, as the
+    /// model's `packed::composite_packed` at `Rgba8`: `target` and
+    /// `counts` are uploaded, written and read back.
+    pub fn run_composite_packed(
+        &mut self,
+        inputs: &CompositeInputs<'_>,
+        key: FrameKey,
+        target: &mut [u32],
+        counts: &mut [u32],
+    ) {
+        let _ = (inputs, key, target, counts);
+        unimplemented!("p5")
+    }
+}

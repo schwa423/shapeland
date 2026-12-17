@@ -938,6 +938,135 @@ layout!(PoolState, [entry_end: U32, row_end: U32]);
 /// headers.
 pub const BATCH_STRUCTS: &[StructLayout] = &[BatchFill::LAYOUT, PoolState::LAYOUT];
 
+// --------------------------------------------------------- frame keys
+
+/// The bits of a [`FrameKey`] below its sorted part: the record index,
+/// as in [`KEY`].
+pub const FRAME_KEY_RECORD_BITS: u32 = 21;
+
+/// The most sorted bits of a [`FrameKey`]: 64 − [`FRAME_KEY_RECORD_BITS`].
+/// [`KEY`]'s widths (11 + 11 + 20 + 1) reach it exactly.
+pub const FRAME_KEY_MAX_BITS: u32 = 64 - FRAME_KEY_RECORD_BITS;
+
+/// The fields of one key of a pass, unpacked (design/007, "Keys packed
+/// into the bits a frame uses"). `ty` and `tx` count from the top-left
+/// tile of the pass's damage box; `k`, `slot` and `record` are
+/// [`KEY`]'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct FrameKeyFields {
+    /// Tile row, minus the box's top row.
+    pub ty: u32,
+    /// Tile column, minus the box's left column.
+    pub tx: u32,
+    /// Instance index: the instance's own, or a clipped group's first
+    /// instance.
+    pub k: u32,
+    /// [`SLOT_CLIP`] or [`SLOT_INSTANCE`].
+    pub slot: u32,
+    /// The record index, below 2^[`FRAME_KEY_RECORD_BITS`].
+    pub record: u32,
+}
+
+/// The packed key of one render pass: [`KEY`]'s sorted fields with
+/// widths that are data, chosen per pass, so that the sort covers only
+/// the bits that vary.
+///
+/// From the most significant bit down: `ty` (`row_bits` wide), `tx`
+/// (`column_bits`), `k` (`instance_bits`), `slot` (`slot_bits`, 0 or 1),
+/// then zero bits down to bit [`FRAME_KEY_RECORD_BITS`], then the record
+/// index in bits 20 to 0. The sorted part is bits [`FrameKey::lo`] to
+/// 63, so that sorting stably on it orders the keys by (ty, tx, k, slot)
+/// as design/006's sort of [`KEY`] does. A field of width 0 occupies no
+/// bits: `ty`, `tx` and `k` then hold only 0, and `slot` holds only
+/// [`SLOT_INSTANCE`] (a pass without clip keys).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct FrameKey {
+    /// The width of `ty`, at most 11.
+    pub row_bits: u32,
+    /// The width of `tx`, at most 11.
+    pub column_bits: u32,
+    /// The width of `k`, at most 20.
+    pub instance_bits: u32,
+    /// The width of `slot`: 0 or 1.
+    pub slot_bits: u32,
+}
+
+impl FrameKey {
+    /// The key with the given widths.
+    ///
+    /// # Panics
+    ///
+    /// If a width exceeds [`KEY`]'s for its field (11, 11, 20 and 1); the
+    /// widths then sum to at most [`FRAME_KEY_MAX_BITS`].
+    pub fn new(row_bits: u32, column_bits: u32, instance_bits: u32, slot_bits: u32) -> Self {
+        let _ = (row_bits, column_bits, instance_bits, slot_bits);
+        unimplemented!("p5")
+    }
+
+    /// The narrowest key for a pass over a damage box of `box_rows` tile
+    /// rows and `box_columns` tile columns, in a frame of `instances`
+    /// instances that has clip keys when `clip_group` (some clipped group
+    /// has an instance): each of `row_bits`, `column_bits` and
+    /// `instance_bits` is the number of bits that hold every value in
+    /// 0..n, which is 0 when n ≤ 1 and ⌈log₂ n⌉ otherwise, and
+    /// `slot_bits` is 1 exactly when `clip_group`. The Glyph scene at
+    /// T16 over the whole surface (50 rows, 80 columns, 2,223 instances)
+    /// gives 6, 7 and 12 bits and the slot's.
+    ///
+    /// # Panics
+    ///
+    /// As [`FrameKey::new`]: a box over 2048 tiles a side, or over 2^20
+    /// instances.
+    pub fn for_frame(box_rows: u32, box_columns: u32, instances: u32, clip_group: bool) -> Self {
+        let _ = (box_rows, box_columns, instances, clip_group);
+        unimplemented!("p5")
+    }
+
+    /// The number of sorted bits: the four widths' sum.
+    pub fn sorted_bits(self) -> u32 {
+        unimplemented!("p5")
+    }
+
+    /// The lowest sorted bit, the sort's `lo`: 64 minus
+    /// [`FrameKey::sorted_bits`]. 64 when every width is 0, and then the
+    /// sort has nothing to do.
+    pub fn lo(self) -> u32 {
+        unimplemented!("p5")
+    }
+
+    /// The radix passes of a sort on bits [`FrameKey::lo`] to 63:
+    /// ⌈[`FrameKey::sorted_bits`] / 8⌉.
+    pub fn sort_passes(self) -> u32 {
+        unimplemented!("p5")
+    }
+
+    /// The lowest bit of the tile: `lo` plus `instance_bits` plus
+    /// `slot_bits`. Two keys of a pass have the same tile exactly when
+    /// they agree on every bit from it to 63; 64 when `row_bits` and
+    /// `column_bits` are both 0 (a box of one tile).
+    pub fn tile_lo(self) -> u32 {
+        unimplemented!("p5")
+    }
+
+    /// `fields` as a key of this layout.
+    ///
+    /// # Panics
+    ///
+    /// If `ty`, `tx` or `k` does not fit its width, `slot` is neither
+    /// [`SLOT_CLIP`] nor [`SLOT_INSTANCE`] or is [`SLOT_CLIP`] at
+    /// `slot_bits` 0, or `record` is not below 2^[`FRAME_KEY_RECORD_BITS`].
+    pub fn pack(self, fields: FrameKeyFields) -> u64 {
+        let _ = fields;
+        unimplemented!("p5")
+    }
+
+    /// The fields `key` holds: the inverse of [`FrameKey::pack`].
+    pub fn unpack(self, key: u64) -> FrameKeyFields {
+        let _ = key;
+        unimplemented!("p5")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,8 +11,9 @@
 //! - A steady retained frame (the same frame rendered again) creates no
 //!   buffer, commits one command buffer, waits once and encodes four
 //!   compute passes; rendered in place it waits for nothing.
-//! - A frame after one added raster uploads exactly that raster and the
-//!   frame tables; after its release, only the frame tables.
+//! - A frame after one added raster uploads the frame tables and the
+//!   new fill's segments and batch tables (its queued rasterize), and no
+//!   raster bytes; after its release, only the frame tables.
 //! - `render_in_place` followed by its wait leaves the pixels of
 //!   `render` and of `cpu`, on the generated sequences and the multi-app
 //!   scenes (plain and rounded) at each tile size, with each step's
@@ -65,8 +66,8 @@ fn steady() {
     run_in_child("frame_cost/steady", COST_TIMEOUT);
 }
 
-/// A frame after one added raster uploads that raster and the frame
-/// tables only.
+/// A frame after one added raster uploads the frame tables and the new
+/// fill's segments and batch tables, and no raster bytes.
 #[test]
 fn added_raster() {
     run_in_child("frame_cost/added_raster", COST_TIMEOUT);
@@ -90,15 +91,14 @@ fn in_place_multiapp() {
 mod cases {
     use std::collections::BTreeMap;
 
-    use spinext_core::layout::RasterHeader;
+    use spinext_core::layout::{BatchFill, Segment};
     use spinext_core::{
         Frame, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
-    use spinext_metal::model::rasterize;
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::FrameLog;
+    use spinext_metal::renderer::testing::{CHAIN_COUNT_BYTES, FrameLog};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
     use spinext_testkit::scene::FillId;
@@ -240,27 +240,26 @@ mod cases {
         }
     }
 
-    /// The bytes of `fill`'s raster in the pool: its entries, row starts
-    /// and header, as the model rasterizes it.
-    fn raster_bytes(fill: &PreparedFill) -> u64 {
-        let (raster, _) = rasterize::rasterize(
-            &rasterize::segments_of(fill),
-            rasterize::rule_word(fill.rule),
-        );
-        (size_of_val(raster.entries.as_slice())
-            + size_of_val(raster.row_starts.as_slice())
-            + size_of::<RasterHeader>()) as u64
+    /// The bytes a flush of `fill` alone writes (design/007, "Rasterize:
+    /// deferred, batched, written into the pool"): its segments, one fill
+    /// word per segment, its row of the fill table and the chain's
+    /// counts words. No raster bytes: rasterize writes the raster into
+    /// the pool on the GPU.
+    fn batch_bytes(fill: &PreparedFill) -> u64 {
+        let segments = fill.segments.len();
+        (segments * (size_of::<Segment>() + 4) + size_of::<BatchFill>()) as u64 + CHAIN_COUNT_BYTES
     }
 
     /// At T16, whole and windowed: a steady render uploads the frame
-    /// tables, S bytes; after one more raster is made (one not in the
-    /// frame), the next render of the same frame uploads S plus that
-    /// raster and creates no buffer; after its release, S again.
+    /// tables, S bytes; after one more fill is queued (one not in the
+    /// frame), the next render of the same frame flushes it, uploading S
+    /// plus that fill's segments and batch tables and none of its
+    /// raster, and creates no buffer; after its release, S again.
     fn added_raster() {
         let (mut r, frame, fills) = glyph_scene();
         let tile = TileSize::ALL[2];
         let fill = fills.values().next().expect("a fill");
-        let bytes = raster_bytes(fill);
+        let bytes = batch_bytes(fill);
         for (name, damage) in [
             ("whole", vec![Rect::of_surface(frame.size)]),
             ("640x400", window(frame.size)),
@@ -273,13 +272,13 @@ mod cases {
             r.release(id).expect("release");
             let released = render_log(&mut r, &frame, &damage, tile);
             println!(
-                "{what}: raster {bytes} bytes; steady {steady:?}; added {added:?}; \
+                "{what}: batch {bytes} bytes; steady {steady:?}; added {added:?}; \
                  released {released:?}"
             );
             assert_eq!(
                 added.bytes_uploaded,
                 steady.bytes_uploaded + bytes,
-                "{what}: a render after one added raster of {bytes} bytes: {added:?}, \
+                "{what}: a render after one queued fill of {bytes} batch bytes: {added:?}, \
                  steady {steady:?}"
             );
             assert_eq!(added.buffers_created, 0, "{what}: {added:?}");
