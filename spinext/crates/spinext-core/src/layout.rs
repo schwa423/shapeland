@@ -1537,4 +1537,39 @@ mod tests {
             assert_eq!(key.lo(), 64 - BATCH_PIECE_MAX_BITS, "{key:?}");
         }
     }
+
+    /// A `FrameKey` built by `new()` with pairwise distinct widths gives
+    /// back each width from the getter of its field.
+    ///
+    /// Mutation checked: `FrameKey::slot_bits()` returning
+    /// `instance_bits` fails this test.
+    #[test]
+    fn frame_key_getters_return_the_widths_given() {
+        let key = FrameKey::new(4, 6, 9, 1);
+        assert_eq!(
+            (
+                key.row_bits(),
+                key.column_bits(),
+                key.instance_bits(),
+                key.slot_bits()
+            ),
+            (4, 6, 9, 1),
+            "{key:?}"
+        );
+    }
+
+    /// A `BatchPieceKey` built by `new()` with pairwise distinct widths
+    /// gives back each width from the getter of its field.
+    ///
+    /// Mutation checked: `BatchPieceKey::fill_bits()` returning
+    /// `row_bits` fails this test.
+    #[test]
+    fn batch_piece_key_getters_return_the_widths_given() {
+        let key = BatchPieceKey::new(3, 5, 7);
+        assert_eq!(
+            (key.fill_bits(), key.row_bits(), key.column_bits()),
+            (3, 5, 7),
+            "{key:?}"
+        );
+    }
 }

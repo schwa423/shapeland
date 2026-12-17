@@ -14,6 +14,12 @@
 //! 1, 2, 3 and 5 in both axes and all four directions, on the grid and
 //! offset by half a pixel); and the corner-to-corner and one-off-corner
 //! segments of R7's range.
+//!
+//! Mutation checked: `anchored_item_points()` dropping the anchor's
+//! remainder (`r` taken as 0 for an item past the first cell) fails all
+//! three tests. Not caught: an item's anchor moved one major line later
+//! (line `first` in place of `first - 1`), since a cut measured from any
+//! lattice line is exact and the quotients stay within their bound.
 
 use std::thread;
 
