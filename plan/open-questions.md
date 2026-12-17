@@ -423,7 +423,7 @@ section.
   and 29 s; the no-GPU tests of `spinext-metal` and `spinext-core`
   55 s; where `gpu_render`'s time goes (a child process and a
   device per case, kernel compilation, the renders themselves) is
-  not measured. The main session's recommendation, not decided:
+  not measured. Agreed (D-38):
   builders already iterate on the tests they name; keep the full
   suite as the gate on every commit of renderer code, since the
   bugs it exists for are rare-input ones a sample misses; select by

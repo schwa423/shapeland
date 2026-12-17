@@ -527,3 +527,20 @@ ids are the review's). His answers:
 Josh also said to proceed in the order proposed in s4.md's "What comes
 next", the timing harness first.
 
+## D-38 — The full test suite stays the gate; it is made cheaper, not sampled
+
+*2026-12-17.* Josh asked whether a smaller representative suite while
+iterating, with the full suite at milestone boundaries, would speed
+development or let bugs through. Agreed: builders iterate on the tests
+they name, as they do; the full suite remains the gate on every commit
+of renderer code, because the bugs it exists for are rare-input ones
+(one corpus file, one generated sequence) that a sample misses; tests
+are selected by what a change can reach (a change confined to
+`spinext-metal` does not need the CPU presubmit), and the full suite
+is made cheaper (profile `gpu_render`, which is 234 s of the GPU
+suite's 368 s, first). Measurements and candidates: OQ-33 (e).
+
+Also, on D-37 item 4: Josh holds the `damage` parameter of
+`render_in_place()` as it is. Which damage a render takes ties into
+Shapeland's overall damage design, not only into how the harness
+presents a target.
