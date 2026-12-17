@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Metal helpers: the device's limits, compiling a kernel source that
-//! starts with the generated header, shared buffers, one dispatch, and
-//! committing a command buffer and checking how it ended.
+//! starts with the generated header, shared buffers, one dispatch,
+//! committing a command buffer and checking how it ended, and the
+//! thread's [`Tally`] of encoders made, bytes read back and waits.
 
+use core::cell::Cell;
 use core::fmt;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
@@ -16,6 +18,7 @@ use objc2_metal::{
 };
 
 pub use objc2_metal::MTLCreateSystemDefaultDevice;
+use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer, SortError};
 
 use crate::msl;
 
@@ -31,6 +34,74 @@ pub type ComputeEncoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 pub type Library = ProtocolObject<dyn MTLLibrary>;
 /// A compute pipeline.
 pub type Pipeline = ProtocolObject<dyn MTLComputePipelineState>;
+
+/// What the current thread did through this module since it started:
+/// compute encoders made ([`compute_encoder`], [`dispatch`], the sorts
+/// of [`sort_indirect`] and those counted by [`count_encoder`]), bytes
+/// the CPU read from buffers ([`read_shared`], [`read_shared_range`] and
+/// those counted by [`count_read`]), and waits for a command buffer
+/// ([`wait`], [`commit_and_wait`]), each counted whether or not it
+/// blocked. A renderer logs the difference between the tally after a
+/// call and before it ([`Tally::since`]); a renderer is not `Send`, so
+/// its calls run on one thread and no other thread's work enters the
+/// difference.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Compute encoders made.
+    pub encoders: u64,
+    /// Bytes read from buffers by the CPU.
+    pub bytes_read: u64,
+    /// Waits for a command buffer.
+    pub waits: u64,
+}
+
+impl Tally {
+    /// What was counted after `start`, a tally taken earlier on the same
+    /// thread.
+    pub fn since(self, start: Self) -> Self {
+        Self {
+            encoders: self.encoders - start.encoders,
+            bytes_read: self.bytes_read - start.bytes_read,
+            waits: self.waits - start.waits,
+        }
+    }
+}
+
+thread_local! {
+    static TALLY: Cell<Tally> = const {
+        Cell::new(Tally {
+            encoders: 0,
+            bytes_read: 0,
+            waits: 0,
+        })
+    };
+}
+
+/// The current thread's [`Tally`].
+pub fn tally() -> Tally {
+    TALLY.with(Cell::get)
+}
+
+/// Adds to the current thread's [`Tally`].
+fn add(f: impl FnOnce(&mut Tally)) {
+    TALLY.with(|t| {
+        let mut tally = t.get();
+        f(&mut tally);
+        t.set(tally);
+    });
+}
+
+/// Counts `bytes` read by the CPU from a buffer in the [`Tally`], for a
+/// read made without [`read_shared`] or [`read_shared_range`].
+pub fn count_read(bytes: usize) {
+    add(|t| t.bytes_read += bytes as u64);
+}
+
+/// Counts one compute encoder in the [`Tally`], for an encoder made
+/// without [`compute_encoder`].
+pub fn count_encoder() {
+    add(|t| t.encoders += 1);
+}
 
 /// What a device reports about itself that the kernels' sizes depend on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,7 +221,7 @@ pub fn shared_buffer(device: &Device, bytes: &[u8]) -> Retained<Buffer> {
     buffer
 }
 
-/// A copy of a buffer of shared storage.
+/// A copy of a buffer of shared storage, counted in the [`Tally`].
 ///
 /// # Safety
 ///
@@ -158,6 +229,7 @@ pub fn shared_buffer(device: &Device, bytes: &[u8]) -> Retained<Buffer> {
 /// pending: every command buffer that uses it has completed.
 pub unsafe fn read_shared(buffer: &Buffer) -> Vec<u8> {
     let len = buffer.length();
+    count_read(len);
     let mut bytes = vec![0u8; len];
     let contents = buffer.contents().as_ptr().cast::<u8>().cast_const();
     // SAFETY: the buffer holds `len` bytes at `contents`, readable by the
@@ -205,7 +277,7 @@ pub fn dispatch_in(
     encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(threads));
 }
 
-/// A compute encoder on `command_buffer`.
+/// A compute encoder on `command_buffer`, counted in the [`Tally`].
 ///
 /// Metal returns the encoder autoreleased, and the encoder holds its
 /// command buffer, which holds its queue and the buffers it uses. The
@@ -215,6 +287,7 @@ pub fn dispatch_in(
 /// thread whose pool is never drained, otherwise keeps every queue it
 /// made, and the GPU runs out of contexts.
 pub fn compute_encoder(command_buffer: &CommandBuffer) -> Retained<ComputeEncoder> {
+    count_encoder();
     autoreleasepool(|_| {
         command_buffer
             .computeCommandEncoder()
@@ -239,7 +312,9 @@ pub fn is_finished(command_buffer: &CommandBuffer) -> bool {
 
 /// Waits for a committed command buffer, and returns the error's text if
 /// it did not complete. Waiting again for a finished one returns at once.
+/// Every call is counted in the [`Tally`], whether or not it blocked.
 pub fn wait(command_buffer: &CommandBuffer) -> Result<(), String> {
+    add(|t| t.waits += 1);
     command_buffer.waitUntilCompleted();
     let error = command_buffer
         .error()
@@ -281,7 +356,7 @@ pub fn keep_flush(status: MTLCommandBufferStatus, error: Option<&str>) -> bool {
 }
 
 /// A copy of `len` bytes of a buffer of shared storage, from byte
-/// `offset`.
+/// `offset`, counted in the [`Tally`].
 ///
 /// # Safety
 ///
@@ -301,6 +376,7 @@ pub unsafe fn read_shared_range(buffer: &Buffer, offset: usize, len: usize) -> V
     if len == 0 {
         return bytes;
     }
+    count_read(len);
     let contents = buffer.contents().as_ptr().cast::<u8>().cast_const();
     // SAFETY: `offset..end` lies within the buffer's bytes at `contents`
     // (checked above), readable by the CPU and written by no pending GPU
@@ -308,6 +384,29 @@ pub unsafe fn read_shared_range(buffer: &Buffer, offset: usize, len: usize) -> V
     // `len` bytes.
     unsafe { core::ptr::copy_nonoverlapping(contents.add(offset), bytes.as_mut_ptr(), len) };
     bytes
+}
+
+/// `sorter`'s [`MetalSorter::sort_indirect`], its one compute encoder
+/// counted in the [`Tally`] when it makes one: when it accepts its
+/// arguments, `lo` is below 64 and `count.max_count` is not 0.
+///
+/// # Errors
+///
+/// As [`MetalSorter::sort_indirect`].
+pub fn sort_indirect(
+    sorter: &MetalSorter,
+    command_buffer: &CommandBuffer,
+    a: &Buffer,
+    b: &Buffer,
+    count: IndirectCount<'_>,
+    lo: u32,
+) -> Result<ResultBuffer, SortError> {
+    let encodes = lo < 64 && count.max_count > 0;
+    let result = sorter.sort_indirect(command_buffer, a, b, count, lo)?;
+    if encodes {
+        count_encoder();
+    }
+    Ok(result)
 }
 
 /// A buffer of private storage of `bytes` bytes (at least one word), for
@@ -325,6 +424,30 @@ pub fn private_buffer(device: &Device, bytes: usize) -> Retained<Buffer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The counting functions add to the thread's tally, and a
+    /// difference holds only what was counted after its start.
+    ///
+    /// Mutation checked: `Tally::since` returning `self` fails this test
+    /// (the counts before the start are kept), and so does `count_read`
+    /// adding to `waits`.
+    #[test]
+    fn tally_counts_since_its_start() {
+        count_read(3);
+        count_encoder();
+        let start = tally();
+        count_read(12);
+        count_read(4);
+        count_encoder();
+        assert_eq!(
+            tally().since(start),
+            Tally {
+                encoders: 1,
+                bytes_read: 16,
+                waits: 0,
+            }
+        );
+    }
 
     /// A flush that completed is dropped.
     #[test]

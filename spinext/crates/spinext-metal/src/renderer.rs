@@ -330,10 +330,9 @@ impl SortStage {
             offset: 4 * COUNT_TOTAL as usize,
             max_count: max_count as usize,
         };
-        let result = self
-            .sorter
-            .sort_indirect(command_buffer, &self.a, &self.b, count, lo)
-            .unwrap_or_else(|e| panic!("internal error: the sort was refused: {e}"));
+        let result =
+            crate::metal::sort_indirect(&self.sorter, command_buffer, &self.a, &self.b, count, lo)
+                .unwrap_or_else(|e| panic!("internal error: the sort was refused: {e}"));
         let buffer = match result {
             ResultBuffer::A => self.a.clone(),
             ResultBuffer::B => self.b.clone(),
@@ -1301,7 +1300,9 @@ impl MetalRenderer {
             .staging
             .reserve(&self.kernels.device, &plan.ends, &mut created);
         self.flush_uploaded = self.write_tables(&plan, &tables);
+        let start = crate::metal::tally();
         self.encode_and_commit(into, &plan, &tables, &mut log, &mut created);
+        log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
         self.queue.clear();
         // The queue's lists become the last flush's; the last flush's,
@@ -1644,11 +1645,31 @@ impl MetalRenderer {
     /// pixels of D_T are copied into `target`. Without, it is committed
     /// and returned without waiting.
     ///
+    /// The frame log's bytes read back and waits made are what the
+    /// thread's [`crate::metal::Tally`] counted during the call.
+    ///
     /// # Panics
     ///
     /// If a command buffer does not complete, or one tile has more
     /// candidates than one pass holds.
     fn render_stages(
+        &mut self,
+        frame: &Frame,
+        tile: TileSize,
+        damage: &[Rect],
+        target: Option<&mut Target>,
+    ) -> (u32, Option<Issued>) {
+        let start = crate::metal::tally();
+        let out = self.run_stages(frame, tile, damage, target);
+        let counted = crate::metal::tally().since(start);
+        self.frame_log.bytes_read_back = counted.bytes_read;
+        self.frame_log.waits_made = counted.waits as u32;
+        out
+    }
+
+    /// [`Self::render_stages`] but for the frame log's bytes read back
+    /// and waits made.
+    fn run_stages(
         &mut self,
         frame: &Frame,
         tile: TileSize,
@@ -2091,7 +2112,8 @@ fn plans_damage(plans: &[PassPlan]) -> Damage {
 }
 
 /// Copies the pixels of `damage`'s tiles from `target_buffer`, a
-/// completed render's target, into `target`.
+/// completed render's target, into `target`; the bytes copied are counted
+/// in the thread's [`crate::metal::Tally`].
 fn copy_damaged(
     target_buffer: &Buffer,
     damage: &Damage,
@@ -2117,7 +2139,10 @@ fn copy_damaged(
         )
     };
     let bytes = target.as_bytes_mut();
-    let mut copy = |a: usize, b: usize| bytes[a..b].copy_from_slice(&pixels[a..b]);
+    let mut copy = |a: usize, b: usize| {
+        crate::metal::count_read(b - a);
+        bytes[a..b].copy_from_slice(&pixels[a..b]);
+    };
     let columns = w.div_ceil(t);
     let tile_of = |word: u32| {
         (
@@ -2403,8 +2428,9 @@ pub mod testing {
     /// What the last render did (design/007, "Rules every stage obeys"):
     /// counted from the start of each `render()`, `render_in_place()` and
     /// `render_unchecked()` call to its end, the flush of the queue it
-    /// makes included. A token's own wait ([`super::InPlace::wait`]) is
-    /// not counted.
+    /// makes included except in `compute_passes`, and reset at the start
+    /// of the next. A token's own wait ([`super::InPlace::wait`]) is not
+    /// counted.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct FrameLog {
         /// Metal buffers created: persistent buffers made or grown, the
@@ -2421,9 +2447,30 @@ pub mod testing {
         /// waits for an earlier render still running, and for an earlier
         /// flush still running when the render flushes again.
         pub waits: u32,
-        /// Compute passes (compute command encoders) encoded, the probe's
-        /// markers included.
+        /// Compute passes (compute command encoders) the frame's own
+        /// stages encoded, the probe's markers included. The passes of a
+        /// flush the render carried are not included: they are in
+        /// [`Hooks::flush_log`]'s [`FlushLog::compute_passes`].
         pub compute_passes: u32,
+        /// Bytes the CPU read from buffers the GPU wrote, at every read
+        /// the call made, a flush it carried included: the copy of the
+        /// damaged tiles back into the `Target` (`render()`,
+        /// `render_unchecked()`); the error words of the counts buffers,
+        /// 4 bytes per pass, of the render's own passes (`render()`) and
+        /// of each reclaimed frame slot whose last render was in place;
+        /// below [`Stages::Place`], the pool's headers, row words and
+        /// state, which the model reads; the counts word a chunked fill
+        /// waits for; and the probe's key counts and samples. A steady
+        /// `render_in_place()` reads only the error words of the frame
+        /// slot it reuses when an in-place render last used it and has
+        /// not been reclaimed: 4 bytes for that render's one pass, else 0.
+        pub bytes_read_back: u64,
+        /// Waits made for a command buffer, each counted whether or not
+        /// it blocked: every reclaimed frame slot holding a render, every
+        /// flush waited for, the render's own wait in `render()`, and the
+        /// waits of rasterizing below [`Stages::Place`] or in chunks.
+        /// [`Self::waits`] counts those of them that blocked.
+        pub waits_made: u32,
     }
 
     /// Every output buffer of the rasterize stage for one fill.
@@ -2498,7 +2545,8 @@ pub mod testing {
         fn pass_log(&self) -> PassLog;
 
         /// What the last render did: buffers created, bytes uploaded,
-        /// command buffers, waits and compute passes.
+        /// command buffers, waits, compute passes, bytes read back and
+        /// waits made.
         fn frame_log(&self) -> FrameLog;
 
         /// Renders as `render()` does but without `validate_render()`, for
@@ -3638,6 +3686,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 let encoder = command_buffer
                     .computeCommandEncoderWithDescriptor(&descriptor)
                     .expect("a sampled compute encoder");
+                crate::metal::count_encoder();
                 encoder.setComputePipelineState(&m.pipeline);
                 for i in 0..MARK_BUFFERS {
                     let b = buffers.get(i).copied().unwrap_or(buffers[0]);
@@ -3671,6 +3720,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 }
                 .expect("resolved counter data");
                 let bytes = data.to_vec();
+                crate::metal::count_read(bytes.len());
                 let mut out = [[None; 2]; MARKS];
                 for (i, b) in bytes.as_chunks::<8>().0.iter().enumerate().take(2 * MARKS) {
                     let t = u64::from_ne_bytes(*b);

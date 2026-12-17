@@ -63,6 +63,12 @@ pub struct FlushLog {
     /// Dispatches of the chains, the sorts' own dispatches and the
     /// chunked fills' excluded: a constant of the code path per chain.
     pub dispatches: u32,
+    /// Compute passes (compute command encoders) the flush opened, over
+    /// all of its chains and command buffers: each chain's emit pass,
+    /// its sort's and its reduce pass, those of each chunked fill, and
+    /// those of a compaction or growth encoded with it. Counted where
+    /// each encoder is made.
+    pub compute_passes: u32,
     /// Sorts run: one per chain whose key has sorted bits.
     pub sorts: u32,
     /// Sort passes over all of the chains' sorts: per sort, ⌈sorted bits
@@ -522,8 +528,7 @@ impl MetalRenderer {
                 offset: 4 * RC_KEYS as usize,
                 max_count: bound,
             };
-            s.sorted = sorter
-                .sort_indirect(&cb, &s.keys_a, &s.keys_b, count, s.lo)
+            s.sorted = crate::metal::sort_indirect(sorter, &cb, &s.keys_a, &s.keys_b, count, s.lo)
                 .unwrap_or_else(|e| panic!("internal error: the piece sort was refused: {e}"));
             t.sort = timed(&cb);
         }

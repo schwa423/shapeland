@@ -46,7 +46,7 @@ use crate::batch::{Arg, PoolTarget, read_at, run, write_at};
 use crate::kernels::{Kernels, Plain, bytes_of, make_pipeline, upload, values_of};
 use crate::metal::{
     Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, compute_encoder, dispatch,
-    private_buffer, read_shared_range,
+    private_buffer, read_shared_range, sort_indirect,
 };
 use crate::model::batch::batch_items;
 use crate::model::packed::RasterBound;
@@ -851,9 +851,15 @@ fn sort_pieces(
         offset: 4 * RC_KEYS as usize,
         max_count: bound,
     };
-    sorter
-        .sort_indirect(command_buffer, &keys.a, &keys.b, count, PIECE_SORT_LO)
-        .unwrap_or_else(|e| panic!("internal error: the piece sort was refused: {e}"))
+    sort_indirect(
+        sorter,
+        command_buffer,
+        &keys.a,
+        &keys.b,
+        count,
+        PIECE_SORT_LO,
+    )
+    .unwrap_or_else(|e| panic!("internal error: the piece sort was refused: {e}"))
 }
 
 /// A rasterize in chunks of segments, merged by the sort (the module's
@@ -1005,9 +1011,15 @@ impl Chunks<'_> {
                 offset: 4 * RC_KEYS as usize,
                 max_count: n,
             };
-            let result = sorter
-                .sort_indirect(&command_buffer, &merge[0], &merge[1], count, PIECE_SORT_LO)
-                .unwrap_or_else(|e| panic!("internal error: the merge sort was refused: {e}"));
+            let result = sort_indirect(
+                sorter,
+                &command_buffer,
+                &merge[0],
+                &merge[1],
+                count,
+                PIECE_SORT_LO,
+            )
+            .unwrap_or_else(|e| panic!("internal error: the merge sort was refused: {e}"));
             let (sorted_merge, other) = match result {
                 ResultBuffer::A => (0, 1),
                 ResultBuffer::B => (1, 0),

@@ -40,7 +40,7 @@ use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 use crate::kernels::{Kernels, Plain, bytes_of, upload, values_of};
 use crate::metal::{
     Buffer, CommandBuffer, ComputeEncoder, Device, Pipeline, commit_and_wait, compute_encoder,
-    read_shared_range,
+    count_read, read_shared_range, sort_indirect,
 };
 use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
@@ -246,7 +246,8 @@ pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value:
 }
 
 /// The value of `T` at byte `offset` of `buffer`, whose writers have
-/// completed, read through a pointer into its mapped storage.
+/// completed, read through a pointer into its mapped storage and counted
+/// in the thread's [`crate::metal::Tally`].
 ///
 /// # Panics
 ///
@@ -260,6 +261,7 @@ pub(crate) fn read_one<T: Plain>(buffer: &Buffer, offset: usize) -> T {
         "bytes {offset}..{end} of a buffer of {}",
         buffer.length()
     );
+    count_read(size_of::<T>());
     // SAFETY: shared storage, and every command buffer that wrote it has
     // completed (the callers wait first); `offset..end` lies within the
     // buffer (checked above); the load is unaligned, so any offset will
@@ -571,8 +573,7 @@ pub(crate) fn encode_sort_reduce(
             offset: input.rc.1 + 4 * RC_KEYS as usize,
             max_count: bound,
         };
-        let result = sorter
-            .sort_indirect(command_buffer, &keys.a, &keys.b, count, lo)
+        let result = sort_indirect(sorter, command_buffer, &keys.a, &keys.b, count, lo)
             .unwrap_or_else(|e| panic!("internal error: the batch's piece sort was refused: {e}"));
         (result, Some((64 - lo).div_ceil(8)))
     } else {
