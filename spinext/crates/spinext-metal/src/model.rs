@@ -18,6 +18,7 @@ pub mod packed;
 pub mod place;
 pub mod pool;
 pub mod rasterize;
+pub mod solid;
 pub mod sort;
 
 use std::collections::BTreeMap;
@@ -290,6 +291,9 @@ pub mod testing {
         place_packed, segment_packed, sort_packed,
     };
     pub use super::pool::PoolBuffers;
+    pub use super::solid::{
+        is_marked, is_solid, keys_skipped, place_solid, segment_solid, solid_keys,
+    };
 
     use super::ModelRenderer;
     use super::composite::record_coverage;

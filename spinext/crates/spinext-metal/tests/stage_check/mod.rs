@@ -1460,3 +1460,412 @@ pub fn all_packed_staged() -> Vec<PackedStaged> {
     }
     runs
 }
+
+// --------------------------------------------------- the opaque skip
+
+use spinext_metal::model::solid;
+
+/// Every buffer of one render with the opaque skip (design/007, "The
+/// opaque skip (R41)") as the model's stage functions write it, beside
+/// the same render without the skip.
+pub struct SolidStaged {
+    /// The render without the skip: its items, key, place, sort, segment
+    /// and composite. Its sorted keys are the skip's too.
+    pub packed: PackedStaged,
+    /// Place with the solid mark.
+    pub placed: Placed,
+    /// Segment with the skip: the moved ranges.
+    pub ranges: Vec<TileRange>,
+    /// The keys the skip leaves out.
+    pub skipped: u64,
+    /// The keys marked solid.
+    pub solid: u64,
+    /// The target buffer after composite from the moved ranges, from
+    /// [`target_pattern`].
+    pub target_out: Vec<u32>,
+    /// The counts buffer after that composite.
+    pub counts_out: Vec<u32>,
+}
+
+impl SolidStaged {
+    /// [`PackedStaged::run`], then `solid::place_solid`, the sort of its
+    /// keys, `solid::segment_solid` and composite from the moved ranges.
+    pub fn run(what: &str, fills: &[PreparedFill], frame: &Frame, tile: TileSize) -> Self {
+        let packed = PackedStaged::run(&format!("{what}, solid"), fills, frame, tile);
+        let view = packed.pool.view();
+        let placed = solid::place_solid(
+            &packed.items,
+            &packed.tables,
+            &view,
+            &packed.damage,
+            tile,
+            packed.size,
+            packed.key,
+        );
+        assert_eq!(
+            placed.keys, packed.placed.keys,
+            "{}: place with the mark writes other keys",
+            packed.what
+        );
+        let ranges = solid::segment_solid(
+            &packed.sorted,
+            &placed.records,
+            &packed.damage,
+            packed.key,
+            tile,
+        );
+        let skipped = solid::keys_skipped(&packed.ranges, &ranges);
+        let solid_count = solid::solid_keys(&placed.records, tile);
+        let mut target_out = packed.target_in.clone();
+        let mut counts_out = placed.counts.clone();
+        packed::composite_packed::<Rgba8>(
+            &CompositeInputs {
+                tile_ranges: &ranges,
+                records: &placed.records,
+                ..packed.composite_inputs()
+            },
+            packed.key,
+            &mut target_out,
+            &mut counts_out,
+        );
+        Self {
+            packed,
+            placed,
+            ranges,
+            skipped,
+            solid: solid_count,
+            target_out,
+            counts_out,
+        }
+    }
+
+    /// Composite's inputs with the skip: the moved ranges and the marked
+    /// records.
+    pub fn composite_inputs(&self) -> CompositeInputs<'_> {
+        CompositeInputs {
+            tile_ranges: &self.ranges,
+            records: &self.placed.records,
+            ..self.packed.composite_inputs()
+        }
+    }
+}
+
+/// A hand-made frame for the opaque skip: a translucent instance over
+/// the whole surface (fill 0), then instances, groups and fills that
+/// make some tiles' keys solid or not, and the keys the skip must leave
+/// out of each tile.
+pub struct SolidCase {
+    /// Names the case in failure messages.
+    pub name: &'static str,
+    /// The fills: fill `n` is `RasterId(n)`.
+    pub fills: Vec<PreparedFill>,
+    /// The frame, its whole surface damaged.
+    pub frame: Frame,
+    /// The keys the skip leaves out of tile (`tx`, `ty`) at tile size
+    /// `t`: `want(t, tx, ty)`.
+    pub want: fn(u32, u32, u32) -> u32,
+}
+
+/// An opaque colour, premultiplied.
+pub const OPAQUE: Color = Color::new(20, 140, 60, 255);
+/// The same colour one step short of opaque, premultiplied.
+pub const ALMOST_OPAQUE: Color = Color::new(20, 140, 60, 254);
+/// A translucent colour, premultiplied.
+pub const TRANSLUCENT: Color = Color::new(100, 0, 0, 180);
+
+/// An instance of opacity 255 in colour `color` at the root level with
+/// no clip rectangle to speak of.
+pub fn opaque(raster: RasterId, color: Color) -> Instance {
+    Instance {
+        opacity: 255,
+        ..instance(raster, 0, 0, color, 0)
+    }
+}
+
+/// The clockwise rectangle (-4, -4) to (40, 40): past every side of a
+/// 32 × 32 surface, so no tile holds an entry of it.
+pub fn beyond() -> Vec<Segment> {
+    rect(-4, -4, 40, 40)
+}
+
+/// The rows from -4 to 18 of [`beyond`]'s rectangle: no tile holds an
+/// entry of it, and its bottom edge (horizontal, so it has no pieces)
+/// lies inside a tile at every tile size.
+pub fn upper() -> Vec<Segment> {
+    rect(-4, -4, 40, 18)
+}
+
+/// A frame of `size` holding `instances` and `groups`, its whole surface
+/// damaged.
+fn solid_frame(size: SurfaceSize, groups: Vec<Group>, instances: Vec<Instance>) -> Frame {
+    let mut f = Frame::new(size, Color::new(10, 20, 30, 255));
+    f.groups = groups;
+    f.instances = instances;
+    f.damage = vec![Rect::of_surface(size)];
+    f
+}
+
+/// The hand-made frames: each where the skip must not happen differs
+/// from "opaque", where it must, by one property; then frames where it
+/// must.
+pub fn solid_cases() -> Vec<SolidCase> {
+    let r = |n| RasterId(n);
+    let size = SurfaceSize::new(32, 32);
+    let under = instance(r(0), 0, 0, TRANSLUCENT, 0);
+    let base = || fill(beyond(), FillRule::NonZero);
+    let two = |extra: Vec<Segment>, rule| {
+        let mut s = beyond();
+        s.extend(extra);
+        fill(s, rule)
+    };
+    let all: fn(u32, u32, u32) -> u32 = |_, _, _| 1;
+    let none: fn(u32, u32, u32) -> u32 = |_, _, _| 0;
+    let below_18: fn(u32, u32, u32) -> u32 = |t, _, ty| u32::from(ty * t >= 18);
+    let mut cases = vec![
+        SolidCase {
+            name: "opaque",
+            fills: vec![base(), base()],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: all,
+        },
+        SolidCase {
+            name: "opacity 254",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![
+                    under,
+                    Instance {
+                        opacity: 254,
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            want: none,
+        },
+        SolidCase {
+            name: "translucent colour",
+            fills: vec![base(), base()],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), ALMOST_OPAQUE)]),
+            want: none,
+        },
+        SolidCase {
+            name: "clip rectangle cuts the bottom tiles",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![
+                    under,
+                    Instance {
+                        clip: Rect::new(0, 0, 32, 30),
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            want: |t, _, ty| u32::from((ty + 1) * t <= 30),
+        },
+        SolidCase {
+            name: "clip rectangle is the surface",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![
+                    under,
+                    Instance {
+                        clip: Rect::of_surface(size),
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            want: all,
+        },
+        SolidCase {
+            name: "in a group of opacity 255 without a clip",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![group(0, 255, None)],
+                vec![
+                    under,
+                    Instance {
+                        group: 1,
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            want: none,
+        },
+        SolidCase {
+            name: "in a group of opacity 255 with a clip covering every tile",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![group(0, 255, Some((r(1), 0, 0)))],
+                vec![
+                    under,
+                    Instance {
+                        group: 1,
+                        ..opaque(r(1), OPAQUE)
+                    },
+                ],
+            ),
+            want: none,
+        },
+        SolidCase {
+            name: "the opaque fill as a clip",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![group(0, 255, Some((r(1), 0, 0)))],
+                vec![under, instance(r(0), 0, 0, TRANSLUCENT, 1)],
+            ),
+            want: none,
+        },
+        SolidCase {
+            name: "all of the tile but pixel (5, 5)",
+            fills: vec![
+                base(),
+                two(
+                    rect(5, 5, 6, 6).into_iter().map(reversed).collect(),
+                    FillRule::NonZero,
+                ),
+            ],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: |t, tx, ty| u32::from((tx, ty) != (5 / t, 5 / t)),
+        },
+        SolidCase {
+            name: "even-odd, winding 2 above row 18",
+            fills: vec![base(), two(upper(), FillRule::EvenOdd)],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: below_18,
+        },
+        SolidCase {
+            name: "non-zero, winding 0 above row 18",
+            fills: vec![
+                base(),
+                two(
+                    upper().into_iter().map(reversed).collect(),
+                    FillRule::NonZero,
+                ),
+            ],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: below_18,
+        },
+        // Where the skip must happen.
+        SolidCase {
+            name: "non-zero, winding 2 above row 18",
+            fills: vec![base(), two(upper(), FillRule::NonZero)],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: all,
+        },
+        SolidCase {
+            name: "even-odd, winding 3 above row 18",
+            fills: vec![base(), {
+                let mut s = upper();
+                s.extend(upper());
+                two(s, FillRule::EvenOdd)
+            }],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: all,
+        },
+        SolidCase {
+            name: "a solid key under an almost opaque one",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![under, opaque(r(1), OPAQUE), opaque(r(1), ALMOST_OPAQUE)],
+            ),
+            want: all,
+        },
+        SolidCase {
+            name: "opaque over opaque: the range starts at the last",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![
+                    under,
+                    opaque(r(1), OPAQUE),
+                    opaque(r(1), Color::new(200, 10, 10, 255)),
+                ],
+            ),
+            want: |_, _, _| 2,
+        },
+        SolidCase {
+            name: "a solid key under a translucent one",
+            fills: vec![base(), base()],
+            frame: solid_frame(
+                size,
+                vec![],
+                vec![
+                    under,
+                    opaque(r(1), OPAQUE),
+                    instance(r(0), 0, 0, TRANSLUCENT, 0),
+                ],
+            ),
+            want: all,
+        },
+        SolidCase {
+            name: "a full tile from a carry alone: one upward edge, open",
+            fills: vec![
+                base(),
+                fill(
+                    vec![Segment::new(-4 * S, 40 * S, -4 * S, -4 * S)],
+                    FillRule::NonZero,
+                ),
+            ],
+            frame: solid_frame(size, vec![], vec![under, opaque(r(1), OPAQUE)]),
+            want: all,
+        },
+    ];
+    let small = SurfaceSize::new(30, 30);
+    cases.push(SolidCase {
+        name: "tiles partly beyond the surface, clipped to it",
+        fills: vec![base(), base()],
+        frame: solid_frame(
+            small,
+            vec![],
+            vec![
+                under,
+                Instance {
+                    clip: Rect::of_surface(small),
+                    ..opaque(r(1), OPAQUE)
+                },
+            ],
+        ),
+        want: all,
+    });
+    cases.push(SolidCase {
+        name: "an entry beyond the surface's right edge",
+        fills: vec![base(), fill(rect(-4, -4, 31, 40), FillRule::NonZero)],
+        frame: solid_frame(small, vec![], vec![under, opaque(r(1), OPAQUE)]),
+        want: |t, tx, _| u32::from((tx + 1) * t <= 30),
+    });
+    cases
+}
+
+/// [`SolidStaged::run`] for every [`solid_cases`] case at every tile size,
+/// then for every per-stage scene at every tile size and damage list.
+pub fn all_solid_staged() -> Vec<SolidStaged> {
+    let mut runs = Vec::new();
+    for case in solid_cases() {
+        for tile in TileSize::ALL {
+            runs.push(SolidStaged::run(case.name, &case.fills, &case.frame, tile));
+        }
+    }
+    for scene in scenes() {
+        for tile in TileSize::ALL {
+            for (d, damage) in damages().into_iter().enumerate() {
+                let mut frame = scene.frame.clone();
+                frame.damage = damage;
+                let what = format!("{}, damage {d}", scene.name);
+                runs.push(SolidStaged::run(&what, &scene.fills, &frame, tile));
+            }
+        }
+    }
+    runs
+}

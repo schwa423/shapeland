@@ -23,8 +23,8 @@
 
 #![cfg(target_os = "macos")]
 
-use spinext_core::TileSize;
 use spinext_core::layout::{FrameKey, PlaceItem, TileRange};
+use spinext_core::{SurfaceSize, TileSize};
 
 use spinext_core::layout::MAX_KEY_CAPACITY;
 
@@ -159,5 +159,61 @@ impl MetalRenderer {
     ) {
         let shifts = KeyShifts::packed(key, inputs.damage);
         self.composite_alone(inputs, &shifts, target, counts);
+    }
+}
+
+/// Test hooks of the opaque skip (design/007, "The opaque skip (R41)"):
+/// place marks each solid key's record ([`crate::model::solid`]) and
+/// segment moves each tile's range start up to its last solid key. The
+/// stage functions take the arguments of the model's function for that
+/// stage in [`crate::model::solid`] and return what it returns.
+impl MetalRenderer {
+    /// The keys the opaque skip left out of the last `render` or
+    /// `render_unchecked`, or of the last `render_in_place` once its
+    /// token has completed: the sum over its passes of
+    /// [`crate::model::solid::keys_skipped`] for each pass. 0 after a
+    /// render with no damaged tile.
+    pub fn keys_skipped(&self) -> u64 {
+        unimplemented!("p6")
+    }
+
+    /// The keys place marked solid in the last render, over all its
+    /// passes, as [`Self::keys_skipped`] counts them: the sum of
+    /// [`crate::model::solid::solid_keys`] for each pass.
+    pub fn solid_keys(&self) -> u64 {
+        unimplemented!("p6")
+    }
+
+    /// The place stage alone on the GPU on packed keys with the solid
+    /// mark, as the model's `solid::place_solid`: the keys, records and
+    /// counts buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_place_solid(
+        &mut self,
+        items: &[PlaceItem],
+        tables: &FrameTables,
+        pool: &PoolView<'_>,
+        damage: &Damage,
+        tile: TileSize,
+        size: SurfaceSize,
+        key: FrameKey,
+    ) -> Placed {
+        let _ = (items, tables, pool, damage, tile, size, key);
+        unimplemented!("p6")
+    }
+
+    /// The segment kernel alone on the GPU on packed keys with the opaque
+    /// skip, as the model's `solid::segment_solid`: `records` are place's
+    /// records, marked.
+    pub fn run_segment_solid(
+        &mut self,
+        sorted: &[u64],
+        records: &[u32],
+        damage: &Damage,
+        key: FrameKey,
+        tile: TileSize,
+    ) -> Vec<TileRange> {
+        let _ = (sorted, records, damage, key, tile);
+        unimplemented!("p6")
     }
 }

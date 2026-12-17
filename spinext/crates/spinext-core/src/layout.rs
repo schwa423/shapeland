@@ -400,6 +400,19 @@ pub struct RecordRow {
 }
 layout!(RecordRow, [first: U32, n: U32, carry: I32]);
 
+/// The `first` of a *solid* record's row 0 (design/007, "The opaque
+/// skip"): place writes it there, in place of the pool index, when the
+/// key is solid in its tile, and segment reads it to move the tile's
+/// range start up to its last solid key.
+///
+/// The word is free in a solid record: a solid key has no entry in any
+/// row of its tile on the surface, so every such row has `n` 0 and its
+/// `first` is never read, and row 0 is always on the surface. No other
+/// record holds it, since a pool index is below the pool's entry count.
+/// A record's other words, and every word of a record that is not
+/// solid, are as place writes them without the mark.
+pub const RECORD_SOLID: u32 = u32::MAX;
+
 /// The keys of one tile in the sorted keys: `start..end`. 8 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
