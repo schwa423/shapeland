@@ -329,7 +329,11 @@ section.
   come from per-path figures or from the GPU (design/008 Q3); the
   policy (levels, when to reflatten, eviction) belongs above the
   renderer, in a layer that has the renderer write stage outputs
-  into buffers it keeps (D-32). Status: **Open** — after
+  into buffers it keeps (D-32). On (b), Josh (2026-12-17): if CPU
+  wall-clock time is the long pole of an optimization, not every
+  core, but one or two extra threads may be worthwhile; it would
+  have to fit the timeline of OQ-32. The persistent key index
+  (D-33) is for the same design. Status: **Open** — after
   design/007's steps.
 
 - **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
@@ -355,6 +359,41 @@ section.
   renderer; what a failed command buffer does to the values after
   it; whether the toy kernel offers the cross-session form.
   Status: **Open** — with the flattening design after S4.
+
+- **OQ-33 — Tooling for GPU work and unattended runs.** Raised by
+  Josh (2026-12-17): optimize our tooling. What S4 ran into, as a
+  starting list: (a) no offline Metal compiler on the machine (the
+  `metal` and `metallib` tools of Xcode's Metal toolchain; a
+  download), so kernels compile only at run time through the
+  device, a kernel's compile errors need a GPU run, and "this
+  refactoring generates the same code" could not be checked by
+  compilation (the shared scan of step s4-f8 was checked by
+  comparing token streams and timings instead); (b) timing on a
+  machine in use: small and retained frames time bimodally from
+  run to run (a row at its value or about 2 to 2.7 times it, old
+  binary and new alike,
+  [s4f2-reference](../spinext/reports/data/s4f2-reference/README.md)),
+  paced frames start on efficiency cores, and a run waits by hand
+  for the load to fall after a build; a harness that controls or at
+  least records the machine's state (core, GPU power state, other
+  GPU clients) and repeats until rows agree; (c) mutation checks
+  are done by hand (copy, edit, run the named tests, compare,
+  restore): a tool that applies a mutation, runs, records the
+  failing output and restores, with a gate that refuses a kernel
+  mutation able to unbound a loop or an index; (d) fault injection:
+  no seam can end a command buffer in error or report its status to
+  a test, so those paths are checked by reading; (e) the GPU suite
+  takes about five minutes and every check of a step reruns all of
+  it; a hung kernel costs a case its full 180 s limit; selection by
+  the stage a change touches, and a shorter watchdog; (f) one GPU
+  shared by convention (a lock directory made by hand around each
+  command); (g) the git configuration opens a GUI on a plain
+  `git diff`, so every agent must be told to pass `--no-ext-diff`;
+  a wrapper or repository setting would remove the rule; (h) review
+  packets, worktrees and prompts are assembled by an agent each
+  round; (i) the comparison set for "state of the art" is Vello's
+  two renderers only: measuring Rive or mindbrix's Rasterizer here
+  needs downloads. Status: **Open**.
 
 ## Future directions
 

@@ -402,3 +402,21 @@ which levels to keep, when to reflatten, what to evict). The
 renderer offers the stages and the buffers; rasters, added and
 released by id, already have this form. The interface is for the
 flattening design after S4.
+
+## D-33 — Spinext's S4 closes with the place-and-sort finding stated; the persistent key index goes to the design that follows
+
+*2026-12-17.* [spinext/reports/s2.md](../spinext/reports/s2.md) set
+two conditions on S4's measurements: the run stops for Josh if
+compositing is not the dominant cost on Metal, and a persistent key
+index (the frame's sorted keys kept between frames and updated,
+instead of placed and sorted again each frame) is reconsidered if
+place and sort together exceed about a fifth of a damage-sized frame.
+Both hold in S4's data
+([spinext/reports/s4-timing.md](../spinext/reports/s4-timing.md)):
+composite is below half of the GPU time on 77 of 78 frames, and on
+damage-sized frames place and sort are 56 to 74% of it, one of the two
+being the largest stage on 58 of 66. Shown this, Josh chose to close
+S4 with the finding stated in its report and to put the persistent
+key index into the design that follows S4 (the flattening and
+path-creation design, OQ-31, with D-32 and OQ-32), rather than design
+it inside S4.
