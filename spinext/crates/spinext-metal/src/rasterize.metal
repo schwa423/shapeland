@@ -113,27 +113,14 @@ static inline long floor_div(long a, long b) {
     return (a % b != 0 && a < 0) ? q - 1 : q;
 }
 
-// The integer nearest n / d, ties toward +∞ (R3's rhu), for d ≠ 0.
-static inline long rhu(long n, long d) {
-    if (d < 0) {
-        n = -n;
-        d = -d;
-    }
-    return floor_div(2 * n + d, 2 * d);
-}
-
-// The anchored walk's divisions have |quotient| < 2^ANCHOR_QUOTIENT_BITS
-// (see walk).
-constant int ANCHOR_QUOTIENT_BITS = 9;
-
-// rhu(n, d) for d > 0 with |2n + d| < 2^31, 2d < 2^31 and |rhu| below
-// 2^ANCHOR_QUOTIENT_BITS: a 32-bit unsigned division of the numerator
-// offset by 2^ANCHOR_QUOTIENT_BITS times the denominator, which makes it
-// positive and keeps it below 1539 2^21 < 2^32.
+// R3's rhu(n, d), the integer nearest n / d with ties toward +∞, for
+// d > 0 with |2n + d| < 2^31 and 2d < 2^31 (see walk): a 32-bit
+// division, floored whatever the sign of 2n + d.
 static inline int anchored_rhu(int n, int d) {
-    uint b = 2u * uint(d);
-    uint a = uint(2 * n + d) + (b << ANCHOR_QUOTIENT_BITS);
-    return int(a / b) - (1 << ANCHOR_QUOTIENT_BITS);
+    int a = 2 * n + d;
+    int b = 2 * d;
+    int q = a / b;
+    return q * b > a ? q - 1 : q;
 }
 
 // A family of grid lines' cuts measured from an item's anchor: the cut of
@@ -320,10 +307,10 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
 // and the last cell ends within 32 of its major line). A major cut's
 // exact quotient is r / d + s dv (U' - U) / d with |dv| <= d, in
 // (-256, 257); a minor cut's is u' - U, within 256. So every quotient has
-// magnitude at most 257 < 2^ANCHOR_QUOTIENT_BITS and, with d <= 2^21 under
-// R7, |2n + d| < 515 2^21 < 2^31; the products du (V' - q) and
-// dv (U' - U) are below 2^30. All of it is 32-bit.
-// `anchored_item_points` in the model checks these bounds.
+// magnitude at most 257 and, with d <= 2^21 under R7,
+// |2n + d| < 515 2^21 < 2^31; the products du (V' - q) and dv (U' - U)
+// are below 2^30. All of it is 32-bit. `anchored_item_points` in the
+// model checks these bounds.
 static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
                         thread const KeyPack& k) {
     long x0 = long(s.x0);
