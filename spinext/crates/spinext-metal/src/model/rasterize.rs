@@ -13,8 +13,8 @@
 use core::cmp::Ordering;
 
 use spinext_core::layout::{
-    BatchItem, Entry, PIECE_AREA_BIAS, PIECE_COVER_BIAS, PIECE_KEY, PIECE_SORT_LO, PIECE_XY_BIAS,
-    RULE_EVEN_ODD, RULE_NON_ZERO, RasterHeader, Segment,
+    BatchItem, Entry, ITEM_CELLS, PIECE_AREA_BIAS, PIECE_COVER_BIAS, PIECE_KEY, PIECE_SORT_LO,
+    PIECE_XY_BIAS, RULE_EVEN_ODD, RULE_NON_ZERO, RasterHeader, Segment,
 };
 use spinext_core::{FillRule, PreparedFill};
 
@@ -242,8 +242,57 @@ pub enum MajorAxis {
 /// The major axis of `s`: y when |y1 − y0| ≥ |x1 − x0|, else x. Defined
 /// for every segment; a horizontal one that is not a point has x.
 pub fn major_axis(s: &Segment) -> MajorAxis {
-    let _ = s;
-    unimplemented!("e1")
+    let dx = (i64::from(s.x1) - i64::from(s.x0)).abs();
+    let dy = (i64::from(s.y1) - i64::from(s.y0)).abs();
+    if dy >= dx { MajorAxis::Y } else { MajorAxis::X }
+}
+
+/// The grid lines (multiples of 32) strictly between `from` and `to`, in
+/// order from `from`, as the kernels hold them: the first, the step
+/// between two, and how many.
+#[derive(Clone, Copy)]
+struct Lines {
+    first: i64,
+    step: i64,
+    count: u64,
+}
+
+fn lines_of(from: i64, to: i64) -> Lines {
+    if to > from {
+        let first = SUB * (floor_div(from, SUB) + 1);
+        let count = if to > first {
+            (to - first + SUB - 1) / SUB
+        } else {
+            0
+        };
+        Lines {
+            first,
+            step: SUB,
+            count: count as u64,
+        }
+    } else {
+        let first = SUB * floor_div(from - 1, SUB);
+        let count = if first > to {
+            (first - to + SUB - 1) / SUB
+        } else {
+            0
+        };
+        Lines {
+            first,
+            step: -SUB,
+            count: count as u64,
+        }
+    }
+}
+
+/// `s`'s end points as i64: (x0, y0, x1, y1).
+fn ends(s: &Segment) -> (i64, i64, i64, i64) {
+    (
+        i64::from(s.x0),
+        i64::from(s.y0),
+        i64::from(s.x1),
+        i64::from(s.y1),
+    )
 }
 
 /// The cells of `s` along its major axis: M + 1, M being the multiples
@@ -251,8 +300,16 @@ pub fn major_axis(s: &Segment) -> MajorAxis {
 /// horizontal segment (R23), which has no pieces and no item; 1 for a
 /// segment that crosses no major line.
 pub fn cell_count(s: &Segment) -> u32 {
-    let _ = s;
-    unimplemented!("e1")
+    if s.y0 == s.y1 {
+        return 0;
+    }
+    let (x0, y0, x1, y1) = ends(s);
+    let major = match major_axis(s) {
+        MajorAxis::Y => lines_of(y0, y1),
+        MajorAxis::X => lines_of(x0, x1),
+    };
+    // Under R7 a segment crosses at most 2^16 lines.
+    major.count as u32 + 1
 }
 
 /// The state the serial walk of a segment's pieces has where a cell
@@ -283,8 +340,115 @@ pub struct CellStart {
 ///
 /// If `cell` is not below [`cell_count`] of `s`.
 pub fn cell_start(s: &Segment, cell: u32) -> CellStart {
-    let _ = (s, cell);
-    unimplemented!("e1")
+    let cells = cell_count(s);
+    assert!(cell < cells, "cell {cell} of a segment of {cells} cells");
+    let (x0, y0, x1, y1) = ends(s);
+    if cell == 0 {
+        return CellStart {
+            x: x0,
+            y: y0,
+            major: 0,
+            minor: 0,
+        };
+    }
+    let axis = major_axis(s);
+    let (u0, v0, u1, v1) = match axis {
+        MajorAxis::Y => (y0, x0, y1, x1),
+        MajorAxis::X => (x0, y0, x1, y1),
+    };
+    let major = lines_of(u0, u1);
+    let u = major.first + i64::from(cell - 1) * major.step;
+    // |N| < 2^43 under R7.
+    let mut n = v0 * (u1 - u) + v1 * (u - u0);
+    let mut d = u1 - u0;
+    if d < 0 {
+        n = -n;
+        d = -d;
+    }
+    let q = floor_div(n, d);
+    let r = n - q * d;
+    let v = q + i64::from(2 * r >= d);
+    let minor = match (v1 - v0).signum() {
+        1 => floor_div(q, SUB) - floor_div(v0, SUB),
+        -1 => {
+            let ceil_n = q + i64::from(r != 0);
+            floor_div(v0 + SUB - 1, SUB) - floor_div(ceil_n + SUB - 1, SUB)
+        }
+        _ => 0,
+    };
+    let (x, y) = match axis {
+        MajorAxis::Y => (v, u),
+        MajorAxis::X => (u, v),
+    };
+    CellStart {
+        x,
+        y,
+        major: cell,
+        minor: minor as u32,
+    }
+}
+
+/// Calls `visit` with each point of the item of `cells` cells from cell
+/// `first` of `s`, in order of parameter: the start of cell `first`,
+/// then the serial walk's cut points (design/006's loop, comparing row
+/// and column cuts by products) until the major line ending the item's
+/// last cell has been cut, or, for the item holding the segment's last
+/// cell, every cut and then (x1, y1). At most 2·`cells` + 1 points.
+fn walk_item(s: &Segment, first: u32, cells: u32, mut visit: impl FnMut(i64, i64)) {
+    let total = cell_count(s);
+    assert!(cells > 0, "an item of no cells");
+    assert!(first < total, "cell {first} of a segment of {total} cells");
+    let end = u64::from(first) + u64::from(cells);
+    let last = end >= u64::from(total);
+    let (x0, y0, x1, y1) = ends(s);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let rows = lines_of(y0, y1);
+    let cols = lines_of(x0, x1);
+    let (den_r, den_c) = (dy.abs(), dx.abs());
+    let st = cell_start(s, first);
+    let axis = major_axis(s);
+    let (mut a, mut b) = match axis {
+        MajorAxis::Y => (u64::from(st.major), u64::from(st.minor)),
+        MajorAxis::X => (u64::from(st.minor), u64::from(st.major)),
+    };
+    visit(st.x, st.y);
+    for _ in 0..2 * u64::from(cells) {
+        let major = match axis {
+            MajorAxis::Y => a,
+            MajorAxis::X => b,
+        };
+        if (!last && major >= end) || (a >= rows.count && b >= cols.count) {
+            break;
+        }
+        let yy = rows.first + a as i64 * rows.step;
+        let xx = cols.first + b as i64 * cols.step;
+        let order = if b >= cols.count {
+            Ordering::Less
+        } else if a >= rows.count {
+            Ordering::Greater
+        } else {
+            ((yy - y0).abs() * den_c).cmp(&((xx - x0).abs() * den_r))
+        };
+        match order {
+            Ordering::Less => {
+                visit(rhu(x0 * (y1 - yy) + x1 * (yy - y0), dy), yy);
+                a += 1;
+            }
+            Ordering::Greater => {
+                visit(xx, rhu(y0 * (x1 - xx) + y1 * (xx - x0), dx));
+                b += 1;
+            }
+            Ordering::Equal => {
+                // The same lattice point, exact in both coordinates.
+                visit(xx, yy);
+                a += 1;
+                b += 1;
+            }
+        }
+    }
+    if last {
+        visit(x1, y1);
+    }
 }
 
 /// The points of the pieces of cells `first` to `first + cells − 1` of
@@ -300,8 +464,9 @@ pub fn cell_start(s: &Segment, cell: u32) -> CellStart {
 ///
 /// If `cells` is 0 or `first` is not below [`cell_count`] of `s`.
 pub fn item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i64)> {
-    let _ = (s, first, cells);
-    unimplemented!("e1")
+    let mut out = Vec::new();
+    walk_item(s, first, cells, |x, y| out.push((x, y)));
+    out
 }
 
 /// Calls `emit` with (px, py, cover, area) of each piece of the item of
@@ -312,9 +477,15 @@ pub fn item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i64)> {
 /// # Panics
 ///
 /// As [`item_points`].
-pub fn item_pieces(s: &Segment, first: u32, cells: u32, emit: impl FnMut(i64, i64, i64, i64)) {
-    let _ = (s, first, cells, emit);
-    unimplemented!("e1")
+pub fn item_pieces(s: &Segment, first: u32, cells: u32, mut emit: impl FnMut(i64, i64, i64, i64)) {
+    let mut prev: Option<(i64, i64)> = None;
+    walk_item(s, first, cells, |x, y| {
+        if let Some((xa, ya)) = prev {
+            let (px, py, cover, area) = piece(xa, ya, x, y);
+            emit(px, py, cover, area);
+        }
+        prev = Some((x, y));
+    });
 }
 
 /// The count step of one item: the number of pieces [`item_pieces`]
@@ -324,16 +495,29 @@ pub fn item_pieces(s: &Segment, first: u32, cells: u32, emit: impl FnMut(i64, i6
 ///
 /// As [`item_points`].
 pub fn count_item_pieces(s: &Segment, first: u32, cells: u32) -> u32 {
-    let _ = (s, first, cells);
-    unimplemented!("e1")
+    let mut points = 0u32;
+    walk_item(s, first, cells, |_, _| points += 1);
+    points - 1
+}
+
+/// Appends the items of `s`, the batch's segment number `segment`, to
+/// `out`: as [`segment_items`].
+pub(crate) fn push_segment_items(s: &Segment, segment: u32, out: &mut Vec<BatchItem>) {
+    let cells = cell_count(s);
+    out.extend(
+        (0..cells)
+            .step_by(ITEM_CELLS as usize)
+            .map(|first| BatchItem { segment, first }),
+    );
 }
 
 /// The items of `s`, the batch's segment number `segment`: ⌈cells / B⌉
 /// of them, B being [`spinext_core::layout::ITEM_CELLS`], with `first`
 /// 0, B, 2B and so on; none for a horizontal segment.
 pub fn segment_items(s: &Segment, segment: u32) -> Vec<BatchItem> {
-    let _ = (s, segment);
-    unimplemented!("e1")
+    let mut out = Vec::new();
+    push_segment_items(s, segment, &mut out);
+    out
 }
 
 /// The piece sort: a stable sort on bits [`PIECE_SORT_LO`] to 63, so a

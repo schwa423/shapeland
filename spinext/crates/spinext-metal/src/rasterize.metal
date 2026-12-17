@@ -5,12 +5,16 @@
 // A fill's segments become pieces (R24 to R26) and the sorted pieces an
 // entry list, a row table and a header:
 //
-// - raster_count writes each segment's piece count;
+// - raster_count writes each item's piece count: an item (design/008) is
+//   at most ITEM_CELLS consecutive cells of one segment along its major
+//   axis, the CPU's item table lists them in segment order, and a thread
+//   walks at most 2 ITEM_CELLS pieces;
 // - the scan (raster_scan_reduce, raster_scan_sums, raster_scan_blocks, a
 //   reduce-then-scan over blocks of SCAN_BLOCK words) turns the counts
-//   into each segment's first position and writes the total;
-// - raster_emit writes each segment's pieces at its position, in order of
-//   parameter, as PIECE_KEY words;
+//   into each item's first position and writes the total;
+// - raster_emit writes each item's pieces at its position, in order of
+//   parameter, as PIECE_KEY words, so that each segment's pieces come in
+//   order of parameter and segments in order;
 // - `spinext-sort` sorts them on bits PIECE_SORT_LO to 63;
 // - raster_heads flags the first key of each pixel's run, and the scan
 //   numbers the runs; raster_run_starts writes where each run starts;
@@ -30,7 +34,7 @@
 // A batch (design/007, "Rasterize: deferred, batched, written into the
 // pool") runs one chain for all its fills: batch_init resets each fill's
 // column bounds; raster_count and the scan as above; batch_emit writes
-// every segment's pieces as batch piece keys (the fill's index in the
+// every item's pieces as batch piece keys (the fill's index in the
 // batch, the row and column relative to its bound, cover and area, at
 // the widths of BatchParams); `spinext-sort` sorts them on bits lo to 63;
 // batch_heads, the scan, raster_run_starts, raster_run_sums and the scan
@@ -46,7 +50,7 @@
 //
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
-// starts: a segment's row and column cuts, a run's keys, an entry's rows
+// starts: an item's 2 ITEM_CELLS cuts, a run's keys, an entry's rows
 // and the entries after it, the scan's 8 steps and 4 values per thread,
 // and raster_scan_sums' chunk count. The three scan kernels use
 // RASTER_THREADS words (1 KB) of threadgroup memory; the others use none.
@@ -76,8 +80,8 @@ constant uint RC_MIN_I = 3u;
 constant uint RC_MAX_I = 4u;
 // Nonzero when some row's covers do not sum to zero.
 constant uint RC_OPEN = 5u;
-// The segments.
-constant uint RC_SEGMENTS = 6u;
+// The items (design/008): the rows of the item table.
+constant uint RC_ITEMS = 6u;
 // The first slot raster_compact writes partial sums to.
 constant uint RC_BASE = 7u;
 
@@ -199,11 +203,72 @@ static inline int piece_field(ulong key, uint shift, ulong mask, uint bias) {
     return int((key >> shift) & mask) - int(bias);
 }
 
-// R24, R25: walks segment `s`'s pieces in order of parameter (a row and a
-// column cut at the same parameter counted once) and returns how many
-// there are, 0 for a horizontal segment (R23). With `emit`, writes the
-// n-th piece to keys[at + n], packed as `k` says.
-static inline uint walk(Segment s, bool emit, device ulong* keys, uint at,
+// The walk's state where an item starts (design/008, "The start
+// state"): the point, and the row and column cuts consumed.
+struct ItemStart {
+    long x;
+    long y;
+    uint a;
+    uint b;
+};
+
+// The start of cell `cell` of the segment (x0, y0) -> (x1, y1), whose
+// major axis is y when `major_y`, cut by the major lines `major`: for
+// cell 0 the start point with nothing consumed; else, with U the major
+// line cell - 1, u the major coordinate and v the other,
+// N = v0 (u1 - U) + v1 (U - u0) over d = |u1 - u0| (N negated when
+// u1 < u0), q = floor(N / d) and r = N - q d, the point (U, q + [2r >= d])
+// (R24's rounding), `cell` major lines consumed, and the minor lines at
+// or before the point: floor(q / 32) - floor(v0 / 32) when v increases,
+// ceil(v0 / 32) - ceil(ceil(N / d) / 32) when it decreases. One 64-bit
+// division; |N| < 2^43 under R7.
+static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool major_y,
+                                   Lines major, uint cell) {
+    ItemStart st;
+    if (cell == 0u) {
+        st.x = x0;
+        st.y = y0;
+        st.a = 0u;
+        st.b = 0u;
+        return st;
+    }
+    long u0 = major_y ? y0 : x0;
+    long u1 = major_y ? y1 : x1;
+    long v0 = major_y ? x0 : y0;
+    long v1 = major_y ? x1 : y1;
+    long u = major.first + long(cell - 1u) * major.step;
+    long n = v0 * (u1 - u) + v1 * (u - u0);
+    long d = u1 - u0;
+    if (d < 0) {
+        n = -n;
+        d = -d;
+    }
+    long q = floor_div(n, d);
+    long r = n - q * d;
+    long v = q + (2 * r >= d ? 1 : 0);
+    long minor = 0;
+    if (v1 > v0) {
+        minor = floor_div(q, SUB) - floor_div(v0, SUB);
+    } else if (v1 < v0) {
+        long ceil_n = q + (r != 0 ? 1 : 0);
+        minor = floor_div(v0 + SUB - 1, SUB) - floor_div(ceil_n + SUB - 1, SUB);
+    }
+    st.x = major_y ? v : u;
+    st.y = major_y ? u : v;
+    st.a = major_y ? cell : uint(minor);
+    st.b = major_y ? uint(minor) : cell;
+    return st;
+}
+
+// R24, R25: walks the pieces of item `item` of segment `s` in order of
+// parameter (a row and a column cut at the same parameter counted once)
+// and returns how many there are: from the start of the item's first
+// cell (item_start) until the cut of the major line that ends its last
+// cell, or, for the item holding the segment's last cell, through every
+// cut and then to (x1, y1). With `emit`, writes the n-th piece to
+// keys[at + n], packed as `k` says. A cell holds at most 2 pieces, so
+// the loop takes at most 2 ITEM_CELLS steps.
+static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
                         thread const KeyPack& k) {
     long x0 = long(s.x0);
     long y0 = long(s.y0);
@@ -218,13 +283,22 @@ static inline uint walk(Segment s, bool emit, device ulong* keys, uint at,
     Lines cols = grid_lines(x0, x1);
     long den_r = abs(dy);
     long den_c = abs(dx);
-    long xa = x0;
-    long ya = y0;
-    uint a = 0u;
-    uint b = 0u;
+    bool major_y = den_r >= den_c;
+    Lines major = major_y ? rows : cols;
+    // The major lines consumed when the item ends; the last item (whose
+    // cells reach the segment's M + 1) runs to the end instead.
+    uint end = item.first + ITEM_CELLS;
+    bool last = end > major.count;
+    ItemStart st = item_start(x0, y0, x1, y1, major_y, major, item.first);
+    long xa = st.x;
+    long ya = st.y;
+    uint a = st.a;
+    uint b = st.b;
     uint n = 0u;
-    uint cuts = rows.count + cols.count;
-    for (uint step = 0u; step < cuts; ++step) {
+    for (uint step = 0u; step < 2u * ITEM_CELLS; ++step) {
+        if (!last && (major_y ? a : b) >= end) {
+            break;
+        }
         if (a >= rows.count && b >= cols.count) {
             break;
         }
@@ -265,38 +339,48 @@ static inline uint walk(Segment s, bool emit, device ulong* keys, uint at,
         xa = xb;
         ya = yb;
     }
-    if (emit) {
-        keys[at + n] = pack_piece(k, xa, ya, x1, y1);
+    if (last) {
+        if (emit) {
+            keys[at + n] = pack_piece(k, xa, ya, x1, y1);
+        }
+        n += 1u;
     }
-    return n + 1u;
+    return n;
 }
 
 // The packing of design/006's per-fill pieces.
 constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
 
-// Count: one thread per segment writes its number of pieces.
+// Count: one thread per item writes its number of pieces.
 kernel void raster_count(device const Segment* segments [[buffer(0)]],
-                         device const uint* rc [[buffer(1)]],
-                         device uint* counts [[buffer(2)]],
+                         device const BatchItem* items [[buffer(1)]],
+                         device const uint* rc [[buffer(2)]],
+                         device uint* counts [[buffer(3)]],
                          uint gid [[thread_position_in_grid]]) {
-    if (gid >= rc[RC_SEGMENTS]) {
+    if (gid >= rc[RC_ITEMS]) {
         return;
     }
     KeyPack k = PLAIN;
-    counts[gid] = walk(segments[gid], false, nullptr, 0u, k);
+    BatchItem item = items[gid];
+    counts[gid] = walk(segments[item.segment], item, false, nullptr, 0u, k);
 }
 
-// Emit: one thread per segment writes its pieces from its position.
+// Emit: one thread per item writes its pieces from its position.
 kernel void raster_emit(device const Segment* segments [[buffer(0)]],
-                        device const uint* rc [[buffer(1)]],
-                        device const uint* positions [[buffer(2)]],
-                        device ulong* keys [[buffer(3)]],
+                        device const BatchItem* items [[buffer(1)]],
+                        device const uint* rc [[buffer(2)]],
+                        device const uint* positions [[buffer(3)]],
+                        device ulong* keys [[buffer(4)]],
                         uint gid [[thread_position_in_grid]]) {
-    if (gid >= rc[RC_SEGMENTS]) {
+    if (gid >= rc[RC_ITEMS]) {
         return;
     }
     KeyPack k = PLAIN;
-    walk(segments[gid], true, keys, positions[gid], k);
+    BatchItem item = items[gid];
+    walk(segments[item.segment], item, true, keys, positions[gid], k);
+}
+    KeyPack k = PLAIN;
+    walk(segments[item.segment], item, true, keys, positions[gid], k);
 }
 
 // ---------------------------------------------------------------- scan
@@ -644,20 +728,22 @@ kernel void batch_init(constant BatchParams& p [[buffer(0)]],
     atomic_store_explicit(&scratch[FILL_WORDS * gid + 2u], 0, memory_order_relaxed);
 }
 
-// Emit: one thread per segment writes its pieces from its position, as
-// batch piece keys of its fill.
+// Emit: one thread per item writes its pieces from its position, as
+// batch piece keys of its segment's fill.
 kernel void batch_emit(device const Segment* segments [[buffer(0)]],
-                       device const uint* rc [[buffer(1)]],
-                       device const uint* positions [[buffer(2)]],
-                       device const uint* fill_of [[buffer(3)]],
-                       device const BatchFill* fills [[buffer(4)]],
-                       constant BatchParams& p [[buffer(5)]],
-                       device ulong* keys [[buffer(6)]],
+                       device const BatchItem* items [[buffer(1)]],
+                       device const uint* rc [[buffer(2)]],
+                       device const uint* positions [[buffer(3)]],
+                       device const uint* fill_of [[buffer(4)]],
+                       device const BatchFill* fills [[buffer(5)]],
+                       constant BatchParams& p [[buffer(6)]],
+                       device ulong* keys [[buffer(7)]],
                        uint gid [[thread_position_in_grid]]) {
-    if (gid >= rc[RC_SEGMENTS]) {
+    if (gid >= rc[RC_ITEMS]) {
         return;
     }
-    uint f = fill_of[gid];
+    BatchItem item = items[gid];
+    uint f = fill_of[item.segment];
     BatchFill b = fills[f];
     KeyPack k;
     k.batch = true;
@@ -668,7 +754,7 @@ kernel void batch_emit(device const Segment* segments [[buffer(0)]],
     k.row_bits = p.row_bits;
     k.column_shift = p.column_shift;
     k.column_bits = p.column_bits;
-    walk(segments[gid], true, keys, positions[gid], k);
+    walk(segments[item.segment], item, true, keys, positions[gid], k);
 }
 
 // Heads: one thread per sorted key writes 1 if it starts a run of equal

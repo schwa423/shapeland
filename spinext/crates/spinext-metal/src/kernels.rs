@@ -10,8 +10,8 @@
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandEncoder, MTLCommandQueue, MTLComputePipelineState, MTLDevice};
 use spinext_core::layout::{
-    BatchFill, Entry, FrameKey, GroupRow, InstanceRow, KEY, PlaceItem, PoolState, RasterHeader,
-    Segment, TileRange, record_words,
+    BatchFill, BatchItem, Entry, FrameKey, GroupRow, InstanceRow, KEY, PlaceItem, PoolState,
+    RasterHeader, Segment, TileRange, record_words,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
@@ -104,6 +104,8 @@ unsafe impl Plain for Segment {}
 unsafe impl Plain for BatchFill {}
 // SAFETY: as for `Entry`.
 unsafe impl Plain for PoolState {}
+// SAFETY: as for `Entry`.
+unsafe impl Plain for BatchItem {}
 
 /// The bytes of `values`.
 pub fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {

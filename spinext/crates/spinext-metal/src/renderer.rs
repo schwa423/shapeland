@@ -41,8 +41,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
-    BATCH_PIECE_MAX_BITS, BatchFill, BatchPieceKey, COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL,
-    MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
+    BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
+    COUNT_TOTAL, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE, TileRange,
 };
 use spinext_core::{
     Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
@@ -455,6 +455,13 @@ pub(crate) struct QueuedFill {
     rule: u32,
     /// The bound of its pieces.
     pieces: u64,
+    /// Its items (design/008): `items_len` of the queue's items from
+    /// `items_first`, their `segment` counted from the fill's first
+    /// segment.
+    items_first: usize,
+    items_len: usize,
+    /// The most pieces of one of its items.
+    largest_walk: u32,
     /// Its bound over its segments that are not horizontal, as
     /// `BatchFill`'s.
     row0: i32,
@@ -661,6 +668,11 @@ pub struct MetalRenderer {
     pub(crate) queue: Vec<QueuedFill>,
     /// The queued fills' segments, one after another.
     queue_segments: Vec<Segment>,
+    /// The queued fills' items, one fill's after another's, each
+    /// naming its segment by its index in its fill.
+    queue_items: Vec<BatchItem>,
+    /// One chain's items as a flush writes them, kept for its capacity.
+    chain_items: Vec<BatchItem>,
     /// Flushes committed and not yet waited for.
     flush_cbs: Vec<Retained<CommandBuffer>>,
     /// What the last flush did.
@@ -668,8 +680,8 @@ pub struct MetalRenderer {
     /// The bytes the last flush wrote into the staging buffers.
     flush_uploaded: u64,
     /// The chains' tables as the CPU writes them: segments, fill words,
-    /// fill tables, counts buffers.
-    staging: [Grown; 4],
+    /// fill tables, counts buffers, item tables.
+    staging: [Grown; 5],
     /// The chains' scratch buffers.
     pub(crate) chain: ChainScratch,
     /// The target buffer and its surface, kept between renders of one
@@ -815,12 +827,26 @@ impl MetalRenderer {
         let (row0, column0, rows, columns) = raster::fill_box(&segments);
         let slot = self.pool.assign(rows + 1);
         self.set_bound(slot, RasterBound::of_segments(&segments));
+        let items_first = self.queue_items.len();
+        for (n, s) in segments.iter().enumerate() {
+            rasterize::push_segment_items(s, n as u32, &mut self.queue_items);
+        }
+        let largest_walk = self.queue_items[items_first..]
+            .iter()
+            .map(|i| {
+                rasterize::count_item_pieces(&segments[i.segment as usize], i.first, ITEM_CELLS)
+            })
+            .max()
+            .unwrap_or(0);
         let q = QueuedFill {
             slot,
             first: self.queue_segments.len(),
             len: segments.len(),
             rule: rasterize::rule_word(fill.rule),
             pieces: raster::fill_bound(&segments),
+            items_first,
+            items_len: self.queue_items.len() - items_first,
+            largest_walk,
             row0,
             column0,
             rows,
@@ -978,35 +1004,50 @@ impl MetalRenderer {
         // The chains' tables, each at an aligned offset.
         let align = |n: usize| n.next_multiple_of(TABLE_ALIGN);
         let mut layout = Vec::with_capacity(chains.len());
-        let mut ends = [0usize; 4];
+        let mut ends = [0usize; 5];
         for c in &chains {
             let segments: usize = c.iter().map(|&n| self.queue[n].len).sum();
+            let items: usize = c.iter().map(|&n| self.queue[n].items_len).sum();
             let at = ends;
             ends[0] += align(size_of::<Segment>() * segments);
             ends[1] += align(4 * segments);
             ends[2] += align(size_of::<BatchFill>() * c.len());
             ends[3] += align(4 * raster::RC_WORDS);
-            layout.push((at, segments));
+            ends[4] += align(size_of::<BatchItem>() * items);
+            layout.push((at, segments, items));
         }
         let device = &self.kernels.device;
-        let [b0, b1, b2, b3] = &mut self.staging;
+        let [b0, b1, b2, b3, b4] = &mut self.staging;
         let staging = [
             b0.reserve(device, ends[0], &mut created),
             b1.reserve(device, ends[1], &mut created),
             b2.reserve(device, ends[2], &mut created),
             b3.reserve(device, ends[3], &mut created),
+            b4.reserve(device, ends[4], &mut created),
         ];
         let mut inputs = Vec::with_capacity(chains.len());
         let mut uploaded = 0u64;
-        for (c, &(at, segment_count)) in chains.iter().zip(&layout) {
+        for (c, &(at, segment_count, item_count)) in chains.iter().zip(&layout) {
             let (mut s, mut row_base) = (0usize, 0u32);
             let (mut rows, mut columns) = (0, 0);
             let mut fills = Vec::with_capacity(c.len());
+            self.chain_items.clear();
             for (local, &n) in c.iter().enumerate() {
                 let q = &self.queue[n];
                 let segments = &self.queue_segments[q.first..q.first + q.len];
                 write_at(&staging[0], at[0] + size_of::<Segment>() * s, segments);
                 write_at(&staging[1], at[1] + 4 * s, &vec![local as u32; q.len]);
+                // The fill's items, renumbered to the chain's segments.
+                let base = s as u32;
+                self.chain_items.extend(
+                    self.queue_items[q.items_first..q.items_first + q.items_len]
+                        .iter()
+                        .map(|i| BatchItem {
+                            segment: base + i.segment,
+                            first: i.first,
+                        }),
+                );
+                log.largest_walk = log.largest_walk.max(q.largest_walk);
                 s += q.len;
                 fills.push(BatchFill {
                     row0: q.row0,
@@ -1023,16 +1064,20 @@ impl MetalRenderer {
                 columns = columns.max(q.columns);
             }
             write_at(&staging[2], at[2], &fills);
+            debug_assert_eq!(self.chain_items.len(), item_count);
+            write_at(&staging[4], at[4], &self.chain_items);
+            log.items += item_count as u32;
             let mut rc = [0u32; raster::RC_WORDS];
-            rc[raster::RC_SEGMENTS as usize] = segment_count as u32;
+            rc[raster::RC_ITEMS as usize] = item_count as u32;
             write_at(&staging[3], at[3], &rc);
             uploaded += (size_of::<Segment>() * segment_count
                 + 4 * segment_count
+                + size_of::<BatchItem>() * item_count
                 + size_of::<BatchFill>() * c.len()
                 + 4 * raster::RC_WORDS) as u64;
             inputs.push((
                 at,
-                segment_count,
+                item_count,
                 c.len() as u32,
                 row_base,
                 BatchPieceKey::for_batch(c.len() as u32, rows, columns),
@@ -1044,15 +1089,16 @@ impl MetalRenderer {
         let sorter = || sort.expect("rasterize on the GPU sorts on the GPU");
         let device = &*self.kernels.device;
         let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
-        for (&(at, segment_count, fill_count, row_words, key), &bound) in
+        for (&(at, item_count, fill_count, row_words, key), &bound) in
             inputs.iter().zip(&chain_entries)
         {
             let input = ChainInput {
                 segments: (&staging[0], at[0]),
                 fill_of: (&staging[1], at[1]),
+                items: (&staging[4], at[4]),
                 fills: (&staging[2], at[2]),
                 rc: (&staging[3], at[3]),
-                segment_count,
+                item_count,
                 fill_count,
                 row_words,
                 key,
@@ -1137,6 +1183,7 @@ impl MetalRenderer {
         self.flush_uploaded = uploaded;
         self.queue.clear();
         self.queue_segments.clear();
+        self.queue_items.clear();
         self.flush_log = log;
         Some(log)
     }
@@ -1974,10 +2021,13 @@ pub mod testing {
                 pool,
                 queue: Vec::new(),
                 queue_segments: Vec::new(),
+                queue_items: Vec::new(),
+                chain_items: Vec::new(),
                 flush_cbs: Vec::new(),
                 flush_log: FlushLog::default(),
                 flush_uploaded: 0,
                 staging: [
+                    Grown::shared(),
                     Grown::shared(),
                     Grown::shared(),
                     Grown::shared(),

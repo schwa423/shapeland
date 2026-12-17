@@ -58,28 +58,24 @@ fn child() {
 /// The hand-made batches: items, counts and every stage output equal the
 /// model's.
 #[test]
-#[ignore = "e1"]
 fn item_stage_hand_made_batches() {
     run_in_child("items/stage_hand", MANY);
 }
 
 /// Batches of long segments and of segments through grid corners.
 #[test]
-#[ignore = "e1"]
 fn item_stage_long_batches() {
     run_in_child("items/stage_long", SMALL);
 }
 
 /// One batch per generated sequence.
 #[test]
-#[ignore = "e1"]
 fn item_stage_generated_batches() {
     run_in_child("items/stage_generated", MANY);
 }
 
 /// One batch per multi-app scene, plain and rounded.
 #[test]
-#[ignore = "e1"]
 fn item_stage_multiapp_batches() {
     run_in_child("items/stage_multiapp", MANY);
 }
@@ -87,14 +83,12 @@ fn item_stage_multiapp_batches() {
 /// The flush log counts the model's items and its largest walk is the
 /// model's largest per-item count, at most 2·`ITEM_CELLS`.
 #[test]
-#[ignore = "e1"]
 fn flush_log_counts_items_and_bounds_the_walk() {
     run_in_child("items/flush_log", GLYPHS);
 }
 
 /// A chain is 20 dispatches whatever its fill count and segment lengths.
 #[test]
-#[ignore = "e1"]
 fn dispatches_stay_20_per_chain() {
     run_in_child("items/dispatches", GLYPHS);
 }

@@ -8,7 +8,8 @@
 //! buffers, growth and compaction.
 //!
 //! **The chain.** [`encode_emit`] (batch_init, raster_count, the scan,
-//! batch_emit: 6 dispatches) and [`encode_sort_reduce`] (the piece sort,
+//! batch_emit: 6 dispatches, count and emit one thread per row of the
+//! CPU's item table, design/008) and [`encode_sort_reduce`] (the piece sort,
 //! then batch_heads, the scan, raster_run_starts, raster_run_sums, the
 //! scan, batch_compact, batch_prefix, batch_header, batch_row_words and
 //! batch_advance: 14 dispatches). Every size a dispatch needs comes from
@@ -32,7 +33,7 @@ use objc2_metal::{
     MTLBuffer, MTLCommandEncoder, MTLComputeCommandEncoder, MTLDevice, MTLResourceOptions, MTLSize,
 };
 use spinext_core::layout::{
-    BatchFill, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PoolState, RasterHeader, Segment,
+    BatchFill, BatchItem, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PoolState, RasterHeader, Segment,
 };
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
@@ -44,7 +45,7 @@ use crate::metal::{
 use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
 use crate::model::rasterize::RasterBuffers;
-use crate::raster::{PieceKeys, RC_ENTRIES, RC_KEYS, RC_RUNS, RC_SEGMENTS, RC_WORDS};
+use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 
 /// Threads per threadgroup of every rasterize kernel (`RASTER_THREADS`).
 const THREADS: usize = 256;
@@ -256,11 +257,11 @@ struct Scratch {
 impl ChainScratch {
     fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
         let pieces = input.pieces_bound;
-        let longest = pieces.max(input.segment_count);
+        let longest = pieces.max(input.item_count);
         let blocks = longest.div_ceil(SCAN_BLOCK).max(1);
         let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
         Scratch {
-            counts: r(&mut self.counts, 4 * input.segment_count),
+            counts: r(&mut self.counts, 4 * input.item_count),
             positions: r(&mut self.positions, 4 * longest),
             sums: r(&mut self.sums, 4 * blocks),
             flags: r(&mut self.flags, 4 * pieces),
@@ -279,13 +280,14 @@ pub(crate) struct ChainInput<'a> {
     pub segments: (&'a Buffer, usize),
     /// One word per segment: its fill's index in the batch.
     pub fill_of: (&'a Buffer, usize),
+    /// The item table: one [`BatchItem`] per item, in segment order.
+    pub items: (&'a Buffer, usize),
     /// One [`BatchFill`] per fill.
     pub fills: (&'a Buffer, usize),
-    /// The counts buffer: [`RC_WORDS`] words, zero but for
-    /// `RC_SEGMENTS`.
+    /// The counts buffer: [`RC_WORDS`] words, zero but for `RC_ITEMS`.
     pub rc: (&'a Buffer, usize),
-    /// The segments.
-    pub segment_count: usize,
+    /// The items.
+    pub item_count: usize,
     /// The fills.
     pub fill_count: u32,
     /// The row words: the sum over the fills of `rows + 1`.
@@ -372,8 +374,8 @@ fn scan(
 }
 
 /// Encodes a chain's first half into `command_buffer`, in one compute
-/// pass: the fills' scratch reset, then count, scan and emit of every
-/// segment's pieces into `keys.a`, their number to the counts buffer's
+/// pass: the fills' scratch reset, then count, scan and emit, one thread
+/// per item, of every segment's pieces into `keys.a`, their number to the counts buffer's
 /// `RC_KEYS`. Grows `keys` and `scratch` to the chain; returns the
 /// dispatches encoded.
 pub(crate) fn encode_emit(
@@ -400,8 +402,13 @@ pub(crate) fn encode_emit(
     run(
         &encoder,
         &p.count,
-        &[at(input.segments), at(input.rc), Arg::Buf(&s.counts)],
-        input.segment_count,
+        &[
+            at(input.segments),
+            at(input.items),
+            at(input.rc),
+            Arg::Buf(&s.counts),
+        ],
+        input.item_count,
     );
     scan(
         k,
@@ -409,14 +416,15 @@ pub(crate) fn encode_emit(
         &s,
         &s.counts,
         at(input.rc),
-        [RC_SEGMENTS, RC_KEYS],
-        input.segment_count,
+        [RC_ITEMS, RC_KEYS],
+        input.item_count,
     );
     run(
         &encoder,
         &p.batch_emit,
         &[
             at(input.segments),
+            at(input.items),
             at(input.rc),
             Arg::Buf(&s.positions),
             at(input.fill_of),
@@ -424,7 +432,7 @@ pub(crate) fn encode_emit(
             Arg::Bytes(params),
             Arg::Buf(&keys.a),
         ],
-        input.segment_count,
+        input.item_count,
     );
     encoder.endEncoding();
     EMIT_DISPATCHES
@@ -617,7 +625,9 @@ pub(crate) fn encode_sort_reduce(
 
 /// Runs `fills` as one batch on the GPU into a pool loaded from `pool`,
 /// which is replaced by the pool read back, and returns every stage's
-/// output read back (the hook `MetalRenderer::run_batch`). Emit is
+/// output read back (the hooks `MetalRenderer::run_batch` and
+/// `run_batch_items`), with the item table and the count step's output,
+/// one word per item, which a copy after emit makes readable. Emit is
 /// committed and waited for alone, so that its pieces can be read before
 /// the sort reuses their buffer.
 ///
@@ -633,7 +643,7 @@ pub(crate) fn run_batch(
     keys: &mut PieceKeys,
     fills: &[FillSegments<'_>],
     pool: &mut PoolBuffers,
-) -> BatchRun {
+) -> (BatchRun, Vec<BatchItem>, Vec<u32>) {
     let device = &*k.device;
     let batch = batch_tables(fills);
     assert!(
@@ -665,15 +675,18 @@ pub(crate) fn run_batch(
     let segments = upload(device, &batch.segments);
     let fill_of = upload(device, &batch.fill_of);
     let fill_table = upload(device, &batch.fills);
+    let item_table = upload(device, &batch.items);
+    let item_count = batch.items.len();
     let mut rc_words = [0u32; RC_WORDS];
-    rc_words[RC_SEGMENTS as usize] = batch.segments.len() as u32;
+    rc_words[RC_ITEMS as usize] = item_count as u32;
     let rc = upload(device, &rc_words);
     let input = ChainInput {
         segments: (&segments, 0),
         fill_of: (&fill_of, 0),
+        items: (&item_table, 0),
         fills: (&fill_table, 0),
         rc: (&rc, 0),
-        segment_count: batch.segments.len(),
+        item_count,
         fill_count: batch.fills.len() as u32,
         row_words: batch.row_words,
         key: batch.key,
@@ -686,7 +699,27 @@ pub(crate) fn run_batch(
     let mut created = 0;
     let cb = k.command_buffer();
     encode_emit(k, &cb, scratch, keys, &input, &mut created);
+    let counts_out = upload(device, &vec![0u32; item_count]);
+    let counts = scratch
+        .counts
+        .buffer
+        .clone()
+        .expect("reserved by encode_emit");
+    let encoder = compute_encoder(&cb);
+    let words = item_count as u32;
+    run(
+        &encoder,
+        &k.raster.pool_copy,
+        &[
+            Arg::Buf(&counts),
+            Arg::Buf(&counts_out),
+            Arg::Bytes(bytes_of(&[words])),
+        ],
+        item_count,
+    );
+    encoder.endEncoding();
     complete(&cb);
+    let item_counts = read_at::<u32>(&counts_out, 0, item_count);
     let count = read_at::<u32>(&rc, 4 * RC_KEYS as usize, 1)[0] as usize;
     let pieces = read_at::<u64>(&keys.a, 0, count);
     let cb = k.command_buffer();
@@ -710,16 +743,19 @@ pub(crate) fn run_batch(
         headers: read_at(&target_headers, 0, header_count),
         state: new_state,
     };
-    BatchRun {
+    let items = read_at::<BatchItem>(&item_table, 0, item_count);
+    let run = BatchRun {
         batch: Batch {
             segments: read_at::<Segment>(&segments, 0, batch.segments.len()),
             fill_of: read_at(&fill_of, 0, batch.fill_of.len()),
             fills: read_at::<BatchFill>(&fill_table, 0, batch.fills.len()),
+            items: items.clone(),
             ..batch
         },
         pieces,
         sorted,
-    }
+    };
+    (run, items, item_counts)
 }
 
 // ---------------------------------------------------------------- pool

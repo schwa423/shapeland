@@ -8,9 +8,11 @@
 //!
 //! Each step is a function from its input buffers to its output buffers:
 //! [`batch_tables`] (the CPU's part: the concatenated segments, the fill
-//! word of each, the per-fill table, the key widths and the bounds),
-//! [`emit_batch`] (count, scan and emit), [`sort_batch`] and
-//! [`reduce_batch`]. [`rasterize_batch`] runs all four.
+//! word of each, the per-fill table, the key widths, the bounds and the
+//! item table), [`emit_batch_items`] (count, scan and emit per item, as
+//! the kernels run them; [`emit_batch`], per segment, is its reference),
+//! [`sort_batch`] and [`reduce_batch`]. [`rasterize_batch`] runs all
+//! four.
 //!
 //! A fill's raster in the pool equals, value for value, what
 //! [`super::rasterize::rasterize`] gives for that fill alone: the same
@@ -22,7 +24,10 @@ use spinext_core::layout::{
 };
 
 use super::pool::PoolBuffers;
-use super::rasterize::{reduce_runs, segment_pieces};
+use super::rasterize::{
+    count_item_pieces, item_pieces, push_segment_items, reduce_runs, segment_pieces,
+};
+use spinext_core::layout::ITEM_CELLS;
 
 /// Subpixels per pixel (R2).
 const SUB: i32 = spinext_core::limits::SUBPIXELS_PER_PIXEL;
@@ -139,6 +144,7 @@ pub fn batch_tables(fills: &[FillSegments<'_>]) -> Batch {
             .extend(core::iter::repeat_n(n as u32, f.segments.len()));
         batch.pieces_bound += f.segments.iter().map(piece_bound).sum::<u64>();
     }
+    batch.items = batch_items(&batch.segments);
     let count = u32::try_from(fills.len()).expect("a batch within 2^32 fills");
     batch.key = BatchPieceKey::for_batch(count, max_rows, max_columns);
     batch
@@ -191,16 +197,22 @@ pub fn emit_batch(batch: &Batch) -> Vec<u64> {
 /// [`super::rasterize::segment_items`], with its index in `segments`,
 /// appended in segment order. Horizontal segments have no item.
 pub fn batch_items(segments: &[Segment]) -> Vec<BatchItem> {
-    let _ = segments;
-    unimplemented!("e1")
+    let mut out = Vec::new();
+    for (n, s) in segments.iter().enumerate() {
+        push_segment_items(s, n as u32, &mut out);
+    }
+    out
 }
 
 /// The count step over items: per row of [`Batch::items`], the number of
 /// pieces of that item ([`super::rasterize::count_item_pieces`] with
 /// `ITEM_CELLS` cells), at most 2·`ITEM_CELLS`.
 pub fn item_counts(batch: &Batch) -> Vec<u32> {
-    let _ = batch;
-    unimplemented!("e1")
+    batch
+        .items
+        .iter()
+        .map(|i| count_item_pieces(&batch.segments[i.segment as usize], i.first, ITEM_CELLS))
+        .collect()
 }
 
 /// Count, scan and emit over items: [`item_counts`], their exclusive
@@ -213,8 +225,38 @@ pub fn item_counts(batch: &Batch) -> Vec<u32> {
 ///
 /// If [`Batch::items`] is not [`batch_items`] of [`Batch::segments`].
 pub fn emit_batch_items(batch: &Batch) -> Vec<u64> {
-    let _ = batch;
-    unimplemented!("e1")
+    assert!(
+        batch.items == batch_items(&batch.segments),
+        "the item table is not the segments' items"
+    );
+    // Count: each item's pieces.
+    let counts = item_counts(batch);
+    // Scan: each item's first position.
+    let mut starts = Vec::with_capacity(counts.len());
+    let mut total = 0usize;
+    for &c in &counts {
+        starts.push(total);
+        total += c as usize;
+    }
+    // Emit: one item at a time, at its position.
+    let mut out = vec![0u64; total];
+    for (item, &start) in batch.items.iter().zip(&starts) {
+        let fill = batch.fill_of[item.segment as usize];
+        let bound = batch.fills[fill as usize];
+        let s = &batch.segments[item.segment as usize];
+        let mut n = 0;
+        item_pieces(s, item.first, ITEM_CELLS, |px, py, cover, area| {
+            out[start + n] = batch.key.pack(BatchPiece {
+                fill,
+                row: (py - i64::from(bound.row0)) as u32,
+                column: (px - i64::from(bound.column0)) as u32,
+                cover: cover as i32,
+                area: area as i32,
+            });
+            n += 1;
+        });
+    }
+    out
 }
 
 /// The piece sort: a stable sort on bits `key.lo()` to 63, so that the
@@ -315,7 +357,7 @@ pub struct BatchRun {
 /// `pool`. Returns the buffers before the pool.
 pub fn rasterize_batch(fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
     let batch = batch_tables(fills);
-    let pieces = emit_batch(&batch);
+    let pieces = emit_batch_items(&batch);
     let sorted = sort_batch(&pieces, batch.key);
     reduce_batch(&sorted, &batch, pool);
     BatchRun {

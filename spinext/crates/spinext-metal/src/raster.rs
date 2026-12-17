@@ -23,6 +23,12 @@
 //! pixel add to the sum of its pieces, so the raster equals the
 //! unchunked one.
 //!
+//! **Items.** Count and emit run one thread per item (design/008): the
+//! CPU builds the item table of the fill's segments, or of a chunk's, so
+//! that no thread walks more than 2·`ITEM_CELLS` pieces. Chunks stay cut
+//! at segment boundaries: they exist for the piece capacity, not for a
+//! thread's time.
+//!
 //! The renderer rasterizes queued fills in batches ([`crate::batch`]);
 //! the per-fill path here serves the test seam `run_rasterize` and fills
 //! over the piece capacity, whose raster `rasterize_into_pool` places in
@@ -39,6 +45,7 @@ use crate::metal::{
     Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, compute_encoder, dispatch,
     private_buffer, read_shared_range,
 };
+use crate::model::batch::batch_items;
 use crate::model::rasterize::RasterBuffers;
 
 /// The rasterize kernels' source, after the generated header.
@@ -56,7 +63,8 @@ pub(crate) const RC_RUNS: u32 = 1;
 pub(crate) const RC_ENTRIES: u32 = 2;
 const RC_MIN_I: u32 = 3;
 const RC_MAX_I: u32 = 4;
-pub(crate) const RC_SEGMENTS: u32 = 6;
+/// The items (design/008) that count and emit run over.
+pub(crate) const RC_ITEMS: u32 = 6;
 const RC_BASE: u32 = 7;
 /// The counts buffer's length in words.
 pub(crate) const RC_WORDS: usize = 8;
@@ -240,12 +248,12 @@ pub(crate) struct Rasterized {
     pub last: Option<Retained<CommandBuffer>>,
 }
 
-/// The counts buffer, its sizes zero but for `keys` and `segments`, and
-/// the least and greatest column at their identities.
-fn counts_buffer(device: &Device, keys: u32, segments: u32) -> Retained<Buffer> {
+/// The counts buffer, its sizes zero but for `keys` and `items`, and the
+/// least and greatest column at their identities.
+fn counts_buffer(device: &Device, keys: u32, items: u32) -> Retained<Buffer> {
     let mut words = [0u32; RC_WORDS];
     words[RC_KEYS as usize] = keys;
-    words[RC_SEGMENTS as usize] = segments;
+    words[RC_ITEMS as usize] = items;
     words[RC_MIN_I as usize] = i32::MAX as u32;
     words[RC_MAX_I as usize] = i32::MIN as u32;
     upload(device, &words)
@@ -350,15 +358,16 @@ impl Encoder<'_> {
         );
     }
 
-    /// Count, scan and emit: the pieces of `segments` into `keys`, their
+    /// Count, scan and emit: the pieces of `segments` into `keys`, one
+    /// thread per row of the item table `items` (`count` rows), their
     /// number to `rc[RC_KEYS]`.
-    fn pieces(&self, segments: &Buffer, count: usize, rc: &Buffer, keys: &Buffer) {
+    fn pieces(&self, segments: &Buffer, items: &Buffer, count: usize, rc: &Buffer, keys: &Buffer) {
         let p = &self.k.raster;
         let counts = private_buffer(self.device(), 4 * count);
         let positions = private_buffer(self.device(), 4 * count);
-        self.run(&p.count, &[segments, rc, &counts], count);
-        self.scan(&counts, &positions, rc, RC_SEGMENTS, RC_KEYS, count);
-        self.run(&p.emit, &[segments, rc, &positions, keys], count);
+        self.run(&p.count, &[segments, items, rc, &counts], count);
+        self.scan(&counts, &positions, rc, RC_ITEMS, RC_KEYS, count);
+        self.run(&p.emit, &[segments, items, rc, &positions, keys], count);
     }
 
     /// Reduce: the first `rc[RC_KEYS]` sorted keys of `keys` (at most
@@ -643,8 +652,10 @@ fn whole(
 ) -> Rasterized {
     let device = &*k.device;
     keys.reserve(device, bound);
-    let rc = counts_buffer(device, 0, segments.len() as u32);
+    let items = batch_items(segments);
+    let rc = counts_buffer(device, 0, items.len() as u32);
     let segs = upload(device, segments);
+    let item_table = upload(device, &items);
     let out = RasterOut::new(device, bound, rows_cap);
     let params = upload(device, &raster_params(rule, false, false, rows_cap));
     let mut command_buffer = k.command_buffer();
@@ -652,7 +663,7 @@ fn whole(
         k,
         command_buffer: &command_buffer,
     }
-    .pieces(&segs, segments.len(), &rc, &keys.a);
+    .pieces(&segs, &item_table, items.len(), &rc, &keys.a);
     let mut pieces = Vec::new();
     if capture {
         commit(&command_buffer);
@@ -791,17 +802,19 @@ impl Chunks<'_> {
             // those merged.
             keys.reserve(device, bound);
             let chunk = &segments[first..next];
-            let rc = counts_buffer(device, 0, chunk.len() as u32);
+            let items = batch_items(chunk);
+            let rc = counts_buffer(device, 0, items.len() as u32);
             if let Some(m) = &merged {
                 link(k, &command_buffer, m, [RC_ENTRIES, NO_WORD], &rc, RC_BASE);
             }
             let segs = upload(device, chunk);
+            let item_table = upload(device, &items);
             let params = upload(device, &raster_params(rule, false, true, rows_cap));
             Encoder {
                 k,
                 command_buffer: &command_buffer,
             }
-            .pieces(&segs, chunk.len(), &rc, &keys.a);
+            .pieces(&segs, &item_table, items.len(), &rc, &keys.a);
             if capture {
                 submit(&mut command_buffer, &mut command_buffers);
                 pieces.extend(read_keys(&keys.a, &rc));

@@ -137,7 +137,7 @@ impl MetalRenderer {
             .as_ref()
             .expect("rasterize on the GPU sorts on the GPU")
             .sorter;
-        batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool)
+        batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool).0
     }
 
     /// [`Self::run_batch`], also returning, read back from the GPU's
@@ -152,8 +152,14 @@ impl MetalRenderer {
         fills: &[FillSegments<'_>],
         pool: &mut PoolBuffers,
     ) -> (BatchRun, Vec<BatchItem>, Vec<u32>) {
-        let _ = (fills, pool);
-        unimplemented!("e1")
+        let device = &*self.kernels.device;
+        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+        let sorter = &self
+            .sort
+            .as_ref()
+            .expect("rasterize on the GPU sorts on the GPU")
+            .sorter;
+        batch::run_batch(&self.kernels, sorter, &mut self.chain, keys, fills, pool)
     }
 
     /// The renderer's pool read back, after waiting for work already

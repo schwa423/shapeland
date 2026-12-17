@@ -322,7 +322,6 @@ fn segment(x0: i64, y0: i64, x1: i64, y1: i64) -> LayoutSegment {
 ///
 /// Items of B = 1, 2, 3 and `ITEM_CELLS` cells.
 #[test]
-#[ignore = "e1"]
 fn items_of_every_small_segment_equal_the_segments_pieces() {
     const STARTS: [i64; 9] = [0, 1, 2, 5, 15, 16, 17, 30, 31];
     for x0 in STARTS {
@@ -432,7 +431,6 @@ fn long_segments() -> Vec<LayoutSegment> {
 /// Generated long segments (see `long_segments`) at B = 1, 3 and
 /// `ITEM_CELLS`.
 #[test]
-#[ignore = "e1"]
 fn items_of_long_segments_equal_the_segments_pieces() {
     for s in long_segments() {
         check_segment(s, &[1, 3, ITEM_CELLS]);
@@ -497,7 +495,6 @@ fn all_batches() -> Vec<(String, Vec<PreparedFill>)> {
 /// item equals the per-segment emit word for word, and so do the sorted
 /// buffer and the pool after it, and the whole chain's.
 #[test]
-#[ignore = "e1"]
 fn emit_per_item_equals_emit_per_segment() {
     for (name, fills) in all_batches() {
         let q = queued(&fills);
