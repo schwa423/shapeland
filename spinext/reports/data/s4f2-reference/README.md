@@ -49,8 +49,8 @@ binaries, so it is the reference's value for that row that is the
 unusual one.
 
 **A scene's whole rasterize chain is sometimes slow**, every stage
-together, by a factor of 1.5 to 2.5 (its flush sum above 1.4 times the
-reference). In the first six files this happened only in the two new
+together, by a factor of 1.6 to 2.8 where it happened (its flush sum
+above 1.4 times the reference). In the first six files this happened only in the two new
 runs (`ab-new1`: Glyph rounded at 1235 µs against 524, and the
 worst-case scene at 843 against 306; `ab-new2`: Glyph rounded at 1304),
 which is why the balanced runs were made. Runs with at least one slow
