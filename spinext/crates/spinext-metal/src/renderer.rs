@@ -460,8 +460,6 @@ pub(crate) struct QueuedFill {
     /// segment.
     items_first: usize,
     items_len: usize,
-    /// The most pieces of one of its items.
-    largest_walk: u32,
     /// Its bound over its segments that are not horizontal, as
     /// `BatchFill`'s.
     row0: i32,
@@ -673,6 +671,13 @@ pub struct MetalRenderer {
     queue_items: Vec<BatchItem>,
     /// One chain's items as a flush writes them, kept for its capacity.
     chain_items: Vec<BatchItem>,
+    /// The last flush's queued segments and items, swapped out of the
+    /// queue's lists, and its chained fills as (first segment, first
+    /// item, items): what [`Self::last_largest_walk`] walks when a test
+    /// hook asks.
+    last_segments: Vec<Segment>,
+    last_items: Vec<BatchItem>,
+    last_chained: Vec<(usize, usize, usize)>,
     /// Flushes committed and not yet waited for.
     flush_cbs: Vec<Retained<CommandBuffer>>,
     /// What the last flush did.
@@ -831,13 +836,6 @@ impl MetalRenderer {
         for (n, s) in segments.iter().enumerate() {
             rasterize::push_segment_items(s, n as u32, &mut self.queue_items);
         }
-        let largest_walk = self.queue_items[items_first..]
-            .iter()
-            .map(|i| {
-                rasterize::count_item_pieces(&segments[i.segment as usize], i.first, ITEM_CELLS)
-            })
-            .max()
-            .unwrap_or(0);
         let q = QueuedFill {
             slot,
             first: self.queue_segments.len(),
@@ -846,7 +844,6 @@ impl MetalRenderer {
             pieces: raster::fill_bound(&segments),
             items_first,
             items_len: self.queue_items.len() - items_first,
-            largest_walk,
             row0,
             column0,
             rows,
@@ -1027,6 +1024,7 @@ impl MetalRenderer {
         ];
         let mut inputs = Vec::with_capacity(chains.len());
         let mut uploaded = 0u64;
+        self.last_chained.clear();
         for (c, &(at, segment_count, item_count)) in chains.iter().zip(&layout) {
             let (mut s, mut row_base) = (0usize, 0u32);
             let (mut rows, mut columns) = (0, 0);
@@ -1047,7 +1045,8 @@ impl MetalRenderer {
                             first: i.first,
                         }),
                 );
-                log.largest_walk = log.largest_walk.max(q.largest_walk);
+                self.last_chained
+                    .push((q.first, q.items_first, q.items_len));
                 s += q.len;
                 fills.push(BatchFill {
                     row0: q.row0,
@@ -1182,10 +1181,40 @@ impl MetalRenderer {
         log.buffers_created = created;
         self.flush_uploaded = uploaded;
         self.queue.clear();
+        // The queue's lists become the last flush's; the last flush's,
+        // emptied, the queue's: no allocation in the steady state.
+        core::mem::swap(&mut self.queue_segments, &mut self.last_segments);
+        core::mem::swap(&mut self.queue_items, &mut self.last_items);
         self.queue_segments.clear();
         self.queue_items.clear();
         self.flush_log = log;
         Some(log)
+    }
+
+    /// The most pieces any one item of the last flush's chains walks:
+    /// [`FlushLog::largest_walk`], computed on the CPU only when asked.
+    pub(crate) fn last_largest_walk(&self) -> u32 {
+        self.last_chained
+            .iter()
+            .flat_map(|&(first, items_first, items_len)| {
+                self.last_items[items_first..items_first + items_len]
+                    .iter()
+                    .map(move |i| (first, i))
+            })
+            .map(|(first, i)| {
+                rasterize::count_item_pieces(
+                    &self.last_segments[first + i.segment as usize],
+                    i.first,
+                    ITEM_CELLS,
+                )
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Forgets the last flush's chains: [`Self::last_largest_walk`] is 0.
+    pub(crate) fn forget_last_chains(&mut self) {
+        self.last_chained.clear();
     }
 
     /// Waits for every flush committed and not yet waited for; returns
@@ -1705,15 +1734,74 @@ fn copy_damaged(
         )
     };
     let bytes = target.as_bytes_mut();
-    for &word in &damage.tiles {
-        let tx = TILE.field("tx").get(word.into()) as u32;
-        let ty = TILE.field("ty").get(word.into()) as u32;
-        for y in ty * t..((ty + 1) * t).min(size.height) {
-            let x0 = tx * t;
-            let x1 = ((tx + 1) * t).min(w);
-            let (a, b) = (4 * (y * w + x0) as usize, 4 * (y * w + x1) as usize);
-            bytes[a..b].copy_from_slice(&pixels[a..b]);
+    let mut copy = |a: usize, b: usize| bytes[a..b].copy_from_slice(&pixels[a..b]);
+    let columns = w.div_ceil(t);
+    let tile_of = |word: u32| {
+        (
+            TILE.field("tx").get(word.into()) as u32,
+            TILE.field("ty").get(word.into()) as u32,
+        )
+    };
+    // Pixel rows y0..y1 of whole-width tile rows not yet copied, as one
+    // contiguous range.
+    let mut full: Option<(u32, u32)> = None;
+    let mut last: Option<(u32, u32)> = None;
+    let mut i = 0;
+    while i < damage.tiles.len() {
+        // One tile row: `damage.tiles` is row-major, asserted here (a
+        // run and a full row depend on it).
+        let (_, ty) = tile_of(damage.tiles[i]);
+        let mut j = i;
+        while j < damage.tiles.len() {
+            let (tx, y) = tile_of(damage.tiles[j]);
+            if y != ty {
+                break;
+            }
+            assert!(
+                tx < columns && last.is_none_or(|p| (ty, tx) > p),
+                "damage tiles in row-major order, inside the surface"
+            );
+            last = Some((ty, tx));
+            j += 1;
         }
+        let row = &damage.tiles[i..j];
+        let (y0, y1) = (ty * t, ((ty + 1) * t).min(size.height));
+        if row.len() as u32 == columns {
+            // Every tile of the row: its pixel rows join the range when
+            // they follow it.
+            full = match full {
+                Some((a, b)) if b == y0 => Some((a, y1)),
+                _ => {
+                    if let Some((a, b)) = full {
+                        copy(4 * (a * w) as usize, 4 * (b * w) as usize);
+                    }
+                    Some((y0, y1))
+                }
+            };
+        } else {
+            if let Some((a, b)) = full.take() {
+                copy(4 * (a * w) as usize, 4 * (b * w) as usize);
+            }
+            // Each run of adjacent tiles: one copy per pixel row.
+            let mut k = 0;
+            while k < row.len() {
+                let (first, _) = tile_of(row[k]);
+                let mut end = first + 1;
+                k += 1;
+                while k < row.len() && tile_of(row[k]).0 == end {
+                    end += 1;
+                    k += 1;
+                }
+                let (x0, x1) = (first * t, (end * t).min(w));
+                for y in y0..y1 {
+                    copy(4 * (y * w + x0) as usize, 4 * (y * w + x1) as usize);
+                }
+            }
+        }
+        i = j;
+    }
+    if let Some((a, b)) = full {
+        copy(4 * (a * w) as usize, 4 * (b * w) as usize);
     }
 }
 
@@ -2023,6 +2111,9 @@ pub mod testing {
                 queue_segments: Vec::new(),
                 queue_items: Vec::new(),
                 chain_items: Vec::new(),
+                last_segments: Vec::new(),
+                last_items: Vec::new(),
+                last_chained: Vec::new(),
                 flush_cbs: Vec::new(),
                 flush_log: FlushLog::default(),
                 flush_uploaded: 0,

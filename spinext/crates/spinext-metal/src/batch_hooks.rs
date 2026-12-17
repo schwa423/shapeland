@@ -108,13 +108,19 @@ impl MetalRenderer {
     ///
     /// As a render does, on an internal error.
     pub fn flush(&mut self) {
-        self.flush_log = self.flush_queue(None).unwrap_or_default();
+        self.flush_log = self.flush_queue(None).unwrap_or_else(|| {
+            self.forget_last_chains();
+            FlushLog::default()
+        });
         self.sync_pool();
     }
 
     /// What the last flush did.
     pub fn flush_log(&self) -> FlushLog {
-        self.flush_log
+        FlushLog {
+            largest_walk: self.last_largest_walk(),
+            ..self.flush_log
+        }
     }
 
     /// One batch on the GPU, as the model's

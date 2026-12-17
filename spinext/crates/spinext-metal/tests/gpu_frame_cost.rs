@@ -38,6 +38,20 @@
 //! `full_redraw` on command buffers (2); `render_in_place` waiting for
 //! its render fails it on waits; the frame's passes committed before the
 //! flush's chains fails it on pixels.
+//! - `render` copies back exactly the damaged tiles: into a target
+//!   pre-filled with a sentinel colour, on a surface whose size is not a
+//!   multiple of the tile size, at each tile size, for damage sets that
+//!   exercise the copy's spans (a single tile; a full tile row; the
+//!   whole surface; two runs in one tile row, interior or spanning the
+//!   row, separated by one undamaged tile; a run ending at the partial
+//!   right-edge tile; the bottom partial tile row, alone and below full
+//!   rows; a checkerboard), every pixel of a damaged tile equals `cpu`'s
+//!   and every other pixel holds the sentinel.
+//!
+//! Mutations checked for `copy_back`: a run extended by one tile, a run
+//! cut one tile short, and a tile row with one undamaged tile copied as
+//! a whole-width row each fail it on pixels.
+//!
 //! Not caught: `free_slot` reusing a slot whose render still runs
 //! without waiting for it, since on these scenes the older render has
 //! finished by the time a third is encoded.
@@ -89,6 +103,12 @@ fn full_redraw() {
     run_in_child("frame_cost/full_redraw", COST_TIMEOUT);
 }
 
+/// `render` copies back exactly the damaged tiles, at each tile size.
+#[test]
+fn copy_back() {
+    run_in_child("frame_cost/copy_back", COST_TIMEOUT);
+}
+
 /// `render_in_place` equals `render` and `cpu` on the generated
 /// sequences.
 #[test]
@@ -109,7 +129,7 @@ mod cases {
 
     use spinext_core::layout::{BatchFill, BatchItem, Segment};
     use spinext_core::{
-        Frame, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
+        Color, Frame, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
@@ -137,6 +157,7 @@ mod cases {
             "frame_cost/steady" => steady(),
             "frame_cost/added_raster" => added_raster(),
             "frame_cost/full_redraw" => full_redraw(),
+            "frame_cost/copy_back" => copy_back(),
             "in_place/generated" => in_place(&generated_cases()),
             "in_place/multiapp" => {
                 let mut cases = multiapp_cases(None);
@@ -564,6 +585,154 @@ mod cases {
                 &pixels[at - at % 4..][..4],
                 &expected[at - at % 4..][..4]
             );
+        }
+    }
+
+    /// The copy back's sentinel: a colour no render of these scenes
+    /// writes.
+    const SENTINEL: Color = Color::new(1, 1, 1, 1);
+
+    /// The damage sets of `copy_back` on a surface of `columns` × `rows`
+    /// tiles, as tiles (tx, ty), each with its name.
+    fn copy_back_sets(columns: u32, rows: u32) -> Vec<(&'static str, Vec<(u32, u32)>)> {
+        let row = |ty: u32, xs: &mut dyn Iterator<Item = u32>| -> Vec<(u32, u32)> {
+            xs.map(|tx| (tx, ty)).collect()
+        };
+        let all = (0..rows)
+            .flat_map(|ty| (0..columns).map(move |tx| (tx, ty)))
+            .collect::<Vec<_>>();
+        let full = |ty: u32| (0..columns).map(move |tx| (tx, ty));
+        let mut below_full = row(rows - 2, &mut (0..columns));
+        below_full.extend(row(rows - 1, &mut (0..columns)));
+        vec![
+            ("a single tile", vec![(1, 1)]),
+            ("a full tile row", row(2, &mut (0..columns))),
+            ("the whole surface", all.clone()),
+            (
+                "two runs separated by one tile",
+                row(3, &mut (1..3).chain(4..7)),
+            ),
+            (
+                "a row but one tile",
+                row(3, &mut (0..columns).filter(|&tx| tx != 2)),
+            ),
+            ("a row but its last tile", row(3, &mut (0..columns - 1))),
+            (
+                "a run to the partial right-edge tile",
+                row(1, &mut (columns - 3..columns)),
+            ),
+            (
+                "the bottom partial tile row",
+                row(rows - 1, &mut (0..columns)),
+            ),
+            ("full rows down to the bottom", below_full),
+            (
+                "a run in the bottom partial tile row",
+                row(rows - 1, &mut (2..5)),
+            ),
+            (
+                "full rows around a row but one tile",
+                (4..7)
+                    .flat_map(|ty| (0..columns).map(move |tx| (tx, ty)))
+                    .filter(|&(tx, ty)| !(ty == 5 && tx == columns - 1))
+                    .collect(),
+            ),
+            (
+                "full row 0, an undamaged row, a full row",
+                [0, 2].into_iter().flat_map(full).collect(),
+            ),
+            (
+                "a full row followed by a run in the next row",
+                full(1).chain(row(2, &mut (1..4))).collect(),
+            ),
+            (
+                "a full row, an undamaged row, a run",
+                full(1).chain(row(3, &mut (1..4))).collect(),
+            ),
+            (
+                "full rows from row 1 ending above the bottom",
+                (1..4).flat_map(full).collect(),
+            ),
+            (
+                "full rows ending in the bottom partial row, an undamaged row above",
+                [rows - 4, rows - 2, rows - 1]
+                    .into_iter()
+                    .flat_map(full)
+                    .collect(),
+            ),
+            (
+                "three separated groups of full rows",
+                [0, 2, 3, 4, 7, 8].into_iter().flat_map(full).collect(),
+            ),
+            (
+                "a checkerboard",
+                all.into_iter()
+                    .filter(|&(tx, ty)| (tx + ty) % 2 == 0)
+                    .collect(),
+            ),
+        ]
+    }
+
+    /// At each tile size, on the Glyph scene cut to a surface whose size
+    /// is not a multiple of any tile size: `render` with each damage set
+    /// of [`copy_back_sets`] into a target filled with [`SENTINEL`]
+    /// leaves `cpu`'s pixels in the damaged tiles and the sentinel
+    /// elsewhere.
+    fn copy_back() {
+        let (mut r, mut frame, fills) = glyph_scene();
+        let size = SurfaceSize::new(1001, 999);
+        frame.size = size;
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = rasterize_all(&mut cpu, &fills);
+        let case = multiapp_cases(None)
+            .into_iter()
+            .find(|c| c.name.contains("Glyph"))
+            .expect("the Glyph scene");
+        let mut cpu_frame = case
+            .sequence
+            .initial
+            .to_frame(&cpu_ids)
+            .expect("every fill held");
+        cpu_frame.size = size;
+        cpu_frame.damage = vec![Rect::of_surface(size)];
+        for tile in TileSize::ALL {
+            let t = tile.pixels();
+            let mut want = Target::new(size);
+            cpu.render(&cpu_frame, tile, &mut want).expect("cpu render");
+            let (columns, rows) = (size.width.div_ceil(t), size.height.div_ceil(t));
+            assert!(
+                !size.width.is_multiple_of(t) && !size.height.is_multiple_of(t),
+                "partial edge tiles"
+            );
+            for (name, tiles) in copy_back_sets(columns, rows) {
+                let what = format!("T{t}, {name}");
+                let mut damaged = vec![false; (columns * rows) as usize];
+                frame.damage = tiles
+                    .iter()
+                    .map(|&(tx, ty)| {
+                        damaged[(ty * columns + tx) as usize] = true;
+                        let (x, y) = ((tx * t) as i32, (ty * t) as i32);
+                        Rect::new(x, y, x + t as i32, y + t as i32)
+                    })
+                    .collect();
+                let mut target = Target::filled(size, SENTINEL);
+                r.render(&frame, tile, &mut target)
+                    .unwrap_or_else(|e| panic!("{what}: render: {e}"));
+                for y in 0..size.height {
+                    for x in 0..size.width {
+                        let (got, inside) = (
+                            target.pixel(x, y),
+                            damaged[((y / t) * columns + x / t) as usize],
+                        );
+                        let expected = if inside { want.pixel(x, y) } else { SENTINEL };
+                        assert_eq!(
+                            got, expected,
+                            "{what}: pixel ({x}, {y}), in a damaged tile: {inside}"
+                        );
+                    }
+                }
+            }
+            println!("T{t}: the copy back writes exactly the damaged tiles");
         }
     }
 }
