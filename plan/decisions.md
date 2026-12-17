@@ -420,3 +420,51 @@ S4 with the finding stated in its report and to put the persistent
 key index into the design that follows S4 (the flattening and
 path-creation design, OQ-31, with D-32 and OQ-32), rather than design
 it inside S4.
+
+## D-34 — What is surfaced to Josh after an unattended stretch
+
+*2026-12-17.* After a long stretch of work without him (a milestone
+of the Spinext run, for example), Josh is given, besides results and
+open questions, a short list of the choices made along the way,
+filtered by these criteria rather than told in order. He is most
+interested in the tradeoffs chosen and in guidelines that were
+followed and may deserve another look.
+
+1. A guideline that was obeyed and cost measurable performance.
+2. A contract or public-interface choice where an interim option was
+   taken.
+3. Something built that he did not ask for, or that goes beyond a
+   design's wording.
+4. A constant chosen without measurement.
+5. A claim that rests on reading, not on a test or a measurement.
+6. A result that contradicts something he was told earlier.
+7. A rule of the run's own process that shaped the product.
+
+Within each, what is cheap to change now and expensive later comes
+first. The milestone report carries the same list.
+
+## D-35 — Timing harnesses run the renderer under a production thread profile
+
+*2026-12-17.* In production (the system compositor above all, and as
+the backend of something like Chrome or Flutter) Spinext runs on a
+specialized thread profile. The test and timing harnesses should
+therefore influence the scheduler to show the renderer in its best
+light: its threads are not to be scheduled on an efficiency core.
+S4's paced figures were taken without that (the measuring thread at
+user-interactive quality of service started paced frames on an
+efficiency core in 11 to 24 of 31 frames,
+[s4-metal-performance.md](../spinext/reports/s4-metal-performance.md));
+they are restated once the harness does it. How (a time-constraint
+thread policy, a workgroup interval, or another means) is for the
+step that builds it (OQ-33 (b)).
+
+## D-36 — A design study of published GPU sort implementations
+
+*2026-12-17.* Sort is the largest GPU stage on most damage-sized
+frames of `spinext-metal` and about half of the rasterize chain, and
+the sort was built without reading any other implementation
+(design/003's rule for builders). Josh: it is time for a design study
+of published GPU sort implementations. It is a research investigation
+(charter first, then findings, under `research/`); what it changes in
+the sort, and whether builders may then read published source, is for
+the design that follows it.

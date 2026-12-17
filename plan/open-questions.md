@@ -333,8 +333,23 @@ section.
   wall-clock time is the long pole of an optimization, not every
   core, but one or two extra threads may be worthwhile; it would
   have to fit the timeline of OQ-32. The persistent key index
-  (D-33) is for the same design. Status: **Open** — after
-  design/007's steps.
+  (D-33) is for the same design. Added by Josh (2026-12-17): a goal
+  to multithread the CPU flattening; and, at some point, hooks by
+  which the enclosing layer (the one that would manage the caching
+  of retained stage outputs, D-32) provides a managed work-stealing
+  thread pool for flattening to run on, so the renderer owns no
+  threads of its own. Whether to try a faster single-thread
+  flattener first is open: `spinext_core::prepare` costs about 32
+  ns per segment (2.37 ms for Line's 73,709 segments), it is not
+  profiled, and its square root is a software routine
+  (`float::sqrt`, an integer root of a 106-bit mantissa, two or
+  three per curve) where the hardware operation gives the same
+  bits; a restructured or 2-lane f64 SIMD flattener would still
+  satisfy R19 bit for bit, so only 32-bit or GPU flattening needs
+  the relaxed rule above. A generic name for "stage outputs" kept
+  by that layer is wanted (Josh, 2026-12-17; candidates:
+  intermediates, stage products, stage outputs). Status: **Open**
+  — after design/007's steps.
 
 - **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
   (2026-12-16) with D-32: should a timeline semaphore, or something
@@ -374,7 +389,9 @@ section.
   binary and new alike,
   [s4f2-reference](../spinext/reports/data/s4f2-reference/README.md)),
   paced frames start on efficiency cores, and a run waits by hand
-  for the load to fall after a build; a harness that controls or at
+  for the load to fall after a build; D-35: the harness puts the
+  renderer's threads on a production thread profile, never an
+  efficiency core; beyond that, a harness that controls or at
   least records the machine's state (core, GPU power state, other
   GPU clients) and repeats until rows agree; (c) mutation checks
   are done by hand (copy, edit, run the named tests, compare,
