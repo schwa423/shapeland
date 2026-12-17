@@ -110,7 +110,7 @@ static inline void scan_blocks(device const uint* values,
         sum += v[q];
     }
     uint total;
-    uint start = starts[group] + group_exclusive(sum, lid, tmp, total);
+    uint start = group_exclusive(sum, lid, tmp, total);
     for (uint q = 0u; q < SCAN_PER_THREAD; ++q) {
         if (at + q < len) {
             positions[at + q] = start;
