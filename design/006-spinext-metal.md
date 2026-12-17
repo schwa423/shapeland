@@ -1,5 +1,5 @@
 # 006: Spinext's Metal renderer (S4)
-Status: Approved (2026-12-14)
+Status: Approved (2026-12-14); amended 2026-12-17 (D-37 item 7)
 Answers: none; plans milestone S4 of [design/003](003-spinext.md).
 OQ-28 and OQ-29 stay open, to be revisited after S4.
 

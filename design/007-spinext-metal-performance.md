@@ -1,5 +1,5 @@
 # 007: Spinext's Metal renderer, restructured for speed
-Status: Approved (2026-12-16)
+Status: Approved (2026-12-16); amended 2026-12-17 (D-37 item 7)
 Answers: none. Amends [design/006](006-spinext-metal.md) under D-28;
 takes up part of OQ-24 (a result that stays on the GPU) and OQ-30
 (skipping keys beneath opaque content).
