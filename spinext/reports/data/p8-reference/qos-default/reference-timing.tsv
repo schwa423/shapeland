@@ -1,0 +1,60 @@
+# times of metal and its references; one row per (configuration, renderer, frame, cadence, measure)
+# spinext-metal reference timing (spinext/crates/spinext-metal/examples/reference_timing.rs), design/007 step p1
+# commit: 385c334f9076f1d2fd75c1737fce1411cd406be4 with uncommitted changes to tracked files
+# date: 2026-12-17T03:37:04Z
+# machine: Apple M1 Max, 64 GiB, macOS 26.6.2 (25G83)
+# command: reference-timing /private/tmp/claude-501/s/206079216828/scratchpad/p8/qos-default --only glyph/metal --pause 30 --samples --qos default
+# runs: each block (renderer, frame, cadence) runs in two halves, the configuration's blocks in opposite orders, 31 timed runs in each after a warm-up (b2b and throughput: back to back until the median of the last 8 is within 3% of the 8 before, at least 30 and 0.5 s, at most 2 s; 16.7ms: 30 paced); median, minimum and maximum of both halves' 62 runs; throughput rows: of estimates (T16 - T1) / 15
+# each configuration in a child process, MTL_* variables removed (validation off), wgpu instance flags empty, 30 s pause before the first and 2 s before each
+# metal at tile size T16; reference checks: mean |difference| per channel at most 1, pixels with a channel more than 16 apart at most 2%
+# measuring thread: --qos default (the class the child starts with, not changed)
+# configurations: 1 of 18
+# load average at start (1, 5, 15 min): { 2.63 2.38 2.07 }
+# load average at end (1, 5, 15 min): { 1.84 2.21 2.02 }
+# duration: 21 s after the first pause
+# load average before glyph/metal: { 2.19 2.30 2.05 }
+# measuring thread's QoS class (qos_class_self) in the children: QOS_CLASS_USER_INTERACTIVE
+# order of glyph/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/retained-whole/b2b, 4 metal_in_place/retained-whole/b2b, 5 metal/retained-whole/16.7ms, 6 metal_in_place/retained-whole/16.7ms, 7 metal/window/b2b, 8 metal_in_place/window/b2b, 9 metal/window/16.7ms, 10 metal_in_place/window/16.7ms
+# column config: the configuration's name, SCENE/RENDERER
+# column scene: multi-app scene, 1280 x 800, synthetic glyphs
+# column renderer: metal: MetalRenderer, render() with copy-back; metal_in_place: render_in_place and its wait, no copy-back; vello_hybrid: vello_hybrid at the workspace's pin; vello: the compute Vello of the same revision
+# column frame: full: full redraw (metal: all fills rasterized, then a whole-surface render; references: recorded and rendered; a reference retains nothing, so this is also its retained frame); retained-whole: metal, render only, whole-surface damage; window: 640 x 400 damage (metal retained; vello_hybrid: region render of the whole scene); window-culled: vello_hybrid region render with the scene culled to the region by the caller
+# column cadence: b2b: back to back; 16.7ms: one frame every 16.7 ms; throughput: GPU time from batches
+# column measure: wall: call start to GPU completion; cpu: calling thread's CPU time; gpu: metal, its render command buffers' GPUEndTime - GPUStartTime; references, (T16 - T1) / 15 of batched renders; gpu_render: metal full redraw, the render command buffer only, rasterize not included
+# column instances: instances in the frame
+# column runs: timed runs, both halves together
+# column median_us: median over the runs, microseconds
+# column min_us: minimum
+# column max_us: maximum
+# column order: the block's position among its configuration's blocks, first half;second half (the second half runs them in reverse)
+# column median_first_us: median of the first half's runs
+# column median_second_us: median of the second half's runs
+# column warmup_frames: untimed frames before the timed runs, first half;second half: b2b and throughput until the median of the last 8 is within 3% of the 8 before, at least 30 and 0.5 s, at most 2 s; 16.7ms 30 paced
+# column warmup_capped: whether the 2 s ceiling ended the warm-up, first half;second half
+config	scene	renderer	frame	cadence	measure	instances	runs	median_us	min_us	max_us	order	median_first_us	median_second_us	warmup_frames	warmup_capped
+glyph/metal	glyph	metal	full	b2b	wall	2223	62	2855.792	2826.166	2906.416	1;10	2855.417	2855.792	143;136	no;no
+glyph/metal	glyph	metal	full	b2b	cpu	2223	62	1138.958	1131.083	1178.875	1;10	1138.584	1139.084	143;136	no;no
+glyph/metal	glyph	metal	full	b2b	gpu_render	2223	62	1450.459	1418.750	1478.167	1;10	1450.459	1448.250	143;136	no;no
+glyph/metal	glyph	metal	full	16.7ms	wall	2223	62	7994.083	5283.458	15404.709	2;9	8890.709	7594.292	30;30	no;no
+glyph/metal	glyph	metal	full	16.7ms	cpu	2223	62	3592.375	1988.250	10813.333	2;9	5246.042	3342.084	30;30	no;no
+glyph/metal	glyph	metal	full	16.7ms	gpu_render	2223	62	3298.875	1840.375	3899.708	2;9	3361.417	3178.000	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	wall	2223	62	1484.625	1433.833	1580.625	3;8	1479.958	1487.375	268;336	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	cpu	2223	62	498.416	491.250	570.458	3;8	495.875	499.958	268;336	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	gpu	2223	62	738.500	695.375	747.500	3;8	735.250	739.750	268;336	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	b2b	wall	2223	62	1211.708	1190.792	1260.208	4;7	1212.916	1208.667	415;327	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	b2b	cpu	2223	62	221.958	217.208	232.292	4;7	222.458	220.417	415;327	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	wall	2223	62	7338.459	3070.250	11500.000	5;6	8056.333	5015.708	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	cpu	2223	62	4644.667	875.250	8491.125	5;6	5212.083	2311.459	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	gpu	2223	62	1837.750	957.792	2159.500	5;6	1837.750	1808.625	30;30	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	wall	2223	62	3784.625	2965.875	4516.875	6;5	3737.375	3947.708	30;30	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	cpu	2223	62	1406.208	436.125	1622.416	6;5	1427.834	1399.875	30;30	no;no
+glyph/metal	glyph	metal	window	b2b	wall	2223	62	935.125	906.584	1029.333	7;4	936.292	931.417	397;536	no;no
+glyph/metal	glyph	metal	window	b2b	cpu	2223	62	283.417	275.458	319.084	7;4	284.083	282.000	397;536	no;no
+glyph/metal	glyph	metal	window	b2b	gpu	2223	62	404.375	369.042	415.625	7;4	404.541	403.000	397;536	no;no
+glyph/metal	glyph	metal_in_place	window	b2b	wall	2223	62	850.083	824.250	946.375	8;3	849.666	850.250	589;433	no;no
+glyph/metal	glyph	metal_in_place	window	b2b	cpu	2223	62	193.417	190.000	199.542	8;3	193.458	193.292	589;433	no;no
+glyph/metal	glyph	metal	window	16.7ms	wall	2223	62	4720.125	2294.875	5608.500	9;2	4804.583	4658.167	30;30	no;no
+glyph/metal	glyph	metal	window	16.7ms	cpu	2223	62	2808.833	636.875	3307.000	9;2	2842.792	2767.417	30;30	no;no
+glyph/metal	glyph	metal	window	16.7ms	gpu	2223	62	1114.875	570.500	1178.167	9;2	1112.125	1155.959	30;30	no;no
+glyph/metal	glyph	metal_in_place	window	16.7ms	wall	2223	62	3075.542	1801.208	3457.291	10;1	3075.542	3070.625	30;30	no;no
+glyph/metal	glyph	metal_in_place	window	16.7ms	cpu	2223	62	1237.875	441.166	1369.416	10;1	1257.708	1220.375	30;30	no;no

@@ -6,7 +6,8 @@
 //!
 //! ```text
 //! cargo run --release -p spinext-metal --example reference-timing -- OUT_DIR \
-//!     [--runs N] [--only NAME[,NAME...]] [--pause SECONDS] [--gap SECONDS]
+//!     [--runs N] [--only NAME[,NAME...]] [--pause SECONDS] [--gap SECONDS] \
+//!     [--qos interactive|default] [--samples]
 //! ```
 //!
 //! A configuration is `SCENE/RENDERER`: SCENE one of the multi-app
@@ -22,6 +23,15 @@
 //! child and at its end. `--only` keeps the configurations whose names
 //! contain one of the given strings. A child that fails, a check
 //! included, or times out stops the run, and nothing is written.
+//!
+//! The measuring thread (each child's main thread, which calls the
+//! renderers) runs at the quality-of-service class `--qos` gives:
+//! `interactive` (the default) sets `QOS_CLASS_USER_INTERACTIVE`, the
+//! class of a compositor's render thread, with
+//! `pthread_set_qos_class_self_np`; `default` leaves the class the
+//! process starts with. The header records the setting and the class
+//! the thread reports. `--samples` also writes every timed run's value
+//! to `samples.tsv` beside the data file.
 //!
 //! Frames (the `frame` column):
 //!
@@ -169,6 +179,15 @@ mod imp {
     const NOTE: &str = "NOTE\t";
     /// The data file.
     const FILE: &str = "reference-timing.tsv";
+    /// The file of every timed run's value, with `--samples`.
+    const SAMPLES_FILE: &str = "samples.tsv";
+    /// The prefix of a child's sample lines.
+    const SAMPLE: &str = "SAMPLE\t";
+    /// `QOS_CLASS_USER_INTERACTIVE` of `<sys/qos.h>`.
+    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+
+    /// Whether this child prints every timed run's value.
+    static SAMPLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Its columns and their meanings.
     const COLUMNS: [(&str, &str); 16] = [
         ("config", "the configuration's name, SCENE/RENDERER"),
@@ -273,6 +292,38 @@ mod imp {
 
     unsafe extern "C" {
         fn clock_gettime(clock: u32, tp: *mut Timespec) -> i32;
+        fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+        fn qos_class_self() -> u32;
+    }
+
+    /// The calling thread's quality-of-service class by its `<sys/qos.h>`
+    /// name.
+    fn qos_name() -> String {
+        // SAFETY: no arguments; reads the calling thread's class.
+        let class = unsafe { qos_class_self() };
+        match class {
+            0x21 => "QOS_CLASS_USER_INTERACTIVE".to_owned(),
+            0x19 => "QOS_CLASS_USER_INITIATED".to_owned(),
+            0x15 => "QOS_CLASS_DEFAULT".to_owned(),
+            0x11 => "QOS_CLASS_UTILITY".to_owned(),
+            0x09 => "QOS_CLASS_BACKGROUND".to_owned(),
+            0x00 => "QOS_CLASS_UNSPECIFIED".to_owned(),
+            other => format!("0x{other:x}"),
+        }
+    }
+
+    /// Applies `--qos` to the calling thread: `interactive` sets
+    /// `QOS_CLASS_USER_INTERACTIVE`, `default` changes nothing.
+    fn set_qos(qos: &str) {
+        match qos {
+            "interactive" => {
+                // SAFETY: a valid class and relative priority 0.
+                let rc = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+                assert_eq!(rc, 0, "pthread_set_qos_class_self_np");
+            }
+            "default" => {}
+            other => panic!("--qos {other}: interactive or default"),
+        }
     }
 
     /// macOS's `CLOCK_THREAD_CPUTIME_ID`.
@@ -460,6 +511,23 @@ mod imp {
             second.push(run_block(state, b, out.runs));
         }
         second.reverse();
+        if SAMPLES.load(std::sync::atomic::Ordering::Relaxed) {
+            for ((b, h1), h2) in blocks.iter().zip(&first).zip(&second) {
+                for (half, h) in [(1, h1), (2, h2)] {
+                    for (measure, v) in &h.samples {
+                        let values: Vec<String> = v.iter().map(|x| format!("{x:.3}")).collect();
+                        println!(
+                            "{SAMPLE}{}\t{}\t{}\t{}\t{measure}\t{half}\t{}",
+                            out.config,
+                            b.renderer,
+                            b.frame,
+                            b.cadence.name(),
+                            values.join(",")
+                        );
+                    }
+                }
+            }
+        }
         let yn = |c: bool| if c { "yes" } else { "no" };
         for (i, ((b, h1), h2)) in blocks.iter().zip(&first).zip(&second).enumerate() {
             for (measure, v1) in &h1.samples {
@@ -1569,6 +1637,12 @@ mod imp {
     fn child(args: &[String]) {
         let runs: usize = args[0].parse().expect("runs");
         let config = &args[1];
+        set_qos(&args[2]);
+        SAMPLES.store(args[3] == "1", std::sync::atomic::Ordering::Relaxed);
+        note(&format!(
+            "measuring thread's QoS class (qos_class_self) in the children: {}",
+            qos_name()
+        ));
         let (scene, renderer) = config.split_once('/').expect("SCENE/RENDERER");
         match renderer {
             "metal" => metal_child(config, scene, runs),
@@ -1628,9 +1702,14 @@ mod imp {
 
     /// Runs one configuration's child; its standard output. Exits the
     /// program on a timeout or a failed child.
-    fn run_child(config: &str, runs: usize) -> String {
+    fn run_child(config: &str, a: &Args) -> String {
         let mut command = Command::new(env::current_exe().expect("this program's path"));
-        command.arg("child").arg(runs.to_string()).arg(config);
+        command
+            .arg("child")
+            .arg(a.runs.to_string())
+            .arg(config)
+            .arg(&a.qos)
+            .arg(if a.samples { "1" } else { "0" });
         for (key, _) in env::vars_os() {
             if key.to_string_lossy().starts_with("MTL_") {
                 command.env_remove(key);
@@ -1677,11 +1756,13 @@ mod imp {
         only: Vec<String>,
         pause: u64,
         gap: u64,
+        qos: String,
+        samples: bool,
     }
 
     fn args(raw: &[String]) -> Args {
         let usage = "usage: reference-timing OUT_DIR [--runs N] [--only NAME[,NAME...]] \
-                     [--pause S] [--gap S]";
+                     [--pause S] [--gap S] [--qos interactive|default] [--samples]";
         let mut out = None;
         let mut a = Args {
             out: PathBuf::new(),
@@ -1689,6 +1770,8 @@ mod imp {
             only: Vec::new(),
             pause: DEFAULT_PAUSE,
             gap: DEFAULT_GAP,
+            qos: "interactive".to_owned(),
+            samples: false,
         };
         let mut it = raw.iter();
         while let Some(arg) = it.next() {
@@ -1698,11 +1781,14 @@ mod imp {
                 "--only" => a.only.extend(value().split(',').map(str::to_owned)),
                 "--pause" => a.pause = value().parse().expect(usage),
                 "--gap" => a.gap = value().parse().expect(usage),
+                "--qos" => a.qos = value(),
+                "--samples" => a.samples = true,
                 _ if out.is_none() && !arg.starts_with('-') => out = Some(PathBuf::from(arg)),
                 _ => panic!("{usage}"),
             }
         }
         assert!(a.runs >= 1, "--runs must be at least 1");
+        assert!(a.qos == "interactive" || a.qos == "default", "{usage}");
         a.out = out.expect(usage);
         a
     }
@@ -1764,6 +1850,15 @@ mod imp {
             TILE.pixels()
         ));
         header.push(format!(
+            "measuring thread: --qos {} ({})",
+            a.qos,
+            if a.qos == "interactive" {
+                "QOS_CLASS_USER_INTERACTIVE set with pthread_set_qos_class_self_np at the child's start"
+            } else {
+                "the class the child starts with, not changed"
+            }
+        ));
+        header.push(format!(
             "configurations: {} of {}",
             chosen.len(),
             configs().len()
@@ -1775,15 +1870,18 @@ mod imp {
         eprintln!("{} configurations; pausing {} s", chosen.len(), a.pause);
         thread::sleep(Duration::from_secs(a.pause));
         let mut rows: Vec<String> = Vec::new();
+        let mut samples: Vec<String> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         let start = Instant::now();
         for config in &chosen {
             thread::sleep(Duration::from_secs(a.gap));
             notes.push(format!("load average before {config}: {}", load_average()));
-            let out = run_child(config, a.runs);
+            let out = run_child(config, &a);
             for line in out.lines() {
                 if let Some(r) = line.strip_prefix(ROW) {
                     rows.push(r.to_owned());
+                } else if let Some(r) = line.strip_prefix(SAMPLE) {
+                    samples.push(r.to_owned());
                 } else if let Some(n) = line.strip_prefix(NOTE)
                     && !notes.iter().any(|x| x == n)
                 {
@@ -1825,6 +1923,21 @@ mod imp {
         }
         fs::write(a.out.join(FILE), s).expect("the file is written");
         eprintln!("written to {}", a.out.join(FILE).display());
+        if a.samples {
+            let mut t = String::new();
+            writeln!(
+                t,
+                "# every timed run of {}, in run order: config, renderer, frame, cadence, measure, half \
+                 (1 the first, 2 the second), values in microseconds separated by commas",
+                a.out.join(FILE).display()
+            )
+            .unwrap();
+            for r in &samples {
+                writeln!(t, "{r}").unwrap();
+            }
+            fs::write(a.out.join(SAMPLES_FILE), t).expect("the samples file is written");
+            eprintln!("written to {}", a.out.join(SAMPLES_FILE).display());
+        }
     }
 
     pub fn main() {

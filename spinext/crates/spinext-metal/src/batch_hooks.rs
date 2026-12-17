@@ -26,13 +26,18 @@
 
 #![cfg(target_os = "macos")]
 
-use crate::batch::{self, GpuPool};
-use crate::metal::commit_and_wait;
-use crate::model::batch::{BatchRun, FillSegments};
+use objc2::rc::Retained;
+use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder};
+use spinext_core::layout::{BatchItem, Entry, MAX_KEY_CAPACITY, PoolState, RasterHeader};
+use spinext_sort::metal::{IndirectCount, ResultBuffer};
+
+use crate::batch::{self, Arg, GpuPool, read_at, run, write_at};
+use crate::kernels::{bytes_of, upload};
+use crate::metal::{Buffer, CommandBuffer, ComputeEncoder, commit_and_wait, compute_encoder};
+use crate::model::batch::{BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
-use crate::raster::PieceKeys;
+use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 use crate::renderer::MetalRenderer;
-use spinext_core::layout::BatchItem;
 
 /// What the last flush did: an explicit [`MetalRenderer::flush`], or the
 /// flush a render, `raster_value` or `release` makes of a non-empty
@@ -220,5 +225,453 @@ impl MetalRenderer {
         if let Err(e) = commit_and_wait(&command_buffer) {
             panic!("internal error: the compaction did not complete: {e}");
         }
+    }
+}
+
+/// One batch's chain staged for timing ([`MetalRenderer::batch_stages`]):
+/// its tables, scratch, keys and a pool target, in shared buffers made
+/// once, so that [`MetalRenderer::time_batch_stages`] runs the same
+/// dispatches again and again on them.
+pub struct BatchStages {
+    item_count: usize,
+    fill_count: u32,
+    row_words: u32,
+    bound: usize,
+    lo: u32,
+    params: [u32; 9],
+    header_count: usize,
+    segments: Retained<Buffer>,
+    fill_of: Retained<Buffer>,
+    items: Retained<Buffer>,
+    fills: Retained<Buffer>,
+    rc: Retained<Buffer>,
+    counts: Retained<Buffer>,
+    positions: Retained<Buffer>,
+    sums: Retained<Buffer>,
+    flags: Retained<Buffer>,
+    run_start: Retained<Buffer>,
+    run_sums: Retained<Buffer>,
+    entry_fill: Retained<Buffer>,
+    entry_row: Retained<Buffer>,
+    fill_scratch: Retained<Buffer>,
+    keys_a: Retained<Buffer>,
+    keys_b: Retained<Buffer>,
+    entries: Retained<Buffer>,
+    rows: Retained<Buffer>,
+    headers: Retained<Buffer>,
+    state: Retained<Buffer>,
+    sorted: ResultBuffer,
+    /// Whether the next run reads the pieces back after emit, before the
+    /// sort reuses their buffer.
+    keep_pieces: bool,
+    pieces: Vec<u64>,
+}
+
+impl BatchStages {
+    /// Makes the next [`MetalRenderer::time_batch_stages`] read the
+    /// pieces back after emit (between two timed command buffers), for
+    /// [`MetalRenderer::batch_stages_output`].
+    pub fn keep_pieces(&mut self) {
+        self.keep_pieces = true;
+    }
+}
+
+impl core::fmt::Debug for BatchStages {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BatchStages")
+            .field("items", &self.item_count)
+            .field("fills", &self.fill_count)
+            .field("pieces_bound", &self.bound)
+            .finish_non_exhaustive()
+    }
+}
+
+/// GPU time in seconds (`GPUEndTime - GPUStartTime`) of each stage of a
+/// batch's chain, each stage committed in a command buffer of its own and
+/// waited for before the next is encoded.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BatchStageTimes {
+    /// The fills' scratch reset (`batch_init`).
+    pub init: f64,
+    /// Count, one thread per item.
+    pub count: f64,
+    /// The scan of the counts (three dispatches).
+    pub scan: f64,
+    /// Emit, one thread per item.
+    pub emit: f64,
+    /// The piece sort (its own passes); 0 when the key sorts nothing.
+    pub sort: f64,
+    /// Reduce: heads, two scans, runs, entries, prefix, headers, row
+    /// words and the pool's advance (fourteen dispatches).
+    pub reduce: f64,
+}
+
+/// Threads per threadgroup of the rasterize kernels, as `batch` encodes them.
+const STAGE_THREADS: usize = 256;
+/// Values per scan block, as `batch` encodes the scan.
+const STAGE_SCAN_BLOCK: usize = 1024;
+
+/// Commits `command_buffer`, waits, and returns its GPU time in seconds.
+fn timed(command_buffer: &CommandBuffer) -> f64 {
+    if let Err(e) = commit_and_wait(command_buffer) {
+        panic!("internal error: a timed stage did not complete: {e}");
+    }
+    command_buffer.GPUEndTime() - command_buffer.GPUStartTime()
+}
+
+impl MetalRenderer {
+    /// Stages `fills` as one batch into an empty pool for
+    /// [`Self::time_batch_stages`]: the CPU's tables as
+    /// [`crate::model::batch::batch_tables`] makes them, and every buffer
+    /// the chain uses, sized as the flush sizes them.
+    ///
+    /// # Panics
+    ///
+    /// If the batch's piece bound exceeds `MAX_KEY_CAPACITY`, or the
+    /// renderer has no sort on the GPU.
+    pub fn batch_stages(&mut self, fills: &[FillSegments<'_>]) -> BatchStages {
+        let device = &*self.kernels.device;
+        let batch = batch_tables(fills);
+        assert!(
+            batch.pieces_bound <= u64::from(MAX_KEY_CAPACITY),
+            "a batch of {} pieces' bound",
+            batch.pieces_bound
+        );
+        let bound = batch.pieces_bound as usize;
+        let item_count = batch.items.len();
+        let fill_count = batch.fills.len() as u32;
+        let k = batch.key;
+        let lo = k.lo();
+        let row_shift = lo + k.column_bits;
+        let fill_shift = row_shift + k.row_bits;
+        let params = [
+            fill_count,
+            batch.row_words,
+            lo,
+            fill_shift,
+            k.fill_bits,
+            row_shift,
+            k.row_bits,
+            lo,
+            k.column_bits,
+        ];
+        let header_count = batch
+            .fills
+            .iter()
+            .map(|f| f.header as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let longest = bound.max(item_count);
+        let blocks = longest.div_ceil(STAGE_SCAN_BLOCK).max(1);
+        let zeros = |words: usize| upload(device, &vec![0u32; words.max(1)]);
+        BatchStages {
+            item_count,
+            fill_count,
+            row_words: batch.row_words,
+            bound,
+            lo,
+            params,
+            header_count,
+            segments: upload(device, &batch.segments),
+            fill_of: upload(device, &batch.fill_of),
+            items: upload(device, &batch.items),
+            fills: upload(device, &batch.fills),
+            rc: zeros(RC_WORDS),
+            counts: zeros(item_count),
+            positions: zeros(longest),
+            sums: zeros(blocks),
+            flags: zeros(bound),
+            run_start: zeros(bound),
+            run_sums: zeros(2 * bound),
+            entry_fill: zeros(bound),
+            entry_row: zeros(bound),
+            fill_scratch: zeros(3 * fill_count as usize),
+            keys_a: zeros(2 * bound),
+            keys_b: zeros(2 * bound),
+            entries: upload(device, &vec![Entry::default(); bound.max(1)]),
+            rows: zeros(batch.row_words as usize),
+            headers: upload(device, &vec![RasterHeader::default(); header_count.max(1)]),
+            state: upload(device, &[PoolState::default()]),
+            sorted: ResultBuffer::A,
+            keep_pieces: false,
+            pieces: Vec::new(),
+        }
+    }
+
+    /// Runs `s`'s chain on the GPU, the dispatches and arguments of the
+    /// flush's chain, into an empty pool, each stage in a command buffer
+    /// of its own, committed and waited for before the next; returns each
+    /// stage's GPU time. [`Self::batch_stages_output`] then reads what it
+    /// wrote.
+    ///
+    /// # Panics
+    ///
+    /// If a command buffer does not complete, or the sorter refuses its
+    /// arguments.
+    pub fn time_batch_stages(&mut self, s: &mut BatchStages) -> BatchStageTimes {
+        let mut rc = [0u32; RC_WORDS];
+        rc[RC_ITEMS as usize] = s.item_count as u32;
+        write_at(&s.rc, 0, &rc);
+        write_at(&s.state, 0, &[PoolState::default()]);
+        let k = &self.kernels;
+        let p = &k.raster;
+        let params = bytes_of(&s.params);
+        let rc = || Arg::Buf(&s.rc);
+        let one = |encode: &dyn Fn(&ComputeEncoder)| {
+            let cb = k.command_buffer();
+            let encoder = compute_encoder(&cb);
+            encode(&encoder);
+            encoder.endEncoding();
+            timed(&cb)
+        };
+        let scan = |encoder: &ComputeEncoder, values: &Buffer, words: [u32; 2], bound: usize| {
+            let blocks = bound.div_ceil(STAGE_SCAN_BLOCK).max(1);
+            let sp = bytes_of(&words);
+            run(
+                encoder,
+                &p.scan_reduce,
+                &[Arg::Buf(values), Arg::Bytes(sp), rc(), Arg::Buf(&s.sums)],
+                blocks * STAGE_THREADS,
+            );
+            run(
+                encoder,
+                &p.scan_sums,
+                &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc()],
+                STAGE_THREADS,
+            );
+            run(
+                encoder,
+                &p.scan_blocks,
+                &[
+                    Arg::Buf(values),
+                    Arg::Bytes(sp),
+                    rc(),
+                    Arg::Buf(&s.sums),
+                    Arg::Buf(&s.positions),
+                ],
+                blocks * STAGE_THREADS,
+            );
+        };
+        let mut t = BatchStageTimes {
+            init: one(&|e| {
+                run(
+                    e,
+                    &p.batch_init,
+                    &[Arg::Bytes(params), Arg::Buf(&s.fill_scratch)],
+                    s.fill_count as usize,
+                );
+            }),
+            count: one(&|e| {
+                run(
+                    e,
+                    &p.count,
+                    &[
+                        Arg::Buf(&s.segments),
+                        Arg::Buf(&s.items),
+                        rc(),
+                        Arg::Buf(&s.counts),
+                    ],
+                    s.item_count,
+                );
+            }),
+            scan: one(&|e| scan(e, &s.counts, [RC_ITEMS, RC_KEYS], s.item_count)),
+            emit: one(&|e| {
+                run(
+                    e,
+                    &p.batch_emit,
+                    &[
+                        Arg::Buf(&s.segments),
+                        Arg::Buf(&s.items),
+                        rc(),
+                        Arg::Buf(&s.positions),
+                        Arg::Buf(&s.fill_of),
+                        Arg::Buf(&s.fills),
+                        Arg::Bytes(params),
+                        Arg::Buf(&s.keys_a),
+                    ],
+                    s.item_count,
+                );
+            }),
+            ..BatchStageTimes::default()
+        };
+        if std::mem::take(&mut s.keep_pieces) {
+            let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+            s.pieces = read_at::<u64>(&s.keys_a, 0, count);
+        }
+        let bound = s.bound;
+        s.sorted = ResultBuffer::A;
+        if s.lo < 64 {
+            let sorter = &self
+                .sort
+                .as_ref()
+                .expect("rasterize on the GPU sorts on the GPU")
+                .sorter;
+            let cb = k.command_buffer();
+            let count = IndirectCount {
+                buffer: &s.rc,
+                offset: 4 * RC_KEYS as usize,
+                max_count: bound,
+            };
+            s.sorted = sorter
+                .sort_indirect(&cb, &s.keys_a, &s.keys_b, count, s.lo)
+                .unwrap_or_else(|e| panic!("internal error: the piece sort was refused: {e}"));
+            t.sort = timed(&cb);
+        }
+        let sorted_keys = match s.sorted {
+            ResultBuffer::A => &s.keys_a,
+            ResultBuffer::B => &s.keys_b,
+        };
+        let raster_params = [0u32; 4];
+        let raster_params = bytes_of(&raster_params);
+        t.reduce = one(&|e| {
+            run(
+                e,
+                &p.batch_heads,
+                &[
+                    Arg::Buf(sorted_keys),
+                    rc(),
+                    Arg::Bytes(params),
+                    Arg::Buf(&s.flags),
+                ],
+                bound,
+            );
+            scan(e, &s.flags, [RC_KEYS, RC_RUNS], bound);
+            run(
+                e,
+                &p.run_starts,
+                &[
+                    Arg::Buf(&s.flags),
+                    Arg::Buf(&s.positions),
+                    rc(),
+                    Arg::Buf(&s.run_start),
+                ],
+                bound,
+            );
+            run(
+                e,
+                &p.run_sums,
+                &[
+                    Arg::Buf(sorted_keys),
+                    Arg::Buf(&s.run_start),
+                    rc(),
+                    Arg::Bytes(raster_params),
+                    Arg::Buf(&s.run_sums),
+                    Arg::Buf(&s.run_sums),
+                    Arg::Buf(&s.flags),
+                ],
+                bound,
+            );
+            scan(e, &s.flags, [RC_RUNS, RC_ENTRIES], bound);
+            run(
+                e,
+                &p.batch_compact,
+                &[
+                    Arg::Buf(sorted_keys),
+                    Arg::Buf(&s.run_start),
+                    Arg::Buf(&s.run_sums),
+                    Arg::Buf(&s.flags),
+                    Arg::Buf(&s.positions),
+                    rc(),
+                    Arg::Bytes(params),
+                    Arg::Buf(&s.fills),
+                    Arg::Buf(&s.state),
+                    Arg::Buf(&s.entries),
+                    Arg::Buf(&s.entry_fill),
+                    Arg::Buf(&s.entry_row),
+                    Arg::Buf(&s.fill_scratch),
+                ],
+                bound,
+            );
+            run(
+                e,
+                &p.batch_prefix,
+                &[
+                    Arg::Buf(&s.entry_fill),
+                    Arg::Buf(&s.entry_row),
+                    rc(),
+                    Arg::Buf(&s.state),
+                    Arg::Buf(&s.entries),
+                    Arg::Buf(&s.fill_scratch),
+                ],
+                bound,
+            );
+            run(
+                e,
+                &p.batch_header,
+                &[
+                    Arg::Buf(&s.fills),
+                    Arg::Bytes(params),
+                    rc(),
+                    Arg::Buf(&s.state),
+                    Arg::Buf(&s.entry_fill),
+                    Arg::Buf(&s.entry_row),
+                    Arg::Buf(&s.fill_scratch),
+                    Arg::Buf(&s.headers),
+                ],
+                s.fill_count as usize,
+            );
+            run(
+                e,
+                &p.batch_row_words,
+                &[
+                    Arg::Buf(&s.fills),
+                    Arg::Bytes(params),
+                    rc(),
+                    Arg::Buf(&s.state),
+                    Arg::Buf(&s.entry_fill),
+                    Arg::Buf(&s.entry_row),
+                    Arg::Buf(&s.rows),
+                ],
+                s.row_words as usize,
+            );
+            run(
+                e,
+                &p.batch_advance,
+                &[rc(), Arg::Bytes(params), Arg::Buf(&s.state)],
+                1,
+            );
+        });
+        t
+    }
+
+    /// What [`Self::time_batch_stages`] of `s` wrote: the pieces after
+    /// emit of the last run after [`BatchStages::keep_pieces`], the pieces
+    /// after the last run's sort, and its pool (entries to
+    /// `state.entry_end`, row words to `state.row_end`, the batch's
+    /// headers), as [`Self::run_batch`] returns them for the same fills
+    /// into an empty pool.
+    pub fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
+        let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+        let pieces = s.pieces.clone();
+        let sorted_keys = match s.sorted {
+            ResultBuffer::A => &s.keys_a,
+            ResultBuffer::B => &s.keys_b,
+        };
+        let sorted = read_at::<u64>(sorted_keys, 0, count);
+        let state = read_at::<PoolState>(&s.state, 0, 1)[0];
+        let pool = PoolBuffers {
+            entries: read_at(&s.entries, 0, state.entry_end as usize),
+            row_starts: read_at(&s.rows, 0, state.row_end as usize),
+            headers: read_at(&s.headers, 0, s.header_count),
+            state,
+        };
+        (pieces, sorted, pool)
+    }
+
+    /// Flushes the queue, then compacts the pool whatever its holes, as
+    /// [`Self::force_compaction`] does, and returns the compaction's
+    /// command buffer's GPU time in seconds.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::force_compaction`].
+    pub fn time_compaction(&mut self) -> f64 {
+        self.flush();
+        self.sync_pool();
+        let command_buffer = self.kernels.command_buffer();
+        let mut created = 0;
+        self.pool
+            .encode_compact(&self.kernels, &command_buffer, &mut created);
+        timed(&command_buffer)
     }
 }
