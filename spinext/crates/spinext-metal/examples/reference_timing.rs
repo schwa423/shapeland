@@ -35,11 +35,25 @@
 //!
 //! Frames (the `frame` column):
 //!
-//! - `full`: a full redraw. `metal`: every raster of the previous run is
-//!   released (not timed), then every fill is rasterized with one
-//!   `rasterize_all`, the frame is built and rendered over the whole
-//!   surface. The references: the scene recorded and rendered. A
-//!   reference retains nothing, so its retained frame is this one.
+//! - `full`: a full redraw from fills already prepared (paths retained,
+//!   rasters not). `metal`: every raster of the previous run is released
+//!   (not timed), then every fill, prepared once before the timing, is
+//!   rasterized with one `rasterize_all`, the frame is built and rendered
+//!   over the whole surface with `render()` (the copy back included). The
+//!   references: the scene recorded (its paths flattened) and rendered.
+//!   A reference retains nothing, so its retained frame is this one, and
+//!   its `full` frame is also its frame in which every fill is new.
+//! - `full-new`: a full redraw in which every fill is new (design/007's
+//!   "Full redraw"), `metal` and `metal_in_place` only: every raster of
+//!   the previous run is released (not timed), then in the timed region
+//!   every fill is prepared (`spinext_core::prepare`, flattening its
+//!   curves into segments), rasterized with one `rasterize_all`, the
+//!   frame built with `to_frame` and rendered over the whole surface to
+//!   GPU completion: `metal` by `render()` with the copy back into the
+//!   caller's `Target`, `metal_in_place` by `render_in_place` and its
+//!   wait, with no copy. The references' like-for-like frame is their
+//!   `full`, whose timed region holds the recording (flattening every
+//!   path) and the render to GPU completion, with no read-back.
 //! - `retained-whole`: `metal` only, a render with whole-surface damage
 //!   of rasters that exist.
 //! - `window`: the 640 × 400 damage of `spinext-simd`'s timing. `metal`:
@@ -69,6 +83,8 @@
 //! 1 and 16 `render_to_texture` calls back to back then one wait, (T16 -
 //! T1) / 15, GPU-bound because its CPU part per call is below its GPU
 //! part. Each figure has a fixed cost per command buffer in it.
+//! `cpu_prepare`, `full-new` only: the calling thread's CPU time of the
+//! frame's `prepare` calls alone (part of its `cpu`).
 //!
 //! Blocks and their order: a block is one (renderer, frame, cadence)
 //! of a configuration. Its timed runs follow an untimed warm-up of the
@@ -85,7 +101,7 @@
 //! warm-up, so a remaining dependence on order shows in the data.
 //!
 //! Checks before anything is timed: `metal`'s bytes equal `cpu`'s for each
-//! frame; each reference's frame, read back, is compared with `cpu`'s by
+//! frame (`metal_in_place`'s `full-new` read from its target buffer); each reference's frame, read back, is compared with `cpu`'s by
 //! the measure `spinext-simd/examples/timing.rs` uses for `vello_cpu`
 //! (mean absolute difference per channel, largest, share of pixels with a
 //! channel more than 16 apart) and must be within [`MAX_MEAN_DIFFERENCE`]
@@ -121,7 +137,7 @@ mod imp {
         Rect, Renderer, SurfaceSize, Target, TileSize,
     };
     use spinext_cpu::CpuRenderer;
-    use spinext_metal::renderer::MetalRenderer;
+    use spinext_metal::renderer::{InPlace, MetalRenderer};
     use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
     use spinext_testkit::scene::{FillId, SceneDesc, clip_fill, fill_bounds};
     use vello_common::kurbo::{self, Affine, BezPath};
@@ -200,9 +216,14 @@ mod imp {
         ),
         (
             "frame",
-            "full: full redraw (metal: all fills rasterized, then a whole-surface render; references: \
-             recorded and rendered; a reference retains nothing, so this is also its retained frame); \
-             retained-whole: metal, render only, whole-surface damage; window: 640 x 400 damage (metal \
+            "full: full redraw from fills already prepared (paths retained, rasters not) (metal: all \
+             fills, prepared once before timing, rasterized, then a whole-surface render; references: \
+             recorded, flattening every path, and rendered; a reference retains nothing, so this is also \
+             its retained frame and its frame in which every fill is new); full-new: metal and \
+             metal_in_place, full redraw in which every fill is new: every fill prepared (flattened), \
+             rasterized with one rasterize_all, to_frame, a whole-surface render to GPU completion \
+             (metal with the copy back, metal_in_place without); the references' like-for-like frame is \
+             their full; retained-whole: metal, render only, whole-surface damage; window: 640 x 400 damage (metal \
              retained; vello_hybrid: region render of the whole scene); window-culled: vello_hybrid region \
              render with the scene culled to the region by the caller",
         ),
@@ -214,7 +235,8 @@ mod imp {
             "measure",
             "wall: call start to GPU completion; cpu: calling thread's CPU time; gpu: metal, its render \
              command buffers' GPUEndTime - GPUStartTime; references, (T16 - T1) / 15 of batched renders; \
-             gpu_render: metal full redraw, the render command buffer only, rasterize not included",
+             gpu_render: metal full and full-new, the render command buffer only, rasterize not \
+             included; cpu_prepare: full-new, the calling thread's CPU time of the prepare calls alone",
         ),
         ("instances", "instances in the frame"),
         ("runs", "timed runs, both halves together"),
@@ -768,6 +790,11 @@ mod imp {
         r: MetalRenderer,
         ids: Vec<FillId>,
         list: Vec<PreparedFill>,
+        /// The scene's fills in `ids`' order, for `full-new`.
+        fills: Vec<std::sync::Arc<Fill>>,
+        /// The last `full-new` frame's prepared fills, kept so that they
+        /// are dropped outside the timed region.
+        fresh: Vec<PreparedFill>,
         rasters: BTreeMap<FillId, RasterId>,
         target: Target,
         /// The retained frames' scenes: whole-surface and window damage.
@@ -826,6 +853,44 @@ mod imp {
             m
         }
 
+        /// A full redraw in which every fill is new: every fill prepared,
+        /// rasterized with one `rasterize_all`, the frame built and
+        /// rendered over the whole surface, by `render()` into
+        /// `self.target` or, with `in_place`, by `render_in_place` and its
+        /// wait. Its measures, and the in-place render (dropped by the
+        /// caller after the timed region).
+        fn full_new(&mut self, whole: &SceneDesc, in_place: bool) -> (Measures, Option<InPlace>) {
+            let clock = Clock::start();
+            let list: Vec<PreparedFill> = self
+                .fills
+                .iter()
+                .map(|f| spinext_core::prepare(f).expect("prepares"))
+                .collect();
+            let cpu_prepare = thread_cpu_us() - clock.cpu;
+            self.rasters = rasterize(&mut self.r, &self.ids, &list);
+            let frame = whole.to_frame(&self.rasters).expect("a frame");
+            let done = if in_place {
+                let done = self
+                    .r
+                    .render_in_place(&frame, TILE, &frame.damage)
+                    .expect("renders in place");
+                done.wait();
+                Some(done)
+            } else {
+                self.r
+                    .render(&frame, TILE, &mut self.target)
+                    .expect("renders");
+                None
+            };
+            let mut m = clock.stop();
+            m.push(("cpu_prepare", cpu_prepare));
+            if let Some(g) = probe_gpu_us(&mut self.r) {
+                m.push(("gpu_render", g));
+            }
+            self.fresh = list;
+            (m, done)
+        }
+
         /// A retained render of `frame` into `self.target`.
         fn retained(&mut self, frame: &Frame) -> Measures {
             let clock = Clock::start();
@@ -862,6 +927,8 @@ mod imp {
             r: MetalRenderer::new().expect("a Metal device"),
             ids: fills.iter().map(|(id, _)| *id).collect(),
             list: fills.into_iter().map(|(_, f)| f).collect(),
+            fills: desc.fills.values().cloned().collect(),
+            fresh: Vec::new(),
             rasters: BTreeMap::new(),
             target: Target::new(size),
             descs: [whole_desc.clone(), window_desc.clone()],
@@ -889,6 +956,18 @@ mod imp {
                 "metal_in_place: MetalRenderer has no render_in_place (with a wait) at this commit; not timed",
             );
         }
+        // The full-new checks: with the copy back, then in place.
+        m.release_all();
+        m.target = Target::new(size);
+        m.full_new(&whole_desc, false);
+        check_equal("metal", config, "full-new", m.target.as_bytes(), &cpu_whole);
+        if has_in_place {
+            m.release_all();
+            let (_, done) = m.full_new(&whole_desc, true);
+            let pixels = done.expect("an in-place render").pixels();
+            check_equal("metal_in_place", config, "full-new", &pixels, &cpu_whole);
+        }
+        m.r.take_pass_times();
         eprintln!("{config}: checked; timing");
 
         let out = Out {
@@ -908,6 +987,22 @@ mod imp {
                     },
                 ),
             );
+        }
+        for (renderer, in_place) in [("metal", false), ("metal_in_place", true)] {
+            if in_place && !has_in_place {
+                continue;
+            }
+            for cadence in Cadence::ALL {
+                blocks.push(
+                    Block::new(renderer, "full-new", cadence, move |m: &mut Metal| {
+                        m.full_new(wd, in_place).0
+                    })
+                    .with_setup(move |m: &mut Metal| {
+                        m.release_all();
+                        m.target = Target::new(size);
+                    }),
+                );
+            }
         }
         for (i, name) in ["retained-whole", "window"].into_iter().enumerate() {
             for cadence in Cadence::ALL {
@@ -1803,7 +1898,7 @@ mod imp {
         fs::create_dir_all(&a.out).expect("the output directory");
         let mut header = vec![
             "spinext-metal reference timing (spinext/crates/spinext-metal/examples/reference_timing.rs), \
-             design/007 step p1"
+             design/007 steps p1 and p11"
                 .to_owned(),
         ];
         if cfg!(debug_assertions) {
