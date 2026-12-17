@@ -1,0 +1,169 @@
+# per-stage GPU time of metal (spinext/crates/spinext-metal/examples/stage_timing.rs), for spinext/reports/s4-metal-performance.md, "Per-stage GPU time"
+# commit: e0f0867e2033039ff28b043809f0ba1628a352f0
+# date: 2026-12-17T14:59:12Z
+# machine: Apple M1 Max, macOS 26.6.2
+# command: stage_timing reports/data/s4f-reference
+# runs: 31 timed back to back after a warm-up (at least 30 runs and 0.5 s, until the median of the last 8 is within 3% of the 8 before, at most 2 s); median, minimum, maximum in microseconds; 1280 x 800, tile size T16; measuring thread QOS_CLASS_USER_INTERACTIVE
+# load average at start (1, 5, 15 min): { 1.18 1.49 1.97 }
+# load average at end (1, 5, 15 min): { 1.28 1.50 1.97 }
+# flush glyph: 385 fills, 11693 segments, 12009 items, 41609 pieces, 26887 entries; staged output equals run_batch's
+# flush glyph-rounded: 386 fills, 11733 segments, 12183 items, 42837 pieces, 28083 entries; staged output equals run_batch's
+# flush worst3: 3 fills, 6 segments, 840 items, 8002 pieces, 0 entries; staged output equals run_batch's
+# render glyph: retained whole-surface frame: 18278 candidates, passes [4]; keys marked solid 4786, keys skipped 7491
+# composite glyph: the staged model's retained whole-surface frame: 4000 tiles, 9480 keys after the opaque skip (16971 placed); by class: no key: 290 tiles, 0 keys; solid key only: 1010 tiles, 1010 keys; 1 to 4 keys: 2346 tiles, 6399 keys; more than 4 keys: 354 tiles, 2071 keys
+# render glyph-rounded: retained whole-surface frame: 22348 candidates, passes [4]; keys marked solid 4780, keys skipped 7699
+# composite glyph-rounded: the staged model's retained whole-surface frame: 4000 tiles, 13340 keys after the opaque skip (21039 placed); by class: no key: 290 tiles, 0 keys; solid key only: 0 tiles, 0 keys; 1 to 4 keys: 2613 tiles, 7017 keys; more than 4 keys: 1097 tiles, 6323 keys
+# paced render render_wall, every run in order: 2993,2439,3451,3280,3790,4080,3652,3237,3623,3572,4108,4074,4227,4077,4144,3875,4183,3849,4059,3951,3918,2906,3167,3508,3621,3636,3947,3499,3093,3257,3372
+# paced render render_cpu, every run in order: 646,634,927,740,852,1071,933,1120,1094,1000,1058,1074,1177,1065,1097,969,1104,963,1050,985,1079,980,956,1049,1039,904,1040,940,932,1035,1069
+# paced render render_minflt, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced render render_vcsw, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced render render_ivcsw, every run in order: 4,4,4,4,5,4,4,6,4,5,5,4,4,4,4,4,4,5,4,4,4,4,4,4,4,4,4,4,6,4,5
+# paced in_place in_place_wait_wall, every run in order: 3402,2869,3201,3249,3513,3233,2676,2997,3444,3729,3683,3614,3505,3865,3158,2203,2380,2667,2814,3374,3494,2823,2723,3049,2997,3606,2854,2671,3112,3043,3384
+# paced in_place in_place_wait_cpu, every run in order: 656,595,679,678,559,564,710,578,660,616,688,644,623,795,301,227,222,229,222,578,613,708,573,567,554,647,654,740,558,576,561
+# paced in_place in_place_wait_minflt, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced in_place in_place_wait_vcsw, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced in_place in_place_wait_ivcsw, every run in order: 4,4,4,4,4,5,4,6,4,5,4,4,8,4,4,4,4,4,4,4,5,4,4,4,7,5,5,5,5,5,4
+# paced in_place pixels_wall, every run in order: 416,414,415,415,418,450,416,414,415,422,415,416,268,532,180,164,153,173,198,358,415,415,414,414,314,416,415,421,305,414,416
+# paced in_place pixels_cpu, every run in order: 417,415,416,416,419,451,418,415,416,423,416,417,268,446,183,165,154,173,198,358,416,416,415,415,315,418,416,422,305,415,417
+# paced in_place pixels_minflt, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced in_place pixels_vcsw, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced in_place pixels_ivcsw, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced copy tile_copy_wall, every run in order: 7189,6832,756,6622,7398,668,713,748,840,4357,846,6656,7183,7161,793,756,5424,6834,7189,7565,670,672,778,6147,739,6357,6726,4438,7088,7339,660
+# paced copy tile_copy_cpu, every run in order: 7194,6835,757,6624,7213,669,714,748,841,4331,847,6661,7189,7125,794,757,5427,6767,7196,7188,671,672,779,5572,740,6257,6585,4414,7048,7134,661
+# paced copy tile_copy_minflt, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced copy tile_copy_vcsw, every run in order: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+# paced copy tile_copy_ivcsw, every run in order: 0,0,0,0,2,0,0,0,0,1,0,0,0,2,0,0,0,3,1,3,0,0,0,2,0,3,1,1,1,2,0
+part	subject	measure	conditions	median_us	min_us	max_us
+flush	glyph	init	b2b warm; each stage its own command buffer	4.875	4.500	8.000
+flush	glyph	count	b2b warm; each stage its own command buffer	24.000	23.708	24.375
+flush	glyph	scan	b2b warm; each stage its own command buffer	18.167	17.875	22.125
+flush	glyph	emit	b2b warm; each stage its own command buffer	74.708	73.125	77.000
+flush	glyph	sort	b2b warm; each stage its own command buffer	259.208	244.000	260.958
+flush	glyph	reduce	b2b warm; each stage its own command buffer	152.750	139.625	154.125
+flush	glyph	sum	b2b warm; each stage its own command buffer	532.208	507.500	538.958
+flush	glyph-rounded	init	b2b warm; each stage its own command buffer	4.542	4.167	5.125
+flush	glyph-rounded	count	b2b warm; each stage its own command buffer	23.250	22.875	26.875
+flush	glyph-rounded	scan	b2b warm; each stage its own command buffer	17.000	16.375	20.625
+flush	glyph-rounded	emit	b2b warm; each stage its own command buffer	73.958	71.500	75.458
+flush	glyph-rounded	sort	b2b warm; each stage its own command buffer	259.125	241.292	270.250
+flush	glyph-rounded	reduce	b2b warm; each stage its own command buffer	146.125	134.875	149.375
+flush	glyph-rounded	sum	b2b warm; each stage its own command buffer	523.624	498.167	536.001
+flush	worst3	init	b2b warm; each stage its own command buffer	3.708	3.625	3.875
+flush	worst3	count	b2b warm; each stage its own command buffer	21.167	20.750	22.000
+flush	worst3	scan	b2b warm; each stage its own command buffer	17.750	17.375	18.250
+flush	worst3	emit	b2b warm; each stage its own command buffer	58.250	57.500	59.000
+flush	worst3	sort	b2b warm; each stage its own command buffer	151.625	150.875	152.167
+flush	worst3	reduce	b2b warm; each stage its own command buffer	53.625	53.000	54.375
+flush	worst3	sum	b2b warm; each stage its own command buffer	306.000	305.000	308.124
+flush	glyph	compaction	b2b warm; after all rasters released; its own command buffer	5.292	5.125	8.958
+render	glyph	gpu_cb	full redraw; b2b warm; sampled	1429.583	1411.125	1454.959
+render	glyph	place	full redraw; b2b warm; sampled	649.916	634.917	660.167
+render	glyph	sort	full redraw; b2b warm; sampled	268.875	258.459	281.708
+render	glyph	segment	full redraw; b2b warm; sampled	40.708	27.541	48.334
+render	glyph	composite	full redraw; b2b warm; sampled	443.167	432.500	455.000
+render	glyph	span	full redraw; b2b warm; sampled	1423.500	1404.125	1448.875
+render	glyph	cb_outside_span	full redraw; b2b warm; sampled	5.416	4.250	7.416
+render	glyph	tick_ratio	full redraw; b2b warm; sampled	0.996	0.995	0.997
+render	glyph	gpu_cb_plain	full redraw; b2b warm; no markers	1280.459	1230.083	1299.500
+render	glyph	gpu_cb	retained whole surface; b2b warm; sampled	888.625	876.625	910.125
+render	glyph	place	retained whole surface; b2b warm; sampled	152.542	147.917	163.000
+render	glyph	sort	retained whole surface; b2b warm; sampled	264.750	248.834	271.625
+render	glyph	segment	retained whole surface; b2b warm; sampled	36.750	27.833	43.583
+render	glyph	composite	retained whole surface; b2b warm; sampled	419.459	413.250	428.875
+render	glyph	span	retained whole surface; b2b warm; sampled	888.625	876.666	910.125
+render	glyph	cb_outside_span	retained whole surface; b2b warm; sampled	0.000	-0.042	0.041
+render	glyph	tick_ratio	retained whole surface; b2b warm; sampled	1.000	1.000	1.000
+render	glyph	gpu_cb_plain	retained whole surface; b2b warm; no markers	735.959	713.875	746.250
+composite	glyph: one tile	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	265.750	248.750	365.458
+composite	glyph: one tile	place	retained; damage the class's tiles alone; b2b warm; sampled	100.000	94.875	126.875
+composite	glyph: one tile	sort	retained; damage the class's tiles alone; b2b warm; sampled	95.542	80.917	130.459
+composite	glyph: one tile	segment	retained; damage the class's tiles alone; b2b warm; sampled	20.208	17.875	32.000
+composite	glyph: one tile	composite	retained; damage the class's tiles alone; b2b warm; sampled	35.875	30.917	58.667
+composite	glyph: two corner tiles, box the whole surface	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	830.542	734.417	1304.125
+composite	glyph: two corner tiles, box the whole surface	place	retained; damage the class's tiles alone; b2b warm; sampled	245.709	173.875	744.583
+composite	glyph: two corner tiles, box the whole surface	sort	retained; damage the class's tiles alone; b2b warm; sampled	431.833	367.625	452.458
+composite	glyph: two corner tiles, box the whole surface	segment	retained; damage the class's tiles alone; b2b warm; sampled	45.833	34.125	52.750
+composite	glyph: two corner tiles, box the whole surface	composite	retained; damage the class's tiles alone; b2b warm; sampled	105.084	87.083	115.417
+composite	glyph: no key (290 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	325.708	306.375	350.125
+composite	glyph: no key (290 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	72.125	66.750	76.167
+composite	glyph: no key (290 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	112.875	101.958	128.375
+composite	glyph: no key (290 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	21.625	17.417	25.000
+composite	glyph: no key (290 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	100.042	86.875	108.167
+composite	glyph: solid key only (1010 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	557.125	506.000	594.750
+composite	glyph: solid key only (1010 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	112.625	104.625	120.416
+composite	glyph: solid key only (1010 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	224.916	206.958	267.583
+composite	glyph: solid key only (1010 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	33.209	23.208	40.417
+composite	glyph: solid key only (1010 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	164.583	152.625	168.792
+composite	glyph: 1 to 4 keys (2346 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	731.333	695.542	745.667
+composite	glyph: 1 to 4 keys (2346 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	136.584	130.209	141.250
+composite	glyph: 1 to 4 keys (2346 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	251.292	233.875	258.459
+composite	glyph: 1 to 4 keys (2346 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	35.708	24.375	41.084
+composite	glyph: 1 to 4 keys (2346 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	287.917	280.791	299.292
+composite	glyph: more than 4 keys (354 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	481.833	469.500	502.750
+composite	glyph: more than 4 keys (354 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	109.375	103.458	116.166
+composite	glyph: more than 4 keys (354 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	186.875	182.584	203.208
+composite	glyph: more than 4 keys (354 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	37.708	27.959	42.916
+composite	glyph: more than 4 keys (354 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	126.292	121.084	133.708
+render	glyph-rounded	gpu_cb	full redraw; b2b warm; sampled	1470.125	1441.750	1519.250
+render	glyph-rounded	place	full redraw; b2b warm; sampled	677.375	668.000	692.166
+render	glyph-rounded	sort	full redraw; b2b warm; sampled	271.334	253.667	283.666
+render	glyph-rounded	segment	full redraw; b2b warm; sampled	42.167	29.958	46.292
+render	glyph-rounded	composite	full redraw; b2b warm; sampled	454.667	442.334	483.792
+render	glyph-rounded	span	full redraw; b2b warm; sampled	1464.458	1434.750	1514.500
+render	glyph-rounded	cb_outside_span	full redraw; b2b warm; sampled	5.416	4.459	10.459
+render	glyph-rounded	tick_ratio	full redraw; b2b warm; sampled	0.996	0.993	0.997
+render	glyph-rounded	gpu_cb_plain	full redraw; b2b warm; no markers	1319.333	1254.125	1336.083
+render	glyph-rounded	gpu_cb	retained whole surface; b2b warm; sampled	937.875	919.125	952.958
+render	glyph-rounded	place	retained whole surface; b2b warm; sampled	191.042	173.000	198.333
+render	glyph-rounded	sort	retained whole surface; b2b warm; sampled	270.791	258.750	279.125
+render	glyph-rounded	segment	retained whole surface; b2b warm; sampled	39.125	30.500	44.458
+render	glyph-rounded	composite	retained whole surface; b2b warm; sampled	418.916	414.792	427.417
+render	glyph-rounded	span	retained whole surface; b2b warm; sampled	937.875	919.084	952.917
+render	glyph-rounded	cb_outside_span	retained whole surface; b2b warm; sampled	0.000	-0.041	0.042
+render	glyph-rounded	tick_ratio	retained whole surface; b2b warm; sampled	1.000	1.000	1.000
+render	glyph-rounded	gpu_cb_plain	retained whole surface; b2b warm; no markers	788.333	772.542	799.042
+composite	glyph-rounded: one tile	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	332.375	321.959	348.083
+composite	glyph-rounded: one tile	place	retained; damage the class's tiles alone; b2b warm; sampled	120.041	113.791	127.792
+composite	glyph-rounded: one tile	sort	retained; damage the class's tiles alone; b2b warm; sampled	117.209	111.458	123.542
+composite	glyph-rounded: one tile	segment	retained; damage the class's tiles alone; b2b warm; sampled	28.500	21.833	34.791
+composite	glyph-rounded: one tile	composite	retained; damage the class's tiles alone; b2b warm; sampled	45.625	39.375	52.708
+composite	glyph-rounded: two corner tiles, box the whole surface	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	517.917	394.958	613.458
+composite	glyph-rounded: two corner tiles, box the whole surface	place	retained; damage the class's tiles alone; b2b warm; sampled	111.541	82.917	185.584
+composite	glyph-rounded: two corner tiles, box the whole surface	sort	retained; damage the class's tiles alone; b2b warm; sampled	269.833	208.166	375.667
+composite	glyph-rounded: two corner tiles, box the whole surface	segment	retained; damage the class's tiles alone; b2b warm; sampled	33.417	27.500	40.750
+composite	glyph-rounded: two corner tiles, box the whole surface	composite	retained; damage the class's tiles alone; b2b warm; sampled	70.875	48.625	81.375
+composite	glyph-rounded: no key (290 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	378.500	342.875	497.250
+composite	glyph-rounded: no key (290 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	72.583	65.625	79.292
+composite	glyph-rounded: no key (290 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	156.708	133.583	275.334
+composite	glyph-rounded: no key (290 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	26.291	19.959	32.167
+composite	glyph-rounded: no key (290 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	100.916	91.416	103.834
+composite	glyph-rounded: 1 to 4 keys (2613 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	758.333	736.083	783.791
+composite	glyph-rounded: 1 to 4 keys (2613 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	147.583	143.417	172.459
+composite	glyph-rounded: 1 to 4 keys (2613 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	249.833	237.375	257.958
+composite	glyph-rounded: 1 to 4 keys (2613 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	33.375	26.916	40.292
+composite	glyph-rounded: 1 to 4 keys (2613 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	309.084	303.041	315.792
+composite	glyph-rounded: more than 4 keys (1097 tiles)	gpu_cb	retained; damage the class's tiles alone; b2b warm; sampled	632.875	617.500	650.125
+composite	glyph-rounded: more than 4 keys (1097 tiles)	place	retained; damage the class's tiles alone; b2b warm; sampled	132.959	127.625	141.083
+composite	glyph-rounded: more than 4 keys (1097 tiles)	sort	retained; damage the class's tiles alone; b2b warm; sampled	246.458	234.000	252.500
+composite	glyph-rounded: more than 4 keys (1097 tiles)	segment	retained; damage the class's tiles alone; b2b warm; sampled	38.291	26.833	43.250
+composite	glyph-rounded: more than 4 keys (1097 tiles)	composite	retained; damage the class's tiles alone; b2b warm; sampled	197.417	193.084	204.916
+paced	glyph retained whole surface	render_wall	16.7ms; 30 paced frames first	3636.167	2439.375	4226.583
+paced	glyph retained whole surface	render_cpu	16.7ms; 30 paced frames first	1034.750	634.084	1177.458
+paced	glyph retained whole surface	render_minflt	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	render_vcsw	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	render_ivcsw	16.7ms; 30 paced frames first	4.000	4.000	6.000
+paced	glyph retained whole surface	in_place_wait_wall	16.7ms; 30 paced frames first	3158.375	2203.167	3865.208
+paced	glyph retained whole surface	in_place_wait_cpu	16.7ms; 30 paced frames first	594.666	221.541	794.750
+paced	glyph retained whole surface	in_place_wait_minflt	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	in_place_wait_vcsw	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	in_place_wait_ivcsw	16.7ms; 30 paced frames first	4.000	4.000	8.000
+paced	glyph retained whole surface	pixels_wall	16.7ms; 30 paced frames first	414.750	153.375	531.750
+paced	glyph retained whole surface	pixels_cpu	16.7ms; 30 paced frames first	415.833	153.833	451.375
+paced	glyph retained whole surface	pixels_minflt	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	pixels_vcsw	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	pixels_ivcsw	16.7ms; 30 paced frames first	0.000	0.000	1.000
+paced	glyph retained whole surface	tile_copy_wall	16.7ms; 30 paced frames first	5424.125	660.416	7565.000
+paced	glyph retained whole surface	tile_copy_cpu	16.7ms; 30 paced frames first	5427.375	661.042	7213.459
+paced	glyph retained whole surface	tile_copy_minflt	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	tile_copy_vcsw	16.7ms; 30 paced frames first	0.000	0.000	0.000
+paced	glyph retained whole surface	tile_copy_ivcsw	16.7ms; 30 paced frames first	0.000	0.000	3.000

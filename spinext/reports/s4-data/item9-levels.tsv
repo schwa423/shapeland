@@ -1,15 +1,15 @@
 # item 9: the composite kernel's timing-only level types against the exact mode, from one untimed render of each on the configuration's frame; their composite times are item1-render.tsv's metal_sampled_int16 and metal_sampled_float16 rows
 # spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9
-# commit: a290a11fe0cc970a264843aaf3a54fa210896e8e
-# date: 2026-12-17T07:47:38Z
+# commit: e0f0867e2033039ff28b043809f0ba1628a352f0
+# date: 2026-12-17T14:59:13Z
 # machine: Apple M1 Max, 64 GiB, GPU Apple M1 Max, macOS 26.6.2 (25G83)
 # command: metal-timing reports/s4-data
 # runs: median, minimum and maximum of 31 timed runs after 3 untimed, kinds interleaved run by run
 # each configuration in a child process, MTL_* variables removed (validation off), 90 s pause before the first and 2 s before each
 # configurations: 84 of 84
-# load average at start (1, 5, 15 min): { 1.37 1.77 1.96 }
-# load average at end (1, 5, 15 min): { 1.18 1.39 1.71 }
-# duration: 248 s after the first pause
+# load average at start (1, 5, 15 min): { 1.28 1.50 1.97 }
+# load average at end (1, 5, 15 min): { 1.48 1.46 1.79 }
+# duration: 246 s after the first pause
 # recordings: text from Noto Sans
 # column config: the configuration's name
 # column scene: multi-app scene or recording step

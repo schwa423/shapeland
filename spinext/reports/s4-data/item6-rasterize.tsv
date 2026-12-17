@@ -1,15 +1,15 @@
 # item 6: rasterizing every fill of a scene on a renderer holding no rasters (each run's rasters released after it, untimed); wall time
 # spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9
-# commit: a290a11fe0cc970a264843aaf3a54fa210896e8e
-# date: 2026-12-17T07:47:38Z
+# commit: e0f0867e2033039ff28b043809f0ba1628a352f0
+# date: 2026-12-17T14:59:13Z
 # machine: Apple M1 Max, 64 GiB, GPU Apple M1 Max, macOS 26.6.2 (25G83)
 # command: metal-timing reports/s4-data
 # runs: median, minimum and maximum of 31 timed runs after 3 untimed, kinds interleaved run by run
 # each configuration in a child process, MTL_* variables removed (validation off), 90 s pause before the first and 2 s before each
 # configurations: 84 of 84
-# load average at start (1, 5, 15 min): { 1.37 1.77 1.96 }
-# load average at end (1, 5, 15 min): { 1.18 1.39 1.71 }
-# duration: 248 s after the first pause
+# load average at start (1, 5, 15 min): { 1.28 1.50 1.97 }
+# load average at end (1, 5, 15 min): { 1.48 1.46 1.79 }
+# duration: 246 s after the first pause
 # recordings: text from Noto Sans
 # column config: the configuration's name
 # column fills: fills rasterized
@@ -22,33 +22,33 @@
 # column min_us: minimum
 # column max_us: maximum
 config	fills	segments	pieces	kind	mode	runs	median_us	min_us	max_us
-rasterize/multiapp-glyph	385	11693	41609	metal	per_fill	31	2135.083	1379.500	2453.875
-rasterize/multiapp-glyph	385	11693	41609	metal	batched	31	1788.375	1036.042	1974.417
-rasterize/multiapp-glyph	385	11693	41609	simd	per_fill	31	1098.041	1078.417	1124.875
-rasterize/multiapp-glyph	385	11693	41609	simd	batched	31	1091.958	1069.792	1119.375
-rasterize/multiapp-glyph	385	11693	41609	cpu	per_fill	31	3527.334	3509.875	3611.708
-rasterize/multiapp-line	122	73709	180876	metal	per_fill	31	3376.125	2952.750	4047.500
-rasterize/multiapp-line	122	73709	180876	metal	batched	31	2722.000	2268.542	3627.541
-rasterize/multiapp-line	122	73709	180876	simd	per_fill	31	2643.333	2632.708	2834.375
-rasterize/multiapp-line	122	73709	180876	simd	batched	31	2680.709	2672.125	2844.916
-rasterize/multiapp-line	122	73709	180876	cpu	per_fill	31	17112.083	17088.625	17296.333
-rasterize/multiapp-paragraph	107	78165	190981	metal	per_fill	31	4193.833	2869.375	4289.958
-rasterize/multiapp-paragraph	107	78165	190981	metal	batched	31	3793.667	2478.959	3895.125
-rasterize/multiapp-paragraph	107	78165	190981	simd	per_fill	31	3381.667	3193.833	3646.500
-rasterize/multiapp-paragraph	107	78165	190981	simd	batched	31	3375.666	3227.542	3700.666
-rasterize/multiapp-paragraph	107	78165	190981	cpu	per_fill	31	18750.125	18692.042	19077.000
-rasterize/multiapp-glyph-rounded	386	11733	42837	metal	per_fill	31	2163.125	1423.834	2251.583
-rasterize/multiapp-glyph-rounded	386	11733	42837	metal	batched	31	1858.042	1051.625	1941.125
-rasterize/multiapp-glyph-rounded	386	11733	42837	simd	per_fill	31	1128.875	1125.250	1150.541
-rasterize/multiapp-glyph-rounded	386	11733	42837	simd	batched	31	1120.125	1114.417	1146.750
-rasterize/multiapp-glyph-rounded	386	11733	42837	cpu	per_fill	31	3639.083	3623.083	3722.500
-rasterize/multiapp-line-rounded	123	73749	182104	metal	per_fill	31	3317.917	2984.542	4051.416
-rasterize/multiapp-line-rounded	123	73749	182104	metal	batched	31	2595.416	2247.417	3655.167
-rasterize/multiapp-line-rounded	123	73749	182104	simd	per_fill	31	2700.542	2690.292	2778.209
-rasterize/multiapp-line-rounded	123	73749	182104	simd	batched	31	2735.333	2727.791	2805.625
-rasterize/multiapp-line-rounded	123	73749	182104	cpu	per_fill	31	17229.125	17200.875	17290.292
-rasterize/multiapp-paragraph-rounded	108	78205	192209	metal	per_fill	31	4209.292	2922.542	4397.708
-rasterize/multiapp-paragraph-rounded	108	78205	192209	metal	batched	31	3279.000	2498.625	3867.292
-rasterize/multiapp-paragraph-rounded	108	78205	192209	simd	per_fill	31	3379.166	3227.167	3675.791
-rasterize/multiapp-paragraph-rounded	108	78205	192209	simd	batched	31	3399.000	3258.584	3598.750
-rasterize/multiapp-paragraph-rounded	108	78205	192209	cpu	per_fill	31	18876.291	18851.792	19294.834
+rasterize/multiapp-glyph	385	11693	41609	metal	per_fill	31	1831.958	1352.750	2153.083
+rasterize/multiapp-glyph	385	11693	41609	metal	batched	31	1437.083	964.666	1818.125
+rasterize/multiapp-glyph	385	11693	41609	simd	per_fill	31	1093.250	1086.167	1120.250
+rasterize/multiapp-glyph	385	11693	41609	simd	batched	31	1085.833	1077.500	1142.625
+rasterize/multiapp-glyph	385	11693	41609	cpu	per_fill	31	3544.666	3521.250	3615.375
+rasterize/multiapp-line	122	73709	180876	metal	per_fill	31	3439.750	2819.875	3928.833
+rasterize/multiapp-line	122	73709	180876	metal	batched	31	2519.083	2169.792	3515.375
+rasterize/multiapp-line	122	73709	180876	simd	per_fill	31	2661.166	2652.500	2713.916
+rasterize/multiapp-line	122	73709	180876	simd	batched	31	2689.916	2682.375	2769.459
+rasterize/multiapp-line	122	73709	180876	cpu	per_fill	31	17221.917	17198.917	17724.875
+rasterize/multiapp-paragraph	107	78165	190981	metal	per_fill	31	4105.375	2747.458	4189.666
+rasterize/multiapp-paragraph	107	78165	190981	metal	batched	31	3668.500	2282.875	3711.750
+rasterize/multiapp-paragraph	107	78165	190981	simd	per_fill	31	3370.917	3111.875	3587.417
+rasterize/multiapp-paragraph	107	78165	190981	simd	batched	31	3348.208	3135.375	3580.792
+rasterize/multiapp-paragraph	107	78165	190981	cpu	per_fill	31	18865.333	18810.334	19270.542
+rasterize/multiapp-glyph-rounded	386	11733	42837	metal	per_fill	31	1953.167	1312.417	2141.500
+rasterize/multiapp-glyph-rounded	386	11733	42837	metal	batched	31	1604.333	942.333	1807.875
+rasterize/multiapp-glyph-rounded	386	11733	42837	simd	per_fill	31	1138.542	1130.666	1203.375
+rasterize/multiapp-glyph-rounded	386	11733	42837	simd	batched	31	1130.250	1119.125	1212.292
+rasterize/multiapp-glyph-rounded	386	11733	42837	cpu	per_fill	31	3647.500	3626.959	3773.958
+rasterize/multiapp-line-rounded	123	73749	182104	metal	per_fill	31	3084.709	2786.000	3849.792
+rasterize/multiapp-line-rounded	123	73749	182104	metal	batched	31	2564.333	2147.250	3503.084
+rasterize/multiapp-line-rounded	123	73749	182104	simd	per_fill	31	2710.083	2698.042	2786.959
+rasterize/multiapp-line-rounded	123	73749	182104	simd	batched	31	2732.000	2720.334	2796.708
+rasterize/multiapp-line-rounded	123	73749	182104	cpu	per_fill	31	17320.708	17294.125	17632.667
+rasterize/multiapp-paragraph-rounded	108	78205	192209	metal	per_fill	31	4083.833	2802.417	4273.833
+rasterize/multiapp-paragraph-rounded	108	78205	192209	metal	batched	31	3277.833	2318.875	3769.666
+rasterize/multiapp-paragraph-rounded	108	78205	192209	simd	per_fill	31	3403.042	3199.083	3620.000
+rasterize/multiapp-paragraph-rounded	108	78205	192209	simd	batched	31	3388.375	3202.875	3616.125
+rasterize/multiapp-paragraph-rounded	108	78205	192209	cpu	per_fill	31	18983.625	18923.667	19394.125
