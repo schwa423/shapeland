@@ -35,6 +35,9 @@ vello_common = { git = "https://github.com/linebender/vello", rev = "9f56470c013
 # Spinext timing baseline (design/003, S3): the CPU renderer from the same
 # Vello revision, without text and PNG support, with its worker threads.
 vello_cpu = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
+# Spinext timing reference (design/007, Q1): the compute Vello of the same
+# revision.
+vello = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
 # Spinext timing baseline (design/003, S3): Fuchsia's Forma CPU renderer,
 # copied with its core, surpass (third_party/fuchsia/README.md).
 forma = { path = "third_party/fuchsia/forma" }
@@ -64,6 +67,11 @@ spinext-core = { path = "spinext/crates/spinext-core", version = "0.0.1" }
 # The reference renderer, a dev-dependency of the implementations compared
 # against it.
 spinext-cpu = { path = "spinext/crates/spinext-cpu" }
+# The multithreaded CPU renderer, a dev-dependency of `metal`'s timing
+# example.
+spinext-simd = { path = "spinext/crates/spinext-simd" }
+# The stable radix sort of 64-bit keys: its CPU model and its Metal sorter.
+spinext-sort = { path = "spinext/crates/spinext-sort" }
 # Test oracles and the conformance suite: a dev-dependency only, never
 # published, so it carries no version.
 spinext-testkit = { path = "spinext/crates/spinext-testkit" }

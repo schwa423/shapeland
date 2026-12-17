@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Capacity from candidates and packed keys on the GPU (design/007, step
-//! p5: "Capacity without a measuring pass", "Keys packed into the bits a
+//! Capacity from candidates and packed keys on the GPU (design/007,
+//! "Capacity without a measuring pass", "Keys packed into the bits a
 //! frame uses", "Rules every stage obeys"), as cases of the GPU harness
 //! (`harness`, described in `gpu.rs`): each in a child process under API
 //! and shader validation, killed at its timeout, run only when
@@ -29,7 +29,6 @@
 //!   its pixels, after its own wait, equal `cpu`'s.
 //! - A steady frame creates no buffer.
 //!
-//! Every case is ignored until step p5 implements the hooks it calls.
 //! Timeouts assume, in debug under shader validation, at most 3 s to
 //! make a renderer and 0.1 s per GPU call, as `gpu_render.rs` does, and
 //! are about 1.5 times that estimate or more.

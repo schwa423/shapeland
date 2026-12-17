@@ -561,7 +561,7 @@ fn anchored_rhu(n: i64, d: i64, bits: u32) -> i64 {
 /// r / d + s·dv·(U′ − U) / d with |dv| ≤ d, so it lies in (−256, 257);
 /// a minor cut's is u′ − U, within 256. Hence |rhu| ≤ 257 < 2^9, and
 /// with d ≤ 2^21 under R7, |2n + d| < 515·2^21 < 2^31 (and
-/// |2n + |dv|| ≤ 513·|dv| for a minor cut). [`anchored_rhu`] checks both.
+/// |2n + |dv|| ≤ 513·|dv| for a minor cut). `anchored_rhu()` checks both.
 ///
 /// # Panics
 ///

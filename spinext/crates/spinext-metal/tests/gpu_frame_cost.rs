@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What a frame costs in GPU objects, and the render that stays on the
-//! GPU (design/007, step p2), as cases of the GPU harness (`harness`,
+//! GPU (design/007), as cases of the GPU harness (`harness`,
 //! described in `gpu.rs`): in a child process under API and shader
 //! validation, killed at its timeout, run only when
 //! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip
@@ -22,7 +22,7 @@
 //! - A full redraw of the Glyph scene (every raster released,
 //!   `rasterize_all`, a whole-surface render) is one command buffer,
 //!   waited for once through `render` and not at all through
-//!   `render_in_place` (design/007, step p7), and its pixels equal
+//!   `render_in_place`, and its pixels equal
 //!   `cpu`'s: as it comes, with the batch cut into several chains, with
 //!   a pool growth, with a compaction; and so is each frame of
 //!   rasterize, render, rasterize more, render again.

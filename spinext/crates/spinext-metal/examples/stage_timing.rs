@@ -1,8 +1,10 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Per-stage GPU time of `metal` (design/007 step p8, design/008 step
-//! e3): a diagnostic program, separate from the renderer's normal path.
+//! Per-stage GPU time of `metal` (design/007's goals and composite's
+//! profile; design/008's goal 3, the Glyph batch's emit), reported in
+//! `spinext/reports/s4-metal-performance.md`, "Per-stage GPU time": a
+//! diagnostic program, separate from the renderer's normal path.
 //!
 //! ```text
 //! cargo run --release -p spinext-metal --example stage_timing -- OUT_DIR [--runs N]
@@ -817,7 +819,7 @@ mod imp {
         let dirty = !command(&["git", "status", "--porcelain", "--untracked-files=no"]).is_empty();
         let header = [
             "per-stage GPU time of metal (spinext/crates/spinext-metal/examples/stage_timing.rs), \
-             design/007 step p8"
+             for spinext/reports/s4-metal-performance.md, \"Per-stage GPU time\""
                 .to_owned(),
             format!(
                 "commit: {}{}",

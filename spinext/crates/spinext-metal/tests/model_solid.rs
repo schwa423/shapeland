@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The model of the opaque skip (design/007, step p6: "The opaque skip
+//! The model of the opaque skip (design/007, "The opaque skip
 //! (R41)"), against the packed stages without it and against `cpu`.
 //!
 //! Every render is checked against a reading of the frame made here,

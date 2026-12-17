@@ -1,8 +1,10 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! What the CPU time of a paced full redraw is (step p10): a diagnostic
-//! program, separate from the renderer's normal path.
+//! What the CPU time of a paced full redraw is (reported in
+//! `spinext/reports/s4-metal-performance.md`, "The paced full redraw's
+//! CPU time"): a diagnostic program, separate from the renderer's normal
+//! path.
 //!
 //! ```text
 //! cargo run --release -p spinext-metal --example paced_cpu -- OUT_DIR [--runs N] [--only SCENE]
@@ -857,7 +859,9 @@ mod imp {
         let dirty = !command(&["git", "status", "--porcelain", "--untracked-files=no"]).is_empty();
         let mut s = String::new();
         let header = [
-            "paced full redraw CPU time by part (spinext/crates/spinext-metal/examples/paced_cpu.rs), step p10".to_owned(),
+            "paced full redraw CPU time by part (spinext/crates/spinext-metal/examples/paced_cpu.rs), \
+             for spinext/reports/s4-metal-performance.md, \"The paced full redraw's CPU time\""
+                .to_owned(),
             format!(
                 "commit: {}{}",
                 command(&["git", "rev-parse", "HEAD"]),

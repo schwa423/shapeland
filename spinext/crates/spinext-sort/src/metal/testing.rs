@@ -15,11 +15,7 @@
 //! and buffers of shared storage. The constants give the layout of the
 //! control buffer the kernels share with the CPU.
 
-// The bound kernels and the timestamps sit beside `src/metal.rs`'s other
-// files.
-#[path = "bounds.rs"]
 pub mod bounds;
-#[path = "timestamps.rs"]
 pub mod timestamps;
 
 use super::{

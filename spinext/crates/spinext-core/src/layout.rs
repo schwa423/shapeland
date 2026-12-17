@@ -9,8 +9,8 @@
 //! [`StructLayout`] that lists its fields in declaration order with the
 //! offsets the Rust compiler gives them, and every packed integer is a
 //! [`PackedLayout`] of shifts and widths. A backend generates its shading
-//! language's declarations from [`STRUCTS`], [`PACKED`] and [`CONSTANTS`]
-//! and checks them against these numbers.
+//! language's declarations from [`STRUCTS`], [`BATCH_STRUCTS`], [`PACKED`]
+//! and [`CONSTANTS`] and checks them against these numbers.
 //!
 //! This module is data only: it holds no rasterizing or compositing code.
 //! All integers are little-endian.
@@ -18,20 +18,31 @@
 //! | Buffer | Element |
 //! |---|---|
 //! | segments | [`Segment`] |
-//! | piece keys A, B | `u64`, [`PIECE_KEY`] |
+//! | piece keys A, B | `u64`, [`PIECE_KEY`] or [`BatchPieceKey`] |
+//! | batch fills | [`BatchFill`] |
+//! | batch items (cell runs) | [`BatchItem`] |
 //! | raster pool: entries | [`Entry`] |
 //! | raster pool: row starts | `u32`, relative to the raster's first entry |
+//! | raster pool: state | [`PoolState`] |
 //! | raster headers | [`RasterHeader`] |
 //! | instance table | [`InstanceRow`] |
 //! | group table | [`GroupRow`] |
 //! | damage bitmask | `u32` words, bit [`damage_bit`] of a tile |
 //! | damaged tiles | `u32`, [`TILE`] |
 //! | place items | [`PlaceItem`] |
-//! | keys A, B | `u64`, [`KEY`] |
+//! | keys A, B | `u64`, [`KEY`] or [`FrameKey`] |
 //! | records | [`RecordHead`] then T of [`RecordRow`] |
 //! | counts | `u32` words, [`COUNT_TOTAL`], [`COUNT_ERROR`], [`COUNT_ROWS`] |
 //! | tile ranges | [`TileRange`] |
 //! | target | `u32` pixels, [`RGBA8`] |
+//!
+//! [`KEY`] and [`PIECE_KEY`] are design/006's fixed-width keys: the
+//! model of design/006's pipeline and the stage hooks that run its stages
+//! alone use them. The renderer, and the model's functions for its
+//! stages, use the packed forms, [`FrameKey`] and [`BatchPieceKey`],
+//! whose field widths are chosen per pass or per batch (design/007). The raster pool holds
+//! each raster as an untiled entry list, so that one stored raster
+//! serves every tile size and every offset (design/006, Q2).
 
 use core::mem::{align_of, offset_of, size_of};
 

@@ -12,7 +12,8 @@
 //!
 //! The comparisons take the renderer as a parameter;
 //! `helpers_pass_on_cpu` runs them with `cpu` itself in the renderer's
-//! place, so that a failure of the ignored tests is the model's.
+//! place, so that a failure of the other tests in this file is the
+//! model's.
 
 mod common;
 

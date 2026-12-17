@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `Renderer::rasterize_all` on `cpu` (design/006, step s4-10): the
+//! `Renderer::rasterize_all` on `cpu` (design/006): the
 //! batched method gives the rasters of one `rasterize` call per fill on a
 //! second `cpu`, frames rendered from either set are equal, and its edge
 //! cases and errors behave as the trait documents.

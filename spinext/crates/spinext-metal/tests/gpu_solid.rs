@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The opaque skip on the GPU (design/007, step p6: "The opaque skip
-//! (R41)"), as cases of the GPU harness (`harness`, described in
+//! The opaque skip on the GPU (design/007, "The opaque skip (R41)"), as
+//! cases of the GPU harness (`harness`, described in
 //! `gpu.rs`): each in a child process under API and shader validation,
 //! killed at its timeout, run only when `SPINEXT_REQUIRE_METAL=1` is set
 //! (D-21) and otherwise printing a skip line and passing.
@@ -26,7 +26,6 @@
 //!   straight after `rasterize_all` makes no wait and, once its token
 //!   completes, has skipped the model's count.
 //!
-//! Every case is ignored until step p6 implements the hooks it calls.
 //! Timeouts assume, in debug under shader validation, at most 3 s to
 //! make a renderer and 0.1 s per GPU call, as `gpu_render.rs` does, plus
 //! the model's run of each frame, and are about 1.5 times that estimate

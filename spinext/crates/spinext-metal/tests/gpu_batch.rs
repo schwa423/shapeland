@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The deferred, batched rasterize on the GPU (design/007, step p4:
+//! The deferred, batched rasterize on the GPU (design/007,
 //! "Rasterize: deferred, batched, written into the pool", "Rules every
 //! stage obeys"), as cases of the GPU harness (`harness`, described in
 //! `gpu.rs`): each in a child process under API and shader validation,

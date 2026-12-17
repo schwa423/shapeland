@@ -24,8 +24,9 @@ use alloc::vec::Vec;
 /// allocation failure, panic; [`Error`] has no variant for them.
 ///
 /// This trait is unrelated to Shapeland's own `Renderer` trait. It has no
-/// per-stage interfaces; those that S4 needs to compare each Metal stage
-/// with `cpu` are yet to be designed.
+/// per-stage interfaces: `metal`'s stage seams are in
+/// `spinext_metal::renderer::testing`, and its staged model in
+/// `spinext_metal::model`.
 pub trait Renderer {
     /// A short name for test reports, such as `"cpu"`.
     fn name(&self) -> &str;

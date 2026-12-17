@@ -4,11 +4,11 @@
 //! [`MetalRenderer`]: Spinext's Metal renderer (design/006, restructured
 //! by design/007), and its test seams in [`testing`].
 //!
-//! Segment and composite run on the GPU ([`crate::kernels`]); the sort
+//! Segment and composite run on the GPU (`kernels`); the sort
 //! does at the [`Stages::Sort`] selection and later ones (`spinext-sort`'s
 //! [`MetalSorter`], through `sort_indirect`), place at [`Stages::Place`]
 //! and [`Stages::All`], and rasterize at [`Stages::All`] (batched and
-//! deferred, [`crate::batch`]), the default. At the shorter selections
+//! deferred, `batch`), the default. At the shorter selections
 //! the stages not selected run on the staged model, whose buffers are
 //! copied into Metal buffers (design/006, "Feeding stages from the model
 //! during bring-up"); its rasters are written into the GPU pool from the
@@ -2237,9 +2237,9 @@ impl Renderer for MetalRenderer {
 
 /// Test seams: which stages run on the GPU, a forced key capacity, a
 /// render that skips frame validation, and each stage run alone on
-/// buffers the caller supplies. Not a stable interface; kept after S4 for
-/// diagnosing a stage (design/006, "Feeding stages from the model during
-/// bring-up").
+/// buffers the caller supplies. Not a stable interface; it serves tests
+/// and diagnosing a stage (design/006, "Feeding stages from the model
+/// during bring-up").
 ///
 /// Every buffer is in the format of `spinext_core::layout`, and every
 /// stage function takes the arguments of the model's function for that
@@ -2286,13 +2286,16 @@ pub mod testing {
     /// Metal buffers the GPU stages read.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Stages {
-        /// Segment and composite (step s4-6).
+        /// Segment and composite on the GPU; place, sort and rasterize
+        /// on the model.
         Composite,
-        /// Sort, segment and composite (step s4-7).
+        /// Sort, segment and composite on the GPU; place and rasterize on
+        /// the model.
         Sort,
-        /// Place, sort, segment and composite (step s4-8).
+        /// Place, sort, segment and composite on the GPU; rasterize on
+        /// the model.
         Place,
-        /// Every stage, rasterize included (step s4-9): the default.
+        /// Every stage on the GPU, rasterize included: the default.
         All,
     }
 

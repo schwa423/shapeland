@@ -10,6 +10,13 @@
 //! [`ModelRenderer`] is a complete renderer under SPEC: its pixels and
 //! raster values must equal `cpu`'s. Its stage outputs are read through
 //! the accessors of [`testing`].
+//!
+//! `ModelRenderer` is the whole-renderer reference in design/006's form:
+//! unpacked keys ([`spinext_core::layout::KEY`] and `PIECE_KEY`), no
+//! opaque skip, and bands chosen from key counts. Its own tests compare
+//! it with `cpu`. `metal`'s per-frame pipeline (design/007) is not
+//! compared with it as a whole; each of its stages is checked against
+//! the functions of [`packed`], [`solid`] and [`batch`].
 
 pub mod band;
 pub mod batch;

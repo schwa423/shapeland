@@ -33,7 +33,7 @@ pub const STREAMS: usize = 256;
 /// The most threads per threadgroup the bound kernels dispatch.
 const THREADGROUP_WIDTH: usize = 256;
 
-const SHADER_SOURCE: &str = include_str!("../bounds.metal");
+const SHADER_SOURCE: &str = include_str!("../../bounds.metal");
 
 /// Where the scatter bound writes key `i`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

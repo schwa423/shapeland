@@ -74,7 +74,8 @@ fn renderer() -> ModelRenderer {
 
 /// `assert_clean` and `run_all()` with `cpu` in the model's place: the
 /// whole suite passes, so the helper and the suite run as they stand and
-/// a failure of the ignored tests is the model's.
+/// a failure of the `check_*` tests and `whole_suite`, run on the model,
+/// is the model's.
 #[test]
 fn whole_suite_passes_on_cpu() {
     let mut r = spinext_cpu::CpuRenderer::new();

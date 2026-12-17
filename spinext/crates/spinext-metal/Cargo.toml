@@ -14,7 +14,7 @@ authors.workspace = true
 spinext-core.workspace = true
 # The model's sort stage and piece sort: `sort_reference`, plain Rust on
 # every host.
-spinext-sort = { path = "../spinext-sort" }
+spinext-sort.workspace = true
 
 # The Metal part, macOS only: the same crates, versions and features as
 # spinext-sort's.
@@ -51,12 +51,12 @@ objc2-metal = { version = "0.3", default-features = false, features = [
 spinext-cpu.workspace = true
 spinext-testkit.workspace = true
 # The timing example's other renderer.
-spinext-simd = { path = "../spinext-simd" }
+spinext-simd.workspace = true
 # The reference-timing example's references (design/007, Q1): vello_hybrid
 # at the workspace's pin, and the compute Vello of the same revision.
 vello_hybrid.workspace = true
 vello_common.workspace = true
-vello = { git = "https://github.com/linebender/vello", rev = "9f56470c01302ce90d8a1392cf609c2f8b65442c" }
+vello.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 
@@ -70,7 +70,7 @@ name = "metal-timing"
 path = "examples/timing.rs"
 
 # Timing of `metal` against vello_hybrid and the compute Vello (design/007,
-# step p1).
+# "Measuring: cadence and the reference").
 [[example]]
 name = "reference-timing"
 path = "examples/reference_timing.rs"

@@ -704,7 +704,7 @@ impl MetalRenderer {
     }
 
     /// What [`Self::time_batch_stages`] of `s` wrote: the pieces after
-    /// emit of the last run after [`BatchStages::keep_pieces`], the pieces
+    /// emit of the last run after `BatchStages::keep_pieces()`, the pieces
     /// after the last run's sort, and its pool (entries to
     /// `state.entry_end`, row words to `state.row_end`, the batch's
     /// headers), as [`Self::run_batch`] returns them for the same fills

@@ -39,8 +39,8 @@
 //!
 //! `expected_keys` computes the expected key set from `cpu`'s raster
 //! values. `expected_keys_match_cpu_counters` shows it agrees with `cpu`'s
-//! counters on the closed scenes, so that a failure in the ignored tests
-//! is the model's.
+//! counters on the closed scenes, so that a failure of
+//! `scene_stages_hold` or `generated_stages_hold` is the model's.
 
 mod common;
 
@@ -869,7 +869,8 @@ fn expected_keys_match_cpu_counters() {
 
 /// The open scene has open rows, as an instance and as a clip, and keys
 /// right of their last entry; the groups scene has two clip keys tied on
-/// k. So the ignored tests below reach those cases.
+/// k. So `scene_stages_hold` and `generated_stages_hold` reach those
+/// cases.
 #[test]
 fn scenes_reach_open_rows_and_tied_clip_keys() {
     let mut open_keys = 0;

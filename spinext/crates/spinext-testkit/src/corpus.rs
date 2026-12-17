@@ -209,6 +209,11 @@ pub enum ClipPaths {
 
 /// How [`load_svg`] treats the `clip-path`s of the corpus file at `path`:
 /// [`ClipPaths::Map`], for every file wherever it is in the corpus.
+///
+/// The argument goes unused because D-22 maps the clip paths of every
+/// file. The function stays as the one place a rule for some paths
+/// would go, so that [`load_svg`] and the tests that read the corpus
+/// share it.
 pub fn clip_paths_for(_path: &Path) -> ClipPaths {
     ClipPaths::Map
 }

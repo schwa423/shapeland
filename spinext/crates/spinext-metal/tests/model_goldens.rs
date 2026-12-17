@@ -52,7 +52,8 @@ fn goldens_match(r: &mut dyn Renderer) {
 
 /// The goldens check with `cpu` in the model's place, on the golden
 /// scenes not taken from the corpus: every one matches, so the helper
-/// runs as it stands and a failure of the ignored test is the model's.
+/// runs as it stands and a failure of `goldens_match_on_model` is the
+/// model's.
 /// The whole check on `cpu` is `spinext-cpu/tests/goldens.rs`.
 #[test]
 fn builtin_goldens_pass_on_cpu() {

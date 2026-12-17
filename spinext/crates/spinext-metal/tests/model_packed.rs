@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The model of capacity from candidates and packed keys (design/007,
-//! step p5: "Capacity without a measuring pass", "Keys packed into the
+//! "Capacity without a measuring pass", "Keys packed into the
 //! bits a frame uses", "Rules every stage obeys"), against design/006's
 //! stages run on the same frames.
 //!
@@ -30,8 +30,6 @@
 //!   frame's candidates are greedy from the top, cover the box once,
 //!   each fit the capacity, and drawn one after another give `cpu`'s
 //!   pixels.
-//!
-//! Every test is ignored until step p5 implements the stubs it calls.
 
 mod common;
 mod stage_check;

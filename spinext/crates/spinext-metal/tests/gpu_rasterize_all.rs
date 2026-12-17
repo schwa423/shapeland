@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! `Renderer::rasterize_all` on `MetalRenderer` at the all-GPU selection
-//! (design/006, step s4-10), as cases of the GPU harness (`harness`,
+//! (design/006), as cases of the GPU harness (`harness`,
 //! described in `gpu.rs`): each in a child process under API and shader
 //! validation, killed at its timeout, run only when
 //! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip

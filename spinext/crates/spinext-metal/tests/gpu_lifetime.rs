@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The lifetime of `MetalRenderer`'s GPU objects (step s4-11a), as a case
+//! The lifetime of `MetalRenderer`'s GPU objects, as a case
 //! of the GPU harness (`harness`, described in `gpu.rs`): in a child
 //! process under API and shader validation, killed at its timeout, run
 //! only when `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise

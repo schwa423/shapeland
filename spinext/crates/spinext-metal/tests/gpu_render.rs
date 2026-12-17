@@ -8,10 +8,6 @@
 //! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip
 //! line and passing.
 //!
-//! Each case is ignored with the step that first makes it pass: s4-6
-//! (segment and composite), s4-7 (sort), s4-8 (place, the forced
-//! capacity), s4-9 (rasterize, all stages), s4-11 (repeated runs).
-//!
 //! - `stage::*`: per-stage equality. Small scenes (`stage_check`) run
 //!   through the model up to a stage's input; the stage runs alone on
 //!   the GPU; every output buffer is compared with the model's byte for

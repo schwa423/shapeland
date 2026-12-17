@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Timing of `metal` against its references on the multi-app scenes:
-//! design/007, "Measuring: cadence and the reference" (step p1).
+//! design/007, "Measuring: cadence and the reference".
 //!
 //! ```text
 //! cargo run --release -p spinext-metal --example reference-timing -- OUT_DIR \
@@ -1898,7 +1898,7 @@ mod imp {
         fs::create_dir_all(&a.out).expect("the output directory");
         let mut header = vec![
             "spinext-metal reference timing (spinext/crates/spinext-metal/examples/reference_timing.rs), \
-             design/007 steps p1 and p11"
+             for spinext/reports/s4-metal-performance.md, \"Goals\""
                 .to_owned(),
         ];
         if cfg!(debug_assertions) {
