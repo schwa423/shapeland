@@ -36,7 +36,9 @@
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
-use spinext_core::layout::{Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, RasterHeader, Segment};
+use spinext_core::layout::{
+    BatchItem, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, RasterHeader, Segment,
+};
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
 use crate::batch::{Arg, PoolTarget, run};
@@ -46,7 +48,8 @@ use crate::metal::{
     private_buffer, read_shared_range,
 };
 use crate::model::batch::batch_items;
-use crate::model::rasterize::RasterBuffers;
+use crate::model::packed::RasterBound;
+use crate::model::rasterize::{RasterBuffers, push_segment_items};
 
 /// The rasterize kernels' source, after the generated header.
 pub const RASTER_SOURCE: &str = include_str!("rasterize.metal");
@@ -612,6 +615,13 @@ pub(crate) fn rasterize_into_pool(
 
 /// The bound on the pieces of a fill of `segments`: the sum of
 /// [`piece_bound`] over them.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the reference `walk_box`'s piece bound is tested against"
+    )
+)]
 pub(crate) fn fill_bound(segments: &[Segment]) -> u64 {
     segments.iter().map(piece_bound).sum()
 }
@@ -635,6 +645,117 @@ pub(crate) fn fill_box(segments: &[Segment]) -> (i32, i32, u32, u32) {
     match bound {
         None => (0, 0, 0, 0),
         Some((r0, r1, c0, c1)) => (r0, c0, (r1 - r0 + 1) as u32, (c1 - c0 + 1) as u32),
+    }
+}
+
+/// What [`walk_box`] finds of a fill: its box as [`fill_box`] returns it
+/// and its piece bound as [`fill_bound`] returns it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FillBox {
+    /// The first pixel row.
+    pub row0: i32,
+    /// The first pixel column.
+    pub column0: i32,
+    /// The number of rows; 0 when every segment is horizontal.
+    pub rows: u32,
+    /// The number of columns; 0 when every segment is horizontal.
+    pub columns: u32,
+    /// The bound on the fill's pieces.
+    pub pieces: u64,
+}
+
+/// [`lines_between`] of `a` and `b` without a branch: the multiples of
+/// 32 strictly between them. ⌊(hi − 1) / 32⌋ − ⌊lo / 32⌋ counts them
+/// for hi > lo and is −1 or 0 for hi = lo.
+fn crossed(a: i32, b: i32) -> u64 {
+    let (lo, hi) = (i64::from(a.min(b)), i64::from(a.max(b)));
+    ((hi - 1).div_euclid(32) - lo.div_euclid(32)).max(0) as u64
+}
+
+/// The first walk of a fill's segments: its box (equal to
+/// [`fill_box`]'s) and its piece bound (equal to [`fill_bound`]'s), both
+/// over the segments that are not horizontal.
+pub(crate) fn walk_box(segments: &[Segment]) -> FillBox {
+    let (mut r0, mut r1, mut c0, mut c1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+    let mut pieces = 0u64;
+    // Selects rather than branches: whether a segment is horizontal, and
+    // whether it crosses a line, follow the data.
+    for s in segments {
+        let keep = s.y0 != s.y1;
+        let (ra, rb) = (s.y0.div_euclid(32), s.y1.div_euclid(32));
+        let (ca, cb) = (s.x0.div_euclid(32), s.x1.div_euclid(32));
+        r0 = if keep { r0.min(ra).min(rb) } else { r0 };
+        r1 = if keep { r1.max(ra).max(rb) } else { r1 };
+        c0 = if keep { c0.min(ca).min(cb) } else { c0 };
+        c1 = if keep { c1.max(ca).max(cb) } else { c1 };
+        // `piece_bound` of a segment that is not horizontal.
+        let count = crossed(s.y0, s.y1) + crossed(s.x0, s.x1) + 1;
+        pieces += if keep { count } else { 0 };
+    }
+    if r0 > r1 {
+        return FillBox::default();
+    }
+    FillBox {
+        row0: r0,
+        column0: c0,
+        rows: (r1 - r0 + 1) as u32,
+        columns: (c1 - c0 + 1) as u32,
+        pieces,
+    }
+}
+
+/// The second walk of a fill's segments, after [`walk_box`] gave `b`:
+/// appends the fill's item table to `items` (each segment's
+/// [`push_segment_items`], numbered by its index in `segments`) and
+/// returns the fill's [`RasterBound`], equal to
+/// [`RasterBound::of_segments`]' (its `open` computed as there: whether
+/// some pixel row's net signed vertical extent is not 0). `rows` is
+/// scratch, one pair per row of the box and one past it (the partial
+/// rows' extents and the whole rows' difference array), cleared and
+/// refilled, so that
+/// nothing is allocated once it has grown to the tallest fill.
+pub(crate) fn walk_open_and_items(
+    segments: &[Segment],
+    b: &FillBox,
+    rows: &mut Vec<[i64; 2]>,
+    items: &mut Vec<BatchItem>,
+) -> RasterBound {
+    const SUB: i64 = 32;
+    let n = b.rows as usize;
+    rows.clear();
+    rows.resize(n + 1, [0, 0]);
+    let row0 = i64::from(b.row0);
+    for (i, s) in segments.iter().enumerate() {
+        push_segment_items(s, i as u32, items);
+        if s.y0 == s.y1 {
+            continue;
+        }
+        let sign = if s.y1 > s.y0 { 1 } else { -1 };
+        let (lo, hi) = (i64::from(s.y0.min(s.y1)), i64::from(s.y0.max(s.y1)));
+        let ra = lo.div_euclid(SUB);
+        let rb = (hi - 1).div_euclid(SUB);
+        let at = |r: i64| (r - row0) as usize;
+        // When ra = rb the four terms leave row ra with
+        // sign · (32 + hi − lo) − sign · 32 = sign · (hi − lo), its value
+        // in `RasterBound::of_segments`, and row ra + 1 (at most the
+        // extra pair past the box) with 0, so no branch is needed.
+        rows[at(ra)][0] += sign * (SUB * (ra + 1) - lo);
+        rows[at(rb)][0] += sign * (hi - SUB * rb);
+        rows[at(ra + 1)][1] += sign * SUB;
+        rows[at(rb)][1] -= sign * SUB;
+    }
+    let mut running = 0i64;
+    let mut open = false;
+    for &[net, whole] in &rows[..n] {
+        running += whole;
+        open |= net + running != 0;
+    }
+    RasterBound {
+        row0: b.row0,
+        column0: b.column0,
+        rows: b.rows,
+        columns: b.columns,
+        open,
     }
 }
 
@@ -1030,6 +1151,136 @@ mod tests {
             y1: 48,
         };
         assert_eq!((piece_bound(&diagonal), count_pieces(&diagonal)), (3, 2));
+    }
+
+    /// Checks the two walks on `segments` against the reference
+    /// functions, with `rows` and `items` as left by earlier lists.
+    fn check_walks(segments: &[Segment], rows: &mut Vec<[i64; 2]>, items: &mut Vec<BatchItem>) {
+        let b = walk_box(segments);
+        let (row0, column0, rows_n, columns) = fill_box(segments);
+        assert_eq!(
+            (b.row0, b.column0, b.rows, b.columns),
+            (row0, column0, rows_n, columns),
+            "box of {segments:?}"
+        );
+        assert_eq!(b.pieces, fill_bound(segments), "pieces of {segments:?}");
+        let first = items.len();
+        let bound = walk_open_and_items(segments, &b, rows, items);
+        assert_eq!(bound, RasterBound::of_segments(segments), "{segments:?}");
+        let mut want = Vec::new();
+        for (n, s) in segments.iter().enumerate() {
+            push_segment_items(s, n as u32, &mut want);
+        }
+        assert_eq!(&items[first..], &want[..], "items of {segments:?}");
+    }
+
+    /// The two walks `queue_fill` makes give the box, piece bound,
+    /// `RasterBound` and item table of the reference functions exactly:
+    /// on an empty list, an all-horizontal one, single segments, the
+    /// fills of the Glyph and Line timing scenes, and 3,000 seeded random
+    /// lists (coordinates over all of R7's range and in small windows;
+    /// horizontal, vertical, sub-row and many-row segments; closed and
+    /// open outlines), the scratch reused throughout.
+    ///
+    /// Mutations checked: the box's last row or column off by one, `open`
+    /// computed without a segment's partial last row, and a horizontal
+    /// segment counted in the piece bound each make this test fail.
+    #[test]
+    fn walks_equal_the_reference() {
+        use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
+
+        let mut rows = Vec::new();
+        let mut items = Vec::new();
+        let seg = |x0, y0, x1, y1| Segment { x0, y0, x1, y1 };
+        check_walks(&[], &mut rows, &mut items);
+        check_walks(
+            &[seg(0, 5, 300, 5), seg(300, 5, -40, 5), seg(7, -90, 7, -90)],
+            &mut rows,
+            &mut items,
+        );
+        for s in [
+            seg(3, 4, 5, 6),
+            seg(10, 70, 10, 3),
+            seg(-1000, -33, 2000, 640),
+            seg(31, 31, 33, 33),
+            seg(0, 32, 0, 64),
+        ] {
+            check_walks(&[s], &mut rows, &mut items);
+        }
+
+        let mut scene_segments = 0;
+        for granularity in [Granularity::Glyph, Granularity::Line] {
+            let desc = MultiApp::new(Config {
+                granularity,
+                ..Config::default()
+            })
+            .expect("synthetic glyphs need no font file")
+            .scene()
+            .0;
+            for fill in desc.fills.values() {
+                let prepared = spinext_core::prepare(fill).expect("prepares");
+                let segments = crate::model::rasterize::segments_of(&prepared);
+                scene_segments += segments.len();
+                check_walks(&segments, &mut rows, &mut items);
+            }
+        }
+        assert!(scene_segments > 80_000, "{scene_segments} scene segments");
+
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let limit = spinext_core::limits::MAX_PREPARED_COORDINATE;
+        let mut open_seen = [0usize; 2];
+        for case in 0..3000 {
+            let full = case % 2 == 0;
+            // Coordinates in [base - spread, base + spread], within R7.
+            let spread = if full {
+                i64::from(limit)
+            } else {
+                [8, 40, 100, 400][(next() % 4) as usize]
+            };
+            let base = if full {
+                0
+            } else {
+                (next() % (2 * (i64::from(limit) - spread) as u64 + 1)) as i64
+                    - (i64::from(limit) - spread)
+            };
+            let coordinate = |r: u64| (base + (r % (2 * spread as u64 + 1)) as i64 - spread) as i32;
+            let len = (next() % 24) as usize;
+            let mut points: Vec<(i32, i32)> = Vec::with_capacity(len + 1);
+            for _ in 0..=len {
+                let (mut x, mut y) = (coordinate(next()), coordinate(next()));
+                if let Some(&(px, py)) = points.last() {
+                    match next() % 6 {
+                        0 => y = py,
+                        1 => x = px,
+                        // Within the previous point's pixel row.
+                        2 => y = py - py.rem_euclid(32) + (next() % 32) as i32,
+                        _ => {}
+                    }
+                }
+                points.push((x, y));
+            }
+            let closed = next() % 3 != 0;
+            if closed && len > 1 {
+                let p0 = points[0];
+                points.push(p0);
+            }
+            let segments: Vec<Segment> = points
+                .windows(2)
+                .map(|w| seg(w[0].0, w[0].1, w[1].0, w[1].1))
+                .collect();
+            open_seen[usize::from(RasterBound::of_segments(&segments).open)] += 1;
+            check_walks(&segments, &mut rows, &mut items);
+        }
+        assert!(
+            open_seen[0] > 500 && open_seen[1] > 500,
+            "closed / open bounds: {open_seen:?}"
+        );
     }
 }
 

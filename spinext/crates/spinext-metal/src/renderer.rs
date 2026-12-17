@@ -669,6 +669,10 @@ pub struct MetalRenderer {
     /// The queued fills' items, one fill's after another's, each
     /// naming its segment by its index in its fill.
     queue_items: Vec<BatchItem>,
+    /// `queue_fill`'s scratch for a fill's `open`: one pair per row of
+    /// the fill's box, kept for its capacity
+    /// ([`raster::walk_open_and_items`]).
+    bound_rows: Vec<[i64; 2]>,
     /// One chain's items as a flush writes them, kept for its capacity.
     chain_items: Vec<BatchItem>,
     /// The last flush's queued segments and items, swapped out of the
@@ -829,25 +833,24 @@ impl MetalRenderer {
     /// Queues `fill`, validated, under a new id and header slot.
     fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
         let segments = rasterize::segments_of(fill);
-        let (row0, column0, rows, columns) = raster::fill_box(&segments);
-        let slot = self.pool.assign(rows + 1);
-        self.set_bound(slot, RasterBound::of_segments(&segments));
+        let b = raster::walk_box(&segments);
+        let slot = self.pool.assign(b.rows + 1);
         let items_first = self.queue_items.len();
-        for (n, s) in segments.iter().enumerate() {
-            rasterize::push_segment_items(s, n as u32, &mut self.queue_items);
-        }
+        let bound =
+            raster::walk_open_and_items(&segments, &b, &mut self.bound_rows, &mut self.queue_items);
+        self.set_bound(slot, bound);
         let q = QueuedFill {
             slot,
             first: self.queue_segments.len(),
             len: segments.len(),
             rule: rasterize::rule_word(fill.rule),
-            pieces: raster::fill_bound(&segments),
+            pieces: b.pieces,
             items_first,
             items_len: self.queue_items.len() - items_first,
-            row0,
-            column0,
-            rows,
-            columns,
+            row0: b.row0,
+            column0: b.column0,
+            rows: b.rows,
+            columns: b.columns,
         };
         self.queue_segments.extend_from_slice(&segments);
         self.queue.push(q);
@@ -2110,6 +2113,7 @@ pub mod testing {
                 queue: Vec::new(),
                 queue_segments: Vec::new(),
                 queue_items: Vec::new(),
+                bound_rows: Vec::new(),
                 chain_items: Vec::new(),
                 last_segments: Vec::new(),
                 last_items: Vec::new(),

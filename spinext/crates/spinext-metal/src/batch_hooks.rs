@@ -244,17 +244,20 @@ impl MetalRenderer {
     /// Queues nothing: does the CPU work `queue_fill` does for `fills` in
     /// three passes over all of them, and returns each pass's wall time
     /// in microseconds: the segments (converted, then copied into
-    /// `segments`), the bounds (the three walks: `fill_box`,
-    /// `RasterBound::of_segments`, `fill_bound`) and the item table (into
-    /// `items`). Both lists are cleared first and keep their capacity, as
-    /// the queue's do. For timing `queue_fill`'s parts.
+    /// `segments`), the bounds (the first walk of each fill's segments,
+    /// `raster::walk_box`: its box and piece bound) and the items (the
+    /// second walk, `raster::walk_open_and_items`, which builds the item
+    /// table into `items` and computes the `RasterBound`'s `open` in the
+    /// same pass; that walk is counted here, in the items). Both lists are
+    /// cleared first and keep their capacity, as the queue's do; the
+    /// second walk's row scratch is made once per call and reused across
+    /// the fills, as the renderer's is. For timing `queue_fill`'s parts.
     pub fn time_queue_parts(
         fills: &[spinext_core::PreparedFill],
         segments: &mut Vec<spinext_core::layout::Segment>,
         items: &mut Vec<BatchItem>,
     ) -> [f64; 3] {
-        use crate::model::packed::RasterBound;
-        use crate::model::rasterize::{push_segment_items, segments_of};
+        use crate::model::rasterize::segments_of;
         use std::hint::black_box;
         use std::time::Instant;
         segments.clear();
@@ -267,20 +270,22 @@ impl MetalRenderer {
             ends.push(segments.len());
         }
         let t1 = Instant::now();
+        let mut boxes = Vec::with_capacity(fills.len());
         let mut first = 0;
         for &end in &ends {
-            let s = &segments[first..end];
-            black_box(crate::raster::fill_box(s));
-            black_box(RasterBound::of_segments(s));
-            black_box(crate::raster::fill_bound(s));
+            boxes.push(crate::raster::walk_box(&segments[first..end]));
             first = end;
         }
         let t2 = Instant::now();
+        let mut rows = Vec::new();
         let mut first = 0;
-        for &end in &ends {
-            for (n, s) in segments[first..end].iter().enumerate() {
-                push_segment_items(s, n as u32, items);
-            }
+        for (&end, b) in ends.iter().zip(&boxes) {
+            black_box(crate::raster::walk_open_and_items(
+                &segments[first..end],
+                b,
+                &mut rows,
+                items,
+            ));
             first = end;
         }
         let t3 = Instant::now();
