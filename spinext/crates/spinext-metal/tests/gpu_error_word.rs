@@ -15,7 +15,9 @@
 //! - an in-place render's token panics in `wait`;
 //! - an in-place render whose token is not waited for makes the later
 //!   render that reclaims its frame slot panic instead;
-//! - `render` panics.
+//! - `render` panics;
+//! - a token whose frame slot a later render took does not read that
+//!   render's error word.
 
 mod harness;
 mod stage_check;
@@ -55,11 +57,24 @@ fn in_place_wait_reports_the_error_word() {
 /// for: a later in-place render that reclaims its frame slot panics with
 /// the error word's message.
 ///
-/// Mutation checked: with `slot.unread = true;` deleted from
+/// Mutation checked: with `frame_slot.unread = true;` deleted from
 /// `render_in_place`, this case fails (no later render panics).
 #[test]
 fn reclaim_reports_an_unread_error_word() {
     run_in_child("error_word/reclaim", TIMEOUT);
+}
+
+/// A token whose frame slot was reused does not read the later render's
+/// error word: render A in place and wait; render B in place with the
+/// word set (it takes A's slot, the first free one) and its wait panics;
+/// then A's wait returns.
+///
+/// Mutation checked: with the generation test in `InPlace::wait()`
+/// replaced with `true ||`, this case fails (A's wait panics with
+/// "internal error: composite set the error word").
+#[test]
+fn a_stale_token_does_not_read_a_reused_slots_error_word() {
+    run_in_child("error_word/stale_token", TIMEOUT);
 }
 
 /// A render that sets the error word panics with its message.
@@ -99,6 +114,7 @@ mod cases {
             "error_word/wait" => wait(),
             "error_word/reclaim" => reclaim(),
             "error_word/render" => render(),
+            "error_word/stale_token" => stale_token(),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -194,5 +210,20 @@ mod cases {
         assert_error_word_panic("render", || {
             let _ = r.render(&frame, TILE, &mut target);
         });
+    }
+
+    fn stale_token() {
+        let (mut r, frame) = setup();
+        let a = r
+            .render_in_place(&frame, TILE, &frame.damage)
+            .expect("render_in_place");
+        a.wait();
+        r.force_error_word(true);
+        let b = r
+            .render_in_place(&frame, TILE, &frame.damage)
+            .expect("render_in_place");
+        assert_error_word_panic("B's wait", || b.wait());
+        r.force_error_word(false);
+        a.wait();
     }
 }

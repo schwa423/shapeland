@@ -966,6 +966,12 @@ impl GpuPool {
         (self.entry_cap, self.row_cap, self.header_cap)
     }
 
+    /// The CPU's current bound on the pool's ends: entries and row words,
+    /// exact only after a read-back.
+    pub(crate) fn estimated_ends(&self) -> (u64, u64) {
+        self.end
+    }
+
     /// The buffers as a chain writes them.
     pub(crate) fn target(&self) -> PoolTarget<'_> {
         PoolTarget {

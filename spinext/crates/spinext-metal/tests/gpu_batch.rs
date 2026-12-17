@@ -270,8 +270,8 @@ fn cut_batches_equal_the_uncut_batch() {
 /// value is `cpu`'s, and the pool equals the uncut flush's and the
 /// model's.
 ///
-/// Mutation checked: with the width condition in `flush_queue` loosened
-/// to `> max_bits + 64`, this case fails (one chain).
+/// Mutation checked: with the width condition in `ChainLayout::takes()`
+/// loosened to `widths <= max_bits + 64`, this case fails (one chain).
 #[test]
 fn width_limit_cuts_a_chain() {
     run_in_child("batch/width_cut", SMALL);
@@ -283,11 +283,12 @@ fn width_limit_cuts_a_chain() {
 /// so the flush cuts on the fill count alone into chains of 2, 2 and 1.
 /// Every value is `cpu`'s, and the pool equals the uncut flush's.
 ///
-/// Mutation checked: with the width condition in `flush_queue` counting
-/// the chain without the fill about to join (`widths(chain.len(), ...)`),
-/// this case fails (2 chains, not 3). The values and pool do not tell
-/// the mutation apart (a chain of three is within `BATCH_PIECE_MAX_BITS`
-/// and rasterizes correctly); the chain count decides. No hook exposes
+/// Mutation checked: with the width condition in `ChainLayout::takes()`
+/// counting the chain without the fill about to join
+/// (`bits_for(self.fill_count())`), this case fails (2 chains, not 3).
+/// The values and pool do not tell the mutation apart (a chain of three
+/// is within `BATCH_PIECE_MAX_BITS` and rasterizes correctly); the chain
+/// count decides. No hook exposes
 /// where a cut falls, so the count is asserted, and the five fills make
 /// it differ (2, 2, 1 against 3, 2).
 #[test]
@@ -338,11 +339,27 @@ fn pool_growth_keeps_earlier_rasters() {
 /// equals the model's.
 ///
 /// Mutation checked: with the `+ 1` dropped from `chain_rows` in
-/// `flush_queue`, this case fails (shader validation reports a store
-/// out of bounds in `batch_row_words`, or a frame differs).
+/// `encode_and_commit()`, this case fails (shader validation reports a
+/// store out of bounds in `batch_row_words`, or a frame differs).
 #[test]
 fn pool_growth_on_estimated_ends() {
     run_in_child("batch/growth_estimated", SMALL);
+}
+
+/// As `pool_growth_on_estimated_ends`, every fill chunked (the piece
+/// capacity a third of the smallest fill's piece bound): 24 frames, each
+/// after `rasterize` of one 2 × 4 pixel rectangle, with no raster read
+/// between. After each frame's render, before the next fill is queued,
+/// the CPU's estimated row end is at least the model pool's for the
+/// fills so far, and the frame is `cpu`'s; at the end the pool equals
+/// the model's.
+///
+/// Mutation checked: with the `+ 1` dropped from the chunked loop's
+/// `self.pool.flushed(&[q.header], bound, u64::from(q.rows) + 1)` in
+/// `encode_and_commit()`, this case fails at the first frame's estimate.
+#[test]
+fn pool_growth_on_estimated_ends_chunked() {
+    run_in_child("batch/growth_estimated_chunked", SMALL);
 }
 
 /// After releases below the threshold, a forced compaction leaves the
@@ -438,6 +455,7 @@ mod cases {
             "fill_count_cut" => fill_count_cut(),
             "growth" => growth(),
             "growth_estimated" => growth_estimated(),
+            "growth_estimated_chunked" => growth_estimated_chunked(),
             "forced_compaction" => forced_compaction(),
             "threshold" => threshold(),
             _ => panic!("unknown GPU case {case}"),
@@ -1711,6 +1729,60 @@ mod cases {
             fills.push(f);
             let frame = format!("{what}: frame {k}");
             assert_render_cpu(&frame, &mut r, &ids, &mut cpu, &cpu_ids, size);
+        }
+        assert!(r.pool_log().grows >= 1, "{what}: the pool did not grow");
+        let batches: Vec<&[PreparedFill]> = fills.chunks(1).collect();
+        assert_pools_equal(what, &r.pool(), &model_pool(&batches));
+    }
+
+    /// The estimate is checked after each render, before the next flush
+    /// grows the pool from it.
+    fn growth_estimated_chunked() {
+        let what = "24 frames, each after one chunked 2 × 4 pixel rectangle";
+        let size = SurfaceSize::new(128, 64);
+        let fills: Vec<PreparedFill> = (0..24)
+            .map(|k| {
+                let (x, y) = (k % 20 * 6, k / 20 * 6);
+                fill(rect(x, y, x + 2, y + 4), FillRule::NonZero)
+            })
+            .collect();
+        let capacity = fills.iter().map(piece_bound).min().expect("fills") / 3;
+        assert!(capacity >= 1, "{what}: a piece capacity of {capacity}");
+        let mut r = fresh();
+        r.force_pool_capacity(4096, 8);
+        r.force_piece_capacity(capacity as u32);
+        let mut cpu = CpuRenderer::new();
+        let (mut ids, mut cpu_ids) = (Vec::new(), Vec::new());
+        for (k, f) in fills.iter().enumerate() {
+            let frame = format!("{what}: frame {k}");
+            assert!(piece_bound(f) > capacity, "{frame}: not chunked");
+            ids.push(
+                r.rasterize(f)
+                    .unwrap_or_else(|e| panic!("{frame}: rasterize: {e}")),
+            );
+            cpu_ids.push(cpu.rasterize(f).expect("cpu rasterize"));
+            let tile = TileSize::T16;
+            let mut got = Target::new(size);
+            r.render(&frame_of(&ids, size), tile, &mut got)
+                .unwrap_or_else(|e| panic!("{frame}: render: {e}"));
+            let batches: Vec<&[PreparedFill]> = fills[..=k].chunks(1).collect();
+            let model = model_pool(&batches).state;
+            let (entries, row_words) = r.pool_estimated_ends();
+            assert!(
+                row_words >= u64::from(model.row_end),
+                "{frame}: estimated row end {row_words} below the model's {}",
+                model.row_end
+            );
+            assert!(
+                entries >= u64::from(model.entry_end),
+                "{frame}: estimated entry end {entries} below the model's {}",
+                model.entry_end
+            );
+            let mut want = Target::new(size);
+            cpu.render(&frame_of(&cpu_ids, size), tile, &mut want)
+                .unwrap_or_else(|e| panic!("{frame}: cpu render: {e}"));
+            let cmp = compare_exact(&got, &want);
+            assert!(cmp.equal(), "{frame}: differs from cpu: {cmp}");
         }
         assert!(r.pool_log().grows >= 1, "{what}: the pool did not grow");
         let batches: Vec<&[PreparedFill]> = fills.chunks(1).collect();

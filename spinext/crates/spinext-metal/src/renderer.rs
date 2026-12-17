@@ -705,15 +705,16 @@ type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
 /// It holds the target buffer, not the renderer, so the renderer may
 /// render again before it completes; that render is encoded after this
 /// one on the same queue, so it sees this one's pixels. The renderer
-/// keeps one target buffer per surface size, shared by
-/// [`MetalRenderer::render()`] and [`MetalRenderer::render_in_place()`].
+/// keeps one target buffer, shared by [`MetalRenderer::render()`] and
+/// [`MetalRenderer::render_in_place()`], made (zeroed) when a render's
+/// surface size differs from the last render's.
 ///
 /// [`Self::pixels`] copies the whole W × H surface after waiting for
 /// every render issued into the target buffer up to the read, so the
 /// pixels read after a later render was issued are that render's within
 /// its damaged tiles, never a mix of two renders. Outside the frame's
-/// damaged tiles they are what earlier renders of that size left,
-/// through either entry point.
+/// damaged tiles they are what the renders since the last size change
+/// left, through either entry point, or zero.
 #[must_use = "a render in place is read through its token"]
 pub struct InPlace {
     /// `None` when there was nothing to render (a frame with no damaged
@@ -801,11 +802,7 @@ impl InPlace {
     pub fn pixels(&self) -> Vec<u8> {
         self.wait();
         let writers = self.writers.lock().expect("the writers' lock").clone();
-        for command_buffer in &writers {
-            if let Err(e) = wait(command_buffer) {
-                panic!("internal error: a render's command buffer did not complete: {e}");
-            }
-        }
+        wait_each(&writers, |c| wait(c));
         let len = 4 * self.size.width as usize * self.size.height as usize;
         // SAFETY: shared storage holding the surface's pixels, written by
         // no pending GPU work: every render issued into it up to here has
@@ -813,6 +810,29 @@ impl InPlace {
         // copy: neither the token nor the renderer is `Send`, so the
         // renderer lives on the thread running this call.
         unsafe { read_shared_range(&self.target, 0, len) }
+    }
+}
+
+/// Reclaims every frame slot, oldest render first, the waits counted in
+/// `log`.
+fn reclaim_all(frame_slots: &mut [FrameSlot; SLOTS], log: &mut FrameLog) {
+    let mut order: Vec<usize> = (0..SLOTS).collect();
+    order.sort_by_key(|&i| frame_slots[i].issued);
+    for i in order {
+        frame_slots[i].reclaim(log);
+    }
+}
+
+/// Waits for each of `buffers` in order with `wait`.
+///
+/// # Panics
+///
+/// On the first wait that returns an error, with that error.
+fn wait_each<T>(buffers: &[T], mut wait: impl FnMut(&T) -> Result<(), String>) {
+    for buffer in buffers {
+        if let Err(e) = wait(buffer) {
+            panic!("internal error: a render's command buffer did not complete: {e}");
+        }
     }
 }
 
@@ -1535,7 +1555,9 @@ impl MetalRenderer {
                 blocked += 1;
             }
             if let Err(e) = wait(&command_buffer) {
-                panic!("internal error: rasterize's command buffer did not complete: {e}");
+                panic!(
+                    "internal error: a flush's or a joined render's command buffer did not complete: {e}"
+                );
             }
         }
         blocked
@@ -1568,11 +1590,13 @@ impl MetalRenderer {
     /// Waits for every render still running (counted in the frame log)
     /// and frees every frame slot.
     pub(crate) fn wait_all(&mut self) {
-        let mut order: Vec<usize> = (0..SLOTS).collect();
-        order.sort_by_key(|&i| self.frame_slots[i].issued);
-        for i in order {
-            self.frame_slots[i].reclaim(&mut self.frame_log);
-        }
+        reclaim_all(&mut self.frame_slots, &mut self.frame_log);
+    }
+
+    /// As [`Self::wait_all`], the waits counted in `log` instead of the
+    /// frame log.
+    pub(crate) fn wait_all_into(&mut self, log: &mut FrameLog) {
+        reclaim_all(&mut self.frame_slots, log);
     }
 
     /// A frame slot free for the CPU to write: the first whose last
@@ -1639,7 +1663,9 @@ impl MetalRenderer {
         // Flushes that finished need no wait, though each one's status is
         // still checked (one that ended in error panics); one still running
         // is waited for only if this render flushes again (its staging
-        // buffers).
+        // buffers). No test reaches this call, since no hook can end a
+        // command buffer in error; `keep_flush()`'s unit tests decide what
+        // is kept, dropped or reported.
         self.flush_cbs.retain(|c| {
             let status = c.status();
             let error = (status == MTLCommandBufferStatus::Error)
@@ -1714,7 +1740,10 @@ impl MetalRenderer {
         let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
         {
             let mut writers = writers.lock().expect("the writers' lock");
-            writers.retain(|c| !is_finished(c));
+            // A buffer that ended in error is kept, so the next read of the
+            // target buffer waits for it and reports the error. No test
+            // reaches this, since no hook can end a command buffer in error.
+            writers.retain(|c| c.status() != MTLCommandBufferStatus::Completed);
             writers.push(issued.command_buffer.clone());
         }
         if joined {
@@ -3078,5 +3107,161 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 .map(|p| p.log.take())
                 .unwrap_or_default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mutation checked: `wait_each()` looping over
+    /// `buffers.iter().take(0)` fails this test (nothing waited for).
+    #[test]
+    fn wait_each_waits_for_every_buffer_once_in_order() {
+        let mut waited = Vec::new();
+        wait_each(&[3, 1, 4, 2], |&n| {
+            waited.push(n);
+            Ok(())
+        });
+        assert_eq!(waited, [3, 1, 4, 2]);
+    }
+
+    #[test]
+    fn wait_each_panics_with_the_first_error() {
+        let result = std::panic::catch_unwind(|| {
+            wait_each(&[1, 2, 3], |&n| {
+                if n == 2 {
+                    Err("boom".to_string())
+                } else {
+                    Ok(())
+                }
+            });
+        });
+        let payload = result.expect_err("a failed wait panics");
+        let message = payload
+            .downcast_ref::<String>()
+            .expect("a formatted panic message");
+        assert!(
+            message.contains("internal error: a render's command buffer did not complete"),
+            "{message}"
+        );
+        assert!(message.contains("boom"), "{message}");
+    }
+
+    /// A queued fill with only the fields [`plan_flush`] reads: one
+    /// segment and one cell run.
+    fn fill(pieces: u64, rows: u32, columns: u32) -> QueuedFill {
+        QueuedFill {
+            header: 0,
+            first: 0,
+            len: 1,
+            rule: 0,
+            pieces,
+            cell_runs_first: 0,
+            cell_runs_len: 1,
+            row0: 0,
+            column0: 0,
+            rows,
+            columns,
+        }
+    }
+
+    /// `plan`'s chains, each as its fills' indices in the queue, and its
+    /// chunked fills' indices.
+    fn shape(plan: &FlushPlan) -> (Vec<Vec<usize>>, Vec<usize>) {
+        let chains = plan
+            .chains
+            .iter()
+            .map(|c| plan.chained[c.fills.clone()].to_vec())
+            .collect();
+        let chunked = plan.chunked.iter().map(|&(n, _)| n).collect();
+        (chains, chunked)
+    }
+
+    /// The width limit of these tests: a fill of 2^8 rows and 2^8 columns
+    /// reaches it alone.
+    const MAX_BITS: u32 = 16;
+
+    /// A fill whose widths reach [`MAX_BITS`] alone, then small ones: the
+    /// first small one cuts the chain (one bit for two fills), and the
+    /// small ones share the next.
+    ///
+    /// Mutation checked: `ChainLayout::takes()` with
+    /// `bits_for(q.rows) + bits_for(q.columns)` (the joining fill's widths
+    /// alone) fails this test, and so does `bits_for(self.fill_count())`
+    /// (the chain counted without the joining fill).
+    #[test]
+    fn plan_flush_cuts_after_a_wide_fill() {
+        let queue = [
+            fill(10, 256, 256),
+            fill(1, 1, 1),
+            fill(1, 2, 2),
+            fill(1, 1, 1),
+        ];
+        let plan = plan_flush(&queue, 1000, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0], vec![1, 2, 3]], vec![]));
+    }
+
+    /// Small fills, then one whose widths reach [`MAX_BITS`] alone: it
+    /// starts a chain of its own.
+    #[test]
+    fn plan_flush_cuts_before_a_wide_fill() {
+        let queue = [
+            fill(1, 1, 1),
+            fill(1, 2, 2),
+            fill(1, 1, 1),
+            fill(10, 256, 256),
+        ];
+        let plan = plan_flush(&queue, 1000, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0, 1, 2], vec![3]], vec![]));
+    }
+
+    /// Widths summing exactly to [`MAX_BITS`] join (1 + 7 + 8); one bit
+    /// over cuts (1 + 8 + 8).
+    ///
+    /// Mutation checked: `ChainLayout::takes()` with
+    /// `bits_for(self.fill_count() + 2)` fails this test, and so does
+    /// `widths < max_bits` for `widths <= max_bits`.
+    #[test]
+    fn plan_flush_width_limit_boundary() {
+        let at = [fill(1, 128, 256), fill(1, 1, 1)];
+        assert_eq!(
+            shape(&plan_flush(&at, 1000, MAX_BITS)),
+            (vec![vec![0, 1]], vec![])
+        );
+        let over = [fill(1, 129, 256), fill(1, 1, 1)];
+        assert_eq!(
+            shape(&plan_flush(&over, 1000, MAX_BITS)),
+            (vec![vec![0], vec![1]], vec![])
+        );
+    }
+
+    /// Pieces' bounds summing exactly to the capacity join; one over
+    /// cuts.
+    ///
+    /// Mutation checked: `ChainLayout::takes()` with
+    /// `self.pieces + q.pieces < capacity` for `<=` fails this test.
+    #[test]
+    fn plan_flush_capacity_boundary() {
+        let at = [fill(60, 1, 1), fill(40, 1, 1)];
+        assert_eq!(
+            shape(&plan_flush(&at, 100, MAX_BITS)),
+            (vec![vec![0, 1]], vec![])
+        );
+        let over = [fill(60, 1, 1), fill(41, 1, 1)];
+        assert_eq!(
+            shape(&plan_flush(&over, 100, MAX_BITS)),
+            (vec![vec![0], vec![1]], vec![])
+        );
+    }
+
+    /// A fill over the capacity goes to the chunked list with its entry
+    /// bound, and the small fills around it share one chain.
+    #[test]
+    fn plan_flush_chunks_a_fill_over_the_capacity() {
+        let queue = [fill(10, 1, 1), fill(200, 4, 4), fill(10, 1, 1)];
+        let plan = plan_flush(&queue, 100, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0, 2]], vec![1]));
+        assert_eq!(plan.chunked, [(1, raster::chunked_entry_bound(200))]);
     }
 }

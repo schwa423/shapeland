@@ -245,11 +245,15 @@ with the copy back).
 
 Checked by tests, not by timing: `dispatches_do_not_follow_the_fill_count`,
 `second_flush_creates_no_buffer`, `glyph_scene_flushes_as_one_chain` and
-the frame-log checks assert one command buffer per frame and no buffer
-created in the steady state, independent of the fill count. `queue_fill`
-does no per-piece walk on the CPU; it walks each fill's segments twice
-(see "Two walks in place of four when a fill is queued"). It converts
-the fill's segments straight onto the queue's segment list and writes
+the frame-log checks assert the dispatch count, one command buffer per
+frame and no buffer created in the steady state, independent of the
+fill count.
+
+From reading the code, not checked by a test (no test counts
+allocations): `queue_fill` does no per-piece walk on the CPU; it walks
+each fill's segments twice (see "Two walks in place of four when a
+fill is queued"). It converts the fill's segments straight onto the
+queue's segment list and writes
 its cell runs onto the queue's cell-run list; both lists are kept by
 the renderer and swapped with the last flush's, so `queue_fill`
 allocates nothing per fill once they have grown to the queue's size.
@@ -258,9 +262,10 @@ What it still grows is amortized: the id table by one entry per fill
 table when no released slot is free. `flush_queue()` writes the fills,
 cell runs and fill-of words straight into the staging buffers. What it
 allocates per flush is the plan's lists (the chained fills, the chain
-layouts, and the chunked fills when there are any) and a command
-buffer, the flush's own, made even when the chains go into a render's
-command buffer; with chunked fills and chains and no render's command
+layouts, and the chunked fills when there are any), the list of flushed
+header slots built in `encode_and_commit()`, and a command buffer, the
+flush's own, made even when the chains go into a render's command
+buffer; with chunked fills and chains and no render's command
 buffer the chains take a second, and each chunked fill after the
 first commits its own (more than one if its merged partial sums reach
 the merge's capacity).
@@ -328,9 +333,9 @@ its CPU, prepare and `gpu_render` in brackets, full its CPU and
 | paragraph-rounded 16.7 ms | 8.75 | 7.80 | 7.80 | 10.11 / 10.17 (5.83, 4.21, 3.33) | 7.32 (2.82, 3.34) | 3.07 / 3.23 | 2.37 / 2.83 |
 
 GPU per frame by throughput (b2b, batched): `vello_hybrid` 0.32 ms
-(rounded scenes 0.77 to 0.87 ms), compute Vello 1.24 to 1.94 ms;
-`metal`'s retained whole-surface render command buffer 0.69 to 0.78 ms
-b2b.
+(halves 0.22/0.32 on Line and Paragraph) (rounded scenes 0.77 to 0.87
+ms), compute Vello 1.24 to 1.94 ms; `metal`'s retained whole-surface
+render command buffer 0.69 to 0.78 ms b2b.
 
 ## Where a full redraw's time goes
 

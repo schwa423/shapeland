@@ -1404,4 +1404,102 @@ mod tests {
         };
         key.lo();
     }
+
+    /// A `FrameKey` literal one bit past exactly one of `new`'s bounds
+    /// panics in `lo`, for each of the four widths; one at every bound
+    /// does not.
+    ///
+    /// Mutation checked: deleting the column, the instance or the slot
+    /// clause of `FrameKey::in_bounds()` (one at a time) fails this test.
+    #[test]
+    fn a_frame_key_literal_past_each_bound_panics_in_lo() {
+        let at = FrameKey {
+            row_bits: KEY.field("ty").width,
+            column_bits: KEY.field("tx").width,
+            instance_bits: KEY.field("k").width,
+            slot_bits: KEY.field("slot").width,
+        };
+        let past = [
+            FrameKey {
+                row_bits: at.row_bits + 1,
+                ..at
+            },
+            FrameKey {
+                column_bits: at.column_bits + 1,
+                ..at
+            },
+            FrameKey {
+                instance_bits: at.instance_bits + 1,
+                ..at
+            },
+            FrameKey {
+                slot_bits: at.slot_bits + 1,
+                ..at
+            },
+        ];
+        for key in past {
+            assert!(
+                std::panic::catch_unwind(|| key.lo()).is_err(),
+                "{key:?} is past a bound"
+            );
+        }
+        assert_eq!(at.lo(), 64 - at.sorted_bits());
+    }
+
+    /// A `BatchPieceKey` literal with one width at 33 and the others 0
+    /// (the sum within `BATCH_PIECE_MAX_BITS`) panics in `lo`, for each
+    /// of the three widths; literals with a width at 32 and the sum at
+    /// `BATCH_PIECE_MAX_BITS` do not.
+    ///
+    /// Mutation checked: deleting the fill, the row or the column clause
+    /// of `BatchPieceKey::in_bounds()` (one at a time) fails this test.
+    #[test]
+    fn a_batch_piece_key_literal_past_each_width_panics_in_lo() {
+        let none = BatchPieceKey {
+            fill_bits: 0,
+            row_bits: 0,
+            column_bits: 0,
+        };
+        let past = [
+            BatchPieceKey {
+                fill_bits: 33,
+                ..none
+            },
+            BatchPieceKey {
+                row_bits: 33,
+                ..none
+            },
+            BatchPieceKey {
+                column_bits: 33,
+                ..none
+            },
+        ];
+        for key in past {
+            assert!(
+                std::panic::catch_unwind(|| key.lo()).is_err(),
+                "{key:?} is past a bound"
+            );
+        }
+        let rest = BATCH_PIECE_MAX_BITS - 32;
+        let at = [
+            BatchPieceKey {
+                fill_bits: 32,
+                row_bits: rest,
+                column_bits: 0,
+            },
+            BatchPieceKey {
+                fill_bits: 0,
+                row_bits: 32,
+                column_bits: rest,
+            },
+            BatchPieceKey {
+                fill_bits: rest,
+                row_bits: 0,
+                column_bits: 32,
+            },
+        ];
+        for key in at {
+            assert_eq!(key.lo(), 64 - BATCH_PIECE_MAX_BITS, "{key:?}");
+        }
+    }
 }

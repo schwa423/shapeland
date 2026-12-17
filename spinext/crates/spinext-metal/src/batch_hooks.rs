@@ -200,6 +200,14 @@ impl MetalRenderer {
         }
     }
 
+    /// The CPU's current estimate of the pool's ends, entries and row
+    /// words: an upper bound that the growth of the next flush starts
+    /// from, exact only after a read-back. Waits for nothing and reads
+    /// nothing back.
+    pub fn pool_estimated_ends(&self) -> (u64, u64) {
+        self.pool.estimated_ends()
+    }
+
     /// Sets the pool's capacity, so that growth runs on small scenes:
     /// `entries` entries, `row_words` row words and as many header slots
     /// as row words, from which each grows by doubling.

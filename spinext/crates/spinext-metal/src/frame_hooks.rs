@@ -36,6 +36,7 @@ use crate::model::packed;
 use crate::model::place::{Damage, FrameTables, Placed};
 use crate::model::pool::PoolView;
 use crate::renderer::MetalRenderer;
+use crate::renderer::testing::FrameLog;
 
 /// The bytes a flush writes per chain besides its segments, their fill
 /// words and its fill table: the chain's counts words.
@@ -193,14 +194,16 @@ impl MetalRenderer {
 
     /// The sum over the last render's passes of stats word `at` (0 the
     /// keys marked solid, 1 the keys skipped), read from their counts
-    /// buffers after waiting for every render still running.
+    /// buffers after waiting for every render still running. The waits
+    /// are counted in a log that is dropped, so the last render's frame
+    /// log stays as that render left it.
     fn skip_stat(&mut self, at: u32) -> u64 {
-        self.wait_all();
+        self.wait_all_into(&mut FrameLog::default());
         self.skip_stats
             .iter()
             .map(|(counts, stats)| {
                 let offset = 4 * (stats + at) as usize;
-                // SAFETY: shared storage; `wait_all` above waited for
+                // SAFETY: shared storage; `wait_all_into` above waited for
                 // every render issued, the last one, which wrote these
                 // counts, included.
                 let bytes = unsafe { read_shared_range(counts, offset, 4) };
