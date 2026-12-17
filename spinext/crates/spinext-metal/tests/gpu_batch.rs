@@ -143,6 +143,35 @@ fn rasterize_between_renders() {
     run_in_child("batch/between_renders", MANY);
 }
 
+// ------------------------------- reads after a frame carrying a batch
+
+/// On the Glyph multi-app scene at 1280 × 800 and on a generated
+/// sequence's first scene: `rasterize_all` of its fills, then
+/// `render_in_place` of the scene, its token not waited for, then at once
+/// `raster_value` of every new fill is `cpu`'s. The frame's command
+/// buffer holds the batch, so the read waits for it.
+#[test]
+fn raster_value_straight_after_a_frame_carrying_a_batch() {
+    run_in_child("batch/after_frame_values", GLYPHS);
+}
+
+/// As [`raster_value_straight_after_a_frame_carrying_a_batch`], then at
+/// once `release` of every third new fill, `rasterize_all` of those
+/// fills again, another `render_in_place` of the scene and its wait: the
+/// pixels are `cpu`'s and every live raster's value is `cpu`'s.
+#[test]
+fn release_and_rasterize_straight_after_a_frame_carrying_a_batch() {
+    run_in_child("batch/after_frame_release", GLYPHS);
+}
+
+/// As [`raster_value_straight_after_a_frame_carrying_a_batch`], then at
+/// once the `flush` hook (nothing queued): the pool read back equals the
+/// model's after the batch.
+#[test]
+fn flush_straight_after_a_frame_carrying_a_batch() {
+    run_in_child("batch/after_frame_flush", GLYPHS);
+}
+
 // -------------------------------------------------------------- counts
 
 /// The Glyph scene's fills flush as one chain: one command buffer, one
@@ -225,10 +254,11 @@ mod cases {
     use spinext_metal::model::batch::{FillSegments, batch_tables, rasterize_batch};
     use spinext_metal::model::pool::PoolBuffers;
     use spinext_metal::model::rasterize;
-    use spinext_metal::renderer::MetalRenderer;
+    use spinext_metal::renderer::{InPlace, MetalRenderer};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::generate::Sequence;
-    use spinext_testkit::scene::FillId;
+    use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
+    use spinext_testkit::scene::{FillId, SceneDesc};
 
     use super::common::{generated_cases, multiapp_cases, play_beside, rounded_multiapp_cases};
     use super::harness::{NO_DEVICE, PASSED};
@@ -256,6 +286,9 @@ mod cases {
             "release_queued" => release_queued(),
             "invalid" => invalid(),
             "between_renders" => between_renders(),
+            "after_frame_values" => after_frame_values(),
+            "after_frame_release" => after_frame_release(),
+            "after_frame_flush" => after_frame_flush(),
             "one_chain" => one_chain(),
             "dispatches" => dispatches(),
             "no_buffer" => no_buffer(),
@@ -925,6 +958,172 @@ mod cases {
                 let cmp = compare_exact(step.target, step.cpu_target);
                 assert!(cmp.equal(), "{}: differs from cpu: {cmp}", step.what);
             });
+        }
+    }
+
+    // --------------------------- reads after a frame carrying a batch
+
+    /// The Glyph multi-app scene at 1280 × 800 and the first generated
+    /// sequence's first scene, each with its name.
+    fn after_frame_cases() -> Vec<(String, SceneDesc)> {
+        let mut app = MultiApp::new(Config {
+            granularity: Granularity::Glyph,
+            ..Config::default()
+        })
+        .expect("synthetic glyphs need no font");
+        let glyph = app.scene().0;
+        assert_eq!(
+            glyph.frame.size,
+            SurfaceSize::new(1280, 800),
+            "the Glyph scene's surface"
+        );
+        let generated = generated_cases().swap_remove(0);
+        vec![
+            ("multi-app Glyph scene".to_string(), glyph),
+            (generated.name, generated.sequence.initial),
+        ]
+    }
+
+    /// The tile size of the frames.
+    const AFTER_TILE: TileSize = TileSize::T16;
+
+    /// A renderer and `cpu` holding a scene's fills, just after a frame
+    /// that carried their batch, its token not waited for.
+    struct AfterFrame {
+        what: String,
+        scene: SceneDesc,
+        fills: Vec<(FillId, PreparedFill)>,
+        r: MetalRenderer,
+        cpu: CpuRenderer,
+        ids: Vec<RasterId>,
+        cpu_ids: Vec<RasterId>,
+        token: InPlace,
+    }
+
+    /// `scene`'s frame with fill `fills[k]` as raster `ids[k]`, its whole
+    /// surface damaged.
+    fn scene_frame(
+        what: &str,
+        scene: &SceneDesc,
+        fills: &[(FillId, PreparedFill)],
+        ids: &[RasterId],
+    ) -> Frame {
+        let map: BTreeMap<FillId, RasterId> = fills
+            .iter()
+            .map(|(f, _)| *f)
+            .zip(ids.iter().copied())
+            .collect();
+        let mut frame = scene
+            .to_frame(&map)
+            .unwrap_or_else(|f| panic!("{what}: no raster for {f}"));
+        frame.damage = vec![Rect::of_surface(frame.size)];
+        frame
+    }
+
+    /// A fresh renderer: `rasterize_all` of every fill `scene` uses, then
+    /// `render_in_place` of `scene`, not waited for; `cpu` holds the same
+    /// fills.
+    fn after_frame((what, scene): &(String, SceneDesc)) -> AfterFrame {
+        let (what, scene) = (what.clone(), scene.clone());
+        let fills: Vec<(FillId, PreparedFill)> = scene
+            .frame
+            .used_fills()
+            .into_iter()
+            .map(|id| {
+                let f = spinext_core::prepare(&scene.fills[&id])
+                    .unwrap_or_else(|e| panic!("{what}: preparing {id}: {e}"));
+                (id, f)
+            })
+            .collect();
+        let prepared: Vec<PreparedFill> = fills.iter().map(|(_, f)| f.clone()).collect();
+        let mut r = fresh();
+        let ids = r
+            .rasterize_all(&prepared)
+            .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+        let mut cpu = CpuRenderer::new();
+        let cpu_ids = one_at_a_time(&mut cpu, &prepared);
+        let frame = scene_frame(&what, &scene, &fills, &ids);
+        let token = r
+            .render_in_place(&frame, AFTER_TILE, &frame.damage)
+            .unwrap_or_else(|e| panic!("{what}: render_in_place: {e}"));
+        assert_eq!(r.queued_fills(), 0, "{what}: the frame took the queue");
+        AfterFrame {
+            what,
+            scene,
+            fills,
+            r,
+            cpu,
+            ids,
+            cpu_ids,
+            token,
+        }
+    }
+
+    fn after_frame_values() {
+        for case in &after_frame_cases() {
+            let mut a = after_frame(case);
+            let n = a.ids.len();
+            assert_values_cpu(&a.what, &mut a.r, &a.ids, &mut a.cpu, &a.cpu_ids, 0..n);
+            a.token.wait();
+        }
+    }
+
+    fn after_frame_release() {
+        for case in &after_frame_cases() {
+            let mut a = after_frame(case);
+            let what = format!("{}, every third fill released and rasterized again", a.what);
+            let again: Vec<usize> = (0..a.ids.len()).filter(|k| k % 3 == 1).collect();
+            for &k in &again {
+                a.r.release(a.ids[k])
+                    .unwrap_or_else(|e| panic!("{what}: release of fill {k}: {e}"));
+                a.cpu.release(a.cpu_ids[k]).expect("cpu release");
+            }
+            let prepared: Vec<PreparedFill> = again.iter().map(|&k| a.fills[k].1.clone()).collect();
+            let ids =
+                a.r.rasterize_all(&prepared)
+                    .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            let cpu_ids = one_at_a_time(&mut a.cpu, &prepared);
+            for (n, &k) in again.iter().enumerate() {
+                a.ids[k] = ids[n];
+                a.cpu_ids[k] = cpu_ids[n];
+            }
+            let frame = scene_frame(&what, &a.scene, &a.fills, &a.ids);
+            let token =
+                a.r.render_in_place(&frame, AFTER_TILE, &frame.damage)
+                    .unwrap_or_else(|e| panic!("{what}: render_in_place: {e}"));
+            token.wait();
+            let size = frame.size;
+            let mut want = Target::new(size);
+            a.cpu
+                .render(
+                    &scene_frame(&what, &a.scene, &a.fills, &a.cpu_ids),
+                    AFTER_TILE,
+                    &mut want,
+                )
+                .unwrap_or_else(|e| panic!("{what}: cpu render: {e}"));
+            let pixels = token.pixels();
+            assert_eq!(pixels.len(), want.as_bytes().len(), "{what}: pixel bytes");
+            if let Some(at) = pixels.iter().zip(want.as_bytes()).position(|(a, b)| a != b) {
+                let w = size.width as usize;
+                panic!(
+                    "{what}: differs from cpu at ({}, {})",
+                    (at / 4) % w,
+                    (at / 4) / w
+                );
+            }
+            let n = a.ids.len();
+            assert_values_cpu(&what, &mut a.r, &a.ids, &mut a.cpu, &a.cpu_ids, 0..n);
+            a.token.wait();
+        }
+    }
+
+    fn after_frame_flush() {
+        for case in &after_frame_cases() {
+            let mut a = after_frame(case);
+            a.r.flush();
+            let prepared: Vec<PreparedFill> = a.fills.iter().map(|(_, f)| f.clone()).collect();
+            assert_pools_equal(&a.what, &a.r.pool(), &model_pool(&[&prepared]));
+            a.token.wait();
         }
     }
 

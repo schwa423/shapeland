@@ -470,10 +470,13 @@ fn check_sequence(name: &str, sequence: &Sequence) -> (u64, u64) {
 /// with winding 3; a solid key under an almost opaque one; opaque over
 /// opaque (the range starts at the last, both marked); a solid key under
 /// a translucent one; a full tile from an open raster's carry alone;
-/// tiles partly beyond the surface; a pass-through group without a clip,
+/// tiles partly beyond the surface; on a surface whose partial bottom
+/// and right tiles hold rows and columns beyond it, an opaque fill and a
+/// group's clip each ending exactly at the bottom edge; a pass-through
+/// group without a clip,
 /// nested in another, and with a clip covering every tile; nested
 /// clipped groups and a clipped group with an earlier instance, where
-/// the range starts at the outermost group's clip key. 20 cases skip in
+/// the range starts at the outermost group's clip key. 22 cases skip in
 /// some tile and 5 in none.
 #[test]
 fn hand_made_frames_skip_exactly_where_they_must() {
@@ -520,7 +523,7 @@ fn hand_made_frames_skip_exactly_where_they_must() {
             must_not += 1;
         }
     }
-    assert_eq!((must, must_not), (20, 5), "cases with and without a skip");
+    assert_eq!((must, must_not), (22, 5), "cases with and without a skip");
 }
 
 // ------------------------------------------------------------- scenes

@@ -1846,6 +1846,41 @@ pub fn solid_cases() -> Vec<SolidCase> {
         frame: solid_frame(small, vec![], vec![under, opaque(r(1), OPAQUE)]),
         want: |t, tx, _| u32::from((tx + 1) * t <= 30),
     });
+    // A surface 30 wide and 26 high, a multiple of no tile size, so its
+    // bottom-row and right-column tiles are partial. Fill 2 covers it
+    // exactly down to its bottom edge (and past its other sides, where
+    // a vertical edge would put an entry in a tile): its rows of the
+    // bottom tiles below the surface are empty, which must not count.
+    let edge = SurfaceSize::new(30, 26);
+    let to_bottom = || {
+        vec![
+            base(),
+            base(),
+            fill(rect(-4, -4, 40, 26), FillRule::NonZero),
+        ]
+    };
+    cases.push(SolidCase {
+        name: "partial edge tiles, an opaque fill ending at the bottom edge",
+        fills: to_bottom(),
+        frame: solid_frame(edge, vec![], vec![under, opaque(r(2), OPAQUE)]),
+        want: all,
+    });
+    cases.push(SolidCase {
+        name: "partial edge tiles, a group clip ending at the bottom edge",
+        fills: to_bottom(),
+        frame: solid_frame(
+            edge,
+            vec![group(0, 255, Some((r(2), 0, 0)))],
+            vec![
+                under,
+                Instance {
+                    group: 1,
+                    ..opaque(r(1), OPAQUE)
+                },
+            ],
+        ),
+        want: all,
+    });
     // Groups on the opaque instance's chain: each differs from "in a
     // pass-through group without a clip" or "in a pass-through group
     // whose clip covers every tile" by one property. Fill 2 is a clip
