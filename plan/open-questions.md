@@ -332,6 +332,30 @@ section.
   into buffers it keeps (D-32). Status: **Open** — after
   design/007's steps.
 
+- **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
+  (2026-12-16) with D-32: should a timeline semaphore, or something
+  like it, say when one stage's output is ready to be read by
+  another? A timeline is one counter that only rises; each
+  submitted piece of GPU work is given the value at which it will
+  have completed, a buffer records the value of its last writer
+  (ready at) and of its last reader (busy until), and "is it
+  ready" is a comparison with the completed value that does not
+  block. Points so far: on one serial Metal command queue the GPU
+  side needs nothing, since commit order is execution order; what a
+  timeline replaces is the CPU side's bookkeeping, which today
+  holds lists of command buffers to wait on (`flush_cbs` in
+  `spinext-metal`; leaving one push out passed every test until
+  step p6b added cases); a query that does not block lets the
+  caching layer fall back (a coarser flattening level, a raster
+  not yet replaced) instead of waiting; a kernel object is needed
+  only across queues, devices or processes (Metal's shared event
+  is one; Fuchsia's fences and Vulkan's timeline semaphores are
+  the counterparts), which is where a lower-priority queue for new
+  paths would come in. To settle: one timeline per queue or per
+  renderer; what a failed command buffer does to the values after
+  it; whether the toy kernel offers the cross-session form.
+  Status: **Open** — with the flattening design after S4.
+
 ## Future directions
 
 - **OQ-10 — 2.5D lighting model.** Diffuse/specular/ambient formulation,
