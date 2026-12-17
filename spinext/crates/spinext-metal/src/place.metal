@@ -189,7 +189,7 @@ static inline bool place_candidate(PlaceItem item,
 // under `rule` (R32, R33).
 static inline bool full_carry(int carry, uint rule) {
     uint c = uint(abs(carry));
-    return rule == RULE_EVEN_ODD ? (c % 64u) == FULL_CARRY : c >= FULL_CARRY;
+    return rule == RULE_EVEN_ODD ? (c % 64u) >= FULL_CARRY : c >= FULL_CARRY;
 }
 
 // Whether the clip raster of group `g` covers surface tile (tx, ty) fully
