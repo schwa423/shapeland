@@ -295,18 +295,26 @@ enum Output<'a> {
     },
 }
 
-/// The reduce kernels' parameters.
+/// The reduce kernels' parameters, for a reduce of at most `keys_cap`
+/// keys (the `bound` given to [`Encoder::reduce`]) whose `values` buffer
+/// holds `values_cap` partial sums (with `from_values`; else unread).
+/// Both caps are written as at least 1, the length every reduce buffer
+/// has.
 fn raster_params(
     rule: u32,
     from_values: bool,
     to_partials: bool,
     rows_cap: usize,
+    keys_cap: usize,
+    values_cap: usize,
 ) -> [RasterParams; 1] {
     [RasterParams {
         rule,
         from_values: u32::from(from_values),
         to_partials: u32::from(to_partials),
         rows_cap: rows_cap as u32,
+        keys_cap: keys_cap.max(1) as u32,
+        values_cap: values_cap.max(1) as u32,
     }]
 }
 
@@ -351,6 +359,7 @@ impl Encoder<'_> {
             &[ScanParams {
                 len_word,
                 total_word,
+                cap: bound as u32,
             }],
         );
         let cb = self.command_buffer;
@@ -788,7 +797,10 @@ fn whole(
     let segs = upload(device, segments);
     let item_table = upload(device, &items);
     let out = RasterOut::new(device, bound, rows_cap);
-    let params = upload(device, &raster_params(rule, false, false, rows_cap));
+    let params = upload(
+        device,
+        &raster_params(rule, false, false, rows_cap, bound, 1),
+    );
     let mut command_buffer = k.command_buffer();
     Encoder {
         k,
@@ -940,7 +952,10 @@ impl Chunks<'_> {
             }
             let segs = upload(device, chunk);
             let item_table = upload(device, &items);
-            let params = upload(device, &raster_params(rule, false, true, rows_cap));
+            let params = upload(
+                device,
+                &raster_params(rule, false, true, rows_cap, bound, 1),
+            );
             Encoder {
                 k,
                 command_buffer: &command_buffer,
@@ -1002,7 +1017,10 @@ impl Chunks<'_> {
             };
             if last {
                 let out = RasterOut::new(device, n, rows_cap);
-                let params = upload(device, &raster_params(rule, true, false, rows_cap));
+                let params = upload(
+                    device,
+                    &raster_params(rule, true, false, rows_cap, n, merge_cap),
+                );
                 encoder.reduce(
                     &merge[sorted_merge],
                     n,
@@ -1031,7 +1049,10 @@ impl Chunks<'_> {
                     last,
                 };
             }
-            let params = upload(device, &raster_params(rule, true, true, rows_cap));
+            let params = upload(
+                device,
+                &raster_params(rule, true, true, rows_cap, n, merge_cap),
+            );
             encoder.reduce(
                 &merge[sorted_merge],
                 n,

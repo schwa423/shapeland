@@ -340,6 +340,10 @@ pub struct BatchParams {
     pub column_shift: u32,
     /// The width of the key's column field.
     pub column_bits: u32,
+    /// The batch's piece bound (at least 1): the length of the chain's
+    /// entry fill, entry row and run scratch, to which `batch_prefix()`
+    /// clamps the entry count.
+    pub pieces_cap: u32,
 }
 kernel_layout!(
     BatchParams,
@@ -353,6 +357,7 @@ kernel_layout!(
         row_bits,
         column_shift,
         column_bits,
+        pieces_cap,
     ]
 );
 
@@ -370,8 +375,25 @@ pub struct RasterParams {
     pub to_partials: u32,
     /// The row starts the row table's buffer holds.
     pub rows_cap: u32,
+    /// The reduce's key bound (at least 1), for which its keys, flags,
+    /// positions, run starts, run sums, entries and entry rows are sized:
+    /// the kernels clamp the key, run and entry counts to it.
+    pub keys_cap: u32,
+    /// The partial sums the `values` buffer holds (at least 1): a merge
+    /// key's index is clamped below it.
+    pub values_cap: u32,
 }
-kernel_layout!(RasterParams, [rule, from_values, to_partials, rows_cap]);
+kernel_layout!(
+    RasterParams,
+    [
+        rule,
+        from_values,
+        to_partials,
+        rows_cap,
+        keys_cap,
+        values_cap
+    ]
+);
 
 /// A rasterize scan's parameters (`rasterize.metal`'s scan kernels).
 #[repr(C)]
@@ -381,8 +403,11 @@ pub struct ScanParams {
     pub len_word: u32,
     /// The counts buffer's word the scan writes its total to.
     pub total_word: u32,
+    /// The scan's bound: the most values it scans, from which its block
+    /// sums and dispatch are sized; the kernels clamp the length to it.
+    pub cap: u32,
 }
-kernel_layout!(ScanParams, [len_word, total_word]);
+kernel_layout!(ScanParams, [len_word, total_word, cap]);
 
 /// One held raster of a pool compaction (`pool_compact()`): its slot,
 /// where its entries and row words are and go, and how many.

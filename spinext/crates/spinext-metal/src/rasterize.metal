@@ -65,9 +65,16 @@
 //
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
-// starts: a cell run's 2·ITEM_CELLS cuts, a run's keys, an entry's rows
-// and the entries after it, the scan's 8 steps and 4 values per thread,
-// and `raster_scan_sums()`' chunk count. The three scan kernels use
+// starts, and is either a count the CPU wrote (a cell run's 2·ITEM_CELLS
+// cuts, the scan's 8 steps and 4 values per thread) or a count an earlier
+// kernel wrote clamped to a bound the CPU wrote in the parameters, which
+// also keeps the indices the loop reads inside their buffers: a scan's
+// length and with it `raster_scan_sums()`' chunk count (ScanParams::cap),
+// a run's keys and the key, run and entry counts of the reduce
+// (RasterParams::keys_cap, a merge key's index below
+// RasterParams::values_cap), an entry's rows (RasterParams::rows_cap),
+// and a batch's entries (BatchParams::pieces_cap). On valid data each
+// clamp returns the count unchanged. The three scan kernels use
 // RASTER_THREADS words (1 KB) of threadgroup memory; the others use none.
 
 // Subpixels per pixel (R2).
@@ -420,8 +427,9 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
 // ---------------------------------------------------------------- scan
 
 // The scan's three kernels read the length from word `len_word` of the
-// counts buffer and call `scan.metal`'s functions; a block past the
-// length writes nothing.
+// counts buffer, clamped to the CPU's bound `cap`, for which `sums` and
+// the dispatch are sized, and call `scan.metal`'s functions; a block past
+// the length writes nothing.
 
 // Reduce: one threadgroup per scan block writes the sum of its values to
 // `sums` (`scan_reduce()`).
@@ -431,7 +439,7 @@ kernel void raster_scan_reduce(device const uint* values [[buffer(0)]],
                                device uint* sums [[buffer(3)]],
                                uint group [[threadgroup_position_in_grid]],
                                uint lid [[thread_position_in_threadgroup]]) {
-    uint len = rc[sp.len_word];
+    uint len = min(rc[sp.len_word], sp.cap);
     if (group * SCAN_BLOCK >= len) {
         return;
     }
@@ -450,7 +458,8 @@ kernel void raster_scan_sums(device uint* sums [[buffer(0)]],
                              device uint* rc [[buffer(2)]],
                              uint lid [[thread_position_in_threadgroup]]) {
     threadgroup uint tmp[SCAN_THREADS];
-    uint blocks = (rc[sp.len_word] + SCAN_BLOCK - 1u) / SCAN_BLOCK;
+    uint len = min(rc[sp.len_word], sp.cap);
+    uint blocks = (len + SCAN_BLOCK - 1u) / SCAN_BLOCK;
     uint total = scan_sums(sums, blocks, lid, tmp);
     if (lid == 0u) {
         rc[sp.total_word] = total;
@@ -467,7 +476,7 @@ kernel void raster_scan_blocks(device const uint* values [[buffer(0)]],
                                device uint* positions [[buffer(4)]],
                                uint group [[threadgroup_position_in_grid]],
                                uint lid [[thread_position_in_threadgroup]]) {
-    uint len = rc[sp.len_word];
+    uint len = min(rc[sp.len_word], sp.cap);
     if (group * SCAN_BLOCK >= len) {
         return;
     }
@@ -504,7 +513,9 @@ kernel void raster_run_starts(device const uint* flags [[buffer(0)]],
 
 // Run sums: one thread per run sums its keys' cover and area (from the
 // piece key's fields, or from the partial sums a merge key indexes) and
-// writes 1 to `keep` unless the sum is (0, 0).
+// writes 1 to `keep` unless the sum is (0, 0). The key and run counts and
+// each run's start and end are clamped to `keys_cap`, and a merge key's
+// index below `values_cap`.
 kernel void raster_run_sums(device const ulong* keys [[buffer(0)]],
                             device const uint* run_start [[buffer(1)]],
                             device const uint* rc [[buffer(2)]],
@@ -513,18 +524,19 @@ kernel void raster_run_sums(device const ulong* keys [[buffer(0)]],
                             device int2* run_sums [[buffer(5)]],
                             device uint* keep [[buffer(6)]],
                             uint gid [[thread_position_in_grid]]) {
-    uint runs = rc[RC_RUNS];
+    uint key_count = min(rc[RC_KEYS], p.keys_cap);
+    uint runs = min(rc[RC_RUNS], p.keys_cap);
     if (gid >= runs) {
         return;
     }
-    uint start = run_start[gid];
-    uint end = gid + 1u < runs ? run_start[gid + 1u] : rc[RC_KEYS];
+    uint end = min(gid + 1u < runs ? run_start[gid + 1u] : key_count, key_count);
+    uint start = min(run_start[gid], end);
     int cover = 0;
     int area = 0;
     for (uint e = start; e < end; ++e) {
         ulong key = keys[e];
         if (p.from_values != 0u) {
-            int2 v = values[uint(key & INDEX_MASK)];
+            int2 v = values[min(uint(key & INDEX_MASK), p.values_cap - 1u)];
             cover += v.x;
             area += v.y;
         } else {
@@ -582,14 +594,15 @@ kernel void raster_compact(device const ulong* keys [[buffer(0)]],
 // Rows: one thread per entry that starts its row writes the row starts of
 // its row and of the empty rows just above it, then walks its row writing
 // each entry's running cover sum, and marks the raster open if the row's
-// covers do not sum to zero.
+// covers do not sum to zero. The entry count is clamped to `keys_cap`, and
+// the row starts written to those below `rows_cap`.
 kernel void raster_rows(device const int* entry_rows [[buffer(0)]],
                         device atomic_uint* rc [[buffer(1)]],
                         constant RasterParams& p [[buffer(2)]],
                         device Entry* entries [[buffer(3)]],
                         device uint* row_starts [[buffer(4)]],
                         uint gid [[thread_position_in_grid]]) {
-    uint n = atomic_load_explicit(&rc[RC_ENTRIES], memory_order_relaxed);
+    uint n = min(atomic_load_explicit(&rc[RC_ENTRIES], memory_order_relaxed), p.keys_cap);
     if (gid >= n) {
         return;
     }
@@ -600,7 +613,7 @@ kernel void raster_rows(device const int* entry_rows [[buffer(0)]],
     int j0 = entry_rows[0];
     int above = gid == 0u ? row - 1 : entry_rows[gid - 1u];
     uint first = uint(above + 1 - j0);
-    uint count = uint(row - above);
+    uint count = min(uint(row - above), p.rows_cap - min(first, p.rows_cap));
     for (uint q = 0u; q < count; ++q) {
         if (first + q < p.rows_cap) {
             row_starts[first + q] = gid;
@@ -770,15 +783,17 @@ kernel void batch_compact(device const ulong* keys [[buffer(0)]],
 
 // Prefix: one thread per entry that starts its fill's row walks the row,
 // writing each entry's running cover sum, and marks the fill open if the
-// row's covers do not sum to zero.
+// row's covers do not sum to zero. The entry count is clamped to
+// `pieces_cap`, the length of `entry_fill` and `entry_row`.
 kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
                          device const uint* entry_row [[buffer(1)]],
                          device const uint* rc [[buffer(2)]],
                          device const PoolState* state [[buffer(3)]],
                          device Entry* entries [[buffer(4)]],
                          device atomic_int* scratch [[buffer(5)]],
+                         constant BatchParams& p [[buffer(6)]],
                          uint gid [[thread_position_in_grid]]) {
-    uint n = rc[RC_ENTRIES];
+    uint n = min(rc[RC_ENTRIES], p.pieces_cap);
     if (gid >= n) {
         return;
     }

@@ -376,14 +376,20 @@ pub(crate) struct ChainInput<'a> {
 impl ChainInput<'_> {
     /// The chain's [`BatchParams`].
     fn params(&self) -> BatchParams {
-        batch_params(self.fill_count, self.row_words, self.key)
+        batch_params(self.fill_count, self.row_words, self.key, self.pieces_bound)
     }
 }
 
 /// The [`BatchParams`] of a batch of `fills` fills and `row_words` row
 /// words whose piece keys have the widths of `key`: from the lowest
-/// sorted bit up, its column, row and fill fields.
-pub(crate) fn batch_params(fills: u32, row_words: u32, key: BatchPieceKey) -> BatchParams {
+/// sorted bit up, its column, row and fill fields; its piece bound
+/// `pieces_bound`, written as at least 1.
+pub(crate) fn batch_params(
+    fills: u32,
+    row_words: u32,
+    key: BatchPieceKey,
+    pieces_bound: usize,
+) -> BatchParams {
     let lo = key.lo();
     let row_shift = lo + key.column_bits;
     let fill_shift = row_shift + key.row_bits;
@@ -397,6 +403,7 @@ pub(crate) fn batch_params(fills: u32, row_words: u32, key: BatchPieceKey) -> Ba
         row_bits: key.row_bits,
         column_shift: lo,
         column_bits: key.column_bits,
+        pieces_cap: pieces_bound.max(1) as u32,
     }
 }
 
@@ -500,6 +507,7 @@ pub(crate) fn encode_emit(
         ScanParams {
             len_word: RC_ITEMS,
             total_word: RC_KEYS,
+            cap: input.cell_run_count as u32,
         },
         input.cell_run_count,
     );
@@ -576,9 +584,13 @@ pub(crate) fn encode_sort_reduce(
     };
     let params = [input.params()];
     let params = bytes_of(&params);
-    // `raster_run_sums()` reads only `from_values`, 0: a key's value is
-    // its own piece.
-    let raster_params = [RasterParams::default()];
+    // `raster_run_sums()` reads `from_values`, 0: a key's value is its
+    // own piece, and `keys_cap`, the piece bound the scratch is sized for.
+    let raster_params = [RasterParams {
+        keys_cap: bound.max(1) as u32,
+        values_cap: 1,
+        ..RasterParams::default()
+    }];
     let raster_params = bytes_of(&raster_params);
     let rc = || at(input.rc);
     let fills = || at(input.fills);
@@ -603,6 +615,7 @@ pub(crate) fn encode_sort_reduce(
         ScanParams {
             len_word: RC_KEYS,
             total_word: RC_RUNS,
+            cap: bound as u32,
         },
         bound,
     );
@@ -642,6 +655,7 @@ pub(crate) fn encode_sort_reduce(
         ScanParams {
             len_word: RC_RUNS,
             total_word: RC_ENTRIES,
+            cap: bound as u32,
         },
         bound,
     );
@@ -675,6 +689,7 @@ pub(crate) fn encode_sort_reduce(
             Arg::Buf(pool.state),
             Arg::Buf(pool.entries),
             Arg::Buf(&s.fills),
+            Arg::Bytes(params),
         ],
         bound,
     );

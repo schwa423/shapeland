@@ -415,7 +415,7 @@ impl MetalRenderer {
         let bound = batch.pieces_bound as usize;
         let cell_run_count = batch.items.len();
         let fill_count = batch.fills.len() as u32;
-        let params = batch::batch_params(fill_count, batch.row_words, batch.key);
+        let params = batch::batch_params(fill_count, batch.row_words, batch.key, bound);
         let lo = params.lo;
         let header_count = batch
             .fills
@@ -543,6 +543,7 @@ impl MetalRenderer {
                     ScanParams {
                         len_word: RC_ITEMS,
                         total_word: RC_KEYS,
+                        cap: s.cell_run_count as u32,
                     },
                     s.cell_run_count,
                 )
@@ -593,7 +594,11 @@ impl MetalRenderer {
             ResultBuffer::A => &s.keys_a,
             ResultBuffer::B => &s.keys_b,
         };
-        let raster_params = [RasterParams::default()];
+        let raster_params = [RasterParams {
+            keys_cap: bound.max(1) as u32,
+            values_cap: 1,
+            ..RasterParams::default()
+        }];
         let raster_params = bytes_of(&raster_params);
         t.reduce = one(&|e| {
             run(
@@ -613,6 +618,7 @@ impl MetalRenderer {
                 ScanParams {
                     len_word: RC_KEYS,
                     total_word: RC_RUNS,
+                    cap: bound as u32,
                 },
                 bound,
             );
@@ -647,6 +653,7 @@ impl MetalRenderer {
                 ScanParams {
                     len_word: RC_RUNS,
                     total_word: RC_ENTRIES,
+                    cap: bound as u32,
                 },
                 bound,
             );
@@ -680,6 +687,7 @@ impl MetalRenderer {
                     Arg::Buf(&s.state),
                     Arg::Buf(&s.entries),
                     Arg::Buf(&s.fill_scratch),
+                    Arg::Bytes(params),
                 ],
                 bound,
             );
