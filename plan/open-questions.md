@@ -574,3 +574,30 @@ section.
   to supporting #1737). Status: **Resolved** (2026-08-17) — survey
   conclusions folded into [design/002](../design/002-rendering-harness.md),
   approved.
+
+- **OQ-36 — The target's pixel layout: RGBA8 fixed, configurable, or
+  BGRA8 by default.** Raised by Josh, 2026-12-17, on design/009:
+  rather than swapping red and blue to present, the renderer should
+  be able to write the layout the platform takes directly, either
+  configurably or by migrating to BGRA as the default; which
+  platforms are not happy to receive or composite BGRA? Not coupled
+  to the first version of the timing harness, which swaps in its own
+  present pass. Notes, from memory and to be checked against each
+  platform's documentation before a design relies on them: macOS and
+  iOS (`CAMetalLayer`) take BGRA8 and not RGBA8 among the 8-bit
+  layouts; Windows (DXGI flip-model swap chains) takes both;
+  Wayland's mandatory `wl_shm` formats and the DRM formats every
+  driver scans out (XRGB8888, ARGB8888) are BGRA in byte order;
+  Android is the exception, where RGBA_8888 is the universal layout
+  and BGRA is optional (OpenGL ES has BGRA only by extension);
+  Fuchsia's sysmem has both, and which its displays take is Josh's
+  to say. So a configurable layout is the portable answer, with the
+  platform's own as the default. What it touches: SPEC's definition
+  of the target's bytes and the comparison with `cpu` (a protected
+  rule's meaning, so Josh's), the last store of composite in each
+  renderer (a channel order at the store costs nothing), the
+  goldens' byte order or a conversion at the comparison, and how a
+  target reaches a drawable at all (`metal` writes a buffer by
+  compute; a drawable is a texture), which is D-37 item 3's
+  question. Status: **Open**.
+

@@ -16,9 +16,9 @@ builds as a built-in, alternated operation.
 Whether the harness must be a windowed, frontmost app is not known, and
 decides much of its shape. So the first GPU step after the skeleton is
 an experiment: three variants of one program, measured for how often
-they land in the slow state (step t4). Its result decides whether stage
-timing stays a command-line process and the window is used only for
-display-paced frames, or everything runs inside the app.
+they land in the slow state (step t4). Every workload runs unchanged
+from the command line and inside the windowed app, whatever the
+result; the result decides which host the reported figures come from.
 
 The renderer changes only through its test extension trait (D-37 item
 2): GPU start and end times in the probe, the in-place render recorded
@@ -107,12 +107,18 @@ Goals:
 4. **Comparisons as an operation:** `spinext-timing compare A B`
    alternates two builds, summarizes, and says whether a difference is
    established by a stated rule.
-5. **One harness for all renderers:** `cpu`, `simd`, `metal`, and the
+5. **Two hosts, one set of workloads:** every workload is written once
+   and runs from the command line and inside the windowed app, with
+   the same blocks, sample counts and output files; display pacing and
+   the present are the only things the app alone has. The experiment
+   decides which host is the reference for a reported figure, not
+   which host exists.
+6. **One harness for all renderers:** `cpu`, `simd`, `metal`, and the
    baselines (`vello_hybrid`, the compute Vello, `vello_cpu`, Forma,
    resvg) behind a cargo feature, so that dropping the baselines (D-37
    item 8) removes a feature and its dependencies and touches nothing
    else.
-6. **S4's paced figures and the cross-renderer comparison restated**
+7. **S4's paced figures and the cross-renderer comparison restated**
    under the new method (last step).
 
 Non-goals:
@@ -213,6 +219,12 @@ How a renderer's output reaches the drawable:
 The timed region stays S4's (the renderer's call to GPU completion).
 The present is timed separately as `present`, so figures remain
 comparable with S4's and between renderers.
+
+The red and blue swap is this harness's, so that the renderer's
+target layout does not change for it. Whether the renderer should
+write the layout a platform's compositor takes directly (BGRA8 here)
+is OQ-36; when it does, the swap pass becomes a blit or goes away,
+and the harness's figures for `present` say what that saves.
 
 Synchronizing the present with the render. Two options; the first is
 built first, the second in t6:
@@ -411,9 +423,12 @@ about one time in 40):
    first pairs were made then) before reading anything else.
 2. **V2 removes it** (at most 1 of 20 slow runs, and paced frames on E
    cores in at most 1% of frames): the command-line process with V2's
-   profile is the harness for stage timing and b2b frames; the window
-   is kept only for display-paced frames and the present (t6).
-3. **V2 does not, V3 does:** every timed block runs inside the app.
+   profile is the reference host for stage timing and b2b frames; the
+   app is the reference only for display-paced frames and the present
+   (t6).
+3. **V2 does not, V3 does:** the app is the reference host for every
+   reported figure; the command line still runs every workload, its
+   runs marked as such.
 4. **Neither does:** the slow state is not the process's or thread's
    state. The harness keeps V2's profile, reports slow runs with their
    probes (which then show whether the GPU clock is the cause), and
@@ -426,7 +441,12 @@ about one time in 40):
 
 **Conclusion:** a new crate, `spinext/crates/spinext-timing`
 (`publish = false`), one binary with subcommands (`run`, `compare`,
-`experiment`, `app`), the baselines behind a feature. Every dependency
+`experiment`, `app`), the baselines behind a feature. `run` and `app`
+take the same workload arguments and call the same workload code; a
+workload sees its host only through the frame-start callback (a loop,
+a sleep, or the display link). Surface size and tile size are
+parameters of every workload (1280 × 800 and T16 by default, as S4),
+so a measurement above 1280 × 800 is a run, not a change. Every dependency
 is already in `Cargo.lock`; nothing is downloaded.
 
 Modules: `stats` (medians, quartiles, bootstrap, slow detection,
@@ -495,7 +515,7 @@ frontmost.
 | t8 | restatement | | S4's paced figures (design/007 goals 1 and 2) under the chosen profile and cadence, and the cross-renderer table of s4.md, with quartiles and slow shares; the old examples deleted | GPU, display if t4 chose the window |
 
 t1 needs no GPU; t3 needs t2's seam H2. t5 to t8 wait for t4's
-reading, which may move blocks between the command line and the app.
+reading, which names the reference host of each block.
 
 ## Portability notes
 
@@ -565,7 +585,15 @@ unmodified as a baseline.
 | Q10 | Data format | TSV, three files per invocation; JSON lines | TSV |
 | Q11 | Power settings for runs | AC power required, energy mode as you leave it, recorded; High Power mode required (you set it by hand) | AC required; energy mode recorded, your choice whether to set High Power |
 
+Answered (Josh, 2026-12-17): Q3, Q6 and Q11 as recommended. The
+machine is set to High Power when plugged in; the harness records the
+energy mode and marks a run made in another mode. The command-line
+host stays whatever t4 shows (goal 5).
+
 ## Open questions introduced
+
+- **OQ-36 — The target's pixel layout.** (Recorded in
+  `plan/open-questions.md`.)
 
 - **OQ-34 — Who sets the renderer's thread profile in production.**
   Spinext owns no threads by direction (OQ-31's proposal of a pool the
