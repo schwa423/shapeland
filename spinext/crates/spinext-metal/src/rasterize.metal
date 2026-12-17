@@ -120,7 +120,7 @@ static inline int anchored_rhu(int n, int d) {
     int a = 2 * n + d;
     int b = 2 * d;
     int q = a / b;
-    return q * b > a ? q - 1 : q;
+    return q;
 }
 
 // A family of grid lines' cuts measured from an item's anchor: the cut of
