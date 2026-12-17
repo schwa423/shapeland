@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use spinext_core::layout::{CONSTANTS, PACKED, STRUCTS};
+use spinext_core::layout::{BATCH_STRUCTS, CONSTANTS, PACKED, STRUCTS};
 use spinext_metal::msl::{self, scalar_type};
 
 /// A struct as the generated text declares it.
@@ -271,4 +271,77 @@ fn kernel_constants_match_the_rust_values() {
         msl::with_scan("PLACE_THREADS", "")
             .starts_with("constant uint SCAN_THREADS = PLACE_THREADS;")
     );
+}
+
+/// The kernel structs (`msl::KERNEL_STRUCTS`: the kernels' parameter
+/// structs and the compaction table's row) as the generated MSL declares
+/// them against the Rust structs: each struct's field names, in the
+/// order MSL lays them out, have the offsets the Rust compiler gives the
+/// fields of those names; the sizes and alignments agree; and the fields
+/// cover the Rust struct, so that every Rust field is declared. Every
+/// kernel source carries the declarations, and no name is a layout
+/// struct's too.
+///
+/// Mutation checked: swapping `tile_lo` and `column_bits` in
+/// `SegmentParams`'s entry of its layout table only (its Rust
+/// declaration untouched) fails this test with `SegmentParams.column_bits`'s
+/// offset named.
+#[test]
+fn kernel_structs_match_the_rust_layouts() {
+    let declarations = msl::kernel_declarations();
+    let (structs, constants) = parse(&declarations);
+    assert!(constants.is_empty(), "only structs");
+    assert_eq!(
+        structs.len(),
+        msl::KERNEL_STRUCTS.len(),
+        "one MSL struct per kernel struct"
+    );
+    assert!(msl::kernel_source("").contains(&declarations));
+    for layout in msl::KERNEL_STRUCTS {
+        assert!(
+            STRUCTS
+                .iter()
+                .chain(BATCH_STRUCTS)
+                .all(|s| s.name != layout.name),
+            "{} is a layout struct too",
+            layout.name
+        );
+        let text = structs
+            .get(layout.name)
+            .unwrap_or_else(|| panic!("no MSL struct {}", layout.name));
+        let declared: Vec<&str> = text.fields.iter().map(|(_, n)| n.as_str()).collect();
+        let table: Vec<&str> = layout.fields.iter().map(|f| f.name).collect();
+        assert_eq!(declared, table, "{}: field names", layout.name);
+        assert_eq!(
+            4 * layout.fields.len(),
+            layout.size,
+            "{}: the fields cover the Rust struct",
+            layout.name
+        );
+        assert_eq!(layout.align, 4, "{}: Rust align", layout.name);
+        assert_eq!(
+            text.size,
+            Some(layout.size),
+            "{}: asserted size",
+            layout.name
+        );
+        assert_eq!(text.align, Some(4), "{}: asserted align", layout.name);
+        // MSL lays the declared fields out one after another, each a
+        // 4-byte, 4-aligned `uint`.
+        for (i, ((ty, name), field)) in text.fields.iter().zip(layout.fields).enumerate() {
+            assert_eq!(ty, "uint", "{}.{name}: MSL type", layout.name);
+            assert_eq!(
+                4 * i,
+                field.offset,
+                "{}.{name}: offset in MSL against Rust offset_of",
+                layout.name
+            );
+            assert_eq!(
+                text.offsets.get(name),
+                Some(&field.offset),
+                "{}.{name}: asserted offset against Rust offset_of",
+                layout.name
+            );
+        }
+    }
 }

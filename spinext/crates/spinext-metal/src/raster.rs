@@ -50,7 +50,10 @@ use crate::metal::{
 use crate::model::batch::batch_items;
 use crate::model::packed::RasterBound;
 use crate::model::rasterize::{RasterBuffers, push_segment_items};
-use crate::msl::{NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE, RC_MAX_I, RC_MIN_I};
+use crate::msl::{
+    BatchParams, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE, RC_MAX_I,
+    RC_MIN_I, RasterParams, ScanParams,
+};
 // The counts buffer's words, as the generated header gives them to
 // `rasterize.metal`.
 pub(crate) use crate::msl::{RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
@@ -292,14 +295,19 @@ enum Output<'a> {
     },
 }
 
-/// The reduce kernels' parameters (`RasterParams`).
-fn raster_params(rule: u32, from_values: bool, to_partials: bool, rows_cap: usize) -> [u32; 4] {
-    [
+/// The reduce kernels' parameters.
+fn raster_params(
+    rule: u32,
+    from_values: bool,
+    to_partials: bool,
+    rows_cap: usize,
+) -> [RasterParams; 1] {
+    [RasterParams {
         rule,
-        u32::from(from_values),
-        u32::from(to_partials),
-        rows_cap as u32,
-    ]
+        from_values: u32::from(from_values),
+        to_partials: u32::from(to_partials),
+        rows_cap: rows_cap as u32,
+    }]
 }
 
 struct Encoder<'a> {
@@ -338,7 +346,13 @@ impl Encoder<'_> {
         let p = &self.k.raster;
         let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
         let sums = private_buffer(self.device(), 4 * blocks);
-        let sp = upload(self.device(), &[len_word, total_word]);
+        let sp = upload(
+            self.device(),
+            &[ScanParams {
+                len_word,
+                total_word,
+            }],
+        );
         let cb = self.command_buffer;
         dispatch(
             cb,
@@ -1049,7 +1063,11 @@ fn link(
     dst: &Buffer,
     word: u32,
 ) {
-    let params = [words[0], words[1], word];
+    let params = [LinkParams {
+        a: words[0],
+        b: words[1],
+        dst: word,
+    }];
     let encoder = compute_encoder(command_buffer);
     run(
         &encoder,
@@ -1074,9 +1092,16 @@ fn into_pool(
     bound: usize,
     rows_cap: usize,
 ) {
-    let params = [header, rows_cap as u32];
-    // `BatchParams` with only `row_words` read.
-    let advance = [0, rows_cap as u32, 64, 0, 0, 0, 0, 0, 0u32];
+    let params = [crate::msl::IntoPool {
+        slot: header,
+        row_words: rows_cap as u32,
+    }];
+    // `batch_advance()` reads only `row_words`.
+    let advance = [BatchParams {
+        row_words: rows_cap as u32,
+        lo: 64,
+        ..BatchParams::default()
+    }];
     let encoder = compute_encoder(command_buffer);
     run(
         &encoder,

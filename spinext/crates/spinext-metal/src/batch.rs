@@ -45,7 +45,10 @@ use crate::metal::{
 use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
 use crate::model::rasterize::RasterBuffers;
-use crate::msl::{FILL_WORDS, RASTER_SCAN_BLOCK, RASTER_THREADS};
+use crate::msl::{
+    BatchParams, CompactParams, CompactRow, FILL_WORDS, RASTER_SCAN_BLOCK, RASTER_THREADS,
+    RasterParams, ScanParams,
+};
 use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 
 /// Dispatches of [`encode_emit`].
@@ -371,23 +374,29 @@ pub(crate) struct ChainInput<'a> {
 }
 
 impl ChainInput<'_> {
-    /// `BatchParams`.
-    fn params(&self) -> [u32; 9] {
-        let k = self.key;
-        let lo = k.lo();
-        let row_shift = lo + k.column_bits;
-        let fill_shift = row_shift + k.row_bits;
-        [
-            self.fill_count,
-            self.row_words,
-            lo,
-            fill_shift,
-            k.fill_bits,
-            row_shift,
-            k.row_bits,
-            lo,
-            k.column_bits,
-        ]
+    /// The chain's [`BatchParams`].
+    fn params(&self) -> BatchParams {
+        batch_params(self.fill_count, self.row_words, self.key)
+    }
+}
+
+/// The [`BatchParams`] of a batch of `fills` fills and `row_words` row
+/// words whose piece keys have the widths of `key`: from the lowest
+/// sorted bit up, its column, row and fill fields.
+pub(crate) fn batch_params(fills: u32, row_words: u32, key: BatchPieceKey) -> BatchParams {
+    let lo = key.lo();
+    let row_shift = lo + key.column_bits;
+    let fill_shift = row_shift + key.row_bits;
+    BatchParams {
+        fills,
+        row_words,
+        lo,
+        fill_shift,
+        fill_bits: key.fill_bits,
+        row_shift,
+        row_bits: key.row_bits,
+        column_shift: lo,
+        column_bits: key.column_bits,
     }
 }
 
@@ -413,12 +422,12 @@ fn scan(
     s: &Scratch,
     values: &Buffer,
     rc: Arg<'_>,
-    words: [u32; 2],
+    words: ScanParams,
     bound: usize,
 ) {
     let p = &k.raster;
     let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
-    let sp = bytes_of(&words);
+    let sp = bytes_of(core::slice::from_ref(&words));
     run(
         encoder,
         &p.scan_reduce,
@@ -462,7 +471,7 @@ pub(crate) fn encode_emit(
     *created += keys.reserve(device, input.pieces_bound);
     let s = scratch.reserve(device, input, created);
     let p = &k.raster;
-    let params = input.params();
+    let params = [input.params()];
     let params = bytes_of(&params);
     let encoder = compute_encoder(command_buffer);
     run(
@@ -488,7 +497,10 @@ pub(crate) fn encode_emit(
         &s,
         &s.counts,
         at(input.rc),
-        [RC_ITEMS, RC_KEYS],
+        ScanParams {
+            len_word: RC_ITEMS,
+            total_word: RC_KEYS,
+        },
         input.cell_run_count,
     );
     run(
@@ -562,11 +574,11 @@ pub(crate) fn encode_sort_reduce(
         ResultBuffer::A => &keys.a,
         ResultBuffer::B => &keys.b,
     };
-    let params = input.params();
+    let params = [input.params()];
     let params = bytes_of(&params);
-    // `RasterParams`: rule (unused), from_values 0, to_partials 0,
-    // rows_cap (unused).
-    let raster_params = [0u32; 4];
+    // `raster_run_sums()` reads only `from_values`, 0: a key's value is
+    // its own piece.
+    let raster_params = [RasterParams::default()];
     let raster_params = bytes_of(&raster_params);
     let rc = || at(input.rc);
     let fills = || at(input.fills);
@@ -582,7 +594,18 @@ pub(crate) fn encode_sort_reduce(
         ],
         bound,
     );
-    scan(k, &encoder, &s, &s.flags, rc(), [RC_KEYS, RC_RUNS], bound);
+    scan(
+        k,
+        &encoder,
+        &s,
+        &s.flags,
+        rc(),
+        ScanParams {
+            len_word: RC_KEYS,
+            total_word: RC_RUNS,
+        },
+        bound,
+    );
     run(
         &encoder,
         &p.run_starts,
@@ -616,7 +639,10 @@ pub(crate) fn encode_sort_reduce(
         &s,
         &s.flags,
         rc(),
-        [RC_RUNS, RC_ENTRIES],
+        ScanParams {
+            len_word: RC_RUNS,
+            total_word: RC_ENTRIES,
+        },
         bound,
     );
     run(
@@ -667,6 +693,8 @@ pub(crate) fn encode_sort_reduce(
         ],
         input.fill_count as usize,
     );
+    // `batch_row_words` reads the entry ranges `batch_header` stored in
+    // the fill scratch: it stays after it in the chain.
     run(
         &encoder,
         &p.batch_row_words,
@@ -675,7 +703,7 @@ pub(crate) fn encode_sort_reduce(
             Arg::Bytes(params),
             rc(),
             Arg::Buf(pool.state),
-            Arg::Buf(&s.entry_fill),
+            Arg::Buf(&s.fills),
             Arg::Buf(&s.entry_row),
             Arg::Buf(pool.rows),
         ],
@@ -853,23 +881,6 @@ struct SlotInfo {
     /// Its row words: its fill's bound's rows + 1.
     row_words: u32,
 }
-
-/// One held raster of a compaction (`CompactRow`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-struct CompactRow {
-    slot: u32,
-    src_entry: u32,
-    dst_entry: u32,
-    entries: u32,
-    src_row: u32,
-    dst_row: u32,
-    rows: u32,
-    reserved: u32,
-}
-
-// SAFETY: `#[repr(C)]` with only `u32` fields.
-unsafe impl Plain for CompactRow {}
 
 /// The raster pool in GPU buffers, and what the CPU knows of it.
 pub(crate) struct GpuPool {
@@ -1158,7 +1169,11 @@ impl GpuPool {
         let new_entries = se.reserve(device, self.entries.length(), created);
         let new_rows = sr.reserve(device, self.rows.length(), created);
         let new_headers = sh.reserve(device, self.headers.length(), created);
-        let params = [table.len() as u32, e, r];
+        let params = [CompactParams {
+            rasters: table.len() as u32,
+            entries: e,
+            row_words: r,
+        }];
         let encoder = compute_encoder(command_buffer);
         run(
             &encoder,

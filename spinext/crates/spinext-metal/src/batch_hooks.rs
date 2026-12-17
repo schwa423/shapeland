@@ -36,7 +36,9 @@ use crate::kernels::{bytes_of, upload};
 use crate::metal::{Buffer, CommandBuffer, ComputeEncoder, commit_and_wait, compute_encoder};
 use crate::model::batch::{BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
-use crate::msl::{RASTER_SCAN_BLOCK, RASTER_THREADS};
+use crate::msl::{
+    BatchParams, FILL_WORDS, RASTER_SCAN_BLOCK, RASTER_THREADS, RasterParams, ScanParams,
+};
 use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 use crate::renderer::MetalRenderer;
 
@@ -308,7 +310,7 @@ pub struct BatchStages {
     row_words: u32,
     bound: usize,
     lo: u32,
-    params: [u32; 9],
+    params: BatchParams,
     header_count: usize,
     segments: Retained<Buffer>,
     fill_of: Retained<Buffer>,
@@ -405,21 +407,8 @@ impl MetalRenderer {
         let bound = batch.pieces_bound as usize;
         let cell_run_count = batch.items.len();
         let fill_count = batch.fills.len() as u32;
-        let k = batch.key;
-        let lo = k.lo();
-        let row_shift = lo + k.column_bits;
-        let fill_shift = row_shift + k.row_bits;
-        let params = [
-            fill_count,
-            batch.row_words,
-            lo,
-            fill_shift,
-            k.fill_bits,
-            row_shift,
-            k.row_bits,
-            lo,
-            k.column_bits,
-        ];
+        let params = batch::batch_params(fill_count, batch.row_words, batch.key);
+        let lo = params.lo;
         let header_count = batch
             .fills
             .iter()
@@ -450,7 +439,7 @@ impl MetalRenderer {
             run_sums: zeros(2 * bound),
             entry_fill: zeros(bound),
             entry_row: zeros(bound),
-            fill_scratch: zeros(3 * fill_count as usize),
+            fill_scratch: zeros(FILL_WORDS * fill_count as usize),
             keys_a: zeros(2 * bound),
             keys_b: zeros(2 * bound),
             entries: upload(device, &vec![Entry::default(); bound.max(1)]),
@@ -480,7 +469,7 @@ impl MetalRenderer {
         write_at(&s.state, 0, &[PoolState::default()]);
         let k = &self.kernels;
         let p = &k.raster;
-        let params = bytes_of(&s.params);
+        let params = bytes_of(core::slice::from_ref(&s.params));
         let rc = || Arg::Buf(&s.rc);
         let one = |encode: &dyn Fn(&ComputeEncoder)| {
             let cb = k.command_buffer();
@@ -489,9 +478,9 @@ impl MetalRenderer {
             encoder.endEncoding();
             timed(&cb)
         };
-        let scan = |encoder: &ComputeEncoder, values: &Buffer, words: [u32; 2], bound: usize| {
+        let scan = |encoder: &ComputeEncoder, values: &Buffer, words: ScanParams, bound: usize| {
             let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
-            let sp = bytes_of(&words);
+            let sp = bytes_of(core::slice::from_ref(&words));
             run(
                 encoder,
                 &p.scan_reduce,
@@ -539,7 +528,17 @@ impl MetalRenderer {
                     s.cell_run_count,
                 );
             }),
-            scan: one(&|e| scan(e, &s.counts, [RC_ITEMS, RC_KEYS], s.cell_run_count)),
+            scan: one(&|e| {
+                scan(
+                    e,
+                    &s.counts,
+                    ScanParams {
+                        len_word: RC_ITEMS,
+                        total_word: RC_KEYS,
+                    },
+                    s.cell_run_count,
+                )
+            }),
             emit: one(&|e| {
                 run(
                     e,
@@ -586,7 +585,7 @@ impl MetalRenderer {
             ResultBuffer::A => &s.keys_a,
             ResultBuffer::B => &s.keys_b,
         };
-        let raster_params = [0u32; 4];
+        let raster_params = [RasterParams::default()];
         let raster_params = bytes_of(&raster_params);
         t.reduce = one(&|e| {
             run(
@@ -600,7 +599,15 @@ impl MetalRenderer {
                 ],
                 bound,
             );
-            scan(e, &s.flags, [RC_KEYS, RC_RUNS], bound);
+            scan(
+                e,
+                &s.flags,
+                ScanParams {
+                    len_word: RC_KEYS,
+                    total_word: RC_RUNS,
+                },
+                bound,
+            );
             run(
                 e,
                 &p.run_starts,
@@ -626,7 +633,15 @@ impl MetalRenderer {
                 ],
                 bound,
             );
-            scan(e, &s.flags, [RC_RUNS, RC_ENTRIES], bound);
+            scan(
+                e,
+                &s.flags,
+                ScanParams {
+                    len_word: RC_RUNS,
+                    total_word: RC_ENTRIES,
+                },
+                bound,
+            );
             run(
                 e,
                 &p.batch_compact,
@@ -683,7 +698,7 @@ impl MetalRenderer {
                     Arg::Bytes(params),
                     rc(),
                     Arg::Buf(&s.state),
-                    Arg::Buf(&s.entry_fill),
+                    Arg::Buf(&s.fill_scratch),
                     Arg::Buf(&s.entry_row),
                     Arg::Buf(&s.rows),
                 ],

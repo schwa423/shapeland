@@ -1872,7 +1872,15 @@ impl MetalRenderer {
                 let params = pb.place_params.write(
                     device,
                     log,
-                    &place_params(&plan.items, capacity, tile, size, damage, &shifts, skip),
+                    &[place_params(
+                        &plan.items,
+                        capacity,
+                        tile,
+                        size,
+                        damage,
+                        &shifts,
+                        skip,
+                    )],
                 );
                 let items = pb.items.write(device, log, &plan.items);
                 let bitmask = pb.bitmask.write(device, log, &damage.bitmask);
@@ -1883,12 +1891,19 @@ impl MetalRenderer {
                 let seg_params = pb.segment_params.write(
                     device,
                     log,
-                    &segment_params(0, damage, &shifts, tile, skip),
+                    &[segment_params(0, damage, &shifts, tile, skip)],
                 );
                 let comp_params = pb.composite_params.write(
                     device,
                     log,
-                    &composite_params(tile, size, tables.background, 0, damage, &shifts),
+                    &[composite_params(
+                        tile,
+                        size,
+                        tables.background,
+                        0,
+                        damage,
+                        &shifts,
+                    )],
                 );
                 let given = pb.given.write(device, log, &given_words(capacity));
                 log.compute_passes += k.encode_place(
@@ -1956,12 +1971,19 @@ impl MetalRenderer {
                 let seg_params = pb.segment_params.write(
                     device,
                     log,
-                    &segment_params(n, damage, &shifts, tile, skip),
+                    &[segment_params(n, damage, &shifts, tile, skip)],
                 );
                 let comp_params = pb.composite_params.write(
                     device,
                     log,
-                    &composite_params(tile, size, tables.background, n, damage, &shifts),
+                    &[composite_params(
+                        tile,
+                        size,
+                        tables.background,
+                        n,
+                        damage,
+                        &shifts,
+                    )],
                 );
                 let records = pb.model_records.write(device, log, &placed.records);
                 (counts, keys, records, seg_params, comp_params)
@@ -2568,7 +2590,7 @@ pub mod testing {
                 upload(device, &damage.bitmask),
                 upload(
                     device,
-                    &place_params(
+                    &[place_params(
                         items,
                         capacity,
                         tile,
@@ -2579,7 +2601,7 @@ pub mod testing {
                             on: solid.is_some(),
                             stats: NO_STATS,
                         },
-                    ),
+                    )],
                 ),
                 upload(device, &vec![0u32; rows]),
                 upload(device, &vec![0u64; capacity as usize]),
@@ -2722,7 +2744,13 @@ pub mod testing {
             };
             let params = upload(
                 device,
-                &segment_params(sorted.len() as u32, damage, shifts, tile, skip),
+                &[segment_params(
+                    sorted.len() as u32,
+                    damage,
+                    shifts,
+                    tile,
+                    skip,
+                )],
             );
             let ranges = upload(device, &vec![u64::MAX; tiles]);
             let command_buffer = k.command_buffer();
@@ -2786,14 +2814,14 @@ pub mod testing {
             let damaged = upload(device, &damage.tiles);
             let params = upload(
                 device,
-                &composite_params(
+                &[composite_params(
                     inputs.tile,
                     inputs.size,
                     inputs.background,
                     inputs.sorted_keys.len() as u32,
                     damage,
                     shifts,
-                ),
+                )],
             );
             let counts_buffer = upload(device, counts);
             let target_buffer = upload(device, target);
