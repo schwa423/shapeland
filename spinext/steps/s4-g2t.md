@@ -27,15 +27,23 @@ of `render_in_place()` and `InPlace` for the requirements themselves.
   in the flush's emit encoding, one extra compute encoder opened and
   ended with no dispatch per 32 fills of the chain (counted). Do not
   split a real dispatch.
-- **9** (reads nothing back): assert `FrameLog::bytes_read_back` as
-  s4-g2's field doc states it for an in-place frame (0, or exactly
-  the bytes that doc names for a reclaimed slot's error word; the
-  expectation is the documented one, so read the doc, not the code),
-  for a steady in-place frame and for an in-place frame carrying the
-  385-fill flush.
-- **11** (waits counted whether or not they blocked): assert
-  `FrameLog::waits_made == 1` for a steady `render()` and `== 0` for
-  a steady `render_in_place()`; `waits` is left alone.
+- **9** (reads nothing back) and **11** (waits counted whether or
+  not they blocked): the expectations come from the docs of
+  `FrameLog::bytes_read_back`, `FrameLog::waits_made` and
+  `FrameLog::waits` (added by s4-g2), which state what a call reads
+  and waits for; read those docs, not the code. As they stand: a
+  steady `render()` has `waits_made == 1` and reads back its copied
+  pixels plus 4 bytes per pass of error words; an in-place render on
+  a fresh renderer, also when it carries the 385-fill flush, has
+  `bytes_read_back == 0` and `waits_made == 0`; a steady in-place
+  render that reuses a frame slot whose last render was in place and
+  has not been reclaimed has `waits_made == 1` and
+  `bytes_read_back == 4`, and `waits == 0` when every earlier token
+  was waited for before the render was issued. Assert the pixel
+  count from the damage (4 bytes per pixel of D_T), not from a
+  printed value. If a run disagrees with the docs, that is a finding.
+  `FlushLog::bytes_read_back` is an older field that nothing writes:
+  do not use it, and name it in your reply as a finding.
 - **2** (the added raster): its first mutation as proposed writes
   into a staging buffer a kernel reads. Do not do that. Use instead:
   the queued fill's row count times 4 added to the flush's uploaded
