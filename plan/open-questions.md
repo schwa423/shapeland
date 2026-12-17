@@ -328,8 +328,8 @@ section.
   segments, so each fill's box, piece bound and item table must
   come from per-path figures or from the GPU (design/008 Q3); the
   policy (levels, when to reflatten, eviction) belongs above the
-  renderer, which would offer only the retained path and "rasterize
-  under this transform". Status: **Open** — after
+  renderer, in a layer that has the renderer write stage outputs
+  into buffers it keeps (D-32). Status: **Open** — after
   design/007's steps.
 
 ## Future directions

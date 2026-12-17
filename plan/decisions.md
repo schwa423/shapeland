@@ -391,3 +391,14 @@ read "the fix" and said so in chat, one bounds walk in place of
 three when a fill is queued. S4 then closes with the miss on goal 1
 stated and its cause named; flattening (path creation, OQ-31) gets
 a design of its own after S4.
+
+## D-32 — Caching policy lives above the Spinext renderer
+
+*2026-12-16.* Josh: the renderer holds no caching policy. An
+encapsulating layer uses the renderer to render the outputs of its
+stages into buffers, and uses those buffers to implement whatever
+caching policies it wishes (for retained flattened paths, OQ-31:
+which levels to keep, when to reflatten, what to evict). The
+renderer offers the stages and the buffers; rasters, added and
+released by id, already have this form. The interface is for the
+flattening design after S4.
