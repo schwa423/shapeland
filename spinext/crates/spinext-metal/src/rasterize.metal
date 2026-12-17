@@ -531,7 +531,7 @@ kernel void raster_run_sums(device const ulong* keys [[buffer(0)]],
                             device uint* keep [[buffer(6)]],
                             uint gid [[thread_position_in_grid]]) {
     uint key_count = min(rc[RC_KEYS], p.keys_cap);
-    uint runs = min(rc[RC_RUNS], p.keys_cap - 1u);
+    uint runs = min(rc[RC_RUNS], p.keys_cap);
     if (gid >= runs) {
         return;
     }
