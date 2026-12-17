@@ -66,16 +66,21 @@
 // No kernel waits on another threadgroup or reads another threadgroup's
 // writes of the same dispatch. Every loop's bound is fixed before the loop
 // starts, and is either a count the CPU wrote (a cell run's 2·ITEM_CELLS
-// cuts, the scan's 8 steps and 4 values per thread) or a count an earlier
-// kernel wrote clamped to a bound the CPU wrote in the parameters, which
-// also keeps the indices the loop reads inside their buffers: a scan's
-// length and with it `raster_scan_sums()`' chunk count (ScanParams::cap),
-// a run's keys and the key, run and entry counts of the reduce
-// (RasterParams::keys_cap, a merge key's index below
-// RasterParams::values_cap), an entry's rows (RasterParams::rows_cap),
-// and a batch's entries (BatchParams::pieces_cap). On valid data each
-// clamp returns the count unchanged. The three scan kernels use
-// RASTER_THREADS words (1 KB) of threadgroup memory; the others use none.
+// cuts, the scan's 8 steps and 4 values per thread, the 32 steps of the
+// binary searches in `lower_bound()`, `batch_row_words()` and
+// `compact_row()`) or a count an earlier kernel wrote clamped to a bound
+// the CPU wrote in the parameters: a scan's length and with it
+// `raster_scan_sums()`' chunk count (ScanParams::cap), a run's keys and
+// the key, run and entry counts of the reduce (RasterParams::keys_cap, a
+// merge key's index below RasterParams::values_cap), an entry's rows
+// (RasterParams::rows_cap), and a batch's entries (BatchParams::pieces_cap).
+// The clamps also keep in range the indices each clamped loop takes from
+// its own counter. Indices taken from other words a kernel wrote (the
+// pool's `entry_end`, a fill index from `entry_fill` or a key, a scan
+// position) are not clamped: a wrong count upstream can make them access
+// past a buffer. On valid data each clamp returns the count unchanged.
+// The three scan kernels use RASTER_THREADS words (1 KB) of threadgroup
+// memory; the others use none.
 
 // Subpixels per pixel (R2).
 constant long SUB = 32;
@@ -514,8 +519,9 @@ kernel void raster_run_starts(device const uint* flags [[buffer(0)]],
 // Run sums: one thread per run sums its keys' cover and area (from the
 // piece key's fields, or from the partial sums a merge key indexes) and
 // writes 1 to `keep` unless the sum is (0, 0). The key and run counts and
-// each run's start and end are clamped to `keys_cap`, and a merge key's
-// index below `values_cap`.
+// each run's end are clamped to `keys_cap`, and a merge key's index below
+// `values_cap`; a run whose start is past its end sums no key, by the
+// loop's condition.
 kernel void raster_run_sums(device const ulong* keys [[buffer(0)]],
                             device const uint* run_start [[buffer(1)]],
                             device const uint* rc [[buffer(2)]],
@@ -784,7 +790,9 @@ kernel void batch_compact(device const ulong* keys [[buffer(0)]],
 // Prefix: one thread per entry that starts its fill's row walks the row,
 // writing each entry's running cover sum, and marks the fill open if the
 // row's covers do not sum to zero. The entry count is clamped to
-// `pieces_cap`, the length of `entry_fill` and `entry_row`.
+// `pieces_cap`, the length of `entry_fill` and `entry_row`. `entries` is
+// indexed from the pool's `entry_end` and `scratch` from the entry's fill,
+// neither clamped.
 kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
                          device const uint* entry_row [[buffer(1)]],
                          device const uint* rc [[buffer(2)]],
