@@ -232,6 +232,61 @@ impl MetalRenderer {
             panic!("internal error: the compaction did not complete: {e}");
         }
     }
+
+    /// Flushes the queue as a render's flush would without a render: one
+    /// command buffer of its own, committed, not waited for (a later
+    /// render, release or read waits for it). For timing the flush's CPU
+    /// part apart from the render's.
+    pub fn flush_no_wait(&mut self) {
+        self.flush_log = self.flush_queue(None).unwrap_or_default();
+    }
+
+    /// Queues nothing: does the CPU work `queue_fill` does for `fills` in
+    /// three passes over all of them, and returns each pass's wall time
+    /// in microseconds: the segments (converted, then copied into
+    /// `segments`), the bounds (the three walks: `fill_box`,
+    /// `RasterBound::of_segments`, `fill_bound`) and the item table (into
+    /// `items`). Both lists are cleared first and keep their capacity, as
+    /// the queue's do. For timing `queue_fill`'s parts.
+    pub fn time_queue_parts(
+        fills: &[spinext_core::PreparedFill],
+        segments: &mut Vec<spinext_core::layout::Segment>,
+        items: &mut Vec<BatchItem>,
+    ) -> [f64; 3] {
+        use crate::model::packed::RasterBound;
+        use crate::model::rasterize::{push_segment_items, segments_of};
+        use std::hint::black_box;
+        use std::time::Instant;
+        segments.clear();
+        items.clear();
+        let t0 = Instant::now();
+        let mut ends = Vec::with_capacity(fills.len());
+        for fill in fills {
+            let s = segments_of(fill);
+            segments.extend_from_slice(&s);
+            ends.push(segments.len());
+        }
+        let t1 = Instant::now();
+        let mut first = 0;
+        for &end in &ends {
+            let s = &segments[first..end];
+            black_box(crate::raster::fill_box(s));
+            black_box(RasterBound::of_segments(s));
+            black_box(crate::raster::fill_bound(s));
+            first = end;
+        }
+        let t2 = Instant::now();
+        let mut first = 0;
+        for &end in &ends {
+            for (n, s) in segments[first..end].iter().enumerate() {
+                push_segment_items(s, n as u32, items);
+            }
+            first = end;
+        }
+        let t3 = Instant::now();
+        let us = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e6;
+        [us(t0, t1), us(t1, t2), us(t2, t3)]
+    }
 }
 
 /// One batch's chain staged for timing ([`MetalRenderer::batch_stages`]):

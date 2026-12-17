@@ -23,6 +23,12 @@ and two short runs of the QoS check. Figures taken from it are marked
 Step p9 changed only CPU code (`queue_fill`, `copy_damaged`); no kernel
 and no GPU command changed.
 
+Paced CPU data: `spinext/reports/data/p10-paced-cpu/`, three runs of
+`examples/paced_cpu.rs` at `6d2af19` (renderer code as at `fc1809a`; the
+example and two test hooks added), same machine and settings, load
+average 1.40 to 2.53 at the runs' starts and ends. Figures from it are
+marked "p10 run" and are from its third run unless marked otherwise.
+
 Terms:
 
 - **Full redraw**: every fill rasterized (`rasterize_all`, then the flush
@@ -262,6 +268,176 @@ and 4.5 ns. The bound and the item table are 72% of Glyph's sum and 87%
 of Line's. Against this run's full redraw CPU time back to back (0.71
 and 1.33 ms) the parts sum to 0.25 and 1.04 ms (different runs).
 
+## The paced full redraw's CPU time (p10 run)
+
+Measured with `examples/paced_cpu.rs`: the full redraw as the timing
+program makes it (every raster released and a new `Target` made before
+the pace's sleep, then `rasterize_all`, `to_frame` and `render()`), at
+both cadences with its warm-up and lead-in rules, 31 timed frames per
+block, Glyph, Line and Paragraph. Each part is timed by wall, thread
+CPU time, minor page faults and context switches. Before and after the
+frame a fixed loop (20,000 dependent multiply-adds) is timed by thread
+CPU time and the CPU the thread is on is read (CPUs 0 and 1 are the M1
+Max's efficiency cores, 2 to 9 its performance cores).
+
+### CPU time by part
+
+The timing program's `cpu` is `rasterize_all` + `to_frame` + `render()`.
+`render()`'s parts come from a variant (`split`) that flushes in a
+command buffer of its own, then calls `render_in_place`, waits, and
+copies the target into a new `Vec`; its sum is within 0.02 ms of the
+normal frame's b2b, and -0.89 to +0.22 ms from it at 16.7 ms (on Line
+and Paragraph fewer of its frames started on an efficiency core; see
+below). `queue_fill`'s parts come from a test hook
+(`MetalRenderer::time_queue_parts`) that repeats its work, queueing
+nothing, at the frame's start before `rasterize_all`. µs, median (min,
+max) over 31 frames, b2b → 16.7 ms:
+
+| Part | Glyph | Line | Paragraph |
+|---|---|---|---|
+| releases (not in the timed region) | 71 → 213 (106, 423) | 24 → 76 (44, 86) | 21 → 64 (45, 151) |
+| `rasterize_all` (`queue_fill` per fill) | 233 → 1350 (400, 1537) | 1037 → 3288 (1982, 5773) | 1099 → 3839 (2339, 6280) |
+| `to_frame` | 65 → 313 (112, 340) | 5 → 18 (10, 35) | 4 → 18 (9, 34) |
+| `render()` | 408 → 1739 (672, 2660) | 288 → 856 (548, 1487) | 293 → 1062 (558, 1855) |
+| sum per frame (the timing program's `cpu`) | 706 → 3364 (1184, 4522) | 1331 → 4411 (2540, 7253) | 1395 → 5100 (2906, 8095) |
+| `render()`'s parts (`split`): flush (chains, staging writes, encode, commit) | 62 → 498 | 101 → 297 | 104 → 325 |
+| issue (tables, buffer writes, encode, commit) | 232 → 870 | 66 → 182 | 64 → 203 |
+| wait, CPU | 3 → 22 | 3 → 9 | 3 → 10 |
+| copy back (whole target) | 125 → 264 | 130 → 199 | 132 → 231 |
+| `queue_fill`'s parts, wall, done once more at the frame's start (`parts`): segments | 21 → 128 | 61 → 149 | 88 → 205 |
+| bounds (three walks) | 115 → 541 | 544 → 1355 | 578 → 1442 |
+| items | 46 → 210 | 244 → 593 | 258 → 644 |
+
+The per-frame sums at 16.7 ms (3.36, 4.41, 5.10 ms) reproduce the
+timing program's (3.38 to 5.14 ms). The other two runs gave 2.28 to
+3.46 ms on Glyph, 3.89 to 4.12 ms on Line, 4.69 to 4.91 ms on Paragraph
+(run 1 as the sum of the parts' medians).
+Every part slows, by 1.5 (Line's copy back) to 8.0 times (Glyph's
+flush). At 16.7 ms `rasterize_all` is the largest part on Line and
+Paragraph (75% of each sum), `render()` on Glyph (52%).
+
+Wall of the wait: `render()` spends 3.58 ms (Glyph) to 5.10 ms
+(Paragraph) off the CPU at 16.7 ms (its wall less its CPU), against the
+render command buffer's GPU time of 2.94 to 3.80 ms (1.44 to 2.01 ms b2b):
+the GPU's own time also doubles when paced. The remaining 0.64 to 1.30
+ms (0.26 to 0.28 ms b2b) is the command buffer's start after commit plus
+the thread's wake-up; the two were not separated. Polling for completion
+in place of the blocking wait (`poll`) changed the paced wait by -0.37
+to +0.71 ms and lengthened the b2b wait (1.47 to 3.57 ms on Glyph), so
+polling disturbs what it measures and does not separate them either.
+
+### What distinguishes the slow frames
+
+- **No memory is first touched.** Every part of every `metal` frame had
+  0 minor page faults at both cadences, in all three runs. The
+  renderer's lists and staging buffers are kept between frames. Bytes
+  allocated per frame were not counted.
+- **The clock is low when a paced frame starts.** The fixed loop takes
+  18.8 µs b2b on every scene and renderer. At 16.7 ms it takes 58 to 68
+  µs at the frame's start (3.1 to 3.6 times) and 47 to 57 µs at its end
+  for `metal`. The loop runs no memory access, so this is the core's
+  clock (or a slower core), not the frame's code.
+- **`metal`'s paced frames often run on the efficiency cores.** At 16.7
+  ms the thread was on CPU 0 or 1 at the frame's start in 11 to 24 of 31
+  frames (the normal frame, all three runs, all three scenes), never
+  b2b. Frames that started there took 1.3 to 1.8 times those that
+  started on a performance core: Glyph 3.75 against 2.06 ms (21 and 10
+  frames), Line 4.99 against 3.89 ms (17, 14), Paragraph 5.54 against
+  3.96 ms (22, 9). The thread's QoS class is user-interactive
+  throughout. Frames on a performance core are still 2.8 to 2.9 times
+  their b2b time (Glyph 2.06 against 0.71 ms; Paragraph 3.96 against
+  1.40 ms).
+- **More CPU per frame keeps it on the performance cores.** In the
+  variants that add CPU work to the frame (`parts`, `prepare`, `poll`),
+  no Line or Paragraph frame started on an efficiency core in any run,
+  and their `rasterize_all` took 1.62 to 2.77 ms against 3.29 to 3.84 ms.
+  `vello_hybrid`'s frame (5.7 to 6.1 ms of CPU paced) started on a
+  performance core in every frame of every paced block.
+
+### `vello_hybrid` per unit of work
+
+`vello_hybrid`'s frame at 16.7 ms (same program, same rules): the fixed
+loop takes 60 to 65 µs at the frame's start (3.2 to 3.5 times b2b) and
+31 to 35 µs at its end (1.6 to 1.8 times); its `record` (flattening and
+strips, the bulk of its CPU) takes 5.14 to 5.60 ms against 2.80 to 2.84
+ms b2b (1.83 to 2.00 times). Its CPU sees the same low clock at the
+frame's start; its 5 ms of work runs long enough for the clock to rise,
+to 0.54 to 0.61 of b2b's speed by the end. `metal`'s 0.7 to 1.4 ms of
+work runs in the slow start, then blocks 3 to 5 ms on the GPU, and often
+runs on an efficiency core: per unit of work it slows 2.8 to 2.9 times
+on a performance core and 3.7 to 5.3 times on an efficiency core,
+against `vello_hybrid`'s 1.8 to 2.0 times. At the same point of the
+frame both see the same slowdown (the fixed loop at the frame's start).
+
+### The two experiments
+
+- **1 ms busy loop before the frame (`spin`)**: the CPU part does not
+  return to its b2b time. The normal frame's sum went from 3.36, 4.41,
+  5.10 ms to 2.57, 3.25, 3.43 ms (b2b 0.71, 1.33, 1.40 ms). After the
+  spin the fixed loop takes 47 to 58 µs for `metal` and 31 µs for
+  `vello_hybrid` (1.7 times b2b): 1 ms of load raises the performance
+  core's clock part of the way. It made fewer `metal` frames start on
+  an efficiency core on Line and Paragraph (5 and 6 of 31 against 17 and
+  22) but not on Glyph (16 against 21), and frames that started there
+  stayed slow (Glyph 3.09 ms, Paragraph 5.94 ms).
+- **Inputs and target pre-touched (`pretouch`)**: every prepared segment
+  read and the target written just before the frame. No consistent
+  change: sums 2.48, 3.32, 4.74 ms, within the spread of the normal
+  frame's run to run (Glyph 2.28 to 3.46 ms); the same split by core
+  (Glyph 3.49 ms on an efficiency core, 1.76 ms on a performance core).
+  The renderer's own lists and staging buffers cannot be reached from
+  outside it and were not pre-touched; they are kept between frames and
+  took no page faults.
+
+### Cause
+
+Measured: no page faults; a fixed arithmetic loop 3.1 to 3.6 times
+slower at the paced frame's start, on every renderer; `metal`'s paced
+frames on efficiency cores in a third to three quarters of frames and
+then 1.3 to 1.8 times slower again; a 1 ms spin before the frame
+removes part of the slowdown and does not return the frame to its b2b
+time.
+
+Inferred: the paced full redraw's CPU time is the same work as b2b run
+at a low clock: the core's frequency falls while the thread sleeps or
+waits each period and rises only over milliseconds of load,
+and macOS's scheduler places a thread that is busy about 1 ms per
+16.7 ms on the efficiency cores even at user-interactive QoS. Cold
+caches and first-touched memory are ruled out as a main part (no
+faults; pre-touching changes nothing measurable). Why the scheduler
+picks the efficiency cores for `metal`'s thread was not measured beyond
+the correlation with CPU work per frame.
+
+### Is the comparison like for like
+
+Not in two respects. The timing program's `metal` frame starts from
+prepared fills: `spinext_core::prepare` (flattening into segments) is
+done once, outside the timed region, while `vello_hybrid`'s `record`
+flattens every frame. Done in the frame (`prepare`), it costs 0.45, 2.37,
+2.51 ms b2b and 1.40, 3.87, 4.08 ms at 16.7 ms (Glyph, Line, Paragraph);
+the timed region favours `metal` by that much. In the other direction,
+`metal`'s frame includes the copy back (0.13 ms b2b, 0.20 to 0.26 ms
+paced), which the references do not do. Both are timed from the
+caller's call to GPU completion with the same thread and pacing.
+
+### What would lower it (not built)
+
+- **Less CPU in the frame's first milliseconds**: the bound walks and
+  the item table are 1.9 to 2.1 ms of the paced queue on Line and
+  Paragraph (0.75 ms on Glyph); one walk for the three bounds, and the
+  item table built with the segments, reduce the work done at the
+  lowest clock.
+- **A deadline the scheduler sees**: a work interval
+  (`os_workgroup_interval_start` and `_finish` with the frame's
+  deadline) is macOS's interface for telling its scheduler and clock
+  control about a periodic deadline. Whether it keeps this thread on the
+  performance cores at a higher clock was not tried.
+- **Queueing earlier**: fills queued when the scene changes, before the
+  frame's deadline, move `rasterize_all`'s CPU out of the frame.
+- The GPU's own paced time (2.94 against 1.44 ms on Glyph) is the larger
+  part of the paced wall and is a GPU clock effect of the same kind; it
+  is outside this section's question.
+
 ## What remains largest, and what would lower it (not built)
 
 - **Paced full redraw CPU.** At 16.7 ms the full redraw's CPU time is
@@ -269,9 +445,9 @@ and 1.33 ms) the parts sum to 0.25 and 1.04 ms (different runs).
   scene (Glyph 3.38 against 0.71 ms; Paragraph 5.14 against 1.44 ms).
   The in-place retained frame shows the same pattern (6.3 to 9.1 times).
   On the four scenes that miss goal 1 at 16.7 ms it is 3.74 to 5.14 ms
-  of 8.76 to 10.42 ms wall.
-  Not explained: which core or clock state the paced frames run in was
-  not measured.
+  of 8.76 to 10.42 ms wall. Explained in "The paced full redraw's CPU
+  time": the same work at a low clock, and in a third to three quarters
+  of frames on an efficiency core; what would lower it is listed there.
 - **Full redraw GPU** (Glyph b2b, 1.43 ms in the render command buffer;
   stage figures from the p8 run): the two sorts (flush 256 µs, render 266
   µs, 4 passes each at about 32 µs fixed per pass, dependent), composite
@@ -402,8 +578,14 @@ are the largest share on both scenes.
 - What one worst-case segment adds to a batch the size of Glyph's.
 - design/007 goal 3 by timing or counters in a timed run; it is checked
   by tests.
-- Why paced frames take several times their back-to-back CPU time
-  (full redraw and in-place retained frame), and which core or clock
-  state they run in.
+- The in-place retained frame's paced CPU time (6.3 to 9.1 times b2b):
+  not measured by part; the full redraw's cause (low clock, efficiency
+  cores) is expected to apply but was not checked for it.
+- At 16.7 ms, the 0.64 to 1.30 ms between `render()`'s time off the CPU
+  and its command buffer's GPU time: the command buffer's start after
+  commit and the thread's wake-up were not separated.
+- Why the scheduler puts `metal`'s paced thread on the efficiency cores
+  and not `vello_hybrid`'s, beyond the correlation with CPU work per
+  frame.
 - The CPU parts per flush were timed only on Glyph and Line, and in a
   different run from this one.

@@ -1,0 +1,1545 @@
+# paced full redraw CPU time by part (spinext/crates/spinext-metal/examples/paced_cpu.rs), step p10
+# commit: 6d2af197a018ef9e2273b3c8f5e22a23d110632c with uncommitted changes to tracked files
+# date: 2026-12-17T04:43:09Z
+# machine: Apple M1 Max, macOS 26.6.2
+# command: paced_cpu /private/tmp/claude-501/s/206079216828/scratchpad/p10a
+# runs: 31 per block; b2b after a warm-up (at least 30 frames and 0.5 s, settled within 3% over 8 frames, at most 2 s); 16.7ms after 30 paced frames; 1280 x 800, T16; QOS_CLASS_USER_INTERACTIVE; fixed loop 20000 dependent multiply-adds; µs unless the measure says otherwise
+# load average at start: { 1.58 1.61 1.92 }
+# load average at end: { 1.59 1.63 1.91 }
+# glyph	metal	normal	b2b start_cpu_number, every run in order: 2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	normal	b2b queue_cpu, every run in order: 238,232,231,236,230,236,230,236,229,237,230,237,231,238,231,237,231,236,230,235,229,237,231,236,230,228,234,230,240,232,237
+# glyph	metal	normal	b2b render_cpu, every run in order: 403,421,413,408,413,404,412,405,412,405,411,403,412,403,411,404,426,399,409,408,412,406,408,405,400,408,402,410,404,408,402
+# glyph	metal	normal	b2b end_cpu_number, every run in order: 3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	normal	16.7ms start_cpu_number, every run in order: 2,2,3,0,2,0,1,3,1,1,0,1,4,0,0,0,0,3,2,1,0,2,2,1,0,1,3,1,3,0,1
+# glyph	metal	normal	16.7ms queue_cpu, every run in order: 531,603,597,1555,731,884,1453,747,929,1452,1411,1361,793,1512,1386,1366,1358,745,745,1507,1438,748,710,1480,1464,1367,751,1478,614,901,1391
+# glyph	metal	normal	16.7ms render_cpu, every run in order: 863,957,987,2240,1213,1721,2109,1233,2069,1788,2356,1989,1278,2005,2314,1672,2087,1132,1191,2565,2052,1135,1165,1857,2463,2015,1216,2177,978,1707,2407
+# glyph	metal	normal	16.7ms end_cpu_number, every run in order: 2,3,3,3,3,1,3,3,0,1,0,4,3,1,0,1,3,2,3,0,2,2,3,1,0,3,2,3,2,1,0
+# glyph	metal	split	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	split	b2b queue_cpu, every run in order: 231,236,230,236,230,237,230,236,229,240,232,236,230,235,229,238,231,235,229,234,229,235,229,235,229,236,230,235,229,234,229
+# glyph	metal	split	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	split	16.7ms start_cpu_number, every run in order: 0,0,1,0,0,3,3,2,2,2,2,2,0,0,1,1,0,0,0,3,3,1,3,1,1,2,0,0,1,1,1
+# glyph	metal	split	16.7ms queue_cpu, every run in order: 1355,1352,1355,764,1358,738,586,430,439,497,571,735,1569,1417,1374,1346,1371,1390,1411,753,706,1515,718,1097,1387,733,1560,1458,1389,1374,1354
+# glyph	metal	split	16.7ms end_cpu_number, every run in order: 1,1,2,1,3,2,3,2,2,2,2,3,1,1,1,1,1,1,3,3,3,3,2,1,2,3,2,0,1,1,1
+# glyph	metal	poll	b2b start_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2,2,2,2,2,2,2,2,2,3,3,4,2,2,2
+# glyph	metal	poll	b2b queue_cpu, every run in order: 230,240,231,237,230,228,233,229,228,240,231,239,230,238,230,229,233,230,227,226,236,243,229,238,230,241,235,243,229,230,228
+# glyph	metal	poll	b2b end_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2,2,2,2,2,2,2,2,2,3,3,4,2,2,2,2
+# glyph	metal	poll	16.7ms start_cpu_number, every run in order: 2,3,0,1,0,1,0,1,1,0,3,3,3,3,3,3,3,3,3,3,3,3,2,2,3,3,3,4,2,4,2
+# glyph	metal	poll	16.7ms queue_cpu, every run in order: 763,267,1419,1402,862,1334,886,784,1493,1437,503,440,513,451,503,489,569,588,573,569,607,578,628,639,603,583,571,623,582,730,971
+# glyph	metal	poll	16.7ms end_cpu_number, every run in order: 2,3,2,3,0,3,0,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,7,3,3,3,3,2,3,2,2
+# glyph	metal	parts	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	parts	b2b queue_cpu, every run in order: 232,232,232,232,233,233,232,233,232,232,232,232,233,233,233,233,233,233,232,232,233,233,233,233,233,232,233,232,232,232,232
+# glyph	metal	parts	b2b render_cpu, every run in order: 419,415,418,417,419,416,418,422,415,416,418,418,412,418,416,418,418,417,418,421,417,417,419,411,416,418,422,418,418,417,415
+# glyph	metal	parts	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	parts	16.7ms start_cpu_number, every run in order: 0,3,2,0,0,1,1,0,0,3,2,2,0,0,3,0,1,4,4,3,3,3,3,2,4,0,3,0,1,0,3
+# glyph	metal	parts	16.7ms queue_cpu, every run in order: 1311,579,863,1430,1373,1066,1043,1443,1378,495,590,717,809,1379,587,848,1376,434,384,450,435,495,493,606,716,1383,720,1069,817,1326,716
+# glyph	metal	parts	16.7ms render_cpu, every run in order: 2119,1003,1372,2431,1400,1801,1686,1261,2109,887,984,1134,1418,1870,1043,1436,1662,775,699,775,740,833,859,1004,1326,1635,1189,1468,1400,1826,1206
+# glyph	metal	parts	16.7ms end_cpu_number, every run in order: 3,2,3,1,3,3,3,3,3,2,2,3,1,3,3,1,4,4,3,3,3,2,2,2,0,3,3,0,0,3,2
+# glyph	metal	prepare	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	prepare	b2b queue_cpu, every run in order: 231,231,231,231,230,232,235,231,232,232,232,232,231,231,232,231,231,232,231,232,231,231,231,234,231,231,231,231,231,231,232
+# glyph	metal	prepare	b2b render_cpu, every run in order: 420,416,414,420,413,413,418,418,416,413,414,416,416,415,413,415,417,418,416,416,420,416,413,417,416,414,415,416,416,416,413
+# glyph	metal	prepare	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	prepare	16.7ms start_cpu_number, every run in order: 3,2,2,2,2,2,0,0,0,3,4,3,4,3,2,3,2,5,0,1,0,3,3,3,3,3,2,2,2,2,2
+# glyph	metal	prepare	16.7ms queue_cpu, every run in order: 493,495,579,579,709,712,879,742,1472,524,596,405,511,516,615,592,602,595,732,760,1426,461,503,494,491,451,410,441,435,498,584
+# glyph	metal	prepare	16.7ms render_cpu, every run in order: 817,817,895,951,1111,1167,1394,1193,2113,848,897,777,901,831,885,957,1033,1050,1474,1338,2106,765,816,826,853,803,714,709,713,816,930
+# glyph	metal	prepare	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,3,3,3,3,2,3,4,3,2,3,2,5,3,1,3,3,2,2,2,2,3,2,2,2,2,2
+# glyph	metal	spin	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	spin	b2b queue_cpu, every run in order: 229,239,230,243,232,236,230,237,233,238,231,240,232,241,232,239,232,240,232,238,231,250,232,238,232,238,232,238,231,240,232
+# glyph	metal	spin	b2b render_cpu, every run in order: 412,399,405,400,406,406,411,408,412,403,408,405,411,403,411,405,408,409,412,403,405,404,411,406,408,406,410,402,406,405,413
+# glyph	metal	spin	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	metal	spin	16.7ms start_cpu_number, every run in order: 3,2,0,0,0,0,3,2,0,0,0,0,1,3,3,2,0,1,1,3,3,2,0,1,0,3,2,0,1,2,2
+# glyph	metal	spin	16.7ms queue_cpu, every run in order: 599,700,777,1502,1415,1385,630,585,899,1471,1247,1288,1364,613,592,726,792,1436,1436,614,724,709,1147,1464,1386,608,702,1171,1436,610,574
+# glyph	metal	spin	16.7ms render_cpu, every run in order: 974,1116,1176,2461,2500,2117,979,1002,1322,1307,1312,1594,2070,1020,940,1178,1623,1416,2101,986,1099,1155,1783,2220,2083,969,1159,2030,2087,966,964
+# glyph	metal	spin	16.7ms end_cpu_number, every run in order: 2,2,2,1,1,3,2,3,3,2,3,0,3,3,2,3,0,1,3,2,2,3,0,1,3,2,3,0,2,2,2
+# glyph	metal	pretouch	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,5,2,2,2,2,2,2
+# glyph	metal	pretouch	b2b queue_cpu, every run in order: 233,243,233,238,232,241,232,239,232,240,232,240,232,238,232,240,233,239,232,238,232,255,232,240,230,233,240,233,238,235,239
+# glyph	metal	pretouch	b2b render_cpu, every run in order: 392,388,390,384,392,391,392,385,390,392,393,389,392,385,392,385,390,389,391,388,390,387,394,388,401,396,388,393,391,393,388
+# glyph	metal	pretouch	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,5,2,2,2,2,2,2,2
+# glyph	metal	pretouch	16.7ms start_cpu_number, every run in order: 1,3,3,1,0,2,0,1,2,2,0,1,2,0,3,3,0,0,0,1,1,1,0,1,3,2,0,0,3,0,0
+# glyph	metal	pretouch	16.7ms queue_cpu, every run in order: 1524,610,588,1193,1605,617,856,1490,607,717,1226,1134,732,1543,616,716,1208,1568,1426,1461,1591,1494,826,1430,616,731,1525,1562,725,1550,1530
+# glyph	metal	pretouch	16.7ms render_cpu, every run in order: 2489,1026,1010,1919,2531,958,1751,2297,997,1158,1917,1796,1232,2380,997,1168,1856,2906,2551,1475,1228,1928,1467,2263,982,1175,1605,2073,1175,1844,1871
+# glyph	metal	pretouch	16.7ms end_cpu_number, every run in order: 3,3,3,3,2,2,0,2,2,3,3,1,3,3,2,3,3,0,0,2,0,3,0,3,2,3,3,3,3,3,0
+# glyph	vello_hybrid	normal	b2b start_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
+# glyph	vello_hybrid	normal	b2b end_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
+# glyph	vello_hybrid	normal	16.7ms start_cpu_number, every run in order: 2,2,2,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	vello_hybrid	normal	16.7ms end_cpu_number, every run in order: 2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# glyph	vello_hybrid	spin	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,5,5
+# glyph	vello_hybrid	spin	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,5,5
+# glyph	vello_hybrid	spin	16.7ms start_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2,2,2,2,3,3,2,2,2
+# glyph	vello_hybrid	spin	16.7ms end_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2,2,2,2,3,3,2,2,2,2
+# line	metal	normal	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2
+# line	metal	normal	b2b queue_cpu, every run in order: 1036,1038,1043,1038,1038,1045,1036,1043,1039,1038,1038,1039,1038,1038,1038,1038,1045,1040,1037,1038,1038,1039,1036,1046,1039,1040,1038,1036,1040,1039,1037
+# line	metal	normal	b2b render_cpu, every run in order: 290,290,291,293,292,293,290,292,288,298,290,288,288,299,288,290,291,288,289,289,291,286,295,310,290,292,288,289,288,292,289
+# line	metal	normal	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	normal	16.7ms start_cpu_number, every run in order: 1,3,2,2,2,0,3,2,2,3,0,0,0,0,0,0,2,2,2,3,3,0,1,3,2,3,2,2,2,2,0
+# line	metal	normal	16.7ms queue_cpu, every run in order: 5519,2265,2593,2874,3158,4506,2677,2609,3100,3183,3812,3600,4896,4672,3719,5922,2256,2587,2599,3183,2721,3827,5856,1808,1936,1933,2215,2205,2651,3204,3335
+# line	metal	normal	16.7ms render_cpu, every run in order: 964,643,650,744,768,1357,703,656,706,821,1214,1145,1213,1623,1114,1467,580,575,660,805,812,1318,1367,533,543,551,592,603,654,810,1224
+# line	metal	normal	16.7ms end_cpu_number, every run in order: 3,2,2,2,3,3,2,2,3,3,3,3,0,0,3,2,2,2,2,3,2,1,3,2,2,2,2,2,2,3,3
+# line	metal	split	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	split	b2b queue_cpu, every run in order: 1041,1035,1041,1038,1042,1039,1059,1042,1037,1044,1036,1038,1058,1037,1041,1039,1057,1042,1038,1037,1050,1034,1036,1087,1039,1038,1039,1034,1042,1048,1041
+# line	metal	split	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	split	16.7ms start_cpu_number, every run in order: 2,0,0,1,0,0,1,0,0,0,2,2,3,2,2,2,2,0,2,0,0,0,1,0,1,0,0,0,0,0,1
+# line	metal	split	16.7ms queue_cpu, every run in order: 3517,3709,4468,3899,3517,3535,3593,3568,5950,5831,1940,2213,2220,2545,2607,3167,3156,3459,3285,4704,4383,5713,3668,3942,3677,3942,3961,5397,3487,5133,3962
+# line	metal	split	16.7ms end_cpu_number, every run in order: 0,3,1,1,1,2,2,3,1,2,2,3,2,2,2,2,2,3,3,3,1,1,2,0,2,3,1,3,0,1,3
+# line	metal	poll	b2b start_cpu_number, every run in order: 3,3,3,3,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	poll	b2b queue_cpu, every run in order: 1040,1039,1038,1057,1036,1038,1038,1055,1040,1038,1037,1037,1036,1042,1038,1040,1037,1037,1039,1040,1037,1046,1043,1037,1042,1070,1100,1053,1053,1038,1042
+# line	metal	poll	b2b end_cpu_number, every run in order: 3,3,3,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	poll	16.7ms start_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3
+# line	metal	poll	16.7ms queue_cpu, every run in order: 1930,1734,1713,1718,1708,1714,1712,1710,1712,1740,1776,1722,1712,1716,1713,1718,1717,1715,1725,1756,1715,1727,1720,1707,1711,1725,1717,1717,1565,1548,1719
+# line	metal	poll	16.7ms end_cpu_number, every run in order: 3,3,3,3,3,3,3,3,3,7,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3
+# line	metal	parts	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2
+# line	metal	parts	b2b queue_cpu, every run in order: 1047,1046,1048,1051,1048,1048,1046,1048,1047,1057,1051,1047,1048,1050,1046,1049,1048,1048,1052,1049,1073,1049,1048,1048,1049,1047,1048,1047,1046,1049,1050
+# line	metal	parts	b2b render_cpu, every run in order: 295,295,293,294,296,294,293,296,292,292,299,296,295,292,293,297,293,290,296,301,302,296,293,291,291,293,293,296,293,297,294
+# line	metal	parts	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	parts	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,3,3,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,3,3,2,2,2,2
+# line	metal	parts	16.7ms queue_cpu, every run in order: 2620,3200,2635,2618,2624,2633,2619,2513,2581,2607,2623,2613,2841,2626,2616,2609,2614,2668,2619,2611,2633,2610,2614,2610,3193,2985,3198,2761,2720,2614,2617
+# line	metal	parts	16.7ms render_cpu, every run in order: 670,726,639,683,679,758,659,628,591,671,649,658,664,653,679,666,674,653,662,654,657,654,652,693,725,768,681,675,655,668,661
+# line	metal	parts	16.7ms end_cpu_number, every run in order: 2,2,2,2,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,2,2,2,2,2
+# line	metal	prepare	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	prepare	b2b queue_cpu, every run in order: 1052,1048,1048,1051,1045,1050,1049,1048,1048,1049,1052,1051,1051,1050,1050,1048,1050,1053,1052,1050,1048,1051,1058,1050,1048,1047,1048,1049,1058,1054,1051
+# line	metal	prepare	b2b render_cpu, every run in order: 293,293,291,294,297,299,295,295,299,295,295,296,298,292,294,298,295,303,297,300,301,297,300,298,295,294,290,298,339,304,313
+# line	metal	prepare	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	prepare	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	prepare	16.7ms queue_cpu, every run in order: 1746,1737,1734,1728,1730,1726,1732,1807,1729,1731,1722,1731,1731,1729,1727,1727,1730,1741,1726,1946,1752,1725,1727,1948,1940,1726,1728,1725,1756,1727,1731
+# line	metal	prepare	16.7ms render_cpu, every run in order: 553,520,508,500,502,504,502,494,502,505,490,492,510,507,497,499,522,511,498,532,492,494,515,541,518,502,513,497,509,504,507
+# line	metal	prepare	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,3
+# line	metal	spin	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	spin	b2b queue_cpu, every run in order: 1036,1036,1037,1038,1038,1038,1036,1033,1037,1036,1034,1035,1039,1035,1037,1035,1051,1039,1035,1080,1056,1060,1037,1047,1039,1038,1041,1037,1036,1039,1039
+# line	metal	spin	b2b render_cpu, every run in order: 288,292,291,287,290,291,290,287,288,290,291,285,289,287,288,287,288,290,287,317,303,314,294,291,296,290,292,291,289,291,291
+# line	metal	spin	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	spin	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,2,0,1,1,0,3,2,2,2,2,2,2,2,2,2,2,0,0,0,0,3,2,3,3,2,2
+# line	metal	spin	16.7ms queue_cpu, every run in order: 2596,2586,2589,2580,2983,3167,3461,3932,3275,5872,2016,2007,2218,2201,2204,2482,2579,2625,2809,2958,3165,3402,3264,4311,5785,2273,2447,2419,2615,2623,2599
+# line	metal	spin	16.7ms render_cpu, every run in order: 628,652,644,661,644,788,1398,1133,1099,1254,565,567,567,577,575,571,653,664,644,647,776,1207,1149,1129,831,614,578,722,606,662,696
+# line	metal	spin	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,3,1,1,0,3,2,2,2,2,2,2,2,2,2,2,3,2,3,1,3,2,3,2,2,2,3
+# line	metal	pretouch	b2b start_cpu_number, every run in order: 2,2,2,2,4,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	pretouch	b2b queue_cpu, every run in order: 1036,1038,1043,1037,1091,1042,1065,1040,1039,1038,1039,1045,1041,1038,1040,1057,1039,1048,1036,1038,1038,1035,1039,1038,1036,1059,1042,1035,1042,1036,1037
+# line	metal	pretouch	b2b render_cpu, every run in order: 285,283,280,304,339,293,293,286,308,288,282,287,281,285,297,300,279,284,280,284,277,287,281,284,284,294,283,280,284,284,280
+# line	metal	pretouch	b2b end_cpu_number, every run in order: 2,2,2,4,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	metal	pretouch	16.7ms start_cpu_number, every run in order: 2,5,3,3,2,1,0,1,1,2,3,2,1,1,0,1,0,0,0,0,0,0,0,1,2,1,3,3,1,0,1
+# line	metal	pretouch	16.7ms queue_cpu, every run in order: 2252,2212,2197,2601,2630,3290,3719,4396,5019,2619,2612,3178,3446,4639,4494,3620,4904,3645,3625,4328,3762,3548,3205,4488,3242,3564,3275,3182,3351,3763,3319
+# line	metal	pretouch	16.7ms render_cpu, every run in order: 547,575,584,703,770,1214,1381,1404,1240,723,734,826,801,1511,1272,1407,1449,1204,1308,1458,1390,1296,1291,1110,868,856,907,857,1213,1480,1272
+# line	metal	pretouch	16.7ms end_cpu_number, every run in order: 3,2,3,3,2,3,2,1,2,3,2,2,2,0,1,3,3,1,3,3,1,1,3,2,3,6,3,3,2,3,0
+# line	vello_hybrid	normal	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	vello_hybrid	normal	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	vello_hybrid	normal	16.7ms start_cpu_number, every run in order: 3,3,2,2,3,3,3,3,3,3,3,3,3,2,2,2,2,2,2,3,3,3,3,2,3,3,3,3,3,3,3
+# line	vello_hybrid	normal	16.7ms end_cpu_number, every run in order: 3,3,2,2,3,3,3,3,3,3,3,3,3,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3
+# line	vello_hybrid	spin	b2b start_cpu_number, every run in order: 3,3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3
+# line	vello_hybrid	spin	b2b end_cpu_number, every run in order: 3,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3
+# line	vello_hybrid	spin	16.7ms start_cpu_number, every run in order: 3,3,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# line	vello_hybrid	spin	16.7ms end_cpu_number, every run in order: 3,3,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	normal	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	normal	b2b queue_cpu, every run in order: 1121,1098,1108,1100,1098,1095,1101,1098,1098,1103,1098,1098,1098,1098,1101,1097,1102,1127,1099,1098,1098,1099,1104,1096,1101,1099,1100,1098,1115,1101,1096
+# paragraph	metal	normal	b2b render_cpu, every run in order: 294,296,297,295,296,295,295,305,295,296,296,295,297,292,297,294,292,294,294,298,294,296,297,293,294,295,297,293,296,296,291
+# paragraph	metal	normal	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	normal	16.7ms start_cpu_number, every run in order: 3,0,1,1,5,0,0,1,0,5,4,2,3,3,2,2,3,3,0,0,1,0,1,3,0,3,0,0,1,1,0
+# paragraph	metal	normal	16.7ms queue_cpu, every run in order: 3362,3449,3748,3841,3488,3137,4162,3602,4060,2517,1919,2118,2094,2354,2767,2756,3171,3455,3918,4116,4219,4569,4777,3862,4508,3426,4127,4259,3483,4508,6200
+# paragraph	metal	normal	16.7ms render_cpu, every run in order: 777,1328,1084,1181,856,1266,1089,1417,1070,670,633,604,548,584,588,666,707,1176,1379,1084,1130,1656,775,778,802,779,1290,1145,993,1288,1405
+# paragraph	metal	normal	16.7ms end_cpu_number, every run in order: 3,0,0,5,3,1,3,1,5,3,3,3,2,2,2,3,3,2,1,3,3,0,3,3,2,2,3,3,0,1,2
+# paragraph	metal	split	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	split	b2b queue_cpu, every run in order: 1098,1100,1099,1100,1101,1101,1098,1108,1097,1100,1098,1096,1101,1100,1099,1098,1101,1104,1114,1101,1102,1100,1096,1100,1099,1105,1098,1104,1106,1100,1107
+# paragraph	metal	split	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	split	16.7ms start_cpu_number, every run in order: 2,3,3,2,2,3,2,2,0,0,1,1,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,0,0,0,2
+# paragraph	metal	split	16.7ms queue_cpu, every run in order: 3346,3156,2400,2364,2344,2747,2733,3355,3192,4659,4490,6102,2131,2087,2346,2332,2681,2742,2582,1916,1848,2049,2041,2339,2746,3388,3342,3484,4120,6209,2084
+# paragraph	metal	split	16.7ms end_cpu_number, every run in order: 2,3,2,2,2,2,2,3,2,0,1,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,1,3,2,2
+# paragraph	metal	poll	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,3,3,3,3
+# paragraph	metal	poll	b2b queue_cpu, every run in order: 1103,1100,1097,1094,1119,1101,1102,1096,1098,1102,1098,1101,1098,1101,1117,1140,1121,1103,1101,1098,1106,1108,1099,1113,1119,1098,1101,1114,1110,1100,1103
+# paragraph	metal	poll	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,3,3,3,3,2
+# paragraph	metal	poll	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,3,3,3,3,3,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	poll	16.7ms queue_cpu, every run in order: 1830,1824,1838,1642,1808,1817,1817,1815,1815,1828,1824,1810,1816,1830,1834,1816,1826,1825,1637,1656,1469,1500,1470,1480,1481,1482,1633,1638,1631,2073,1646
+# paragraph	metal	poll	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,3,3,2,2,2,2,2,2,3,3,3,3,5,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	parts	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	parts	b2b queue_cpu, every run in order: 1110,1118,1110,1111,1108,1111,1117,1113,1109,1114,1110,1118,1118,1112,1111,1114,1109,1112,1110,1109,1112,1110,1109,1115,1157,1112,1110,1110,1112,1110,1110
+# paragraph	metal	parts	b2b render_cpu, every run in order: 296,296,303,302,305,301,302,301,297,295,297,302,307,302,298,305,301,301,300,304,303,298,299,300,317,304,298,300,299,300,298
+# paragraph	metal	parts	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	parts	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,4,2,2,2,2,2,2,2,3,2,3,2
+# paragraph	metal	parts	16.7ms queue_cpu, every run in order: 2663,2711,2720,2540,2767,2388,2773,2770,2767,2772,3327,3317,2769,2814,2774,2765,2768,2508,2392,2398,2421,2767,2620,2398,2499,2368,2536,2399,1904,1816,1823
+# paragraph	metal	parts	16.7ms render_cpu, every run in order: 656,612,576,595,629,583,622,608,654,664,653,684,657,658,660,678,660,658,645,676,588,630,581,615,605,616,590,671,605,437,439
+# paragraph	metal	parts	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2,2,2,2,2,2,3,2,2
+# paragraph	metal	prepare	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	prepare	b2b queue_cpu, every run in order: 1108,1124,1118,1117,1110,1111,1114,1110,1112,1114,1112,1111,1114,1110,1127,1114,1117,1109,1111,1120,1113,1110,1110,1113,1108,1111,1110,1112,1114,1115,1111
+# paragraph	metal	prepare	b2b render_cpu, every run in order: 302,317,305,301,299,291,307,306,296,308,300,306,304,300,305,301,306,305,295,311,299,311,304,303,299,300,302,304,301,306,296
+# paragraph	metal	prepare	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	prepare	16.7ms start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,3,3,3,3,2,2,2,2,3,2,2,2,2
+# paragraph	metal	prepare	16.7ms queue_cpu, every run in order: 1644,1646,1838,1830,1833,1827,1836,1829,1838,1839,1833,1831,1829,1856,1772,1813,1832,1629,1733,1719,1749,1816,1671,1723,1799,1834,1850,1838,1842,1841,1694
+# paragraph	metal	prepare	16.7ms render_cpu, every run in order: 464,460,513,522,499,488,510,479,501,503,494,491,490,588,402,414,480,381,460,471,474,473,468,491,478,531,545,514,520,511,495
+# paragraph	metal	prepare	16.7ms end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2,2,2,2,2
+# paragraph	metal	spin	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	spin	b2b queue_cpu, every run in order: 1099,1098,1098,1099,1102,1097,1101,1102,1095,1100,1098,1100,1097,1100,1099,1099,1098,1101,1095,1100,1099,1097,1101,1101,1104,1099,1101,1095,1101,1103,1095
+# paragraph	metal	spin	b2b render_cpu, every run in order: 298,293,296,296,291,296,293,291,298,296,296,296,294,294,297,295,296,295,295,295,297,293,297,294,295,296,296,293,297,296,296
+# paragraph	metal	spin	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	spin	16.7ms start_cpu_number, every run in order: 2,0,0,2,2,3,2,1,3,2,3,3,3,3,1,3,2,2,2,2,2,2,3,2,2,2,2,0,1,2,2
+# paragraph	metal	spin	16.7ms queue_cpu, every run in order: 3441,3059,4342,2755,2766,3246,3342,4672,2801,2757,2804,3112,3448,3344,6297,2054,2070,2256,2337,2334,2741,2740,2743,2743,2738,2729,3387,3816,6162,1666,1785
+# paragraph	metal	spin	16.7ms render_cpu, every run in order: 756,1353,672,639,645,672,758,1466,683,637,743,657,661,862,994,533,520,565,564,566,639,642,647,642,637,632,766,1286,1307,486,469
+# paragraph	metal	spin	16.7ms end_cpu_number, every run in order: 2,1,2,2,3,2,2,3,2,2,3,2,2,0,3,2,2,3,2,2,2,2,2,2,2,2,3,0,2,2,2
+# paragraph	metal	pretouch	b2b start_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	pretouch	b2b queue_cpu, every run in order: 1098,1096,1101,1100,1097,1102,1103,1103,1097,1100,1104,1102,1098,1101,1103,1099,1105,1103,1099,1104,1099,1097,1100,1101,1100,1101,1098,1103,1103,1098,1100
+# paragraph	metal	pretouch	b2b render_cpu, every run in order: 283,289,288,288,284,290,292,288,288,289,291,292,288,291,290,290,287,288,287,287,289,288,285,288,285,293,290,290,287,292,287
+# paragraph	metal	pretouch	b2b end_cpu_number, every run in order: 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	metal	pretouch	16.7ms start_cpu_number, every run in order: 2,2,2,3,3,3,0,2,2,2,2,3,2,2,2,2,2,3,1,0,0,2,1,0,1,3,1,2,2,2,2
+# paragraph	metal	pretouch	16.7ms queue_cpu, every run in order: 2755,2755,2752,2747,3229,3351,6500,1504,1648,1860,1869,1837,2059,2352,2360,2689,2752,2763,3934,3460,3785,3356,3418,4087,3770,3434,6320,1711,1856,2045,2041
+# paragraph	metal	pretouch	16.7ms render_cpu, every run in order: 685,712,729,717,768,899,1643,458,517,638,640,572,614,641,646,664,721,766,1400,809,1494,751,797,1377,1470,857,1566,519,561,575,590
+# paragraph	metal	pretouch	16.7ms end_cpu_number, every run in order: 2,2,3,3,3,1,2,2,2,3,2,2,2,2,2,2,3,3,2,3,2,3,3,3,3,0,2,2,2,2,2
+# paragraph	vello_hybrid	normal	b2b start_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+# paragraph	vello_hybrid	normal	b2b end_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+# paragraph	vello_hybrid	normal	16.7ms start_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3
+# paragraph	vello_hybrid	normal	16.7ms end_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3
+# paragraph	vello_hybrid	spin	b2b start_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	vello_hybrid	spin	b2b end_cpu_number, every run in order: 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	vello_hybrid	spin	16.7ms start_cpu_number, every run in order: 5,5,5,5,5,5,5,5,5,5,5,5,5,5,6,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+# paragraph	vello_hybrid	spin	16.7ms end_cpu_number, every run in order: 5,5,5,5,5,5,5,5,5,5,5,5,5,5,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+scene	renderer	variant	cadence	measure	median	min	max
+glyph	metal	normal	b2b	start_loop_cpu	18.792	18.750	18.834
+glyph	metal	normal	b2b	start_cpu_number	2.000	2.000	3.000
+glyph	metal	normal	b2b	queue_wall	231.584	227.833	239.334
+glyph	metal	normal	b2b	queue_cpu	231.792	228.000	239.542
+glyph	metal	normal	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	normal	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	normal	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	normal	b2b	frame_wall	64.667	63.916	69.334
+glyph	metal	normal	b2b	frame_cpu	64.833	64.084	69.500
+glyph	metal	normal	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	normal	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	normal	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	normal	b2b	render_wall	2110.291	2071.833	2199.500
+glyph	metal	normal	b2b	render_cpu	407.875	399.000	426.458
+glyph	metal	normal	b2b	render_minflt	0.000	0.000	0.000
+glyph	metal	normal	b2b	render_vcsw	0.000	0.000	0.000
+glyph	metal	normal	b2b	render_ivcsw	4.000	4.000	4.000
+glyph	metal	normal	b2b	gpu_cb_us	1443.250	1394.750	1462.875
+glyph	metal	normal	b2b	end_loop_cpu	18.792	18.708	18.834
+glyph	metal	normal	b2b	end_cpu_number	2.000	2.000	3.000
+glyph	metal	normal	16.7ms	start_loop_cpu	69.417	43.000	104.125
+glyph	metal	normal	16.7ms	start_cpu_number	1.000	0.000	4.000
+glyph	metal	normal	16.7ms	queue_wall	1356.250	530.542	1620.750
+glyph	metal	normal	16.7ms	queue_cpu	1358.167	531.167	1555.208
+glyph	metal	normal	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	queue_ivcsw	0.000	0.000	1.000
+glyph	metal	normal	16.7ms	frame_wall	315.958	154.542	332.666
+glyph	metal	normal	16.7ms	frame_cpu	316.916	155.000	333.708
+glyph	metal	normal	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	frame_ivcsw	0.000	0.000	1.000
+glyph	metal	normal	16.7ms	render_wall	5431.209	4127.292	6753.750
+glyph	metal	normal	16.7ms	render_cpu	1787.541	862.917	2565.333
+glyph	metal	normal	16.7ms	render_minflt	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	render_vcsw	0.000	0.000	0.000
+glyph	metal	normal	16.7ms	render_ivcsw	4.000	4.000	8.000
+glyph	metal	normal	16.7ms	gpu_cb_us	2810.542	1703.208	3793.833
+glyph	metal	normal	16.7ms	end_loop_cpu	46.792	29.666	65.375
+glyph	metal	normal	16.7ms	end_cpu_number	2.000	0.000	4.000
+glyph	metal	split	b2b	start_loop_cpu	18.792	18.750	18.875
+glyph	metal	split	b2b	start_cpu_number	2.000	2.000	2.000
+glyph	metal	split	b2b	queue_wall	231.375	228.542	239.375
+glyph	metal	split	b2b	queue_cpu	231.583	228.750	239.583
+glyph	metal	split	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	frame_wall	64.167	63.375	65.250
+glyph	metal	split	b2b	frame_cpu	64.375	63.542	65.416
+glyph	metal	split	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	flush_wall	61.166	57.833	76.958
+glyph	metal	split	b2b	flush_cpu	61.334	57.958	77.167
+glyph	metal	split	b2b	flush_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	flush_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	flush_ivcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	issue_wall	233.125	228.250	239.833
+glyph	metal	split	b2b	issue_cpu	233.333	228.375	240.000
+glyph	metal	split	b2b	issue_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	issue_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	issue_ivcsw	2.000	2.000	2.000
+glyph	metal	split	b2b	wait_wall	1472.333	1446.791	1499.916
+glyph	metal	split	b2b	wait_cpu	2.833	2.542	3.541
+glyph	metal	split	b2b	wait_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	wait_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	wait_ivcsw	5.000	5.000	5.000
+glyph	metal	split	b2b	copy_wall	125.084	124.292	142.458
+glyph	metal	split	b2b	copy_cpu	125.334	124.458	142.666
+glyph	metal	split	b2b	copy_minflt	0.000	0.000	0.000
+glyph	metal	split	b2b	copy_vcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	copy_ivcsw	0.000	0.000	0.000
+glyph	metal	split	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+glyph	metal	split	b2b	end_loop_cpu	18.791	18.666	18.833
+glyph	metal	split	b2b	end_cpu_number	2.000	2.000	2.000
+glyph	metal	split	16.7ms	start_loop_cpu	69.083	35.417	103.750
+glyph	metal	split	16.7ms	start_cpu_number	1.000	0.000	3.000
+glyph	metal	split	16.7ms	queue_wall	1352.125	429.250	1572.584
+glyph	metal	split	16.7ms	queue_cpu	1353.958	429.834	1568.709
+glyph	metal	split	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	queue_ivcsw	0.000	0.000	3.000
+glyph	metal	split	16.7ms	frame_wall	318.000	124.958	374.625
+glyph	metal	split	16.7ms	frame_cpu	319.000	125.250	375.709
+glyph	metal	split	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	frame_ivcsw	0.000	0.000	1.000
+glyph	metal	split	16.7ms	flush_wall	496.083	131.125	660.250
+glyph	metal	split	16.7ms	flush_cpu	497.000	131.458	661.375
+glyph	metal	split	16.7ms	flush_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	flush_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	flush_ivcsw	0.000	0.000	1.000
+glyph	metal	split	16.7ms	issue_wall	800.083	424.583	1831.208
+glyph	metal	split	16.7ms	issue_cpu	733.583	424.917	1458.458
+glyph	metal	split	16.7ms	issue_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	issue_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	issue_ivcsw	2.000	1.000	5.000
+glyph	metal	split	16.7ms	wait_wall	2928.584	1527.833	4350.250
+glyph	metal	split	16.7ms	wait_cpu	18.500	6.000	35.333
+glyph	metal	split	16.7ms	wait_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	wait_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	wait_ivcsw	5.000	4.000	7.000
+glyph	metal	split	16.7ms	copy_wall	243.125	141.958	511.125
+glyph	metal	split	16.7ms	copy_cpu	243.750	142.250	512.208
+glyph	metal	split	16.7ms	copy_minflt	0.000	0.000	0.000
+glyph	metal	split	16.7ms	copy_vcsw	0.000	0.000	0.000
+glyph	metal	split	16.7ms	copy_ivcsw	0.000	0.000	1.000
+glyph	metal	split	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+glyph	metal	split	16.7ms	end_loop_cpu	46.792	29.625	63.000
+glyph	metal	split	16.7ms	end_cpu_number	2.000	0.000	3.000
+glyph	metal	poll	b2b	start_loop_cpu	18.792	18.708	20.209
+glyph	metal	poll	b2b	start_cpu_number	3.000	2.000	4.000
+glyph	metal	poll	b2b	queue_wall	230.291	226.083	243.250
+glyph	metal	poll	b2b	queue_cpu	230.500	226.292	243.458
+glyph	metal	poll	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	frame_wall	65.000	63.167	72.833
+glyph	metal	poll	b2b	frame_cpu	65.208	63.333	73.041
+glyph	metal	poll	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	flush_wall	60.250	57.250	71.667
+glyph	metal	poll	b2b	flush_cpu	60.459	57.416	71.917
+glyph	metal	poll	b2b	flush_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	flush_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	flush_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	issue_wall	232.500	227.541	248.000
+glyph	metal	poll	b2b	issue_cpu	232.666	227.708	248.208
+glyph	metal	poll	b2b	issue_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	issue_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	issue_ivcsw	2.000	2.000	2.000
+glyph	metal	poll	b2b	wait_wall	3582.333	3548.417	3597.625
+glyph	metal	poll	b2b	wait_cpu	3578.375	3543.500	3595.125
+glyph	metal	poll	b2b	wait_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	wait_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	wait_ivcsw	5.000	4.000	7.000
+glyph	metal	poll	b2b	copy_wall	122.625	120.750	143.958
+glyph	metal	poll	b2b	copy_cpu	122.875	120.958	144.292
+glyph	metal	poll	b2b	copy_minflt	0.000	0.000	0.000
+glyph	metal	poll	b2b	copy_vcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	copy_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+glyph	metal	poll	b2b	end_loop_cpu	18.791	18.750	20.375
+glyph	metal	poll	b2b	end_cpu_number	3.000	2.000	4.000
+glyph	metal	poll	16.7ms	start_loop_cpu	62.500	23.250	103.583
+glyph	metal	poll	16.7ms	start_cpu_number	3.000	0.000	4.000
+glyph	metal	poll	16.7ms	queue_wall	602.708	266.834	1491.750
+glyph	metal	poll	16.7ms	queue_cpu	603.250	267.083	1492.792
+glyph	metal	poll	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	queue_ivcsw	0.000	0.000	1.000
+glyph	metal	poll	16.7ms	frame_wall	173.000	77.625	426.292
+glyph	metal	poll	16.7ms	frame_cpu	173.500	77.834	362.042
+glyph	metal	poll	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	frame_ivcsw	0.000	0.000	3.000
+glyph	metal	poll	16.7ms	flush_wall	172.042	96.666	511.958
+glyph	metal	poll	16.7ms	flush_cpu	172.458	96.875	512.917
+glyph	metal	poll	16.7ms	flush_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	flush_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	flush_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	issue_wall	590.167	266.583	1305.833
+glyph	metal	poll	16.7ms	issue_cpu	590.583	266.792	1306.875
+glyph	metal	poll	16.7ms	issue_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	issue_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	issue_ivcsw	2.000	0.000	4.000
+glyph	metal	poll	16.7ms	wait_wall	3077.875	1289.417	3891.958
+glyph	metal	poll	16.7ms	wait_cpu	3026.625	1265.417	3887.750
+glyph	metal	poll	16.7ms	wait_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	wait_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	wait_ivcsw	5.000	5.000	8.000
+glyph	metal	poll	16.7ms	copy_wall	198.084	133.958	270.708
+glyph	metal	poll	16.7ms	copy_cpu	198.625	134.334	271.459
+glyph	metal	poll	16.7ms	copy_minflt	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	copy_vcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	copy_ivcsw	0.000	0.000	0.000
+glyph	metal	poll	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+glyph	metal	poll	16.7ms	end_loop_cpu	39.833	19.375	60.292
+glyph	metal	poll	16.7ms	end_cpu_number	3.000	0.000	7.000
+glyph	metal	parts	b2b	start_loop_cpu	18.792	18.708	20.167
+glyph	metal	parts	b2b	start_cpu_number	2.000	2.000	2.000
+glyph	metal	parts	b2b	q_segments_wall	20.750	20.292	22.375
+glyph	metal	parts	b2b	q_bounds_wall	114.500	113.917	117.417
+glyph	metal	parts	b2b	q_items_wall	46.667	46.375	47.042
+glyph	metal	parts	b2b	queue_wall	232.333	231.542	233.125
+glyph	metal	parts	b2b	queue_cpu	232.500	231.792	233.292
+glyph	metal	parts	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	parts	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	parts	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	parts	b2b	frame_wall	71.042	70.667	91.791
+glyph	metal	parts	b2b	frame_cpu	71.250	70.833	91.958
+glyph	metal	parts	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	parts	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	parts	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	parts	b2b	render_wall	2131.000	2054.167	2160.125
+glyph	metal	parts	b2b	render_cpu	417.542	411.000	422.084
+glyph	metal	parts	b2b	render_minflt	0.000	0.000	0.000
+glyph	metal	parts	b2b	render_vcsw	0.000	0.000	0.000
+glyph	metal	parts	b2b	render_ivcsw	4.000	4.000	4.000
+glyph	metal	parts	b2b	gpu_cb_us	1449.500	1378.542	1461.625
+glyph	metal	parts	b2b	end_loop_cpu	18.792	18.708	19.208
+glyph	metal	parts	b2b	end_cpu_number	2.000	2.000	2.000
+glyph	metal	parts	16.7ms	start_loop_cpu	64.334	35.667	89.833
+glyph	metal	parts	16.7ms	start_cpu_number	2.000	0.000	4.000
+glyph	metal	parts	16.7ms	q_segments_wall	87.042	41.333	163.667
+glyph	metal	parts	16.7ms	q_bounds_wall	390.625	199.209	749.583
+glyph	metal	parts	16.7ms	q_items_wall	168.250	93.375	701.083
+glyph	metal	parts	16.7ms	queue_wall	808.625	383.917	1440.916
+glyph	metal	parts	16.7ms	queue_cpu	809.458	384.250	1442.834
+glyph	metal	parts	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	queue_ivcsw	0.000	0.000	3.000
+glyph	metal	parts	16.7ms	frame_wall	218.375	119.167	338.042
+glyph	metal	parts	16.7ms	frame_cpu	218.958	119.458	339.084
+glyph	metal	parts	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	render_wall	5221.500	3844.291	6920.625
+glyph	metal	parts	16.7ms	render_cpu	1326.084	699.291	2430.583
+glyph	metal	parts	16.7ms	render_minflt	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	render_vcsw	0.000	0.000	0.000
+glyph	metal	parts	16.7ms	render_ivcsw	4.000	4.000	6.000
+glyph	metal	parts	16.7ms	gpu_cb_us	2867.875	2185.625	3925.292
+glyph	metal	parts	16.7ms	end_loop_cpu	46.791	29.750	73.625
+glyph	metal	parts	16.7ms	end_cpu_number	3.000	0.000	4.000
+glyph	metal	prepare	b2b	start_loop_cpu	18.792	18.750	20.084
+glyph	metal	prepare	b2b	start_cpu_number	2.000	2.000	2.000
+glyph	metal	prepare	b2b	prepare_wall	449.292	447.583	475.208
+glyph	metal	prepare	b2b	prepare_cpu	449.500	447.750	468.458
+glyph	metal	prepare	b2b	prepare_minflt	0.000	0.000	1.000
+glyph	metal	prepare	b2b	prepare_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	prepare_ivcsw	0.000	0.000	1.000
+glyph	metal	prepare	b2b	queue_wall	231.125	230.250	234.458
+glyph	metal	prepare	b2b	queue_cpu	231.375	230.458	234.625
+glyph	metal	prepare	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	prepare	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	frame_wall	70.542	70.208	71.334
+glyph	metal	prepare	b2b	frame_cpu	70.750	70.416	71.500
+glyph	metal	prepare	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	prepare	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	render_wall	2141.125	2111.625	2198.667
+glyph	metal	prepare	b2b	render_cpu	416.167	412.875	420.125
+glyph	metal	prepare	b2b	render_minflt	0.000	0.000	0.000
+glyph	metal	prepare	b2b	render_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	b2b	render_ivcsw	4.000	4.000	4.000
+glyph	metal	prepare	b2b	gpu_cb_us	1461.667	1430.958	1473.125
+glyph	metal	prepare	b2b	end_loop_cpu	18.792	18.750	18.875
+glyph	metal	prepare	b2b	end_cpu_number	2.000	2.000	2.000
+glyph	metal	prepare	16.7ms	start_loop_cpu	63.750	33.417	94.000
+glyph	metal	prepare	16.7ms	start_cpu_number	2.000	0.000	5.000
+glyph	metal	prepare	16.7ms	prepare_wall	1121.666	764.375	2835.292
+glyph	metal	prepare	16.7ms	prepare_cpu	1122.333	764.750	2836.459
+glyph	metal	prepare	16.7ms	prepare_minflt	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	prepare_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	prepare_ivcsw	0.000	0.000	3.000
+glyph	metal	prepare	16.7ms	queue_wall	578.083	404.750	1468.458
+glyph	metal	prepare	16.7ms	queue_cpu	578.625	405.084	1472.125
+glyph	metal	prepare	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	queue_ivcsw	0.000	0.000	1.000
+glyph	metal	prepare	16.7ms	frame_wall	158.458	122.167	334.667
+glyph	metal	prepare	16.7ms	frame_cpu	158.958	122.500	335.709
+glyph	metal	prepare	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	render_wall	4644.875	3497.709	6349.583
+glyph	metal	prepare	16.7ms	render_cpu	895.125	708.875	2113.375
+glyph	metal	prepare	16.7ms	render_minflt	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	render_vcsw	0.000	0.000	0.000
+glyph	metal	prepare	16.7ms	render_ivcsw	4.000	4.000	6.000
+glyph	metal	prepare	16.7ms	gpu_cb_us	2680.583	1803.958	3971.959
+glyph	metal	prepare	16.7ms	end_loop_cpu	39.875	30.667	57.542
+glyph	metal	prepare	16.7ms	end_cpu_number	2.000	1.000	5.000
+glyph	metal	spin	b2b	start_loop_cpu	18.792	18.750	18.833
+glyph	metal	spin	b2b	start_cpu_number	2.000	2.000	2.000
+glyph	metal	spin	b2b	queue_wall	233.000	228.334	249.334
+glyph	metal	spin	b2b	queue_cpu	233.208	228.542	249.542
+glyph	metal	spin	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	spin	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	spin	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	spin	b2b	frame_wall	65.292	64.584	66.208
+glyph	metal	spin	b2b	frame_cpu	65.458	64.750	66.375
+glyph	metal	spin	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	spin	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	spin	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	spin	b2b	render_wall	2132.417	2093.334	2159.125
+glyph	metal	spin	b2b	render_cpu	405.958	399.208	413.166
+glyph	metal	spin	b2b	render_minflt	0.000	0.000	0.000
+glyph	metal	spin	b2b	render_vcsw	0.000	0.000	0.000
+glyph	metal	spin	b2b	render_ivcsw	4.000	4.000	4.000
+glyph	metal	spin	b2b	gpu_cb_us	1456.083	1424.458	1476.625
+glyph	metal	spin	b2b	end_loop_cpu	18.791	18.708	18.833
+glyph	metal	spin	b2b	end_cpu_number	2.000	2.000	2.000
+glyph	metal	spin	16.7ms	start_loop_cpu	58.834	37.417	72.500
+glyph	metal	spin	16.7ms	start_cpu_number	1.000	0.000	3.000
+glyph	metal	spin	16.7ms	queue_wall	791.625	573.042	1584.667
+glyph	metal	spin	16.7ms	queue_cpu	792.333	573.542	1501.958
+glyph	metal	spin	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	queue_ivcsw	0.000	0.000	4.000
+glyph	metal	spin	16.7ms	frame_wall	203.917	162.541	416.625
+glyph	metal	spin	16.7ms	frame_cpu	204.542	163.042	350.583
+glyph	metal	spin	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	frame_ivcsw	0.000	0.000	2.000
+glyph	metal	spin	16.7ms	render_wall	5205.875	3805.667	7330.208
+glyph	metal	spin	16.7ms	render_cpu	1306.875	940.375	2500.125
+glyph	metal	spin	16.7ms	render_minflt	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	render_vcsw	0.000	0.000	0.000
+glyph	metal	spin	16.7ms	render_ivcsw	4.000	4.000	6.000
+glyph	metal	spin	16.7ms	gpu_cb_us	3012.875	1820.292	3977.334
+glyph	metal	spin	16.7ms	end_loop_cpu	46.792	35.875	63.000
+glyph	metal	spin	16.7ms	end_cpu_number	2.000	0.000	3.000
+glyph	metal	pretouch	b2b	start_loop_cpu	18.833	18.750	20.125
+glyph	metal	pretouch	b2b	start_cpu_number	2.000	2.000	5.000
+glyph	metal	pretouch	b2b	queue_wall	233.292	229.750	254.750
+glyph	metal	pretouch	b2b	queue_cpu	234.792	230.042	254.959
+glyph	metal	pretouch	b2b	queue_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	queue_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	queue_ivcsw	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	frame_wall	65.667	64.750	69.542
+glyph	metal	pretouch	b2b	frame_cpu	65.917	64.916	69.750
+glyph	metal	pretouch	b2b	frame_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	frame_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	frame_ivcsw	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	render_wall	2095.625	2066.625	2160.250
+glyph	metal	pretouch	b2b	render_cpu	390.459	384.333	401.041
+glyph	metal	pretouch	b2b	render_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	render_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	b2b	render_ivcsw	4.000	4.000	4.000
+glyph	metal	pretouch	b2b	gpu_cb_us	1437.458	1410.000	1465.917
+glyph	metal	pretouch	b2b	end_loop_cpu	18.791	18.708	18.875
+glyph	metal	pretouch	b2b	end_cpu_number	2.000	2.000	5.000
+glyph	metal	pretouch	16.7ms	start_loop_cpu	70.208	46.666	99.792
+glyph	metal	pretouch	16.7ms	start_cpu_number	1.000	0.000	3.000
+glyph	metal	pretouch	16.7ms	queue_wall	1220.875	587.041	1601.417
+glyph	metal	pretouch	16.7ms	queue_cpu	1207.958	587.792	1604.750
+glyph	metal	pretouch	16.7ms	queue_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	queue_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	queue_ivcsw	0.000	0.000	5.000
+glyph	metal	pretouch	16.7ms	frame_wall	252.833	164.958	848.416
+glyph	metal	pretouch	16.7ms	frame_cpu	253.584	165.417	418.416
+glyph	metal	pretouch	16.7ms	frame_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	frame_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	frame_ivcsw	0.000	0.000	2.000
+glyph	metal	pretouch	16.7ms	render_wall	5781.792	4251.208	7396.708
+glyph	metal	pretouch	16.7ms	render_cpu	1751.084	957.583	2905.541
+glyph	metal	pretouch	16.7ms	render_minflt	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	render_vcsw	0.000	0.000	0.000
+glyph	metal	pretouch	16.7ms	render_ivcsw	4.000	4.000	8.000
+glyph	metal	pretouch	16.7ms	gpu_cb_us	3338.875	1835.833	3960.625
+glyph	metal	pretouch	16.7ms	end_loop_cpu	46.792	29.625	62.959
+glyph	metal	pretouch	16.7ms	end_cpu_number	3.000	0.000	3.000
+glyph	vello_hybrid	normal	b2b	start_loop_cpu	18.792	18.750	19.250
+glyph	vello_hybrid	normal	b2b	start_cpu_number	3.000	3.000	3.000
+glyph	vello_hybrid	normal	b2b	record_wall	2800.875	2794.000	2852.000
+glyph	vello_hybrid	normal	b2b	record_cpu	2801.042	2794.167	2852.208
+glyph	vello_hybrid	normal	b2b	record_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	record_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	record_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	encode_wall	271.500	251.000	279.417
+glyph	vello_hybrid	normal	b2b	encode_cpu	271.917	251.375	279.792
+glyph	vello_hybrid	normal	b2b	encode_minflt	58.000	58.000	58.000
+glyph	vello_hybrid	normal	b2b	encode_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	encode_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	submit_wall	10.167	9.958	12.916
+glyph	vello_hybrid	normal	b2b	submit_cpu	10.375	10.208	13.167
+glyph	vello_hybrid	normal	b2b	submit_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	submit_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	submit_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	wait_wall	1524.292	1516.666	1543.125
+glyph	vello_hybrid	normal	b2b	wait_cpu	20.625	15.542	23.541
+glyph	vello_hybrid	normal	b2b	wait_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	wait_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	b2b	wait_ivcsw	7.000	7.000	7.000
+glyph	vello_hybrid	normal	b2b	end_loop_cpu	19.625	18.833	19.708
+glyph	vello_hybrid	normal	b2b	end_cpu_number	3.000	3.000	3.000
+glyph	vello_hybrid	normal	16.7ms	start_loop_cpu	57.792	31.292	103.750
+glyph	vello_hybrid	normal	16.7ms	start_cpu_number	2.000	2.000	3.000
+glyph	vello_hybrid	normal	16.7ms	record_wall	5156.625	4562.792	6978.209
+glyph	vello_hybrid	normal	16.7ms	record_cpu	5157.209	4563.125	6978.875
+glyph	vello_hybrid	normal	16.7ms	record_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	record_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	record_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	encode_wall	537.208	488.208	676.292
+glyph	vello_hybrid	normal	16.7ms	encode_cpu	537.916	488.875	679.833
+glyph	vello_hybrid	normal	16.7ms	encode_minflt	58.000	58.000	58.000
+glyph	vello_hybrid	normal	16.7ms	encode_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	encode_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	submit_wall	22.250	16.458	40.333
+glyph	vello_hybrid	normal	16.7ms	submit_cpu	22.625	16.791	40.750
+glyph	vello_hybrid	normal	16.7ms	submit_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	submit_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	submit_ivcsw	0.000	0.000	1.000
+glyph	vello_hybrid	normal	16.7ms	wait_wall	1536.667	1526.958	1559.834
+glyph	vello_hybrid	normal	16.7ms	wait_cpu	32.125	26.833	50.916
+glyph	vello_hybrid	normal	16.7ms	wait_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	wait_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	normal	16.7ms	wait_ivcsw	8.000	7.000	8.000
+glyph	vello_hybrid	normal	16.7ms	end_loop_cpu	34.583	30.625	39.875
+glyph	vello_hybrid	normal	16.7ms	end_cpu_number	2.000	2.000	3.000
+glyph	vello_hybrid	spin	b2b	start_loop_cpu	18.792	18.750	20.042
+glyph	vello_hybrid	spin	b2b	start_cpu_number	2.000	2.000	5.000
+glyph	vello_hybrid	spin	b2b	record_wall	2802.125	2793.708	2925.292
+glyph	vello_hybrid	spin	b2b	record_cpu	2802.292	2793.917	2925.667
+glyph	vello_hybrid	spin	b2b	record_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	record_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	record_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	encode_wall	271.917	252.167	376.042
+glyph	vello_hybrid	spin	b2b	encode_cpu	272.334	252.583	376.500
+glyph	vello_hybrid	spin	b2b	encode_minflt	58.000	58.000	58.000
+glyph	vello_hybrid	spin	b2b	encode_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	encode_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	submit_wall	10.042	9.583	30.500
+glyph	vello_hybrid	spin	b2b	submit_cpu	10.292	9.833	30.750
+glyph	vello_hybrid	spin	b2b	submit_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	submit_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	submit_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	wait_wall	1524.250	1085.292	1534.000
+glyph	vello_hybrid	spin	b2b	wait_cpu	21.792	15.750	30.042
+glyph	vello_hybrid	spin	b2b	wait_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	wait_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	b2b	wait_ivcsw	7.000	7.000	8.000
+glyph	vello_hybrid	spin	b2b	end_loop_cpu	18.792	18.708	20.125
+glyph	vello_hybrid	spin	b2b	end_cpu_number	2.000	2.000	5.000
+glyph	vello_hybrid	spin	16.7ms	start_loop_cpu	31.375	28.042	35.541
+glyph	vello_hybrid	spin	16.7ms	start_cpu_number	3.000	2.000	3.000
+glyph	vello_hybrid	spin	16.7ms	record_wall	4561.458	4090.500	5165.250
+glyph	vello_hybrid	spin	16.7ms	record_cpu	4561.792	4090.792	5165.792
+glyph	vello_hybrid	spin	16.7ms	record_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	record_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	record_ivcsw	0.000	0.000	3.000
+glyph	vello_hybrid	spin	16.7ms	encode_wall	495.917	357.750	618.417
+glyph	vello_hybrid	spin	16.7ms	encode_cpu	496.500	358.291	619.083
+glyph	vello_hybrid	spin	16.7ms	encode_minflt	58.000	58.000	58.000
+glyph	vello_hybrid	spin	16.7ms	encode_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	encode_ivcsw	0.000	0.000	1.000
+glyph	vello_hybrid	spin	16.7ms	submit_wall	18.917	14.833	36.125
+glyph	vello_hybrid	spin	16.7ms	submit_cpu	19.292	15.125	36.500
+glyph	vello_hybrid	spin	16.7ms	submit_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	submit_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	submit_ivcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	wait_wall	1532.750	1524.708	1539.375
+glyph	vello_hybrid	spin	16.7ms	wait_cpu	29.333	23.125	36.666
+glyph	vello_hybrid	spin	16.7ms	wait_minflt	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	wait_vcsw	0.000	0.000	0.000
+glyph	vello_hybrid	spin	16.7ms	wait_ivcsw	8.000	7.000	8.000
+glyph	vello_hybrid	spin	16.7ms	end_loop_cpu	30.625	27.417	30.709
+glyph	vello_hybrid	spin	16.7ms	end_cpu_number	3.000	2.000	3.000
+line	metal	normal	b2b	start_loop_cpu	18.792	18.750	20.500
+line	metal	normal	b2b	start_cpu_number	2.000	2.000	3.000
+line	metal	normal	b2b	queue_wall	1037.958	1035.375	1045.667
+line	metal	normal	b2b	queue_cpu	1038.292	1035.583	1045.875
+line	metal	normal	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	normal	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	normal	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	normal	b2b	frame_wall	5.167	5.000	6.167
+line	metal	normal	b2b	frame_cpu	5.334	5.166	6.375
+line	metal	normal	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	normal	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	normal	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	normal	b2b	render_wall	2520.750	2459.958	2563.958
+line	metal	normal	b2b	render_cpu	290.084	285.833	309.708
+line	metal	normal	b2b	render_minflt	0.000	0.000	0.000
+line	metal	normal	b2b	render_vcsw	0.000	0.000	0.000
+line	metal	normal	b2b	render_ivcsw	4.000	4.000	4.000
+line	metal	normal	b2b	gpu_cb_us	1967.750	1891.250	1999.625
+line	metal	normal	b2b	end_loop_cpu	18.791	18.750	20.000
+line	metal	normal	b2b	end_cpu_number	2.000	2.000	2.000
+line	metal	normal	16.7ms	start_loop_cpu	63.833	31.375	76.459
+line	metal	normal	16.7ms	start_cpu_number	2.000	0.000	3.000
+line	metal	normal	16.7ms	queue_wall	3099.292	1807.084	5920.750
+line	metal	normal	16.7ms	queue_cpu	3100.042	1807.584	5922.125
+line	metal	normal	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	normal	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	normal	16.7ms	queue_ivcsw	0.000	0.000	5.000
+line	metal	normal	16.7ms	frame_wall	16.750	10.334	37.250
+line	metal	normal	16.7ms	frame_cpu	17.250	10.625	38.083
+line	metal	normal	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	normal	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	normal	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	normal	16.7ms	render_wall	5982.208	4369.666	7462.875
+line	metal	normal	16.7ms	render_cpu	768.250	533.000	1622.833
+line	metal	normal	16.7ms	render_minflt	0.000	0.000	0.000
+line	metal	normal	16.7ms	render_vcsw	0.000	0.000	0.000
+line	metal	normal	16.7ms	render_ivcsw	4.000	4.000	6.000
+line	metal	normal	16.7ms	gpu_cb_us	3823.958	2846.167	5459.417
+line	metal	normal	16.7ms	end_loop_cpu	46.791	29.625	57.459
+line	metal	normal	16.7ms	end_cpu_number	2.000	0.000	3.000
+line	metal	split	b2b	start_loop_cpu	18.792	18.750	18.875
+line	metal	split	b2b	start_cpu_number	2.000	2.000	2.000
+line	metal	split	b2b	queue_wall	1039.209	1033.792	1087.166
+line	metal	split	b2b	queue_cpu	1039.375	1034.042	1087.375
+line	metal	split	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	split	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	split	b2b	frame_wall	5.208	4.959	5.666
+line	metal	split	b2b	frame_cpu	5.375	5.125	5.833
+line	metal	split	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	split	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	split	b2b	flush_wall	102.250	98.917	125.167
+line	metal	split	b2b	flush_cpu	102.458	99.125	119.542
+line	metal	split	b2b	flush_minflt	0.000	0.000	0.000
+line	metal	split	b2b	flush_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	flush_ivcsw	0.000	0.000	1.000
+line	metal	split	b2b	issue_wall	65.750	64.750	76.000
+line	metal	split	b2b	issue_cpu	65.917	64.958	76.250
+line	metal	split	b2b	issue_minflt	0.000	0.000	0.000
+line	metal	split	b2b	issue_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	issue_ivcsw	1.000	1.000	3.000
+line	metal	split	b2b	wait_wall	2188.125	2101.125	2309.792
+line	metal	split	b2b	wait_cpu	3.208	2.792	6.875
+line	metal	split	b2b	wait_minflt	0.000	0.000	0.000
+line	metal	split	b2b	wait_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	wait_ivcsw	5.000	4.000	5.000
+line	metal	split	b2b	copy_wall	128.083	122.084	139.875
+line	metal	split	b2b	copy_cpu	128.291	122.292	140.125
+line	metal	split	b2b	copy_minflt	0.000	0.000	0.000
+line	metal	split	b2b	copy_vcsw	0.000	0.000	0.000
+line	metal	split	b2b	copy_ivcsw	0.000	0.000	0.000
+line	metal	split	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+line	metal	split	b2b	end_loop_cpu	18.792	18.708	18.875
+line	metal	split	b2b	end_cpu_number	2.000	2.000	2.000
+line	metal	split	16.7ms	start_loop_cpu	57.791	35.458	85.208
+line	metal	split	16.7ms	start_cpu_number	0.000	0.000	3.000
+line	metal	split	16.7ms	queue_wall	3666.500	1939.375	6190.750
+line	metal	split	16.7ms	queue_cpu	3667.625	1939.959	5949.667
+line	metal	split	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	queue_ivcsw	1.000	0.000	12.000
+line	metal	split	16.7ms	frame_wall	20.500	10.500	117.458
+line	metal	split	16.7ms	frame_cpu	20.917	10.875	59.250
+line	metal	split	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	frame_ivcsw	0.000	0.000	2.000
+line	metal	split	16.7ms	flush_wall	575.666	233.042	857.959
+line	metal	split	16.7ms	flush_cpu	573.292	233.334	748.500
+line	metal	split	16.7ms	flush_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	flush_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	flush_ivcsw	0.000	0.000	2.000
+line	metal	split	16.7ms	issue_wall	265.625	130.208	624.917
+line	metal	split	16.7ms	issue_cpu	265.083	130.542	407.500
+line	metal	split	16.7ms	issue_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	issue_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	issue_ivcsw	2.000	0.000	5.000
+line	metal	split	16.7ms	wait_wall	4546.250	3477.583	6214.125
+line	metal	split	16.7ms	wait_cpu	20.250	5.291	46.709
+line	metal	split	16.7ms	wait_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	wait_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	wait_ivcsw	5.000	4.000	7.000
+line	metal	split	16.7ms	copy_wall	244.542	140.292	431.208
+line	metal	split	16.7ms	copy_cpu	245.125	143.458	432.333
+line	metal	split	16.7ms	copy_minflt	0.000	0.000	0.000
+line	metal	split	16.7ms	copy_vcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	copy_ivcsw	0.000	0.000	0.000
+line	metal	split	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+line	metal	split	16.7ms	end_loop_cpu	46.750	29.667	73.209
+line	metal	split	16.7ms	end_cpu_number	2.000	0.000	3.000
+line	metal	poll	b2b	start_loop_cpu	18.792	18.750	19.334
+line	metal	poll	b2b	start_cpu_number	2.000	2.000	3.000
+line	metal	poll	b2b	queue_wall	1039.084	1035.791	1099.375
+line	metal	poll	b2b	queue_cpu	1039.292	1036.000	1099.583
+line	metal	poll	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	poll	b2b	frame_wall	5.250	5.000	6.917
+line	metal	poll	b2b	frame_cpu	5.417	5.167	7.125
+line	metal	poll	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	poll	b2b	flush_wall	108.708	97.292	146.125
+line	metal	poll	b2b	flush_cpu	108.833	97.416	146.291
+line	metal	poll	b2b	flush_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	flush_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	flush_ivcsw	0.000	0.000	0.000
+line	metal	poll	b2b	issue_wall	66.666	64.875	76.292
+line	metal	poll	b2b	issue_cpu	66.875	65.083	76.500
+line	metal	poll	b2b	issue_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	issue_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	issue_ivcsw	1.000	1.000	3.000
+line	metal	poll	b2b	wait_wall	5294.583	5249.500	5334.875
+line	metal	poll	b2b	wait_cpu	5292.125	5247.459	5332.542
+line	metal	poll	b2b	wait_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	wait_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	wait_ivcsw	5.000	4.000	5.000
+line	metal	poll	b2b	copy_wall	127.708	122.208	130.458
+line	metal	poll	b2b	copy_cpu	127.917	122.541	130.667
+line	metal	poll	b2b	copy_minflt	0.000	0.000	0.000
+line	metal	poll	b2b	copy_vcsw	0.000	0.000	0.000
+line	metal	poll	b2b	copy_ivcsw	0.000	0.000	0.000
+line	metal	poll	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+line	metal	poll	b2b	end_loop_cpu	18.791	18.708	19.334
+line	metal	poll	b2b	end_cpu_number	2.000	2.000	3.000
+line	metal	poll	16.7ms	start_loop_cpu	55.375	28.083	103.875
+line	metal	poll	16.7ms	start_cpu_number	2.000	2.000	3.000
+line	metal	poll	16.7ms	queue_wall	1716.167	1547.500	1929.333
+line	metal	poll	16.7ms	queue_cpu	1716.542	1547.833	1929.917
+line	metal	poll	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	queue_ivcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	frame_wall	8.916	8.583	13.292
+line	metal	poll	16.7ms	frame_cpu	9.166	8.791	13.542
+line	metal	poll	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	flush_wall	225.750	208.833	287.750
+line	metal	poll	16.7ms	flush_cpu	226.000	209.083	288.042
+line	metal	poll	16.7ms	flush_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	flush_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	flush_ivcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	issue_wall	109.458	97.541	122.084
+line	metal	poll	16.7ms	issue_cpu	109.792	97.833	122.417
+line	metal	poll	16.7ms	issue_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	issue_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	issue_ivcsw	1.000	1.000	2.000
+line	metal	poll	16.7ms	wait_wall	4351.000	3077.042	5976.000
+line	metal	poll	16.7ms	wait_cpu	4348.292	3074.375	5973.375
+line	metal	poll	16.7ms	wait_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	wait_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	wait_ivcsw	5.000	4.000	6.000
+line	metal	poll	16.7ms	copy_wall	145.583	134.750	159.083
+line	metal	poll	16.7ms	copy_cpu	145.917	135.042	159.375
+line	metal	poll	16.7ms	copy_minflt	0.000	0.000	0.000
+line	metal	poll	16.7ms	copy_vcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	copy_ivcsw	0.000	0.000	0.000
+line	metal	poll	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+line	metal	poll	16.7ms	end_loop_cpu	27.500	27.417	37.625
+line	metal	poll	16.7ms	end_cpu_number	2.000	2.000	7.000
+line	metal	parts	b2b	start_loop_cpu	18.792	18.750	18.875
+line	metal	parts	b2b	start_cpu_number	2.000	2.000	3.000
+line	metal	parts	b2b	q_segments_wall	53.709	51.958	57.625
+line	metal	parts	b2b	q_bounds_wall	545.709	543.333	569.041
+line	metal	parts	b2b	q_items_wall	250.333	245.959	253.542
+line	metal	parts	b2b	queue_wall	1047.833	1046.125	1072.750
+line	metal	parts	b2b	queue_cpu	1048.250	1046.334	1072.959
+line	metal	parts	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	parts	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	parts	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	parts	b2b	frame_wall	5.583	5.334	5.917
+line	metal	parts	b2b	frame_cpu	5.750	5.500	6.083
+line	metal	parts	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	parts	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	parts	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	parts	b2b	render_wall	2914.584	2809.958	2978.333
+line	metal	parts	b2b	render_cpu	293.833	290.333	301.708
+line	metal	parts	b2b	render_minflt	0.000	0.000	0.000
+line	metal	parts	b2b	render_vcsw	0.000	0.000	0.000
+line	metal	parts	b2b	render_ivcsw	4.000	4.000	4.000
+line	metal	parts	b2b	gpu_cb_us	1994.667	1910.708	2020.792
+line	metal	parts	b2b	end_loop_cpu	18.791	18.708	18.834
+line	metal	parts	b2b	end_cpu_number	2.000	2.000	3.000
+line	metal	parts	16.7ms	start_loop_cpu	70.583	47.791	103.625
+line	metal	parts	16.7ms	start_cpu_number	2.000	2.000	3.000
+line	metal	parts	16.7ms	q_segments_wall	139.458	129.625	214.708
+line	metal	parts	16.7ms	q_bounds_wall	1362.583	1356.000	1722.000
+line	metal	parts	16.7ms	q_items_wall	622.875	612.792	770.125
+line	metal	parts	16.7ms	queue_wall	2618.709	2512.959	3199.167
+line	metal	parts	16.7ms	queue_cpu	2619.250	2513.459	3199.750
+line	metal	parts	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	parts	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	parts	16.7ms	queue_ivcsw	0.000	0.000	0.000
+line	metal	parts	16.7ms	frame_wall	14.250	12.375	18.083
+line	metal	parts	16.7ms	frame_cpu	14.666	12.750	18.583
+line	metal	parts	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	parts	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	parts	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	parts	16.7ms	render_wall	5489.041	4186.125	7053.791
+line	metal	parts	16.7ms	render_cpu	663.833	591.166	768.458
+line	metal	parts	16.7ms	render_minflt	0.000	0.000	0.000
+line	metal	parts	16.7ms	render_vcsw	0.000	0.000	0.000
+line	metal	parts	16.7ms	render_ivcsw	4.000	4.000	4.000
+line	metal	parts	16.7ms	gpu_cb_us	3909.250	2771.833	5495.250
+line	metal	parts	16.7ms	end_loop_cpu	46.791	39.750	64.583
+line	metal	parts	16.7ms	end_cpu_number	2.000	2.000	3.000
+line	metal	prepare	b2b	start_loop_cpu	18.792	18.750	18.875
+line	metal	prepare	b2b	start_cpu_number	2.000	2.000	2.000
+line	metal	prepare	b2b	prepare_wall	2370.084	2366.334	2498.583
+line	metal	prepare	b2b	prepare_cpu	2370.500	2366.542	2484.375
+line	metal	prepare	b2b	prepare_minflt	0.000	0.000	0.000
+line	metal	prepare	b2b	prepare_vcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	prepare_ivcsw	0.000	0.000	2.000
+line	metal	prepare	b2b	queue_wall	1049.542	1044.917	1058.250
+line	metal	prepare	b2b	queue_cpu	1049.750	1045.125	1058.500
+line	metal	prepare	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	prepare	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	frame_wall	5.625	5.416	6.625
+line	metal	prepare	b2b	frame_cpu	5.833	5.583	6.791
+line	metal	prepare	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	prepare	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	render_wall	2903.208	2798.584	2998.333
+line	metal	prepare	b2b	render_cpu	296.667	290.458	339.458
+line	metal	prepare	b2b	render_minflt	0.000	0.000	0.000
+line	metal	prepare	b2b	render_vcsw	0.000	0.000	0.000
+line	metal	prepare	b2b	render_ivcsw	4.000	4.000	4.000
+line	metal	prepare	b2b	gpu_cb_us	1971.000	1903.292	2025.875
+line	metal	prepare	b2b	end_loop_cpu	18.792	18.750	18.875
+line	metal	prepare	b2b	end_cpu_number	2.000	2.000	2.000
+line	metal	prepare	16.7ms	start_loop_cpu	64.000	31.250	67.000
+line	metal	prepare	16.7ms	start_cpu_number	2.000	2.000	3.000
+line	metal	prepare	16.7ms	prepare_wall	3879.208	3865.125	4382.667
+line	metal	prepare	16.7ms	prepare_cpu	3879.708	3865.791	4386.084
+line	metal	prepare	16.7ms	prepare_minflt	0.000	0.000	0.000
+line	metal	prepare	16.7ms	prepare_vcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	prepare_ivcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	queue_wall	1729.208	1721.792	1947.375
+line	metal	prepare	16.7ms	queue_cpu	1730.500	1722.125	1947.791
+line	metal	prepare	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	prepare	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	queue_ivcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	frame_wall	9.667	9.208	11.416
+line	metal	prepare	16.7ms	frame_cpu	9.959	9.458	11.625
+line	metal	prepare	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	prepare	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	render_wall	5736.959	4396.208	6812.625
+line	metal	prepare	16.7ms	render_cpu	503.917	490.500	553.250
+line	metal	prepare	16.7ms	render_minflt	0.000	0.000	0.000
+line	metal	prepare	16.7ms	render_vcsw	0.000	0.000	0.000
+line	metal	prepare	16.7ms	render_ivcsw	4.000	4.000	7.000
+line	metal	prepare	16.7ms	gpu_cb_us	4408.500	3139.500	5508.625
+line	metal	prepare	16.7ms	end_loop_cpu	30.667	30.584	34.666
+line	metal	prepare	16.7ms	end_cpu_number	2.000	2.000	3.000
+line	metal	spin	b2b	start_loop_cpu	18.792	18.750	18.875
+line	metal	spin	b2b	start_cpu_number	2.000	2.000	2.000
+line	metal	spin	b2b	queue_wall	1037.167	1032.917	1080.000
+line	metal	spin	b2b	queue_cpu	1037.416	1033.084	1080.250
+line	metal	spin	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	spin	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	spin	b2b	queue_ivcsw	0.000	0.000	1.000
+line	metal	spin	b2b	frame_wall	5.209	4.875	6.333
+line	metal	spin	b2b	frame_cpu	5.416	5.125	6.500
+line	metal	spin	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	spin	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	spin	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	spin	b2b	render_wall	2909.500	2822.292	2967.250
+line	metal	spin	b2b	render_cpu	290.167	285.042	317.041
+line	metal	spin	b2b	render_minflt	0.000	0.000	0.000
+line	metal	spin	b2b	render_vcsw	0.000	0.000	0.000
+line	metal	spin	b2b	render_ivcsw	4.000	4.000	4.000
+line	metal	spin	b2b	gpu_cb_us	1987.000	1905.459	2022.167
+line	metal	spin	b2b	end_loop_cpu	18.791	18.750	19.625
+line	metal	spin	b2b	end_cpu_number	2.000	2.000	2.000
+line	metal	spin	16.7ms	start_loop_cpu	47.959	35.500	74.459
+line	metal	spin	16.7ms	start_cpu_number	2.000	0.000	3.000
+line	metal	spin	16.7ms	queue_wall	2614.792	2006.375	5870.167
+line	metal	spin	16.7ms	queue_cpu	2615.334	2006.791	5872.417
+line	metal	spin	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	spin	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	spin	16.7ms	queue_ivcsw	0.000	0.000	1.000
+line	metal	spin	16.7ms	frame_wall	14.250	11.000	33.000
+line	metal	spin	16.7ms	frame_cpu	14.583	11.250	33.833
+line	metal	spin	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	spin	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	spin	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	spin	16.7ms	render_wall	5528.708	4315.417	7887.417
+line	metal	spin	16.7ms	render_cpu	653.250	564.875	1398.417
+line	metal	spin	16.7ms	render_minflt	0.000	0.000	0.000
+line	metal	spin	16.7ms	render_vcsw	0.000	0.000	0.000
+line	metal	spin	16.7ms	render_ivcsw	4.000	4.000	7.000
+line	metal	spin	16.7ms	gpu_cb_us	3801.208	2893.167	5501.833
+line	metal	spin	16.7ms	end_loop_cpu	39.833	29.750	57.500
+line	metal	spin	16.7ms	end_cpu_number	2.000	0.000	3.000
+line	metal	pretouch	b2b	start_loop_cpu	18.834	18.792	19.416
+line	metal	pretouch	b2b	start_cpu_number	2.000	2.000	4.000
+line	metal	pretouch	b2b	queue_wall	1039.000	1034.708	1090.625
+line	metal	pretouch	b2b	queue_cpu	1039.250	1034.875	1091.041
+line	metal	pretouch	b2b	queue_minflt	0.000	0.000	0.000
+line	metal	pretouch	b2b	queue_vcsw	0.000	0.000	0.000
+line	metal	pretouch	b2b	queue_ivcsw	0.000	0.000	0.000
+line	metal	pretouch	b2b	frame_wall	5.541	5.250	7.375
+line	metal	pretouch	b2b	frame_cpu	5.667	5.417	7.500
+line	metal	pretouch	b2b	frame_minflt	0.000	0.000	0.000
+line	metal	pretouch	b2b	frame_vcsw	0.000	0.000	0.000
+line	metal	pretouch	b2b	frame_ivcsw	0.000	0.000	0.000
+line	metal	pretouch	b2b	render_wall	2530.250	2449.625	2648.583
+line	metal	pretouch	b2b	render_cpu	284.125	276.958	339.292
+line	metal	pretouch	b2b	render_minflt	0.000	0.000	0.000
+line	metal	pretouch	b2b	render_vcsw	0.000	0.000	0.000
+line	metal	pretouch	b2b	render_ivcsw	4.000	4.000	4.000
+line	metal	pretouch	b2b	gpu_cb_us	1973.042	1856.750	2002.291
+line	metal	pretouch	b2b	end_loop_cpu	18.792	18.708	19.417
+line	metal	pretouch	b2b	end_cpu_number	2.000	2.000	4.000
+line	metal	pretouch	16.7ms	start_loop_cpu	62.042	40.791	93.292
+line	metal	pretouch	16.7ms	start_cpu_number	1.000	0.000	5.000
+line	metal	pretouch	16.7ms	queue_wall	3471.083	2196.750	5357.708
+line	metal	pretouch	16.7ms	queue_cpu	3445.625	2197.250	5018.750
+line	metal	pretouch	16.7ms	queue_minflt	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	queue_vcsw	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	queue_ivcsw	0.000	0.000	3.000
+line	metal	pretouch	16.7ms	frame_wall	23.041	12.583	33.167
+line	metal	pretouch	16.7ms	frame_cpu	23.583	12.917	33.834
+line	metal	pretouch	16.7ms	frame_minflt	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	frame_vcsw	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	frame_ivcsw	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	render_wall	5882.625	4621.084	8280.791
+line	metal	pretouch	16.7ms	render_cpu	1213.250	546.667	1510.666
+line	metal	pretouch	16.7ms	render_minflt	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	render_vcsw	0.000	0.000	0.000
+line	metal	pretouch	16.7ms	render_ivcsw	4.000	4.000	12.000
+line	metal	pretouch	16.7ms	gpu_cb_us	3876.167	2678.083	5473.375
+line	metal	pretouch	16.7ms	end_loop_cpu	49.333	29.708	57.583
+line	metal	pretouch	16.7ms	end_cpu_number	2.000	0.000	6.000
+line	vello_hybrid	normal	b2b	start_loop_cpu	18.792	18.709	19.416
+line	vello_hybrid	normal	b2b	start_cpu_number	2.000	2.000	2.000
+line	vello_hybrid	normal	b2b	record_wall	2800.417	2789.958	2860.667
+line	vello_hybrid	normal	b2b	record_cpu	2800.583	2790.167	2860.833
+line	vello_hybrid	normal	b2b	record_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	record_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	record_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	encode_wall	215.750	201.584	224.709
+line	vello_hybrid	normal	b2b	encode_cpu	216.167	202.000	225.125
+line	vello_hybrid	normal	b2b	encode_minflt	45.000	45.000	45.000
+line	vello_hybrid	normal	b2b	encode_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	encode_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	submit_wall	10.209	9.709	13.167
+line	vello_hybrid	normal	b2b	submit_cpu	10.417	9.917	13.375
+line	vello_hybrid	normal	b2b	submit_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	submit_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	submit_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	wait_wall	1519.875	1517.291	1524.625
+line	vello_hybrid	normal	b2b	wait_cpu	18.208	15.708	23.166
+line	vello_hybrid	normal	b2b	wait_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	wait_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	b2b	wait_ivcsw	7.000	6.000	7.000
+line	vello_hybrid	normal	b2b	end_loop_cpu	18.833	18.750	20.250
+line	vello_hybrid	normal	b2b	end_cpu_number	2.000	2.000	2.000
+line	vello_hybrid	normal	16.7ms	start_loop_cpu	61.500	31.333	104.083
+line	vello_hybrid	normal	16.7ms	start_cpu_number	3.000	2.000	3.000
+line	vello_hybrid	normal	16.7ms	record_wall	5142.500	4186.625	5870.375
+line	vello_hybrid	normal	16.7ms	record_cpu	5142.875	4187.125	5871.000
+line	vello_hybrid	normal	16.7ms	record_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	record_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	record_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	encode_wall	416.500	279.667	559.208
+line	vello_hybrid	normal	16.7ms	encode_cpu	417.875	280.292	559.958
+line	vello_hybrid	normal	16.7ms	encode_minflt	45.000	45.000	45.000
+line	vello_hybrid	normal	16.7ms	encode_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	encode_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	submit_wall	20.958	17.292	40.625
+line	vello_hybrid	normal	16.7ms	submit_cpu	21.333	17.625	40.958
+line	vello_hybrid	normal	16.7ms	submit_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	submit_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	submit_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	wait_wall	1535.625	1524.625	1546.584
+line	vello_hybrid	normal	16.7ms	wait_cpu	31.500	23.125	40.917
+line	vello_hybrid	normal	16.7ms	wait_minflt	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	wait_vcsw	0.000	0.000	0.000
+line	vello_hybrid	normal	16.7ms	wait_ivcsw	8.000	7.000	8.000
+line	vello_hybrid	normal	16.7ms	end_loop_cpu	34.584	27.459	34.750
+line	vello_hybrid	normal	16.7ms	end_cpu_number	3.000	2.000	3.000
+line	vello_hybrid	spin	b2b	start_loop_cpu	18.792	18.750	18.834
+line	vello_hybrid	spin	b2b	start_cpu_number	2.000	2.000	3.000
+line	vello_hybrid	spin	b2b	record_wall	2799.083	2779.625	2855.875
+line	vello_hybrid	spin	b2b	record_cpu	2799.250	2779.833	2847.250
+line	vello_hybrid	spin	b2b	record_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	record_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	record_ivcsw	0.000	0.000	1.000
+line	vello_hybrid	spin	b2b	encode_wall	215.334	200.292	297.875
+line	vello_hybrid	spin	b2b	encode_cpu	215.667	200.708	270.917
+line	vello_hybrid	spin	b2b	encode_minflt	45.000	45.000	45.000
+line	vello_hybrid	spin	b2b	encode_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	encode_ivcsw	0.000	0.000	1.000
+line	vello_hybrid	spin	b2b	submit_wall	10.375	9.875	13.584
+line	vello_hybrid	spin	b2b	submit_cpu	10.625	10.125	13.792
+line	vello_hybrid	spin	b2b	submit_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	submit_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	submit_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	wait_wall	1524.166	1516.834	1539.083
+line	vello_hybrid	spin	b2b	wait_cpu	20.833	15.709	23.167
+line	vello_hybrid	spin	b2b	wait_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	wait_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	b2b	wait_ivcsw	7.000	6.000	8.000
+line	vello_hybrid	spin	b2b	end_loop_cpu	18.833	18.708	19.667
+line	vello_hybrid	spin	b2b	end_cpu_number	2.000	2.000	3.000
+line	vello_hybrid	spin	16.7ms	start_loop_cpu	31.500	25.375	35.500
+line	vello_hybrid	spin	16.7ms	start_cpu_number	2.000	2.000	3.000
+line	vello_hybrid	spin	16.7ms	record_wall	4586.250	3718.375	5153.708
+line	vello_hybrid	spin	16.7ms	record_cpu	4586.875	3718.667	5154.084
+line	vello_hybrid	spin	16.7ms	record_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	record_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	record_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	encode_wall	389.875	275.500	495.083
+line	vello_hybrid	spin	16.7ms	encode_cpu	390.500	276.042	495.667
+line	vello_hybrid	spin	16.7ms	encode_minflt	45.000	45.000	45.000
+line	vello_hybrid	spin	16.7ms	encode_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	encode_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	submit_wall	20.000	17.375	36.708
+line	vello_hybrid	spin	16.7ms	submit_cpu	20.375	17.708	37.042
+line	vello_hybrid	spin	16.7ms	submit_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	submit_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	submit_ivcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	wait_wall	1531.459	1523.083	1539.542
+line	vello_hybrid	spin	16.7ms	wait_cpu	28.500	22.375	36.209
+line	vello_hybrid	spin	16.7ms	wait_minflt	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	wait_vcsw	0.000	0.000	0.000
+line	vello_hybrid	spin	16.7ms	wait_ivcsw	8.000	8.000	8.000
+line	vello_hybrid	spin	16.7ms	end_loop_cpu	30.625	22.708	34.625
+line	vello_hybrid	spin	16.7ms	end_cpu_number	2.000	2.000	3.000
+paragraph	metal	normal	b2b	start_loop_cpu	18.792	18.750	18.875
+paragraph	metal	normal	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	normal	b2b	queue_wall	1098.583	1094.458	1126.667
+paragraph	metal	normal	b2b	queue_cpu	1099.042	1094.666	1126.833
+paragraph	metal	normal	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	normal	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	normal	b2b	frame_wall	4.500	4.375	4.792
+paragraph	metal	normal	b2b	frame_cpu	4.708	4.583	4.959
+paragraph	metal	normal	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	normal	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	normal	b2b	render_wall	2591.000	2475.625	2659.791
+paragraph	metal	normal	b2b	render_cpu	295.166	290.834	305.083
+paragraph	metal	normal	b2b	render_minflt	0.000	0.000	0.000
+paragraph	metal	normal	b2b	render_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	b2b	render_ivcsw	4.000	4.000	4.000
+paragraph	metal	normal	b2b	gpu_cb_us	2020.500	1906.417	2042.583
+paragraph	metal	normal	b2b	end_loop_cpu	18.791	18.708	18.834
+paragraph	metal	normal	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	normal	16.7ms	start_loop_cpu	60.458	34.500	98.375
+paragraph	metal	normal	16.7ms	start_cpu_number	1.000	0.000	5.000
+paragraph	metal	normal	16.7ms	queue_wall	3746.667	1918.542	6382.375
+paragraph	metal	normal	16.7ms	queue_cpu	3601.916	1918.917	6200.167
+paragraph	metal	normal	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	queue_ivcsw	0.000	0.000	5.000
+paragraph	metal	normal	16.7ms	frame_wall	19.250	10.625	30.833
+paragraph	metal	normal	16.7ms	frame_cpu	19.666	10.917	31.791
+paragraph	metal	normal	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	render_wall	5944.583	4238.791	7938.042
+paragraph	metal	normal	16.7ms	render_cpu	1070.375	548.375	1655.917
+paragraph	metal	normal	16.7ms	render_minflt	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	render_vcsw	0.000	0.000	0.000
+paragraph	metal	normal	16.7ms	render_ivcsw	4.000	4.000	6.000
+paragraph	metal	normal	16.7ms	gpu_cb_us	4368.458	2699.625	5586.000
+paragraph	metal	normal	16.7ms	end_loop_cpu	57.375	29.708	73.208
+paragraph	metal	normal	16.7ms	end_cpu_number	3.000	0.000	5.000
+paragraph	metal	split	b2b	start_loop_cpu	18.792	18.708	18.834
+paragraph	metal	split	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	split	b2b	queue_wall	1099.917	1096.000	1114.042
+paragraph	metal	split	b2b	queue_cpu	1100.166	1096.208	1114.250
+paragraph	metal	split	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	frame_wall	4.375	4.208	4.834
+paragraph	metal	split	b2b	frame_cpu	4.500	4.375	5.000
+paragraph	metal	split	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	flush_wall	104.500	102.125	110.916
+paragraph	metal	split	b2b	flush_cpu	104.708	102.291	111.083
+paragraph	metal	split	b2b	flush_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	flush_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	flush_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	issue_wall	64.042	63.500	67.792
+paragraph	metal	split	b2b	issue_cpu	64.291	63.666	67.958
+paragraph	metal	split	b2b	issue_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	issue_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	issue_ivcsw	1.000	1.000	3.000
+paragraph	metal	split	b2b	wait_wall	2241.167	2156.750	2277.917
+paragraph	metal	split	b2b	wait_cpu	3.000	2.667	3.792
+paragraph	metal	split	b2b	wait_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	wait_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	wait_ivcsw	5.000	4.000	5.000
+paragraph	metal	split	b2b	copy_wall	131.917	129.125	149.208
+paragraph	metal	split	b2b	copy_cpu	132.125	129.291	149.375
+paragraph	metal	split	b2b	copy_minflt	0.000	0.000	0.000
+paragraph	metal	split	b2b	copy_vcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	copy_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+paragraph	metal	split	b2b	end_loop_cpu	18.791	18.750	19.375
+paragraph	metal	split	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	split	16.7ms	start_loop_cpu	65.791	35.333	103.458
+paragraph	metal	split	16.7ms	start_cpu_number	2.000	0.000	3.000
+paragraph	metal	split	16.7ms	queue_wall	2732.541	1847.250	6206.584
+paragraph	metal	split	16.7ms	queue_cpu	2733.084	1847.834	6208.583
+paragraph	metal	split	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	queue_ivcsw	0.000	0.000	3.000
+paragraph	metal	split	16.7ms	frame_wall	11.708	8.042	31.833
+paragraph	metal	split	16.7ms	frame_cpu	12.000	8.292	32.708
+paragraph	metal	split	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	flush_wall	272.875	224.750	817.000
+paragraph	metal	split	16.7ms	flush_cpu	273.250	225.083	820.583
+paragraph	metal	split	16.7ms	flush_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	flush_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	flush_ivcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	issue_wall	159.833	107.708	588.083
+paragraph	metal	split	16.7ms	issue_cpu	160.250	108.084	312.958
+paragraph	metal	split	16.7ms	issue_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	issue_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	issue_ivcsw	2.000	0.000	4.000
+paragraph	metal	split	16.7ms	wait_wall	4705.541	3281.791	6291.417
+paragraph	metal	split	16.7ms	wait_cpu	8.167	5.583	38.709
+paragraph	metal	split	16.7ms	wait_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	wait_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	wait_ivcsw	5.000	4.000	6.000
+paragraph	metal	split	16.7ms	copy_wall	183.458	141.458	398.708
+paragraph	metal	split	16.7ms	copy_cpu	184.042	141.791	337.791
+paragraph	metal	split	16.7ms	copy_minflt	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	copy_vcsw	0.000	0.000	0.000
+paragraph	metal	split	16.7ms	copy_ivcsw	0.000	0.000	3.000
+paragraph	metal	split	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+paragraph	metal	split	16.7ms	end_loop_cpu	39.792	27.417	57.500
+paragraph	metal	split	16.7ms	end_cpu_number	2.000	0.000	3.000
+paragraph	metal	poll	b2b	start_loop_cpu	18.792	18.750	19.542
+paragraph	metal	poll	b2b	start_cpu_number	2.000	2.000	3.000
+paragraph	metal	poll	b2b	queue_wall	1101.125	1093.500	1142.708
+paragraph	metal	poll	b2b	queue_cpu	1101.334	1093.708	1139.875
+paragraph	metal	poll	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	queue_ivcsw	0.000	0.000	1.000
+paragraph	metal	poll	b2b	frame_wall	4.417	4.250	5.833
+paragraph	metal	poll	b2b	frame_cpu	4.583	4.375	6.000
+paragraph	metal	poll	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	flush_wall	111.208	99.708	142.458
+paragraph	metal	poll	b2b	flush_cpu	111.333	99.916	142.750
+paragraph	metal	poll	b2b	flush_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	flush_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	flush_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	issue_wall	64.333	63.541	74.917
+paragraph	metal	poll	b2b	issue_cpu	64.541	63.709	75.125
+paragraph	metal	poll	b2b	issue_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	issue_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	issue_ivcsw	1.000	1.000	2.000
+paragraph	metal	poll	b2b	wait_wall	5436.167	5380.542	5508.542
+paragraph	metal	poll	b2b	wait_cpu	5433.875	5378.458	5506.375
+paragraph	metal	poll	b2b	wait_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	wait_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	wait_ivcsw	5.000	4.000	7.000
+paragraph	metal	poll	b2b	copy_wall	129.959	120.875	137.250
+paragraph	metal	poll	b2b	copy_cpu	130.167	123.875	137.458
+paragraph	metal	poll	b2b	copy_minflt	0.000	0.000	0.000
+paragraph	metal	poll	b2b	copy_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	copy_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	b2b	gpu_cb_us	-0.000	-0.000	-0.000
+paragraph	metal	poll	b2b	end_loop_cpu	18.791	18.750	19.333
+paragraph	metal	poll	b2b	end_cpu_number	2.000	2.000	3.000
+paragraph	metal	poll	16.7ms	start_loop_cpu	65.541	25.375	103.875
+paragraph	metal	poll	16.7ms	start_cpu_number	2.000	2.000	3.000
+paragraph	metal	poll	16.7ms	queue_wall	1814.041	1468.167	2072.541
+paragraph	metal	poll	16.7ms	queue_cpu	1814.666	1468.625	2072.875
+paragraph	metal	poll	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	frame_wall	7.542	6.416	8.583
+paragraph	metal	poll	16.7ms	frame_cpu	7.834	6.625	8.833
+paragraph	metal	poll	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	flush_wall	218.042	141.916	258.458
+paragraph	metal	poll	16.7ms	flush_cpu	218.292	142.167	258.750
+paragraph	metal	poll	16.7ms	flush_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	flush_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	flush_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	issue_wall	103.625	87.042	111.458
+paragraph	metal	poll	16.7ms	issue_cpu	103.917	87.375	111.792
+paragraph	metal	poll	16.7ms	issue_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	issue_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	issue_ivcsw	1.000	1.000	2.000
+paragraph	metal	poll	16.7ms	wait_wall	4319.625	3156.542	6047.500
+paragraph	metal	poll	16.7ms	wait_cpu	4316.875	3153.916	6044.917
+paragraph	metal	poll	16.7ms	wait_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	wait_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	wait_ivcsw	5.000	4.000	5.000
+paragraph	metal	poll	16.7ms	copy_wall	139.583	132.542	166.541
+paragraph	metal	poll	16.7ms	copy_cpu	139.875	132.792	169.833
+paragraph	metal	poll	16.7ms	copy_minflt	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	copy_vcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	copy_ivcsw	0.000	0.000	0.000
+paragraph	metal	poll	16.7ms	gpu_cb_us	-0.000	-0.000	-0.000
+paragraph	metal	poll	16.7ms	end_loop_cpu	27.458	22.708	27.542
+paragraph	metal	poll	16.7ms	end_cpu_number	2.000	2.000	5.000
+paragraph	metal	parts	b2b	start_loop_cpu	18.792	18.750	19.417
+paragraph	metal	parts	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	parts	b2b	q_segments_wall	61.208	56.125	64.125
+paragraph	metal	parts	b2b	q_bounds_wall	578.708	577.167	596.542
+paragraph	metal	parts	b2b	q_items_wall	264.041	260.583	265.083
+paragraph	metal	parts	b2b	queue_wall	1110.667	1107.833	1157.125
+paragraph	metal	parts	b2b	queue_cpu	1110.916	1108.084	1157.417
+paragraph	metal	parts	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	parts	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	parts	b2b	frame_wall	4.833	4.750	5.417
+paragraph	metal	parts	b2b	frame_cpu	5.000	4.875	5.625
+paragraph	metal	parts	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	parts	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	parts	b2b	render_wall	2915.625	2822.292	3028.916
+paragraph	metal	parts	b2b	render_cpu	300.583	295.084	316.583
+paragraph	metal	parts	b2b	render_minflt	0.000	0.000	0.000
+paragraph	metal	parts	b2b	render_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	b2b	render_ivcsw	4.000	4.000	6.000
+paragraph	metal	parts	b2b	gpu_cb_us	2010.500	1942.292	2058.500
+paragraph	metal	parts	b2b	end_loop_cpu	18.792	18.708	18.917
+paragraph	metal	parts	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	parts	16.7ms	start_loop_cpu	56.334	31.417	100.708
+paragraph	metal	parts	16.7ms	start_cpu_number	2.000	2.000	4.000
+paragraph	metal	parts	16.7ms	q_segments_wall	150.541	98.084	217.833
+paragraph	metal	parts	16.7ms	q_bounds_wall	1442.250	954.417	1772.542
+paragraph	metal	parts	16.7ms	q_items_wall	656.666	436.875	807.750
+paragraph	metal	parts	16.7ms	queue_wall	2662.417	1815.167	3324.042
+paragraph	metal	parts	16.7ms	queue_cpu	2662.875	1815.500	3327.417
+paragraph	metal	parts	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	frame_wall	12.417	8.917	13.834
+paragraph	metal	parts	16.7ms	frame_cpu	12.791	9.209	14.125
+paragraph	metal	parts	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	render_wall	5654.583	4024.583	6929.083
+paragraph	metal	parts	16.7ms	render_cpu	629.042	436.667	683.792
+paragraph	metal	parts	16.7ms	render_minflt	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	render_vcsw	0.000	0.000	0.000
+paragraph	metal	parts	16.7ms	render_ivcsw	4.000	4.000	6.000
+paragraph	metal	parts	16.7ms	gpu_cb_us	4180.167	2682.875	5601.875
+paragraph	metal	parts	16.7ms	end_loop_cpu	39.833	27.459	46.834
+paragraph	metal	parts	16.7ms	end_cpu_number	2.000	2.000	3.000
+paragraph	metal	prepare	b2b	start_loop_cpu	18.792	18.708	18.875
+paragraph	metal	prepare	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	prepare	b2b	prepare_wall	2500.834	2490.917	2511.833
+paragraph	metal	prepare	b2b	prepare_cpu	2501.125	2491.291	2512.125
+paragraph	metal	prepare	b2b	prepare_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	prepare_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	prepare_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	queue_wall	1112.000	1107.667	1126.792
+paragraph	metal	prepare	b2b	queue_cpu	1112.209	1107.917	1127.000
+paragraph	metal	prepare	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	frame_wall	5.041	4.833	5.416
+paragraph	metal	prepare	b2b	frame_cpu	5.208	5.000	5.542
+paragraph	metal	prepare	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	render_wall	2927.875	2521.084	3045.667
+paragraph	metal	prepare	b2b	render_cpu	303.042	291.333	316.917
+paragraph	metal	prepare	b2b	render_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	render_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	b2b	render_ivcsw	4.000	4.000	4.000
+paragraph	metal	prepare	b2b	gpu_cb_us	2007.708	1934.500	2050.250
+paragraph	metal	prepare	b2b	end_loop_cpu	18.792	18.750	18.916
+paragraph	metal	prepare	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	prepare	16.7ms	start_loop_cpu	63.209	28.042	103.208
+paragraph	metal	prepare	16.7ms	start_cpu_number	2.000	2.000	3.000
+paragraph	metal	prepare	16.7ms	prepare_wall	4098.500	3921.667	4446.834
+paragraph	metal	prepare	16.7ms	prepare_cpu	4099.000	3921.958	4447.209
+paragraph	metal	prepare	16.7ms	prepare_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	prepare_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	prepare_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	queue_wall	1828.833	1628.750	1855.833
+paragraph	metal	prepare	16.7ms	queue_cpu	1829.125	1629.042	1856.291
+paragraph	metal	prepare	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	frame_wall	8.708	7.333	11.833
+paragraph	metal	prepare	16.7ms	frame_cpu	8.917	7.584	12.041
+paragraph	metal	prepare	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	render_wall	5521.083	4087.791	6975.792
+paragraph	metal	prepare	16.7ms	render_cpu	490.708	380.792	587.500
+paragraph	metal	prepare	16.7ms	render_minflt	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	render_vcsw	0.000	0.000	0.000
+paragraph	metal	prepare	16.7ms	render_ivcsw	4.000	4.000	5.000
+paragraph	metal	prepare	16.7ms	gpu_cb_us	4290.542	2928.333	5662.000
+paragraph	metal	prepare	16.7ms	end_loop_cpu	30.666	27.458	34.625
+paragraph	metal	prepare	16.7ms	end_cpu_number	2.000	2.000	3.000
+paragraph	metal	spin	b2b	start_loop_cpu	18.792	18.708	18.875
+paragraph	metal	spin	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	spin	b2b	queue_wall	1099.083	1094.250	1103.917
+paragraph	metal	spin	b2b	queue_cpu	1099.333	1094.625	1104.083
+paragraph	metal	spin	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	spin	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	spin	b2b	frame_wall	4.459	4.291	4.750
+paragraph	metal	spin	b2b	frame_cpu	4.625	4.417	4.875
+paragraph	metal	spin	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	spin	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	spin	b2b	render_wall	2947.667	2789.500	3006.458
+paragraph	metal	spin	b2b	render_cpu	295.583	290.625	297.750
+paragraph	metal	spin	b2b	render_minflt	0.000	0.000	0.000
+paragraph	metal	spin	b2b	render_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	b2b	render_ivcsw	4.000	4.000	4.000
+paragraph	metal	spin	b2b	gpu_cb_us	2031.792	1944.708	2054.791
+paragraph	metal	spin	b2b	end_loop_cpu	18.792	18.750	18.833
+paragraph	metal	spin	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	spin	16.7ms	start_loop_cpu	47.958	28.084	75.084
+paragraph	metal	spin	16.7ms	start_cpu_number	2.000	0.000	3.000
+paragraph	metal	spin	16.7ms	queue_wall	2765.875	1665.917	6295.500
+paragraph	metal	spin	16.7ms	queue_cpu	2766.375	1666.417	6297.291
+paragraph	metal	spin	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	queue_ivcsw	0.000	0.000	3.000
+paragraph	metal	spin	16.7ms	frame_wall	11.583	7.042	35.542
+paragraph	metal	spin	16.7ms	frame_cpu	11.958	7.292	36.459
+paragraph	metal	spin	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	render_wall	5851.542	4372.167	6913.000
+paragraph	metal	spin	16.7ms	render_cpu	647.291	469.167	1466.458
+paragraph	metal	spin	16.7ms	render_minflt	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	render_vcsw	0.000	0.000	0.000
+paragraph	metal	spin	16.7ms	render_ivcsw	4.000	4.000	5.000
+paragraph	metal	spin	16.7ms	gpu_cb_us	4212.125	2901.500	5624.250
+paragraph	metal	spin	16.7ms	end_loop_cpu	46.750	27.458	57.500
+paragraph	metal	spin	16.7ms	end_cpu_number	2.000	0.000	3.000
+paragraph	metal	pretouch	b2b	start_loop_cpu	18.833	18.791	18.875
+paragraph	metal	pretouch	b2b	start_cpu_number	2.000	2.000	2.000
+paragraph	metal	pretouch	b2b	queue_wall	1099.917	1095.666	1105.084
+paragraph	metal	pretouch	b2b	queue_cpu	1100.334	1095.958	1105.333
+paragraph	metal	pretouch	b2b	queue_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	queue_ivcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	frame_wall	4.792	4.625	4.959
+paragraph	metal	pretouch	b2b	frame_cpu	4.959	4.750	5.125
+paragraph	metal	pretouch	b2b	frame_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	render_wall	2568.333	2500.708	2615.584
+paragraph	metal	pretouch	b2b	render_cpu	288.083	283.041	293.292
+paragraph	metal	pretouch	b2b	render_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	render_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	b2b	render_ivcsw	4.000	4.000	4.000
+paragraph	metal	pretouch	b2b	gpu_cb_us	2001.208	1933.875	2048.375
+paragraph	metal	pretouch	b2b	end_loop_cpu	18.792	18.708	18.834
+paragraph	metal	pretouch	b2b	end_cpu_number	2.000	2.000	2.000
+paragraph	metal	pretouch	16.7ms	start_loop_cpu	48.333	26.084	86.750
+paragraph	metal	pretouch	16.7ms	start_cpu_number	2.000	0.000	3.000
+paragraph	metal	pretouch	16.7ms	queue_wall	2751.792	1503.208	6840.625
+paragraph	metal	pretouch	16.7ms	queue_cpu	2752.417	1503.500	6500.417
+paragraph	metal	pretouch	16.7ms	queue_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	queue_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	queue_ivcsw	0.000	0.000	3.000
+paragraph	metal	pretouch	16.7ms	frame_wall	12.334	7.667	39.125
+paragraph	metal	pretouch	16.7ms	frame_cpu	12.625	7.875	40.209
+paragraph	metal	pretouch	16.7ms	frame_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	frame_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	frame_ivcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	render_wall	5782.083	4420.667	8179.958
+paragraph	metal	pretouch	16.7ms	render_cpu	717.250	457.667	1642.958
+paragraph	metal	pretouch	16.7ms	render_minflt	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	render_vcsw	0.000	0.000	0.000
+paragraph	metal	pretouch	16.7ms	render_ivcsw	4.000	4.000	6.000
+paragraph	metal	pretouch	16.7ms	gpu_cb_us	3933.750	2987.375	5637.875
+paragraph	metal	pretouch	16.7ms	end_loop_cpu	39.791	24.750	57.458
+paragraph	metal	pretouch	16.7ms	end_cpu_number	2.000	0.000	3.000
+paragraph	vello_hybrid	normal	b2b	start_loop_cpu	18.792	18.750	19.167
+paragraph	vello_hybrid	normal	b2b	start_cpu_number	4.000	4.000	4.000
+paragraph	vello_hybrid	normal	b2b	record_wall	2839.833	2829.167	2892.916
+paragraph	vello_hybrid	normal	b2b	record_cpu	2840.000	2829.458	2893.125
+paragraph	vello_hybrid	normal	b2b	record_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	record_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	record_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	encode_wall	216.500	194.375	240.084
+paragraph	vello_hybrid	normal	b2b	encode_cpu	216.917	194.750	240.459
+paragraph	vello_hybrid	normal	b2b	encode_minflt	45.000	45.000	45.000
+paragraph	vello_hybrid	normal	b2b	encode_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	encode_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	submit_wall	10.458	10.125	12.958
+paragraph	vello_hybrid	normal	b2b	submit_cpu	10.666	10.333	13.166
+paragraph	vello_hybrid	normal	b2b	submit_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	submit_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	submit_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	wait_wall	1524.125	1517.875	1527.583
+paragraph	vello_hybrid	normal	b2b	wait_cpu	22.708	16.625	23.791
+paragraph	vello_hybrid	normal	b2b	wait_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	wait_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	b2b	wait_ivcsw	7.000	6.000	7.000
+paragraph	vello_hybrid	normal	b2b	end_loop_cpu	19.625	19.333	19.667
+paragraph	vello_hybrid	normal	b2b	end_cpu_number	4.000	4.000	4.000
+paragraph	vello_hybrid	normal	16.7ms	start_loop_cpu	57.750	28.084	104.833
+paragraph	vello_hybrid	normal	16.7ms	start_cpu_number	4.000	2.000	4.000
+paragraph	vello_hybrid	normal	16.7ms	record_wall	5222.708	4141.167	6466.875
+paragraph	vello_hybrid	normal	16.7ms	record_cpu	5223.250	4141.500	6467.250
+paragraph	vello_hybrid	normal	16.7ms	record_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	record_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	record_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	encode_wall	437.167	294.458	628.667
+paragraph	vello_hybrid	normal	16.7ms	encode_cpu	437.875	295.042	629.750
+paragraph	vello_hybrid	normal	16.7ms	encode_minflt	45.000	45.000	45.000
+paragraph	vello_hybrid	normal	16.7ms	encode_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	encode_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	submit_wall	23.416	15.667	61.708
+paragraph	vello_hybrid	normal	16.7ms	submit_cpu	23.750	16.000	62.083
+paragraph	vello_hybrid	normal	16.7ms	submit_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	submit_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	submit_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	wait_wall	1534.292	1529.542	1559.250
+paragraph	vello_hybrid	normal	16.7ms	wait_cpu	31.208	25.875	55.916
+paragraph	vello_hybrid	normal	16.7ms	wait_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	wait_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	normal	16.7ms	wait_ivcsw	8.000	7.000	8.000
+paragraph	vello_hybrid	normal	16.7ms	end_loop_cpu	30.667	24.834	39.875
+paragraph	vello_hybrid	normal	16.7ms	end_cpu_number	4.000	2.000	4.000
+paragraph	vello_hybrid	spin	b2b	start_loop_cpu	18.792	18.750	20.125
+paragraph	vello_hybrid	spin	b2b	start_cpu_number	4.000	2.000	4.000
+paragraph	vello_hybrid	spin	b2b	record_wall	2840.875	2827.542	2984.625
+paragraph	vello_hybrid	spin	b2b	record_cpu	2841.083	2827.750	2978.167
+paragraph	vello_hybrid	spin	b2b	record_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	record_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	record_ivcsw	0.000	0.000	1.000
+paragraph	vello_hybrid	spin	b2b	encode_wall	216.167	202.792	501.167
+paragraph	vello_hybrid	spin	b2b	encode_cpu	216.500	203.125	501.541
+paragraph	vello_hybrid	spin	b2b	encode_minflt	45.000	45.000	45.000
+paragraph	vello_hybrid	spin	b2b	encode_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	encode_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	submit_wall	10.625	9.834	25.167
+paragraph	vello_hybrid	spin	b2b	submit_cpu	10.834	10.042	25.417
+paragraph	vello_hybrid	spin	b2b	submit_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	submit_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	submit_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	wait_wall	1523.917	1517.250	1531.292
+paragraph	vello_hybrid	spin	b2b	wait_cpu	20.666	16.125	27.167
+paragraph	vello_hybrid	spin	b2b	wait_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	wait_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	b2b	wait_ivcsw	7.000	6.000	7.000
+paragraph	vello_hybrid	spin	b2b	end_loop_cpu	19.333	18.708	19.708
+paragraph	vello_hybrid	spin	b2b	end_cpu_number	4.000	2.000	4.000
+paragraph	vello_hybrid	spin	16.7ms	start_loop_cpu	31.334	28.000	35.542
+paragraph	vello_hybrid	spin	16.7ms	start_cpu_number	2.000	2.000	6.000
+paragraph	vello_hybrid	spin	16.7ms	record_wall	4622.042	3829.125	5300.875
+paragraph	vello_hybrid	spin	16.7ms	record_cpu	4622.375	3829.500	5304.083
+paragraph	vello_hybrid	spin	16.7ms	record_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	record_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	record_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	encode_wall	394.500	317.334	518.500
+paragraph	vello_hybrid	spin	16.7ms	encode_cpu	395.166	318.000	519.208
+paragraph	vello_hybrid	spin	16.7ms	encode_minflt	45.000	45.000	45.000
+paragraph	vello_hybrid	spin	16.7ms	encode_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	encode_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	submit_wall	20.167	15.666	40.208
+paragraph	vello_hybrid	spin	16.7ms	submit_cpu	20.459	15.916	40.542
+paragraph	vello_hybrid	spin	16.7ms	submit_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	submit_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	submit_ivcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	wait_wall	1533.792	1525.000	1586.500
+paragraph	vello_hybrid	spin	16.7ms	wait_cpu	30.125	23.125	74.167
+paragraph	vello_hybrid	spin	16.7ms	wait_minflt	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	wait_vcsw	0.000	0.000	0.000
+paragraph	vello_hybrid	spin	16.7ms	wait_ivcsw	8.000	8.000	8.000
+paragraph	vello_hybrid	spin	16.7ms	end_loop_cpu	30.625	27.417	34.667
+paragraph	vello_hybrid	spin	16.7ms	end_cpu_number	2.000	2.000	5.000
