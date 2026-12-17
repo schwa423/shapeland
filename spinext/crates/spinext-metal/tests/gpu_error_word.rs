@@ -77,6 +77,19 @@ fn a_stale_token_does_not_read_a_reused_slots_error_word() {
     run_in_child("error_word/stale_token", TIMEOUT);
 }
 
+/// A skip statistic waits for every render: after an in-place render
+/// that sets the error word, its token not waited for, `keys_skipped`
+/// panics with the error word's message, since its wait reclaims every
+/// frame slot and reclaiming the in-place render's slot reports its
+/// unread error word.
+///
+/// Mutation checked: with `self.wait_all_into(&mut FrameLog::default());`
+/// deleted from `skip_stat()`, this case fails (`keys_skipped` returns).
+#[test]
+fn a_skip_stat_reports_an_unread_error_word() {
+    run_in_child("error_word/skip_stat", TIMEOUT);
+}
+
 /// A render that sets the error word panics with its message.
 ///
 /// Mutation checked: with the error word's assertion deleted from
@@ -115,6 +128,7 @@ mod cases {
             "error_word/reclaim" => reclaim(),
             "error_word/render" => render(),
             "error_word/stale_token" => stale_token(),
+            "error_word/skip_stat" => skip_stat(),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -225,5 +239,18 @@ mod cases {
         assert_error_word_panic("B's wait", || b.wait());
         r.force_error_word(false);
         a.wait();
+    }
+
+    fn skip_stat() {
+        let (mut r, frame) = setup();
+        r.force_error_word(true);
+        let token = r
+            .render_in_place(&frame, TILE, &frame.damage)
+            .expect("render_in_place");
+        r.force_error_word(false);
+        assert_error_word_panic("keys_skipped", || {
+            r.keys_skipped();
+        });
+        drop(token);
     }
 }

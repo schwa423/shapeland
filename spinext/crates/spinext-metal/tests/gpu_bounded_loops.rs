@@ -52,9 +52,10 @@ fn child() {
 /// keys and run 1 is empty, (0, 0) and not kept.
 ///
 /// Clamp checked by reading: run 0's end is `run_start[1]` clamped to
-/// the key count, 64, and run 1's start is clamped to its end, 64.
-/// Without the clamps run 0 would loop from 0 to 0xFFFF_FFF0, reading
-/// `keys` past its 64 keys.
+/// the key count, 64. Run 1 is empty by its loop's condition, its start
+/// past its end, so the case decides only run 0's end clamp. Without
+/// that clamp run 0 would loop from 0 to 0xFFFF_FFF0, reading `keys`
+/// past its 64 keys.
 #[test]
 fn run_sums_clamp_a_run_start_past_the_keys() {
     run_in_child("bounded_loops/run_sums_run_start", TIMEOUT);
@@ -139,6 +140,56 @@ fn scan_clamps_its_length() {
     run_in_child("bounded_loops/scan", TIMEOUT);
 }
 
+/// The scan of 2000 values, each 1, at bound 2000 (`cap` 2000, two
+/// blocks, the second partial), with its length word `u32::MAX`: the
+/// positions are 0 to 1999 and the total written is 2000.
+///
+/// Clamp checked by reading: `raster_scan_reduce()` and
+/// `raster_scan_blocks()` clamp the length to `cap`, 2000, so the second
+/// block reads and writes only its first 976 values. Without the reduce's
+/// or the blocks kernel's clamp the second block would read `values` 2000
+/// to 2047, past its 2000 words, and the blocks kernel would write
+/// `positions` there.
+#[test]
+fn scan_clamps_its_length_in_a_partial_block() {
+    run_in_child("bounded_loops/scan_partial", TIMEOUT);
+}
+
+/// `raster_run_sums()` with the 64 keys of one pixel, each its own run
+/// (`run_start` 0 to 63), `rc[RC_KEYS]` 64 and `rc[RC_RUNS]` `u32::MAX`:
+/// run `i` sums key `i`'s cover and area, and is kept exactly when that
+/// sum is not (0, 0).
+///
+/// Clamp checked by reading: the run count is `rc[RC_RUNS]` clamped to
+/// `keys_cap`, 64, so threads from 64 return. Without the clamp threads
+/// 64 to 255 of the dispatch would read `run_start` and write `run_sums`
+/// and `keep` past their 64 words.
+///
+/// Mutation checked: `uint runs = min(rc[RC_RUNS], p.keys_cap - 1u);` in
+/// `raster_run_sums()` makes this case fail: run 62, then the last,
+/// sums keys 62 and 63, and run 63 is not summed or kept.
+#[test]
+fn run_sums_clamp_the_run_count() {
+    run_in_child("bounded_loops/run_sums_run_count", TIMEOUT);
+}
+
+/// `raster_rows()` with `entry_rows` `[0, 9, 3]`, three entries of covers
+/// 1, 2 and -1, `rc[RC_ENTRIES]` 3 and a row table of 4 row starts: the
+/// row starts are `[0, 1, 1, 1]`, and each entry's prefix is its own
+/// cover, each alone on its row.
+///
+/// Clamp checked by reading: the third entry's first row start, `first`,
+/// is 10, past `rows_cap`, 4; its count of row starts is clamped to
+/// `rows_cap - min(first, rows_cap)`, 0. Without the inner `min` that
+/// count would be the lesser of `row - above` = 3 − 9 and
+/// `rows_cap - first` = 4 − 10, each 2^32 − 6 as a `uint`, and the loop
+/// would run about 2^32 steps (the write guard keeping each store inside
+/// the table, but not the loop's length).
+#[test]
+fn rows_clamp_a_first_row_start_past_the_table() {
+    run_in_child("bounded_loops/rows_first_past", TIMEOUT);
+}
+
 #[cfg(target_os = "macos")]
 mod cases {
     use spinext_core::layout::{
@@ -179,6 +230,9 @@ mod cases {
             "bounded_loops/rows_prefix" => rows_prefix(&mut go),
             "bounded_loops/batch_prefix" => batch_prefix(&mut go),
             "bounded_loops/scan" => scan(&mut go),
+            "bounded_loops/scan_partial" => scan_partial(&mut go),
+            "bounded_loops/run_sums_run_count" => run_sums_run_count(&mut go),
+            "bounded_loops/rows_first_past" => rows_first_past(&mut go),
             _ => panic!("unknown GPU case {case}"),
         }
         println!("{PASSED}: {case}");
@@ -302,7 +356,13 @@ mod cases {
         }
         assert_ne!(prefix, 0, "the row does not sum to zero");
         assert_eq!(out.rc[RC_OPEN as usize], 1, "the raster is open");
-        assert_eq!(out.words, vec![0, 0, 0, 0], "one row start, 0");
+        // The hook's row table starts zeroed, so this checks only that no
+        // row start but the first was written.
+        assert_eq!(
+            out.words,
+            vec![0, 0, 0, 0],
+            "no row start but the first written"
+        );
     }
 
     fn batch_prefix(go: &mut Go<'_>) {
@@ -345,6 +405,66 @@ mod cases {
             let want: Vec<u32> = (0..VALUES as u32).collect();
             assert_eq!(out.words, want, "positions with length {len:#x}");
             assert_eq!(out.rc[RC_RUNS as usize], 2048, "total with length {len:#x}");
+        }
+    }
+
+    fn scan_partial(go: &mut Go<'_>) {
+        const VALUES: usize = 2000;
+        let kernel = LoopKernel::Scan {
+            values: vec![1; VALUES],
+            len_word: RC_KEYS,
+            total_word: RC_RUNS,
+        };
+        let out = go(&kernel, VALUES, counts(&[(RC_KEYS, u32::MAX)]));
+        let want: Vec<u32> = (0..VALUES as u32).collect();
+        assert_eq!(out.words, want, "positions 0 to 1999");
+        assert_eq!(out.rc[RC_RUNS as usize], 2000, "the total");
+    }
+
+    fn run_sums_run_count(go: &mut Go<'_>) {
+        let (keys, _) = pieces();
+        let field = |key: u64, name, bias: i32| PIECE_KEY.field(name).get(key) as i32 - bias;
+        let want: Vec<[i32; 2]> = keys
+            .iter()
+            .map(|&key| {
+                [
+                    field(key, "cover", PIECE_COVER_BIAS as i32),
+                    field(key, "area", PIECE_AREA_BIAS as i32),
+                ]
+            })
+            .collect();
+        let kernel = LoopKernel::RunSums {
+            keys,
+            run_start: (0..BOUND as u32).collect(),
+            values: None,
+        };
+        let out = go(
+            &kernel,
+            BOUND,
+            counts(&[(RC_KEYS, BOUND as u32), (RC_RUNS, u32::MAX)]),
+        );
+        for (i, &sum) in want.iter().enumerate() {
+            assert_eq!(run_sum(&out, i), sum, "run {i} sums key {i}");
+            let kept = u32::from(sum != [0, 0]);
+            assert_eq!(out.keep[i], kept, "run {i} kept exactly when not (0, 0)");
+        }
+    }
+
+    fn rows_first_past(go: &mut Go<'_>) {
+        let entry = |cover| Entry {
+            cover,
+            ..Entry::default()
+        };
+        let covers = [1, 2, -1];
+        let kernel = LoopKernel::Rows {
+            entry_rows: vec![0, 9, 3],
+            entries: covers.iter().map(|&c| entry(c)).collect(),
+            rows_cap: 4,
+        };
+        let out = go(&kernel, BOUND, counts(&[(RC_ENTRIES, 3)]));
+        assert_eq!(out.words, vec![0, 1, 1, 1], "the row starts below 4");
+        for (i, &cover) in covers.iter().enumerate() {
+            assert_eq!(out.entries[i].prefix, cover, "entry {i} alone on its row");
         }
     }
 }

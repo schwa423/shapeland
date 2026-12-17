@@ -694,9 +694,10 @@ struct PassPlan {
     candidates: u64,
 }
 
-/// The renders issued into one target buffer and not seen finished when
+/// The renders issued into one target buffer and not seen completed when
 /// the last was issued, oldest first: what a read of the buffer waits
-/// for.
+/// for. A render that ended in error is finished but not completed, so it
+/// stays.
 type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
 
 /// A render committed by [`MetalRenderer::render_in_place()`]: its pixels
@@ -1740,9 +1741,10 @@ impl MetalRenderer {
         let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
         {
             let mut writers = writers.lock().expect("the writers' lock");
-            // A buffer that ended in error is kept, so the next read of the
-            // target buffer waits for it and reports the error. No test
-            // reaches this, since no hook can end a command buffer in error.
+            // A buffer that ended in error stays in the list, so every later
+            // read of the target buffer, until a size change remakes it,
+            // waits for it and reports the error. No test reaches this,
+            // since no hook can end a command buffer in error.
             writers.retain(|c| c.status() != MTLCommandBufferStatus::Completed);
             writers.push(issued.command_buffer.clone());
         }
@@ -2537,7 +2539,12 @@ pub mod testing {
         ///
         /// # Panics
         ///
-        /// If an input vector exceeds its buffer.
+        /// If an input vector exceeds its buffer; if the scan's `len_word`
+        /// or `total_word` is not below `RC_WORDS`, or they are equal; if
+        /// an `entry_fill` value is not 0, the batch's one fill. The kernels
+        /// do not clamp these words, which index the counts buffer and the
+        /// fill's scratch words, so the hook checks them before it makes
+        /// any buffer.
         pub fn run_loop_kernel(
             &mut self,
             kernel: &LoopKernel,
@@ -3171,6 +3178,33 @@ mod tests {
         assert!(message.contains("boom"), "{message}");
     }
 
+    /// Of two failing waits, the first's error is the panic's, and no
+    /// buffer after it is waited for.
+    ///
+    /// Mutation checked: `wait_each()` keeping the last error and
+    /// panicking after the loop fails this test.
+    #[test]
+    fn wait_each_stops_at_the_first_of_two_errors() {
+        let waited = std::cell::RefCell::new(Vec::new());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wait_each(&[1, 2, 3], |&n| {
+                waited.borrow_mut().push(n);
+                match n {
+                    2 => Err("boom".to_string()),
+                    3 => Err("bang".to_string()),
+                    _ => Ok(()),
+                }
+            });
+        }));
+        let payload = result.expect_err("a failed wait panics");
+        let message = payload
+            .downcast_ref::<String>()
+            .expect("a formatted panic message");
+        assert!(message.contains("boom"), "{message}");
+        assert!(!message.contains("bang"), "{message}");
+        assert_eq!(*waited.borrow(), [1, 2], "the waits");
+    }
+
     /// A queued fill with only the fields [`plan_flush`] reads: one
     /// segment and one cell run.
     fn fill(pieces: u64, rows: u32, columns: u32) -> QueuedFill {
@@ -3286,5 +3320,41 @@ mod tests {
         let plan = plan_flush(&queue, 100, MAX_BITS);
         assert_eq!(shape(&plan), (vec![vec![0, 2]], vec![1]));
         assert_eq!(plan.chunked, [(1, raster::chunked_entry_bound(200))]);
+    }
+
+    /// A fill of exactly the capacity is chained, alone, not chunked.
+    ///
+    /// Mutation checked: `plan_flush()` with `q.pieces >= capacity` for
+    /// `q.pieces > capacity` fails this test.
+    #[test]
+    fn plan_flush_chains_a_fill_of_the_capacity() {
+        let queue = [fill(100, 1, 1), fill(1, 1, 1)];
+        let plan = plan_flush(&queue, 100, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0], vec![1]], vec![]));
+    }
+
+    /// A chain's pieces are the sum of its fills': two fills of 40 join
+    /// at capacity 100, and a third cuts.
+    ///
+    /// Mutation checked: `ChainLayout::add()` with `self.pieces =
+    /// q.pieces;` fails this test.
+    #[test]
+    fn plan_flush_sums_a_chains_pieces() {
+        let queue = [fill(40, 1, 1), fill(40, 1, 1), fill(40, 1, 1)];
+        let plan = plan_flush(&queue, 100, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0, 1], vec![2]], vec![]));
+    }
+
+    /// A chain's rows and columns are its fills' greatest: after a fill of
+    /// 128 rows and 256 columns and a small one (1 + 7 + 8 bits), a third
+    /// fill needs 2 + 7 + 8, past [`MAX_BITS`], and cuts.
+    ///
+    /// Mutation checked: `ChainLayout::add()` with `self.rows = q.rows;`
+    /// fails this test, and so does `self.columns = q.columns;`.
+    #[test]
+    fn plan_flush_keeps_a_chains_greatest_rows_and_columns() {
+        let queue = [fill(1, 128, 256), fill(1, 1, 1), fill(1, 1, 1)];
+        let plan = plan_flush(&queue, 1000, MAX_BITS);
+        assert_eq!(shape(&plan), (vec![vec![0, 1], vec![2]], vec![]));
     }
 }

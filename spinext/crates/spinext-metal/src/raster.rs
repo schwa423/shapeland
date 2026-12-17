@@ -37,7 +37,8 @@
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
-    BatchItem, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, PoolState, RasterHeader, Segment,
+    BatchItem, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, PoolState, RasterHeader,
+    Segment,
 };
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
@@ -1182,7 +1183,8 @@ pub enum LoopKernel {
     /// `batch_prefix()` of a batch of one fill, the pool's state's
     /// `entry_end` 0.
     BatchPrefix {
-        /// Each entry's fill.
+        /// Each entry's fill: 0, the batch's one fill. The kernel indexes
+        /// the fill's scratch words with it, unclamped.
         entry_fill: Vec<u32>,
         /// Each entry's row.
         entry_row: Vec<u32>,
@@ -1194,9 +1196,12 @@ pub enum LoopKernel {
     Scan {
         /// The values scanned.
         values: Vec<u32>,
-        /// The counts word holding the length.
+        /// The counts word holding the length: below [`RC_WORDS`]. The
+        /// kernels index the counts buffer with it, unclamped.
         len_word: u32,
-        /// The counts word the total goes to.
+        /// The counts word the total goes to: below [`RC_WORDS`] and not
+        /// `len_word`. The kernels index the counts buffer with it,
+        /// unclamped.
         total_word: u32,
     },
 }
@@ -1232,16 +1237,59 @@ fn seeded<T: Plain>(device: &Device, len: usize, values: &[T]) -> Retained<Buffe
     buffer
 }
 
+/// Panics unless `kernel`'s index inputs, which no kernel clamps, are in
+/// range: the scan's `len_word` and `total_word` index the counts buffer
+/// and must be distinct words of it, and every `entry_fill` value indexes
+/// the scratch words of the batch's one fill, so must be 0.
+fn check_loop_input(kernel: &LoopKernel) {
+    match kernel {
+        LoopKernel::Scan {
+            len_word,
+            total_word,
+            ..
+        } => {
+            assert!(
+                (*len_word as usize) < RC_WORDS,
+                "the scan's len_word {len_word} is not a counts word"
+            );
+            assert!(
+                (*total_word as usize) < RC_WORDS,
+                "the scan's total_word {total_word} is not a counts word"
+            );
+            assert!(
+                len_word != total_word,
+                "the scan's len_word and total_word are both {len_word}"
+            );
+        }
+        LoopKernel::BatchPrefix { entry_fill, .. } => {
+            assert!(
+                entry_fill.iter().all(|&f| f == 0),
+                "an entry_fill value is not 0, the batch's one fill"
+            );
+        }
+        LoopKernel::RunSums { .. } | LoopKernel::Rows { .. } => {}
+    }
+}
+
 /// Runs `kernel` alone at key bound `bound` with the counts buffer `rc`:
 /// its buffers sized as the reduce or the chain sizes them for `bound`
-/// (shared, so that the CPU writes the inputs), its parameters holding
-/// the CPU's bounds for `bound`, dispatched as they dispatch it; waits.
+/// (shared, so that the CPU writes the inputs), its parameters built by
+/// the production builders for `bound`, dispatched as they dispatch it;
+/// waits.
+///
+/// # Panics
+///
+/// If an input vector exceeds its buffer; if the scan's `len_word` or
+/// `total_word` is not below [`RC_WORDS`], or they are equal; if an
+/// `entry_fill` value is not 0. The kernels do not clamp these words, so
+/// they are checked before any buffer is made.
 pub(crate) fn run_loop_kernel(
     k: &Kernels,
     kernel: &LoopKernel,
     bound: usize,
     rc: [u32; RC_WORDS],
 ) -> LoopOutput {
+    check_loop_input(kernel);
     let device = &*k.device;
     let p = &k.raster;
     let size = bound.max(1);
@@ -1326,15 +1374,8 @@ pub(crate) fn run_loop_kernel(
             let entries = seeded(device, size, entries);
             let scratch_len = grown(4 * FILL_WORDS);
             let scratch = seeded::<u32>(device, scratch_len, &[]);
-            let params = upload(
-                device,
-                &[BatchParams {
-                    fills: 1,
-                    lo: 64,
-                    pieces_cap: size as u32,
-                    ..BatchParams::default()
-                }],
-            );
+            let key = BatchPieceKey::new(0, 0, 0);
+            let params = upload(device, &[crate::batch::batch_params(1, 0, key, bound)]);
             one(
                 &p.batch_prefix,
                 &[
@@ -1356,25 +1397,19 @@ pub(crate) fn run_loop_kernel(
             len_word,
             total_word,
         } => {
-            // `Encoder::scan`'s buffers and dispatches for `bound`.
-            let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
             let values = seeded(device, size, values);
             let positions = seeded::<u32>(device, size, &[]);
-            let sums = seeded::<u32>(device, blocks, &[]);
-            let sp = upload(
-                device,
-                &[ScanParams {
-                    len_word: *len_word,
-                    total_word: *total_word,
-                    cap: bound as u32,
-                }],
-            );
-            one(&p.scan_reduce, &[&values, &sp, &rc_buffer, &sums], blocks);
-            one(&p.scan_sums, &[&sums, &sp, &rc_buffer], 1);
-            one(
-                &p.scan_blocks,
-                &[&values, &sp, &rc_buffer, &sums, &positions],
-                blocks,
+            Encoder {
+                k,
+                command_buffer: &command_buffer,
+            }
+            .scan(
+                &values,
+                &positions,
+                &rc_buffer,
+                *len_word,
+                *total_word,
+                bound,
             );
             (positions, size)
         }
@@ -1560,6 +1595,141 @@ mod tests {
             open_seen[0] > 500 && open_seen[1] > 500,
             "closed / open bounds: {open_seen:?}"
         );
+    }
+
+    /// `batch_params()` writes `pieces_cap` as the pieces bound, at least
+    /// 1: the length of every batch buffer a chain sizes by it.
+    ///
+    /// Mutation checked: `pieces_cap: 1` in `batch_params()` makes this
+    /// test fail.
+    #[test]
+    fn batch_params_caps_the_pieces_at_the_bound() {
+        let key = BatchPieceKey::new(0, 0, 0);
+        for (bound, cap) in [(0, 1), (1, 1), (1000, 1000)] {
+            let p = crate::batch::batch_params(1, 0, key, bound);
+            assert_eq!(p.pieces_cap, cap, "pieces_cap at bound {bound}");
+        }
+    }
+
+    /// `raster_params()` writes `keys_cap` and `values_cap` as given, at
+    /// least 1, and `rows_cap` as given.
+    ///
+    /// Mutation checked: `keys_cap: keys_cap as u32` in `raster_params()`
+    /// makes this test fail.
+    #[test]
+    fn raster_params_write_the_caps() {
+        for (rows, keys, values, want) in [
+            (0, 0, 0, [0, 1, 1]),
+            (1, 1, 1, [1, 1, 1]),
+            (7, 64, 1000, [7, 64, 1000]),
+        ] {
+            let [p] = raster_params(0, true, false, rows, keys, values);
+            assert_eq!(
+                [p.rows_cap, p.keys_cap, p.values_cap],
+                want,
+                "rows_cap, keys_cap and values_cap given {rows}, {keys} and {values}"
+            );
+        }
+    }
+
+    /// The scan of 2048 values with the given length and total words.
+    fn scan_words(len_word: u32, total_word: u32) -> LoopKernel {
+        LoopKernel::Scan {
+            values: vec![1; 2048],
+            len_word,
+            total_word,
+        }
+    }
+
+    /// A batch prefix of 64 entries on one row, of the fills given.
+    fn prefix_fills(entry_fill: Vec<u32>) -> LoopKernel {
+        LoopKernel::BatchPrefix {
+            entry_row: vec![0; entry_fill.len()],
+            entries: vec![Entry::default(); entry_fill.len()],
+            entry_fill,
+        }
+    }
+
+    /// `run_loop_kernel()` refuses a scan length word past the counts
+    /// buffer.
+    ///
+    /// Mutation checked: deleting the `len_word < RC_WORDS` assertion in
+    /// `check_loop_input()` makes this test fail.
+    #[test]
+    #[should_panic(expected = "the scan's len_word 8 is not a counts word")]
+    fn loop_input_refuses_a_len_word_past_the_counts() {
+        check_loop_input(&scan_words(8, RC_RUNS));
+    }
+
+    /// `run_loop_kernel()` refuses a scan total word past the counts
+    /// buffer.
+    ///
+    /// Mutation checked: deleting the `total_word < RC_WORDS` assertion in
+    /// `check_loop_input()` makes this test fail.
+    #[test]
+    #[should_panic(expected = "the scan's total_word 8 is not a counts word")]
+    fn loop_input_refuses_a_total_word_past_the_counts() {
+        check_loop_input(&scan_words(RC_KEYS, 8));
+    }
+
+    /// `run_loop_kernel()` refuses a scan whose total would overwrite its
+    /// length.
+    ///
+    /// Mutation checked: deleting the `len_word != total_word` assertion
+    /// in `check_loop_input()` makes this test fail.
+    #[test]
+    #[should_panic(expected = "the scan's len_word and total_word are both 0")]
+    fn loop_input_refuses_one_word_for_length_and_total() {
+        check_loop_input(&scan_words(RC_KEYS, RC_KEYS));
+    }
+
+    /// `run_loop_kernel()` refuses a batch entry of a fill other than the
+    /// batch's one fill.
+    ///
+    /// Mutation checked: deleting the `entry_fill` assertion in
+    /// `check_loop_input()` makes this test fail.
+    #[test]
+    #[should_panic(expected = "an entry_fill value is not 0, the batch's one fill")]
+    fn loop_input_refuses_a_second_fill() {
+        let mut fills = vec![0; 64];
+        fills[63] = 1;
+        check_loop_input(&prefix_fills(fills));
+    }
+
+    /// The index inputs of the `gpu_bounded_loops` cases pass
+    /// `check_loop_input()`: the scan's length word `RC_KEYS` and total
+    /// word `RC_RUNS`, a batch of one fill, and the run sums and rows
+    /// kernels, which take no such input.
+    ///
+    /// Mutation checked: `.all(|&f| f != 0)` in place of
+    /// `.all(|&f| f == 0)` in `check_loop_input()` makes this test fail.
+    #[test]
+    fn loop_input_passes_the_bounded_loop_cases() {
+        let run_sums = |run_start: Vec<u32>, values: Option<Vec<[i32; 2]>>| LoopKernel::RunSums {
+            keys: vec![0; 64],
+            run_start,
+            values,
+        };
+        let rows = |entry_rows: Vec<i32>, rows_cap| LoopKernel::Rows {
+            entries: vec![Entry::default(); entry_rows.len()],
+            entry_rows,
+            rows_cap,
+        };
+        let cases = [
+            run_sums(vec![0, 0xFFFF_FFF0], None),
+            run_sums(vec![0], None),
+            run_sums(vec![0], Some(vec![[0, 0]; 64])),
+            rows(vec![7, 3], 4),
+            rows(vec![5; 64], 4),
+            prefix_fills(vec![0; 64]),
+            scan_words(RC_KEYS, RC_RUNS),
+            scan_words(RC_KEYS, RC_RUNS),
+            run_sums((0..64).collect(), None),
+            rows(vec![0, 9, 3], 4),
+        ];
+        for kernel in &cases {
+            check_loop_input(kernel);
+        }
     }
 }
 

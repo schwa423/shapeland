@@ -1448,11 +1448,14 @@ mod tests {
 
     /// A `BatchPieceKey` literal with one width at 33 and the others 0
     /// (the sum within `BATCH_PIECE_MAX_BITS`) panics in `lo`, for each
-    /// of the three widths; literals with a width at 32 and the sum at
-    /// `BATCH_PIECE_MAX_BITS` do not.
+    /// of the three widths, and so does one with each width within 32
+    /// and the sum one past `BATCH_PIECE_MAX_BITS`; literals with a width
+    /// at 32 and the sum at `BATCH_PIECE_MAX_BITS` do not.
     ///
     /// Mutation checked: deleting the fill, the row or the column clause
-    /// of `BatchPieceKey::in_bounds()` (one at a time) fails this test.
+    /// of `BatchPieceKey::in_bounds()` (one at a time) fails this test,
+    /// and so does `self.sorted_bits() <= BATCH_PIECE_MAX_BITS + 1` in
+    /// it.
     #[test]
     fn a_batch_piece_key_literal_past_each_width_panics_in_lo() {
         let none = BatchPieceKey {
@@ -1472,6 +1475,11 @@ mod tests {
             BatchPieceKey {
                 column_bits: 33,
                 ..none
+            },
+            BatchPieceKey {
+                fill_bits: 32,
+                row_bits: BATCH_PIECE_MAX_BITS - 31,
+                column_bits: 0,
             },
         ];
         for key in past {
