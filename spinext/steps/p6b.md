@@ -36,3 +36,31 @@ under the lock `SPINEXT_REQUIRE_METAL=1 cargo test --offline -p spinext-metal --
 
 Reply in at most 120 words: the cases, the counts before and after,
 and what each mutation failed.
+
+## Second gap (step p7): reads after a frame that carried a batch
+
+`render` and `render_in_place` now encode a queued rasterize batch
+into the frame's own command buffer, and `src/renderer.rs` pushes
+that buffer to `flush_cbs` ("A raster read or release waits for the
+flush in it") so that `raster_value`, `release` and the next flush
+wait for it. With that push removed
+(`self.flush_cbs.push(issued.command_buffer.clone());` after
+`self.issue(...)`, replaced by a no-op), every test in
+`gpu_frame_cost`, `gpu_batch`, `gpu_solid` and `gpu_packed` still
+passes. Add cases to `tests/gpu_batch.rs` (additions only), on the
+Glyph multi-app scene at 1280 × 800 and on a generated sequence:
+`rasterize_all`, then `render_in_place` with its token NOT waited
+for, then at once (a) `raster_value` of each new fill equals
+`cpu`'s; (b) `release` of some of the new fills, `rasterize_all` of
+more, another `render_in_place`, then its wait: pixels equal
+`cpu`'s and every live raster's value equals `cpu`'s; (c) the
+`flush` hook straight after such a frame, then the pool read back
+equals the model's. Show that the mutation above fails at least one
+of them, repeatedly (run it 5 times: the fault is a race); if it
+never fails, find out why (something else may already wait) and
+report that instead of forcing a failure. This part also may change
+only test files; the mutation is restored with `cmp` and `touch`
+under the GPU lock.
+
+Reply (in place of the limit above) in at most 200 words covering
+both gaps.
