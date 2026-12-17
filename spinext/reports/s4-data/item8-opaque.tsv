@@ -1,0 +1,99 @@
+# item 8: keys of D_T beneath an opaque root key (model testing::keys_beneath_opaque), as a share of keys; nothing is skipped on that account
+# spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9
+# commit: a290a11fe0cc970a264843aaf3a54fa210896e8e
+# date: 2026-12-17T07:47:38Z
+# machine: Apple M1 Max, 64 GiB, GPU Apple M1 Max, macOS 26.6.2 (25G83)
+# command: metal-timing reports/s4-data
+# runs: median, minimum and maximum of 31 timed runs after 3 untimed, kinds interleaved run by run
+# each configuration in a child process, MTL_* variables removed (validation off), 90 s pause before the first and 2 s before each
+# configurations: 84 of 84
+# load average at start (1, 5, 15 min): { 1.37 1.77 1.96 }
+# load average at end (1, 5, 15 min): { 1.18 1.39 1.71 }
+# duration: 248 s after the first pause
+# recordings: text from Noto Sans
+# column config: the configuration's name
+# column scene: multi-app scene or recording step
+# column tile: tile size T
+# column damage: damage label
+# column keys: keys the model placed
+# column beneath_opaque: keys before the last opaque root key of their tile
+# column share: beneath_opaque over keys
+config	scene	tile	damage	keys	beneath_opaque	share
+render/multiapp-glyph/whole/T8	multiapp-glyph	8	whole	53691	27686	0.51565
+render/multiapp-glyph/whole/T16	multiapp-glyph	16	whole	16971	7577	0.44647
+render/multiapp-glyph/window/T8	multiapp-glyph	8	window	17596	10849	0.61656
+render/multiapp-glyph/window/T16	multiapp-glyph	16	window	5986	3394	0.56699
+render/multiapp-line/whole/T8	multiapp-line	8	whole	51848	27185	0.52432
+render/multiapp-line/whole/T16	multiapp-line	16	whole	14794	6988	0.47235
+render/multiapp-line/window/T8	multiapp-line	8	window	16967	10593	0.62433
+render/multiapp-line/window/T16	multiapp-line	16	window	5217	3065	0.58750
+render/multiapp-paragraph/whole/T8	multiapp-paragraph	8	whole	51848	27185	0.52432
+render/multiapp-paragraph/whole/T16	multiapp-paragraph	16	whole	14621	6933	0.47418
+render/multiapp-paragraph/window/T8	multiapp-paragraph	8	window	16967	10593	0.62433
+render/multiapp-paragraph/window/T16	multiapp-paragraph	16	window	5183	3031	0.58480
+render/multiapp-glyph-rounded/whole/T8	multiapp-glyph-rounded	8	whole	69529	43095	0.61981
+render/multiapp-glyph-rounded/whole/T16	multiapp-glyph-rounded	16	whole	21039	11365	0.54019
+render/multiapp-glyph-rounded/window/T8	multiapp-glyph-rounded	8	window	23885	17103	0.71606
+render/multiapp-glyph-rounded/window/T16	multiapp-glyph-rounded	16	window	7647	5037	0.65869
+render/multiapp-line-rounded/whole/T8	multiapp-line-rounded	8	whole	67686	42594	0.62929
+render/multiapp-line-rounded/whole/T16	multiapp-line-rounded	16	whole	18862	10778	0.57141
+render/multiapp-line-rounded/window/T8	multiapp-line-rounded	8	window	23256	16847	0.72442
+render/multiapp-line-rounded/window/T16	multiapp-line-rounded	16	window	6878	4708	0.68450
+render/multiapp-paragraph-rounded/whole/T8	multiapp-paragraph-rounded	8	whole	67686	42594	0.62929
+render/multiapp-paragraph-rounded/whole/T16	multiapp-paragraph-rounded	16	whole	18689	10723	0.57376
+render/multiapp-paragraph-rounded/window/T8	multiapp-paragraph-rounded	8	window	23256	16847	0.72442
+render/multiapp-paragraph-rounded/window/T16	multiapp-paragraph-rounded	16	window	6844	4674	0.68293
+render/typing-glyph-step1/step/T8	typing-glyph-step1	8	step	74	50	0.67568
+render/typing-glyph-step1/step/T16	typing-glyph-step1	16	step	60	36	0.60000
+render/typing-glyph-step15/step/T8	typing-glyph-step15	8	step	74	54	0.72973
+render/typing-glyph-step15/step/T16	typing-glyph-step15	16	step	49	28	0.57143
+render/typing-glyph-step29/step/T8	typing-glyph-step29	8	step	29	10	0.34483
+render/typing-glyph-step29/step/T16	typing-glyph-step29	16	step	20	5	0.25000
+render/typing-line-step1/step/T8	typing-line-step1	8	step	716	450	0.62849
+render/typing-line-step1/step/T16	typing-line-step1	16	step	269	166	0.61710
+render/typing-line-step15/step/T8	typing-line-step15	8	step	938	619	0.65991
+render/typing-line-step15/step/T16	typing-line-step15	16	step	346	222	0.64162
+render/typing-line-step29/step/T8	typing-line-step29	8	step	54	19	0.35185
+render/typing-line-step29/step/T16	typing-line-step29	16	step	22	7	0.31818
+render/typing-paragraph-step1/step/T8	typing-paragraph-step1	8	step	1938	1196	0.61713
+render/typing-paragraph-step1/step/T16	typing-paragraph-step1	16	step	704	416	0.59091
+render/typing-paragraph-step15/step/T8	typing-paragraph-step15	8	step	1941	1207	0.62184
+render/typing-paragraph-step15/step/T16	typing-paragraph-step15	16	step	701	417	0.59486
+render/typing-paragraph-step29/step/T8	typing-paragraph-step29	8	step	2587	1652	0.63858
+render/typing-paragraph-step29/step/T16	typing-paragraph-step29	16	step	907	531	0.58545
+render/scroll-glyph-step1/step/T8	scroll-glyph-step1	8	step	27456	17779	0.64755
+render/scroll-glyph-step1/step/T16	scroll-glyph-step1	16	step	9316	5096	0.54702
+render/scroll-glyph-step15/step/T8	scroll-glyph-step15	8	step	28593	18237	0.63781
+render/scroll-glyph-step15/step/T16	scroll-glyph-step15	16	step	9876	5234	0.52997
+render/scroll-glyph-step29/step/T8	scroll-glyph-step29	8	step	28477	18253	0.64097
+render/scroll-glyph-step29/step/T16	scroll-glyph-step29	16	step	9868	5264	0.53344
+render/scroll-line-step1/step/T8	scroll-line-step1	8	step	25386	17193	0.67726
+render/scroll-line-step1/step/T16	scroll-line-step1	16	step	7269	4524	0.62237
+render/scroll-line-step15/step/T8	scroll-line-step15	8	step	26338	17609	0.66858
+render/scroll-line-step15/step/T16	scroll-line-step15	16	step	7647	4622	0.60442
+render/scroll-line-step29/step/T8	scroll-line-step29	8	step	26267	17618	0.67073
+render/scroll-line-step29/step/T16	scroll-line-step29	16	step	7627	4625	0.60640
+render/scroll-paragraph-step1/step/T8	scroll-paragraph-step1	8	step	25382	17193	0.67737
+render/scroll-paragraph-step1/step/T16	scroll-paragraph-step1	16	step	7122	4479	0.62890
+render/scroll-paragraph-step15/step/T8	scroll-paragraph-step15	8	step	26332	17609	0.66873
+render/scroll-paragraph-step15/step/T16	scroll-paragraph-step15	16	step	7450	4560	0.61208
+render/scroll-paragraph-step29/step/T8	scroll-paragraph-step29	8	step	26263	17615	0.67072
+render/scroll-paragraph-step29/step/T16	scroll-paragraph-step29	16	step	7409	4551	0.61425
+render/drag-glyph-step1/step/T8	drag-glyph-step1	8	step	30497	19427	0.63701
+render/drag-glyph-step1/step/T16	drag-glyph-step1	16	step	10230	5505	0.53812
+render/drag-glyph-step15/step/T8	drag-glyph-step15	8	step	31811	20772	0.65298
+render/drag-glyph-step15/step/T16	drag-glyph-step15	16	step	10664	5924	0.55551
+render/drag-glyph-step29/step/T8	drag-glyph-step29	8	step	32522	21281	0.65436
+render/drag-glyph-step29/step/T16	drag-glyph-step29	16	step	10973	6105	0.55637
+render/drag-line-step1/step/T8	drag-line-step1	8	step	28351	18811	0.66350
+render/drag-line-step1/step/T16	drag-line-step1	16	step	8145	4899	0.60147
+render/drag-line-step15/step/T8	drag-line-step15	8	step	29606	20089	0.67854
+render/drag-line-step15/step/T16	drag-line-step15	16	step	8460	5219	0.61690
+render/drag-line-step29/step/T8	drag-line-step29	8	step	30184	20475	0.67834
+render/drag-line-step29/step/T16	drag-line-step29	16	step	8710	5321	0.61091
+render/drag-paragraph-step1/step/T8	drag-paragraph-step1	8	step	28346	18811	0.66362
+render/drag-paragraph-step1/step/T16	drag-paragraph-step1	16	step	7984	4846	0.60696
+render/drag-paragraph-step15/step/T8	drag-paragraph-step15	8	step	29604	20087	0.67852
+render/drag-paragraph-step15/step/T16	drag-paragraph-step15	16	step	8300	5166	0.62241
+render/drag-paragraph-step29/step/T8	drag-paragraph-step29	8	step	30180	20475	0.67843
+render/drag-paragraph-step29/step/T16	drag-paragraph-step29	16	step	8553	5261	0.61511

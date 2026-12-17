@@ -1,0 +1,105 @@
+# items 2 and 3, derived from item1-render.tsv: each stage's median GPU time as a share of the sampled command buffer's median (metal_sampled)
+# spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9
+# commit: a290a11fe0cc970a264843aaf3a54fa210896e8e
+# date: 2026-12-17T07:47:38Z
+# machine: Apple M1 Max, 64 GiB, GPU Apple M1 Max, macOS 26.6.2 (25G83)
+# command: metal-timing reports/s4-data
+# runs: median, minimum and maximum of 31 timed runs after 3 untimed, kinds interleaved run by run
+# each configuration in a child process, MTL_* variables removed (validation off), 90 s pause before the first and 2 s before each
+# configurations: 84 of 84
+# load average at start (1, 5, 15 min): { 1.37 1.77 1.96 }
+# load average at end (1, 5, 15 min): { 1.18 1.39 1.71 }
+# duration: 248 s after the first pause
+# recordings: text from Noto Sans
+# column config: the configuration's name
+# column tile: tile size T
+# column damage: damage label
+# column gpu_cb_sampled_us: metal_sampled gpu_cb median
+# column place_share: place over gpu_cb_sampled
+# column sort_share: sort over gpu_cb_sampled
+# column segment_share: segment over gpu_cb_sampled
+# column composite_share: composite over gpu_cb_sampled
+# column largest_stage: the stage with the largest share
+# column place_plus_sort_share: (place + sort) over gpu_cb_sampled
+# column metal_gpu_cb_us: metal (unsampled) gpu_cb median
+# column metal_wall_us: metal wall median
+# column place_plus_sort_over_wall: (place + sort) over metal wall
+config	tile	damage	gpu_cb_sampled_us	place_share	sort_share	segment_share	composite_share	largest_stage	place_plus_sort_share	metal_gpu_cb_us	metal_wall_us	place_plus_sort_over_wall
+render/multiapp-glyph/whole/T8	8	whole	1608.625	0.2177	0.2765	0.0409	0.4153	composite	0.4942	1661.167	2893.417	0.2747
+render/multiapp-glyph/whole/T16	16	whole	1651.125	0.1990	0.2799	0.0295	0.4791	composite	0.4789	1602.708	2665.458	0.2967
+render/multiapp-glyph/window/T8	8	window	679.000	0.2188	0.4145	0.0601	0.2794	sort	0.6333	596.500	1626.250	0.2644
+render/multiapp-glyph/window/T16	16	window	1165.250	0.2439	0.3237	0.0484	0.3494	composite	0.5676	1022.500	1876.292	0.3525
+render/multiapp-line/whole/T8	8	whole	1625.500	0.2741	0.2316	0.0389	0.4310	composite	0.5057	1529.375	2584.208	0.3181
+render/multiapp-line/whole/T16	16	whole	1133.708	0.2383	0.2561	0.0399	0.4433	composite	0.4944	1228.292	2069.500	0.2709
+render/multiapp-line/window/T8	8	window	625.375	0.2584	0.3562	0.0530	0.3028	sort	0.6146	533.625	1365.459	0.2815
+render/multiapp-line/window/T16	16	window	597.833	0.3292	0.3121	0.0601	0.3036	place	0.6413	511.041	1294.708	0.2961
+render/multiapp-paragraph/whole/T8	8	whole	1661.500	0.2716	0.2500	0.0454	0.4464	composite	0.5215	1685.750	2774.459	0.3123
+render/multiapp-paragraph/whole/T16	16	whole	1134.084	0.2328	0.2640	0.0420	0.4423	composite	0.4968	1243.625	2106.667	0.2674
+render/multiapp-paragraph/window/T8	8	window	597.375	0.2468	0.3698	0.0666	0.2971	sort	0.6167	559.875	1424.750	0.2586
+render/multiapp-paragraph/window/T16	16	window	702.583	0.3089	0.3202	0.0520	0.2658	sort	0.6291	574.416	1362.416	0.3244
+render/multiapp-glyph-rounded/whole/T8	8	whole	1587.875	0.2646	0.2885	0.0367	0.3890	composite	0.5532	1878.375	3148.875	0.2789
+render/multiapp-glyph-rounded/whole/T16	16	whole	2282.416	0.2070	0.2648	0.0349	0.4728	composite	0.4718	1898.000	3059.417	0.3520
+render/multiapp-glyph-rounded/window/T8	8	window	699.667	0.2203	0.4139	0.0623	0.2941	sort	0.6343	620.875	1717.541	0.2584
+render/multiapp-glyph-rounded/window/T16	16	window	670.708	0.2374	0.3460	0.0625	0.3253	sort	0.5834	574.959	1562.083	0.2505
+render/multiapp-line-rounded/whole/T8	8	whole	2254.500	0.2828	0.2170	0.0400	0.4376	composite	0.4998	2123.750	3134.542	0.3595
+render/multiapp-line-rounded/whole/T16	16	whole	1789.125	0.2450	0.2245	0.0322	0.4763	composite	0.4695	1703.375	2596.000	0.3236
+render/multiapp-line-rounded/window/T8	8	window	735.125	0.2771	0.3542	0.0561	0.2754	sort	0.6313	578.625	1487.334	0.3120
+render/multiapp-line-rounded/window/T16	16	window	738.583	0.3189	0.3041	0.0551	0.2921	place	0.6229	615.875	1489.458	0.3089
+render/multiapp-paragraph-rounded/whole/T8	8	whole	1885.167	0.2846	0.2290	0.0425	0.4261	composite	0.5136	1765.250	2944.166	0.3288
+render/multiapp-paragraph-rounded/whole/T16	16	whole	1568.583	0.2741	0.2470	0.0350	0.4146	composite	0.5211	1486.875	2362.084	0.3460
+render/multiapp-paragraph-rounded/window/T8	8	window	642.000	0.2774	0.3448	0.0643	0.2940	sort	0.6221	547.000	1502.791	0.2658
+render/multiapp-paragraph-rounded/window/T16	16	window	647.750	0.3065	0.3121	0.0616	0.3021	sort	0.6186	529.417	1395.042	0.2872
+render/typing-glyph-step1/step/T8	8	step	510.125	0.2597	0.4472	0.0814	0.1433	sort	0.7069	360.625	861.875	0.4184
+render/typing-glyph-step1/step/T16	16	step	530.417	0.2950	0.4245	0.0757	0.1479	sort	0.7195	373.083	895.708	0.4261
+render/typing-glyph-step15/step/T8	8	step	301.625	0.3186	0.3822	0.1026	0.1589	sort	0.7008	193.375	693.750	0.3047
+render/typing-glyph-step15/step/T16	16	step	581.625	0.3854	0.3070	0.0746	0.1621	place	0.6924	441.375	958.583	0.4201
+render/typing-glyph-step29/step/T8	8	step	427.791	0.3167	0.3610	0.0865	0.1585	sort	0.6777	282.292	769.875	0.3766
+render/typing-glyph-step29/step/T16	16	step	562.875	0.3845	0.3144	0.0761	0.1625	place	0.6989	386.792	964.708	0.4078
+render/typing-line-step1/step/T8	8	step	463.125	0.2845	0.4324	0.0825	0.1583	sort	0.7169	322.250	636.792	0.5214
+render/typing-line-step1/step/T16	16	step	844.208	0.3946	0.3534	0.0517	0.1484	place	0.7479	682.958	1019.333	0.6194
+render/typing-line-step15/step/T8	8	step	580.750	0.3465	0.3522	0.0784	0.1710	sort	0.6987	422.375	728.625	0.5569
+render/typing-line-step15/step/T16	16	step	788.875	0.4495	0.2779	0.0599	0.1660	place	0.7274	611.208	954.000	0.6015
+render/typing-line-step29/step/T8	8	step	290.250	0.3279	0.3649	0.0957	0.1473	sort	0.6928	190.125	497.333	0.4043
+render/typing-line-step29/step/T16	16	step	346.167	0.3607	0.3343	0.0858	0.1549	place	0.6950	230.708	547.583	0.4394
+render/typing-paragraph-step1/step/T8	8	step	707.625	0.2830	0.4108	0.0650	0.1951	sort	0.6938	543.084	1136.584	0.4320
+render/typing-paragraph-step1/step/T16	16	step	694.375	0.3536	0.3486	0.0569	0.2147	place	0.7022	552.875	1214.333	0.4015
+render/typing-paragraph-step15/step/T8	8	step	697.875	0.2809	0.4087	0.0620	0.1918	sort	0.6896	534.916	869.167	0.5537
+render/typing-paragraph-step15/step/T16	16	step	720.875	0.4014	0.2592	0.0594	0.2353	place	0.6606	583.167	902.375	0.5277
+render/typing-paragraph-step29/step/T8	8	step	640.458	0.2654	0.4114	0.0657	0.2133	sort	0.6769	508.125	862.333	0.5027
+render/typing-paragraph-step29/step/T16	16	step	780.792	0.3492	0.3527	0.0510	0.2055	sort	0.7019	665.875	1254.375	0.4369
+render/scroll-glyph-step1/step/T8	8	step	903.542	0.2427	0.4143	0.0471	0.2550	sort	0.6570	804.375	1912.416	0.3104
+render/scroll-glyph-step1/step/T16	16	step	825.875	0.2438	0.3407	0.0555	0.3220	sort	0.5845	775.333	1816.250	0.2658
+render/scroll-glyph-step15/step/T8	8	step	975.375	0.2492	0.4210	0.0485	0.2513	sort	0.6703	824.250	1976.333	0.3308
+render/scroll-glyph-step15/step/T16	16	step	943.875	0.2439	0.3311	0.0477	0.3420	composite	0.5750	936.042	1962.208	0.2766
+render/scroll-glyph-step29/step/T8	8	step	905.166	0.2442	0.4200	0.0491	0.2616	sort	0.6642	892.417	2000.208	0.3006
+render/scroll-glyph-step29/step/T16	16	step	932.958	0.2459	0.3306	0.0518	0.3420	composite	0.5765	875.417	2049.083	0.2625
+render/scroll-line-step1/step/T8	8	step	783.208	0.2847	0.3330	0.0553	0.2705	sort	0.6177	610.375	1634.417	0.2960
+render/scroll-line-step1/step/T16	16	step	845.208	0.2887	0.3175	0.0498	0.2875	sort	0.6062	621.042	1497.459	0.3422
+render/scroll-line-step15/step/T8	8	step	856.375	0.2879	0.3489	0.0515	0.2776	sort	0.6368	698.792	1681.417	0.3244
+render/scroll-line-step15/step/T16	16	step	847.000	0.3079	0.3179	0.0513	0.2964	sort	0.6257	818.625	1661.458	0.3190
+render/scroll-line-step29/step/T8	8	step	848.250	0.3028	0.3516	0.0491	0.2686	sort	0.6544	642.833	1682.459	0.3299
+render/scroll-line-step29/step/T16	16	step	749.500	0.2977	0.3200	0.0564	0.2935	sort	0.6177	629.417	1510.958	0.3064
+render/scroll-paragraph-step1/step/T8	8	step	855.541	0.2782	0.3429	0.0548	0.2723	sort	0.6210	619.250	1587.084	0.3348
+render/scroll-paragraph-step1/step/T16	16	step	843.417	0.3093	0.3174	0.0470	0.2844	sort	0.6267	804.208	1618.292	0.3266
+render/scroll-paragraph-step15/step/T8	8	step	838.500	0.2846	0.3531	0.0493	0.2815	sort	0.6377	751.084	1705.167	0.3136
+render/scroll-paragraph-step15/step/T16	16	step	848.458	0.3169	0.3029	0.0511	0.2918	place	0.6197	821.375	1683.292	0.3124
+render/scroll-paragraph-step29/step/T8	8	step	851.833	0.2830	0.3499	0.0522	0.2791	sort	0.6329	840.125	1753.625	0.3074
+render/scroll-paragraph-step29/step/T16	16	step	839.625	0.3161	0.3153	0.0492	0.2918	place	0.6314	822.417	1660.542	0.3192
+render/drag-glyph-step1/step/T8	8	step	932.125	0.2370	0.4095	0.0507	0.2734	sort	0.6465	939.125	2081.084	0.2896
+render/drag-glyph-step1/step/T16	16	step	953.250	0.2396	0.3141	0.0516	0.3596	composite	0.5537	895.333	1966.209	0.2685
+render/drag-glyph-step15/step/T8	8	step	963.500	0.2526	0.4010	0.0485	0.2657	sort	0.6536	882.000	2054.084	0.3066
+render/drag-glyph-step15/step/T16	16	step	864.500	0.2425	0.3315	0.0550	0.3487	composite	0.5740	910.000	1934.000	0.2566
+render/drag-glyph-step29/step/T8	8	step	950.042	0.2562	0.4021	0.0465	0.2636	sort	0.6583	881.417	2037.083	0.3070
+render/drag-glyph-step29/step/T16	16	step	970.500	0.2387	0.3257	0.0538	0.3589	composite	0.5644	1076.500	2125.750	0.2577
+render/drag-line-step1/step/T8	8	step	976.875	0.2893	0.3451	0.0511	0.2970	sort	0.6344	1083.917	2055.083	0.3016
+render/drag-line-step1/step/T16	16	step	879.958	0.3097	0.3079	0.0503	0.3030	place	0.6176	921.500	1745.542	0.3114
+render/drag-line-step15/step/T8	8	step	936.333	0.2947	0.3315	0.0511	0.3062	sort	0.6262	965.750	1920.125	0.3054
+render/drag-line-step15/step/T16	16	step	978.500	0.3014	0.3070	0.0462	0.3160	composite	0.6084	931.542	1749.667	0.3403
+render/drag-line-step29/step/T8	8	step	862.417	0.2941	0.3474	0.0558	0.2823	sort	0.6416	867.167	1854.958	0.2983
+render/drag-line-step29/step/T16	16	step	877.250	0.2994	0.3134	0.0499	0.2995	sort	0.6128	844.916	1736.500	0.3096
+render/drag-paragraph-step1/step/T8	8	step	962.000	0.2877	0.3381	0.0457	0.2932	sort	0.6258	873.459	1863.708	0.3230
+render/drag-paragraph-step1/step/T16	16	step	871.042	0.3082	0.3095	0.0501	0.3067	sort	0.6177	851.458	1750.084	0.3074
+render/drag-paragraph-step15/step/T8	8	step	963.500	0.2869	0.3363	0.0485	0.3004	sort	0.6232	871.000	1868.334	0.3214
+render/drag-paragraph-step15/step/T16	16	step	930.042	0.3167	0.3106	0.0486	0.2871	place	0.6273	856.875	1774.542	0.3288
+render/drag-paragraph-step29/step/T8	8	step	879.750	0.2988	0.3376	0.0548	0.2988	sort	0.6364	963.042	1907.625	0.2935
+render/drag-paragraph-step29/step/T16	16	step	866.333	0.3023	0.3148	0.0501	0.3014	sort	0.6171	850.167	1743.458	0.3066

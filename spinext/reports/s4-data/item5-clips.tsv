@@ -1,0 +1,36 @@
+# item 5, derived from item1-render.tsv and item7-keys.tsv: clip keys' share, and place and sort GPU time with plain and rounded windows
+# spinext-metal timing (spinext/crates/spinext-metal/examples/timing.rs), design/006 items 1 to 9
+# commit: a290a11fe0cc970a264843aaf3a54fa210896e8e
+# date: 2026-12-17T07:47:38Z
+# machine: Apple M1 Max, 64 GiB, GPU Apple M1 Max, macOS 26.6.2 (25G83)
+# command: metal-timing reports/s4-data
+# runs: median, minimum and maximum of 31 timed runs after 3 untimed, kinds interleaved run by run
+# each configuration in a child process, MTL_* variables removed (validation off), 90 s pause before the first and 2 s before each
+# configurations: 84 of 84
+# load average at start (1, 5, 15 min): { 1.37 1.77 1.96 }
+# load average at end (1, 5, 15 min): { 1.18 1.39 1.71 }
+# duration: 248 s after the first pause
+# recordings: text from Noto Sans
+# column scene: multi-app scene, plain and rounded
+# column tile: tile size T
+# column damage: damage label
+# column keys_plain: metal keys, plain windows
+# column keys_rounded: metal keys, rounded windows
+# column clip_keys_rounded: cpu clip_keys_damage, rounded windows
+# column clip_share: clip_keys_rounded over keys_rounded
+# column place_sort_plain_us: place + sort medians, plain
+# column place_sort_rounded_us: place + sort medians, rounded
+# column place_sort_ratio: rounded over plain
+scene	tile	damage	keys_plain	keys_rounded	clip_keys_rounded	clip_share	place_sort_plain_us	place_sort_rounded_us	place_sort_ratio
+multiapp-glyph	8	whole	53691	69529	15838	0.22779	794.916	878.376	1.1050
+multiapp-glyph	16	whole	16971	21039	4068	0.19336	790.750	1076.791	1.3617
+multiapp-glyph	8	window	17596	23885	6289	0.26330	429.999	443.792	1.0321
+multiapp-glyph	16	window	5986	7647	1661	0.21721	661.374	391.292	0.5916
+multiapp-line	8	whole	51848	67686	15838	0.23399	822.042	1126.792	1.3707
+multiapp-line	16	whole	14794	18862	4068	0.21567	560.542	839.958	1.4985
+multiapp-line	8	window	16967	23256	6289	0.27042	384.333	464.083	1.2075
+multiapp-line	16	window	5217	6878	1661	0.24149	383.375	460.083	1.2001
+multiapp-paragraph	8	whole	51848	67686	15838	0.23399	866.542	968.166	1.1173
+multiapp-paragraph	16	whole	14621	18689	4068	0.21767	563.417	817.375	1.4507
+multiapp-paragraph	8	window	16967	23256	6289	0.27042	368.375	399.417	1.0843
+multiapp-paragraph	16	window	5183	6844	1661	0.24269	442.000	400.708	0.9066
