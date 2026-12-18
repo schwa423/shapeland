@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, D-46)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, their checksums in the committed tables, D-46, D-47)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -435,7 +435,14 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   what a report cites is copied to `spinext/reports/data/<name>/`:
   `runs.tsv`, `summary.tsv` and, for a comparison, `compare.tsv`.
   A committed table can therefore be re-derived only on the machine
-  that holds its samples.
+  that holds its samples. So that it can be told later whether the
+  samples on disk are the ones a table came from (D-47), the header
+  of `summary.tsv` and of `compare.tsv` records the SHA-256 and the
+  size in bytes of each `samples.tsv` it was computed from, and
+  `compare --summarize` says whether the files it reads match the
+  values an existing table records. The hash is the system
+  library's (CommonCrypto), so no crate is added; `shasum -a 256`
+  gives the same value by hand.
 - **Process names stay on the machine (D-41):** the data files are
   committed to a public repository, so they name no process but the
   harness. The names of the GPU's clients and of the frontmost app,

@@ -668,3 +668,11 @@ harness. Josh decided the sample files are not committed and are
 kept under `target/timing-data/`; the small tables (`runs.tsv`,
 `summary.tsv`, `compare.tsv`) are what a report commits. design/009
 is amended accordingly.
+
+## D-47 — Committed timing tables record the checksum of their samples
+
+*2026-12-17.* With the sample files kept off the repository (D-46),
+Josh approved recording the SHA-256 and size of each samples file in
+the headers of the committed tables computed from it, so that a
+later re-summary (after a change of rule, for one) can tell whether
+its inputs are the same files. design/009 is amended accordingly.
