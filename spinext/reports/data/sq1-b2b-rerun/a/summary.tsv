@@ -1,0 +1,42 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: a6bc1351c904c0e49beddb156b104d7247fc0253999e7d4a8a98ac5fa7858174
+# samples_bytes: 6745290
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_wall	16	1849.75	1843.125	1854.708	1846.375	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	329.042	327.542	335.042	331.167	0.0625	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1251.5834532678127	1242.9999187588692	1254.2917393147945	1246.958039700985	0.0625	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	93.292	93.167	95.208	93.292	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	843.5831405222416	675.2912886440754	845.1668545603752	843.5831405222416	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1296.875	1274.875	2316.583	1296.875	0.375	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.292	94.167	97.166	94.292	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	254.83360514044762	254.74978610873222	255.12464344501495	254.83360514044762	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	629.5	607.875	639.291	629.5	0.0625	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_wall	16	2742.083	2737.292	2746.792	2745.75	0.0625	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_cpu	16	829.458	823.417	857.959	832.166	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1636.2080350518227	1630.1251016557217	1655.7499766349792	1640.1251778006554	0.0625	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	94.917	93.125	95.958	94.917	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	843.1249298155308	431.3751123845577	844.0832607448101	843.1249298155308	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1288.333	1103.291	2003.416	1288.333	0.3125	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.084	94.041	94.208	94.084	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	258.1668086349964	255.24990633130074	258.54166597127914	258.1668086349964	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	1119.541	1038.416	1195.625	1119.541	0.1875	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_wall	16	2817.542	2808.583	2827.75	2828.666	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	875	864.917	889.25	878.833	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1659.6252098679543	1652.6663675904274	1665.0832258164883	1660.1253300905228	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	94.958	93.125	97.625	94.958	0	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	823.6663416028023	424.3748262524605	844.1251702606678	823.6663416028023	0	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1278.666	1090.375	2031.166	1278.666	0.3125	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.208	94.125	101	94.208	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	258.2496963441372	255.12510910630226	258.62501934170723	258.2496963441372	0.125	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	1114.041	665.875	1302.958	1114.041	0.125	-	-

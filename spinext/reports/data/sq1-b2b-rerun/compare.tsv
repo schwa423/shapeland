@@ -1,0 +1,60 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: 29f9f374318fa9243969e13f644b39c04e223540
+# a_binary_sha256: 0f1264fa4065eff7d1451525f2bf7dbe00001db0e97ac8bf289a9885381b5283
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# a_flags: command-line
+# b_runs: 16
+# b_build: 9f0464a9bd45615514307b54d08d57bfb2ce7d0b
+# b_binary_sha256: e19eaa2bdbd7fa84081427a0e698d279c818da4aa63947736678db211baf22bd
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# b_flags: command-line
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# a_samples_sha256: a6bc1351c904c0e49beddb156b104d7247fc0253999e7d4a8a98ac5fa7858174
+# a_samples_bytes: 6745290
+# b_samples_sha256: 6f1338a93295151f1ceb525d466a222161f88e2e254d1a55093725b655579955
+# b_samples_bytes: 6743267
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_wall	16	16	1849.75	1843.125	1854.708	1856.875	1842.958	1866.667	1.0038518718745777	0.9961739130434782	1.0093227427466906	1.0131993314932737	not established	0	0.125	0.24193548387096933	1	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	16	329.042	327.542	335.042	328.75	327.292	358.833	0.9991125752943394	0.9893182503770739	1.0824524886877829	1.09413981625752	not established	0.0625	0.0625	0.7580645161290362	0.7580645161290362	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	16	1251.5834532678127	1242.9999187588692	1254.2917393147945	1258.375123143196	1244.2497536540031	1264.1246430575848	1.0054264618612931	0.9938197772327322	1.0150676857733578	1.0213800419627288	not established	0.0625	0.125	0.500000000000001	0.8870967741935503	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	16	93.292	93.167	95.208	93.25	93.125	95.958	0.9995498006259915	0.9811203472507559	1.0299569590090911	1.0497763723840634	probe	0	0	1	1	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	16	843.5831405222416	675.2912886440754	845.1668545603752	675.3751076757908	434.99981984496117	843.7498472630978	0.8006028987939264	0.5158099329392699	1.0005926222124526	1.9398475258332408	probe	0	0	1	1	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	16	1296.875	1274.875	2316.583	1279.791	1121.958	1955	0.9868267951807228	0.5539330947395906	1.4818562112369889	2.6751537781537027	probe	0.375	0.375	0.6420064161467632	0.6420064161467632	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	16	94.292	94.167	97.166	94.25	94.125	97.042	0.9995545751495355	0.9774955344161509	1.026899470899471	1.0505413423835523	probe	0	0	1	1	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	16	254.83360514044762	254.74978610873222	255.12464344501495	255.08366525173187	254.75025177001953	255.3747035562992	1.0009812681932058	0.9995103591917273	1.002125862774918	1.0026167848678487	probe	0	0.0625	0.5000000000000027	1	-	-	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	16	629.5	607.875	639.291	634.125	614.916	644.375	1.0073471008737094	0.9713043813935535	1.0431832202344231	1.0740023829993883	probe	0.0625	0.0625	0.7580645161290362	0.7580645161290362	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_wall	16	16	2742.083	2737.292	2746.792	2738.583	2734.125	2746.4590000000003	0.9987235980821879	0.9964959123224474	1.0017631878903936	1.005285797465712	not established	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_cpu	16	16	829.458	823.417	857.959	824.417	822.333	828.625	0.9939225373677751	0.962216143195654	1.0023268890489265	1.0416857960001162	not established	0	0	1	1	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	gpu_cb	16	16	1636.2080350518227	1630.1251016557217	1655.7499766349792	1636.1251473426819	1631.6664405167103	1640.4995694756508	0.9999493415828763	0.9897328118039338	1.0038021056894686	1.0142152444758212	not established	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	16	94.917	93.125	95.958	95.542	93.167	96.25	1.006584700317119	0.971754889178618	1.030421476510067	1.060371795382514	probe	0	0	1	1	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	16	843.1249298155308	431.3751123845577	844.0832607448101	843.291636556387	425.08356273174286	844.1251702606678	1.0001977248388239	0.5041762468401306	1.5387361065603689	3.0519805647414544	probe	0	0	1	1	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	16	1288.333	1103.291	2003.416	1299.041	1135.75	1955.5	1.008311515733898	0.6720412419834787	1.5169163607500744	2.2571774855260536	probe	0.3125	0.3125	0.6478744498718425	0.6478744498718425	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	16	94.084	94.041	94.208	94.25	94.084	95.75	1.0017643807661238	0.9995644090305446	1.0172642762284196	1.0177075804600144	probe	0	0	1	1	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	16	258.1668086349964	255.24990633130074	258.54166597127914	258.45831260085106	255.12510910630226	258.7083727121353	1.0011291302991112	0.9882332807926143	1.0124074912052783	1.024462048468227	probe	0	0	1	1	-	-	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	16	1119.541	1038.416	1195.625	1114.791	1081.875	1301.041	0.9957571897768818	0.9484590581291983	1.148611116015778	1.2110286745337986	probe	0.1875	0.1875	0.6730317636880548	0.6730317636880548	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_wall	16	16	2817.542	2808.583	2827.75	2828.958	2796.4159999999997	2843.291	1.0040517585895792	0.9925019751258366	1.0090878393885128	1.0167111649934735	not established	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	16	875	864.917	889.25	868.375	862.875	886.458	0.9924285714285714	0.9740334237541036	1.0161638464451854	1.043253569809446	not established	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	16	1659.6252098679543	1652.6663675904274	1665.0832258164883	1665.208488702774	1651.2502916157246	1672.7498732507229	1.0033641805400535	0.9949537291899199	1.0079082092177987	1.0130201833993087	not established	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	16	94.958	93.125	97.625	94.5	93.125	96.083	0.9951768150129531	0.9633746600626621	1.0313127516778524	1.0705209452060647	probe	0	0	1	1	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	16	823.6663416028023	424.3748262524605	844.1251702606678	671.7080250382423	425.4169762134552	843.5002528131008	0.8155098625629661	0.5078775340555763	1.9843154227111364	3.9070746186894643	probe	0	0	1	1	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	16	1278.666	1090.375	2031.166	1279.416	967.333	2041.166	1.000586548793821	0.6605020183364567	1.5963246070514114	2.416835320309727	probe	0.3125	0.3125	0.6478744498718425	0.6478744498718425	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	16	94.208	94.125	101	94.167	94.125	97.167	0.9995647927989131	0.9344059405940595	1.0090974234352121	1.0799347260074852	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	16	258.2496963441372	255.12510910630226	258.62501934170723	258.374959230423	255.04175573587418	258.750282227993	1.0004850456285488	0.9874183798708496	1.0123911154190224	1.0252909365039764	probe	0.125	0	1	0.24193548387096933	-	-	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	16	1114.041	665.875	1302.958	1143.416	1042.875	1325.666	1.0263679702991182	0.8969735653945355	1.6855010324760655	1.879097776682744	probe	0.125	0.1875	0.500000000000005	0.833704115684102	-	-	-	-
