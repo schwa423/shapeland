@@ -83,6 +83,11 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "objc2-metal",
 ] }
 
+# The retention layer, for the gap 2 test of `demo/frame_oracle.rs`
+# (design/015, step rl2-t).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+spinext-retain = { path = "../spinext-retain" }
+
 [lints]
 workspace = true
 

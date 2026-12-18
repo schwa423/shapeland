@@ -28,6 +28,8 @@ pub mod view;
 pub mod clip;
 #[cfg(target_os = "macos")]
 pub mod frame;
+#[cfg(all(test, target_os = "macos"))]
+mod frame_oracle;
 #[cfg(target_os = "macos")]
 pub mod window;
 
