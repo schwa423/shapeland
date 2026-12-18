@@ -897,6 +897,10 @@ struct SlotInfo {
     entries: u32,
     /// Its row words: its fill's bound's rows + 1.
     row_words: u32,
+    /// An upper bound on its entries until they are learned, `None` once
+    /// they are: while queued, its fill's pieces' bound; from the flush
+    /// that writes it, the entries that flush's bound gives it.
+    entry_bound: Option<u64>,
     /// The value of the command buffer that wrote its raster (design/014,
     /// "Per-buffer state"): its header and entries are read only once it
     /// and the pool's layout value are complete (I3). 0 for a raster the
@@ -1082,13 +1086,14 @@ impl GpuPool {
         }
     }
 
-    /// A slot for a raster of `row_words` row words, queued: the last
-    /// released, else a new one.
-    pub(crate) fn assign(&mut self, row_words: u32) -> u32 {
+    /// A slot for a raster of `row_words` row words and at most
+    /// `entry_bound` entries, queued: the last released, else a new one.
+    pub(crate) fn assign(&mut self, row_words: u32, entry_bound: u64) -> u32 {
         let info = SlotInfo {
             state: SlotState::Queued,
             entries: 0,
             row_words,
+            entry_bound: Some(entry_bound),
             ready_at: TimelineValue::ZERO,
         };
         match self.free.pop() {
@@ -1102,6 +1107,26 @@ impl GpuPool {
                 (self.info.len() - 1) as u32
             }
         }
+    }
+
+    /// `slot`'s row words and its entries: `Ok` once learned, else
+    /// `Err` with the upper bound kept since it was queued or flushed.
+    /// Reads only the CPU's own state.
+    pub(crate) fn size(&self, slot: u32) -> (u32, Result<u32, u64>) {
+        let info = &self.info[slot as usize];
+        let entries = match info.entry_bound {
+            None => Ok(info.entries),
+            Some(bound) => Err(bound),
+        };
+        (info.row_words, entries)
+    }
+
+    /// Records `entries` as the upper bound on the queued `slot`'s
+    /// entries that the flush writing it gives it.
+    pub(crate) fn set_entry_bound(&mut self, slot: u32, entries: u64) {
+        let info = &mut self.info[slot as usize];
+        debug_assert_eq!(info.state, SlotState::Queued);
+        info.entry_bound = Some(entries);
     }
 
     /// Whether `slot`'s fill is queued.
@@ -1145,6 +1170,7 @@ impl GpuPool {
             self.mirror[slot as usize] = h;
             let info = &mut self.info[slot as usize];
             info.entries = n;
+            info.entry_bound = None;
             self.live += u64::from(n) + u64::from(info.row_words);
         }
         if !self.exact {
@@ -1379,6 +1405,7 @@ impl GpuPool {
         let info = &mut self.info[slot as usize];
         info.state = SlotState::Held;
         info.entries = n;
+        info.entry_bound = None;
         self.live += u64::from(n) + u64::from(row_words);
     }
 

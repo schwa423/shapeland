@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use spinext_core::{
-    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
-    validate_prepared_fill, validate_render,
+    Error, Frame, Intermediates, PreparedFill, RasterBytes, RasterId, RasterValue, Renderer,
+    Target, TileSize, TimelineValue, validate_prepared_fill, validate_render,
 };
 
 pub use crate::kernels::Kernels;
@@ -221,6 +221,49 @@ impl Renderer for SimdRenderer {
             self.kernels,
         );
         Ok(())
+    }
+}
+
+/// `simd` finishes every call before returning, so its timeline has only
+/// [`TimelineValue::default()`], both issued and completed.
+impl Intermediates for SimdRenderer {
+    /// [`TimelineValue::default()`].
+    fn completed(&self) -> TimelineValue {
+        TimelineValue::default()
+    }
+
+    /// `Some(TimelineValue::default())` for a held raster.
+    fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        self.rasters
+            .get(&raster)
+            .map(|_| Some(TimelineValue::default()))
+            .ok_or(Self::unknown(raster))
+    }
+
+    /// Returns at once for [`TimelineValue::default()`].
+    ///
+    /// # Panics
+    ///
+    /// If `value` is above it, the last value issued.
+    fn wait_until(&self, value: TimelineValue) {
+        let issued = TimelineValue::default();
+        assert!(
+            value <= issued,
+            "wait_until({}) is above the last value issued, {}: it would never complete",
+            value.get(),
+            issued.get()
+        );
+    }
+
+    /// Exact, from one pass over the raster's stored tiles: O(tiles ×
+    /// 256) with no allocation (see `Raster::counts`).
+    fn bytes(&self, raster: RasterId) -> Result<RasterBytes, Error> {
+        let r = self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let (entries, rows) = r.counts();
+        Ok(RasterBytes {
+            bytes: RasterBytes::size(entries, rows + 1),
+            exact: true,
+        })
     }
 }
 

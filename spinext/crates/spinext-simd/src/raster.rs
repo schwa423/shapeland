@@ -207,6 +207,29 @@ impl Raster {
         self.bounds
     }
 
+    /// The entry count and row count of [`Self::value`] without building
+    /// it: the pixels whose (cover, area) is not (0, 0), and the rows from
+    /// the first holding one to the last (0 for none). One pass over the
+    /// stored tiles, O(tiles × [`RT2`]).
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        let mut entries = 0u64;
+        let mut rows: Option<(i32, i32)> = None;
+        for b in &self.bands {
+            for v in &b.values {
+                for (p, (&c, &a)) in v.cover.iter().zip(&v.area).enumerate() {
+                    if c == 0 && a == 0 {
+                        continue;
+                    }
+                    entries += 1;
+                    let j = b.ty * RT + (p / RTU) as i32;
+                    rows = Some(rows.map_or((j, j), |(lo, hi)| (lo.min(j), hi.max(j))));
+                }
+            }
+        }
+        let rows = rows.map_or(0, |(lo, hi)| u64::from(hi.abs_diff(lo)) + 1);
+        (entries, rows)
+    }
+
     /// R29, R30: the raster value in canonical form.
     pub(crate) fn value(&self) -> RasterValue {
         let mut value = RasterValue::new();

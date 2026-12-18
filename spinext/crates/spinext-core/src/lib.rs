@@ -34,6 +34,7 @@ pub mod prepared;
 pub mod raster;
 pub mod renderer;
 pub mod target;
+pub mod timeline;
 
 pub use color::{Color, validate_color};
 pub use damage::{TileSize, grow_damage, in_written_set};
@@ -43,5 +44,6 @@ pub use path::{Fill, FillRule, Path, PathCommand, Point, Transform, validate_pat
 pub use prepare::{Preparer, prepare};
 pub use prepared::{PreparedFill, Segment, validate_prepared_fill};
 pub use raster::RasterValue;
-pub use renderer::{Renderer, validate_render};
+pub use renderer::{Intermediates, RasterBytes, Renderer, validate_render};
 pub use target::Target;
+pub use timeline::TimelineValue;

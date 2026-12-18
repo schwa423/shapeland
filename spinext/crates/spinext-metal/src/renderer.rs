@@ -83,8 +83,8 @@ use spinext_core::layout::{
 };
 use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
-    Error, Frame, PreparedFill, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
-    TileSize, validate_frame, validate_prepared_fill, validate_render,
+    Error, Frame, Intermediates, PreparedFill, RasterBytes, RasterId, RasterValue, Rect, Renderer,
+    SurfaceSize, Target, TileSize, validate_frame, validate_prepared_fill, validate_render,
 };
 
 use crate::batch::{
@@ -1431,7 +1431,7 @@ impl MetalRenderer {
         rasterize::segments_into(fill, &mut self.queue_segments);
         let segments = &self.queue_segments[first..];
         let b = raster::walk_box(segments);
-        let header = self.pool.assign(b.rows + 1);
+        let header = self.pool.assign(b.rows + 1, b.pieces);
         let cell_runs_first = self.queue_cell_runs.len();
         let bound = raster::walk_open_and_items(
             segments,
@@ -1488,8 +1488,8 @@ impl MetalRenderer {
         let (_, _, rows, _) = raster::fill_box(&segments);
         self.wait_all();
         self.sync_pool();
-        let header = self.pool.assign(rows + 1);
         let entries = raster.entries.len() as u64;
+        let header = self.pool.assign(rows + 1, entries);
         if !self.pool.fits(entries, u64::from(rows) + 1) {
             let command_buffer = self.kernels.command_buffer();
             let mut created = 0;
@@ -1710,6 +1710,7 @@ impl MetalRenderer {
         let mut own = Some(own);
         for &(n, bound) in &plan.chunked {
             let q = &self.queue[n];
+            self.pool.set_entry_bound(q.header, bound);
             let segments = &self.queue_segments[q.first..q.first + q.len];
             let into = raster::IntoPool {
                 pool: self.pool.target(),
@@ -2632,6 +2633,50 @@ impl Renderer for MetalRenderer {
             assert_eq!(error, 0, "internal error: composite set the error word");
         });
         Ok(())
+    }
+}
+
+/// The timeline's queries delegate to the inherent methods of the same
+/// names; [`Intermediates::bytes`] reads only the CPU's own record of the
+/// raster's slot.
+impl Intermediates for MetalRenderer {
+    fn completed(&self) -> TimelineValue {
+        MetalRenderer::completed(self)
+    }
+
+    fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        MetalRenderer::ready_at(self, raster)
+    }
+
+    fn wait_until(&self, value: TimelineValue) {
+        MetalRenderer::wait_until(self, value)
+    }
+
+    /// Exact once the slot's entries are learned (read back after the
+    /// flush that wrote it completed); before that an upper bound, the
+    /// entries the flush's bound adds to the pool's end for the fill:
+    /// its pieces' bound, or `raster::chunked_entry_bound` of it for a
+    /// fill over the piece capacity, which a queued fill gets from the
+    /// capacity now and a flushed one kept from its flush. Never polls,
+    /// waits or flushes.
+    fn bytes(&self, raster: RasterId) -> Result<RasterBytes, Error> {
+        let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
+        let (row_words, entries) = self.pool.size(header);
+        let (entries, exact) = match entries {
+            Ok(entries) => (u64::from(entries), true),
+            Err(pieces) if self.pool.is_queued(header) => {
+                if pieces > u64::from(self.piece_capacity) {
+                    (raster::chunked_entry_bound(pieces), false)
+                } else {
+                    (pieces, false)
+                }
+            }
+            Err(bound) => (bound, false),
+        };
+        Ok(RasterBytes {
+            bytes: RasterBytes::size(entries, u64::from(row_words)),
+            exact,
+        })
     }
 }
 

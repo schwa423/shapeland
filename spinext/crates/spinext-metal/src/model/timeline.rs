@@ -38,6 +38,7 @@
 
 use std::collections::VecDeque;
 
+pub use spinext_core::TimelineValue;
 use spinext_core::{Error, RasterId};
 
 /// The number of staging sets (design/014, "The second staging set").
@@ -45,27 +46,6 @@ pub const STAGING_SETS: usize = 2;
 
 /// The number of frame slots (`SLOTS` in `renderer.rs`).
 pub const FRAME_SLOTS: usize = 2;
-
-/// The counter's number for one committed command buffer: 1, 2, 3 in
-/// commit order; 0 means "before any commit" (design/014, "Terms").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct TimelineValue(u64);
-
-impl TimelineValue {
-    /// The value before any commit.
-    pub const ZERO: Self = Self(0);
-
-    /// The number.
-    pub fn get(self) -> u64 {
-        self.0
-    }
-
-    /// The value after this one: what the next commit gets when this is
-    /// issued.
-    pub fn next(self) -> Self {
-        Self(self.0 + 1)
-    }
-}
 
 /// A committed command buffer's status, as a poll sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,8 +211,8 @@ impl<C: Completion> Timeline<C> {
         assert!(
             value <= self.issued,
             "internal error: waiting for value {} above issued {}",
-            value.0,
-            self.issued.0
+            value.get(),
+            self.issued.get()
         );
         self.waits += 1;
         if value <= self.poll() {
@@ -779,14 +759,14 @@ impl Model {
     /// may at any time (see [`ScriptedQueue`]).
     pub fn finish(&mut self, value: TimelineValue) -> Result<(), QueueError> {
         self.begin();
-        self.timeline.source_mut().finish(value.0)
+        self.timeline.source_mut().finish(value.get())
     }
 
     /// Makes the command buffer of `value` finished in error; the next
     /// poll or wait that reaches it panics (Q4 (a)).
     pub fn fail(&mut self, value: TimelineValue, error: &str) -> Result<(), QueueError> {
         self.begin();
-        self.timeline.source_mut().fail(value.0, error)
+        self.timeline.source_mut().fail(value.get(), error)
     }
 
     /// The values committed and not finished.
@@ -795,7 +775,7 @@ impl Model {
             .source()
             .unfinished()
             .into_iter()
-            .map(TimelineValue)
+            .map(TimelineValue::new)
             .collect()
     }
 
@@ -1316,7 +1296,7 @@ impl Model {
             return violation(1, format!("completed fell from {last:?} to {completed:?}"));
         }
         let queue = self.timeline.source();
-        if let Some(v) = (1..=completed.0).find(|&v| !queue.is_finished(v)) {
+        if let Some(v) = (1..=completed.get()).find(|&v| !queue.is_finished(v)) {
             return violation(
                 1,
                 format!("value {v} not finished, below completed {completed:?}"),
@@ -1529,7 +1509,7 @@ mod tests {
     use super::*;
 
     fn v(n: u64) -> TimelineValue {
-        TimelineValue(n)
+        TimelineValue::new(n)
     }
 
     /// Mutation checked: `poll` treating a running command buffer as

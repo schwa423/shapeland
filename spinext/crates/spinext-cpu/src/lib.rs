@@ -17,8 +17,9 @@ mod rasterize;
 use std::collections::BTreeMap;
 
 use spinext_core::{
-    Error, FillRule, Frame, Instance, PreparedFill, RasterId, RasterValue, Rect, Renderer, Target,
-    TileSize, grow_damage, validate_frame, validate_prepared_fill, validate_render,
+    Error, FillRule, Frame, Instance, Intermediates, PreparedFill, RasterBytes, RasterId,
+    RasterValue, Rect, Renderer, Target, TileSize, TimelineValue, grow_damage, validate_frame,
+    validate_prepared_fill, validate_render,
 };
 
 use crate::arith::{div255, group_factor_at};
@@ -189,6 +190,52 @@ impl Renderer for CpuRenderer {
         #[cfg(not(test))]
         let _ = allocated;
         Ok(())
+    }
+}
+
+/// `cpu` finishes every call before returning, so its timeline has only
+/// [`TimelineValue::default()`], both issued and completed.
+impl Intermediates for CpuRenderer {
+    /// [`TimelineValue::default()`].
+    fn completed(&self) -> TimelineValue {
+        TimelineValue::default()
+    }
+
+    /// `Some(TimelineValue::default())` for a held raster.
+    fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        self.rasters
+            .get(&raster)
+            .map(|_| Some(TimelineValue::default()))
+            .ok_or(Self::unknown(raster))
+    }
+
+    /// Returns at once for [`TimelineValue::default()`].
+    ///
+    /// # Panics
+    ///
+    /// If `value` is above it, the last value issued.
+    fn wait_until(&self, value: TimelineValue) {
+        let issued = TimelineValue::default();
+        assert!(
+            value <= issued,
+            "wait_until({}) is above the last value issued, {}: it would never complete",
+            value.get(),
+            issued.get()
+        );
+    }
+
+    /// Exact, in O(1): the value's entry count and the span of its
+    /// nonzero rows, both kept with the raster.
+    fn bytes(&self, raster: RasterId) -> Result<RasterBytes, Error> {
+        let r = self.rasters.get(&raster).ok_or(Self::unknown(raster))?;
+        let rows = match (r.rows.first(), r.rows.last()) {
+            (Some(&(first, _)), Some(&(last, _))) => u64::from(last.abs_diff(first)) + 1,
+            _ => 0,
+        };
+        Ok(RasterBytes {
+            bytes: RasterBytes::size(r.value.len() as u64, rows + 1),
+            exact: true,
+        })
     }
 }
 

@@ -10,6 +10,7 @@ use crate::frame::{Frame, RasterId, validate_frame};
 use crate::prepared::PreparedFill;
 use crate::raster::RasterValue;
 use crate::target::Target;
+use crate::timeline::TimelineValue;
 use alloc::vec::Vec;
 
 /// A Spinext implementation. It owns the rasters it makes and hands out
@@ -73,6 +74,66 @@ pub trait Renderer {
     /// every other pixel unchanged. On error the target is unchanged (R7).
     /// Errors are those of [`validate_render`], in its order.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error>;
+}
+
+/// A raster's size in the canonical form of the raster pool
+/// ([`crate::layout`]): 16 bytes per [`crate::layout::Entry`], 4 per row
+/// start with `rows + 1` row starts, and 32 for its
+/// [`crate::layout::RasterHeader`]. Its entries are the pixels of its
+/// raster value (R29, R30); its rows run from the first row holding an
+/// entry to the last, 0 for an empty raster.
+///
+/// `exact` once the renderer knows the size; else `bytes` is an upper
+/// bound on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RasterBytes {
+    /// The size in bytes, or an upper bound on it.
+    pub bytes: u64,
+    /// Whether `bytes` is the size rather than a bound.
+    pub exact: bool,
+}
+
+impl RasterBytes {
+    /// The bytes of a raster of `entries` entries and `row_starts` row
+    /// starts (its rows + 1), in the canonical form.
+    ///
+    /// ```
+    /// use spinext_core::RasterBytes;
+    /// // 3 entries over 2 rows: 3 row starts and the header.
+    /// assert_eq!(RasterBytes::size(3, 3), 3 * 16 + 3 * 4 + 32);
+    /// ```
+    pub const fn size(entries: u64, row_starts: u64) -> u64 {
+        16 * entries + 4 * row_starts + 32
+    }
+}
+
+/// What the retention layer asks of a renderer beyond [`Renderer`]: the
+/// timeline's queries (design/014, "The public surface") and a raster's
+/// size. Nothing here blocks except [`Intermediates::wait_until`].
+///
+/// A renderer that finishes every call before returning (`cpu`, `simd`)
+/// has only [`TimelineValue::default()`]: it is both the last value
+/// issued and the completed one.
+pub trait Intermediates: Renderer {
+    /// The completed value: every command buffer up to it has finished.
+    /// Never blocks.
+    fn completed(&self) -> TimelineValue;
+
+    /// The value after which `raster` can be read: `None` while its fill
+    /// is queued (no command buffer has been given it yet). Never blocks.
+    /// Fails with [`Error::UnknownRaster`] if `raster` is not held.
+    fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error>;
+
+    /// Returns once [`Intermediates::completed`] is at least `value`: the
+    /// one call of these that blocks. Panics if `value` is above the last
+    /// value issued, since it would never complete.
+    fn wait_until(&self, value: TimelineValue);
+
+    /// The size of `raster` in the canonical form ([`RasterBytes`]):
+    /// exact once the renderer knows it, else an upper bound. Never
+    /// blocks. Fails with [`Error::UnknownRaster`] if `raster` is not
+    /// held.
+    fn bytes(&self, raster: RasterId) -> Result<RasterBytes, Error>;
 }
 
 /// Checks a render's inputs before any pixel is written: first
