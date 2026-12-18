@@ -735,3 +735,32 @@ the per-frame path.
 `PreparedFill`), so design/011's gain reaches only a caller that
 keeps a `Preparer` across frames, and design/012 decides who that
 is. Josh decided design/011 waits for design/012's review.
+
+## D-53 — Josh's answers to design/012's questions (the document itself is not yet approved)
+
+*2026-12-17.* Reviewing the draft of design/012, Josh decided:
+
+- **Transforms** are an argument of raster generation; there is no
+  transformed-path handle. The raster is the baked form of a
+  flattened path under a transform.
+- **The retention layer sits below Shapeland's renderer
+  abstraction**, as Spinext's adapter (Q3 (a)).
+- **Handles are issued by the renderer** for now (Q1 (a)).
+  Flatland's ids are chosen by the client, to avoid a FIDL round
+  trip; Spinext could switch to that later with Flatland's rule
+  (creating an object under an existing handle is an error).
+- **Memory stays in the renderer's pools**, the layer deciding
+  lifetime (Q2 (a)). Lifetime classes for rasters (a raster used
+  for one frame allocated differently from a long-lived one) are
+  measured first: what pool management costs today.
+- **No protocol hints** to the retention layer for now (Q10 (a));
+  Flatland itself gives none.
+- **The persistent key index is deferred behind a measurement**
+  (Q9 (a)), and the measurement includes a frame with place and
+  sort skipped outright, not only the per-key cost.
+- **One timeline per renderer** (Q11 (a)); its interaction with
+  effect stages between vector passes is noted under OQ-32.
+
+Open: the change to the flattening rule (Q4, Q5) and fractional
+translation (Q8); the remaining picks (Q6, Q7, Q12, Q13) stand
+unless Josh objects.

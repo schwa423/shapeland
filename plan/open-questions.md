@@ -374,7 +374,14 @@ section.
   paths would come in. To settle: one timeline per queue or per
   renderer; what a failed command buffer does to the values after
   it; whether the toy kernel offers the cross-session form.
-  Status: **Open** — with the flattening design after S4.
+  Josh (2026-12-17, reviewing design/012): one timeline per
+  renderer for now (D-53). Later it has to be thought through with
+  other stages: vector rendering paused for an effect on the pixels
+  so far (a blur clipped by a path, or more generally something
+  like Liquid Glass), then translucent paths drawn above it. That
+  would be a large change, since the number of dispatches is what
+  has decided performance so far (see also OQ-28).
+  Status: **Open** — with design/012.
 
 - **OQ-33 — Tooling for GPU work and unattended runs.** Raised by
   Josh (2026-12-17): optimize our tooling. What S4 ran into, as a
