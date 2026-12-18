@@ -688,5 +688,5 @@ section.
   the demo is also that frame kind's measurement; whether limits
   (keys, segments per fill) hold for Paris-30k; and that a 3D
   (projective) transform is not an affine one, so neither today's
-  fills nor design/012's levels cover it. Status: **Open** — design
-  after sort step 1.
+  fills nor design/012's levels cover it. Status: **Resolved** by
+  design/013 (D-59, D-60); a 3D transform stays a non-goal.

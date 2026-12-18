@@ -866,3 +866,14 @@ snap to whole pixels, with a key for fractional pans; the multi-app
 scenes pan and zoom but do not rotate; strokes are outlined by
 kurbo's stroker; the readout is in the window title. The document
 is not yet approved.
+
+## D-60 — design/013 approved: the interactive demo and outside scenes; sp1's amendments to design/006 and design/007
+
+*2026-12-17.* Josh approved design/013 with the picks on its two
+remaining questions: only oversized fills are clipped to the guard
+rectangle (Q7), and a kept segment longer than the vertex range is
+shortened (Q8). Its steps dm1 to dm3 may be built; dm4 (timing
+blocks) waits while benchmarking is held. He also approved amending
+the sentences of design/006 (the place items' order; what the frame
+sort covers) and design/007 (the frame sort's passes) that step sp1
+of design/010 makes wrong.

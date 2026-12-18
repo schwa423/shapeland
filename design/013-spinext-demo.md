@@ -1,5 +1,5 @@
 # 013 — Spinext demo: an interactive viewer, and Tiger and Paris-30k as scenes
-Status: Draft
+Status: Approved (2026-12-17, D-60), with the picks on Q7 and Q8
 Answers: OQ-39. Uses the scenes D-57 fetched, the window of
 [design/009](009-spinext-timing-harness.md) ("The window") and the frame
 kinds and pieces of [design/012](012-spinext-retention.md) (D-58).
