@@ -39,10 +39,12 @@ pub mod goldens;
 pub mod hash;
 pub mod multiapp;
 pub mod play;
+pub mod prepare_reference;
 pub mod rng;
 pub mod scene;
 pub mod workload;
 
+pub use prepare_reference::prepare_reference;
 use spinext_core::{Error, Fill, PreparedFill};
 
 /// A preparation function under test (section 3). Implementations pass
