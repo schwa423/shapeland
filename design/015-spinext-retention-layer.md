@@ -133,8 +133,12 @@ and the layer never appears in it.** (Q1, Q2.)
   `TimelineValue`, moved from `spinext-metal/src/model/timeline.rs`
   49-67 and re-exported at both old paths (`spinext_metal::renderer`,
   `renderer.rs` 111, and `model::timeline`), so `gpu_timeline.rs` 197
-  and `timeline_model.rs` compile unedited [I]. design/014 "Portability
-  notes" left that move to this piece. `Timeline<C>`, `Model` and
+  and `timeline_model.rs` compile unedited [I]. Its field stays
+  private; it gains a public `new(u64)`, and `ZERO`, `next` and `get`
+  stay public, since `metal` issues values from another crate. The one
+  unit-test helper that used the tuple constructor
+  (`model/timeline.rs`, `mod tests`, `v`) calls `new` (D-67).
+  design/014 "Portability notes" left that move to this piece. `Timeline<C>`, `Model` and
   `ScriptedQueue` stay in `spinext-metal::model`: they model `metal`'s
   pool, not a core concept.
 - `spinext-core`: the `Intermediates` trait and `RasterBytes` (below),

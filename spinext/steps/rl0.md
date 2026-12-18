@@ -21,7 +21,16 @@ You do not commit. Tests of the new surface come from another agent
    `spinext_metal::model::timeline::TimelineValue`), so
    `spinext-metal/tests/gpu_timeline.rs` and `timeline_model.rs`
    compile unedited. `Timeline<C>`, `Model` and `ScriptedQueue` stay
-   where they are. `spinext-core` stays `no_std`.
+   where they are. `spinext-core` stays `no_std`. One addition and one
+   test edit, decided by the owner (D-67): the type gains
+   `pub const fn new(n: u64) -> Self` (its field stays private;
+   `ZERO`, `next`, `get` stay public), and the unit-test helper `v` in
+   `spinext-metal/src/model/timeline.rs` (`mod tests`) calls
+   `TimelineValue::new(n)`. That one line is the only edit to any
+   existing test.
+   A slot that a flush has placed but whose size is not yet read back
+   keeps its own upper bound for `bytes` in a new `SlotInfo` field set
+   at the flush (bookkeeping only).
 2. **`RasterBytes` and `Intermediates`** in `spinext-core`'s renderer
    module, as the design's code block gives them (`Intermediates:
    Renderer`; `completed`, `ready_at`, `wait_until`, `bytes`), with

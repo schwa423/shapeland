@@ -966,3 +966,14 @@ revert a step must repeat in a second run of the affected blocks
 before the step is reverted. A design's "revert on any judged row
 established slower" is read with this rule; both runs are reported
 as they came.
+
+## D-67 — design/015: `TimelineValue` gets a public constructor in `spinext-core`
+
+*2026-12-18.* Moving `TimelineValue` to `spinext-core` with its
+field private leaves one unit-test helper of `spinext-metal`
+(`model/timeline.rs`, `mod tests`, `v`) unable to build a value by
+the tuple constructor. Josh picked a public
+`TimelineValue::new(u64)` in the core crate with that one helper
+line edited to call it, over a public field. `ZERO`, `next` and
+`get` stay public, because `metal` issues values from outside the
+core crate; this closes the earlier proposal to hide them.
