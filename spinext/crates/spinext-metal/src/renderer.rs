@@ -44,8 +44,8 @@ use objc2_metal::{
 };
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
-    COUNT_TOTAL, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE_TX, TILE_TY, TileRange,
-    bits_for,
+    COUNT_TOTAL, FrameKey, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE_TX, TILE_TY,
+    TileRange, bits_for,
 };
 use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
@@ -226,6 +226,17 @@ impl Persistent {
         }
         log.bytes_uploaded += bytes.len() as u64;
     }
+}
+
+/// The lowest bit a frame's pass sorts on, for a pass whose keys are
+/// packed by `key`: today `key.lo()`, so the sort compares every sorted
+/// field. Both call sites of the pass encoder's sort and
+/// [`testing::Hooks::run_sort_frame`] take it from here, and
+/// [`KeyPass::sort_passes`] counts the passes it gives.
+///
+/// Step sp1 of design/010 returns `key.tile_lo()` instead.
+pub fn frame_sort_lo(key: FrameKey) -> u32 {
+    key.lo()
 }
 
 /// The sort stage on the GPU: the sorter, made once for
@@ -2000,7 +2011,8 @@ impl MetalRenderer {
                     1,
                     &[&counts, &s.a, &records, &seg_params, &comp_params],
                 );
-                let (keys, sorted) = s.encode(&command_buffer, &counts, capacity, key.lo());
+                let (keys, sorted) =
+                    s.encode(&command_buffer, &counts, capacity, frame_sort_lo(key));
                 log.compute_passes += u32::from(sorted);
                 (counts, keys, records, seg_params, comp_params)
             } else {
@@ -2022,7 +2034,8 @@ impl MetalRenderer {
                 let keys = match sort.as_ref() {
                     Some(s) => {
                         s.load(log, &placed.keys);
-                        let (keys, sorted) = s.encode(&command_buffer, &counts, capacity, key.lo());
+                        let (keys, sorted) =
+                            s.encode(&command_buffer, &counts, capacity, frame_sort_lo(key));
                         log.compute_passes += u32::from(sorted);
                         keys
                     }
@@ -2095,7 +2108,7 @@ impl MetalRenderer {
                 candidates: plan.candidates,
                 capacity,
                 sorted_bits: key.sorted_bits(),
-                sort_passes: key.sort_passes(),
+                sort_passes: (64 - frame_sort_lo(key)).div_ceil(8),
             });
         }
         command_buffer.commit();
@@ -2767,6 +2780,18 @@ pub mod testing {
         /// `MAX_KEY_CAPACITY` keys.
         fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64>;
 
+        /// The frame's sort alone on the GPU, as a frame's pass runs it:
+        /// `keys` loaded into the sort's buffer `A` and sorted by
+        /// `sort_indirect` on bits [`super::frame_sort_lo`]`(key)` to 63
+        /// (nothing when that is 64), the count read on the GPU. Its bytes
+        /// are the model's `packed::sort_frame`.
+        ///
+        /// # Panics
+        ///
+        /// At a selection without the sort on the GPU, or for more than
+        /// `MAX_KEY_CAPACITY` keys.
+        fn run_sort_frame(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64>;
+
         /// The segment kernel alone on the GPU on packed keys, as the model's
         /// `packed::segment_packed`.
         fn run_segment_packed(
@@ -3089,6 +3114,10 @@ pub mod testing {
 
         fn run_sort_packed(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
             MetalRenderer::run_sort_packed(self, keys, key)
+        }
+
+        fn run_sort_frame(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
+            MetalRenderer::run_sort_frame(self, keys, key)
         }
 
         fn run_segment_packed(
@@ -3417,7 +3446,8 @@ pub mod testing {
             self.sort_alone(keys, KEY_SORT_LO)
         }
 
-        /// The sort stage alone on the GPU on bits `lo` (below 64) to 63.
+        /// The sort stage alone on the GPU on bits `lo` to 63, as a
+        /// frame's pass encodes it: the keys as loaded when `lo` is 64.
         pub(crate) fn sort_alone(&mut self, keys: &[u64], lo: u32) -> Vec<u64> {
             // `reserve` and `load` write `A`, which no render in flight may
             // still be using.

@@ -57,8 +57,11 @@ pub struct KeyPass {
     pub capacity: u32,
     /// Its key's sorted bits ([`FrameKey::sorted_bits`]).
     pub sorted_bits: u32,
-    /// The radix passes its sort ran: ⌈`sorted_bits` / 8⌉, 0 when there
-    /// is nothing to sort.
+    /// The radix passes its sort ran: ⌈(64 − `frame_sort_lo`) / 8⌉
+    /// ([`crate::renderer::frame_sort_lo`]), today ⌈`sorted_bits` / 8⌉; 0
+    /// when there is nothing to sort.
+    ///
+    /// Step sp1 of design/010 makes it the tile bits' passes.
     pub sort_passes: u32,
 }
 
@@ -120,6 +123,15 @@ impl MetalRenderer {
             return keys.to_vec();
         }
         self.sort_alone(keys, key.lo())
+    }
+
+    /// See [`crate::renderer::testing::Hooks::run_sort_frame`].
+    pub(crate) fn run_sort_frame(&mut self, keys: &[u64], key: FrameKey) -> Vec<u64> {
+        assert!(
+            self.sort.is_some(),
+            "run_sort_frame needs a selection with the sort on the GPU"
+        );
+        self.sort_alone(keys, crate::renderer::frame_sort_lo(key))
     }
 
     /// See [`crate::renderer::testing::Hooks::run_segment_packed`].

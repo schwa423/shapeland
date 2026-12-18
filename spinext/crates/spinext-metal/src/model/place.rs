@@ -231,10 +231,33 @@ pub(crate) fn tiles_of(a: i64, b: i64, t: i64) -> (i64, i64) {
     (a.div_euclid(t), -(-b).div_euclid(t))
 }
 
-/// The place items of a frame: every clipped group with an instance in
-/// ascending group index, then every instance in ascending index, each
-/// with its tile rectangle and the exclusive prefix of the rectangles'
-/// tile counts.
+/// The order of a frame's place items, as `(who, header, k)`: the
+/// [`WHO`](spinext_core::layout::WHO) word, the raster header and the
+/// instance index each item's keys carry. Every clipped group with an
+/// instance comes first, in ascending group index (its `k` the group's
+/// first instance), then every instance in ascending index. The one
+/// function that decides the order: [`place_items`] and
+/// [`super::packed::place_items_from_bounds`] (and so the bands) build
+/// their items from it.
+///
+/// Step sp1 of design/010 places each clip item just before its first
+/// instance's item.
+pub fn item_order(tables: &FrameTables) -> Vec<(u32, u32, u32)> {
+    let mut items = Vec::with_capacity(tables.groups.len() + tables.instances.len());
+    for (g, row) in tables.groups.iter().enumerate().skip(1) {
+        if row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE {
+            items.push((clip_who(g as u32), row.clip_header, row.first_instance));
+        }
+    }
+    for (k, row) in tables.instances.iter().enumerate() {
+        items.push((k as u32, row.header, k as u32));
+    }
+    items
+}
+
+/// The place items of a frame in [`item_order`]'s order, each with its
+/// tile rectangle and the exclusive prefix of the rectangles' tile
+/// counts.
 ///
 /// An item's rectangle is the tiles that meet its raster's box moved by
 /// its offset (extended without bound to the right when the raster is
@@ -250,19 +273,10 @@ pub fn place_items(
     tile: TileSize,
     size: SurfaceSize,
 ) -> Vec<PlaceItem> {
-    let mut items = Vec::new();
-    for (g, row) in tables.groups.iter().enumerate().skip(1) {
-        if row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE {
-            items.push((clip_who(g as u32), row.clip_header, row.first_instance));
-        }
-    }
-    for (k, row) in tables.instances.iter().enumerate() {
-        items.push((k as u32, row.header, k as u32));
-    }
     let t = i64::from(tile.pixels());
     let (w, h) = (i64::from(size.width), i64::from(size.height));
     let mut prefix = 0u32;
-    items
+    item_order(tables)
         .into_iter()
         .map(|(who, header, k)| {
             let hd = &headers[header as usize];

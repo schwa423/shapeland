@@ -24,7 +24,7 @@
 //! damage and write nothing.
 
 use spinext_core::layout::{
-    FrameKey, FrameKeyFields, NO_CLIP, PlaceItem, RasterHeader, Segment, TileRange, WHO_CLIP,
+    FrameKey, FrameKeyFields, PlaceItem, RasterHeader, Segment, TileRange, WHO_CLIP,
 };
 use spinext_core::{SurfaceSize, TileSize};
 
@@ -32,8 +32,7 @@ use super::band::Band;
 use super::batch::fill_bound;
 use super::composite::{CompositeInputs, Level, composite_with};
 use super::place::{
-    Damage, FrameTables, KeyFields, NO_INSTANCE, Placed, clip_who, item_geometry, place_with,
-    tiles_of,
+    Damage, FrameTables, KeyFields, Placed, item_geometry, item_order, place_with, tiles_of,
 };
 use super::pool::PoolView;
 
@@ -125,7 +124,8 @@ impl RasterBound {
 
 /// The place items of a frame as [`super::place::place_items`] builds
 /// them, with `bounds[h]` in place of header `h`'s extents: the same
-/// items in the same order with the same `who`, `header` and `k`, each
+/// items in the same order ([`item_order`]) with the same `who`, `header`
+/// and `k`, each
 /// rectangle the tiles that meet the bound's box moved by the item's
 /// offset (extended to the right without bound when `open`), cut by its
 /// clip rectangle, the surface and D_T's box, as there; `prefix` the
@@ -144,19 +144,10 @@ pub fn place_items_from_bounds(
     tile: TileSize,
     size: SurfaceSize,
 ) -> Vec<PlaceItem> {
-    let mut items = Vec::new();
-    for (g, row) in tables.groups.iter().enumerate().skip(1) {
-        if row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE {
-            items.push((clip_who(g as u32), row.clip_header, row.first_instance));
-        }
-    }
-    for (k, row) in tables.instances.iter().enumerate() {
-        items.push((k as u32, row.header, k as u32));
-    }
     let t = i64::from(tile.pixels());
     let (w, h) = (i64::from(size.width), i64::from(size.height));
     let mut prefix = 0u64;
-    items
+    item_order(tables)
         .into_iter()
         .map(|(who, header, k)| {
             let b = &bounds[header as usize];
@@ -379,6 +370,17 @@ pub fn sort_packed(keys: &[u64], key: FrameKey) -> Vec<u64> {
     sorted
 }
 
+/// The frame's sort stage on packed keys, the bytes a frame's pass must
+/// give: `spinext_sort::sort_reference` on bits `key.lo()` to 63, as
+/// [`sort_packed`]; the keys unchanged when that is no bit.
+///
+/// Step sp1 of design/010 sorts from `key.tile_lo()` instead.
+pub fn sort_frame(keys: &[u64], key: FrameKey) -> Vec<u64> {
+    let mut sorted = keys.to_vec();
+    spinext_sort::sort_reference(&mut sorted, key.lo());
+    sorted
+}
+
 /// The segment stage on packed keys: as [`super::sort::segment`] with
 /// every key's tile read through `key` (from bit [`FrameKey::tile_lo`])
 /// and counted from D_T's box, for a pass that did not overflow.
@@ -416,4 +418,109 @@ pub fn composite_packed<L: Level>(
         let f = key.unpack(k);
         (f.slot, f.record)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use spinext_core::layout::{GroupRow, InstanceRow, NO_CLIP, RasterHeader, WHO_CLIP};
+    use spinext_core::{Rect, SurfaceSize, TileSize};
+
+    use super::super::place::{Damage, FrameTables, NO_INSTANCE, item_order, place_items};
+    use super::{RasterBound, place_items_from_bounds};
+
+    /// A frame of five instances in four groups: group 1 clipped with
+    /// instances, group 2 unclipped, group 3 clipped with no instance,
+    /// group 4 clipped and nested in group 1. Every raster a 20 × 20 box.
+    fn tables() -> FrameTables {
+        let group = |parent, clip_header, first_instance| GroupRow {
+            parent,
+            opacity: 255,
+            clip_header,
+            first_instance,
+            ..GroupRow::default()
+        };
+        let instance = |header, group| InstanceRow {
+            header,
+            clip_x0: -1 << 20,
+            clip_y0: -1 << 20,
+            clip_x1: 1 << 20,
+            clip_y1: 1 << 20,
+            group,
+            ..InstanceRow::default()
+        };
+        FrameTables {
+            groups: vec![
+                group(0, NO_CLIP, 0),
+                group(0, 5, 2),
+                group(0, NO_CLIP, 0),
+                group(0, 6, NO_INSTANCE),
+                group(1, 7, 3),
+            ],
+            instances: vec![
+                instance(0, 0),
+                instance(1, 2),
+                instance(2, 1),
+                instance(3, 4),
+                instance(4, 0),
+            ],
+            background: 0,
+        }
+    }
+
+    /// Both builders of place items, design/006's from headers and the
+    /// renderer's from bounds, give their items in [`item_order`]'s order,
+    /// and that order holds each clipped group with an instance once (its
+    /// `k` the group's first instance) and each instance once.
+    ///
+    /// Mutation checked: `place_items_from_bounds` building its own order
+    /// with the instances before the clip items fails the second
+    /// assertion.
+    #[test]
+    fn items_follow_item_order() {
+        let t = tables();
+        let size = SurfaceSize::new(64, 64);
+        let tile = TileSize::T16;
+        let damage = Damage::of(&[Rect::of_surface(size)], tile, size);
+        let headers = vec![
+            RasterHeader {
+                rows: 20,
+                i0: 0,
+                i1: 19,
+                ..RasterHeader::default()
+            };
+            8
+        ];
+        let bounds = vec![
+            RasterBound {
+                row0: 0,
+                column0: 0,
+                rows: 20,
+                columns: 20,
+                open: false,
+            };
+            8
+        ];
+        let order = item_order(&t);
+        let of = |items: &[spinext_core::layout::PlaceItem]| -> Vec<(u32, u32, u32)> {
+            items.iter().map(|i| (i.who, i.header, i.k)).collect()
+        };
+        assert_eq!(of(&place_items(&t, &headers, &damage, tile, size)), order);
+        assert_eq!(
+            of(&place_items_from_bounds(&t, &bounds, &damage, tile, size)),
+            order
+        );
+        let mut clips: Vec<(u32, u32)> = order
+            .iter()
+            .filter(|i| WHO_CLIP.get(i.0.into()) == 1)
+            .map(|i| (i.1, i.2))
+            .collect();
+        clips.sort_unstable();
+        assert_eq!(clips, [(5, 2), (7, 3)]);
+        let instances: Vec<u32> = order
+            .iter()
+            .filter(|i| WHO_CLIP.get(i.0.into()) == 0)
+            .map(|i| i.0)
+            .collect();
+        assert_eq!(instances, [0, 1, 2, 3, 4]);
+    }
 }
