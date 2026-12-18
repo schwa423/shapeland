@@ -87,8 +87,9 @@ GPU block [M]:
   row of it met the rule either way.
 
 design/011's rule reads "Revert: any judged row established slower".
-Whether a verdict that a repeat does not confirm counts is the owner's
-decision; both comparisons are kept as they came.
+The owner decided that such a verdict must repeat in a second run
+before it reverts a step, and that rs1 is kept (D-66). Both
+comparisons are kept as they came.
 
 ## Not verified
 

@@ -953,3 +953,16 @@ when its length is under half its capacity, while its testing plan
 requires a capacity under twice the length, which a length of
 exactly half does not meet. Josh agreed to "at most half" in both
 places; rs1 was built that way.
+
+## D-66 — rs1 is kept; a "slower" verdict must repeat before it reverts a step
+
+*2026-12-18.* rs1's comparison established every `prepare` row
+faster (1.34 to 2.30 times, outputs equal) and three rows of one GPU
+block slower by 2 to 4%; a second run of those blocks established
+nothing and the three rows changed sign
+(spinext/reports/prepare-restructure.md). Josh decided rs1 is kept,
+and as a general rule: an "established slower" verdict that would
+revert a step must repeat in a second run of the affected blocks
+before the step is reverted. A design's "revert on any judged row
+established slower" is read with this rule; both runs are reported
+as they came.
