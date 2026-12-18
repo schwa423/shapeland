@@ -945,3 +945,11 @@ exact (Q8). Steps rl0 to rl4 are built now; rl5 is approved in
 principle and waits for design/014's tl4. The clause excluding the
 A/B "while benchmarking is held" was removed from "What approval
 covers" at approval, since benchmarking is allowed again.
+
+## D-65 — design/011: the output is shrunk at "at most half" its capacity
+
+*2026-12-18.* design/011's step 5 and Q3 said an output is shrunk
+when its length is under half its capacity, while its testing plan
+requires a capacity under twice the length, which a length of
+exactly half does not meet. Josh agreed to "at most half" in both
+places; rs1 was built that way.

@@ -161,7 +161,7 @@ After:
    back, so it keeps its capacity). `vertex()` is unchanged.
    `finish()` pushes the pairs (0, 1) ... (k − 2, k − 1), then
    (k − 1, 0): the order `% k` gave.
-5. **On success,** if the output's length is under half its capacity
+5. **On success,** if the output's length is at most half its capacity
    it is shrunk to fit (one reallocation, only when the bound was far
    off; Q3). The `PreparedFill` is returned; the scratch stays in the
    `Preparer`.
@@ -452,7 +452,7 @@ orders, errors included. Written by a test agent before the builder
 |---|---|---|---|
 | Q1 | The one-shot `prepare(fill)` | (a) stays, as `Preparer::new().prepare(fill)`; (b) removed, every caller moves to `Preparer` | (a): the conformance entry and 67 call sites stay as they are |
 | Q2 | Scratch after a large fill | (a) kept until the owner calls `release_scratch` or drops the `Preparer`; (b) freed automatically above a size (a constant with no measurement); (c) never freed | (a): the policy stays with the caller (D-32's principle) |
-| Q3 | An output far smaller than its reservation | (a) shrunk when under half its capacity; (b) never shrunk | (a): at most one reallocation, only when the bound was far off; the halving threshold is not measured |
+| Q3 | An output far smaller than its reservation | (a) shrunk when at most half its capacity; (b) never shrunk | (a): at most one reallocation, only when the bound was far off; the halving threshold is not measured |
 | Q4 | The A/B establishes nothing either way | (a) kept if outputs are equal and no judged row is slower (as D-50 for sp1); (b) reverted | (a): the step replaces code rather than adding a path, and removes allocations by construction |
 | Q5 | Existing callers | (a) none moves; the harness's new block alone holds a `Preparer`; (b) the testkit's `play` and the harness's `prepared()` move too | (a): keeps the one-shot path exercised by the full suite; a caller moves when it needs the gain |
 | Q6 | Where the oracle lives | (a) `spinext-testkit` (`prepare_reference`), usable by later designs' tests; (b) a test file of `spinext-core` | (a) |
