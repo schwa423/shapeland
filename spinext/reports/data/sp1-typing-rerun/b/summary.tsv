@@ -1,0 +1,240 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 32
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 745644954ee4825e6b206ff2f218971541e3253197b5b881fe2e75a462a1d04d
+# samples_bytes: 22082924
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	gpu_cb	32	308.8749945163727	283.45827013254166	437.91672214865685	310.3748895227909	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	place	32	101.833	97.458	142.25	101.833	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	sort	32	109	96.292	148.5	109.5	0.25	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	segment	32	25.541	22.833	37.291	27.208	0.28125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	composite	32	48.583	43.459	75.625	49.375	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	span	32	308.875	283.458	437.958	310.375	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	cb_outside_span	32	0.0000034229755669912265	-0.00008154344556032811	0.00007545948028564453	-0.000010311603546142578	0.46875	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	tick_ratio	32	1.0000000058189324	0.9999998468009036	1.0000001963847924	1.0000000291537297	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	frame_wall	32	594.8340000000001	569.25	755.2080000000001	602	0.25	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	frame_cpu	32	91.25	88.875	119.583	91.792	0.25	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.166	93.125	97.75	93.166	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	512.3745650053024	424.50008913874626	844.8753505945206	512.3745650053024	0.4375	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_before_wall_us	32	1252.375	926.125	2433.083	1252.375	0.34375	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	97.125	94.084	136.542	97.125	0.28125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.499966442585	255.12510910630226	508.33309069275856	255.499966442585	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; sampled	probe_after_wall_us	32	634	622	973.625	634	0.25	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	gpu_cb_plain	32	199.9582163989544	196.5831033885479	204.49981093406677	199.3337646126747	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	frame_wall	32	520.625	503.125	526.75	517.584	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	frame_cpu	32	68.542	68.083	69.042	68.542	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	96.084	93.125	122.75	96.084	0.28125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.54141029715538	255.24990633130074	425.4584200680256	255.54141029715538	0.3125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_before_wall_us	32	679.833	662.25	955.458	679.833	0.28125	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	94.125	94.083	97.125	94.125	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.4166130721569	255.29135018587112	255.70811703801155	255.4166130721569	0	-	-
+render/typing-glyph-step1/retained step damage; b2b warm; no markers	probe_after_wall_us	32	624.583	609.916	632.125	624.583	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	gpu_cb	32	288.1246618926525	285.0000746548176	425.66657066345215	295.16685754060745	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	place	32	122.75	120.458	175.208	123.583	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	sort	32	66.084	64.875	97.792	67.708	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	segment	32	25.916	25.042	38.166	26.5	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	composite	32	53.083	50.625	79.875	55.375	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	span	32	288.125	284.959	425.708	295.167	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.0000022351741790771484	-0.00006639957427978516	0.00006341934204101563	-0.000002294778823852539	0.5	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	tick_ratio	32	1.0000000612421387	0.9999998704180373	1.0000002482599366	1.0000000085866374	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	frame_wall	32	581.458	570.875	822.0830000000001	589.375	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	frame_cpu	32	89.583	86.666	167.667	90.125	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.167	93.125	96	93.167	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	255.4166130721569	255.29181584715843	255.62522932887077	255.4166130721569	0.03125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_before_wall_us	32	663.75	651.416	674.375	663.75	0.03125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	97.917	94.083	197.125	97.917	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.499966442585	255.3747035562992	424.50008913874626	255.499966442585	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; sampled	probe_after_wall_us	32	633.5	621.166	973.875	633.5	0.28125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	gpu_cb_plain	32	184.08335745334625	167.45831817388535	187.41656094789505	180.08332699537277	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	frame_wall	32	499.208	487.083	504.58299999999997	495.709	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	frame_cpu	32	66.625	66.083	67.375	66.625	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	96	93.166	122.833	96	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.62522932887077	255.29135018587112	509.2499777674675	255.62522932887077	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_before_wall_us	32	679.458	668	1005.75	679.458	0.3125	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	94.167	94.125	97.167	94.167	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.4585225880146	255.20846247673035	255.75002655386925	255.4585225880146	0	-	-
+render/typing-glyph-step15/retained step damage; b2b warm; no markers	probe_after_wall_us	32	622.125	603.75	639.958	622.125	0.03125	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	gpu_cb	32	286.4999696612358	281.9583751261234	403.37489917874336	296.5833991765976	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	place	32	119.958	118.166	170.5	122.125	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	sort	32	65.292	64.625	90.75	67.667	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	segment	32	25.458	24.875	37.292	26.167	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	composite	32	53.208	52.084	76.208	61.084	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	span	32	286.541	281.958	403.416	296.542	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.000007897615432739258	-0.0000838935375213623	0.00004419684410095215	-0.000007812499973169906	0.5	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	tick_ratio	32	1.0000000537848994	0.9999998689723327	1.0000002545344127	1.0000000269473683	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	frame_wall	32	577	569.5	864.458	590.209	0.28125	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	frame_cpu	32	88.791	85.292	195.5	89.458	0.34375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	95.958	93.166	96.291	95.958	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	255.3747035562992	255.24990633130074	255.499966442585	255.3747035562992	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_before_wall_us	32	667.958	646.625	679.166	667.958	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	97.875	94.042	153.917	97.875	0.34375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.62476366758347	255.3747035562992	508.41644406318665	255.62476366758347	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; sampled	probe_after_wall_us	32	642.791	619.041	1057.583	642.791	0.28125	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	gpu_cb_plain	32	179.16690558195114	169.4168895483017	183.8752068579197	177.00018361210823	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	frame_wall	32	491.834	472.417	502.12499999999994	490.29200000000003	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	frame_cpu	32	64.875	64.5	66.458	64.875	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	95.959	93.125	122.958	95.959	0.3125	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.87482377886772	255.3747035562992	424.7082397341728	255.87482377886772	0.375	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_before_wall_us	32	674.083	654.833	918.541	674.083	0.3125	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	94.167	94.125	94.375	94.167	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.4585225880146	255.16655296087265	255.75002655386925	255.4585225880146	0	-	-
+render/typing-glyph-step29/retained step damage; b2b warm; no markers	probe_after_wall_us	32	622.333	594.833	644.208	622.333	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	gpu_cb	32	541.2916652858257	383.750069886446	829.166267067194	509.3752406537533	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	place	32	202.416	132.834	336.917	201.416	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	sort	32	166	121.959	242.209	149.583	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	segment	32	38.333	30.25	49.5	39.375	0.375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	composite	32	99.583	73.958	150.5	92.625	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	span	32	541.333	383.75	829.167	509.375	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	cb_outside_span	32	0.000010788440704345703	-0.000022832870513411763	0.00004985928535461426	0.0000027418136596679688	0.46875	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	tick_ratio	32	0.9999999795664858	0.9999999180138287	1.0000000634920982	0.9999999966649674	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	frame_wall	32	802.9159999999999	641.167	1338.5829999999999	811.625	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	frame_cpu	32	72.667	52	251.75	70.25	0.46875	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.542	93.125	95.75	93.542	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	676.3753481209278	428.54156345129013	844.5000275969505	676.3753481209278	0.15625	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_before_wall_us	32	1263.333	945.208	2096.458	1263.333	0.34375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	136.042	93.958	171.542	136.042	0.28125	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	454.58367094397545	255.70811703801155	844.7500877082348	454.58367094397545	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; sampled	probe_after_wall_us	32	919.833	639.333	1595.5	919.833	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	gpu_cb_plain	32	250.75022131204605	229.75029423832893	255.62522932887077	248.41632694005966	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	frame_wall	32	522.458	501.583	537.334	520.417	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	frame_cpu	32	30.916	30.125	32.708	30.75	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	105.75	95.917	122.834	105.75	0.21875	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	339.50014039874077	255.5418759584427	844.0418168902397	339.50014039874077	0.4375	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_before_wall_us	32	858	677.416	1337.833	858	0.34375	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	94	93.916	97.042	94	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.58331981301308	255.4580569267273	255.87482377886772	255.58331981301308	0	-	-
+render/typing-line-step1/retained step damage; b2b warm; no markers	probe_after_wall_us	32	624.583	610.916	634.5	624.583	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	gpu_cb	32	704.6251557767391	359.2916764318943	768.833328038454	703.0833512544632	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	place	32	334.167	151.125	370.667	323.667	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	sort	32	134.833	81.208	151.208	134.209	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	segment	32	48.125	29.375	51.166	44.417	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	composite	32	140.542	75.708	154.458	139.916	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	span	32	704.625	359.333	768.833	703.042	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.0000022649765014648438	-0.00005340576171875	0.0000994248389929453	0.000010728836059570313	0.5	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	tick_ratio	32	1.000000011943898	0.9999998271384498	1.0000001307709134	0.999999985777848	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	frame_wall	32	1099.834	614.042	1257.666	1057.417	0.0625	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	frame_cpu	32	158.625	53.459	211.333	127.541	0.28125	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.459	93.166	95.958	93.459	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	339.66684713959694	255.29181584715843	512.1249705553055	339.66684713959694	0.375	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_before_wall_us	32	761.375	673.833	952.708	761.375	0.25	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	136.125	99.084	190.416	136.125	0.25	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	844.2499674856663	338.8752229511738	845.9584787487984	844.2499674856663	0.03125	-	-
+render/typing-line-step15/retained step damage; b2b warm; sampled	probe_after_wall_us	32	1400.75	668.333	1588.458	1400.75	0.0625	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	gpu_cb_plain	32	219.9583686888218	197.24993035197258	223.12486544251442	215.54157137870789	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	frame_wall	32	486.291	461	502.375	484.875	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	frame_cpu	32	28.916	28.417	31.958	29.25	0.03125	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	122.75	99	122.917	122.75	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	424.4167357683182	256.16632774472237	844.291877001524	424.4167357683182	0.40625	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_before_wall_us	32	942.125	686.958	1323.25	942.125	0.40625	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	93.958	93.917	98.25	93.958	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.62476366758347	255.33325970172882	255.83337992429733	255.62476366758347	0	-	-
+render/typing-line-step15/retained step damage; b2b warm; no markers	probe_after_wall_us	32	615.916	602.625	630.541	615.916	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	gpu_cb	32	630.1668472588062	437.45851144194603	664.7915579378605	615.7085299491882	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	place	32	294.458	197.375	312.083	287.167	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	sort	32	137.708	98.666	144.292	130.709	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	segment	32	40.959	36.625	46.959	41.917	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	composite	32	107.292	76.75	113.958	104.125	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	span	32	630.167	437.458	664.833	615.667	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	cb_outside_span	32	0.00005558133125305176	-0.00005263090133666992	0.0001462399959564209	0.00002339482307434082	0.46875	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	tick_ratio	32	0.9999999453186099	0.9999997586251251	1.0000000809083869	0.9999999613410236	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	frame_wall	32	1003.625	737.917	1135.958	991.8749999999999	0.03125	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	frame_cpu	32	145.625	73.917	171.792	126.417	0.21875	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.125	93.125	95.125	93.125	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	255.79147040843964	255.4580569267273	424.250029027462	255.79147040843964	0.375	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_before_wall_us	32	682.583	660.833	805.375	682.583	0.21875	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	171.583	136.583	231.875	171.583	0.25	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	843.999907374382	508.124940097332	845.7503281533718	843.999907374382	0.03125	-	-
+render/typing-line-step29/retained step damage; b2b warm; sampled	probe_after_wall_us	32	1450.458	1033.666	1577.125	1450.458	0.03125	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	gpu_cb_plain	32	178.04186791181564	176.00040882825851	181.45842477679253	178.12475562095642	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	frame_wall	32	450.16700000000003	440.875	454.125	447.542	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	frame_cpu	32	22.208	21.917	22.75	22.209	0.0625	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	122.833	112.334	136.167	122.833	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	798.6249402165413	424.04187843203545	844.5000275969505	798.6249402165413	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_before_wall_us	32	1313.708	884.416	1341.125	1313.708	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	94.167	94.125	97.292	94.167	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.4166130721569	255.24990633130074	255.66667318344116	255.4166130721569	0	-	-
+render/typing-line-step29/retained step damage; b2b warm; no markers	probe_after_wall_us	32	621.291	611.375	636.166	621.291	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	gpu_cb	32	436.70833110809326	421.9585098326206	441.4580762386322	433.2498647272587	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	place	32	147.667	144.375	149.958	147.625	0.125	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	sort	32	126.959	120.708	130.083	126.875	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	segment	32	32.292	28.708	33.583	30.833	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	composite	32	104.792	101.333	106.25	103.958	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	span	32	436.667	421.958	441.417	433.25	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.000027865171432495117	-0.0000743567943572998	0.00004023313522338867	-0.000019878149032592773	0.5625	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	tick_ratio	32	1.000000063304677	0.9999999136748418	1.0000001625869794	1.0000000490356038	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	frame_wall	32	698.9169999999999	677.917	705.0840000000001	696.083	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	frame_cpu	32	58.5	57.833	62	59.084	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	95.208	93.125	99	95.208	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	843.7498472630978	500.416848808527	844.4585837423801	843.7498472630978	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_before_wall_us	32	1257.708	1086.666	2185.916	1257.708	0.3125	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	97	93.667	100.292	97	0.125	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.5004321038723	255.24990633130074	255.9162676334381	255.5004321038723	0.15625	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; sampled	probe_after_wall_us	32	631.125	611.833	665.958	631.125	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	gpu_cb_plain	32	306.87497928738594	277.37487107515335	313.1250850856304	298.2914447784424	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	frame_wall	32	581.917	555.875	606.208	583.5	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	frame_cpu	32	39.208	37.583	41.916	39.542	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	95.917	93.166	99.042	95.917	0.125	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.24990633130074	255.12464344501495	256.124883890152	255.24990633130074	0.125	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_before_wall_us	32	680.791	663.541	711.333	680.791	0.09375	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	96.625	93.709	99	96.625	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.499966442585	255.29135018587112	255.70858269929886	255.499966442585	0	-	-
+render/typing-paragraph-step1/retained step damage; b2b warm; no markers	probe_after_wall_us	32	617.875	608.208	631.708	617.875	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	gpu_cb	32	403.6668688058853	375.4585050046444	411.12489998340607	400.0002518296242	0.1875	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	place	32	159.417	154.5	168.416	159.25	0.1875	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	sort	32	86.292	77.5	89.917	84.042	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	segment	32	31.208	27.458	32.458	29.709	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	composite	32	104.792	98	106.458	103.625	0.1875	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	span	32	403.708	375.417	411.125	400	0.1875	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.000010251998901367188	-0.00008079409599304199	0.00003221631050109863	-0.000007867813110351563	0.53125	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	tick_ratio	32	1.0000000276502954	0.9999999738824973	1.0000002111434794	1.0000000204258166	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	frame_wall	32	669.875	632.666	681.333	667.375	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	frame_cpu	32	58.334	56.125	60.667	58.75	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	96	93.125	99	96	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	424.250029027462	255.499966442585	789.2083376646042	424.250029027462	0.375	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_before_wall_us	32	840.333	675.583	1226.583	840.333	0.375	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	97.625	93.75	99.208	97.625	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.54141029715538	255.24990633130074	269.2081034183502	255.54141029715538	0.21875	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; sampled	probe_after_wall_us	32	629.458	604.791	701.208	629.458	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	gpu_cb_plain	32	270.24978771805763	251.4999359846115	274.8752012848854	267.2499977052212	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	frame_wall	32	544.916	531.792	564.125	545.8340000000001	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	frame_cpu	32	35.25	34.875	37.833	36.125	0.03125	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	96.041	93.208	99.042	96.041	0.125	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.37516921758652	255.20846247673035	255.87528944015503	255.37516921758652	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_before_wall_us	32	670.833	658.833	691.041	670.833	0.15625	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	93.792	93.75	99	93.792	0	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.62522932887077	255.29181584715843	255.9581771492958	255.62522932887077	0.03125	-	-
+render/typing-paragraph-step15/retained step damage; b2b warm; no markers	probe_after_wall_us	32	616.041	597.208	627.083	616.041	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	gpu_cb	32	445.62481343746185	429.375097155571	454.7499120235443	445.2499561011791	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	place	32	155.041	153.5	161.083	156	0.0625	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	sort	32	131.417	123.75	135.375	130.667	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	segment	32	31.917	28.792	33.416	30.292	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	composite	32	105.459	103.625	108.125	104.959	0.0625	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	span	32	445.625	429.334	454.75	445.291	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	cb_outside_span	32	-0.0000006258487701416016	-0.00006714463233947754	0.00006750226020812988	0.000004172325134277344	0.5	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	tick_ratio	32	1.0000000261804758	0.9999998623632023	1.0000001768632814	0.9999999997828329	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	frame_wall	32	713.125	691.9590000000001	723.583	709.875	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	frame_cpu	32	62.208	61	64.166	61.958	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_before_cpu_loop_us	32	93.167	93.125	97.25	93.167	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_before_gpu_us	32	338.95811066031456	255.54141029715538	508.6250603199005	338.95811066031456	0.375	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_before_wall_us	32	742.791	663.416	937.708	742.791	0.28125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_after_cpu_loop_us	32	93.625	93.584	98.166	93.625	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_after_gpu_us	32	255.54141029715538	255.29181584715843	255.74956089258194	255.54141029715538	0.0625	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; sampled	probe_after_wall_us	32	613.25	603.583	629.166	613.25	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	gpu_cb_plain	32	322.0834769308567	317.0417621731758	326.6250714659691	319.9167549610138	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	frame_wall	32	611.792	595.5840000000001	623.833	611.208	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	frame_cpu	32	42.917	41.792	43.292	42.792	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_before_cpu_loop_us	32	93.375	93.125	98.958	93.375	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_before_gpu_us	32	255.3747035562992	255.20846247673035	255.5418759584427	255.3747035562992	0.0625	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_before_wall_us	32	672.208	654.041	678.541	672.208	0.03125	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_after_cpu_loop_us	32	93.667	93.625	95.959	93.667	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_after_gpu_us	32	255.70811703801155	255.5004321038723	255.75002655386925	255.70811703801155	0	-	-
+render/typing-paragraph-step29/retained step damage; b2b warm; no markers	probe_after_wall_us	32	621.416	606.666	630.5	621.416	0	-	-
