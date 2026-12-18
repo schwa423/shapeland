@@ -1003,3 +1003,36 @@ His idea of ids set aside by the layer, so that a request returns
 the renderer's handle at once, is recorded as OQ-40 and not done
 now.
 
+## D-70 — The two ignored `metal` size tests are deleted
+
+2026-12-18. After D-68, `glyph_bytes_exact` and
+`corpus_bytes_exact` in `spinext-metal/tests/gpu_intermediates.rs`
+(ignored since they were written, "rl0: metal rows") assert an
+equality design/015 no longer claims. Their running siblings
+(`glyph_bytes_entries`, `corpus_bytes_entries`) check what holds:
+never below the formula, the entry term the value's, the row starts
+within the fill's row bound. Josh agreed to delete the two.
+
+## D-71 — design/014: releasing a queued fill drops it from the queue
+
+2026-12-18. design/014's Q1 pick (a), flushing the queue at the
+release of a queued fill, contradicts its invariant 4 (a release
+makes no wait), since that flush can wait for the older staging set
+or a due compaction. It also set aside D-37 item 1, where Josh had
+said a queued fill is released by dropping it from the queue; the
+draft's reason was one existing test's expectation, and that was
+not put to him as a reversal when he approved the picks (D-61).
+Josh now restores D-37 item 1: the release of a queued fill drops
+it from the queue, nothing is submitted for it, and invariant 4
+holds without exception. He agreed that
+`spinext-metal/tests/gpu_batch.rs`'s case of a release after a
+frame, and the timeline model with its seeded tests, change to
+match. The amendment's text is drafted for his approval with
+design/014's other open amendments; tl4 and tl5 stay held until
+then.
+
+The same day he agreed to a one-line
+`#[allow(clippy::missing_const_for_thread_local)]` in
+`spinext-retain/tests/allocation.rs`, which the non-macOS clippy run
+rejects although the initializer is already `const`.
+
