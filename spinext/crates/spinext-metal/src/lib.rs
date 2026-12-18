@@ -74,6 +74,8 @@ mod batch_hooks;
 mod frame_hooks;
 pub mod model;
 pub mod msl;
+#[doc(hidden)]
+pub mod xform_hooks;
 
 #[cfg(target_os = "macos")]
 mod batch;

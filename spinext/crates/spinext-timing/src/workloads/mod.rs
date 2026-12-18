@@ -55,6 +55,8 @@ mod paced;
 mod prepare;
 #[cfg(target_os = "macos")]
 mod stages;
+#[cfg(target_os = "macos")]
+mod xform;
 
 #[cfg(target_os = "macos")]
 pub use damage::{damage_rects_text, typing_steps};
@@ -140,6 +142,11 @@ pub enum Unit {
     /// previous frame (design/014, "What to measure, and when").
     /// [`CHURN_FRAMES`] timed frames.
     Churn(&'static str),
+    /// Experiment x12b (design/012, "The experiment before the build",
+    /// part (b)): the second preparation's integer transform kernel and a
+    /// float kernel over this many seeded points, alternating command
+    /// buffers, back to back. [`XFORM_FRAMES`] timed samples.
+    Xform(u32),
 }
 
 impl Unit {
@@ -158,6 +165,7 @@ impl Unit {
             Unit::Typing(s) => format!("typing:{s}"),
             Unit::Bench(s) => format!("bench:{s}"),
             Unit::Churn(s) => format!("churn:{s}"),
+            Unit::Xform(n) => format!("xform:{n}"),
         }
     }
 }
@@ -221,6 +229,28 @@ pub const CHURN_UNITS: [Unit; 2] = [Unit::Churn("glyph"), Unit::Churn("line")];
 /// Timed frames of a `churn` block, as many as a back-to-back
 /// whole-frame block's.
 pub const CHURN_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The `xform` units (experiment x12b): the transform kernels at Line's
+/// point count, 73,709, and ten times it. Not in the default set.
+pub const XFORM_UNITS: [Unit; 2] = [Unit::Xform(73_709), Unit::Xform(737_090)];
+
+/// Timed samples of an `xform` block, as many as a back-to-back
+/// whole-frame block's; each sample is one command buffer of each kernel.
+pub const XFORM_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The name of the `xform` block of `points` points.
+///
+/// ```
+/// use spinext_timing::workloads::xform_block;
+/// assert_eq!(xform_block(73_709),
+///     "xform/73709 points/integer and float transform kernels; alternating command buffers; back to back");
+/// ```
+pub fn xform_block(points: u32) -> String {
+    format!(
+        "xform/{points} points/integer and float transform kernels; alternating command \
+         buffers; back to back"
+    )
+}
 
 /// The start of a `churn` block's name: `churn/{scene}/...`.
 pub const CHURN_PREFIX: &str = "churn/";
