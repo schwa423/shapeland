@@ -235,7 +235,9 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
     }))
 }
 
-/// The verdict of a row.
+/// The verdict of a row. Only back-to-back rows are judged (D-44): a
+/// paced row's verdict is [`Verdict::Paced`] and a probe row's
+/// [`Verdict::Probe`], and neither counts as established or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// The rule holds: the difference is established.
@@ -247,16 +249,21 @@ pub enum Verdict {
     /// A calibration probe's row ([`is_probe_row`]): it measures the
     /// machine, not the build, and is not judged.
     Probe,
+    /// A row of a paced block ([`paced_blocks`]): reported with its
+    /// figures, ratio and interval, and not judged (D-44).
+    Paced,
 }
 
 impl Verdict {
-    /// `established`, `not established`, `not enough runs` or `probe`.
+    /// `established`, `not established`, `not enough runs`, `probe` or
+    /// `paced`.
     pub fn name(self) -> &'static str {
         match self {
             Verdict::Established => "established",
             Verdict::NotEstablished => "not established",
             Verdict::NotEnoughRuns => "not enough runs",
             Verdict::Probe => "probe",
+            Verdict::Paced => "paced",
         }
     }
 }
@@ -275,6 +282,7 @@ impl std::str::FromStr for Verdict {
             "not established" => Ok(Verdict::NotEstablished),
             "not enough runs" => Ok(Verdict::NotEnoughRuns),
             "probe" => Ok(Verdict::Probe),
+            "paced" => Ok(Verdict::Paced),
             _ => Err(format!("not a verdict: {s:?}")),
         }
     }
@@ -323,7 +331,7 @@ pub struct CompareRecord {
     pub fisher_p_b_slower: f64,
     /// Fisher's one-sided p that A is slow more often than B.
     pub fisher_p_a_slower: f64,
-    /// Paced rows: build A's upper median over runs of the block's missed
+    /// Paced rows ([`Verdict::Paced`]): build A's upper median over runs of the block's missed
     /// frames.
     pub missed_frames_a: Option<f64>,
     /// Paced rows: build B's.
@@ -375,7 +383,6 @@ pub struct BuildData<'a> {
 #[derive(Default)]
 struct RowData {
     per_run: BTreeMap<u32, Vec<f64>>,
-    paced: bool,
     with_core: usize,
     e: usize,
 }
@@ -395,7 +402,6 @@ fn rows_of(samples: &[SampleRecord]) -> (Vec<Key>, BTreeMap<Key, RowData>) {
         if let Some(v) = s.value_us {
             d.per_run.entry(s.run).or_default().push(v);
         }
-        d.paced |= s.process_cpu_ns.is_some();
         if let Some(c) = s.core_start {
             d.with_core += 1;
             d.e += usize::from(c == CoreType::E);
@@ -413,6 +419,30 @@ fn rows_of(samples: &[SampleRecord]) -> (Vec<Key>, BTreeMap<Key, RowData>) {
 /// ```
 pub fn is_probe_row(row: &str) -> bool {
     row.starts_with("probe_")
+}
+
+/// The suffix of the `runs.tsv` item that marks a block paced: a paced or
+/// display-paced block writes `{block}::period_ns` (its cadence's period,
+/// [`crate::workloads::BlockResult::items`]), a back-to-back block does
+/// not.
+pub const PACED_ITEM: &str = "::period_ns";
+
+/// The paced blocks of `runs`: each block with an item
+/// `{block}`[`PACED_ITEM`] in any run.
+///
+/// ```
+/// use spinext_timing::compare::paced_blocks;
+/// use spinext_timing::tsv::RunRecord;
+/// let r = RunRecord { run: 1, build: "x".into(), flags: String::new(),
+///     items: [("blk::period_ns".to_string(), "8333333".to_string()),
+///             ("other::frames".to_string(), "31".to_string())].into_iter().collect() };
+/// assert_eq!(paced_blocks(&[r]).into_iter().collect::<Vec<_>>(), ["blk"]);
+/// ```
+pub fn paced_blocks(runs: &[RunRecord]) -> BTreeSet<&str> {
+    runs.iter()
+        .flat_map(|r| r.items.keys())
+        .filter_map(|k| k.strip_suffix(PACED_ITEM))
+        .collect()
 }
 
 /// The upper median over `runs` of the item `{block}::missed_frames`
@@ -441,11 +471,15 @@ fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
 ///   builds' run medians (A first) with `rule`: `ratio` and the interval
 ///   from its bootstrap (all three `None` when it gives none, that is
 ///   when A's median is 0); `verdict` is `probe` on a calibration probe's
-///   row ([`is_probe_row`]: probes measure the machine, not the build, so
-///   their rows keep every figure but are never judged established or
+///   row ([`is_probe_row`]: probes measure the machine, not the build),
+///   else `paced` on a row of a paced block (one [`paced_blocks`] gives
+///   for either build: the `runs.tsv` item `{block}::period_ns`, which
+///   paced and display-paced blocks write and back-to-back blocks do
 ///   not), else `not enough runs` when either build has fewer than
 ///   `rule.min_runs` run medians, else `established` or `not established`
-///   as the rule says;
+///   as the rule says. Only back-to-back rows are judged (D-44): probe
+///   and paced rows keep every figure but are never judged established
+///   or not;
 /// - `interval_hi_over_lo`: `ci_hi / ci_lo`, `None` when there is no
 ///   interval or `ci_lo` is not above 0; roughly the smallest ratio the
 ///   comparison could have told from 1 on the row;
@@ -456,8 +490,8 @@ fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
 ///   `fisher_p_b_slower` is [`fisher_exact_greater`]`(slow_b, runs_b -
 ///   slow_b, slow_a, runs_a - slow_a)` and `fisher_p_a_slower` the same
 ///   with A's row first;
-/// - paced rows (a row any of whose samples, in either build, carries the
-///   process's CPU time `process_cpu_ns`): `missed_frames_*`, the upper
+/// - paced rows (verdict `paced`, and the probe rows of paced blocks):
+///   `missed_frames_*`, the upper
 ///   median over the build's runs that have it of the `runs.tsv` item
 ///   `{block}::missed_frames`, and `e_start_share_*`, the share of the
 ///   build's samples of the row whose `core_start` is E among those with
@@ -488,6 +522,8 @@ pub fn compare_rows(
 ) -> Vec<CompareRecord> {
     let (order, rows_a) = rows_of(a.samples);
     let (_, rows_b) = rows_of(b.samples);
+    let mut paced_set = paced_blocks(a.runs);
+    paced_set.extend(paced_blocks(b.runs));
     let mut out = Vec::new();
     for key in order {
         let (Some(da), Some(db)) = (rows_a.get(&key), rows_b.get(&key)) else {
@@ -499,8 +535,11 @@ pub fn compare_rows(
             continue;
         };
         let v = established(&ma, &mb, rule);
+        let paced = paced_set.contains(key.0.as_str());
         let verdict = if is_probe_row(&key.1) {
             Verdict::Probe
+        } else if paced {
+            Verdict::Paced
         } else if !v.enough_runs {
             Verdict::NotEnoughRuns
         } else if v.established {
@@ -512,7 +551,6 @@ pub fn compare_rows(
         let slow_a = ma.iter().filter(|&&m| m > limit).count() as u64;
         let slow_b = mb.iter().filter(|&&m| m > limit).count() as u64;
         let (na, nb) = (ma.len() as u64, mb.len() as u64);
-        let paced = da.paced || db.paced;
         let e_share = |d: &RowData| (d.with_core > 0).then(|| d.e as f64 / d.with_core as f64);
         out.push(CompareRecord {
             block: key.0.clone(),
@@ -686,7 +724,9 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
              bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio \
              is outside established_band_lo to established_band_hi; not enough runs when a \
              build has fewer runs; probe on the calibration probes' rows (probe_*), which \
-             measure the machine, not the build, and are not judged"
+             measure the machine, not the build, and are not judged; paced on the rows of paced \
+             blocks (a block with the runs.tsv item {block}::period_ns), which are reported and \
+             not judged (D-44): only back-to-back rows are judged"
                 .into(),
         ),
         (
@@ -709,9 +749,9 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
         ),
         (
             "paced".into(),
-            "rows whose samples carry the process's CPU time: missed_frames_* the upper median \
-             over runs of the block's missed frames, e_start_share_* the share of samples \
-             started on an E core"
+            "rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the \
+             upper median over runs of the block's missed frames, e_start_share_* the share of \
+             samples started on an E core"
                 .into(),
         ),
     ];
@@ -769,47 +809,56 @@ fn opt(v: Option<f64>) -> String {
     v.map_or_else(|| "-".into(), |v| format!("{v:.4}"))
 }
 
-/// A row is paced, for [`report_lines`], when any of its four paced
-/// columns (`missed_frames_*`, `e_start_share_*`) has a value.
-fn is_paced(r: &CompareRecord) -> bool {
-    r.missed_frames_a.is_some()
-        || r.missed_frames_b.is_some()
-        || r.e_start_share_a.is_some()
-        || r.e_start_share_b.is_some()
-}
-
 /// The `interval_hi_over_lo` below which [`report_lines`] counts a row's
 /// interval as narrow.
 pub const NARROW_HI_OVER_LO: f64 = 1.05;
+
+/// Whether `row` is a wall-time or GPU-time row, for the paced section of
+/// [`report_lines`]: its name ends in `_wall` or `_gpu`, or is `gpu_cb`.
+///
+/// ```
+/// use spinext_timing::compare::is_wall_or_gpu_row;
+/// assert!(is_wall_or_gpu_row("frame_wall") && is_wall_or_gpu_row("gpu_cb"));
+/// assert!(!is_wall_or_gpu_row("frame_cpu"));
+/// ```
+pub fn is_wall_or_gpu_row(row: &str) -> bool {
+    row.ends_with("_wall") || row.ends_with("_gpu") || row == "gpu_cb"
+}
 
 /// The printed table of a comparison. A pure function. Lines, in order:
 ///
 /// - `established: N rows`, then one line per established row (`ratio R
 ///   [LO, HI]  BLOCK :: ROW`, four decimals, `-` for a missing figure);
+///   only back-to-back rows are judged, so these are back-to-back rows;
 /// - `counts: rows compared N, established faster N, established slower
-///   N, not established N, not enough runs N, probe N` (faster: ratio
-///   below 1; rows compared counts every row, probe rows included);
-/// - two lines on the interval's width, `interval hi/lo, b2b stage rows:
-///   N rows, median M, under 1.05 S` and the same for `paced rows`, over
-///   the rows that are not probe rows and have an `interval_hi_over_lo`
-///   (paced: any of the four paced columns has a value; b2b stage: the
-///   others); `M` the [`median`] of that column, `S` the share of those
-///   rows whose value is below [`NARROW_HI_OVER_LO`], both four decimals,
-///   `-` for both with no rows. The column is roughly the smallest ratio
-///   the comparison could have told from 1;
+///   N, not established N, not enough runs N, probe N, paced N` (faster:
+///   ratio below 1; rows compared counts every row, probe and paced rows
+///   included);
+/// - two lines on the interval's width, `interval hi/lo, b2b rows: N
+///   rows, median M, under 1.05 S` and the same for `paced rows`, over
+///   the rows with an `interval_hi_over_lo` whose verdict is not `probe`
+///   (paced: verdict `paced`; b2b: the others); `M` the [`median`] of
+///   that column, `S` the share of those rows whose value is below
+///   [`NARROW_HI_OVER_LO`], both four decimals, `-` for both with no
+///   rows. The column is roughly the smallest ratio the comparison could
+///   have told from 1;
+/// - `paced rows, reported and not judged (D-44), wall and GPU rows: N
+///   rows`, then the rows of verdict `paced` that [`is_wall_or_gpu_row`]
+///   accepts, grouped by block in the order blocks first appear, one line
+///   each as for established rows;
 /// - `machine drift between the builds' runs (probe rows whose interval
 ///   excludes 1): N rows`, then one line per such row as for established
 ///   rows; the block names which block's probes drifted;
 /// - `slow share differs (Fisher p below 0.05): N rows` and one line per
-///   such row (either direction, probe rows included): `slow A S, B S;
-///   p(B slower) P, p(A slower) P  BLOCK :: ROW`.
+///   such row (either direction, probe and paced rows included): `slow A
+///   S, B S; p(B slower) P, p(A slower) P  BLOCK :: ROW`.
 ///
 /// ```
 /// use spinext_timing::compare::{report_lines, CompareFile};
 /// let lines = report_lines(&CompareFile::default());
 /// assert_eq!(lines[1], "counts: rows compared 0, established faster 0, established slower 0, \
-///     not established 0, not enough runs 0, probe 0");
-/// assert_eq!(lines[2], "interval hi/lo, b2b stage rows: 0 rows, median -, under 1.05 -");
+///     not established 0, not enough runs 0, probe 0, paced 0");
+/// assert_eq!(lines[2], "interval hi/lo, b2b rows: 0 rows, median -, under 1.05 -");
 /// ```
 pub fn report_lines(file: &CompareFile) -> Vec<String> {
     let interval_line = |r: &CompareRecord| {
@@ -836,19 +885,20 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
     let count = |v: Verdict| file.rows.iter().filter(|r| r.verdict == v).count();
     lines.push(format!(
         "counts: rows compared {}, established faster {}, established slower {}, not \
-         established {}, not enough runs {}, probe {}",
+         established {}, not enough runs {}, probe {}, paced {}",
         file.rows.len(),
         faster,
         est.len() - faster,
         count(Verdict::NotEstablished),
         count(Verdict::NotEnoughRuns),
-        count(Verdict::Probe)
+        count(Verdict::Probe),
+        count(Verdict::Paced)
     ));
-    for (kind, paced) in [("b2b stage rows", false), ("paced rows", true)] {
+    for (kind, paced) in [("b2b rows", false), ("paced rows", true)] {
         let w: Vec<f64> = file
             .rows
             .iter()
-            .filter(|r| r.verdict != Verdict::Probe && is_paced(r) == paced)
+            .filter(|r| r.verdict != Verdict::Probe && (r.verdict == Verdict::Paced) == paced)
             .filter_map(|r| r.interval_hi_over_lo)
             .collect();
         let narrow = w.iter().filter(|&&x| x < NARROW_HI_OVER_LO).count();
@@ -859,6 +909,29 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
             opt(median(&w)),
             opt(share)
         ));
+    }
+    let paced: Vec<&CompareRecord> = file
+        .rows
+        .iter()
+        .filter(|r| r.verdict == Verdict::Paced && is_wall_or_gpu_row(&r.row))
+        .collect();
+    let mut blocks: Vec<&str> = Vec::new();
+    for r in &paced {
+        if !blocks.contains(&r.block.as_str()) {
+            blocks.push(&r.block);
+        }
+    }
+    lines.push(format!(
+        "paced rows, reported and not judged (D-44), wall and GPU rows: {} rows",
+        paced.len()
+    ));
+    for b in blocks {
+        lines.extend(
+            paced
+                .iter()
+                .filter(|r| r.block == b)
+                .map(|r| interval_line(r)),
+        );
     }
     let drift: Vec<&CompareRecord> = file
         .rows
@@ -1083,7 +1156,7 @@ mod tests {
         assert_eq!(
             lines[2],
             "counts: rows compared 2, established faster 0, established slower 1, not \
-             established 0, not enough runs 0, probe 1"
+             established 0, not enough runs 0, probe 1, paced 0"
         );
         let drift = lines
             .iter()
@@ -1114,6 +1187,8 @@ mod tests {
             interval_hi_over_lo: lo.zip(hi).filter(|(l, _)| *l > 0.0).map(|(l, h)| h / l),
             verdict: if row.starts_with("probe_") {
                 Verdict::Probe
+            } else if paced {
+                Verdict::Paced
             } else {
                 Verdict::NotEstablished
             },
@@ -1178,12 +1253,149 @@ mod tests {
         let lines = report_lines(&file);
         assert_eq!(
             lines[2],
-            "interval hi/lo, b2b stage rows: 3 rows, median 1.1000, under 1.05 0.3333"
+            "interval hi/lo, b2b rows: 3 rows, median 1.1000, under 1.05 0.3333"
         );
         assert_eq!(
             lines[3],
             "interval hi/lo, paced rows: 2 rows, median 1.3000, under 1.05 0.0000"
         );
-        assert_eq!(lines[1].rsplit(", ").next(), Some("probe 1"));
+        assert!(lines[1].ends_with(", probe 1, paced 2"));
+    }
+
+    /// Samples of `rows` in two blocks over 16 runs, every value `base`
+    /// plus a small spread: `paced-blk` (paced by its runs' item
+    /// `paced-blk::period_ns`) and `b2b-blk`.
+    fn two_blocks(base: f64, rows: &[&str]) -> Vec<SampleRecord> {
+        (1..=16)
+            .flat_map(|r| {
+                ["paced-blk", "b2b-blk"].into_iter().flat_map(move |b| {
+                    rows.iter().map(move |row| SampleRecord {
+                        run: r,
+                        block: b.into(),
+                        row: (*row).into(),
+                        value_us: Some(base + (r % 4) as f64),
+                        ..SampleRecord::default()
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// 16 runs with `items` as each run's items.
+    fn runs_with(items: &[(&str, &str)]) -> Vec<RunRecord> {
+        (1..=16)
+            .map(|r| RunRecord {
+                run: r,
+                build: "x".into(),
+                flags: String::new(),
+                items: items
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// A row 10% slower in B, in a back-to-back block and in a paced block
+    /// (the item `{block}::period_ns` in build B's runs only): the
+    /// back-to-back row is established; the paced row's interval excludes
+    /// 1 too, yet its verdict is `paced`, with its ratio, interval and
+    /// missed frames kept, and it reads back as `paced`. A block whose
+    /// samples carry the process's CPU time but whose runs have no
+    /// `period_ns` item is judged. Mutation run: the `else if paced`
+    /// branch of `compare_rows` removed (the paced row became
+    /// established); restored.
+    #[test]
+    fn paced_row_excluding_one_is_not_judged() {
+        let a = two_blocks(100.0, &["frame_wall"]);
+        let mut b = two_blocks(110.0, &["frame_wall"]);
+        for s in b.iter_mut().filter(|s| s.block == "b2b-blk") {
+            s.process_cpu_ns = Some(1000);
+        }
+        let ra = runs_with(&[("paced-blk::missed_frames", "3")]);
+        let rb = runs_with(&[
+            ("paced-blk::period_ns", "8333333"),
+            ("paced-blk::missed_frames", "5"),
+        ]);
+        let rows = compare_rows(
+            BuildData {
+                runs: &ra,
+                samples: &a,
+            },
+            BuildData {
+                runs: &rb,
+                samples: &b,
+            },
+            &SlowThresholds::default(),
+            &EstablishedRule::default(),
+        );
+        assert_eq!(rows.len(), 2);
+        let (p, q) = (&rows[0], &rows[1]);
+        assert_eq!(
+            (p.block.as_str(), q.block.as_str()),
+            ("paced-blk", "b2b-blk")
+        );
+        assert_eq!(q.verdict, Verdict::Established);
+        assert_eq!(p.verdict, Verdict::Paced);
+        assert!(p.ci_lo.unwrap() > 1.0 && p.ratio == q.ratio);
+        assert_eq!(
+            (p.missed_frames_a, p.missed_frames_b),
+            (Some(3.0), Some(5.0))
+        );
+        assert_eq!(q.missed_frames_b, None);
+        let file = CompareFile {
+            header: Vec::new(),
+            rows,
+        };
+        let mut bytes = Vec::new();
+        file.write(&mut bytes).unwrap();
+        assert_eq!(CompareFile::read(&bytes[..]).unwrap(), file);
+    }
+
+    /// The printed table on a paced block and a back-to-back block, each
+    /// with rows `frame_wall`, `frame_cpu`, `gpu_cb` 10% slower in B: the
+    /// counts give `established slower 3` and `paced 3`, the established
+    /// rows are the back-to-back block's only, and the paced section lists
+    /// the paced block's wall and GPU rows (not `frame_cpu`). Mutation
+    /// run: `count(Verdict::Paced)` in the counts line replaced by
+    /// `count(Verdict::Probe)` (the line read `paced 0`); restored.
+    #[test]
+    fn paced_counts_and_section() {
+        let rows3 = ["frame_wall", "frame_cpu", "gpu_cb"];
+        let a = two_blocks(100.0, &rows3);
+        let b = two_blocks(110.0, &rows3);
+        let r = runs_with(&[("paced-blk::period_ns", "8333333")]);
+        let rows = compare_rows(
+            BuildData {
+                runs: &r,
+                samples: &a,
+            },
+            BuildData {
+                runs: &r,
+                samples: &b,
+            },
+            &SlowThresholds::default(),
+            &EstablishedRule::default(),
+        );
+        let lines = report_lines(&CompareFile {
+            header: Vec::new(),
+            rows,
+        });
+        assert_eq!(lines[0], "established: 3 rows");
+        assert!(lines[1..4].iter().all(|l| l.contains("  b2b-blk :: ")));
+        assert_eq!(
+            lines[4],
+            "counts: rows compared 6, established faster 0, established slower 3, not \
+             established 0, not enough runs 0, probe 0, paced 3"
+        );
+        assert!(lines[5].starts_with("interval hi/lo, b2b rows: 3 rows"));
+        assert!(lines[6].starts_with("interval hi/lo, paced rows: 3 rows"));
+        assert_eq!(
+            lines[7],
+            "paced rows, reported and not judged (D-44), wall and GPU rows: 2 rows"
+        );
+        assert!(lines[8].ends_with("  paced-blk :: frame_wall"));
+        assert!(lines[9].ends_with("  paced-blk :: gpu_cb"));
+        assert!(lines[10].starts_with("machine drift"));
     }
 }

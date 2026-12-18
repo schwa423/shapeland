@@ -17,9 +17,12 @@
 //! - `--profile`: the thread profile, `v1` (default) or `v2`
 //!   ([`Profile`]).
 //! - `--blocks`: a comma-separated list of `stages` (the stage set's
-//!   units), `paced` (the paced full redraws) or unit names (`flush`,
-//!   `render:glyph`, `render:glyph-rounded`, `stage-paced`, `paced:glyph`,
-//!   `paced:line`, `paced:paragraph`); default `stages,paced`. The units
+//!   units), `paced` (the paced full redraws), `b2b` (the back-to-back
+//!   whole-frame blocks, the paced full redraws' frames with no pause) or
+//!   unit names (`flush`, `render:glyph`, `render:glyph-rounded`,
+//!   `stage-paced`, `paced:glyph`, `paced:line`, `paced:paragraph`,
+//!   `b2b:glyph`, `b2b:line`, `b2b:paragraph`); default
+//!   `stages,paced,b2b`. The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -54,7 +57,10 @@ use crate::tsv::{
     self, RunRecord, RunsFile, SampleRecord, SamplesFile, SummaryFile, field, read_table,
     write_table,
 };
-use crate::workloads::{self, BlockResult, PACED_UNITS, Params, Profile, STAGE_UNITS, Unit};
+use crate::workloads::{
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, PACED_FULL_PREFIX, PACED_UNITS, Params,
+    Profile, STAGE_UNITS, Unit,
+};
 
 /// The most samples or frames a block may be given: every block's
 /// number of frames is fixed and bounded.
@@ -77,6 +83,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
     STAGE_UNITS
         .iter()
         .chain(&PACED_UNITS)
+        .chain(&B2B_FULL_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -118,7 +125,12 @@ pub fn period_ns_of_ms(ms: f64) -> Option<u64> {
 pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
     let mut out = None;
     let mut profile = Profile::V1;
-    let mut units: Vec<Unit> = STAGE_UNITS.iter().chain(&PACED_UNITS).copied().collect();
+    let mut units: Vec<Unit> = STAGE_UNITS
+        .iter()
+        .chain(&PACED_UNITS)
+        .chain(&B2B_FULL_UNITS)
+        .copied()
+        .collect();
     let mut p = Params::default();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -139,6 +151,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                     match name {
                         "stages" => units.extend(STAGE_UNITS),
                         "paced" => units.extend(PACED_UNITS),
+                        "b2b" => units.extend(B2B_FULL_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }
@@ -379,8 +392,9 @@ pub struct Report {
     pub samples: usize,
     /// Lines for the terminal: per paced block, its missed frames and
     /// probe slots (and display-paced, the display's period); in the
-    /// window, the readback, frontmost and occlusion items. No process
-    /// name but the harness's.
+    /// window, the readback, frontmost and occlusion items; then the gap
+    /// between paced and back-to-back frames from the summary written
+    /// ([`gap_lines`]). No process name but the harness's.
     pub lines: Vec<String>,
     /// With `--readback`, whether the presented frame equalled `cpu`'s
     /// with red and blue swapped.
@@ -392,13 +406,14 @@ pub struct Report {
 /// [`NAME_COLUMNS`]) to `names.local.tsv`, each made with a header if
 /// new, and rewrites `summary.tsv` from every sample in `samples.tsv`.
 /// `timebase` (`numer/denom`) goes into a new `samples.tsv`'s header.
+/// Returns the summary written.
 pub fn write_run(
     out: &Path,
     record: RunRecord,
     samples: Vec<SampleRecord>,
     names: Vec<Vec<String>>,
     timebase: String,
-) -> Result<(), String> {
+) -> Result<SummaryFile, String> {
     let runs_path = out.join("runs.tsv");
     let mut runs = read_file(&runs_path, RunsFile::read)?.unwrap_or_else(|| RunsFile {
         header: vec![(
@@ -444,7 +459,105 @@ pub fn write_run(
     })?;
 
     let summary = summary_file(&file.samples, runs.runs.len());
-    write_file(&out.join("summary.tsv"), |w| summary.write(w))
+    write_file(&out.join("summary.tsv"), |w| summary.write(w))?;
+    Ok(summary)
+}
+
+/// The rows a gap line divides: whole-frame wall time and GPU time.
+pub const GAP_ROWS: [&str; 2] = ["frame_wall", "gpu_cb"];
+
+/// The gap between paced and back-to-back frames (design/009, Goal 2), as
+/// lines printed after a run: for each paced full-redraw block of
+/// `summary` (block `paced-full/{scene}/...`) whose scene has a
+/// back-to-back whole-frame block (`b2b-full/{scene}/...`), in the order
+/// first seen, one line
+///
+/// `gap paced over b2b, SCENE (CADENCE): frame_wall P / B us = R, gpu_cb
+/// P / B us = R; FROM`
+///
+/// with `P` and `B` the two blocks' medians of run medians (one decimal),
+/// `R` their ratio (three decimals, `-` when `B` is not above 0, the row
+/// left out when either block lacks it), `CADENCE` the paced block's name
+/// after its last `; `, and `FROM` `one run's value` when a row of either
+/// block has one run, else `medians of N runs` (`N` the fewest runs of
+/// those rows). A pure function.
+///
+/// ```
+/// use spinext_timing::run::gap_lines;
+/// use spinext_timing::tsv::{SummaryFile, SummaryRecord};
+/// let r = |block: &str, row: &str, m| SummaryRecord { block: block.into(), row: row.into(),
+///     runs: 1, median_us: m, q1_us: m, q3_us: m, pooled_median_us: m, slow_share: None,
+///     e_start_share: None, p_cpu_share: None };
+/// let f = SummaryFile { header: vec![], rows: vec![
+///     r("paced-full/line/x; 8.33ms", "frame_wall", 6000.0),
+///     r("paced-full/line/x; 8.33ms", "gpu_cb", 4000.0),
+///     r("b2b-full/line/x; back to back", "frame_wall", 2000.0),
+///     r("b2b-full/line/x; back to back", "gpu_cb", 1600.0)] };
+/// assert_eq!(gap_lines(&f), vec!["gap paced over b2b, line (8.33ms): frame_wall 6000.0 / \
+///     2000.0 us = 3.000, gpu_cb 4000.0 / 1600.0 us = 2.500; one run's value"]);
+/// ```
+pub fn gap_lines(summary: &SummaryFile) -> Vec<String> {
+    let scene = |block: &str, prefix: &str| -> Option<String> {
+        let rest = block.strip_prefix(prefix)?;
+        Some(rest.split_once('/')?.0.to_string())
+    };
+    let row = |block: &str, row: &str| {
+        summary
+            .rows
+            .iter()
+            .find(|r| r.block == block && r.row == row)
+    };
+    let mut paced: Vec<&str> = Vec::new();
+    for r in &summary.rows {
+        if r.block.starts_with(PACED_FULL_PREFIX) && !paced.contains(&r.block.as_str()) {
+            paced.push(&r.block);
+        }
+    }
+    let mut lines = Vec::new();
+    for p in paced {
+        let Some(s) = scene(p, PACED_FULL_PREFIX) else {
+            continue;
+        };
+        let Some(b) = summary
+            .rows
+            .iter()
+            .map(|r| r.block.as_str())
+            .find(|b| scene(b, B2B_FULL_PREFIX).as_deref() == Some(s.as_str()))
+        else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        let mut fewest = u32::MAX;
+        for name in GAP_ROWS {
+            let (Some(rp), Some(rb)) = (row(p, name), row(b, name)) else {
+                continue;
+            };
+            fewest = fewest.min(rp.runs).min(rb.runs);
+            let ratio = if rb.median_us > 0.0 {
+                format!("{:.3}", rp.median_us / rb.median_us)
+            } else {
+                "-".into()
+            };
+            parts.push(format!(
+                "{name} {:.1} / {:.1} us = {ratio}",
+                rp.median_us, rb.median_us
+            ));
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        let cadence = p.rsplit_once("; ").map_or(p, |(_, c)| c);
+        let from = if fewest <= 1 {
+            "one run's value".to_string()
+        } else {
+            format!("medians of {fewest} runs")
+        };
+        lines.push(format!(
+            "gap paced over b2b, {s} ({cadence}): {}; {from}",
+            parts.join(", ")
+        ));
+    }
+    lines
 }
 
 /// Runs one run as `args` says and writes its files. Stops at the first
@@ -654,13 +767,14 @@ fn execute_on(
             .map(|(k, v)| vec![field(run), field("during"), field(k), field(v)]),
     );
     let n = samples.len();
-    write_run(
+    let summary = write_run(
         &args.out,
         record,
         samples,
         names,
         format!("{}/{}", tb.numer, tb.denom),
     )?;
+    lines.extend(gap_lines(&summary));
     Ok(Report {
         run,
         blocks: output.blocks.len(),

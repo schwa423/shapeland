@@ -749,6 +749,7 @@ pub(crate) fn run_units_in(
             Unit::Render(scene) => stages::render_part(&mut host, scene)?,
             Unit::StagePaced => stages::stage_paced_part(&mut host)?,
             Unit::Paced(scene) => paced::paced_full(&mut host, scene)?,
+            Unit::B2bFull(scene) => paced::b2b_full(&mut host, scene)?,
         }
     }
     let _ = profile::set_standard_policy();

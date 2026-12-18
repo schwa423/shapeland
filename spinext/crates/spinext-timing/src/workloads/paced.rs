@@ -7,7 +7,9 @@
 //! frame, `render_in_place()` of the whole surface and its wait are the
 //! timed region, as S4's timed region (the renderer's calls to GPU
 //! completion). In the window the block is display-paced, and each frame's
-//! target buffer is presented after the timed region.
+//! target buffer is presented after the timed region. The back-to-back
+//! whole-frame block renders the same frame with the same timed region
+//! and rows, back to back, on both hosts, presenting nothing.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -21,6 +23,7 @@ use spinext_testkit::scene::{FillId, SceneDesc};
 
 use super::host::{FrameOut, Frames, Host, Pace};
 use super::stages::{check_equal, cpu_bytes, gpu_span, metal, multiapp, prepared, with_damage};
+use super::{B2B_FULL_FRAMES, B2B_FULL_PREFIX, PACED_FULL_PREFIX};
 
 /// The paced full redraw's state between frames.
 struct FullRedraw {
@@ -101,12 +104,33 @@ impl Frames for FullRedraw {
 /// buffers' GPU time), microseconds; in the window also the present's
 /// rows (`Host::display_paced`).
 pub(super) fn paced_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
+    full_redraw(h, scene, false)
+}
+
+/// The back-to-back whole-frame block of `scene` (D-44): the paced full
+/// redraw's frame, its timed region and rows, rendered with no pause
+/// between frames after the b2b warm-up, [`B2B_FULL_FRAMES`] timed
+/// frames, probes before and after the block only. On both hosts it runs
+/// back to back and presents nothing.
+pub(super) fn b2b_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
+    full_redraw(h, scene, true)
+}
+
+/// The full-redraw block of `scene`, paced as [`paced_full`] or back to
+/// back as [`b2b_full`] when `b2b`.
+fn full_redraw(h: &mut Host<'_>, scene: &str, b2b: bool) -> Result<(), String> {
     let (size, tile, p) = (h.size(), h.tile(), h.params);
-    let block = if h.windowed() {
-        format!("paced-full/{scene}/metal in place; full redraw, paths retained; display-paced")
+    let block = if b2b {
+        format!(
+            "{B2B_FULL_PREFIX}{scene}/metal in place; full redraw, paths retained; back to back"
+        )
+    } else if h.windowed() {
+        format!(
+            "{PACED_FULL_PREFIX}{scene}/metal in place; full redraw, paths retained; display-paced"
+        )
     } else {
         format!(
-            "paced-full/{scene}/metal in place; full redraw, paths retained; {:.2}ms",
+            "{PACED_FULL_PREFIX}{scene}/metal in place; full redraw, paths retained; {:.2}ms",
             p.period_ns as f64 / 1e6
         )
     };
@@ -140,20 +164,28 @@ pub(super) fn paced_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
         token.wait();
         check_equal(&block, &token.pixels(), &w.cpu)?;
     }
-    let pace = if h.windowed() {
-        Pace::Display {
-            warmup: p.paced_warmup,
-        }
+    let (pace, frames) = if b2b {
+        (Pace::B2b, B2B_FULL_FRAMES)
+    } else if h.windowed() {
+        (
+            Pace::Display {
+                warmup: p.paced_warmup,
+            },
+            p.paced_frames,
+        )
     } else {
-        Pace::Paced {
-            period_ns: p.period_ns,
-            warmup: p.paced_warmup,
-        }
+        (
+            Pace::Paced {
+                period_ns: p.period_ns,
+                warmup: p.paced_warmup,
+            },
+            p.paced_frames,
+        )
     };
     h.block(
         block,
         pace,
-        p.paced_frames,
+        frames,
         &device,
         &mut w,
         vec![("pixels".to_string(), "equal to cpu".to_string())],

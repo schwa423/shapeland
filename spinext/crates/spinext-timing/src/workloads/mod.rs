@@ -8,8 +8,10 @@
 //! host gives it: a loop (b2b), a sleep to a period (paced), or in the
 //! window the display link's update (display-paced, [`display`]). On macOS
 //! the workloads are `metal`'s stage set (the blocks of
-//! `spinext-metal/examples/stage_timing.rs`) and `metal`'s paced full
-//! redraw with paths retained, rendered in place; [`run_units`] runs them.
+//! `spinext-metal/examples/stage_timing.rs`), `metal`'s paced full
+//! redraw with paths retained, rendered in place, and the same frame
+//! rendered back to back (the back-to-back whole-frame blocks, D-44);
+//! [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -89,17 +91,22 @@ pub enum Unit {
     /// `metal`'s paced full redraw of a scene (`glyph`, `line`,
     /// `paragraph`).
     Paced(&'static str),
+    /// The same frame as [`Unit::Paced`]'s, rendered back to back: the
+    /// back-to-back whole-frame block of a scene, [`B2B_FULL_FRAMES`]
+    /// timed frames.
+    B2bFull(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
-    /// `paced:line`, ...
+    /// `paced:line`, `b2b:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
             Unit::Render(s) => format!("render:{s}"),
             Unit::StagePaced => "stage-paced".into(),
             Unit::Paced(s) => format!("paced:{s}"),
+            Unit::B2bFull(s) => format!("b2b:{s}"),
         }
     }
 }
@@ -118,6 +125,25 @@ pub const PACED_UNITS: [Unit; 3] = [
     Unit::Paced("line"),
     Unit::Paced("paragraph"),
 ];
+
+/// The back-to-back whole-frame units: the paced full redraw's frames
+/// with no pause between them (D-44).
+pub const B2B_FULL_UNITS: [Unit; 3] = [
+    Unit::B2bFull("glyph"),
+    Unit::B2bFull("line"),
+    Unit::B2bFull("paragraph"),
+];
+
+/// Timed frames of a back-to-back whole-frame block ([`Unit::B2bFull`]),
+/// as many as a paced full-redraw block's by default.
+pub const B2B_FULL_FRAMES: usize = 241;
+
+/// The start of a paced full-redraw block's name:
+/// `paced-full/{scene}/...`.
+pub const PACED_FULL_PREFIX: &str = "paced-full/";
+/// The start of a back-to-back whole-frame block's name:
+/// `b2b-full/{scene}/...`, its paced counterpart's with `paced` replaced.
+pub const B2B_FULL_PREFIX: &str = "b2b-full/";
 
 /// `units` rotated left by `rotation` (modulo their number): the order
 /// of a run, rotated from run to run.

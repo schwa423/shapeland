@@ -29,8 +29,9 @@
 //!   status 1 if a part does not read back as set.
 //! - `spinext-timing run --out DIR ...`: one run of the workloads
 //!   (`spinext_timing::run` documents the arguments and files). Prints
-//!   the run's number, its blocks and rows, and each paced block's missed
-//!   frames; exits with status 1, writing nothing, if a frame's pixels
+//!   the run's number, its blocks and rows, each paced block's missed
+//!   frames, and per scene the gap between paced and back-to-back frames
+//!   in the directory's summary (`spinext_timing::run::gap_lines`); exits with status 1, writing nothing, if a frame's pixels
 //!   differ from `cpu`'s (naming the block) or another error stops it,
 //!   and with status 2 on bad arguments.
 //! - `spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME)
