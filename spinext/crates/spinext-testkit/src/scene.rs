@@ -485,10 +485,105 @@ fn add_corpus_group(group: &corpus::SvgGroup, number: u32, desc: &mut SceneDesc)
     }
 }
 
+// ---------------------------------------------------------------- anchoring
+
+/// The centre of the box around every point of `path`, control points
+/// included; `None` for a path with no points.
+pub fn control_box_centre(path: &Path) -> Option<Point> {
+    let mut points = path.commands.iter().flat_map(|cmd| match *cmd {
+        PathCommand::MoveTo(p) | PathCommand::LineTo(p) => [Some(p), None, None],
+        PathCommand::QuadTo(c, p) => [Some(c), Some(p), None],
+        PathCommand::CubicTo(c1, c2, p) => [Some(c1), Some(c2), Some(p)],
+        PathCommand::Close => [None, None, None],
+    });
+    let first = points.find_map(|p| p)?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+    for p in points.flatten() {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    Some(Point::new((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+}
+
+/// Anchors every fill of `desc` (design/013, "Terms"): moves each fill's
+/// path by minus the centre of its control-point box
+/// ([`control_box_centre`]), so that the box is centred on the origin,
+/// and returns those centres, the anchors, by fill id. A fill with no
+/// points keeps its path and has the anchor (0, 0). Instances, groups and
+/// fill transforms are unchanged, so a fill with the identity transform
+/// drawn at its anchor plus its instance's offset covers what it covered
+/// before, up to the rounding of the subtraction.
+pub fn anchor_fills(desc: &mut SceneDesc) -> BTreeMap<FillId, Point> {
+    let mut anchors = BTreeMap::new();
+    for (&id, fill) in desc.fills.iter_mut() {
+        let anchor = control_box_centre(&fill.path).unwrap_or(Point::new(0.0, 0.0));
+        if anchor != Point::new(0.0, 0.0) {
+            let path = map_points(&fill.path, |p| Point::new(p.x - anchor.x, p.y - anchor.y));
+            *fill = Arc::new(Fill {
+                path,
+                rule: fill.rule,
+                transform: fill.transform,
+            });
+        }
+        anchors.insert(id, anchor);
+    }
+    anchors
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use spinext_core::FillRule;
+
+    /// Anchoring centres each fill's control-point box on the origin,
+    /// returns the centres, and keeps every point's position relative to
+    /// its anchor; a fill with no points keeps the anchor (0, 0).
+    /// Mutation, run and restored (D-19): x moved by the anchor's y fails
+    /// here.
+    #[test]
+    fn anchoring_centres_each_fill() {
+        let mut p = rect_path(2.0, 4.0, 10.0, 6.0);
+        p.move_to(2.0, 4.0).cubic_to(
+            Point::new(12.0, -2.0),
+            Point::new(3.0, 5.0),
+            Point::new(2.0, 4.0),
+        );
+        let mut desc = SceneDesc {
+            fills: BTreeMap::new(),
+            frame: FrameDesc::new(SurfaceSize::new(4, 4), Color::WHITE),
+        };
+        for (id, path) in [
+            (1, p.clone()),
+            (5, rect_path(-3.0, -1.0, 1.0, 7.0)),
+            (6, Path::new()),
+        ] {
+            desc.fills.insert(
+                FillId(id),
+                Arc::new(Fill {
+                    path,
+                    rule: FillRule::EvenOdd,
+                    transform: Transform::IDENTITY,
+                }),
+            );
+        }
+        let before = desc.clone();
+        let anchors = anchor_fills(&mut desc);
+        assert_eq!(anchors[&FillId(1)], Point::new(7.0, 2.0));
+        assert_eq!(anchors[&FillId(5)], Point::new(-1.0, 3.0));
+        assert_eq!(anchors[&FillId(6)], Point::new(0.0, 0.0));
+        for (id, fill) in &desc.fills {
+            if !fill.path.commands.is_empty() {
+                assert_eq!(control_box_centre(&fill.path), Some(Point::new(0.0, 0.0)));
+            }
+            let a = anchors[id];
+            let back = map_points(&fill.path, |q| Point::new(q.x + a.x, q.y + a.y));
+            assert_eq!(back, before.fills[id].path, "{id}");
+            assert_eq!(fill.rule, FillRule::EvenOdd);
+        }
+        assert_eq!(desc.frame, before.frame);
+    }
 
     fn rect_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
         let mut p = Path::new();

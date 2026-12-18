@@ -56,6 +56,12 @@
 //!   that differs (after writing the run), 2 on bad arguments, and 3 when
 //!   its watchdog's timeout (default 120 s) passes, whatever the event
 //!   loop is doing.
+//! - `spinext-timing demo [--scene tiger]` (`demo --help` prints its
+//!   usage and exits 0): the interactive viewer of design/013
+//!   (`spinext_timing::demo`), macOS only. Exits with status 1, before any
+//!   window opens, when the scene's file is missing or differs (a message
+//!   naming the path, the expected SHA-256 and URL), or on an error; 2 on
+//!   bad arguments; 0 on escape or the window's close.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -85,12 +91,13 @@ fn main() -> ExitCode {
         Some("run") => run_cmd(&args[1..]),
         Some("app") => app_cmd(&args[1..]),
         Some("compare") => compare_cmd(&args[1..]),
+        Some("demo") => demo_cmd(&args[1..]),
         _ => {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
                  [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
                  --name NAME) [--runs N] [--timeout-s S] [--b-arg ARG]... [options] | compare \
-                 --summarize DIR | compare --export DIR [--to DEST]"
+                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene tiger]"
             );
             ExitCode::from(2)
         }
@@ -179,6 +186,34 @@ fn compare_cmd(args: &[String]) -> ExitCode {
                     dir.display()
                 );
             }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn demo_cmd(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{}", spinext_timing::demo::HELP);
+        return ExitCode::SUCCESS;
+    }
+    let parsed = match spinext_timing::demo::parse_demo_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("spinext-timing demo: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let result = spinext_timing::demo::run(&parsed);
+    #[cfg(not(target_os = "macos"))]
+    let result: Result<(), String> = {
+        let _ = parsed;
+        Err("the demo runs on macOS only".into())
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("spinext-timing demo: {e}");
             ExitCode::FAILURE
         }
     }

@@ -222,14 +222,40 @@ pub fn load_svg_str(text: &str, resources_dir: Option<&Path>) -> Result<CorpusSc
 }
 
 /// [`load_svg_str`] with `clip_paths` deciding what a `clip-path` does.
+/// Strokes are outlined to [`STROKE_TOLERANCE_PX`]
+/// ([`load_svg_str_with_tolerance`]).
 pub fn load_svg_str_with(
     text: &str,
     resources_dir: Option<&Path>,
     clip_paths: ClipPaths,
 ) -> Result<CorpusScene, Unsupported> {
+    load_svg_str_with_tolerance(text, resources_dir, clip_paths, STROKE_TOLERANCE_PX)
+}
+
+/// [`load_svg_str_with`] with the stroke outlines' tolerance as a
+/// parameter: the largest distance, in surface pixels (root user units),
+/// between a curve and the outline [`kurbo::stroke`] makes for it. The
+/// corpus passes [`STROKE_TOLERANCE_PX`]; the timing harness's demo
+/// (design/013) passes finer ones for zoomed views. A tolerance that is
+/// not finite and positive is [`Unsupported::Unreadable`].
+pub fn load_svg_str_with_tolerance(
+    text: &str,
+    resources_dir: Option<&Path>,
+    clip_paths: ClipPaths,
+    stroke_tolerance_px: f64,
+) -> Result<CorpusScene, Unsupported> {
+    if !(stroke_tolerance_px.is_finite() && stroke_tolerance_px > 0.0) {
+        return Err(Unsupported::Unreadable(format!(
+            "stroke tolerance {stroke_tolerance_px} is not finite and positive"
+        )));
+    }
     let tree = parse(text, resources_dir)?;
     let size = tree.size().to_int_size();
-    let root = convert_group(tree.root(), Affine::IDENTITY, clip_paths)?;
+    let options = Convert {
+        clip_paths,
+        stroke_tolerance_px,
+    };
+    let root = convert_group(tree.root(), Affine::IDENTITY, options)?;
     // usvg drops `text` elements when built without its text feature, so
     // they are found in the XML instead, after everything else.
     if has_text_element(text)? {
@@ -316,6 +342,14 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
     }))
 }
 
+/// What the conversion is asked to do, passed down the tree.
+#[derive(Clone, Copy, Debug)]
+struct Convert {
+    clip_paths: ClipPaths,
+    /// Stroke outlines' tolerance in surface pixels.
+    stroke_tolerance_px: f64,
+}
+
 /// Converts `group`, whose parent maps to the surface by `parent`.
 ///
 /// Transforms are composed down the tree, as resvg does when it renders,
@@ -324,8 +358,9 @@ fn has_text_element(text: &str) -> Result<bool, Unsupported> {
 fn convert_group(
     group: &usvg::Group,
     parent: Affine,
-    clip_paths: ClipPaths,
+    options: Convert,
 ) -> Result<SvgGroup, Unsupported> {
+    let clip_paths = options.clip_paths;
     let transform = parent * to_affine(group.transform());
     // A refused `clip-path` is reported before the features below, which
     // keeps the manifest's reasons for files outside `masking/clipPath/`
@@ -355,9 +390,11 @@ fn convert_group(
     for node in group.children() {
         match node {
             usvg::Node::Group(child) => {
-                children.push(Item::Group(convert_group(child, transform, clip_paths)?));
+                children.push(Item::Group(convert_group(child, transform, options)?));
             }
-            usvg::Node::Path(path) => convert_path(path, transform, &mut children)?,
+            usvg::Node::Path(path) => {
+                convert_path(path, transform, options.stroke_tolerance_px, &mut children)?
+            }
             usvg::Node::Image(_) => return Err(Unsupported::Image),
             usvg::Node::Text(_) => return Err(Unsupported::Text),
         }
@@ -497,10 +534,12 @@ fn pixel_box(path: &BezPath) -> [i64; 4] {
     ]
 }
 
-/// Converts `path`, which maps to the surface by `transform`.
+/// Converts `path`, which maps to the surface by `transform`, its strokes
+/// outlined to `stroke_tolerance_px`.
 fn convert_path(
     path: &usvg::Path,
     transform: Affine,
+    stroke_tolerance_px: f64,
     out: &mut Vec<Item>,
 ) -> Result<(), Unsupported> {
     if !path.is_visible() {
@@ -516,7 +555,7 @@ fn convert_path(
         .transpose()?;
     let stroke = path
         .stroke()
-        .map(|s| stroke_item(s, &local, transform))
+        .map(|s| stroke_item(s, &local, transform, stroke_tolerance_px))
         .transpose()?;
     let ordered = match path.paint_order() {
         usvg::PaintOrder::FillAndStroke => [fill, stroke],
@@ -546,6 +585,7 @@ fn stroke_item(
     stroke: &usvg::Stroke,
     local: &BezPath,
     transform: Affine,
+    stroke_tolerance_px: f64,
 ) -> Result<SvgFill, Unsupported> {
     let color = solid_color(stroke.paint())?;
     let join = match stroke.linejoin() {
@@ -573,10 +613,10 @@ fn stroke_item(
     let (to_stroke, dots) = split_zero_length(dashed.as_ref().unwrap_or(local));
     // The outline is computed in the path's own coordinates, where the
     // stroke width is defined, then mapped to the surface; the tolerance
-    // is scaled so that it is STROKE_TOLERANCE_PX after the mapping.
+    // is scaled so that it is `stroke_tolerance_px` after the mapping.
     let scale = max_scale(transform);
     let outline = if scale > 0.0 {
-        let tolerance = STROKE_TOLERANCE_PX / scale;
+        let tolerance = stroke_tolerance_px / scale;
         let mut outline =
             kurbo::stroke(to_stroke.iter(), &style, &StrokeOpts::default(), tolerance);
         for centre in dots {
@@ -1506,6 +1546,63 @@ mod tests {
         assert_eq!(image.data.len(), 7 * 3 * 4);
         assert_eq!(&image.data[..4], &[255, 0, 0, 255]);
         assert_eq!(&image.data[4 * 3..4 * 4], &[0, 0, 0, 0]);
+    }
+
+    /// The stroke tolerance is a parameter: the corpus's default gives the
+    /// same outline as [`load_svg_str_with`]; a finer one gives more
+    /// segments, each within it of the offset curve (here in surface
+    /// pixels under a `scale(4)`, so the tolerance is scaled as the
+    /// outline is); one that is not finite and positive is refused.
+    /// Mutation, run and restored (D-19): the stroke using
+    /// `STROKE_TOLERANCE_PX` in place of the parameter fails here.
+    #[test]
+    fn stroke_tolerance_is_a_parameter() {
+        let svg = |paint: &str| {
+            format!(
+                r#"<svg {SVG_NS} width="40" height="40"><g transform="scale(4)">
+                     <circle cx="5" cy="5" r="3" {paint}/></g></svg>"#
+            )
+        };
+        let stroked = svg(r#"fill="none" stroke="black" stroke-width="1""#);
+        let at = |tol: f64| {
+            let scene =
+                load_svg_str_with_tolerance(&stroked, None, ClipPaths::Refuse, tol).unwrap();
+            only_fill(&scene.root).path.clone()
+        };
+        let default = load_svg_str_with(&stroked, None, ClipPaths::Refuse).unwrap();
+        assert_eq!(only_fill(&default.root).path, at(STROKE_TOLERANCE_PX));
+        let source = load_svg_str(&svg(r#"fill="black""#), None).unwrap();
+        let source: Vec<PathSeg> = only_fill(&source.root).path.segments().collect();
+        let mut counts = Vec::new();
+        for tol in [1e-2, 1e-3, 1e-5] {
+            let outline = at(tol);
+            counts.push(outline.segments().count());
+            for seg in outline.segments() {
+                for k in 0..=16 {
+                    let p = seg.eval(f64::from(k) / 16.0);
+                    let d = source
+                        .iter()
+                        .map(|s| s.nearest(p, 1e-12).distance_sq.sqrt())
+                        .fold(f64::INFINITY, f64::min);
+                    // The stroke is 1 unit wide at scale 4: 2 px from the
+                    // circle on each side.
+                    assert!(
+                        (d - 2.0).abs() <= tol,
+                        "tolerance {tol}: a point {d} px from the circle"
+                    );
+                }
+            }
+        }
+        assert!(
+            counts.windows(2).all(|w| w[0] <= w[1]) && counts[0] < counts[2],
+            "{counts:?}"
+        );
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                load_svg_str_with_tolerance(&stroked, None, ClipPaths::Refuse, bad),
+                Err(Unsupported::Unreadable(_))
+            ));
+        }
     }
 
     #[test]

@@ -27,6 +27,9 @@
 //!   the tables computed from it (D-47).
 //! - `window` (macOS): the `app` subcommand's window, display link and
 //!   present.
+//! - [`demo`]: the `demo` subcommand (design/013), an interactive viewer
+//!   reached from nothing else: its view and input logic and scene table
+//!   on every host, its frame builder and window on macOS.
 //!
 //! [`state`] and [`profile`] read the machine on macOS; on other hosts
 //! every item they read is [`Unavailable`], so the crate builds and its
@@ -36,6 +39,7 @@ use std::fmt;
 
 pub mod checksum;
 pub mod compare;
+pub mod demo;
 pub mod profile;
 pub mod run;
 pub mod state;
