@@ -1,0 +1,37 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: c2719ea1e42c5f9baa3ad2fc23e7de50b1914b8ef78d5c93401f027ee4620865
+# samples_bytes: 8573658
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_gpu	16	10.0000761449337	9.916722774505615	10.083429515361786	9.999610483646393	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	float_gpu	16	8.624978363513947	8.58306884765625	8.791685104370117	8.624978363513947	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_wall	16	231.75	231.25	234	232.042	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	float_wall	16	245.375	244.37500000000003	246.75	245.5	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_minus_float_gpu	16	1.3327226042747498	1.25030055642128	1.3755634427070618	1.2917444109916687	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_cpu_loop_us	16	93.125	93.083	93.166	93.125	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_gpu_us	16	847.3335765302181	255.9581771492958	847.7913215756416	847.3335765302181	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_wall_us	16	2208.333	601.75	2236.416	2208.333	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_cpu_loop_us	16	94.291	94.25	94.333	94.291	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_gpu_us	16	255.24990633130074	255.12510910630226	255.37516921758652	255.24990633130074	0	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_wall_us	16	617.291	609.916	622.833	617.291	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_gpu	16	31.499657779932022	31.416304409503937	31.624920666217804	31.499657779932022	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	float_gpu	16	28.500333428382874	28.37507054209709	28.625130653381348	28.499867767095566	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_wall	16	266.95799999999997	266.58299999999997	269.25	267.792	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	float_wall	16	280.541	279.666	282.458	281.083	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_minus_float_gpu	16	3.000255674123764	2.9578804969787598	3.041699528694153	2.9997900128364563	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_cpu_loop_us	16	93.167	93.084	93.209	93.167	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_gpu_us	16	345.8750434219837	258.3335153758526	850.2500131726265	345.8750434219837	0.4375	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_wall_us	16	1965.291	1163.625	2368.375	1965.291	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_cpu_loop_us	16	94.333	94.291	94.334	94.333	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_gpu_us	16	255.37516921758652	255.24990633130074	255.499966442585	255.37516921758652	0	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_wall_us	16	624.75	611.583	632.416	624.75	0	-	-

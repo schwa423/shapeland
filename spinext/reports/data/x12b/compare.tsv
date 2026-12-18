@@ -1,0 +1,55 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: 1ffd29b6da6b93a66e986b814d20c72a124a5311
+# a_binary_sha256: 55e74abbfc2532e86a528179d33e6519fee83117c186aef323d3efe93de2c0a5
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# a_flags: command-line power-mode-not-high
+# b_runs: 16
+# b_build: 1ffd29b6da6b93a66e986b814d20c72a124a5311
+# b_binary_sha256: 55e74abbfc2532e86a528179d33e6519fee83117c186aef323d3efe93de2c0a5
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# b_flags: command-line power-mode-not-high
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# a_samples_sha256: af4e3162eff6e7ea8ed834d0006450b3581451f988ffc40ad923bc50c11a911e
+# a_samples_bytes: 8569979
+# b_samples_sha256: c2719ea1e42c5f9baa3ad2fc23e7de50b1914b8ef78d5c93401f027ee4620865
+# b_samples_bytes: 8573658
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_gpu	16	16	9.874813258647919	9.791925549507141	9.999610483646393	10.0000761449337	9.916722774505615	10.083429515361786	1.012685089125719	1	1.0253823933323862	1.0253823933323862	not established	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	float_gpu	16	16	8.583534508943558	8.500181138515472	8.666887879371643	8.624978363513947	8.58306884765625	8.791685104370117	1.0048282970758964	0.9951409135082604	1.0292754729324538	1.034301232077632	not established	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_wall	16	16	231.291	229.833	232.208	231.75	231.25	234	1.0019845130160707	0.9973060344827587	1.0119522085508272	1.014685736936972	not established	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	float_wall	16	16	244.167	242.792	244.667	245.375	244.37500000000003	246.75	1.0049474335188622	1.0010217969730286	1.0119753841606351	1.010942406270002	not established	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	int_minus_float_gpu	16	16	1.2922100722789764	1.25030055642128	1.3746321201324463	1.3327226042747498	1.25030055642128	1.3755634427070618	1.0313513513513513	0.9675675675675676	1.0666915052160955	1.1024465277373054	not established	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_cpu_loop_us	16	16	93.125	93.084	93.167	93.125	93.083	93.166	1	0.9995489932885906	1.0004404623780672	1.000891871329432	probe	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_gpu_us	16	16	428.37485671043396	258.2920715212822	847.6250804960728	847.3335765302181	255.9581771492958	847.7913215756416	1.9780189319164108	0.3050471186457451	3.2807611344204624	10.754932382201748	probe	0.4375	0.5	0.5000000000000008	0.760256119817851	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_wall_us	16	16	1855.75	605.375	2222.416	2208.333	601.75	2236.416	1.1899948807759666	0.2799231073669927	3.6341144391089335	12.982545361446112	probe	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_cpu_loop_us	16	16	94.292	94.25	94.333	94.291	94.25	94.333	0.9999893946464175	0.999120138233704	1.000445623342175	1.0013266523791766	probe	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_gpu_us	16	16	255.3747035562992	255.20846247673035	255.4166130721569	255.24990633130074	255.12510910630226	255.37516921758652	0.9995113172007228	0.9990208127436572	1.0003265559295442	1.0013070230061585	probe	0	0	1	1	-	-	-	-
+xform/73709 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_wall_us	16	16	620.5	609.208	630.541	617.291	609.916	622.833	0.9948283642224014	0.971529864561864	1.0149380933602317	1.0446802824923387	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_gpu	16	16	31.458213925361633	31.374860554933548	31.54156729578972	31.499657779932022	31.416304409503937	31.624920666217804	1.001317425543253	0.9973538716258168	1.0052993072413998	1.007966516039719	not established	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	float_gpu	16	16	28.458423912525177	28.37507054209709	28.541777282953262	28.500333428382874	28.37507054209709	28.625130653381348	1.0014726576561834	0.9956048624272923	1.0058587018954623	1.010299105453514	not established	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_wall	16	16	267.666	266.04200000000003	268.70799999999997	266.95799999999997	266.58299999999997	269.25	0.9973549124655353	0.9953329126731956	1.0078284649597307	1.0125541435708938	not established	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	float_wall	16	16	280.417	278.625	281.33299999999997	280.541	279.666	282.458	1.000442198582825	0.9961504693725941	1.0087850975010006	1.0126834534710045	not established	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	int_minus_float_gpu	16	16	2.9997900128364563	2.9583461582660675	3.041699528694153	3.000255674123764	2.9578804969787598	3.041699528694153	1.000155231294629	0.9725964482547459	1.0141282409563732	1.0427019785813048	not established	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_cpu_loop_us	16	16	93.125	93.125	93.208	93.167	93.084	93.209	1.0004510067114094	0.9995489932885906	1.000461541764163	1.000912960226762	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_gpu_us	16	16	847.6250804960728	258.2920715212822	850.6667800247669	345.8750434219837	258.3335153758526	850.2500131726265	0.40805192222434034	0.3038750106760163	3.287578345423871	10.818850612658645	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_before_wall_us	16	16	2318.541	1138.375	2350.333	1965.291	1163.625	2368.375	0.8476412537022204	0.4965687155095424	2.0183189655172415	4.064531055779844	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_cpu_loop_us	16	16	94.292	94.25	94.334	94.333	94.291	94.334	1.000434819496882	0.9995547734644985	1.0008912466843503	1.001337068518236	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_gpu_us	16	16	255.29181584715843	255.16655296087265	255.499966442585	255.37516921758652	255.24990633130074	255.499966442585	1.000326502321085	0.9995115567851688	1.0008175689732575	1.001306650412617	probe	0	0	1	1	-	-	-	-
+xform/737090 points/integer and float transform kernels; alternating command buffers; back to back	probe_after_wall_us	16	16	611.583	606.125	625.125	624.75	611.583	632.416	1.0215293754077535	0.9906383505262061	1.03913491246138	1.048954860176182	probe	0	0	1	1	-	-	-	-
