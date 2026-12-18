@@ -750,7 +750,7 @@ pub(crate) fn run_units_in(
             Unit::StagePaced => stages::stage_paced_part(&mut host)?,
             Unit::Paced(scene) => paced::paced_full(&mut host, scene)?,
             Unit::B2bFull(scene) => paced::b2b_full(&mut host, scene)?,
-            Unit::Prepare(scene) => prepare::prepare_block(&mut host, scene)?,
+            Unit::Prepare(scene) => prepare::prepare_part(&mut host, scene)?,
             Unit::Damage(scene) => damage::damage_part(&mut host, scene)?,
             Unit::Typing(g) => damage::typing_part(&mut host, g)?,
             Unit::Bench(u) => bench_blocks::bench_part(&mut host, u)?,

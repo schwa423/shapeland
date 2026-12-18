@@ -13,16 +13,23 @@
 //! items name what was prepared: the fills, the output segments, and the
 //! SHA-256 of the outputs ([`outputs_sha256`]), so that two builds'
 //! outputs can be compared from `runs.tsv` alone.
+//!
+//! The `prepare-reused` blocks are the same frames with one
+//! [`Preparer`] created at the block's setup and used for every fill of
+//! every frame, untimed call included, as a caller that keeps its
+//! scratch across frames does; their outputs hash as the `prepare`
+//! blocks' do. The unit `prepare:{scene}` runs both blocks of its scene,
+//! the `prepare` block first ([`prepare_part`]).
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use spinext_core::{Fill, FillRule, PreparedFill};
+use spinext_core::{Fill, FillRule, PreparedFill, Preparer};
 use spinext_metal::metal::MTLCreateSystemDefaultDevice;
 
 use super::host::{FrameOut, Frames, Host, Pace};
 use super::stages::multiapp;
-use super::{PREPARE_FRAMES, PREPARE_PREFIX};
+use super::{PREPARE_FRAMES, prepare_blocks};
 
 /// The bytes [`outputs_sha256`] hashes: for each fill in order, its rule
 /// as one byte (0 non-zero, 1 even-odd), its number of segments as a
@@ -55,17 +62,35 @@ pub(super) fn outputs_sha256(out: &[PreparedFill]) -> Result<String, String> {
         .ok_or_else(|| "outputs hash: no SHA-256 on this host".to_string())
 }
 
-/// Every fill prepared, in order.
-fn prepare_all(fills: &[Arc<Fill>]) -> Result<Vec<PreparedFill>, String> {
+/// Every fill prepared, in order: by `preparer` when there is one, else
+/// by the one-shot `spinext_core::prepare`.
+fn prepare_all(
+    fills: &[Arc<Fill>],
+    mut preparer: Option<&mut Preparer>,
+) -> Result<Vec<PreparedFill>, String> {
     fills
         .iter()
-        .map(|f| spinext_core::prepare(f).map_err(|e| format!("prepare: {e:?}")))
+        .map(|f| {
+            match preparer.as_deref_mut() {
+                Some(p) => p.prepare(f),
+                None => spinext_core::prepare(f),
+            }
+            .map_err(|e| format!("prepare: {e:?}"))
+        })
         .collect()
 }
 
-/// The `prepare` block's state between frames.
+/// The fills of `scene` at `size`, in fill order.
+fn scene_fills(scene: &str, size: spinext_core::SurfaceSize) -> Result<Vec<Arc<Fill>>, String> {
+    Ok(multiapp(scene, size)?.fills.values().cloned().collect())
+}
+
+/// The `prepare` and `prepare-reused` blocks' state between frames.
 struct PrepareAll {
     fills: Vec<Arc<Fill>>,
+    /// The `prepare-reused` block's `Preparer`, held for the block; none
+    /// for the `prepare` block.
+    preparer: Option<Preparer>,
     /// The last frame's outputs, dropped in the next frame's setup.
     last: Option<Vec<PreparedFill>>,
 }
@@ -79,7 +104,7 @@ impl Frames for PrepareAll {
     fn frame(&mut self) -> Result<FrameOut, String> {
         let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
         let t0 = Instant::now();
-        let out = prepare_all(&self.fills)?;
+        let out = prepare_all(&self.fills, self.preparer.as_mut())?;
         // The test aid's spin (`--busy-loop`), inside the timed region.
         super::busy::spin("prepare", t0);
         let wall = t0.elapsed().as_secs_f64() * 1e6;
@@ -98,20 +123,42 @@ impl Frames for PrepareAll {
     }
 }
 
-/// The `prepare` block of `scene` (`glyph`, `line`, `paragraph`) at the
-/// parameters' size: the scene's fills prepared once untimed (their
-/// outputs hashed), then the b2b warm-up and [`PREPARE_FRAMES`] timed
-/// frames, probes before and after the block only. Rows `prepare_wall`
-/// and `prepare_cpu` (the measuring thread's CPU time over the timed
-/// region), microseconds. Items: `fills`, `output_segments` and
-/// `outputs_sha256` ([`outputs_sha256`]); the last timed frame's outputs
-/// are hashed too, and a hash that differs from the untimed one is an
-/// error.
-pub(super) fn prepare_block(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
-    let block = format!("{PREPARE_PREFIX}{scene}/crate prepare; every fill in order; back to back");
-    let desc = multiapp(scene, h.size())?;
-    let fills: Vec<Arc<Fill>> = desc.fills.values().cloned().collect();
-    let first = prepare_all(&fills).map_err(|e| format!("{block}: {e}"))?;
+/// The blocks of the unit `prepare:{scene}` (`glyph`, `line`,
+/// `paragraph`), named by [`prepare_blocks`], at the parameters' size:
+/// the `prepare` block by the one-shot function, then the
+/// `prepare-reused` block with one [`Preparer`] created at its setup and
+/// used for its untimed call and every fill of every frame. Each block:
+/// the scene's fills prepared once untimed (their outputs hashed), then
+/// the b2b warm-up and [`PREPARE_FRAMES`] timed frames, probes before
+/// and after the block only. Rows `prepare_wall` and `prepare_cpu` (the
+/// measuring thread's CPU time over the timed region), microseconds.
+/// Items: `fills`, `output_segments` and `outputs_sha256`
+/// ([`outputs_sha256`]); the last timed frame's outputs are hashed too,
+/// and a hash that differs from the untimed one is an error, as is a
+/// `prepare-reused` hash that differs from the `prepare` block's.
+pub(super) fn prepare_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
+    let [one_shot, reused] = prepare_blocks(scene);
+    let a = run_block(h, scene, one_shot.clone(), None)?;
+    let b = run_block(h, scene, reused.clone(), Some(Preparer::new()))?;
+    if a != b {
+        return Err(format!(
+            "{reused}: outputs hash to {b}, {one_shot}'s to {a}"
+        ));
+    }
+    Ok(())
+}
+
+/// A `prepare` or `prepare-reused` block named `block`: by `preparer`
+/// when there is one, else by the one-shot function. Returns the
+/// outputs' hash.
+fn run_block(
+    h: &mut Host<'_>,
+    scene: &str,
+    block: String,
+    mut preparer: Option<Preparer>,
+) -> Result<String, String> {
+    let fills = scene_fills(scene, h.size())?;
+    let first = prepare_all(&fills, preparer.as_mut()).map_err(|e| format!("{block}: {e}"))?;
     let segments: usize = first.iter().map(|f| f.segments.len()).sum();
     let hash = outputs_sha256(&first).map_err(|e| format!("{block}: {e}"))?;
     drop(first);
@@ -119,7 +166,11 @@ pub(super) fn prepare_block(h: &mut Host<'_>, scene: &str) -> Result<(), String>
     // the one `MetalRenderer::new` takes.
     let device =
         MTLCreateSystemDefaultDevice().ok_or_else(|| format!("{block}: no Metal device"))?;
-    let mut w = PrepareAll { fills, last: None };
+    let mut w = PrepareAll {
+        fills,
+        preparer,
+        last: None,
+    };
     let items = vec![
         ("fills".to_string(), w.fills.len().to_string()),
         ("output_segments".to_string(), segments.to_string()),
@@ -143,7 +194,7 @@ pub(super) fn prepare_block(h: &mut Host<'_>, scene: &str) -> Result<(), String>
             "{block}: the last timed frame's outputs hash to {again}, the untimed call's to {hash}"
         ));
     }
-    Ok(())
+    Ok(hash)
 }
 
 #[cfg(test)]
@@ -205,5 +256,35 @@ mod tests {
         let mut b3 = b;
         b3.segments[0].y1 = 9;
         assert_ne!(h, outputs_sha256(&[a, b3]).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod reused_tests {
+    use super::*;
+    use spinext_core::SurfaceSize;
+
+    /// For each scene at the default size, the fills prepared by one
+    /// `Preparer` reused across them (and across two passes, the second
+    /// after `release_scratch`) hash as the one-shot function's do, so a
+    /// `prepare-reused` block's `outputs_sha256` equals its `prepare`
+    /// block's.
+    /// Mutation run: `prepare_all` given a `Preparer` dropping each
+    /// fill's last segment: the hashes differed and the test failed;
+    /// restored.
+    #[test]
+    fn reused_outputs_hash_as_one_shot() {
+        let size = SurfaceSize::new(1280, 800);
+        for scene in ["glyph", "line", "paragraph"] {
+            let fills = scene_fills(scene, size).unwrap();
+            assert!(!fills.is_empty(), "{scene}");
+            let one_shot = outputs_sha256(&prepare_all(&fills, None).unwrap()).unwrap();
+            let mut p = Preparer::new();
+            let reused = outputs_sha256(&prepare_all(&fills, Some(&mut p)).unwrap()).unwrap();
+            assert_eq!(reused, one_shot, "{scene}");
+            p.release_scratch();
+            let again = outputs_sha256(&prepare_all(&fills, Some(&mut p)).unwrap()).unwrap();
+            assert_eq!(again, one_shot, "{scene}, after release_scratch");
+        }
     }
 }

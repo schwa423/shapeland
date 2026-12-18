@@ -120,6 +120,37 @@ pub fn prepare(fill: &Fill) -> Result<PreparedFill, Error> {
     })
 }
 
+/// Scratch for preparing fills, reused across calls.
+///
+/// [`Preparer::prepare`] gives exactly what the one-shot [`prepare()`]
+/// gives for the same fill, output and errors alike: the scratch holds
+/// nothing that affects the output, since every buffer is cleared at the
+/// start of each fill. A caller that prepares many fills, frame after
+/// frame, holds one `Preparer` and so allocates its working memory once.
+///
+/// `Preparer` is `Send` and holds no shared state: use one per thread.
+/// Its scratch grows to the largest fill prepared, and whether to drop it
+/// is the owner's choice ([`Preparer::release_scratch`]). The scratch
+/// itself arrives with step rs1; until then a `Preparer` holds nothing.
+#[derive(Debug, Default)]
+pub struct Preparer {}
+
+impl Preparer {
+    /// A `Preparer` with no scratch; it allocates nothing.
+    pub fn new() -> Self {
+        Self {}
+    }
+
+    /// Prepares a fill (section 3), as [`prepare()`] does, reusing this
+    /// `Preparer`'s scratch.
+    pub fn prepare(&mut self, fill: &Fill) -> Result<PreparedFill, Error> {
+        prepare(fill)
+    }
+
+    /// Frees the scratch; the next fill allocates it again.
+    pub fn release_scratch(&mut self) {}
+}
+
 /// A path command with its points transformed (R18) and checked (R17).
 enum Cmd {
     Move((f64, f64)),
@@ -1003,5 +1034,85 @@ mod tests {
             segs(&line_fill(&tri, Transform::IDENTITY)),
             vec![(16, 8, 147, 58), (147, 58, 16, 58), (16, 58, 16, 8)]
         );
+    }
+}
+
+#[cfg(test)]
+mod preparer_tests {
+    use super::*;
+    use crate::path::{FillRule, Path};
+
+    const fn assert_send<T: Send>() {}
+    const _: () = assert_send::<Preparer>();
+
+    /// One `Preparer`, reused across fills of lines, curves, two rules,
+    /// an empty path, a released scratch and three errors, gives what
+    /// the one-shot `prepare` gives for each.
+    /// Mutation run: `Preparer::prepare` returning the fill's segments
+    /// reversed: the first fill with more than one segment differed and
+    /// the test failed; restored.
+    #[test]
+    fn preparer_equals_one_shot_prepare() {
+        let mut tri = Path::new();
+        tri.move_to(0.5, 0.25).line_to(4.6, 1.8).line_to(0.5, 1.8);
+        let mut curves = Path::new();
+        curves
+            .move_to(1.0, 1.0)
+            .quad_to(Point::new(10.0, 0.0), Point::new(20.0, 8.0))
+            .cubic_to(
+                Point::new(25.0, 30.0),
+                Point::new(5.0, 40.0),
+                Point::new(1.0, 12.0),
+            )
+            .close()
+            .move_to(30.0, 30.0)
+            .line_to(40.0, 31.0)
+            .line_to(35.0, 45.0);
+        let mut no_move = Path::new();
+        no_move.line_to(1.0, 1.0);
+        let mut far = Path::new();
+        far.move_to(0.0, 0.0).line_to(1.0e6, 0.0).line_to(0.0, 1.0);
+        let scaled = Transform::new(3.0, 0.5, -0.25, 2.0);
+        let fills = [
+            (tri.clone(), FillRule::NonZero, Transform::IDENTITY),
+            (curves.clone(), FillRule::EvenOdd, scaled),
+            (Path::new(), FillRule::NonZero, Transform::IDENTITY),
+            (no_move, FillRule::NonZero, Transform::IDENTITY),
+            (curves, FillRule::NonZero, Transform::IDENTITY),
+            (far, FillRule::NonZero, Transform::IDENTITY),
+            (
+                tri.clone(),
+                FillRule::NonZero,
+                Transform::new(f64::NAN, 0.0, 0.0, 1.0),
+            ),
+            (tri, FillRule::EvenOdd, scaled),
+        ];
+        let mut preparer = Preparer::new();
+        let mut errors = 0;
+        let mut multi = 0;
+        for (i, (path, rule, transform)) in fills.into_iter().enumerate() {
+            let fill = Fill {
+                path,
+                rule,
+                transform,
+            };
+            let want = prepare(&fill);
+            match &want {
+                Err(_) => errors += 1,
+                Ok(f) if f.segments.len() > 1 => multi += 1,
+                Ok(_) => {}
+            }
+            assert_eq!(preparer.prepare(&fill), want, "fill {i}");
+            if i == 4 {
+                preparer.release_scratch();
+            }
+        }
+        assert_eq!(errors, 3, "the fills include three errors");
+        assert!(
+            multi >= 3,
+            "the fills include several multi-segment outputs"
+        );
+        let mut d = Preparer::default();
+        d.release_scratch();
     }
 }

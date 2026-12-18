@@ -40,7 +40,7 @@ pub use damage::{TileSize, grow_damage, in_written_set};
 pub use error::{ColorSite, Error, PathGrammarError};
 pub use frame::{Frame, Group, GroupClip, Instance, RasterId, Rect, SurfaceSize, validate_frame};
 pub use path::{Fill, FillRule, Path, PathCommand, Point, Transform, validate_path};
-pub use prepare::prepare;
+pub use prepare::{Preparer, prepare};
 pub use prepared::{PreparedFill, Segment, validate_prepared_fill};
 pub use raster::RasterValue;
 pub use renderer::{Renderer, validate_render};

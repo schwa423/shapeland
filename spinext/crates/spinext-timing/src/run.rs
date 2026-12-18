@@ -21,7 +21,8 @@
 //!   units), `paced` (the paced full redraws), `b2b` (the back-to-back
 //!   whole-frame blocks, the paced full redraws' frames with no pause),
 //!   `prepare` (`spinext_core::prepare` over every fill of a scene, back
-//!   to back, CPU only), `damage` (retained renders over the 640 × 400
+//!   to back, CPU only; each unit also runs the same frames with one
+//!   `spinext_core::Preparer` held for the block), `damage` (retained renders over the 640 × 400
 //!   rectangle, each scene plain and rounded), `typing` (retained renders
 //!   of S2's typing steps 1, 15 and 29, each with its own damage; Noto
 //!   Sans from the corpus), `bench` (scripted views of Tiger and

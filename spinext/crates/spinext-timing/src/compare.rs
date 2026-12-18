@@ -591,8 +591,9 @@ pub fn paced_blocks(runs: &[RunRecord]) -> BTreeSet<&str> {
 }
 
 /// The suffix of the `runs.tsv` item in which a block records the hash of
-/// its outputs: a `prepare` block writes `{block}::outputs_sha256`
-/// ([`crate::workloads::Unit::Prepare`]), the SHA-256 of what
+/// its outputs: a `prepare` or `prepare-reused` block writes
+/// `{block}::outputs_sha256` ([`crate::workloads::Unit::Prepare`]),
+/// the SHA-256 of what
 /// `spinext_core::prepare` produced for the scene's fills.
 pub const OUTPUTS_ITEM: &str = "::outputs_sha256";
 

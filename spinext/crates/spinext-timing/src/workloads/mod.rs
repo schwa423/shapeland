@@ -118,7 +118,10 @@ pub enum Unit {
     B2bFull(&'static str),
     /// `spinext_core::prepare` over every fill of a scene (`glyph`,
     /// `line`, `paragraph`), back to back, CPU only: [`PREPARE_FRAMES`]
-    /// timed frames.
+    /// timed frames. Two blocks ([`prepare_blocks`]): the one-shot
+    /// function's, then the same frames with one `spinext_core::Preparer`
+    /// held for the block and used for every fill of every frame
+    /// (design/011, "Measurement plan").
     Prepare(&'static str),
     /// Retained renders of a multi-app scene (`glyph`, `line`,
     /// `paragraph`, each also `-rounded`) whose damage is the 640 × 400
@@ -325,12 +328,38 @@ pub const DAMAGE_640X400: &str = "640x400";
 /// The `typing` blocks' damage label in [`retained_block`].
 pub const DAMAGE_STEP: &str = "step damage";
 
-/// Timed frames of a `prepare` block ([`Unit::Prepare`]), as many as a
-/// back-to-back whole-frame block's.
+/// Timed frames of a `prepare` or `prepare-reused` block
+/// ([`Unit::Prepare`]), as many as a back-to-back whole-frame block's.
 pub const PREPARE_FRAMES: usize = B2B_FULL_FRAMES;
 
 /// The start of a `prepare` block's name: `prepare/{scene}/...`.
 pub const PREPARE_PREFIX: &str = "prepare/";
+
+/// The start of a `prepare-reused` block's name:
+/// `prepare-reused/{scene}/...`.
+pub const PREPARE_REUSED_PREFIX: &str = "prepare-reused/";
+
+/// The names of the blocks of the unit `prepare:{scene}`
+/// ([`Unit::Prepare`]), in the order it runs them: the one-shot
+/// function's `prepare` block, then the `prepare-reused` block, which
+/// holds one `spinext_core::Preparer` for the block.
+///
+/// ```
+/// use spinext_timing::workloads::prepare_blocks;
+/// assert_eq!(prepare_blocks("line"), [
+///     "prepare/line/crate prepare; every fill in order; back to back",
+///     "prepare-reused/line/crate Preparer reused; every fill in order; back to back",
+/// ]);
+/// ```
+pub fn prepare_blocks(scene: &str) -> [String; 2] {
+    [
+        format!("{PREPARE_PREFIX}{scene}/crate prepare; every fill in order; back to back"),
+        format!(
+            "{PREPARE_REUSED_PREFIX}{scene}/crate Preparer reused; every fill in order; back to \
+             back"
+        ),
+    ]
+}
 
 /// Timed frames of a back-to-back whole-frame block ([`Unit::B2bFull`]),
 /// as many as a paced full-redraw block's by default.
