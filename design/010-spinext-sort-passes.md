@@ -588,7 +588,8 @@ Decided (D-49): Q1 (a). For sp2, if it is approved later, the
 direction is Q2 (c) with Q3 (b): the one-group scan only, and
 design/006's rule against reading another threadgroup's writes
 stays. The options not taken on Q1, Q2 and Q3 remain available to
-try. Q4 to Q6 are open; Q6 is needed at the end of sp1.
+try. Q6 for sp1 is (a) (D-50): sp1 is kept unless a judged row is
+established slower. Q4, Q5 and Q6 for sp2 and sp3 are open.
 
 | # | Question | Options | Pick |
 |---|---|---|---|

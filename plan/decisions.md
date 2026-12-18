@@ -703,3 +703,12 @@ reading another threadgroup's writes kept. He asked that the
 options not taken on Q1 to Q3 be remembered as still available to
 try. Q6 (what happens to a step whose A/B establishes nothing) is
 not yet decided.
+
+## D-50 — design/010's step sp1 is kept unless a row gets slower
+
+*2026-12-17.* On design/010's Q6, Josh decided for sp1: the step is
+kept unless a judged row of its A/B is established slower. sp1 only
+removes sort passes and adds no GPU code. For a step that adds code
+(sp2), the main session's stated view is that it must show a
+measured gain to stay; that is not decided, since sp2 is not
+approved.
