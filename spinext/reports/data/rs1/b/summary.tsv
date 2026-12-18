@@ -1,0 +1,412 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 1f22112ece2e35cbd553900ae3a1e8ffdb4818ac0f36a38988f93360a3f469a4
+# samples_bytes: 33419377
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flush/glyph/b2b warm; each stage its own command buffer	init	16	4.541594535112381	4.4996850192546844	4.625413566827774	4.542060196399689	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	count	16	23.62532541155815	23.541506379842758	23.8749198615551	23.66676926612854	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	scan	16	17.166603356599808	16.999896615743637	17.62527972459793	17.208512872457504	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	emit	16	74.00009781122208	73.66668432950974	74.25015792250633	74.08345118165016	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	sort	16	248.37488308548927	246.0833638906479	257.125124335289	248.00002574920654	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	reduce	16	146.33359387516975	145.41670680046082	151.25004574656487	146.45839110016823	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	sum	16	512.2502334415913	509.95824858546257	530.5004306137562	515.1252262294292	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.208	93.166	95.958	93.208	0	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	844.4166742265224	843.999907374382	846.8753658235073	844.4166742265224	0	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_wall_us	16	1207.083	1185.625	1262.208	1207.083	0.125	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.166	94.125	94.25	94.166	0	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.54141029715538	255.24990633130074	255.70858269929886	255.54141029715538	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_wall_us	16	605.75	591.083	618.208	605.75	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	init	16	4.624947905540466	4.500150680541992	4.875008016824722	4.624947905540466	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	count	16	23.250002413988113	23.208558559417725	23.50006252527237	23.374799638986588	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	scan	16	17.208512872457504	17.12515950202942	17.708633095026016	17.374753952026367	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	emit	16	74.00009781122208	73.79194721579552	74.45830851793289	74.12489503622055	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	sort	16	250.70831179618835	247.33319878578186	259.62479412555695	250.83310902118683	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	reduce	16	148.37505295872688	145.12520283460617	150.62512829899788	147.7082259953022	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	sum	16	515.0823853909969	510.9580233693123	530.2084609866142	517.2081291675568	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.167	93.125	93.459	93.167	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	255.75002655386925	255.24990633130074	258.7498165667057	255.75002655386925	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_wall_us	16	584.333	562.916	610.375	584.333	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.166	94.084	95.792	94.166	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.4166130721569	255.16655296087265	255.87482377886772	255.4166130721569	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_wall_us	16	603.041	587.875	629.791	603.041	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	init	16	4.041939973831177	3.9581209421157837	4.0833838284015656	4.00003045797348	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	count	16	21.375250071287155	21.291431039571762	21.583400666713715	21.458137780427933	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	scan	16	18.124934285879135	17.66672357916832	18.24973151087761	18.00013706088066	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	emit	16	58.916863054037094	58.249570429325104	59.00021642446518	58.79160016775131	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	sort	16	173.37501049041748	170.75007781386375	175.16640946269035	172.62529581785202	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	reduce	16	62.70827725529671	59.50033664703369	64.12481889128685	60.66681817173958	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	sum	16	337.37393096089363	332.582276314497	340.8752381801605	337.1676430106163	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.917	93.875	95.666	93.917	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	255.75002655386925	255.33325970172882	258.2501620054245	255.75002655386925	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_wall_us	16	575.75	563.708	590.166	575.75	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.208	94.125	94.292	94.208	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.75002655386925	255.4166130721569	255.83337992429733	255.75002655386925	0.0625	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_wall_us	16	610.25	593.541	623.083	610.25	0.0625	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	compaction	16	5.208421498537064	5.125068128108978	5.541369318962097	5.25033101439476	0.0625	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_cpu_loop_us	16	93.125	93.125	93.209	93.125	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_gpu_us	16	258.1248991191387	257.87530466914177	258.374959230423	258.1248991191387	0.0625	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_wall_us	16	965.166	924.458	995.75	965.166	0.0625	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_cpu_loop_us	16	94.166	94.125	94.375	94.166	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_gpu_us	16	255.87482377886772	255.499966442585	256.37494400143623	255.87482377886772	0.0625	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_wall_us	16	604.791	587.791	626.833	604.791	0	-	-
+render/glyph/full redraw; b2b warm; sampled	gpu_cb	16	1303.7919998168945	1298.333052545786	1315.208151936531	1305.7081960141659	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	place	16	651.708	649.125	654.333	652.291	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	sort	16	154.208	152.708	157.333	154.375	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	segment	16	36.5	35.416	36.958	36.75	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	composite	16	440.292	435.333	444	439.917	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	span	16	1298.125	1292.416	1308.875	1300.292	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	cb_outside_span	16	5.375612918853676	5.291115126371324	5.624607916355217	5.458392381668091	0	-	-
+render/glyph/full redraw; b2b warm; sampled	tick_ratio	16	0.9959329109578146	0.9958063570138469	0.9959846171032293	0.9958973605202036	0	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_before_cpu_loop_us	16	93.166	93.125	93.5	93.166	0	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_before_gpu_us	16	843.5831405222416	843.0834859609604	843.7917567789555	843.5831405222416	0	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_before_wall_us	16	1257.25	1233.958	1327.166	1257.25	0.125	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.125	95.25	93.125	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_after_gpu_us	16	254.99984622001648	254.74978610873222	255.29135018587112	254.99984622001648	0.0625	-	-
+render/glyph/full redraw; b2b warm; sampled	probe_after_wall_us	16	604.708	594.416	623	604.708	0	-	-
+render/glyph/full redraw; b2b warm; no markers	gpu_cb_plain	16	1134.4999074935913	1126.8332600593567	1145.3749611973763	1134.2503130435944	0	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_before_cpu_loop_us	16	94.125	94.083	96.875	94.125	0.0625	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_before_gpu_us	16	254.58354502916336	254.45828214287758	254.9584023654461	254.58354502916336	0.0625	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_before_wall_us	16	591.583	580.041	597.166	591.583	0	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_after_cpu_loop_us	16	93.125	93.083	96.708	93.125	0	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_after_gpu_us	16	254.79169562458992	254.74978610873222	255.0003118813038	254.79169562458992	0	-	-
+render/glyph/full redraw; b2b warm; no markers	probe_after_wall_us	16	606.958	597.666	615	606.958	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	gpu_cb	16	771.624967455864	763.7916132807732	782.2918705642223	771.5001702308655	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	place	16	152.25	151.791	153.833	152.458	0.0625	-	-
+render/glyph/retained whole surface; b2b warm; sampled	sort	16	148	147.083	148.959	148.292	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	segment	16	34.875	33.792	36.667	35.334	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	composite	16	417.541	409.458	426.25	419.333	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	span	16	771.625	763.833	782.292	771.459	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	cb_outside_span	16	0.00001874566078186035	-0.00007578730583190918	0.00008038115504405141	-0.000004500150680541992	0.4375	-	-
+render/glyph/retained whole surface; b2b warm; sampled	tick_ratio	16	0.9999999867079549	0.9999999325768771	1.0000001042860198	1.000000007656145	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_before_cpu_loop_us	16	93.125	93.084	93.208	93.125	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_before_gpu_us	16	254.8745833337307	254.62498888373375	255.20846247673035	254.8745833337307	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_before_wall_us	16	620.583	610.708	631.375	620.583	0	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_after_cpu_loop_us	16	93.167	93.125	98.25	93.167	0.0625	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_after_gpu_us	16	254.9584023654461	254.8331394791603	255.20846247673035	254.9584023654461	0.0625	-	-
+render/glyph/retained whole surface; b2b warm; sampled	probe_after_wall_us	16	601.291	594.166	617.708	601.291	0	-	-
+render/glyph/retained whole surface; b2b warm; no markers	gpu_cb_plain	16	649.5416164398193	643.2915106415749	654.1251204907894	648.5413759946823	0	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_before_cpu_loop_us	16	94.167	94.084	97.042	94.167	0.0625	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_before_gpu_us	16	254.58307936787605	254.50019165873528	254.75025177001953	254.58307936787605	0.0625	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_before_wall_us	16	585.958	577.333	601.666	585.958	0	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_after_cpu_loop_us	16	93.125	93.084	95.917	93.125	0	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_after_gpu_us	16	254.9584023654461	254.875048995018	255.4166130721569	254.9584023654461	0	-	-
+render/glyph/retained whole surface; b2b warm; no markers	probe_after_wall_us	16	597.75	587.5	608.833	597.75	0.0625	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	199.16659221053123	194.66690719127655	417.33309626579285	200.58313384652138	0.25	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	place	16	107.916	105.25	244.792	109.417	0.25	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	5.75	5.667	10.5	5.916	0.25	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	21.792	21.333	35.209	22.541	0.25	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	39.75	38.166	84.833	40.875	0.25	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	93.208	93.125	94.166	93.208	0	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.5004321038723	255.499966442585	255.62476366758347	255.5004321038723	0	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	621.75	608.5	644.75	621.75	0	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	97	94.042	136.083	97	0.3125	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.4166130721569	255.20846247673035	844.2085236310959	255.4166130721569	0.375	-	-
+composite/glyph: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	637.625	600.083	1256.333	637.625	0.3125	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	615.5003793537617	610.2495826780796	628.3335387706757	617.1665154397488	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	place	16	180.916	179.667	184.458	181	0.0625	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	235.084	231.833	238.916	234.458	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	43.25	42.375	44	42.875	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	103.666	101.125	104.542	102.75	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	93.25	93.125	123	93.25	0.25	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.62522932887077	255.29135018587112	846.0832759737968	255.62522932887077	0.3125	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	631.208	606.25	1490.833	631.208	0.25	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	231.875	197.125	231.959	231.875	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	845.9165692329407	845.625065267086	846.1251854896545	845.9165692329407	0	-	-
+composite/glyph: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	1487.958	1474.041	1494.625	1487.958	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	694.7503425180912	678.0000403523445	701.1252455413342	689.2913952469826	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	157.292	155.333	158.667	156.375	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	193.708	185.333	195.667	187.834	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	39.542	37.875	40.083	38.583	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	253.042	248.459	254.459	251.833	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	171.542	152.459	172.167	171.542	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	845.5831557512283	844.1666141152382	846.1666293442249	845.5831557512283	0.0625	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	1498.041	1427.625	1543.333	1498.041	0	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	171.542	151.792	197.167	171.542	0.0625	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	846.0832759737968	845.7498624920845	846.7501029372215	846.0832759737968	0.0625	-	-
+composite/glyph: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	1418.833	1390.541	1465.916	1418.833	0.125	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	455.12523502111435	448.54171574115753	1185.2914467453957	461.6249352693558	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	114.125	111.667	297.041	114.958	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	131.042	128.708	291.459	133.083	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	31.625	30.583	52.125	34.666	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	160.584	158.75	502.333	163.375	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	136.375	136.166	151.833	136.375	0.0625	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	844.1247045993805	843.8332006335258	844.5000275969505	844.1247045993805	0	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	1298.083	1274.708	1358.791	1298.083	0	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	100.166	93.125	197.208	100.166	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.12510910630226	254.875048995018	844.6252904832363	255.12510910630226	0.375	-	-
+composite/glyph: solid key only (1010 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	614.166	598.791	1426.041	614.166	0.375	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	617.2079592943192	612.7916276454926	621.3751621544361	617.6251918077469	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	136.333	135.458	137.958	136.042	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	141.583	140.958	143.667	142	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	34.167	32.875	36.333	34.5	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	286	281.417	290.375	286.458	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	107.792	93.209	124.125	107.792	0.125	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	258.49975645542145	255.08319959044456	843.8336662948132	258.49975645542145	0.4375	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	652.666	624.541	1287.458	652.666	0.4375	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	93.167	93.083	94.084	93.167	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.12510910630226	254.875048995018	255.24990633130074	255.12510910630226	0.0625	-	-
+composite/glyph: 1 to 4 keys (2346 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	593.916	592.666	602.041	593.916	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	421.4998334646225	417.45835915207863	436.5001805126667	423.8751716911793	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	107.875	107.5	110.833	108.708	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	134.791	132.416	142.083	135.584	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	36.333	33.042	37.959	36.25	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	122.458	121.542	126.25	123.208	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	94.667	93.125	96.375	94.667	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.24990633130074	255.12510910630226	255.4585225880146	255.24990633130074	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	621.5	609.416	642.291	621.5	0.0625	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.084	95	93.125	0.125	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.62522932887077	255.4580569267273	255.91673329472542	255.62522932887077	0.1875	-	-
+composite/glyph: more than 4 keys (354 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	599.5	590.916	625.833	599.5	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	gpu_cb	16	1332.5419276952744	1325.5001977086067	1341.4998538792133	1332.2914019227028	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	place	16	666.625	664.375	672.375	666	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	sort	16	153.791	152.625	156.292	153.833	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	segment	16	38.166	37.208	38.667	38.458	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	composite	16	450.625	449.041	455.375	451.125	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	span	16	1326.333	1321	1336.166	1327.084	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	cb_outside_span	16	5.45787950921067	5.25003981590271	5.58343967795372	5.416282564401627	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	tick_ratio	16	0.9960261027212823	0.9958278660733004	0.9961636906496878	0.9960260832073258	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_before_cpu_loop_us	16	93.25	93.166	95.917	93.25	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_before_gpu_us	16	843.2501927018166	423.91661554574966	843.5836061835289	843.2501927018166	0	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_before_wall_us	16	1235.666	848.25	1269.041	1235.666	0.125	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_after_cpu_loop_us	16	93.209	93.125	95.209	93.209	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_after_gpu_us	16	255.12510910630226	254.875048995018	255.24990633130074	255.12510910630226	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; sampled	probe_after_wall_us	16	615.208	591.708	660.75	615.208	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	gpu_cb_plain	16	1156.3748121261597	1150.4585854709148	1159.6251279115677	1154.9168266355991	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_before_cpu_loop_us	16	94.083	94.042	94.125	94.083	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_before_gpu_us	16	254.8331394791603	254.62498888373375	255.0003118813038	254.8331394791603	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_before_wall_us	16	578.875	576.083	593.875	578.875	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_after_cpu_loop_us	16	93.291	93.166	97.042	93.291	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_after_gpu_us	16	254.875048995018	254.74978610873222	255.24990633130074	254.875048995018	0.0625	-	-
+render/glyph-rounded/full redraw; b2b warm; no markers	probe_after_wall_us	16	609.583	589.666	658.125	609.583	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	gpu_cb	16	796.9997823238373	794.9164137244225	811.9582198560238	800.7497526705265	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	place	16	177.333	176.167	180.334	178.417	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	sort	16	149.834	148.667	150.959	150.292	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	segment	16	38.333	37.709	39.042	38.583	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	composite	16	412.25	410.375	429.25	415.792	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	span	16	797	794.917	811.958	800.75	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	cb_outside_span	16	0.00003159046173095703	-0.00006699562072753906	0.00008368492126464844	0.0000011324882507324219	0.4375	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	tick_ratio	16	0.9999999700860189	0.9999999055477118	1.000000108253234	0.999999999589641	0	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_before_cpu_loop_us	16	93.209	93.125	101.083	93.209	0	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_before_gpu_us	16	254.79169562458992	254.70834225416183	254.875048995018	254.79169562458992	0.0625	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_before_wall_us	16	616.083	598.416	666.333	616.083	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_after_cpu_loop_us	16	93.208	93.125	97.791	93.208	0.0625	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_after_gpu_us	16	254.99984622001648	254.9584023654461	255.37516921758652	254.99984622001648	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; sampled	probe_after_wall_us	16	605.333	582.708	619.541	605.333	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	gpu_cb_plain	16	662.1251814067364	659.5002487301826	665.0830619037151	662.3747758567333	0.0625	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_before_cpu_loop_us	16	94.083	94	94.167	94.083	0.0625	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_before_gpu_us	16	254.83360514044762	254.62498888373375	254.9584023654461	254.83360514044762	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_before_wall_us	16	581.083	574.125	598.041	581.083	0.125	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_after_cpu_loop_us	16	93.166	93.125	94.125	93.166	0	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_after_gpu_us	16	255.08366525173187	254.83360514044762	255.37516921758652	255.08366525173187	0.0625	-	-
+render/glyph-rounded/retained whole surface; b2b warm; no markers	probe_after_wall_us	16	592.291	585.375	611.916	592.291	0.0625	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	214.375089854002	213.2500521838665	321.6248005628586	218.875240534544	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	place	16	120.583	118.875	180.917	121.917	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	5.959	5.875	11.458	6.333	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	22.666	22.334	27.292	23.666	0.1875	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	43	41	66.792	44.083	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	93.208	93.125	94.458	93.208	0	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.499966442585	255.4166130721569	255.62522932887077	255.499966442585	0.0625	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	632.875	612.916	650.958	632.875	0.0625	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	94.125	94.083	151.75	94.125	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.66667318344116	255.33325970172882	424.66679587960243	255.66667318344116	0.25	-	-
+composite/glyph-rounded: one tile/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	607.208	576.5	856.333	607.208	0.25	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	612.0833568274975	592.1251140534878	621.2913431227207	609.1250106692314	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	place	16	180.292	176	181.042	178.5	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	235.416	218.625	237.5	228.5	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	42.375	41.958	43.666	42.375	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	101.375	99.292	104.5	100.667	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	93.167	93.125	122.875	93.167	0.25	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.62522932887077	255.37516921758652	339.62493762373924	255.62522932887077	0.25	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	616.375	597.625	762.041	616.375	0.1875	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	197.25	164.792	231.875	197.25	0.0625	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	846.0832759737968	845.8751253783703	846.249982714653	846.0832759737968	0	-	-
+composite/glyph-rounded: two corner tiles, box the whole surface/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	1439.166	1413.416	1477	1439.166	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	694.500282406807	688.0001164972782	707.749743014574	691.5000267326832	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	159.042	157.959	160.292	157.542	0.0625	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	190.666	178.292	194.083	184.292	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	39.875	38.417	40.291	38.583	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	251.125	249.417	253.917	250.75	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	152.541	151.792	171.625	152.541	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	845.5002680420876	844.5000275969505	846.0003882646561	845.5002680420876	0.0625	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	1473.083	1329.458	1526.166	1473.083	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	197.208	164.75	197.417	197.208	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	845.9999226033688	845.6665091216564	846.249982714653	845.9999226033688	0	-	-
+composite/glyph-rounded: no key (290 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	1432	1408.916	1488.5	1432	0	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	633.0832839012146	630.0415843725204	643.5001268982887	635.125208646059	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	139	138.208	139.542	138.666	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	139.708	138.917	140.458	139.625	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	32.625	30.417	33.5	32.459	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	302.125	300.25	316.666	303.875	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	122.792	112.375	122.875	122.792	0	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	843.6250500380993	843.2501927018166	843.999907374382	843.6250500380993	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	1256.875	1247.291	1282.333	1256.875	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.084	95.958	93.125	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	254.99984622001648	254.8331394791603	255.25037199258804	254.99984622001648	0.0625	-	-
+composite/glyph-rounded: 1 to 4 keys (2613 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	598.75	591.125	620.583	598.75	0.0625	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	gpu_cb	16	528.041273355484	525.2915434539318	531.8331532180309	529.6249873936176	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	place	16	135.166	134.625	136.583	135.875	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	sort	16	139.375	138.75	139.875	140.042	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	segment	16	36.625	36.083	38.25	37.875	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	composite	16	198.083	197.125	199.541	198.834	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_cpu_loop_us	16	94.875	93.125	99.25	94.875	0.0625	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_gpu_us	16	255.33325970172882	255.08319959044456	255.70811703801155	255.33325970172882	0.0625	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_before_wall_us	16	631.166	619.25	663.041	631.166	0.0625	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_cpu_loop_us	16	93.208	93.125	95.959	93.208	0.125	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_gpu_us	16	255.08319959044456	254.9164928495884	255.3747035562992	255.08319959044456	0.1875	-	-
+composite/glyph-rounded: more than 4 keys (1097 tiles)/retained; damage the class's tiles alone; b2b warm; sampled	probe_after_wall_us	16	594.125	588.041	607	594.125	0.1875	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	render_wall	16	3427.208	3097.917	3664.875	3405.708	0	0.6310483870967742	0.19274210779502998
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	render_cpu	16	919.25	464.959	1037.042	850.458	0	0.6310483870967742	0.19274210779502998
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_before_cpu_loop_us	16	93.167	93.125	94.958	93.167	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_before_gpu_us	16	843.4164337813854	843.0001325905323	843.999907374382	843.4164337813854	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_before_wall_us	16	1248.833	1234.875	1261.916	1248.833	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_cadence_cpu_loop_us	16	289.125	223.125	291.125	211.542	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_cadence_gpu_us	16	852.2495627403259	850.2500131726265	853.7503890693188	850.2500131726265	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_cadence_wall_us	16	2180.916	1966.083	2372.333	1966.083	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_after_cpu_loop_us	16	197.208	146.834	218.167	197.208	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_after_gpu_us	16	843.5416966676712	508.2497373223305	843.999907374382	843.5416966676712	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/render	probe_after_wall_us	16	1358.625	1253.75	1507.5	1358.625	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	in_place_wait_wall	16	3020.666	2977.25	3148.167	3015.417	0	0.4657258064516129	0.3301001640663715
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	in_place_wait_cpu	16	351.083	329.542	585.666	375.25	0.4375	0.4657258064516129	0.3301001640663715
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	pixels_wall	16	243.333	207.417	270.209	229.958	0.125	0.4657258064516129	0.3301001640663715
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	pixels_cpu	16	243.958	207.958	261.834	229.042	0.125	0.4657258064516129	0.3301001640663715
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_before_cpu_loop_us	16	197.333	197.167	211.75	197.333	0.1875	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_before_gpu_us	16	843.291636556387	506.9584585726261	844.8753505945206	843.291636556387	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_before_wall_us	16	1427.291	1183.083	1826.75	1427.291	0.25	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_cadence_cpu_loop_us	16	231.917	197.334	257.708	197.334	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_cadence_gpu_us	16	851.08308121562	849.3331260979176	854.4162847101688	849.8746901750565	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_cadence_wall_us	16	1990.541	1878.666	2253	1976.291	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_after_cpu_loop_us	16	210.791	197.209	231.917	210.791	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_after_gpu_us	16	843.374989926815	637.5000812113285	843.9165540039539	843.374989926815	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/in_place	probe_after_wall_us	16	1326.041	1152.958	1412.5	1326.041	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	tile_copy_wall	16	906	863.75	2923.5	902.833	0.3125	0.38306451612903225	0.253961000154829
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	tile_copy_cpu	16	906.75	864.875	2644.083	902.292	0.3125	0.38306451612903225	0.253961000154829
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_before_cpu_loop_us	16	231.833	201.583	282.542	231.833	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_before_gpu_us	16	844.5000275969505	425.25026947259903	845.000147819519	844.5000275969505	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_before_wall_us	16	1413.791	1170.541	1556.583	1413.791	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_cadence_cpu_loop_us	16	232.042	197.375	239.417	211.333	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_cadence_gpu_us	16	853.7499234080315	852.8749458491802	854.874961078167	852.624885737896	0.1875	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_cadence_wall_us	16	2236.458	2133	2437.125	2100.5	0.0625	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_after_cpu_loop_us	16	197.25	171.542	231.917	197.25	0.125	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_after_gpu_us	16	851.999968290329	734.6249185502529	853.3750660717487	851.999968290329	0	-	-
+paced/glyph retained whole surface/16.7ms; 30 paced frames first/copy	probe_after_wall_us	16	2012.166	1816.583	2082.958	2012.166	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	frame_wall	16	4951.292	4801.708	5371.375	4999.2919999999995	0	0.4605809128630705	0.3429782046445875
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	frame_cpu	16	1061.75	1001	1246.708	1088.875	0.1875	0.4605809128630705	0.3429782046445875
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	gpu_cb	16	3153.8750045001507	3116.666804999113	3185.0836239755154	3144.6251086890697	0	0.4605809128630705	0.3429782046445875
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_before_cpu_loop_us	16	103.542	103.5	103.584	103.542	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_before_gpu_us	16	843.1668393313885	555.2503280341625	843.6250500380993	843.1668393313885	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_before_wall_us	16	1251.5	1039.75	1267.791	1251.5	0.0625	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_cpu_loop_us	16	211.042	197.333	231.958	211.042	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_gpu_us	16	850.0418625771999	849.500298500061	850.2081036567688	849.7918024659157	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_wall_us	16	1811.875	1760.083	1865.75	1779.375	0	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_after_cpu_loop_us	16	210.958	136.042	231.917	210.958	0.125	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_after_gpu_us	16	843.7917567789555	843.3330804109573	844.3333208560944	843.7917567789555	0.125	-	-
+paced-full/glyph/metal in place; full redraw, paths retained; 8.33ms	probe_after_wall_us	16	1417.125	1360.666	1665.875	1417.125	0.0625	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	frame_wall	16	6908.2919999999995	6706.834	7371.958	6843	0.0625	0.33402489626556015	0.5111077413763558
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	frame_cpu	16	2117.708	1964.459	2253.666	2132	0.1875	0.33402489626556015	0.5111077413763558
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	gpu_cb	16	3713.249694555998	3414.4995734095573	4065.6249038875103	3959.58311855793	0	0.33402489626556015	0.5111077413763558
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_before_cpu_loop_us	16	95.041	94.875	96.25	95.041	0	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_before_gpu_us	16	843.0834859609604	423.5832020640373	843.374989926815	843.0834859609604	0.0625	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_before_wall_us	16	1244.416	865.25	1262.041	1244.416	0.125	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_cpu_loop_us	16	197.625	186.666	211.417	197.292	0	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_gpu_us	16	845.0835011899471	684.2082366347313	846.9582535326481	844.8748849332333	0	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_wall_us	16	1720.666	1575.5	1761.625	1653.583	0	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_after_cpu_loop_us	16	197.25	164.875	231.75	197.25	0.0625	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_after_gpu_us	16	675.0416941940784	506.87510520219803	843.4997871518135	675.0416941940784	0.0625	-	-
+paced-full/line/metal in place; full redraw, paths retained; 8.33ms	probe_after_wall_us	16	1244	1069.541	1362.791	1244	0.0625	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	frame_wall	16	6914.208	6848.416	7333.625	7062.917	0.0625	0.3394709543568465	0.5293575098123131
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	frame_cpu	16	2219.209	2082.083	2367.833	2248.333	0.1875	0.3394709543568465	0.5293575098123131
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	gpu_cb	16	3810.875117778778	3517.8749822080135	4334.249999374151	3842.291422188282	0	0.3394709543568465	0.5293575098123131
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_before_cpu_loop_us	16	96.042	95.25	98.709	96.042	0	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_before_gpu_us	16	843.3335460722446	424.2919385433197	843.9584635198116	843.3335460722446	0	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_before_wall_us	16	1248.166	979.041	1268.333	1248.166	0.0625	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_cpu_loop_us	16	197.459	197.292	211.541	197.458	0	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_gpu_us	16	844.5833809673786	679.1246123611927	845.7498624920845	843.9165540039539	0	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_cadence_wall_us	16	1614.916	1582.833	1695.708	1616.416	0.0625	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_after_cpu_loop_us	16	171.833	164.75	227.958	171.833	0.25	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_after_gpu_us	16	843.1249298155308	423.0416379868984	843.4997871518135	843.1249298155308	0	-	-
+paced-full/paragraph/metal in place; full redraw, paths retained; 8.33ms	probe_after_wall_us	16	1313.958	957.291	1363.541	1313.958	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_wall	16	1708.042	1703.75	1723.959	1711.5839999999998	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	323.25	319.625	327.292	323.625	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1129.7082528471947	1125.3752745687962	1135.5001479387283	1129.8749595880508	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	103.5	103.459	103.542	103.5	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	843.3330804109573	423.249788582325	843.6250500380993	843.3330804109573	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1254.5	842.125	1272.708	1254.5	0.0625	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.167	94.125	94.209	94.167	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	255.12464344501495	254.79169562458992	255.20846247673035	255.12464344501495	0	-	-
+b2b-full/glyph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	595.166	587.625	608.75	595.166	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_wall	16	2678.584	2672.75	2702.458	2681.4170000000004	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	frame_cpu	16	818.459	817	820.166	819.375	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1595.1250679790974	1585.7499092817307	1600.541640073061	1596.1253084242344	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	93.166	93.125	94.834	93.166	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	675.3751076757908	559.9996075034142	843.6250500380993	675.3751076757908	0.0625	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1097.458	969.458	1249.125	1097.458	0.0625	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.125	94.083	98.166	94.125	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	258.3335153758526	257.7919512987137	258.45831260085106	258.3335153758526	0	-	-
+b2b-full/line/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	1035.833	993.916	1050.291	1035.833	0	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_wall	16	2729.208	2725.917	2733.958	2735.5840000000003	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	frame_cpu	16	857.458	856.292	859.875	858.5	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	gpu_cb	16	1598.7083315849304	1595.7914292812347	1608.9999116957188	1602.87506878376	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_cpu_loop_us	16	93.167	93.125	95.958	93.167	0	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_gpu_us	16	582.3750980198383	422.5829616189003	843.9165540039539	582.3750980198383	0.4375	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_before_wall_us	16	1175.708	838.541	1277.375	1175.708	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_cpu_loop_us	16	94.167	94.125	97.584	94.167	0.0625	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_gpu_us	16	258.374959230423	255.499966442585	258.58357548713684	258.374959230423	0	-	-
+b2b-full/paragraph/metal in place; full redraw, paths retained; back to back	probe_after_wall_us	16	1078.083	1001.125	1195.541	1078.083	0.0625	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_wall	16	166.75	166.542	167.625	167.125	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_cpu	16	166.958	166.709	167.792	167.292	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	96.041	95.875	97.375	96.041	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	258.2916058599949	257.99963623285294	260.4583278298378	258.2916058599949	0.125	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	955.875	932.416	975.75	955.875	0.0625	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.125	93.042	93.166	93.125	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	847.4169299006462	847.2497574985027	847.7917872369289	847.4169299006462	0.0625	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1542.291	1527.833	1572.375	1542.291	0.0625	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	97.208	96.91699999999999	97.583	97.291	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	97.375	97.125	97.75	97.458	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.959	95.625	96.875	95.959	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.6248400509357	846.3333360850811	846.87490016222	846.6248400509357	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1450.291	1438	1464.583	1450.291	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.084	95.583	93.167	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.1249602735043	847.0416069030762	847.6665243506432	847.1249602735043	0.0625	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1551.875	1509.625	1559	1551.875	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_wall	16	614.75	614.417	616	614.917	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_cpu	16	614.958	614.584	616.208	615.125	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	95.75	94.875	96.958	95.75	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	846.7501029372215	846.5414866805077	847.0835164189339	846.7501029372215	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_wall_us	16	1493.75	1448.75	1506.916	1493.75	0.0625	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	847.3750203847885	847.3331108689308	847.7498777210712	847.3750203847885	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1542.166	1478.416	1569.791	1542.166	0.0625	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_wall	16	562.3330000000001	561.6669999999999	562.8340000000001	562.083	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	562.541	561.916	563	562.291	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.834	95.542	96.375	95.834	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.6662839055061	846.3752456009388	846.9163440167904	846.6662839055061	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1486.25	1269.958	1511.833	1486.25	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.125	93.083	93.166	93.125	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.2083136439323	846.9996973872185	847.3750203847885	847.2083136439323	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1566	1537.75	1623.5	1566	0.125	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_wall	16	639.542	639.1669999999999	640.542	639.833	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_cpu	16	639.75	639.333	640.75	640.041	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	96.041	95.75	97.125	96.041	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	846.8334563076496	846.6248400509357	847.1664041280746	846.8334563076496	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	1454.25	1437.625	1480.75	1454.25	0.0625	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.125	93.083	93.167	93.125	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	847.2083136439323	847.0001630485058	847.6250804960728	847.2083136439323	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1553.791	1529.25	1652	1553.791	0.125	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	596.5	596.083	597.625	596.9159999999999	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	596.708	596.291	597.792	597.084	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.875	95.458	96.834	95.875	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.625305712223	846.5414866805077	847.0416069030762	846.625305712223	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1465.833	1325.833	1478.125	1465.833	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.084	93.083	93.25	93.084	0.0625	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.2083136439323	846.9996973872185	847.5836366415024	847.2083136439323	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1565.875	1526.625	1577.708	1565.875	0	-	-

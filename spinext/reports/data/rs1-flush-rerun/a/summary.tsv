@@ -1,0 +1,61 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: ab4df6c362f720c2280eab110c9675e8548fb46b6801c6d62d6accae38719f5e
+# samples_bytes: 1664329
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flush/glyph/b2b warm; each stage its own command buffer	init	16	4.708301275968552	4.58303838968277	4.791654646396637	4.708301275968552	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	count	16	23.70821312069893	23.624859750270844	23.792032152414322	23.750122636556625	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	scan	16	17.750076949596405	17.33331009745598	17.958693206310272	17.50001683831215	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	emit	16	74.29160177707672	73.95818829536438	74.62501525878906	74.29160177707672	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	sort	16	254.8331394791603	253.2084472477436	260.3749744594097	254.62498888373375	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	reduce	16	149.79159459471703	148.37505295872688	152.37508341670036	150.12500807642937	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	sum	16	525.9579047560692	520.9166556596756	532.5418896973133	525.2505652606487	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.167	93.125	94.916	93.167	0	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	848.3747951686382	847.875140607357	848.7501181662083	848.3747951686382	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_before_wall_us	16	2308.375	2279.083	2352.541	2308.375	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.958	94.125	98.708	94.958	0	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.5418759584427	255.37516921758652	255.75002655386925	255.5418759584427	0.0625	-	-
+flush/glyph/b2b warm; each stage its own command buffer	probe_after_wall_us	16	632.083	620.583	638.708	632.083	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	init	16	4.74974513053894	4.624947905540466	4.791654646396637	4.666857421398163	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	count	16	23.50006252527237	23.250002413988113	23.62532541155815	23.458153009414673	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	scan	16	17.83343032002449	17.249956727027893	17.958693206310272	17.66672357916832	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	emit	16	74.29160177707672	74.04154166579247	74.54166188836098	74.25015792250633	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	sort	16	258.1248991191387	252.20820680260658	263.1251700222492	256.29159063100815	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	reduce	16	149.04187992215157	147.37527817487717	150.75039118528366	149.25003051757813	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	sum	16	526.8752574920654	518.6661146581173	530.2079953253269	525.7078446447849	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.166	93.125	96.083	93.166	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	258.2496963441372	255.37516921758652	258.6664631962776	258.2496963441372	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_before_wall_us	16	611.875	599.083	628.75	611.875	0.0625	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.167	94.125	96.916	94.167	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.4170787334442	255.24990633130074	255.58331981301308	255.4170787334442	0	-	-
+flush/glyph-rounded/b2b warm; each stage its own command buffer	probe_after_wall_us	16	623.833	607.458	638.166	623.833	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	init	16	4.041474312543869	3.875233232975006	4.0833838284015656	4.00003045797348	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	count	16	22.00016751885414	21.624844521284103	22.083520889282227	21.83346077799797	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	scan	16	17.875339835882187	17.2504223883152	18.083490431308746	17.624814063310623	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	emit	16	58.749690651893616	57.87517875432968	58.99975076317787	58.62489342689514	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	sort	16	173.250213265419	171.87511548399925	175.33311620354652	172.99968749284744	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	reduce	16	63.95857781171799	61.37508898973465	64.25008177757263	61.833299696445465	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	sum	16	338.49989995360374	332.2921693325043	342.5418399274349	335.20814031362534	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_cpu_loop_us	16	93.916	93.792	95.959	93.916	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_gpu_us	16	255.5004321038723	255.33325970172882	255.75002655386925	255.5004321038723	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_before_wall_us	16	601.791	593.5	608.708	601.791	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_cpu_loop_us	16	94.125	94.083	95.5	94.125	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_gpu_us	16	255.499966442585	255.24990633130074	255.62522932887077	255.499966442585	0	-	-
+flush/worst3/b2b warm; each stage its own command buffer	probe_after_wall_us	16	630	619.541	636.416	630	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	compaction	16	5.25033101439476	5.166511982679367	5.541369318962097	5.25033101439476	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_cpu_loop_us	16	93.167	93.125	97.083	93.167	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_gpu_us	16	258.00010189414024	257.6666884124279	258.7498165667057	258.00010189414024	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_before_wall_us	16	956.708	943.208	973	956.708	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_cpu_loop_us	16	94.167	94.125	96.709	94.167	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_gpu_us	16	255.499966442585	255.37516921758652	255.87528944015503	255.499966442585	0	-	-
+flush/glyph/b2b warm; after all rasters released; its own command buffer	probe_after_wall_us	16	621.666	609.958	634.5	621.666	0	-	-
