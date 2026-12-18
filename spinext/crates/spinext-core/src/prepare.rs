@@ -11,6 +11,7 @@
 //! rounded binary64.
 
 use alloc::vec::Vec;
+use core::mem;
 
 use crate::error::Error;
 use crate::float::{ceil_i64, floor_i64, sqrt};
@@ -57,67 +58,7 @@ use crate::prepared::{PreparedFill, Segment};
 /// It uses only correctly rounded IEEE 754 binary64 arithmetic with no
 /// fused multiply-add, so it gives identical results on every platform.
 pub fn prepare(fill: &Fill) -> Result<PreparedFill, Error> {
-    // R9.
-    validate_path(&fill.path)?;
-    let m = fill.transform;
-    // R17: the four entries must be finite.
-    if ![m.m00, m.m01, m.m10, m.m11].iter().all(|v| v.is_finite()) {
-        return Err(Error::NonFiniteTransform);
-    }
-
-    // R18: transform every point, and R17: check each one, before any
-    // flattening.
-    let mut commands = Vec::with_capacity(fill.path.commands.len());
-    for (index, cmd) in fill.path.commands.iter().enumerate() {
-        let t = |p: Point| -> Result<(f64, f64), Error> {
-            let q = transform(m, p);
-            if in_range(q) {
-                Ok(q)
-            } else {
-                Err(Error::ControlPointOutOfRange { command: index })
-            }
-        };
-        commands.push(match *cmd {
-            PathCommand::MoveTo(p) => Cmd::Move(t(p)?),
-            PathCommand::LineTo(p) => Cmd::Line(t(p)?),
-            PathCommand::QuadTo(c, p) => Cmd::Quad(t(c)?, t(p)?),
-            PathCommand::CubicTo(c1, c2, p) => Cmd::Cubic(t(c1)?, t(c2)?, t(p)?),
-            PathCommand::Close => Cmd::Close,
-        });
-    }
-
-    let mut builder = Builder::default();
-    // The current point, as a transformed f64 point (R19's P_0).
-    let mut current = (0.0, 0.0);
-    for cmd in commands {
-        match cmd {
-            Cmd::Move(p) => {
-                builder.finish()?;
-                builder.vertex(p)?;
-                current = p;
-            }
-            Cmd::Line(p) => {
-                builder.vertex(p)?;
-                current = p;
-            }
-            Cmd::Quad(c, p) => {
-                flatten_quad(current, c, p, |v| builder.vertex(v))?;
-                current = p;
-            }
-            Cmd::Cubic(c1, c2, p) => {
-                flatten_cubic(current, c1, c2, p, |v| builder.vertex(v))?;
-                current = p;
-            }
-            // R9 allows only `MoveTo` after `Close`, which finishes the
-            // subpath; finishing it here as well changes nothing.
-            Cmd::Close => builder.finish()?,
-        }
-    }
-    builder.finish()?;
-    Ok(PreparedFill {
-        segments: builder.segments,
-        rule: fill.rule,
-    })
+    Preparer::new().prepare(fill)
 }
 
 /// Scratch for preparing fills, reused across calls.
@@ -130,28 +71,190 @@ pub fn prepare(fill: &Fill) -> Result<PreparedFill, Error> {
 ///
 /// `Preparer` is `Send` and holds no shared state: use one per thread.
 /// Its scratch grows to the largest fill prepared, and whether to drop it
-/// is the owner's choice ([`Preparer::release_scratch`]). The scratch
-/// itself arrives with step rs1; until then a `Preparer` holds nothing.
+/// is the owner's choice ([`Preparer::release_scratch`]).
 #[derive(Debug, Default)]
-pub struct Preparer {}
+pub struct Preparer {
+    /// Pass 1's output: the fill's commands, transformed and checked.
+    commands: Vec<Cmd>,
+    /// Pass 2's output: R19's n for each curve, in command order. n ≤ 1492
+    /// within R17's limits, so it fits.
+    counts: Vec<u16>,
+    /// The rounded vertices of the subpath being built, lent to the
+    /// [`Builder`] during pass 3 and taken back after it.
+    vertices: Vec<(i32, i32)>,
+}
 
 impl Preparer {
     /// A `Preparer` with no scratch; it allocates nothing.
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
     /// Prepares a fill (section 3), as [`prepare()`] does, reusing this
     /// `Preparer`'s scratch.
+    ///
+    /// Three passes over the commands: pass 1 checks the grammar and the
+    /// transform and transforms and checks every point; pass 2 computes
+    /// each curve's count and from them a bound on the segments, from
+    /// which the output is reserved; pass 3 flattens, rounds and builds
+    /// the segments. Only pass 1 and pass 3 can fail, in the order the
+    /// one-shot function's documentation gives.
     pub fn prepare(&mut self, fill: &Fill) -> Result<PreparedFill, Error> {
-        prepare(fill)
+        self.commands.clear();
+        self.counts.clear();
+        self.vertices.clear();
+        self.transform_commands(fill)?;
+        let bound = self.count_segments();
+        let mut builder = Builder {
+            segments: Vec::with_capacity(reserve(bound)),
+            vertices: mem::take(&mut self.vertices),
+        };
+        let built = build(&self.commands, &self.counts, &mut builder);
+        // Taken back on error too, so the scratch keeps its capacity.
+        self.vertices = builder.vertices;
+        built?;
+        let mut segments = builder.segments;
+        // Q3: shrunk when the bound was far off. At most half the
+        // capacity used gives a capacity under twice the length after.
+        if segments.len() * 2 <= segments.capacity() {
+            segments.shrink_to_fit();
+        }
+        Ok(PreparedFill {
+            segments,
+            rule: fill.rule,
+        })
     }
 
     /// Frees the scratch; the next fill allocates it again.
-    pub fn release_scratch(&mut self) {}
+    pub fn release_scratch(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Pass 1. R9, R17's transform check, then R18: transform every
+    /// point, and R17: check each one, before any flattening.
+    fn transform_commands(&mut self, fill: &Fill) -> Result<(), Error> {
+        // R9.
+        validate_path(&fill.path)?;
+        let m = fill.transform;
+        // R17: the four entries must be finite.
+        if ![m.m00, m.m01, m.m10, m.m11].iter().all(|v| v.is_finite()) {
+            return Err(Error::NonFiniteTransform);
+        }
+
+        // R18: transform every point, and R17: check each one, before any
+        // flattening.
+        self.commands.reserve(fill.path.commands.len());
+        for (index, cmd) in fill.path.commands.iter().enumerate() {
+            let t = |p: Point| -> Result<(f64, f64), Error> {
+                let q = transform(m, p);
+                if in_range(q) {
+                    Ok(q)
+                } else {
+                    Err(Error::ControlPointOutOfRange { command: index })
+                }
+            };
+            self.commands.push(match *cmd {
+                PathCommand::MoveTo(p) => Cmd::Move(t(p)?),
+                PathCommand::LineTo(p) => Cmd::Line(t(p)?),
+                PathCommand::QuadTo(c, p) => Cmd::Quad(t(c)?, t(p)?),
+                PathCommand::CubicTo(c1, c2, p) => Cmd::Cubic(t(c1)?, t(c2)?, t(p)?),
+                PathCommand::Close => Cmd::Close,
+            });
+        }
+        Ok(())
+    }
+
+    /// Pass 2. R19's n for each curve into the count scratch, and the
+    /// bound B on the fill's segment count: 1 for a move or a line, n
+    /// for a curve, 0 for a close.
+    ///
+    /// A subpath stores at most 1 + its lines + Σ n vertices and gives at
+    /// most one segment per stored vertex, closing segment included
+    /// (R20), so B bounds the segments. Nothing here can fail: pass 1
+    /// checked every point.
+    fn count_segments(&mut self) -> usize {
+        let mut bound = 0usize;
+        // The current point, as a transformed f64 point (R19's P_0).
+        let mut current = (0.0, 0.0);
+        for cmd in &self.commands {
+            match *cmd {
+                Cmd::Move(p) | Cmd::Line(p) => {
+                    bound += 1;
+                    current = p;
+                }
+                Cmd::Quad(c, p) => {
+                    let n = quad_count(current, c, p);
+                    self.counts.push(count_u16(n));
+                    bound += n;
+                    current = p;
+                }
+                Cmd::Cubic(c1, c2, p) => {
+                    let n = cubic_count(current, c1, c2, p);
+                    self.counts.push(count_u16(n));
+                    bound += n;
+                    current = p;
+                }
+                Cmd::Close => {}
+            }
+        }
+        bound
+    }
+}
+
+/// R19's n as stored in the count scratch. Within R17's limits n ≤ 1492.
+fn count_u16(n: usize) -> u16 {
+    debug_assert!(n <= usize::from(u16::MAX), "{n}");
+    n as u16
+}
+
+/// The capacity reserved for the output of a fill whose segment bound is
+/// `bound`: the bound, capped at R21's 2^20 + 1, the most segments the
+/// [`Builder`] holds before it returns [`Error::TooManySegments`].
+fn reserve(bound: usize) -> usize {
+    bound.min(MAX_SEGMENTS_PER_FILL + 1)
+}
+
+/// Pass 3. Flattens each curve with the count pass 2 computed for it
+/// (R19), and rounds and builds every vertex (R20, R21) in command
+/// order.
+fn build(commands: &[Cmd], counts: &[u16], builder: &mut Builder) -> Result<(), Error> {
+    // The current point, as a transformed f64 point (R19's P_0).
+    let mut current = (0.0, 0.0);
+    // The index in `counts` of the next curve's count.
+    let mut curve = 0;
+    for cmd in commands {
+        match *cmd {
+            Cmd::Move(p) => {
+                builder.finish()?;
+                builder.vertex(p)?;
+                current = p;
+            }
+            Cmd::Line(p) => {
+                builder.vertex(p)?;
+                current = p;
+            }
+            Cmd::Quad(c, p) => {
+                let n = usize::from(counts[curve]);
+                curve += 1;
+                flatten_quad_n(current, c, p, n, |v| builder.vertex(v))?;
+                current = p;
+            }
+            Cmd::Cubic(c1, c2, p) => {
+                let n = usize::from(counts[curve]);
+                curve += 1;
+                flatten_cubic_n(current, c1, c2, p, n, |v| builder.vertex(v))?;
+                current = p;
+            }
+            // R9 allows only `MoveTo` after `Close`, which finishes the
+            // subpath; finishing it here as well changes nothing.
+            Cmd::Close => builder.finish()?,
+        }
+    }
+    builder.finish()
 }
 
 /// A path command with its points transformed (R18) and checked (R17).
+#[derive(Clone, Copy, Debug)]
 enum Cmd {
     Move((f64, f64)),
     Line((f64, f64)),
@@ -212,13 +315,25 @@ fn parameter(i: usize, n: usize) -> (f64, f64) {
 
 /// R19: flattens a quadratic from `p0` (the current point), passing
 /// P_1 ... P_n to `emit`; P_n is the end point itself, not evaluated.
+#[cfg(test)]
 fn flatten_quad(
     p0: (f64, f64),
     p1: (f64, f64),
     p2: (f64, f64),
+    emit: impl FnMut((f64, f64)) -> Result<(), Error>,
+) -> Result<(), Error> {
+    flatten_quad_n(p0, p1, p2, quad_count(p0, p1, p2), emit)
+}
+
+/// R19: `flatten_quad` with its count `n`, which is
+/// `quad_count(p0, p1, p2)`.
+fn flatten_quad_n(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    p2: (f64, f64),
+    n: usize,
     mut emit: impl FnMut((f64, f64)) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let n = quad_count(p0, p1, p2);
     for i in 1..n {
         let (t, mt) = parameter(i, n);
         // R19: a = mt·mt, b = (2·mt)·t, c = t·t.
@@ -235,14 +350,27 @@ fn flatten_quad(
 
 /// R19: flattens a cubic from `p0` (the current point), passing
 /// P_1 ... P_n to `emit`; P_n is the end point itself, not evaluated.
+#[cfg(test)]
 fn flatten_cubic(
     p0: (f64, f64),
     p1: (f64, f64),
     p2: (f64, f64),
     p3: (f64, f64),
+    emit: impl FnMut((f64, f64)) -> Result<(), Error>,
+) -> Result<(), Error> {
+    flatten_cubic_n(p0, p1, p2, p3, cubic_count(p0, p1, p2, p3), emit)
+}
+
+/// R19: `flatten_cubic` with its count `n`, which is
+/// `cubic_count(p0, p1, p2, p3)`.
+fn flatten_cubic_n(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+    n: usize,
     mut emit: impl FnMut((f64, f64)) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let n = cubic_count(p0, p1, p2, p3);
     for i in 1..n {
         let (t, mt) = parameter(i, n);
         // R19: a = (mt·mt)·mt, b = ((3·mt)·mt)·t, c = ((3·mt)·t)·t,
@@ -327,14 +455,20 @@ impl Builder {
     /// segments whose end points are equal, and empties the subpath. R22:
     /// no vertices, one vertex, or vertices all equal give no segments.
     /// Then R21 on all segments so far.
+    ///
+    /// The pairs are (0, 1) ... (k − 2, k − 1), then the closing pair
+    /// (k − 1, 0).
     fn finish(&mut self) -> Result<(), Error> {
-        let k = self.vertices.len();
-        for i in 0..k {
-            let (x0, y0) = self.vertices[i];
-            let (x1, y1) = self.vertices[(i + 1) % k];
+        for pair in self.vertices.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
             if (x0, y0) != (x1, y1) {
                 self.segments.push(Segment::new(x0, y0, x1, y1));
             }
+        }
+        if let (Some(&(x0, y0)), Some(&(x1, y1))) = (self.vertices.last(), self.vertices.first())
+            && (x0, y0) != (x1, y1)
+        {
+            self.segments.push(Segment::new(x0, y0, x1, y1));
         }
         self.vertices.clear();
         // R21: `vertex()` kept the open segments within the limit, so
@@ -1114,5 +1248,174 @@ mod preparer_tests {
         );
         let mut d = Preparer::default();
         d.release_scratch();
+    }
+
+    fn path_fill(path: Path) -> Fill {
+        Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        }
+    }
+
+    /// The R21 fill of `r21_stops_at_the_limit`: 2^11 cubics of about 1492
+    /// segments each, failing midway through its one subpath with curve
+    /// counts and vertices in the scratch.
+    fn r21_cubics() -> Fill {
+        let e = 32768.0;
+        let mut path = Path::new();
+        path.move_to(-e, -e);
+        for k in 0..2048 {
+            let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+            path.cubic_to(
+                Point::new(s * e, s * e),
+                Point::new(-s * e, -s * e),
+                Point::new(s * e, s * e),
+            );
+        }
+        path_fill(path)
+    }
+
+    /// Pass 2's counts and bound B, the reserve's cap at 2^20 + 1, and
+    /// the shrink rule.
+    /// Mutation runs: `reserve` returning the bound uncapped, and the
+    /// shrink condition inverted; each failed this test; restored.
+    #[test]
+    fn bound_reserve_and_shrink() {
+        let (q1, q2) = (Point::new(2.0, 4.0), Point::new(4.0, 0.0));
+        let (c1, c2, c3) = (
+            Point::new(4.0, 2.0),
+            Point::new(10.0, 2.0),
+            Point::new(10.0, 0.0),
+        );
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0)
+            .quad_to(q1, q2)
+            .cubic_to(c1, c2, c3)
+            .line_to(0.0, 5.0)
+            .close()
+            .move_to(20.0, 20.0)
+            .line_to(21.0, 20.0);
+        let f = path_fill(path);
+        let mut preparer = Preparer::new();
+        preparer.transform_commands(&f).unwrap();
+        let bound = preparer.count_segments();
+        let nq = quad_count((0.0, 0.0), (2.0, 4.0), (4.0, 0.0));
+        let nc = cubic_count((4.0, 0.0), (4.0, 2.0), (10.0, 2.0), (10.0, 0.0));
+        assert_eq!((nq, nc), (6, 9));
+        assert_eq!(preparer.counts, [6, 9]);
+        // Two moves and two lines count 1 each, the close 0.
+        assert_eq!(bound, 4 + nq + nc);
+        assert_eq!(reserve(bound), bound);
+        // Here the bound is exact: no vertex collapses.
+        let got = Preparer::new().prepare(&f).unwrap();
+        assert_eq!(got.segments.len(), bound);
+        assert_eq!(got.segments.capacity(), bound);
+
+        // The cap.
+        let cap = MAX_SEGMENTS_PER_FILL + 1;
+        assert_eq!(reserve(cap - 1), cap - 1);
+        assert_eq!(reserve(cap), cap);
+        assert_eq!(reserve(cap + 1), cap);
+        assert_eq!(reserve(usize::MAX), cap);
+        let mut preparer = Preparer::new();
+        preparer.transform_commands(&r21_cubics()).unwrap();
+        let bound = preparer.count_segments();
+        assert!(bound > 3_000_000, "{bound}");
+        assert_eq!(reserve(bound), cap);
+
+        // Vertices that collapse when rounded: bound 2 + 200, 2 segments,
+        // so the output is shrunk to fit.
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0).line_to(1.0, 0.0);
+        for _ in 0..200 {
+            path.line_to(1.001, 0.0);
+        }
+        let got = Preparer::new().prepare(&path_fill(path)).unwrap();
+        assert_eq!(got.segments.len(), 2);
+        assert!(got.segments.capacity() < 4, "{}", got.segments.capacity());
+        // At exactly half the capacity it is shrunk too: bound 4, two
+        // segments.
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0)
+            .line_to(1.0, 0.0)
+            .line_to(1.0, 0.0)
+            .line_to(1.0, 0.0);
+        let got = Preparer::new().prepare(&path_fill(path)).unwrap();
+        assert_eq!(got.segments.len(), 2);
+        assert!(got.segments.capacity() < 4, "{}", got.segments.capacity());
+    }
+
+    /// A fill after one that failed midway (R21 in pass 3, with counts
+    /// and vertices in the scratch; R17 in pass 1, with some commands)
+    /// gives what the one-shot `prepare` gives.
+    /// Mutation run: the three `clear()` calls at the start of
+    /// `Preparer::prepare` removed: this test failed; restored.
+    #[test]
+    fn scratch_cleared_after_an_error() {
+        let mut curves = Path::new();
+        curves
+            .move_to(1.0, 1.0)
+            .quad_to(Point::new(10.0, 0.0), Point::new(20.0, 8.0))
+            .cubic_to(
+                Point::new(25.0, 30.0),
+                Point::new(5.0, 40.0),
+                Point::new(1.0, 12.0),
+            );
+        let good = path_fill(curves);
+        let want = prepare(&good);
+        assert!(want.as_ref().is_ok_and(|f| f.segments.len() > 3));
+        let mut late_r17 = Path::new();
+        late_r17
+            .move_to(0.0, 0.0)
+            .quad_to(Point::new(3.0, 9.0), Point::new(6.0, 0.0))
+            .line_to(1.0e6, 0.0);
+        let mut preparer = Preparer::new();
+        for bad in [r21_cubics(), path_fill(late_r17)] {
+            assert!(preparer.prepare(&bad).is_err());
+            assert_eq!(preparer.prepare(&good), want);
+        }
+    }
+
+    /// The scratch keeps its capacity across fills, a smaller fill
+    /// included, and `release_scratch` frees it.
+    /// Mutation runs: `release_scratch` doing nothing, and pass 3's
+    /// vertex list not taken back after the build; each failed this test;
+    /// restored.
+    #[test]
+    fn scratch_kept_across_fills_and_released() {
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0)
+            .cubic_to(
+                Point::new(0.0, 50.0),
+                Point::new(60.0, 50.0),
+                Point::new(60.0, 0.0),
+            )
+            .line_to(30.0, -10.0);
+        let big = path_fill(path);
+        let small = path_fill({
+            let mut p = Path::new();
+            p.move_to(0.0, 0.0).line_to(1.0, 1.0);
+            p
+        });
+        let mut preparer = Preparer::new();
+        let capacities = |p: &Preparer| {
+            (
+                p.commands.capacity(),
+                p.counts.capacity(),
+                p.vertices.capacity(),
+            )
+        };
+        assert_eq!(capacities(&preparer), (0, 0, 0));
+        preparer.prepare(&big).unwrap();
+        let after_big = capacities(&preparer);
+        assert!(after_big.0 >= 3 && after_big.1 >= 1, "{after_big:?}");
+        // The cubic alone stores more than 50 vertices in one subpath.
+        assert!(after_big.2 > 50, "{after_big:?}");
+        preparer.prepare(&small).unwrap();
+        assert_eq!(capacities(&preparer), after_big);
+        preparer.release_scratch();
+        assert_eq!(capacities(&preparer), (0, 0, 0));
+        assert_eq!(preparer.prepare(&big), prepare(&big));
     }
 }

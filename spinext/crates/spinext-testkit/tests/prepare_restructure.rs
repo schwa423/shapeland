@@ -647,25 +647,21 @@ fn one_shot(test: &str, family_name: &str) {
 // ------------------------------------------------------------------ tests
 
 #[test]
-#[ignore = "rs1"]
 fn one_shot_matches_reference_multiapp() {
     one_shot("one_shot_matches_reference_multiapp", "multiapp");
 }
 
 #[test]
-#[ignore = "rs1"]
 fn one_shot_matches_reference_random_curves() {
     one_shot("one_shot_matches_reference_random_curves", "random curves");
 }
 
 #[test]
-#[ignore = "rs1"]
 fn one_shot_matches_reference_generated() {
     one_shot("one_shot_matches_reference_generated", "generated");
 }
 
 #[test]
-#[ignore = "rs1"]
 fn one_shot_matches_reference_corpus() {
     one_shot("one_shot_matches_reference_corpus", "corpus");
 }
@@ -674,7 +670,6 @@ fn one_shot_matches_reference_corpus() {
 /// midway through a subpath. The error cases' errors are also checked
 /// against the values check 1 expects, so the oracle is pinned to them.
 #[test]
-#[ignore = "rs1"]
 fn one_shot_matches_reference_check_1_and_r21() {
     let test = "one_shot_matches_reference_check_1_and_r21";
     for (name, fill, error) in check_1_error_cases() {
@@ -709,7 +704,6 @@ fn one_shot_matches_reference_check_1_and_r21() {
 /// One `Preparer` over every input in order, reversed, and shuffled
 /// (seeded).
 #[test]
-#[ignore = "rs1"]
 fn preparer_reused_in_order_reversed_and_shuffled() {
     let test = "preparer_reused_in_order_reversed_and_shuffled";
     let forward = all_inputs();
@@ -737,7 +731,6 @@ fn preparer_reused_in_order_reversed_and_shuffled() {
 /// midway through a subpath before every 64th fill (each stops with
 /// about 2^20 vertices or segments held).
 #[test]
-#[ignore = "rs1"]
 fn preparer_reused_with_a_failure_before_each_fill() {
     let test = "preparer_reused_with_a_failure_before_each_fill";
     let forward = all_inputs();
@@ -772,7 +765,6 @@ fn preparer_reused_with_a_failure_before_each_fill() {
 /// `release_scratch` between fills: before every other good fill, after
 /// each R21 failure, and on a new `Preparer` before its first fill.
 #[test]
-#[ignore = "rs1"]
 fn preparer_after_release_scratch() {
     let test = "preparer_after_release_scratch";
     let mut tally = Tally::default();
@@ -806,7 +798,6 @@ fn preparer_after_release_scratch() {
 /// segment list grows by doubling from a minimum size, so many fills fail
 /// this; the test reports how many.
 #[test]
-#[ignore = "rs1"]
 fn capacity_is_under_twice_the_length() {
     let test = "capacity_is_under_twice_the_length";
     let (mut fills, mut segments, mut over) = (0usize, 0usize, Vec::new());
@@ -845,7 +836,6 @@ fn capacity_is_under_twice_the_length() {
 /// The oracle passes check 1 itself, through the conformance suite's
 /// entry (it is a `PrepareFn`).
 #[test]
-#[ignore = "rs1"]
 fn reference_passes_check_1() {
     let report = conformance::check_preparation(prepare_reference);
     note(&format!(
