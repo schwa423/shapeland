@@ -699,6 +699,8 @@ run first and in any order.
 
 ## Questions for the owner
 
+**Decided (2026-12-17, D-57): the pick on each question below.**
+
 **Q1. The stored point format.** (a) Signed 32-bit integers, |q| <
 2^30, the exponent e = E − 29 from the half-extent's binary exponent
 (pick: about 29 significant bits, 8 bytes a point, products of a 64-bit

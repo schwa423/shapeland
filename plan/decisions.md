@@ -808,3 +808,32 @@ same bits (OQ-38). Before the piece is designed for building, the
 cost of the 64-bit multiplies on the GPU is measured against a float
 version of the same kernel, at about the segment counts of the Line
 scene. If they measure slow, the choice returns to Josh.
+
+## D-57 — design/012's remaining questions take their picks; Tiger and Paris-30k are fetched as local benchmark scenes
+
+*2026-12-17.* Josh decided the picks on design/012's remaining
+questions: stored points are 32-bit integers on a per-path grid; the
+integer kernel stands if it takes at most 1.5 times the float
+kernel's time and at most 20 µs more at the Line scene's point
+count; a fill the second preparation refuses is prepared by the
+first; a level bounds the Frobenius norm of the 2×2 part;
+zero-length segments are kept; the mode (D-55) is chosen when the
+renderer is created; flattening on the CPU at levels with the
+transform on the GPU; no flattening threads; `simd`'s own pool is
+left. The document as a whole is not yet approved.
+
+He also approved downloading two benchmark scenes, kept out of git
+(their licences are unclear: the tiger is AGPL by Ghostscript's
+statement, Paris-30k has none stated) under `target/bench-scenes/`:
+
+- `tiger/Ghostscript_Tiger.svg` from
+  `https://raw.githubusercontent.com/linebender/vello/237b71a3e096c648a704bae0c2608747e66e6f30/assets/Ghostscript_Tiger.svg`,
+  62,946 bytes, SHA-256
+  `ff81e7cb36b08a3b3103c0c268083cf816d2ff969486166337ce692025dd87ee`.
+- `paris/paris-30k.svg` from
+  `https://raw.githubusercontent.com/google/forma/681e8bfd348caa61aab47437e7d857764c2ce522/assets/svgs/paris-30k.svg`,
+  14,005,761 bytes, SHA-256
+  `26ee4c4deaab627448d453ce4dcc9bf15dc674d8330e7fc274ddb10cf8387948`.
+
+A loader for them and the interactive demo (OQ-39) need a design
+first (D-1).
