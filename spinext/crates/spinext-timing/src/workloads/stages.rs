@@ -280,7 +280,7 @@ fn stage_times(marks: &[[Option<u64>; 2]; MARKS]) -> Result<([f64; 4], f64), Str
 
 /// The sampled render's rows: its command buffer, each stage, the
 /// markers' span and the tick ratio; with its GPU start and end.
-fn render_measures(r: &mut MetalRenderer) -> Result<FrameOut, String> {
+pub(super) fn render_measures(r: &mut MetalRenderer) -> Result<FrameOut, String> {
     let passes = r.take_render_times();
     if passes.len() != 1 {
         return Err(format!("{} renders recorded, not 1", passes.len()));
@@ -304,7 +304,7 @@ fn render_measures(r: &mut MetalRenderer) -> Result<FrameOut, String> {
 }
 
 /// The plain renderer's row: the command buffers' GPU time summed.
-fn plain_measures(r: &mut MetalRenderer) -> FrameOut {
+pub(super) fn plain_measures(r: &mut MetalRenderer) -> FrameOut {
     let p = r.take_render_times();
     FrameOut {
         rows: vec![row(
@@ -315,7 +315,7 @@ fn plain_measures(r: &mut MetalRenderer) -> FrameOut {
     }
 }
 
-fn rasterize_scene(
+pub(super) fn rasterize_scene(
     r: &mut MetalRenderer,
     ids: &[FillId],
     list: &[PreparedFill],

@@ -5,8 +5,9 @@
 //! plan", step t5's injected slowdown), off by default.
 //!
 //! With the flag, each block that times CPU-side spans (rows `{span}_wall`
-//! and `{span}_cpu`: the paced full redraw's and the back-to-back
-//! whole-frame blocks' `frame`, the stage set's 16.7 ms `render`,
+//! and `{span}_cpu`: the paced full redraw's, the back-to-back
+//! whole-frame blocks' and the `damage` and `typing` blocks' `frame`, the
+//! stage set's 16.7 ms `render`,
 //! `in_place_wait`, `pixels` and `tile_copy`) spins on
 //! the measuring thread at the end of each such span of each timed frame,
 //! inside the span's timed region and after its GPU work has completed.

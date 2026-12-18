@@ -21,11 +21,18 @@
 //!   units), `paced` (the paced full redraws), `b2b` (the back-to-back
 //!   whole-frame blocks, the paced full redraws' frames with no pause),
 //!   `prepare` (`spinext_core::prepare` over every fill of a scene, back
-//!   to back, CPU only) or unit names (`flush`, `render:glyph`,
+//!   to back, CPU only), `damage` (retained renders over the 640 × 400
+//!   rectangle, each scene plain and rounded), `typing` (retained renders
+//!   of S2's typing steps 1, 15 and 29, each with its own damage; Noto
+//!   Sans from the corpus) or unit names (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
-//!   `prepare:glyph`, `prepare:line`, `prepare:paragraph`); default
-//!   `stages,paced,b2b,prepare`. The units
+//!   `prepare:glyph`, `prepare:line`, `prepare:paragraph`,
+//!   `damage:glyph`, `damage:glyph-rounded`, `damage:line`,
+//!   `damage:line-rounded`, `damage:paragraph`,
+//!   `damage:paragraph-rounded`, `typing:glyph`, `typing:line`,
+//!   `typing:paragraph`); default `stages,paced,b2b,prepare` (`damage`
+//!   and `typing` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -61,8 +68,8 @@ use crate::tsv::{
     write_table,
 };
 use crate::workloads::{
-    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, PACED_FULL_PREFIX, PACED_UNITS,
-    PREPARE_UNITS, Params, Profile, STAGE_UNITS, Unit,
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, DAMAGE_UNITS, PACED_FULL_PREFIX,
+    PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit,
 };
 
 /// The most samples or frames a block may be given: every block's
@@ -88,6 +95,8 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&PACED_UNITS)
         .chain(&B2B_FULL_UNITS)
         .chain(&PREPARE_UNITS)
+        .chain(&DAMAGE_UNITS)
+        .chain(&TYPING_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -158,6 +167,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "paced" => units.extend(PACED_UNITS),
                         "b2b" => units.extend(B2B_FULL_UNITS),
                         "prepare" => units.extend(PREPARE_UNITS),
+                        "damage" => units.extend(DAMAGE_UNITS),
+                        "typing" => units.extend(TYPING_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

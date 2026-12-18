@@ -11,8 +11,11 @@
 //! `spinext-metal/examples/stage_timing.rs`), `metal`'s paced full
 //! redraw with paths retained, rendered in place, and the same frame
 //! rendered back to back (the back-to-back whole-frame blocks, D-44),
-//! and `spinext_core::prepare` over every fill of a scene back to back
-//! (the `prepare` blocks, CPU only); [`run_units`] runs them.
+//! `spinext_core::prepare` over every fill of a scene back to back
+//! (the `prepare` blocks, CPU only), and retained renders whose damage is
+//! the timing programs' 640 × 400 rectangle or a step of S2's typing
+//! recording (the `damage` and `typing` blocks, design/010 step sp1);
+//! [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -29,6 +32,8 @@ use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_s
 use crate::tsv::{SampleRecord, SummaryRecord};
 
 pub mod busy;
+#[cfg(target_os = "macos")]
+mod damage;
 pub mod display;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
@@ -42,6 +47,8 @@ mod prepare;
 #[cfg(target_os = "macos")]
 mod stages;
 
+#[cfg(target_os = "macos")]
+pub use damage::{damage_rects_text, typing_steps};
 #[cfg(target_os = "macos")]
 pub(crate) use host::run_units_in;
 #[cfg(target_os = "macos")]
@@ -102,11 +109,22 @@ pub enum Unit {
     /// `line`, `paragraph`), back to back, CPU only: [`PREPARE_FRAMES`]
     /// timed frames.
     Prepare(&'static str),
+    /// Retained renders of a multi-app scene (`glyph`, `line`,
+    /// `paragraph`, each also `-rounded`) whose damage is the 640 × 400
+    /// rectangle ([`window_damage`]), back to back: a sampled block and
+    /// one without markers.
+    Damage(&'static str),
+    /// Retained renders of steps [`TYPING_STEPS`] of S2's typing
+    /// recording at a granularity (`glyph`, `line`, `paragraph`), each
+    /// with the step's own damage, back to back: per step a sampled block
+    /// and one without markers.
+    Typing(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
-    /// `paced:line`, `b2b:line`, `prepare:line`, ...
+    /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
+    /// `typing:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -115,6 +133,8 @@ impl Unit {
             Unit::Paced(s) => format!("paced:{s}"),
             Unit::B2bFull(s) => format!("b2b:{s}"),
             Unit::Prepare(s) => format!("prepare:{s}"),
+            Unit::Damage(s) => format!("damage:{s}"),
+            Unit::Typing(s) => format!("typing:{s}"),
         }
     }
 }
@@ -148,6 +168,84 @@ pub const PREPARE_UNITS: [Unit; 3] = [
     Unit::Prepare("line"),
     Unit::Prepare("paragraph"),
 ];
+
+/// The `damage` units (design/010, sp1): each multi-app scene, plain and
+/// rounded, rendered retained over the 640 × 400 rectangle. Not in the
+/// default set.
+pub const DAMAGE_UNITS: [Unit; 6] = [
+    Unit::Damage("glyph"),
+    Unit::Damage("glyph-rounded"),
+    Unit::Damage("line"),
+    Unit::Damage("line-rounded"),
+    Unit::Damage("paragraph"),
+    Unit::Damage("paragraph-rounded"),
+];
+
+/// The `typing` units (design/010, sp1): S2's typing recording at each
+/// granularity, steps [`TYPING_STEPS`]. Plain windows only: S2 recorded
+/// no rounded variant, and `s4-timing.md` item 1 timed none. Not in the
+/// default set.
+pub const TYPING_UNITS: [Unit; 3] = [
+    Unit::Typing("glyph"),
+    Unit::Typing("line"),
+    Unit::Typing("paragraph"),
+];
+
+/// The typing recording's steps timed, as `s4-timing.md` item 1 times
+/// them (`spinext-metal/examples/timing.rs`, `STEPS`).
+pub const TYPING_STEPS: [usize; 3] = [1, 15, 29];
+
+/// Frames of the typing recording, frame 0 the start, as item 1 records
+/// it (`timing.rs`, `FRAMES`): one character typed per step.
+pub const TYPING_FRAMES: usize = 30;
+
+/// The 640 × 400 damage of a `width` × `height` surface as
+/// `[x0, y0, x1, y1]`: the rectangle the timing programs use
+/// (`spinext-metal/examples/timing.rs`, `window_damage`; `spinext-simd`'s
+/// "window"), a quarter of the surface at a third of its width and height
+/// plus one. A pure function.
+///
+/// ```
+/// use spinext_timing::workloads::window_damage;
+/// assert_eq!(window_damage(1280, 800), [427, 267, 1067, 667]);
+/// ```
+pub fn window_damage(width: u32, height: u32) -> [i32; 4] {
+    let (w, h) = (width as i32, height as i32);
+    [w / 3 + 1, h / 3 + 1, w / 3 + 1 + w / 2, h / 3 + 1 + h / 2]
+}
+
+/// The subject of a `typing` block: `typing-{granularity}-step{step}`,
+/// as item 1 names the configuration's scene.
+///
+/// ```
+/// use spinext_timing::workloads::typing_subject;
+/// assert_eq!(typing_subject("line", 15), "typing-line-step15");
+/// ```
+pub fn typing_subject(granularity: &str, step: usize) -> String {
+    format!("typing-{granularity}-step{step}")
+}
+
+/// The name of a retained render block of the `damage` and `typing`
+/// units: `render/{subject}/retained {damage}; b2b warm; sampled` (or
+/// `no markers`), as the stage set names its retained whole-surface
+/// blocks. `damage` is `640x400` or `step damage`.
+///
+/// ```
+/// use spinext_timing::workloads::retained_block;
+/// assert_eq!(retained_block("glyph-rounded", "640x400", true),
+///     "render/glyph-rounded/retained 640x400; b2b warm; sampled");
+/// assert_eq!(retained_block("typing-glyph-step1", "step damage", false),
+///     "render/typing-glyph-step1/retained step damage; b2b warm; no markers");
+/// ```
+pub fn retained_block(subject: &str, damage: &str, sampled: bool) -> String {
+    let markers = if sampled { "sampled" } else { "no markers" };
+    format!("render/{subject}/retained {damage}; b2b warm; {markers}")
+}
+
+/// The `damage` blocks' damage label in [`retained_block`].
+pub const DAMAGE_640X400: &str = "640x400";
+/// The `typing` blocks' damage label in [`retained_block`].
+pub const DAMAGE_STEP: &str = "step damage";
 
 /// Timed frames of a `prepare` block ([`Unit::Prepare`]), as many as a
 /// back-to-back whole-frame block's.
