@@ -660,3 +660,22 @@ section.
   backends through Slang or another intermediate form. Status:
   **Open** — after design/012's pieces; noted in design/012 where
   a choice bears on it.
+
+- **OQ-39 — An interactive Spinext demo, and benchmark scenes from
+  outside.** Raised by Josh (2026-12-17): a simple interactive demo
+  app with pan, zoom and rotate (or even a general affine or 3D
+  transform), and the Ghostscript Tiger and Paris-30k as scenes
+  (neither is in the tree; sources and licences are being looked
+  up, a download needs his approval). Points to settle in a short
+  design (D-1): built on the timing harness's window (`winit` and a
+  `CAMetalLayer`, design/009) or a separate example; an SVG loader
+  for benchmark scenes only (strokes converted to filled outlines
+  on the CPU, since Spinext fills paths); what each interaction
+  costs today (a pan by whole pixels moves instance offsets; a
+  zoom, a rotation or a fractional pan prepares every fill again,
+  the transform-change frame design/012 means to make cheap), so
+  the demo is also that frame kind's measurement; whether limits
+  (keys, segments per fill) hold for Paris-30k; and that a 3D
+  (projective) transform is not an affine one, so neither today's
+  fills nor design/012's levels cover it. Status: **Open** — design
+  after sort step 1.
