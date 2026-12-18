@@ -34,8 +34,8 @@
 //! - `--probe-factor`: the GPU probe's work factor (default 1).
 //! - `--busy-loop F`: a test aid, off by default (design/009, "Testing
 //!   plan"): a spin inside the timed region of each timed frame's
-//!   CPU-side spans, `F` times the span's median wall time over the
-//!   block's warm-up frames, `F` above 0 and at most 0.5
+//!   CPU-side spans, `F` times the span's own elapsed wall time when the
+//!   spin starts, `F` above 0 and at most 0.5
 //!   ([`crate::workloads::busy`]). The run's flags gain `busy-loop` and
 //!   its `params` item `busy_loop F`.
 //!

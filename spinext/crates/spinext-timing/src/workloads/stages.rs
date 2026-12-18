@@ -597,7 +597,7 @@ fn span<R>(name: &str, rows: &mut Vec<(String, f64)>, f: impl FnOnce() -> R) -> 
     let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let t0 = Instant::now();
     let r = f();
-    super::busy::spin(name);
+    super::busy::spin(name, t0);
     let wall = t0.elapsed().as_secs_f64() * 1e6;
     let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
     rows.push((format!("{name}_wall"), wall));

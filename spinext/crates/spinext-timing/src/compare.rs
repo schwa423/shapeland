@@ -244,15 +244,19 @@ pub enum Verdict {
     NotEstablished,
     /// A build has fewer runs of the row than the rule's minimum.
     NotEnoughRuns,
+    /// A calibration probe's row ([`is_probe_row`]): it measures the
+    /// machine, not the build, and is not judged.
+    Probe,
 }
 
 impl Verdict {
-    /// `established`, `not established` or `not enough runs`.
+    /// `established`, `not established`, `not enough runs` or `probe`.
     pub fn name(self) -> &'static str {
         match self {
             Verdict::Established => "established",
             Verdict::NotEstablished => "not established",
             Verdict::NotEnoughRuns => "not enough runs",
+            Verdict::Probe => "probe",
         }
     }
 }
@@ -270,6 +274,7 @@ impl std::str::FromStr for Verdict {
             "established" => Ok(Verdict::Established),
             "not established" => Ok(Verdict::NotEstablished),
             "not enough runs" => Ok(Verdict::NotEnoughRuns),
+            "probe" => Ok(Verdict::Probe),
             _ => Err(format!("not a verdict: {s:?}")),
         }
     }
@@ -304,6 +309,10 @@ pub struct CompareRecord {
     pub ci_lo: Option<f64>,
     /// The bootstrap interval's upper end; `None` with the ratio.
     pub ci_hi: Option<f64>,
+    /// `ci_hi / ci_lo`: roughly the smallest ratio the comparison could
+    /// have told from 1 on this row; `None` without an interval or when
+    /// `ci_lo` is not above 0.
+    pub interval_hi_over_lo: Option<f64>,
     /// The established rule's verdict.
     pub verdict: Verdict,
     /// The share of build A's runs in which the row is slow.
@@ -327,7 +336,7 @@ pub struct CompareRecord {
 }
 
 /// The columns of `compare.tsv`, in order.
-pub const COMPARE_COLUMNS: [&str; 22] = [
+pub const COMPARE_COLUMNS: [&str; 23] = [
     "block",
     "row",
     "runs_a",
@@ -341,6 +350,7 @@ pub const COMPARE_COLUMNS: [&str; 22] = [
     "ratio",
     "ci_lo",
     "ci_hi",
+    "interval_hi_over_lo",
     "verdict",
     "slow_share_a",
     "slow_share_b",
@@ -394,6 +404,17 @@ fn rows_of(samples: &[SampleRecord]) -> (Vec<Key>, BTreeMap<Key, RowData>) {
     (order, map)
 }
 
+/// Whether `row` is a calibration probe's row (design/009, "Terms"): its
+/// name starts with `probe_`.
+///
+/// ```
+/// use spinext_timing::compare::is_probe_row;
+/// assert!(is_probe_row("probe_after_wall_us") && !is_probe_row("render_wall"));
+/// ```
+pub fn is_probe_row(row: &str) -> bool {
+    row.starts_with("probe_")
+}
+
 /// The upper median over `runs` of the item `{block}::missed_frames`
 /// parsed as a count; `None` when no run has it.
 fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
@@ -419,9 +440,15 @@ fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
 /// - `ratio`, `ci_lo`, `ci_hi`, `verdict`: [`established`] on the two
 ///   builds' run medians (A first) with `rule`: `ratio` and the interval
 ///   from its bootstrap (all three `None` when it gives none, that is
-///   when A's median is 0); `verdict` is `not enough runs` when either
-///   build has fewer than `rule.min_runs` run medians, else `established`
-///   or `not established` as the rule says;
+///   when A's median is 0); `verdict` is `probe` on a calibration probe's
+///   row ([`is_probe_row`]: probes measure the machine, not the build, so
+///   their rows keep every figure but are never judged established or
+///   not), else `not enough runs` when either build has fewer than
+///   `rule.min_runs` run medians, else `established` or `not established`
+///   as the rule says;
+/// - `interval_hi_over_lo`: `ci_hi / ci_lo`, `None` when there is no
+///   interval or `ci_lo` is not above 0; roughly the smallest ratio the
+///   comparison could have told from 1 on the row;
 /// - slow detection with **build A's** median of run medians as the
 ///   reference, for both builds: a run (of either build) is slow when its
 ///   run median is above `slow.row` times that reference, strictly;
@@ -472,7 +499,9 @@ pub fn compare_rows(
             continue;
         };
         let v = established(&ma, &mb, rule);
-        let verdict = if !v.enough_runs {
+        let verdict = if is_probe_row(&key.1) {
+            Verdict::Probe
+        } else if !v.enough_runs {
             Verdict::NotEnoughRuns
         } else if v.established {
             Verdict::Established
@@ -499,6 +528,7 @@ pub fn compare_rows(
             ratio: v.interval.map(|i| i.ratio),
             ci_lo: v.interval.map(|i| i.lo),
             ci_hi: v.interval.map(|i| i.hi),
+            interval_hi_over_lo: v.interval.filter(|i| i.lo > 0.0).map(|i| i.hi / i.lo),
             verdict,
             slow_share_a: slow_a as f64 / na as f64,
             slow_share_b: slow_b as f64 / nb as f64,
@@ -544,6 +574,7 @@ impl CompareFile {
                     opt_field(&r.ratio),
                     opt_field(&r.ci_lo),
                     opt_field(&r.ci_hi),
+                    opt_field(&r.interval_hi_over_lo),
                     field(r.verdict),
                     field(r.slow_share_a),
                     field(r.slow_share_b),
@@ -573,7 +604,7 @@ impl CompareFile {
         for (i, f) in t.rows.iter().enumerate() {
             let n = first + i;
             let c = &COMPARE_COLUMNS;
-            let verdict: String = parse_field(&f[13], n, c[13])?;
+            let verdict: String = parse_field(&f[14], n, c[14])?;
             rows.push(CompareRecord {
                 block: parse_field(&f[0], n, c[0])?,
                 row: parse_field(&f[1], n, c[1])?,
@@ -588,18 +619,19 @@ impl CompareFile {
                 ratio: parse_opt(&f[10], n, c[10])?,
                 ci_lo: parse_opt(&f[11], n, c[11])?,
                 ci_hi: parse_opt(&f[12], n, c[12])?,
+                interval_hi_over_lo: parse_opt(&f[13], n, c[13])?,
                 verdict: verdict.parse().map_err(|m| TsvError {
                     line: n,
                     message: m,
                 })?,
-                slow_share_a: parse_field(&f[14], n, c[14])?,
-                slow_share_b: parse_field(&f[15], n, c[15])?,
-                fisher_p_b_slower: parse_field(&f[16], n, c[16])?,
-                fisher_p_a_slower: parse_field(&f[17], n, c[17])?,
-                missed_frames_a: parse_opt(&f[18], n, c[18])?,
-                missed_frames_b: parse_opt(&f[19], n, c[19])?,
-                e_start_share_a: parse_opt(&f[20], n, c[20])?,
-                e_start_share_b: parse_opt(&f[21], n, c[21])?,
+                slow_share_a: parse_field(&f[15], n, c[15])?,
+                slow_share_b: parse_field(&f[16], n, c[16])?,
+                fisher_p_b_slower: parse_field(&f[17], n, c[17])?,
+                fisher_p_a_slower: parse_field(&f[18], n, c[18])?,
+                missed_frames_a: parse_opt(&f[19], n, c[19])?,
+                missed_frames_b: parse_opt(&f[20], n, c[20])?,
+                e_start_share_a: parse_opt(&f[21], n, c[21])?,
+                e_start_share_b: parse_opt(&f[22], n, c[22])?,
             });
         }
         Ok(CompareFile {
@@ -653,7 +685,14 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
             "established when both builds have at least established_min_runs runs, the \
              bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio \
              is outside established_band_lo to established_band_hi; not enough runs when a \
-             build has fewer runs"
+             build has fewer runs; probe on the calibration probes' rows (probe_*), which \
+             measure the machine, not the build, and are not judged"
+                .into(),
+        ),
+        (
+            "interval_hi_over_lo".into(),
+            "ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the \
+             comparison could have told from 1 on the row"
                 .into(),
         ),
         (
@@ -730,37 +769,66 @@ fn opt(v: Option<f64>) -> String {
     v.map_or_else(|| "-".into(), |v| format!("{v:.4}"))
 }
 
-/// The printed table of a comparison: a line `established: N rows`, then
-/// one line per established row (`ratio R [LO, HI]  BLOCK :: ROW`, four
-/// decimals); then `counts: rows compared N, established faster N,
-/// established slower N, not established N, not enough runs N` (faster:
-/// ratio below 1); then `slow share differs (Fisher p below 0.05): N
-/// rows` and one line per such row (either direction): `slow A S, B S;
-/// p(B slower) P, p(A slower) P  BLOCK :: ROW`. A pure function.
+/// A row is paced, for [`report_lines`], when any of its four paced
+/// columns (`missed_frames_*`, `e_start_share_*`) has a value.
+fn is_paced(r: &CompareRecord) -> bool {
+    r.missed_frames_a.is_some()
+        || r.missed_frames_b.is_some()
+        || r.e_start_share_a.is_some()
+        || r.e_start_share_b.is_some()
+}
+
+/// The `interval_hi_over_lo` below which [`report_lines`] counts a row's
+/// interval as narrow.
+pub const NARROW_HI_OVER_LO: f64 = 1.05;
+
+/// The printed table of a comparison. A pure function. Lines, in order:
+///
+/// - `established: N rows`, then one line per established row (`ratio R
+///   [LO, HI]  BLOCK :: ROW`, four decimals, `-` for a missing figure);
+/// - `counts: rows compared N, established faster N, established slower
+///   N, not established N, not enough runs N, probe N` (faster: ratio
+///   below 1; rows compared counts every row, probe rows included);
+/// - two lines on the interval's width, `interval hi/lo, b2b stage rows:
+///   N rows, median M, under 1.05 S` and the same for `paced rows`, over
+///   the rows that are not probe rows and have an `interval_hi_over_lo`
+///   (paced: any of the four paced columns has a value; b2b stage: the
+///   others); `M` the [`median`] of that column, `S` the share of those
+///   rows whose value is below [`NARROW_HI_OVER_LO`], both four decimals,
+///   `-` for both with no rows. The column is roughly the smallest ratio
+///   the comparison could have told from 1;
+/// - `machine drift between the builds' runs (probe rows whose interval
+///   excludes 1): N rows`, then one line per such row as for established
+///   rows; the block names which block's probes drifted;
+/// - `slow share differs (Fisher p below 0.05): N rows` and one line per
+///   such row (either direction, probe rows included): `slow A S, B S;
+///   p(B slower) P, p(A slower) P  BLOCK :: ROW`.
 ///
 /// ```
 /// use spinext_timing::compare::{report_lines, CompareFile};
 /// let lines = report_lines(&CompareFile::default());
 /// assert_eq!(lines[1], "counts: rows compared 0, established faster 0, established slower 0, \
-///     not established 0, not enough runs 0");
+///     not established 0, not enough runs 0, probe 0");
+/// assert_eq!(lines[2], "interval hi/lo, b2b stage rows: 0 rows, median -, under 1.05 -");
 /// ```
 pub fn report_lines(file: &CompareFile) -> Vec<String> {
-    let est: Vec<&CompareRecord> = file
-        .rows
-        .iter()
-        .filter(|r| r.verdict == Verdict::Established)
-        .collect();
-    let mut lines = vec![format!("established: {} rows", est.len())];
-    for r in &est {
-        lines.push(format!(
+    let interval_line = |r: &CompareRecord| {
+        format!(
             "  ratio {} [{}, {}]  {} :: {}",
             opt(r.ratio),
             opt(r.ci_lo),
             opt(r.ci_hi),
             r.block,
             r.row
-        ));
-    }
+        )
+    };
+    let est: Vec<&CompareRecord> = file
+        .rows
+        .iter()
+        .filter(|r| r.verdict == Verdict::Established)
+        .collect();
+    let mut lines = vec![format!("established: {} rows", est.len())];
+    lines.extend(est.iter().map(|r| interval_line(r)));
     let faster = est
         .iter()
         .filter(|r| r.ratio.is_some_and(|x| x < 1.0))
@@ -768,13 +836,44 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
     let count = |v: Verdict| file.rows.iter().filter(|r| r.verdict == v).count();
     lines.push(format!(
         "counts: rows compared {}, established faster {}, established slower {}, not \
-         established {}, not enough runs {}",
+         established {}, not enough runs {}, probe {}",
         file.rows.len(),
         faster,
         est.len() - faster,
         count(Verdict::NotEstablished),
-        count(Verdict::NotEnoughRuns)
+        count(Verdict::NotEnoughRuns),
+        count(Verdict::Probe)
     ));
+    for (kind, paced) in [("b2b stage rows", false), ("paced rows", true)] {
+        let w: Vec<f64> = file
+            .rows
+            .iter()
+            .filter(|r| r.verdict != Verdict::Probe && is_paced(r) == paced)
+            .filter_map(|r| r.interval_hi_over_lo)
+            .collect();
+        let narrow = w.iter().filter(|&&x| x < NARROW_HI_OVER_LO).count();
+        let share = (!w.is_empty()).then(|| narrow as f64 / w.len() as f64);
+        lines.push(format!(
+            "interval hi/lo, {kind}: {} rows, median {}, under {NARROW_HI_OVER_LO} {}",
+            w.len(),
+            opt(median(&w)),
+            opt(share)
+        ));
+    }
+    let drift: Vec<&CompareRecord> = file
+        .rows
+        .iter()
+        .filter(|r| r.verdict == Verdict::Probe)
+        .filter(|r| match (r.ci_lo, r.ci_hi) {
+            (Some(lo), Some(hi)) => lo > 1.0 || hi < 1.0,
+            _ => false,
+        })
+        .collect();
+    lines.push(format!(
+        "machine drift between the builds' runs (probe rows whose interval excludes 1): {} rows",
+        drift.len()
+    ));
+    lines.extend(drift.iter().map(|r| interval_line(r)));
     let differs: Vec<&CompareRecord> = file
         .rows
         .iter()
@@ -931,5 +1030,160 @@ mod tests {
         assert_eq!((rows[0].slow_share_a, rows[0].slow_share_b), (0.0, 1.0));
         assert!(rows[0].fisher_p_b_slower < 0.05 && rows[0].fisher_p_a_slower > 0.99);
         assert_eq!(rows[0].verdict, Verdict::NotEnoughRuns);
+    }
+
+    /// 16 runs per build of a result row and a probe row, both 10% slower
+    /// in B: the result row is established, the probe row's verdict is
+    /// `probe` (figures kept) and it is listed as machine drift, not
+    /// counted as established. Mutation run: the `is_probe_row` branch of
+    /// `compare_rows` removed (the probe row became established); restored.
+    #[test]
+    fn probe_rows_not_judged() {
+        let s = |run, row: &str, v| SampleRecord {
+            run,
+            block: "blk".into(),
+            row: row.into(),
+            value_us: Some(v),
+            ..SampleRecord::default()
+        };
+        let build = |base: f64| -> Vec<SampleRecord> {
+            (1..=16)
+                .flat_map(|r| {
+                    let v = base + (r % 4) as f64;
+                    [s(r, "render_wall", v), s(r, "probe_after_wall_us", v)]
+                })
+                .collect()
+        };
+        let (a, b) = (build(100.0), build(110.0));
+        let rows = compare_rows(
+            BuildData {
+                runs: &[],
+                samples: &a,
+            },
+            BuildData {
+                runs: &[],
+                samples: &b,
+            },
+            &SlowThresholds::default(),
+            &EstablishedRule::default(),
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].verdict, Verdict::Established);
+        assert_eq!(rows[1].row, "probe_after_wall_us");
+        assert_eq!(rows[1].verdict, Verdict::Probe);
+        assert_eq!(rows[1].ratio, rows[0].ratio);
+        assert!(rows[1].ci_lo.unwrap() > 1.0);
+        let file = CompareFile {
+            header: Vec::new(),
+            rows,
+        };
+        let lines = report_lines(&file);
+        assert_eq!(lines[0], "established: 1 rows");
+        assert!(lines[1].ends_with(":: render_wall"));
+        assert_eq!(
+            lines[2],
+            "counts: rows compared 2, established faster 0, established slower 1, not \
+             established 0, not enough runs 0, probe 1"
+        );
+        let drift = lines
+            .iter()
+            .position(|l| l.starts_with("machine drift"))
+            .unwrap();
+        assert!(lines[drift].ends_with(": 1 rows"));
+        assert!(lines[drift + 1].ends_with("blk :: probe_after_wall_us"));
+        let mut bytes = Vec::new();
+        file.write(&mut bytes).unwrap();
+        assert_eq!(CompareFile::read(&bytes[..]).unwrap(), file);
+    }
+
+    fn record(row: &str, lo: Option<f64>, hi: Option<f64>, paced: bool) -> CompareRecord {
+        CompareRecord {
+            block: "blk".into(),
+            row: row.into(),
+            runs_a: 16,
+            runs_b: 16,
+            median_a: 1.0,
+            q1_a: 1.0,
+            q3_a: 1.0,
+            median_b: 1.0,
+            q1_b: 1.0,
+            q3_b: 1.0,
+            ratio: lo.map(|_| 1.0),
+            ci_lo: lo,
+            ci_hi: hi,
+            interval_hi_over_lo: lo.zip(hi).filter(|(l, _)| *l > 0.0).map(|(l, h)| h / l),
+            verdict: if row.starts_with("probe_") {
+                Verdict::Probe
+            } else {
+                Verdict::NotEstablished
+            },
+            slow_share_a: 0.0,
+            slow_share_b: 0.0,
+            fisher_p_b_slower: 1.0,
+            fisher_p_a_slower: 1.0,
+            missed_frames_a: paced.then_some(0.0),
+            missed_frames_b: None,
+            e_start_share_a: None,
+            e_start_share_b: None,
+        }
+    }
+
+    /// `interval_hi_over_lo` is `ci_hi / ci_lo` from `compare_rows`, and
+    /// the printed table gives per block kind the median of the column
+    /// and the share under 1.05, probe rows and rows without an interval
+    /// left out. Mutation run: the filter `r.verdict != Verdict::Probe`
+    /// of `report_lines`' width lines removed (the probe row was counted
+    /// among the b2b stage rows); restored.
+    #[test]
+    fn interval_width_by_kind() {
+        let s = |run, v| SampleRecord {
+            run,
+            block: "b".into(),
+            row: "r".into(),
+            value_us: Some(v),
+            ..SampleRecord::default()
+        };
+        let a: Vec<_> = (1..=16).map(|r| s(r, 100.0 + (r % 5) as f64)).collect();
+        let rows = compare_rows(
+            BuildData {
+                runs: &[],
+                samples: &a,
+            },
+            BuildData {
+                runs: &[],
+                samples: &a,
+            },
+            &SlowThresholds::default(),
+            &EstablishedRule::default(),
+        );
+        let r = &rows[0];
+        assert_eq!(
+            r.interval_hi_over_lo,
+            Some(r.ci_hi.unwrap() / r.ci_lo.unwrap())
+        );
+        assert!(r.interval_hi_over_lo.unwrap() > 1.0);
+
+        let file = CompareFile {
+            header: Vec::new(),
+            rows: vec![
+                record("x_wall", Some(0.99), Some(1.01), false),
+                record("y_wall", Some(0.98), Some(1.078), false),
+                record("z_wall", Some(0.9), Some(0.99), false),
+                record("none", None, None, false),
+                record("probe_after_wall_us", Some(0.5), Some(0.6), false),
+                record("frame_wall", Some(0.9), Some(1.17), true),
+                record("gpu_cb", Some(1.0), Some(1.2), true),
+            ],
+        };
+        let lines = report_lines(&file);
+        assert_eq!(
+            lines[2],
+            "interval hi/lo, b2b stage rows: 3 rows, median 1.1000, under 1.05 0.3333"
+        );
+        assert_eq!(
+            lines[3],
+            "interval hi/lo, paced rows: 2 rows, median 1.3000, under 1.05 0.0000"
+        );
+        assert_eq!(lines[1].rsplit(", ").next(), Some("probe 1"));
     }
 }

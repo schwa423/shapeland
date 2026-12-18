@@ -296,8 +296,8 @@ pub struct BlockResult {
     ///   updates' target presentation times, microseconds, one decimal;
     /// - `workgroup_interval_errors` (V2, paced): intervals that failed to
     ///   start or finish, a count;
-    /// - `busy_loop` (with `--busy-loop` only): the block's spin per span,
-    ///   as [`busy::plan_item`] writes it;
+    /// - `busy_loop` (with `--busy-loop` only): how the block's spin is
+    ///   sized and the spans that spun, as [`busy::plan_item`] writes it;
     /// - `frames`: timed samples, a count;
     /// - `p_share`: the P cores' share of the process's CPU time over the
     ///   block, four decimals, `-` with no CPU time, or `unavailable`;

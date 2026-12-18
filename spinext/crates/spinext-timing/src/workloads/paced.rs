@@ -71,7 +71,7 @@ impl Frames for FullRedraw {
             .map_err(|e| format!("{e:?}"))?;
         token.wait();
         // The test aid's spin (`--busy-loop`), inside the timed region.
-        super::busy::spin("frame");
+        super::busy::spin("frame", t0);
         let wall = t0.elapsed().as_secs_f64() * 1e6;
         let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
         self.last = Some(token);
