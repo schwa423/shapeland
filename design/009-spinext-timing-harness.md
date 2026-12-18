@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -19,6 +19,13 @@ an experiment: three variants of one program, measured for how often
 they land in the slow state (step t4). Every workload runs unchanged
 from the command line and inside the windowed app, whatever the
 result; the result decides which host the reported figures come from.
+
+The figures the harness reports as a renderer's cost, and the only
+rows a comparison judges, are back-to-back rows (D-44): the machine
+warm, the rows steady to a few percent from run to run. Paced rows
+are reported beside them and never judged; paced work is limited to
+the experiment, which asks what setup brings a paced frame closest to
+its back-to-back cost, and to one cross-renderer table.
 
 The renderer changes only through its test extension trait (D-37 item
 2): GPU start and end times in the probe, the in-place render recorded
@@ -104,10 +111,13 @@ Goals:
    `simd`'s workers, set up as a compositor's render thread would be;
    the profile read back and recorded; the core type of every sample
    recorded.
-2. **Display pacing where pacing matters:** paced frames started by the
-   display, at its refresh rate, in a frontmost window, if the
-   experiment shows the window matters; the sleep-paced cadence kept
-   for comparison with S4.
+2. **Back-to-back rows are the metric; pacing is measured as a gap**
+   (D-44): every reported cost and every comparison verdict comes
+   from back-to-back rows, including whole-frame wall and CPU rows
+   so that a renderer's CPU side is in the metric. Paced frames, by
+   sleep on the command line and by the display at its refresh rate
+   in a frontmost window, are measured to find the setup that brings
+   them closest to back-to-back, and are reported as that gap.
 3. **Machine state controlled where it can be, recorded where it
    cannot**, so that a slow-state sample is identifiable from the data
    (section "Machine state").
@@ -125,8 +135,9 @@ Goals:
    resvg) behind a cargo feature, so that dropping the baselines (D-37
    item 8) removes a feature and its dependencies and touches nothing
    else.
-7. **S4's paced figures and the cross-renderer comparison restated**
-   under the new method (last step).
+7. **S4's figures and the cross-renderer comparison restated** in
+   back-to-back rows under the new method, with one cross-renderer
+   table at the paced cadence beside them (last step).
 
 Non-goals:
 
@@ -386,6 +397,17 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   builds with Mann-Whitney U and Kolmogorov-Smirnov tests [A11]; the
   bootstrap on run medians is chosen because it gives an interval on
   the effect, which is what a report quotes.
+- **What is judged (D-44):** back-to-back rows only. A paced row
+  carries its figures, ratio and interval with the verdict `paced`,
+  and a calibration probe's row with the verdict `probe`; neither is
+  counted as established or not. Paced rows vary from run to run by
+  more than the differences a comparison is asked about (at 16 runs
+  a side their intervals span a factor of 1.13 or more; back-to-back
+  stage rows, about 1.03), because a paced frame's cost includes
+  what the system's power management does to a lightly loaded
+  thread and GPU, which is not the renderer's. Probe rows whose
+  interval excludes 1 are listed as machine drift between the two
+  builds' runs.
 - **Files:** TSV with `#` header lines, as `spinext/reports/data/`
   holds today. Three files per invocation: `runs.tsv` (one row per run:
   machine state, profile readback, flags), `samples.tsv` (one row per
@@ -453,6 +475,12 @@ about one time in 40):
 5. **E-core starts:** judged on their own. If V2 removes them and the
    paced figures stay above b2b by the low clock alone, that is the
    production truth of a lightly loaded thread, reported as such.
+
+What the paced blocks yield (D-44) is a recommended setup and, per
+scene, the gap: paced over back-to-back for wall time, GPU time and
+the two probes, with the share of E-core starts and of missed frames.
+They are not benchmark figures and no later step compares builds on
+them.
 
 ### Structure
 
@@ -526,10 +554,10 @@ frontmost.
 | t2 | renderer seams H1, H2 (test trait); `simd` seam H4; `metal` stage set and paced full redraw at the command line, per-sample state, calibration probes | the frames' pixels equal `cpu`'s before timing; H1's start and end lie within the wall span of their frame; 8 runs' medians of the stage set within the s4f2 medians' range | the stage set, 8 runs (V1) | GPU |
 | t3 | window: bundle, `open` launch, layer, display link on the render thread, present P1, frontmost and occlusion recording | one presented frame read back (a harness texture variant with `framebufferOnly` NO) equals `cpu`'s pixels with R and B swapped; frontmost recorded as the harness's pid while it runs; display period recorded | display period and present time, one run | GPU, display |
 | t4 | the experiment | its 60 runs complete, or the excluded ones are listed | as "The experiment"; data and a short report under `spinext/reports/` | GPU, display (the owner by hand if needed) |
-| t5 | `compare`; the established rule | A/A (one binary against itself, 16 runs each) establishes nothing; A against A with a harness-side 5% busy loop inside the timed region (a test flag) is established on the rows it touches | the two checks' tables | GPU |
+| t5 | `compare`; the established rule | A/A (one binary against itself, 16 runs each) establishes nothing; A against A with a harness-side 5% busy loop inside the timed region (a test flag) is established on the back-to-back whole-frame rows it touches; paced and probe rows are not judged | the two checks' tables | GPU |
 | t6 | present P2 on the renderer's queue (seam H3); the D-37 measurements | pixels presented equal `cpu`'s as in t3; ordering checked by a frame whose damage changes every frame | overlap lost with one buffer; whole against damaged present; union of damage over S2 recordings for k = 2, 3 | GPU, display |
-| t7 | remaining workloads (`cpu`, `simd`, item 1 to 9 configurations, baselines feature); deletions above | the harness's medians reproduce each deleted program's rows within their spread across S4's runs, or the difference is explained; `cargo build` without `baselines` pulls no Vello crate | each program's rows once | GPU |
-| t8 | restatement | | S4's paced figures (design/007 goals 1 and 2) under the chosen profile and cadence, and the cross-renderer table of s4.md, with quartiles and slow shares; the old examples deleted | GPU, display if t4 chose the window |
+| t7 | remaining workloads (`cpu`, `simd`, item 1 to 9 configurations, baselines feature), each renderer with back-to-back whole-frame wall and CPU rows; deletions above | the harness's medians reproduce each deleted program's rows within their spread across S4's runs, or the difference is explained; `cargo build` without `baselines` pulls no Vello crate | each program's rows once | GPU |
+| t8 | restatement | | S4's figures (design/007 goals 1 and 2) and the cross-renderer table of s4.md in back-to-back rows on the reference host, with quartiles and slow shares; one cross-renderer table at the paced cadence under the setup t4 recommends, as gaps; the old examples deleted | GPU, display if t4 chose the window |
 
 t1 needs no GPU; t3 needs t2's seam H2. t5 to t8 wait for t4's
 reading, which names the reference host of each block.

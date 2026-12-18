@@ -630,3 +630,19 @@ the sources of Gridwise, GPUSorting, FidelityFX's sort, VkRadixSort,
 vulkan_radix_sort, forge-sort, AppleNumericalComputing, CUB's
 segmented and merge sorts, ModernGPU and MLX's sort. Anything outside
 this list needs a new approval.
+
+## D-44 — Back-to-back rows are the benchmark metric; paced rows are reported, not judged
+
+*2026-12-17.* The harness's first comparisons (16 runs a side)
+showed paced rows varying by a factor of 1.13 or more between runs,
+against about 1.03 for back-to-back stage rows, and a paced frame
+costing about three times its back-to-back cost on both the CPU and
+the GPU, in a frontmost display-paced window as on the command
+line. Josh's reading: every implementation suffers under pacing to
+some degree, a benchmark picks the fastest and steadiest metric, and
+pacing is worth work only to find a way to speed it up (cores,
+clocks). He approved amending design/009 so that back-to-back rows
+are the benchmark metric, paced rows are reported but not judged,
+and paced work is limited to the gap experiment (t4) and one
+cross-renderer table. The amendment adds back-to-back whole-frame
+wall and CPU rows, so that a renderer's CPU side is in the metric.
