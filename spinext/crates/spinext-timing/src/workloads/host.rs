@@ -1,9 +1,10 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The command-line host: the measuring thread's profile per block, the
-//! b2b loop and the paced sleep, the per-sample reads around each timed
-//! frame, and the calibration probes.
+//! The hosts' shared loop: the measuring thread's profile per block, the
+//! b2b loop, the paced sleep and, in the window (`app`), the display
+//! link's updates with the present after each frame; the per-sample reads
+//! around each timed frame, and the calibration probes.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -11,11 +12,23 @@ use std::time::{Duration, Instant};
 use objc2::rc::autoreleasepool;
 use spinext_metal::metal::Device;
 
+use spinext_metal::metal::Buffer;
+
+use super::display::{decide_update, missed_deadline, update_slot};
 use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
-use super::{BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, paced, stages};
-use crate::profile::{self, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup};
+use super::{
+    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, paced, stages,
+    ticks_to_seconds,
+};
+use crate::profile::{
+    self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
+};
+use crate::window::Display;
 use crate::{Item, Unavailable};
+
+/// The longest a display-paced block waits for one display update.
+const UPDATE_LIMIT: Duration = Duration::from_secs(1);
 
 /// Dependent multiply-adds of the CPU probe (as `paced_cpu.rs`'s loop).
 const LOOP: u32 = 20_000;
@@ -45,6 +58,12 @@ pub(super) trait Frames {
     }
     /// One frame or sample.
     fn frame(&mut self) -> Result<FrameOut, String>;
+    /// What the last frame left to present: the target buffer it
+    /// rendered into, complete, and `cpu`'s pixels for the same frame.
+    /// `None` (the default) for frames that present nothing.
+    fn presentable(&self) -> Option<(&Buffer, &[u8])> {
+        None
+    }
 }
 
 /// [`Frames`] from a closure, with no setup.
@@ -64,6 +83,9 @@ pub(super) enum Pace {
     /// One frame slot every `period_ns`, started by a sleep; `warmup`
     /// frames at the cadence first.
     Paced { period_ns: u64, warmup: usize },
+    /// One frame slot per display update, in the window; each frame
+    /// presented after it; `warmup` frames at the cadence first.
+    Display { warmup: usize },
 }
 
 /// Returns the calling thread to the standard policy when dropped, so
@@ -114,6 +136,7 @@ pub(super) struct Host<'w> {
     factor: WorkFactor,
     probe: Option<GpuProbe>,
     workgroup: Option<&'w Workgroup>,
+    display: Option<&'w mut Display>,
     pub blocks: Vec<BlockResult>,
 }
 
@@ -130,6 +153,12 @@ impl Host<'_> {
     /// The surface size of the parameters.
     pub fn size(&self) -> spinext_core::SurfaceSize {
         spinext_core::SurfaceSize::new(self.params.width, self.params.height)
+    }
+
+    /// Whether the host is the window's: its paced full redraws run
+    /// display-paced and are presented.
+    pub fn windowed(&self) -> bool {
+        self.display.is_some()
     }
 
     fn sleep_until(&self, ticks: u64) {
@@ -204,6 +233,150 @@ impl Host<'_> {
         })
     }
 
+    /// A display-paced block's warm-up and timed frames (`counts`) on the
+    /// display's updates, its layer checked to be on the block's device, each frame presented, its cadence probes
+    /// pushed to `out.0` and its timed frames to `out.1`, by
+    /// [`super::display`]'s rules; returns the block's paced items.
+    /// Its frames' rows gain `present` (the present's wall time, encode to
+    /// completion), `present_gpu` (its command buffer's GPU time),
+    /// `display_period` (the update's target presentation time less the
+    /// previous update's, absent for the block's first) and
+    /// `deadline_slack` (the update's `targetTimestamp` less the end of
+    /// the present, negative for a missed frame), microseconds. A
+    /// workgroup interval, when joined, runs from the update's taking to
+    /// the end of the present, its deadline the update's
+    /// `targetTimestamp`.
+    fn display_paced(
+        &self,
+        (display, device): (&mut Display, &Device),
+        name: &str,
+        counts: (usize, usize),
+        frames: &mut dyn Frames,
+        membership: Option<&Membership<'_>>,
+        out: (&mut Vec<ProbeObs>, &mut Vec<FrameObs>),
+    ) -> Result<Vec<(String, String)>, String> {
+        let (warmup, samples) = counts;
+        let (probes, obs) = out;
+        let total = warmup + samples;
+        let every = u64::from(self.params.probe_every);
+        let tb = self.tb;
+        display.begin(device)?;
+        let period_s = display.period_s();
+        // Each update is taken by a frame, a probe or a skip, and a block
+        // takes at most `2 * total + 1` actions (`grid`); updates ignored
+        // as stale are bounded too, so a block that cannot finish stops.
+        let max_updates = 4 * (2 * total + 1) + 240;
+        let mut st = GridState::START;
+        let (mut done, mut cadence, mut deferred) = (0usize, 0u32, 0u32);
+        let (mut missed, mut skipped, mut interval_errors) = (0u32, 0u64, 0u32);
+        let (mut updates, mut late, mut stale) = (0usize, 0u32, 0u32);
+        let mut presentations: Vec<f64> = Vec::new();
+        frames.setup()?;
+        while done < total || st.owed {
+            if updates >= max_updates {
+                return Err(format!(
+                    "{name}: {updates} display updates without finishing the block \
+                     ({done} frames, {late} late updates, {stale} stale)"
+                ));
+            }
+            let u = display
+                .next(UPDATE_LIMIT)
+                .map_err(|e| format!("{name}: {e}"))?;
+            updates += 1;
+            let taken = now();
+            let is_late = ticks_to_seconds(tb, taken) > u.target_s;
+            let previous = presentations.last().copied();
+            presentations.push(u.presentation_s);
+            let decision = update_slot(presentations[0], period_s, u.presentation_s)
+                .and_then(|slot| decide_update(every, &st, slot, is_late));
+            let Some(d) = decision else {
+                stale += 1;
+                continue;
+            };
+            skipped += d.skipped_before;
+            match d.action {
+                Action::Skip => {
+                    skipped += 1;
+                    late += u32::from(is_late);
+                }
+                Action::Probe { deferred: owed } => {
+                    probes.push(self.probe(ProbeWhen::Cadence, cadence)?);
+                    cadence += 1;
+                    deferred += u32::from(owed);
+                }
+                Action::Frame => {
+                    let deadline = tb.ns_to_ticks((u.target_s * 1e9) as u64);
+                    let started = membership.map(|m| m.interval_start(taken, deadline.max(taken)));
+                    let sample = done.saturating_sub(warmup) as u32;
+                    let mut o = self.observe(frames, true, sample)?;
+                    let (target, cpu) = frames
+                        .presentable()
+                        .ok_or_else(|| format!("{name}: a frame with nothing to present"))?;
+                    let p0 = now();
+                    let gpu = display.present(&u, target, cpu)?;
+                    let p1 = now();
+                    if let (Some(m), Some(s)) = (membership, &started) {
+                        let finished = if s.is_ok() {
+                            m.interval_finish()
+                        } else {
+                            Err(Unavailable::new("not started"))
+                        };
+                        if s.is_err() || finished.is_err() {
+                            interval_errors += 1;
+                        }
+                    }
+                    if done >= warmup {
+                        let end_s = ticks_to_seconds(tb, p1);
+                        let us = tb.ticks_to_ns(p1.saturating_sub(p0)) as f64 / 1e3;
+                        o.rows.push(("present".to_string(), us));
+                        o.rows
+                            .push(("present_gpu".to_string(), (gpu.1 - gpu.0) * 1e6));
+                        if let Some(prev) = previous {
+                            o.rows.push((
+                                "display_period".to_string(),
+                                (u.presentation_s - prev) * 1e6,
+                            ));
+                        }
+                        o.rows
+                            .push(("deadline_slack".to_string(), (u.target_s - end_s) * 1e6));
+                        if missed_deadline(end_s, u.target_s) {
+                            missed += 1;
+                        }
+                        obs.push(o);
+                    }
+                    done += 1;
+                    if done < total {
+                        frames.setup()?;
+                    }
+                }
+            }
+            st = d.state;
+        }
+        let block_periods = display.record_periods(&presentations);
+        let mut items = vec![
+            ("period_ns", self.display_period_ns.to_string()),
+            ("warmup_frames", warmup.to_string()),
+            ("slots", st.next.to_string()),
+            ("probe_slots", probe_slots_in(st.next, every).to_string()),
+            ("probes_run", cadence.to_string()),
+            ("probes_deferred", deferred.to_string()),
+            ("skipped_slots", skipped.to_string()),
+            ("missed_frames", missed.to_string()),
+            ("display_updates", updates.to_string()),
+            ("late_updates", late.to_string()),
+            ("stale_updates", stale.to_string()),
+            (
+                "display_period_median_us",
+                crate::stats::median(&block_periods)
+                    .map_or_else(|| "-".to_string(), |p| format!("{:.1}", p * 1e6)),
+            ),
+        ];
+        if membership.is_some() {
+            items.push(("workgroup_interval_errors", interval_errors.to_string()));
+        }
+        Ok(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
     /// Runs one block: the profile for its period, the probe before, the
     /// warm-up and `samples` timed frames at `pace`, the probe after, the
     /// profile read back, the standard policy again. `items` are the
@@ -230,7 +403,7 @@ impl Host<'_> {
     ) -> Result<(), String> {
         self.ensure_probe(device)?;
         let period_ns = match pace {
-            Pace::B2b => self.display_period_ns,
+            Pace::B2b | Pace::Display { .. } => self.display_period_ns,
             Pace::Paced { period_ns, .. } => period_ns,
         };
         let period_ticks = self.tb.ns_to_ticks(period_ns).max(1);
@@ -253,7 +426,7 @@ impl Host<'_> {
             }
         };
         let membership = match (self.profile, pace, self.workgroup) {
-            (Profile::V2, Pace::Paced { .. }, Some(w)) => Some(w.join()),
+            (Profile::V2, Pace::Paced { .. } | Pace::Display { .. }, Some(w)) => Some(w.join()),
             _ => None,
         };
         if let Some(m) = &membership {
@@ -369,6 +542,25 @@ impl Host<'_> {
                     item("workgroup_interval_errors", interval_errors.to_string());
                 }
             }
+            Pace::Display { warmup } => {
+                let display = self
+                    .display
+                    .take()
+                    .ok_or("a display-paced block outside the window")?;
+                let r = self.display_paced(
+                    (&mut *display, device),
+                    &name,
+                    (warmup, samples),
+                    frames,
+                    membership.as_ref(),
+                    (&mut probes, &mut obs),
+                );
+                display.end();
+                self.display = Some(display);
+                for (k, v) in r? {
+                    item(&k, v);
+                }
+            }
         }
         let p1 = profile::process_cpu_time().ok();
         probes.push(self.probe(ProbeWhen::After, 0)?);
@@ -427,8 +619,17 @@ impl Host<'_> {
 pub struct RunOutput {
     /// The blocks, in the order run.
     pub blocks: Vec<BlockResult>,
-    /// The measuring thread's items.
+    /// The measuring thread's items, and in the window the host's.
     pub items: Vec<(String, String)>,
+    /// Flags the host adds to the run's (the window's: `not-frontmost`,
+    /// `occluded`, `readback-differs`).
+    pub flags: Vec<String>,
+    /// Rows `(item, value)` for `names.local.tsv` (D-41): in the window,
+    /// the frontmost application whenever it was not the harness.
+    pub names: Vec<(String, String)>,
+    /// With `--readback`, whether the presented frame equalled `cpu`'s
+    /// with red and blue swapped.
+    pub readback: Option<bool>,
 }
 
 /// Runs `units` in order on the calling thread (the measuring thread)
@@ -443,6 +644,19 @@ pub fn run_units(
     params: &Params,
     profile: Profile,
     display_period_ns: u64,
+) -> Result<RunOutput, String> {
+    run_units_in(units, params, profile, display_period_ns, None)
+}
+
+/// [`run_units`] in the window's host when `display` is given: the paced
+/// full redraws run display-paced and presented, the other blocks as on
+/// the command line.
+pub(crate) fn run_units_in(
+    units: &[Unit],
+    params: &Params,
+    profile: Profile,
+    display_period_ns: u64,
+    display: Option<&mut Display>,
 ) -> Result<RunOutput, String> {
     let _standard = StandardOnDrop;
     let mut items = Vec::new();
@@ -474,6 +688,7 @@ pub fn run_units(
         factor,
         probe: None,
         workgroup: workgroup.as_ref(),
+        display,
         blocks: Vec::new(),
     };
     for unit in units {
@@ -492,5 +707,8 @@ pub fn run_units(
     Ok(RunOutput {
         blocks: host.blocks,
         items,
+        flags: Vec::new(),
+        names: Vec::new(),
+        readback: None,
     })
 }

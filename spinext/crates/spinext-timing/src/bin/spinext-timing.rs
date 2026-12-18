@@ -33,6 +33,16 @@
 //!   frames; exits with status 1, writing nothing, if a frame's pixels
 //!   differ from `cpu`'s (naming the block) or another error stops it,
 //!   and with status 2 on bad arguments.
+//! - `spinext-timing app --out DIR [--readback] [--timeout-s N] ...`
+//!   (`app --help` prints its usage and exits 0): the
+//!   same run in a window (`spinext_timing::run::parse_app_args`,
+//!   `spinext_timing::window`), started as a foreground app by
+//!   `open -n -W` on the bundle `spinext/scripts/make-app.sh` makes. It
+//!   prints what `run` prints and, in the window, the readback, frontmost
+//!   and occlusion items; exits with status 1 on an error or a readback
+//!   that differs (after writing the run), 2 on bad arguments, and 3 when
+//!   its watchdog's timeout (default 120 s) passes, whatever the event
+//!   loop is doing.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -60,8 +70,12 @@ fn main() -> ExitCode {
         Some("state") => state(),
         Some("profile") => profile_cmd(),
         Some("run") => run_cmd(&args[1..]),
+        Some("app") => app_cmd(&args[1..]),
         _ => {
-            eprintln!("usage: spinext-timing state | profile | run --out DIR [options]");
+            eprintln!(
+                "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
+                 [--readback] [--timeout-s N] [options]"
+            );
             ExitCode::from(2)
         }
     }
@@ -91,6 +105,83 @@ fn run_cmd(args: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!("spinext-timing run: stopped: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `app --help`'s text.
+const APP_HELP: &str = "\
+usage: spinext-timing app --out DIR [--readback] [--timeout-s N] [run's options]
+
+Runs one run in a window (design/009, \"The window\"): the paced full redraws
+display-paced by a CAMetalDisplayLink at 120 Hz on a render thread and
+presented (P1), the other blocks as `run` runs them. Start it as a foreground
+app through Launch Services, on the bundle spinext/scripts/make-app.sh makes:
+
+  open -n -W --stdout LOG --stderr LOG target/timing-app/SpinextTiming.app \\
+      --args app --out DIR [options]
+
+  --readback      the layer's framebufferOnly NO; the first presented frame read
+                  back and compared with cpu's pixels, red and blue swapped
+  --timeout-s N   exit after N seconds whatever happens (default 120)
+  run's options   --profile v1|v2, --blocks LIST, --size WxH (the drawable's
+                  size too), --tile, --period-ms, --samples, --paced-frames,
+                  --warmup, --probe-factor (spinext_timing::run)
+
+Exit status: 0 done; 1 an error or a readback that differs; 2 bad arguments;
+3 the timeout passed. `open -W` does not return it: read LOG and DIR/runs.tsv.
+";
+
+fn app_cmd(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{APP_HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let parsed = match spinext_timing::run::parse_app_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("spinext-timing app: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // The watchdog: the process exits after the timeout whatever the event
+    // loop and the render thread are doing.
+    let timeout = parsed.timeout;
+    let watchdog = std::thread::Builder::new()
+        .name("spinext-timing-watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(timeout);
+            eprintln!(
+                "spinext-timing app: watchdog: {} s passed; exiting",
+                timeout.as_secs()
+            );
+            std::process::exit(3);
+        });
+    if let Err(e) = watchdog {
+        eprintln!("spinext-timing app: the watchdog: {e}");
+        return ExitCode::FAILURE;
+    }
+    match spinext_timing::run::execute_app(&parsed) {
+        Ok(r) => {
+            println!(
+                "app run {}: {} blocks, {} rows written to {}",
+                r.run,
+                r.blocks,
+                r.samples,
+                parsed.run.out.display()
+            );
+            for l in r.lines {
+                println!("{l}");
+            }
+            if r.readback == Some(false) {
+                eprintln!("spinext-timing app: the readback differs");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("spinext-timing app: stopped: {e}");
             ExitCode::FAILURE
         }
     }

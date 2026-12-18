@@ -25,7 +25,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSDate",
     "NSError",
+    "NSObjCRuntime",
     "NSProcessInfo",
+    "NSRunLoop",
     "NSString",
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
@@ -34,6 +36,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFData",
     "CFNumber",
     "CFString",
+    "CFCGTypes",
+    "CFDate",
 ] }
 # The GPU calibration probe: its own command queue on the renderer's
 # device, and the command buffer's GPU start and end times.
@@ -51,6 +55,30 @@ objc2-metal = { version = "0.3", default-features = false, features = [
     "MTLResource",
     "MTLTypes",
     "objc2-core-foundation",
+    # The window's present (design/009, "The window"): a render pass
+    # into the layer's drawable, and the readback's blit.
+    "MTLBlitCommandEncoder",
+    "MTLDrawable",
+    "MTLPixelFormat",
+    "MTLRenderCommandEncoder",
+    "MTLRenderPass",
+    "MTLRenderPipeline",
+    "MTLTexture",
+] }
+# The window (design/009, "The window"): `winit` owns it, a
+# `CAMetalLayer` on its view, a `CAMetalDisplayLink` paces the render
+# thread.
+winit.workspace = true
+raw-window-handle.workspace = true
+raw-window-metal = { version = "1.1", default-features = false, features = ["std"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CAFrameRateRange",
+    "CALayer",
+    "CAMetalDisplayLink",
+    "CAMetalLayer",
+    "objc2-core-foundation",
+    "objc2-metal",
 ] }
 
 [lints]

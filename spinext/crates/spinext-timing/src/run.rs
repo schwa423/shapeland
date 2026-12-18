@@ -31,8 +31,15 @@
 //!   `--warmup` (default 120): the paced full redraw's timed and warm-up
 //!   frames. Each from 1 to [`MAX_SAMPLES`].
 //! - `--probe-factor`: the GPU probe's work factor (default 1).
+//!
+//! `spinext-timing app` takes the same arguments and two of its own
+//! ([`parse_app_args`]); it runs the same units in a window ([`execute_app`],
+//! `crate::window`), the paced full redraws display-paced and presented,
+//! and writes the same files, its row in `runs.tsv` flagged `app` in place
+//! of `command-line`.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::state::RunState;
 use crate::stats::{EstablishedRule, SlowThresholds};
@@ -178,6 +185,66 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
     })
 }
 
+/// The arguments of the `app` subcommand: `run`'s, then its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppArgs {
+    /// The run's arguments, as `run` takes them.
+    pub run: RunArgs,
+    /// `--readback`: the layer's `framebufferOnly` NO, and the first
+    /// presented frame read back and compared with `cpu`'s pixels with red
+    /// and blue swapped. Off by default.
+    pub readback: bool,
+    /// `--timeout-s N`: the process exits after this long whatever it is
+    /// doing (a watchdog thread). Default [`APP_TIMEOUT_S`] seconds, at
+    /// most [`APP_TIMEOUT_MAX_S`].
+    pub timeout: Duration,
+}
+
+/// The app's default timeout, seconds.
+pub const APP_TIMEOUT_S: u64 = 120;
+/// The app's longest timeout, seconds.
+pub const APP_TIMEOUT_MAX_S: u64 = 3600;
+
+/// Parses `app`'s arguments (those after `app`): `--readback` and
+/// `--timeout-s N` (1 to [`APP_TIMEOUT_MAX_S`]) anywhere, the rest as
+/// [`parse_run_args`] does.
+///
+/// ```
+/// use spinext_timing::run::parse_app_args;
+/// let a = parse_app_args(&["--out".into(), "d".into(), "--readback".into()]).unwrap();
+/// assert!(a.readback);
+/// assert_eq!(a.timeout.as_secs(), 120);
+/// ```
+pub fn parse_app_args(args: &[String]) -> Result<AppArgs, String> {
+    let mut rest = Vec::new();
+    let mut readback = false;
+    let mut timeout = Duration::from_secs(APP_TIMEOUT_S);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--readback" => readback = true,
+            "--timeout-s" => {
+                let v = it.next().ok_or("--timeout-s needs a value")?;
+                let n: u64 = v
+                    .parse()
+                    .map_err(|_| format!("--timeout-s: not a count: {v:?}"))?;
+                if n == 0 || n > APP_TIMEOUT_MAX_S {
+                    return Err(format!(
+                        "--timeout-s: {n} is not within 1 to {APP_TIMEOUT_MAX_S}"
+                    ));
+                }
+                timeout = Duration::from_secs(n);
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    Ok(AppArgs {
+        run: parse_run_args(&rest)?,
+        readback,
+        timeout,
+    })
+}
+
 /// The `runs.tsv` items of a block's items: `{block}::{name}`.
 pub fn block_items(b: &BlockResult) -> Vec<(String, String)> {
     b.items
@@ -291,8 +358,13 @@ pub struct Report {
     /// Rows written to `samples.tsv`.
     pub samples: usize,
     /// Lines for the terminal: per paced block, its missed frames and
-    /// probe slots. No process name but the harness's.
+    /// probe slots (and display-paced, the display's period); in the
+    /// window, the readback, frontmost and occlusion items. No process
+    /// name but the harness's.
     pub lines: Vec<String>,
+    /// With `--readback`, whether the presented frame equalled `cpu`'s
+    /// with red and blue swapped.
+    pub readback: Option<bool>,
 }
 
 /// Writes one finished run's files into `out`: appends `record` to
@@ -360,6 +432,41 @@ pub fn write_run(
 /// writing nothing.
 #[cfg(target_os = "macos")]
 pub fn execute(args: &RunArgs) -> Result<Report, String> {
+    execute_on(args, "command-line", |units, params, profile, period| {
+        std::thread::Builder::new()
+            .name("spinext-timing-measure".into())
+            .spawn(move || workloads::run_units(&units, &params, profile, period))
+            .map_err(|e| format!("the measuring thread: {e}"))?
+            .join()
+            .map_err(|_| "the measuring thread panicked".to_string())?
+    })
+}
+
+/// Runs one run in the window as `args` says and writes its files, as
+/// [`execute`] does; on the main thread. A readback that differs is
+/// written and reported ([`Report::readback`]), not an error.
+#[cfg(target_os = "macos")]
+pub fn execute_app(args: &AppArgs) -> Result<Report, String> {
+    let readback = args.readback;
+    execute_on(&args.run, "app", move |units, params, profile, period| {
+        crate::window::run_window(units, params, profile, period, readback)
+    })
+}
+
+/// One run on a host: `measure` runs the units on the measuring thread
+/// (the display's period given for the b2b blocks' profile) and returns
+/// what it observed; `host` replaces `command-line` in the run's flags.
+#[cfg(target_os = "macos")]
+fn execute_on(
+    args: &RunArgs,
+    host: &str,
+    measure: impl FnOnce(
+        Vec<Unit>,
+        workloads::Params,
+        Profile,
+        u64,
+    ) -> Result<workloads::RunOutput, String>,
+) -> Result<Report, String> {
     use crate::profile::{self, ACTIVITY_USER_INTERACTIVE, Activity};
     use crate::state::ReadOptions;
 
@@ -389,12 +496,7 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
         Profile::V2 => Some(Activity::begin(ACTIVITY_USER_INTERACTIVE, &reason)),
         Profile::V1 => None,
     };
-    let (params, profile, list) = (args.params, args.profile, units.clone());
-    let joined = std::thread::Builder::new()
-        .name("spinext-timing-measure".into())
-        .spawn(move || workloads::run_units(&list, &params, profile, display_period_ns))
-        .map_err(|e| format!("the measuring thread: {e}"))?
-        .join();
+    let measured = measure(units.clone(), args.params, args.profile, display_period_ns);
     let mut run_items: Vec<(String, String)> = Vec::new();
     if let Some(a) = activity {
         let found = profile::activity_assertions();
@@ -413,10 +515,7 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
             a.end();
         }
     }
-    let output = match joined {
-        Ok(r) => r?,
-        Err(_) => return Err("the measuring thread panicked".into()),
-    };
+    let output = measured?;
     let end = RunState::read(&ReadOptions {
         gpu_samples: 1,
         gpu_interval: std::time::Duration::ZERO,
@@ -424,7 +523,11 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
 
     // runs.tsv.
     let start_items = start.items();
-    let flags = run_flags(&start_items);
+    let mut flags = run_flags(&start_items).replacen("command-line", host, 1);
+    for f in &output.flags {
+        flags.push(' ');
+        flags.push_str(f);
+    }
     let mut items: Vec<(String, String)> = start_items;
     let end_items = end.items();
     items.extend(
@@ -434,6 +537,7 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
             .map(|(k, v)| (format!("end_{k}"), v)),
     );
     let p = &args.params;
+    items.push(("host".into(), host.into()));
     items.push(("profile".into(), args.profile.name().into()));
     items.push((
         "units".into(),
@@ -457,7 +561,7 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
     ));
     items.push(("display_period_ns".into(), display_period_ns.to_string()));
     items.extend(run_items);
-    items.extend(output.items);
+    items.extend(output.items.iter().cloned());
     let mut samples = Vec::new();
     let mut lines = Vec::new();
     for b in &output.blocks {
@@ -476,13 +580,35 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
                     .find(|(k, _)| k == name)
                     .map_or("-", |(_, v)| v.as_str())
             };
-            lines.push(format!(
+            let mut line = format!(
                 "{}: missed frames {m}, probe slots {}, probes run {}, probes deferred {}",
                 b.name,
                 get("probe_slots"),
                 get("probes_run"),
                 get("probes_deferred")
-            ));
+            );
+            if get("display_period_median_us") != "-" {
+                line.push_str(&format!(
+                    ", display period median {} us, updates {}, late {}, skipped slots {}",
+                    get("display_period_median_us"),
+                    get("display_updates"),
+                    get("late_updates"),
+                    get("skipped_slots")
+                ));
+            }
+            lines.push(line);
+        }
+    }
+    for key in [
+        "readback",
+        "display_period_measured_us",
+        "frontmost_throughout",
+        "frontmost_not_harness",
+        "occluded_during_run",
+        "occlusion_changes",
+    ] {
+        if let Some((_, v)) = output.items.iter().find(|(k, _)| k == key) {
+            lines.push(format!("{key}: {v}"));
         }
     }
     let build = start
@@ -497,6 +623,12 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
     };
     let mut names = name_rows(run, "start", &start);
     names.extend(name_rows(run, "end", &end));
+    names.extend(
+        output
+            .names
+            .iter()
+            .map(|(k, v)| vec![field(run), field("during"), field(k), field(v)]),
+    );
     let n = samples.len();
     write_run(
         &args.out,
@@ -510,6 +642,7 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
         blocks: output.blocks.len(),
         samples: n,
         lines,
+        readback: output.readback,
     })
 }
 
@@ -517,4 +650,10 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
 #[cfg(not(target_os = "macos"))]
 pub fn execute(_args: &RunArgs) -> Result<Report, String> {
     Err("spinext-timing run needs macOS and a Metal device".into())
+}
+
+/// Off macOS there is no window: the app needs macOS and Metal.
+#[cfg(not(target_os = "macos"))]
+pub fn execute_app(_args: &AppArgs) -> Result<Report, String> {
+    Err("spinext-timing app needs macOS and a Metal device".into())
 }

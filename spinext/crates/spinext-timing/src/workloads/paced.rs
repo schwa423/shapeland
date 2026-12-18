@@ -6,15 +6,17 @@
 //! (setup, not timed), then `rasterize_all` of the prepared fills, the
 //! frame, `render_in_place()` of the whole surface and its wait are the
 //! timed region, as S4's timed region (the renderer's calls to GPU
-//! completion).
+//! completion). In the window the block is display-paced, and each frame's
+//! target buffer is presented after the timed region.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use objc2::Message;
 use spinext_core::{PreparedFill, RasterId, Rect, Renderer};
-use spinext_metal::renderer::MetalRenderer;
+use spinext_metal::metal::Buffer;
 use spinext_metal::renderer::testing::Hooks;
+use spinext_metal::renderer::{InPlace, MetalRenderer};
 use spinext_testkit::scene::{FillId, SceneDesc};
 
 use super::host::{FrameOut, Frames, Host, Pace};
@@ -28,6 +30,10 @@ struct FullRedraw {
     list: Vec<PreparedFill>,
     rasters: BTreeMap<FillId, RasterId>,
     tile: spinext_core::TileSize,
+    /// The last frame's render, complete, kept for the present.
+    last: Option<InPlace>,
+    /// `cpu`'s pixels of the frame.
+    cpu: Vec<u8>,
 }
 
 impl FullRedraw {
@@ -43,6 +49,7 @@ impl FullRedraw {
 
 impl Frames for FullRedraw {
     fn setup(&mut self) -> Result<(), String> {
+        self.last = None;
         for (_, id) in std::mem::take(&mut self.rasters) {
             self.r.release(id).map_err(|e| format!("{e:?}"))?;
         }
@@ -65,7 +72,7 @@ impl Frames for FullRedraw {
         token.wait();
         let wall = t0.elapsed().as_secs_f64() * 1e6;
         let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
-        drop(token);
+        self.last = Some(token);
         let times = self.r.take_render_times();
         let gpu: f64 = times.iter().map(|t| t.gpu_seconds).sum();
         Ok(FrameOut {
@@ -77,19 +84,30 @@ impl Frames for FullRedraw {
             gpu: gpu_span(&times),
         })
     }
+
+    fn presentable(&self) -> Option<(&Buffer, &[u8])> {
+        let token = self.last.as_ref()?;
+        Some((self.r.in_place_buffer(token), &self.cpu))
+    }
 }
 
-/// The paced full-redraw block of `scene` at the parameters' period: its
-/// frame's pixels checked against `cpu`'s first, then the warm-up and
-/// timed frames at the cadence. Rows `frame_wall`, `frame_cpu` (the
-/// measuring thread's CPU time over the timed region) and `gpu_cb` (the
-/// render's command buffers' GPU time), microseconds.
+/// The paced full-redraw block of `scene` at the parameters' period (in
+/// the window, display-paced and presented): its frame's pixels checked
+/// against `cpu`'s first, then the warm-up and timed frames at the
+/// cadence. Rows `frame_wall`, `frame_cpu` (the measuring thread's CPU
+/// time over the timed region) and `gpu_cb` (the render's command
+/// buffers' GPU time), microseconds; in the window also the present's
+/// rows (`Host::display_paced`).
 pub(super) fn paced_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
     let (size, tile, p) = (h.size(), h.tile(), h.params);
-    let block = format!(
-        "paced-full/{scene}/metal in place; full redraw, paths retained; {:.2}ms",
-        p.period_ns as f64 / 1e6
-    );
+    let block = if h.windowed() {
+        format!("paced-full/{scene}/metal in place; full redraw, paths retained; display-paced")
+    } else {
+        format!(
+            "paced-full/{scene}/metal in place; full redraw, paths retained; {:.2}ms",
+            p.period_ns as f64 / 1e6
+        )
+    };
     let desc = multiapp(scene, size)?;
     let whole = with_damage(&desc, vec![Rect::of_surface(size)]);
     let cpu = cpu_bytes(&whole, tile)?;
@@ -104,6 +122,8 @@ pub(super) fn paced_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
         list,
         rasters: BTreeMap::new(),
         tile,
+        last: None,
+        cpu,
     };
     // The pixel check: one frame of the block, in place.
     w.rasterize()?;
@@ -116,14 +136,21 @@ pub(super) fn paced_full(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
             w.r.render_in_place(&frame, tile, &frame.damage)
                 .map_err(|e| format!("{block}: {e:?}"))?;
         token.wait();
-        check_equal(&block, &token.pixels(), &cpu)?;
+        check_equal(&block, &token.pixels(), &w.cpu)?;
     }
-    h.block(
-        block,
+    let pace = if h.windowed() {
+        Pace::Display {
+            warmup: p.paced_warmup,
+        }
+    } else {
         Pace::Paced {
             period_ns: p.period_ns,
             warmup: p.paced_warmup,
-        },
+        }
+    };
+    h.block(
+        block,
+        pace,
         p.paced_frames,
         &device,
         &mut w,

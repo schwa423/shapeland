@@ -5,7 +5,8 @@
 //! pure functions that turn what they observed into TSV rows.
 //!
 //! A workload sees its host only through the frame-start callback the
-//! host gives it: a loop (b2b) or a sleep to a period (paced). On macOS
+//! host gives it: a loop (b2b), a sleep to a period (paced), or in the
+//! window the display link's update (display-paced, [`display`]). On macOS
 //! the workloads are `metal`'s stage set (the blocks of
 //! `spinext-metal/examples/stage_timing.rs`) and `metal`'s paced full
 //! redraw with paths retained, rendered in place; [`run_units`] runs them.
@@ -24,6 +25,7 @@ use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+pub mod display;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -34,6 +36,8 @@ mod paced;
 #[cfg(target_os = "macos")]
 mod stages;
 
+#[cfg(target_os = "macos")]
+pub(crate) use host::run_units_in;
 #[cfg(target_os = "macos")]
 pub use host::{RunOutput, run_units};
 
@@ -276,6 +280,15 @@ pub struct BlockResult {
     ///   those run late for a skipped probe slot; `skipped_slots`, the
     ///   slots that carried nothing; `missed_frames`, timed frames (not
     ///   warm-up) that ended after their slot's end; each a count;
+    /// - display-paced blocks (the window) have the paced blocks' items,
+    ///   `period_ns` the display mode's period that sets the slots, and
+    ///   `missed_frames` the timed frames whose present ended after their
+    ///   update's `targetTimestamp` ([`display`]); then
+    ///   `display_updates`, the updates taken; `late_updates`, those
+    ///   taken after their `targetTimestamp` and skipped;
+    ///   `stale_updates`, those ignored (a slot already decided);
+    ///   `display_period_median_us`, the median difference of consecutive
+    ///   updates' target presentation times, microseconds, one decimal;
     /// - `workgroup_interval_errors` (V2, paced): intervals that failed to
     ///   start or finish, a count;
     /// - `frames`: timed samples, a count;

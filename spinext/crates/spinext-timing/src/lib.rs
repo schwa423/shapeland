@@ -18,7 +18,10 @@
 //! - [`workloads`]: the workloads and the pure functions that turn what
 //!   they observed into TSV rows; on macOS, `metal`'s stage set and paced
 //!   full redraw, the calibration probes and the command-line host.
-//! - [`run`]: the `run` subcommand: its arguments, one run, its files.
+//! - [`run`]: the `run` and `app` subcommands: their arguments, one run,
+//!   its files.
+//! - `window` (macOS): the `app` subcommand's window, display link and
+//!   present.
 //!
 //! [`state`] and [`profile`] read the machine on macOS; on other hosts
 //! every item they read is [`Unavailable`], so the crate builds and its
@@ -31,6 +34,8 @@ pub mod run;
 pub mod state;
 pub mod stats;
 pub mod tsv;
+#[cfg(target_os = "macos")]
+pub mod window;
 pub mod workloads;
 
 /// Why an item could not be read or a part of the profile could not be
