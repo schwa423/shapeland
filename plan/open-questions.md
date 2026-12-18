@@ -648,6 +648,15 @@ section.
   buffers the stage timings use); what each costs elsewhere; and
   what a design decided now should avoid depending on (design/012's
   exact transform is the current case: integer or float, and what
-  each needs from a shading language). Status: **Open** — after
-  design/012's pieces; noted in design/012 where a choice bears
-  on it.
+  each needs from a shading language). Josh's framing
+  (2026-12-17): WebGPU is a win only if one unified codebase is
+  wanted; if two renderers are acceptable, Metal and Vulkan cover
+  the platforms. A test to keep returning to: if relaxations
+  (D-55's fast variants among them) make Metal faster and WebGPU
+  cannot be made as fast, stay with one implementation per
+  platform. Whether to keep the path to WebGPU open before
+  porting, and how to stage that, is undecided; not an immediate
+  concern. Also to look at: sharing kernel source between
+  backends through Slang or another intermediate form. Status:
+  **Open** — after design/012's pieces; noted in design/012 where
+  a choice bears on it.
