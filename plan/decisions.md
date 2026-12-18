@@ -764,3 +764,18 @@ is. Josh decided design/011 waits for design/012's review.
 Open: the change to the flattening rule (Q4, Q5) and fractional
 translation (Q8); the remaining picks (Q6, Q7, Q12, Q13) stand
 unless Josh objects.
+
+## D-54 — design/012 proposes an exactly specified 32-bit transform, not a tolerance
+
+*2026-12-17.* Josh asked why the flattening rule must loosen when
+every implementation could share one flattener. Decided: design/012
+is revised so that its proposed rule keeps byte equality from paths.
+Flattening at a level is one shared CPU function; the transform of a
+flattened path (2×2 part, translation with its fractional part, and
+R20's rounding) is specified exactly in 32-bit floats in a stated
+order of operations, run on the CPU by `cpu` and `simd` and on the
+GPU by `metal`. The level becomes part of the input. The wording by
+a distance bound is the fallback, taken only if a test shows the GPU
+does not give the CPU's bits. Fractional translation is an argument
+of raster generation (Q8 (a)). The SPEC itself is still amended only
+by a later, explicit decision.
