@@ -855,3 +855,14 @@ persistent key index only if their measurements pay). It authorizes
 no implementation and does not amend `SPEC.md`: each piece needs its
 own approved build design (D-1, D-51), and the SPEC amendment a
 separate, explicit decision.
+
+## D-59 — design/013's questions: deep zoom by CPU clipping; the other picks stand
+
+*2026-12-17.* On the draft of design/013 (the interactive demo,
+OQ-39) Josh decided: Paris-30k gets deep zoom by clipping oversized
+fills to the view on the CPU, in the demo, not a zoom clamp at
+R17's limit; the demo is a subcommand of the harness's binary; pans
+snap to whole pixels, with a key for fractional pans; the multi-app
+scenes pan and zoom but do not rotate; strokes are outlined by
+kurbo's stroker; the readout is in the window title. The document
+is not yet approved.
