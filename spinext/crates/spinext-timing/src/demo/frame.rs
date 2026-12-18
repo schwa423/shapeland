@@ -27,18 +27,17 @@
 //! prepared whole. [`build_frame`] alone does neither: every fill is
 //! prepared as specified, and one R17 refuses is an error.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::hash::{BuildHasherDefault, Hasher};
 
 use spinext_core::{
-    Color, Fill, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
-    SurfaceSize, Target, TileSize, Transform,
+    Color, Fill, Frame, Group, GroupClip, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
+    TileSize, Transform,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
 use spinext_metal::renderer::testing::Hooks;
+use spinext_retain::{Layer, Want, WordBuild};
 use spinext_simd::SimdRenderer;
 use spinext_testkit::corpus::{self, ClipPaths};
 use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
@@ -168,70 +167,14 @@ struct Key {
     clip: Option<[i64; 2]>,
 }
 
-/// The hasher of the builder's maps: FxHash's word step (a rotate, an
-/// xor and a multiply per 8 bytes) with a final rotate that brings the
-/// product's well-mixed high bits down to the bits a table indexes by.
-/// Much cheaper than the standard library's SipHash on a 72-byte [`Key`];
-/// no defence against chosen keys, which these are not (the demo's own
-/// fills, L and phases).
-#[derive(Clone, Copy, Debug, Default)]
-struct WordHasher(u64);
+/// A map hashed by the retention layer's word hasher.
+type WordMap<K, V> = HashMap<K, V, WordBuild>;
 
-impl WordHasher {
-    #[inline]
-    fn add(&mut self, w: u64) {
-        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl Hasher for WordHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let (words, rest) = bytes.as_chunks::<8>();
-        for w in words {
-            self.add(u64::from_le_bytes(*w));
-        }
-        if !rest.is_empty() {
-            let mut b = [0u8; 8];
-            b[..rest.len()].copy_from_slice(rest);
-            self.add(u64::from_le_bytes(b));
-        }
-    }
-
-    #[inline]
-    fn write_u8(&mut self, v: u8) {
-        self.add(u64::from(v));
-    }
-
-    #[inline]
-    fn write_u32(&mut self, v: u32) {
-        self.add(u64::from(v));
-    }
-
-    #[inline]
-    fn write_u64(&mut self, v: u64) {
-        self.add(v);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, v: usize) {
-        self.add(v as u64);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0.rotate_left(26)
-    }
-}
-
-/// A map hashed by [`WordHasher`].
-type WordMap<K, V> = HashMap<K, V, BuildHasherDefault<WordHasher>>;
-
-/// A raster the cache holds: its id, and for a clipped fill the kept
-/// segments step 4 shortened.
+/// What the cache keeps with a raster: whether its key is clipped, and
+/// for a clipped fill the kept segments step 4 shortened.
 #[derive(Clone, Copy, Debug)]
 struct Held {
-    id: RasterId,
+    clipped: bool,
     shortened: usize,
 }
 
@@ -289,12 +232,12 @@ struct Last {
     shortened: usize,
 }
 
-/// The rasters the frames hold, by key; the guard rectangle of the last
-/// guarded frame; each fill's transformed control-point box for the last
-/// L they were computed under; the last frame, for a move to shift.
-#[derive(Debug, Default)]
+/// The rasters the frames hold, by key, in the retention layer; the
+/// guard rectangle of the last guarded frame; each fill's transformed
+/// control-point box for the last L they were computed under; the last
+/// frame, for a move to shift.
 pub struct RasterCache {
-    rasters: WordMap<Key, Held>,
+    rasters: Layer<Key, Held>,
     guard: Option<Guard>,
     boxes: Boxes,
     last: Option<Last>,
@@ -303,6 +246,33 @@ pub struct RasterCache {
     full_only: bool,
     /// Whether the last frame built was a move's shift.
     shifted: bool,
+}
+
+impl Default for RasterCache {
+    fn default() -> RasterCache {
+        RasterCache {
+            rasters: Layer::new(),
+            guard: None,
+            boxes: Boxes::default(),
+            last: None,
+            full_only: false,
+            shifted: false,
+        }
+    }
+}
+
+impl fmt::Debug for RasterCache {
+    /// The fields, the layer by the number of rasters it holds.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RasterCache")
+            .field("rasters", &self.rasters.len())
+            .field("guard", &self.guard)
+            .field("boxes", &self.boxes)
+            .field("last", &self.last)
+            .field("full_only", &self.full_only)
+            .field("shifted", &self.shifted)
+            .finish()
+    }
 }
 
 impl RasterCache {
@@ -318,7 +288,7 @@ impl RasterCache {
 
     /// Whether it holds none.
     pub fn is_empty(&self) -> bool {
-        self.rasters.is_empty()
+        self.rasters.len() == 0
     }
 
     /// Empties it, returning every raster, for the caller to release
@@ -328,7 +298,7 @@ impl RasterCache {
         self.guard = None;
         self.boxes = Boxes::default();
         self.last = None;
-        self.rasters.drain().map(|(_, h)| h.id).collect()
+        self.rasters.take_all()
     }
 
     /// The guard rectangle of the last guarded frame, if any.
@@ -440,17 +410,9 @@ pub fn build_frame_guarded<R: Renderer + ?Sized>(
     build(scene, view, size, background, renderer, cache, true)
 }
 
-/// Where a frame's key's raster comes from: the cache (held already) or
-/// the `n`th fill prepared for the frame.
-#[derive(Clone, Copy, Debug)]
-enum Source {
-    Cached(Held),
-    Fresh(usize),
-}
-
-/// A fill placed for the frame: its key's index in the frame's list and
-/// its offset; `None` when culled.
-type Placed = Option<(usize, (i32, i32))>;
+/// A fill placed for the frame: its key's want in the layer and its
+/// offset; `None` when culled.
+type Placed = Option<(Want, (i32, i32))>;
 
 #[allow(clippy::too_many_arguments)]
 fn build<R: Renderer + ?Sized>(
@@ -468,9 +430,11 @@ fn build<R: Renderer + ?Sized>(
     }
     cache.shifted = false;
     // The full pass replaces the last frame on success; on an error there
-    // is none to shift.
+    // is none to shift, and the frame's requests are dropped from the
+    // layer, so it holds what it held before.
     cache.last = None;
-    let built = full(scene, view, size, background, renderer, cache, guarded)?;
+    let built = full(scene, view, size, background, renderer, cache, guarded)
+        .inspect_err(|_| cache.rasters.abandon())?;
     if !cache.full_only {
         let sources = match scene.clips {
             Clips::Surface => Vec::new(),
@@ -562,9 +526,12 @@ fn shift(
     })
 }
 
-/// The full pass: every instance placed, culled and clipped, keyed, and
-/// the fills the cache lacks prepared. Returns the frame and, per frame
-/// instance, its index in the scene's instances.
+/// The full pass: every instance placed, culled and clipped, and its key
+/// requested from the layer, which lends its `Preparer` to prepare the
+/// fills it lacks; then one commit rasterizes them, and the rasters the
+/// frame did not request are taken as stale. Returns the frame and, per
+/// frame instance, its index in the scene's instances. On an error the
+/// frame's requests may be left in the layer: the caller abandons them.
 #[allow(clippy::too_many_arguments)]
 fn full<R: Renderer + ?Sized>(
     scene: &DemoScene,
@@ -591,10 +558,6 @@ fn full<R: Renderer + ?Sized>(
         )),
         None => None,
     };
-    let mut wanted: Vec<(Key, Source)> = Vec::new();
-    let mut index: WordMap<Key, usize> = WordMap::default();
-    let mut fresh: Vec<PreparedFill> = Vec::new();
-    let mut fresh_shortened: Vec<usize> = Vec::new();
     // Boxes computed for this frame: those the cache lacks under this L
     // (every fill's after a change of L).
     let mut boxes: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
@@ -660,58 +623,54 @@ fn full<R: Renderer + ?Sized>(
                 phase: p.phase.map(f64::to_bits),
                 clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
             };
-            let k = match index.entry(key) {
-                Entry::Occupied(e) => *e.get(),
-                Entry::Vacant(e) => {
-                    let source = match cache.rasters.get(&key) {
-                        Some(h) => Source::Cached(*h),
-                        None => {
-                            let s = view.inverse_linear(p.phase);
-                            match clip_at {
-                                Some(g) => {
-                                    let c = clip::clip_fill(
-                                        &f.path,
-                                        f.rule,
-                                        m,
-                                        s,
-                                        &Region {
-                                            guard: g,
-                                            origin,
-                                            offset: p.offset,
-                                        },
-                                    )
-                                    .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
-                                    fresh.push(c.fill);
-                                    fresh_shortened.push(c.shortened);
-                                }
-                                None => {
-                                    let path = map_points(&f.path, |q| {
-                                        spinext_core::Point::new(q.x + s[0], q.y + s[1])
-                                    });
-                                    let fill = Fill {
-                                        path,
-                                        rule: f.rule,
-                                        transform: Transform::new(
-                                            m[0][0], m[0][1], m[1][0], m[1][1],
-                                        ),
-                                    };
-                                    fresh.push(
-                                        spinext_core::prepare(&fill)
-                                            .map_err(|e| format!("{what}: {e:?}"))?,
-                                    );
-                                    fresh_shortened.push(0);
-                                }
-                            }
-                            Source::Fresh(fresh.len() - 1)
+            // A miss prepares through the layer's `Preparer`; a clipped
+            // fill by the clipper, which prepares on its own.
+            let want = cache
+                .rasters
+                .request(key, |preparer| -> Result<_, String> {
+                    let s = view.inverse_linear(p.phase);
+                    match clip_at {
+                        Some(g) => {
+                            let c = clip::clip_fill(
+                                &f.path,
+                                f.rule,
+                                m,
+                                s,
+                                &Region {
+                                    guard: g,
+                                    origin,
+                                    offset: p.offset,
+                                },
+                            )
+                            .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
+                            let held = Held {
+                                clipped: true,
+                                shortened: c.shortened,
+                            };
+                            Ok((c.fill, held))
                         }
-                    };
-                    e.insert(wanted.len());
-                    wanted.push((key, source));
-                    wanted.len() - 1
-                }
-            };
+                        None => {
+                            let path = map_points(&f.path, |q| {
+                                spinext_core::Point::new(q.x + s[0], q.y + s[1])
+                            });
+                            let fill = Fill {
+                                path,
+                                rule: f.rule,
+                                transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
+                            };
+                            let prepared = preparer
+                                .prepare(&fill)
+                                .map_err(|e| format!("{what}: {e:?}"))?;
+                            let held = Held {
+                                clipped: false,
+                                shortened: 0,
+                            };
+                            Ok((prepared, held))
+                        }
+                    }
+                })?;
             let offset = if clip_at.is_some() { origin } else { p.offset };
-            Ok(Some((k, offset_i32(offset, what)?)))
+            Ok(Some((want, offset_i32(offset, what)?)))
         };
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
@@ -751,38 +710,18 @@ fn full<R: Renderer + ?Sized>(
         };
         groups.push((g, clip));
     }
-    let prepared = fresh.len();
-    let segments = fresh.iter().map(|f| f.segments.len()).sum();
-    let ids = renderer
-        .rasterize_all(&fresh)
+    let committed = cache
+        .rasters
+        .commit(renderer)
         .map_err(|e| format!("rasterize: {e:?}"))?;
-    let fresh_held: Vec<Held> = ids
-        .into_iter()
-        .zip(fresh_shortened)
-        .map(|(id, shortened)| Held { id, shortened })
-        .collect();
-    let mut kept: WordMap<Key, Held> =
-        WordMap::with_capacity_and_hasher(wanted.len(), Default::default());
-    // Each key's raster, by its index in `wanted`.
-    let mut raster: Vec<RasterId> = Vec::with_capacity(wanted.len());
     let (mut clipped, mut shortened) = (0, 0);
-    for (key, source) in &wanted {
-        let held = match *source {
-            Source::Cached(h) => h,
-            Source::Fresh(i) => fresh_held[i],
-        };
-        if key.clip.is_some() {
+    for (_, held) in &committed.rasters {
+        if held.clipped {
             clipped += 1;
             shortened += held.shortened;
         }
-        kept.insert(*key, held);
-        raster.push(held.id);
     }
-    let stale = std::mem::replace(&mut cache.rasters, kept)
-        .into_iter()
-        .filter(|(k, _)| !cache.rasters.contains_key(k))
-        .map(|(_, h)| h.id)
-        .collect();
+    let stale = cache.rasters.take_retired();
     if guarded {
         cache.guard = guard;
         if same_l {
@@ -797,7 +736,7 @@ fn full<R: Renderer + ?Sized>(
         instances: instances
             .into_iter()
             .map(|(k, inst, dx, dy, clip)| Instance {
-                raster: raster[k],
+                raster: committed[k].0,
                 dx,
                 dy,
                 color: inst.color,
@@ -812,7 +751,7 @@ fn full<R: Renderer + ?Sized>(
                 parent: g.parent,
                 opacity: g.opacity,
                 clip: clip.map(|(k, (dx, dy))| GroupClip {
-                    raster: raster[k],
+                    raster: committed[k].0,
                     dx,
                     dy,
                 }),
@@ -823,8 +762,8 @@ fn full<R: Renderer + ?Sized>(
     Ok((
         Built {
             frame,
-            prepared,
-            segments,
+            prepared: committed.prepared,
+            segments: committed.segments,
             stale,
             culled,
             clipped,
@@ -919,8 +858,13 @@ impl Stage {
     pub fn switch(&mut self, kind: RendererKind) -> Result<(), String> {
         let next = DemoRenderer::new(kind)?;
         self.renderer = next;
+        self.cache.rasters.forget_all();
+        let RasterCache {
+            rasters, full_only, ..
+        } = std::mem::take(&mut self.cache);
         self.cache = RasterCache {
-            full_only: self.cache.full_only,
+            rasters,
+            full_only,
             ..RasterCache::new()
         };
         Ok(())

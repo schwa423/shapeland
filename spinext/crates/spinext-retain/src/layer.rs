@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::{BuildHasher, Hash};
 use std::mem;
+use std::ops::Index;
 
 use spinext_core::{
     Error, Intermediates, PreparedFill, Preparer, RasterBytes, RasterId, Renderer, TimelineValue,
@@ -27,6 +28,17 @@ pub struct Committed<V> {
     pub prepared: usize,
     /// The segments of the fills prepared for the misses.
     pub segments: usize,
+}
+
+/// A want's raster and value: `committed[want]`. The want is one this
+/// commit's frame returned; another frame's want gives another raster
+/// or panics.
+impl<V> Index<Want> for Committed<V> {
+    type Output = (RasterId, V);
+
+    fn index(&self, want: Want) -> &(RasterId, V) {
+        &self.rasters[want.0 as usize]
+    }
 }
 
 /// Where a want's raster comes from at commit.
@@ -258,5 +270,88 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             sum.exact &= b.exact;
         }
         Ok(sum)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Mutation, run and restored (D-19): `index` reading
+    //! `self.rasters[0]` for every want: caught by
+    //! `each_want_indexes_its_raster_and_value`.
+
+    use spinext_core::{
+        Error, Fill, FillRule, Frame, Path, PreparedFill, RasterId, RasterValue, Renderer, Target,
+        TileSize, Transform, prepare,
+    };
+
+    use super::Layer;
+
+    /// A renderer that hands out ids from 100 and keeps nothing else.
+    struct Ids(u32);
+
+    impl Renderer for Ids {
+        fn name(&self) -> &str {
+            "ids"
+        }
+
+        fn rasterize(&mut self, _: &PreparedFill) -> Result<RasterId, Error> {
+            self.0 += 1;
+            Ok(RasterId(self.0))
+        }
+
+        fn release(&mut self, _: RasterId) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn raster_value(&mut self, _: RasterId) -> Result<RasterValue, Error> {
+            Ok(RasterValue::new())
+        }
+
+        fn render(&mut self, _: &Frame, _: TileSize, _: &mut Target) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    fn fill() -> PreparedFill {
+        let mut path = Path::new();
+        path.move_to(1.0, 1.0);
+        path.line_to(5.0, 1.0);
+        path.line_to(3.0, 4.0);
+        path.close();
+        prepare(&Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        })
+        .unwrap()
+    }
+
+    /// Two keys, one requested twice, over two frames: misses in the
+    /// first, a hit and a miss in the second. Each want indexes its own
+    /// raster and the value its key was made with.
+    #[test]
+    fn each_want_indexes_its_raster_and_value() {
+        let mut r = Ids(99);
+        let mut layer: Layer<u8, u32> = Layer::new();
+        let make = |v: u32| move |_: &mut _| Ok::<_, ()>((fill(), v));
+
+        let a = layer.request(1, make(10)).unwrap();
+        let b = layer.request(2, make(20)).unwrap();
+        let a2 = layer.request(1, make(11)).unwrap();
+        assert_eq!(a, a2);
+        let c = layer.commit(&mut r).unwrap();
+        assert_eq!(c[a], (RasterId(100), 10));
+        assert_eq!(c[b], (RasterId(101), 20));
+        assert_eq!(c[a2], (RasterId(100), 10));
+
+        // Key 2 first now, so its want comes before key 1's.
+        let b = layer.request(2, make(21)).unwrap();
+        let d = layer.request(3, make(30)).unwrap();
+        let b2 = layer.request(2, make(22)).unwrap();
+        let c = layer.commit(&mut r).unwrap();
+        assert_eq!(c[b], (RasterId(101), 20));
+        assert_eq!(c[b2], (RasterId(101), 20));
+        assert_eq!(c[d], (RasterId(102), 30));
+        assert_eq!(c.prepared, 1);
     }
 }

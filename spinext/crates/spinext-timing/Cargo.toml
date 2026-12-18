@@ -21,6 +21,8 @@ spinext-cpu.workspace = true
 spinext-simd.workspace = true
 spinext-metal = { path = "../spinext-metal" }
 spinext-testkit.workspace = true
+# The demo's raster cache (design/015, "Migration").
+spinext-retain = { path = "../spinext-retain" }
 libc = "0.2"
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -82,11 +84,6 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "objc2-core-foundation",
     "objc2-metal",
 ] }
-
-# The retention layer, for the gap 2 test of `demo/frame_oracle.rs`
-# (design/015, step rl2-t).
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-spinext-retain = { path = "../spinext-retain" }
 
 [lints]
 workspace = true
