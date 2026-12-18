@@ -548,6 +548,112 @@ pub fn paced_blocks(runs: &[RunRecord]) -> BTreeSet<&str> {
         .collect()
 }
 
+/// The suffix of the `runs.tsv` item in which a block records the hash of
+/// its outputs: a `prepare` block writes `{block}::outputs_sha256`
+/// ([`crate::workloads::Unit::Prepare`]), the SHA-256 of what
+/// `spinext_core::prepare` produced for the scene's fills.
+pub const OUTPUTS_ITEM: &str = "::outputs_sha256";
+
+/// The start of the `compare.tsv` header key that says whether a block's
+/// outputs are equal between the builds: `outputs::{block}`.
+pub const OUTPUTS_KEY: &str = "outputs::";
+
+/// Whether the two builds' outputs of one block are the same, from the
+/// [`OUTPUTS_ITEM`] items of their runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputsCheck {
+    /// The block.
+    pub block: String,
+    /// True when every run of both builds that has the item records the
+    /// same hash, and each build has at least one such run.
+    pub equal: bool,
+    /// Build A's distinct hashes, sorted.
+    pub a: Vec<String>,
+    /// Build B's distinct hashes, sorted.
+    pub b: Vec<String>,
+}
+
+impl OutputsCheck {
+    /// `outputs equal` or `outputs differ`.
+    pub fn status(&self) -> &'static str {
+        if self.equal {
+            "outputs equal"
+        } else {
+            "outputs differ"
+        }
+    }
+
+    /// The `compare.tsv` header pair: key `outputs::{block}`, value
+    /// `outputs equal; sha256 H` or `outputs differ; A H | H; B H`
+    /// (each build's distinct hashes, `-` for none).
+    pub fn header_pair(&self) -> (String, String) {
+        let list = |v: &[String]| {
+            if v.is_empty() {
+                "-".to_string()
+            } else {
+                v.join(" | ")
+            }
+        };
+        let value = if self.equal {
+            format!("{}; sha256 {}", self.status(), list(&self.a))
+        } else {
+            format!(
+                "{}; A {}; B {}",
+                self.status(),
+                list(&self.a),
+                list(&self.b)
+            )
+        };
+        (format!("{OUTPUTS_KEY}{}", self.block), value)
+    }
+}
+
+/// For every block with an [`OUTPUTS_ITEM`] item in either build's runs,
+/// whether the builds' outputs are equal ([`OutputsCheck::equal`]); the
+/// blocks whose outputs differ first, then those equal, each in block
+/// name order. A pure function.
+///
+/// ```
+/// use spinext_timing::compare::outputs_checks;
+/// use spinext_timing::tsv::RunRecord;
+/// let r = |block: &str, h: &str| RunRecord { run: 1, build: "x".into(), flags: String::new(),
+///     items: [(format!("{block}::outputs_sha256"), h.to_string())].into_iter().collect() };
+/// let c = outputs_checks(&[r("p/a", "1"), r("p/b", "2")], &[r("p/a", "1"), r("p/b", "3")]);
+/// assert_eq!((c[0].block.as_str(), c[0].equal), ("p/b", false));
+/// assert_eq!((c[1].block.as_str(), c[1].equal), ("p/a", true));
+/// ```
+pub fn outputs_checks(a: &[RunRecord], b: &[RunRecord]) -> Vec<OutputsCheck> {
+    let hashes = |runs: &[RunRecord], block: &str| -> Vec<String> {
+        let key = format!("{block}{OUTPUTS_ITEM}");
+        let set: BTreeSet<&str> = runs
+            .iter()
+            .filter_map(|r| r.items.get(&key).map(String::as_str))
+            .collect();
+        set.into_iter().map(str::to_string).collect()
+    };
+    let blocks: BTreeSet<&str> = a
+        .iter()
+        .chain(b)
+        .flat_map(|r| r.items.keys())
+        .filter_map(|k| k.strip_suffix(OUTPUTS_ITEM))
+        .collect();
+    let mut out: Vec<OutputsCheck> = blocks
+        .into_iter()
+        .map(|block| {
+            let (ha, hb) = (hashes(a, block), hashes(b, block));
+            OutputsCheck {
+                block: block.to_string(),
+                equal: ha.len() == 1 && ha == hb,
+                a: ha,
+                b: hb,
+            }
+        })
+        .collect();
+    // A stable sort: differing blocks first, name order kept within each.
+    out.sort_by_key(|c| c.equal);
+    out
+}
+
 /// The upper median over `runs` of the item `{block}::missed_frames`
 /// parsed as a count; `None` when no run has it.
 fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
@@ -983,6 +1089,18 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
     }
     header.extend(tsv::method_params(&slow, &rule));
     header.push((NEAR_ZERO_KEY.into(), NEAR_ZERO_FLOOR_US.to_string()));
+    let outputs = outputs_checks(a.runs, b.runs);
+    if !outputs.is_empty() {
+        header.push((
+            "outputs".into(),
+            "per block whose runs record a hash of their outputs (the runs.tsv item \
+             {block}::outputs_sha256, prepare blocks): outputs::{block} says outputs equal when \
+             every run of both builds records the same hash, else outputs differ with each \
+             build's distinct hashes; blocks whose outputs differ first"
+                .into(),
+        ));
+        header.extend(outputs.iter().map(OutputsCheck::header_pair));
+    }
     CompareFile {
         header,
         rows: compare_rows(a, b, &slow, &rule),
@@ -1166,6 +1284,12 @@ pub fn is_wall_or_gpu_row(row: &str) -> bool {
 /// near-zero floor are read from the file's header ([`tsv::parse_method_params`],
 /// [`NEAR_ZERO_KEY`]), the defaults when it has none. Lines, in order:
 ///
+/// - only when the header has [`OUTPUTS_KEY`] pairs (blocks that record a
+///   hash of their outputs, the `prepare` blocks): `outputs: N blocks, D
+///   differ`, then one line per such block, those whose value starts
+///   `outputs differ` first, each group in the header's order: `  outputs
+///   equal  BLOCK` or `  outputs differ  BLOCK` (a timing comparison of
+///   a block whose outputs differ compares different work);
 /// - `established: N rows`, then one line per established row (`ratio R
 ///   [LO, HI]  BLOCK :: ROW`, four decimals, `-` for a missing figure);
 ///   only back-to-back rows that pass both guards are judged, so these
@@ -1234,7 +1358,8 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
         .iter()
         .filter(|r| r.verdict == Verdict::Established)
         .collect();
-    let mut lines = vec![format!("established: {} rows", est.len())];
+    let mut lines = outputs_lines(&file.header);
+    lines.push(format!("established: {} rows", est.len()));
     lines.extend(est.iter().map(|r| interval_line(r)));
     let faster = est
         .iter()
@@ -1380,6 +1505,34 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
     lines
 }
 
+/// [`report_lines`]'s first section, from the header's [`OUTPUTS_KEY`]
+/// pairs: none without them.
+fn outputs_lines(header: &[(String, String)]) -> Vec<String> {
+    let mut blocks: Vec<(&str, bool)> = header
+        .iter()
+        .filter_map(|(k, v)| {
+            let block = k.strip_prefix(OUTPUTS_KEY)?;
+            Some((block, v.starts_with("outputs equal")))
+        })
+        .collect();
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    // A stable sort: differing blocks first, the header's order within.
+    blocks.sort_by_key(|&(_, equal)| equal);
+    let differ = blocks.iter().filter(|(_, equal)| !equal).count();
+    let mut lines = vec![format!("outputs: {} blocks, {differ} differ", blocks.len())];
+    lines.extend(blocks.iter().map(|(b, equal)| {
+        let status = if *equal {
+            "outputs equal"
+        } else {
+            "outputs differ"
+        };
+        format!("  {status}  {b}")
+    }));
+    lines
+}
+
 /// The 1-minute load average; `None` when it cannot be read.
 #[cfg(target_os = "macos")]
 fn load_1min() -> Option<f64> {
@@ -1480,6 +1633,140 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The outputs check: a block whose hashes agree in every run of both
+    /// builds is equal; one whose builds record different hashes, one
+    /// whose build A has two hashes across its runs, and one only build B
+    /// records differ. The header pairs and the printed table list the
+    /// differing blocks first, in name order, and survive a write and a
+    /// read of `compare.tsv`; a file with no such block prints no
+    /// outputs section. Mutation run: `outputs_checks`'s
+    /// `equal: ha.len() == 1 && ha == hb` made `ha.first() == hb.first()`
+    /// (a build's second hash ignored): `p/two` came out equal and the
+    /// test failed; restored. Second mutation: `outputs_lines`' sort
+    /// removed: with the shuffled header the equal block was printed
+    /// first and the test failed; restored.
+    #[test]
+    fn outputs_equal_or_differ() {
+        let run = |n: u32, items: &[(&str, &str)]| RunRecord {
+            run: n,
+            build: "x".into(),
+            flags: String::new(),
+            items: items
+                .iter()
+                .map(|(b, h)| (format!("{b}{OUTPUTS_ITEM}"), h.to_string()))
+                .chain([("other::frames".to_string(), "241".to_string())])
+                .collect(),
+        };
+        let a = [
+            run(1, &[("p/same", "h1"), ("p/diff", "h2"), ("p/two", "h3")]),
+            run(2, &[("p/same", "h1"), ("p/diff", "h2"), ("p/two", "h4")]),
+        ];
+        let b = [
+            run(
+                1,
+                &[
+                    ("p/same", "h1"),
+                    ("p/diff", "h5"),
+                    ("p/two", "h3"),
+                    ("p/onlyb", "h6"),
+                ],
+            ),
+            run(
+                2,
+                &[
+                    ("p/same", "h1"),
+                    ("p/diff", "h5"),
+                    ("p/two", "h3"),
+                    ("p/onlyb", "h6"),
+                ],
+            ),
+        ];
+        let c = outputs_checks(&a, &b);
+        let got: Vec<(&str, bool)> = c.iter().map(|c| (c.block.as_str(), c.equal)).collect();
+        assert_eq!(
+            got,
+            [
+                ("p/diff", false),
+                ("p/onlyb", false),
+                ("p/two", false),
+                ("p/same", true)
+            ]
+        );
+        assert_eq!(c[2].a, ["h3", "h4"]);
+        assert_eq!(c[1].a, Vec::<String>::new());
+        assert_eq!(
+            c[3].header_pair(),
+            (
+                "outputs::p/same".to_string(),
+                "outputs equal; sha256 h1".to_string()
+            )
+        );
+        assert_eq!(
+            c[1].header_pair().1,
+            "outputs differ; A -; B h6".to_string()
+        );
+        assert_eq!(c[2].header_pair().1, "outputs differ; A h3 | h4; B h3");
+
+        let none = BuildData {
+            runs: &[],
+            samples: &[],
+        };
+        let file = compare_file(
+            BuildData {
+                runs: &a,
+                samples: &[],
+            },
+            BuildData {
+                runs: &b,
+                samples: &[],
+            },
+        );
+        let pairs: Vec<&(String, String)> = file
+            .header
+            .iter()
+            .filter(|(k, _)| k.starts_with(OUTPUTS_KEY))
+            .collect();
+        assert_eq!(pairs.len(), 4);
+        assert_eq!(pairs[0].0, "outputs::p/diff");
+        assert_eq!(pairs[3].0, "outputs::p/same");
+        let mut bytes = Vec::new();
+        file.write(&mut bytes).unwrap();
+        let back = CompareFile::read(&bytes[..]).unwrap();
+        assert_eq!(back, file);
+        let want = [
+            "outputs: 4 blocks, 3 differ",
+            "  outputs differ  p/diff",
+            "  outputs differ  p/onlyb",
+            "  outputs differ  p/two",
+            "  outputs equal  p/same",
+        ];
+        assert_eq!(report_lines(&back)[..5], want);
+        assert!(report_lines(&back)[5].starts_with("established: "));
+
+        // The header's pairs in another order: the printed table still
+        // puts the differing blocks first, keeping the header's order
+        // within each group.
+        let mut shuffled = file.clone();
+        shuffled.header.retain(|(k, _)| !k.starts_with(OUTPUTS_KEY));
+        for i in [3, 0, 2, 1] {
+            shuffled.header.push(c[i].header_pair());
+        }
+        assert_eq!(
+            report_lines(&shuffled)[..5],
+            [
+                "outputs: 4 blocks, 3 differ",
+                "  outputs differ  p/diff",
+                "  outputs differ  p/two",
+                "  outputs differ  p/onlyb",
+                "  outputs equal  p/same",
+            ]
+        );
+
+        let plain = compare_file(none, none);
+        assert!(!plain.header.iter().any(|(k, _)| k.starts_with("outputs")));
+        assert!(report_lines(&plain)[0].starts_with("established: "));
+    }
 
     /// Slow detection takes its reference from A: with A's run medians at
     /// 100 and B's at 130, every B run is slow (above 125) and no A run.

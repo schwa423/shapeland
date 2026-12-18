@@ -19,11 +19,13 @@
 //!   ([`Profile`]).
 //! - `--blocks`: a comma-separated list of `stages` (the stage set's
 //!   units), `paced` (the paced full redraws), `b2b` (the back-to-back
-//!   whole-frame blocks, the paced full redraws' frames with no pause) or
-//!   unit names (`flush`, `render:glyph`, `render:glyph-rounded`,
-//!   `stage-paced`, `paced:glyph`, `paced:line`, `paced:paragraph`,
-//!   `b2b:glyph`, `b2b:line`, `b2b:paragraph`); default
-//!   `stages,paced,b2b`. The units
+//!   whole-frame blocks, the paced full redraws' frames with no pause),
+//!   `prepare` (`spinext_core::prepare` over every fill of a scene, back
+//!   to back, CPU only) or unit names (`flush`, `render:glyph`,
+//!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
+//!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
+//!   `prepare:glyph`, `prepare:line`, `prepare:paragraph`); default
+//!   `stages,paced,b2b,prepare`. The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -59,8 +61,8 @@ use crate::tsv::{
     write_table,
 };
 use crate::workloads::{
-    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, PACED_FULL_PREFIX, PACED_UNITS, Params,
-    Profile, STAGE_UNITS, Unit,
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, PACED_FULL_PREFIX, PACED_UNITS,
+    PREPARE_UNITS, Params, Profile, STAGE_UNITS, Unit,
 };
 
 /// The most samples or frames a block may be given: every block's
@@ -85,6 +87,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .iter()
         .chain(&PACED_UNITS)
         .chain(&B2B_FULL_UNITS)
+        .chain(&PREPARE_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -130,6 +133,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         .iter()
         .chain(&PACED_UNITS)
         .chain(&B2B_FULL_UNITS)
+        .chain(&PREPARE_UNITS)
         .copied()
         .collect();
     let mut p = Params::default();
@@ -153,6 +157,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "stages" => units.extend(STAGE_UNITS),
                         "paced" => units.extend(PACED_UNITS),
                         "b2b" => units.extend(B2B_FULL_UNITS),
+                        "prepare" => units.extend(PREPARE_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

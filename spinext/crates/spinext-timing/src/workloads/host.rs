@@ -19,7 +19,7 @@ use super::display::{decide_update, missed_deadline, update_slot};
 use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{
-    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, paced, stages,
+    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, paced, prepare, stages,
     ticks_to_seconds,
 };
 use crate::profile::{
@@ -750,6 +750,7 @@ pub(crate) fn run_units_in(
             Unit::StagePaced => stages::stage_paced_part(&mut host)?,
             Unit::Paced(scene) => paced::paced_full(&mut host, scene)?,
             Unit::B2bFull(scene) => paced::b2b_full(&mut host, scene)?,
+            Unit::Prepare(scene) => prepare::prepare_block(&mut host, scene)?,
         }
     }
     let _ = profile::set_standard_policy();

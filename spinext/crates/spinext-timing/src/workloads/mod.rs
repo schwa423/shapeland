@@ -10,8 +10,9 @@
 //! the workloads are `metal`'s stage set (the blocks of
 //! `spinext-metal/examples/stage_timing.rs`), `metal`'s paced full
 //! redraw with paths retained, rendered in place, and the same frame
-//! rendered back to back (the back-to-back whole-frame blocks, D-44);
-//! [`run_units`] runs them.
+//! rendered back to back (the back-to-back whole-frame blocks, D-44),
+//! and `spinext_core::prepare` over every fill of a scene back to back
+//! (the `prepare` blocks, CPU only); [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -36,6 +37,8 @@ pub mod grid;
 mod host;
 #[cfg(target_os = "macos")]
 mod paced;
+#[cfg(target_os = "macos")]
+mod prepare;
 #[cfg(target_os = "macos")]
 mod stages;
 
@@ -95,11 +98,15 @@ pub enum Unit {
     /// back-to-back whole-frame block of a scene, [`B2B_FULL_FRAMES`]
     /// timed frames.
     B2bFull(&'static str),
+    /// `spinext_core::prepare` over every fill of a scene (`glyph`,
+    /// `line`, `paragraph`), back to back, CPU only: [`PREPARE_FRAMES`]
+    /// timed frames.
+    Prepare(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
-    /// `paced:line`, `b2b:line`, ...
+    /// `paced:line`, `b2b:line`, `prepare:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -107,6 +114,7 @@ impl Unit {
             Unit::StagePaced => "stage-paced".into(),
             Unit::Paced(s) => format!("paced:{s}"),
             Unit::B2bFull(s) => format!("b2b:{s}"),
+            Unit::Prepare(s) => format!("prepare:{s}"),
         }
     }
 }
@@ -133,6 +141,20 @@ pub const B2B_FULL_UNITS: [Unit; 3] = [
     Unit::B2bFull("line"),
     Unit::B2bFull("paragraph"),
 ];
+
+/// The `prepare` units: every fill of a scene prepared, back to back.
+pub const PREPARE_UNITS: [Unit; 3] = [
+    Unit::Prepare("glyph"),
+    Unit::Prepare("line"),
+    Unit::Prepare("paragraph"),
+];
+
+/// Timed frames of a `prepare` block ([`Unit::Prepare`]), as many as a
+/// back-to-back whole-frame block's.
+pub const PREPARE_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The start of a `prepare` block's name: `prepare/{scene}/...`.
+pub const PREPARE_PREFIX: &str = "prepare/";
 
 /// Timed frames of a back-to-back whole-frame block ([`Unit::B2bFull`]),
 /// as many as a paced full-redraw block's by default.
@@ -300,6 +322,10 @@ pub struct BlockResult {
     /// - `note`: a workload's free text (the flush blocks' sizes, before
     ///   the host's items; the retained render blocks' key counts, after
     ///   them);
+    /// - `fills`, `output_segments`, `outputs_sha256` (the `prepare`
+    ///   blocks): the fills prepared each frame, the segments they give,
+    ///   and the SHA-256 of the outputs (each fill's rule and segments, in
+    ///   order), which `compare` checks equal between two builds;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
