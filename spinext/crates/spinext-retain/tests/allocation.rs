@@ -6,6 +6,10 @@
 //! earlier frame has grown the frame's buffers, and the `Preparer` lent
 //! to a miss keeps its scratch from one frame to the next.
 
+// Clippy for aarch64-linux-android reports this lint on `ALLOCATIONS`,
+// whose initializer is `const`.
+#![allow(clippy::missing_const_for_thread_local)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

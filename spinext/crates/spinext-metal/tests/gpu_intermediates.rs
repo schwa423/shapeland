@@ -8,17 +8,14 @@
 //! printing a skip line and passing.
 //!
 //! - `bytes`, exact: once a raster's value has been read, `bytes` is
-//!   exact and equals the canonical size computed from the value (16 per
-//!   entry, 4 per row start with rows + 1 starts over the span of rows
-//!   holding entries, 32 for the header), for every fill of the
-//!   multi-app Glyph scene and of the corpus (skipped with a note when
-//!   the corpus is absent and `SPINEXT_REQUIRE_CORPUS` is unset). This
-//!   equality fails on `metal`, which counts the rows of the fill's row
-//!   bound rather than those holding entries, so it is split: the
-//!   `*_entries` cases require `bytes` exact, at least the formula, its
-//!   entry term the value's and its row starts within the fill's row
-//!   bound; the `*_exact` cases, full equality, are ignored ("rl0: metal
-//!   rows").
+//!   exact and counts what `metal` stores (design/015, D-68): against
+//!   the canonical size computed from the value (16 per entry, 4 per row
+//!   start with rows + 1 starts over the span of rows holding entries,
+//!   32 for the header) it is never below, its entry term is the
+//!   value's, and its row starts are within the fill's row bound, which
+//!   is what the pool reserves; for every fill of the multi-app Glyph
+//!   scene and of the corpus (skipped with a note when the corpus is
+//!   absent and `SPINEXT_REQUIRE_CORPUS` is unset).
 //! - `bytes`, bound: while a fill is queued, and again after a flush not
 //!   waited for has placed it but before anything read its size back,
 //!   `bytes` is not exact and is at least the exact size read afterwards;
@@ -66,26 +63,12 @@ fn child() {
     panic!("GPU case {case} in a child on a host without Metal");
 }
 
-/// Exact `bytes` equal to the formula for every fill of the Glyph scene.
-#[test]
-#[ignore = "rl0: metal rows"]
-fn glyph_bytes_exact() {
-    run_in_child("intermediates/glyph_exact", SMALL);
-}
-
 /// Exact `bytes` for every fill of the Glyph scene, at least the formula,
 /// its entry term the value's and its row starts within the fill's row
 /// bound.
 #[test]
 fn glyph_bytes_entries() {
     run_in_child("intermediates/glyph_entries", SMALL);
-}
-
-/// Exact `bytes` equal to the formula for every fill of the corpus.
-#[test]
-#[ignore = "rl0: metal rows"]
-fn corpus_bytes_exact() {
-    run_in_child("intermediates/corpus_exact", CORPUS);
 }
 
 /// Exact `bytes` for every fill of the corpus, at least the formula, its
@@ -173,13 +156,7 @@ mod cases {
             return;
         }
         autoreleasepool(|_| match case {
-            "intermediates/glyph_exact" => assert_all_equal("metal, Glyph", &glyph()),
             "intermediates/glyph_entries" => assert_entries("metal, Glyph", &glyph()),
-            "intermediates/corpus_exact" => {
-                if let Some((what, tally)) = corpus() {
-                    assert_all_equal(&what, &tally);
-                }
-            }
             "intermediates/corpus_entries" => {
                 if let Some((what, tally)) = corpus() {
                     assert_entries(&what, &tally);
@@ -201,19 +178,11 @@ mod cases {
 
     // ------------------------------------------------------- exact
 
-    #[track_caller]
-    fn assert_all_equal(what: &str, tally: &BytesTally) {
-        println!("{what}: {tally}");
-        assert!(tally.rasters > 0, "{what}: no raster checked");
-        assert_eq!(tally.not_exact, 0, "{what}: {tally}");
-        assert_eq!(tally.differ, 0, "{what}: {tally}");
-    }
-
     /// Exact, the entry term the value's (the whole excess over the
     /// formula is row starts) and the row starts at most the fill's own
-    /// row bound + 1; never below the formula. The split of design/015's
-    /// equality that holds while `metal` counts the fill's rows rather
-    /// than the span of rows holding entries.
+    /// row bound + 1; never below the formula: `metal` stores row starts
+    /// for the fill's rows, not only for the span of rows holding
+    /// entries (design/015, D-68).
     #[track_caller]
     fn assert_entries(what: &str, tally: &BytesTally) {
         println!("{what}: {tally}");
