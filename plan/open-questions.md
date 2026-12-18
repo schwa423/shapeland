@@ -703,9 +703,11 @@ section.
   and the want and its lookup go away. The renderer gets no new
   state: an id not yet created is unknown, as any other, and
   creating one already held is an error. To settle: the amendment
-  of R16, the trait and the conformance checks; who owns the id
-  space when one renderer has several callers (Flatland's ids are
-  per session); whether the single-fill `rasterize` keeps returning
+  of R16, the trait and the conformance checks; how the
+  ids set aside by several callers of one renderer are kept apart in
+  its one global id space (Josh, 2026-12-18: the renderer's id
+  space stays global, and each client keeps its own mapping from
+  its ids to it, as a Flatland session does); whether the single-fill `rasterize` keeps returning
   an id. Best decided with design/014's open amendments, which
   touch the same trait. Status: **Open**.
 
