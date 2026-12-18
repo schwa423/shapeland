@@ -27,6 +27,7 @@ pub mod pool;
 pub mod rasterize;
 pub mod solid;
 pub mod sort;
+pub mod timeline;
 
 use std::collections::BTreeMap;
 
