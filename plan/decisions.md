@@ -1052,3 +1052,18 @@ expectations that change at tl4 are listed in the design by test
 and line. tl3a may be built; tl4 and tl5 stay held (D-61) until
 Josh lifts the hold.
 
+## D-73 — design/014: the hold on tl4 and tl5 is lifted
+
+2026-12-18. D-61 held tl4 (non-blocking release) and tl5 (the
+second staging set) until a caller existed that does not wait for
+each frame. With the retention layer built and the demo on it
+(design/015, rl0 to rl3), Josh lifted the hold: tl3a, tl4 and tl5
+are built, then design/015's rl5. The expected gain was put to him
+as at most about the CPU's share of a back-to-back frame (9% on
+Glyph, 4% on Line in the churn block), possibly more where the
+caller has CPU work to overlap, not measured. It is judged by
+design/014's churn A/B (tl0's commit against tl5's) and the demo's
+bench blocks, under D-66. design/016 (the second preparation,
+which cuts the CPU cost of zoom and rotate frames directly) is
+taken up alongside: its questions with Josh while this builds.
+

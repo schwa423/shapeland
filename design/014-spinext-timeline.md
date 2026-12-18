@@ -1,5 +1,5 @@
 # 014 — Spinext's timeline and non-blocking release (design/012, piece 1)
-Status: Approved (2026-12-17, D-61; amended 2026-12-18, D-72): the picks on Q1 to Q6 with Q1 (b); steps tl0 to tl3 and tl3a may be built, tl4 and tl5 are held
+Status: Approved (2026-12-17, D-61; amended 2026-12-18, D-72): the picks on Q1 to Q6 with Q1 (b); steps tl0 to tl5 with tl3a may be built (the hold on tl4 and tl5 lifted, D-73)
 Answers: design/012 "Build order" item 1 and Topic 4; D-37 item 1;
 OQ-32's failed command buffer, for this piece.
 Build design under D-1 and D-51 of the first piece of the approved
