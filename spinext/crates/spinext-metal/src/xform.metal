@@ -41,8 +41,8 @@ kernel void xform_int(constant uint *params [[buffer(0)]],
     long qy = long(q.y);
     long sx = (t[0] * qx + t[1] * qy) + t[4];
     long sy = (t[2] * qx + t[3] * qy) + t[5];
-    long half = long(1) << (k - 1);
-    out[gid] = int2(int((sx + half) >> k), int((sy + half) >> k));
+    long tie = long(1) << (k - 1);
+    out[gid] = int2(int((sx + tie) >> k), int((sy + tie) >> k));
 }
 
 // The float reference: two multiply-adds per coordinate on stored points
