@@ -793,3 +793,18 @@ design/012 this means byte equality does not depend on the GPU
 reproducing the CPU's 32-bit arithmetic: if it cannot, the
 conformant mode runs the specified transform on the CPU and the GPU
 transform is a fast variant.
+
+## D-56 — The exact transform is in fixed-point integers; the GPU's 64-bit multiplies are measured first
+
+*2026-12-17.* Amends D-54's "32-bit floats". design/012's second
+preparation stores a flattened path's points as integers on a
+per-path grid and transforms them with an integer matrix and offset
+scaled per fill, every intermediate fitting 64 bits, with one stated
+rounding at the end. Integer arithmetic is exact on every CPU and
+GPU, so byte equality needs no compiler setting, no fused
+multiply-add and no experiment on float behaviour; a backend without
+64-bit integers carries each value as two 32-bit halves and gets the
+same bits (OQ-38). Before the piece is designed for building, the
+cost of the 64-bit multiplies on the GPU is measured against a float
+version of the same kernel, at about the segment counts of the Line
+scene. If they measure slow, the choice returns to Josh.
