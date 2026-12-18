@@ -689,3 +689,17 @@ Josh approved replacing it, as a step of its own without a design
 doc, measured by an A/B in the timing harness. The profile's other
 two changes (counts in their own pass with reused scratch; threads)
 go to the flattening design.
+
+## D-49 — design/010 approved for its first step; the flattening design comes next
+
+*2026-12-17.* Josh approved design/010's step sp1 (the frame sort
+on the tile fields only) with Q1 (a): one clip item order for both
+models. Steps sp2 and sp3 are not approved and are revisited after
+the flattening design, which comes next because the flattener
+profile's remaining changes are worth about ten times the sort
+design's. For sp2, should it be approved, he took the main
+session's pick: the one-group scan only, design/006's rule against
+reading another threadgroup's writes kept. He asked that the
+options not taken on Q1 to Q3 be remembered as still available to
+try. Q6 (what happens to a step whose A/B establishes nothing) is
+not yet decided.

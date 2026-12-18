@@ -1,5 +1,5 @@
 # 010 — Spinext's frame sort with fewer passes and fewer dispatches
-Status: Draft
+Status: Approved in part (2026-12-17, D-49): step sp1, with Q1 (a). Steps sp2 and sp3 are not approved; they are revisited after the flattening design.
 Answers: design/006 choice 5 (the sort path; `spinext/reports/s4.md`
 follow-up F2). Carries out techniques 1 to 3 of
 [research/gpu-sort-study-findings.md](../research/gpu-sort-study-findings.md)
@@ -584,6 +584,12 @@ and lint run on every commit.
 
 ## Questions for the owner
 
+Decided (D-49): Q1 (a). For sp2, if it is approved later, the
+direction is Q2 (c) with Q3 (b): the one-group scan only, and
+design/006's rule against reading another threadgroup's writes
+stays. The options not taken on Q1, Q2 and Q3 remain available to
+try. Q4 to Q6 are open; Q6 is needed at the end of sp1.
+
 | # | Question | Options | Pick |
 |---|---|---|---|
 | Q1 | The clip item order | (a) one order for both models (edits one assertion of `model_stages.rs`); (b) the packed path only (edits `model_packed.rs`'s equalities); (c) technique 1 only on frames without clip groups | (a) |
@@ -595,7 +601,11 @@ and lint run on every commit.
 
 ## What approval covers
 
-Approving this document authorizes sp1, sp2 and sp3 with their harness
+The approval of 2026-12-17 (D-49) covers sp1 with its harness and
+test sub-steps (sp1-h, sp1), the edits to existing tests listed
+below that sp1 needs (`gpu_packed.rs`, `gpu_render.rs`,
+`model_stages.rs`), and nothing of sp2 or sp3. Approving the whole
+document would authorize sp1, sp2 and sp3 with their harness
 and test sub-steps as the Steps table lists, the design-text
 amendments under "Crates and documents touched", and these edits to
 existing tests, made by the test agent of the step and listed in its
