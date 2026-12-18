@@ -1,0 +1,19 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-retain"
+description = "Spinext's retention layer (design/015): a caller's key mapped to a renderer's raster, misses rasterized at commit, unrequested rasters retired and released once their frame is complete"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Only the core: the layer is pure logic (CLAUDE.md), with `std` for its
+# hash map.
+spinext-core.workspace = true
+
+[lints]
+workspace = true

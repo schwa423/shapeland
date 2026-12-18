@@ -2461,6 +2461,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spinext-retain"
+version = "0.0.1"
+dependencies = [
+ "spinext-core",
+]
+
+[[package]]
 name = "spinext-simd"
 version = "0.0.1"
 dependencies = [
