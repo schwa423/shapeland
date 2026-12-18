@@ -1107,8 +1107,8 @@ mod tests {
     /// lattice points of their lines the view is the unclipped fill's
     /// exactly; where they are rounded it differs on a few pixels the
     /// segments cross, by at most 4 coverage levels: a cut (R24) moved by
-    /// one subpixel changes a pixel's area by up to 32 of 2048 (design/013
-    /// says "a coverage level or so").
+    /// one subpixel changes a pixel's area by up to 32 of 2048 (design/013,
+    /// "Clipping oversized fills"; D-62).
     #[test]
     fn long_kept_segments_are_shortened() {
         let l = [[1.0, 0.0], [0.0, 1.0]];
