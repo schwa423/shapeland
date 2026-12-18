@@ -13,15 +13,19 @@ shear, and a window-title readout of each frame's kind; it switches
 between `metal`, `simd` and `cpu`. The loader is the corpus's
 (`usvg` 0.51.0 parses, `kurbo` 0.13.1 strokes once at load) plus an
 anchoring step and a home view. Nothing is downloaded. Paris-30k fits
-every renderer capacity at 1280 × 800 and 2048 × 2048; the binding
-limit is R17's 2^15 px per fill, capping Paris's zoom at about 13.5
-times home at 1280 × 800 [I].**
+every renderer capacity at 1280 × 800 and 2048 × 2048. Deep zoom works
+by clipping, in the demo on the CPU, each fill too large for R17 to a
+guard rectangle around the view, on its prepared integer vertices, so
+that every pixel in the view keeps the value the unclipped fill would
+give. Zoom is then limited by f64 precision, at a clamp of 2^32 px per
+scene unit (about 5.7·10^9 times Paris's home view) [I].**
 
 It is design/012's showcase: a whole-pixel pan is a *move* frame,
 while a zoom, rotation or fractional pan is a *transform change* that
 today prepares every fill again (about 20 ms of CPU on Paris [I]).
 Scripted view sequences become harness blocks in a later step, held
-while benchmarking is forbidden. Picks: Q1 to Q6.
+while benchmarking is forbidden. The owner decided Q1 to Q6; Q7 and Q8
+remain open.
 
 ## Terms
 
@@ -48,6 +52,13 @@ New here:
   rounded to whole pixels, *phase* f_i = c_i − d_i.
 - **Home view**: the view fitting a scene's *home rectangle* to the
   window, centred. **Bench scenes**: Tiger and Paris-30k (D-57).
+- **Guard rectangle** G: the surface grown by half its width and height
+  on each side, with whole-pixel edges, fixed in device space when it is
+  made.
+- **Oversized fill**: one whose control points, transformed by L
+  relative to its anchor, reach more than 2^14 px from it (half R17's
+  2^15). A **clipped fill** is an oversized fill's prepared form after
+  the clipping below.
 
 Figures carry [M] (measured or counted, with the place) or [I]
 (inferred, with its basis). Counts of the files
@@ -129,7 +140,8 @@ With c the cursor: a pan by δ sets t ← t + δ; a zoom by z about c sets
 L ← z·L, t ← z·(t − c) + c; a rotation by θ about c sets L ← R_θ·L,
 t ← R_θ·(t − c) + c; a shear by s sets L ← L·[[1, s], [0, 1]], t moved
 to keep the point at the window centre fixed. So L = z·R_θ·H_s always,
-with z clamped (Limits) and |s| ≤ 1: L stays invertible.
+with z clamped (Limits: 2^32 px per unit) and |s| ≤ 1: L stays
+invertible.
 
 `winit` 0.30.13, from its source in the registry (`src/event.rs`;
 `platform_impl/macos/view.rs`): on macOS it reports `PinchGesture`
@@ -188,10 +200,9 @@ otherwise a fill drawn by several instances (Glyph's glyphs) gets one
 raster per distinct phase. A replaced raster is released after the new
 frame is issued.
 
-**Culling.** For Paris, a fill whose box under the view lies outside
-the surface grown by half its size on each side is not prepared and has
-no instance; a pan that brings it inside prepares it (a typing step in
-kind). Tiger keeps every fill.
+**Culling.** A fill whose transformed control-point box misses G is not
+prepared and has no instance; a pan that brings it inside prepares it
+(a typing step in kind). At Tiger's home view every fill is kept.
 
 **Clips.** Bench-scene instances clip to the whole surface. Multi-app
 instances clip to window rectangles (`multiapp.rs`, `win.rect()`,
@@ -200,6 +211,123 @@ is not one. Hence Q3: multi-app scenes take pans and zoom (rectangles
 mapped and rounded to the nearest pixel, exact under whole-pixel pans
 [I]) but not rotation or shear. Their group clips are rasters and
 transform like fills.
+
+### Clipping oversized fills
+
+**Conclusion: only oversized fills are clipped, each against G, after
+R18 to R20 have given its integer vertices and before rasterizing. The
+clipper keeps every segment that enters G's interior unchanged and
+replaces each run of segments outside G by its projection onto G's
+border, which leaves the winding number unchanged at every point inside
+G; Spinext's accumulated values (R31) are exact integrals of winding, so
+every pixel at least one pixel inside G, the whole view included, gets
+the unclipped fill's bytes. It is the demo's code, in `spinext-timing`,
+not `spinext-core`'s and not the SPEC's.**
+
+Which fills (Q7): only oversized ones (pick), not every fill crossing
+G. An unclipped fill is prepared as specified, its raster survives
+every whole-pixel pan, and other renderers give the same bytes; a
+clipped fill must be clipped again whenever the view leaves G, and
+costs CPU work each time. Only the fills R17 would refuse need it: at
+13, 40, 133 and 1,327 times Paris's home view, 8, 17, 99 and 4,477 of
+its fills are oversized (61,019 to 369,977 points among them), and of
+those only the ones meeting G are clipped, a number that shrinks as G
+covers less of the map [I, half-diagonals from the file].
+
+Where: in the demo's per-frame preparation (`demo/clip.rs`), on the
+render thread, in place of `spinext_core::prepare` for oversized fills.
+It builds a `PreparedFill` itself (the type's fields are public,
+`spinext-core/src/prepared.rs`) and checks it with
+`validate_prepared_fill`.
+
+The algorithm, per oversized fill:
+
+1. **Vertices.** R18 to R20 as the SPEC states them, in the demo's own
+   copy of the formulas (f64, the same order of operations, `f64::sqrt`
+   being correctly rounded), on the anchored, phase-shifted path with
+   M = L, giving vertices in subpixels as i64 with no range check; then
+   32·(d_i − O) is added, O being G's centre in whole pixels. A curve
+   whose transformed control box misses G grown by one subpixel is not
+   evaluated: its chord stands for it, since chain and chord lie in the
+   curve's hull outside G and so wind alike around every point of G.
+   The copy is tested bit for bit against `prepare` on fills R17
+   accepts.
+2. **Keep.** A segment that meets G's open interior is kept exactly.
+3. **Project.** Each maximal run of other segments, from A to B, is
+   replaced by A → π(A), then π along the run, then π(B) → B, where π
+   clamps each coordinate to G. For a segment outside G, π of it is a
+   polyline along G's border through the corners whose extended edge
+   lines the segment crosses; those crossings clamp to corners exactly,
+   so all of it stays in integers. A subpath with no kept segment
+   becomes its projection, a loop on the border (so a polygon enclosing
+   the view becomes G's border, wound as it was).
+4. **Range.** A kept segment with an end farther than 2^20 subpixels
+   from O (R7's vertex limit) is shortened along itself to that box,
+   its new end rounded (Q8).
+
+Why it is exact. For a point q outside G's interior, the segment from q
+to π(q) meets no interior point, so the straight-line homotopy from a
+run to its projection, with the connectors to A and B, never crosses the
+interior: the winding number at every interior point is unchanged, for
+NonZero and EvenOdd alike. By R31, V/2048 is the integral over a pixel
+of the winding number of the polygon the pieces form, the pieces of a
+kept segment are the same integers, and the pieces of removed and added
+segments stay in pixel squares they touch (R25), so on or outside G's
+border. Hence V, and with it the coverage (R32, R33), is unchanged at
+every pixel at least one pixel inside G. The view lies half a surface
+inside G. Step 4 is the exception: moving an end by at most half a
+subpixel at about 2^15 px from O moves the segment by at most about
+1/64 · 2560 / 30,000 ≈ 0.001 px within G [I], which can flip a cut's
+rounding (R24) and change a few pixels by a coverage level or so; the
+title counts such segments. It needs a single flattened segment some
+30,000 px long that crosses the view.
+
+**With anchoring and culling.** The unclipped fills keep their anchors
+and phases; a clipped fill's raster sits at offset O and its phase is
+already in its vertices. Culling and clipping share G: a fill missing G
+is dropped, an oversized fill meeting G is clipped, every other fill is
+prepared whole. A whole-pixel pan leaves the phases unchanged, so a
+clipped fill's polygon only moves with O: pans stay move frames until
+the view's edge comes within one pixel of G's, when G is made again
+around the view and the clipped fills (only) are clipped again.
+
+**Margin.** Half the surface per side (G is 2560 × 1600 px at 1280 × 800):
+a half-surface pan in any direction before re-clipping, and every
+coordinate within about 2^11 px of O, far inside R7's 2^15.
+
+**Cost on Paris** [I]: R18 to R20 and the projection are O(points) for
+each clipped fill, about 20 ns a point (11.65 ns per segment for
+`prepare` on Line, plus the walk and the comparisons); at 13 to 40
+times home, where the large polygons all meet G, 61,019 to 71,500
+points: about 1.2 to 1.5 ms per transform change or re-clip. Deeper in,
+fewer fills meet G, but a curve crossing the view is evaluated whole
+(R19's n), about 1,100 points for a curve of 1 unit at 10^5 px per unit
+[I, n = ⌈√(12·m)⌉].
+
+**What then limits zoom.** The clamp of 2^32 px per scene unit
+(‖L‖₂), below:
+
+- f64 in the view: c_i = L·a_i + t and R18's products are near Z·5,300 px
+  for scene coordinates up to about 5,300 units [M, the file's extents],
+  so their rounding reaches half a subpixel at about Z = 2^46 / 5,300 ≈
+  1.3·10^10 px per unit [I]; the clamp is three times below.
+- R19's count per curve crossing the view: n ≈ √(12·Z·m_u), m_u the
+  curve's second difference in units, so about 2.3·10^5 points for a
+  1-unit curve at the clamp: CPU time, not a limit of the SPEC; R21's
+  2^20 bounds only the kept segments, which lie in G.
+- The file itself: `usvg` stores points as f32 (`tiny-skia-path`), so
+  Paris's vertices lie on a grid of 6.1·10⁻⁵ to 4.9·10⁻⁴ units (f32's
+  spacing for coordinates from 512 to 8,192); from about 10^4 px per unit that
+  grid is visible as the shape itself, faithfully drawn [I].
+- Tiger's strokes: an outline is accurate to its stroking tolerance, so
+  outlines are remade when zoom enters a new level, levels a factor of
+  16 apart, each at 0.01 px at its top; `kurbo` documents that it is not
+  tuned for extremely fine tolerances (`src/stroke.rs`), so how deep
+  that holds is not known.
+
+This clipping belongs to the demo. A general renderer would clip to the
+view during preparation, and design/012's transform stage would need the
+same for deep zoom; neither is designed here.
 
 ### What each interaction does today, and what design/012 changes
 
@@ -283,12 +411,12 @@ paths with an opacity or transform, plus the outer `g`), at most 2 deep
   subset (relative and smooth commands, arcs, inherited attributes,
   `matrix`) would need the same tests; `roxmltree` alone (in the lock)
   leaves all of it to us.
-- **Stroker: `kurbo::stroke`** (pick, Q5), as the corpus loader calls
-  it: f64, cubic output, SVG's joins, caps and miter limit. Its output
-  grows at least as tolerance^(−1/4) (`kurbo` 0.13.1 `src/stroke.rs`).
-  Each outline is made once, in scene units, at 0.01 px at the zoom
-  clamp (Tiger: 3.2·10⁻⁵ user units against 2.5·10⁻³ at home, so about
-  three times the outline curves [I]).
+- **Stroker: `kurbo::stroke`** (decided, Q5), as the corpus loader
+  calls it: f64, cubic output, SVG's joins, caps and miter limit. Its
+  output grows at least as tolerance^(−1/4) (`kurbo` 0.13.1
+  `src/stroke.rs`), so a level 16 times deeper has about twice the
+  outline curves [I]. Outlines are in scene units, made per zoom level
+  (above).
 - **Mapping:** `corpus::load_svg_str_with` gains a stroke tolerance
   (existing callers pass `STROKE_TOLERANCE_PX`, so corpus results do
   not change); `from_corpus` as it is; then each path is moved by −a_i.
@@ -321,8 +449,8 @@ times those sizes offscreen.
 **Conclusion: Paris-30k fits every renderer capacity at its home view
 at 1280 × 800 and 2048 × 2048; only at 2048 × 2048 with T ≤ 8 are its
 candidates above one pass's 2^21 keys, which the renderer handles by
-drawing in bands. The binding limit is R17 per fill, met by clamping
-zoom.** All [I], from the control-point boxes of the files at the home
+drawing in bands. R17 per fill is met by clipping oversized fills,
+so zoom is bounded only by the clamp.** All [I], from the control-point boxes of the files at the home
 view (each box grown by a pixel, as `pixel_box` in `corpus.rs`) and the
 constants in the code:
 
@@ -334,21 +462,18 @@ constants in the code:
 | segments per frame | pieces per chain 2^21 (`PIECE_CAPACITY`, `raster.rs`); chains are cut there, a larger fill is chunked | about 1.02 million | about 1.15 million | about 32,600 before outlines | about 51,500 before outlines |
 | instances | 2^20 (R7) | 50,620 | | 182 | |
 | groups, depth | 2^16, 32 (R7) | about 2,605, 2 | | 0 | |
-| transformed control point | 2^15 px from the raster's origin (R17) | largest fill half-diagonal 3,230 units: ‖L‖₂ ≤ 10.1 px per unit, 13.5 times home (20.5 without the six largest fills) | 5.4 times home | 105 units: 312 px per unit, 78 times home | 30.6 times home |
+| transformed control point | 2^15 px from the raster's origin (R17) | largest half-diagonal 3,230 units: unclipped up to 10.1 px per unit (13.5 times home); clipped beyond | 5.4 times home, then clipped | 105 units: unclipped up to 312 px per unit (78 times home) | 30.6 times home, then clipped |
 
 Tiger's candidates are for its 138 path boxes; the 52 outlines add
 boxes about as large, so at 2048 × 2048 and T4 Tiger too is drawn in
 bands. Segment counts are R19's on the files' control points, without
 R20's dropped zero-length segments or the closing segments.
 
-**At a limit.** Zoom is clamped at the scene's R17 bound less 1% (Q4),
-from the largest half-diagonal. An error that still occurs
+**At a limit.** Zoom stops at the clamp. An error that still occurs
 (`rasterize_all` refuses the batch, keeping none of it; `render` leaves
 the target unchanged, R7) goes to the title; the previous frame stays
 and `0` recovers. Internal-error panics are not caught (the `Renderer`
-trait's rule). **Raised later:** nothing, for these scenes; deeper zoom
-into Paris needs its huge polygons clipped on the CPU (Q4 (c)) or a SPEC
-change to R17.
+trait's rule). No renderer limit needs raising for these scenes.
 
 ### Scenes and files outside git
 
@@ -372,7 +497,7 @@ Each step lands after its Must pass; none needs benchmarking.
 |---|---|---|
 | dm1 | `demo` subcommand; `demo/view.rs` (view, input, clamp, placement, frame kinds; every host); the loader's tolerance and anchoring; the scene table with Tiger; window input, `metal` only; the title | view and loader tests; the corpus suite unchanged; a snippet scene through the frame builder, `metal` equal to `cpu` (GPU, under the lock); by hand: Tiger, pan, pinch, rotate, keys, reset |
 | dm2 | `cpu`, `simd` and the buffer copy; multi-app scenes (pan, zoom); switching; fractional pans; spin; shear; tile size | the snippet test for `simd`; a zoomed multi-app frame equal to `cpu` on all three; by hand: each key |
-| dm3 | Paris: culling, per-scene clamp, the error and missing-file paths | culling and clamp tests on synthetic boxes; a fill built past R17 gives an error, not a panic; missing and altered temporary files give the message; by hand: Paris, zoom to the clamp, spin |
+| dm3 | Paris: the guard rectangle, culling, `demo/clip.rs` (the R18 to R20 copy, keep, project, range), re-clipping when the view nears G's edge, the counter in the title, the error and missing-file paths | the clipper's tests (Testing plan); culling tests on synthetic boxes; an invalid fill gives an error, not a panic; missing and altered temporary files give the message; by hand: Paris and Tiger zoomed to 10^6 px per unit and panned, spin |
 | dm4 (held) | harness blocks of scripted view sequences on Tiger and Paris at 1280 × 800 and the published sizes, offscreen: `b2b` move, zoom, rotate, fractional-pan frames; `frame_wall`, `frame_cpu`, `gpu_cb`, prepare's share | as design/009's blocks; its own brief once benchmarking is allowed |
 
 ## Portability notes
@@ -402,7 +527,21 @@ of design/012's retention layer would pass as R19b's (M, t).
   are transform changes; snapping's carried remainders sum to the
   input; placement reproduces L·p + t to 10⁻⁹ px; reset gives home; the
   clamp holds over seeded random event sequences; equal events give
-  equal views.
+  equal views; G is made again exactly when the view nears its edge.
+- **Clipper, on small hand-written paths** under views R17 accepts, so
+  the unclipped fill exists: its R18 to R20 copy equals `prepare`'s
+  segments bit for bit; the frame of the clipped fill (with G set
+  around a small view, as if the fill were oversized) equals the frame
+  of the unclipped fill on every pixel of the view, through `cpu`, for
+  NonZero and EvenOdd: polygons and cubics crossing each of G's four
+  edges, a path crossing a corner region diagonally, a path winding
+  twice, a subpath wholly outside, a path enclosing the view entirely,
+  self-intersecting and oppositely wound subpaths, a curve replaced by
+  its chord; G's own corners and edges against the projection (every
+  added vertex on the border). A long kept segment shortened by step 4
+  differs by at most one coverage level on the pixels it crosses. A
+  seeded generator (`spinext-testkit`'s `generate::fill`) runs the same
+  equality on 10^4 fills and views.
 - **Files:** absent and altered temporary files give the message.
 - **By hand only:** window, focus, gestures, the look. The owner walks
   a list per step: each input, the title's fields, Tiger and Paris
@@ -417,51 +556,45 @@ of design/012's retention layer would pass as R19b's (M, t).
   origin, not by fill size.
 - **Each instance rounded to whole pixels, no phase:** abutting Paris
   polygons would shift by different subpixel amounts and open seams.
-- **Re-stroking per zoom level:** more outlines kept for a tolerance
-  gain the clamp already bounds.
+- **A zoom clamp at R17** instead of clipping: Paris would stop at
+  about 13.5 times home.
+- **Leaving oversized fills out:** holes where the largest polygons
+  are, the map's background among them.
+- **Clipping curves before flattening** (chopping them at G's edges):
+  the kept pieces would flatten differently from the whole curves, so
+  pixels in the view would not equal the unclipped fill's.
+- **One outline per stroke at load:** its error grows with zoom.
 - **Shapeland's harness** (`crates/harness`): Spinext is not yet
   behind its renderer abstraction.
 
 ## Questions for the owner
 
-**Q1. Where the demo lives.** (a) `spinext-timing demo` (pick: window,
-display link, present, seams H1 and H2, checksum, bundle and every
-dependency are there, and the later blocks share its scene table and
-view module; cost: a module no workload calls); (b) a crate and binary
-of its own on the harness's library (a second bundle, shared code split
-across crates); (c) an example of `spinext-metal` (the window copied or
-moved; design/009 retired the examples).
+**Decided by the owner:** Q1, the `spinext-timing demo` subcommand;
+Q2, pans snapped to whole pixels with a key for fractional pans; Q3,
+multi-app scenes panned and zoomed, not rotated; Q4, deep zoom by
+clipping oversized fills on the CPU, not a clamp at R17; Q5,
+`kurbo::stroke`; Q6, the readout in the window title.
 
-**Q2. Pans.** (a) Whole pixels by default, fractional on a key (pick:
-pans are then move frames, and both kinds are one key apart); (b)
-always fractional (smoother, every pan a transform change); (c) always
-whole.
+**Q7. Which fills are clipped.** (a) Only oversized fills (pick: every
+other fill is prepared as specified and keeps its raster across pans;
+the CPU work is confined to the few fills R17 refuses); (b) every fill
+crossing G (less flattening of off-screen parts of mid-sized fills, but
+many more per-view rasters, each re-clipped when the view leaves G).
 
-**Q3. Multi-app scenes under rotation.** (a) Pan and zoom only (pick:
-their clip rectangles cannot rotate, R12); (b) rotate, clipping to each
-rectangle's bounding box (content shows past rotated window edges);
-(c) rotate, turning each run of instances sharing a clip rectangle into
-a group whose clip is that rectangle's raster (exact shape, a changed
-group structure, a step of its own).
-
-**Q4. Zoom beyond R17.** (a) Clamp at the scene's largest fill (pick:
-every fill always drawn; Paris stops at about 13.5 times home at
-1280 × 800); (b) zoom further, leaving out fills over the limit with a
-count in the title; (c) clip huge fills to a guard rectangle on the CPU
-(a later step).
-
-**Q5. Stroker.** (a) `kurbo::stroke` (pick: already the corpus loader's,
-f64, tested there); (b) `tiny-skia-path`'s `PathStroker` (f32); (c) our
-own for miter, round and bevel joins and caps.
-
-**Q6. Readout.** (a) Window title (pick: no fills added to measured
-frames); (b) on-screen text drawn by Spinext.
+**Q8. Kept segments longer than the vertex range.** (a) Shorten them
+along themselves to R7's range around O, with one rounding, counted in
+the title (pick: off by at most a coverage level on a few pixels, and
+only for a single segment some 30,000 px long crossing the view); (b)
+split them at an exact lattice point of their line where one lies close
+enough, else (a); (c) refuse the frame.
 
 ## What approval covers
 
-Approval adopts the picks and authorizes steps dm1 to dm3: the `demo`
-subcommand and module in `spinext-timing`, `spinext-simd` as its
-dependency, the loader's stroke tolerance and anchoring in
+Approval adopts the design with the decided questions and the picks on
+Q7 and Q8, and authorizes steps dm1 to dm3: the `demo` subcommand and
+module in `spinext-timing`, its clipper (`demo/clip.rs`, with its own
+copy of R18 to R20, used for oversized fills only), `spinext-simd` as
+its dependency, the loader's stroke tolerance and anchoring in
 `spinext-testkit`, and the scene table. Until then no implementation
 begins. It authorizes no change to a renderer, `spinext-core`, the
 SPEC, the harness's workloads, rows or seams, or `COUNTERS.md`, and no
@@ -474,6 +607,9 @@ benchmarking to lift and needs its own go-ahead.
 - Paris's parse and prepare times, its move frame at 204,058
   candidates, `cpu`'s and `simd`'s frames on it, the GPU pool's size
   with 50,620 rasters.
-- `kurbo`'s outline segment count for Tiger at the clamp tolerance.
+- `kurbo`'s outline counts for Tiger per zoom level, and how fine a
+  tolerance it handles well.
+- How many oversized fills meet G at a given deep view of Paris, and so
+  the clipper's cost there; how often step 4 shortens a segment.
 - How many Glyph instances lose raster sharing off the identity view.
 - Whether published Rasterizer and Paris figures used these files.
