@@ -7,11 +7,11 @@
 //! URL, and its home rectangle; the check that refuses a missing or
 //! different file; the stroke outlines' zoom levels.
 //!
-//! The scenes the keys `1` to `4` show ([`KEYED`]): the three multi-app
+//! The scenes the keys `1` to `5` show ([`KEYED`]): the three multi-app
 //! scenes, built as the stage blocks build them (synthetic glyphs, no
-//! file), and Tiger; Paris (`5`) is a later step's. Tiger's file is
-//! untrusted data: it is read here, checked, and given to the corpus
-//! loader, nothing else.
+//! file), Tiger and Paris-30k. The bench scenes' files are untrusted
+//! data: each is read here, checked, and given to the corpus loader,
+//! nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,10 @@ pub struct BenchScene {
     pub url: &'static str,
     /// Its home rectangle.
     pub home: Home,
+    /// Whether it has strokes, whose outlines are made again when the
+    /// zoom enters another level ([`stroke_level`]); a scene without them
+    /// is loaded once.
+    pub strokes: bool,
 }
 
 /// Tiger (D-57): Ghostscript's tiger as Vello's assets hold it.
@@ -53,10 +57,25 @@ pub const TIGER: BenchScene = BenchScene {
     url: "https://raw.githubusercontent.com/linebender/vello/\
           237b71a3e096c648a704bae0c2608747e66e6f30/assets/Ghostscript_Tiger.svg",
     home: Home::SceneSize,
+    strokes: true,
 };
 
-/// The scenes `--scene` names, in the order of their keys.
-pub const SCENES: &[BenchScene] = &[TIGER];
+/// Paris-30k (D-57): Forma's map of Paris. Its root has no size, so its
+/// home rectangle is design/013's, 0 to 1,100 by 0 to 1,062 units after
+/// the file's y flip; it has no strokes.
+pub const PARIS: BenchScene = BenchScene {
+    name: "paris",
+    path: "target/bench-scenes/paris/paris-30k.svg",
+    bytes: 14_005_761,
+    sha256: "26ee4c4deaab627448d453ce4dcc9bf15dc674d8330e7fc274ddb10cf8387948",
+    url: "https://raw.githubusercontent.com/google/forma/\
+          681e8bfd348caa61aab47437e7d857764c2ce522/assets/svgs/paris-30k.svg",
+    home: Home::Rect([0.0, 0.0, 1100.0, 1062.0]),
+    strokes: false,
+};
+
+/// The bench scenes, in the order of their keys.
+pub const SCENES: &[BenchScene] = &[TIGER, PARIS];
 
 /// The scene named `name`.
 pub fn find(name: &str) -> Option<&'static BenchScene> {
@@ -96,7 +115,7 @@ pub struct KeyedScene {
     pub source: Source,
 }
 
-/// The scenes of keys `1` to `4`: Glyph, Line, Paragraph, Tiger.
+/// The scenes of keys `1` to `5`: Glyph, Line, Paragraph, Tiger, Paris.
 pub const KEYED: &[KeyedScene] = &[
     KeyedScene {
         key: 1,
@@ -118,9 +137,14 @@ pub const KEYED: &[KeyedScene] = &[
         name: "tiger",
         source: Source::Bench(&TIGER),
     },
+    KeyedScene {
+        key: 5,
+        name: "paris",
+        source: Source::Bench(&PARIS),
+    },
 ];
 
-/// The scene of key `key`; `None` for a key with none in this step.
+/// The scene of key `key`; `None` for a key with none.
 pub fn by_key(key: u8) -> Option<&'static KeyedScene> {
     KEYED.iter().find(|s| s.key == key)
 }
@@ -240,7 +264,8 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(find("tiger"), Some(&TIGER));
-        assert_eq!(find("paris"), None);
+        assert_eq!(find("paris"), Some(&PARIS));
+        assert_eq!(find("nosuch"), None);
     }
 
     /// Levels are a factor of 16 apart, each up to and including 16^k.
@@ -257,5 +282,34 @@ mod tests {
         assert_eq!(stroke_level(f64::NAN), 0);
         assert_eq!(stroke_tolerance(0), 0.01);
         assert_eq!(stroke_tolerance(2), 0.01 / 256.0);
+    }
+
+    /// Paris's entry: key 5, D-57's size, SHA-256 and URL, its home
+    /// rectangle and no strokes; a missing file and an altered one give
+    /// the message naming its path, SHA-256 and URL.
+    #[test]
+    fn paris_is_in_the_table() {
+        assert_eq!(by_key(5).map(|k| k.name), Some("paris"));
+        assert_eq!(find_keyed("paris").map(|k| k.key), Some(5));
+        assert_eq!(PARIS.bytes, 14_005_761);
+        assert_eq!(PARIS.home, Home::Rect([0.0, 0.0, 1100.0, 1062.0]));
+        assert_eq!((PARIS.strokes, TIGER.strokes), (false, true));
+        let dir = std::env::temp_dir().join(format!("spinext-demo-paris-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("paris-30k.svg");
+        let altered = dir.join("altered.svg");
+        std::fs::write(&altered, b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+        for path in [&missing, &altered] {
+            let e = read_checked(&PARIS, path).unwrap_err();
+            for part in [
+                &path.display().to_string(),
+                PARIS.sha256,
+                PARIS.url,
+                "the owner's approval",
+            ] {
+                assert!(e.contains(part), "{e:?} lacks {part:?}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

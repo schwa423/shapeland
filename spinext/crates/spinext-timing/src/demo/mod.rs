@@ -7,12 +7,16 @@
 //! it.
 //!
 //! - [`view`]: the view, the input mapping, the zoom clamp, placement and
-//!   frame kinds, the title's readout. Pure, every host.
-//! - [`scenes`]: the scene table (the multi-app scenes and Tiger), the
-//!   file check, the stroke outlines' levels. Every host.
+//!   frame kinds, the guard rectangle, the title's readout. Pure, every
+//!   host.
+//! - [`scenes`]: the scene table (the multi-app scenes, Tiger and Paris),
+//!   the file check, the stroke outlines' levels. Every host.
+//! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
+//!   to R20. Pure: no window, no GPU.
 //! - `frame` (macOS): the scene loader's use (tolerance, anchoring), the
-//!   multi-app scenes, the frame builder, and the renderers with their
-//!   rasters ([`frame::Stage`]), `cpu` and `simd` drawing into a target.
+//!   multi-app scenes, the frame builder with culling and clipping against
+//!   the guard rectangle, and the renderers with their rasters
+//!   ([`frame::Stage`]), `cpu` and `simd` drawing into a target.
 //! - `window` (macOS): the window, its input, the render thread on
 //!   `metal`, `simd` or `cpu` (the last two copied into a buffer of the
 //!   demo's before the present), the title.
@@ -20,6 +24,8 @@
 pub mod scenes;
 pub mod view;
 
+#[cfg(target_os = "macos")]
+pub mod clip;
 #[cfg(target_os = "macos")]
 pub mod frame;
 #[cfg(target_os = "macos")]
@@ -29,12 +35,14 @@ use scenes::KeyedScene;
 
 /// `demo --help`'s text.
 pub const HELP: &str = "\
-usage: spinext-timing demo [--scene glyph|line|paragraph|tiger] [--size WxH]
+usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris] [--size WxH]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
 pixels (default 1280x800; each side 256 to 2048; not resizable) drawn by
-metal, T16. Tiger's file is not in git; it is checked by SHA-256 first. The
-bundle spinext/scripts/make-app.sh makes starts it as a foreground app:
+metal, T16. Tiger's and Paris's files are not in git; each is checked by
+SHA-256 first, and when it is missing or different the demo says so and
+starts on glyph. The bundle spinext/scripts/make-app.sh makes starts it as
+a foreground app:
 
   open -n target/timing-app/SpinextTiming.app --args demo --scene tiger
 
@@ -48,7 +56,7 @@ bundle spinext/scripts/make-app.sh makes starts it as a foreground app:
   , / .                          shear by -0.05 / +0.05 (|s| <= 1)
   space                          spin: 1 deg per displayed frame, on or off
   f                              fractional pans on or off
-  1 2 3 4                        scene: glyph, line, paragraph, tiger
+  1 2 3 4 5                      scene: glyph, line, paragraph, tiger, paris
   c s m                          renderer: cpu, simd, metal
   t                              tile size 16, 8, 4
   escape                         quit
@@ -57,7 +65,9 @@ The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
 
 The title shows the scene, renderer, tile size, the last frame's kind, fills
-prepared, CPU time to wait() returning, GPU time, zoom, rotation, last error.
+prepared (with fills clipped to the guard rectangle and the kept segments
+shortened to the vertex range, when there are any), CPU time to wait()
+returning, GPU time, zoom, rotation, last error.
 ";
 
 /// The window's surface when `--size` is not given, physical pixels.
@@ -131,20 +141,33 @@ pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
     })
 }
 
+/// The scene the demo starts on when the first scene's file is missing
+/// or different: Glyph, a multi-app scene, which needs no file.
+pub fn fallback_scene() -> &'static KeyedScene {
+    scenes::by_key(1).expect("Glyph's key")
+}
+
 /// Runs the demo (macOS): checks the first scene's file, if it has one,
 /// then opens the window on the calling thread, which must be the main
-/// thread, until escape. A missing or different file is an error with
-/// [`scenes::file_message`], before any window opens.
+/// thread, until escape. A missing or different file gives
+/// [`scenes::file_message`] on standard error and in the title, and the
+/// demo starts on [`fallback_scene`] (design/013, "Scenes and files
+/// outside git").
 #[cfg(target_os = "macos")]
 pub fn run(args: &DemoArgs) -> Result<(), String> {
-    let bytes = match args.scene.source {
-        scenes::Source::Bench(b) => Some(scenes::read_checked(
-            b,
-            &scenes::workspace_root().join(b.path),
-        )?),
-        scenes::Source::MultiApp(_) => None,
+    let (scene, bytes, error) = match args.scene.source {
+        scenes::Source::Bench(b) => {
+            match scenes::read_checked(b, &scenes::workspace_root().join(b.path)) {
+                Ok(bytes) => (args.scene, Some(bytes), None),
+                Err(e) => {
+                    eprintln!("spinext-timing demo: {e}");
+                    (fallback_scene(), None, Some(e))
+                }
+            }
+        }
+        scenes::Source::MultiApp(_) => (args.scene, None, None),
     };
-    window::run(args.scene, bytes, args.size)
+    window::run(scene, bytes, error, args.size)
 }
 
 #[cfg(test)]
@@ -164,7 +187,7 @@ mod tests {
         assert_eq!(args(&["--scene", "tiger"]).unwrap().scene.name, "tiger");
         for bad in [
             &["--scene"][..],
-            &["--scene", "paris"],
+            &["--scene", "nosuch"],
             &["--scene", "tiger", "--scene", "tiger"],
             &["--size", "1x1"],
         ] {
@@ -212,5 +235,17 @@ mod tests {
         }
         assert!(args(&["--size", "640x480", "--size", "640x480"]).is_err());
         assert!(args(&["--size"]).is_err());
+    }
+
+    /// dm3: `--scene paris` is accepted; the scene a missing file falls
+    /// back to is a multi-app one, Glyph.
+    #[test]
+    fn paris_and_the_fallback() {
+        assert_eq!(args(&["--scene", "paris"]).unwrap().scene.key, 5);
+        assert_eq!(fallback_scene().name, "glyph");
+        assert!(matches!(
+            fallback_scene().source,
+            scenes::Source::MultiApp(_)
+        ));
     }
 }

@@ -18,6 +18,14 @@
 //! caller, which releases it after the new frame is issued. A multi-app
 //! instance clips to its window rectangle mapped by the view and rounded
 //! ([`window_clip`]); a bench-scene instance to the whole surface.
+//!
+//! The demo's frames ([`build_frame_guarded`], [`Stage`]) add design/013's
+//! guard rectangle G ([`Guard`]), kept in the [`RasterCache`]: a fill
+//! whose transformed control-point box misses G is culled (no raster, no
+//! instance), an oversized fill meeting G is clipped to it on the CPU
+//! ([`super::clip`]) and placed at G's origin O, every other fill is
+//! prepared whole. [`build_frame`] alone does neither: every fill is
+//! prepared as specified, and one R17 refuses is an error.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -33,8 +41,9 @@ use spinext_testkit::corpus::{self, ClipPaths};
 use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
 use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_points};
 
+use super::clip::{self, OVERSIZED_PX, Region};
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
-use super::view::{RendererKind, View, map_clip, place};
+use super::view::{Guard, RendererKind, View, map_clip, place};
 
 /// What a scene's instances clip to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,19 +154,38 @@ pub fn window_clip(view: &View, clip: Rect, size: SurfaceSize) -> Option<Rect> {
     Some(Rect::new(c(r[0], w), c(r[1], h), c(r[2], w), c(r[3], h)))
 }
 
-/// A raster's key: its fill, L and phase, bit for bit.
+/// A raster's key: its fill, L and phase, bit for bit, and for a clipped
+/// fill its offset from G's origin, d − O (which with L and the phase
+/// fixes the clipped polygon, G being the same shape around O always).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     fill: FillId,
     l: [u64; 4],
     phase: [u64; 2],
+    clip: Option<[i64; 2]>,
 }
 
-/// The rasters the frames hold, by key.
+/// A raster the cache holds: its id, and for a clipped fill the kept
+/// segments step 4 shortened.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    id: RasterId,
+    shortened: usize,
+}
+
+/// The rasters the frames hold, by key; the guard rectangle of the last
+/// guarded frame; each fill's transformed control-point box for the last
+/// L it was computed under.
 #[derive(Debug, Default)]
 pub struct RasterCache {
-    rasters: HashMap<Key, RasterId>,
+    rasters: HashMap<Key, Held>,
+    guard: Option<Guard>,
+    boxes: HashMap<FillId, LBox>,
 }
+
+/// A fill's transformed control-point box (`None` for no points) and the
+/// L it was computed under, bit for bit.
+type LBox = ([u64; 4], Option<[f64; 4]>);
 
 impl RasterCache {
     /// An empty cache.
@@ -176,9 +204,17 @@ impl RasterCache {
     }
 
     /// Empties it, returning every raster, for the caller to release
-    /// (when the scene's fills are replaced).
+    /// (when the scene's fills are replaced); the guard rectangle and the
+    /// boxes go too.
     pub fn take_all(&mut self) -> Vec<RasterId> {
-        self.rasters.drain().map(|(_, id)| id).collect()
+        self.guard = None;
+        self.boxes.clear();
+        self.rasters.drain().map(|(_, h)| h.id).collect()
+    }
+
+    /// The guard rectangle of the last guarded frame, if any.
+    pub fn guard(&self) -> Option<&Guard> {
+        self.guard.as_ref()
     }
 }
 
@@ -192,6 +228,17 @@ pub struct Built {
     /// Rasters the frame no longer uses: release them after the frame is
     /// issued.
     pub stale: Vec<RasterId>,
+    /// Instances culled: their fill's box misses G (guarded frames).
+    pub culled: usize,
+    /// Distinct clipped rasters the frame draws (guarded frames).
+    pub clipped: usize,
+    /// Kept segments of those rasters shortened by step 4 (design/013,
+    /// Q8).
+    pub shortened: usize,
+    /// Whether G was made for this frame (the first guarded frame, a
+    /// transform change, or a pan that brought the view within a pixel of
+    /// G's edge).
+    pub reguarded: bool,
 }
 
 /// A placement's offset as R12's i32, or an error naming `what`.
@@ -213,6 +260,8 @@ fn offset_i32(d: [i64; 2], what: &str) -> Result<(i32, i32), String> {
 /// frame's rasters only, and [`Built::stale`] the others; on an error
 /// (an offset out of range, a fill R17 refuses, a multi-app scene under a
 /// rotation or shear, a batch the renderer refuses) the cache and the renderer are as they were.
+///
+/// No culling and no clipping: [`build_frame_guarded`] adds them.
 pub fn build_frame<R: Renderer + ?Sized>(
     scene: &DemoScene,
     view: &View,
@@ -221,16 +270,70 @@ pub fn build_frame<R: Renderer + ?Sized>(
     renderer: &mut R,
     cache: &mut RasterCache,
 ) -> Result<Built, String> {
+    build(scene, view, size, background, renderer, cache, false)
+}
+
+/// [`build_frame`] with design/013's guard rectangle G, the demo's frame:
+/// G is the cache's when it still serves the view ([`Guard::holds`]),
+/// else made again around it ([`Guard::around`]); an instance whose
+/// fill's transformed control-point box misses G is culled (no raster, no
+/// instance); an oversized fill ([`clip::OVERSIZED_PX`]) meeting G, or
+/// used as a group clip, is clipped to G ([`clip::clip_fill`]) and placed
+/// at G's origin O; every other fill is prepared as [`build_frame`]
+/// prepares it. Group clips are never culled. On an error the cache
+/// (G included) and the renderer are as they were.
+pub fn build_frame_guarded<R: Renderer + ?Sized>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+) -> Result<Built, String> {
+    build(scene, view, size, background, renderer, cache, true)
+}
+
+/// A fill placed for the frame: its key's index in the frame's list and
+/// its offset; `None` when culled.
+type Placed = Option<(usize, (i32, i32))>;
+
+#[allow(clippy::too_many_arguments)]
+fn build<R: Renderer + ?Sized>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+    guarded: bool,
+) -> Result<Built, String> {
     let m = view.matrix();
     let l = [m[0][0], m[0][1], m[1][0], m[1][1]].map(f64::to_bits);
+    let dims = (size.width, size.height);
+    let (guard, reguarded) = match cache.guard {
+        Some(g) if guarded && g.holds(view, dims) => (Some(g), false),
+        _ if guarded => (Some(Guard::around(view, dims)), true),
+        _ => (None, false),
+    };
+    // G and O under this view, device px.
+    let region = match guard {
+        Some(g) => Some((
+            g.rect(view).ok_or("the guard rectangle does not apply")?,
+            g.origin(view).ok_or("the guard rectangle does not apply")?,
+        )),
+        None => None,
+    };
     let mut wanted: Vec<Key> = Vec::new();
     let mut index: HashMap<Key, usize> = HashMap::new();
     let mut fresh: Vec<PreparedFill> = Vec::new();
     let mut fresh_keys: Vec<Key> = Vec::new();
-    // Places `fill` at its anchor plus (dx, dy); its key's index in
-    // `wanted` and its offset.
+    let mut fresh_shortened: Vec<usize> = Vec::new();
+    let mut boxes: HashMap<FillId, LBox> = HashMap::new();
+    let mut culled = 0;
+    // Places `fill` at its anchor plus (dx, dy): culled (guarded, `cull`
+    // set, its box missing G), clipped (guarded, oversized) or whole.
     let mut placed =
-        |fill: FillId, dx: i32, dy: i32, what: &str| -> Result<(usize, (i32, i32)), String> {
+        |fill: FillId, dx: i32, dy: i32, cull: bool, what: &str| -> Result<Placed, String> {
             let a = scene
                 .anchors
                 .get(&fill)
@@ -247,27 +350,86 @@ pub fn build_frame<R: Renderer + ?Sized>(
             }
             let p = place(view, [a[0] + f64::from(dx), a[1] + f64::from(dy)])
                 .ok_or_else(|| format!("{what}: no placement for {fill}"))?;
+            // Guarded: the fill's box under L (cached per L), culling and the
+            // oversized test.
+            let mut clip_at: Option<[i64; 4]> = None;
+            let mut origin = [0i64; 2];
+            if let Some((g, o)) = region {
+                let b = match cache.boxes.get(&fill).or_else(|| boxes.get(&fill)) {
+                    Some((bits, b)) if *bits == l => *b,
+                    _ => {
+                        let b = clip::transformed_box(&f.path, m);
+                        boxes.insert(fill, (l, b));
+                        b
+                    }
+                };
+                let Some(b) = b else {
+                    // No points: nothing to draw.
+                    return Ok(None);
+                };
+                if b.iter().any(|v| v.is_nan()) {
+                    return Err(format!("{what}: {fill} has a point that is not finite"));
+                }
+                let c = [
+                    p.offset[0] as f64 + p.phase[0],
+                    p.offset[1] as f64 + p.phase[1],
+                ];
+                let misses = c[0] + b[2] < g[0] as f64
+                    || c[0] + b[0] > g[2] as f64
+                    || c[1] + b[3] < g[1] as f64
+                    || c[1] + b[1] > g[3] as f64;
+                if cull && misses {
+                    return Ok(None);
+                }
+                if b.iter().any(|v| v.abs() > OVERSIZED_PX) {
+                    clip_at = Some(g);
+                    origin = o;
+                }
+            }
             let key = Key {
                 fill,
                 l,
                 phase: p.phase.map(f64::to_bits),
+                clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
             };
             let k = match index.get(&key) {
                 Some(&k) => k,
                 None => {
                     if !cache.rasters.contains_key(&key) {
                         let s = view.inverse_linear(p.phase);
-                        let path = map_points(&f.path, |q| {
-                            spinext_core::Point::new(q.x + s[0], q.y + s[1])
-                        });
-                        let fill = Fill {
-                            path,
-                            rule: f.rule,
-                            transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
-                        };
-                        fresh.push(
-                            spinext_core::prepare(&fill).map_err(|e| format!("{what}: {e:?}"))?,
-                        );
+                        match clip_at {
+                            Some(g) => {
+                                let c = clip::clip_fill(
+                                    &f.path,
+                                    f.rule,
+                                    m,
+                                    s,
+                                    &Region {
+                                        guard: g,
+                                        origin,
+                                        offset: p.offset,
+                                    },
+                                )
+                                .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
+                                fresh.push(c.fill);
+                                fresh_shortened.push(c.shortened);
+                            }
+                            None => {
+                                let path = map_points(&f.path, |q| {
+                                    spinext_core::Point::new(q.x + s[0], q.y + s[1])
+                                });
+                                let fill = Fill {
+                                    path,
+                                    rule: f.rule,
+                                    transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
+                                };
+                                fresh.push(
+                                    spinext_core::prepare(&fill)
+                                        .map_err(|e| format!("{what}: {e:?}"))?,
+                                );
+                                fresh_shortened.push(0);
+                            }
+                        }
                         fresh_keys.push(key);
                     }
                     index.insert(key, wanted.len());
@@ -275,17 +437,23 @@ pub fn build_frame<R: Renderer + ?Sized>(
                     wanted.len() - 1
                 }
             };
-            Ok((k, offset_i32(p.offset, what)?))
+            let offset = if clip_at.is_some() { origin } else { p.offset };
+            Ok(Some((k, offset_i32(offset, what)?)))
         };
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     for (n, inst) in scene.desc.frame.instances.iter().enumerate() {
-        let (k, (dx, dy)) = placed(inst.fill, inst.dx, inst.dy, &format!("instance {n}"))?;
+        let what = format!("instance {n}");
+        let Some((k, (dx, dy))) = placed(inst.fill, inst.dx, inst.dy, true, &what)? else {
+            culled += 1;
+            continue;
+        };
         let clip = match scene.clips {
             Clips::Surface => surface,
             Clips::Windows => window_clip(view, inst.clip, size).ok_or_else(|| {
                 format!(
-                    "instance {n}: a multi-app scene takes pans and zoom only, not rotation                      or shear"
+                    "instance {n}: a multi-app scene takes pans and zoom only, not rotation or \
+                     shear"
                 )
             })?,
         };
@@ -296,7 +464,11 @@ pub fn build_frame<R: Renderer + ?Sized>(
         let clip = match g.clip {
             Some(c) => {
                 let fill = FillId(c.raster.0);
-                Some(placed(fill, c.dx, c.dy, &format!("group {}", n + 1))?)
+                let what = format!("group {}", n + 1);
+                match placed(fill, c.dx, c.dy, false, &what)? {
+                    Some(p) => Some(p),
+                    None => return Err(format!("{what}: its clip {fill} has no points")),
+                }
             }
             None => None,
         };
@@ -306,19 +478,33 @@ pub fn build_frame<R: Renderer + ?Sized>(
     let ids = renderer
         .rasterize_all(&fresh)
         .map_err(|e| format!("rasterize: {e:?}"))?;
-    let mut new_ids: HashMap<Key, RasterId> = fresh_keys.into_iter().zip(ids).collect();
-    let mut kept: HashMap<Key, RasterId> = HashMap::with_capacity(wanted.len());
+    let mut new_held: HashMap<Key, Held> = fresh_keys
+        .into_iter()
+        .zip(ids.into_iter().zip(fresh_shortened))
+        .map(|(k, (id, shortened))| (k, Held { id, shortened }))
+        .collect();
+    let mut kept: HashMap<Key, Held> = HashMap::with_capacity(wanted.len());
+    let (mut clipped, mut shortened) = (0, 0);
     for key in &wanted {
-        let id = match cache.rasters.remove(key) {
-            Some(id) => id,
-            None => new_ids.remove(key).expect("a raster for every fresh key"),
+        let held = match cache.rasters.remove(key) {
+            Some(h) => h,
+            None => new_held.remove(key).expect("a raster for every fresh key"),
         };
-        kept.insert(*key, id);
+        if key.clip.is_some() {
+            clipped += 1;
+            shortened += held.shortened;
+        }
+        kept.insert(*key, held);
     }
     let stale = std::mem::replace(&mut cache.rasters, kept)
         .into_values()
+        .map(|h| h.id)
         .collect();
-    let raster = |k: usize| cache.rasters[&wanted[k]];
+    if guarded {
+        cache.guard = guard;
+        cache.boxes.extend(boxes);
+    }
+    let raster = |k: usize| cache.rasters[&wanted[k]].id;
     let frame = Frame {
         size,
         background,
@@ -352,6 +538,10 @@ pub fn build_frame<R: Renderer + ?Sized>(
         frame,
         prepared,
         stale,
+        culled,
+        clipped,
+        shortened,
+        reguarded,
     })
 }
 
@@ -464,7 +654,8 @@ impl Stage {
         first
     }
 
-    /// [`build_frame`] on this stage's renderer and rasters.
+    /// [`build_frame_guarded`] on this stage's renderer and rasters: the
+    /// demo's frame, with culling and clipping against G.
     pub fn build(
         &mut self,
         scene: &DemoScene,
@@ -472,7 +663,7 @@ impl Stage {
         size: SurfaceSize,
         background: Color,
     ) -> Result<Built, String> {
-        build_frame(
+        build_frame_guarded(
             scene,
             view,
             size,
@@ -518,6 +709,9 @@ mod tests {
     //! path without its shift by L⁻¹·f (`q.x + 0.0 * s[0]`, likewise y):
     //! caught by `anchored_rectangle_draws_as_unanchored`. `Stage::switch`
     //! keeping the old cache: caught by `a_switch_drops_the_rasters`.
+    //! dm3: culling off: caught by `culling_on_synthetic_boxes`; a clipped
+    //! raster placed at d instead of O: caught by
+    //! `clipped_fills_draw_as_unclipped`.
 
     use super::*;
 
@@ -1001,6 +1195,116 @@ mod tests {
                     scene.name
                 );
             }
+        }
+    }
+
+    /// Rectangles written for the culling test, on a 64 × 48 surface
+    /// under the identity: inside; wholly left of G (x −32 to 96, y −24
+    /// to 72); touching G's left edge; straddling it; far away; below.
+    const BOXES: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48">
+  <rect x="10" y="10" width="10" height="10" fill="#c03020"/>
+  <rect x="-50" y="0" width="10" height="10" fill="#c03020"/>
+  <rect x="-42" y="0" width="10" height="10" fill="#c03020"/>
+  <rect x="-40" y="5" width="10" height="10" fill="#c03020"/>
+  <rect x="500" y="500" width="10" height="10" fill="#c03020"/>
+  <rect x="20" y="73" width="10" height="10" fill="#c03020"/>
+</svg>"##;
+
+    /// Culling on synthetic boxes: a fill whose box misses G has no
+    /// instance and no raster; one touching or crossing G is kept. G
+    /// moves with whole-pixel pans (the same fills culled, nothing
+    /// prepared) until the view comes within a pixel of its edge, when it
+    /// is made again around the view and the fills culled change.
+    #[test]
+    fn culling_on_synthetic_boxes() {
+        let scene = load_scene("boxes", BOXES, Home::SceneSize, 0).unwrap();
+        let size = SurfaceSize::new(64, 48);
+        let mut r = CpuRenderer::new();
+        let mut cache = RasterCache::new();
+        let view = View::new(1.0, 0.0, [0.0, 0.0]).unwrap();
+        let built =
+            build_frame_guarded(&scene, &view, size, Color::WHITE, &mut r, &mut cache).unwrap();
+        assert_eq!((built.culled, built.prepared, built.clipped), (3, 3, 0));
+        assert!(built.reguarded);
+        assert_eq!(built.frame.instances.len(), 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.guard().unwrap().rect(&view), Some([-32, -24, 96, 72]));
+        // A pan of 30 px right: G moves with it (x −2 to 126), the view's
+        // left edge is 2 px inside; the same fills are culled.
+        let mut panned = view;
+        assert!(panned.pan_whole([30, 0]));
+        let b =
+            build_frame_guarded(&scene, &panned, size, Color::WHITE, &mut r, &mut cache).unwrap();
+        assert_eq!(
+            (b.culled, b.prepared, b.stale.len(), b.reguarded),
+            (3, 0, 0, false)
+        );
+        // One more pixel: within one pixel of G's edge, so G is made
+        // again around the view (x −32 to 96 on the surface, −63 to 65 in
+        // the scene): the box at x −50 to −40 is kept now, the one at
+        // y 73 to 83 still culled.
+        assert!(panned.pan_whole([1, 0]));
+        let c =
+            build_frame_guarded(&scene, &panned, size, Color::WHITE, &mut r, &mut cache).unwrap();
+        assert!(c.reguarded);
+        assert_eq!((c.culled, c.prepared), (2, 1));
+        // The unguarded builder culls nothing.
+        let all = build_frame(
+            &scene,
+            &view,
+            size,
+            Color::WHITE,
+            &mut r,
+            &mut RasterCache::new(),
+        )
+        .unwrap();
+        assert_eq!((all.culled, all.frame.instances.len()), (0, 6));
+    }
+
+    /// The snippet zoomed until its largest fills are oversized (between
+    /// 2^14 and 2^15 px from their anchors, so R17 still accepts them):
+    /// the guarded frame clips them and draws exactly what the unguarded
+    /// one draws; a whole-pixel pan within G is then a move (nothing
+    /// prepared); a zoom far past R17 draws without an error.
+    #[test]
+    fn clipped_fills_draw_as_unclipped() {
+        let scene = snippet();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut view = home;
+        assert!(view.zoom_about(240.0, [160.0, 162.0]));
+        let mut r = CpuRenderer::new();
+        let (mut guarded, mut plain) = (RasterCache::new(), RasterCache::new());
+        let draw = |r: &mut CpuRenderer, built: &Built| {
+            let mut t = Target::new(SIZE);
+            r.render(&built.frame, TileSize::T16, &mut t).unwrap();
+            for id in &built.stale {
+                r.release(*id).unwrap();
+            }
+            t.into_bytes()
+        };
+        let a =
+            build_frame_guarded(&scene, &view, SIZE, Color::WHITE, &mut r, &mut guarded).unwrap();
+        let want_built =
+            build_frame(&scene, &view, SIZE, Color::WHITE, &mut r, &mut plain).unwrap();
+        assert!(a.clipped > 0, "{} clipped", a.clipped);
+        assert_eq!(a.shortened, 0);
+        let (got, want) = (draw(&mut r, &a), draw(&mut r, &want_built));
+        assert!(want.chunks(4).any(|p| p != [255; 4]));
+        assert!(got == want, "the clipped frame differs from the unclipped");
+        let mut panned = view;
+        assert!(panned.pan_whole([9, -7]));
+        let b =
+            build_frame_guarded(&scene, &panned, SIZE, Color::WHITE, &mut r, &mut guarded).unwrap();
+        assert_eq!((b.prepared, b.stale.len(), b.reguarded), (0, 0, false));
+        assert_eq!(b.clipped, a.clipped);
+        let want_b = build_frame(&scene, &panned, SIZE, Color::WHITE, &mut r, &mut plain).unwrap();
+        assert!(draw(&mut r, &b) == draw(&mut r, &want_b));
+        for factor in [1e3, 1e6, 1e9] {
+            let mut deep = home;
+            assert!(deep.zoom_about(factor, [101.3, 77.9]));
+            let d = build_frame_guarded(&scene, &deep, SIZE, Color::WHITE, &mut r, &mut guarded)
+                .unwrap_or_else(|e| panic!("zoom {factor}: {e}"));
+            draw(&mut r, &d);
         }
     }
 }

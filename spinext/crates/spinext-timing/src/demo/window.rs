@@ -12,18 +12,23 @@
 //! the display link ([`crate::window::link`]) and the present
 //! ([`crate::window::present`]). It applies the events at each display
 //! update (and one step of spin) and renders only if something changed:
-//! the frame ([`super::frame::build_frame`]); on `metal`,
+//! the frame ([`super::frame::build_frame_guarded`]: culling and
+//! clipping against the guard rectangle); on `metal`,
 //! `render_in_place`, `wait()` and the present of the renderer's target
 //! buffer (seam H2); on `cpu` and `simd`, a render into a `Target` copied
 //! into a shared buffer of the demo's, then the same present; then the
-//! rasters the frame replaced are released. Keys `1` to `4`, `c`, `s`,
+//! rasters the frame replaced are released. Keys `1` to `5`, `c`, `s`,
 //! `m` and `t` switch scene, renderer and tile size; a scene or renderer
-//! switch is a full redraw. With nothing to render it pauses the display
-//! link and waits for the next event. The window title carries the
-//! readout, at most four times a second.
+//! switch is a full redraw. A bench scene's file is read, checked and
+//! parsed on the render thread the first time it is shown, the title
+//! saying so; a missing or different file leaves the scene as it was,
+//! with the message in the title. With nothing to render it pauses the
+//! display link and waits for the next event. The window title carries
+//! the readout, at most four times a second.
 //!
 //! The demo reads no other process's state and writes no file (D-41).
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -115,6 +120,9 @@ struct Job {
     scene: &'static KeyedScene,
     /// The first scene's checked file, if it has one.
     text: Option<String>,
+    /// An error to show from the start (the file of the scene asked for
+    /// was missing or different).
+    error: Option<String>,
     size: (u32, u32),
 }
 
@@ -361,8 +369,8 @@ struct Render {
     size: (u32, u32),
     tile: TileSize,
     shown_scene: Shown,
-    /// Tiger's checked text, once read.
-    tiger: Option<String>,
+    /// Each bench scene's checked text, by name, once read.
+    texts: HashMap<&'static str, String>,
     controller: Controller,
     /// The view of the last frame drawn; `None` when the next is a full
     /// redraw.
@@ -372,6 +380,9 @@ struct Render {
     retile: bool,
     readout: Readout,
     titles: Titles,
+    /// The missing or different file of the scene asked for at start: in
+    /// the title until another scene is shown.
+    notice: Option<String>,
 }
 
 /// The scene of `keyed` on a surface of `size`, with its home view: a
@@ -394,8 +405,8 @@ fn load_keyed(
             let first = load_scene(b.name, text, b.home, 0)?;
             let home = View::home(first.home, size).ok_or("the scene's home rectangle is empty")?;
             let scene = match stroke_level(home.scale) {
-                0 => first,
-                level => load_scene(b.name, text, b.home, level)?,
+                level if level != 0 && b.strokes => load_scene(b.name, text, b.home, level)?,
+                _ => first,
             };
             Ok((scene, home))
         }
@@ -485,28 +496,50 @@ impl Render {
     }
 
     /// Shows `keyed` from its home view, its rasters made again; the old
-    /// scene's are released. Fractional pans stay as they were. On
-    /// failure (Tiger's file missing or different) the old scene stays.
+    /// scene's are released. Fractional pans stay as they were. A bench
+    /// scene is read, checked and parsed here the first time, the title
+    /// saying `(loading)` meanwhile. On failure (its file missing or
+    /// different, or refused by the loader) the old scene stays, with the
+    /// message in the title.
     fn switch_scene(&mut self, keyed: &'static KeyedScene) {
-        if let Source::Bench(b) = keyed.source
-            && self.tiger.is_none()
-        {
-            let path = scenes::workspace_root().join(b.path);
-            match scenes::read_checked(b, &path)
-                .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
-            {
-                Ok(t) => self.tiger = Some(t),
-                Err(e) => return self.error(e),
-            }
+        let loading = matches!(keyed.source, Source::Bench(_));
+        if loading {
+            let shown =
+                std::mem::replace(&mut self.readout.scene, format!("{} (loading)", keyed.name));
+            self.title();
+            self.titles.flush(true);
+            self.readout.scene = shown;
         }
-        let (scene, home) = match load_keyed(keyed, self.tiger.as_deref(), self.size) {
+        let text = match keyed.source {
+            Source::Bench(b) => match self.texts.get(b.name) {
+                Some(t) => Some(t.as_str()),
+                None => {
+                    let path = scenes::workspace_root().join(b.path);
+                    match scenes::read_checked(b, &path)
+                        .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
+                    {
+                        Ok(t) => Some(self.texts.entry(b.name).or_insert(t).as_str()),
+                        Err(e) => {
+                            self.error(e);
+                            return self.title();
+                        }
+                    }
+                }
+            },
+            Source::MultiApp(_) => None,
+        };
+        let (scene, home) = match load_keyed(keyed, text, self.size) {
             Ok(s) => s,
-            Err(e) => return self.error(e),
+            Err(e) => {
+                self.error(e);
+                return self.title();
+            }
         };
         if let Err(e) = self.stage.clear() {
             self.error(e);
         }
         self.shown_scene = Shown { keyed, scene };
+        self.notice = None;
         let fractional = self.controller.fractional();
         self.controller = Controller::with_freedom(home, self.size, freedom_of(keyed));
         self.controller.set_fractional(fractional);
@@ -520,11 +553,14 @@ impl Render {
         let Source::Bench(b) = self.shown_scene.keyed.source else {
             return;
         };
+        if !b.strokes {
+            return;
+        }
         let level = stroke_level(self.controller.view.scale);
         if level == self.shown_scene.scene.level {
             return;
         }
-        let Some(text) = self.tiger.as_deref() else {
+        let Some(text) = self.texts.get(b.name).map(String::as_str) else {
             return;
         };
         match load_scene(b.name, text, b.home, level) {
@@ -559,7 +595,7 @@ impl Render {
         self.shown = Some(view);
         let scene = &self.shown_scene.scene;
         let background = scene.background;
-        let (presented, gpu_ms, prepared) = if self.stage.kind() == RendererKind::Metal {
+        let (presented, gpu_ms, built) = if self.stage.kind() == RendererKind::Metal {
             let built = match self.stage.build(scene, &view, size, background) {
                 Ok(b) => b,
                 Err(e) => return self.error(e),
@@ -590,7 +626,7 @@ impl Render {
             self.readout.cpu_ms = cpu_ms;
             let gpu =
                 (!times.is_empty()).then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
-            (present.and(released), gpu, built.prepared)
+            (present.and(released), gpu, built)
         } else {
             let built =
                 match self
@@ -605,12 +641,14 @@ impl Render {
                 self.presenter
                     .present(&update.drawable, &self.shared.buffer, false)
             });
-            (present.map(|_| ()), None, built.prepared)
+            (present.map(|_| ()), None, built)
         };
         self.readout.kind = Some(kind);
-        self.readout.prepared = prepared;
+        self.readout.prepared = built.prepared;
+        self.readout.clipped = built.clipped;
+        self.readout.shortened = built.shortened;
         self.readout.gpu_ms = gpu_ms;
-        self.readout.error = presented.err();
+        self.readout.error = presented.err().or_else(|| self.notice.clone());
     }
 }
 
@@ -650,7 +688,10 @@ fn render_main(
             keyed: job.scene,
             scene,
         },
-        tiger: job.text,
+        texts: match (job.scene.source, job.text) {
+            (Source::Bench(b), Some(t)) => HashMap::from([(b.name, t)]),
+            _ => HashMap::new(),
+        },
         controller: Controller::with_freedom(home, size, freedom_of(job.scene)),
         shown: None,
         retile: false,
@@ -658,8 +699,10 @@ fn render_main(
             scene: job.scene.name.to_string(),
             renderer: RendererKind::Metal.name().to_string(),
             tile: TILE.pixels(),
+            error: job.error.clone(),
             ..Readout::default()
         },
+        notice: job.error,
         titles: Titles {
             proxy,
             last: None,
@@ -709,11 +752,13 @@ fn render_main(
 }
 
 /// Runs the demo from `scene` (with its file's checked `bytes`, if it has
-/// a file) in a window of `size` physical pixels on the calling thread,
-/// which must be the main thread, until escape or the window's close.
+/// a file, and `error` in the title from the start, if any) in a window
+/// of `size` physical pixels on the calling thread, which must be the
+/// main thread, until escape or the window's close.
 pub fn run(
     scene: &'static KeyedScene,
     bytes: Option<Vec<u8>>,
+    error: Option<String>,
     size: (u32, u32),
 ) -> Result<(), String> {
     let text = bytes
@@ -724,7 +769,12 @@ pub fn run(
         .map_err(|e| format!("the event loop: {e}"))?;
     let mut app = App {
         proxy: event_loop.create_proxy(),
-        job: Some(Job { scene, text, size }),
+        job: Some(Job {
+            scene,
+            text,
+            error,
+            size,
+        }),
         window: None,
         input: None,
         render: None,

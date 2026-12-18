@@ -16,7 +16,8 @@
 //! [`MIN_SCALE`] to [`MAX_SCALE`]; on a multi-app scene
 //! ([`Freedom::PanZoom`]) it refuses rotation, shear and spin.
 //! [`frame_kind`] names what a change of view costs (design/012's frame
-//! kinds), [`map_clip`] maps a multi-app window rectangle, [`Command`]
+//! kinds), [`map_clip`] maps a multi-app window rectangle, [`Guard`] is
+//! the guard rectangle G that culling and clipping use, [`Command`]
 //! names the keys that switch scene, renderer and tile size, and
 //! [`Readout`] is the window title's text.
 
@@ -377,6 +378,106 @@ pub fn map_clip(view: &View, r: [i64; 4]) -> Option<[i64; 4]> {
         edge(r[2], 0)?,
         edge(r[3], 1)?,
     ])
+}
+
+/// The guard rectangle G (design/013, "Terms", "With anchoring and
+/// culling"): the surface grown by half its width and height on each
+/// side (rounded up), with whole-pixel edges, made for one view and
+/// fixed in device space then. A whole-pixel pan moves it with the scene,
+/// as it moves every instance, so that its clipped fills stay valid;
+/// any other change of view (L or t's fraction) makes it again. It is
+/// made again too when the view's edge comes within one pixel of its
+/// own ([`Guard::holds`]). Its origin O is its centre in whole pixels:
+/// the offset of every clipped fill's raster.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Guard {
+    /// G at the view it was made for, device px: x0, y0, x1, y1.
+    rect: [i64; 4],
+    /// O at that view, device px.
+    origin: [i64; 2],
+    /// That view's whole pixels of t.
+    whole: [i64; 2],
+    /// That view's z, θ, s and t's fraction, bit for bit.
+    shape: [u64; 5],
+}
+
+/// z, θ, s and t's fraction of `v`, bit for bit: what a whole-pixel pan
+/// keeps.
+fn shape_bits(v: &View) -> [u64; 5] {
+    [
+        v.scale.to_bits(),
+        v.angle.to_bits(),
+        v.shear.to_bits(),
+        v.frac[0].to_bits(),
+        v.frac[1].to_bits(),
+    ]
+}
+
+impl Guard {
+    /// G around a surface of `size` pixels under `view`: x from
+    /// −⌈w/2⌉ to w + ⌈w/2⌉, y likewise; O its centre rounded down to
+    /// whole pixels (exact when w and h are even).
+    pub fn around(view: &View, size: (u32, u32)) -> Guard {
+        let (w, h) = (i64::from(size.0), i64::from(size.1));
+        let (gx, gy) = ((w + 1) / 2, (h + 1) / 2);
+        let rect = [-gx, -gy, w + gx, h + gy];
+        Guard {
+            rect,
+            origin: [
+                (rect[0] + rect[2]).div_euclid(2),
+                (rect[1] + rect[3]).div_euclid(2),
+            ],
+            whole: view.whole,
+            shape: shape_bits(view),
+        }
+    }
+
+    /// How far `view` has panned in whole pixels since G was made; `None`
+    /// when its L or t's fraction differs (G no longer applies) or the
+    /// pan does not fit.
+    fn moved(&self, view: &View) -> Option<[i64; 2]> {
+        if shape_bits(view) != self.shape {
+            return None;
+        }
+        Some([
+            view.whole[0].checked_sub(self.whole[0])?,
+            view.whole[1].checked_sub(self.whole[1])?,
+        ])
+    }
+
+    /// G under `view`, device px (x0, y0, x1, y1): where it was made,
+    /// moved by the whole-pixel pan since; `None` when it no longer
+    /// applies (`view`'s L or t's fraction differs from its own).
+    pub fn rect(&self, view: &View) -> Option<[i64; 4]> {
+        let m = self.moved(view)?;
+        Some([
+            self.rect[0].checked_add(m[0])?,
+            self.rect[1].checked_add(m[1])?,
+            self.rect[2].checked_add(m[0])?,
+            self.rect[3].checked_add(m[1])?,
+        ])
+    }
+
+    /// O under `view`, device px, as [`Guard::rect`].
+    pub fn origin(&self, view: &View) -> Option<[i64; 2]> {
+        let m = self.moved(view)?;
+        Some([
+            self.origin[0].checked_add(m[0])?,
+            self.origin[1].checked_add(m[1])?,
+        ])
+    }
+
+    /// Whether G still serves `view` on a surface of `size`: it applies
+    /// ([`Guard::rect`]) and every edge of the surface is more than one
+    /// pixel inside G's. When the view's edge comes within one pixel of
+    /// G's (or crosses it), `false`: G is made again around the view.
+    pub fn holds(&self, view: &View, size: (u32, u32)) -> bool {
+        let Some(g) = self.rect(view) else {
+            return false;
+        };
+        let (w, h) = (i64::from(size.0), i64::from(size.1));
+        -g[0] > 1 && -g[1] > 1 && g[2] - w > 1 && g[3] - h > 1
+    }
 }
 
 /// What a frame changes (design/012's frame kinds, as design/013's table
@@ -802,6 +903,13 @@ pub struct Readout {
     pub rotation_deg: f64,
     /// The last error, if any.
     pub error: Option<String>,
+    /// Oversized fills drawn clipped in the last frame (design/013,
+    /// "Clipping oversized fills").
+    pub clipped: usize,
+    /// Kept segments of those fills shortened to R7's vertex range, each
+    /// end rounded (design/013's step 4, Q8): the pixels they cross may
+    /// differ from the unclipped fill's by a coverage level or so.
+    pub shortened: usize,
 }
 
 impl Readout {
@@ -813,15 +921,21 @@ impl Readout {
 
     /// The title: `spinext-timing demo: SCENE | RENDERER T16 | KIND, N
     /// prepared | cpu X ms, gpu Y ms | zoom Zx, rotation R deg`, then `|
-    /// error: E` when there is one.
+    /// error: E` when there is one. When the last frame drew clipped
+    /// fills, `N prepared` is followed by `, C clipped (S shortened)`.
     pub fn title(&self) -> String {
         let kind = self.kind.map_or("no frame".to_string(), |k| k.to_string());
         let gpu = self
             .gpu_ms
             .map_or("-".to_string(), |g| format!("{g:.2} ms"));
+        let clipped = if self.clipped > 0 || self.shortened > 0 {
+            format!(", {} clipped ({} shortened)", self.clipped, self.shortened)
+        } else {
+            String::new()
+        };
         let mut t = format!(
-            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared | cpu {:.2} ms, gpu {gpu} | \
-             zoom {}x, rotation {:.1} deg",
+            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared{clipped} | cpu {:.2} ms, gpu \
+             {gpu} | zoom {}x, rotation {:.1} deg",
             self.scene,
             self.renderer,
             self.tile,
@@ -864,6 +978,9 @@ mod tests {
     //!   `shear_keeps_the_centre_and_forms_l`.
     //! - the rotation gesture applied on [`Freedom::PanZoom`]: caught by
     //!   `pan_zoom_refuses_rotation_shear_and_spin`.
+    //! - `Guard::holds` keeping G until the view's edge reaches it (`> 0`
+    //!   for `> 1`): caught by
+    //!   `the_guard_moves_with_pans_and_is_made_again_at_its_edge`.
 
     use super::*;
 
@@ -1381,6 +1498,75 @@ mod tests {
         assert_eq!(
             [RendererKind::Cpu, RendererKind::Simd, RendererKind::Metal].map(RendererKind::name),
             ["cpu", "simd", "metal"]
+        );
+    }
+
+    /// G is the surface grown by half its size on each side, moves with
+    /// whole-pixel pans, holds while every edge of the view is more than
+    /// one pixel inside it and not after, and no longer applies once L or
+    /// t's fraction changes.
+    #[test]
+    fn the_guard_moves_with_pans_and_is_made_again_at_its_edge() {
+        let v = home();
+        let g = Guard::around(&v, SIZE);
+        assert_eq!(g.rect(&v), Some([-640, -400, 1920, 1200]));
+        assert_eq!(g.origin(&v), Some([640, 400]));
+        assert!(g.holds(&v, SIZE));
+        let odd = Guard::around(&v, (257, 301));
+        assert_eq!(odd.rect(&v), Some([-129, -151, 386, 452]));
+        for (pan, holds) in [
+            ([638, 0], true),
+            ([639, 0], false),
+            ([-638, 0], true),
+            ([-639, 0], false),
+            ([0, 398], true),
+            ([0, 399], false),
+            ([0, -398], true),
+            ([0, -399], false),
+            ([-638, 398], true),
+        ] {
+            let mut p = v;
+            assert!(p.pan_whole(pan));
+            assert_eq!(g.holds(&p, SIZE), holds, "{pan:?}");
+            let r = g.rect(&p).unwrap();
+            assert_eq!(
+                r,
+                [-640 + pan[0], -400 + pan[1], 1920 + pan[0], 1200 + pan[1]]
+            );
+            assert_eq!(g.origin(&p), Some([640 + pan[0], 400 + pan[1]]));
+        }
+        let mut z = v;
+        z.zoom_about(1.25, [3.0, 4.0]);
+        let mut f = v;
+        f.pan_by([0.25, 0.0]);
+        let mut r = v;
+        r.rotate_about(0.1, [640.0, 400.0]);
+        for changed in [z, f, r] {
+            assert_eq!(g.rect(&changed), None);
+            assert!(!g.holds(&changed, SIZE));
+        }
+    }
+
+    /// The title's counter: clipped fills and shortened segments follow
+    /// the prepared count when there are any, and are absent otherwise.
+    #[test]
+    fn the_title_counts_clipped_fills() {
+        let mut r = Readout {
+            scene: "paris".into(),
+            renderer: "cpu".into(),
+            tile: 8,
+            kind: Some(FrameKind::TransformChange),
+            prepared: 412,
+            ..Readout::default()
+        };
+        assert!(!r.title().contains("clipped"));
+        r.clipped = 7;
+        r.shortened = 2;
+        assert!(
+            r.title()
+                .contains("| transform change, 412 prepared, 7 clipped (2 shortened) | cpu"),
+            "{}",
+            r.title()
         );
     }
 }
