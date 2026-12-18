@@ -27,7 +27,10 @@
 //! prepared whole. [`build_frame`] alone does neither: every fill is
 //! prepared as specified, and one R17 refuses is an error.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use spinext_core::{
     Color, Fill, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
@@ -43,7 +46,7 @@ use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_p
 
 use super::clip::{self, OVERSIZED_PX, Region};
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
-use super::view::{Guard, RendererKind, View, map_clip, place};
+use super::view::{FrameKind, Guard, RendererKind, View, frame_kind, map_clip, place};
 
 /// What a scene's instances clip to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +168,65 @@ struct Key {
     clip: Option<[i64; 2]>,
 }
 
+/// The hasher of the builder's maps: FxHash's word step (a rotate, an
+/// xor and a multiply per 8 bytes) with a final rotate that brings the
+/// product's well-mixed high bits down to the bits a table indexes by.
+/// Much cheaper than the standard library's SipHash on a 72-byte [`Key`];
+/// no defence against chosen keys, which these are not (the demo's own
+/// fills, L and phases).
+#[derive(Clone, Copy, Debug, Default)]
+struct WordHasher(u64);
+
+impl WordHasher {
+    #[inline]
+    fn add(&mut self, w: u64) {
+        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for WordHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.add(u64::from_le_bytes(*w));
+        }
+        if !rest.is_empty() {
+            let mut b = [0u8; 8];
+            b[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(b));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, v: u8) {
+        self.add(u64::from(v));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, v: u32) {
+        self.add(u64::from(v));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, v: u64) {
+        self.add(v);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, v: usize) {
+        self.add(v as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+/// A map hashed by [`WordHasher`].
+type WordMap<K, V> = HashMap<K, V, BuildHasherDefault<WordHasher>>;
+
 /// A raster the cache holds: its id, and for a clipped fill the kept
 /// segments step 4 shortened.
 #[derive(Clone, Copy, Debug)]
@@ -173,19 +235,75 @@ struct Held {
     shortened: usize,
 }
 
-/// The rasters the frames hold, by key; the guard rectangle of the last
-/// guarded frame; each fill's transformed control-point box for the last
-/// L it was computed under.
+/// Each fill's transformed control-point box (`None` for no points) under
+/// one L, bit for bit.
 #[derive(Debug, Default)]
-pub struct RasterCache {
-    rasters: HashMap<Key, Held>,
-    guard: Option<Guard>,
-    boxes: HashMap<FillId, LBox>,
+struct Boxes {
+    l: [u64; 4],
+    of: WordMap<FillId, Option<[f64; 4]>>,
 }
 
-/// A fill's transformed control-point box (`None` for no points) and the
-/// L it was computed under, bit for bit.
-type LBox = ([u64; 4], Option<[f64; 4]>);
+/// What identifies a scene to the fast path: its address, its instance
+/// list's, the counts, its stroke level and clips. A scene whose fills are
+/// replaced is cleared first ([`RasterCache::take_all`]); this catches a
+/// different scene given to the same cache without that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SceneMark {
+    at: usize,
+    instances: (usize, usize),
+    groups: usize,
+    fills: usize,
+    level: i32,
+    clips: Clips,
+}
+
+impl SceneMark {
+    fn of(scene: &DemoScene) -> SceneMark {
+        let f = &scene.desc.frame;
+        SceneMark {
+            at: std::ptr::from_ref(scene) as usize,
+            instances: (f.instances.as_ptr() as usize, f.instances.len()),
+            groups: f.groups.len(),
+            fills: scene.desc.fills.len(),
+            level: scene.level,
+            clips: scene.clips,
+        }
+    }
+}
+
+/// The last frame built on a cache, for the next one when it is a move
+/// (design/013: a whole-pixel pan within G keeps every key, culling and
+/// clipping decision and raster, and moves every offset by the pan).
+#[derive(Debug)]
+struct Last {
+    scene: SceneMark,
+    view: View,
+    size: SurfaceSize,
+    guarded: bool,
+    frame: Frame,
+    /// Each frame instance's index in the scene's instances (a multi-app
+    /// scene's only: its clips are mapped again).
+    sources: Vec<usize>,
+    culled: usize,
+    clipped: usize,
+    shortened: usize,
+}
+
+/// The rasters the frames hold, by key; the guard rectangle of the last
+/// guarded frame; each fill's transformed control-point box for the last
+/// L they were computed under; the last frame, for a move to shift.
+#[derive(Debug, Default)]
+pub struct RasterCache {
+    rasters: WordMap<Key, Held>,
+    guard: Option<Guard>,
+    boxes: Boxes,
+    last: Option<Last>,
+    /// The move frame's shift is off: every frame takes the full pass
+    /// (the tests' reference).
+    full_only: bool,
+    /// Whether the last frame built was a move's shift.
+    shifted: bool,
+}
 
 impl RasterCache {
     /// An empty cache.
@@ -204,11 +322,12 @@ impl RasterCache {
     }
 
     /// Empties it, returning every raster, for the caller to release
-    /// (when the scene's fills are replaced); the guard rectangle and the
-    /// boxes go too.
+    /// (when the scene's fills are replaced); the guard rectangle, the
+    /// boxes and the last frame go too.
     pub fn take_all(&mut self) -> Vec<RasterId> {
         self.guard = None;
-        self.boxes.clear();
+        self.boxes = Boxes::default();
+        self.last = None;
         self.rasters.drain().map(|(_, h)| h.id).collect()
     }
 
@@ -244,8 +363,25 @@ pub struct Built {
     pub reguarded: bool,
 }
 
+/// What an error names: an instance or a group of the scene's frame. Made
+/// into text only on the error path.
+#[derive(Clone, Copy, Debug)]
+enum Who {
+    Instance(usize),
+    Group(usize),
+}
+
+impl fmt::Display for Who {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Who::Instance(n) => write!(f, "instance {n}"),
+            Who::Group(n) => write!(f, "group {n}"),
+        }
+    }
+}
+
 /// A placement's offset as R12's i32, or an error naming `what`.
-fn offset_i32(d: [i64; 2], what: &str) -> Result<(i32, i32), String> {
+fn offset_i32(d: [i64; 2], what: Who) -> Result<(i32, i32), String> {
     match (i32::try_from(d[0]), i32::try_from(d[1])) {
         (Ok(x), Ok(y)) => Ok((x, y)),
         _ => Err(format!("{what}: offset {d:?} out of range")),
@@ -263,6 +399,11 @@ fn offset_i32(d: [i64; 2], what: &str) -> Result<(i32, i32), String> {
 /// frame's rasters only, and [`Built::stale`] the others; on an error
 /// (an offset out of range, a fill R17 refuses, a multi-app scene under a
 /// rotation or shear, a batch the renderer refuses) the cache and the renderer are as they were.
+///
+/// A move after a frame built on the same cache for the same scene and
+/// size (the view differing by whole pixels only, [`FrameKind::Move`])
+/// is the last frame with every offset moved by the pan: the frame the
+/// full pass would build, without its per-instance work.
 ///
 /// No culling and no clipping: [`build_frame_guarded`] adds them.
 pub fn build_frame<R: Renderer + ?Sized>(
@@ -284,7 +425,10 @@ pub fn build_frame<R: Renderer + ?Sized>(
 /// used as a group clip, is clipped to G ([`clip::clip_fill`]) and placed
 /// at G's origin O; every other fill is prepared as [`build_frame`]
 /// prepares it. Group clips are never culled. On an error the cache
-/// (G included) and the renderer are as they were.
+/// (G included) and the renderer are as they were. A move within G
+/// (G not made again) shifts the last frame, as [`build_frame`]'s does:
+/// with L, every phase and G's place relative to the scene unchanged,
+/// every culling and clipping decision is the last frame's.
 pub fn build_frame_guarded<R: Renderer + ?Sized>(
     scene: &DemoScene,
     view: &View,
@@ -294,6 +438,14 @@ pub fn build_frame_guarded<R: Renderer + ?Sized>(
     cache: &mut RasterCache,
 ) -> Result<Built, String> {
     build(scene, view, size, background, renderer, cache, true)
+}
+
+/// Where a frame's key's raster comes from: the cache (held already) or
+/// the `n`th fill prepared for the frame.
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    Cached(Held),
+    Fresh(usize),
 }
 
 /// A fill placed for the frame: its key's index in the frame's list and
@@ -310,6 +462,119 @@ fn build<R: Renderer + ?Sized>(
     cache: &mut RasterCache,
     guarded: bool,
 ) -> Result<Built, String> {
+    if let Some(b) = shift(scene, view, size, background, cache, guarded) {
+        cache.shifted = true;
+        return Ok(b);
+    }
+    cache.shifted = false;
+    // The full pass replaces the last frame on success; on an error there
+    // is none to shift.
+    cache.last = None;
+    let built = full(scene, view, size, background, renderer, cache, guarded)?;
+    if !cache.full_only {
+        let sources = match scene.clips {
+            Clips::Surface => Vec::new(),
+            Clips::Windows => built.1,
+        };
+        cache.last = Some(Last {
+            scene: SceneMark::of(scene),
+            view: *view,
+            size,
+            guarded,
+            frame: built.0.frame.clone(),
+            sources,
+            culled: built.0.culled,
+            clipped: built.0.clipped,
+            shortened: built.0.shortened,
+        });
+    }
+    Ok(built.0)
+}
+
+/// A move's frame: the last one with every instance's and group clip's
+/// offset moved by the pan (a multi-app instance's clip mapped again, as
+/// [`window_clip`] maps it, which its clamping to the surface needs),
+/// when `view` is a move from the last frame's view of the same scene and
+/// size and, guarded, G still holds. Nothing is hashed, prepared or
+/// released. `None` (the full pass to run) otherwise, or when an offset
+/// or clip would leave its range: the full pass then reports it.
+fn shift(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    cache: &mut RasterCache,
+    guarded: bool,
+) -> Option<Built> {
+    if cache.full_only {
+        return None;
+    }
+    let last = cache.last.as_mut()?;
+    if last.guarded != guarded
+        || last.size != size
+        || last.scene != SceneMark::of(scene)
+        || frame_kind(Some(&last.view), view) != FrameKind::Move
+    {
+        return None;
+    }
+    if guarded && !cache.guard?.holds(view, (size.width, size.height)) {
+        return None;
+    }
+    let pan = |a: usize| -> Option<i32> {
+        i32::try_from(view.whole[a].checked_sub(last.view.whole[a])?).ok()
+    };
+    let (px, py) = (pan(0)?, pan(1)?);
+    // From here the last frame is changed in place: on a failure it is
+    // dropped, and the full pass runs.
+    let moved = (|| -> Option<()> {
+        let frame = &mut last.frame;
+        for (i, inst) in frame.instances.iter_mut().enumerate() {
+            inst.dx = inst.dx.checked_add(px)?;
+            inst.dy = inst.dy.checked_add(py)?;
+            if scene.clips == Clips::Windows {
+                let n = *last.sources.get(i)?;
+                inst.clip = window_clip(view, scene.desc.frame.instances.get(n)?.clip, size)?;
+            }
+        }
+        for g in &mut frame.groups {
+            if let Some(c) = &mut g.clip {
+                c.dx = c.dx.checked_add(px)?;
+                c.dy = c.dy.checked_add(py)?;
+            }
+        }
+        frame.background = background;
+        Some(())
+    })();
+    if moved.is_none() {
+        cache.last = None;
+        return None;
+    }
+    last.view = *view;
+    Some(Built {
+        frame: last.frame.clone(),
+        prepared: 0,
+        segments: 0,
+        stale: Vec::new(),
+        culled: last.culled,
+        clipped: last.clipped,
+        shortened: last.shortened,
+        reguarded: false,
+    })
+}
+
+/// The full pass: every instance placed, culled and clipped, keyed, and
+/// the fills the cache lacks prepared. Returns the frame and, per frame
+/// instance, its index in the scene's instances.
+#[allow(clippy::too_many_arguments)]
+fn full<R: Renderer + ?Sized>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+    guarded: bool,
+) -> Result<(Built, Vec<usize>), String> {
     let m = view.matrix();
     let l = [m[0][0], m[0][1], m[1][0], m[1][1]].map(f64::to_bits);
     let dims = (size.width, size.height);
@@ -326,17 +591,19 @@ fn build<R: Renderer + ?Sized>(
         )),
         None => None,
     };
-    let mut wanted: Vec<Key> = Vec::new();
-    let mut index: HashMap<Key, usize> = HashMap::new();
+    let mut wanted: Vec<(Key, Source)> = Vec::new();
+    let mut index: WordMap<Key, usize> = WordMap::default();
     let mut fresh: Vec<PreparedFill> = Vec::new();
-    let mut fresh_keys: Vec<Key> = Vec::new();
     let mut fresh_shortened: Vec<usize> = Vec::new();
-    let mut boxes: HashMap<FillId, LBox> = HashMap::new();
+    // Boxes computed for this frame: those the cache lacks under this L
+    // (every fill's after a change of L).
+    let mut boxes: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
+    let same_l = cache.boxes.l == l;
     let mut culled = 0;
     // Places `fill` at its anchor plus (dx, dy): culled (guarded, `cull`
     // set, its box missing G), clipped (guarded, oversized) or whole.
     let mut placed =
-        |fill: FillId, dx: i32, dy: i32, cull: bool, what: &str| -> Result<Placed, String> {
+        |fill: FillId, dx: i32, dy: i32, cull: bool, what: Who| -> Result<Placed, String> {
             let a = scene
                 .anchors
                 .get(&fill)
@@ -358,13 +625,11 @@ fn build<R: Renderer + ?Sized>(
             let mut clip_at: Option<[i64; 4]> = None;
             let mut origin = [0i64; 2];
             if let Some((g, o)) = region {
-                let b = match cache.boxes.get(&fill).or_else(|| boxes.get(&fill)) {
-                    Some((bits, b)) if *bits == l => *b,
-                    _ => {
-                        let b = clip::transformed_box(&f.path, m);
-                        boxes.insert(fill, (l, b));
-                        b
-                    }
+                let b = match same_l.then(|| cache.boxes.of.get(&fill)).flatten() {
+                    Some(b) => *b,
+                    None => *boxes
+                        .entry(fill)
+                        .or_insert_with(|| clip::transformed_box(&f.path, m)),
                 };
                 let Some(b) = b else {
                     // No points: nothing to draw.
@@ -395,48 +660,53 @@ fn build<R: Renderer + ?Sized>(
                 phase: p.phase.map(f64::to_bits),
                 clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
             };
-            let k = match index.get(&key) {
-                Some(&k) => k,
-                None => {
-                    if !cache.rasters.contains_key(&key) {
-                        let s = view.inverse_linear(p.phase);
-                        match clip_at {
-                            Some(g) => {
-                                let c = clip::clip_fill(
-                                    &f.path,
-                                    f.rule,
-                                    m,
-                                    s,
-                                    &Region {
-                                        guard: g,
-                                        origin,
-                                        offset: p.offset,
-                                    },
-                                )
-                                .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
-                                fresh.push(c.fill);
-                                fresh_shortened.push(c.shortened);
+            let k = match index.entry(key) {
+                Entry::Occupied(e) => *e.get(),
+                Entry::Vacant(e) => {
+                    let source = match cache.rasters.get(&key) {
+                        Some(h) => Source::Cached(*h),
+                        None => {
+                            let s = view.inverse_linear(p.phase);
+                            match clip_at {
+                                Some(g) => {
+                                    let c = clip::clip_fill(
+                                        &f.path,
+                                        f.rule,
+                                        m,
+                                        s,
+                                        &Region {
+                                            guard: g,
+                                            origin,
+                                            offset: p.offset,
+                                        },
+                                    )
+                                    .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
+                                    fresh.push(c.fill);
+                                    fresh_shortened.push(c.shortened);
+                                }
+                                None => {
+                                    let path = map_points(&f.path, |q| {
+                                        spinext_core::Point::new(q.x + s[0], q.y + s[1])
+                                    });
+                                    let fill = Fill {
+                                        path,
+                                        rule: f.rule,
+                                        transform: Transform::new(
+                                            m[0][0], m[0][1], m[1][0], m[1][1],
+                                        ),
+                                    };
+                                    fresh.push(
+                                        spinext_core::prepare(&fill)
+                                            .map_err(|e| format!("{what}: {e:?}"))?,
+                                    );
+                                    fresh_shortened.push(0);
+                                }
                             }
-                            None => {
-                                let path = map_points(&f.path, |q| {
-                                    spinext_core::Point::new(q.x + s[0], q.y + s[1])
-                                });
-                                let fill = Fill {
-                                    path,
-                                    rule: f.rule,
-                                    transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
-                                };
-                                fresh.push(
-                                    spinext_core::prepare(&fill)
-                                        .map_err(|e| format!("{what}: {e:?}"))?,
-                                );
-                                fresh_shortened.push(0);
-                            }
+                            Source::Fresh(fresh.len() - 1)
                         }
-                        fresh_keys.push(key);
-                    }
-                    index.insert(key, wanted.len());
-                    wanted.push(key);
+                    };
+                    e.insert(wanted.len());
+                    wanted.push((key, source));
                     wanted.len() - 1
                 }
             };
@@ -445,20 +715,24 @@ fn build<R: Renderer + ?Sized>(
         };
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
+    let mut sources = Vec::new();
     for (n, inst) in scene.desc.frame.instances.iter().enumerate() {
-        let what = format!("instance {n}");
-        let Some((k, (dx, dy))) = placed(inst.fill, inst.dx, inst.dy, true, &what)? else {
+        let Some((k, (dx, dy))) = placed(inst.fill, inst.dx, inst.dy, true, Who::Instance(n))?
+        else {
             culled += 1;
             continue;
         };
         let clip = match scene.clips {
             Clips::Surface => surface,
-            Clips::Windows => window_clip(view, inst.clip, size).ok_or_else(|| {
-                format!(
-                    "instance {n}: a multi-app scene takes pans and zoom only, not rotation or \
-                     shear"
-                )
-            })?,
+            Clips::Windows => {
+                sources.push(n);
+                window_clip(view, inst.clip, size).ok_or_else(|| {
+                    format!(
+                        "instance {n}: a multi-app scene takes pans and zoom only, not rotation \
+                         or shear"
+                    )
+                })?
+            }
         };
         instances.push((k, inst, dx, dy, clip));
     }
@@ -467,8 +741,8 @@ fn build<R: Renderer + ?Sized>(
         let clip = match g.clip {
             Some(c) => {
                 let fill = FillId(c.raster.0);
-                let what = format!("group {}", n + 1);
-                match placed(fill, c.dx, c.dy, false, &what)? {
+                let what = Who::Group(n + 1);
+                match placed(fill, c.dx, c.dy, false, what)? {
                     Some(p) => Some(p),
                     None => return Err(format!("{what}: its clip {fill} has no points")),
                 }
@@ -482,40 +756,48 @@ fn build<R: Renderer + ?Sized>(
     let ids = renderer
         .rasterize_all(&fresh)
         .map_err(|e| format!("rasterize: {e:?}"))?;
-    let mut new_held: HashMap<Key, Held> = fresh_keys
+    let fresh_held: Vec<Held> = ids
         .into_iter()
-        .zip(ids.into_iter().zip(fresh_shortened))
-        .map(|(k, (id, shortened))| (k, Held { id, shortened }))
+        .zip(fresh_shortened)
+        .map(|(id, shortened)| Held { id, shortened })
         .collect();
-    let mut kept: HashMap<Key, Held> = HashMap::with_capacity(wanted.len());
+    let mut kept: WordMap<Key, Held> =
+        WordMap::with_capacity_and_hasher(wanted.len(), Default::default());
+    // Each key's raster, by its index in `wanted`.
+    let mut raster: Vec<RasterId> = Vec::with_capacity(wanted.len());
     let (mut clipped, mut shortened) = (0, 0);
-    for key in &wanted {
-        let held = match cache.rasters.remove(key) {
-            Some(h) => h,
-            None => new_held.remove(key).expect("a raster for every fresh key"),
+    for (key, source) in &wanted {
+        let held = match *source {
+            Source::Cached(h) => h,
+            Source::Fresh(i) => fresh_held[i],
         };
         if key.clip.is_some() {
             clipped += 1;
             shortened += held.shortened;
         }
         kept.insert(*key, held);
+        raster.push(held.id);
     }
     let stale = std::mem::replace(&mut cache.rasters, kept)
-        .into_values()
-        .map(|h| h.id)
+        .into_iter()
+        .filter(|(k, _)| !cache.rasters.contains_key(k))
+        .map(|(_, h)| h.id)
         .collect();
     if guarded {
         cache.guard = guard;
-        cache.boxes.extend(boxes);
+        if same_l {
+            cache.boxes.of.extend(boxes);
+        } else {
+            cache.boxes = Boxes { l, of: boxes };
+        }
     }
-    let raster = |k: usize| cache.rasters[&wanted[k]].id;
     let frame = Frame {
         size,
         background,
         instances: instances
             .into_iter()
             .map(|(k, inst, dx, dy, clip)| Instance {
-                raster: raster(k),
+                raster: raster[k],
                 dx,
                 dy,
                 color: inst.color,
@@ -530,7 +812,7 @@ fn build<R: Renderer + ?Sized>(
                 parent: g.parent,
                 opacity: g.opacity,
                 clip: clip.map(|(k, (dx, dy))| GroupClip {
-                    raster: raster(k),
+                    raster: raster[k],
                     dx,
                     dy,
                 }),
@@ -538,16 +820,19 @@ fn build<R: Renderer + ?Sized>(
             .collect(),
         damage: vec![surface],
     };
-    Ok(Built {
-        frame,
-        prepared,
-        segments,
-        stale,
-        culled,
-        clipped,
-        shortened,
-        reguarded,
-    })
+    Ok((
+        Built {
+            frame,
+            prepared,
+            segments,
+            stale,
+            culled,
+            clipped,
+            shortened,
+            reguarded,
+        },
+        sources,
+    ))
 }
 
 /// One of the demo's renderers.
@@ -634,7 +919,10 @@ impl Stage {
     pub fn switch(&mut self, kind: RendererKind) -> Result<(), String> {
         let next = DemoRenderer::new(kind)?;
         self.renderer = next;
-        self.cache = RasterCache::new();
+        self.cache = RasterCache {
+            full_only: self.cache.full_only,
+            ..RasterCache::new()
+        };
         Ok(())
     }
 
@@ -717,6 +1005,12 @@ mod tests {
     //! dm3: culling off: caught by `culling_on_synthetic_boxes`; a clipped
     //! raster placed at d instead of O: caught by
     //! `clipped_fills_draw_as_unclipped`.
+    //! dm5, each caught by `the_fast_path_builds_the_full_pass_frames`:
+    //! `shift` not checking that G holds (a move that makes G again
+    //! shifted); a move's dy not moved; a multi-app instance's clip not
+    //! mapped again on a move; the last frame kept after an error frame.
+    //! A group clip's dx, or its dy, not moved by `shift`: caught by
+    //! `the_fast_path_moves_group_clips`.
 
     use super::*;
 
@@ -1311,5 +1605,266 @@ mod tests {
                 .unwrap_or_else(|e| panic!("zoom {factor}: {e}"));
             draw(&mut r, &d);
         }
+    }
+
+    /// A fast-path stage and a reference stage that takes the full pass
+    /// on every frame, both on `cpu`, drawing the same frames.
+    struct Pair {
+        fast: Stage,
+        full: Stage,
+        tile: TileSize,
+        /// The fast stage's last frame's rasters, instance by instance.
+        last: Option<Vec<RasterId>>,
+    }
+
+    impl Pair {
+        fn new() -> Pair {
+            let mut full = Stage::new(RendererKind::Cpu).unwrap();
+            full.cache.full_only = true;
+            Pair {
+                fast: Stage::new(RendererKind::Cpu).unwrap(),
+                full,
+                tile: TileSize::T16,
+                last: None,
+            }
+        }
+
+        /// Draws `view` of `scene` on both; the frames, counts and pixels
+        /// are equal, and the fast stage shifted the last frame exactly
+        /// when `shifted` (then keeping its rasters, preparing nothing).
+        fn frame(&mut self, scene: &DemoScene, view: &View, size: SurfaceSize, shifted: bool) {
+            let what = format!("{} {view:?}", scene.name);
+            let (mut a, mut b) = (Target::new(size), Target::new(size));
+            let fast = self
+                .fast
+                .draw_into(scene, view, scene.background, self.tile, &mut a)
+                .unwrap();
+            assert_eq!(self.fast.cache.shifted, shifted, "{what}");
+            let full = self
+                .full
+                .draw_into(scene, view, scene.background, self.tile, &mut b)
+                .unwrap();
+            assert!(!self.full.cache.shifted, "{what}");
+            assert!(fast.frame == full.frame, "{what}: the frames differ");
+            let counts = |b: &Built| {
+                let mut stale = b.stale.clone();
+                stale.sort();
+                (
+                    b.prepared,
+                    b.segments,
+                    stale,
+                    b.culled,
+                    b.clipped,
+                    b.shortened,
+                    b.reguarded,
+                )
+            };
+            assert_eq!(counts(&fast), counts(&full), "{what}");
+            assert!(a.as_bytes() == b.as_bytes(), "{what}: the pixels differ");
+            assert!(
+                a.as_bytes().chunks(4).any(|p| p != [255; 4]),
+                "{what}: blank"
+            );
+            let ids: Vec<RasterId> = fast.frame.instances.iter().map(|i| i.raster).collect();
+            if shifted {
+                assert_eq!(self.last.as_ref(), Some(&ids), "{what}: rasters not kept");
+                assert_eq!((fast.prepared, fast.stale.len()), (0, 0), "{what}");
+            }
+            self.last = Some(ids);
+        }
+
+        fn switch(&mut self, kind: RendererKind) {
+            self.fast.switch(kind).unwrap();
+            self.full.switch(kind).unwrap();
+            assert!(self.full.cache.full_only);
+        }
+
+        fn clear(&mut self) {
+            self.fast.clear().unwrap();
+            self.full.clear().unwrap();
+        }
+    }
+
+    /// The fast path against the full pass, frame for frame (dm5): moves,
+    /// a zoom, moves, a move that makes G again, a renderer switch, a
+    /// scene switch, a tile change, fractional pans, a deep zoom whose
+    /// fills are clipped, a multi-app scene with an error frame. A move
+    /// shifts the last frame only after a frame of the same scene, size
+    /// and renderer that did not fail.
+    #[test]
+    fn the_fast_path_builds_the_full_pass_frames() {
+        let snippet = snippet();
+        let mut p = Pair::new();
+        let home = View::home(snippet.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut v = home;
+        p.frame(&snippet, &v, SIZE, false);
+        for d in [[5, -3], [-40, 7], [0, 1]] {
+            assert!(v.pan_whole(d));
+            p.frame(&snippet, &v, SIZE, true);
+        }
+        assert!(v.zoom_about(1.3, [101.0, 77.0]));
+        p.frame(&snippet, &v, SIZE, false);
+        for d in [[9, 9], [-3, 0]] {
+            assert!(v.pan_whole(d));
+            p.frame(&snippet, &v, SIZE, true);
+        }
+        // G reaches 160 px past the surface's left edge: a pan of 158
+        // more brings the view within a pixel of it, and G is made again.
+        assert!(v.pan_whole([158, 0]));
+        p.frame(&snippet, &v, SIZE, false);
+        assert!(v.pan_whole([-2, 4]));
+        p.frame(&snippet, &v, SIZE, true);
+        // A renderer switch: the next frame, even a move, is a full pass.
+        p.switch(RendererKind::Simd);
+        assert!(v.pan_whole([1, 1]));
+        p.frame(&snippet, &v, SIZE, false);
+        p.switch(RendererKind::Cpu);
+        p.frame(&snippet, &v, SIZE, false);
+        // A tile change draws the same view again: a full pass.
+        p.tile = TileSize::T4;
+        p.frame(&snippet, &v, SIZE, false);
+        assert!(v.pan_whole([3, -2]));
+        p.frame(&snippet, &v, SIZE, true);
+        // Fractional pans: each a transform change.
+        for d in [[0.25, 0.0], [0.5, -0.75]] {
+            assert!(v.pan_by(d));
+            p.frame(&snippet, &v, SIZE, false);
+        }
+        assert!(v.pan_whole([-6, 2]));
+        p.frame(&snippet, &v, SIZE, true);
+        // A deep zoom: oversized fills clipped to G, kept by moves.
+        let mut deep = home;
+        assert!(deep.zoom_about(240.0, [160.0, 162.0]));
+        p.frame(&snippet, &deep, SIZE, false);
+        for d in [[9, -7], [-30, 12]] {
+            assert!(deep.pan_whole(d));
+            p.frame(&snippet, &deep, SIZE, true);
+        }
+        // A scene switch (the cache cleared): a full pass, then moves.
+        let glyph = multiapp_scene("glyph", MultiAppKind::Glyph, MULTI).unwrap();
+        p.clear();
+        let mut g = View::new(1.0, 0.0, [0.0, 0.0]).unwrap();
+        assert!(g.zoom_about(1.7, [413.3, 287.9]));
+        p.frame(&glyph, &g, MULTI, false);
+        for d in [[-37, 21], [400, -300]] {
+            assert!(g.pan_whole(d));
+            p.frame(&glyph, &g, MULTI, true);
+        }
+        // An error frame (a rotation, which a multi-app scene refuses):
+        // the move after it is a full pass.
+        let mut rot = g;
+        assert!(rot.rotate_about(0.01, [640.0, 400.0]));
+        p.fast
+            .build(&glyph, &rot, MULTI, glyph.background)
+            .unwrap_err();
+        p.full
+            .build(&glyph, &rot, MULTI, glyph.background)
+            .unwrap_err();
+        assert!(g.pan_whole([5, 5]));
+        p.frame(&glyph, &g, MULTI, false);
+        assert!(g.pan_whole([-5, 0]));
+        p.frame(&glyph, &g, MULTI, true);
+        // Another scene, equal but not the same, given to the same cache
+        // without a clear: a full pass.
+        p.clear();
+        p.frame(&snippet, &home, SIZE, false);
+        let other = snippet.clone();
+        let mut moved = home;
+        assert!(moved.pan_whole([1, 0]));
+        p.frame(&other, &moved, SIZE, false);
+        assert!(moved.pan_whole([1, 0]));
+        p.frame(&other, &moved, SIZE, true);
+    }
+
+    /// A scene written for the test whose frame has group clips: a
+    /// `clip-path` on a group (the loader maps it to the group's clip),
+    /// one nested in another.
+    const CLIPPED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">
+  <clipPath id="c"><circle cx="40" cy="40" r="25"/></clipPath>
+  <clipPath id="d"><rect x="30" y="20" width="50" height="30"/></clipPath>
+  <rect x="0" y="0" width="100" height="80" fill="#e0e0f0"/>
+  <g clip-path="url(#c)">
+    <rect x="10" y="10" width="60" height="60" fill="#c03020"/>
+    <g clip-path="url(#d)" opacity="0.7">
+      <rect x="20" y="15" width="70" height="50" fill="#2050c0"/>
+    </g>
+  </g>
+</svg>"##;
+
+    /// The fast path against the full pass on a scene with group clips:
+    /// moves in x and in y move the clips with the instances (frames,
+    /// clip offsets and pixels equal), across a zoom, a deep zoom whose
+    /// fills are clipped to G, and a move that makes G again.
+    #[test]
+    fn the_fast_path_moves_group_clips() {
+        let scene = load_scene("clipped", CLIPPED, Home::SceneSize, 0).unwrap();
+        let clips = scene
+            .desc
+            .frame
+            .groups
+            .iter()
+            .filter(|g| g.clip.is_some())
+            .count();
+        assert!(clips >= 2, "{clips} group clips");
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut zoom = home;
+        assert!(zoom.zoom_about(1.6, [140.0, 90.0]));
+        let mut deep = home;
+        assert!(deep.zoom_about(240.0, [128.0, 100.0]));
+        let mut p = Pair::new();
+        for start in [home, zoom, deep] {
+            let mut v = start;
+            p.frame(&scene, &v, SIZE, false);
+            let mut before: Vec<GroupClip> = p_clips(&p);
+            for d in [[7, 0], [0, -5], [-11, 9]] {
+                assert!(v.pan_whole(d));
+                p.frame(&scene, &v, SIZE, true);
+                let after = p_clips(&p);
+                assert_eq!(after.len(), before.len());
+                for (a, b) in before.iter().zip(&after) {
+                    assert_eq!(
+                        (b.dx - a.dx, b.dy - a.dy, b.raster),
+                        (d[0] as i32, d[1] as i32, a.raster)
+                    );
+                }
+                before = after;
+            }
+        }
+        // A pan that makes G again (160 px past the surface's left edge).
+        let mut v = home;
+        p.frame(&scene, &v, SIZE, false);
+        assert!(v.pan_whole([159, 0]));
+        p.frame(&scene, &v, SIZE, false);
+        assert!(v.pan_whole([0, 3]));
+        p.frame(&scene, &v, SIZE, true);
+    }
+
+    /// The fast stage's last frame's group clips.
+    fn p_clips(p: &Pair) -> Vec<GroupClip> {
+        let last = p.fast.cache.last.as_ref().expect("a last frame");
+        last.frame.groups.iter().filter_map(|g| g.clip).collect()
+    }
+
+    /// The fast path's own guard: a move whose offsets leave i32's range
+    /// falls back to the full pass, which reports it, and the cache is as
+    /// it was; the next move is a full pass too.
+    #[test]
+    fn a_move_out_of_range_is_the_full_pass_error() {
+        let scene = snippet();
+        let mut r = CpuRenderer::new();
+        let mut cache = RasterCache::new();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        build_frame(&scene, &home, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
+        let n = cache.len();
+        let mut far = home;
+        assert!(far.pan_whole([i64::from(i32::MAX), 0]));
+        let e = build_frame(&scene, &far, SIZE, Color::WHITE, &mut r, &mut cache).unwrap_err();
+        assert!(e.contains("out of range"), "{e}");
+        assert!(!cache.shifted && cache.last.is_none());
+        assert_eq!(cache.len(), n);
+        let mut back = home;
+        assert!(back.pan_whole([2, 0]));
+        build_frame(&scene, &back, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
+        assert!(!cache.shifted);
     }
 }
