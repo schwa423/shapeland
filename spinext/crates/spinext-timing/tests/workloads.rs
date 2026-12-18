@@ -10,10 +10,12 @@
 //! factors, and `write_run`'s appending of a second run. No GPU; every
 //! host (the work factors: macOS, where the probe module exists).
 //!
-//! The paced grid (probe slots, missed frames, the next frame at the next
-//! slot) lives in the crate's private host and takes no clock from its
-//! caller, so it cannot be driven with a fake clock from here; it is
-//! checked from a real run's samples in `gpu_run.rs`.
+//! The paced grid's decisions are pure functions of numbers in
+//! `workloads::grid` (the host only feeds them the clock's readings), so
+//! they are driven here with made-up times: the rule's probe after a
+//! probe, the guarantee and the bound over seeded frame lengths, and the
+//! slot arithmetic. A real run's samples check the host's use of them in
+//! `gpu_run.rs`.
 //!
 //! Mutations, each run and restored:
 //! - `frame_records` writing GPU start and end swapped: caught by
@@ -625,5 +627,142 @@ fn probe_parameters() {
     }
     for f in ["0", "3", "8", "x"] {
         assert!(args(&["--probe-factor", f]).is_err(), "--probe-factor {f}");
+    }
+}
+
+mod grid {
+    use spinext_timing::stats::SplitMix64;
+    use spinext_timing::workloads::grid::{
+        Action, Grid, GridState, after, is_probe_slot, missed_slot, next_action, probe_slots_in,
+        slot_at,
+    };
+
+    /// Rule 2: a probe slot right after a probe is skipped, even on time,
+    /// and owes nothing, so that two probes never run back to back.
+    #[test]
+    fn probe_slot_after_a_probe_is_skipped() {
+        let g = Grid {
+            start: 0,
+            period: 10,
+            every: 2,
+        };
+        // Slot 1 a probe slot; the last action a probe (a deferred one in
+        // slot 0); now well before slot 1's start.
+        let s = GridState {
+            next: 1,
+            last_was_probe: true,
+            owed: false,
+        };
+        assert!(is_probe_slot(1, 2));
+        assert_eq!(next_action(&g, &s, 3), (1, Action::Skip));
+        let s2 = after(&s, 1, Action::Skip, 2);
+        assert_eq!((s2.next, s2.owed), (2, false));
+        // After a frame, the same slot on time is a probe.
+        let s = GridState {
+            last_was_probe: false,
+            ..s
+        };
+        assert_eq!(
+            next_action(&g, &s, 3),
+            (1, Action::Probe { deferred: false })
+        );
+    }
+
+    /// The host's loop, driven with made-up times (seeds 1 to 40 of
+    /// SplitMix64): `frames` frames of 1 to 40 ticks on a grid of period
+    /// 10, one probe slot in every 5, probes of 3 ticks. Each action
+    /// starts at its slot's start, or at once when the slot is a deferred
+    /// probe's (it runs in a slot not started yet, so at the slot's start
+    /// too). The docs' guarantee and bound hold: no frame in a probe slot,
+    /// never two probes in a row, at most `2 * frames + 1` actions, and
+    /// the probes run `R >= ceil(P / (L + 1))`, `P` the probe slots
+    /// elapsed, `L` the longest run of skipped slots; the loop ends with
+    /// nothing owed.
+    #[test]
+    fn guarantee_and_bound_over_seeded_lengths() {
+        let g = Grid {
+            start: 1000,
+            period: 10,
+            every: 5,
+        };
+        for seed in 1..=40u64 {
+            let mut rng = SplitMix64::new(seed);
+            let frames = 40;
+            let mut s = GridState::START;
+            let mut now = g.start;
+            let (mut done, mut probes, mut actions) = (0, 0u64, 0);
+            let (mut skips, mut longest) = (0u64, 0u64);
+            let mut last: Option<Action> = None;
+            let mut guard = 0;
+            while done < frames || s.owed {
+                guard += 1;
+                assert!(guard < 10_000, "seed {seed}: the loop does not end");
+                let (k, a) = next_action(&g, &s, now);
+                assert_eq!(k, s.next, "seed {seed}");
+                match a {
+                    Action::Skip => {
+                        skips += 1;
+                        longest = longest.max(skips);
+                    }
+                    Action::Frame => {
+                        skips = 0;
+                        assert!(
+                            !is_probe_slot(k, g.every),
+                            "seed {seed}: frame in probe slot {k}"
+                        );
+                        let begin = g.slot_start(k).max(now);
+                        now = begin + 1 + rng.below(40) as u64;
+                        done += 1;
+                        actions += 1;
+                    }
+                    Action::Probe { .. } => {
+                        skips = 0;
+                        assert!(
+                            !matches!(last, Some(Action::Probe { .. })),
+                            "seed {seed}: two probes in a row at slot {k}"
+                        );
+                        let begin = g.slot_start(k).max(now);
+                        now = begin + 3;
+                        probes += 1;
+                        actions += 1;
+                    }
+                }
+                if !matches!(a, Action::Skip) {
+                    last = Some(a);
+                }
+                s = after(&s, k, a, g.every);
+            }
+            assert!(actions <= 2 * frames + 1, "seed {seed}: {actions} actions");
+            let p = probe_slots_in(s.next, g.every);
+            assert!(
+                probes * (longest + 1) >= p,
+                "seed {seed}: {probes} probes, {p} probe slots, longest skip run {longest}"
+            );
+            assert!(s.next >= g.every, "seed {seed}: the block spans few slots");
+            assert!(probes >= 1, "seed {seed}");
+        }
+    }
+
+    /// `slot_at` and `slot_start` agree, and a frame missed its slot just
+    /// when it ended past the next slot's start.
+    #[test]
+    fn slot_arithmetic() {
+        let g = Grid {
+            start: 7,
+            period: 13,
+            every: 30,
+        };
+        for k in 0..100 {
+            let s = g.slot_start(k);
+            assert_eq!(s, 7 + 13 * k);
+            assert_eq!(slot_at(&g, s), k);
+            assert_eq!(slot_at(&g, s + 12), k);
+            assert!(!missed_slot(&g, k, g.slot_start(k + 1)));
+            assert!(missed_slot(&g, k, g.slot_start(k + 1) + 1));
+        }
+        assert_eq!(slot_at(&g, 0), 0);
+        assert_eq!(probe_slots_in(59, 30), 1);
+        assert_eq!(probe_slots_in(60, 30), 2);
+        assert_eq!(probe_slots_in(100, 1), 0);
     }
 }
