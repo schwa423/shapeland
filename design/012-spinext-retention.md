@@ -1,5 +1,5 @@
 # 012 — What Spinext retains: identity, ownership and staleness of intermediates
-Status: Draft
+Status: Approved (2026-12-17, D-58): decisions only; see "What approval covers"
 Answers: OQ-31 (b), (c) and its question of the flattening rule, as a
 proposal to the owner; OQ-32; D-33 (the persistent key index); the
 interface D-32 left for this design; the build of D-37 item 1.

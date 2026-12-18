@@ -349,8 +349,15 @@ section.
   the relaxed rule above. The stage outputs kept by that layer
   are called intermediates (D-37 item 13; OQ-28's notes use the
   word for the pixel values between blends, so a design that
-  needs both says which). Status: **Open**
-  — after design/007's steps.
+  needs both says which). Status: **Resolved in part**: the
+  square root by D-48; the restructure of `prepare` drafted as
+  design/011 and held (D-52); the rest by design/012 (D-58):
+  paths flattened on the CPU at levels and transformed on the GPU
+  by an exactly specified integer transform, so byte equality
+  from paths is kept and the rule is not relaxed (D-54, D-56);
+  no flattening threads; the key index deferred behind a
+  measurement. Still open: the SPEC amendment itself (a separate
+  decision of Josh's), and each piece's build design.
 
 - **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
   (2026-12-16) with D-32: should a timeline semaphore, or something
@@ -381,7 +388,11 @@ section.
   like Liquid Glass), then translucent paths drawn above it. That
   would be a large change, since the number of dispatches is what
   has decided performance so far (see also OQ-28).
-  Status: **Open** — with design/012.
+  Status: **Resolved in part** by design/012 (D-58): one timeline
+  per renderer, ready-at and busy-until per retained buffer, built as
+  the first piece of its build order. Still open: a failed command
+  buffer's handling in that piece's build design, the cross-session
+  form, and effect stages between vector passes.
 
 - **OQ-33 — Tooling for GPU work and unattended runs.** Raised by
   Josh (2026-12-17): optimize our tooling. What S4 ran into, as a

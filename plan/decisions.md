@@ -837,3 +837,21 @@ statement, Paris-30k has none stated) under `target/bench-scenes/`:
 
 A loader for them and the interactive demo (OQ-39) need a design
 first (D-1).
+
+## D-58 — design/012 approved: what Spinext retains
+
+*2026-12-17.* Josh approved design/012 as it stands, with D-53 to
+D-57 folded in. The approval records decisions only: the identity
+and ownership model (renderer-issued handles, renderer pools,
+policy in a retention layer below Shapeland's renderer
+abstraction); the second preparation (flatten at a level on the
+CPU, an exactly specified fixed-point integer transform) as the
+proposed rule; conformant and fast modes; the experiments that come
+before each piece; the build order (timeline and non-blocking
+release; the intermediate interface and a raster-only retention
+layer; the second preparation and its conformance checks; the
+transform stage in `metal`; raster lifetime classes and the
+persistent key index only if their measurements pay). It authorizes
+no implementation and does not amend `SPEC.md`: each piece needs its
+own approved build design (D-1, D-51), and the SPEC amendment a
+separate, explicit decision.
