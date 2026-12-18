@@ -877,3 +877,22 @@ blocks) waits while benchmarking is held. He also approved amending
 the sentences of design/006 (the place items' order; what the frame
 sort covers) and design/007 (the frame sort's passes) that step sp1
 of design/010 makes wrong.
+
+## D-61 — design/014 approved (the timeline): steps tl0 to tl3 now, tl4 and tl5 held; the demo's window size
+
+*2026-12-17.* Josh approved design/014 with the picks on its six
+questions: releasing a queued fill flushes it without waiting (Q1);
+a compaction that is due waits for rasters whose size is not yet
+read (Q2); a flush takes the first free staging set and waits for
+the older when both are busy (Q3); a failed command buffer panics
+where it is first seen (Q4); the value is `TimelineValue(u64)`
+(Q5); the build does not wait for the experiment (Q6). Steps tl0 to
+tl3 (the churn block, the model, the renderer on the timeline with
+no change of behaviour, the queries) are built now; tl4 and tl5
+(non-blocking release, the second staging set) are held until a
+caller exists that does not wait for each frame.
+
+The same day he asked for a bigger demo window: design/013's demo
+takes `--size WxH` (fixed when the window opens, each dimension up
+to 2048 physical pixels, the range its Limits table covers); the
+window stays not resizable.

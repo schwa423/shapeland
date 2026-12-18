@@ -85,8 +85,9 @@ Goals: a viewer of the five scenes drawn by Spinext's renderers; a
 loader for the bench scenes; every interaction a named frame kind; no
 change to a renderer, `spinext-core`, the harness's workloads or the
 SPEC. Non-goals: a general SVG viewer; committing either file or
-anything derived from it; resizable windows; benchmark figures from the
-demo itself.
+anything derived from it; resizable windows (the size is fixed when
+the window opens: `--size WxH`, each from 256 to 2048 physical pixels,
+1280 × 800 by default; D-61); benchmark figures from the demo itself.
 
 **3D and projective transforms are a non-goal.** A projective map
 divides by a per-point w; a fill takes only a 2×2 M (R10), and R19's
