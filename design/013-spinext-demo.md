@@ -279,8 +279,9 @@ every pixel at least one pixel inside G. The view lies half a surface
 inside G. Step 4 is the exception: moving an end by at most half a
 subpixel at about 2^15 px from O moves the segment by at most about
 1/64 · 2560 / 30,000 ≈ 0.001 px within G [I], which can flip a cut's
-rounding (R24) and change a few pixels by a coverage level or so; the
-title counts such segments. It needs a single flattened segment some
+rounding (R24) and change a few pixels by up to 4 coverage levels of
+255 (none when the shortened end is a lattice point); the title
+counts such segments. It needs a single flattened segment some
 30,000 px long that crosses the view.
 
 **With anchoring and culling.** The unclipped fills keep their anchors
@@ -540,7 +541,7 @@ of design/012's retention layer would pass as R19b's (M, t).
   self-intersecting and oppositely wound subpaths, a curve replaced by
   its chord; G's own corners and edges against the projection (every
   added vertex on the border). A long kept segment shortened by step 4
-  differs by at most one coverage level on the pixels it crosses. A
+  differs by at most 4 coverage levels on the pixels it crosses. A
   seeded generator (`spinext-testkit`'s `generate::fill`) runs the same
   equality on 10^4 fills and views.
 - **Files:** absent and altered temporary files give the message.
@@ -584,7 +585,7 @@ many more per-view rasters, each re-clipped when the view leaves G).
 
 **Q8. Kept segments longer than the vertex range.** (a) Shorten them
 along themselves to R7's range around O, with one rounding, counted in
-the title (pick: off by at most a coverage level on a few pixels, and
+the title (pick: off by at most 4 coverage levels on a few pixels, and
 only for a single segment some 30,000 px long crossing the view); (b)
 split them at an exact lattice point of their line where one lies close
 enough, else (a); (c) refuse the frame.

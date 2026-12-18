@@ -896,3 +896,12 @@ The same day he asked for a bigger demo window: design/013's demo
 takes `--size WxH` (fixed when the window opens, each dimension up
 to 2048 physical pixels, the range its Limits table covers); the
 window stays not resizable.
+
+## D-62 — design/013: a shortened segment's error is up to 4 coverage levels
+
+*2026-12-18.* Building the clipper showed that a kept segment
+shortened to the vertex range (Q8's pick) can change the pixels it
+crosses by up to 4 coverage levels of 255, not about one, and by
+none when the shortened end is a lattice point. Josh accepted this
+and the correction of design/013's three sentences. No Paris fill
+was shortened in the builder's run from 10 times home to the clamp.
