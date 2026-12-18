@@ -16,8 +16,10 @@
 //! the timing programs' 640 × 400 rectangle or a step of S2's typing
 //! recording (the `damage` and `typing` blocks, design/010 step sp1),
 //! and scripted views of the bench scenes through the demo's frame
-//! builder (the `bench` blocks, design/013 step dm4, [`mod@bench`]);
-//! [`run_units`] runs them.
+//! builder (the `bench` blocks, design/013 step dm4, [`mod@bench`]),
+//! and churn frames, one fill rasterized and the previous frame's
+//! released while that frame may still run (the `churn` blocks,
+//! design/014 step tl0); [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -37,6 +39,8 @@ pub mod bench;
 #[cfg(target_os = "macos")]
 mod bench_blocks;
 pub mod busy;
+#[cfg(target_os = "macos")]
+mod churn;
 #[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
@@ -129,12 +133,19 @@ pub enum Unit {
     /// frame builder, back to back: per frame kind a sampled block and one
     /// without markers. The unit's own size, not the parameters'.
     Bench(&'static str),
+    /// Churn frames of a multi-app scene (`glyph`, `line`) over the
+    /// 640 × 400 rectangle, `metal` in place, back to back: each frame
+    /// rasterizes one fill again under a new id, renders naming it,
+    /// releases the id the previous frame named, then waits for the
+    /// previous frame (design/014, "What to measure, and when").
+    /// [`CHURN_FRAMES`] timed frames.
+    Churn(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
     /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
-    /// `typing:line`, `bench:paris-1280x800`, ...
+    /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -146,6 +157,7 @@ impl Unit {
             Unit::Damage(s) => format!("damage:{s}"),
             Unit::Typing(s) => format!("typing:{s}"),
             Unit::Bench(s) => format!("bench:{s}"),
+            Unit::Churn(s) => format!("churn:{s}"),
         }
     }
 }
@@ -201,6 +213,31 @@ pub const TYPING_UNITS: [Unit; 3] = [
     Unit::Typing("line"),
     Unit::Typing("paragraph"),
 ];
+
+/// The `churn` units (design/014, step tl0): Glyph's and Line's churn
+/// frames. Not in the default set.
+pub const CHURN_UNITS: [Unit; 2] = [Unit::Churn("glyph"), Unit::Churn("line")];
+
+/// Timed frames of a `churn` block, as many as a back-to-back
+/// whole-frame block's.
+pub const CHURN_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The start of a `churn` block's name: `churn/{scene}/...`.
+pub const CHURN_PREFIX: &str = "churn/";
+
+/// The name of the `churn` block of `scene`.
+///
+/// ```
+/// use spinext_timing::workloads::churn_block;
+/// assert_eq!(churn_block("line"),
+///     "churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back");
+/// ```
+pub fn churn_block(scene: &str) -> String {
+    format!(
+        "{CHURN_PREFIX}{scene}/metal in place 640x400; one fill rasterized, the last released; \
+         double-buffered; back to back"
+    )
+}
 
 /// The typing recording's steps timed, as `s4-timing.md` item 1 times
 /// them (`spinext-metal/examples/timing.rs`, `STEPS`).

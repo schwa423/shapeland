@@ -27,7 +27,9 @@
 //!   Sans from the corpus), `bench` (scripted views of Tiger and
 //!   Paris-30k at 1280 × 800 and 2048 × 2048 through the demo's frame
 //!   builder, [`crate::workloads::bench`]; the scene files are found
-//!   through `SPINEXT_BENCH_SCENES`, else the demo's lookup) or unit
+//!   through `SPINEXT_BENCH_SCENES`, else the demo's lookup), `churn`
+//!   (churn frames of Glyph and Line over the 640 × 400 rectangle,
+//!   design/014 step tl0) or unit
 //!   names (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
@@ -36,9 +38,9 @@
 //!   `damage:line-rounded`, `damage:paragraph`,
 //!   `damage:paragraph-rounded`, `typing:glyph`, `typing:line`,
 //!   `typing:paragraph`, `bench:tiger-1280x800`, `bench:tiger-2048x2048`,
-//!   `bench:paris-1280x800`, `bench:paris-2048x2048`); default
-//!   `stages,paced,b2b,prepare` (`damage`, `typing` and `bench` only when
-//!   named). The units
+//!   `bench:paris-1280x800`, `bench:paris-2048x2048`, `churn:glyph`,
+//!   `churn:line`); default `stages,paced,b2b,prepare` (`damage`,
+//!   `typing`, `bench` and `churn` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -83,8 +85,9 @@ use crate::tsv::{
     write_table,
 };
 use crate::workloads::{
-    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, DAMAGE_UNITS, PACED_FULL_PREFIX,
-    PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit,
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS,
+    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
+    Unit,
     bench::{BENCH_UNITS, BenchKind},
 };
 
@@ -114,6 +117,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&DAMAGE_UNITS)
         .chain(&TYPING_UNITS)
         .chain(&BENCH_UNITS)
+        .chain(&CHURN_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -187,6 +191,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "damage" => units.extend(DAMAGE_UNITS),
                         "typing" => units.extend(TYPING_UNITS),
                         "bench" => units.extend(BENCH_UNITS),
+                        "churn" => units.extend(CHURN_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }
