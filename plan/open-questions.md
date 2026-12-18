@@ -620,3 +620,34 @@ section.
   considered if design/009's experiment (t4) points there (Josh,
   2026-12-17).
 
+
+- **OQ-37 — Revisiting set-aside performance ideas on other
+  hardware.** Raised by Josh (2026-12-17): when Spinext first runs
+  on another device (an iPhone, say), ideas discarded or deferred
+  on the M1 Max may matter more there, and should be measured
+  again. The verdicts so far rest on one machine: what a dispatch
+  costs against what a key costs, the fixed cost of place and
+  sort, the sort study's rejected techniques and the options not
+  taken in design/010 (D-49), threads for flattening, the
+  persistent key index's gate (design/012), fast variants under
+  D-55. What it asks of the work now: each idea set aside keeps
+  the measurement that set it aside in a form the timing harness
+  can run again (a block, a comparison), so that a new device is a
+  rerun and not a re-investigation. Status: **Open** — when a
+  second device is first measured.
+
+- **OQ-38 — Spinext beyond Metal: a Vulkan port, or WebGPU.**
+  Raised by Josh (2026-12-17): a Vulkan port will have to be
+  thought about (Fuchsia is its destination), and whether WebGPU
+  could match the speed without a change of architecture. Points
+  to settle then: which of the design's assumptions are Metal's
+  (one serial queue with hazard tracking ordering the GPU side,
+  kernels compiled from source at start, 64-bit integers in
+  kernels, indirect dispatch counts written by earlier kernels,
+  shared-memory buffers read by the CPU, the counter sample
+  buffers the stage timings use); what each costs elsewhere; and
+  what a design decided now should avoid depending on (design/012's
+  exact transform is the current case: integer or float, and what
+  each needs from a shading language). Status: **Open** — after
+  design/012's pieces; noted in design/012 where a choice bears
+  on it.
