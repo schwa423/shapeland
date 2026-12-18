@@ -12,6 +12,15 @@ oracle tests are the proof. You do not commit.
 
 ## What you build
 
+- First, in `spinext-retain/src/layer.rs` (design/015, D-69):
+  `impl<V> Index<Want> for Committed<V>` with `Output = (RasterId,
+  V)`, so that `committed[want]` is the want's raster and value;
+  `Want`'s number stays private. One unit test of it in the crate
+  (two keys, one requested twice, hits and misses; each want indexes
+  its own raster and value), with one mutation shown failing it and
+  restored. This is the only change to `spinext-retain`; the demo
+  keeps a `Want` where it keeps a key's index today.
+
 - In `spinext-timing/src/demo/frame.rs`: `RasterCache::rasters`
   becomes a `spinext_retain::Layer<Key, Held>` (with the layer's
   `WordBuild`); `full`'s `index`, `wanted`, `fresh`,
@@ -37,9 +46,10 @@ oracle tests are the proof. You do not commit.
 - If the layer's interface cannot express something `full` does today
   (an error path that must leave the cache as it was, the order of
   `rasterize_all` against other work, a value kept per raster), stop
-  and report it; do not change `spinext-retain` or the tests to fit.
-  A change inside `spinext-retain` that the migration needs is
-  reported with its reason, not made.
+  and report it; do not change `spinext-retain` (beyond the `Index`
+  impl above) or the tests to fit. Any other change inside
+  `spinext-retain` that the migration needs is reported with its
+  reason, not made.
 - Comments describe the code as it is: no history.
 
 ## Rules
@@ -52,7 +62,8 @@ oracle tests are the proof. You do not commit.
   2024 --config skip_children=true`. No em-dash or Unicode ellipsis in
   code comments.
 - Do not read `/Users/josh/fuchsia` or `spinext/spec-check/`. No
-  downloads. Change only `spinext-timing/src/demo/frame.rs`,
+  downloads. Change only `spinext-retain/src/layer.rs` (the `Index` impl
+  and its test), `spinext-timing/src/demo/frame.rs`,
   `spinext-timing/Cargo.toml` and `Cargo.lock` (say why if another
   file must change). Edit no test (none in `frame.rs`'s test module,
   none in `frame_oracle.rs`, none under `tests/`), no fixture, golden,
