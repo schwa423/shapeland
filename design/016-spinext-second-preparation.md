@@ -1,5 +1,5 @@
 # 016 — The second preparation: R19b, `flatten` and the exact transform
-Status: Draft
+Status: Approved (2026-12-18, D-74): the picks on Q1 to Q7; steps p3-t1 to p3-5; the SPEC text is adopted only by the separate decision p3-0
 Answers: design/012's build order item 3 (the second preparation and
 its conformance checks); the four points
 [xform-kernel.md](../spinext/reports/xform-kernel.md) part (a) leaves

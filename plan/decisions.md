@@ -1067,3 +1067,23 @@ bench blocks, under D-66. design/016 (the second preparation,
 which cuts the CPU cost of zoom and rotate frames directly) is
 taken up alongside: its questions with Josh while this builds.
 
+## D-74 — design/016 approved (the second preparation)
+
+2026-12-18. Josh approved design/016 with the draft's picks on its
+seven questions: the range check is on the four corners of the
+path's box under (M, t), within 2^20 − 2 subpixels (Q2), and the
+shift is fixed at k = 39 as its consequence (Q1), the box check
+being O(1) per placement and sufficient for every vertex, at the
+cost of refusing some legal fills near the range limit under
+rotation, which fall back to the first preparation; K is the f64
+nearest 64/15 and 64/5, given by bits (Q3); a half-extent outside
+2^−960 to 2^960 is an error (Q4); R19's evaluation is shared by
+both preparations (Q5); new `Error` variants with refusals under
+one case (Q6); the test agent's reference writes the fixtures (Q7).
+Steps p3-t1 to p3-5 may be built. The approval does not amend
+`SPEC.md`: the proposed text (R19b and the changes to R10, R21,
+R36, R47 item 1, example 9.10) is adopted only by Josh's separate
+decision (p3-0), taken after p3-t1's independent reference has
+confirmed example 9.10. The design does not move the demo onto the
+second preparation; that is a later piece.
+
