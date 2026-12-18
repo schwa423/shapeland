@@ -977,3 +977,16 @@ the tuple constructor. Josh picked a public
 line edited to call it, over a public field. `ZERO`, `next` and
 `get` stay public, because `metal` issues values from outside the
 core crate; this closes the earlier proposal to hide them.
+
+## D-68 — design/015: a raster's reported size is what its renderer stores
+
+2026-12-18. rl0-t found that `metal`'s exact `bytes` exceeds the
+formula on the raster value in the row term (Glyph: 192 of 291
+fills, at most 4 bytes each; corpus: 1,249 of 2,331 rasters, at
+most 724 bytes, 25,796 in all; never below): its pool reserves a
+fill's row starts from the fill's row bound before the GPU has
+rasterized it and does not shrink them. Josh agreed that each
+renderer reports what it stores: the entry term is the value's on
+every renderer, the row starts are the ones the renderer keeps, and
+`exact` means final, not equal across renderers. design/015's text
+and `RasterBytes`'s documentation say so; no renderer code changes.

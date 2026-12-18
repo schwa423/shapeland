@@ -176,9 +176,12 @@ commit, the value issued, releases when due.**
 pub struct TimelineValue(u64);
 
 // spinext_core::renderer
-/// A raster's size in the canonical form: 16 bytes per entry, 4 per row
-/// start (rows + 1), 32 for its header. `exact` once the renderer has
-/// read it back; else an upper bound.
+/// A raster's size as its renderer stores it, counted in the canonical
+/// form: 16 bytes per entry, 4 per row start, 32 for its header. The
+/// entries are those of the raster value on every renderer; the row
+/// starts are the ones the renderer keeps (`cpu`, `simd`: the value's
+/// rows + 1; `metal`: the rows its pool reserved for the fill, at least
+/// those). `exact` once the number is final; else an upper bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RasterBytes {
     pub bytes: u64,
@@ -449,7 +452,7 @@ covers only optimizations, and rl0 adds behaviour).
 | Step | What | Kind | Needs | Must pass |
 |---|---|---|---|---|
 | rl0 | `TimelineValue` to `spinext-core` with re-exports; `Intermediates`, `RasterBytes`; impls for `cpu`, `simd`, `metal` | behaviour-preserving; `bytes` new | nothing | every existing test unedited; rl0-t |
-| rl0-t | tests of `bytes` and the trait on the three renderers | tests only | rl0 | exact `bytes` equal to the formula on `raster_value` for Glyph's fills and the corpus, on all three; on `metal` a bound ≥ the exact size while queued; the trait's queries equal the inherent ones |
+| rl0-t | tests of `bytes` and the trait on the three renderers | tests only | rl0 | exact `bytes` for Glyph's fills and the corpus: on `cpu` and `simd` equal to the formula on `raster_value`; on `metal` the entry term equal to it and the row starts those of the pool's slot, at least the value's and within the fill's row bound; on `metal` a bound ≥ the exact size while queued; the trait's queries equal the inherent ones |
 | rl1-t | the layer's seeded model tests (Testing plan), committed ignored | tests only | nothing | they compile against rl1's signatures |
 | rl1 | `spinext-retain`: `Layer`, the hasher, `Preparer` held | new crate | design/011 rs1-h committed | rl1-t un-ignored; `cargo tree -p spinext-retain` shows only `spinext-core` |
 | rl2-t | the oracle and the equality tests in `demo/frame.rs`'s tests, and the GPU sequence for gap 2 (held until tl4) | tests only | rl1 | pass against today's demo |
@@ -615,7 +618,11 @@ without a `Preparer` and add it with rs1.
 **Q8. `bytes` before a raster is read back.** (a) An upper bound,
 flagged not exact (pick: never blocks, and the layer only reports it);
 (b) `None` until exact; (c) the renderer's actual memory, capacity
-included, which differs between the three renderers.
+included, which differs between the three renderers. Under (a) the
+exact number still counts what the renderer stores for the raster, so
+`metal`'s may exceed the other two's by the row starts its pool
+reserved and the raster does not reach (D-68); unused capacity of the
+buffers that hold rasters is in none of them.
 
 ## What approval covers
 

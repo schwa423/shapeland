@@ -76,15 +76,18 @@ pub trait Renderer {
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error>;
 }
 
-/// A raster's size in the canonical form of the raster pool
-/// ([`crate::layout`]): 16 bytes per [`crate::layout::Entry`], 4 per row
-/// start with `rows + 1` row starts, and 32 for its
+/// A raster's size as its renderer stores it, counted in the canonical
+/// form of the raster pool ([`crate::layout`]): 16 bytes per
+/// [`crate::layout::Entry`], 4 per row start, and 32 for its
 /// [`crate::layout::RasterHeader`]. Its entries are the pixels of its
-/// raster value (R29, R30); its rows run from the first row holding an
-/// entry to the last, 0 for an empty raster.
+/// raster value (R29, R30) on every renderer. Its row starts are the
+/// ones the renderer keeps: `rows + 1` with the rows running from the
+/// first row holding an entry to the last (0 for an empty raster), or
+/// more where a renderer reserves a raster's rows before it knows them.
+/// So two renderers may report different sizes for one raster value.
 ///
-/// `exact` once the renderer knows the size; else `bytes` is an upper
-/// bound on it.
+/// `exact` once the number is final; else `bytes` is an upper bound on
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RasterBytes {
     /// The size in bytes, or an upper bound on it.
