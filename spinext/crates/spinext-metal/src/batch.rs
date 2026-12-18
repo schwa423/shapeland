@@ -1109,6 +1109,14 @@ impl GpuPool {
         self.info[slot as usize].state == SlotState::Queued
     }
 
+    /// `slot`'s ready-at (design/014, "Per-buffer state"): `None` while
+    /// its fill is queued, else the value of the command buffer that
+    /// wrote its raster (0 for a raster the CPU wrote).
+    pub(crate) fn ready_at(&self, slot: u32) -> Option<TimelineValue> {
+        let info = &self.info[slot as usize];
+        (info.state != SlotState::Queued).then_some(info.ready_at)
+    }
+
     /// Marks the queued `slots` held, their rasters written by a flush
     /// whose bound adds `entries` entries and `row_words` row words.
     pub(crate) fn flushed(&mut self, slots: &[u32], entries: u64, row_words: u64) {

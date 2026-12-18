@@ -105,7 +105,10 @@ use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
 use crate::model::solid;
-use crate::model::timeline::{Timeline, TimelineValue};
+use crate::model::timeline::Timeline;
+/// A value on the renderer's timeline (design/014, "The public surface"):
+/// see [`MetalRenderer::completed`].
+pub use crate::model::timeline::TimelineValue;
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
@@ -803,6 +806,11 @@ impl SharedTimeline {
         self.lock().completed()
     }
 
+    /// The value of the last command buffer committed.
+    fn issued(&self) -> TimelineValue {
+        self.lock().issued()
+    }
+
     /// Returns once `value` is complete, counting one wait in the
     /// thread's [`crate::metal::Tally`] (as one `metal::wait` call did);
     /// returns whether it blocked (`value` above completed after a poll,
@@ -857,6 +865,11 @@ pub struct InPlace {
     /// The render's value; `None` when there was nothing to render (a
     /// frame with no damaged tile).
     value: Option<TimelineValue>,
+    /// What [`Self::value`] returns when `value` is `None`: issued at
+    /// the token's return (design/014, "Values given"). Kept apart from
+    /// `value` so that [`Self::wait`] and [`Self::is_complete`] wait and
+    /// poll as before.
+    returned: TimelineValue,
     /// The values of the renders issued before it and not complete then.
     /// The GPU's writes reach the CPU when their command buffer
     /// completes, so the target buffer holds this render's pixels only
@@ -889,6 +902,17 @@ impl InPlace {
     /// The surface size of the target buffer.
     pub fn size(&self) -> SurfaceSize {
         self.size
+    }
+
+    /// The render's value on the renderer's timeline (design/014, "The
+    /// public surface"): once [`MetalRenderer::completed`] is at least
+    /// it, the render has completed. When there was nothing to render (a
+    /// frame with no damaged tile), the value issued when
+    /// [`MetalRenderer::render_in_place`] returned: the last command
+    /// buffer the renderer had committed then, or 0 if none. Never
+    /// polls, never blocks.
+    pub fn value(&self) -> TimelineValue {
+        self.value.unwrap_or(self.returned)
     }
 
     /// Whether the render has finished on the GPU.
@@ -1268,6 +1292,7 @@ impl MetalRenderer {
             earlier.sort_by_key(|(at, _)| *at);
             let earlier = earlier.into_iter().map(|(_, v)| v).collect();
             let timeline = r.timeline.clone();
+            let returned = timeline.issued();
             Ok(match issued {
                 Some(issued) => {
                     if let Some(probe) = &r.probe {
@@ -1279,6 +1304,7 @@ impl MetalRenderer {
                     let at = generation.load(Ordering::Acquire);
                     InPlace {
                         value: Some(issued.value),
+                        returned,
                         earlier,
                         timeline,
                         target,
@@ -1289,6 +1315,7 @@ impl MetalRenderer {
                 }
                 None => InPlace {
                     value: None,
+                    returned,
                     earlier,
                     timeline,
                     target,
@@ -1298,6 +1325,69 @@ impl MetalRenderer {
                 },
             })
         })
+    }
+
+    /// The renderer's completed value (design/014, "The public surface"):
+    /// the largest value such that every command buffer the renderer
+    /// committed with a value up to it has completed; 0 before any.
+    /// Values are given at commit, 1, 2, 3 in commit order: to a render
+    /// (with the flush it joined), to a flush committed apart, and to a
+    /// chunked fill's last command buffer. Polls the command buffers in
+    /// flight, oldest first, on this thread; never blocks and counts
+    /// nothing.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer up to the first one still
+    /// running that ended in error.
+    pub fn completed(&self) -> TimelineValue {
+        self.timeline.poll()
+    }
+
+    /// The value after which `raster` can be read (design/014, "The
+    /// public surface"): that of the command buffer that wrote it, its
+    /// ready-at. `None` while its fill is queued, since no flush has
+    /// committed it yet; a render naming it then rasterizes it first.
+    /// `Some(0)` for a raster written from the CPU. Never polls, never
+    /// blocks. A growth or compaction of the pool committed after it
+    /// moves its entries, and [`Renderer::raster_value()`] waits for
+    /// that too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownRaster`] if `raster` is not held: never issued,
+    /// or released.
+    pub fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
+        Ok(self.pool.ready_at(header))
+    }
+
+    /// Returns once [`Self::completed`] is at least `value`: the one
+    /// call of these that blocks (design/014, "The public surface").
+    /// Returns at once if it already is; else waits for each command
+    /// buffer in flight with a value up to `value`, oldest first.
+    ///
+    /// Each call counts one wait in the thread's [`crate::metal::Tally`],
+    /// whether or not it blocked, as a render's own waits are counted.
+    /// It enters no [`testing::FrameLog`]: a frame log counts the waits
+    /// made inside a render call (`waits_made`, `waits`), so a caller
+    /// that waits here between renders sees them there only if it
+    /// differences the `Tally` itself.
+    ///
+    /// # Panics
+    ///
+    /// If `value` is above the last value issued (it would never
+    /// complete), and on an internal error: a command buffer up to
+    /// `value` that ended in error.
+    pub fn wait_until(&self, value: TimelineValue) {
+        let issued = self.timeline.issued();
+        assert!(
+            value <= issued,
+            "wait_until({}) is above the last value issued, {}: it would never complete",
+            value.get(),
+            issued.get()
+        );
+        self.timeline.wait_until(value);
     }
 
     /// The rasterize stage on the GPU; with `capture`, the pieces after
