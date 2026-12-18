@@ -676,3 +676,16 @@ Josh approved recording the SHA-256 and size of each samples file in
 the headers of the committed tables computed from it, so that a
 later re-summary (after a change of rule, for one) can tell whether
 its inputs are the same files. design/009 is amended accordingly.
+
+## D-48 — The core crate's square root uses the CPU's instruction
+
+*2026-12-17.* The flattener profile
+(`spinext/reports/flattener-profile.md`) found about two thirds of
+`spinext_core::prepare`'s time in the software square root of R19's
+segment counts, and measured 2.0 to 2.9 times on the three scenes
+from the CPU's own instruction with bit-identical output: the SPEC
+asks for a correctly rounded root, which the instruction gives.
+Josh approved replacing it, as a step of its own without a design
+doc, measured by an A/B in the timing harness. The profile's other
+two changes (counts in their own pass with reused scratch; threads)
+go to the flattening design.
