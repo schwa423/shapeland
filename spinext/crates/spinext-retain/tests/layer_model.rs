@@ -1419,7 +1419,6 @@ fn mutation_closure_called_on_a_hit_is_caught() {
 // The layer (ignored until step rl1).
 
 #[test]
-#[ignore = "rl1"]
 fn layer_passes_the_harness() {
     let stats = run_seeds(SEEDS, true, Layer::<Key, Val>::new);
     assert_coverage(&stats);
@@ -1429,7 +1428,6 @@ fn layer_passes_the_harness() {
 /// randomly seeded one the release order may differ between runs, so
 /// only one run per seed.
 #[test]
-#[ignore = "rl1"]
 fn layer_passes_the_harness_with_another_hasher() {
     run_seeds(SEEDS / 10, false, Layer::<Key, Val, RandomState>::new);
 }
@@ -1442,7 +1440,6 @@ fn fresh<S: BuildHasher + Default>() -> S {
 
 /// `WordBuild` hashes equal keys equally and deterministically.
 #[test]
-#[ignore = "rl1"]
 fn word_build_is_deterministic() {
     let a = fresh::<WordBuild>().hash_one((7u8, [1u64, 2, 3]));
     let b = fresh::<WordBuild>().hash_one((7u8, [1u64, 2, 3]));
@@ -1453,7 +1450,6 @@ fn word_build_is_deterministic() {
 /// The calls accept trait objects, as the demo's tests pass
 /// `&mut dyn Renderer`.
 #[test]
-#[ignore = "rl1"]
 fn layer_accepts_trait_objects() {
     let mut fake = Fake::new();
     let mut layer = Layer::<Key, Val>::new();
@@ -1476,7 +1472,6 @@ fn layer_accepts_trait_objects() {
 /// By hand, from the design's text: two frames, a retirement tagged
 /// with the issued value, released only once it completes.
 #[test]
-#[ignore = "rl1"]
 fn layer_by_hand() {
     let mut r = Fake::new();
     let mut layer = Layer::<Key, Val>::new();
