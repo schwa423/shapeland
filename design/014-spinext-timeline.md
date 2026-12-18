@@ -10,12 +10,14 @@ design/012 (D-58).
 **One counter per `MetalRenderer` gives every committed command buffer
 a value; the renderer polls command buffer status to advance
 "completed" and blocks only in `wait_until`. Every structure that
-today keeps command buffers to wait on keeps a value instead.
+today keeps command buffers to wait on keeps values instead.
 `release` stops waiting: a released raster's size is folded in once
 the flush that wrote it has completed, and its header slot returns to
-the free list then. A second staging set lets a render with queued
-fills proceed while the last flush runs. No existing test expectation
-changes, no kernel changes, and the `Renderer` trait is untouched.**
+the free list then; a queued fill's release drops it from the queue.
+A second staging set lets a render with queued fills proceed while
+the last flush runs. The only existing test expectations that change
+are those of a release of a queued fill (D-71); no kernel changes, and
+the `Renderer` trait is untouched.**
 
 What it buys by itself: a caller that releases a raster or queues a
 fill while its previous frame is still on the GPU no longer waits for
@@ -74,7 +76,7 @@ expressed against it; `release` that never waits; a second staging
 set; the churn experiment's block; existing bytes and counters
 unchanged.
 
-Non-goals: dropping a queued fill on release (Q1); failure recovery
+Non-goals: failure recovery
 (Q4); any change to the `Renderer` trait, `cpu`, `simd`,
 `rasterize(&PreparedFill)`, `render_in_place`'s signature or what
 `InPlace` promises (D-37 item 3); a second queue or a kernel event
@@ -91,13 +93,13 @@ value comparisons, one disappears, three stay on test-only paths.**
 |---|---|---|---|
 | `FrameSlot::pending`, `is_free`, `reclaim` (`renderer.rs` 358-377, 435-473); `free_frame_slot` 1638-1649; `reclaim_all` 835-845 | CPU writes of a slot's frame tables; reading its error word | every render; a wait when both slots run (third render in flight) | slot's busy-until value; `reclaim` calls `wait_until(busy_until)` |
 | `wait_all` in `render` (`renderer.rs` 1826) | the target's pixels and the slot's error word before the copy | every `render()` | `reclaim_all` as above, one wait per slot holding a value |
-| `Writers` (`renderer.rs` 714-717), updated 1793-1802; `InPlace::earlier`, `is_complete`, `wait`, `pixels` (736-831) | CPU read of the target buffer | every `render_in_place` read | target's ready-at (last render issued into it); `InPlace` holds its value |
-| `flush_cbs` (`renderer.rs` 947-948), pushed 1478, 1543-1545, 1749-1751, 1803-1806 | staging buffers; the pool's CPU reads | every frame carrying a flush | per staging set busy-until; per header slot ready-at; disappears as a list |
-| status check of `flush_cbs` (`renderer.rs` 1716-1729, `keep_flush`, `metal.rs` 345-357) | panics on a failed flush | every render | the timeline's poll (same classifier, same message) |
+| `Writers` (`renderer.rs` 714-717), updated 1793-1802; `InPlace::earlier`, `is_complete`, `wait`, `pixels` (736-831) | CPU read of the target buffer | every `render_in_place` read | target's ready-at (last render issued into it), the last of a list of values (`Writers`, `renderer.rs` 845); `InPlace` holds its value and the earlier ones (`earlier`, 879) |
+| `flush_cbs` (`renderer.rs` 947-948), pushed 1478, 1543-1545, 1749-1751, 1803-1806 | staging buffers; the pool's CPU reads | every frame carrying a flush | a list of values (`flushes`, `renderer.rs` 1105) until tl4 and tl5; then per staging set busy-until and per header slot ready-at, and the list goes |
+| status check of `flush_cbs` (`renderer.rs` 1716-1729, `keep_flush`, `metal.rs` 345-357) | panics on a failed flush | every render | the timeline's poll (same classifier, `keep_flush`'s message) |
 | `wait_flushes` at `flush_queue`'s top (`renderer.rs` 1312-1315) and in `render_stages` (1734-1736) | staging buffers; compaction's table | typing step, full redraw, churn | pick a free staging set; wait for the older only when both are busy |
-| `release` (`renderer.rs` 2286-2296): flush if queued, `sync_pool` | learning the released raster's size for holes and compaction | churn, full redraw (release all), demo's stale rasters | no wait (below) |
+| `release` (`renderer.rs` 2286-2296): flush if queued, `sync_pool` | learning the released raster's size for holes and compaction | churn, full redraw (release all), demo's stale rasters | no wait; a queued fill dropped, no flush (below) |
 | `raster_value` (`renderer.rs` 2300-2316), `sync_pool` 1597-1606 | CPU read of the raster's entries | tests | `wait_until(max(ready-at, layout value))`, then learn what is complete |
-| compaction's table, a CPU write (`batch.rs` 1189); `encode_compact`'s "every held raster learned" (1157-1160) | the table; the CPU's view of bases | compaction frames | the table's busy-until; compaction learns, waiting if needed (Q2) |
+| compaction's table, a CPU write (`batch.rs` 1189); `encode_compact`'s "every held raster learned" (1157-1160) | the table; the CPU's view of bases | compaction frames | the table's busy-until; compaction learns and settles pending releases, waiting if needed (Q2) |
 | `add_on_cpu` (1246-1270), the model paths below `Stages::Place` (1850-1858), `SortStage::load` (299-316), the hooks' `commit_and_wait` (3428, 3469, 3540, 3615), `force_compaction`, `flush()` and `pool()` (`batch_hooks.rs` 135-141, 184-187, 220-230), `skip_stat` (`frame_hooks.rs` 183-200) | CPU writes or reads on stage selections below `Stages::All` and in hooks | tests only | unchanged in behaviour; their waits become `wait_until(issued)` |
 
 Two kinds of memory need no CPU wait at all, by reading of the code:
@@ -149,13 +151,15 @@ on each in-flight command buffer up to v.**
   completes in commit order (`tests/gpu_frame_cost.rs` 73-75;
   design/012 Topic 4); in which order the statuses become visible is
   not known here.
-- **`wait_until(v)`:** returns at once if v ≤ completed; else calls
-  `waitUntilCompleted` on each in-flight command buffer with a value up
-  to v, oldest first, through `wait_each` (`renderer.rs` 852-858, kept
-  with its unit tests), then polls. It counts one wait in the thread's
-  `Tally` (`metal.rs` 49-56) per call, and returns whether it blocked
-  (v > completed on entry), which the call sites add to
-  `FrameLog::waits` as `!is_finished` does today. A value above issued
+- **`wait_until(v)`:** polls, and returns at once if v ≤ completed;
+  else calls `waitUntilCompleted` on each in-flight command buffer with
+  a value up to v, oldest first, then polls (`model/timeline.rs`
+  210-235). It counts one wait in the thread's `Tally` (`metal.rs`
+  49-56) per call, and returns whether it blocked (v > completed after
+  that first poll), which the call sites add to `FrameLog::waits` as
+  `!is_finished` does today. A holder of a list of values (below) waits
+  until each through `wait_each` (`renderer.rs` 829-837, 1000-1006,
+  kept with its unit tests), one call each. A value above issued
   panics: it would never complete.
 - **Values given:** a frame gets its render command buffer's value,
   which covers a joined flush; a flush apart gets its own; a chunked
@@ -163,8 +167,11 @@ on each in-flight command buffer up to v.**
   `InPlace` carries its render's value, or issued at its return when
   nothing was rendered.
 - **Failure.** Options: (a) the poll or wait that first sees a status
-  of error panics with today's text, as `keep_flush` and `wait` do;
-  (b) mark the value failed and report every handle with that ready-at
+  of error panics with today's text followed by the error's: a poll
+  with `keep_flush`'s, "internal error: a flush's or a joined render's
+  command buffer did not complete", a wait with `wait_each`'s,
+  "internal error: a render's command buffer did not complete"
+  (`model/timeline.rs` 75-83, `metal.rs` 352-363); (b) mark the value failed and report every handle with that ready-at
   or later lost for the layer to recreate (design/012 Topic 4).
   **Pick (a):** no hook can end a command buffer in error
   (`renderer.rs` 1719-1721), so (b) could not be tested; piece 2's
@@ -187,8 +194,20 @@ Rasters carry no busy-until of their own.**
 | compaction's table | `busy_until` | the compacting command buffer | as above |
 | `SlotInfo` (`batch.rs` 893-900) | `ready_at` | the flush that wrote the raster | CPU reads its header and entries only when completed ≥ max(ready-at, layout value) |
 | `GpuPool` | `layout_at`, `last_writer` | growth or compaction; every flush | `PoolState` read only when completed ≥ `last_writer` |
-| target | `ready_at` (shared with tokens, replacing `Writers`) | every render into it | `InPlace::pixels` waits until it |
-| `GpuPool` | `pending: Vec<(slot, ready_at)>` | `release` | folded when completed ≥ max(ready-at, layout value) |
+| target | `ready_at`: the last of `Writers`' values (shared with tokens) | every render into it | `InPlace::pixels` waits until each |
+| `GpuPool` | `pending: Vec<(slot, ready_at)>` | `release` | folded when completed ≥ max(ready-at, layout value), and before a compaction is encoded |
+
+Three holders keep a list of values where the table gives one:
+`Writers` (`renderer.rs` 845) and `InPlace::earlier` (879) keep the
+renders issued into the target and not seen complete when the next
+was issued, and `flushes` (1105) the flushes not yet waited for or
+seen complete; the last value of each list is the holder's. A read or
+a wait goes until each value, one `Tally` wait and one count in
+`FrameLog::waits` each, as each command buffer those lists held before
+the timeline was waited for, so that both counters stay exact.
+`flushes` goes when tl4 and tl5 give the header slots and staging
+sets their own values; `Writers` and `earlier` stay with `InPlace`'s
+promise (D-37 item 3).
 
 A raster's busy-until is bounded by issued at its release: no render
 after the release can name it (`validate_frame`, `renderer.rs`
@@ -206,10 +225,12 @@ Invariants a test checks (I1 to I8):
    completed ≥ the holder's ready-at and the layout value.
 4. `release` makes no blocking wait and no `Tally` wait.
 5. A slot is in exactly one of queued, held, pending, free; it enters
-   the free list only by a fold, once.
-6. holes plus live equals the learned sizes of every pending-folded
-   and held raster; compaction is encoded only with no held raster
-   unlearned.
+   the free list once per release: by a fold, or by its fill's drop
+   from the queue.
+6. holes plus live equals the learned sizes of every raster folded
+   since the last compaction and every held raster learned; a
+   compaction is encoded only with no held raster unlearned and no
+   release pending.
 7. A flush writes a staging set that is free, or the call has recorded
    one blocking wait for the older set first.
 8. `wait_until(v)` returns with completed ≥ v, counting one `Tally`
@@ -218,9 +239,11 @@ Invariants a test checks (I1 to I8):
 ### Release, fold and reuse
 
 **Conclusion: `release` maps the id to `RELEASED` at once, as today
-(`renderer.rs` 2292); folds at once when the raster's size is known or
-learnable without waiting; otherwise records it as pending. Pending
-releases fold at the next `release`, `raster_value` or `flush()`.**
+(`renderer.rs` 2588); drops a queued fill from the queue; folds a held
+raster at once when its size is known or learnable without waiting;
+otherwise records it as pending. Pending releases fold at the next
+`release`, `raster_value` or `flush()`, and before a compaction is
+encoded.**
 
 - **A held, learned raster** folds at once: its size is in `SlotInfo`
   (`batch.rs` 1064-1075 needs nothing more).
@@ -234,11 +257,23 @@ releases fold at the next `release`, `raster_value` or `flush()`.**
 - **A queued fill:** options (a) flush the queue in a command buffer of
   its own, committed and not waited for, then record the release
   pending at that flush's value; (b) drop it from the queue (D-37
-  item 1). **Pick (a)** (Q1): (b) changes an existing expectation:
-  `tests/gpu_batch.rs` 1365-1377 releases a queued fill and asserts
-  `queued_fills() == 0` and the pool equal to the model's after both
-  batches (1379-1386).
-- **Reuse:** a folded slot is pushed on the free list, the last
+  item 1). **Pick (b)** (Q1, D-71): nothing is submitted for it; its
+  id becomes unknown as for any release; its header slot goes back on
+  the free list without a fold, since no size of it entered live or
+  the holes. (a)'s flush is a flush like any other, so it can wait for
+  the older staging set or for a due compaction (Q2, Q3), against I4.
+  (b) changes one GPU case's expectation, and the model's release rule
+  with its tests: `tests/gpu_batch.rs` 1365-1377
+  releases a queued fill and asserts `queued_fills() == 0` and the pool
+  equal to the model's after both batches (1380-1387) ("The counters
+  and existing tests").
+- **A fill over the piece capacity** (a chunked fill) is queued like
+  any other (`queue_fill`, `renderer.rs` 1427-1457) and chunked only
+  when a flush plans it (`plan_flush`, 703-733). At its release it is
+  either still queued, and dropped as above, or already submitted, and
+  released as a held raster whose ready-at is its last command
+  buffer's value (1734-1739).
+- **Reuse:** a folded or dropped slot is pushed on the free list, the last
   released first (`batch.rs` 924-925, `free`), and `assign` takes it at once
   (1003-1020). Safe without a wait: the new raster's header and
   entries are written by a flush committed after every render that
@@ -253,6 +288,17 @@ releases fold at the next `release`, `raster_value` or `flush()`.**
   steady churn, so holes grow without bound [I]; (c) a compaction
   kernel that also moves the unlearned tail. **Pick (a)** (Q2): it is
   rare (once per live size of churn) and counted; (c) changes a kernel.
+- **Pending releases at a compaction** are settled before it is
+  encoded. The compaction moves held rasters only, so a release still
+  pending would later be folded from a header the compaction did not
+  carry. The compacting flush's one counted wait in Q2 (a) is until the
+  largest of max(writer's value, layout value) over the unlearned held
+  rasters and the pending releases; it then learns them, folds the
+  pending releases, and re-checks the threshold.
+- **A cancelled compaction:** when the re-check finds holes no longer
+  above live, the flush encodes no compaction and still commits its
+  command buffer with a value, empty if nothing was queued
+  (`model/timeline.rs` 1073-1081, 1099-1119).
 
 ### The second staging set
 
@@ -284,20 +330,28 @@ waiting; rejected, since frame slots stop at two too (`SLOTS`).
 ### The public surface
 
 **Conclusion: three inherent methods on `MetalRenderer`, one on
-`InPlace`, a value type; `release` keeps its trait signature and stops
-blocking; nothing else changes.**
+`InPlace`, a value type in `spinext-core`; `release` keeps its trait
+signature and stops blocking; nothing else changes.**
 
 ```rust
-// spinext_metal::renderer
+// spinext_core::timeline; re-exported as spinext_metal::renderer::TimelineValue
+// and spinext_metal::model::timeline::TimelineValue
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct TimelineValue(u64);
-impl TimelineValue { pub fn get(self) -> u64; }
+impl TimelineValue {
+    pub const ZERO: Self;
+    pub const fn new(n: u64) -> Self;
+    pub fn get(self) -> u64;
+    pub fn next(self) -> Self;
+}
 
 impl MetalRenderer {
     /// Polls; never blocks. Panics on a failed command buffer.
     pub fn completed(&self) -> TimelineValue;
-    /// The value after which the raster can be read: `None` while its
-    /// fill is queued; `UnknownRaster` if not held.
+    /// The value after which the raster can be read: the later of its
+    /// writer's value and the pool's layout value at the call, so it
+    /// grows when a later flush grows or compacts the pool. `None`
+    /// while its fill is queued; `UnknownRaster` if not held.
     pub fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error>;
     /// The one blocking call. Panics above issued or on a failure.
     pub fn wait_until(&self, value: TimelineValue);
@@ -308,9 +362,18 @@ impl InPlace { pub fn value(&self) -> TimelineValue; }
 `&self` because the timeline is shared with `InPlace` tokens through
 interior mutability, as `Writers` is today (`Arc<Mutex<..>>`,
 `renderer.rs` 717) [I]. A newtype rather than a bare `u64` keeps values
-from mixing with ids and counts (Q5). `ready_at` returns `None` for a
-queued fill because its value is not known until a flush commits it;
-the layer reads `None` as "not ready". `bytes(handle)` (design/012's
+from mixing with ids and counts (Q5). The type lives in `spinext-core`
+(`timeline.rs`; design/015, step rl0) with its field private; `new`,
+`ZERO`, `get` and `next` are public because `spinext-metal` issues
+values from outside the core crate (D-67). `ready_at` returns `None`
+for a queued fill because its value is not known until a flush
+commits it; the layer reads `None` as "not ready". A read of a raster needs its
+writer complete and also the pool's layout value, since a growth or
+compaction moves every held raster's entries; `ready_at` answers with
+the later of the two as they stand at the call. A flush committed
+after the call that grows or compacts the pool makes the answer
+larger, so a caller asks again after each frame it issues rather than
+keeping an earlier answer (step tl3a). `bytes(handle)` (design/012's
 interface) waits for piece 2.
 
 Stays as it is: `rasterize(&PreparedFill)`, `rasterize_all`,
@@ -324,8 +387,10 @@ puts them on the trait, `cpu` and `simd` return completed = issued and
 
 ### The counters and existing tests
 
-**Conclusion: every counter keeps its meaning; no existing test's
-expectation changes.**
+**Conclusion: every counter keeps its meaning; the existing
+expectations that change are those of a release of a queued fill
+(D-71) and of `ready_at` across a compaction, and two ignored cases
+run.**
 
 `COUNTERS.md` defines no wait or buffer counter (it defines S2's tile
 and key counts, read in full for "wait", "buffer", "GPU"), so it is
@@ -346,13 +411,42 @@ and why each stands:
 - `full_redraw`, `repeated_full_redraw` (592-679, 1086-1150): releases
   follow a waited frame, so folds and compactions fall where they do
   today; set 1 is never grown.
-- `gpu_batch` `after_frame_second_*` (1338-1390), `release_queued`
-  (1005-1048), `threshold` and the compaction cases (1595-1955): Q1's
-  pick keeps `queued_fills() == 0`; releases after `flush()` fold at
-  once. The mutation notes of `raster_value_flushes_after_...` and
-  `release_flushes_after_...` (`gpu_batch.rs` 213-224) name the wait at
-  `flush_queue`'s top, which becomes the set choice; restating those
-  comments needs the owner's yes (D-16), no expectation moves.
+- `gpu_batch` `after_frame_second_value` (1338-1390), `release_queued`
+  (1005-1048), `threshold` and the compaction cases (1595-1955):
+  `release_queued` checks only what a released id does and the values
+  and pixels of the other fills, which a drop leaves as they are [I];
+  releases after `flush()` fold at once. The mutation notes of
+  `raster_value_flushes_after_...` and `release_flushes_after_...`
+  (`gpu_batch.rs` 195-215) name the wait at `flush_queue`'s top, which
+  becomes the set choice; restating those comments needs the owner's
+  yes (D-16).
+- Changes at tl4 (D-71): `gpu_batch` `after_frame_second_release`
+  (`after_frame_second_batch(true)`, 1338-1390) releases a queued fill
+  of the second batch, which is dropped and flushes nothing, so its
+  `queued_fills() == 0` (1377) and its pool equal to
+  `model_pool(&[&first, &second])` (1380-1387) no longer hold, and its
+  mutation note names a flush the release no longer makes. In the
+  model, `Model::release` (`model/timeline.rs` 882-942) flushes a queued
+  fill and panics where that flush would wait; that rule,
+  `release_would_wait` (943-951) and the unit test
+  `a_release_whose_flush_would_wait_is_undefined` (1609-1622) go. In
+  `timeline_model.rs` the shadow's release flushes (498-504), the
+  generator skips a release whose flush would wait (1050-1066) and the
+  runs assert such skips occur (1196-1202); the cases
+  `gap1_release_whose_flush_waits_for_a_set_panics` and
+  `..._for_a_compaction_panics` (1543-1592) expect the panic; and
+  `gap2_a_release_pending_across_a_compaction` (1594-1643) folds the
+  pending release after the compaction. Each becomes a drop with no
+  wait, or a fold before the compaction.
+- Changes at tl3a: `gpu_timeline` `raster_value_after_a_compaction`
+  (175-179, ignored, `raster_value_probe(true)` 836-914) asserts that
+  R's ready-at asked after the compacting frame is still R's flush's
+  and below the frame's; with the layout value it is the frame's. It
+  then runs. In `raster_value_probe(false)` R's ready-at stays R's
+  flush's unless the frame's flush grows the pool [I: whether it does
+  is not checked here]. `raster_value_after_a_later_flush` (167-171) stays
+  ignored until tl4: `raster_value` waits for every flush until
+  `flushes` goes, and only then for max(ready-at, layout value) alone.
 - `metal.rs`'s `keep_flush` tests and `renderer.rs`'s `wait_each`
   tests: both functions stay, used by the timeline.
 
@@ -368,7 +462,8 @@ owner's ban on GPU work still holds, in which case the step waits.
 | tl1 | `model::timeline`: values, poll over a completion trait, `wait_until`, the slot states, pending releases, staging choice; pure Rust | no renderer change | the seeded model tests (Testing plan) on every host |
 | tl2 | The renderer on the timeline; `release` and staging still wait (`wait_until` of the last flush) | behaviour-preserving: same bytes, same counters | every existing test unchanged; I1 to I3 asserted in debug builds |
 | tl3 | `completed`, `ready_at`, `wait_until`, `InPlace::value` public | behaviour-preserving | new GPU cases of the queries |
-| tl4 | Non-blocking release, pending folds, Q1 (a), Q2 (a) | changes when the CPU waits | existing tests; new: release after an unwaited frame makes no `Tally` wait; reuse-after-release case |
+| tl3a | `ready_at` the later of the writer's value and the layout value | behaviour-preserving; `ready_at`'s answer only | existing tests; `raster_value_after_a_compaction` runs with its expectation changed (above) |
+| tl4 | Non-blocking release, a queued fill dropped (Q1 (b)), pending folds, Q2 (a) with pending releases settled before a compaction; `raster_value` waits only until max(ready-at, layout value); the model's release rule and its tests to match | changes when the CPU waits | existing tests, the tl4 changes above; `raster_value_after_a_later_flush` runs; new: release after an unwaited frame makes no `Tally` wait; reuse-after-release case; drop and compaction cases (Testing plan) |
 | tl5 | Second staging set | changes when the CPU waits; buffers only where it waited | existing tests; new: queued fills after an unwaited flushing frame make no wait; both sets busy makes one |
 
 design/007's "Waits outside a frame" is amended to match after tl5,
@@ -390,7 +485,9 @@ run's kernel safety rules are met trivially.**
   operations from a fixed seed; 10,000 seeds per test; each step checks
   I1 to I8 against a shadow of which values finished. Mutations to
   check: completed advancing past a gap; a fold before ready-at;
-  choosing a busy set; `release` calling `wait_until`.
+  choosing a busy set; `release` calling `wait_until`; a queued fill's
+  release committing a flush; a compaction encoded with a release
+  pending.
 - **GPU, release and reuse (tl4).** On Glyph and Line (Line's frame is
   long enough that the previous frame is likely in flight [I]): render
   frame F in place naming raster R, its token not waited; release R;
@@ -400,12 +497,21 @@ run's kernel safety rules are met trivially.**
   changes F's pixels. The case records through `InPlace::is_complete`
   whether F was still running at the release, and fails if it never
   was over its repetitions, so that it cannot pass vacuously.
+- **GPU, drop and compaction (tl4).** A queued fill released after an
+  unwaited frame: no command buffer committed, no `Tally` wait,
+  `queued_fills()` one less, its slot the next fill's, every other
+  raster's value `cpu`'s. A raster released unlearned and still
+  pending when a compacting flush is encoded: folded before the
+  compaction, every held raster's value `cpu`'s afterwards.
 - **GPU, staging (tl5).** As `after_frame_second_batch` with three
   batches and no waits: every raster's value is `cpu`'s; the frame log
   shows one wait only when both sets were busy.
 - **Queries (tl3).** `ready_at` is `None` while queued, then a value
   ≤ issued; after `wait_until` of it, `completed()` ≥ it and
   `raster_value` makes no blocking wait.
+- **Ready-at and the layout (tl3a).** After a frame whose flush
+  compacts the pool, a held raster's `ready_at` is that frame's value;
+  after `wait_until` of it, `raster_value` makes no blocking wait.
 - **Unchanged:** every conformance, golden, model and counter test in
   `spinext-metal/tests/`; the timing harness's pixel checks.
 
@@ -451,8 +557,8 @@ abstraction.**
 
 `model::timeline` is pure Rust, no Metal type, generic over its
 completion source; it lives in `spinext-metal::model` (built on every
-host) until piece 2 decides whether the trait needs the value type, and
-then moves to `spinext-core`. Fuchsia's counterpart is its fences
+host), since it models `metal`'s pool; its value type is
+`spinext-core`'s (design/015). Fuchsia's counterpart is its fences
 (OQ-32). The Metal part is `status()`, `waitUntilCompleted` and the
 one queue's ordering. The retention layer sits below Shapeland's
 renderer abstraction (D-53), so Forma never sees a value and stays a
@@ -471,14 +577,17 @@ drop-in, unmodified.
 
 ## Questions for the owner
 
-**Q1. Releasing a queued fill.** (a) Flush it without waiting, as
-today but non-blocking (pick: no test changes). (b) Drop it from the
-queue (D-37 item 1): no command buffer, but `gpu_batch`'s
-`after_frame_second_batch(true)` expectations change (D-16).
+**Q1. Releasing a queued fill.** (a) Flush it in a command buffer of
+its own, not waited for: that flush can wait for the older staging set
+or a due compaction, against I4. (b) Drop it from the queue (D-37
+item 1; pick, D-71): no command buffer and no wait; `gpu_batch`'s
+`after_frame_second_batch(true)` and the model's release cases change
+(D-16).
 
 **Q2. A compaction due while held rasters are unlearned.** (a) The
-compacting flush waits for them, as today's compacting render waits
-for every flush (pick: rare, counted). (b) Postpone: unbounded holes
+compacting flush waits for them and for the pending releases, folding
+those first, as today's compacting render waits for every flush (pick:
+rare, counted). (b) Postpone: unbounded holes
 under churn. (c) A kernel that moves the unlearned tail: no wait, a
 kernel change.
 
@@ -498,8 +607,8 @@ build until the experiment has run.
 
 ## What approval covers
 
-The picks above, the public surface as written, steps tl0 to tl5 and
-the testing plan. It does not cover the restated mutation comments in
+The picks above, the public surface as written, steps tl0 to tl5 with
+tl3a, and the testing plan. It does not cover the restated mutation comments in
 `gpu_batch.rs` (each needs its own yes, D-16), design/007's amendment,
 any change to the `Renderer` trait, or running the experiment while
 benchmarking is forbidden.
