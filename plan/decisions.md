@@ -646,3 +646,16 @@ are the benchmark metric, paced rows are reported but not judged,
 and paced work is limited to the gap experiment (t4) and one
 cross-renderer table. The amendment adds back-to-back whole-frame
 wall and CPU rows, so that a renderer's CPU side is in the metric.
+
+## D-45 — Whole-frame rows stay; two guards on what a comparison judges
+
+*2026-12-17.* Josh confirmed the back-to-back whole-frame wall and
+CPU rows that D-44's amendment added, and approved two guards on
+the established rule, both seen needed in the harness's first
+comparisons: a row is not judged when its block's calibration
+probes show machine drift between the two builds' runs (five GPU
+rows of one small-damage block came out at 0.35 to 0.61 between
+identical builds, with that block's probes at 0.62), and a row is
+not judged when its median is near zero (a ratio of -0.6 on a row
+of about 0 µs). design/009 states them: drift is a probe row
+meeting the established rule; near zero is a median under 1 µs.

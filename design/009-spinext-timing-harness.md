@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -405,9 +405,22 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   a side their intervals span a factor of 1.13 or more; back-to-back
   stage rows, about 1.03), because a paced frame's cost includes
   what the system's power management does to a lightly loaded
-  thread and GPU, which is not the renderer's. Probe rows whose
-  interval excludes 1 are listed as machine drift between the two
-  builds' runs.
+  thread and GPU, which is not the renderer's.
+- **Two guards on a back-to-back row (D-45).** *Drift:* a block's
+  probes drift when one of its probe rows meets the established
+  rule between the two builds (the machine, not the build, differed
+  over that block: small-damage blocks switch between two cost
+  levels about 2.2 times apart, and their probes move with them).
+  Every row of such a block gets the verdict `drift` and is not
+  judged; the table lists the blocks, and the remedy is more runs.
+  The plain test of the probe's interval excluding 1 is not used,
+  because with six probe rows a block it would withhold about a
+  quarter of all blocks by chance. *Near zero:* a row whose median
+  of run medians is under 1 µs in either build (the time a command
+  buffer spends outside its stages, for one) gets the verdict
+  `near zero` and is not judged: its ratio means nothing. The floor
+  is a parameter written into the header. Rows not judged keep
+  their figures.
 - **Files:** TSV with `#` header lines, as `spinext/reports/data/`
   holds today. Three files per invocation: `runs.tsv` (one row per run:
   machine state, profile readback, flags), `samples.tsv` (one row per
