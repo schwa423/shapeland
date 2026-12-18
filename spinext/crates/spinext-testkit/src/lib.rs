@@ -37,6 +37,7 @@ pub mod fixtures;
 pub mod generate;
 pub mod goldens;
 pub mod hash;
+pub mod intermediates;
 pub mod multiapp;
 pub mod play;
 pub mod prepare_reference;
