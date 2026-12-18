@@ -779,3 +779,17 @@ a distance bound is the fallback, taken only if a test shows the GPU
 does not give the CPU's bits. Fractional translation is an argument
 of raster generation (Q8 (a)). The SPEC itself is still amended only
 by a later, explicit decision.
+
+## D-55 — Conformant and fast modes are a principle of Spinext; each fast variant needs a measurement
+
+*2026-12-17.* A renderer is created in a conformant mode, in which
+every stage gives the specified bytes (what the byte-for-byte tests
+and CI run), or in a fast mode, in which a stage may run a variant
+built from the same source that differs within a stated bound,
+checked by that bound and by a diff golden per hardware (the pattern
+of OQ-28 (E), generalized). A fast variant is added only where a
+measurement shows it is faster, and with its own approval. For
+design/012 this means byte equality does not depend on the GPU
+reproducing the CPU's 32-bit arithmetic: if it cannot, the
+conformant mode runs the specified transform on the CPU and the GPU
+transform is a fast variant.
