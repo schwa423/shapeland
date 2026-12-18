@@ -990,3 +990,16 @@ renderer reports what it stores: the entry term is the value's on
 every renderer, the row starts are the ones the renderer keeps, and
 `exact` means final, not equal across renderers. design/015's text
 and `RasterBytes`'s documentation say so; no renderer code changes.
+
+## D-69 — design/015: a want is resolved by indexing the commit result
+
+2026-12-18. The rl3 builder found that nothing public turned a
+`Want` into its place in `Committed::rasters`, so a caller could
+not tell which raster belongs to which request. Josh agreed to
+`Index<Want> for Committed<V>` (`committed[want]` gives the raster
+and the caller's value), with the want's number kept private, over
+a public index on `Want`. A want of another frame is not detected.
+His idea of ids set aside by the layer, so that a request returns
+the renderer's handle at once, is recorded as OQ-40 and not done
+now.
+

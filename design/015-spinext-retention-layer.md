@@ -43,7 +43,8 @@ value) are used as defined there. In addition:
   layer holds a raster for the key. **Miss**: it does not; the
   caller's closure prepares the fill.
 - **Want**: the index of a key in the frame's list of distinct keys,
-  returned by a request; resolved to a `RasterId` at commit.
+  returned by a request; resolved to a `RasterId` at commit, by
+  indexing what commit returns with it.
 - **Commit**: the end of a frame's requests: one `rasterize_all` of
   the misses, then retirement.
 - **Retire**: remove a raster from the layer's map because the frame
@@ -225,6 +226,11 @@ pub struct Committed<V> {
     pub prepared: usize,
     pub segments: usize,
 }
+
+/// A want's raster and value: `committed[want]`. The want is one this
+/// commit's frame returned; another frame's want gives another
+/// raster or panics.
+impl<V> Index<Want> for Committed<V> { type Output = (RasterId, V); }
 
 pub struct Layer<K, V = (), S = WordBuild> { /* map, frame list, misses, retirees, Preparer */ }
 

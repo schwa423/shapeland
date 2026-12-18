@@ -691,3 +691,21 @@ section.
   (projective) transform is not an affine one, so neither today's
   fills nor design/012's levels cover it. Status: **Resolved** by
   design/013 (D-59, D-60); a 3D transform stays a non-goal.
+- **OQ-40 — Raster ids provided by the caller of Spinext's
+  renderer.** Today the renderer returns each raster's id (SPEC R16,
+  `Renderer::rasterize` and `rasterize_all`), so the retention layer
+  (design/015) cannot name a miss's raster before its commit and
+  hands out a per-frame want that the caller resolves afterwards
+  (D-69). Josh's idea, after Flatland's client-provided ids
+  (`CreateTransform(transform_id)`): the caller provides the id when
+  the raster is created, so the layer sets an id aside at the
+  request of a miss and returns it at once, hits and misses alike,
+  and the want and its lookup go away. The renderer gets no new
+  state: an id not yet created is unknown, as any other, and
+  creating one already held is an error. To settle: the amendment
+  of R16, the trait and the conformance checks; who owns the id
+  space when one renderer has several callers (Flatland's ids are
+  per session); whether the single-fill `rasterize` keeps returning
+  an id. Best decided with design/014's open amendments, which
+  touch the same trait. Status: **Open**.
+
