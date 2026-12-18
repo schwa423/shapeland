@@ -1,5 +1,5 @@
 # 011 — Spinext's `prepare` restructured: counts in their own pass, reused scratch
-Status: Draft
+Status: Draft; held until design/012 is reviewed (2026-12-17, D-52)
 Answers: the second change of
 [spinext/reports/flattener-profile.md](../spinext/reports/flattener-profile.md)
 (D-48 left it to a design; D-51 narrowed this design to it). Threads

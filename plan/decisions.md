@@ -728,3 +728,10 @@ options with picks and the order of building, no kernels; a build
 design follows per piece. Threads for flattening are decided in
 design/012, not before, because retained paths take flattening off
 the per-frame path.
+
+## D-52 — design/011 is held until design/012 is reviewed
+
+*2026-12-17.* No renderer calls `prepare` itself (renderers take a
+`PreparedFill`), so design/011's gain reaches only a caller that
+keeps a `Preparer` across frames, and design/012 decides who that
+is. Josh decided design/011 waits for design/012's review.
