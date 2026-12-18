@@ -68,7 +68,7 @@ buffer; intervals are 95% bootstrap intervals over runs [M]:
   should be [M]. The ratio and difference above are computed from the
   32 runs' medians in the samples files (not in git, D-46; their
   SHA-256 and sizes are in [data/x12b/compare.tsv](data/x12b/)).
-- No process name but the harness's is in the tables (36 names
+- No process name but the harness's is in the tables (34 names
   checked, 5 files, 0 hits).
 
 ## Notes
