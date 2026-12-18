@@ -26,6 +26,7 @@ use crate::tsv::{SampleRecord, SummaryRecord};
 
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
+pub mod grid;
 #[cfg(target_os = "macos")]
 mod host;
 #[cfg(target_os = "macos")]
@@ -255,9 +256,37 @@ pub struct BlockResult {
     pub frames: Vec<FrameObs>,
     /// Its calibration probes.
     pub probes: Vec<ProbeObs>,
-    /// Block-level items for `runs.tsv` (the profile read back, missed
-    /// frames, the P-core share over the block, the pixel check), each
-    /// written as the column `{block}::{name}`.
+    /// Block-level items for `runs.tsv`, each written as the column
+    /// `{block}::{name}`, in this order when present (the workload's own
+    /// first, then the host's):
+    ///
+    /// - `pixels`: the pixel check, free text (`equal to cpu`, or what a
+    ///   block with no frame checked);
+    /// - `note`: a workload's free text (the flush blocks' sizes, before
+    ///   the host's items; the retained render blocks' key counts, after
+    ///   them);
+    /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
+    ///   `{policy} ({error})`;
+    /// - `workgroup_join` (V2, paced): `joined` or the error;
+    /// - `warmup_frames`: warm-up frames run, a count;
+    /// - paced blocks only ([`grid`]): `period_ns`, the period in
+    ///   nanoseconds; `slots`, the slots elapsed (taken or skipped, to the
+    ///   first slot not decided); `probe_slots`, the probe slots among
+    ///   them; `probes_run`, the cadence probes run; `probes_deferred`,
+    ///   those run late for a skipped probe slot; `skipped_slots`, the
+    ///   slots that carried nothing; `missed_frames`, timed frames (not
+    ///   warm-up) that ended after their slot's end; each a count;
+    /// - `workgroup_interval_errors` (V2, paced): intervals that failed to
+    ///   start or finish, a count;
+    /// - `frames`: timed samples, a count;
+    /// - `p_share`: the P cores' share of the process's CPU time over the
+    ///   block, four decimals, `-` with no CPU time, or `unavailable`;
+    /// - `qos`, `time_constraint`: the thread's QoS class and policy read
+    ///   back at the block's end (the policy as `default ({value})` when
+    ///   the kernel's default);
+    /// - `time_constraint_left`, `qos_left` (V2): the policy and class
+    ///   after the standard policy was set again, each with the result of
+    ///   setting it.
     pub items: Vec<(String, String)>,
 }
 

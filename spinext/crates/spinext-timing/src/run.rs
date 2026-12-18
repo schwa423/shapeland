@@ -470,14 +470,18 @@ pub fn execute(args: &RunArgs) -> Result<Report, String> {
         ));
         samples.extend(workloads::probe_records(run, &b.name, &b.probes, tb));
         if let Some((_, m)) = b.items.iter().find(|(k, _)| k == "missed_frames") {
-            let slots = b
-                .items
-                .iter()
-                .find(|(k, _)| k == "probe_slots")
-                .map_or("-", |(_, v)| v.as_str());
+            let get = |name: &str| {
+                b.items
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map_or("-", |(_, v)| v.as_str())
+            };
             lines.push(format!(
-                "{}: missed frames {m}, probe slots {slots}",
-                b.name
+                "{}: missed frames {m}, probe slots {}, probes run {}, probes deferred {}",
+                b.name,
+                get("probe_slots"),
+                get("probes_run"),
+                get("probes_deferred")
             ));
         }
     }

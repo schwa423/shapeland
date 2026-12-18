@@ -12,6 +12,7 @@ use objc2::rc::autoreleasepool;
 use spinext_metal::metal::Device;
 
 use super::gpu_probe::{GpuProbe, WorkFactor};
+use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, paced, stages};
 use crate::profile::{self, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup};
 use crate::{Item, Unavailable};
@@ -204,10 +205,20 @@ impl Host<'_> {
     }
 
     /// Runs one block: the profile for its period, the probe before, the
-    /// warm-up and `samples` timed frames at `pace` (paced: with a probe
-    /// slot in every `probe_every`), the probe after, the profile read
-    /// back, the standard policy again. `items` are the block's items so
-    /// far (its pixel check).
+    /// warm-up and `samples` timed frames at `pace`, the probe after, the
+    /// profile read back, the standard policy again. `items` are the
+    /// block's items so far (its pixel check); the host's are appended
+    /// ([`BlockResult::items`] names them all).
+    ///
+    /// A paced block runs on [`super::grid`]'s grid, one slot in every
+    /// `probe_every` a probe slot, by that module's rule (which states the
+    /// exact rule, its guarantee on the probes run, and the bound): the
+    /// grid's [`next_action`] decides each slot right after the previous
+    /// action ends, the host sleeps to the slot's start and runs it. A
+    /// probe owed for a skipped probe slot runs in the next slot taken,
+    /// before a timed frame can take it, even after the last timed frame.
+    /// The block ends when its warm-up and timed frames are done and no
+    /// probe is owed: at most `2 * (warmup + samples) + 1` actions.
     pub fn block(
         &mut self,
         name: String,
@@ -288,58 +299,70 @@ impl Host<'_> {
                 }
             }
             Pace::Paced { warmup, .. } => {
-                let every = u64::from(self.params.probe_every);
                 let total = warmup + samples;
-                let (mut done, mut slot, mut cadence) = (0usize, 0u64, 0u32);
+                let g = Grid {
+                    start: now() + period_ticks,
+                    period: period_ticks,
+                    every: u64::from(self.params.probe_every),
+                };
+                let mut st = GridState::START;
+                let (mut done, mut cadence, mut deferred) = (0usize, 0u32, 0u32);
                 let (mut missed, mut skipped, mut interval_errors) = (0u32, 0u64, 0u32);
-                let t0 = now() + period_ticks;
                 frames.setup()?;
-                while done < total {
-                    let start = t0 + slot * period_ticks;
+                loop {
+                    let (k, action) = next_action(&g, &st, now());
+                    if action == Action::Skip {
+                        skipped += 1;
+                        st = after(&st, k, action, g.every);
+                        continue;
+                    }
+                    if done >= total && !st.owed {
+                        break;
+                    }
+                    let start = g.slot_start(k);
                     self.sleep_until(start);
-                    if every > 0 && slot % every == every - 1 {
-                        probes.push(self.probe(ProbeWhen::Cadence, cadence)?);
-                        cadence += 1;
-                    } else {
-                        let started = membership
-                            .as_ref()
-                            .map(|m| m.interval_start(start, start + period_ticks));
-                        let sample = done.saturating_sub(warmup) as u32;
-                        let o = self.observe(frames, true, sample)?;
-                        if let (Some(m), Some(s)) = (&membership, &started) {
-                            let finished = if s.is_ok() {
-                                m.interval_finish()
-                            } else {
-                                Err(Unavailable::new("not started"))
-                            };
-                            if s.is_err() || finished.is_err() {
-                                interval_errors += 1;
+                    match action {
+                        Action::Probe { deferred: late } => {
+                            probes.push(self.probe(ProbeWhen::Cadence, cadence)?);
+                            cadence += 1;
+                            deferred += u32::from(late);
+                        }
+                        _ => {
+                            let started = membership
+                                .as_ref()
+                                .map(|m| m.interval_start(start, start + period_ticks));
+                            let sample = done.saturating_sub(warmup) as u32;
+                            let o = self.observe(frames, true, sample)?;
+                            if let (Some(m), Some(s)) = (&membership, &started) {
+                                let finished = if s.is_ok() {
+                                    m.interval_finish()
+                                } else {
+                                    Err(Unavailable::new("not started"))
+                                };
+                                if s.is_err() || finished.is_err() {
+                                    interval_errors += 1;
+                                }
+                            }
+                            if done >= warmup {
+                                if missed_slot(&g, k, o.wall_end) {
+                                    missed += 1;
+                                }
+                                obs.push(o);
+                            }
+                            done += 1;
+                            if done < total {
+                                frames.setup()?;
                             }
                         }
-                        if done >= warmup {
-                            if o.wall_end > start + period_ticks {
-                                missed += 1;
-                            }
-                            obs.push(o);
-                        }
-                        done += 1;
-                        if done < total {
-                            frames.setup()?;
-                        }
                     }
-                    slot += 1;
-                    let n = now();
-                    let next = t0 + slot * period_ticks;
-                    if n > next {
-                        let s = (n - t0).div_ceil(period_ticks);
-                        skipped += s - slot;
-                        slot = s;
-                    }
+                    st = after(&st, k, action, g.every);
                 }
                 item("period_ns", period_ns.to_string());
                 item("warmup_frames", warmup.to_string());
-                item("slots", slot.to_string());
-                item("probe_slots", cadence.to_string());
+                item("slots", st.next.to_string());
+                item("probe_slots", probe_slots_in(st.next, g.every).to_string());
+                item("probes_run", cadence.to_string());
+                item("probes_deferred", deferred.to_string());
                 item("skipped_slots", skipped.to_string());
                 item("missed_frames", missed.to_string());
                 if membership.is_some() {

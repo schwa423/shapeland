@@ -15,8 +15,8 @@
 //!   samples show it, D-41 across the files, run 2 appended.
 //! - `paced_grid_short_period`: the paced grid at a period shorter than a
 //!   frame, so that frames are missed.
-//! - `cadence_probes_at_short_period` (ignored, a finding): the probe
-//!   slots of that block, two expected in 60 timed frames.
+//! - `cadence_probes_at_short_period`: the cadence probes of that block,
+//!   skipped probe slots' included, two expected in 60 timed frames.
 //! - `rotation_across_runs`: block order rotated by the runs already
 //!   present.
 //!
@@ -694,11 +694,11 @@ fn paced_grid_short_period() {
 
 /// design/009 ("Terms"): one probe frame in every 30 slots of a paced
 /// block, so 60 timed frames pass at least two probe slots. At a period
-/// shorter than a frame, late frames skip slots, and a skipped probe slot
-/// takes its probe with it: the block runs fewer cadence probes than its
-/// slots hold, exactly when the machine's state at the cadence matters.
+/// shorter than a frame, late frames skip slots; a skipped probe slot owes
+/// its probe, which runs in the next slot taken (the paced grid's rule),
+/// so the block still runs a cadence probe for every probe slot its late
+/// frames skip: at least two.
 #[test]
-#[ignore = "finding: at 2 ms, skipped slots drop probe slots; 0 or 1 cadence probes in 4 of 8 runs"]
 fn cadence_probes_at_short_period() {
     if !gate("cadence_probes_at_short_period") {
         return;
