@@ -1009,7 +1009,7 @@ mod cases {
                     candidates,
                     capacity: u32::try_from(candidates).expect("candidates within a pass"),
                     sorted_bits: key.sorted_bits(),
-                    sort_passes: key.sorted_bits().div_ceil(8),
+                    sort_passes: (key.row_bits() + key.column_bits()).div_ceil(8),
                 });
             }
             for &word in &damage.tiles {

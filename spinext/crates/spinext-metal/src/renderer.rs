@@ -229,14 +229,15 @@ impl Persistent {
 }
 
 /// The lowest bit a frame's pass sorts on, for a pass whose keys are
-/// packed by `key`: today `key.lo()`, so the sort compares every sorted
-/// field. Both call sites of the pass encoder's sort and
-/// [`testing::Hooks::run_sort_frame`] take it from here, and
+/// packed by `key`: `key.tile_lo()`, so the sort compares the tile row
+/// and column only. Place writes each tile's keys in (`k`, slot) order
+/// ([`crate::model::place::item_order`]) and the sort is stable, so the
+/// bytes are those of the sort on every sorted field (design/010, "Why
+/// the bytes are the same"). Both call sites of the pass encoder's sort
+/// and [`testing::Hooks::run_sort_frame`] take it from here, and
 /// [`KeyPass::sort_passes`] counts the passes it gives.
-///
-/// Step sp1 of design/010 returns `key.tile_lo()` instead.
 pub fn frame_sort_lo(key: FrameKey) -> u32 {
-    key.lo()
+    key.tile_lo()
 }
 
 /// The sort stage on the GPU: the sorter, made once for

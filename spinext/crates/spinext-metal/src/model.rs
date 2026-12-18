@@ -375,10 +375,11 @@ pub mod testing {
             self.rasters.get(&raster).map(|h| h.pieces)
         }
 
-        /// The place items: clipped groups with at least one instance in
-        /// ascending group index, then every instance in ascending index,
-        /// each with its tile rectangle and the exclusive prefix of the
-        /// rectangles' tile counts.
+        /// The place items in [`crate::model::place::item_order`]'s
+        /// order: every instance in ascending index, each clipped group
+        /// with at least one instance just before its first instance's
+        /// item, each with its tile rectangle and the exclusive prefix of
+        /// the rectangles' tile counts.
         pub fn place_items(&self) -> &[PlaceItem] {
             &self.last.items
         }

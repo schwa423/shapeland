@@ -21,7 +21,7 @@
 //!   clipped entries.
 //! - The key log's `sort_passes` is ⌈tile bits / 8⌉ (the bits from
 //!   `tile_lo` up) on every pass at the selections with the sort on the
-//!   GPU; ignored until sp1 is built.
+//!   GPU.
 //!
 //! Timeouts assume, in debug under shader validation, at most 3 s to
 //! make a renderer and 0.1 s per GPU call, as `gpu_render.rs` does, with
@@ -113,10 +113,9 @@ fn selections_equal_cpu_corpus() {
 /// banded frames at a forced capacity, the tied-clip frames, the
 /// generated sequences, at the sort, place and all selections.
 ///
-/// Fails today: the renderer sorts from `key.lo()`, ⌈sorted bits / 8⌉
-/// passes (the mutation "the renderer still at `key.lo()`").
+/// Mutations checked: the renderer at `key.lo()` (⌈sorted bits / 8⌉
+/// passes) fails this test; so does the sort at `tile_lo + column_bits`.
 #[test]
-#[ignore = "sp1"]
 fn sort_passes_are_the_tile_bits_scenes() {
     run_in_child("sp1/sort_passes_scenes", GENERATED);
 }
@@ -125,9 +124,8 @@ fn sort_passes_are_the_tile_bits_scenes() {
 /// scenes at the all selection and the corpus's clipped entries at the
 /// sort, place and all selections.
 ///
-/// Fails today, as [`sort_passes_are_the_tile_bits_scenes`].
+/// Mutations checked: as [`sort_passes_are_the_tile_bits_scenes`].
 #[test]
-#[ignore = "sp1"]
 fn sort_passes_are_the_tile_bits_clipped() {
     run_in_child("sp1/sort_passes_clipped", CORPUS);
 }

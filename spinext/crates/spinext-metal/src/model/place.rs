@@ -233,24 +233,37 @@ pub(crate) fn tiles_of(a: i64, b: i64, t: i64) -> (i64, i64) {
 
 /// The order of a frame's place items, as `(who, header, k)`: the
 /// [`WHO`](spinext_core::layout::WHO) word, the raster header and the
-/// instance index each item's keys carry. Every clipped group with an
-/// instance comes first, in ascending group index (its `k` the group's
-/// first instance), then every instance in ascending index. The one
-/// function that decides the order: [`place_items`] and
-/// [`super::packed::place_items_from_bounds`] (and so the bands) build
-/// their items from it.
+/// instance index each item's keys carry. The instances come in
+/// ascending index, each clipped group with an instance just before the
+/// item of its first instance (its `k`), and clipped groups with the
+/// same first instance in ascending group index, outermost first (R13
+/// gives a parent a lower index). The one function that decides the
+/// order: [`place_items`] and [`super::packed::place_items_from_bounds`]
+/// (and so the bands) build their items from it.
 ///
-/// Step sp1 of design/010 places each clip item just before its first
-/// instance's item.
+/// Place writes a tile's keys in item order, so with this order they
+/// are already in (`k`, slot) order within every tile, and a stable sort
+/// on the tile fields alone gives the bytes of the sort on every sorted
+/// field (design/010, "Why the bytes are the same").
 pub fn item_order(tables: &FrameTables) -> Vec<(u32, u32, u32)> {
-    let mut items = Vec::with_capacity(tables.groups.len() + tables.instances.len());
-    for (g, row) in tables.groups.iter().enumerate().skip(1) {
-        if row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE {
-            items.push((clip_who(g as u32), row.clip_header, row.first_instance));
-        }
-    }
+    let mut clips: Vec<(u32, u32, u32)> = tables
+        .groups
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, row)| row.clip_header != NO_CLIP && row.first_instance != NO_INSTANCE)
+        .map(|(g, row)| (clip_who(g as u32), row.clip_header, row.first_instance))
+        .collect();
+    // Stable: ties keep ascending group index.
+    clips.sort_by_key(|&(_, _, k)| k);
+    let mut items = Vec::with_capacity(clips.len() + tables.instances.len());
+    let mut next = clips.into_iter().peekable();
     for (k, row) in tables.instances.iter().enumerate() {
-        items.push((k as u32, row.header, k as u32));
+        let k = k as u32;
+        while let Some(clip) = next.next_if(|&(_, _, f)| f == k) {
+            items.push(clip);
+        }
+        items.push((k, row.header, k));
     }
     items
 }

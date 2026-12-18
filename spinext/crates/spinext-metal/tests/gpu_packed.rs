@@ -17,11 +17,11 @@
 //!   (plain and rounded), played beside `cpu` with rasters added before
 //!   the frames that use them, equal `cpu` frame by frame; every render
 //!   draws in one pass over D_T's box, renders no tile twice, holds its
-//!   candidates, and sorts ⌈sorted bits / 8⌉ passes with the narrowest
+//!   candidates, and sorts ⌈tile bits / 8⌉ passes with the narrowest
 //!   key for the box, the instance count and the clip groups.
-//! - Sort passes on the Glyph scene at 1280 × 800, T16: 4 over the
-//!   whole surface, 3 over the timing programs' 640 × 400 damage, each
-//!   ⌈sorted bits / 8⌉ of the model's key.
+//! - Sort passes on the Glyph scene at 1280 × 800, T16: 2 over the
+//!   whole surface, 2 over the timing programs' 640 × 400 damage, each
+//!   ⌈tile bits / 8⌉ of the model's key.
 //! - A forced small capacity: frames whose candidates exceed it draw in
 //!   bands that each fit it and together cover D_T once, render no tile
 //!   twice, and equal `cpu`.
@@ -115,9 +115,9 @@ fn multiapp_rounded_equal_cpu_in_one_pass() {
     run_in_child("packed/multiapp_rounded", MULTIAPP);
 }
 
-/// The Glyph scene at 1280 × 800, T16, sorts in 4 passes over the whole
-/// surface and 3 over the timing programs' 640 × 400 damage, plain and
-/// rounded, each ⌈sorted bits / 8⌉ of the model's key.
+/// The Glyph scene at 1280 × 800, T16, sorts in 2 passes over the whole
+/// surface and 2 over the timing programs' 640 × 400 damage, plain and
+/// rounded, each ⌈tile bits / 8⌉ of the model's key.
 #[test]
 fn glyph_sort_passes() {
     run_in_child("packed/glyph_passes", GLYPH);
@@ -268,7 +268,7 @@ mod cases {
     /// The checks every render's key log meets: each pass's band holds
     /// damaged tiles of no other pass and together they hold every
     /// damaged tile; each pass holds its candidates within the maximum,
-    /// fits its band's narrowest key and sorts ⌈sorted bits / 8⌉ passes;
+    /// fits its band's narrowest key and sorts ⌈tile bits / 8⌉ passes;
     /// no tile is rendered twice. Returns the passes.
     #[track_caller]
     fn check_log(what: &str, log: &KeyLog, frame: &Frame, tile: TileSize) -> usize {
@@ -297,7 +297,7 @@ mod cases {
             assert_eq!(p.sorted_bits, key.sorted_bits(), "{what}: sorted bits");
             assert_eq!(
                 p.sort_passes,
-                p.sorted_bits.div_ceil(8),
+                (key.row_bits() + key.column_bits()).div_ceil(8),
                 "{what}: sort passes"
             );
         }
@@ -417,8 +417,8 @@ mod cases {
     }
 
     /// The Glyph scene at 1280 × 800, T16, plain and rounded, each damage
-    /// on a fresh renderer: one pass sorting 4 radix passes over the whole
-    /// surface and 3 over the timing window, each ⌈sorted bits / 8⌉ of
+    /// on a fresh renderer: one pass sorting 2 radix passes over the whole
+    /// surface and 2 over the timing window, each ⌈tile bits / 8⌉ of
     /// the model's key for the frame (the queued fills' bounds, as a
     /// first render has them), with the narrowest key ([`check_log`]).
     fn glyph_passes() {
@@ -435,8 +435,8 @@ mod cases {
             let size = desc.frame.size;
             assert_eq!((size.width, size.height), (1280, 800), "the timing size");
             for (name, damage, passes) in [
-                ("whole", Rect::of_surface(size), 4),
-                ("640x400", timing_window(size), 3),
+                ("whole", Rect::of_surface(size), 2),
+                ("640x400", timing_window(size), 2),
             ] {
                 assert!(
                     name == "whole" || (damage.x1 - damage.x0, damage.y1 - damage.y0) == (640, 400),
@@ -467,7 +467,7 @@ mod cases {
                 assert_eq!(check_log(&what, &log, &frame, tile), 1, "{what}: one pass");
                 assert_eq!(
                     log.passes[0].sort_passes,
-                    key.sorted_bits().div_ceil(8),
+                    (key.row_bits() + key.column_bits()).div_ceil(8),
                     "{what}: sort passes against the model's key {key:?}"
                 );
                 assert_eq!(log.passes[0].sort_passes, passes, "{what}: sort passes");

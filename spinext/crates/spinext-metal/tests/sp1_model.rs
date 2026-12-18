@@ -22,7 +22,7 @@
 //!   is outermost first.
 //! - The first check fails on input reversed: it can fail.
 //!
-//! The tests that fail before sp1 is built are ignored with reason "sp1".
+//! Mutations checked (design/010 "Testing plan") are named on each test.
 
 mod common;
 mod sp1_sets;
@@ -99,8 +99,8 @@ fn composite(p: &Pass<'_>, placed: &Placed, sorted: &[u64]) -> (Vec<u32>, Vec<u3
 /// On every pass, the frame's sort stage (`sort_frame`) gives the bytes of
 /// the sort at the key's full `lo` (`sort_packed`, `sort_reference`).
 ///
-/// Holds today (both sort at `lo`); after sp1 it holds only with the new
-/// item order, so it fails on the mutation "clip items left first".
+/// Mutations checked: clip items left first, and the sort at `tile_lo +
+/// column_bits`, each fail this test.
 #[test]
 fn sort_frame_equals_the_full_sort() {
     let sets = all_sets();
@@ -129,10 +129,9 @@ fn sort_frame_equals_the_full_sort() {
 /// it equals `sort_reference` at `tile_lo`. Some pass has `tile_lo`
 /// above `lo`.
 ///
-/// Fails today: `frame_sort_lo` and `sort_frame` are at `key.lo()` (the
-/// mutation "the renderer still at `key.lo()`").
+/// Mutations checked: the renderer at `key.lo()`, and the sort at
+/// `tile_lo + column_bits`, each fail this test.
 #[test]
-#[ignore = "sp1"]
 #[cfg(target_os = "macos")]
 fn frame_sort_is_on_the_tile_fields() {
     let sets = all_sets();
@@ -166,10 +165,10 @@ fn frame_sort_is_on_the_tile_fields() {
 /// sort differs from the full sort wherever a tile holds two keys, since
 /// the tile-only sort keeps their reversed order. At least one such pass.
 ///
-/// Fails today: `sort_frame` sorts the full key, which puts reversed
-/// keys back in order.
+/// This is the mutation "the input reversed": a `sort_frame` on the full
+/// key would put reversed keys back in order and fail this test, as
+/// does clip items left first.
 #[test]
-#[ignore = "sp1"]
 fn the_check_fails_on_reversed_input() {
     let sets = all_sets();
     let mut shared = 0;
@@ -267,10 +266,9 @@ fn today_order_gives_the_same_fields_records_counts_and_pixels() {
 /// the items `place_items_from_bounds` builds follow it. Some frame has
 /// a clip item after an instance.
 ///
-/// Fails today: clip items come first (the mutation "clip items left
-/// first").
+/// Mutations checked: clip items left first, and tied clip items in
+/// reverse group order, each fail this test.
 #[test]
-#[ignore = "sp1"]
 fn item_order_puts_each_clip_item_before_its_first_instance() {
     let sets = all_sets();
     let mut moved = 0;
@@ -296,10 +294,9 @@ fn item_order_puts_each_clip_item_before_its_first_instance() {
 /// clip items of one `k` is in ascending group index, each group in the
 /// one before it, and the run is followed by instance `k`'s item.
 ///
-/// Fails today: the clip items come first, not before their instance.
-/// Also fails the mutation "tied clip items in reverse group order".
+/// Mutations checked: clip items left first, and tied clip items in
+/// reverse group order, each fail this test.
 #[test]
-#[ignore = "sp1"]
 fn tied_clip_items_keep_outermost_first() {
     let mut sets = vec![FrameSet {
         name: "groups".into(),

@@ -371,13 +371,14 @@ pub fn sort_packed(keys: &[u64], key: FrameKey) -> Vec<u64> {
 }
 
 /// The frame's sort stage on packed keys, the bytes a frame's pass must
-/// give: `spinext_sort::sort_reference` on bits `key.lo()` to 63, as
-/// [`sort_packed`]; the keys unchanged when that is no bit.
-///
-/// Step sp1 of design/010 sorts from `key.tile_lo()` instead.
+/// give: `spinext_sort::sort_reference` on bits `key.tile_lo()` to 63,
+/// the tile row and column only; the keys unchanged when that is no bit.
+/// On keys placed in [`item_order`]'s order it gives the bytes of
+/// [`sort_packed`]: each tile's keys arrive in (`k`, slot) order and the
+/// sort is stable (design/010, "Why the bytes are the same").
 pub fn sort_frame(keys: &[u64], key: FrameKey) -> Vec<u64> {
     let mut sorted = keys.to_vec();
-    spinext_sort::sort_reference(&mut sorted, key.lo());
+    spinext_sort::sort_reference(&mut sorted, key.tile_lo());
     sorted
 }
 

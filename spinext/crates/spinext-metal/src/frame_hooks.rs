@@ -15,7 +15,8 @@
 //! [`crate::model::packed::candidate_bands`], every band in the render's
 //! one command buffer. Each pass's keys are packed by the
 //! [`FrameKey`] of its damage box ([`crate::model::packed::frame_key`]),
-//! and the sort runs ⌈sorted bits / 8⌉ passes.
+//! and the sort runs ⌈tile bits / 8⌉ passes, on the tile row and column
+//! only ([`crate::renderer::frame_sort_lo`]).
 //!
 //! The stage functions run one stage alone on the GPU on buffers the
 //! caller supplies, taking the arguments of the model's function for
@@ -58,10 +59,8 @@ pub struct KeyPass {
     /// Its key's sorted bits ([`FrameKey::sorted_bits`]).
     pub sorted_bits: u32,
     /// The radix passes its sort ran: ⌈(64 − `frame_sort_lo`) / 8⌉
-    /// ([`crate::renderer::frame_sort_lo`]), today ⌈`sorted_bits` / 8⌉; 0
+    /// ([`crate::renderer::frame_sort_lo`]), the tile bits' passes; 0
     /// when there is nothing to sort.
-    ///
-    /// Step sp1 of design/010 makes it the tile bits' passes.
     pub sort_passes: u32,
 }
 

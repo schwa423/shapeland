@@ -25,8 +25,9 @@
 //!   damaged tile that meets the item's clip rectangle and the surface,
 //!   where some row of the tile has an entry or a nonzero carry (open
 //!   rows included);
-//! - the place items are the clipped groups with instances in group
-//!   order, then every instance, with exclusive prefixes of their tile
+//! - the place items are every instance in index order, each clipped
+//!   group with instances just before its first instance, clipped
+//!   groups tied on it in group order, with exclusive prefixes of their tile
 //!   rectangles, and each key lies in its item's rectangle;
 //! - the sorted keys are a stable sort of the keys on bits 21 to 63;
 //! - the tile ranges are exactly the runs of equal tile in the sorted
@@ -430,12 +431,16 @@ fn check_render(s: &Step<'_, ModelRenderer>, tile: TileSize) {
 
     // Place items.
     let items = m.place_items();
-    let mut whos: Vec<u32> = (1..=frame.groups.len() as u32)
-        .filter(|&g| frame.group(g).unwrap().clip.is_some())
-        .filter(|&g| first_instance(frame, g).is_some())
-        .map(clip_who)
-        .collect();
-    whos.extend(0..frame.instances.len() as u32);
+    let mut whos: Vec<u32> = Vec::new();
+    for k in 0..frame.instances.len() as u32 {
+        whos.extend(
+            (1..=frame.groups.len() as u32)
+                .filter(|&g| frame.group(g).unwrap().clip.is_some())
+                .filter(|&g| first_instance(frame, g) == Some(k))
+                .map(clip_who),
+        );
+        whos.push(k);
+    }
     assert_eq!(
         items.iter().map(|i| i.who).collect::<Vec<_>>(),
         whos,
