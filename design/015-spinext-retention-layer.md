@@ -1,5 +1,5 @@
 # 015 — Spinext's retention layer, rasters only (design/012, piece 2)
-Status: Draft
+Status: Approved (2026-12-18, D-64)
 Answers: design/012 "Build order" item 2 (the intermediate interface
 and a raster-only retention layer); the part of OQ-24 that places
 reuse policy behind Shapeland's renderer abstraction; what design/011
@@ -626,8 +626,7 @@ It does not cover: any change to the `Renderer` trait, `SPEC.md`,
 `COUNTERS.md`, the conformance API or any existing test; design/011
 (its own approval, Q7); the amendments to design/014; a budget or any
 eviction other than Q4's pick; moving harness blocks other than
-`bench`; running the A/B while benchmarking is held. A step that finds
-it needs one of these stops and asks.
+`bench`. A step that finds it needs one of these stops and asks.
 
 ## Not known
 

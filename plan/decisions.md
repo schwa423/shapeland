@@ -927,3 +927,21 @@ with the timeline value type moved there (its Q2 (a)); eviction in
 that piece is "retire what the frame just built did not request"
 (its Q4 (a)); and design/011 lands first, so the layer holds a
 `Preparer` from its first commit (its Q7 (a)).
+
+## D-64 — design/015 approved: the retention layer, rasters only
+
+*2026-12-18.* Josh approved design/015 with the picks on its eight
+questions: a new crate `spinext-retain` depending only on
+`spinext-core` (Q1); a sibling trait `Intermediates` in
+`spinext-core`, with `TimelineValue` moved there (Q2); the caller's
+own key type, under the contract that equal keys give bit-identical
+prepared fills (Q3); eviction is "retire what the frame just built
+did not request", with no keep-for-N-frames rule and no byte budget
+in this piece (Q4); retirees are tagged with the last issued frame
+and released once it completes (Q5); the demo moves, and through it
+the `bench` blocks (Q6); design/011 lands first (Q7, D-63); a
+raster's size before read-back is an upper bound flagged as not
+exact (Q8). Steps rl0 to rl4 are built now; rl5 is approved in
+principle and waits for design/014's tl4. The clause excluding the
+A/B "while benchmarking is held" was removed from "What approval
+covers" at approval, since benchmarking is allowed again.
