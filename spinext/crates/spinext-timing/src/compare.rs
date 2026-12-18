@@ -33,6 +33,11 @@
 //! The runs go in the order of [`order`] (A B B A repeated), each a child
 //! process `BIN run --out DIR/a` (or `DIR/b`) with the options, 2 s apart;
 //! a 90 s pause comes first unless the 1-minute load average is under 2.
+//! Each child gets `SPINEXT_CORPUS` and `SPINEXT_BENCH_SCENES` from
+//! [`child_env`]: when one is unset in `compare`'s environment and the
+//! directory exists in the checkout `compare` runs from, it is set to it
+//! (so a binary built by `build-rev.sh` finds the corpus and the bench
+//! scenes with no setup); when set, the child inherits it.
 //! `DIR/a` and `DIR/b` then hold the four files `run` writes (D-41 as
 //! there), and `DIR/compare.tsv` is written from them by
 //! [`summarize_dir`], which `compare --summarize DIR` runs alone: on a
@@ -171,6 +176,43 @@ pub fn checkout_root(start: &Path) -> Option<PathBuf> {
                 && d.join("spinext/crates/spinext-timing/Cargo.toml").is_file()
         })
         .map(Path::to_path_buf)
+}
+
+/// The test kit's corpus variable (`spinext_testkit::corpus::CORPUS_VAR`;
+/// the test kit is a dependency on macOS only): the directory that is
+/// `spinext/corpus` in a checkout.
+pub const CORPUS_VAR: &str = "SPINEXT_CORPUS";
+
+/// The variables `compare` sets for the runs it starts: for each of
+/// [`CORPUS_VAR`] (the checkout's `spinext/corpus`) and
+/// [`crate::workloads::bench::BENCH_SCENES_VAR`] (its
+/// `target/bench-scenes`) that `is_set` says is not set, the directory
+/// under `root` when `root` is given and the directory exists. A variable
+/// already set is not listed: the child inherits it.
+///
+/// ```
+/// use spinext_timing::compare::child_env;
+/// assert!(child_env(None, |_| false).is_empty());
+/// ```
+pub fn child_env(
+    root: Option<&Path>,
+    is_set: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, PathBuf)> {
+    let Some(root) = root else {
+        return Vec::new();
+    };
+    [
+        (CORPUS_VAR, "spinext/corpus"),
+        (
+            crate::workloads::bench::BENCH_SCENES_VAR,
+            crate::workloads::bench::BENCH_SCENES_DIR,
+        ),
+    ]
+    .into_iter()
+    .filter(|(var, _)| !is_set(var))
+    .map(|(var, rel)| (var, root.join(rel)))
+    .filter(|(_, dir)| dir.is_dir())
+    .collect()
 }
 
 /// Where comparisons are kept by default, relative to the checkout's
@@ -1560,6 +1602,13 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
         }
     }
     let total = 2 * args.runs;
+    let root = std::env::current_dir().ok().and_then(|d| checkout_root(&d));
+    let env = child_env(root.as_deref(), |v| {
+        std::env::var_os(v).is_some_and(|x| !x.is_empty())
+    });
+    for (var, _) in &env {
+        println!("compare: {var} set for the runs from this checkout");
+    }
     for side in [Side::A, Side::B] {
         let d = args.out.join(side.dir());
         if d.join("runs.tsv").exists() {
@@ -1594,6 +1643,7 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
         io::stdout().flush().ok();
         let mut cmd = Command::new(bin);
         cmd.arg("run").arg("--out").arg(&dir).args(&args.run_args);
+        cmd.envs(env.iter().map(|(k, v)| (*k, v.as_os_str())));
         if side == Side::B {
             cmd.args(&args.b_args);
         }
@@ -1633,6 +1683,38 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// dm4: `child_env` lists each variable not set whose directory
+    /// exists under the root, and nothing outside a checkout or for a
+    /// variable set. Mutation, run and restored (D-19): the filter made
+    /// `is_set(var)` (unset variables skipped): caught here.
+    #[test]
+    fn the_children_get_the_corpus_and_the_scenes() {
+        let root = std::env::temp_dir().join(format!("spinext-child-env-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("spinext/corpus")).unwrap();
+        let bench = crate::workloads::bench::BENCH_SCENES_VAR;
+        assert_eq!(
+            child_env(Some(&root), |_| false),
+            vec![(CORPUS_VAR, root.join("spinext/corpus"))]
+        );
+        std::fs::create_dir_all(root.join("target/bench-scenes")).unwrap();
+        assert_eq!(
+            child_env(Some(&root), |_| false),
+            vec![
+                (CORPUS_VAR, root.join("spinext/corpus")),
+                (bench, root.join("target/bench-scenes")),
+            ]
+        );
+        assert_eq!(
+            child_env(Some(&root), |v| v == CORPUS_VAR),
+            vec![(bench, root.join("target/bench-scenes"))]
+        );
+        assert!(child_env(Some(&root), |_| true).is_empty());
+        assert!(child_env(None, |_| false).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+        #[cfg(target_os = "macos")]
+        assert_eq!(CORPUS_VAR, spinext_testkit::corpus::CORPUS_VAR);
+    }
 
     /// The outputs check: a block whose hashes agree in every run of both
     /// builds is equal; one whose builds record different hashes, one

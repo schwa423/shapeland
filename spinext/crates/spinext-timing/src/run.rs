@@ -12,7 +12,7 @@
 //! spinext-timing run --out DIR [--profile v1|v2] [--blocks LIST]
 //!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
 //!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
-//!     [--busy-loop F]
+//!     [--busy-loop F] [--bench-only KIND]
 //! ```
 //!
 //! - `--profile`: the thread profile, `v1` (default) or `v2`
@@ -24,15 +24,21 @@
 //!   to back, CPU only), `damage` (retained renders over the 640 × 400
 //!   rectangle, each scene plain and rounded), `typing` (retained renders
 //!   of S2's typing steps 1, 15 and 29, each with its own damage; Noto
-//!   Sans from the corpus) or unit names (`flush`, `render:glyph`,
+//!   Sans from the corpus), `bench` (scripted views of Tiger and
+//!   Paris-30k at 1280 × 800 and 2048 × 2048 through the demo's frame
+//!   builder, [`crate::workloads::bench`]; the scene files are found
+//!   through `SPINEXT_BENCH_SCENES`, else the demo's lookup) or unit
+//!   names (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
 //!   `prepare:glyph`, `prepare:line`, `prepare:paragraph`,
 //!   `damage:glyph`, `damage:glyph-rounded`, `damage:line`,
 //!   `damage:line-rounded`, `damage:paragraph`,
 //!   `damage:paragraph-rounded`, `typing:glyph`, `typing:line`,
-//!   `typing:paragraph`); default `stages,paced,b2b,prepare` (`damage`
-//!   and `typing` only when named). The units
+//!   `typing:paragraph`, `bench:tiger-1280x800`, `bench:tiger-2048x2048`,
+//!   `bench:paris-1280x800`, `bench:paris-2048x2048`); default
+//!   `stages,paced,b2b,prepare` (`damage`, `typing` and `bench` only when
+//!   named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -51,6 +57,15 @@
 //!   spin starts, `F` above 0 and at most 0.5
 //!   ([`crate::workloads::busy`]). The run's flags gain `busy-loop` and
 //!   its `params` item `busy_loop F`.
+//! - `--bench-only KIND`: a diagnosis aid, off by default, for profiling
+//!   one block: the `bench` units run only the block of frame kind
+//!   `KIND` (`move`, `zoom`, `rotate`, `fracpan`, `deep-move`,
+//!   `deep-zoom`) without markers, so that with `--samples N` one block
+//!   runs for as long as a sampler needs. The `params` item gains
+//!   `bench_only KIND`.
+//!
+//! The run's `corpus` item says where the test kit found the corpus
+//! (`compiled` or `environment`, from `SPINEXT_CORPUS`), never the path.
 //!
 //! `spinext-timing app` takes the same arguments and two of its own
 //! ([`parse_app_args`]); it runs the same units in a window ([`execute_app`],
@@ -70,6 +85,7 @@ use crate::tsv::{
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, DAMAGE_UNITS, PACED_FULL_PREFIX,
     PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit,
+    bench::{BENCH_UNITS, BenchKind},
 };
 
 /// The most samples or frames a block may be given: every block's
@@ -97,6 +113,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&PREPARE_UNITS)
         .chain(&DAMAGE_UNITS)
         .chain(&TYPING_UNITS)
+        .chain(&BENCH_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -169,6 +186,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "prepare" => units.extend(PREPARE_UNITS),
                         "damage" => units.extend(DAMAGE_UNITS),
                         "typing" => units.extend(TYPING_UNITS),
+                        "bench" => units.extend(BENCH_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }
@@ -223,6 +241,15 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                             workloads::busy::MAX_FRACTION
                         )
                     })?;
+            }
+            "--bench-only" => {
+                let v = value()?;
+                p.bench_only = Some(BenchKind::parse(v).ok_or_else(|| {
+                    format!(
+                        "--bench-only: {v:?} (one of {})",
+                        BenchKind::ALL.map(BenchKind::name).join(", ")
+                    )
+                })?);
             }
             f => return Err(format!("unknown argument {f:?}")),
         }
@@ -717,7 +744,14 @@ fn execute_on(
     if p.busy_fraction > 0.0 {
         params.push_str(&format!(" busy_loop {}", p.busy_fraction));
     }
+    if let Some(k) = p.bench_only {
+        params.push_str(&format!(" bench_only {}", k.name()));
+    }
     items.push(("params".into(), params));
+    items.push((
+        "corpus".into(),
+        spinext_testkit::corpus::corpus_root().1.name().into(),
+    ));
     items.push(("display_period_ns".into(), display_period_ns.to_string()));
     items.extend(run_items);
     items.extend(output.items.iter().cloned());

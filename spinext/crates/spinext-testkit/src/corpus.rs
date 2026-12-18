@@ -854,9 +854,57 @@ fn to_bezpath(path: &usvg::tiny_skia_path::Path) -> BezPath {
 /// What to do when the corpus is absent, for the end of a message.
 pub const FETCH_HINT: &str = "run spinext/scripts/fetch-corpus.sh to fetch it";
 
-/// Where `spinext/scripts/fetch-corpus.sh` puts resvg's test SVGs.
+/// The environment variable naming the corpus's directory at run time:
+/// the directory that is `spinext/corpus` in a checkout. Read before the
+/// path compiled into the binary, so that a binary built in a temporary
+/// worktree since removed (`spinext/scripts/build-rev.sh`) finds the
+/// corpus of the checkout it runs from. Unset or empty: the compiled
+/// path.
+pub const CORPUS_VAR: &str = "SPINEXT_CORPUS";
+
+/// Where a corpus directory came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CorpusSource {
+    /// The path compiled into the binary, beside this crate's manifest.
+    Compiled,
+    /// [`CORPUS_VAR`].
+    Environment,
+}
+
+impl CorpusSource {
+    /// `compiled` or `environment`: what a run records, never the path
+    /// (a path can hold a user name).
+    pub fn name(self) -> &'static str {
+        match self {
+            CorpusSource::Compiled => "compiled",
+            CorpusSource::Environment => "environment",
+        }
+    }
+}
+
+/// The corpus's directory (`spinext/corpus` in a checkout) given the
+/// value of [`CORPUS_VAR`]: that value when it is set and not empty,
+/// else the path compiled into the binary. A pure function of `var`.
+pub fn corpus_root_from(var: Option<&std::ffi::OsStr>) -> (PathBuf, CorpusSource) {
+    match var {
+        Some(v) if !v.is_empty() => (PathBuf::from(v), CorpusSource::Environment),
+        _ => (
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"),
+            CorpusSource::Compiled,
+        ),
+    }
+}
+
+/// The corpus's directory and where it came from, by
+/// [`corpus_root_from`] on this process's [`CORPUS_VAR`].
+pub fn corpus_root() -> (PathBuf, CorpusSource) {
+    corpus_root_from(std::env::var_os(CORPUS_VAR).as_deref())
+}
+
+/// Where `spinext/scripts/fetch-corpus.sh` puts resvg's test SVGs, under
+/// [`corpus_root`]: [`CORPUS_VAR`] when set, else the compiled path.
 pub fn corpus_tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/resvg/crates/resvg/tests/tests")
+    corpus_root().0.join("resvg/crates/resvg/tests/tests")
 }
 
 /// The committed manifest of in-scope corpus tests.
@@ -949,6 +997,47 @@ mod tests {
     use kurbo::Shape;
 
     const SVG_NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
+
+    /// dm4: the corpus's directory is [`CORPUS_VAR`]'s value when it is
+    /// set and not empty, before the compiled path; unset or empty, the
+    /// compiled path beside this crate's manifest, as before. Mutation,
+    /// run and restored (D-19): the match's first arm made
+    /// `Some(v) if v.is_empty()` (the variable ignored): caught here.
+    #[test]
+    fn the_corpus_variable_is_read_before_the_compiled_path() {
+        let compiled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let v = std::ffi::OsStr::new("/elsewhere/corpus");
+        assert_eq!(
+            corpus_root_from(Some(v)),
+            (
+                PathBuf::from("/elsewhere/corpus"),
+                CorpusSource::Environment
+            )
+        );
+        assert_eq!(
+            corpus_root_from(None),
+            (compiled.clone(), CorpusSource::Compiled)
+        );
+        assert_eq!(
+            corpus_root_from(Some(std::ffi::OsStr::new(""))),
+            (compiled, CorpusSource::Compiled)
+        );
+        assert_eq!(
+            (
+                CorpusSource::Compiled.name(),
+                CorpusSource::Environment.name()
+            ),
+            ("compiled", "environment")
+        );
+        // With the variable unset, the tests' directory is where it was.
+        if std::env::var_os(CORPUS_VAR).is_none() {
+            assert_eq!(
+                corpus_tests_dir(),
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../corpus/resvg/crates/resvg/tests/tests")
+            );
+        }
+    }
 
     fn load(body: &str) -> Result<CorpusScene, Unsupported> {
         load_svg_str(

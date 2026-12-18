@@ -14,7 +14,9 @@
 //! `spinext_core::prepare` over every fill of a scene back to back
 //! (the `prepare` blocks, CPU only), and retained renders whose damage is
 //! the timing programs' 640 × 400 rectangle or a step of S2's typing
-//! recording (the `damage` and `typing` blocks, design/010 step sp1);
+//! recording (the `damage` and `typing` blocks, design/010 step sp1),
+//! and scripted views of the bench scenes through the demo's frame
+//! builder (the `bench` blocks, design/013 step dm4, [`mod@bench`]);
 //! [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
@@ -31,6 +33,9 @@ use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+pub mod bench;
+#[cfg(target_os = "macos")]
+mod bench_blocks;
 pub mod busy;
 #[cfg(target_os = "macos")]
 mod damage;
@@ -119,12 +124,17 @@ pub enum Unit {
     /// with the step's own damage, back to back: per step a sampled block
     /// and one without markers.
     Typing(&'static str),
+    /// Scripted views of a bench scene at a surface size
+    /// (`tiger-1280x800`, ..., [`bench::BENCH_UNITS`]) through the demo's
+    /// frame builder, back to back: per frame kind a sampled block and one
+    /// without markers. The unit's own size, not the parameters'.
+    Bench(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
     /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
-    /// `typing:line`, ...
+    /// `typing:line`, `bench:paris-1280x800`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -135,6 +145,7 @@ impl Unit {
             Unit::Prepare(s) => format!("prepare:{s}"),
             Unit::Damage(s) => format!("damage:{s}"),
             Unit::Typing(s) => format!("typing:{s}"),
+            Unit::Bench(s) => format!("bench:{s}"),
         }
     }
 }
@@ -309,6 +320,10 @@ pub struct Params {
     /// The busy loop's fraction ([`busy`], a test aid): 0 (default) for
     /// none, else above 0 and at most [`busy::MAX_FRACTION`].
     pub busy_fraction: f64,
+    /// A diagnosis aid for profiling (`run --bench-only KIND`): the
+    /// `bench` units run only this kind's block without markers. `None`
+    /// (default): every kind, both blocks.
+    pub bench_only: Option<bench::BenchKind>,
 }
 
 impl Default for Params {
@@ -324,6 +339,7 @@ impl Default for Params {
             probe_every: 30,
             probe_factor: 1,
             busy_fraction: 0.0,
+            bench_only: None,
         }
     }
 }

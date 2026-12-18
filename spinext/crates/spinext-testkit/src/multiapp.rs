@@ -138,7 +138,9 @@ impl Default for Config {
     }
 }
 
-/// Noto Sans Regular from the fetched resvg corpus, if present.
+/// Noto Sans Regular from the fetched resvg corpus, if present: under
+/// [`crate::corpus::corpus_tests_dir`], so [`crate::corpus::CORPUS_VAR`]
+/// is read before the compiled path.
 pub fn noto_sans() -> Option<PathBuf> {
     let path = crate::corpus::corpus_tests_dir().join("../fonts/NotoSans-Regular.ttf");
     path.is_file().then_some(path)

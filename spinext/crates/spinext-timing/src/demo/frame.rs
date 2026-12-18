@@ -225,6 +225,9 @@ pub struct Built {
     pub frame: Frame,
     /// Fills prepared and rasterized for it.
     pub prepared: usize,
+    /// Segments of those fills, as prepared (clipped fills' after
+    /// clipping).
+    pub segments: usize,
     /// Rasters the frame no longer uses: release them after the frame is
     /// issued.
     pub stale: Vec<RasterId>,
@@ -475,6 +478,7 @@ fn build<R: Renderer + ?Sized>(
         groups.push((g, clip));
     }
     let prepared = fresh.len();
+    let segments = fresh.iter().map(|f| f.segments.len()).sum();
     let ids = renderer
         .rasterize_all(&fresh)
         .map_err(|e| format!("rasterize: {e:?}"))?;
@@ -537,6 +541,7 @@ fn build<R: Renderer + ?Sized>(
     Ok(Built {
         frame,
         prepared,
+        segments,
         stale,
         culled,
         clipped,

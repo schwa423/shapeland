@@ -19,8 +19,8 @@ use super::display::{decide_update, missed_deadline, update_slot};
 use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{
-    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, damage, paced, prepare,
-    stages, ticks_to_seconds,
+    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, damage, paced,
+    prepare, stages, ticks_to_seconds,
 };
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
@@ -753,6 +753,7 @@ pub(crate) fn run_units_in(
             Unit::Prepare(scene) => prepare::prepare_block(&mut host, scene)?,
             Unit::Damage(scene) => damage::damage_part(&mut host, scene)?,
             Unit::Typing(g) => damage::typing_part(&mut host, g)?,
+            Unit::Bench(u) => bench_blocks::bench_part(&mut host, u)?,
         }
     }
     let _ = profile::set_standard_policy();
