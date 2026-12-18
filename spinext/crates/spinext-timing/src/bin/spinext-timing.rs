@@ -56,10 +56,10 @@
 //!   that differs (after writing the run), 2 on bad arguments, and 3 when
 //!   its watchdog's timeout (default 120 s) passes, whatever the event
 //!   loop is doing.
-//! - `spinext-timing demo [--scene tiger]` (`demo --help` prints its
+//! - `spinext-timing demo [--scene NAME]` (`demo --help` prints its
 //!   usage and exits 0): the interactive viewer of design/013
 //!   (`spinext_timing::demo`), macOS only. Exits with status 1, before any
-//!   window opens, when the scene's file is missing or differs (a message
+//!   window opens, when the first scene's file is missing or differs (a message
 //!   naming the path, the expected SHA-256 and URL), or on an error; 2 on
 //!   bad arguments; 0 on escape or the window's close.
 
@@ -97,7 +97,7 @@ fn main() -> ExitCode {
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
                  [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
                  --name NAME) [--runs N] [--timeout-s S] [--b-arg ARG]... [options] | compare \
-                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene tiger]"
+                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME]"
             );
             ExitCode::from(2)
         }

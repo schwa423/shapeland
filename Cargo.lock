@@ -2514,6 +2514,7 @@ dependencies = [
  "spinext-core",
  "spinext-cpu",
  "spinext-metal",
+ "spinext-simd",
  "spinext-testkit",
  "winit",
 ]

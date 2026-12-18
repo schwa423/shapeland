@@ -8,12 +8,14 @@
 //!
 //! - [`view`]: the view, the input mapping, the zoom clamp, placement and
 //!   frame kinds, the title's readout. Pure, every host.
-//! - [`scenes`]: the scene table (Tiger), the file check, the stroke
-//!   outlines' levels. Every host.
-//! - `frame` (macOS): the scene loader's use (tolerance, anchoring) and
-//!   the frame builder.
+//! - [`scenes`]: the scene table (the multi-app scenes and Tiger), the
+//!   file check, the stroke outlines' levels. Every host.
+//! - `frame` (macOS): the scene loader's use (tolerance, anchoring), the
+//!   multi-app scenes, the frame builder, and the renderers with their
+//!   rasters ([`frame::Stage`]), `cpu` and `simd` drawing into a target.
 //! - `window` (macOS): the window, its input, the render thread on
-//!   `metal`, the title.
+//!   `metal`, `simd` or `cpu` (the last two copied into a buffer of the
+//!   demo's before the present), the title.
 
 pub mod scenes;
 pub mod view;
@@ -23,15 +25,16 @@ pub mod frame;
 #[cfg(target_os = "macos")]
 pub mod window;
 
-use scenes::BenchScene;
+use scenes::KeyedScene;
 
 /// `demo --help`'s text.
 pub const HELP: &str = "\
-usage: spinext-timing demo [--scene tiger]
+usage: spinext-timing demo [--scene glyph|line|paragraph|tiger] [--size WxH]
 
-An interactive viewer (design/013): the scene in a 1280 x 800 window drawn by
-metal, T16. The scene's file is not in git; it is checked by SHA-256 first.
-The bundle spinext/scripts/make-app.sh makes starts it as a foreground app:
+An interactive viewer (design/013): the scene in a window of WxH physical
+pixels (default 1280x800; each side 256 to 2048; not resizable) drawn by
+metal, T16. Tiger's file is not in git; it is checked by SHA-256 first. The
+bundle spinext/scripts/make-app.sh makes starts it as a foreground app:
 
   open -n target/timing-app/SpinextTiming.app --args demo --scene tiger
 
@@ -42,33 +45,80 @@ The bundle spinext/scripts/make-app.sh makes starts it as a foreground app:
   arrows (shift: x50)            pan by 1 px
   = / -                          zoom about the window centre by 1.25
   [ / ] (shift: x10)             rotate by 0.5 deg about the window centre
+  , / .                          shear by -0.05 / +0.05 (|s| <= 1)
+  space                          spin: 1 deg per displayed frame, on or off
+  f                              fractional pans on or off
+  1 2 3 4                        scene: glyph, line, paragraph, tiger
+  c s m                          renderer: cpu, simd, metal
+  t                              tile size 16, 8, 4
   escape                         quit
+
+The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
+spin are refused there.
 
 The title shows the scene, renderer, tile size, the last frame's kind, fills
 prepared, CPU time to wait() returning, GPU time, zoom, rotation, last error.
 ";
 
+/// The window's surface when `--size` is not given, physical pixels.
+pub const DEFAULT_SIZE: (u32, u32) = (1280, 800);
+/// The smallest width or height `--size` takes.
+pub const MIN_SIDE: u32 = 256;
+/// The largest width or height `--size` takes: design/013's Limits table
+/// covers every scene up to 2048 × 2048; above that is not checked.
+pub const MAX_SIDE: u32 = 2048;
+
 /// The `demo` subcommand's arguments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DemoArgs {
-    /// The scene shown.
-    pub scene: &'static BenchScene,
+    /// The scene shown first.
+    pub scene: &'static KeyedScene,
+    /// The window's surface, physical pixels, fixed when it opens.
+    pub size: (u32, u32),
+}
+
+/// Parses `--size`'s value `WxH`: two decimal integers joined by `x`,
+/// each from [`MIN_SIDE`] to [`MAX_SIDE`]; otherwise a one-line error.
+pub fn parse_size(value: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("--size {value:?}: want WxH, each side {MIN_SIDE} to {MAX_SIDE}");
+    let (w, h) = value.split_once('x').ok_or_else(bad)?;
+    let side = |s: &str| -> Result<u32, String> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        let v: u32 = s.parse().map_err(|_| bad())?;
+        if (MIN_SIDE..=MAX_SIDE).contains(&v) {
+            Ok(v)
+        } else {
+            Err(bad())
+        }
+    };
+    Ok((side(w)?, side(h)?))
 }
 
 /// Parses `demo`'s arguments (after `demo`): `--scene NAME` (default
-/// `tiger`), each at most once. `--help` is the caller's.
+/// `tiger`) and `--size WxH` ([`parse_size`], default [`DEFAULT_SIZE`]),
+/// each at most once. `--help` is the caller's.
 pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
     let mut scene = None;
+    let mut size = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--size" => {
+                if size.is_some() {
+                    return Err("--size given twice".into());
+                }
+                let v = it.next().ok_or("--size needs a value")?;
+                size = Some(parse_size(v)?);
+            }
             "--scene" => {
                 if scene.is_some() {
                     return Err("--scene given twice".into());
                 }
                 let name = it.next().ok_or("--scene needs a value")?;
-                scene = Some(scenes::find(name).ok_or_else(|| {
-                    let names: Vec<&str> = scenes::SCENES.iter().map(|s| s.name).collect();
+                scene = Some(scenes::find_keyed(name).ok_or_else(|| {
+                    let names: Vec<&str> = scenes::KEYED.iter().map(|s| s.name).collect();
                     format!("no scene {name:?} (scenes: {})", names.join(", "))
                 })?);
             }
@@ -76,23 +126,32 @@ pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
         }
     }
     Ok(DemoArgs {
-        scene: scene.unwrap_or(&scenes::TIGER),
+        scene: scene.unwrap_or(scenes::by_key(4).expect("Tiger's key")),
+        size: size.unwrap_or(DEFAULT_SIZE),
     })
 }
 
-/// Runs the demo (macOS): checks the scene's file, then opens the window
-/// on the calling thread, which must be the main thread, until escape.
-/// A missing or different file is an error with
+/// Runs the demo (macOS): checks the first scene's file, if it has one,
+/// then opens the window on the calling thread, which must be the main
+/// thread, until escape. A missing or different file is an error with
 /// [`scenes::file_message`], before any window opens.
 #[cfg(target_os = "macos")]
 pub fn run(args: &DemoArgs) -> Result<(), String> {
-    let path = scenes::workspace_root().join(args.scene.path);
-    let bytes = scenes::read_checked(args.scene, &path)?;
-    window::run(*args.scene, bytes)
+    let bytes = match args.scene.source {
+        scenes::Source::Bench(b) => Some(scenes::read_checked(
+            b,
+            &scenes::workspace_root().join(b.path),
+        )?),
+        scenes::Source::MultiApp(_) => None,
+    };
+    window::run(args.scene, bytes, args.size)
 }
 
 #[cfg(test)]
 mod tests {
+    //! Mutation, run and restored (D-19): `parse_size` accepting any side
+    //! from 1: caught by `demo_sizes`.
+
     use super::*;
 
     fn args(a: &[&str]) -> Result<DemoArgs, String> {
@@ -111,5 +170,47 @@ mod tests {
         ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// `--size`: accepted from 256 to 2048 a side, the default
+    /// 1280 × 800; anything else, a malformed value or the argument twice
+    /// refused with one line.
+    #[test]
+    fn demo_sizes() {
+        assert_eq!(args(&[]).unwrap().size, (1280, 800));
+        for (v, want) in [
+            ("2048x1280", (2048, 1280)),
+            ("256x256", (256, 256)),
+            ("2048x2048", (2048, 2048)),
+            ("1280x800", (1280, 800)),
+        ] {
+            assert_eq!(args(&["--size", v]).unwrap().size, want, "{v}");
+            assert_eq!(parse_size(v), Ok(want));
+        }
+        let both = args(&["--scene", "glyph", "--size", "640x480"]).unwrap();
+        assert_eq!((both.scene.name, both.size), ("glyph", (640, 480)));
+        for bad in [
+            "1x1",
+            "255x800",
+            "1280x255",
+            "2049x800",
+            "1280x2049",
+            "1280",
+            "1280x",
+            "x800",
+            "1280X800",
+            "1280x800x2",
+            "+1280x800",
+            "-1280x800",
+            " 1280x800",
+            "1280 x 800",
+            "",
+            "99999999999x800",
+        ] {
+            let e = args(&["--size", bad]).unwrap_err();
+            assert!(!e.contains('\n') && e.contains("--size"), "{bad:?}: {e}");
+        }
+        assert!(args(&["--size", "640x480", "--size", "640x480"]).is_err());
+        assert!(args(&["--size"]).is_err());
     }
 }

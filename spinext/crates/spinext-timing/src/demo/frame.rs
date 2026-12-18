@@ -3,27 +3,48 @@
 
 //! From a view to a frame (design/013, "From a view to a frame"), macOS
 //! only (it needs the renderers' crates): a scene loaded by the corpus
-//! loader and anchored ([`load_scene`]), and the frame builder
-//! ([`build_frame`]), generic over the renderer so that tests draw the
-//! same frame with `cpu` and `metal` without a window.
+//! loader and anchored ([`load_scene`]), a multi-app scene anchored
+//! ([`multiapp_scene`]), the frame builder ([`build_frame`]), generic
+//! over the renderer so that tests draw the same frame with `cpu`,
+//! `simd` and `metal` without a window, and the renderer the demo holds
+//! with its rasters ([`Stage`]): a switch drops the old renderer with its
+//! rasters, and `cpu` and `simd` draw into a [`Target`]
+//! ([`Stage::draw_into`]).
 //!
 //! Each fill is prepared with M = L and its path, already relative to
 //! its anchor, shifted by L⁻¹·f; each instance is placed at offset d.
 //! A raster is kept per (fill, L, f) compared bit for bit, so a move
 //! frame prepares nothing; a raster no longer used is returned to the
-//! caller, which releases it after the new frame is issued.
+//! caller, which releases it after the new frame is issued. A multi-app
+//! instance clips to its window rectangle mapped by the view and rounded
+//! ([`window_clip`]); a bench-scene instance to the whole surface.
 
 use std::collections::{BTreeMap, HashMap};
 
 use spinext_core::{
     Color, Fill, Frame, Group, GroupClip, Instance, PreparedFill, RasterId, Rect, Renderer,
-    SurfaceSize, Transform,
+    SurfaceSize, Target, TileSize, Transform,
 };
+use spinext_cpu::CpuRenderer;
+use spinext_metal::renderer::MetalRenderer;
+use spinext_metal::renderer::testing::Hooks;
+use spinext_simd::SimdRenderer;
 use spinext_testkit::corpus::{self, ClipPaths};
+use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
 use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_points};
 
-use super::scenes::{Home, stroke_tolerance};
-use super::view::{View, place};
+use super::scenes::{Home, MultiAppKind, stroke_tolerance};
+use super::view::{RendererKind, View, map_clip, place};
+
+/// What a scene's instances clip to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clips {
+    /// The whole surface (the bench scenes).
+    Surface,
+    /// Each instance's own rectangle, a window's at the home view, mapped
+    /// by the view ([`window_clip`]): the multi-app scenes.
+    Windows,
+}
 
 /// A scene as the demo draws it: the corpus loader's fills, each
 /// anchored, with its home rectangle.
@@ -38,8 +59,13 @@ pub struct DemoScene {
     pub anchors: BTreeMap<FillId, [f64; 2]>,
     /// The home rectangle (x0, y0, x1, y1), scene units.
     pub home: [f64; 4],
-    /// The stroke outlines' level ([`super::scenes::stroke_level`]).
+    /// The stroke outlines' level ([`super::scenes::stroke_level`]); 0
+    /// for a scene without strokes to remake.
     pub level: i32,
+    /// What its instances clip to.
+    pub clips: Clips,
+    /// The background the window draws it on.
+    pub background: Color,
 }
 
 /// Loads the SVG document `text` as the scene `name`: the corpus loader
@@ -64,7 +90,59 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         anchors,
         home,
         level,
+        clips: Clips::Surface,
+        background: Color::WHITE,
     })
+}
+
+/// The multi-app scene of `kind` on a surface of `size`, as the stage
+/// blocks build it (`workloads/stages.rs` `multiapp`: synthetic glyphs,
+/// square windows, no file), every fill anchored; its home rectangle is
+/// the surface, so its home view is the identity, and its instances clip
+/// to their windows ([`Clips::Windows`]).
+pub fn multiapp_scene(
+    name: &str,
+    kind: MultiAppKind,
+    size: SurfaceSize,
+) -> Result<DemoScene, String> {
+    let granularity = match kind {
+        MultiAppKind::Glyph => Granularity::Glyph,
+        MultiAppKind::Line => Granularity::Line,
+        MultiAppKind::Paragraph => Granularity::Paragraph,
+    };
+    let mut app = MultiApp::new(Config {
+        size,
+        granularity,
+        ..Config::default()
+    })
+    .map_err(|e| format!("scene {name}: {e:?}"))?;
+    let mut desc = app.scene().0;
+    let anchors = anchor_fills(&mut desc)
+        .into_iter()
+        .map(|(id, a)| (id, [a.x, a.y]))
+        .collect();
+    let background = desc.frame.background;
+    Ok(DemoScene {
+        name: name.to_string(),
+        desc,
+        anchors,
+        home: [0.0, 0.0, f64::from(size.width), f64::from(size.height)],
+        level: 0,
+        clips: Clips::Windows,
+        background,
+    })
+}
+
+/// A multi-app instance's clip `clip` (its window's rectangle at the home
+/// view) under `view` on a surface of `size`: [`map_clip`], each edge
+/// then clamped to the surface (which leaves the pixels it covers there
+/// unchanged and keeps it within R7's range). `None` for a view with a
+/// rotation or a shear, which a multi-app scene refuses.
+pub fn window_clip(view: &View, clip: Rect, size: SurfaceSize) -> Option<Rect> {
+    let r = map_clip(view, [clip.x0, clip.y0, clip.x1, clip.y1].map(i64::from))?;
+    let (w, h) = (i64::from(size.width), i64::from(size.height));
+    let c = |v: i64, hi: i64| v.clamp(0, hi) as i32;
+    Some(Rect::new(c(r[0], w), c(r[1], h), c(r[2], w), c(r[3], h)))
 }
 
 /// A raster's key: its fill, L and phase, bit for bit.
@@ -130,10 +208,11 @@ fn offset_i32(d: [i64; 2], what: &str) -> Result<(i32, i32), String> {
 /// ([`place`]) at its fill's anchor plus its own offset; a (fill, L,
 /// phase) the cache lacks is prepared (M = L, the path shifted by
 /// L⁻¹·f) and all of them rasterized in one `rasterize_all`. Bench-scene
-/// instances clip to the whole surface. On success the cache holds the
+/// instances clip to the whole surface, multi-app ones to their window
+/// rectangles mapped ([`window_clip`]). On success the cache holds the
 /// frame's rasters only, and [`Built::stale`] the others; on an error
-/// (an offset out of range, a fill R17 refuses, a batch the renderer
-/// refuses) the cache and the renderer are as they were.
+/// (an offset out of range, a fill R17 refuses, a multi-app scene under a
+/// rotation or shear, a batch the renderer refuses) the cache and the renderer are as they were.
 pub fn build_frame<R: Renderer + ?Sized>(
     scene: &DemoScene,
     view: &View,
@@ -198,10 +277,19 @@ pub fn build_frame<R: Renderer + ?Sized>(
             };
             Ok((k, offset_i32(p.offset, what)?))
         };
+    let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     for (n, inst) in scene.desc.frame.instances.iter().enumerate() {
         let (k, (dx, dy)) = placed(inst.fill, inst.dx, inst.dy, &format!("instance {n}"))?;
-        instances.push((k, inst, dx, dy));
+        let clip = match scene.clips {
+            Clips::Surface => surface,
+            Clips::Windows => window_clip(view, inst.clip, size).ok_or_else(|| {
+                format!(
+                    "instance {n}: a multi-app scene takes pans and zoom only, not rotation                      or shear"
+                )
+            })?,
+        };
+        instances.push((k, inst, dx, dy, clip));
     }
     let mut groups = Vec::with_capacity(scene.desc.frame.groups.len());
     for (n, g) in scene.desc.frame.groups.iter().enumerate() {
@@ -231,19 +319,18 @@ pub fn build_frame<R: Renderer + ?Sized>(
         .into_values()
         .collect();
     let raster = |k: usize| cache.rasters[&wanted[k]];
-    let surface = Rect::of_surface(size);
     let frame = Frame {
         size,
         background,
         instances: instances
             .into_iter()
-            .map(|(k, inst, dx, dy)| Instance {
+            .map(|(k, inst, dx, dy, clip)| Instance {
                 raster: raster(k),
                 dx,
                 dy,
                 color: inst.color,
                 opacity: inst.opacity,
-                clip: surface,
+                clip,
                 group: inst.group,
             })
             .collect(),
@@ -268,15 +355,171 @@ pub fn build_frame<R: Renderer + ?Sized>(
     })
 }
 
+/// One of the demo's renderers.
+pub enum DemoRenderer {
+    /// `spinext-cpu`.
+    Cpu(CpuRenderer),
+    /// `spinext-simd`.
+    Simd(SimdRenderer),
+    /// `spinext-metal`, its stage probe off.
+    Metal(Box<MetalRenderer>),
+}
+
+impl DemoRenderer {
+    /// A new renderer of `kind`, holding no rasters; `metal` fails without
+    /// a Metal device.
+    pub fn new(kind: RendererKind) -> Result<DemoRenderer, String> {
+        Ok(match kind {
+            RendererKind::Cpu => DemoRenderer::Cpu(CpuRenderer::new()),
+            RendererKind::Simd => DemoRenderer::Simd(SimdRenderer::new()),
+            RendererKind::Metal => {
+                let mut r = MetalRenderer::new().ok_or("no Metal device")?;
+                r.set_probe(false)?;
+                DemoRenderer::Metal(Box::new(r))
+            }
+        })
+    }
+
+    /// Its kind.
+    pub fn kind(&self) -> RendererKind {
+        match self {
+            DemoRenderer::Cpu(_) => RendererKind::Cpu,
+            DemoRenderer::Simd(_) => RendererKind::Simd,
+            DemoRenderer::Metal(_) => RendererKind::Metal,
+        }
+    }
+
+    /// It as a [`Renderer`].
+    pub fn renderer(&mut self) -> &mut dyn Renderer {
+        match self {
+            DemoRenderer::Cpu(r) => r,
+            DemoRenderer::Simd(r) => r,
+            DemoRenderer::Metal(r) => r.as_mut(),
+        }
+    }
+}
+
+/// The renderer the demo draws with and the rasters it holds for the
+/// frames (design/013, "Renderers and presentation": one renderer at a
+/// time; a switch drops the old one with its rasters and makes every
+/// raster again).
+pub struct Stage {
+    renderer: DemoRenderer,
+    cache: RasterCache,
+}
+
+impl Stage {
+    /// A stage on a new renderer of `kind`.
+    pub fn new(kind: RendererKind) -> Result<Stage, String> {
+        Ok(Stage {
+            renderer: DemoRenderer::new(kind)?,
+            cache: RasterCache::new(),
+        })
+    }
+
+    /// The renderer's kind.
+    pub fn kind(&self) -> RendererKind {
+        self.renderer.kind()
+    }
+
+    /// The renderer.
+    pub fn renderer(&mut self) -> &mut DemoRenderer {
+        &mut self.renderer
+    }
+
+    /// The rasters the last frame kept.
+    pub fn cache(&self) -> &RasterCache {
+        &self.cache
+    }
+
+    /// Switches to a new renderer of `kind`, even of the same kind: the
+    /// new one is made first (on failure nothing changes), then the old
+    /// one is dropped with every raster it held and the cache emptied, so
+    /// the next frame rasterizes every fill again on the new one.
+    pub fn switch(&mut self, kind: RendererKind) -> Result<(), String> {
+        let next = DemoRenderer::new(kind)?;
+        self.renderer = next;
+        self.cache = RasterCache::new();
+        Ok(())
+    }
+
+    /// Releases every raster the cache holds (the scene's fills are being
+    /// replaced); the first release error, after trying them all.
+    pub fn clear(&mut self) -> Result<(), String> {
+        let ids = self.cache.take_all();
+        self.release(&ids)
+    }
+
+    /// Releases `ids`; the first error, after trying them all.
+    pub fn release(&mut self, ids: &[RasterId]) -> Result<(), String> {
+        let r = self.renderer.renderer();
+        let mut first = Ok(());
+        for id in ids {
+            if let Err(e) = r.release(*id)
+                && first.is_ok()
+            {
+                first = Err(format!("release: {e:?}"));
+            }
+        }
+        first
+    }
+
+    /// [`build_frame`] on this stage's renderer and rasters.
+    pub fn build(
+        &mut self,
+        scene: &DemoScene,
+        view: &View,
+        size: SurfaceSize,
+        background: Color,
+    ) -> Result<Built, String> {
+        build_frame(
+            scene,
+            view,
+            size,
+            background,
+            self.renderer.renderer(),
+            &mut self.cache,
+        )
+    }
+
+    /// The frame of `scene` under `view` drawn by `cpu` or `simd` into
+    /// `target` (whose size is the frame's) at tile size `tile`: built,
+    /// rendered, then its stale rasters released. On `metal`, an error:
+    /// it renders in place. On a render error the target is unchanged
+    /// (R7), the frame's rasters stay in the cache and the stale ones are
+    /// released.
+    pub fn draw_into(
+        &mut self,
+        scene: &DemoScene,
+        view: &View,
+        background: Color,
+        tile: TileSize,
+        target: &mut Target,
+    ) -> Result<Built, String> {
+        if self.kind() == RendererKind::Metal {
+            return Err("metal renders in place, not into a target".into());
+        }
+        let built = self.build(scene, view, target.size(), background)?;
+        let rendered = self
+            .renderer
+            .renderer()
+            .render(&built.frame, tile, target)
+            .map_err(|e| format!("render: {e:?}"));
+        let released = self.release(&built.stale);
+        rendered?;
+        released?;
+        Ok(built)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Mutation, run and restored (D-19): `build_frame` preparing the
     //! path without its shift by L⁻¹·f (`q.x + 0.0 * s[0]`, likewise y):
-    //! caught by `anchored_rectangle_draws_as_unanchored`.
+    //! caught by `anchored_rectangle_draws_as_unanchored`. `Stage::switch`
+    //! keeping the old cache: caught by `a_switch_drops_the_rasters`.
 
     use super::*;
-    use spinext_core::{Target, TileSize};
-    use spinext_cpu::CpuRenderer;
 
     /// A snippet scene written for the tests: fills, a stroke with a fill
     /// on one path, an opacity group, an arc.
@@ -522,6 +765,241 @@ mod tests {
             if pixels != want {
                 let i = pixels.iter().zip(&want).position(|(a, b)| a != b).unwrap();
                 panic!("{name}: metal differs from cpu at pixel {}", i / 4);
+            }
+        }
+    }
+
+    /// The views dm2's renderer tests draw: dm1's, a shear of 0.3 about
+    /// the centre, and a shear with a fractional translation and a
+    /// rotation.
+    fn sheared_views(scene: &DemoScene) -> Vec<(&'static str, View)> {
+        let mut v = views(scene);
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut shear = home;
+        assert!(shear.shear_about(0.3, [160.0, 100.0]));
+        let mut mixed = shear;
+        mixed.rotate_about(0.4, [100.0, 50.0]);
+        mixed.zoom_about(1.3, [200.0, 120.0]);
+        mixed.frac = [0.37, -0.11];
+        v.push(("shear 0.3", shear));
+        v.push(("shear, rotation, zoom, fraction", mixed));
+        v
+    }
+
+    /// Draws `view` on `stage` into a fresh target of `size`.
+    fn staged(
+        stage: &mut Stage,
+        scene: &DemoScene,
+        view: &View,
+        size: SurfaceSize,
+    ) -> (Vec<u8>, Built) {
+        let mut target = Target::new(size);
+        let built = stage
+            .draw_into(scene, view, scene.background, TileSize::T8, &mut target)
+            .unwrap();
+        (target.into_bytes(), built)
+    }
+
+    /// The snippet through [`Stage::draw_into`]: `simd` equal to `cpu`
+    /// byte for byte under the identity-scale home, a zoom of 1.7, a
+    /// rotation of 30°, a fractional translation, a shear of 0.3 and all
+    /// of them, and after a whole-pixel pan of each (a move frame).
+    #[test]
+    fn simd_snippet_frames_equal_cpu() {
+        let scene = snippet();
+        let mut cpu = Stage::new(RendererKind::Cpu).unwrap();
+        let mut simd = Stage::new(RendererKind::Simd).unwrap();
+        for (name, view) in sheared_views(&scene) {
+            let mut panned = view;
+            assert!(panned.pan_whole([4, -3]));
+            for v in [view, panned] {
+                let (want, a) = staged(&mut cpu, &scene, &v, SIZE);
+                let (got, b) = staged(&mut simd, &scene, &v, SIZE);
+                assert!(
+                    want.chunks(4).filter(|p| *p != [255; 4]).count() > 500,
+                    "{name}"
+                );
+                assert_eq!(a.prepared, b.prepared, "{name}");
+                assert!(got == want, "{name}: simd differs from cpu");
+            }
+        }
+    }
+
+    /// A renderer switch drops the old renderer with its rasters: the
+    /// cache is empty after it and the next frame prepares every fill
+    /// again, drawing the same bytes; a scene's `clear` empties it too.
+    #[test]
+    fn a_switch_drops_the_rasters() {
+        let scene = snippet();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut stage = Stage::new(RendererKind::Cpu).unwrap();
+        let (first, a) = staged(&mut stage, &scene, &home, SIZE);
+        let n = stage.cache().len();
+        assert!(n > 0 && a.prepared == n);
+        let (_, again) = staged(&mut stage, &scene, &home, SIZE);
+        assert_eq!(again.prepared, 0);
+        for kind in [RendererKind::Simd, RendererKind::Cpu, RendererKind::Cpu] {
+            stage.switch(kind).unwrap();
+            assert_eq!(stage.kind(), kind);
+            assert!(stage.cache().is_empty());
+            let (bytes, b) = staged(&mut stage, &scene, &home, SIZE);
+            assert_eq!(b.prepared, n);
+            assert!(bytes == first);
+        }
+        stage.clear().unwrap();
+        assert!(stage.cache().is_empty());
+        let (_, c) = staged(&mut stage, &scene, &home, SIZE);
+        assert_eq!(c.prepared, n);
+    }
+
+    const MULTI: SurfaceSize = SurfaceSize::new(1280, 800);
+
+    /// A multi-app scene's frame: at home (the identity) each instance
+    /// clips to its own window rectangle within the surface; under a zoom
+    /// of 2 about the origin, to that rectangle doubled and clamped;
+    /// under a rotation or a shear, an error with the cache unchanged.
+    #[test]
+    fn multiapp_clips_are_mapped() {
+        let scene = multiapp_scene("glyph", MultiAppKind::Glyph, MULTI).unwrap();
+        assert_eq!(scene.clips, Clips::Windows);
+        let home = View::home(scene.home, (MULTI.width, MULTI.height)).unwrap();
+        assert_eq!(home, View::new(1.0, 0.0, [0.0, 0.0]).unwrap());
+        let mut r = CpuRenderer::new();
+        let mut cache = RasterCache::new();
+        let built =
+            build_frame(&scene, &home, MULTI, scene.background, &mut r, &mut cache).unwrap();
+        let surface = Rect::of_surface(MULTI);
+        let mut windows = 0;
+        for (got, inst) in built
+            .frame
+            .instances
+            .iter()
+            .zip(&scene.desc.frame.instances)
+        {
+            let c = inst.clip;
+            let want = Rect::new(
+                c.x0.clamp(0, 1280),
+                c.y0.clamp(0, 800),
+                c.x1.clamp(0, 1280),
+                c.y1.clamp(0, 800),
+            );
+            assert_eq!(got.clip, want);
+            windows += usize::from(c != surface);
+        }
+        assert!(windows > 100, "{windows} instances clip to a window");
+        let mut zoom = home;
+        zoom.zoom_about(2.0, [0.0, 0.0]);
+        let z = build_frame(&scene, &zoom, MULTI, scene.background, &mut r, &mut cache).unwrap();
+        for (got, inst) in z.frame.instances.iter().zip(&scene.desc.frame.instances) {
+            let c = inst.clip;
+            let d = |v: i32, hi: i32| (2 * v).clamp(0, hi);
+            assert_eq!(
+                got.clip,
+                Rect::new(d(c.x0, 1280), d(c.y0, 800), d(c.x1, 1280), d(c.y1, 800))
+            );
+        }
+        let n = cache.len();
+        let mut rot = zoom;
+        rot.rotate_about(0.01, [640.0, 400.0]);
+        let mut sh = zoom;
+        sh.shear_about(0.05, [640.0, 400.0]);
+        for v in [rot, sh] {
+            let e =
+                build_frame(&scene, &v, MULTI, scene.background, &mut r, &mut cache).unwrap_err();
+            assert!(e.contains("pans and zoom only"), "{e}");
+            assert_eq!(cache.len(), n);
+        }
+    }
+
+    /// The multi-app views the renderer tests draw: a zoom of 1.7 about a
+    /// point, then a whole-pixel pan of it, and a zoom out with a
+    /// fractional translation.
+    fn multiapp_views() -> Vec<(&'static str, View)> {
+        let mut zoom = View::new(1.0, 0.0, [0.0, 0.0]).unwrap();
+        assert!(zoom.zoom_about(1.7, [413.3, 287.9]));
+        let mut panned = zoom;
+        assert!(panned.pan_whole([-37, 21]));
+        let mut out = View::new(1.0, 0.0, [0.0, 0.0]).unwrap();
+        assert!(out.zoom_about(0.8, [640.0, 400.0]));
+        out.frac = [0.31, -0.42];
+        vec![
+            ("zoom 1.7", zoom),
+            ("zoom 1.7 panned", panned),
+            ("zoom 0.8 fractional", out),
+        ]
+    }
+
+    /// Each multi-app scene zoomed: `simd` equal to `cpu` byte for byte.
+    #[test]
+    fn simd_multiapp_zoomed_equal_cpu() {
+        for (name, kind) in [
+            ("glyph", MultiAppKind::Glyph),
+            ("line", MultiAppKind::Line),
+            ("paragraph", MultiAppKind::Paragraph),
+        ] {
+            let scene = multiapp_scene(name, kind, MULTI).unwrap();
+            let mut cpu = Stage::new(RendererKind::Cpu).unwrap();
+            let mut simd = Stage::new(RendererKind::Simd).unwrap();
+            for (what, v) in multiapp_views() {
+                let (want, _) = staged(&mut cpu, &scene, &v, MULTI);
+                let (got, _) = staged(&mut simd, &scene, &v, MULTI);
+                assert!(got == want, "{name} {what}: simd differs from cpu");
+            }
+        }
+    }
+
+    /// The sheared snippet views and the zoomed Glyph scene on `metal`
+    /// (render in place, T8), equal to `cpu` byte for byte; GPU, only with
+    /// `SPINEXT_REQUIRE_METAL=1` (otherwise a skip line and a pass).
+    #[test]
+    fn gpu_sheared_and_multiapp_frames_equal_cpu() {
+        if std::env::var_os("SPINEXT_REQUIRE_METAL").is_none() {
+            println!(
+                "SKIPPED: gpu_sheared_and_multiapp_frames_equal_cpu: SPINEXT_REQUIRE_METAL is not set"
+            );
+            return;
+        }
+        let mut metal = Stage::new(RendererKind::Metal).expect("a Metal device");
+        let mut cpu = Stage::new(RendererKind::Cpu).unwrap();
+        let snippet = snippet();
+        let glyph = multiapp_scene("glyph", MultiAppKind::Glyph, MULTI).unwrap();
+        let cases: Vec<(&DemoScene, SurfaceSize, &'static str, View)> = sheared_views(&snippet)
+            .into_iter()
+            .map(|(n, v)| (&snippet, SIZE, n, v))
+            .chain(
+                multiapp_views()
+                    .into_iter()
+                    .map(|(n, v)| (&glyph, MULTI, n, v)),
+            )
+            .collect();
+        let mut last: Option<&str> = None;
+        for (scene, size, name, view) in cases {
+            if last != Some(&scene.name) {
+                cpu.clear().unwrap();
+                metal.clear().unwrap();
+                last = Some(&scene.name);
+            }
+            let (want, _) = staged(&mut cpu, scene, &view, size);
+            let built = metal.build(scene, &view, size, scene.background).unwrap();
+            let DemoRenderer::Metal(r) = metal.renderer() else {
+                unreachable!()
+            };
+            let token = r
+                .render_in_place(&built.frame, TileSize::T8, &built.frame.damage)
+                .unwrap();
+            let pixels = token.pixels();
+            drop(token);
+            metal.release(&built.stale).unwrap();
+            if pixels != want {
+                let n = pixels
+                    .chunks(4)
+                    .zip(want.chunks(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                panic!(
+                    "{} {name}: metal differs from cpu at {n} pixels",
+                    scene.name
+                );
             }
         }
     }

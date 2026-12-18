@@ -7,8 +7,11 @@
 //! URL, and its home rectangle; the check that refuses a missing or
 //! different file; the stroke outlines' zoom levels.
 //!
-//! This step has Tiger only. The file is untrusted data: it is read
-//! here, checked, and given to the corpus loader, nothing else.
+//! The scenes the keys `1` to `4` show ([`KEYED`]): the three multi-app
+//! scenes, built as the stage blocks build them (synthetic glyphs, no
+//! file), and Tiger; Paris (`5`) is a later step's. Tiger's file is
+//! untrusted data: it is read here, checked, and given to the corpus
+//! loader, nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +61,73 @@ pub const SCENES: &[BenchScene] = &[TIGER];
 /// The scene named `name`.
 pub fn find(name: &str) -> Option<&'static BenchScene> {
     SCENES.iter().find(|s| s.name == name)
+}
+
+/// A multi-app scene's text granularity (`spinext-testkit`'s
+/// `multiapp::Granularity`), as `workloads/stages.rs` `multiapp` names
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MultiAppKind {
+    /// One fill per glyph.
+    Glyph,
+    /// One fill per line of text.
+    Line,
+    /// One fill per paragraph.
+    Paragraph,
+}
+
+/// Where a keyed scene comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// A multi-app scene at the window's size, pan and zoom only.
+    MultiApp(MultiAppKind),
+    /// A bench scene's file.
+    Bench(&'static BenchScene),
+}
+
+/// A scene a key shows (design/013's table: `1` to `5`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyedScene {
+    /// Its key, `1` to `5`.
+    pub key: u8,
+    /// The name `--scene` takes and the title shows.
+    pub name: &'static str,
+    /// Where it comes from.
+    pub source: Source,
+}
+
+/// The scenes of keys `1` to `4`: Glyph, Line, Paragraph, Tiger.
+pub const KEYED: &[KeyedScene] = &[
+    KeyedScene {
+        key: 1,
+        name: "glyph",
+        source: Source::MultiApp(MultiAppKind::Glyph),
+    },
+    KeyedScene {
+        key: 2,
+        name: "line",
+        source: Source::MultiApp(MultiAppKind::Line),
+    },
+    KeyedScene {
+        key: 3,
+        name: "paragraph",
+        source: Source::MultiApp(MultiAppKind::Paragraph),
+    },
+    KeyedScene {
+        key: 4,
+        name: "tiger",
+        source: Source::Bench(&TIGER),
+    },
+];
+
+/// The scene of key `key`; `None` for a key with none in this step.
+pub fn by_key(key: u8) -> Option<&'static KeyedScene> {
+    KEYED.iter().find(|s| s.key == key)
+}
+
+/// The keyed scene named `name`.
+pub fn find_keyed(name: &str) -> Option<&'static KeyedScene> {
+    KEYED.iter().find(|s| s.name == name)
 }
 
 /// The workspace's root, where `target/` is: three levels above this

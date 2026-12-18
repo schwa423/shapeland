@@ -7,15 +7,20 @@
 //! The main thread runs the `winit` event loop: one window, not
 //! resizable, with a `CAMetalLayer` as the `app` subcommand's (design/009,
 //! "The window"), and forwards every input event over a channel; escape
-//! or closing the window quits. A render thread owns `metal`, the
-//! display link ([`crate::window::link`]) and the present
+//! or closing the window quits. A render thread owns the renderer
+//! (`metal`, `simd` or `cpu`, with its rasters: [`super::frame::Stage`]),
+//! the display link ([`crate::window::link`]) and the present
 //! ([`crate::window::present`]). It applies the events at each display
-//! update and renders only if the view changed: the frame
-//! ([`super::frame::build_frame`]), `render_in_place`, `wait()`, the
-//! present of the renderer's target buffer (seam H2), then the rasters
-//! the frame replaced are released. With nothing to render it pauses the
-//! display link and waits for the next event. The window title carries
-//! the readout, at most four times a second.
+//! update (and one step of spin) and renders only if something changed:
+//! the frame ([`super::frame::build_frame`]); on `metal`,
+//! `render_in_place`, `wait()` and the present of the renderer's target
+//! buffer (seam H2); on `cpu` and `simd`, a render into a `Target` copied
+//! into a shared buffer of the demo's, then the same present; then the
+//! rasters the frame replaced are released. Keys `1` to `4`, `c`, `s`,
+//! `m` and `t` switch scene, renderer and tile size; a scene or renderer
+//! switch is a full redraw. With nothing to render it pauses the display
+//! link and waits for the next event. The window title carries the
+//! readout, at most four times a second.
 //!
 //! The demo reads no other process's state and writes no file (D-41).
 
@@ -26,11 +31,11 @@ use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2_core_foundation::CGSize;
-use objc2_metal::MTLCreateSystemDefaultDevice;
+use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourceOptions};
 use objc2_quartz_core::CAMetalLayer;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use spinext_core::{Color, Renderer, SurfaceSize, TileSize};
-use spinext_metal::renderer::MetalRenderer;
+use spinext_core::{SurfaceSize, Target, TileSize};
+use spinext_metal::metal::{Buffer, Device};
 use spinext_metal::renderer::testing::Hooks;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -39,19 +44,39 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::{Window, WindowId};
 
-use super::frame::{DemoScene, RasterCache, build_frame, load_scene};
-use super::scenes::{BenchScene, stroke_level};
-use super::view::{Controller, FrameKind, Input, Key, Readout, View, frame_kind};
+use super::frame::{DemoRenderer, DemoScene, Stage, load_scene, multiapp_scene};
+use super::scenes::{self, KeyedScene, Source, stroke_level};
+use super::view::{
+    Command, Controller, FrameKind, Freedom, Input, Key, Readout, RendererKind, View, frame_kind,
+    next_tile,
+};
 use crate::window::PREFERRED_HZ;
 use crate::window::link::DisplayLink;
 use crate::window::present::{PIXEL_FORMAT, Presenter};
 
-/// The window's size, physical pixels (design/009's window).
-pub const SIZE: (u32, u32) = (1280, 800);
-/// The tile size (this step has no key to change it).
+/// The window's default size, physical pixels (design/009's window);
+/// `--size` chooses another ([`super::DemoArgs::size`]).
+pub const SIZE: (u32, u32) = super::DEFAULT_SIZE;
+/// The first tile size; `t` cycles 16, 8, 4.
 pub const TILE: TileSize = TileSize::T16;
-/// The background: white, as a browser shows the files.
-pub const BACKGROUND: Color = Color::WHITE;
+
+/// The tile size of `px` pixels (16, 8 or 4; T16 for any other).
+pub fn tile_of(px: u32) -> TileSize {
+    match px {
+        8 => TileSize::T8,
+        4 => TileSize::T4,
+        _ => TileSize::T16,
+    }
+}
+
+/// What the main thread sends the render thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Event {
+    /// The view's input.
+    Input(Input),
+    /// A scene, renderer or tile-size key.
+    Command(Command),
+}
 /// The shortest time between two titles.
 const TITLE_EVERY: Duration = Duration::from_millis(250);
 /// How long the render thread waits for a display update before it
@@ -87,8 +112,10 @@ impl Drop for DoneOnDrop {
 
 /// What the render thread starts from.
 struct Job {
-    scene: BenchScene,
-    text: String,
+    scene: &'static KeyedScene,
+    /// The first scene's checked file, if it has one.
+    text: Option<String>,
+    size: (u32, u32),
 }
 
 /// The event loop's state on the main thread.
@@ -96,7 +123,7 @@ struct App {
     proxy: EventLoopProxy<AppEvent>,
     job: Option<Job>,
     window: Option<Window>,
-    input: Option<Sender<Input>>,
+    input: Option<Sender<Event>>,
     render: Option<std::thread::JoinHandle<Result<(), String>>>,
     error: Option<String>,
 }
@@ -115,7 +142,7 @@ impl App {
             .create_window(
                 Window::default_attributes()
                     .with_title(format!("spinext-timing demo: {} (loading)", job.scene.name))
-                    .with_inner_size(PhysicalSize::new(SIZE.0, SIZE.1))
+                    .with_inner_size(PhysicalSize::new(job.size.0, job.size.1))
                     .with_resizable(false),
             )
             .map_err(|e| format!("the window: {e}"))?;
@@ -132,8 +159,8 @@ impl App {
         layer.setFramebufferOnly(true);
         layer.setOpaque(true);
         layer.setDrawableSize(CGSize {
-            width: f64::from(SIZE.0),
-            height: f64::from(SIZE.1),
+            width: f64::from(job.size.0),
+            height: f64::from(job.size.1),
         });
         let layer = SendLayer(layer);
         let (tx, rx) = mpsc::channel();
@@ -148,7 +175,7 @@ impl App {
     }
 
     /// Forwards `input`; quits when the render thread is gone.
-    fn send(&mut self, event_loop: &ActiveEventLoop, input: Input) {
+    fn send(&mut self, event_loop: &ActiveEventLoop, input: Event) {
         if let Some(tx) = &self.input
             && tx.send(input).is_err()
         {
@@ -157,9 +184,16 @@ impl App {
     }
 }
 
-/// The view's input for a `winit` window event, if it is one.
-fn input_of(event: &WindowEvent) -> Option<Input> {
-    Some(match event {
+/// The render thread's event for a `winit` window event, if it is one.
+fn input_of(event: &WindowEvent) -> Option<Event> {
+    if let WindowEvent::KeyboardInput { event, .. } = event
+        && event.state == ElementState::Pressed
+        && let WKey::Character(c) = &event.logical_key
+        && let Some(command) = Command::from_char(c)
+    {
+        return Some(Event::Command(command));
+    }
+    Some(Event::Input(match event {
         WindowEvent::CursorMoved { position, .. } => Input::Cursor {
             x: position.x,
             y: position.y,
@@ -187,12 +221,13 @@ fn input_of(event: &WindowEvent) -> Option<Input> {
                 WKey::Named(NamedKey::ArrowRight) => Key::Right,
                 WKey::Named(NamedKey::ArrowUp) => Key::Up,
                 WKey::Named(NamedKey::ArrowDown) => Key::Down,
+                WKey::Named(NamedKey::Space) => Key::Spin,
                 WKey::Character(c) => Key::from_char(c)?,
                 _ => return None,
             })
         }
         _ => return None,
-    })
+    }))
 }
 
 impl ApplicationHandler<AppEvent> for App {
@@ -269,22 +304,110 @@ impl Titles {
     }
 }
 
+/// The demo's shared buffer: `cpu`'s and `simd`'s target bytes are copied
+/// into it before the present, which reads it as it reads `metal`'s
+/// target buffer.
+struct Shared {
+    buffer: Retained<Buffer>,
+    bytes: usize,
+}
+
+impl Shared {
+    fn new(device: &Device, size: (u32, u32)) -> Result<Shared, String> {
+        let bytes = 4 * size.0 as usize * size.1 as usize;
+        let buffer = device
+            .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+            .ok_or("the demo's shared buffer")?;
+        Ok(Shared { buffer, bytes })
+    }
+
+    /// Copies `pixels` (exactly the buffer's length) into the buffer.
+    fn write(&self, pixels: &[u8]) -> Result<(), String> {
+        if pixels.len() != self.bytes {
+            return Err(format!(
+                "a target of {} bytes for a shared buffer of {}",
+                pixels.len(),
+                self.bytes
+            ));
+        }
+        // SAFETY: a shared buffer of `bytes` bytes; the last present that
+        // read it has completed (`Presenter::present` waits), so the GPU
+        // is not reading it.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                pixels.as_ptr(),
+                self.buffer.contents().cast::<u8>().as_ptr(),
+                self.bytes,
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The scene shown and where it came from.
+struct Shown {
+    keyed: &'static KeyedScene,
+    scene: DemoScene,
+}
+
 /// The render thread's state.
 struct Render {
-    r: MetalRenderer,
+    stage: Stage,
     presenter: Presenter,
+    shared: Shared,
+    target: Target,
     link: DisplayLink,
     paused: bool,
-    scene: DemoScene,
-    text: String,
-    bench: BenchScene,
+    size: (u32, u32),
+    tile: TileSize,
+    shown_scene: Shown,
+    /// Tiger's checked text, once read.
+    tiger: Option<String>,
     controller: Controller,
-    cache: RasterCache,
     /// The view of the last frame drawn; `None` when the next is a full
     /// redraw.
     shown: Option<View>,
+    /// The next frame is drawn even with the view unchanged (a new tile
+    /// size).
+    retile: bool,
     readout: Readout,
     titles: Titles,
+}
+
+/// The scene of `keyed` on a surface of `size`, with its home view: a
+/// multi-app scene, or a bench scene from `text` with its strokes at the
+/// home view's level.
+fn load_keyed(
+    keyed: &'static KeyedScene,
+    text: Option<&str>,
+    size: (u32, u32),
+) -> Result<(DemoScene, View), String> {
+    let surface = SurfaceSize::new(size.0, size.1);
+    match keyed.source {
+        Source::MultiApp(kind) => {
+            let scene = multiapp_scene(keyed.name, kind, surface)?;
+            let home = View::home(scene.home, size).ok_or("the scene's home rectangle is empty")?;
+            Ok((scene, home))
+        }
+        Source::Bench(b) => {
+            let text = text.ok_or_else(|| format!("scene {}: no text", b.name))?;
+            let first = load_scene(b.name, text, b.home, 0)?;
+            let home = View::home(first.home, size).ok_or("the scene's home rectangle is empty")?;
+            let scene = match stroke_level(home.scale) {
+                0 => first,
+                level => load_scene(b.name, text, b.home, level)?,
+            };
+            Ok((scene, home))
+        }
+    }
+}
+
+/// What a keyed scene lets the view do.
+fn freedom_of(keyed: &KeyedScene) -> Freedom {
+    match keyed.source {
+        Source::MultiApp(_) => Freedom::PanZoom,
+        Source::Bench(_) => Freedom::Full,
+    }
 }
 
 impl Render {
@@ -301,144 +424,239 @@ impl Render {
         }
     }
 
+    fn error(&mut self, e: String) {
+        self.readout.error = Some(e);
+    }
+
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Input(i) => {
+                self.controller.apply(i);
+            }
+            Event::Command(c) => self.command(c),
+        }
+    }
+
     /// Applies every event waiting; `false` when the main thread has gone.
-    fn drain(&mut self, rx: &Receiver<Input>) -> bool {
+    fn drain(&mut self, rx: &Receiver<Event>) -> bool {
         loop {
             match rx.try_recv() {
-                Ok(i) => {
-                    self.controller.apply(i);
-                }
+                Ok(e) => self.apply(e),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             }
         }
     }
 
-    /// Reloads the scene's strokes when the zoom has entered another
-    /// level; the old rasters are released.
-    fn stroke_level(&mut self) {
-        let level = stroke_level(self.controller.view.scale);
-        if level == self.scene.level {
-            return;
-        }
-        match load_scene(self.bench.name, &self.text, self.bench.home, level) {
-            Ok(s) => {
-                self.scene = s;
-                for id in self.cache.take_all() {
-                    if let Err(e) = self.r.release(id) {
-                        self.readout.error = Some(format!("release: {e:?}"));
-                    }
-                }
-                self.shown = None;
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Scene(k) => match scenes::by_key(k) {
+                Some(keyed) => self.switch_scene(keyed),
+                None => self.error(format!("no scene on key {k} in this step")),
+            },
+            Command::Renderer(kind) => self.switch_renderer(kind),
+            Command::Tile => {
+                self.tile = tile_of(next_tile(self.tile.pixels()));
+                self.readout.tile = self.tile.pixels();
+                self.retile = true;
             }
-            Err(e) => self.readout.error = Some(e),
         }
     }
 
-    /// Draws the controller's view to `drawable`'s update, if it differs
-    /// from the last frame's.
+    /// Drops the renderer with its rasters for a new one of `kind`; the
+    /// next frame is a full redraw. On failure the old one stays.
+    fn switch_renderer(&mut self, kind: RendererKind) {
+        if let Err(e) = self.stage.switch(kind) {
+            self.error(format!("renderer {}: {e}", kind.name()));
+            return;
+        }
+        if let DemoRenderer::Metal(r) = self.stage.renderer()
+            && !self.presenter.is_on(r.device())
+        {
+            let e = "the renderer's device is not the layer's (seam H2)".to_string();
+            if let Err(e2) = self.stage.switch(RendererKind::Cpu) {
+                self.error(format!("{e}; cpu: {e2}"));
+                return;
+            }
+            self.error(e);
+        }
+        self.readout.renderer = self.stage.kind().name().to_string();
+        self.shown = None;
+    }
+
+    /// Shows `keyed` from its home view, its rasters made again; the old
+    /// scene's are released. Fractional pans stay as they were. On
+    /// failure (Tiger's file missing or different) the old scene stays.
+    fn switch_scene(&mut self, keyed: &'static KeyedScene) {
+        if let Source::Bench(b) = keyed.source
+            && self.tiger.is_none()
+        {
+            let path = scenes::workspace_root().join(b.path);
+            match scenes::read_checked(b, &path)
+                .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
+            {
+                Ok(t) => self.tiger = Some(t),
+                Err(e) => return self.error(e),
+            }
+        }
+        let (scene, home) = match load_keyed(keyed, self.tiger.as_deref(), self.size) {
+            Ok(s) => s,
+            Err(e) => return self.error(e),
+        };
+        if let Err(e) = self.stage.clear() {
+            self.error(e);
+        }
+        self.shown_scene = Shown { keyed, scene };
+        let fractional = self.controller.fractional();
+        self.controller = Controller::with_freedom(home, self.size, freedom_of(keyed));
+        self.controller.set_fractional(fractional);
+        self.readout.scene = keyed.name.to_string();
+        self.shown = None;
+    }
+
+    /// Reloads a bench scene's strokes when the zoom has entered another
+    /// level; the old rasters are released.
+    fn stroke_level(&mut self) {
+        let Source::Bench(b) = self.shown_scene.keyed.source else {
+            return;
+        };
+        let level = stroke_level(self.controller.view.scale);
+        if level == self.shown_scene.scene.level {
+            return;
+        }
+        let Some(text) = self.tiger.as_deref() else {
+            return;
+        };
+        match load_scene(b.name, text, b.home, level) {
+            Ok(s) => {
+                self.shown_scene.scene = s;
+                if let Err(e) = self.stage.clear() {
+                    self.error(e);
+                }
+                self.shown = None;
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    /// Draws the controller's view to `update`'s drawable, if it or the
+    /// tile size differs from the last frame's.
     fn frame(&mut self, update: &crate::window::link::Update) {
         self.stroke_level();
         let view = self.controller.view;
-        let kind = frame_kind(self.shown.as_ref(), &view);
+        let kind = match (frame_kind(self.shown.as_ref(), &view), self.retile) {
+            (FrameKind::Unchanged, true) => FrameKind::TileChange,
+            (k, _) => k,
+        };
+        self.retile = false;
         if kind == FrameKind::Unchanged {
             return;
         }
         let t0 = Instant::now();
-        let size = SurfaceSize::new(SIZE.0, SIZE.1);
+        let size = SurfaceSize::new(self.size.0, self.size.1);
         // The view is shown (or failed) either way: a failed frame is not
         // retried until the view changes; the previous frame stays.
         self.shown = Some(view);
-        let built = match build_frame(
-            &self.scene,
-            &view,
-            size,
-            BACKGROUND,
-            &mut self.r,
-            &mut self.cache,
-        ) {
-            Ok(b) => b,
-            Err(e) => {
-                self.readout.error = Some(e);
-                return;
-            }
+        let scene = &self.shown_scene.scene;
+        let background = scene.background;
+        let (presented, gpu_ms, prepared) = if self.stage.kind() == RendererKind::Metal {
+            let built = match self.stage.build(scene, &view, size, background) {
+                Ok(b) => b,
+                Err(e) => return self.error(e),
+            };
+            let DemoRenderer::Metal(r) = self.stage.renderer() else {
+                unreachable!("the stage's kind is metal");
+            };
+            let token = match r.render_in_place(&built.frame, self.tile, &built.frame.damage) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.error(format!("render: {e:?}"));
+                    // The frame's rasters stay in the cache; the stale
+                    // ones go.
+                    if let Err(e) = self.stage.release(&built.stale) {
+                        self.error(e);
+                    }
+                    return;
+                }
+            };
+            token.wait();
+            let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+            let times = r.take_render_times();
+            let present =
+                self.presenter
+                    .present(&update.drawable, r.in_place_buffer(&token), false);
+            drop(token);
+            let released = self.stage.release(&built.stale);
+            self.readout.cpu_ms = cpu_ms;
+            let gpu =
+                (!times.is_empty()).then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
+            (present.and(released), gpu, built.prepared)
+        } else {
+            let built =
+                match self
+                    .stage
+                    .draw_into(scene, &view, background, self.tile, &mut self.target)
+                {
+                    Ok(b) => b,
+                    Err(e) => return self.error(e),
+                };
+            self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+            let present = self.shared.write(self.target.as_bytes()).and_then(|()| {
+                self.presenter
+                    .present(&update.drawable, &self.shared.buffer, false)
+            });
+            (present.map(|_| ()), None, built.prepared)
         };
-        let token = match self
-            .r
-            .render_in_place(&built.frame, TILE, &built.frame.damage)
-        {
-            Ok(t) => t,
-            Err(e) => {
-                self.readout.error = Some(format!("render: {e:?}"));
-                // The frame's rasters stay in the cache; the stale ones go.
-                self.release(&built.stale);
-                return;
-            }
-        };
-        token.wait();
-        let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-        let times = self.r.take_render_times();
-        let present =
-            self.presenter
-                .present(&update.drawable, self.r.in_place_buffer(&token), false);
-        drop(token);
-        self.release(&built.stale);
         self.readout.kind = Some(kind);
-        self.readout.prepared = built.prepared;
-        self.readout.cpu_ms = cpu_ms;
-        self.readout.gpu_ms =
-            (!times.is_empty()).then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
-        self.readout.error = present.err().map(|e| format!("present: {e}"));
-    }
-
-    fn release(&mut self, ids: &[spinext_core::RasterId]) {
-        for id in ids {
-            if let Err(e) = self.r.release(*id) {
-                self.readout.error = Some(format!("release: {e:?}"));
-            }
-        }
+        self.readout.prepared = prepared;
+        self.readout.gpu_ms = gpu_ms;
+        self.readout.error = presented.err();
     }
 }
 
 /// The render thread: loads the scene, then renders on display updates
-/// while the view changes, until the main thread's channel closes.
+/// while the view changes (or spins), until the main thread's channel
+/// closes.
 fn render_main(
     job: Job,
     layer: SendLayer,
-    rx: Receiver<Input>,
+    rx: Receiver<Event>,
     proxy: EventLoopProxy<AppEvent>,
 ) -> Result<(), String> {
     let _done = DoneOnDrop(proxy.clone());
     let layer = layer.0;
-    let mut r = MetalRenderer::new().ok_or("no Metal device")?;
-    r.set_probe(false)?;
+    let size = job.size;
+    let mut stage = Stage::new(RendererKind::Metal)?;
     let layer_device = layer.device().ok_or("the layer has no device")?;
-    if !std::ptr::eq(&*layer_device, r.device()) {
+    let presenter = Presenter::new(&layer_device, size.0, size.1)?;
+    if let DemoRenderer::Metal(r) = stage.renderer()
+        && !presenter.is_on(r.device())
+    {
         return Err("the layer's device is not the renderer's device (seam H2)".into());
     }
-    let presenter = Presenter::new(r.device(), SIZE.0, SIZE.1)?;
+    let shared = Shared::new(&layer_device, size)?;
     let link = DisplayLink::new(&layer, PREFERRED_HZ);
-    // The home view, then the scene with its strokes at that zoom's level.
-    let first = load_scene(job.scene.name, &job.text, job.scene.home, 0)?;
-    let home = View::home(first.home, SIZE).ok_or("the scene's home rectangle is empty")?;
-    let scene = match stroke_level(home.scale) {
-        0 => first,
-        level => load_scene(job.scene.name, &job.text, job.scene.home, level)?,
-    };
+    let (scene, home) = load_keyed(job.scene, job.text.as_deref(), size)?;
     let mut s = Render {
-        r,
+        stage,
         presenter,
+        shared,
+        target: Target::new(SurfaceSize::new(size.0, size.1)),
         link,
         paused: true,
-        scene,
-        text: job.text,
-        bench: job.scene,
-        controller: Controller::new(home, SIZE),
-        cache: RasterCache::new(),
+        size,
+        tile: TILE,
+        shown_scene: Shown {
+            keyed: job.scene,
+            scene,
+        },
+        tiger: job.text,
+        controller: Controller::with_freedom(home, size, freedom_of(job.scene)),
         shown: None,
+        retile: false,
         readout: Readout {
             scene: job.scene.name.to_string(),
-            renderer: "metal".to_string(),
+            renderer: RendererKind::Metal.name().to_string(),
             tile: TILE.pixels(),
             ..Readout::default()
         },
@@ -450,7 +668,7 @@ fn render_main(
     };
     s.title();
     loop {
-        let dirty = s.shown != Some(s.controller.view);
+        let dirty = s.shown != Some(s.controller.view) || s.retile || s.controller.spinning();
         if !dirty {
             // Idle: no display updates; wait for an event (or the title).
             s.pause(true);
@@ -459,15 +677,14 @@ fn render_main(
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match event {
-                Ok(i) => {
-                    s.controller.apply(i);
-                }
+                Ok(e) => s.apply(e),
                 Err(RecvTimeoutError::Timeout) => s.titles.flush(true),
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
             if !s.drain(&rx) {
                 return Ok(());
             }
+            s.title();
             continue;
         }
         s.pause(false);
@@ -485,22 +702,29 @@ fn render_main(
         if !s.drain(&rx) {
             return Ok(());
         }
+        s.controller.tick();
         s.frame(&update);
         s.title();
     }
 }
 
-/// Runs the demo of `scene`, whose file's checked bytes are `bytes`, in a
-/// window on the calling thread, which must be the main thread, until
-/// escape or the window's close.
-pub fn run(scene: BenchScene, bytes: Vec<u8>) -> Result<(), String> {
-    let text = String::from_utf8(bytes).map_err(|e| format!("scene {}: {e}", scene.name))?;
+/// Runs the demo from `scene` (with its file's checked `bytes`, if it has
+/// a file) in a window of `size` physical pixels on the calling thread,
+/// which must be the main thread, until escape or the window's close.
+pub fn run(
+    scene: &'static KeyedScene,
+    bytes: Option<Vec<u8>>,
+    size: (u32, u32),
+) -> Result<(), String> {
+    let text = bytes
+        .map(|b| String::from_utf8(b).map_err(|e| format!("scene {}: {e}", scene.name)))
+        .transpose()?;
     let event_loop = EventLoop::<AppEvent>::with_user_event()
         .build()
         .map_err(|e| format!("the event loop: {e}"))?;
     let mut app = App {
         proxy: event_loop.create_proxy(),
-        job: Some(Job { scene, text }),
+        job: Some(Job { scene, text, size }),
         window: None,
         input: None,
         render: None,
