@@ -273,6 +273,12 @@ ported with composite, since composite cannot run without it.
 the GPU; the output must equal `sort_reference` on the same keys, byte
 for byte.**
 
+Amended by design/010, step sp1: the frame's sort covers only the tile
+row and column fields (the bits from the key's `tile_lo` up). Place
+writes each tile's keys in (instance, slot) order (Stage 3's item
+order), so a stable sort on the tile fields gives the bytes of the
+sort on every sorted field.
+
 A **key** is, from the top:
 
 | Bits | Field | Range |
@@ -328,9 +334,11 @@ every closed fill, which is every fill `prepare` makes (R20).
 Three dispatches give fixed positions: *count* writes 0 or 1 per
 candidate, a *scan* turns those into positions and writes the total to
 the count buffer, and *write* recomputes the candidate and writes its
-key and record at its position. Items are in a fixed order (clipped
-groups by index, then instances by index), so position follows from
-the frame alone. Each kernel's loops are bounded by T and by the
+key and record at its position. Items are in a fixed order
+(instances by index, each clipped group's item just before the item
+of its first instance, groups with the same first instance by index;
+amended by design/010, step sp1), so position follows from the frame
+alone. Each kernel's loops are bounded by T and by the
 binary search's log of the row length. Place also adds each key to
 its tile row's count, which bands use (below).
 

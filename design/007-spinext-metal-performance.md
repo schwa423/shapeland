@@ -287,7 +287,8 @@ the instance count, one bit of slot when the frame has a clip group.
 The fields are packed left-aligned above the 21-bit record index, and
 the sort's `lo` follows. On the Glyph scene at T16 that is 26 bits,
 4 passes, against 43 bits and 6 passes; at a 640 × 400 damage 24
-bits, 3 passes. The audit puts a pass at 44 to 131 µs at these
+bits, 3 passes. (Amended by design/010, step sp1: the frame's sort
+covers the tile row and column bits only, 2 passes in both cases.) The audit puts a pass at 44 to 131 µs at these
 counts. Place, segment and composite take the shifts as parameters.
 
 **The opaque skip (R41).** Place marks a key's record *solid* when
