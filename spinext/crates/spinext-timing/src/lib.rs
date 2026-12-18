@@ -21,7 +21,10 @@
 //! - [`run`]: the `run` and `app` subcommands: their arguments, one run,
 //!   its files.
 //! - [`compare`]: the `compare` subcommand: two builds' runs alternated,
-//!   `compare.tsv` and the established rule applied per row.
+//!   `compare.tsv` and the established rule applied per row, with its two
+//!   guards (drift, near zero).
+//! - [`checksum`]: the SHA-256 and size of a samples file, recorded in
+//!   the tables computed from it (D-47).
 //! - `window` (macOS): the `app` subcommand's window, display link and
 //!   present.
 //!
@@ -31,6 +34,7 @@
 
 use std::fmt;
 
+pub mod checksum;
 pub mod compare;
 pub mod profile;
 pub mod run;

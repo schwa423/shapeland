@@ -5,7 +5,8 @@
 //! "Measurement method"). It appends its row to `DIR/runs.tsv`, its
 //! samples to `DIR/samples.tsv` and the names of other processes to
 //! `DIR/names.local.tsv` (D-41; git ignores `*.local.tsv`), and rewrites
-//! `DIR/summary.tsv` from every run in `DIR`.
+//! `DIR/summary.tsv` from every run in `DIR`, its header recording the
+//! SHA-256 and size of the `samples.tsv` it was computed from (D-47).
 //!
 //! ```text
 //! spinext-timing run --out DIR [--profile v1|v2] [--blocks LIST]
@@ -404,8 +405,10 @@ pub struct Report {
 /// Writes one finished run's files into `out`: appends `record` to
 /// `runs.tsv`, `samples` to `samples.tsv` and `names` (rows of
 /// [`NAME_COLUMNS`]) to `names.local.tsv`, each made with a header if
-/// new, and rewrites `summary.tsv` from every sample in `samples.tsv`.
-/// `timebase` (`numer/denom`) goes into a new `samples.tsv`'s header.
+/// new, and rewrites `summary.tsv` from every sample in `samples.tsv`:
+/// [`summary_file`]'s header followed by `samples_sha256` and
+/// `samples_bytes`, the SHA-256 and size of `samples.tsv` as written
+/// ([`crate::checksum`], D-47). `timebase` (`numer/denom`) goes into a new `samples.tsv`'s header.
 /// Returns the summary written.
 pub fn write_run(
     out: &Path,
@@ -458,7 +461,10 @@ pub fn write_run(
         write_table(w, &table.header, &NAME_COLUMNS, &table.rows)
     })?;
 
-    let summary = summary_file(&file.samples, runs.runs.len());
+    let mut summary = summary_file(&file.samples, runs.runs.len());
+    summary
+        .header
+        .extend(crate::checksum::checksum_file(&samples_path)?.header_pairs("samples"));
     write_file(&out.join("summary.tsv"), |w| summary.write(w))?;
     Ok(summary)
 }

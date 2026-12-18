@@ -9,15 +9,17 @@
 //! spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME) [--runs N]
 //!     [--timeout-s S] [--b-arg ARG]... [run's options]
 //! spinext-timing compare --summarize DIR
+//! spinext-timing compare --export DIR [--to DEST]
 //! ```
 //!
 //! - `BIN_A`, `BIN_B`: two `spinext-timing` binaries (for instance two
 //!   commits built by `spinext/scripts/build-rev.sh`, or one binary twice).
 //! - `--out DIR`: the comparison's directory; `--name NAME` makes it
-//!   `spinext/reports/data/NAME` (relative to the current directory, so
-//!   run from the worktree's root). One of the two is required; `--out`
-//!   wins. The directory must not hold `a/runs.tsv`, `b/runs.tsv` or
-//!   `compare.tsv` already.
+//!   `target/timing-data/NAME` under the checkout's root (D-46;
+//!   [`checkout_root`] of the current directory: outside a checkout,
+//!   `--name` is an error and `--out` is needed). One of the two is
+//!   required; `--out` wins. The directory must not hold `a/runs.tsv`,
+//!   `b/runs.tsv` or `compare.tsv` already.
 //! - `--runs N`: runs per build, even, 2 to [`MAX_RUNS`] (default 20).
 //! - `--timeout-s S`: each child's timeout, 1 to 3600 s (default
 //!   [`CHILD_TIMEOUT_S`]); a child still running then is killed and the
@@ -35,8 +37,19 @@
 //! there), and `DIR/compare.tsv` is written from them by
 //! [`summarize_dir`], which `compare --summarize DIR` runs alone: on a
 //! stopped comparison it compares the runs completed (every run in each
-//! directory; a failed run writes nothing). The table [`report_lines`]
-//! gives is printed after either.
+//! directory; a failed run writes nothing). Before rewriting,
+//! `--summarize` prints what [`check_samples`] says: whether each
+//! build's `samples.tsv` has the SHA-256 and size an existing
+//! `compare.tsv` records (D-47); it summarizes either way. The table
+//! [`report_lines`] gives is printed after either.
+//!
+//! `compare --export DIR` copies what a report commits (D-46) from a
+//! comparison's directory, [`export`]: `compare.tsv`, `a/runs.tsv`,
+//! `a/summary.tsv`, `b/runs.tsv`, `b/summary.tsv`, never `samples.tsv`
+//! or `names.local.tsv`, into `spinext/reports/data/NAME/` under the
+//! checkout's root, `NAME` being `DIR`'s last component, or into `DEST`
+//! with `--to`. It refuses, copying nothing, when any of the five is
+//! already there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -45,6 +58,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::checksum::{Checksum, checksum_file};
 use crate::profile::CoreType;
 use crate::stats::{
     EstablishedRule, SlowThresholds, established, fisher_exact_greater, median, quartiles,
@@ -134,6 +148,46 @@ pub enum CompareCmd {
     Run(CompareArgs),
     /// `--summarize DIR`: summarize a directory's runs only.
     Summarize(PathBuf),
+    /// `--export DIR [--to DEST]`: copy the small tables.
+    Export {
+        /// The comparison's directory.
+        dir: PathBuf,
+        /// Where they go.
+        dest: PathBuf,
+    },
+}
+
+/// The checkout's root: the first of `start` and its ancestors that holds
+/// `Cargo.toml` and `spinext/crates/spinext-timing/Cargo.toml`; `None`
+/// outside a checkout. The binary cannot find it from its own path (one
+/// built by `build-rev.sh` lives in `target/timing-bin/` but was built in
+/// a temporary worktree since removed), so `compare` looks from the
+/// current directory.
+pub fn checkout_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|d| {
+            d.join("Cargo.toml").is_file()
+                && d.join("spinext/crates/spinext-timing/Cargo.toml").is_file()
+        })
+        .map(Path::to_path_buf)
+}
+
+/// Where comparisons are kept by default, relative to the checkout's
+/// root (D-46).
+pub const DATA_DIR: &str = "target/timing-data";
+/// Where a report's committed tables go, relative to the checkout's root.
+pub const REPORTS_DIR: &str = "spinext/reports/data";
+
+fn root_of_cwd(what: &str) -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("the current directory: {e}"))?;
+    checkout_root(&cwd).ok_or_else(|| {
+        format!(
+            "{what}: {} is not inside a checkout (no Cargo.toml beside \
+             spinext/crates/spinext-timing above it); give the directory explicitly",
+            cwd.display()
+        )
+    })
 }
 
 /// Parses `compare`'s arguments (those after `compare`), as the module
@@ -155,6 +209,26 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
             [_, dir] => Ok(CompareCmd::Summarize(PathBuf::from(dir))),
             _ => Err("--summarize takes one directory and nothing else".into()),
         };
+    }
+    if args.first().map(String::as_str) == Some("--export") {
+        let (dir, to) = match args {
+            [_, dir] => (PathBuf::from(dir), None),
+            [_, dir, flag, to] if flag == "--to" => (PathBuf::from(dir), Some(PathBuf::from(to))),
+            _ => return Err("--export takes DIR and optionally --to DEST, nothing else".into()),
+        };
+        let dest = match to {
+            Some(t) => t,
+            None => {
+                let name = dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.starts_with('.'))
+                    .ok_or_else(|| format!("--export: {} has no plain name", dir.display()))?
+                    .to_string();
+                root_of_cwd("--export")?.join(REPORTS_DIR).join(name)
+            }
+        };
+        return Ok(CompareCmd::Export { dir, dest });
     }
     let mut bins = Vec::new();
     let mut out = None;
@@ -197,7 +271,9 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
                 timeout = Duration::from_secs(s);
             }
             "--b-arg" => b_args.push(value()?),
-            "--summarize" => return Err("--summarize comes first, alone with its DIR".into()),
+            "--summarize" | "--export" => {
+                return Err(format!("{a} comes first, with its own arguments only"));
+            }
             s if s.starts_with("--") => {
                 run_args.push(a.clone());
                 // A `run` option and its value; `run`'s options all take
@@ -212,7 +288,7 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
         .map_err(|v: Vec<PathBuf>| format!("two binaries needed, {} given", v.len()))?;
     let out = match (out, name) {
         (Some(o), _) => o,
-        (None, Some(n)) => Path::new("spinext/reports/data").join(n),
+        (None, Some(n)) => root_of_cwd("--name")?.join(DATA_DIR).join(n),
         (None, None) => return Err("--out DIR or --name NAME is required".into()),
     };
     if run_args.iter().chain(&b_args).any(|a| a == "--out") {
@@ -235,9 +311,23 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
     }))
 }
 
-/// The verdict of a row. Only back-to-back rows are judged (D-44): a
-/// paced row's verdict is [`Verdict::Paced`] and a probe row's
-/// [`Verdict::Probe`], and neither counts as established or not.
+/// The verdict of a row. Only back-to-back rows are judged (D-44), and
+/// of those only rows that pass the two guards (D-45). The verdicts are
+/// decided in this order, the first that applies winning:
+///
+/// 1. [`Verdict::Probe`]: a calibration probe's row;
+/// 2. [`Verdict::Paced`]: a row of a paced block;
+/// 3. [`Verdict::NotEnoughRuns`]: a build has fewer runs than the rule's
+///    minimum;
+/// 4. [`Verdict::NearZero`]: the row's median is under the floor in
+///    either build ([`is_near_zero`]);
+/// 5. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
+///    probe row of the block);
+/// 6. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
+///    established rule says.
+///
+/// Only the last two are judgements; a row with any other verdict keeps
+/// its figures and counts as neither established nor not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// The rule holds: the difference is established.
@@ -252,11 +342,20 @@ pub enum Verdict {
     /// A row of a paced block ([`paced_blocks`]): reported with its
     /// figures, ratio and interval, and not judged (D-44).
     Paced,
+    /// A row whose median of run medians is under the floor in either
+    /// build, or not positive ([`is_near_zero`]): its ratio means nothing,
+    /// and it is not judged (D-45).
+    NearZero,
+    /// A row of a block whose probes drift between the builds' runs (a
+    /// probe row of the block [`meets_rule`]): the machine, not the build,
+    /// differed over the block, and the row is not judged (D-45). The
+    /// remedy is more runs.
+    Drift,
 }
 
 impl Verdict {
-    /// `established`, `not established`, `not enough runs`, `probe` or
-    /// `paced`.
+    /// `established`, `not established`, `not enough runs`, `probe`,
+    /// `paced`, `near zero` or `drift`.
     pub fn name(self) -> &'static str {
         match self {
             Verdict::Established => "established",
@@ -264,6 +363,8 @@ impl Verdict {
             Verdict::NotEnoughRuns => "not enough runs",
             Verdict::Probe => "probe",
             Verdict::Paced => "paced",
+            Verdict::NearZero => "near zero",
+            Verdict::Drift => "drift",
         }
     }
 }
@@ -283,6 +384,8 @@ impl std::str::FromStr for Verdict {
             "not enough runs" => Ok(Verdict::NotEnoughRuns),
             "probe" => Ok(Verdict::Probe),
             "paced" => Ok(Verdict::Paced),
+            "near zero" => Ok(Verdict::NearZero),
+            "drift" => Ok(Verdict::Drift),
             _ => Err(format!("not a verdict: {s:?}")),
         }
     }
@@ -457,6 +560,97 @@ fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
     median(&v)
 }
 
+/// The near-zero guard's floor (D-45), microseconds: a row whose median
+/// of run medians is under it in either build is not judged. Written into
+/// `compare.tsv`'s header as `near_zero_floor_us`.
+pub const NEAR_ZERO_FLOOR_US: f64 = 1.0;
+
+/// Whether `row` is a fraction rather than a time in microseconds: its
+/// name ends in `_share` or `_ratio` (the stage set's `tick_ratio`, the
+/// markers' span over the command buffer's GPU time, about 1).
+///
+/// ```
+/// use spinext_timing::compare::is_fraction_row;
+/// assert!(is_fraction_row("tick_ratio") && is_fraction_row("p_share"));
+/// assert!(!is_fraction_row("cb_outside_span"));
+/// ```
+pub fn is_fraction_row(row: &str) -> bool {
+    row.ends_with("_share") || row.ends_with("_ratio")
+}
+
+/// The near-zero guard (D-45): whether a row with medians of run medians
+/// `median_a` and `median_b` is near zero. For a row in microseconds,
+/// when either median is under `floor_us` or is not positive (or not a
+/// number). For a fraction ([`is_fraction_row`]), only when either median
+/// is not positive: the floor is a time, and a fraction is no time (a
+/// `tick_ratio` of 0.996 is not near zero), so it is not held to it.
+///
+/// ```
+/// use spinext_timing::compare::is_near_zero;
+/// assert!(is_near_zero("cb_outside_span", 0.00001, 5.0, 1.0));
+/// assert!(is_near_zero("gpu_cb", 250.0, -3.0, 1.0));
+/// assert!(!is_near_zero("gpu_cb", 1.0, 250.0, 1.0));
+/// assert!(!is_near_zero("tick_ratio", 0.996, 0.997, 1.0));
+/// assert!(is_near_zero("tick_ratio", 0.996, 0.0, 1.0));
+/// ```
+pub fn is_near_zero(row: &str, median_a: f64, median_b: f64, floor_us: f64) -> bool {
+    let fraction = is_fraction_row(row);
+    let low = |m: f64| m.is_nan() || m <= 0.0 || (!fraction && m < floor_us);
+    low(median_a) || low(median_b)
+}
+
+/// The established rule on a row of `compare.tsv`, as [`established`]
+/// applies it: both builds have at least `rule.min_runs` runs, the
+/// interval excludes 1 and the ratio is below `rule.band_lo` or above
+/// `rule.band_hi`. The one criterion for both a judged row's
+/// `established` and a probe row's drift (D-45): a block's probes drift
+/// when one of its probe rows meets it.
+///
+/// ```
+/// use spinext_timing::compare::meets_rule;
+/// use spinext_timing::stats::EstablishedRule;
+/// # use spinext_timing::compare::{CompareRecord, Verdict};
+/// # let r = CompareRecord { block: "b".into(), row: "probe_after_gpu_us".into(),
+/// #     runs_a: 16, runs_b: 16, median_a: 1.0, q1_a: 1.0, q3_a: 1.0, median_b: 1.0,
+/// #     q1_b: 1.0, q3_b: 1.0, ratio: Some(0.62), ci_lo: Some(0.55), ci_hi: Some(0.7),
+/// #     interval_hi_over_lo: None, verdict: Verdict::Probe, slow_share_a: 0.0,
+/// #     slow_share_b: 0.0, fisher_p_b_slower: 1.0, fisher_p_a_slower: 1.0,
+/// #     missed_frames_a: None, missed_frames_b: None, e_start_share_a: None,
+/// #     e_start_share_b: None };
+/// let rule = EstablishedRule::default();
+/// assert!(meets_rule(&r, &rule));
+/// assert!(!meets_rule(&CompareRecord { ratio: Some(1.01), ci_lo: Some(1.005), ..r.clone() }, &rule));
+/// assert!(!meets_rule(&CompareRecord { runs_b: 15, ..r }, &rule));
+/// ```
+pub fn meets_rule(r: &CompareRecord, rule: &EstablishedRule) -> bool {
+    let enough = r.runs_a as usize >= rule.min_runs && r.runs_b as usize >= rule.min_runs;
+    match (r.ratio, r.ci_lo, r.ci_hi) {
+        (Some(x), Some(lo), Some(hi)) => {
+            enough && (lo > 1.0 || hi < 1.0) && (x < rule.band_lo || x > rule.band_hi)
+        }
+        _ => false,
+    }
+}
+
+/// The blocks whose probes drift: those with a probe row ([`is_probe_row`])
+/// that [`meets_rule`], each with those rows, in the order the rows come.
+pub fn drifting_blocks<'a>(
+    rows: &'a [CompareRecord],
+    rule: &EstablishedRule,
+) -> Vec<(&'a str, Vec<&'a CompareRecord>)> {
+    let mut out: Vec<(&str, Vec<&CompareRecord>)> = Vec::new();
+    for r in rows
+        .iter()
+        .filter(|r| is_probe_row(&r.row) && meets_rule(r, rule))
+    {
+        match out.iter_mut().find(|(b, _)| *b == r.block) {
+            Some((_, v)) => v.push(r),
+            None => out.push((&r.block, vec![r])),
+        }
+    }
+    out
+}
+
 /// The rows of `compare.tsv` for builds `a` and `b`. A pure function.
 ///
 /// Rows are the (block, row) pairs that have at least one sample with a
@@ -470,16 +664,20 @@ fn missed_frames(runs: &[RunRecord], block: &str) -> Option<f64> {
 /// - `ratio`, `ci_lo`, `ci_hi`, `verdict`: [`established`] on the two
 ///   builds' run medians (A first) with `rule`: `ratio` and the interval
 ///   from its bootstrap (all three `None` when it gives none, that is
-///   when A's median is 0); `verdict` is `probe` on a calibration probe's
-///   row ([`is_probe_row`]: probes measure the machine, not the build),
-///   else `paced` on a row of a paced block (one [`paced_blocks`] gives
-///   for either build: the `runs.tsv` item `{block}::period_ns`, which
-///   paced and display-paced blocks write and back-to-back blocks do
-///   not), else `not enough runs` when either build has fewer than
-///   `rule.min_runs` run medians, else `established` or `not established`
-///   as the rule says. Only back-to-back rows are judged (D-44): probe
-///   and paced rows keep every figure but are never judged established
-///   or not;
+///   when A's median is 0); `verdict`, the first that applies of (the
+///   order [`Verdict`] documents): `probe` on a calibration probe's row
+///   ([`is_probe_row`]: probes measure the machine, not the build);
+///   `paced` on a row of a paced block (one [`paced_blocks`] gives for
+///   either build: the `runs.tsv` item `{block}::period_ns`, which paced
+///   and display-paced blocks write and back-to-back blocks do not); `not
+///   enough runs` when either build has fewer than `rule.min_runs` run
+///   medians; `near zero` when [`is_near_zero`] holds with
+///   [`NEAR_ZERO_FLOOR_US`]; `drift` when the row's block is one of
+///   [`drifting_blocks`] (a probe row of the block [`meets_rule`]); else
+///   `established` when the row [`meets_rule`], `not established` when
+///   not. Only back-to-back rows that pass both guards are judged (D-44,
+///   D-45): the others keep every figure but are never judged
+///   established or not;
 /// - `interval_hi_over_lo`: `ci_hi / ci_lo`, `None` when there is no
 ///   interval or `ci_lo` is not above 0; roughly the smallest ratio the
 ///   comparison could have told from 1 on the row;
@@ -536,14 +734,16 @@ pub fn compare_rows(
         };
         let v = established(&ma, &mb, rule);
         let paced = paced_set.contains(key.0.as_str());
+        // The guards' verdicts; drift is decided below, once every probe
+        // row is known, and only on rows still to be judged.
         let verdict = if is_probe_row(&key.1) {
             Verdict::Probe
         } else if paced {
             Verdict::Paced
         } else if !v.enough_runs {
             Verdict::NotEnoughRuns
-        } else if v.established {
-            Verdict::Established
+        } else if is_near_zero(&key.1, qa.median, qb.median, NEAR_ZERO_FLOOR_US) {
+            Verdict::NearZero
         } else {
             Verdict::NotEstablished
         };
@@ -577,6 +777,20 @@ pub fn compare_rows(
             e_start_share_a: paced.then(|| e_share(da)).flatten(),
             e_start_share_b: paced.then(|| e_share(db)).flatten(),
         });
+    }
+    let drifting: BTreeSet<String> = drifting_blocks(&out, rule)
+        .into_iter()
+        .map(|(b, _)| b.to_string())
+        .collect();
+    for r in out
+        .iter_mut()
+        .filter(|r| r.verdict == Verdict::NotEstablished)
+    {
+        if drifting.contains(&r.block) {
+            r.verdict = Verdict::Drift;
+        } else if meets_rule(r, rule) {
+            r.verdict = Verdict::Established;
+        }
     }
     out
 }
@@ -715,18 +929,24 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
         (
             "units".into(),
             "medians and quartiles of run medians in the row's unit (microseconds; rows named \
-             *_share are fractions)"
+             *_share or *_ratio are fractions)"
                 .into(),
         ),
         (
             "verdict".into(),
-            "established when both builds have at least established_min_runs runs, the \
-             bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio \
-             is outside established_band_lo to established_band_hi; not enough runs when a \
-             build has fewer runs; probe on the calibration probes' rows (probe_*), which \
-             measure the machine, not the build, and are not judged; paced on the rows of paced \
-             blocks (a block with the runs.tsv item {block}::period_ns), which are reported and \
-             not judged (D-44): only back-to-back rows are judged"
+            "the first that applies of: probe on the calibration probes' rows (probe_*), which \
+             measure the machine, not the build; paced on the rows of paced blocks (a block \
+             with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not \
+             enough runs when a build has fewer than established_min_runs runs; near zero when \
+             the median of run medians is under near_zero_floor_us in either build or is not \
+             positive (rows named *_share or *_ratio, fractions: only when not positive), its \
+             ratio meaningless (D-45); drift when a probe row of the block meets the rule below \
+             (the machine, not the build, differed over the block; the remedy is more runs; \
+             D-45); else established when the rule holds, not established when not. The rule: \
+             both builds have at least established_min_runs runs, the bootstrap interval of \
+             the ratio of medians of run medians excludes 1 and the ratio is outside \
+             established_band_lo to established_band_hi. Only established and not established \
+             are judgements"
                 .into(),
         ),
         (
@@ -762,10 +982,120 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
         }
     }
     header.extend(tsv::method_params(&slow, &rule));
+    header.push((NEAR_ZERO_KEY.into(), NEAR_ZERO_FLOOR_US.to_string()));
     CompareFile {
         header,
         rows: compare_rows(a, b, &slow, &rule),
     }
+}
+
+/// The header key of the near-zero guard's floor.
+pub const NEAR_ZERO_KEY: &str = "near_zero_floor_us";
+
+/// The prefix of the header pairs recording build `side`'s samples file
+/// ([`crate::checksum::Checksum::header_pairs`]): `a_samples` or
+/// `b_samples`.
+fn samples_prefix(side: Side) -> String {
+    format!("{}_samples", side.dir())
+}
+
+/// Each build's `samples.tsv` checksum, A then B.
+fn samples_checksums(dir: &Path) -> Result<[Checksum; 2], String> {
+    Ok([
+        checksum_file(&dir.join("a").join("samples.tsv"))?,
+        checksum_file(&dir.join("b").join("samples.tsv"))?,
+    ])
+}
+
+/// Whether the samples files in `dir` are the ones an existing
+/// `dir/compare.tsv` was computed from (D-47): one line, `samples match`
+/// when both builds' `samples.tsv` have the SHA-256 and size the file's
+/// header records (`a_samples_sha256`, `a_samples_bytes` and B's), else
+/// `samples differ: ` and for each build that differs `a/samples.tsv
+/// (recorded SHA BYTES bytes, on disk SHA BYTES bytes)` (`-` for a hash
+/// not computed), joined by `; `; or a line saying there is nothing to
+/// check against (no `compare.tsv`, or one that records no checksums).
+/// An error only when a samples file cannot be read.
+pub fn check_samples(dir: &Path) -> Result<String, String> {
+    let path = dir.join("compare.tsv");
+    let header = match std::fs::File::open(&path) {
+        Ok(f) => {
+            read_table(io::BufReader::new(f))
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .header
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok("samples not checked: no compare.tsv records them".into());
+        }
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let disk = samples_checksums(dir)?;
+    let mut differ = Vec::new();
+    for (side, now) in [Side::A, Side::B].into_iter().zip(&disk) {
+        let Some(rec) = Checksum::from_header(&header, &samples_prefix(side)) else {
+            return Ok("samples not checked: compare.tsv records no checksum of them".into());
+        };
+        if rec != *now {
+            let show =
+                |c: &Checksum| format!("{} {} bytes", c.sha256.as_deref().unwrap_or("-"), c.bytes);
+            differ.push(format!(
+                "{}/samples.tsv (recorded {}, on disk {})",
+                side.dir(),
+                show(&rec),
+                show(now)
+            ));
+        }
+    }
+    Ok(if differ.is_empty() {
+        "samples match".into()
+    } else {
+        format!("samples differ: {}", differ.join("; "))
+    })
+}
+
+/// The files [`export`] copies, relative to a comparison's directory.
+pub const EXPORTED: [&str; 5] = [
+    "compare.tsv",
+    "a/runs.tsv",
+    "a/summary.tsv",
+    "b/runs.tsv",
+    "b/summary.tsv",
+];
+
+/// Copies [`EXPORTED`] from the comparison directory `dir` to `dest`
+/// (D-46: what a report commits; never `samples.tsv` or
+/// `names.local.tsv`). Refuses, copying nothing, when a source is
+/// missing or any destination file exists; each file is created anew
+/// (an existing one made between the check and the copy is an error,
+/// not overwritten). Returns the paths written.
+pub fn export(dir: &Path, dest: &Path) -> Result<Vec<PathBuf>, String> {
+    for f in EXPORTED {
+        if !dir.join(f).is_file() {
+            return Err(format!("{}: not a file", dir.join(f).display()));
+        }
+        if dest.join(f).exists() {
+            return Err(format!(
+                "{} exists; nothing copied (export never overwrites)",
+                dest.join(f).display()
+            ));
+        }
+    }
+    let mut written = Vec::new();
+    for f in EXPORTED {
+        let (from, to) = (dir.join(f), dest.join(f));
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let mut src = std::fs::File::open(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let mut dst = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&to)
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+        io::copy(&mut src, &mut dst).map_err(|e| format!("{}: {e}", to.display()))?;
+        written.push(to);
+    }
+    Ok(written)
 }
 
 fn read_build(dir: &Path) -> Result<(RunsFile, SamplesFile), String> {
@@ -783,11 +1113,15 @@ fn read_build(dir: &Path) -> Result<(RunsFile, SamplesFile), String> {
 }
 
 /// Reads `dir/a` and `dir/b` (each `runs.tsv` and `samples.tsv`), writes
-/// `dir/compare.tsv` as [`compare_file`] makes it, and returns it.
+/// `dir/compare.tsv` as [`compare_file`] makes it with, last in its
+/// header, each build's samples file's SHA-256 and size
+/// (`a_samples_sha256`, `a_samples_bytes`, `b_samples_sha256`,
+/// `b_samples_bytes`; [`crate::checksum`], D-47), and returns it.
 pub fn summarize_dir(dir: &Path) -> Result<CompareFile, String> {
+    let sums = samples_checksums(dir)?;
     let (ra, sa) = read_build(&dir.join("a"))?;
     let (rb, sb) = read_build(&dir.join("b"))?;
-    let file = compare_file(
+    let mut file = compare_file(
         BuildData {
             runs: &ra.runs,
             samples: &sa.samples,
@@ -797,6 +1131,9 @@ pub fn summarize_dir(dir: &Path) -> Result<CompareFile, String> {
             samples: &sb.samples,
         },
     );
+    for (side, sum) in [Side::A, Side::B].into_iter().zip(&sums) {
+        file.header.extend(sum.header_pairs(&samples_prefix(side)));
+    }
     let mut bytes = Vec::new();
     file.write(&mut bytes)
         .map_err(|e| format!("compare.tsv: {e}"))?;
@@ -825,42 +1162,63 @@ pub fn is_wall_or_gpu_row(row: &str) -> bool {
     row.ends_with("_wall") || row.ends_with("_gpu") || row == "gpu_cb"
 }
 
-/// The printed table of a comparison. A pure function. Lines, in order:
+/// The printed table of a comparison. A pure function. The rule and the
+/// near-zero floor are read from the file's header ([`tsv::parse_method_params`],
+/// [`NEAR_ZERO_KEY`]), the defaults when it has none. Lines, in order:
 ///
 /// - `established: N rows`, then one line per established row (`ratio R
 ///   [LO, HI]  BLOCK :: ROW`, four decimals, `-` for a missing figure);
-///   only back-to-back rows are judged, so these are back-to-back rows;
+///   only back-to-back rows that pass both guards are judged, so these
+///   are such rows;
 /// - `counts: rows compared N, established faster N, established slower
-///   N, not established N, not enough runs N, probe N, paced N` (faster:
-///   ratio below 1; rows compared counts every row, probe and paced rows
-///   included);
+///   N, not established N, not enough runs N, near zero N, drift N, probe
+///   N, paced N` (faster: ratio below 1; rows compared counts every row,
+///   whatever its verdict);
 /// - two lines on the interval's width, `interval hi/lo, b2b rows: N
 ///   rows, median M, under 1.05 S` and the same for `paced rows`, over
-///   the rows with an `interval_hi_over_lo` whose verdict is not `probe`
-///   (paced: verdict `paced`; b2b: the others); `M` the [`median`] of
-///   that column, `S` the share of those rows whose value is below
-///   [`NARROW_HI_OVER_LO`], both four decimals, `-` for both with no
-///   rows. The column is roughly the smallest ratio the comparison could
-///   have told from 1;
+///   the rows with an `interval_hi_over_lo` whose verdict is neither
+///   `probe` nor `near zero` (paced: verdict `paced`; b2b: the others);
+///   `M` the [`median`] of that column, `S` the share of those rows whose
+///   value is below [`NARROW_HI_OVER_LO`], both four decimals, `-` for
+///   both with no rows. The column is roughly the smallest ratio the
+///   comparison could have told from 1;
 /// - `paced rows, reported and not judged (D-44), wall and GPU rows: N
 ///   rows`, then the rows of verdict `paced` that [`is_wall_or_gpu_row`]
 ///   accepts, grouped by block in the order blocks first appear, one line
 ///   each as for established rows;
-/// - `machine drift between the builds' runs (probe rows whose interval
-///   excludes 1): N rows`, then one line per such row as for established
-///   rows; the block names which block's probes drifted;
+/// - `machine drift between the builds' runs (probe rows meeting the
+///   established rule): N rows`, then one line per such row
+///   ([`drifting_blocks`]'s rows) as for established rows; the block
+///   names which block's probes drifted;
+/// - `withheld for drift (D-45; not judged, the remedy is more runs): N
+///   blocks, M rows`, then for each block with rows of verdict `drift`, in
+///   the order [`drifting_blocks`] gives, `  BLOCK: K rows withheld, E of
+///   them meeting the rule`, its drifting probe rows as `    probe ratio R
+///   [LO, HI]  ROW`, and its withheld rows that meet the rule as `
+///   withheld ratio R [LO, HI]  ROW`;
+/// - `near zero (D-45; median under F us in either build, or not
+///   positive; not judged): N rows`, then one line per such row: `  median
+///   A MA, B MB  BLOCK :: ROW` (six significant decimals);
 /// - `slow share differs (Fisher p below 0.05): N rows` and one line per
-///   such row (either direction, probe and paced rows included): `slow A
-///   S, B S; p(B slower) P, p(A slower) P  BLOCK :: ROW`.
+///   such row (either direction, every verdict included): `slow A S, B S;
+///   p(B slower) P, p(A slower) P  BLOCK :: ROW`.
 ///
 /// ```
 /// use spinext_timing::compare::{report_lines, CompareFile};
 /// let lines = report_lines(&CompareFile::default());
 /// assert_eq!(lines[1], "counts: rows compared 0, established faster 0, established slower 0, \
-///     not established 0, not enough runs 0, probe 0, paced 0");
+///     not established 0, not enough runs 0, near zero 0, drift 0, probe 0, paced 0");
 /// assert_eq!(lines[2], "interval hi/lo, b2b rows: 0 rows, median -, under 1.05 -");
 /// ```
 pub fn report_lines(file: &CompareFile) -> Vec<String> {
+    let rule =
+        tsv::parse_method_params(&file.header).map_or_else(EstablishedRule::default, |p| p.1);
+    let floor = file
+        .header
+        .iter()
+        .find(|(k, _)| k == NEAR_ZERO_KEY)
+        .and_then(|(_, v)| v.parse::<f64>().ok())
+        .unwrap_or(NEAR_ZERO_FLOOR_US);
     let interval_line = |r: &CompareRecord| {
         format!(
             "  ratio {} [{}, {}]  {} :: {}",
@@ -885,12 +1243,14 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
     let count = |v: Verdict| file.rows.iter().filter(|r| r.verdict == v).count();
     lines.push(format!(
         "counts: rows compared {}, established faster {}, established slower {}, not \
-         established {}, not enough runs {}, probe {}, paced {}",
+         established {}, not enough runs {}, near zero {}, drift {}, probe {}, paced {}",
         file.rows.len(),
         faster,
         est.len() - faster,
         count(Verdict::NotEstablished),
         count(Verdict::NotEnoughRuns),
+        count(Verdict::NearZero),
+        count(Verdict::Drift),
         count(Verdict::Probe),
         count(Verdict::Paced)
     ));
@@ -898,7 +1258,8 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
         let w: Vec<f64> = file
             .rows
             .iter()
-            .filter(|r| r.verdict != Verdict::Probe && (r.verdict == Verdict::Paced) == paced)
+            .filter(|r| !matches!(r.verdict, Verdict::Probe | Verdict::NearZero))
+            .filter(|r| (r.verdict == Verdict::Paced) == paced)
             .filter_map(|r| r.interval_hi_over_lo)
             .collect();
         let narrow = w.iter().filter(|&&x| x < NARROW_HI_OVER_LO).count();
@@ -933,20 +1294,69 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
                 .map(|r| interval_line(r)),
         );
     }
-    let drift: Vec<&CompareRecord> = file
+    let drifting = drifting_blocks(&file.rows, &rule);
+    let probes: Vec<&CompareRecord> = file
         .rows
         .iter()
-        .filter(|r| r.verdict == Verdict::Probe)
-        .filter(|r| match (r.ci_lo, r.ci_hi) {
-            (Some(lo), Some(hi)) => lo > 1.0 || hi < 1.0,
-            _ => false,
-        })
+        .filter(|r| is_probe_row(&r.row) && meets_rule(r, &rule))
         .collect();
     lines.push(format!(
-        "machine drift between the builds' runs (probe rows whose interval excludes 1): {} rows",
-        drift.len()
+        "machine drift between the builds' runs (probe rows meeting the established rule): {} rows",
+        probes.len()
     ));
-    lines.extend(drift.iter().map(|r| interval_line(r)));
+    lines.extend(probes.iter().map(|r| interval_line(r)));
+    let withheld: Vec<(&str, &Vec<&CompareRecord>, Vec<&CompareRecord>)> = drifting
+        .iter()
+        .map(|(b, p)| {
+            let rows: Vec<&CompareRecord> = file
+                .rows
+                .iter()
+                .filter(|r| r.block == *b && r.verdict == Verdict::Drift)
+                .collect();
+            (*b, p, rows)
+        })
+        .filter(|(_, _, rows)| !rows.is_empty())
+        .collect();
+    lines.push(format!(
+        "withheld for drift (D-45; not judged, the remedy is more runs): {} blocks, {} rows",
+        withheld.len(),
+        withheld.iter().map(|(_, _, r)| r.len()).sum::<usize>()
+    ));
+    let short = |tag: &str, r: &CompareRecord| {
+        format!(
+            "    {tag} ratio {} [{}, {}]  {}",
+            opt(r.ratio),
+            opt(r.ci_lo),
+            opt(r.ci_hi),
+            r.row
+        )
+    };
+    for (b, p, rows) in &withheld {
+        let meeting: Vec<&&CompareRecord> = rows.iter().filter(|r| meets_rule(r, &rule)).collect();
+        lines.push(format!(
+            "  {b}: {} rows withheld, {} of them meeting the rule",
+            rows.len(),
+            meeting.len()
+        ));
+        lines.extend(p.iter().map(|r| short("probe", r)));
+        lines.extend(meeting.iter().map(|r| short("withheld", r)));
+    }
+    let near: Vec<&CompareRecord> = file
+        .rows
+        .iter()
+        .filter(|r| r.verdict == Verdict::NearZero)
+        .collect();
+    lines.push(format!(
+        "near zero (D-45; median under {floor} us in either build, or not positive; not \
+         judged): {} rows",
+        near.len()
+    ));
+    for r in near {
+        lines.push(format!(
+            "  median A {:.6}, B {:.6}  {} :: {}",
+            r.median_a, r.median_b, r.block, r.row
+        ));
+    }
     let differs: Vec<&CompareRecord> = file
         .rows
         .iter()
@@ -1106,10 +1516,11 @@ mod tests {
     }
 
     /// 16 runs per build of a result row and a probe row, both 10% slower
-    /// in B: the result row is established, the probe row's verdict is
-    /// `probe` (figures kept) and it is listed as machine drift, not
-    /// counted as established. Mutation run: the `is_probe_row` branch of
-    /// `compare_rows` removed (the probe row became established); restored.
+    /// in B: the probe row's verdict is `probe` (figures kept) and it is
+    /// listed as machine drift, not counted as established; since it meets
+    /// the rule, its block drifts and the result row is `drift` (D-45).
+    /// Mutation run: the `is_probe_row` branch of `compare_rows` removed
+    /// (the probe row's verdict became `drift`); restored.
     #[test]
     fn probe_rows_not_judged() {
         let s = |run, row: &str, v| SampleRecord {
@@ -1141,7 +1552,7 @@ mod tests {
             &EstablishedRule::default(),
         );
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].verdict, Verdict::Established);
+        assert_eq!(rows[0].verdict, Verdict::Drift);
         assert_eq!(rows[1].row, "probe_after_wall_us");
         assert_eq!(rows[1].verdict, Verdict::Probe);
         assert_eq!(rows[1].ratio, rows[0].ratio);
@@ -1151,12 +1562,11 @@ mod tests {
             rows,
         };
         let lines = report_lines(&file);
-        assert_eq!(lines[0], "established: 1 rows");
-        assert!(lines[1].ends_with(":: render_wall"));
+        assert_eq!(lines[0], "established: 0 rows");
         assert_eq!(
-            lines[2],
-            "counts: rows compared 2, established faster 0, established slower 1, not \
-             established 0, not enough runs 0, probe 1, paced 0"
+            lines[1],
+            "counts: rows compared 2, established faster 0, established slower 0, not \
+             established 0, not enough runs 0, near zero 0, drift 1, probe 1, paced 0"
         );
         let drift = lines
             .iter()
@@ -1386,7 +1796,7 @@ mod tests {
         assert_eq!(
             lines[4],
             "counts: rows compared 6, established faster 0, established slower 3, not \
-             established 0, not enough runs 0, probe 0, paced 3"
+             established 0, not enough runs 0, near zero 0, drift 0, probe 0, paced 3"
         );
         assert!(lines[5].starts_with("interval hi/lo, b2b rows: 3 rows"));
         assert!(lines[6].starts_with("interval hi/lo, paced rows: 3 rows"));
@@ -1397,5 +1807,283 @@ mod tests {
         assert!(lines[8].ends_with("  paced-blk :: frame_wall"));
         assert!(lines[9].ends_with("  paced-blk :: gpu_cb"));
         assert!(lines[10].starts_with("machine drift"));
+    }
+
+    /// 16 runs of `row` in `block`, run `r`'s value `base + step * (r % 4)`.
+    fn series(block: &str, row: &str, base: f64, step: f64) -> Vec<SampleRecord> {
+        (1..=16)
+            .map(|r| SampleRecord {
+                run: r,
+                block: block.into(),
+                row: row.into(),
+                value_us: Some(base + step * (r % 4) as f64),
+                ..SampleRecord::default()
+            })
+            .collect()
+    }
+
+    fn rows_of_builds(
+        a: &[SampleRecord],
+        b: &[SampleRecord],
+        runs: &[RunRecord],
+    ) -> Vec<CompareRecord> {
+        compare_rows(
+            BuildData { runs, samples: a },
+            BuildData { runs, samples: b },
+            &SlowThresholds::default(),
+            &EstablishedRule::default(),
+        )
+    }
+
+    fn verdict_of(rows: &[CompareRecord], block: &str, row: &str) -> Verdict {
+        rows.iter()
+            .find(|r| r.block == block && r.row == row)
+            .unwrap()
+            .verdict
+    }
+
+    /// The drift guard (D-45). Block `moved`: its probe 10% slower in B
+    /// (meets the rule), two result rows 10% slower and unchanged, both
+    /// `drift`. Block `nudged`: its probe 1% slower with a tight interval
+    /// (excludes 1, ratio inside the band: does not meet the rule), its
+    /// result row 10% slower stays `established`. The printed table counts
+    /// `drift 2`, lists the one drifting probe row, and the withheld block
+    /// with its probe and the one withheld row meeting the rule. Mutation
+    /// run: `drifting_blocks`' filter `meets_rule(r, rule)` replaced by
+    /// the interval excluding 1 alone (block `nudged` drifted, its row
+    /// became `drift`); restored.
+    #[test]
+    fn drift_withholds_the_block() {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        a.extend(series("moved", "probe_after_gpu_us", 100.0, 1.0));
+        b.extend(series("moved", "probe_after_gpu_us", 110.0, 1.1));
+        a.extend(series("moved", "sort", 50.0, 0.5));
+        b.extend(series("moved", "sort", 55.0, 0.55));
+        a.extend(series("moved", "place", 50.0, 0.5));
+        b.extend(series("moved", "place", 50.0, 0.5));
+        a.extend(series("nudged", "probe_after_gpu_us", 100.0, 0.01));
+        b.extend(series("nudged", "probe_after_gpu_us", 101.0, 0.01));
+        a.extend(series("nudged", "sort", 50.0, 0.5));
+        b.extend(series("nudged", "sort", 55.0, 0.55));
+        let rows = rows_of_builds(&a, &b, &[]);
+        let nudged = rows
+            .iter()
+            .find(|r| r.block == "nudged" && r.row == "probe_after_gpu_us")
+            .unwrap();
+        assert!(nudged.ci_lo.unwrap() > 1.0 && nudged.ratio.unwrap() < 1.02);
+        assert_eq!(verdict_of(&rows, "moved", "sort"), Verdict::Drift);
+        assert_eq!(verdict_of(&rows, "moved", "place"), Verdict::Drift);
+        assert_eq!(verdict_of(&rows, "nudged", "sort"), Verdict::Established);
+        let file = CompareFile {
+            header: Vec::new(),
+            rows,
+        };
+        let lines = report_lines(&file);
+        assert_eq!(lines[0], "established: 1 rows");
+        assert!(lines[2].ends_with("near zero 0, drift 2, probe 2, paced 0"));
+        let m = lines
+            .iter()
+            .position(|l| l.starts_with("machine drift"))
+            .unwrap();
+        assert!(lines[m].ends_with(": 1 rows"));
+        assert!(lines[m + 1].ends_with("moved :: probe_after_gpu_us"));
+        assert_eq!(
+            lines[m + 2],
+            "withheld for drift (D-45; not judged, the remedy is more runs): 1 blocks, 2 rows"
+        );
+        assert_eq!(
+            lines[m + 3],
+            "  moved: 2 rows withheld, 1 of them meeting the rule"
+        );
+        assert!(lines[m + 4].starts_with("    probe ratio 1.1000"));
+        assert!(lines[m + 4].ends_with("  probe_after_gpu_us"));
+        assert!(lines[m + 5].starts_with("    withheld ratio 1.1000"));
+        assert!(lines[m + 5].ends_with("  sort"));
+        assert!(lines[m + 6].starts_with("near zero"));
+        let mut bytes = Vec::new();
+        file.write(&mut bytes).unwrap();
+        assert_eq!(CompareFile::read(&bytes[..]).unwrap(), file);
+    }
+
+    /// The near-zero guard (D-45), each row 10% slower in B: a row at
+    /// 0.5 µs, one at -3 µs in B, and one at exactly the floor in A;
+    /// the first two are `near zero`, the third is judged (`established`).
+    /// A fraction row (`tick_ratio`, about 0.99) is held only to being
+    /// positive and is judged. The table counts `near zero 2` and lists
+    /// both with their medians. Mutation run: `!fraction &&` removed from
+    /// `is_near_zero` (the `tick_ratio` row became `near zero`); restored.
+    #[test]
+    fn near_zero_rows_not_judged() {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        a.extend(series("blk", "cb_outside_span", 0.5, 0.001));
+        b.extend(series("blk", "cb_outside_span", 0.55, 0.0011));
+        a.extend(series("blk", "neg", 20.0, 0.1));
+        b.extend(series("blk", "neg", -3.0, 0.01));
+        a.extend(series("blk", "floor", 1.0, 0.0));
+        b.extend(series("blk", "floor", 1.1, 0.0));
+        a.extend(series("blk", "tick_ratio", 0.99, 0.001));
+        b.extend(series("blk", "tick_ratio", 1.089, 0.0011));
+        let rows = rows_of_builds(&a, &b, &[]);
+        assert_eq!(
+            verdict_of(&rows, "blk", "cb_outside_span"),
+            Verdict::NearZero
+        );
+        assert_eq!(verdict_of(&rows, "blk", "neg"), Verdict::NearZero);
+        assert_eq!(verdict_of(&rows, "blk", "floor"), Verdict::Established);
+        assert_eq!(verdict_of(&rows, "blk", "tick_ratio"), Verdict::Established);
+        let lines = report_lines(&CompareFile {
+            header: vec![(NEAR_ZERO_KEY.into(), "1".into())],
+            rows,
+        });
+        assert!(lines[3].ends_with("not enough runs 0, near zero 2, drift 0, probe 0, paced 0"));
+        let n = lines
+            .iter()
+            .position(|l| l.starts_with("near zero"))
+            .unwrap();
+        assert_eq!(
+            lines[n],
+            "near zero (D-45; median under 1 us in either build, or not positive; not \
+             judged): 2 rows"
+        );
+        assert!(lines[n + 1].starts_with("  median A 0.50"));
+        assert!(lines[n + 1].ends_with("blk :: cb_outside_span"));
+        assert!(lines[n + 2].ends_with("blk :: neg"));
+    }
+
+    /// The order of the verdicts ([`Verdict`]): in a block whose probes
+    /// drift, a near-zero row is `near zero`, a row with 15 runs in B
+    /// `not enough runs`, and the rest `drift`; in a paced block whose
+    /// probes drift, the rows stay `paced`. Mutation run: the drift pass
+    /// of `compare_rows` applied to `near zero` rows too (the near-zero
+    /// row became `drift`); restored.
+    #[test]
+    fn verdict_order() {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for blk in ["b2b", "paced"] {
+            a.extend(series(blk, "probe_before_wall_us", 100.0, 1.0));
+            b.extend(series(blk, "probe_before_wall_us", 130.0, 1.3));
+            a.extend(series(blk, "gpu_cb", 100.0, 1.0));
+            b.extend(series(blk, "gpu_cb", 110.0, 1.1));
+        }
+        a.extend(series("b2b", "cb_outside_span", 0.01, 0.001));
+        b.extend(series("b2b", "cb_outside_span", 0.02, 0.001));
+        a.extend(series("b2b", "few", 100.0, 1.0));
+        b.extend(series("b2b", "few", 110.0, 1.1).into_iter().take(15));
+        let runs = runs_with(&[("paced::period_ns", "8333333")]);
+        let rows = rows_of_builds(&a, &b, &runs);
+        assert_eq!(
+            verdict_of(&rows, "b2b", "probe_before_wall_us"),
+            Verdict::Probe
+        );
+        assert_eq!(
+            verdict_of(&rows, "b2b", "cb_outside_span"),
+            Verdict::NearZero
+        );
+        assert_eq!(verdict_of(&rows, "b2b", "few"), Verdict::NotEnoughRuns);
+        assert_eq!(verdict_of(&rows, "b2b", "gpu_cb"), Verdict::Drift);
+        assert_eq!(verdict_of(&rows, "paced", "gpu_cb"), Verdict::Paced);
+        assert_eq!(
+            verdict_of(&rows, "paced", "probe_before_wall_us"),
+            Verdict::Probe
+        );
+    }
+
+    /// A scratch directory of the system's for one test, empty.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("spinext-timing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Checksums of the samples (D-47) and the export (D-46) on a
+    /// hand-made comparison: `compare.tsv`'s header records each build's
+    /// `samples.tsv` SHA-256 and size as [`checksum_file`] gives them;
+    /// [`check_samples`] says `samples match`, then, after one byte is
+    /// appended to B's file, names B's file only; the export writes the
+    /// five files and refuses a second time, leaving them as they were.
+    /// Mutation run: `check_samples` compared B's recorded values with
+    /// A's file (`disk[0]` for both builds); the check said `samples
+    /// differ` on the untouched pair; restored.
+    #[test]
+    fn checksums_and_export() {
+        let d = scratch("checksums");
+        for (side, base) in [("a", 100.0), ("b", 101.0)] {
+            let dir = d.join(side);
+            std::fs::create_dir_all(&dir).unwrap();
+            let runs = RunsFile {
+                header: Vec::new(),
+                runs: runs_with(&[]),
+            };
+            let samples = SamplesFile {
+                header: Vec::new(),
+                samples: series("blk", "sort", base, 1.0),
+            };
+            let mut bytes = Vec::new();
+            runs.write(&mut bytes).unwrap();
+            std::fs::write(dir.join("runs.tsv"), &bytes).unwrap();
+            let mut bytes = Vec::new();
+            samples.write(&mut bytes).unwrap();
+            std::fs::write(dir.join("samples.tsv"), &bytes).unwrap();
+            std::fs::write(dir.join("summary.tsv"), "summary\n").unwrap();
+            std::fs::write(dir.join("names.local.tsv"), "names\n").unwrap();
+        }
+        assert!(
+            check_samples(&d)
+                .unwrap()
+                .starts_with("samples not checked")
+        );
+        let file = summarize_dir(&d).unwrap();
+        for side in ["a", "b"] {
+            let c = checksum_file(&d.join(side).join("samples.tsv")).unwrap();
+            assert_eq!(
+                Checksum::from_header(&file.header, &format!("{side}_samples")),
+                Some(c)
+            );
+        }
+        assert_eq!(check_samples(&d).unwrap(), "samples match");
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(d.join("b/samples.tsv"))
+            .unwrap();
+        f.write_all(b"x").unwrap();
+        drop(f);
+        let line = check_samples(&d).unwrap();
+        assert!(
+            line.starts_with("samples differ: b/samples.tsv (recorded "),
+            "{line}"
+        );
+        assert!(!line.contains("a/samples.tsv"));
+
+        let dest = d.join("export");
+        let written = export(&d, &dest).unwrap();
+        assert_eq!(written.len(), 5);
+        let mut found: Vec<String> = Vec::new();
+        for side in ["", "a", "b"] {
+            for e in std::fs::read_dir(dest.join(side)).unwrap() {
+                let e = e.unwrap();
+                if e.file_type().unwrap().is_file() {
+                    found.push(format!("{side}/{}", e.file_name().to_string_lossy()));
+                }
+            }
+        }
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "/compare.tsv",
+                "a/runs.tsv",
+                "a/summary.tsv",
+                "b/runs.tsv",
+                "b/summary.tsv"
+            ]
+        );
+        let before = std::fs::read(dest.join("compare.tsv")).unwrap();
+        assert!(export(&d, &dest).is_err());
+        assert_eq!(std::fs::read(dest.join("compare.tsv")).unwrap(), before);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
