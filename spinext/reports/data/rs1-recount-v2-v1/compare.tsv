@@ -1,0 +1,88 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: 187b8e4711c2e1908551b4e5304713c95590ff87
+# a_binary_sha256: 009d81174f4c8b771c67c231ccaf6f4ba39d5b8ee13c7bbcac717391ef376174
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# a_flags: command-line power-mode-not-high
+# b_runs: 16
+# b_build: 4288995dad4d1348d1c03343da92b77e09e87f50
+# b_binary_sha256: 31d84bb6801c6bac4a7c64fbfff70d00ad343a56a4c48a25f917edd7479487a4
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# b_flags: command-line power-mode-not-high
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# outputs: per block whose runs record a hash of their outputs (the runs.tsv item {block}::outputs_sha256, prepare blocks): outputs::{block} says outputs equal when every run of both builds records the same hash, else outputs differ with each build's distinct hashes; blocks whose outputs differ first
+# outputs::prepare-reused/glyph/crate Preparer reused; every fill in order; back to back: outputs equal; sha256 4f8372ce5776b090aa9fa26b994ea0d70f5e1104d729d4723bb9b44ad29027af
+# outputs::prepare-reused/line/crate Preparer reused; every fill in order; back to back: outputs equal; sha256 21ee2ab28a41c765228ed19b6de3ca9b8434b26719c2602958af7c622e442ad5
+# outputs::prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back: outputs equal; sha256 3dbeaac856eb38162c995f145ceb87ef7303a1a6742b8ad8920d34a8db9f8b56
+# outputs::prepare/glyph/crate prepare; every fill in order; back to back: outputs equal; sha256 4f8372ce5776b090aa9fa26b994ea0d70f5e1104d729d4723bb9b44ad29027af
+# outputs::prepare/line/crate prepare; every fill in order; back to back: outputs equal; sha256 21ee2ab28a41c765228ed19b6de3ca9b8434b26719c2602958af7c622e442ad5
+# outputs::prepare/paragraph/crate prepare; every fill in order; back to back: outputs equal; sha256 3dbeaac856eb38162c995f145ceb87ef7303a1a6742b8ad8920d34a8db9f8b56
+# a_samples_sha256: b4f16269ed271893b13273c420a6406fc987c6c6739e157f57ecd75aaff1a3d3
+# a_samples_bytes: 7385547
+# b_samples_sha256: 71b0be31da08f1c37623d6636b6f75224a56bc29f1d3ad8fc6646a04d68783d6
+# b_samples_bytes: 7403083
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_wall	16	16	169.625	169.33399999999997	169.917	197.292	196.541	197.54199999999997	1.1631068533529845	1.1578262150220913	1.1654395280235987	1.006575523081728	established	0	0	1	1	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_cpu	16	16	169.833	169.541	170.083	197.459	196.708	197.75	1.1626656774596222	1.1576710982420828	1.1652367596106252	1.0065352425054326	established	0	0	1	1	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	16	96.833	96.583	97	96.792	95.834	97.083	0.9995765906250969	0.9892485322492441	1.0030064468137863	1.0139074399567325	probe	0	0	1	1	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	16	846.7501029372215	846.5000428259373	847.6250804960728	846.9996973872185	846.3747799396515	850.2500131726265	1.0002947675460931	0.9986732664564403	1.0038368943311935	1.0051704877342669	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	16	1467.583	1444.375	2724.833	1528.916	1447.208	2727.416	1.0417918441410128	0.5570066128823308	1.8252419877376005	3.27687669324527	probe	0.375	0.375	0.6420064161467632	0.6420064161467632	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.167	93.084	95.875	93.125	93.084	93.125	0.9995491966039477	0.9713146828336795	1	1.029532465300159	probe	0	0	1	1	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	16	846.8753658235073	846.6667495667934	847.3335765302181	847.0416069030762	846.9168096780777	847.4583737552166	1.000196299344954	0.9998031991679392	1.000689074132938	1.000886049340246	probe	0.125	0	1	0.24193548387096933	-	-	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	16	1558.25	1492.125	1581.375	1570.916	1533	1610.458	1.008128349109578	0.9868519484625722	1.0629411074809416	1.0771029120800841	probe	0	0.125	0.24193548387096933	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	16	100.333	100.125	100.708	123.20899999999999	123.084	123.416	1.2280007574775995	1.225076458672598	1.2311891266166375	1.004989621587099	established	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	16	100.5	100.333	100.875	123.417	123.292	123.625	1.2280298507462686	1.2251102850061957	1.2311891266166375	1.004961872971633	established	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	16	95.041	94	96.75	95.375	95.292	97	1.003514272787534	0.9956534458979396	1.024189886916766	1.0286610176828048	probe	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	16	846.5000428259373	846.249982714653	846.6667495667934	846.4166894555092	846.1247198283672	846.625305712223	0.9999015317587583	0.999605557621595	1.000196994675641	1.0005916704339393	probe	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	16	1477.25	1235.083	1497.125	1444.083	1427.5	1487.875	0.9775481468945677	0.959394172163313	1.165711130345086	1.215049209353184	probe	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.167	93.125	94.416	93.083	93.083	93.125	0.9990983932078955	0.9863264700898153	1	1.013863087248322	probe	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	16	847.1249602735043	846.87490016222	847.3750203847885	847.1249602735043	846.87490016222	847.3750203847885	1	0.9996559070751222	1.0003441604601415	1.000688490289657	probe	0	0	1	1	-	-	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	16	1551.541	1535.791	1608.958	1545.958	1514.875	1602.166	0.9964016419804569	0.9585558703179099	1.03550680368726	1.0802779845725934	probe	0	0	1	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_wall	16	16	643.708	643.2919999999999	644.375	808.917	807.625	811.208	1.2566520844855122	1.254319549602019	1.259639751552795	1.0042415044495354	established	0	0.9375	0.000000028282406617856955	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_cpu	16	16	643.917	643.459	644.584	809.083	807.834	811.417	1.25650200258729	1.254299622759797	1.2595574721208058	1.004191860752888	established	0	0.9375	0.000000028282406617856955	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	16	96.416	95.417	96.958	96.083	95.167	96.875	0.996546216395619	0.9858044652911945	1.010873081297674	1.0254296028158836	probe	0	0	1	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	16	846.9163440167904	846.4166894555092	850.2085693180561	847.0830507576466	846.3752456009388	850.6667800247669	1.0001968396784806	0.9964211788194274	1.0040325240071757	1.007638682667069	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_wall_us	16	16	1543.291	1480.833	2684.041	1522.958	1482.25	2742.291	0.9868249085882054	0.6118994788172765	1.7653294416949485	2.8849990934901677	probe	0.3125	0.3125	0.6478744498718425	0.6478744498718425	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.125	93.083	95.208	93.084	93.083	95.917	0.9995597315436242	0.9855579363078733	1.0295168890272306	1.0446031137286944	probe	0	0	1	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	16	846.9582535326481	846.8329906463623	847.0830507576466	846.9582535326481	846.7915467917919	847.2497574985027	1	0.9997537119133066	1.0002952739669535	1.000541695466787	probe	0	0	1	1	-	-	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_wall_us	16	16	1554.5	1518.791	1596.125	1609.25	1539.416	1649.375	1.0352203280797685	0.9902965583789	1.0681892392329435	1.0786559139229492	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_wall	16	16	592.292	591.667	592.917	753.417	753.0409999999999	754.708	1.2720364279780918	1.2702030807010087	1.2754218166637652	1.0041085839280726	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	16	592.5	591.834	593.125	753.584	753.25	754.916	1.2718717299578057	1.2701291387546094	1.2752540654699052	1.0040349650747489	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	16	96.583	95.667	97.875	95.709	94.959	97.541	0.99095078844103	0.9786084724005135	1.0108872821498724	1.032984396374762	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	16	846.5000428259373	846.3747799396515	846.87490016222	846.7081934213638	846.3752456009388	846.7920124530792	1.000245895552151	0.9997542132900779	1.0004428973297967	1.0006888533507177	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	16	1511.041	1472.125	1571.666	1484.375	1291	1505.625	0.9823525635637947	0.8556043409825201	1.008933047841404	1.1792051530299756	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.084	93.042	93.167	93.167	93.083	96	1.0008916677409652	0.9995489932885906	1.0308864132011215	1.031351559676358	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	16	847.0001630485058	846.9168096780777	847.2916670143604	847.0001630485058	846.7501029372215	847.2916670143604	1	0.9995574946390888	1.000245774547214	1.0006885846105067	probe	0	0	1	1	-	-	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	16	1552.916	1523.416	1618.75	1567.791	1514.875	1623.666	1.0095787537767658	0.9593249477415706	1.0466510083421074	1.0910286559378224	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_wall	16	16	671	670.375	673.958	844.125	842.75	844.667	1.2580104321907601	1.2527353336558065	1.2593697557337311	1.0052959487129365	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_cpu	16	16	671.25	670.583	674.375	844.292	842.958	844.875	1.2577906890130355	1.2522098239110286	1.2592893049779073	1.0056535901026293	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	16	96.375	95.458	96.875	96.833	95.5	97.209	1.004752269779507	0.9870959076773668	1.014404240608435	1.0276653288891904	probe	0	0	1	1	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	16	846.6667495667934	846.1666293442249	850.8749306201935	846.3752456009388	846.249982714653	848.2499979436398	0.9996557040110483	0.9969150193734814	1.0018209396510571	1.004921101781232	probe	0	0	1	1	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	16	1522	1467.333	2726.333	1540.416	1486.291	2689.25	1.0120998685939553	0.5557156005742483	1.7338813668600903	3.120087622280867	probe	0.3125	0.3125	0.6478744498718425	0.6478744498718425	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.125	93.083	94.875	93.084	93.083	93.125	0.9995597315436242	0.9815546772068511	1.0004404623780672	1.0192406858321517	probe	0	0	1	1	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	16	847.0001630485058	846.7501029372215	847.2083136439323	846.9996973872185	846.6248400509357	847.0835164189339	0.9999994502229071	0.9995568796631406	1.0002946805217825	1.0007381279381427	probe	0	0	1	1	-	-	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	16	1573.541	1536.875	1595.583	1580	1562.916	1633.791	1.0041047548173196	0.9898539662513799	1.038756816521525	1.0494041059969101	probe	0	0	1	1	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	16	628.584	628	629.708	800.166	799.458	800.7090000000001	1.2729659043182775	1.2704657534246575	1.274513081869753	1.0031857044821442	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	16	628.792	628.208	629.917	800.334	799.625	800.875	1.2728119950635504	1.2703093195984974	1.2744038591001905	1.003223261798148	established	0	1	0.000000001663670977520987	0.9999999999999966	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	16	95.916	95.5	96.666	95.709	95.625	97.584	0.9978418616289254	0.9905240725798109	1.0126436540997676	1.0223311902580485	probe	0	0	1	1	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	16	846.5414866805077	846.249982714653	846.7501029372215	846.5000428259373	846.1251854896545	846.87490016222	0.9999510433272055	0.9994582029720179	1.0004428320346344	1.0009851628209048	probe	0	0	1	1	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	16	1481.583	1457.833	1513.833	1519.25	1476.916	1548.791	1.0254234828558373	0.9927955097595711	1.0491986589873634	1.056812453998157	probe	0	0	1	1	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	16	93.125	93.083	95.125	93.084	93.083	93.084	0.9995597315436242	0.9898129539243522	1.0000107431002438	1.010302743700676	probe	0	0	1	1	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	16	847.2497574985027	846.9168096780777	847.3335765302181	847.1249602735043	846.7915467917919	847.3335765302181	0.9998527031446229	0.9995081431166141	1.0002946805217825	1.0007869244593806	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	16	1630.041	1554.125	1657.291	1574.791	1546.875	1615.041	0.9661051470484485	0.9450663763937656	1.0275458805813908	1.0872737685392586	probe	0.0625	0	1	0.5000000000000027	-	-	-	-

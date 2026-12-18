@@ -1,0 +1,63 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 71b0be31da08f1c37623d6636b6f75224a56bc29f1d3ad8fc6646a04d68783d6
+# samples_bytes: 7403083
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_wall	16	197.292	196.541	197.54199999999997	197.375	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	prepare_cpu	16	197.459	196.708	197.75	197.542	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	96.792	95.834	97.083	96.792	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	846.9996973872185	846.3747799396515	850.2500131726265	846.9996973872185	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	1528.916	1447.208	2727.416	1528.916	0.375	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.125	93.084	93.125	93.125	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	847.0416069030762	846.9168096780777	847.4583737552166	847.0416069030762	0	-	-
+prepare/glyph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1570.916	1533	1610.458	1570.916	0.125	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	123.20899999999999	123.084	123.416	123.24999999999999	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	123.417	123.292	123.625	123.458	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.375	95.292	97	95.375	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.4166894555092	846.1247198283672	846.625305712223	846.4166894555092	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1444.083	1427.5	1487.875	1444.083	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.083	93.083	93.125	93.083	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.1249602735043	846.87490016222	847.3750203847885	847.1249602735043	0	-	-
+prepare-reused/glyph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1545.958	1514.875	1602.166	1545.958	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_wall	16	808.917	807.625	811.208	809.8330000000001	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	prepare_cpu	16	809.083	807.834	811.417	810.041	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	96.083	95.167	96.875	96.083	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	847.0830507576466	846.3752456009388	850.6667800247669	847.0830507576466	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_before_wall_us	16	1522.958	1482.25	2742.291	1522.958	0.3125	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.084	93.083	95.917	93.084	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	846.9582535326481	846.7915467917919	847.2497574985027	846.9582535326481	0	-	-
+prepare/line/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1609.25	1539.416	1649.375	1609.25	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_wall	16	753.417	753.0409999999999	754.708	754.25	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	753.584	753.25	754.916	754.458	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.709	94.959	97.541	95.709	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.7081934213638	846.3752456009388	846.7920124530792	846.7081934213638	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1484.375	1291	1505.625	1484.375	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.083	96	93.167	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.0001630485058	846.7501029372215	847.2916670143604	847.0001630485058	0	-	-
+prepare-reused/line/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1567.791	1514.875	1623.666	1567.791	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_wall	16	844.125	842.75	844.667	844.125	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	prepare_cpu	16	844.292	842.958	844.875	844.375	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_cpu_loop_us	16	96.833	95.5	97.209	96.833	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_gpu_us	16	846.3752456009388	846.249982714653	848.2499979436398	846.3752456009388	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_before_wall_us	16	1540.416	1486.291	2689.25	1540.416	0.3125	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_gpu_us	16	846.9996973872185	846.6248400509357	847.0835164189339	846.9996973872185	0	-	-
+prepare/paragraph/crate prepare; every fill in order; back to back	probe_after_wall_us	16	1580	1562.916	1633.791	1580	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_wall	16	800.166	799.458	800.7090000000001	800.125	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	prepare_cpu	16	800.334	799.625	800.875	800.292	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_cpu_loop_us	16	95.709	95.625	97.584	95.709	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_gpu_us	16	846.5000428259373	846.1251854896545	846.87490016222	846.5000428259373	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_before_wall_us	16	1519.25	1476.916	1548.791	1519.25	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_cpu_loop_us	16	93.084	93.083	93.084	93.084	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_gpu_us	16	847.1249602735043	846.7915467917919	847.3335765302181	847.1249602735043	0	-	-
+prepare-reused/paragraph/crate Preparer reused; every fill in order; back to back	probe_after_wall_us	16	1574.791	1546.875	1615.041	1574.791	0	-	-
