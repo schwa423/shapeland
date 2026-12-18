@@ -591,11 +591,13 @@ fn composite_part(
 // ------------------------------------------------------------ paced
 
 /// Wall and thread CPU time of `f`, as rows `{name}_wall` and
-/// `{name}_cpu`, microseconds.
+/// `{name}_cpu`, microseconds; with `--busy-loop`, the test aid's spin
+/// for `name` ([`super::busy`]) runs after `f`, inside the span.
 fn span<R>(name: &str, rows: &mut Vec<(String, f64)>, f: impl FnOnce() -> R) -> R {
     let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let t0 = Instant::now();
     let r = f();
+    super::busy::spin(name);
     let wall = t0.elapsed().as_secs_f64() * 1e6;
     let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
     rows.push((format!("{name}_wall"), wall));

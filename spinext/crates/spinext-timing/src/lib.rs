@@ -20,6 +20,8 @@
 //!   full redraw, the calibration probes and the command-line host.
 //! - [`run`]: the `run` and `app` subcommands: their arguments, one run,
 //!   its files.
+//! - [`compare`]: the `compare` subcommand: two builds' runs alternated,
+//!   `compare.tsv` and the established rule applied per row.
 //! - `window` (macOS): the `app` subcommand's window, display link and
 //!   present.
 //!
@@ -29,6 +31,7 @@
 
 use std::fmt;
 
+pub mod compare;
 pub mod profile;
 pub mod run;
 pub mod state;

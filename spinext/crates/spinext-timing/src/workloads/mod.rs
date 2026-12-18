@@ -25,6 +25,7 @@ use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+pub mod busy;
 pub mod display;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
@@ -159,6 +160,9 @@ pub struct Params {
     pub probe_every: u32,
     /// The GPU probe's work factor: 1, 2 or 4. Default 1.
     pub probe_factor: u32,
+    /// The busy loop's fraction ([`busy`], a test aid): 0 (default) for
+    /// none, else above 0 and at most [`busy::MAX_FRACTION`].
+    pub busy_fraction: f64,
 }
 
 impl Default for Params {
@@ -173,6 +177,7 @@ impl Default for Params {
             paced_warmup: 120,
             probe_every: 30,
             probe_factor: 1,
+            busy_fraction: 0.0,
         }
     }
 }
@@ -291,6 +296,8 @@ pub struct BlockResult {
     ///   updates' target presentation times, microseconds, one decimal;
     /// - `workgroup_interval_errors` (V2, paced): intervals that failed to
     ///   start or finish, a count;
+    /// - `busy_loop` (with `--busy-loop` only): the block's spin per span,
+    ///   as [`busy::plan_item`] writes it;
     /// - `frames`: timed samples, a count;
     /// - `p_share`: the P cores' share of the process's CPU time over the
     ///   block, four decimals, `-` with no CPU time, or `unavailable`;

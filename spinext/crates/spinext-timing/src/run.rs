@@ -11,6 +11,7 @@
 //! spinext-timing run --out DIR [--profile v1|v2] [--blocks LIST]
 //!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
 //!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
+//!     [--busy-loop F]
 //! ```
 //!
 //! - `--profile`: the thread profile, `v1` (default) or `v2`
@@ -31,6 +32,12 @@
 //!   `--warmup` (default 120): the paced full redraw's timed and warm-up
 //!   frames. Each from 1 to [`MAX_SAMPLES`].
 //! - `--probe-factor`: the GPU probe's work factor (default 1).
+//! - `--busy-loop F`: a test aid, off by default (design/009, "Testing
+//!   plan"): a spin inside the timed region of each timed frame's
+//!   CPU-side spans, `F` times the span's median wall time over the
+//!   block's warm-up frames, `F` above 0 and at most 0.5
+//!   ([`crate::workloads::busy`]). The run's flags gain `busy-loop` and
+//!   its `params` item `busy_loop F`.
 //!
 //! `spinext-timing app` takes the same arguments and two of its own
 //! ([`parse_app_args`]); it runs the same units in a window ([`execute_app`],
@@ -173,6 +180,19 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                     "4" => 4,
                     v => return Err(format!("--probe-factor: {v:?} (1, 2 or 4)")),
                 }
+            }
+            "--busy-loop" => {
+                let v = value()?;
+                p.busy_fraction = v
+                    .parse()
+                    .ok()
+                    .filter(|f: &f64| *f > 0.0 && *f <= workloads::busy::MAX_FRACTION)
+                    .ok_or_else(|| {
+                        format!(
+                            "--busy-loop: {v:?} (above 0, at most {})",
+                            workloads::busy::MAX_FRACTION
+                        )
+                    })?;
             }
             f => return Err(format!("unknown argument {f:?}")),
         }
@@ -524,6 +544,9 @@ fn execute_on(
     // runs.tsv.
     let start_items = start.items();
     let mut flags = run_flags(&start_items).replacen("command-line", host, 1);
+    if args.params.busy_fraction > 0.0 {
+        flags.push_str(" busy-loop");
+    }
     for f in &output.flags {
         flags.push(' ');
         flags.push_str(f);
@@ -543,22 +566,23 @@ fn execute_on(
         "units".into(),
         units.iter().map(|u| u.name()).collect::<Vec<_>>().join(" "),
     ));
-    items.push((
-        "params".into(),
-        format!(
-            "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
-             probe_factor {}",
-            p.width,
-            p.height,
-            p.tile,
-            p.period_ns,
-            p.b2b_samples,
-            p.paced_frames,
-            p.paced_warmup,
-            p.probe_every,
-            p.probe_factor
-        ),
-    ));
+    let mut params = format!(
+        "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
+         probe_factor {}",
+        p.width,
+        p.height,
+        p.tile,
+        p.period_ns,
+        p.b2b_samples,
+        p.paced_frames,
+        p.paced_warmup,
+        p.probe_every,
+        p.probe_factor
+    );
+    if p.busy_fraction > 0.0 {
+        params.push_str(&format!(" busy_loop {}", p.busy_fraction));
+    }
+    items.push(("params".into(), params));
     items.push(("display_period_ns".into(), display_period_ns.to_string()));
     items.extend(run_items);
     items.extend(output.items.iter().cloned());

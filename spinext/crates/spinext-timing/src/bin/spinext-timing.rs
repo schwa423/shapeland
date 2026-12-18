@@ -33,6 +33,15 @@
 //!   frames; exits with status 1, writing nothing, if a frame's pixels
 //!   differ from `cpu`'s (naming the block) or another error stops it,
 //!   and with status 2 on bad arguments.
+//! - `spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME)
+//!   [--runs N] [--timeout-s S] [--b-arg ARG]... [run's options]` and
+//!   `spinext-timing compare --summarize DIR`
+//!   (`spinext_timing::compare` documents both): two builds' runs
+//!   alternated as child processes, then `DIR/compare.tsv`; or that file
+//!   alone from the directory's runs. Each prints the table
+//!   `spinext_timing::compare::report_lines` gives; exits with status 1
+//!   on an error (a child that fails or passes its timeout, naming the
+//!   run) and 2 on bad arguments.
 //! - `spinext-timing app --out DIR [--readback] [--timeout-s N] ...`
 //!   (`app --help` prints its usage and exits 0): the
 //!   same run in a window (`spinext_timing::run::parse_app_args`,
@@ -71,10 +80,13 @@ fn main() -> ExitCode {
         Some("profile") => profile_cmd(),
         Some("run") => run_cmd(&args[1..]),
         Some("app") => app_cmd(&args[1..]),
+        Some("compare") => compare_cmd(&args[1..]),
         _ => {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
-                 [--readback] [--timeout-s N] [options]"
+                 [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
+                 --name NAME) [--runs N] [--timeout-s S] [--b-arg ARG]... [options] | compare \
+                 --summarize DIR"
             );
             ExitCode::from(2)
         }
@@ -110,6 +122,41 @@ fn run_cmd(args: &[String]) -> ExitCode {
     }
 }
 
+fn compare_cmd(args: &[String]) -> ExitCode {
+    use spinext_timing::compare::{self, CompareCmd};
+    let cmd = match compare::parse_compare_args(args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("spinext-timing compare: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (dir, result) = match &cmd {
+        CompareCmd::Run(a) => (a.out.clone(), compare::execute(a)),
+        CompareCmd::Summarize(d) => (d.clone(), compare::summarize_dir(d)),
+    };
+    match result {
+        Ok(file) => {
+            println!("compare: {} written", dir.join("compare.tsv").display());
+            for l in compare::report_lines(&file) {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("spinext-timing compare: stopped: {e}");
+            if matches!(cmd, CompareCmd::Run(_)) {
+                eprintln!(
+                    "spinext-timing compare: the completed runs stay in {}; `compare --summarize` \
+                     compares them",
+                    dir.display()
+                );
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `app --help`'s text.
 const APP_HELP: &str = "\
 usage: spinext-timing app --out DIR [--readback] [--timeout-s N] [run's options]
@@ -127,7 +174,7 @@ app through Launch Services, on the bundle spinext/scripts/make-app.sh makes:
   --timeout-s N   exit after N seconds whatever happens (default 120)
   run's options   --profile v1|v2, --blocks LIST, --size WxH (the drawable's
                   size too), --tile, --period-ms, --samples, --paced-frames,
-                  --warmup, --probe-factor (spinext_timing::run)
+                  --warmup, --probe-factor, --busy-loop (spinext_timing::run)
 
 Exit status: 0 done; 1 an error or a readback that differs; 2 bad arguments;
 3 the timeout passed. `open -W` does not return it: read LOG and DIR/runs.tsv.

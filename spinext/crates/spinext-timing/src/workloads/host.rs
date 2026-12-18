@@ -14,6 +14,7 @@ use spinext_metal::metal::Device;
 
 use spinext_metal::metal::Buffer;
 
+use super::busy::{self, busy_plan, plan_item};
 use super::display::{decide_update, missed_deadline, update_slot};
 use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
@@ -72,6 +73,45 @@ pub(super) struct FrameFn<F>(pub F);
 impl<F: FnMut() -> Result<FrameOut, String>> Frames for FrameFn<F> {
     fn frame(&mut self) -> Result<FrameOut, String> {
         (self.0)()
+    }
+}
+
+/// The busy loop of one block ([`busy`]): the warm-up frames' rows
+/// gathered, then the plan set before the first timed frame.
+struct Busy {
+    fraction: f64,
+    warm: Vec<Vec<(String, f64)>>,
+    item: Option<String>,
+}
+
+impl Busy {
+    fn new(fraction: f64) -> Busy {
+        Busy {
+            fraction,
+            warm: Vec::new(),
+            item: None,
+        }
+    }
+
+    fn on(&self) -> bool {
+        self.fraction > 0.0
+    }
+
+    /// Keeps a warm-up frame's rows.
+    fn warm(&mut self, rows: &[(String, f64)]) {
+        if self.on() {
+            self.warm.push(rows.to_vec());
+        }
+    }
+
+    /// Sets the measuring thread's plan from the warm-up rows, once,
+    /// before the first timed frame.
+    fn start(&mut self) {
+        if self.on() && self.item.is_none() {
+            let plan = busy_plan(&self.warm, self.fraction);
+            self.item = Some(plan_item(self.fraction, &plan));
+            busy::set_plan(plan);
+        }
     }
 }
 
@@ -245,7 +285,8 @@ impl Host<'_> {
     /// the present, negative for a missed frame), microseconds. A
     /// workgroup interval, when joined, runs from the update's taking to
     /// the end of the present, its deadline the update's
-    /// `targetTimestamp`.
+    /// `targetTimestamp`. `out.2` gathers the warm-up frames' rows and sets
+    /// the spin before the first timed frame.
     fn display_paced(
         &self,
         (display, device): (&mut Display, &Device),
@@ -253,10 +294,10 @@ impl Host<'_> {
         counts: (usize, usize),
         frames: &mut dyn Frames,
         membership: Option<&Membership<'_>>,
-        out: (&mut Vec<ProbeObs>, &mut Vec<FrameObs>),
+        out: (&mut Vec<ProbeObs>, &mut Vec<FrameObs>, &mut Busy),
     ) -> Result<Vec<(String, String)>, String> {
         let (warmup, samples) = counts;
-        let (probes, obs) = out;
+        let (probes, obs, busy) = out;
         let total = warmup + samples;
         let every = u64::from(self.params.probe_every);
         let tb = self.tb;
@@ -308,7 +349,13 @@ impl Host<'_> {
                     let deadline = tb.ns_to_ticks((u.target_s * 1e9) as u64);
                     let started = membership.map(|m| m.interval_start(taken, deadline.max(taken)));
                     let sample = done.saturating_sub(warmup) as u32;
+                    if done == warmup {
+                        busy.start();
+                    }
                     let mut o = self.observe(frames, true, sample)?;
+                    if done < warmup {
+                        busy.warm(&o.rows);
+                    }
                     let (target, cpu) = frames
                         .presentable()
                         .ok_or_else(|| format!("{name}: a frame with nothing to present"))?;
@@ -392,6 +439,10 @@ impl Host<'_> {
     /// before a timed frame can take it, even after the last timed frame.
     /// The block ends when its warm-up and timed frames are done and no
     /// probe is owed: at most `2 * (warmup + samples) + 1` actions.
+    ///
+    /// With `--busy-loop` ([`busy`]), the warm-up frames' rows size the
+    /// spin of each span, set before the first timed frame and cleared
+    /// after the last.
     pub fn block(
         &mut self,
         name: String,
@@ -440,6 +491,8 @@ impl Host<'_> {
         }
         let membership = membership.and_then(Result::ok);
 
+        let _clear = busy::ClearOnDrop;
+        let mut busy = Busy::new(self.params.busy_fraction);
         let mut probes = vec![self.probe(ProbeWhen::Before, 0)?];
         let p0 = profile::process_cpu_time().ok();
         let mut obs = Vec::with_capacity(samples);
@@ -451,6 +504,7 @@ impl Host<'_> {
                     frames.setup()?;
                     let out = autoreleasepool(|_| frames.frame())?;
                     sums.push(out.rows.iter().map(|(_, v)| v).sum());
+                    busy.warm(&out.rows);
                     let n = sums.len();
                     if n >= WARM_MIN.max(2 * WARM_WINDOW) && start.elapsed() >= WARM_MIN_TIME {
                         let last = crate::stats::median(&sums[n - WARM_WINDOW..]).unwrap_or(0.0);
@@ -466,6 +520,7 @@ impl Host<'_> {
                     }
                 }
                 item("warmup_frames", sums.len().to_string());
+                busy.start();
                 for i in 0..samples {
                     frames.setup()?;
                     obs.push(self.observe(frames, false, i as u32)?);
@@ -505,7 +560,13 @@ impl Host<'_> {
                                 .as_ref()
                                 .map(|m| m.interval_start(start, start + period_ticks));
                             let sample = done.saturating_sub(warmup) as u32;
+                            if done == warmup {
+                                busy.start();
+                            }
                             let o = self.observe(frames, true, sample)?;
+                            if done < warmup {
+                                busy.warm(&o.rows);
+                            }
                             if let (Some(m), Some(s)) = (&membership, &started) {
                                 let finished = if s.is_ok() {
                                     m.interval_finish()
@@ -553,7 +614,7 @@ impl Host<'_> {
                     (warmup, samples),
                     frames,
                     membership.as_ref(),
-                    (&mut probes, &mut obs),
+                    (&mut probes, &mut obs, &mut busy),
                 );
                 display.end();
                 self.display = Some(display);
@@ -562,9 +623,13 @@ impl Host<'_> {
                 }
             }
         }
+        busy::set_plan(Vec::new());
         let p1 = profile::process_cpu_time().ok();
         probes.push(self.probe(ProbeWhen::After, 0)?);
 
+        if let Some(b) = busy.item.take() {
+            item("busy_loop", b);
+        }
         item("frames", obs.len().to_string());
         item(
             "p_share",
