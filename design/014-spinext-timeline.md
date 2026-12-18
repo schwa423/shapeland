@@ -1,5 +1,5 @@
 # 014 — Spinext's timeline and non-blocking release (design/012, piece 1)
-Status: Approved (2026-12-17, D-61): the picks on Q1 to Q6; steps tl0 to tl3 may be built, tl4 and tl5 are held
+Status: Approved (2026-12-17, D-61; amended 2026-12-18, D-72): the picks on Q1 to Q6 with Q1 (b); steps tl0 to tl3 and tl3a may be built, tl4 and tl5 are held
 Answers: design/012 "Build order" item 1 and Topic 4; D-37 item 1;
 OQ-32's failed command buffer, for this piece.
 Build design under D-1 and D-51 of the first piece of the approved
@@ -360,8 +360,8 @@ impl InPlace { pub fn value(&self) -> TimelineValue; }
 ```
 
 `&self` because the timeline is shared with `InPlace` tokens through
-interior mutability, as `Writers` is today (`Arc<Mutex<..>>`,
-`renderer.rs` 717) [I]. A newtype rather than a bare `u64` keeps values
+interior mutability (`SharedTimeline`, `Rc<RefCell<..>>`,
+`renderer.rs` 777), as `Writers` is (`Arc<Mutex<..>>`, 845). A newtype rather than a bare `u64` keeps values
 from mixing with ids and counts (Q5). The type lives in `spinext-core`
 (`timeline.rs`; design/015, step rl0) with its field private; `new`,
 `ZERO`, `get` and `next` are public because `spinext-metal` issues
@@ -609,9 +609,8 @@ build until the experiment has run.
 
 The picks above, the public surface as written, steps tl0 to tl5 with
 tl3a, and the testing plan. It does not cover the restated mutation comments in
-`gpu_batch.rs` (each needs its own yes, D-16), design/007's amendment,
-any change to the `Renderer` trait, or running the experiment while
-benchmarking is forbidden.
+`gpu_batch.rs` (each needs its own yes, D-16), design/007's amendment
+or any change to the `Renderer` trait.
 
 ## Not known
 

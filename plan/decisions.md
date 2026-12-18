@@ -1036,3 +1036,19 @@ The same day he agreed to a one-line
 `spinext-retain/tests/allocation.rs`, which the non-macOS clippy run
 rejects although the initializer is already `const`.
 
+## D-72 — design/014 amended for what its build found
+
+2026-12-18. Josh approved design/014 as amended (commit `9361ffd`
+plus two corrected sentences): a queued fill's release drops it
+from the queue (Q1 (b), D-71); pending releases are settled before
+a compaction is encoded, in the compacting flush's one counted
+wait; `ready_at` answers with the later of the raster's writer's
+value and the pool's layout value, built as a new step tl3a before
+tl4, which runs the ignored case `raster_value_after_a_compaction`
+with its expectation changed; the text matches what tl1 to tl3
+built (lists of values, `wait_until` polling first, the panic
+texts) and D-67's `TimelineValue` in `spinext-core`. The existing
+expectations that change at tl4 are listed in the design by test
+and line. tl3a may be built; tl4 and tl5 stay held (D-61) until
+Josh lifts the hold.
+

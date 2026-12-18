@@ -708,6 +708,6 @@ section.
   its one global id space (Josh, 2026-12-18: the renderer's id
   space stays global, and each client keeps its own mapping from
   its ids to it, as a Flatland session does); whether the single-fill `rasterize` keeps returning
-  an id. Best decided with design/014's open amendments, which
-  touch the same trait. Status: **Open**.
+  an id. design/014's amendment (D-72) left the trait alone, so
+  this waits for its own design. Status: **Open**.
 
