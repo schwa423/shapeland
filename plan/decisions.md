@@ -712,3 +712,19 @@ removes sort passes and adds no GPU code. For a step that adds code
 (sp2), the main session's stated view is that it must show a
 measured gain to stay; that is not decided, since sp2 is not
 approved.
+
+## D-51 — design/011 is the flattener's restructure alone; design/012 co-designs what Spinext retains
+
+*2026-12-17.* Josh agreed that the relaxed flattening rule, paths
+retained and transformed on the GPU, the persistent key index
+(D-33) and the timeline of stage outputs (OQ-32) are designed
+together, since they share one question (what keeps an identity
+across frames, who owns its memory, when it goes stale) and the
+real benefit of Spinext is its retained intermediates. design/011
+is narrowed to the restructure of `prepare` (counts in their own
+pass, reused scratch), which holds under any of those choices.
+design/012 is an architecture document for the rest: decisions,
+options with picks and the order of building, no kernels; a build
+design follows per piece. Threads for flattening are decided in
+design/012, not before, because retained paths take flattening off
+the per-frame path.
