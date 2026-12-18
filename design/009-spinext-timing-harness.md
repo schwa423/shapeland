@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, D-46)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -387,7 +387,8 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   the binary to `target/timing-bin/REV`); `spinext-timing compare BIN_A BIN_B`
   runs them in the order A B B A repeated (each a child process, a
   2 s gap, a 90 s pause first unless the load average is under 2),
-  writes everything under `spinext/reports/data/<name>/`, and summarizes.
+  writes each build's run files under `target/timing-data/<name>/`
+  (ignored by git), and summarizes.
 - **Established:** a difference in a row is established when, with at
   least 16 runs per build, the 95% bootstrap interval (10,000 resamples
   of runs, fixed seed) of the ratio of medians excludes 1 and the
@@ -427,6 +428,14 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   sample, long format: run, block, sample index, every per-sample
   item), `summary.tsv` (one row per block row, the figures above). No
   JSON; the existing reports and the hand analyses in s4f2 read TSV.
+- **What is committed (D-46):** `samples.tsv` is not; it is about
+  1 MB a run (19 MB a build in a 16-run comparison, against 1.4 MB
+  for everything `spinext/reports/data/` held before the harness).
+  Every invocation's files stay under `target/timing-data/<name>/`;
+  what a report cites is copied to `spinext/reports/data/<name>/`:
+  `runs.tsv`, `summary.tsv` and, for a comparison, `compare.tsv`.
+  A committed table can therefore be re-derived only on the machine
+  that holds its samples.
 - **Process names stay on the machine (D-41):** the data files are
   committed to a public repository, so they name no process but the
   harness. The names of the GPU's clients and of the frontmost app,

@@ -659,3 +659,12 @@ identical builds, with that block's probes at 0.62), and a row is
 not judged when its median is near zero (a ratio of -0.6 on a row
 of about 0 µs). design/009 states them: drift is a probe row
 meeting the established rule; near zero is a median under 1 µs.
+
+## D-46 — Per-sample timing files are not committed
+
+*2026-12-17.* A 16-run comparison writes about 37 MB of per-sample
+data, against 1.4 MB for all of `spinext/reports/data/` before the
+harness. Josh decided the sample files are not committed and are
+kept under `target/timing-data/`; the small tables (`runs.tsv`,
+`summary.tsv`, `compare.tsv`) are what a report commits. design/009
+is amended accordingly.
