@@ -103,6 +103,13 @@ pub fn count_encoder() {
     add(|t| t.encoders += 1);
 }
 
+/// Counts one wait in the [`Tally`], for a wait made without [`wait`]:
+/// the renderer's timeline counts one per `wait_until` call
+/// (design/014, "The counter").
+pub(crate) fn count_wait() {
+    add(|t| t.waits += 1);
+}
+
 /// What a device reports about itself that the kernels' sizes depend on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceReport {
@@ -352,6 +359,43 @@ pub fn keep_flush(status: MTLCommandBufferStatus, error: Option<&str>) -> bool {
             );
         }
         _ => true,
+    }
+}
+
+/// Completion over Metal command buffers, for the renderer's timeline
+/// (`crate::model::timeline`, design/014 "The counter", pick (A)): a
+/// command buffer's status polled on the caller's thread, and
+/// `waitUntilCompleted`. Neither counts in the [`Tally`]: the timeline's
+/// owner counts one wait per `wait_until` call ([`count_wait`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Statuses;
+
+impl crate::model::timeline::Completion for Statuses {
+    type Buffer = Retained<CommandBuffer>;
+
+    /// Running while [`keep_flush`] keeps it, completed once it drops it.
+    ///
+    /// # Panics
+    ///
+    /// As [`keep_flush`], at a command buffer that ended in error, with
+    /// the text the timeline's poll gives one.
+    fn status(&mut self, buffer: &Self::Buffer) -> crate::model::timeline::Status {
+        let status = buffer.status();
+        let error = (status == MTLCommandBufferStatus::Error)
+            .then(|| buffer.error().map(|e| e.localizedDescription().to_string()))
+            .flatten();
+        if keep_flush(status, error.as_deref()) {
+            crate::model::timeline::Status::Running
+        } else {
+            crate::model::timeline::Status::Completed
+        }
+    }
+
+    /// As [`wait`], without counting in the [`Tally`].
+    fn wait(&mut self, buffer: &Self::Buffer) -> Result<(), String> {
+        buffer.waitUntilCompleted();
+        let error = buffer.error().map(|e| e.localizedDescription().to_string());
+        completion(buffer.status(), error.as_deref())
     }
 }
 

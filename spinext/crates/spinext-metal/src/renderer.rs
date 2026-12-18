@@ -33,15 +33,49 @@
 //! held in [`SLOTS`] sets, so that a render may be encoded while the one
 //! before it still runs on the GPU; the buffers only the GPU writes are
 //! shared by every render and ordered by Metal's hazard tracking.
+//!
+//! Every command buffer whose completion is later compared with gets a
+//! value from one counter at its commit (design/014, "The counter", step
+//! tl2): a render's (with the flush it joined), a flush's own, a chunked
+//! fill's last. Those committed and waited for within one call (a chunked
+//! fill's others, the stages below [`Stages::All`], the test hooks) get
+//! none. Completion is learned by polling on the renderer's thread
+//! (`SharedTimeline`, over the model's `Timeline`), and every CPU wait on
+//! the GPU waits until a value: a frame slot's busy-until when it is
+//! reclaimed; the value of each flush not yet waited for, before the
+//! staging set is written and before the pool is read; and in an
+//! [`InPlace`] token, the values of its render, of the renders before it
+//! and of the target's writers. The holders keep values: a frame slot its
+//! busy-until, the staging set and the compaction's table theirs, the
+//! pool each slot's ready-at, its layout value and last writer, the
+//! target its ready-at. In debug builds the CPU's writes of a frame slot,
+//! the staging set and the compaction's table assert I2 (completed at
+//! least their busy-until), and its reads of a header, a raster's entries
+//! and the `PoolState` assert I3 (completed at least their ready-at and
+//! the layout value); I1 is the timeline's own.
+//!
+//! Where the renderer differs from `crate::model::timeline`'s model,
+//! which is design/014's end state with steps tl4 and tl5: `release` still
+//! flushes a queued fill and waits until every flush (`sync_pool`), so
+//! the raster it releases is learned and folds at once, and there is no
+//! pending release; the staging write still waits until every flush not
+//! yet waited for, so there is one staging set. Each of those waits is
+//! one wait per flush, counted as each flush's command buffer was waited
+//! for before (and an [`InPlace`] waits once per earlier render and
+//! target writer), so the counters do not move; the model makes one wait
+//! per call. The model's two undefined states cannot arise here: a
+//! release of a queued fill whose flush would wait (`release` is allowed
+//! to wait, so its flush waits as any flush does), and a release pending
+//! across a compaction (no release is ever pending).
 
 use core::ops::Range;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
-use objc2_metal::{
-    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLDevice, MTLResourceOptions,
-};
+use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
     COUNT_TOTAL, FrameKey, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE_TX, TILE_TY,
@@ -63,8 +97,7 @@ use crate::kernels::{
     values_of,
 };
 use crate::metal::{
-    Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, is_finished, keep_flush,
-    read_shared_range, wait,
+    Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, Statuses, read_shared_range,
 };
 use crate::model::band::Band;
 use crate::model::packed::{self, RasterBound};
@@ -72,6 +105,7 @@ use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
 use crate::model::solid;
+use crate::model::timeline::{Timeline, TimelineValue};
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
@@ -356,12 +390,17 @@ impl SortStage {
 /// One set of the buffers the CPU writes for a frame, and the render
 /// that last used them.
 struct FrameSlot {
-    /// The command buffer of the render that last used the frame slot,
-    /// until the frame slot is reclaimed.
-    pending: Option<Retained<CommandBuffer>>,
-    /// When `pending` was issued, in the renderer's count of passes.
+    /// The busy-until (design/014, "Per-buffer state"): the value of the
+    /// render that last used the frame slot, until the frame slot is
+    /// reclaimed.
+    busy_until: Option<TimelineValue>,
+    /// The busy-until the last reclaim waited for: the CPU writes the
+    /// frame slot only once it is complete (I2, checked in debug builds).
+    reclaimed: TimelineValue,
+    /// When the render of `busy_until` was issued, in the renderer's
+    /// count of passes.
     issued: u64,
-    /// Whether `pending` was rendered in place, its error word not read
+    /// Whether that render was rendered in place, its error word not read
     /// by the renderer.
     unread: bool,
     /// Incremented each time the frame slot is reclaimed; an [`InPlace`]
@@ -371,7 +410,7 @@ struct FrameSlot {
     groups: Persistent,
     /// One set per pass of a render: one, or one per band.
     passes: Vec<PassBuffers>,
-    /// The sets `pending` used.
+    /// The sets that render used.
     used: usize,
 }
 
@@ -411,7 +450,8 @@ impl PassBuffers {
 impl FrameSlot {
     fn new() -> Self {
         Self {
-            pending: None,
+            busy_until: None,
+            reclaimed: TimelineValue::ZERO,
             issued: 0,
             unread: false,
             generation: Arc::new(AtomicU64::new(0)),
@@ -422,7 +462,8 @@ impl FrameSlot {
         }
     }
 
-    /// The counts buffers of `pending`'s passes.
+    /// The counts buffers of the passes of the render that last used the
+    /// frame slot.
     fn counts(&self) -> Vec<Retained<Buffer>> {
         self.passes[..self.used]
             .iter()
@@ -430,33 +471,39 @@ impl FrameSlot {
             .collect()
     }
 
-    /// Whether the frame slot's last render has finished on the GPU (or there
-    /// was none).
-    fn is_free(&self) -> bool {
-        self.pending.as_deref().is_none_or(is_finished)
+    /// Whether the frame slot's last render is complete at `completed`
+    /// (or there was none).
+    fn is_free(&self, completed: TimelineValue) -> bool {
+        self.busy_until.is_none_or(|b| b <= completed)
     }
 
-    /// Waits for the frame slot's last render if it has not finished
-    /// (counted in `log`), and frees the frame slot for the CPU to write.
-    /// With `probe`, completes its entry of that render if the render was
-    /// in place and the entry is still open ([`testing::Probe`]).
+    /// Waits until the frame slot's busy-until (`timeline`'s
+    /// [`SharedTimeline::wait_until`], one wait in the thread's `Tally`;
+    /// one in `log` if it blocked), and frees the frame slot for the CPU
+    /// to write. With `probe`, completes its entry of that render, frame
+    /// slot `index`'s, if the render was in place and the entry is still
+    /// open ([`testing::Probe`]).
     ///
     /// # Panics
     ///
-    /// If that render's command buffer did not complete, or it was
-    /// rendered in place and set its error word.
-    fn reclaim(&mut self, log: &mut FrameLog, probe: Option<&testing::Probe>) {
-        let Some(command_buffer) = self.pending.take() else {
+    /// If a command buffer up to that render's did not complete, or it
+    /// was rendered in place and set its error word.
+    fn reclaim(
+        &mut self,
+        index: usize,
+        timeline: &SharedTimeline,
+        log: &mut FrameLog,
+        probe: Option<&testing::Probe>,
+    ) {
+        let Some(busy_until) = self.busy_until.take() else {
             return;
         };
-        if !is_finished(&command_buffer) {
+        if timeline.wait_until(busy_until) {
             log.waits += 1;
         }
-        if let Err(e) = wait(&command_buffer) {
-            panic!("internal error: the render's command buffer did not complete: {e}");
-        }
+        self.reclaimed = busy_until;
         if let Some(probe) = probe {
-            probe.complete(&command_buffer);
+            probe.complete(index);
         }
         if self.unread {
             for counts in self.counts() {
@@ -695,6 +742,8 @@ const RELEASED: u32 = u32::MAX;
 /// A render committed to the GPU.
 struct Issued {
     command_buffer: Retained<CommandBuffer>,
+    /// Its value.
+    value: TimelineValue,
     /// The frame slot it uses.
     frame_slot: usize,
     /// Its passes' counts buffers.
@@ -710,11 +759,82 @@ struct PassPlan {
     candidates: u64,
 }
 
-/// The renders issued into one target buffer and not seen completed when
-/// the last was issued, oldest first: what a read of the buffer waits
-/// for. A render that ended in error is finished but not completed, so it
-/// stays.
-type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
+/// The renderer's timeline (design/014, "The counter"): one counter
+/// over its valued command buffers, shared with its [`InPlace`] tokens,
+/// which poll and wait on it (interior mutability, as design/014's "The
+/// public surface" says, so that a token needs no renderer). Neither the
+/// renderer nor a token is `Send`, so one thread uses it.
+///
+/// Every valued commit goes through [`Self::commit`]; the status
+/// classifier and the failure panic are the timeline's, over
+/// [`Statuses`] (design/014 Q4 (a): the first poll or wait that sees a
+/// command buffer ended in error panics). Completion is polled on the
+/// calling thread (pick (A)): no thread, no completion handler.
+#[derive(Clone)]
+struct SharedTimeline(Rc<RefCell<Timeline<Statuses>>>);
+
+impl SharedTimeline {
+    fn new() -> Self {
+        Self(Rc::new(RefCell::new(Timeline::new(Statuses))))
+    }
+
+    /// The timeline, borrowed for one call of it: no call of it calls
+    /// back here, so the borrow never overlaps another.
+    fn lock(&self) -> std::cell::RefMut<'_, Timeline<Statuses>> {
+        self.0.borrow_mut()
+    }
+
+    /// Gives `command_buffer`, just committed, the next value.
+    fn commit(&self, command_buffer: Retained<CommandBuffer>) -> TimelineValue {
+        self.lock().commit(command_buffer)
+    }
+
+    /// Polls and returns completed. Never blocks.
+    ///
+    /// # Panics
+    ///
+    /// At a command buffer that ended in error.
+    fn poll(&self) -> TimelineValue {
+        self.lock().poll()
+    }
+
+    /// Completed as last seen, without polling.
+    fn completed(&self) -> TimelineValue {
+        self.lock().completed()
+    }
+
+    /// Returns once `value` is complete, counting one wait in the
+    /// thread's [`crate::metal::Tally`] (as one `metal::wait` call did);
+    /// returns whether it blocked (`value` above completed after a poll,
+    /// as `!is_finished` decided).
+    ///
+    /// # Panics
+    ///
+    /// Above issued, or at a command buffer that ended in error.
+    fn wait_until(&self, value: TimelineValue) -> bool {
+        crate::metal::count_wait();
+        self.lock().wait_until(value)
+    }
+
+    /// [`Self::wait_until`] of each of `values` in order, through
+    /// [`wait_each`]; returns how many blocked.
+    fn wait_each(&self, values: &[TimelineValue]) -> u32 {
+        let mut blocked = 0;
+        wait_each(values, |&v| {
+            blocked += u32::from(self.wait_until(v));
+            Ok(())
+        });
+        blocked
+    }
+}
+
+/// The values of the renders issued into one target buffer and not seen
+/// complete when the last was issued, oldest first; the last is the
+/// target's ready-at (design/014, "Per-buffer state"). A read of the
+/// buffer waits until each of them, one wait each, as the command buffers
+/// this list held before design/014 were waited for: the earlier values
+/// are kept for that count alone.
+type Writers = Arc<Mutex<Vec<TimelineValue>>>;
 
 /// A render committed by [`MetalRenderer::render_in_place()`]: its pixels
 /// are in the renderer's target buffer once it completes.
@@ -734,14 +854,18 @@ type Writers = Arc<Mutex<Vec<Retained<CommandBuffer>>>>;
 /// left, through either entry point, or zero.
 #[must_use = "a render in place is read through its token"]
 pub struct InPlace {
-    /// `None` when there was nothing to render (a frame with no damaged
-    /// tile).
-    command_buffer: Option<Retained<CommandBuffer>>,
-    /// The renders issued before it and not finished then. The GPU's
-    /// writes reach the CPU when their command buffer completes, so the
-    /// target buffer holds this render's pixels only once these have
-    /// completed too.
-    earlier: Vec<Retained<CommandBuffer>>,
+    /// The render's value; `None` when there was nothing to render (a
+    /// frame with no damaged tile).
+    value: Option<TimelineValue>,
+    /// The values of the renders issued before it and not complete then.
+    /// The GPU's writes reach the CPU when their command buffer
+    /// completes, so the target buffer holds this render's pixels only
+    /// once these have completed too. Each is waited for, one wait each,
+    /// as each of their command buffers was before design/014; `value`
+    /// alone would do.
+    earlier: Vec<TimelineValue>,
+    /// The renderer's timeline.
+    timeline: SharedTimeline,
     target: Retained<Buffer>,
     /// The renders issued into `target`, shared with the renderer, which
     /// adds each later one.
@@ -768,9 +892,14 @@ impl InPlace {
     }
 
     /// Whether the render has finished on the GPU.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a command buffer up to the render's that
+    /// ended in error (the timeline's poll).
     pub fn is_complete(&self) -> bool {
-        self.command_buffer.as_deref().is_none_or(is_finished)
-            && self.earlier.iter().all(|c| is_finished(c))
+        let completed = self.timeline.poll();
+        self.value.is_none_or(|v| v <= completed) && self.earlier.iter().all(|&v| v <= completed)
     }
 
     /// Waits until the render, and every render issued before it, has
@@ -781,17 +910,11 @@ impl InPlace {
     /// On an internal error: a command buffer that does not complete, or
     /// a set error word.
     pub fn wait(&self) {
-        for command_buffer in &self.earlier {
-            if let Err(e) = wait(command_buffer) {
-                panic!("internal error: a render's command buffer did not complete: {e}");
-            }
-        }
-        let Some(command_buffer) = &self.command_buffer else {
+        self.timeline.wait_each(&self.earlier);
+        let Some(value) = self.value else {
             return;
         };
-        if let Err(e) = wait(command_buffer) {
-            panic!("internal error: the render's command buffer did not complete: {e}");
-        }
+        self.timeline.wait_until(value);
         if let Some((counts, generation, issued)) = &self.error {
             // A frame slot reused since was reclaimed by the renderer, which
             // read this render's error word then.
@@ -819,7 +942,7 @@ impl InPlace {
     pub fn pixels(&self) -> Vec<u8> {
         self.wait();
         let writers = self.writers.lock().expect("the writers' lock").clone();
-        wait_each(&writers, |c| wait(c));
+        self.timeline.wait_each(&writers);
         let len = 4 * self.size.width as usize * self.size.height as usize;
         // SAFETY: shared storage holding the surface's pixels, written by
         // no pending GPU work: every render issued into it up to here has
@@ -834,13 +957,14 @@ impl InPlace {
 /// `log`, completing `probe`'s open entries ([`FrameSlot::reclaim`]).
 fn reclaim_all(
     frame_slots: &mut [FrameSlot; SLOTS],
+    timeline: &SharedTimeline,
     log: &mut FrameLog,
     probe: Option<&testing::Probe>,
 ) {
     let mut order: Vec<usize> = (0..SLOTS).collect();
     order.sort_by_key(|&i| frame_slots[i].issued);
     for i in order {
-        frame_slots[i].reclaim(log, probe);
+        frame_slots[i].reclaim(i, timeline, log, probe);
     }
 }
 
@@ -944,14 +1068,30 @@ pub struct MetalRenderer {
     last_segments: Vec<Segment>,
     last_cell_runs: Vec<BatchItem>,
     last_chained: Vec<(usize, usize, usize)>,
-    /// Flushes committed and not yet waited for.
-    flush_cbs: Vec<Retained<CommandBuffer>>,
+    /// The timeline (design/014): every valued command buffer, polled
+    /// and waited on here and by the [`InPlace`] tokens.
+    timeline: SharedTimeline,
+    /// The values of the flushes committed and not yet waited for or seen
+    /// complete: a chunked fill's last command buffer, a flush's own, a
+    /// render's that joined a flush. Before design/014 these were the
+    /// flushes' command buffers; a wait for the flushes waits until each
+    /// value, one wait each, as it waited for each command buffer. The
+    /// list goes with tl4 and tl5, when `release` and the staging write
+    /// stop waiting for every flush.
+    flushes: Vec<TimelineValue>,
     /// What the last flush did.
     pub(crate) flush_log: FlushLog,
     /// The bytes the last flush wrote into the staging buffers.
     flush_uploaded: u64,
-    /// The chains' tables as the CPU writes them, one buffer per table.
+    /// The chains' tables as the CPU writes them, one buffer per table:
+    /// one staging set (the second is tl5's).
     staging: Tables<Grown>,
+    /// The staging set's busy-until: the value of the command buffer
+    /// whose chains last read it (I2: written only once it is complete).
+    staging_busy_until: Option<TimelineValue>,
+    /// Whether chains reading the staging set were encoded into a command
+    /// buffer not yet given a value.
+    staging_uncommitted: bool,
     /// The chains' scratch buffers.
     pub(crate) chain: ChainScratch,
     /// The target buffer, its surface, and the renders issued into it
@@ -1033,7 +1173,8 @@ impl MetalRenderer {
                 last_segments: Vec::new(),
                 last_cell_runs: Vec::new(),
                 last_chained: Vec::new(),
-                flush_cbs: Vec::new(),
+                timeline: SharedTimeline::new(),
+                flushes: Vec::new(),
                 flush_log: FlushLog::default(),
                 flush_uploaded: 0,
                 staging: Tables {
@@ -1043,6 +1184,8 @@ impl MetalRenderer {
                     rc: Grown::shared(),
                     cell_runs: Grown::shared(),
                 },
+                staging_busy_until: None,
+                staging_uncommitted: false,
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
@@ -1112,15 +1255,19 @@ impl MetalRenderer {
             let (error, issued) = r.render_stages(frame, tile, damage, None);
             assert_eq!(error, 0, "internal error: composite set the error word");
             let (target, writers) = r.target_buffer(frame.size);
-            let mut earlier: Vec<(u64, Retained<CommandBuffer>)> = r
+            let completed = r.timeline.poll();
+            let mut earlier: Vec<(u64, TimelineValue)> = r
                 .frame_slots
                 .iter()
                 .enumerate()
-                .filter(|(i, s)| issued.as_ref().is_none_or(|x| x.frame_slot != *i) && !s.is_free())
-                .filter_map(|(_, s)| Some((s.issued, s.pending.clone()?)))
+                .filter(|(i, s)| {
+                    issued.as_ref().is_none_or(|x| x.frame_slot != *i) && !s.is_free(completed)
+                })
+                .filter_map(|(_, s)| Some((s.issued, s.busy_until?)))
                 .collect();
             earlier.sort_by_key(|(at, _)| *at);
-            let earlier = earlier.into_iter().map(|(_, c)| c).collect();
+            let earlier = earlier.into_iter().map(|(_, v)| v).collect();
+            let timeline = r.timeline.clone();
             Ok(match issued {
                 Some(issued) => {
                     if let Some(probe) = &r.probe {
@@ -1131,8 +1278,9 @@ impl MetalRenderer {
                     let generation = frame_slot.generation.clone();
                     let at = generation.load(Ordering::Acquire);
                     InPlace {
-                        command_buffer: Some(issued.command_buffer),
+                        value: Some(issued.value),
                         earlier,
+                        timeline,
                         target,
                         writers,
                         size: frame.size,
@@ -1140,8 +1288,9 @@ impl MetalRenderer {
                     }
                 }
                 None => InPlace {
-                    command_buffer: None,
+                    value: None,
                     earlier,
+                    timeline,
                     target,
                     writers,
                     size: frame.size,
@@ -1264,6 +1413,7 @@ impl MetalRenderer {
             if let Err(e) = crate::metal::commit_and_wait(&command_buffer) {
                 panic!("internal error: the pool's growth did not complete: {e}");
             }
+            self.pool.waited();
         }
         self.pool.cpu_add(header, &raster);
         self.set_bound(header, RasterBound::of_header(&raster.header));
@@ -1311,8 +1461,18 @@ impl MetalRenderer {
         }
         let call = crate::metal::tally();
         // The staging buffers are written below: earlier flushes must be
-        // done with them (they are, unless the caller did not wait).
+        // done with them (they are, unless the caller did not wait). The
+        // staging set's busy-until is the last flush to read it; this
+        // waits until every flush not yet waited for, as before
+        // design/014, which a second staging set (tl5) replaces.
         self.wait_flushes();
+        debug_assert!(
+            self.staging_busy_until
+                .is_none_or(|b| b <= self.timeline.completed()),
+            "internal error: I2: the staging set written at completed {:?}, busy until {:?}",
+            self.timeline.completed(),
+            self.staging_busy_until
+        );
         let plan = plan_flush(
             &self.queue,
             u64::from(self.piece_capacity),
@@ -1431,7 +1591,9 @@ impl MetalRenderer {
         };
         let mut encoded = false;
         if self.pool.compact_pending {
-            self.pool.encode_compact(&self.kernels, pre, created);
+            let completed = self.timeline.completed();
+            self.pool
+                .encode_compact(&self.kernels, pre, created, completed);
             encoded = true;
         }
         let row_words: u64 = self.queue.iter().map(|q| u64::from(q.rows) + 1).sum();
@@ -1475,9 +1637,15 @@ impl MetalRenderer {
             );
             log.command_buffers += committed;
             self.last_chunks = chunks;
-            self.flush_cbs.push(last);
             log.chunked_fills += 1;
             self.pool.flushed(&[q.header], bound, u64::from(q.rows) + 1);
+            // Committed by `rasterize_into_pool`, the fill's last command
+            // buffer gets its value now; nothing is committed in between.
+            // (As `Self::committed`, but for the staging set, whose chains
+            // are not encoded yet.)
+            let value = self.timeline.commit(last);
+            self.pool.committed(value);
+            self.flushes.push(value);
         }
         // The chains go into `into` when given. Else into `own` if no
         // chunked fill took it (it may hold the compaction and growth),
@@ -1537,12 +1705,16 @@ impl MetalRenderer {
             .sum();
         let chain_pieces: u64 = plan.chains.iter().map(|c| c.pieces).sum();
         self.pool.flushed(&flushed, chain_pieces, chain_rows);
+        if !plan.chains.is_empty() {
+            self.staging_uncommitted = true;
+        }
         if let Some(own) = chain_own
             && (encoded || !plan.chains.is_empty())
         {
             own.commit();
             log.command_buffers += 1;
-            self.flush_cbs.push(own);
+            let value = self.committed(own);
+            self.flushes.push(value);
         }
     }
 
@@ -1572,25 +1744,41 @@ impl MetalRenderer {
         self.last_chained.clear();
     }
 
-    /// Waits for every flush committed and not yet waited for; returns
-    /// how many it blocked on.
+    /// Gives `command_buffer`, just committed, the timeline's next value,
+    /// and gives that value to what was encoded into it: the pool's
+    /// ready-at, layout value, table's busy-until and last writer
+    /// ([`GpuPool::committed`]), and the staging set's busy-until if its
+    /// chains are in it. Returns the value.
+    fn committed(&mut self, command_buffer: Retained<CommandBuffer>) -> TimelineValue {
+        let value = self.timeline.commit(command_buffer);
+        self.on_commit(value);
+        value
+    }
+
+    /// Gives `value`, just committed, to what was encoded into its
+    /// command buffer (see [`Self::committed`]).
+    fn on_commit(&mut self, value: TimelineValue) {
+        self.pool.committed(value);
+        if core::mem::take(&mut self.staging_uncommitted) {
+            self.staging_busy_until = Some(value);
+        }
+    }
+
+    /// The timeline's completed value as last seen, without polling.
+    pub(crate) fn timeline_completed(&self) -> TimelineValue {
+        self.timeline.completed()
+    }
+
+    /// Waits until each flush committed and not yet waited for (each
+    /// value of [`Self::flushes`], one wait each); returns how many
+    /// blocked.
     ///
     /// # Panics
     ///
-    /// If one did not complete.
+    /// If a command buffer up to one of them did not complete.
     pub(crate) fn wait_flushes(&mut self) -> u32 {
-        let mut blocked = 0;
-        for command_buffer in self.flush_cbs.drain(..) {
-            if !is_finished(&command_buffer) {
-                blocked += 1;
-            }
-            if let Err(e) = wait(&command_buffer) {
-                panic!(
-                    "internal error: a flush's or a joined render's command buffer did not complete: {e}"
-                );
-            }
-        }
-        blocked
+        let flushes = core::mem::take(&mut self.flushes);
+        self.timeline.wait_each(&flushes)
     }
 
     /// Waits for the flushes committed and reads what they wrote of the
@@ -1598,7 +1786,7 @@ impl MetalRenderer {
     /// header's; returns the waits that blocked.
     pub(crate) fn sync_pool(&mut self) -> u32 {
         let blocked = self.wait_flushes();
-        for header in self.pool.learn() {
+        for header in self.pool.learn(self.timeline.completed()) {
             let bound = RasterBound::of_header(&self.pool.mirror[header as usize]);
             self.set_bound(header, bound);
         }
@@ -1622,6 +1810,7 @@ impl MetalRenderer {
     pub(crate) fn wait_all(&mut self) {
         reclaim_all(
             &mut self.frame_slots,
+            &self.timeline,
             &mut self.frame_log,
             self.probe.as_ref(),
         );
@@ -1630,20 +1819,26 @@ impl MetalRenderer {
     /// As [`Self::wait_all`], the waits counted in `log` instead of the
     /// frame log.
     pub(crate) fn wait_all_into(&mut self, log: &mut FrameLog) {
-        reclaim_all(&mut self.frame_slots, log, self.probe.as_ref());
+        reclaim_all(
+            &mut self.frame_slots,
+            &self.timeline,
+            log,
+            self.probe.as_ref(),
+        );
     }
 
     /// A frame slot free for the CPU to write: the first whose last
     /// render has finished, else the oldest, after waiting for it.
     fn free_frame_slot(&mut self) -> usize {
+        let completed = self.timeline.poll();
         let i = (0..SLOTS)
-            .find(|&i| self.frame_slots[i].is_free())
+            .find(|&i| self.frame_slots[i].is_free(completed))
             .unwrap_or_else(|| {
                 (0..SLOTS)
                     .min_by_key(|&i| self.frame_slots[i].issued)
                     .expect("at least one frame slot")
             });
-        self.frame_slots[i].reclaim(&mut self.frame_log, self.probe.as_ref());
+        self.frame_slots[i].reclaim(i, &self.timeline, &mut self.frame_log, self.probe.as_ref());
         i
     }
 
@@ -1713,19 +1908,15 @@ impl MetalRenderer {
             ..KeyLog::default()
         };
         self.skip_stats.clear();
-        // Flushes that finished need no wait, though each one's status is
-        // still checked (one that ended in error panics); one still running
-        // is waited for only if this render flushes again (its staging
-        // buffers). No test reaches this call, since no hook can end a
-        // command buffer in error; `keep_flush()`'s unit tests decide what
-        // is kept, dropped or reported.
-        self.flush_cbs.retain(|c| {
-            let status = c.status();
-            let error = (status == MTLCommandBufferStatus::Error)
-                .then(|| c.error().map(|e| e.localizedDescription().to_string()))
-                .flatten();
-            keep_flush(status, error.as_deref())
-        });
+        // Flushes that finished need no wait, though the timeline's poll
+        // still checks each status up to the first running (one that ended
+        // in error panics); one still running is waited for only if this
+        // render flushes again (its staging buffers). No test reaches the
+        // error, since no hook can end a command buffer in error;
+        // `keep_flush()`'s unit tests decide what is kept, dropped or
+        // reported.
+        let completed = self.timeline.poll();
+        self.flushes.retain(|&v| v > completed);
         // With place on the GPU, the flush is encoded into the frame's
         // command buffer, ahead of its passes; below, the model reads the
         // pool from the CPU, so the flush runs (and is waited for) first.
@@ -1748,7 +1939,8 @@ impl MetalRenderer {
                 // The flush alone.
                 cb.commit();
                 self.frame_log.command_buffers += 1;
-                self.flush_cbs.push(cb);
+                let value = self.committed(cb);
+                self.flushes.push(value);
             }
             return (0, None);
         }
@@ -1791,18 +1983,19 @@ impl MetalRenderer {
                 .collect(),
         };
         let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
+        self.on_commit(issued.value);
         {
+            // The poll panics at a command buffer that ended in error, so
+            // no later read of the target buffer meets it. No test reaches
+            // this, since no hook can end a command buffer in error.
+            let completed = self.timeline.poll();
             let mut writers = writers.lock().expect("the writers' lock");
-            // A buffer that ended in error stays in the list, so every later
-            // read of the target buffer, until a size change remakes it,
-            // waits for it and reports the error. No test reaches this,
-            // since no hook can end a command buffer in error.
-            writers.retain(|c| c.status() != MTLCommandBufferStatus::Completed);
-            writers.push(issued.command_buffer.clone());
+            writers.retain(|&v| v > completed);
+            writers.push(issued.value);
         }
         if joined {
             // A raster read or release waits for the flush in it.
-            self.flush_cbs.push(issued.command_buffer.clone());
+            self.flushes.push(issued.value);
         }
         self.log.passes += plans.len() as u32;
         if plans.len() > 1 {
@@ -1879,6 +2072,7 @@ impl MetalRenderer {
             probe,
             issued,
             force_error,
+            timeline,
             ..
         } = self;
         let device = &k.device;
@@ -1895,6 +2089,12 @@ impl MetalRenderer {
         };
         let ranges = ranges.reserve(device, log, most_tiles * size_of::<TileRange>());
         let frame_slot = &mut frame_slots[index];
+        debug_assert!(
+            frame_slot.busy_until.is_none() && frame_slot.reclaimed <= timeline.completed(),
+            "internal error: I2: frame slot {index} written at completed {:?}, busy until {:?}",
+            timeline.completed(),
+            frame_slot.busy_until.unwrap_or(frame_slot.reclaimed)
+        );
         while frame_slot.passes.len() < plans.len() {
             frame_slot.passes.push(PassBuffers::new());
         }
@@ -2019,7 +2219,7 @@ impl MetalRenderer {
             } else {
                 // The model reads the pool from the CPU: every render and
                 // flush was waited for above.
-                let held = pool.read_all();
+                let held = pool.read_all(timeline.completed());
                 let view = PoolView {
                     entries: &held.entries,
                     row_starts: &held.row_starts,
@@ -2113,12 +2313,16 @@ impl MetalRenderer {
             });
         }
         command_buffer.commit();
-        frame_slot.pending = Some(command_buffer.clone());
+        // The caller gives the value to what the frame's flush encoded
+        // (`Self::on_commit`) before anything else commits.
+        let value = timeline.commit(command_buffer.clone());
+        frame_slot.busy_until = Some(value);
         frame_slot.used = plans.len();
         frame_slot.issued = *issued;
         frame_slot.unread = false;
         Issued {
             command_buffer,
+            value,
             frame_slot: index,
             counts: counts_out,
         }
@@ -2280,9 +2484,10 @@ impl Renderer for MetalRenderer {
     }
 
     /// Releases a held raster; its id becomes unknown. A queued fill is
-    /// flushed first. Waits for the flushes committed, so that the
-    /// raster's size is known; when the pool's holes then exceed its live
-    /// size, the next flush compacts it.
+    /// flushed first. Waits for the flushes committed (until each one's
+    /// value), so that the raster's size is known; when the pool's holes
+    /// then exceed its live size, the next flush compacts it. That it
+    /// waits is held over from before design/014 (step tl4 is held).
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(header) {
@@ -2303,7 +2508,7 @@ impl Renderer for MetalRenderer {
             self.flush_queue(None);
         }
         self.sync_pool();
-        let (h, starts, entries) = self.pool.raster(header);
+        let (h, starts, entries) = self.pool.raster(header, self.timeline.completed());
         let mut value = RasterValue::new();
         for r in 0..h.rows as usize {
             let j = h.j0 + r as i32;
@@ -3866,13 +4071,15 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             });
         }
 
-        /// Completes the open entry of `command_buffer`, which has
-        /// completed, if there is one.
-        pub(super) fn complete(&self, command_buffer: &CommandBuffer) {
+        /// Completes the open entry of frame slot `slot`, whose last
+        /// render has completed, if there is one: a frame slot holds at
+        /// most one open entry, its last render's, since a render into it
+        /// follows the reclaim that completes the one before.
+        pub(super) fn complete(&self, slot: usize) {
             let mut log = self.log.borrow_mut();
-            let found = log.iter().position(|e| {
-                matches!(e, Entry::Open { command_buffer: c, .. } if core::ptr::eq(&**c, command_buffer))
-            });
+            let found = log
+                .iter()
+                .position(|e| matches!(e, Entry::Open { slot: s, .. } if *s == slot));
             if let Some(i) = found {
                 self.complete_at(&mut log, i);
             }

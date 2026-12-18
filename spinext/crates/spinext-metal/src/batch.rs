@@ -45,6 +45,7 @@ use crate::metal::{
 use crate::model::batch::{Batch, BatchRun, FillSegments, batch_tables};
 use crate::model::pool::PoolBuffers;
 use crate::model::rasterize::RasterBuffers;
+use crate::model::timeline::TimelineValue;
 use crate::msl::{
     BatchParams, CompactParams, CompactRow, FILL_WORDS, RASTER_SCAN_BLOCK, RASTER_THREADS,
     RasterParams, ScanParams,
@@ -896,6 +897,24 @@ struct SlotInfo {
     entries: u32,
     /// Its row words: its fill's bound's rows + 1.
     row_words: u32,
+    /// The value of the command buffer that wrote its raster (design/014,
+    /// "Per-buffer state"): its header and entries are read only once it
+    /// and the pool's layout value are complete (I3). 0 for a raster the
+    /// CPU wrote, and until its flush is committed.
+    ready_at: TimelineValue,
+}
+
+/// What a flush encoded into a command buffer not yet given a value: set
+/// as it is encoded, given the value at the commit
+/// ([`GpuPool::committed`]).
+#[derive(Debug, Default)]
+struct Uncommitted {
+    /// Slots whose rasters it writes.
+    slots: Vec<u32>,
+    /// Whether it replaces the pool's buffers (a growth or compaction).
+    layout: bool,
+    /// Whether it reads the compaction's table.
+    table: bool,
 }
 
 /// The raster pool in GPU buffers, and what the CPU knows of it.
@@ -936,6 +955,19 @@ pub(crate) struct GpuPool {
     pub(crate) grows: u32,
     /// Compactions run.
     pub(crate) compactions: u32,
+    /// The layout value (design/014, "Terms"): the last valued command
+    /// buffer that grew or compacted the pool. A growth or compaction
+    /// committed and waited for in one call (the stages below
+    /// `Stages::All`, the test hooks) needs no value and leaves it.
+    layout_at: TimelineValue,
+    /// The last valued command buffer that wrote the pool: the
+    /// `PoolState` is read only once it is complete (I3).
+    last_writer: TimelineValue,
+    /// The compaction's table's busy-until: the command buffer that last
+    /// read it; the CPU writes it only once that is complete (I2).
+    table_busy_until: Option<TimelineValue>,
+    /// What was encoded since the last valued commit.
+    uncommitted: Uncommitted,
 }
 
 /// A shared buffer of `bytes` bytes, zeroed.
@@ -974,7 +1006,59 @@ impl GpuPool {
             compact_pending: false,
             grows: 0,
             compactions: 0,
+            layout_at: TimelineValue::ZERO,
+            last_writer: TimelineValue::ZERO,
+            table_busy_until: None,
+            uncommitted: Uncommitted::default(),
         }
+    }
+
+    /// Gives `value`, the value of a command buffer just committed, to
+    /// what was encoded into it since the last commit given a value: the
+    /// ready-at of the slots it writes, the layout value if it grew or
+    /// compacted the pool, the table's busy-until if it compacted, and
+    /// the last writer if it wrote the pool at all. A command buffer
+    /// committed earlier and given no value (a chunked fill's first, which
+    /// may hold the compaction and growth) is covered: it completes before
+    /// the valued one after it on the one queue.
+    pub(crate) fn committed(&mut self, value: TimelineValue) {
+        let u = core::mem::take(&mut self.uncommitted);
+        for &slot in &u.slots {
+            self.info[slot as usize].ready_at = value;
+        }
+        if u.layout {
+            self.layout_at = value;
+        }
+        if u.table {
+            self.table_busy_until = Some(value);
+        }
+        if u.layout || !u.slots.is_empty() {
+            self.last_writer = value;
+        }
+    }
+
+    /// Forgets the growth or compaction just committed and waited for in
+    /// one call: complete, it needs no value (design/014, "Which command
+    /// buffers get values").
+    pub(crate) fn waited(&mut self) {
+        debug_assert!(
+            self.uncommitted.slots.is_empty(),
+            "internal error: a waited command buffer with flushed slots"
+        );
+        self.uncommitted = Uncommitted::default();
+    }
+
+    /// I3 (design/014): a CPU read of the pool's memory guarded by
+    /// `ready_at` happens only when `completed` is at least it and the
+    /// layout value. Checked in debug builds.
+    fn debug_check_read(&self, what: &str, ready_at: TimelineValue, completed: TimelineValue) {
+        debug_assert!(
+            ready_at.max(self.layout_at) <= completed,
+            "internal error: I3: {what} read at completed {}, ready at {}, layout {}",
+            completed.get(),
+            ready_at.get(),
+            self.layout_at.get()
+        );
     }
 
     /// The capacities: entries, row words and header slots.
@@ -1005,6 +1089,7 @@ impl GpuPool {
             state: SlotState::Queued,
             entries: 0,
             row_words,
+            ready_at: TimelineValue::ZERO,
         };
         match self.free.pop() {
             Some(slot) => {
@@ -1030,6 +1115,7 @@ impl GpuPool {
         for &slot in slots {
             self.info[slot as usize].state = SlotState::Held;
             self.unlearned.push(slot);
+            self.uncommitted.slots.push(slot);
         }
         self.end.0 += entries;
         self.end.1 += row_words;
@@ -1039,10 +1125,12 @@ impl GpuPool {
     /// Reads what the flushes since the last call wrote: the headers and
     /// entry counts of their rasters and the state; returns the slots
     /// learned. Every command buffer that writes the pool must have
-    /// completed.
-    pub(crate) fn learn(&mut self) -> Vec<u32> {
+    /// completed: `completed` is the timeline's completed value, against
+    /// which debug builds check each read (I3).
+    pub(crate) fn learn(&mut self, completed: TimelineValue) -> Vec<u32> {
         let slots = core::mem::take(&mut self.unlearned);
         for &slot in &slots {
+            self.debug_check_read("a header", self.info[slot as usize].ready_at, completed);
             let h: RasterHeader =
                 read_one(&self.headers, slot as usize * size_of::<RasterHeader>());
             let n: u32 = read_one(&self.rows, 4 * (h.row_base + h.rows) as usize);
@@ -1052,6 +1140,7 @@ impl GpuPool {
             self.live += u64::from(n) + u64::from(info.row_words);
         }
         if !self.exact {
+            self.debug_check_read("the pool's state", self.last_writer, completed);
             let s: PoolState = read_one(&self.state, 0);
             self.end = (s.entry_end.into(), s.row_end.into());
             self.exact = true;
@@ -1140,6 +1229,7 @@ impl GpuPool {
         }
         if grew {
             self.grows += 1;
+            self.uncommitted.layout = true;
         }
         grew
     }
@@ -1147,12 +1237,15 @@ impl GpuPool {
     /// Encodes into `command_buffer` the compaction: every held raster, in
     /// slot order, copied to the front of the spare buffers with its
     /// header's bases moved, and the state set to the held sizes; then
-    /// swaps the sets. Every held raster must be learned.
+    /// swaps the sets. Every held raster must be learned, and the table's
+    /// last reader complete at `completed`, the timeline's completed value
+    /// (I2, checked in debug builds).
     pub(crate) fn encode_compact(
         &mut self,
         k: &Kernels,
         command_buffer: &CommandBuffer,
         created: &mut u32,
+        completed: TimelineValue,
     ) {
         assert!(
             self.unlearned.is_empty(),
@@ -1185,6 +1278,12 @@ impl GpuPool {
             device,
             size_of_val(table.as_slice()).max(size_of::<CompactRow>()),
             created,
+        );
+        debug_assert!(
+            self.table_busy_until.is_none_or(|b| b <= completed),
+            "internal error: I2: the compaction's table written at completed {}, busy until {:?}",
+            completed.get(),
+            self.table_busy_until
         );
         write_at(&table_buffer, 0, &table);
         let [se, sr, sh] = &mut self.spare;
@@ -1230,6 +1329,8 @@ impl GpuPool {
         self.holes = 0;
         self.compact_pending = false;
         self.compactions += 1;
+        self.uncommitted.layout = true;
+        self.uncommitted.table = true;
     }
 
     /// Writes `raster`, made on the CPU, for the queued `slot` at the
@@ -1281,8 +1382,15 @@ impl GpuPool {
             && self.mirror.len() as u64 <= u64::from(self.header_cap)
     }
 
-    /// The header, row table and entries of `slot`'s raster, learned.
-    pub(crate) fn raster(&self, slot: u32) -> (RasterHeader, Vec<u32>, Vec<Entry>) {
+    /// The header, row table and entries of `slot`'s raster, learned, read
+    /// at `completed`, the timeline's completed value (I3, checked in
+    /// debug builds).
+    pub(crate) fn raster(
+        &self,
+        slot: u32,
+        completed: TimelineValue,
+    ) -> (RasterHeader, Vec<u32>, Vec<Entry>) {
+        self.debug_check_read("a raster", self.info[slot as usize].ready_at, completed);
         let h = self.mirror[slot as usize];
         let starts: Vec<u32> = read_at(&self.rows, 4 * h.row_base as usize, h.rows as usize + 1);
         let n = starts[h.rows as usize] as usize;
@@ -1292,8 +1400,10 @@ impl GpuPool {
 
     /// The pool read back: entries and row words to the state's ends, and
     /// the headers of every slot. Every command buffer that writes the
-    /// pool must have completed.
-    pub(crate) fn read_all(&self) -> PoolBuffers {
+    /// pool must have completed: `completed` is the timeline's completed
+    /// value (I3, checked in debug builds).
+    pub(crate) fn read_all(&self, completed: TimelineValue) -> PoolBuffers {
+        self.debug_check_read("the pool", self.last_writer, completed);
         let state: PoolState = read_at(&self.state, 0, 1)[0];
         PoolBuffers {
             entries: read_at(&self.entries, 0, state.entry_end as usize),

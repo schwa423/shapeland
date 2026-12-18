@@ -183,7 +183,7 @@ impl MetalRenderer {
     /// See [`crate::renderer::testing::Hooks::pool`].
     pub(crate) fn pool(&mut self) -> PoolBuffers {
         self.wait_flushes();
-        self.pool.read_all()
+        self.pool.read_all(self.timeline_completed())
     }
 
     /// See [`crate::renderer::testing::Hooks::pool_log`].
@@ -222,11 +222,13 @@ impl MetalRenderer {
         self.sync_pool();
         let command_buffer = self.kernels.command_buffer();
         let mut created = 0;
+        let completed = self.timeline_completed();
         self.pool
-            .encode_compact(&self.kernels, &command_buffer, &mut created);
+            .encode_compact(&self.kernels, &command_buffer, &mut created, completed);
         if let Err(e) = commit_and_wait(&command_buffer) {
             panic!("internal error: the compaction did not complete: {e}");
         }
+        self.pool.waited();
     }
 
     /// See [`crate::renderer::testing::Hooks::flush_no_wait`].
@@ -706,8 +708,11 @@ impl MetalRenderer {
         self.sync_pool();
         let command_buffer = self.kernels.command_buffer();
         let mut created = 0;
+        let completed = self.timeline_completed();
         self.pool
-            .encode_compact(&self.kernels, &command_buffer, &mut created);
-        timed(&command_buffer)
+            .encode_compact(&self.kernels, &command_buffer, &mut created, completed);
+        let seconds = timed(&command_buffer);
+        self.pool.waited();
+        seconds
     }
 }
