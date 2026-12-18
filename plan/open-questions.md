@@ -351,7 +351,8 @@ section.
   word for the pixel values between blends, so a design that
   needs both says which). Status: **Resolved in part**: the
   square root by D-48; the restructure of `prepare` drafted as
-  design/011 and held (D-52); the rest by design/012 (D-58):
+  design/011, held (D-52) and then approved (D-63); the rest by
+  design/012 (D-58):
   paths flattened on the CPU at levels and transformed on the GPU
   by an exactly specified integer transform, so byte equality
   from paths is kept and the rule is not relaxed (D-54, D-56);

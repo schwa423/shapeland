@@ -905,3 +905,25 @@ crosses by up to 4 coverage levels of 255, not about one, and by
 none when the shortened end is a lattice point. Josh accepted this
 and the correction of design/013's three sentences. No Paris fill
 was shortened in the builder's run from 10 times home to the clamp.
+
+## D-63 — design/011 approved: `prepare` restructured, scratch reused; two answers on design/015
+
+*2026-12-18.* Josh approved design/011 with the picks on its six
+questions: the one-shot `prepare(fill)` stays (Q1); scratch is kept
+until its owner calls `release_scratch` or drops the `Preparer`
+(Q2); an output under half its reservation is shrunk (Q3); a
+comparison that establishes nothing either way keeps the step if
+outputs are equal and no judged row is slower (Q4); no existing
+caller moves (Q5); the test oracle lives in `spinext-testkit` (Q6).
+Steps rs1-h, rs1-t and rs1 go ahead. D-52's hold ends: design/012
+is approved (D-58) and names the retention layer as the caller that
+keeps a `Preparer` across frames. Q4 is read as covering a noisy
+run: if the `prepare-reused` rows come out no faster, the result
+goes back to Josh before the step is kept.
+
+The same day, on design/015 (a draft, not approved): the layer
+reaches the timeline through a sibling trait in `spinext-core`,
+with the timeline value type moved there (its Q2 (a)); eviction in
+that piece is "retire what the frame just built did not request"
+(its Q4 (a)); and design/011 lands first, so the layer holds a
+`Preparer` from its first commit (its Q7 (a)).
