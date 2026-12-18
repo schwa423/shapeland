@@ -1,0 +1,10 @@
+scene	threads	wall_median_us	wall_min_us	wall_max_us	cpu_total_median_us	speedup_wall	cpu_ratio	identical	p_runs_main	chunk_commands
+glyph	1	94.7	94.2	103.1	94.5	1.00	1.00	true	41	5406
+glyph	2	95.6	83.4	146.4	110.9	0.99	1.17	true	41	2723,2683
+glyph	3	100.0	93.4	204.8	115.8	0.95	1.23	true	41	1815,1802,1789
+line	1	583.2	564.5	622.6	582.9	1.00	1.00	true	41	34831
+line	2	348.8	313.8	456.8	595.7	1.67	1.02	true	41	17574,17257
+line	3	270.6	246.3	334.2	610.2	2.16	1.05	true	41	12103,11286,11442
+paragraph	1	610.6	606.0	650.8	610.2	1.00	1.00	true	41	36976
+paragraph	2	381.7	377.8	420.4	631.8	1.60	1.04	true	41	21474,15502
+paragraph	3	330.4	326.9	379.9	642.5	1.85	1.05	true	41	17574,7960,11442

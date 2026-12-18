@@ -1,0 +1,6 @@
+scene	what	median_us	min_us	max_us	cpu_median_us	p_runs	runs	output_segments	ns_per_segment
+glyph	crate prepare	493.4	457.5	536.7	493.6	41	41	11693	42.19
+line	crate prepare	2381.0	2359.8	2600.1	2381.6	41	41	73709	32.30
+paragraph	crate prepare	2523.5	2494.4	2700.5	2523.7	41	41	78165	32.28
+typing-line	crate prepare	61.1	60.9	70.7	61.3	41	41	1972	31.00
+typing-glyph	crate prepare	0.0	0.0	0.0	0.2	41	41	1	0.00

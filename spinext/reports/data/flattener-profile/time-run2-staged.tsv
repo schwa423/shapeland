@@ -1,0 +1,41 @@
+scene	what	median_us	min_us	max_us	cpu_median_us	p_runs	runs	output_segments	ns_per_segment
+glyph	staged total	387.0	379.4	443.5	387.2	41	41	11693	33.10
+glyph	stage grammar (validate_path)	6.4	6.2	9.5			41	11693	0.55
+glyph	stage transform + R17 check	32.3	31.8	39.7			41	11693	2.77
+glyph	stage curve counts (Wang, sqrt)	215.7	214.1	249.0			41	11693	18.44
+glyph	stage curve evaluation	22.9	22.5	27.5			41	11693	1.96
+glyph	stage rounding + R20 range check	15.7	15.2	24.0			41	11693	1.34
+glyph	stage dedupe + running R21 check	18.7	18.4	42.8			41	11693	1.60
+glyph	stage closing + output building	71.1	70.2	77.8			41	11693	6.08
+line	staged total	2265.9	2214.7	2449.3	2266.1	41	41	73709	30.74
+line	stage grammar (validate_path)	36.9	33.5	61.8			41	73709	0.50
+line	stage transform + R17 check	119.2	118.0	134.2			41	73709	1.62
+line	stage curve counts (Wang, sqrt)	1541.2	1525.3	1652.8			41	73709	20.91
+line	stage curve evaluation	137.8	136.8	184.5			41	73709	1.87
+line	stage rounding + R20 range check	100.4	97.1	153.7			41	73709	1.36
+line	stage dedupe + running R21 check	112.7	111.8	126.9			41	73709	1.53
+line	stage closing + output building	192.3	186.7	238.5			41	73709	2.61
+paragraph	staged total	2400.0	2339.2	2600.6	2400.4	41	41	78165	30.70
+paragraph	stage grammar (validate_path)	37.3	35.5	99.2			41	78165	0.48
+paragraph	stage transform + R17 check	124.3	123.1	243.2			41	78165	1.59
+paragraph	stage curve counts (Wang, sqrt)	1635.9	1626.2	1757.5			41	78165	20.93
+paragraph	stage curve evaluation	146.0	145.0	168.1			41	78165	1.87
+paragraph	stage rounding + R20 range check	151.6	103.2	167.9			41	78165	1.94
+paragraph	stage dedupe + running R21 check	119.4	118.5	133.8			41	78165	1.53
+paragraph	stage closing + output building	186.2	178.0	332.6			41	78165	2.38
+typing-line	staged total	57.5	56.7	62.2	57.8	41	41	1972	29.18
+typing-line	stage grammar (validate_path)	0.6	0.5	0.7			41	1972	0.30
+typing-line	stage transform + R17 check	2.7	2.7	3.9			41	1972	1.37
+typing-line	stage curve counts (Wang, sqrt)	40.8	40.7	46.0			41	1972	20.71
+typing-line	stage curve evaluation	3.4	3.3	3.7			41	1972	1.71
+typing-line	stage rounding + R20 range check	2.8	2.6	3.6			41	1972	1.39
+typing-line	stage dedupe + running R21 check	2.7	2.7	3.0			41	1972	1.37
+typing-line	stage closing + output building	4.0	3.9	4.7			41	1972	2.01
+typing-glyph	staged total	0.2	0.2	0.6	0.3	41	41	1	167.00
+typing-glyph	stage grammar (validate_path)	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage transform + R17 check	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage curve counts (Wang, sqrt)	0.0	0.0	0.0			41	1	41.00
+typing-glyph	stage curve evaluation	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage rounding + R20 range check	0.0	0.0	0.0			41	1	42.00
+typing-glyph	stage dedupe + running R21 check	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage closing + output building	0.0	0.0	0.0			41	1	0.00

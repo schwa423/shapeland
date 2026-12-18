@@ -1,0 +1,112 @@
+scene	what	median_us	min_us	max_us	cpu_median_us	p_runs	runs	output_segments	ns_per_segment
+glyph	crate prepare	450.2	446.2	529.0	450.4	41	41	11693	38.50
+glyph	copy	441.5	440.8	485.1	441.8	41	41	11693	37.76
+glyph	hw_sqrt	222.2	221.9	251.1	222.5	41	41	11693	19.01
+glyph	restructured	408.2	405.0	451.1	408.4	41	41	11693	34.91
+glyph	buffers	308.7	301.3	357.0	308.8	41	41	11693	26.40
+glyph	hw_sqrt+buffers	94.0	93.7	102.0	94.2	41	41	11693	8.04
+glyph	hw_sqrt+buffers+neon2	101.3	100.7	121.2	101.5	41	41	11693	8.66
+glyph	hw_sqrt+buffers+fwd_diff	97.9	97.0	129.8	98.0	41	41	11693	8.37
+glyph	hw_sqrt+buffers+f32	97.5	97.2	107.0	97.7	41	41	11693	8.34
+glyph	crate prepare (again)	448.0	445.2	533.6	448.1	41	41	11693	38.31
+glyph	staged total	388.3	379.9	432.6	388.5	41	41	11693	33.21
+glyph	stage grammar (validate_path)	6.3	6.0	9.0			41	11693	0.54
+glyph	stage transform + R17 check	32.2	31.8	75.2			41	11693	2.75
+glyph	stage curve counts (Wang, sqrt)	215.0	213.8	245.7			41	11693	18.39
+glyph	stage curve evaluation	22.8	22.5	26.0			41	11693	1.95
+glyph	stage rounding + R20 range check	16.4	15.2	23.2			41	11693	1.40
+glyph	stage dedupe + running R21 check	18.3	18.1	39.2			41	11693	1.57
+glyph	stage closing + output building	72.2	70.8	82.8			41	11693	6.18
+glyph	kind line: round + push per vertex	3.7	2.8	22.8	3.8	41	41	1491	2.46
+glyph	kind quad: count + eval + round + push per vertex	45.2	43.9	59.7	45.3	41	41	2664	16.97
+glyph	kind cubic: count + eval + round + push per vertex	221.3	219.1	263.2	221.5	41	41	7116	31.10
+glyph	queue_fill part: segments (copy)	18.1	17.8	19.4			41	11693	1.55
+glyph	queue_fill part: bounds (walk_box)	22.7	22.2	24.1			41	11693	1.94
+glyph	queue_fill part: items (walk_open_and_items)	78.6	76.3	117.8			41	11693	6.72
+glyph	to_frame (harness)	68.5	66.5	71.4	68.7	41	41	11693	5.86
+line	crate prepare	2475.0	2379.5	2699.3	2475.2	41	41	73709	33.58
+line	copy	2466.3	2348.3	2654.0	2469.2	41	41	73709	33.46
+line	hw_sqrt	899.2	853.8	1043.4	900.3	41	41	73709	12.20
+line	restructured	2264.6	2158.2	2396.5	2253.3	41	41	73709	30.72
+line	buffers	2094.9	2036.1	2258.5	2092.9	41	41	73709	28.42
+line	hw_sqrt+buffers	561.5	557.9	583.6	561.6	41	41	73709	7.62
+line	hw_sqrt+buffers+neon2	592.6	589.2	760.0	592.8	41	41	73709	8.04
+line	hw_sqrt+buffers+fwd_diff	582.0	576.5	736.1	582.2	41	41	73709	7.90
+line	hw_sqrt+buffers+f32	583.0	581.6	620.4	583.2	41	41	73709	7.91
+line	crate prepare (again)	2387.6	2361.0	2573.5	2387.8	41	41	73709	32.39
+line	staged total	2268.0	2219.5	2440.1	2268.4	41	41	73709	30.77
+line	stage grammar (validate_path)	37.7	35.8	67.5			41	73709	0.51
+line	stage transform + R17 check	120.1	118.8	131.1			41	73709	1.63
+line	stage curve counts (Wang, sqrt)	1537.1	1521.3	1659.5			41	73709	20.85
+line	stage curve evaluation	137.8	136.6	152.3			41	73709	1.87
+line	stage rounding + R20 range check	142.9	97.4	157.7			41	73709	1.94
+line	stage dedupe + running R21 check	110.8	110.0	130.6			41	73709	1.50
+line	stage closing + output building	195.2	188.5	222.0			41	73709	2.65
+line	kind line: round + push per vertex	27.9	27.5	29.3	28.0	41	41	8488	3.28
+line	kind quad: count + eval + round + push per vertex	247.9	244.1	295.4	248.0	41	41	11770	21.06
+line	kind cubic: count + eval + round + push per vertex	1674.5	1618.1	1801.1	1674.8	41	41	51044	32.81
+line	queue_fill part: segments (copy)	52.3	47.3	133.8			41	73709	0.71
+line	queue_fill part: bounds (walk_box)	141.6	141.1	161.0			41	73709	1.92
+line	queue_fill part: items (walk_open_and_items)	412.0	407.4	493.2			41	73709	5.59
+line	to_frame (harness)	2.7	2.7	2.8	2.8	41	41	73709	0.04
+paragraph	crate prepare	2615.9	2499.6	2746.7	2616.2	41	41	78165	33.47
+paragraph	copy	2607.5	2467.8	2826.4	2605.5	41	41	78165	33.36
+paragraph	hw_sqrt	887.4	879.3	940.8	887.6	41	41	78165	11.35
+paragraph	restructured	2281.5	2271.8	2323.4	2281.7	41	41	78165	29.19
+paragraph	buffers	2183.6	2167.9	2413.9	2183.8	41	41	78165	27.94
+paragraph	hw_sqrt+buffers	596.2	593.3	685.2	596.5	41	41	78165	7.63
+paragraph	hw_sqrt+buffers+neon2	630.8	626.8	700.5	631.0	41	41	78165	8.07
+paragraph	hw_sqrt+buffers+fwd_diff	618.7	615.8	718.2	618.9	41	41	78165	7.92
+paragraph	hw_sqrt+buffers+f32	623.2	619.8	663.8	623.5	41	41	78165	7.97
+paragraph	crate prepare (again)	2512.5	2495.2	2678.5	2512.8	41	41	78165	32.14
+paragraph	staged total	2387.2	2334.1	2585.8	2387.4	41	41	78165	30.54
+paragraph	stage grammar (validate_path)	37.1	35.2	59.9			41	78165	0.47
+paragraph	stage transform + R17 check	123.7	123.0	133.8			41	78165	1.58
+paragraph	stage curve counts (Wang, sqrt)	1637.8	1625.1	1777.3			41	78165	20.95
+paragraph	stage curve evaluation	145.8	144.8	165.8			41	78165	1.87
+paragraph	stage rounding + R20 range check	110.2	103.0	158.6			41	78165	1.41
+paragraph	stage dedupe + running R21 check	118.3	116.7	133.0			41	78165	1.51
+paragraph	stage closing + output building	185.4	182.2	219.2			41	78165	2.37
+paragraph	kind line: round + push per vertex	30.2	29.8	32.1	30.4	41	41	8995	3.35
+paragraph	kind quad: count + eval + round + push per vertex	257.4	257.1	307.3	257.5	41	41	12356	20.83
+paragraph	kind cubic: count + eval + round + push per vertex	1743.2	1727.6	1828.2	1743.4	41	41	54260	32.13
+paragraph	queue_fill part: segments (copy)	56.2	53.5	77.8			41	78165	0.72
+paragraph	queue_fill part: bounds (walk_box)	150.5	150.0	158.6			41	78165	1.92
+paragraph	queue_fill part: items (walk_open_and_items)	435.2	431.1	459.8			41	78165	5.57
+paragraph	to_frame (harness)	2.5	2.4	2.8	2.6	41	41	78165	0.03
+typing-line	crate prepare	61.0	60.8	66.0	61.2	41	41	1972	30.93
+typing-line	copy	62.4	60.5	65.5	62.6	41	41	1972	31.65
+typing-line	hw_sqrt	20.6	20.5	20.8	20.8	41	41	1972	10.44
+typing-line	restructured	57.0	55.1	58.8	57.1	41	41	1972	28.88
+typing-line	buffers	53.9	53.4	70.5	54.1	41	41	1972	27.34
+typing-line	hw_sqrt+buffers	14.1	13.7	14.9	14.3	41	41	1972	7.16
+typing-line	hw_sqrt+buffers+neon2	14.5	14.3	14.6	14.6	41	41	1972	7.33
+typing-line	hw_sqrt+buffers+fwd_diff	14.2	14.1	14.4	14.4	41	41	1972	7.23
+typing-line	hw_sqrt+buffers+f32	14.3	14.2	14.5	14.5	41	41	1972	7.27
+typing-line	crate prepare (again)	61.2	61.0	61.4	61.4	41	41	1972	31.02
+typing-line	staged total	57.5	56.5	71.7	57.7	41	41	1972	29.16
+typing-line	stage grammar (validate_path)	0.5	0.5	0.9			41	1972	0.27
+typing-line	stage transform + R17 check	2.7	2.7	4.0			41	1972	1.37
+typing-line	stage curve counts (Wang, sqrt)	40.9	40.8	50.7			41	1972	20.73
+typing-line	stage curve evaluation	3.4	3.3	4.5			41	1972	1.71
+typing-line	stage rounding + R20 range check	3.0	2.5	3.7			41	1972	1.50
+typing-line	stage dedupe + running R21 check	2.7	2.7	3.8			41	1972	1.37
+typing-line	stage closing + output building	3.8	3.8	6.0			41	1972	1.94
+typing-glyph	crate prepare	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	copy	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	hw_sqrt	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	restructured	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	buffers	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	hw_sqrt+buffers	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	hw_sqrt+buffers+neon2	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	hw_sqrt+buffers+fwd_diff	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	hw_sqrt+buffers+f32	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	crate prepare (again)	0.0	0.0	0.0	0.2	41	41	1	0.00
+typing-glyph	staged total	0.2	0.2	0.8	0.3	41	41	1	167.00
+typing-glyph	stage grammar (validate_path)	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage transform + R17 check	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage curve counts (Wang, sqrt)	0.0	0.0	0.0			41	1	42.00
+typing-glyph	stage curve evaluation	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage rounding + R20 range check	0.0	0.0	0.0			41	1	41.00
+typing-glyph	stage dedupe + running R21 check	0.0	0.0	0.0			41	1	0.00
+typing-glyph	stage closing + output building	0.0	0.0	0.0			41	1	0.00

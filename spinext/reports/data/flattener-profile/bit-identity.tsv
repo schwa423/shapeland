@@ -1,0 +1,101 @@
+scene	variant	identical	max_dist_subpx	vertices_differing	vertices_total	segments_crate	segments_variant
+glyph	copy	true	0	0	0	11693	11693
+glyph	hw_sqrt	true	0	0	0	11693	11693
+glyph	restructured	true	0	0	0	11693	11693
+glyph	buffers	true	0	0	0	11693	11693
+glyph	hw_sqrt+restructured	true	0	0	0	11693	11693
+glyph	hw_sqrt+buffers	true	0	0	0	11693	11693
+glyph	hw_sqrt+buffers+neon2	true	0	0	0	11693	11693
+glyph	hw_sqrt+buffers+fwd_diff	true	0	0	12135	11693	11693
+glyph	hw_sqrt+buffers+f32	true	0	0	12135	11693	11693
+glyph	staged	true	0	0	0	11693	11693
+line	copy	true	0	0	0	73709	73709
+line	hw_sqrt	true	0	0	0	73709	73709
+line	restructured	true	0	0	0	73709	73709
+line	buffers	true	0	0	0	73709	73709
+line	hw_sqrt+restructured	true	0	0	0	73709	73709
+line	hw_sqrt+buffers	true	0	0	0	73709	73709
+line	hw_sqrt+buffers+neon2	true	0	0	0	73709	73709
+line	hw_sqrt+buffers+fwd_diff	true	0	0	76880	73709	73709
+line	hw_sqrt+buffers+f32	false	1	1	76880	73709	73709
+line	staged	true	0	0	0	73709	73709
+paragraph	copy	true	0	0	0	78165	78165
+paragraph	hw_sqrt	true	0	0	0	78165	78165
+paragraph	restructured	true	0	0	0	78165	78165
+paragraph	buffers	true	0	0	0	78165	78165
+paragraph	hw_sqrt+restructured	true	0	0	0	78165	78165
+paragraph	hw_sqrt+buffers	true	0	0	0	78165	78165
+paragraph	hw_sqrt+buffers+neon2	true	0	0	0	78165	78165
+paragraph	hw_sqrt+buffers+fwd_diff	true	0	0	81538	78165	78165
+paragraph	hw_sqrt+buffers+f32	false	1	1	81538	78165	78165
+paragraph	staged	true	0	0	0	78165	78165
+typing-line	copy	true	0	0	0	1972	1972
+typing-line	hw_sqrt	true	0	0	0	1972	1972
+typing-line	restructured	true	0	0	0	1972	1972
+typing-line	buffers	true	0	0	0	1972	1972
+typing-line	hw_sqrt+restructured	true	0	0	0	1972	1972
+typing-line	hw_sqrt+buffers	true	0	0	0	1972	1972
+typing-line	hw_sqrt+buffers+neon2	true	0	0	0	1972	1972
+typing-line	hw_sqrt+buffers+fwd_diff	true	0	0	2059	1972	1972
+typing-line	hw_sqrt+buffers+f32	true	0	0	2059	1972	1972
+typing-line	staged	true	0	0	0	1972	1972
+typing-glyph	copy	true	0	0	0	0	0
+typing-glyph	hw_sqrt	true	0	0	0	0	0
+typing-glyph	restructured	true	0	0	0	0	0
+typing-glyph	buffers	true	0	0	0	0	0
+typing-glyph	hw_sqrt+restructured	true	0	0	0	0	0
+typing-glyph	hw_sqrt+buffers	true	0	0	0	0	0
+typing-glyph	hw_sqrt+buffers+neon2	true	0	0	0	0	0
+typing-glyph	hw_sqrt+buffers+fwd_diff	true	0	0	0	0	0
+typing-glyph	hw_sqrt+buffers+f32	true	0	0	0	0	0
+typing-glyph	staged	true	0	0	0	0	0
+line x4	copy	true	0	0	0	126765	126765
+line x4	hw_sqrt	true	0	0	0	126765	126765
+line x4	restructured	true	0	0	0	126765	126765
+line x4	buffers	true	0	0	0	126765	126765
+line x4	hw_sqrt+restructured	true	0	0	0	126765	126765
+line x4	hw_sqrt+buffers	true	0	0	0	126765	126765
+line x4	hw_sqrt+buffers+neon2	true	0	0	0	126765	126765
+line x4	hw_sqrt+buffers+fwd_diff	true	0	0	129936	126765	126765
+line x4	hw_sqrt+buffers+f32	false	1	103	129936	126765	126765
+line x4	staged	true	0	0	0	126765	126765
+glyph x4	copy	true	0	0	0	20227	20227
+glyph x4	hw_sqrt	true	0	0	0	20227	20227
+glyph x4	restructured	true	0	0	0	20227	20227
+glyph x4	buffers	true	0	0	0	20227	20227
+glyph x4	hw_sqrt+restructured	true	0	0	0	20227	20227
+glyph x4	hw_sqrt+buffers	true	0	0	0	20227	20227
+glyph x4	hw_sqrt+buffers+neon2	true	0	0	0	20227	20227
+glyph x4	hw_sqrt+buffers+fwd_diff	true	0	0	20669	20227	20227
+glyph x4	hw_sqrt+buffers+f32	false	1	9	20669	20227	20227
+glyph x4	staged	true	0	0	0	20227	20227
+line x16	copy	true	0	0	0	234517	234517
+line x16	hw_sqrt	true	0	0	0	234517	234517
+line x16	restructured	true	0	0	0	234517	234517
+line x16	buffers	true	0	0	0	234517	234517
+line x16	hw_sqrt+restructured	true	0	0	0	234517	234517
+line x16	hw_sqrt+buffers	true	0	0	0	234517	234517
+line x16	hw_sqrt+buffers+neon2	true	0	0	0	234517	234517
+line x16	hw_sqrt+buffers+fwd_diff	true	0	0	237688	234517	234517
+line x16	hw_sqrt+buffers+f32	false	1	1241	237688	234517	234517
+line x16	staged	true	0	0	0	234517	234517
+glyph x16	copy	true	0	0	0	37397	37397
+glyph x16	hw_sqrt	true	0	0	0	37397	37397
+glyph x16	restructured	true	0	0	0	37397	37397
+glyph x16	buffers	true	0	0	0	37397	37397
+glyph x16	hw_sqrt+restructured	true	0	0	0	37397	37397
+glyph x16	hw_sqrt+buffers	true	0	0	0	37397	37397
+glyph x16	hw_sqrt+buffers+neon2	true	0	0	0	37397	37397
+glyph x16	hw_sqrt+buffers+fwd_diff	true	0	0	37839	37397	37397
+glyph x16	hw_sqrt+buffers+f32	false	1	55	37839	37397	37397
+glyph x16	staged	true	0	0	0	37397	37397
+random-large	copy	true	0	0	0	5294296	5294296
+random-large	hw_sqrt	true	0	0	0	5294296	5294296
+random-large	restructured	true	0	0	0	5294296	5294296
+random-large	buffers	true	0	0	0	5294296	5294296
+random-large	hw_sqrt+restructured	true	0	0	0	5294296	5294296
+random-large	hw_sqrt+buffers	true	0	0	0	5294296	5294296
+random-large	hw_sqrt+buffers+neon2	true	0	0	0	5294296	5294296
+random-large	hw_sqrt+buffers+fwd_diff	true	0	0	5294296	5294296	5294296
+random-large	hw_sqrt+buffers+f32	false	1	276298	5294296	5294296	5294296
+random-large	staged	true	0	0	0	5294296	5294296

@@ -1,0 +1,28 @@
+load_average: 2.47 1.98 1.81
+thermal_state: nominal
+thermal_warnings: Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded
+low_power_mode: false
+power_mode: 2 (high)
+power_source: AC Power
+battery: 100%; charged; 0:00 remaining present: true
+frontmost_is_harness: false
+display_refresh_hz: 120
+gpu_client_count: 53
+gpu_utilization_pct: 5 15 8 5 7
+gpu_clock: unavailable: readable only through a private interface (IOReport) or root (powermetrics); proxy: the GPU calibration probe
+game_mode: Game mode is off.
+thread_qos: user-interactive
+thread_time_constraint: default (period 0 computation 120000 constraint 240000 preemptible true)
+thread_timeshare: true
+activity_assertions: none
+commit: 0437796eb06bccdd2ef5fd465736fb2584ef1b01
+commit_source: source tree at run time
+dirty: false
+build_profile: release
+mtl_variables: none
+model: MacBookPro18,2
+macos_version: 26.6.2 (25G83)
+core_map: 0:E 1:E 2:P 3:P 4:P 5:P 6:P 7:P 8:P 9:P
+uptime_s: 3822778
+perflevel_counts (hw.perflevel0.logicalcpu P, hw.perflevel1.logicalcpu E): 8 2
+core_map_counts: P 8 E 2; equal to perflevel counts: true

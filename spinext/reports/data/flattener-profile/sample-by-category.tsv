@@ -1,0 +1,26 @@
+sample_file	category	samples	share_of_measuring_thread_pct
+sample-line-crate.txt	square root (float::sqrt, its u128 isqrt and division)	2070	62.2
+sample-line-crate.txt	prepare body, inlined (grammar, transform, counts arithmetic, evaluation, rounding, Builder::vertex)	896	26.9
+sample-line-crate.txt	Builder::finish (closing, segment push)	247	7.4
+sample-line-crate.txt	allocator, memmove, Vec growth	110	3.3
+sample-line-crate.txt	other (mach_absolute_time, caller not separated)	7	0.2
+sample-line-crate.txt	total (measuring thread)	3330	100.0
+sample-glyph-crate.txt	square root (float::sqrt, its u128 isqrt and division)	1564	46.8
+sample-glyph-crate.txt	allocator, memmove, Vec growth	940	28.1
+sample-glyph-crate.txt	prepare body, inlined (grammar, transform, counts arithmetic, evaluation, rounding, Builder::vertex)	612	18.3
+sample-glyph-crate.txt	Builder::finish (closing, segment push)	176	5.3
+sample-glyph-crate.txt	other (mach_absolute_time, caller not separated)	50	1.5
+sample-glyph-crate.txt	total (measuring thread)	3342	100.0
+sample-line-staged.txt	square root (float::sqrt, its u128 isqrt and division)	2348	70.9
+sample-line-staged.txt	prepare body, inlined (grammar, transform, counts arithmetic, evaluation, rounding, Builder::vertex)	938	28.3
+sample-line-staged.txt	allocator, memmove, Vec growth	25	0.8
+sample-line-staged.txt	total (measuring thread)	3311	100.0
+sample-glyph-staged.txt	square root (float::sqrt, its u128 isqrt and division)	1714	51.2
+sample-glyph-staged.txt	prepare body, inlined (grammar, transform, counts arithmetic, evaluation, rounding, Builder::vertex)	1063	31.8
+sample-glyph-staged.txt	allocator, memmove, Vec growth	568	17.0
+sample-glyph-staged.txt	total (measuring thread)	3345	100.0
+sample-line-fast.txt	prepare body, inlined (grammar, transform, counts arithmetic, evaluation, rounding, Builder::vertex)	2795	83.5
+sample-line-fast.txt	Builder::finish (closing, segment push)	531	15.9
+sample-line-fast.txt	other (mach_absolute_time, caller not separated)	11	0.3
+sample-line-fast.txt	allocator, memmove, Vec growth	11	0.3
+sample-line-fast.txt	total (measuring thread)	3348	100.0
