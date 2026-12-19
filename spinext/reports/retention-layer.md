@@ -187,3 +187,26 @@ the numbers, not in a verdict (D-66).
   designed).
 - Process names: 102 and 76 names in the two runs' local files, 5
   exported files each, 0 occurrences; no samples file exported.
+
+## The deep-zoom slowdown of rl3 (D-75): gone two builds later, the layer unchanged
+
+D-75 kept rl3 with `prepare_wall` on Paris 2048² deep-zoom about 2%
+slower (12.73 to 13.02 ms), and owed a diagnosis: a cost in the
+layer's handling of clipped fills, or code placement. The later
+runs answer it without timing the clipper alone:
+
+| run | A | B | `prepare_wall` without markers, µs | B over A |
+|---|---|---|---|---|
+| `tl5-bench` | `be753d1` (rl3) | `f2b51cc` (tl5) | 13,243 → 12,765 | 0.964 [0.948, 0.994], established |
+| `rl5-bench` | `cb1fbf0` (p3-4) | `c9f113f` (rl5) | 12,875 → 12,760 | 0.991 [0.978, 1.000], not established |
+
+Between `be753d1` and `f2b51cc` nothing changed in the demo
+(`spinext-timing/src/demo`) or in the retention layer's sources
+(`spinext-retain`: one test file); `spinext-core` gained `flat.rs`
+and error variants, and two functions of `prepare.rs` became
+`pub(crate)`. The time is back at the figure from before rl3 with
+the layer's handling of clipped fills as rl3 left it, so that
+handling is not what cost the 2% [I]. What moved it both times is
+not measured; code placement or inlining in `prepare` fits, since
+the build's only changes near that path were of that kind. The
+clipper was not timed alone.
