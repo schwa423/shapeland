@@ -92,7 +92,7 @@ use crate::demo::scenes;
 use crate::demo::view::{self, Guard, View};
 
 /// The labels of views A and B in item names.
-const VIEW_LABELS: [&str; 2] = ["A", "B"];
+pub(super) const VIEW_LABELS: [&str; 2] = ["A", "B"];
 
 /// The unit whose `place:` block checks the pixels (`cpu` takes about
 /// 10 s a Paris frame, so Paris is not checked).
@@ -121,14 +121,21 @@ enum Entry {
 /// The fills a zoom frame prepares under one view, in the builder's
 /// order.
 #[derive(Clone, Debug)]
-struct ViewFills {
+pub(super) struct ViewFills {
     /// L as a 2×2 array, as `clip::clip_fill` takes it.
     l: [[f64; 2]; 2],
     /// L as a transform, `place`'s M.
     m: Transform,
     entries: Vec<Entry>,
     /// How many entries are clipped.
-    clipped: usize,
+    pub(super) clipped: usize,
+}
+
+impl ViewFills {
+    /// How many fills the view prepares.
+    pub(super) fn fill_count(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// A fill placed under a view before it becomes an [`Entry`]: its id,
@@ -344,18 +351,41 @@ fn stage_batch(
     }
 }
 
+/// The frame the guarded builder builds for `scene` under `view` with an
+/// empty cache on a renderer that holds nothing: its rasters are named
+/// 1 to n in the order of the one batch `rasterize_all` is given, and n.
+pub(super) fn stage_frame(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+) -> Result<(spinext_core::Frame, usize), String> {
+    let mut tap = Tap::recording();
+    let built = build_frame_guarded(
+        scene,
+        view,
+        size,
+        scene.background,
+        &mut tap,
+        &mut RasterCache::new(),
+    )?;
+    match <[_; 1]>::try_from(tap.batches) {
+        Ok([b]) => Ok((built.frame, b.len())),
+        Err(v) => Err(format!("the builder made {} batches, not one", v.len())),
+    }
+}
+
 /// A unit's scene and its fills: the zoom views A and B, each view's
 /// fills, the distinct anchored fills flattened (those of entries not
 /// clipped, in first use from view A then view B), and the level.
-struct BenchFills {
-    scene: DemoScene,
-    views: [View; 2],
-    size: SurfaceSize,
-    per_view: [ViewFills; 2],
-    paths: Vec<Arc<Fill>>,
-    level: f64,
+pub(super) struct BenchFills {
+    pub(super) scene: DemoScene,
+    pub(super) views: [View; 2],
+    pub(super) size: SurfaceSize,
+    pub(super) per_view: [ViewFills; 2],
+    pub(super) paths: Vec<Arc<Fill>>,
+    pub(super) level: f64,
     /// Where the scene file was found (`environment` or `compiled`).
-    source: &'static str,
+    pub(super) source: &'static str,
 }
 
 /// Each view's fills, the paths to flatten and the level.
@@ -419,7 +449,7 @@ fn fills_of(scene: &DemoScene, views: &[View; 2], size: SurfaceSize) -> Result<V
 
 /// Loads `unit`'s scene and fills, and checks each view's first
 /// preparation against the builder's own batch.
-fn load(unit: &str) -> Result<BenchFills, String> {
+pub(super) fn load(unit: &str) -> Result<BenchFills, String> {
     let (name, dims) = unit_parts(unit).ok_or_else(|| format!("no bench unit {unit:?}"))?;
     let bench = scenes::find(name).ok_or_else(|| format!("no bench scene {name:?}"))?;
     let var = std::env::var_os(BENCH_SCENES_VAR);
@@ -433,7 +463,7 @@ fn load(unit: &str) -> Result<BenchFills, String> {
 /// [`BenchFills`] of `scene` (home view `home`) on a surface of `dims`
 /// for `kind`'s two views, each view's first preparation checked against
 /// the builder's own batch.
-fn with_views(
+pub(super) fn with_views(
     scene: DemoScene,
     home: View,
     dims: (u32, u32),
@@ -472,7 +502,10 @@ fn with_views(
 
 /// One `prepare-alt` frame of a view: every entry prepared as the
 /// builder prepares it.
-fn prepare_view(vf: &ViewFills, preparer: &mut Preparer) -> Result<Vec<PreparedFill>, String> {
+pub(super) fn prepare_view(
+    vf: &ViewFills,
+    preparer: &mut Preparer,
+) -> Result<Vec<PreparedFill>, String> {
     vf.entries
         .iter()
         .map(|e| match e {
@@ -494,7 +527,7 @@ fn prepare_view(vf: &ViewFills, preparer: &mut Preparer) -> Result<Vec<PreparedF
 /// view's M and its f, then written by `transform_flat`; a refusal or
 /// error, or a failed flattening, prepares the entry by `preparer` and
 /// is counted; a clipped entry is prepared by the clipper.
-fn place_view(
+pub(super) fn place_view(
     vf: &ViewFills,
     flats: &[Result<FlatPath, Error>],
     preparer: &mut Preparer,
@@ -538,7 +571,7 @@ fn place_view(
 }
 
 /// Every path of `paths` flattened at `level`, in order.
-fn flatten_paths(paths: &[Arc<Fill>], level: f64) -> Vec<Result<FlatPath, Error>> {
+pub(super) fn flatten_paths(paths: &[Arc<Fill>], level: f64) -> Vec<Result<FlatPath, Error>> {
     paths
         .iter()
         .map(|f| flatten(&f.path, f.rule, level))
@@ -650,7 +683,7 @@ fn frames_of(unit: &str) -> usize {
 
 /// The items every block of a unit carries: a note, the fills and
 /// clipped fills per view, the level, the timed frames.
-fn common_items(b: &BenchFills, frames: usize) -> Items {
+pub(super) fn common_items(b: &BenchFills, frames: usize) -> Items {
     let mut items = vec![(
         "note".to_string(),
         format!(

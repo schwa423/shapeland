@@ -185,6 +185,56 @@ pub fn bench_block(scene: &str, size: (u32, u32), kind: BenchKind, sampled: bool
     )
 }
 
+/// The `bench-tiles` units (OQ-41, D-83 item 2): the `bench` units'
+/// scenes and sizes, each of [`tile_kinds_of`]'s kinds at every tile
+/// size of [`TILE_SIZES`]. The block group `bench-tiles`; not in the
+/// default set.
+pub const BENCH_TILES_UNITS: [Unit; 4] = [
+    Unit::BenchTiles("tiger-1280x800"),
+    Unit::BenchTiles("tiger-2048x2048"),
+    Unit::BenchTiles("paris-1280x800"),
+    Unit::BenchTiles("paris-2048x2048"),
+];
+
+/// The tile sizes a `bench-tiles` unit runs, in pixels, in order: T16,
+/// T8, T4.
+pub const TILE_SIZES: [u32; 3] = [16, 8, 4];
+
+/// The kinds a scene's `bench-tiles` unit times: move and zoom, and for
+/// Paris also deep zoom.
+///
+/// ```
+/// use spinext_timing::workloads::bench::{tile_kinds_of, BenchKind};
+/// assert_eq!(tile_kinds_of("tiger"), [BenchKind::Move, BenchKind::Zoom]);
+/// assert_eq!(tile_kinds_of("paris").len(), 3);
+/// ```
+pub fn tile_kinds_of(scene: &str) -> &'static [BenchKind] {
+    if scene == "paris" {
+        &[BenchKind::Move, BenchKind::Zoom, BenchKind::DeepZoom]
+    } else {
+        &[BenchKind::Move, BenchKind::Zoom]
+    }
+}
+
+/// A `bench-tiles` block's name, its tile size `tile` in pixels:
+/// `bench-tiles/{scene}-{W}x{H}/{kind}/T{tile}; metal in place; b2b warm;
+/// no markers`, the tile size a segment of the name as the stage set's
+/// `render/.../T16` blocks carry it.
+///
+/// ```
+/// use spinext_timing::workloads::bench::{bench_tiles_block, BenchKind};
+/// assert_eq!(bench_tiles_block("paris", (2048, 2048), BenchKind::Zoom, 8),
+///     "bench-tiles/paris-2048x2048/zoom/T8; metal in place; b2b warm; no markers");
+/// ```
+pub fn bench_tiles_block(scene: &str, size: (u32, u32), kind: BenchKind, tile: u32) -> String {
+    format!(
+        "bench-tiles/{scene}-{}x{}/{}/T{tile}; metal in place; b2b warm; no markers",
+        size.0,
+        size.1,
+        kind.name(),
+    )
+}
+
 /// Where `scene`'s file is, given [`BENCH_SCENES_VAR`]'s value `var`:
 /// under that directory when set and not empty (`environment`), else the
 /// demo's lookup, the workspace's root joined with the scene's path
@@ -348,5 +398,47 @@ mod tests {
             assert!(crate::demo::scenes::find(scene).is_some());
             assert!(sz == (1280, 800) || sz == (2048, 2048));
         }
+    }
+}
+
+#[cfg(test)]
+mod tile_tests {
+    use super::*;
+
+    /// `--blocks bench-tiles` gives the four units, each also by name,
+    /// none in the default set; their scenes and sizes are the `bench`
+    /// units'; the block names of a unit's kinds and tile sizes are
+    /// distinct and carry `/T{n}`, and none is a `bench` block's name.
+    /// Mutation run: `parse_run_args` without the `bench-tiles` arm: the
+    /// argument was rejected and the test failed; restored.
+    #[test]
+    fn bench_tiles_group_selects_the_units() {
+        use crate::run::parse_run_args;
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = parse_run_args(&args(&["--out", "d", "--blocks", "bench-tiles"])).unwrap();
+        assert_eq!(a.units, BENCH_TILES_UNITS.to_vec());
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        assert!(!d.units.iter().any(|u| matches!(u, Unit::BenchTiles(_))));
+        let mut names = std::collections::HashSet::new();
+        for (u, b) in BENCH_TILES_UNITS.into_iter().zip(BENCH_UNITS) {
+            let one = parse_run_args(&args(&["--out", "d", "--blocks", &u.name()])).unwrap();
+            assert_eq!(one.units, vec![u]);
+            let (Unit::BenchTiles(t), Unit::Bench(n)) = (u, b) else {
+                panic!()
+            };
+            assert_eq!(t, n);
+            let (scene, size) = unit_parts(t).unwrap();
+            for &kind in tile_kinds_of(scene) {
+                assert!(kinds_of(scene).contains(&kind));
+                for px in TILE_SIZES {
+                    let name = bench_tiles_block(scene, size, kind, px);
+                    assert!(name.contains(&format!("/{}/T{px};", kind.name())));
+                    assert_ne!(name, bench_block(scene, size, kind, false));
+                    assert!(names.insert(name));
+                }
+            }
+        }
+        // Tiger two kinds, Paris three, each at two sizes and three tiles.
+        assert_eq!(names.len(), (2 * 2 + 3 * 2) * 3);
     }
 }

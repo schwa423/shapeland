@@ -40,7 +40,15 @@
 //!   Glyph, Line and Paragraph), `flat-bench` (the second preparation on
 //!   the fills of the demo's zoom frames, D-81, CPU only: `flatten`,
 //!   `place`, then `prepare-alt`, each of Tiger and Paris-30k at
-//!   1280 × 800 and 2048 × 2048, `{scene}-{W}x{H}`) or unit names
+//!   1280 × 800 and 2048 × 2048, `{scene}-{W}x{H}`), `bench-tiles`
+//!   (the `bench` blocks without markers of move, zoom and on Paris deep
+//!   zoom at tile sizes 16, 8 and 4, OQ-41: `bench-tiles:tiger-1280x800`,
+//!   ..., `bench-tiles:paris-2048x2048`), `flat-frame-metal` (whole
+//!   frames on `metal` in place with the fills prepared by `place` and
+//!   `transform_flat` or by `prepare`, D-83 item 2:
+//!   `frame-flat-metal:{scene}`, then `frame-prepare-metal:{scene}`, each
+//!   of `glyph`, `line`, `paragraph`, `tiger-1280x800`, `paris-1280x800`)
+//!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
@@ -58,7 +66,8 @@
 //!   `frame-prepare:paragraph`, `flatten:tiger-1280x800`, ...,
 //!   `prepare-alt:paris-2048x2048`); default
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
-//!   `xform`, `flat`, `flat-frame` and `flat-bench` only when named). The units
+//!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles` and
+//!   `flat-frame-metal` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -104,9 +113,9 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS,
-    FLAT_BENCH_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS,
-    Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
-    bench::{BENCH_UNITS, BenchKind},
+    FLAT_BENCH_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX,
+    PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+    bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
 /// The most samples or frames a block may be given: every block's
@@ -140,6 +149,8 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLAT_UNITS)
         .chain(&FLAT_FRAME_UNITS)
         .chain(&FLAT_BENCH_UNITS)
+        .chain(&BENCH_TILES_UNITS)
+        .chain(&FLAT_FRAME_METAL_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -218,6 +229,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flat" => units.extend(FLAT_UNITS),
                         "flat-frame" => units.extend(FLAT_FRAME_UNITS),
                         "flat-bench" => units.extend(FLAT_BENCH_UNITS),
+                        "bench-tiles" => units.extend(BENCH_TILES_UNITS),
+                        "flat-frame-metal" => units.extend(FLAT_FRAME_METAL_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

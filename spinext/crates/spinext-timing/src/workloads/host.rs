@@ -20,7 +20,8 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{
     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, churn, damage,
-    flat, flat_bench, flat_frame, is_flat_bench, paced, prepare, stages, ticks_to_seconds, xform,
+    flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
+    ticks_to_seconds, xform,
 };
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
@@ -764,6 +765,11 @@ pub(crate) fn run_units_in(
             Unit::PrepareAlt(scene) => flat::prepare_alt_part(&mut host, scene)?,
             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
+            Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
+            Unit::FrameFlatMetal(scene) => flat_metal::frame_metal_part(&mut host, scene, true)?,
+            Unit::FramePrepareMetal(scene) => {
+                flat_metal::frame_metal_part(&mut host, scene, false)?
+            }
         }
     }
     let _ = profile::set_standard_policy();

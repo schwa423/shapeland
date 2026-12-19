@@ -37,12 +37,15 @@
 use std::time::Instant;
 
 use objc2::Message;
-use spinext_core::{SurfaceSize, Target};
+use objc2::rc::Retained;
+use spinext_core::{Rect, SurfaceSize, Target, TileSize};
+use spinext_metal::metal::Device;
 use spinext_metal::renderer::MetalRenderer;
-use spinext_metal::renderer::testing::Hooks;
+use spinext_metal::renderer::testing::{Hooks, KeyLog};
 
 use super::bench::{
-    BENCH_SCENES_VAR, BenchKind, bench_block, kinds_of, read_bench, scripted_views, unit_parts,
+    BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
+    scripted_views, tile_kinds_of, unit_parts,
 };
 use super::host::{FrameFn, FrameOut, Host, Pace};
 use super::stages::{plain_measures, render_measures};
@@ -78,15 +81,15 @@ fn metal_of(stage: &mut Stage) -> &mut MetalRenderer {
 
 /// One frame of `view` on `stage` (metal): built, rendered in place and
 /// waited for, its stale rasters released. Returns what the build did,
-/// the pixels when `read`, and the frame's candidates.
+/// the pixels when `read`, and what the render did with keys.
 fn draw(
     stage: &mut Stage,
     scene: &DemoScene,
     view: &View,
     size: SurfaceSize,
-    tile: spinext_core::TileSize,
+    tile: TileSize,
     read: bool,
-) -> Result<(Built, Option<Vec<u8>>, u64), String> {
+) -> Result<(Built, Option<Vec<u8>>, KeyLog), String> {
     let built = stage.build(scene, view, size, scene.background)?;
     let r = metal_of(stage);
     let token = r
@@ -95,15 +98,28 @@ fn draw(
     token.wait();
     let pixels = read.then(|| token.pixels());
     drop(token);
-    let candidates = r.key_log().candidates;
+    let keys = r.key_log();
     stage.release(&built.stale)?;
-    Ok((built, pixels, candidates))
+    Ok((built, pixels, keys))
 }
 
-/// The `bench` unit `unit` (`{scene}-{W}x{H}`): its blocks, as the module
-/// says; with [`super::Params::bench_only`], only that kind's block
-/// without markers.
-pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+/// A `bench` unit's scene as its blocks use it: the scene loaded on its
+/// surface, its home view, where the file was found, and the reference
+/// renderer with the `pixels` item's text.
+struct BenchUnit {
+    name: &'static str,
+    dims: (u32, u32),
+    size: SurfaceSize,
+    demo: DemoScene,
+    home: View,
+    source: &'static str,
+    reference: RendererKind,
+    reference_note: &'static str,
+}
+
+/// Reads and loads the scene of the `bench` unit `unit`
+/// (`{scene}-{W}x{H}`), as the module says.
+fn load_unit(unit: &str) -> Result<BenchUnit, String> {
     let (name, dims) = unit_parts(unit).ok_or_else(|| format!("no bench unit {unit:?}"))?;
     let scene = scenes::find(name).ok_or_else(|| format!("no bench scene {name:?}"))?;
     let var = std::env::var_os(BENCH_SCENES_VAR);
@@ -111,9 +127,6 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
     let text = String::from_utf8(bytes).map_err(|e| format!("scene {name}: {e}"))?;
     let (demo, home) = bench_scene(scene, &text, dims)?;
     drop(text);
-    let size = SurfaceSize::new(dims.0, dims.1);
-    let tile = h.tile();
-    let samples = h.params.b2b_samples;
     let (reference, reference_note) = if name == "paris" {
         (
             RendererKind::Simd,
@@ -123,59 +136,188 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
     } else {
         (RendererKind::Cpu, "equal to cpu, views A, B, A")
     };
-    let mut refstage = Stage::new(reference)?;
-    for &kind in kinds_of(name) {
+    Ok(BenchUnit {
+        name: scene.name,
+        dims,
+        size: SurfaceSize::new(dims.0, dims.1),
+        demo,
+        home,
+        source,
+        reference,
+        reference_note,
+    })
+}
+
+/// The pixels of each of `views` drawn on `refstage` at `tile`.
+fn reference_frames(
+    refstage: &mut Stage,
+    u: &BenchUnit,
+    views: &[View; 2],
+    tile: TileSize,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut want = Vec::new();
+    for v in views {
+        let mut target = Target::new(u.size);
+        refstage.draw_into(&u.demo, v, u.demo.background, tile, &mut target)?;
+        want.push(target.into_bytes());
+    }
+    Ok(want)
+}
+
+/// The `bench` unit `unit` (`{scene}-{W}x{H}`): its blocks, as the module
+/// says; with [`super::Params::bench_only`], only that kind's block
+/// without markers.
+pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+    let u = load_unit(unit)?;
+    let tile = h.tile();
+    let samples = h.params.b2b_samples;
+    let mut refstage = Stage::new(u.reference)?;
+    for &kind in kinds_of(u.name) {
         if h.params.bench_only.is_some_and(|k| k != kind) {
             continue;
         }
-        let views = scripted_views(kind, home, dims)
+        let views = scripted_views(kind, u.home, u.dims)
             .ok_or_else(|| format!("bench {unit} {}: no second view", kind.name()))?;
-        let mut want: Vec<Vec<u8>> = Vec::new();
-        for v in &views {
-            let mut target = Target::new(size);
-            refstage
-                .draw_into(&demo, v, demo.background, tile, &mut target)
-                .map_err(|e| format!("bench {unit} {} reference: {e}", kind.name()))?;
-            want.push(target.into_bytes());
-        }
+        let want = reference_frames(&mut refstage, &u, &views, tile)
+            .map_err(|e| format!("bench {unit} {} reference: {e}", kind.name()))?;
         let variants: &[bool] = if h.params.bench_only.is_some() {
             &[false]
         } else {
             &[true, false]
         };
         for &sampled in variants {
-            let block = bench_block(name, dims, kind, sampled);
-            bench_block_run(
-                h,
+            let block = bench_block(u.name, u.dims, kind, sampled);
+            let checked = bench_check(
                 &block,
-                (&demo, size, tile, samples),
+                (&u.demo, u.size, tile),
                 (kind, &views, &want),
                 sampled,
-                (source, reference_note),
+                (u.source, u.reference_note),
+                false,
+            )?;
+            bench_time(
+                h,
+                &block,
+                checked,
+                (&u.demo, u.size, tile, samples),
+                &views,
+                sampled,
             )?;
         }
     }
     Ok(())
 }
 
-/// One `bench` block: its renderer, the pixel check on views A, B, A,
-/// the items, then the timed frames.
-fn bench_block_run(
-    h: &mut Host<'_>,
+/// The `bench-tiles` unit `unit` (`{scene}-{W}x{H}`): for each kind of
+/// [`tile_kinds_of`] and each tile size of [`TILE_SIZES`], the kind's
+/// block without markers as [`bench_part`] runs it, on a renderer at that
+/// tile size ([`bench_tiles_block`]). The reference is drawn once per
+/// kind at T16: by R46 the pixels do not depend on the tile size. A tile
+/// size whose pixel check fails (an error, a capacity) is skipped: the
+/// kind's T16 block gains the item `skipped_T{n}` with the error's text,
+/// and the unit goes on.
+pub(super) fn bench_tiles_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+    let u = load_unit(unit)?;
+    let samples = h.params.b2b_samples;
+    let mut refstage = Stage::new(u.reference)?;
+    let note = format!(
+        "{}; the reference drawn once at T16 (R46)",
+        u.reference_note
+    );
+    for &kind in tile_kinds_of(u.name) {
+        let views = scripted_views(kind, u.home, u.dims)
+            .ok_or_else(|| format!("bench-tiles {unit} {}: no second view", kind.name()))?;
+        let want = reference_frames(&mut refstage, &u, &views, TileSize::T16)
+            .map_err(|e| format!("bench-tiles {unit} {} reference: {e}", kind.name()))?;
+        let mut skipped: Vec<(String, String)> = Vec::new();
+        for px in TILE_SIZES {
+            let tile = tile_size(px)?;
+            let block = bench_tiles_block(u.name, u.dims, kind, px);
+            let checked = bench_check(
+                &block,
+                (&u.demo, u.size, tile),
+                (kind, &views, &want),
+                false,
+                (u.source, &note),
+                true,
+            );
+            let Some(checked) = or_skipped(px, checked, &mut skipped)? else {
+                continue;
+            };
+            bench_time(
+                h,
+                &block,
+                checked,
+                (&u.demo, u.size, tile, samples),
+                &views,
+                false,
+            )?;
+        }
+        if !skipped.is_empty() {
+            let first = bench_tiles_block(u.name, u.dims, kind, TileSize::T16.pixels());
+            let b = h
+                .blocks
+                .iter_mut()
+                .rev()
+                .find(|b| b.name == first)
+                .ok_or_else(|| format!("{first}: no block"))?;
+            b.items.extend(skipped);
+        }
+    }
+    Ok(())
+}
+
+/// A `bench-tiles` block's pixel check `checked` at tile size `px`: its
+/// value; or, failed at T8 or T4, `None` and the item `skipped_T{px}`
+/// with the error's text pushed onto `skipped`; failed at T16, the error.
+fn or_skipped<T>(
+    px: u32,
+    checked: Result<T, String>,
+    skipped: &mut Vec<(String, String)>,
+) -> Result<Option<T>, String> {
+    match checked {
+        Ok(c) => Ok(Some(c)),
+        Err(e) if px != 16 => {
+            skipped.push((format!("skipped_T{px}"), e));
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The tile size of `px` pixels: 4, 8 or 16.
+fn tile_size(px: u32) -> Result<TileSize, String> {
+    match px {
+        4 => Ok(TileSize::T4),
+        8 => Ok(TileSize::T8),
+        16 => Ok(TileSize::T16),
+        _ => Err(format!("no tile size {px}")),
+    }
+}
+
+/// A checked `bench` block: its stage after the pixel check, the device,
+/// and its items so far.
+type Checked = (Stage, Retained<Device>, Vec<(String, String)>);
+
+/// A `bench` block's renderer and its pixel check on views A, B, A, and
+/// its items; with `tiles`, also the tile size and the key counters
+/// ([`tile_items`]).
+fn bench_check(
     block: &str,
-    (demo, size, tile, samples): (&DemoScene, SurfaceSize, spinext_core::TileSize, usize),
+    (demo, size, tile): (&DemoScene, SurfaceSize, TileSize),
     (kind, views, want): (BenchKind, &[View; 2], &[Vec<u8>]),
     sampled: bool,
     (source, reference_note): (&str, &str),
-) -> Result<(), String> {
+    tiles: bool,
+) -> Result<Checked, String> {
     let mut stage = Stage::new(RendererKind::Metal).map_err(|e| format!("{block}: {e}"))?;
     metal_of(&mut stage)
         .set_probe(sampled)
         .map_err(|e| format!("{block}: {e}"))?;
     let device = metal_of(&mut stage).device().retain();
-    let mut steady: Vec<(Built, u64)> = Vec::new();
+    let mut steady: Vec<(Built, KeyLog)> = Vec::new();
     for i in 0..3 {
-        let (built, pixels, candidates) = draw(&mut stage, demo, &views[i % 2], size, tile, true)
+        let (built, pixels, keys) = draw(&mut stage, demo, &views[i % 2], size, tile, true)
             .map_err(|e| format!("{block}: {e}"))?;
         let got = pixels.expect("read");
         if got != want[i % 2] {
@@ -190,14 +332,14 @@ fn bench_block_run(
             ));
         }
         if i > 0 {
-            steady.push((built, candidates));
+            steady.push((built, keys));
         }
     }
     metal_of(&mut stage).take_render_times();
-    let pair = |f: &dyn Fn(&Built, u64) -> String| -> String {
+    let pair = |f: &dyn Fn(&Built, &KeyLog) -> String| -> String {
         steady
             .iter()
-            .map(|(b, c)| f(b, *c))
+            .map(|(b, k)| f(b, k))
             .collect::<Vec<_>>()
             .join(",")
     };
@@ -225,7 +367,7 @@ fn bench_block_run(
             "segments_prepared".into(),
             pair(&|b, _| b.segments.to_string()),
         ),
-        ("candidates".into(), pair(&|_, c| c.to_string())),
+        ("candidates".into(), pair(&|_, k| k.candidates.to_string())),
     ];
     if steady.iter().any(|(b, _)| b.shortened > 0) {
         items.push((
@@ -233,7 +375,111 @@ fn bench_block_run(
             pair(&|b, _| b.shortened.to_string()),
         ));
     }
-    drop(steady);
+    if tiles {
+        let keys: Vec<(&KeyLog, Option<u32>)> = steady
+            .iter()
+            .map(|(b, k)| (k, reported_tile(k, &b.frame.damage, size)))
+            .collect();
+        items.extend(tile_items(&keys));
+    }
+    Ok((stage, device, items))
+}
+
+/// The tile size, in pixels, that the renderer's key log `keys` shows a
+/// render of `damage` on a surface of `size` used: the one of 16, 8 and
+/// 4 for which the tiles covering the damage's bounding box (clamped to
+/// the surface) are the box of the passes' bands; `None` when there is
+/// no pass, no damage, or not exactly one such size.
+fn reported_tile(keys: &KeyLog, damage: &[Rect], size: SurfaceSize) -> Option<u32> {
+    let (w, h) = (size.width as i32, size.height as i32);
+    let mut d = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    for r in damage {
+        let c = [r.x0.max(0), r.y0.max(0), r.x1.min(w), r.y1.min(h)];
+        if c[0] < c[2] && c[1] < c[3] {
+            d = [
+                d[0].min(c[0]),
+                d[1].min(c[1]),
+                d[2].max(c[2]),
+                d[3].max(c[3]),
+            ];
+        }
+    }
+    let mut b = [u32::MAX, u32::MAX, 0, 0];
+    for p in &keys.passes {
+        b = [
+            b[0].min(p.band.tx0),
+            b[1].min(p.band.ty0),
+            b[2].max(p.band.tx1),
+            b[3].max(p.band.ty1),
+        ];
+    }
+    if d[0] > d[2] || keys.passes.is_empty() {
+        return None;
+    }
+    let d = d.map(|v| v as u32);
+    let fits = |t: u32| [d[0] / t, d[1] / t, d[2].div_ceil(t), d[3].div_ceil(t)] == b;
+    let mut found = [16, 8, 4].into_iter().filter(|&t| fits(t));
+    match (found.next(), found.next()) {
+        (Some(t), None) => Some(t),
+        _ => None,
+    }
+}
+
+/// The items a `bench-tiles` block adds to a `bench` block's, for each
+/// steady frame, as `candidates` gives them: `tile`, the tile size the
+/// renderer's key log shows the frame used ([`reported_tile`];
+/// `unknown` when it shows none), `key_passes` (the render's passes, one or one per band),
+/// `sort_passes` (the radix passes summed over its passes),
+/// `key_capacity` (the passes' key capacities summed) and
+/// `tiles_repeated` (whether a tile was rendered by more than one pass).
+fn tile_items(keys: &[(&KeyLog, Option<u32>)]) -> Vec<(String, String)> {
+    let each = |f: &dyn Fn(&KeyLog) -> String| -> String {
+        keys.iter().map(|(k, _)| f(k)).collect::<Vec<_>>().join(",")
+    };
+    let tiles = keys
+        .iter()
+        .map(|(_, t)| t.map_or("unknown".to_string(), |t| t.to_string()))
+        .collect::<Vec<_>>()
+        .join(",");
+    vec![
+        ("tile".into(), tiles),
+        ("key_passes".into(), each(&|k| k.passes.len().to_string())),
+        (
+            "sort_passes".into(),
+            each(&|k| {
+                k.passes
+                    .iter()
+                    .map(|p| u64::from(p.sort_passes))
+                    .sum::<u64>()
+                    .to_string()
+            }),
+        ),
+        (
+            "key_capacity".into(),
+            each(&|k| {
+                k.passes
+                    .iter()
+                    .map(|p| u64::from(p.capacity))
+                    .sum::<u64>()
+                    .to_string()
+            }),
+        ),
+        (
+            "tiles_repeated".into(),
+            each(&|k| if k.repeated { "yes" } else { "no" }.to_string()),
+        ),
+    ]
+}
+
+/// The timed frames of a checked `bench` block.
+fn bench_time(
+    h: &mut Host<'_>,
+    block: &str,
+    (mut stage, device, items): Checked,
+    (demo, size, tile, samples): (&DemoScene, SurfaceSize, TileSize, usize),
+    views: &[View; 2],
+    sampled: bool,
+) -> Result<(), String> {
     // The timed frames continue the alternation: view B next.
     let mut next = 1usize;
     h.block(
@@ -356,6 +602,284 @@ mod tests {
                     assert!(built.clipped > 0, "{kind:?} frame {i}");
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tile_tests {
+    //! The `bench-tiles` parts (OQ-41). Mutations, run and restored
+    //! (D-19): listed on each test.
+
+    use spinext_metal::model::band::Band;
+    use spinext_metal::renderer::testing::KeyPass;
+
+    use super::*;
+    use crate::demo::scenes::{BenchScene, Home, TIGER};
+
+    /// A scene written for the test: fills, a stroke, an opacity group, a
+    /// large rectangle.
+    const SCENE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">
+  <rect x="5" y="5" width="40" height="30" fill="#c03020"/>
+  <path d="M 50 10 C 90 0 95 40 60 45 Z" fill="#2050c0" stroke="#000" stroke-width="2"/>
+  <g opacity="0.6"><circle cx="30" cy="55" r="18" fill="#20a040"/></g>
+  <rect x="-400" y="-400" width="900" height="900" fill="#e0e0e0" opacity="0.2"/>
+</svg>"##;
+
+    fn item<'a>(items: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        items.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+
+    /// A failed check at T8 or T4 is skipped with `skipped_T{n}` and the
+    /// error's text; at T16 it is the unit's error; a passed check is
+    /// kept and adds no item.
+    /// Mutation run: `or_skipped`'s guard made `px != 4`: the T8 failure
+    /// became an error and the test failed; restored.
+    #[test]
+    fn a_failed_tile_size_is_skipped_with_its_error() {
+        let mut skipped = Vec::new();
+        assert_eq!(or_skipped(8, Ok(5), &mut skipped), Ok(Some(5)));
+        assert!(skipped.is_empty());
+        for px in [8, 4] {
+            let r: Result<Option<u8>, String> =
+                or_skipped(px, Err(format!("too many keys at {px}")), &mut skipped);
+            assert_eq!(r, Ok(None));
+        }
+        assert_eq!(
+            skipped,
+            [
+                ("skipped_T8".to_string(), "too many keys at 8".to_string()),
+                ("skipped_T4".to_string(), "too many keys at 4".to_string()),
+            ]
+        );
+        let r: Result<Option<u8>, String> = or_skipped(16, Err("no".into()), &mut skipped);
+        assert_eq!(r, Err("no".to_string()));
+        assert_eq!(skipped.len(), 2);
+        for px in TILE_SIZES {
+            assert_eq!(tile_size(px).unwrap().pixels(), px);
+        }
+        assert!(tile_size(32).is_err());
+    }
+
+    /// `tile_items` gives the tile size and, per frame, the passes, the
+    /// radix passes and capacities summed over the passes, and whether a
+    /// tile was repeated.
+    /// Mutation run: `sort_passes` reading the first pass only
+    /// (`k.passes[0].sort_passes`): the banded frame gave 3, not 7, and
+    /// the test failed; restored.
+    #[test]
+    fn tile_items_sum_over_the_passes() {
+        let pass = |sort_passes, capacity| KeyPass {
+            band: Band {
+                tx0: 0,
+                ty0: 0,
+                tx1: 1,
+                ty1: 1,
+            },
+            candidates: 0,
+            capacity,
+            sorted_bits: 0,
+            sort_passes,
+        };
+        let one = KeyLog {
+            candidates: 10,
+            passes: vec![pass(3, 16)],
+            ..KeyLog::default()
+        };
+        let banded = KeyLog {
+            candidates: 40,
+            passes: vec![pass(3, 20), pass(4, 30)],
+            repeated: true,
+            ..KeyLog::default()
+        };
+        let items = tile_items(&[(&one, Some(8)), (&banded, None)]);
+        assert_eq!(item(&items, "tile"), Some("8,unknown"));
+        assert_eq!(item(&items, "key_passes"), Some("1,2"));
+        assert_eq!(item(&items, "sort_passes"), Some("3,7"));
+        assert_eq!(item(&items, "key_capacity"), Some("16,50"));
+        assert_eq!(item(&items, "tiles_repeated"), Some("no,yes"));
+    }
+
+    /// On the GPU (only with `SPINEXT_REQUIRE_METAL=1`, otherwise a skip
+    /// line and a pass): for move and zoom, each tile size's `metal`
+    /// frames equal the `cpu` reference drawn once at T16 (R46), and the
+    /// items carry the tile size and the key counters, with more
+    /// candidates at smaller tiles on the zoom frames.
+    /// Mutation run: `bench_check` drawing at T16 whatever its tile
+    /// (`draw(..., TileSize::T16, true)`): the pixels still matched, but
+    /// the candidates were equal across the sizes and the test failed;
+    /// restored.
+    #[test]
+    fn every_tile_size_draws_the_reference() {
+        if std::env::var_os("SPINEXT_REQUIRE_METAL").is_none() {
+            println!(
+                "SKIPPED: every_tile_size_draws_the_reference: SPINEXT_REQUIRE_METAL is not set"
+            );
+            return;
+        }
+        let scene = BenchScene {
+            home: Home::SceneSize,
+            ..TIGER
+        };
+        let dims = (320, 200);
+        let size = SurfaceSize::new(dims.0, dims.1);
+        let (demo, home) = bench_scene(&scene, SCENE, dims).unwrap();
+        let u = BenchUnit {
+            name: "test",
+            dims,
+            size,
+            demo,
+            home,
+            source: "test",
+            reference: RendererKind::Cpu,
+            reference_note: "equal to cpu",
+        };
+        let mut refstage = Stage::new(RendererKind::Cpu).unwrap();
+        for kind in [BenchKind::Move, BenchKind::Zoom] {
+            let views = scripted_views(kind, u.home, dims).unwrap();
+            let want = reference_frames(&mut refstage, &u, &views, TileSize::T16).unwrap();
+            let mut candidates = Vec::new();
+            for px in TILE_SIZES {
+                let tile = tile_size(px).unwrap();
+                let (_, _, items) = bench_check(
+                    "test",
+                    (&u.demo, size, tile),
+                    (kind, &views, &want),
+                    false,
+                    ("test", "equal to cpu"),
+                    true,
+                )
+                .unwrap();
+                assert_eq!(item(&items, "tile"), Some(format!("{px},{px}").as_str()));
+                assert_eq!(item(&items, "key_passes"), Some("1,1"), "{kind:?} T{px}");
+                let c: u64 = item(&items, "candidates")
+                    .unwrap()
+                    .split(',')
+                    .map(|v| v.parse::<u64>().unwrap())
+                    .sum();
+                candidates.push(c);
+            }
+            assert!(
+                candidates[0] < candidates[1] && candidates[1] < candidates[2],
+                "{kind:?}: {candidates:?}"
+            );
+        }
+    }
+
+    /// `reported_tile` finds the one tile size whose tiles over the
+    /// damage's bounding box are the bands' box, and none when two or none
+    /// fit or there is no pass.
+    /// Mutation run: `reported_tile` returning the first size that fits
+    /// (`found.next()` alone): an ambiguous band gave 16, not `None`, and
+    /// the test failed; restored.
+    #[test]
+    fn the_tile_size_is_read_from_the_bands() {
+        let size = SurfaceSize::new(1280, 800);
+        let log = |bands: &[[u32; 4]]| KeyLog {
+            passes: bands
+                .iter()
+                .map(|b| KeyPass {
+                    band: Band {
+                        tx0: b[0],
+                        ty0: b[1],
+                        tx1: b[2],
+                        ty1: b[3],
+                    },
+                    candidates: 0,
+                    capacity: 0,
+                    sorted_bits: 0,
+                    sort_passes: 0,
+                })
+                .collect(),
+            ..KeyLog::default()
+        };
+        let whole = [Rect::of_surface(size)];
+        assert_eq!(
+            reported_tile(&log(&[[0, 0, 80, 50]]), &whole, size),
+            Some(16)
+        );
+        assert_eq!(
+            reported_tile(&log(&[[0, 0, 160, 100]]), &whole, size),
+            Some(8)
+        );
+        assert_eq!(
+            reported_tile(&log(&[[0, 0, 320, 100], [0, 100, 320, 200]]), &whole, size),
+            Some(4)
+        );
+        // A damage rectangle past the surface is clamped to it.
+        let past = [Rect::new(-50, -50, 2000, 2000)];
+        assert_eq!(
+            reported_tile(&log(&[[0, 0, 160, 100]]), &past, size),
+            Some(8)
+        );
+        // [0, 4) × [0, 4) is one tile at every size.
+        let small = [Rect::new(0, 0, 4, 4)];
+        assert_eq!(reported_tile(&log(&[[0, 0, 1, 1]]), &small, size), None);
+        assert_eq!(reported_tile(&log(&[[0, 0, 81, 50]]), &whole, size), None);
+        assert_eq!(reported_tile(&log(&[]), &whole, size), None);
+        assert_eq!(reported_tile(&log(&[[0, 0, 80, 50]]), &[], size), None);
+    }
+
+    /// On the GPU (only with `SPINEXT_REQUIRE_METAL=1`) and with Tiger's
+    /// file (else a skip line, unless `SPINEXT_REQUIRE_BENCH_SCENES=1`):
+    /// the unit `bench-tiles:tiger-1280x800` run by the host, 3 samples a
+    /// block. Every block's `tile` item, the size the renderer's key log
+    /// shows each steady frame used, is the size in the block's name; and
+    /// per kind the renderer's candidates rise from T16 to T8 to T4.
+    /// Mutation run: `bench_tiles_part` rendering every block at T16
+    /// (`tile_size(px).map(|_| TileSize::T16)?`): the T8 block's `tile`
+    /// item was `16,16` and the test failed; restored.
+    #[test]
+    fn tiger_tile_blocks_render_at_their_named_size() {
+        let test = "tiger_tile_blocks_render_at_their_named_size";
+        if std::env::var_os("SPINEXT_REQUIRE_METAL").is_none() {
+            println!("SKIPPED: {test}: SPINEXT_REQUIRE_METAL is not set");
+            return;
+        }
+        let var = std::env::var_os(BENCH_SCENES_VAR);
+        if let Err(e) = read_bench(&TIGER, var.as_deref()) {
+            if std::env::var_os("SPINEXT_REQUIRE_BENCH_SCENES").is_some_and(|v| v == "1") {
+                panic!("{test}: {e}");
+            }
+            println!("SKIPPED: {test}: {e}");
+            return;
+        }
+        use crate::workloads::{Params, Profile, Unit, run_units_in};
+        let params = Params {
+            b2b_samples: 3,
+            ..Params::default()
+        };
+        let out = run_units_in(
+            &[Unit::BenchTiles("tiger-1280x800")],
+            &params,
+            Profile::V1,
+            16_666_667,
+            None,
+        )
+        .unwrap();
+        let kinds = tile_kinds_of("tiger");
+        assert_eq!(out.blocks.len(), kinds.len() * TILE_SIZES.len());
+        for &kind in kinds {
+            let mut candidates = Vec::new();
+            for px in TILE_SIZES {
+                let name = bench_tiles_block("tiger", (1280, 800), kind, px);
+                let b = out.blocks.iter().find(|b| b.name == name).unwrap();
+                assert_eq!(
+                    item(&b.items, "tile"),
+                    Some(format!("{px},{px}").as_str()),
+                    "{name}"
+                );
+                let c: u64 = item(&b.items, "candidates")
+                    .unwrap()
+                    .split(',')
+                    .map(|v| v.parse::<u64>().unwrap())
+                    .sum();
+                candidates.push(c);
+            }
+            assert!(
+                candidates[0] < candidates[1] && candidates[1] < candidates[2],
+                "{kind:?}: {candidates:?}"
+            );
         }
     }
 }

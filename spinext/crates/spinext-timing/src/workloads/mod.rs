@@ -25,7 +25,11 @@
 //! `transform_flat` or by `prepare` (the `frame-flat` and
 //! `frame-prepare` blocks, design/016, CPU only), and `flatten`, `place`
 //! and `prepare-alt` on the fills of the demo's zoom frames of the bench
-//! scenes (D-81, CPU only); [`run_units`] runs them.
+//! scenes (D-81, CPU only), and the `bench` blocks at tile sizes 16, 8
+//! and 4 (the `bench-tiles` blocks, OQ-41), and whole frames on `metal`
+//! with the fills prepared by `place` and `transform_flat` or by
+//! `prepare` (the `frame-flat-metal` and `frame-prepare-metal` blocks,
+//! D-83 item 2); [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -56,6 +60,8 @@ mod flat;
 mod flat_bench;
 #[cfg(target_os = "macos")]
 mod flat_frame;
+#[cfg(target_os = "macos")]
+mod flat_metal;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -197,6 +203,22 @@ pub enum Unit {
     /// fill prepared by `spinext_core::prepare`; three blocks
     /// ([`frame_prepare_blocks`]) with the same frame counts.
     FramePrepare(&'static str),
+    /// [`Unit::Bench`]'s blocks without markers of the kinds
+    /// [`bench::tile_kinds_of`] gives, each at every tile size of
+    /// [`bench::TILE_SIZES`] (OQ-41, D-83 item 2).
+    BenchTiles(&'static str),
+    /// Whole frames on `metal` in place with the second preparation
+    /// (D-83 item 2): the fills of [`Unit::FrameFlat`] (`glyph`, `line`,
+    /// `paragraph`) or of [`Unit::Place`]'s bench units
+    /// (`tiger-1280x800`, `paris-1280x800`), placed by
+    /// `spinext_core::place` and `spinext_core::transform_flat`, then
+    /// rasterized, the whole surface rendered in place and waited for, and
+    /// the rasters released, back to back. One block
+    /// ([`frame_metal_block`]).
+    FrameFlatMetal(&'static str),
+    /// The baseline of [`Unit::FrameFlatMetal`]: the same frames with
+    /// every fill prepared by `spinext_core::prepare`. One block.
+    FramePrepareMetal(&'static str),
 }
 
 impl Unit {
@@ -204,7 +226,8 @@ impl Unit {
     /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
     /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`,
     /// `flatten:line`, `place:line`, `prepare-alt:line`,
-    /// `frame-flat:line`, `frame-prepare:line`, ...
+    /// `frame-flat:line`, `frame-prepare:line`, `bench-tiles:tiger-1280x800`,
+    /// `frame-flat-metal:line`, `frame-prepare-metal:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -223,6 +246,9 @@ impl Unit {
             Unit::PrepareAlt(s) => format!("prepare-alt:{s}"),
             Unit::FrameFlat(s) => format!("frame-flat:{s}"),
             Unit::FramePrepare(s) => format!("frame-prepare:{s}"),
+            Unit::BenchTiles(s) => format!("bench-tiles:{s}"),
+            Unit::FrameFlatMetal(s) => format!("frame-flat-metal:{s}"),
+            Unit::FramePrepareMetal(s) => format!("frame-prepare-metal:{s}"),
         }
     }
 }
@@ -451,6 +477,56 @@ pub fn frame_prepare_blocks(scene: &str) -> [String; 3] {
              rasterize, render the whole surface, release; back to back"
         )
     })
+}
+
+/// The `metal` whole-frame units of the second preparation (D-83 item
+/// 2): `frame-flat-metal` and `frame-prepare-metal` of Glyph, Line,
+/// Paragraph, Tiger and Paris-30k at 1280 × 800, in that order. The block
+/// group `flat-frame-metal`; not in the default set.
+pub const FLAT_FRAME_METAL_UNITS: [Unit; 10] = [
+    Unit::FrameFlatMetal("glyph"),
+    Unit::FrameFlatMetal("line"),
+    Unit::FrameFlatMetal("paragraph"),
+    Unit::FrameFlatMetal("tiger-1280x800"),
+    Unit::FrameFlatMetal("paris-1280x800"),
+    Unit::FramePrepareMetal("glyph"),
+    Unit::FramePrepareMetal("line"),
+    Unit::FramePrepareMetal("paragraph"),
+    Unit::FramePrepareMetal("tiger-1280x800"),
+    Unit::FramePrepareMetal("paris-1280x800"),
+];
+
+/// Timed frames of a Paris `flat-frame-metal` block (the others take
+/// [`FLAT_FRAMES`]): a `frame-prepare-metal:paris-1280x800` frame took
+/// about 45 ms on an Apple M1 Max (`frame-flat-metal:` about 38 ms), so
+/// 341 frames take about 15 s; odd, as the medians need.
+pub const FRAME_METAL_PARIS_FRAMES: usize = 341;
+
+/// The name of the block of the unit `frame-flat-metal:{scene}`
+/// (`flattened`) or `frame-prepare-metal:{scene}`.
+///
+/// ```
+/// use spinext_timing::workloads::frame_metal_block;
+/// assert_eq!(frame_metal_block("line", true),
+///     "frame-flat-metal/line/metal in place T16; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, wait, release; back to back");
+/// assert_eq!(frame_metal_block("tiger-1280x800", false),
+///     "frame-prepare-metal/tiger-1280x800/metal in place T16; crate prepare; zoom views A and B alternating; the fills the demo's build prepares; rasterize, render the whole surface, wait, release; back to back");
+/// ```
+pub fn frame_metal_block(scene: &str, flattened: bool) -> String {
+    let (unit, prep) = if flattened {
+        ("frame-flat-metal", "crate place and transform_flat")
+    } else {
+        ("frame-prepare-metal", "crate prepare")
+    };
+    let frames = if is_flat_bench(scene) {
+        "zoom views A and B alternating; the fills the demo's build prepares"
+    } else {
+        "scales 1.0 and 1.1 alternating"
+    };
+    format!(
+        "{unit}/{scene}/metal in place T16; {prep}; {frames}; rasterize, render the whole \
+         surface, wait, release; back to back"
+    )
 }
 
 /// The name of the block of the unit `flatten:{scene}`.
@@ -804,6 +880,20 @@ pub struct BlockResult {
     ///   pixels of `cpu`'s frame that differ between the fills prepared
     ///   by `place` and `transform_flat` and by `prepare`, each for scales
     ///   `s` `1.0` and `1.1`;
+    /// - the `bench-tiles` blocks: the `bench` blocks' items, then `tile`
+    ///   (its pixels) and per steady frame `key_passes`, `sort_passes`,
+    ///   `key_capacity` and `tiles_repeated`, read from the renderer's key
+    ///   log as `candidates` is; the T16 block of a kind gains
+    ///   `skipped_T{n}`, the error's text, for a tile size whose pixel
+    ///   check failed;
+    /// - the `frame-flat-metal` and `frame-prepare-metal` blocks:
+    ///   `pixels` (`equal to simd from the same fills, at both scales or
+    ///   views`), `note`, `fills` (text scenes) or `fills_{v}` and
+    ///   `fills_clipped_{v}` and `level` (bench scenes), `stored_segments`
+    ///   (`frame-flat-metal` only), `timed_frames`, `output_segments_{s}`,
+    ///   (`frame-flat-metal` only) `refused_{s}` and `errors_{s}`, and
+    ///   `pixels_sha256_{s}`, for scales `1.0` and `1.1` or views `A` and
+    ///   `B`;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
