@@ -454,7 +454,7 @@ current; a raster's key includes the level.**
   before the frame's first request, returns the smallest power of two
   at least max_norm if that exceeds the current level or is at most a
   quarter of it (or if there is none), else the current level; it is
-  pending until `commit_flat` succeeds ("The API"). A request whose
+  pending until a commit succeeds ("The API"). A request whose
   norm exceeds the frame's level is refused by G2 and takes R19.
 - **Paths stay while current**: the rasters' rule would drop 50,589
   culled Paris paths at deep zoom [M, pf1].
@@ -589,7 +589,7 @@ impl<K, V, S> Layer<K, V, S> {
         make: impl FnOnce(&mut Preparer, &mut Flats<'_>) -> Result<(Make, V), E>)
         -> Result<Want, E>;
     pub fn commit_flat<R: FlatRenderer + ?Sized>(&mut self, r: &mut R)
-        -> Result<Committed<V>, Error>;
+        -> Result<(Committed<V>, CommittedFlats), Error>;
     pub fn release_due_flat<R: Intermediates + FlatRenderer + ?Sized>(
         &mut self, r: &mut R) -> Result<usize, Error>; // rasters + flats
     pub fn take_all_flats(&mut self) -> Vec<FlatId>;   // held, then retired
@@ -597,9 +597,14 @@ impl<K, V, S> Layer<K, V, S> {
     pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, r: &R)
         -> Result<u64, Error>;             // Σ flat_bytes over held flats
 }
-// Committed<V> gains `placed: usize` (placed misses rasterized) and
-// `placed_segments: usize` (their Σ n); `prepared` and `segments` keep
-// counting prepared misses only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommittedFlats {
+    pub placed: usize,          // placed misses rasterized
+    pub placed_segments: usize, // their Σ n
+    pub uploaded: usize,        // paths uploaded by this commit
+}
+// Committed<V> is unchanged (`layer_model.rs` 548 builds it by a struct
+// literal): its `prepared` and `segments` count prepared misses only.
 ```
 
   - `request_flat` keys the flat map by (path, the frame's level); the
@@ -630,7 +635,8 @@ impl<K, V, S> Layer<K, V, S> {
     before any renderer call (placed misses and uploads were validated
     at request time); then `upload_flat` for each pending path in
     order, resolving `Pending(i)`; `rasterize_all`;
-    `rasterize_placed_all`; on success the pending level becomes
+    `rasterize_placed_all`; on success it returns `Committed` (prepared
+    misses, as today) and `CommittedFlats`, the pending level becomes
     current and the old level's flats are retired, tagged as rasters
     are. **On any error** it releases the rasters and flats it obtained
     (`release`, `release_flat`: neither waits) and returns the error,
@@ -817,20 +823,47 @@ seeded scenes); `gpu_flat_renderer.rs` (g4). The stage test is
 run with a clamp removed or weakened.
 
 **The shared renderer cases** (g1 on `cpu` and `simd`, g4 on
-`metal`), testkit `flat_renderer.rs`, in `conformance`'s form:
+`metal`), testkit `flat_renderer.rs`, after `intermediates.rs`'s
+pattern (design/015's shared cases, with a result type of their own,
+`BytesTally`): they return a `FlatReport` defined in that file, so
+`conformance.rs`, its `Check` variants and the conformance run are
+untouched. R47 item 10's sentence (Q8) asks for the property, not for
+the conformance run to carry it.
 
 ```rust
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatFailure {
+    pub check: &'static str,     // "uploads", "errors", "rasters" or "frames"
+    pub case: String,            // the case: its name, or seed and index
+    pub expected: String,
+    pub actual: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlatReport {
+    pub cases: usize,            // cases run
+    pub failures: Vec<FlatFailure>, // all of them, in the order found
+}
+impl FlatReport {
+    pub fn passed(&self) -> bool;               // no failure
+    pub fn extend(&mut self, other: FlatReport);
+}
+impl fmt::Display for FlatReport { /* "N cases, M failures", then one
+    line per failure: "check case: expected E, got A" */ }
 pub const FLAT_SEEDS: [u64; 4];
-pub fn check_flat_uploads(r: &mut dyn FlatRenderer) -> Report;
+pub fn check_flat_uploads(r: &mut dyn FlatRenderer) -> FlatReport;
 pub fn check_flat_errors(r: &mut dyn FlatRenderer, twin: &mut dyn FlatRenderer)
-    -> Report;
+    -> FlatReport;
 pub fn check_flat_rasters(r: &mut dyn FlatRenderer, reference: &mut dyn Renderer,
-    seed: u64) -> Report;
+    seed: u64) -> FlatReport;
 pub fn check_flat_frames(r: &mut dyn FlatRenderer, reference: &mut dyn Renderer,
-    seed: u64) -> Report;
+    seed: u64) -> FlatReport;
 pub fn check_flat_all(r: &mut dyn FlatRenderer, twin: &mut dyn FlatRenderer,
-    reference: &mut dyn Renderer) -> Report;
+    reference: &mut dyn Renderer) -> FlatReport;
 ```
+
+A renderer's test asserts `report.passed()` and prints the report on
+failure. A check never panics on a renderer's wrong answer; it records
+a failure and goes on to the next case.
 
 Uploads: each `InvalidFlatPath` case, ids consecutive from the first
 the case receives and never reused, `flat_bytes`, `UnknownFlat` after
@@ -917,7 +950,7 @@ g7, the demo's switch, which is last.**
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (poll, `flush()`, drop), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
-| g6 | layer: the API of "`spinext-retain`" | `flat_layer.rs`, a failing commit's unwinding included; existing tests unchanged | |
+| g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
 | g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
 
 **Expected at g7** [I: each sum below is inferred from the labelled
@@ -992,8 +1025,10 @@ rule; tests by another agent than the builder (D-19).**
   `None` and across both thresholds; a `commit_flat` failing at upload,
   at `rasterize_all` and at `rasterize_placed_all` leaves `level()`,
   the held rasters and flats, `take_retired` and the stub's held ids
-  as before the frame; plain `commit` promotes the level too;
-  `take_all_flats`, `forget_all`, `flats_held` and `flat_bytes_held`.
+  as before the frame; a successful one's `CommittedFlats` (placed,
+  placed segments, uploaded) and `Committed` counting prepared misses
+  only; plain `commit` promotes the level too; `take_all_flats`,
+  `forget_all`, `flats_held` and `flat_bytes_held`.
 - **Timeline**: `upload_flat` and `release_flat` make no counted wait
   and no command buffer (`testing` tallies, as design/014's tests).
 - **Mutations** (each run and restored): the tie term dropped; the
@@ -1072,7 +1107,14 @@ and "Test surfaces", for steps g1-t, g1, g2-t and g2 to g7 (only new
 test files; `spinext-timing` gains `bench_flat_fills`), built on a branch
 off `spinext` and merged only after the owner's approval (D-83 item
 3); Q4 as picked, (a), unless the owner answers otherwise. It does not amend `SPEC.md` (Q8 is a separate
-decision), touches no protected file, adds no fast variant, no
+decision), touches no protected file (`conformance.rs` included: the
+shared cases report through their own `FlatReport`), changes no field
+of an existing public type that a test builds by a struct literal
+(`Committed` stays as it is; `FlushLog`, `DemoScene` and the demo's
+`Key`, which gain fields, are built only in their crates' sources;
+every existing match on `Error` outside `spinext-core/src`, in tests,
+testkit and timing, has a wildcard arm, so the new variants break
+none), adds no fast variant, no
 threads and no key index. Changing the demo's default to the second
 preparation is g7's, not earlier.
 
