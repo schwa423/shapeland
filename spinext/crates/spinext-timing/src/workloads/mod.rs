@@ -29,7 +29,12 @@
 //! and 4 (the `bench-tiles` blocks, OQ-41), and whole frames on `metal`
 //! with the fills prepared by `place` and `transform_flat` or by
 //! `prepare` (the `frame-flat-metal` and `frame-prepare-metal` blocks,
-//! D-83 item 2); [`run_units`] runs them.
+//! D-83 item 2), and the `frame-flat-metal` frames of Tiger and Paris
+//! with the piece capacity forced to one more chain (the
+//! `frame-chains-base` and `frame-chains-plus1` blocks, design/017's
+//! experiment before the build, item 3); [`run_units`] runs them.
+//! design/017's counts, CPU only, are the subcommand [`flat_counts`]
+//! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -58,6 +63,7 @@ pub mod display;
 mod flat;
 #[cfg(target_os = "macos")]
 mod flat_bench;
+pub mod flat_bounds;
 #[cfg(target_os = "macos")]
 mod flat_frame;
 #[cfg(target_os = "macos")]
@@ -219,6 +225,15 @@ pub enum Unit {
     /// The baseline of [`Unit::FrameFlatMetal`]: the same frames with
     /// every fill prepared by `spinext_core::prepare`. One block.
     FramePrepareMetal(&'static str),
+    /// [`Unit::FrameFlatMetal`]'s frames of a bench scene
+    /// (`tiger-1280x800`, `paris-1280x800`), the baseline of
+    /// [`Unit::FrameChainsPlus`] in the same run (design/017's experiment
+    /// before the build, item 3). One block ([`frame_chains_block`]).
+    FrameChainsBase(&'static str),
+    /// [`Unit::FrameChainsBase`]'s frames with the renderer's piece
+    /// capacity forced lower (`force_piece_capacity`) so that each view's
+    /// flush cuts exactly one more chain, no fill chunked. One block.
+    FrameChainsPlus(&'static str),
 }
 
 impl Unit {
@@ -227,7 +242,9 @@ impl Unit {
     /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`,
     /// `flatten:line`, `place:line`, `prepare-alt:line`,
     /// `frame-flat:line`, `frame-prepare:line`, `bench-tiles:tiger-1280x800`,
-    /// `frame-flat-metal:line`, `frame-prepare-metal:line`, ...
+    /// `frame-flat-metal:line`, `frame-prepare-metal:line`,
+    /// `frame-chains-base:paris-1280x800`,
+    /// `frame-chains-plus1:paris-1280x800`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -249,6 +266,8 @@ impl Unit {
             Unit::BenchTiles(s) => format!("bench-tiles:{s}"),
             Unit::FrameFlatMetal(s) => format!("frame-flat-metal:{s}"),
             Unit::FramePrepareMetal(s) => format!("frame-prepare-metal:{s}"),
+            Unit::FrameChainsBase(s) => format!("frame-chains-base:{s}"),
+            Unit::FrameChainsPlus(s) => format!("frame-chains-plus1:{s}"),
         }
     }
 }
@@ -527,6 +546,59 @@ pub fn frame_metal_block(scene: &str, flattened: bool) -> String {
         "{unit}/{scene}/metal in place T16; {prep}; {frames}; rasterize, render the whole \
          surface, wait, release; back to back"
     )
+}
+
+/// The units of one more chain's cost (design/017's experiment before
+/// the build, item 3): `frame-chains-base` and `frame-chains-plus1` of
+/// Tiger and Paris-30k at 1280 × 800, in that order. The block group
+/// `flat-frame-chains`; not in the default set.
+pub const FLAT_FRAME_CHAINS_UNITS: [Unit; 4] = [
+    Unit::FrameChainsBase("tiger-1280x800"),
+    Unit::FrameChainsPlus("tiger-1280x800"),
+    Unit::FrameChainsBase("paris-1280x800"),
+    Unit::FrameChainsPlus("paris-1280x800"),
+];
+
+/// The name of the block of the unit `frame-chains-plus1:{scene}`
+/// (`plus`) or `frame-chains-base:{scene}`: [`frame_metal_block`]'s frame
+/// of `frame-flat-metal` with the piece capacity named.
+///
+/// ```
+/// use spinext_timing::workloads::frame_chains_block;
+/// assert_eq!(frame_chains_block("paris-1280x800", true),
+///     "frame-chains-plus1/paris-1280x800/metal in place T16; crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; rasterize, render the whole surface, wait, release; back to back; piece capacity forced to one more chain per view");
+/// assert_eq!(frame_chains_block("tiger-1280x800", false),
+///     "frame-chains-base/tiger-1280x800/metal in place T16; crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; rasterize, render the whole surface, wait, release; back to back; piece capacity 2^21");
+/// ```
+pub fn frame_chains_block(scene: &str, plus: bool) -> String {
+    let (unit, capacity) = if plus {
+        (
+            "frame-chains-plus1",
+            "piece capacity forced to one more chain per view",
+        )
+    } else {
+        ("frame-chains-base", "piece capacity 2^21")
+    };
+    let rest = frame_metal_block(scene, true);
+    let rest = rest
+        .strip_prefix("frame-flat-metal")
+        .expect("frame_metal_block's unit");
+    format!("{unit}{rest}; {capacity}")
+}
+
+/// The subcommand `spinext-timing flat-counts --out DIR [--scenes
+/// LIST]` (design/017's experiment before the build, item 2, CPU only):
+/// R by brute force against the sweep on every path, then per scene and
+/// view the actual pieces and items against the bounds P, P' and I, the
+/// chains each cuts, place-item candidates, culling, refusals and norms;
+/// `DIR/counts.tsv` and `DIR/r.tsv`. Returns the lines to print; an
+/// error for bad arguments (`Err((2, ...))`) or a failed check
+/// (`Err((1, ...))`: a bound below an actual count, R's methods
+/// disagreeing).
+#[cfg(target_os = "macos")]
+pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
+    let parsed = flat_bench::counts::parse_counts_args(args).map_err(|e| (2, e))?;
+    flat_bench::counts::run_counts(&parsed).map_err(|e| (1, e))
 }
 
 /// The name of the block of the unit `flatten:{scene}`.
@@ -894,6 +966,11 @@ pub struct BlockResult {
     ///   (`frame-flat-metal` only) `refused_{s}` and `errors_{s}`, and
     ///   `pixels_sha256_{s}`, for scales `1.0` and `1.1` or views `A` and
     ///   `B`;
+    /// - the `frame-chains-base` and `frame-chains-plus1` blocks: the
+    ///   `frame-flat-metal` block's items, then `piece_capacity`,
+    ///   `chains_A` and `chains_B` (the chains each view's flush cuts,
+    ///   checked against the renderer's flush log), and in
+    ///   `frame-chains-plus1` `chains_A_at_2^21` and `chains_B_at_2^21`;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;

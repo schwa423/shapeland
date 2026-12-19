@@ -62,6 +62,12 @@
 //!   window opens, when the first scene's file is missing or differs (a message
 //!   naming the path, the expected SHA-256 and URL), or on an error; 2 on
 //!   bad arguments; 0 on escape or the window's close.
+//! - `spinext-timing flat-counts --out DIR [--scenes LIST]`
+//!   (`spinext_timing::workloads::flat_counts`, macOS only): design/017's
+//!   counts, CPU only; prints a line per scene and view and writes
+//!   `DIR/counts.tsv` and `DIR/r.tsv`. Exits with status 1 when a bound
+//!   is below an actual count, R's brute force and sweep disagree, or
+//!   another error stops it, and 2 on bad arguments.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -92,12 +98,14 @@ fn main() -> ExitCode {
         Some("app") => app_cmd(&args[1..]),
         Some("compare") => compare_cmd(&args[1..]),
         Some("demo") => demo_cmd(&args[1..]),
+        Some("flat-counts") => flat_counts_cmd(&args[1..]),
         _ => {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
                  [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
                  --name NAME) [--runs N] [--timeout-s S] [--b-arg ARG]... [options] | compare \
-                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME]"
+                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME] | \
+                 flat-counts --out DIR [--scenes LIST]"
             );
             ExitCode::from(2)
         }
@@ -187,6 +195,28 @@ fn compare_cmd(args: &[String]) -> ExitCode {
                 );
             }
             ExitCode::FAILURE
+        }
+    }
+}
+
+fn flat_counts_cmd(args: &[String]) -> ExitCode {
+    #[cfg(target_os = "macos")]
+    let result = spinext_timing::workloads::flat_counts(args);
+    #[cfg(not(target_os = "macos"))]
+    let result: Result<Vec<String>, (u8, String)> = {
+        let _ = args;
+        Err((1, "flat-counts runs on macOS only".into()))
+    };
+    match result {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err((code, e)) => {
+            eprintln!("spinext-timing flat-counts: {e}");
+            ExitCode::from(code)
         }
     }
 }

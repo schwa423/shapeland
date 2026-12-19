@@ -47,7 +47,11 @@
 //!   frames on `metal` in place with the fills prepared by `place` and
 //!   `transform_flat` or by `prepare`, D-83 item 2:
 //!   `frame-flat-metal:{scene}`, then `frame-prepare-metal:{scene}`, each
-//!   of `glyph`, `line`, `paragraph`, `tiger-1280x800`, `paris-1280x800`)
+//!   of `glyph`, `line`, `paragraph`, `tiger-1280x800`, `paris-1280x800`),
+//!   `flat-frame-chains` (the `frame-flat-metal` frame of Tiger and Paris
+//!   at 1280 × 800 as is and with the piece capacity forced to one more
+//!   chain per view, design/017's experiment before the build, item 3:
+//!   `frame-chains-base:{scene}`, `frame-chains-plus1:{scene}`)
 //!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
@@ -66,8 +70,8 @@
 //!   `frame-prepare:paragraph`, `flatten:tiger-1280x800`, ...,
 //!   `prepare-alt:paris-2048x2048`); default
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
-//!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles` and
-//!   `flat-frame-metal` only when named). The units
+//!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
+//!   `flat-frame-metal` and `flat-frame-chains` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -113,8 +117,9 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS,
-    FLAT_BENCH_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX,
-    PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+    FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
+    FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS,
+    TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
@@ -151,6 +156,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLAT_BENCH_UNITS)
         .chain(&BENCH_TILES_UNITS)
         .chain(&FLAT_FRAME_METAL_UNITS)
+        .chain(&FLAT_FRAME_CHAINS_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -231,6 +237,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flat-bench" => units.extend(FLAT_BENCH_UNITS),
                         "bench-tiles" => units.extend(BENCH_TILES_UNITS),
                         "flat-frame-metal" => units.extend(FLAT_FRAME_METAL_UNITS),
+                        "flat-frame-chains" => units.extend(FLAT_FRAME_CHAINS_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

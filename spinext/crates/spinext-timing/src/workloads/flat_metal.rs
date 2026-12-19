@@ -65,6 +65,8 @@ use super::host::{FrameOut, Frames, Host, Pace};
 use super::stages::{multiapp, plain_measures, with_damage};
 use super::{FLAT_FRAMES, FRAME_METAL_PARIS_FRAMES, frame_metal_block, is_flat_bench};
 
+pub(super) mod chains;
+
 /// The tile size of every block.
 const TILE: TileSize = TileSize::T16;
 

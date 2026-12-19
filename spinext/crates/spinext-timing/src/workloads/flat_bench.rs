@@ -91,6 +91,8 @@ use crate::demo::frame::{DemoScene, RasterCache, build_frame_guarded};
 use crate::demo::scenes;
 use crate::demo::view::{self, Guard, View};
 
+pub(super) mod counts;
+
 /// The labels of views A and B in item names.
 pub(super) const VIEW_LABELS: [&str; 2] = ["A", "B"];
 

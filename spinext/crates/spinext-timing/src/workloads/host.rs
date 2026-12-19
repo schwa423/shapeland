@@ -770,6 +770,12 @@ pub(crate) fn run_units_in(
             Unit::FramePrepareMetal(scene) => {
                 flat_metal::frame_metal_part(&mut host, scene, false)?
             }
+            Unit::FrameChainsBase(scene) => {
+                flat_metal::chains::chains_part(&mut host, scene, false)?
+            }
+            Unit::FrameChainsPlus(scene) => {
+                flat_metal::chains::chains_part(&mut host, scene, true)?
+            }
         }
     }
     let _ = profile::set_standard_policy();
