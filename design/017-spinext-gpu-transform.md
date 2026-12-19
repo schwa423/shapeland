@@ -23,12 +23,15 @@ level), runs `place` and the two core validators itself, so that a
 refused fill falls back to the first preparation at request time and
 commit cannot fail on validation; the demo switches to it last.
 
-**What it does not meet.** Rasterize chains, each with 24 dispatches
-and a sort, number at least the frame's piece bound over 2^21, as
-today; but the closed-form bound is at least about 3 pieces a stored
-segment, so on scenes of short segments the count grows about three
-times as fast as today's exact walk, and Paris needs at least two flat
-chains from that term alone. Q4 puts a tighter bound to the owner.
+**What a loose bound costs.** Rasterize chains, each with 24
+dispatches and a sort, number at least the frame's piece bound over
+2^21, as today; the closed-form bound is at least about 3 pieces a
+stored segment, so on scenes of short segments it cuts about three
+times as many chains as today's exact walk, and Paris needs at least
+two flat chains from that term alone. g0 measures the cost; Q4 offers
+a tighter bound. Every write of the chain is clamped to the capacity
+the CPU reserved, and a bound found exceeded is reported, never
+silent ("When a bound is wrong").
 
 The picks, each in "Questions for the owner": a placed fill as the
 renderer's input (Q1); 8 bytes a stored point (Q2); items expanded on
@@ -131,8 +134,12 @@ a release.**
   it: `subpath_ends` non-decreasing, each at most `points.len()`, the
   last equal to it (or both empty); every |q| at most 2^29 (flatten's
   own bound, `flat.rs` 379) and at most Q on its axis; level finite
-  and positive; n at most 2^20 (R21). It computes n, `empty`, the
-  stored box and L_x, L_y from the points in the same pass. A failure
+  and positive; e within F5's range, −988 ≤ e ≤ 931 (0 when h = 0),
+  so that `place_figures`' 2^(e+44) and 2^(−e) are normal (`pow2`
+  asserts its range, `flat.rs` 92-95); n at most 2^20 (R21). It
+  computes n, `empty`, the stored box and L_x, L_y from the points in
+  the same pass, and under Q4 (b) R by the sweep (the renderers'
+  call; the layer's, which needs no bound, skips it). A failure
   is `Error::InvalidFlatPath`, the same on all three renderers.
   `flatten`'s output always passes [I]; G6 then bounds the GPU's
   `long` products, since every |q| is within Q.
@@ -294,7 +301,53 @@ the prefix of n over the flush's flat fills in the table.
 rule, `rasterize.metal` 65-81, design/007 "Rules every stage obeys"):
 thread counts are the CPU's totals and bounds; the searches stop at
 32 steps; the scan's length is clamped to the CPU's cap; table
-indices are clamped as listed.
+indices are clamped as listed; and the chain's keys are clamped to
+its reserved capacity (below).
+
+**When a bound is wrong.** Today the chain's kernels may trust their
+counts, because the CPU's walk is exact: `batch_emit` writes
+`keys[at + n]` with `at` a scan position (`walk`, `rasterize.metal`
+385, 393), and `batch_heads` (744), `raster_run_starts` (513) and
+`batch_compact` (769) run to `rc[RC_KEYS]` or `rc[RC_RUNS]` uncapped.
+Under this design P, P' and I are derived, so a mistake in them must
+not write out of bounds. Changes to existing kernels, in g3:
+
+- `walk` gains a `cap` argument and skips any key write at or past it;
+  `batch_emit` passes `p.pieces_cap` (the chain's Σ P, for which the
+  keys and the chain's scratch are reserved, `batch.rs` 481), and
+  `raster_emit` and `raster_count` pass `UINT_MAX`, so their behaviour
+  is unchanged.
+- `batch_emit`'s thread 0 writes `rc[RC_KEYS]` = min(rc[RC_KEYS],
+  p.pieces_cap) (no thread of that dispatch reads it) and sets bit 0
+  of a new counts word `RC_OVERFLOW` = 10 (`RC_WORDS` becomes 11) when
+  it clamps. Every later count then stays within the reserve: the sort
+  reads `RC_KEYS` (its `max_count` is already the bound, `batch.rs`
+  572-577), runs and entries are scanned from keys, and entries,
+  written at the pool's end, number at most the Σ P the pool reserved
+  [I]. `batch_heads` also takes min(rc[RC_KEYS], p.pieces_cap), so it
+  does not depend on that order.
+- `flat_expand`'s thread 0 sets bit 1 of `RC_OVERFLOW` when the item
+  total exceeds I (the items are already clamped to I).
+
+Each change only adds a condition: no existing clamp is weakened, and
+on valid data every byte is today's. Cost [I]: one comparison per key
+write and one store per chain, small beside walks of up to 16 pieces.
+
+**Reporting.** A clamped chain drew wrong rasters. The `RC_OVERFLOW`
+words sit in the staging set's `rc` table, which the CPU rewrites only
+after the set's busy-until completes. When the renderer next takes
+that set (`take_staging_set`, `renderer.rs` 1676), and in
+`sync_pool`, it reads the previous flush's chains' overflow words
+(shared, complete: no wait), adds them to a counter `bound_overflows`
+in the flush log (`testing`), and asserts zero, panicking with
+"internal error: a flat chain exceeded its piece or item bound", as a
+frame slot's composite error word is checked today (`renderer.rs`
+521-528; failures outside SPEC panic, per the `Renderer` trait). The
+report comes one or two flushes late. Tests in `gpu_bounded_loops.rs` (g1-t, run at
+g3): a chain with its capacity forced below its true count leaves
+guard words past the keys buffer and the pool untouched, sets the
+word and is reported; the corpus, Tiger, Paris and seeded scenes run
+with `bound_overflows` asserted 0.
 
 **Count.** Per flush with flat fills: 1 transform dispatch, then per
 flat chain 4 + 20 dispatches and a sort; no command buffer is added,
@@ -331,7 +384,9 @@ ceilings (both fit u64: P < 2^42 under G6 [I]):
   segment (`renderer.rs` 2597-2599).
 - **I** = ⌈(the same numerator) / 2^47⌉ + ⌈n/128⌉ + ⌈9n/8⌉, from
   items = ⌈(M + 1)/8⌉ with M ≤ (|d| + 31)/32 on the major axis. I ≤ P
-  term by term, so a chain's Σ I fits its u32 scan [I].
+  term by term (not I ≤ P': under P', I may exceed it by about 0.13n;
+  the scan scratch is sized from max(pieces, items), `batch.rs`
+  337-338), and Σ I fits the u32 scan [I].
 
 The 3n term is a per-segment worst case: a short segment can cross
 one vertical and one horizontal pixel line wherever it lies, and the
@@ -341,22 +396,40 @@ against an actual count not measured. The cost [I]: c_f − c more
 chains (above), keys and chain scratch sized from P (8 and 24 bytes a
 piece, `batch.rs` 334-349), and the pool's larger reservations.
 
-**A tighter proven bound** (Q4 (b)). Over a run of consecutive sloped
-segments monotone in X, the rounded vertices are monotone too (the
-rule is monotone in S), the half-open counts of `crossed` do not
-overlap, and the run's Σ crossed_x is at most |ΔX_run|/32 + 1 ≤
-(exact |ΔX_run| + 1)/32 + 1 [I]. The sign of each segment's exact ΔX
-is that of (A00, A01)·Δq, a direction; so with R the largest number of
-monotone runs any direction gives the path (its subpaths' sign
-changes of u·Δq, maximized over u), computed once at upload by an
-exact angular sweep over the stored differences (integer cross
-products, O(n log n) a path), P' = ⌈numerator / 2^44⌉ + n +
-⌈(33/16)·R⌉ bounds the pieces for every placement [I]. For paths whose
-segments turn one way (most outlines) R is a few per subpath, and P'
-approaches n plus the length term, close to today's exact count; a
-zigzag path has R near n and P' near P. What it costs at upload, and
-how far it brings Paris's Σ P toward today's count, is not known; g0
-counts both.
+**A tighter proven bound** (Q4 (b)). **The run count R**, exactly:
+for a direction u ≠ 0 and a subpath with stored points p_0, ...,
+p_{k−1} (k ≥ 2, after the drop), take its k differences Δ_i =
+p_{(i+1) mod k} − p_i, closing one included, and the signs of u·Δ_i
+in exact integer arithmetic; drop the zeros; on the remaining signs
+read as a cycle (last followed by first), count the adjacent pairs
+that differ. That count is the subpath's runs at u (0 if every
+product is 0). R(u) is the sum over the path's subpaths; R is the
+largest R(u) over all u. R(u) changes only where u is perpendicular to
+some Δ_i, so R is reached at a direction just to one side of such a
+normal. The square (0, 0), (10, 0), (10, 10), (0, 10): at u = (1, 0)
+the signs are +, 0, −, 0, so the cycle +, − has 2 changes; at u = (1,
+1), +, +, −, − gives 2; R = 2. Counted without the wrap it would give
+1, which undercounts.
+
+Why it bounds [I]: fix a row of A, u = (A00, A01); exact ΔS = u·Δq,
+so over one run S is weakly monotone, and so is the rounded X (the
+rule is monotone in S). `crossed` counts multiples of 32 strictly
+inside each segment's span, and within a run the spans meet only at
+vertices, so the run's Σ crossed_x is at most (|ΔX_run| + 31)/32,
+with |ΔX_run| ≤ |exact ΔS_run|/2^39 + 1; a run may wrap through the
+closing segment. Summed over runs, Σ crossed_x ≤ (|A00|·L_x +
+|A01|·L_y)/2^44 + (33/32)·R, likewise y with row 1; with the n terms
+of the +1s:
+
+P' = ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ + n +
+⌈(33/16)·R⌉.
+
+R is computed once at upload by an exact angular sweep over the
+stored differences (integer cross products, O(n log n) a path). For
+outlines that turn one way R is a few per subpath and P' approaches
+n plus the length term, close to today's exact count; a zigzag path
+has R near n and P' near P. Its upload cost and Paris's Σ P' are not
+known; g0 counts both.
 
 Not bounds: counts read back from a counted pass (design/007 rule 5),
 or measured at upload under a reference placement and scaled
@@ -437,12 +510,13 @@ changes. Clipped fills stay on R19 through the clipper.**
 
 ### Levels in the layer
 
-**Conclusion: the layer keeps one current level, a power of two, set
-before a frame's first request from the caller's norm: a finer level
-at once when the norm exceeds it, a coarser one in the next frame
-when every request of a frame was at most a quarter of it. Paths of
-the current level stay while it is current, culled or not; at a level
-change the old level's paths retire after that frame. A raster's key
+**Conclusion: the layer keeps one current level, a power of two. The
+caller gives the frame's largest ‖M‖_F before its first request; the
+frame flattens at a finer level when that norm exceeds the current
+one, and at the next coarser fitting level when it is at most a
+quarter of it. The change, and the retirement of the old level's
+paths, take effect only when the frame's commit succeeds. Paths of the
+current level stay while it is current, culled or not. A raster's key
 includes the level.**
 
 - **Rule** (Q5): zooming back and forth across a power of two
@@ -452,11 +526,16 @@ includes the level.**
   oscillating across a boundary flattens every frame.
 - **Per layer**: in the demo every fill has M = L (`frame.rs`
   653-660), so one norm serves the frame [R]. The caller calls
-  `Layer::begin_frame(norm)` before its first request; it returns the
-  level for the frame (finer at once if norm exceeds the current
-  level, else the current level, or the coarser one decided at the
-  last commit). Coarsening needs every request's norm, so commit
-  decides it and it takes effect at the next `begin_frame`.
+  `Layer::begin_frame(max_norm)` before its first request, max_norm
+  the largest ‖M‖_F any of its requests will use. It returns the
+  frame's level: the smallest power of two at least max_norm if that
+  exceeds the current level or is at most a quarter of it, else the
+  current level. The level is held as pending for the frame; commit,
+  on success, makes it current and retires the old level's paths
+  (tagged with the issued value, released by `release_due`); a failed
+  or abandoned frame discards it, so the current level and its paths
+  are as before. A request whose norm exceeds max_norm is refused by
+  G2 and takes R19, as any refusal.
 - **Paths kept while current**: the rasters' rule (design/015 "The
   policy") would release 50,589 culled Paris paths at deep zoom and
   flatten them again on the way out [M, pf1's counts].
@@ -532,7 +611,7 @@ pub fn validate_placed(f: &FlatFigures, p: &Placed)
   `validate_placed`, `transform_flat`, `rasterize`. The testkit
   compares all three through one trait.
 - **`spinext-retain`**:
-  - `begin_frame(norm) -> f64` (the level, above).
+  - `begin_frame(max_norm) -> f64` (the level, above).
   - `request_flat(path_key, make) -> Result<FlatRef, E>`: a hit returns
     the held `FlatId` and figures; a miss calls `make` (which flattens
     at the frame's level), runs `validate_flat`, keeps the `FlatPath`
@@ -553,7 +632,8 @@ pub fn validate_placed(f: &FlatFigures, p: &Placed)
     flats this commit obtained (`release`, `release_flat`: neither
     waits), drops the frame's requests and returns the error: the
     layer and the renderer hold what they held before the frame, as
-    `commit` promises today (`layer.rs` 215-222).
+    `commit` promises today (`layer.rs` 215-222): the pending level
+    is discarded and no path of the old level is retired.
   - Retired flats are released by `release_due` with `release_flat`.
     `R: Intermediates + FlatRenderer`.
 - **Demo**: a `Preparation::{First, Second}` switch on `Stage`. Under
@@ -576,9 +656,8 @@ nothing; no protected file is edited.**
 > flattened paths kept across frames."
 
 Why no more [I]: R46 already names the implementation, retention and
-storage layout; R19b, R21's stored count and R22 describe a flat
-fill; `segments` in `COUNTERS.md` "Per raster" counts the prepared
-fill's segments, which a flat fill has. Protected files
+layout; R19b, R21 and R22 describe a flat fill; `COUNTERS.md`'s
+`segments` applies as it stands. Protected files
 (`spinext/PROGRESS.md`, "What needs Josh"): none needs an edit. New
 `Error` variants could break an exhaustive match; `fixtures.rs` 282
 matches a tuple [R, design/016 "Conformance"], and g1 confirms the
@@ -616,7 +695,12 @@ fills):
    `flat-frame`, plus `gpu_cb_plain`.
 2. **Counts, CPU only**, per view: Σ P, Σ P' (with each path's R and
    the time to compute it) and Σ I against the actual pieces and
-   items of the fills' segments, and the chains each would cut;
+   items of the fills' segments, and the chains each would cut. R by
+   the sweep must first equal R by brute force on every path of the
+   corpus, Tiger and Paris (R(u) evaluated exactly at both sides of
+   every Δ_i's normal, a side taken by breaking each zero product
+   u·Δ_j with the sign of ±Δ_i·Δ_j; O(n²) a path, offline); a
+   mismatch stops g0 before its counts are used. Then:
    corner box against `walk_box`'s box in place-item candidates;
    fills kept by control-box culling that `transformed_box` culls; G3
    refusals at the `rotate` views; ‖L‖_F of views A and B.
@@ -638,11 +722,11 @@ demo's switch, which is last.**
 
 | Step | Builds | Must pass | Measures |
 |---|---|---|---|
-| g0 | timing units and counts above | outputs hashed stable; A/A shows nothing established | the experiment; decides Q4 |
-| g1-t | test agent: core, model, GPU stage and three-renderer tests, ignored | fail at `unimplemented!` only | |
+| g0 | timing units and counts above, R by sweep and by brute force | sweep = brute force on corpus, Tiger, Paris; outputs hashed stable; A/A shows nothing established | the experiment; decides Q4 |
+| g1-t | test agent: core, model, GPU stage, clamp and overflow (`gpu_bounded_loops.rs`) and three-renderer tests, ignored | fail at `unimplemented!` only | |
 | g1 | core: the types, validators, `place_figures`, P (and P' under Q4 (b)), errors, trait, `FlatStore`; `cpu`, `simd` | core tests; `place` and flatten tests unchanged; `cpu` = `simd`; `no_std` clippy; protected files untouched | |
 | g2 | `model/flat.rs`: what `flat_transform`, the scan and `flat_expand` write, byte for byte, with padding | model segments = `transform_flat`'s; model items = `queue_walk_cell_runs`' on them; bounds ≥ actual | |
-| g3 | `wip` commit, then `flat.metal`, the arena (upload, growth, release, compaction), the scan's offset variant, encoding behind `testing` hooks | GPU stage outputs = model on seeded, corpus, Tiger and Paris paths; kernel loop audit | the stage's GPU time at Line, Tiger, Paris sizes |
+| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps in `walk`, `batch_emit`, `batch_heads` and `RC_OVERFLOW`, encoding behind `testing` hooks | GPU stage = model on seeded, corpus, Tiger, Paris paths; existing stage checks byte-equal; forced-capacity chains in bounds and reported; kernel loop audit | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, CPU fallbacks | three renderers equal on seeded and mixed frames, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | as g0 | first faster block: these, against g0's rows |
 | g6 | layer: `begin_frame`, flat map, pending uploads, `Make::Placed`, commit's validation and unwinding | layer model tests, including a failing commit; existing tests unchanged | |
@@ -710,8 +794,11 @@ design/003).**
   subpath kept; ⌊ for ⌈ in the item count; `flat_expand`'s `first` off
   by one cell; the fill search taking the first base ≤ g; padding
   dropped; P without 3n; `validate_placed` skipping G6;
-  `validate_flat` skipping the Q check; growth copying live paths
-  only; `place_figures` testing n = 0.
+  `validate_flat` skipping the Q or e check; growth copying live
+  paths only; `place_figures` testing n = 0; R counted without the
+  wrap, or with zeros as a sign (caught by the brute-force R); the
+  emit clamp removed (caught by the guard words); `RC_OVERFLOW` never
+  read.
 
 ## Portability notes
 
@@ -731,9 +818,8 @@ design/003).**
   alternative, no table): two fewer dispatches per chain, two changed
   kernels whose bytes today's tests pin; lost to an expansion that
   leaves them untouched (Q3).
-- **Per-segment fill indices written by the CPU**: no search in the
-  transform, but 4 bytes per segment of CPU writes, the kind of work
-  this piece removes.
+- **Per-segment fill indices written by the CPU**: 4 bytes a segment
+  of the CPU work this piece removes.
 - **Mixed chains** of flat and first-preparation fills: each chain's
   tables would be part CPU-written, part GPU-written; lost to
   separate chains (Q7).
@@ -759,12 +845,11 @@ repeated per subpath.
 (b) Count and emit search for their item, two kernels changed. (c)
 Built on the CPU, keeping the walks.
 
-**Q4. The piece bound, and so the chain count.** Chains, and their 24
-dispatches and sort each, grow with Σ P / 2^21; your bar is that
-nothing scales dispatches with items, and a first version falls short
-only knowingly. Today's exact walk already scales so; P scales about
-three times as fast on Paris-like scenes (c_f ≥ 2 on Paris from 3n).
-(a) Accept P for a first version: O(1) per fill, nothing at upload;
+**Q4. The piece bound, and so the chain count.** Chains, 24
+dispatches and a sort each, number at least Σ P / 2^21, as today's do
+with the exact count; P cuts about three times as many on Paris-like
+scenes (c_f ≥ 2 on Paris from 3n). That is a cost g0 measures. (a)
+Accept P for a first version: O(1) per fill, nothing at upload;
 costs c_f − c chains, measured in g0 items 2 and 3. (b) P' from each
 path's largest number of monotone runs R, computed at upload by an
 exact sweep (O(n log n) a path, added to every upload and level
@@ -778,9 +863,9 @@ bounds nothing, and exceeding it would need detection and a second
 submission, against design/007 rule 5. **Pick: (b) if g0 shows Σ P' within one chain of
 today's count on Paris at an upload cost under about a tenth of the
 crossing frame's `flatten` time; else (a), with g0's figures as its
-stated cost.** g0's counts (item 2) decide between (a) and (b) before
-anything is built; neither removes the growth with the scene, which
-only a sort without a capacity limit per dispatch set would.
+stated cost.** g0's counts (item 2), after its brute-force check of
+R, decide between (a) and (b) before anything is built. Either bound
+is guarded by the clamps and the overflow report.
 
 **Q5. Levels.** (a) Powers of two, finer at once, coarser a frame
 after every request fell to a quarter, one per layer, kept while
