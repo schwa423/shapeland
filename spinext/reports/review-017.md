@@ -288,3 +288,188 @@ guesses wrong, which is why they must be settled in the text.
 - The demo at HEAD (after o3): citations were checked at `b54db26`
   as the draft states. Line numbers in `frame.rs` and `clip.rs` have
   moved since.
+
+## Second pass
+
+Revision `5f7bffd` against `a7eba3c`, read in full. Same rules: read
+only, citations at `b54db26` unless noted.
+
+### Findings
+
+No finding blocks the build.
+
+1. **Must fix. "A tighter proven bound": define R as cyclic runs.**
+   My derivation of P' (below, "Checked") holds only if R counts, for
+   each subpath, its *cyclic* number of monotone runs. That is the
+   number of sign changes of u·Δq around the subpath, closing segment
+   to first segment included, with zero products skipped (neutral).
+   It must be summed over subpaths at one u and maximized over u. The
+   text says "its subpaths' sign changes of u·Δq" and leaves both
+   points open. Counted along the sequence without the wrap, a
+   subpath whose first and last non-zero signs differ has one more
+   run than sign changes. Example: the square (0,0), (10,0), (10,10),
+   (0,10) under u = (1, 0) gives signs +, 0, −, 0: one change counted
+   linearly, two runs. That counting puts each subpath's "+33/32 per
+   run" one short, which can undercount by up to 33/32 per subpath
+   per axis. I did not construct a placement that then exceeds P'
+   (the maximum over u often recovers it), so treat this as an
+   unproven risk to the bound, not a demonstrated failure. If a zero
+   product were counted as a sign of its own, R would only be larger,
+   which is safe. Fix: write the definition exactly, and add mutations
+   "R counted without the wrap" and "zero products as a sign".
+2. **Must fix. "Every loop and index bounded by data the CPU wrote"
+   (lines 293-297) is not true of the chain the flat fills feed.**
+   `batch_emit` writes `keys[at + n]` (`rasterize.metal` 385, 393)
+   with `at` a scan position. The kernels' own rule says such indices
+   "are not clamped: a wrong count upstream can make them access past
+   a buffer" (65-81). `batch_heads` and `batch_compact` run to
+   `rc[RC_KEYS]` without a cap (500, 513, 744). The keys buffer is
+   sized from the chain's Σ P (`keys.reserve(device, input.pieces_bound)`, `batch.rs` 481).
+   Today that bound is the exact walk's, so it cannot be exceeded.
+   Under this design it is a derived bound (P [I], P' [I], R computed
+   by a new sweep), and any error in it writes past the keys buffer
+   on the GPU, not merely drops pieces. Fix: either clamp (emit skips
+   a write at or past `pieces_cap`, and the three key-count readers
+   take min(rc[RC_KEYS], pieces_cap)); this changes existing kernels
+   whose bytes stay the same on valid data, and the change needs
+   `gpu_bounded_loops.rs` cases. Or state that the bound's proof and
+   its tests are what stand between a mistake and an out-of-bounds
+   write, and add a by-hand case at the bound's equality.
+3. **Must fix. Step g0 must build R before its tests exist.** g0
+   item 2 counts Σ P' "with each path's R and the time to compute
+   it", and Q4's pick rides on that count. So the exact angular sweep,
+   the hardest new algorithm in the design, is written in a timing
+   unit before g1-t's tests (D-19), with nothing to check it. A wrong
+   R picks (b) on wrong figures, and (b)'s P' then sizes the keys
+   buffer (finding 2). Fix: g0 also computes R by brute force (runs
+   at directions just either side of every Δq's normal, O(n²) a path,
+   offline) and requires sweep = brute force on the corpus, Tiger and
+   Paris before its count is used. Then g0 can decide Q4 as claimed.
+4. **Must fix. "Levels" and "`spinext-retain`": the norm and a failed
+   commit.** (a) Commit "decides" coarsening when "every request of a
+   frame was at most a quarter", but `request_flat(path_key, make)`
+   carries no norm. Only `begin_frame(norm)` does. Say that the
+   caller passes the frame's largest norm and that coarsening reads
+   it. (b) The unwinding (lines 551-556) releases this commit's
+   rasters and flats. It does not undo `begin_frame`'s move to a finer
+   level, or the scheduled retirement of the old level's paths. After
+   a failed commit the layer then does not "hold what it held before
+   the frame". Say that the level and the retirement happen only on a
+   successful commit, or are restored.
+5. **Note. `validate_flat` leaves e unchecked.** `place_figures` uses
+   `pow2(exp + 5 + 39)`, which `debug_assert`s −1022 ≤ j ≤ 1023
+   (`flat.rs` 92-95). A crafted `FlatPath` with an e out of F5's range
+   panics in the layer in debug builds. Check e against F5's range in
+   `validate_flat`. bbox, origin and h need no check: the corner box
+   from the stored points is what `validate_placed` bounds.
+6. **Note. "I ≤ P term by term" (line 333)** does not carry over to
+   P'. Under Q4 (b), I can exceed P' by about 0.13 n. Nothing breaks:
+   the scan scratch is sized from max(pieces, items) (`batch.rs`
+   337-338), and Σ I stays far below 2^32. But the sentence should
+   say it holds for P only.
+
+### Status of the first pass's eleven must-fix findings
+
+- 1 (n = 0, tie, clamps): settled, lines 197-200, 253-257 and 267-270.
+- 2 (scan cap, bound, offset): settled, 271-279.
+- 3 (`place`'s empty test): settled, 62-64 and 521-526.
+- 4 (upload checks): settled, 128-138, except e (finding 5 here).
+- 5 (dispatch count): settled, 26-31, 41 and 299-314; Q4 put to the
+  owner.
+- 7 (staging table): settled, 232-239.
+- 8 (growth copies): settled, verbatim copy, 155-163.
+- 9 (alignment): settled, 241-249 (64 segments, 32 items, all
+  multiples of 256 bytes).
+- 10 (layer contract and API): mostly settled, 455-459 and 534-556;
+  the norm and the unwinding of the level are still open (finding 4
+  here).
+- 13 (culling box): settled, 393-429.
+- 19 (expected gains): settled, 651-673. 72.93 − 41.1 + 3.0 to 10.6 =
+  34.8 to 42.4, consistent with the Summary's 35 to 43.
+
+### Checked and found right
+
+- **P' holds, given finding 1's definition.** The derivation, from
+  the code's count per sloped segment of crossed_y + crossed_x + 1
+  (`renderer.rs` 2597-2598):
+  - The sum of the +1 terms is at most n.
+  - Fix a row of A, u = (A00, A01). Exact ΔS = u·Δq (C cancels), so a
+    run of segments with u·Δq of one sign, zeros allowed, has exact S
+    weakly monotone. The vertex rule's floor((S + 2^38)/2^39) is
+    monotone in S, so the rounded X is weakly monotone over the run.
+  - Within a monotone run, `crossed` counts multiples of 32 *strictly*
+    inside each segment's span, and the spans meet only at vertices.
+    So the run's Σ crossed_x is at most the multiples strictly inside
+    (X_start, X_end): at most (|ΔX_run| + 31)/32.
+  - |ΔX_run| ≤ |exact ΔS_run|/2^39 + 1. Summing over the runs, Σ
+    |exact ΔS_run| = Σ_seg |u·Δq| ≤ |A00|·L_x + |A01|·L_y.
+  - So Σ crossed_x ≤ (|A00|·L_x + |A01|·L_y)/2^44 + (33/32)·R_x, with
+    R_x the runs at u. Likewise for Y with row 1, and R_x, R_y ≤ R.
+    The total is P'.
+  - Cases checked against this:
+    - Rotation, shear and reflection: R maximizes over every u, sign
+      included.
+    - A closing subpath: the cyclic run may wrap through the closing
+      segment, and disjointness still holds.
+    - Zero-length and axis-parallel segments: u·Δq = 0, neutral in
+      either run. Horizontal segments add 0 pieces and only loosen
+      the bound.
+    - A run that one row makes non-monotone is not a run at that u;
+      R counts the runs per direction, not fixed runs.
+  - No input exceeds P' under a correct R. P itself holds as in the
+    first pass.
+  - If either bound is exceeded, the items side stays clamped
+    (`flat_expand` at I, `RC_ITEMS` at min(total, I)), but the keys
+    side does not (finding 2).
+- **Padding**: no padded slot produces an item or a piece, or is read.
+  Padding falls only between chains. The scan reads the chain's
+  segment count from its padded start, `flat_expand` searches only
+  those positions and writes items below min(total, I), and
+  `raster_count` and `batch_emit` read items below `RC_ITEMS`. Stale
+  words in the gaps of the private buffers are never read. Offsets:
+  64 × 16, 64 × 4 and 32 × 8 bytes are multiples of 256.
+- **Empty fills and the tie rule**: an empty fill or one with n = 0
+  has no transform row, so no run of rows of zero length exists; "the
+  last base ≤ g" is right in any case. The `BatchFill` of an empty
+  fill gives an empty header (`batch_header` 856-861).
+- **Staging table**: it is in the flush's staging set under
+  busy-until. A frame encoded while the previous one is in flight
+  takes the other set, or waits once (counted) as today
+  (`take_staging_set`). The GPU-private buffers are ordered by hazard
+  tracking, as the chain scratch is. A grown buffer leaves the old one
+  retained.
+- **`FlatRef::Pending(i)` and the commit**: the layer validates
+  pending uploads and placed misses at request time and prepared
+  misses before any call, so only non-validation errors remain.
+  Releasing a raster that is still queued drops it from the queue
+  (`release`, `renderer.rs` 2843-2851); releasing a fresh flat leaves
+  only a hole.
+- **Control box in floating point**: `clip.rs` 139 computes
+  (l00·x) + (l01·y) with separate roundings (Rust does not contract
+  to FMA). Round-to-nearest multiplication by a fixed factor and
+  round-to-nearest addition are each monotone, so the corner computed
+  by the same expression bounds every control point. The text
+  requires the same function and order (lines 409-413).
+- **No narration**: no mention of a review, a revision or an earlier
+  draft in the document (searched: review, revis, draft, finding,
+  corrected and others).
+- **Protected files**: no step needs one. g7 adds bench blocks under
+  new names. Finding 2's clamp would change existing kernels and
+  `gpu_bounded_loops.rs`, neither of which is on the protected list.
+- **New citations checked**: `flat.rs` 379, 465; `xform.metal` 36;
+  `rasterize.metal` 892-901; `batch.rs` 61-65, 444, 457;
+  `renderer.rs` 1515, 1603, 1618-1633, 1657-1660, 2828-2830,
+  2834-2838, 3274 (`force_piece_capacity`, in `testing`, which
+  `spinext-timing` already uses); `clip.rs` 139; `flat_bench.rs` 417
+  (`level_for`). All say what the text says.
+
+### Not checked (second pass)
+
+- Whether the maximum over u of a *linear* sign-change count can
+  actually fall below the cyclic runs a placement realizes. I did not
+  search for a counterexample to finding 1; I only showed the gap.
+- The angular sweep's own correctness and its O(n log n) claim, and
+  whether `sort_indirect` clamps its key count to its capacity.
+- Anything on a GPU; `model/`; the layer's code beyond `commit` and
+  `request`; whether `DemoScene` paths are in the anchored coordinates
+  `transformed_box` receives.
