@@ -1,0 +1,686 @@
+scene	view	item	value
+corpus	adapter	fills	2331
+corpus	adapter	flat_fills	2331
+corpus	adapter	first_preparation_fills	0
+corpus	adapter	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+corpus	adapter	errors	none
+corpus	adapter	stored_segments_n	47923
+corpus	adapter	segments	47923
+corpus	adapter	actual_pieces	1010665
+corpus	adapter	actual_pieces_r25	1002298
+corpus	adapter	actual_items	134530
+corpus	adapter	sum_p	1866431
+corpus	adapter	sum_p_tight	1789280
+corpus	adapter	sum_i	272680
+corpus	adapter	max_ratio_p	74.375 (fill 0)
+corpus	adapter	max_ratio_p_tight	72.875 (fill 0)
+corpus	adapter	max_ratio_i	28.500 (fill 2)
+corpus	adapter	bounds_violated	0
+corpus	adapter	chains_actual	662 (chunked 0)
+corpus	adapter	chains_p	662 (chunked 0)
+corpus	adapter	chains_p_tight	662 (chunked 0)
+corpus	adapter	chains_actual_pieces_only	662 (chunked 0)
+corpus	adapter	chains_p_pieces_only	662 (chunked 0)
+corpus	adapter	chains_p_tight_pieces_only	662 (chunked 0)
+corpus	adapter	flat_fills_p_over_capacity	0
+corpus	adapter	flat_fills_p_tight_over_capacity	0
+corpus	adapter	corner_box_misses_walk_box	0
+corpus	adapter	scenes	665
+corpus	adapter	paths_flattened	2331
+corpus	adapter	flatten_errors	0
+corpus	adapter	r_sweep_seconds	0.001309
+corpus	adapter	r_sweep_ns_per_stored_segment	27.31
+corpus	adapter	flatten_seconds	0.000705
+corpus	adapter	r_sweep_over_flatten	1.8554
+tiger-1280x800	zoom-A	fills	182
+tiger-1280x800	zoom-A	flat_fills	182
+tiger-1280x800	zoom-A	first_preparation_fills	0
+tiger-1280x800	zoom-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-1280x800	zoom-A	errors	none
+tiger-1280x800	zoom-A	stored_segments_n	69751
+tiger-1280x800	zoom-A	segments	69751
+tiger-1280x800	zoom-A	actual_pieces	198835
+tiger-1280x800	zoom-A	actual_pieces_r25	198739
+tiger-1280x800	zoom-A	actual_items	66230
+tiger-1280x800	zoom-A	sum_p	352017
+tiger-1280x800	zoom-A	sum_p_tight	214829
+tiger-1280x800	zoom-A	sum_i	96548
+tiger-1280x800	zoom-A	max_ratio_p	3.488 (fill 108)
+tiger-1280x800	zoom-A	max_ratio_p_tight	1.669 (fill 108)
+tiger-1280x800	zoom-A	max_ratio_i	3.315 (fill 108)
+tiger-1280x800	zoom-A	bounds_violated	0
+tiger-1280x800	zoom-A	chains_actual	1 (chunked 0)
+tiger-1280x800	zoom-A	chains_p	1 (chunked 0)
+tiger-1280x800	zoom-A	chains_p_tight	1 (chunked 0)
+tiger-1280x800	zoom-A	chains_actual_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-A	chains_p_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-A	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-A	flat_fills_p_over_capacity	0
+tiger-1280x800	zoom-A	flat_fills_p_tight_over_capacity	0
+tiger-1280x800	zoom-A	corner_box_misses_walk_box	0
+tiger-1280x800	zoom-A	level_zoom	8
+tiger-1280x800	zoom-A	level_rotate	8
+tiger-1280x800	zoom-A	paths_flattened_zoom	182
+tiger-1280x800	zoom-A	r_sweep_seconds	0.002115
+tiger-1280x800	zoom-A	r_sweep_ns_per_stored_segment	30.33
+tiger-1280x800	zoom-A	flatten_seconds	0.000743
+tiger-1280x800	zoom-A	r_sweep_over_flatten	2.8467
+tiger-1280x800	zoom-A	norm_l_frobenius	5.656854
+tiger-1280x800	zoom-A	level_of_norm	8
+tiger-1280x800	zoom-A	level_used	8
+tiger-1280x800	zoom-A	clipped_fills	0
+tiger-1280x800	zoom-A	candidates_walk_box	23372
+tiger-1280x800	zoom-A	candidates_corner_box	23372
+tiger-1280x800	zoom-A	culling_instances	182
+tiger-1280x800	zoom-A	culling_kept_transformed_box	182
+tiger-1280x800	zoom-A	culling_kept_control_box	182
+tiger-1280x800	zoom-A	control_keeps_transformed_culls	0
+tiger-1280x800	zoom-A	control_culls_transformed_keeps	0
+tiger-1280x800	zoom-A	culling_no_f3_box	0
+tiger-1280x800	zoom-A	oversized_px	16384
+tiger-1280x800	zoom-B	fills	182
+tiger-1280x800	zoom-B	flat_fills	182
+tiger-1280x800	zoom-B	first_preparation_fills	0
+tiger-1280x800	zoom-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-1280x800	zoom-B	errors	none
+tiger-1280x800	zoom-B	stored_segments_n	69751
+tiger-1280x800	zoom-B	segments	69751
+tiger-1280x800	zoom-B	actual_pieces	200143
+tiger-1280x800	zoom-B	actual_pieces_r25	200063
+tiger-1280x800	zoom-B	actual_items	66278
+tiger-1280x800	zoom-B	sum_p	353411
+tiger-1280x800	zoom-B	sum_p_tight	216223
+tiger-1280x800	zoom-B	sum_i	96723
+tiger-1280x800	zoom-B	max_ratio_p	3.420 (fill 108)
+tiger-1280x800	zoom-B	max_ratio_p_tight	1.641 (fill 108)
+tiger-1280x800	zoom-B	max_ratio_i	3.321 (fill 108)
+tiger-1280x800	zoom-B	bounds_violated	0
+tiger-1280x800	zoom-B	chains_actual	1 (chunked 0)
+tiger-1280x800	zoom-B	chains_p	1 (chunked 0)
+tiger-1280x800	zoom-B	chains_p_tight	1 (chunked 0)
+tiger-1280x800	zoom-B	chains_actual_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-B	chains_p_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-B	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-1280x800	zoom-B	flat_fills_p_over_capacity	0
+tiger-1280x800	zoom-B	flat_fills_p_tight_over_capacity	0
+tiger-1280x800	zoom-B	corner_box_misses_walk_box	0
+tiger-1280x800	zoom-B	norm_l_frobenius	5.713423
+tiger-1280x800	zoom-B	level_of_norm	8
+tiger-1280x800	zoom-B	level_used	8
+tiger-1280x800	zoom-B	clipped_fills	0
+tiger-1280x800	zoom-B	candidates_walk_box	23748
+tiger-1280x800	zoom-B	candidates_corner_box	23748
+tiger-1280x800	zoom-B	culling_instances	182
+tiger-1280x800	zoom-B	culling_kept_transformed_box	182
+tiger-1280x800	zoom-B	culling_kept_control_box	182
+tiger-1280x800	zoom-B	control_keeps_transformed_culls	0
+tiger-1280x800	zoom-B	control_culls_transformed_keeps	0
+tiger-1280x800	zoom-B	culling_no_f3_box	0
+tiger-1280x800	zoom-B	oversized_px	16384
+tiger-1280x800	rotate-A	fills	182
+tiger-1280x800	rotate-A	flat_fills	182
+tiger-1280x800	rotate-A	first_preparation_fills	0
+tiger-1280x800	rotate-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-1280x800	rotate-A	errors	none
+tiger-1280x800	rotate-A	stored_segments_n	69751
+tiger-1280x800	rotate-A	segments	69751
+tiger-1280x800	rotate-A	actual_pieces	198835
+tiger-1280x800	rotate-A	actual_pieces_r25	198739
+tiger-1280x800	rotate-A	actual_items	66230
+tiger-1280x800	rotate-A	sum_p	352017
+tiger-1280x800	rotate-A	sum_p_tight	214829
+tiger-1280x800	rotate-A	sum_i	96548
+tiger-1280x800	rotate-A	max_ratio_p	3.488 (fill 108)
+tiger-1280x800	rotate-A	max_ratio_p_tight	1.669 (fill 108)
+tiger-1280x800	rotate-A	max_ratio_i	3.315 (fill 108)
+tiger-1280x800	rotate-A	bounds_violated	0
+tiger-1280x800	rotate-A	chains_actual	1 (chunked 0)
+tiger-1280x800	rotate-A	chains_p	1 (chunked 0)
+tiger-1280x800	rotate-A	chains_p_tight	1 (chunked 0)
+tiger-1280x800	rotate-A	chains_actual_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-A	chains_p_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-A	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-A	flat_fills_p_over_capacity	0
+tiger-1280x800	rotate-A	flat_fills_p_tight_over_capacity	0
+tiger-1280x800	rotate-A	corner_box_misses_walk_box	0
+tiger-1280x800	rotate-A	norm_l_frobenius	5.656854
+tiger-1280x800	rotate-A	level_of_norm	8
+tiger-1280x800	rotate-A	level_used	8
+tiger-1280x800	rotate-A	clipped_fills	0
+tiger-1280x800	rotate-A	candidates_walk_box	23372
+tiger-1280x800	rotate-A	candidates_corner_box	23372
+tiger-1280x800	rotate-A	culling_instances	182
+tiger-1280x800	rotate-A	culling_kept_transformed_box	182
+tiger-1280x800	rotate-A	culling_kept_control_box	182
+tiger-1280x800	rotate-A	control_keeps_transformed_culls	0
+tiger-1280x800	rotate-A	control_culls_transformed_keeps	0
+tiger-1280x800	rotate-A	culling_no_f3_box	0
+tiger-1280x800	rotate-A	oversized_px	16384
+tiger-1280x800	rotate-B	fills	182
+tiger-1280x800	rotate-B	flat_fills	182
+tiger-1280x800	rotate-B	first_preparation_fills	0
+tiger-1280x800	rotate-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-1280x800	rotate-B	errors	none
+tiger-1280x800	rotate-B	stored_segments_n	69751
+tiger-1280x800	rotate-B	segments	69751
+tiger-1280x800	rotate-B	actual_pieces	198772
+tiger-1280x800	rotate-B	actual_pieces_r25	198679
+tiger-1280x800	rotate-B	actual_items	66259
+tiger-1280x800	rotate-B	sum_p	354405
+tiger-1280x800	rotate-B	sum_p_tight	217217
+tiger-1280x800	rotate-B	sum_i	96849
+tiger-1280x800	rotate-B	max_ratio_p	3.507 (fill 108)
+tiger-1280x800	rotate-B	max_ratio_p_tight	1.685 (fill 108)
+tiger-1280x800	rotate-B	max_ratio_i	3.361 (fill 108)
+tiger-1280x800	rotate-B	bounds_violated	0
+tiger-1280x800	rotate-B	chains_actual	1 (chunked 0)
+tiger-1280x800	rotate-B	chains_p	1 (chunked 0)
+tiger-1280x800	rotate-B	chains_p_tight	1 (chunked 0)
+tiger-1280x800	rotate-B	chains_actual_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-B	chains_p_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-B	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-1280x800	rotate-B	flat_fills_p_over_capacity	0
+tiger-1280x800	rotate-B	flat_fills_p_tight_over_capacity	0
+tiger-1280x800	rotate-B	corner_box_misses_walk_box	0
+tiger-1280x800	rotate-B	norm_l_frobenius	5.656854
+tiger-1280x800	rotate-B	level_of_norm	8
+tiger-1280x800	rotate-B	level_used	8
+tiger-1280x800	rotate-B	clipped_fills	0
+tiger-1280x800	rotate-B	candidates_walk_box	23281
+tiger-1280x800	rotate-B	candidates_corner_box	24364
+tiger-1280x800	rotate-B	culling_instances	182
+tiger-1280x800	rotate-B	culling_kept_transformed_box	182
+tiger-1280x800	rotate-B	culling_kept_control_box	182
+tiger-1280x800	rotate-B	control_keeps_transformed_culls	0
+tiger-1280x800	rotate-B	control_culls_transformed_keeps	0
+tiger-1280x800	rotate-B	culling_no_f3_box	0
+tiger-1280x800	rotate-B	oversized_px	16384
+tiger-2048x2048	zoom-A	fills	182
+tiger-2048x2048	zoom-A	flat_fills	182
+tiger-2048x2048	zoom-A	first_preparation_fills	0
+tiger-2048x2048	zoom-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-2048x2048	zoom-A	errors	none
+tiger-2048x2048	zoom-A	stored_segments_n	96094
+tiger-2048x2048	zoom-A	segments	96094
+tiger-2048x2048	zoom-A	actual_pieces	439393
+tiger-2048x2048	zoom-A	actual_pieces_r25	439224
+tiger-2048x2048	zoom-A	actual_items	97642
+tiger-2048x2048	zoom-A	sum_p	648353
+tiger-2048x2048	zoom-A	sum_p_tight	456873
+tiger-2048x2048	zoom-A	sum_i	153347
+tiger-2048x2048	zoom-A	max_ratio_p	2.235 (fill 108)
+tiger-2048x2048	zoom-A	max_ratio_p_tight	1.295 (fill 108)
+tiger-2048x2048	zoom-A	max_ratio_i	2.916 (fill 108)
+tiger-2048x2048	zoom-A	bounds_violated	0
+tiger-2048x2048	zoom-A	chains_actual	1 (chunked 0)
+tiger-2048x2048	zoom-A	chains_p	1 (chunked 0)
+tiger-2048x2048	zoom-A	chains_p_tight	1 (chunked 0)
+tiger-2048x2048	zoom-A	chains_actual_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-A	chains_p_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-A	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-A	flat_fills_p_over_capacity	0
+tiger-2048x2048	zoom-A	flat_fills_p_tight_over_capacity	0
+tiger-2048x2048	zoom-A	corner_box_misses_walk_box	0
+tiger-2048x2048	zoom-A	level_zoom	16
+tiger-2048x2048	zoom-A	level_rotate	16
+tiger-2048x2048	zoom-A	paths_flattened_zoom	182
+tiger-2048x2048	zoom-A	r_sweep_seconds	0.002936
+tiger-2048x2048	zoom-A	r_sweep_ns_per_stored_segment	30.55
+tiger-2048x2048	zoom-A	flatten_seconds	0.000963
+tiger-2048x2048	zoom-A	r_sweep_over_flatten	3.0484
+tiger-2048x2048	zoom-A	norm_l_frobenius	14.481547
+tiger-2048x2048	zoom-A	level_of_norm	16
+tiger-2048x2048	zoom-A	level_used	16
+tiger-2048x2048	zoom-A	clipped_fills	0
+tiger-2048x2048	zoom-A	candidates_walk_box	140070
+tiger-2048x2048	zoom-A	candidates_corner_box	140070
+tiger-2048x2048	zoom-A	culling_instances	182
+tiger-2048x2048	zoom-A	culling_kept_transformed_box	182
+tiger-2048x2048	zoom-A	culling_kept_control_box	182
+tiger-2048x2048	zoom-A	control_keeps_transformed_culls	0
+tiger-2048x2048	zoom-A	control_culls_transformed_keeps	0
+tiger-2048x2048	zoom-A	culling_no_f3_box	0
+tiger-2048x2048	zoom-A	oversized_px	16384
+tiger-2048x2048	zoom-B	fills	182
+tiger-2048x2048	zoom-B	flat_fills	182
+tiger-2048x2048	zoom-B	first_preparation_fills	0
+tiger-2048x2048	zoom-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-2048x2048	zoom-B	errors	none
+tiger-2048x2048	zoom-B	stored_segments_n	96094
+tiger-2048x2048	zoom-B	segments	96094
+tiger-2048x2048	zoom-B	actual_pieces	442770
+tiger-2048x2048	zoom-B	actual_pieces_r25	442598
+tiger-2048x2048	zoom-B	actual_items	97835
+tiger-2048x2048	zoom-B	sum_p	651889
+tiger-2048x2048	zoom-B	sum_p_tight	460409
+tiger-2048x2048	zoom-B	sum_i	153784
+tiger-2048x2048	zoom-B	max_ratio_p	2.239 (fill 140)
+tiger-2048x2048	zoom-B	max_ratio_p_tight	1.299 (fill 140)
+tiger-2048x2048	zoom-B	max_ratio_i	2.933 (fill 108)
+tiger-2048x2048	zoom-B	bounds_violated	0
+tiger-2048x2048	zoom-B	chains_actual	1 (chunked 0)
+tiger-2048x2048	zoom-B	chains_p	1 (chunked 0)
+tiger-2048x2048	zoom-B	chains_p_tight	1 (chunked 0)
+tiger-2048x2048	zoom-B	chains_actual_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-B	chains_p_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-B	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-2048x2048	zoom-B	flat_fills_p_over_capacity	0
+tiger-2048x2048	zoom-B	flat_fills_p_tight_over_capacity	0
+tiger-2048x2048	zoom-B	corner_box_misses_walk_box	0
+tiger-2048x2048	zoom-B	norm_l_frobenius	14.626362
+tiger-2048x2048	zoom-B	level_of_norm	16
+tiger-2048x2048	zoom-B	level_used	16
+tiger-2048x2048	zoom-B	clipped_fills	0
+tiger-2048x2048	zoom-B	candidates_walk_box	142943
+tiger-2048x2048	zoom-B	candidates_corner_box	142943
+tiger-2048x2048	zoom-B	culling_instances	182
+tiger-2048x2048	zoom-B	culling_kept_transformed_box	182
+tiger-2048x2048	zoom-B	culling_kept_control_box	182
+tiger-2048x2048	zoom-B	control_keeps_transformed_culls	0
+tiger-2048x2048	zoom-B	control_culls_transformed_keeps	0
+tiger-2048x2048	zoom-B	culling_no_f3_box	0
+tiger-2048x2048	zoom-B	oversized_px	16384
+tiger-2048x2048	rotate-A	fills	182
+tiger-2048x2048	rotate-A	flat_fills	182
+tiger-2048x2048	rotate-A	first_preparation_fills	0
+tiger-2048x2048	rotate-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-2048x2048	rotate-A	errors	none
+tiger-2048x2048	rotate-A	stored_segments_n	96094
+tiger-2048x2048	rotate-A	segments	96094
+tiger-2048x2048	rotate-A	actual_pieces	439393
+tiger-2048x2048	rotate-A	actual_pieces_r25	439224
+tiger-2048x2048	rotate-A	actual_items	97642
+tiger-2048x2048	rotate-A	sum_p	648353
+tiger-2048x2048	rotate-A	sum_p_tight	456873
+tiger-2048x2048	rotate-A	sum_i	153347
+tiger-2048x2048	rotate-A	max_ratio_p	2.235 (fill 108)
+tiger-2048x2048	rotate-A	max_ratio_p_tight	1.295 (fill 108)
+tiger-2048x2048	rotate-A	max_ratio_i	2.916 (fill 108)
+tiger-2048x2048	rotate-A	bounds_violated	0
+tiger-2048x2048	rotate-A	chains_actual	1 (chunked 0)
+tiger-2048x2048	rotate-A	chains_p	1 (chunked 0)
+tiger-2048x2048	rotate-A	chains_p_tight	1 (chunked 0)
+tiger-2048x2048	rotate-A	chains_actual_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-A	chains_p_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-A	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-A	flat_fills_p_over_capacity	0
+tiger-2048x2048	rotate-A	flat_fills_p_tight_over_capacity	0
+tiger-2048x2048	rotate-A	corner_box_misses_walk_box	0
+tiger-2048x2048	rotate-A	norm_l_frobenius	14.481547
+tiger-2048x2048	rotate-A	level_of_norm	16
+tiger-2048x2048	rotate-A	level_used	16
+tiger-2048x2048	rotate-A	clipped_fills	0
+tiger-2048x2048	rotate-A	candidates_walk_box	140070
+tiger-2048x2048	rotate-A	candidates_corner_box	140070
+tiger-2048x2048	rotate-A	culling_instances	182
+tiger-2048x2048	rotate-A	culling_kept_transformed_box	182
+tiger-2048x2048	rotate-A	culling_kept_control_box	182
+tiger-2048x2048	rotate-A	control_keeps_transformed_culls	0
+tiger-2048x2048	rotate-A	control_culls_transformed_keeps	0
+tiger-2048x2048	rotate-A	culling_no_f3_box	0
+tiger-2048x2048	rotate-A	oversized_px	16384
+tiger-2048x2048	rotate-B	fills	182
+tiger-2048x2048	rotate-B	flat_fills	182
+tiger-2048x2048	rotate-B	first_preparation_fills	0
+tiger-2048x2048	rotate-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+tiger-2048x2048	rotate-B	errors	none
+tiger-2048x2048	rotate-B	stored_segments_n	96094
+tiger-2048x2048	rotate-B	segments	96094
+tiger-2048x2048	rotate-B	actual_pieces	439193
+tiger-2048x2048	rotate-B	actual_pieces_r25	439031
+tiger-2048x2048	rotate-B	actual_items	97656
+tiger-2048x2048	rotate-B	sum_p	654465
+tiger-2048x2048	rotate-B	sum_p_tight	462985
+tiger-2048x2048	rotate-B	sum_i	154115
+tiger-2048x2048	rotate-B	max_ratio_p	2.266 (fill 108)
+tiger-2048x2048	rotate-B	max_ratio_p_tight	1.319 (fill 108)
+tiger-2048x2048	rotate-B	max_ratio_i	2.925 (fill 108)
+tiger-2048x2048	rotate-B	bounds_violated	0
+tiger-2048x2048	rotate-B	chains_actual	1 (chunked 0)
+tiger-2048x2048	rotate-B	chains_p	1 (chunked 0)
+tiger-2048x2048	rotate-B	chains_p_tight	1 (chunked 0)
+tiger-2048x2048	rotate-B	chains_actual_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-B	chains_p_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-B	chains_p_tight_pieces_only	1 (chunked 0)
+tiger-2048x2048	rotate-B	flat_fills_p_over_capacity	0
+tiger-2048x2048	rotate-B	flat_fills_p_tight_over_capacity	0
+tiger-2048x2048	rotate-B	corner_box_misses_walk_box	0
+tiger-2048x2048	rotate-B	norm_l_frobenius	14.481547
+tiger-2048x2048	rotate-B	level_of_norm	16
+tiger-2048x2048	rotate-B	level_used	16
+tiger-2048x2048	rotate-B	clipped_fills	0
+tiger-2048x2048	rotate-B	candidates_walk_box	138729
+tiger-2048x2048	rotate-B	candidates_corner_box	147045
+tiger-2048x2048	rotate-B	culling_instances	182
+tiger-2048x2048	rotate-B	culling_kept_transformed_box	182
+tiger-2048x2048	rotate-B	culling_kept_control_box	182
+tiger-2048x2048	rotate-B	control_keeps_transformed_culls	0
+tiger-2048x2048	rotate-B	control_culls_transformed_keeps	0
+tiger-2048x2048	rotate-B	culling_no_f3_box	0
+tiger-2048x2048	rotate-B	oversized_px	16384
+paris-1280x800	zoom-A	fills	50620
+paris-1280x800	zoom-A	flat_fills	50620
+paris-1280x800	zoom-A	first_preparation_fills	0
+paris-1280x800	zoom-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-1280x800	zoom-A	errors	none
+paris-1280x800	zoom-A	stored_segments_n	1277120
+paris-1280x800	zoom-A	segments	1277120
+paris-1280x800	zoom-A	actual_pieces	3050806
+paris-1280x800	zoom-A	actual_pieces_r25	3049397
+paris-1280x800	zoom-A	actual_items	1245011
+paris-1280x800	zoom-A	sum_p	5898003
+paris-1280x800	zoom-A	sum_p_tight	4124142
+paris-1280x800	zoom-A	sum_i	1777528
+paris-1280x800	zoom-A	max_ratio_p	10.500 (fill 36277)
+paris-1280x800	zoom-A	max_ratio_p_tight	8.500 (fill 35115)
+paris-1280x800	zoom-A	max_ratio_i	5.000 (fill 22945)
+paris-1280x800	zoom-A	bounds_violated	0
+paris-1280x800	zoom-A	chains_actual	2 (chunked 0)
+paris-1280x800	zoom-A	chains_p	3 (chunked 0)
+paris-1280x800	zoom-A	chains_p_tight	2 (chunked 0)
+paris-1280x800	zoom-A	chains_actual_pieces_only	2 (chunked 0)
+paris-1280x800	zoom-A	chains_p_pieces_only	3 (chunked 0)
+paris-1280x800	zoom-A	chains_p_tight_pieces_only	2 (chunked 0)
+paris-1280x800	zoom-A	flat_fills_p_over_capacity	0
+paris-1280x800	zoom-A	flat_fills_p_tight_over_capacity	0
+paris-1280x800	zoom-A	corner_box_misses_walk_box	0
+paris-1280x800	zoom-A	level_zoom	2
+paris-1280x800	zoom-A	level_rotate	2
+paris-1280x800	zoom-A	paths_flattened_zoom	50620
+paris-1280x800	zoom-A	r_sweep_seconds	0.046674
+paris-1280x800	zoom-A	r_sweep_ns_per_stored_segment	36.55
+paris-1280x800	zoom-A	flatten_seconds	0.023283
+paris-1280x800	zoom-A	r_sweep_over_flatten	2.0047
+paris-1280x800	zoom-A	norm_l_frobenius	1.065321
+paris-1280x800	zoom-A	level_of_norm	2
+paris-1280x800	zoom-A	level_used	2
+paris-1280x800	zoom-A	clipped_fills	0
+paris-1280x800	zoom-A	candidates_walk_box	183832
+paris-1280x800	zoom-A	candidates_corner_box	183834
+paris-1280x800	zoom-A	culling_instances	50620
+paris-1280x800	zoom-A	culling_kept_transformed_box	50620
+paris-1280x800	zoom-A	culling_kept_control_box	50620
+paris-1280x800	zoom-A	control_keeps_transformed_culls	0
+paris-1280x800	zoom-A	control_culls_transformed_keeps	0
+paris-1280x800	zoom-A	culling_no_f3_box	0
+paris-1280x800	zoom-A	oversized_px	16384
+paris-1280x800	zoom-B	fills	50620
+paris-1280x800	zoom-B	flat_fills	50620
+paris-1280x800	zoom-B	first_preparation_fills	0
+paris-1280x800	zoom-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-1280x800	zoom-B	errors	none
+paris-1280x800	zoom-B	stored_segments_n	1277120
+paris-1280x800	zoom-B	segments	1277120
+paris-1280x800	zoom-B	actual_pieces	3069926
+paris-1280x800	zoom-B	actual_pieces_r25	3068417
+paris-1280x800	zoom-B	actual_items	1245950
+paris-1280x800	zoom-B	sum_p	5917205
+paris-1280x800	zoom-B	sum_p_tight	4143344
+paris-1280x800	zoom-B	sum_i	1779992
+paris-1280x800	zoom-B	max_ratio_p	11.500 (fill 33530)
+paris-1280x800	zoom-B	max_ratio_p_tight	11.500 (fill 33530)
+paris-1280x800	zoom-B	max_ratio_i	4.500 (fill 28638)
+paris-1280x800	zoom-B	bounds_violated	0
+paris-1280x800	zoom-B	chains_actual	2 (chunked 0)
+paris-1280x800	zoom-B	chains_p	3 (chunked 0)
+paris-1280x800	zoom-B	chains_p_tight	2 (chunked 0)
+paris-1280x800	zoom-B	chains_actual_pieces_only	2 (chunked 0)
+paris-1280x800	zoom-B	chains_p_pieces_only	3 (chunked 0)
+paris-1280x800	zoom-B	chains_p_tight_pieces_only	2 (chunked 0)
+paris-1280x800	zoom-B	flat_fills_p_over_capacity	0
+paris-1280x800	zoom-B	flat_fills_p_tight_over_capacity	0
+paris-1280x800	zoom-B	corner_box_misses_walk_box	0
+paris-1280x800	zoom-B	norm_l_frobenius	1.075974
+paris-1280x800	zoom-B	level_of_norm	2
+paris-1280x800	zoom-B	level_used	2
+paris-1280x800	zoom-B	clipped_fills	0
+paris-1280x800	zoom-B	candidates_walk_box	185760
+paris-1280x800	zoom-B	candidates_corner_box	185760
+paris-1280x800	zoom-B	culling_instances	50620
+paris-1280x800	zoom-B	culling_kept_transformed_box	50620
+paris-1280x800	zoom-B	culling_kept_control_box	50620
+paris-1280x800	zoom-B	control_keeps_transformed_culls	0
+paris-1280x800	zoom-B	control_culls_transformed_keeps	0
+paris-1280x800	zoom-B	culling_no_f3_box	0
+paris-1280x800	zoom-B	oversized_px	16384
+paris-1280x800	rotate-A	fills	50620
+paris-1280x800	rotate-A	flat_fills	50620
+paris-1280x800	rotate-A	first_preparation_fills	0
+paris-1280x800	rotate-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-1280x800	rotate-A	errors	none
+paris-1280x800	rotate-A	stored_segments_n	1277120
+paris-1280x800	rotate-A	segments	1277120
+paris-1280x800	rotate-A	actual_pieces	3050806
+paris-1280x800	rotate-A	actual_pieces_r25	3049397
+paris-1280x800	rotate-A	actual_items	1245011
+paris-1280x800	rotate-A	sum_p	5898003
+paris-1280x800	rotate-A	sum_p_tight	4124142
+paris-1280x800	rotate-A	sum_i	1777528
+paris-1280x800	rotate-A	max_ratio_p	10.500 (fill 36277)
+paris-1280x800	rotate-A	max_ratio_p_tight	8.500 (fill 35115)
+paris-1280x800	rotate-A	max_ratio_i	5.000 (fill 22945)
+paris-1280x800	rotate-A	bounds_violated	0
+paris-1280x800	rotate-A	chains_actual	2 (chunked 0)
+paris-1280x800	rotate-A	chains_p	3 (chunked 0)
+paris-1280x800	rotate-A	chains_p_tight	2 (chunked 0)
+paris-1280x800	rotate-A	chains_actual_pieces_only	2 (chunked 0)
+paris-1280x800	rotate-A	chains_p_pieces_only	3 (chunked 0)
+paris-1280x800	rotate-A	chains_p_tight_pieces_only	2 (chunked 0)
+paris-1280x800	rotate-A	flat_fills_p_over_capacity	0
+paris-1280x800	rotate-A	flat_fills_p_tight_over_capacity	0
+paris-1280x800	rotate-A	corner_box_misses_walk_box	0
+paris-1280x800	rotate-A	norm_l_frobenius	1.065321
+paris-1280x800	rotate-A	level_of_norm	2
+paris-1280x800	rotate-A	level_used	2
+paris-1280x800	rotate-A	clipped_fills	0
+paris-1280x800	rotate-A	candidates_walk_box	183832
+paris-1280x800	rotate-A	candidates_corner_box	183834
+paris-1280x800	rotate-A	culling_instances	50620
+paris-1280x800	rotate-A	culling_kept_transformed_box	50620
+paris-1280x800	rotate-A	culling_kept_control_box	50620
+paris-1280x800	rotate-A	control_keeps_transformed_culls	0
+paris-1280x800	rotate-A	control_culls_transformed_keeps	0
+paris-1280x800	rotate-A	culling_no_f3_box	0
+paris-1280x800	rotate-A	oversized_px	16384
+paris-1280x800	rotate-B	fills	50620
+paris-1280x800	rotate-B	flat_fills	50620
+paris-1280x800	rotate-B	first_preparation_fills	0
+paris-1280x800	rotate-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-1280x800	rotate-B	errors	none
+paris-1280x800	rotate-B	stored_segments_n	1277120
+paris-1280x800	rotate-B	segments	1277120
+paris-1280x800	rotate-B	actual_pieces	3070277
+paris-1280x800	rotate-B	actual_pieces_r25	3068775
+paris-1280x800	rotate-B	actual_items	1250188
+paris-1280x800	rotate-B	sum_p	5931249
+paris-1280x800	rotate-B	sum_p_tight	4157388
+paris-1280x800	rotate-B	sum_i	1781745
+paris-1280x800	rotate-B	max_ratio_p	10.000 (fill 33994)
+paris-1280x800	rotate-B	max_ratio_p_tight	8.500 (fill 35115)
+paris-1280x800	rotate-B	max_ratio_i	4.500 (fill 33128)
+paris-1280x800	rotate-B	bounds_violated	0
+paris-1280x800	rotate-B	chains_actual	2 (chunked 0)
+paris-1280x800	rotate-B	chains_p	3 (chunked 0)
+paris-1280x800	rotate-B	chains_p_tight	2 (chunked 0)
+paris-1280x800	rotate-B	chains_actual_pieces_only	2 (chunked 0)
+paris-1280x800	rotate-B	chains_p_pieces_only	3 (chunked 0)
+paris-1280x800	rotate-B	chains_p_tight_pieces_only	2 (chunked 0)
+paris-1280x800	rotate-B	flat_fills_p_over_capacity	0
+paris-1280x800	rotate-B	flat_fills_p_tight_over_capacity	0
+paris-1280x800	rotate-B	corner_box_misses_walk_box	0
+paris-1280x800	rotate-B	norm_l_frobenius	1.065321
+paris-1280x800	rotate-B	level_of_norm	2
+paris-1280x800	rotate-B	level_used	2
+paris-1280x800	rotate-B	clipped_fills	0
+paris-1280x800	rotate-B	candidates_walk_box	184783
+paris-1280x800	rotate-B	candidates_corner_box	188083
+paris-1280x800	rotate-B	culling_instances	50620
+paris-1280x800	rotate-B	culling_kept_transformed_box	50620
+paris-1280x800	rotate-B	culling_kept_control_box	50620
+paris-1280x800	rotate-B	control_keeps_transformed_culls	0
+paris-1280x800	rotate-B	control_culls_transformed_keeps	0
+paris-1280x800	rotate-B	culling_no_f3_box	0
+paris-1280x800	rotate-B	oversized_px	16384
+paris-2048x2048	zoom-A	fills	50620
+paris-2048x2048	zoom-A	flat_fills	50620
+paris-2048x2048	zoom-A	first_preparation_fills	0
+paris-2048x2048	zoom-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-2048x2048	zoom-A	errors	none
+paris-2048x2048	zoom-A	stored_segments_n	1447073
+paris-2048x2048	zoom-A	segments	1447073
+paris-2048x2048	zoom-A	actual_pieces	6053386
+paris-2048x2048	zoom-A	actual_pieces_r25	6051166
+paris-2048x2048	zoom-A	actual_items	1551446
+paris-2048x2048	zoom-A	sum_p	9268210
+paris-2048x2048	zoom-A	sum_p_tight	7146023
+paris-2048x2048	zoom-A	sum_i	2324819
+paris-2048x2048	zoom-A	max_ratio_p	8.000 (fill 36925)
+paris-2048x2048	zoom-A	max_ratio_p_tight	7.125 (fill 48150)
+paris-2048x2048	zoom-A	max_ratio_i	6.000 (fill 48150)
+paris-2048x2048	zoom-A	bounds_violated	0
+paris-2048x2048	zoom-A	chains_actual	3 (chunked 0)
+paris-2048x2048	zoom-A	chains_p	5 (chunked 0)
+paris-2048x2048	zoom-A	chains_p_tight	4 (chunked 0)
+paris-2048x2048	zoom-A	chains_actual_pieces_only	3 (chunked 0)
+paris-2048x2048	zoom-A	chains_p_pieces_only	5 (chunked 0)
+paris-2048x2048	zoom-A	chains_p_tight_pieces_only	4 (chunked 0)
+paris-2048x2048	zoom-A	flat_fills_p_over_capacity	0
+paris-2048x2048	zoom-A	flat_fills_p_tight_over_capacity	0
+paris-2048x2048	zoom-A	corner_box_misses_walk_box	0
+paris-2048x2048	zoom-A	level_zoom	4
+paris-2048x2048	zoom-A	level_rotate	4
+paris-2048x2048	zoom-A	paths_flattened_zoom	50620
+paris-2048x2048	zoom-A	r_sweep_seconds	0.051684
+paris-2048x2048	zoom-A	r_sweep_ns_per_stored_segment	35.72
+paris-2048x2048	zoom-A	flatten_seconds	0.025235
+paris-2048x2048	zoom-A	r_sweep_over_flatten	2.0481
+paris-2048x2048	zoom-A	norm_l_frobenius	2.633009
+paris-2048x2048	zoom-A	level_of_norm	4
+paris-2048x2048	zoom-A	level_used	4
+paris-2048x2048	zoom-A	clipped_fills	0
+paris-2048x2048	zoom-A	candidates_walk_box	636893
+paris-2048x2048	zoom-A	candidates_corner_box	636895
+paris-2048x2048	zoom-A	culling_instances	50620
+paris-2048x2048	zoom-A	culling_kept_transformed_box	50620
+paris-2048x2048	zoom-A	culling_kept_control_box	50620
+paris-2048x2048	zoom-A	control_keeps_transformed_culls	0
+paris-2048x2048	zoom-A	control_culls_transformed_keeps	0
+paris-2048x2048	zoom-A	culling_no_f3_box	0
+paris-2048x2048	zoom-A	oversized_px	16384
+paris-2048x2048	zoom-B	fills	50620
+paris-2048x2048	zoom-B	flat_fills	50620
+paris-2048x2048	zoom-B	first_preparation_fills	0
+paris-2048x2048	zoom-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-2048x2048	zoom-B	errors	none
+paris-2048x2048	zoom-B	stored_segments_n	1447073
+paris-2048x2048	zoom-B	segments	1447073
+paris-2048x2048	zoom-B	actual_pieces	6096840
+paris-2048x2048	zoom-B	actual_pieces_r25	6094414
+paris-2048x2048	zoom-B	actual_items	1553597
+paris-2048x2048	zoom-B	sum_p	9316031
+paris-2048x2048	zoom-B	sum_p_tight	7193844
+paris-2048x2048	zoom-B	sum_i	2330944
+paris-2048x2048	zoom-B	max_ratio_p	9.000 (fill 36442)
+paris-2048x2048	zoom-B	max_ratio_p_tight	8.333 (fill 36442)
+paris-2048x2048	zoom-B	max_ratio_i	6.000 (fill 48150)
+paris-2048x2048	zoom-B	bounds_violated	0
+paris-2048x2048	zoom-B	chains_actual	3 (chunked 0)
+paris-2048x2048	zoom-B	chains_p	5 (chunked 0)
+paris-2048x2048	zoom-B	chains_p_tight	4 (chunked 0)
+paris-2048x2048	zoom-B	chains_actual_pieces_only	3 (chunked 0)
+paris-2048x2048	zoom-B	chains_p_pieces_only	5 (chunked 0)
+paris-2048x2048	zoom-B	chains_p_tight_pieces_only	4 (chunked 0)
+paris-2048x2048	zoom-B	flat_fills_p_over_capacity	0
+paris-2048x2048	zoom-B	flat_fills_p_tight_over_capacity	0
+paris-2048x2048	zoom-B	corner_box_misses_walk_box	0
+paris-2048x2048	zoom-B	norm_l_frobenius	2.659339
+paris-2048x2048	zoom-B	level_of_norm	4
+paris-2048x2048	zoom-B	level_used	4
+paris-2048x2048	zoom-B	clipped_fills	0
+paris-2048x2048	zoom-B	candidates_walk_box	640733
+paris-2048x2048	zoom-B	candidates_corner_box	640735
+paris-2048x2048	zoom-B	culling_instances	50620
+paris-2048x2048	zoom-B	culling_kept_transformed_box	50620
+paris-2048x2048	zoom-B	culling_kept_control_box	50620
+paris-2048x2048	zoom-B	control_keeps_transformed_culls	0
+paris-2048x2048	zoom-B	control_culls_transformed_keeps	0
+paris-2048x2048	zoom-B	culling_no_f3_box	0
+paris-2048x2048	zoom-B	oversized_px	16384
+paris-2048x2048	rotate-A	fills	50620
+paris-2048x2048	rotate-A	flat_fills	50620
+paris-2048x2048	rotate-A	first_preparation_fills	0
+paris-2048x2048	rotate-A	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-2048x2048	rotate-A	errors	none
+paris-2048x2048	rotate-A	stored_segments_n	1447073
+paris-2048x2048	rotate-A	segments	1447073
+paris-2048x2048	rotate-A	actual_pieces	6053386
+paris-2048x2048	rotate-A	actual_pieces_r25	6051166
+paris-2048x2048	rotate-A	actual_items	1551446
+paris-2048x2048	rotate-A	sum_p	9268210
+paris-2048x2048	rotate-A	sum_p_tight	7146023
+paris-2048x2048	rotate-A	sum_i	2324819
+paris-2048x2048	rotate-A	max_ratio_p	8.000 (fill 36925)
+paris-2048x2048	rotate-A	max_ratio_p_tight	7.125 (fill 48150)
+paris-2048x2048	rotate-A	max_ratio_i	6.000 (fill 48150)
+paris-2048x2048	rotate-A	bounds_violated	0
+paris-2048x2048	rotate-A	chains_actual	3 (chunked 0)
+paris-2048x2048	rotate-A	chains_p	5 (chunked 0)
+paris-2048x2048	rotate-A	chains_p_tight	4 (chunked 0)
+paris-2048x2048	rotate-A	chains_actual_pieces_only	3 (chunked 0)
+paris-2048x2048	rotate-A	chains_p_pieces_only	5 (chunked 0)
+paris-2048x2048	rotate-A	chains_p_tight_pieces_only	4 (chunked 0)
+paris-2048x2048	rotate-A	flat_fills_p_over_capacity	0
+paris-2048x2048	rotate-A	flat_fills_p_tight_over_capacity	0
+paris-2048x2048	rotate-A	corner_box_misses_walk_box	0
+paris-2048x2048	rotate-A	norm_l_frobenius	2.633009
+paris-2048x2048	rotate-A	level_of_norm	4
+paris-2048x2048	rotate-A	level_used	4
+paris-2048x2048	rotate-A	clipped_fills	0
+paris-2048x2048	rotate-A	candidates_walk_box	636893
+paris-2048x2048	rotate-A	candidates_corner_box	636895
+paris-2048x2048	rotate-A	culling_instances	50620
+paris-2048x2048	rotate-A	culling_kept_transformed_box	50620
+paris-2048x2048	rotate-A	culling_kept_control_box	50620
+paris-2048x2048	rotate-A	control_keeps_transformed_culls	0
+paris-2048x2048	rotate-A	control_culls_transformed_keeps	0
+paris-2048x2048	rotate-A	culling_no_f3_box	0
+paris-2048x2048	rotate-A	oversized_px	16384
+paris-2048x2048	rotate-B	fills	50620
+paris-2048x2048	rotate-B	flat_fills	50620
+paris-2048x2048	rotate-B	first_preparation_fills	0
+paris-2048x2048	rotate-B	refused	level 0, range 0, origin 0, matrix 0, rows 0, budget 0
+paris-2048x2048	rotate-B	errors	none
+paris-2048x2048	rotate-B	stored_segments_n	1447073
+paris-2048x2048	rotate-B	segments	1447073
+paris-2048x2048	rotate-B	actual_pieces	6102321
+paris-2048x2048	rotate-B	actual_pieces_r25	6100061
+paris-2048x2048	rotate-B	actual_items	1560065
+paris-2048x2048	rotate-B	sum_p	9351147
+paris-2048x2048	rotate-B	sum_p_tight	7228960
+paris-2048x2048	rotate-B	sum_i	2335320
+paris-2048x2048	rotate-B	max_ratio_p	10.500 (fill 36498)
+paris-2048x2048	rotate-B	max_ratio_p_tight	7.500 (fill 36498)
+paris-2048x2048	rotate-B	max_ratio_i	4.500 (fill 33994)
+paris-2048x2048	rotate-B	bounds_violated	0
+paris-2048x2048	rotate-B	chains_actual	3 (chunked 0)
+paris-2048x2048	rotate-B	chains_p	5 (chunked 0)
+paris-2048x2048	rotate-B	chains_p_tight	4 (chunked 0)
+paris-2048x2048	rotate-B	chains_actual_pieces_only	3 (chunked 0)
+paris-2048x2048	rotate-B	chains_p_pieces_only	5 (chunked 0)
+paris-2048x2048	rotate-B	chains_p_tight_pieces_only	4 (chunked 0)
+paris-2048x2048	rotate-B	flat_fills_p_over_capacity	0
+paris-2048x2048	rotate-B	flat_fills_p_tight_over_capacity	0
+paris-2048x2048	rotate-B	corner_box_misses_walk_box	0
+paris-2048x2048	rotate-B	norm_l_frobenius	2.633009
+paris-2048x2048	rotate-B	level_of_norm	4
+paris-2048x2048	rotate-B	level_used	4
+paris-2048x2048	rotate-B	clipped_fills	0
+paris-2048x2048	rotate-B	candidates_walk_box	639251
+paris-2048x2048	rotate-B	candidates_corner_box	655162
+paris-2048x2048	rotate-B	culling_instances	50620
+paris-2048x2048	rotate-B	culling_kept_transformed_box	50620
+paris-2048x2048	rotate-B	culling_kept_control_box	50620
+paris-2048x2048	rotate-B	control_keeps_transformed_culls	0
+paris-2048x2048	rotate-B	control_culls_transformed_keeps	0
+paris-2048x2048	rotate-B	culling_no_f3_box	0
+paris-2048x2048	rotate-B	oversized_px	16384
