@@ -37,7 +37,11 @@
 //!   `flat-frame` (whole frames on `cpu` and `simd` with the fills
 //!   prepared by `place` and `transform_flat` or by `prepare`,
 //!   design/016, CPU only: `frame-flat`, then `frame-prepare`, each of
-//!   Glyph, Line and Paragraph) or unit names (`flush`, `render:glyph`,
+//!   Glyph, Line and Paragraph), `flat-bench` (the second preparation on
+//!   the fills of the demo's zoom frames, D-81, CPU only: `flatten`,
+//!   `place`, then `prepare-alt`, each of Tiger and Paris-30k at
+//!   1280 × 800 and 2048 × 2048, `{scene}-{W}x{H}`) or unit names
+//!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
 //!   `prepare:glyph`, `prepare:line`, `prepare:paragraph`,
@@ -51,9 +55,10 @@
 //!   `place:paragraph`, `prepare-alt:glyph`, `prepare-alt:line`,
 //!   `prepare-alt:paragraph`, `frame-flat:glyph`, `frame-flat:line`,
 //!   `frame-flat:paragraph`, `frame-prepare:glyph`, `frame-prepare:line`,
-//!   `frame-prepare:paragraph`); default
+//!   `frame-prepare:paragraph`, `flatten:tiger-1280x800`, ...,
+//!   `prepare-alt:paris-2048x2048`); default
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
-//!   `xform`, `flat` and `flat-frame` only when named). The units
+//!   `xform`, `flat`, `flat-frame` and `flat-bench` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -99,8 +104,8 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS,
-    FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile,
-    STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+    FLAT_BENCH_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS,
+    Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_UNITS, BenchKind},
 };
 
@@ -134,6 +139,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&XFORM_UNITS)
         .chain(&FLAT_UNITS)
         .chain(&FLAT_FRAME_UNITS)
+        .chain(&FLAT_BENCH_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -211,6 +217,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "xform" => units.extend(XFORM_UNITS),
                         "flat" => units.extend(FLAT_UNITS),
                         "flat-frame" => units.extend(FLAT_FRAME_UNITS),
+                        "flat-bench" => units.extend(FLAT_BENCH_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

@@ -23,8 +23,9 @@
 //! `place` and `prepare-alt` blocks (design/016, CPU only), and whole
 //! frames on `cpu` and `simd` with the fills prepared by `place` and
 //! `transform_flat` or by `prepare` (the `frame-flat` and
-//! `frame-prepare` blocks, design/016, CPU only); [`run_units`] runs
-//! them.
+//! `frame-prepare` blocks, design/016, CPU only), and `flatten`, `place`
+//! and `prepare-alt` on the fills of the demo's zoom frames of the bench
+//! scenes (D-81, CPU only); [`run_units`] runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -51,6 +52,8 @@ mod damage;
 pub mod display;
 #[cfg(target_os = "macos")]
 mod flat;
+#[cfg(target_os = "macos")]
+mod flat_bench;
 #[cfg(target_os = "macos")]
 mod flat_frame;
 #[cfg(target_os = "macos")]
@@ -163,16 +166,22 @@ pub enum Unit {
     /// measure"): `spinext_core::flatten` over every fill of a scene
     /// (`glyph`, `line`, `paragraph`) at its level, back to back, CPU
     /// only: [`FLAT_FRAMES`] timed frames, one block ([`flatten_block`]).
+    /// With a bench unit's name (`tiger-1280x800`, ...,
+    /// [`FLAT_BENCH_UNITS`]), the fills of the demo's zoom frame instead
+    /// (D-81): one block ([`flatten_bench_block`]).
     Flatten(&'static str),
     /// The second preparation's transform change: every fill of a scene
     /// flattened at setup, each frame `spinext_core::place` and
     /// `spinext_core::transform_flat` for every fill, at scales 1.0 and
     /// 1.1 alternating from frame to frame, back to back, CPU only:
-    /// [`FLAT_FRAMES`] timed frames, one block ([`place_block`]).
+    /// [`FLAT_FRAMES`] timed frames, one block ([`place_block`]). With a
+    /// bench unit's name, the demo's zoom views A and B alternating
+    /// (D-81): one block ([`place_bench_block`]).
     Place(&'static str),
     /// The baseline of [`Unit::Place`]: the same alternating frames
     /// with every fill prepared by `spinext_core::prepare`: [`FLAT_FRAMES`]
-    /// timed frames, one block ([`prepare_alt_block`]).
+    /// timed frames, one block ([`prepare_alt_block`]). With a bench
+    /// unit's name, one block ([`prepare_alt_bench_block`]).
     PrepareAlt(&'static str),
     /// Whole frames with the second preparation (design/016, "What to
     /// measure"): each frame every fill of a scene (`glyph`, `line`,
@@ -304,6 +313,87 @@ pub const FLAT_UNITS: [Unit; 9] = [
 /// Timed frames of a `flatten`, `place` or `prepare-alt` block, as many
 /// as a back-to-back whole-frame block's.
 pub const FLAT_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The second preparation on the demo's scenes (D-81, step p3-6):
+/// `flatten`, `place` and `prepare-alt` of Tiger and Paris-30k at
+/// 1280 × 800 and 2048 × 2048, in that order, on the fills of the
+/// demo's zoom frame. The block group `flat-bench`; not in the default
+/// set.
+pub const FLAT_BENCH_UNITS: [Unit; 12] = [
+    Unit::Flatten("tiger-1280x800"),
+    Unit::Flatten("tiger-2048x2048"),
+    Unit::Flatten("paris-1280x800"),
+    Unit::Flatten("paris-2048x2048"),
+    Unit::Place("tiger-1280x800"),
+    Unit::Place("tiger-2048x2048"),
+    Unit::Place("paris-1280x800"),
+    Unit::Place("paris-2048x2048"),
+    Unit::PrepareAlt("tiger-1280x800"),
+    Unit::PrepareAlt("tiger-2048x2048"),
+    Unit::PrepareAlt("paris-1280x800"),
+    Unit::PrepareAlt("paris-2048x2048"),
+];
+
+/// Timed frames of a Paris `flat-bench` block (Tiger's take
+/// [`FLAT_FRAMES`]): its slowest block, `flatten:paris-2048x2048`, took
+/// about 24 ms a frame on an Apple M1 Max, so 401 frames take about
+/// 9.6 s and the warm-up up to 2 s more; odd, as the medians need.
+pub const FLAT_BENCH_PARIS_FRAMES: usize = 401;
+
+/// Whether `scene` names a bench unit (`{scene}-{W}x{H}`), whose
+/// `flatten`, `place` and `prepare-alt` units are the `flat-bench` ones.
+///
+/// ```
+/// use spinext_timing::workloads::is_flat_bench;
+/// assert!(is_flat_bench("paris-2048x2048"));
+/// assert!(!is_flat_bench("glyph"));
+/// ```
+pub fn is_flat_bench(scene: &str) -> bool {
+    bench::unit_parts(scene).is_some()
+}
+
+/// The name of the block of the unit `flatten:{unit}` (a bench unit).
+///
+/// ```
+/// use spinext_timing::workloads::flatten_bench_block;
+/// assert_eq!(flatten_bench_block("tiger-1280x800"),
+///     "flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back");
+/// ```
+pub fn flatten_bench_block(unit: &str) -> String {
+    format!(
+        "flatten/{unit}/crate flatten; the zoom frame's fills once at the level of views A and B; \
+         back to back"
+    )
+}
+
+/// The name of the block of the unit `place:{unit}` (a bench unit).
+///
+/// ```
+/// use spinext_timing::workloads::place_bench_block;
+/// assert_eq!(place_bench_block("tiger-1280x800"),
+///     "place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back");
+/// ```
+pub fn place_bench_block(unit: &str) -> String {
+    format!(
+        "place/{unit}/crate place and transform_flat; zoom views A and B alternating; the fills \
+         the demo's build prepares; back to back"
+    )
+}
+
+/// The name of the block of the unit `prepare-alt:{unit}` (a bench
+/// unit).
+///
+/// ```
+/// use spinext_timing::workloads::prepare_alt_bench_block;
+/// assert_eq!(prepare_alt_bench_block("tiger-1280x800"),
+///     "prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back");
+/// ```
+pub fn prepare_alt_bench_block(unit: &str) -> String {
+    format!(
+        "prepare-alt/{unit}/crate prepare; zoom views A and B alternating; the fills the demo's \
+         build prepares; back to back"
+    )
+}
 
 /// The whole-frame units of the second preparation (design/016, step
 /// p3-5a): `frame-flat` and `frame-prepare` of Glyph, Line and

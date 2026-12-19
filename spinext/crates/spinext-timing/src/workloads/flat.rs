@@ -189,7 +189,7 @@ pub(super) struct Fallbacks {
 const REFUSAL_NAMES: [&str; 6] = ["level", "range", "origin", "matrix", "rows", "budget"];
 
 impl Fallbacks {
-    fn count(&mut self, e: &Error) {
+    pub(super) fn count(&mut self, e: &Error) {
         match e {
             Error::Refused(r) => {
                 let i = match r {
