@@ -34,6 +34,8 @@ pub mod conformance;
 pub mod corpus;
 pub mod exact_area;
 pub mod fixtures;
+pub mod flat;
+pub mod flat_reference;
 pub mod generate;
 pub mod goldens;
 pub mod hash;
