@@ -604,6 +604,40 @@ pub fn transform_flat(flat: &FlatPath, p: &Placed) -> PreparedFill {
     }
 }
 
+/// design/017's figures of a flattened path (its "Terms"): `FlatPath`'s
+/// fields but its points, `empty`, the stored segment count n, the box
+/// of the stored points and L_x, L_y. A skeleton for step g1-t: the
+/// design does not name the fields, so none is declared yet.
+pub struct FlatFigures {}
+
+/// design/017's bounds of a flat fill under a [`Placed`]: the corner box,
+/// the piece bound P and the item bound I. A skeleton for step g1-t: the
+/// design does not name the fields, so none is declared yet.
+pub struct PlacedBounds {}
+
+/// design/017 "What lives on the GPU": the upload checks, and the
+/// figures computed in the same pass; a failure is
+/// [`Error::InvalidFlatPath`]. Step g1 implements it.
+pub fn validate_flat(f: &FlatPath) -> Result<FlatFigures, Error> {
+    let _ = f;
+    todo!("design/017 step g1: validate_flat")
+}
+
+/// design/017 "The API": [`place`]'s body on the figures; [`place`] calls
+/// it. Step g1 implements it.
+pub fn place_figures(f: &FlatFigures, m: Transform, t: [f64; 2]) -> Result<Placed, Error> {
+    let _ = (f, m, t);
+    todo!("design/017 step g1: place_figures")
+}
+
+/// design/017 "The per-frame work", item 1: G6's row check and the corner
+/// box's range, then the corner box, P and I; a failure is
+/// [`Error::PlacedOutOfRange`]. Step g1 implements it.
+pub fn validate_placed(f: &FlatFigures, p: &Placed) -> Result<PlacedBounds, Error> {
+    let _ = (f, p);
+    todo!("design/017 step g1: validate_placed")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

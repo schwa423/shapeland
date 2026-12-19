@@ -182,6 +182,15 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         })
     }
 
+    /// design/017 "Levels in the layer": the frame's level from the
+    /// largest ‖M‖_F its requests will use, held as pending until the
+    /// frame's commit succeeds. A skeleton for step g1-t; step g6
+    /// implements it.
+    pub fn begin_frame(&mut self, max_norm: f64) -> f64 {
+        let _ = max_norm;
+        todo!("design/017 step g6: begin_frame")
+    }
+
     /// Drops the frame's requests (a frame abandoned before commit). The
     /// frame's buffers keep their capacity.
     pub fn abandon(&mut self) {

@@ -226,6 +226,45 @@ impl Renderer for SimdRenderer {
 
 /// `simd` finishes every call before returning, so its timeline has only
 /// [`TimelineValue::default()`], both issued and completed.
+/// design/017's flat paths: a skeleton for step g1-t; step g1
+/// implements it.
+impl spinext_core::flat_renderer::FlatRenderer for SimdRenderer {
+    fn upload_flat(
+        &mut self,
+        flat: &spinext_core::FlatPath,
+    ) -> Result<spinext_core::flat_renderer::FlatId, Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g1: upload_flat")
+    }
+
+    fn rasterize_placed(
+        &mut self,
+        flat: spinext_core::flat_renderer::FlatId,
+        placed: &spinext_core::Placed,
+    ) -> Result<RasterId, Error> {
+        let _ = (flat, placed);
+        unimplemented!("design/017 step g1: rasterize_placed")
+    }
+
+    fn rasterize_placed_all(
+        &mut self,
+        fills: &[(spinext_core::flat_renderer::FlatId, spinext_core::Placed)],
+    ) -> Result<Vec<RasterId>, Error> {
+        let _ = fills;
+        unimplemented!("design/017 step g1: rasterize_placed_all")
+    }
+
+    fn release_flat(&mut self, flat: spinext_core::flat_renderer::FlatId) -> Result<(), Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g1: release_flat")
+    }
+
+    fn flat_bytes(&self, flat: spinext_core::flat_renderer::FlatId) -> Result<u64, Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g1: flat_bytes")
+    }
+}
+
 impl Intermediates for SimdRenderer {
     /// [`TimelineValue::default()`].
     fn completed(&self) -> TimelineValue {

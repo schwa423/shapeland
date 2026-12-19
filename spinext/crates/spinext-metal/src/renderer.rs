@@ -2926,6 +2926,45 @@ impl Renderer for MetalRenderer {
 /// The timeline's queries delegate to the inherent methods of the same
 /// names; [`Intermediates::bytes`] reads only the CPU's own record of the
 /// raster's slot.
+/// design/017's flat paths: a skeleton for step g1-t; step g4
+/// implements it.
+impl spinext_core::flat_renderer::FlatRenderer for MetalRenderer {
+    fn upload_flat(
+        &mut self,
+        flat: &spinext_core::FlatPath,
+    ) -> Result<spinext_core::flat_renderer::FlatId, Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g4: upload_flat")
+    }
+
+    fn rasterize_placed(
+        &mut self,
+        flat: spinext_core::flat_renderer::FlatId,
+        placed: &spinext_core::Placed,
+    ) -> Result<RasterId, Error> {
+        let _ = (flat, placed);
+        unimplemented!("design/017 step g4: rasterize_placed")
+    }
+
+    fn rasterize_placed_all(
+        &mut self,
+        fills: &[(spinext_core::flat_renderer::FlatId, spinext_core::Placed)],
+    ) -> Result<Vec<RasterId>, Error> {
+        let _ = fills;
+        unimplemented!("design/017 step g4: rasterize_placed_all")
+    }
+
+    fn release_flat(&mut self, flat: spinext_core::flat_renderer::FlatId) -> Result<(), Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g4: release_flat")
+    }
+
+    fn flat_bytes(&self, flat: spinext_core::flat_renderer::FlatId) -> Result<u64, Error> {
+        let _ = flat;
+        unimplemented!("design/017 step g4: flat_bytes")
+    }
+}
+
 impl Intermediates for MetalRenderer {
     fn completed(&self) -> TimelineValue {
         MetalRenderer::completed(self)
