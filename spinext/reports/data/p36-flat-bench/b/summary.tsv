@@ -1,0 +1,111 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 8
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: b0fcaa5d15e361bb8bbb061b8e3f94f11537f050ecf5420fd9ba397175d1eb80
+# samples_bytes: 13158070
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_wall	8	724.8340000000001	724.125	725.791	724.375	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_cpu	8	725.042	724.333	725.958	724.583	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_cpu_loop_us	8	94.667	93.334	96.916	94.667	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_gpu_us	8	846.3747799396515	573.5419690608978	846.87490016222	846.3747799396515	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_wall_us	8	1625.875	1487.583	1671.125	1625.875	0.125	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_cpu_loop_us	8	93.125	93.083	93.125	93.125	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_gpu_us	8	847.0420725643635	659.1249257326126	847.25022315979	847.0420725643635	0	-	-
+flatten/tiger-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_wall_us	8	1571.541	1430.458	1675.333	1571.541	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_wall	8	933.083	932.3340000000001	933.75	933.083	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_cpu	8	933.292	932.541	934	933.291	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_cpu_loop_us	8	95.834	95.5	100.292	95.834	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_gpu_us	8	846.5833961963654	846.2080731987953	987.5004179775715	846.5833961963654	0.125	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_wall_us	8	1557.125	1541.125	1906.166	1557.125	0.125	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_cpu_loop_us	8	93.125	93.083	93.125	93.125	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_gpu_us	8	846.9163440167904	846.6248400509357	847.25022315979	846.9163440167904	0	-	-
+flatten/tiger-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_wall_us	8	1533.916	1328.833	1582.125	1533.916	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_wall	8	22327	22136.125	22379.666999999998	22239.625	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_cpu	8	22314.25	22119.625	22365.917	22224.625	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_cpu_loop_us	8	93.709	93.208	95	93.709	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_gpu_us	8	846.7920124530792	846.6248400509357	846.87490016222	846.7920124530792	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_wall_us	8	1677.125	1611.25	1730.125	1677.125	0.125	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_cpu_loop_us	8	93.084	93.083	93.125	93.084	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_gpu_us	8	850.8334867656231	850.5415171384811	854.5001037418842	850.8334867656231	0	-	-
+flatten/paris-1280x800/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_wall_us	8	1951.958	1919.666	1985.458	1951.958	0.125	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_wall	8	24163.75	24149.125	24204.5	24150.167	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	prepare_cpu	8	24151.125	24133.75	24192.166	24135.916	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_cpu_loop_us	8	96.333	94.25	100	96.333	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_gpu_us	8	846.7496372759342	846.6248400509357	847.3335765302181	846.7496372759342	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_before_wall_us	8	1649	1626.083	2592.041	1649	0.25	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_cpu_loop_us	8	93.084	93.083	93.125	93.084	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_gpu_us	8	850.8749306201935	850.6253361701965	851.2083441019058	850.8749306201935	0	-	-
+flatten/paris-2048x2048/crate flatten; the zoom frame's fills once at the level of views A and B; back to back	probe_after_wall_us	8	1950.291	1916.833	2019.708	1950.291	0.125	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	132.166	131.917	132.333	132.125	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	132.334	132.125	132.5	132.333	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	94.834	93.167	96.709	94.834	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.87490016222	846.7081934213638	847.0001630485058	846.87490016222	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1597.875	1557.541	1730.708	1597.875	0.125	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.084	95.208	93.125	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	846.9168096780777	846.7501029372215	847.2497574985027	846.9168096780777	0	-	-
+place/tiger-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1562.333	1554.041	1629.125	1562.333	0.125	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	182.833	182.584	182.958	182.875	0	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	183.042	182.792	183.208	183.083	0	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	100.083	95.083	102.75	100.083	0	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.7501029372215	678.7083111703396	1152.9168114066124	846.7501029372215	0.25	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1618.958	1548.875	1747.583	1618.958	0.125	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.083	93.125	93.125	0	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	846.9996973872185	666.9582799077034	847.25022315979	846.9996973872185	0	-	-
+place/tiger-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1576.416	1285.041	1706.916	1576.416	0.125	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	4575.958	4556.4580000000005	4595.084	4579.5	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	4576.75	4556.917	4596.541	4580.916	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	94.75	94.084	95.5	94.75	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.7501029372215	846.6248400509357	847.0001630485058	846.7501029372215	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1722.25	1632.791	1809.583	1722.25	0.125	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.084	95.959	93.125	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	850.750133395195	663.8746708631516	980.7916358113289	850.750133395195	0	-	-
+place/paris-1280x800/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1952.5	1751.375	2087.75	1952.5	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	4916.3330000000005	4887.959	4924.75	4908.1669999999995	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	4917.125	4889.208	4926.25	4909.375	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	96.666	94.292	106.792	96.666	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	847.9165844619274	846.8753658235073	1208.3747424185276	847.9165844619274	0.25	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1689.333	1617.875	2608.375	1689.333	0.25	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.125	94.333	93.125	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	850.750133395195	850.374810397625	850.8334867656231	850.750133395195	0	-	-
+place/paris-2048x2048/crate place and transform_flat; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1970.875	1963.291	2001.666	1970.875	0.125	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	332.583	332	333.542	332.583	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	332.792	332.208	333.708	332.792	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	95.375	95.084	96.542	95.375	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.4585989713669	574.2502398788929	846.7501029372215	846.4585989713669	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1621.416	1374.875	1682.833	1621.416	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.083	93.125	93.125	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	847.1664041280746	846.8329906463623	847.4164642393589	847.1664041280746	0	-	-
+prepare-alt/tiger-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1569.125	1553.25	1940.375	1569.125	0.125	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	479.292	477.834	479.83299999999997	478.25	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	479.541	478.042	480.083	478.459	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	95.292	93.541	95.708	95.292	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.3333360850811	845.9999226033688	846.7081934213638	846.3333360850811	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1568.916	1513.333	1608.208	1568.916	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	95.417	93.084	102	95.417	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	847.5002832710743	847.0001630485058	921.791885048151	847.5002832710743	0	-	-
+prepare-alt/tiger-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1637.708	1571.458	1686.166	1637.708	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	13272.959	13252.167000000001	13280.792	13253.042	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	13269.042	13252.791	13281.334	13251.917	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	94.709	94.375	95.459	94.709	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	846.5414866805077	679.0417246520519	846.6667495667934	846.5414866805077	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1618.791	1599.083	1707.791	1618.791	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.083	103.125	93.125	0	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	850.7086895406246	850.1666598021984	882.6665580272675	850.7086895406246	0.125	-	-
+prepare-alt/paris-1280x800/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	2018.458	1986.708	2299.75	2018.458	0.125	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_wall	8	13717.917	13673.292	13790.541	13703.082999999999	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	prepare_cpu	8	13718.708	13673.75	13786.333	13702.875	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_cpu_loop_us	8	95.291	93.125	96.75	95.291	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_gpu_us	8	847.1249602735043	846.5833961963654	847.4169299006462	847.1249602735043	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_before_wall_us	8	1590.791	1321.625	1656.083	1590.791	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_cpu_loop_us	8	93.125	93.083	93.209	93.125	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_gpu_us	8	850.6667800247669	847.0001630485058	851.0001935064793	850.6667800247669	0	-	-
+prepare-alt/paris-2048x2048/crate prepare; zoom views A and B alternating; the fills the demo's build prepares; back to back	probe_after_wall_us	8	1953.791	1950.583	2462.708	1953.791	0.25	-	-

@@ -205,3 +205,49 @@ commit is not recognized as the harness; not fixed).
   timed region (none arose).
 - `flatten` at other levels; why `flatten` costs 13.8 ns a segment.
 - More than one thread.
+
+## The demo's scenes: Tiger and Paris at the zoom block's views (step p3-6, D-81)
+
+Tables: `spinext/reports/data/p36-flat-bench/`; ratios by
+`ratio.py` there. Binary `ad5649f` as both sides of `compare --name
+p36-flat-bench --runs 8 --blocks flat-bench`: 16 runs, 2026-12-19
+06:45:53 to 07:01:07 PST, one 90 s pause at the start; no agent and
+no other command of ours ran. At 8 runs a side the harness gives
+no A/A verdict ("not enough runs").
+
+The fills and transforms are those the demo's zoom frame prepares
+(views A and B of `BenchKind::Zoom`, as `build_frame_guarded`
+places them; the first preparation's output is checked bit for bit
+against the stage's own batch at setup). Frames alternate A and B.
+No fill is clipped, refused or failed at these views. One thread.
+
+`prepare_wall`, µs (medians of the 16 run medians):
+
+| scene | fills | `prepare` | `place` | place over prepare [95% interval] | `flatten`, once | stored segments over `prepare`'s |
+|---|---|---|---|---|---|---|
+| Tiger 1280 × 800 | 182 | 332.5 | 132.0 | 0.397 [0.396, 0.398] | 724 | 1.49 (level 8) |
+| Tiger 2048² | 182 | 477.8 | 182.8 | 0.382 [0.382, 0.383] | 933 | 1.31 (level 16) |
+| Paris 1280 × 800 | 50,620 | 13,256 | 4,572 | 0.345 [0.344, 0.347] | 22,340 | 1.16 (level 2) |
+| Paris 2048² | 50,620 | 13,691 | 4,916 | 0.358 [0.357, 0.360] | 24,160 | 1.18 (level 4) |
+
+(Segment factors from the builder's items: stored 69,751 / 96,094 /
+1,277,120 / 1,447,073 against `prepare`'s 46,670 / 73,164 /
+1,096,346 / 1,224,006 at view A.)
+
+- **Against the frame.** The demo's Paris zoom frame takes 74.8 ms
+  at 1280 × 800 and 86.5 ms at 2048², of which the build and the
+  release are 51.6 and 53.8 ms (`rl5-bench`, build A). `prepare` is
+  13.3 and 13.7 ms of that: a quarter of the build. `place` would
+  save 8.7 and 8.8 ms a frame, 12% and 10% of the frame, before
+  what 16 to 18% more segments cost in `rasterize_all` and on the
+  GPU (not measured). Tiger: 0.20 of 2.73 ms and 0.30 of 5.18 ms
+  (7% and 6%), with 31 to 49% more segments.
+- **Three quarters of the Paris build is not `prepare`**: about 38
+  ms at 1280 × 800 is the rest of the build (the per-instance pass,
+  the retention layer's requests and commit, `rasterize_all` and
+  its walks) and the release. Which of them, at this build, is not
+  measured; `paris-profile.md` is of an older build.
+- Tiger at 1280 × 800 (`simd`): 38,388 and 38,617 of 1,024,000
+  pixels differ between the two preparations.
+- Process names: 80 names in the run's local files, 6 exported
+  files, 0 occurrences; no samples file exported.
