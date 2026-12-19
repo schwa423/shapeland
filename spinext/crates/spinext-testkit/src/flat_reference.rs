@@ -103,7 +103,8 @@ pub enum FlatError {
         /// The stored segment count, exact.
         count: usize,
     },
-    /// F5: h ≠ 0 and not 2^−960 ≤ h < 2^960.
+    /// F5: h ≠ 0 and not 2^−960 ≤ h < 2^960; or F6: a stored vertex
+    /// with a non-finite coordinate ("the error is F5's", R19b F6).
     Extent,
 }
 
@@ -135,7 +136,9 @@ pub struct RefFlat {
     pub q_max: [u32; 2],
     /// The stored points q, subpaths in order.
     pub points: Vec<[i32; 2]>,
-    /// The stored vertices P before F6's rounding, one per point.
+    /// The stored vertices P as R19's formulas evaluate them, before
+    /// F6's rounding and clamp, one per point. A curve's P_i can lie
+    /// outside the box.
     pub unrounded: Vec<[f64; 2]>,
     /// One past each subpath's last point. Every subpath (every `MoveTo`)
     /// has an entry, a single-vertex one included.
@@ -391,20 +394,34 @@ pub fn flatten_ref(path: &Path, rule: FillRule, s: f64) -> Result<RefFlat, FlatE
         }
     }
     assert_eq!(unrounded.len(), count);
+    // F6: "both coordinates of every stored vertex P must be finite (the
+    // error is F5's)". R19's sums of finite products can overflow only in
+    // principle: no finite input that passes F2 and F5 reaches it.
+    if unrounded
+        .iter()
+        .any(|v| !(v[0].is_finite() && v[1].is_finite()))
+    {
+        return Err(FlatError::Extent);
+    }
+    // "q_x = min(max(g_x(P_x), g_x(x_min)), g_x(x_max))", q_y likewise.
+    // g(v) is an f64 operation then rnd; for a finite P it can be ±∞ (a
+    // coordinate huge beside 2^e), which the clamp brings to the edge.
     let scale = p2(-e);
+    let g = |v: f64, i: usize| rnd((v - o[i]) * scale);
+    let lo = [g(bbox[0], 0), g(bbox[2], 1)];
+    let hi = [g(bbox[1], 0), g(bbox[3], 1)];
     let mut q_max = [0u32; 2];
     let points: Vec<[i32; 2]> = unrounded
         .iter()
         .map(|v| {
             let mut q = [0i32; 2];
             for i in 0..2 {
-                let r = rnd((v[i] - o[i]) * scale);
-                // "Each q_x and q_y fits a signed 32-bit integer, a
-                // consequence of F5 and F6" (R19b, informative): no check
-                // of its own, so the reference asserts it.
+                let r = g(v[i], i).max(lo[i]).min(hi[i]);
+                // "|q_x|, |q_y| ≤ 2^29 by F5" (R19b, informative): the
+                // edges are within 2^29, so the reference asserts it.
                 assert!(
-                    r.is_finite() && r.abs() < p2(31),
-                    "a stored coordinate {r} outside i32"
+                    r.is_finite() && r.abs() <= p2(29),
+                    "a stored coordinate {r} outside ±2^29"
                 );
                 q[i] = r as i32;
                 q_max[i] = q_max[i].max(q[i].unsigned_abs());
@@ -728,20 +745,23 @@ fn dd_of(v: i128, j: i32) -> (f64, f64) {
 
 /// For every stored vertex of a placed fill, the distance (px) between
 /// the vertex before rounding, S / 2^(k+5), and the exact transform
-/// M·P + t of its unrounded stored vertex P, in double-double. Returns
-/// the largest ratio of that distance to the fill's ε.
+/// M·P + t of its unrounded stored vertex P clamped to the box per axis,
+/// in double-double. g is nondecreasing, so F6's q is g of the clamped P.
+/// Returns the largest ratio of that distance to the fill's ε.
 ///
 /// # Panics
 ///
 /// If a distance exceeds ε (beyond the double-double's own error).
 pub fn budget_ratio(flat: &RefFlat, m: [f64; 4], t: [f64; 2], p: &RefPlaced) -> f64 {
     let k = SHIFT as i32;
+    let [x_min, x_max, y_min, y_max] = flat.figures.expect("a placed fill has a box").bbox;
     let mut worst = 0.0f64;
     for (q, pv) in flat.points.iter().zip(&flat.unrounded) {
         let (_, s) = vertex_ref(p, *q);
+        let pv = [pv[0].max(x_min).min(x_max), pv[1].max(y_min).min(y_max)];
         let ex = [
-            exact_row(m[0], m[1], t[0], *pv),
-            exact_row(m[2], m[3], t[1], *pv),
+            exact_row(m[0], m[1], t[0], pv),
+            exact_row(m[2], m[3], t[1], pv),
         ];
         let d = [0, 1].map(|r| {
             let v = dd_of(s[r], -(k + 5));

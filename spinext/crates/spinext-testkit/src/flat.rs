@@ -10,7 +10,10 @@
 //! [`crate::flat_reference`] from [`fixture_inputs`]: the by-hand cases
 //! of design/016's testing plan ([`by_hand_inputs`]) and seeded generated
 //! paths, levels and placements ([`generated_inputs`] with
-//! [`FIXTURE_SEED`]). Regenerate it with
+//! [`FIXTURE_SEED`]), in the file's `cases`; and F6's clamp cases
+//! ([`clamp_inputs`]) in its `clamp`, which [`check_flatten_fixtures`]
+//! and [`check_place_fixtures`] do not load ([`check_clamp_fixtures`]
+//! does). Regenerate it with
 //! `SPINEXT_WRITE_FLAT_FIXTURE=1 cargo test --offline -p spinext-testkit
 //! --test flat_reference write_flatten_fixture -- --ignored`; the running
 //! test `flatten_fixture_is_reproducible` checks that the file equals what
@@ -577,6 +580,75 @@ pub fn by_hand_inputs() -> Vec<FlatInput> {
     v
 }
 
+/// F6's clamp cases: curves whose x is huge beside h, where R19's f64
+/// evaluation puts a P_i outside the box and the stored q is the box
+/// edge's; the same box with no point outside it, differing in one
+/// coordinate; h = 0 with curves; and a P_i whose g_x is +∞.
+pub fn clamp_inputs() -> Vec<FlatInput> {
+    let nz = FillRule::NonZero;
+    let input =
+        |name: &str, path: Path, level: f64, placements: Vec<([f64; 4], [f64; 2])>| FlatInput {
+            name: name.to_string(),
+            path,
+            rule: nz,
+            level,
+            placements,
+        };
+    // x = 1e20 (ulp 2^14) on every point, y in [0, 1]: o = (1e20, 0.5),
+    // h = 0.5, e = −29, so one ulp of x is 2^43 grid steps and both x
+    // edges are g_x = 0. M scales x by 2^−40 and t brings the path near
+    // the origin.
+    let x = 1.0e20;
+    let near = |m11: f64| {
+        let m = [p2(-40), 0.0, 0.0, m11];
+        (m, [-(x * p2(-40)) + 10.25, 3.0])
+    };
+    let (xg, d) = (1.0e200, p2(-500));
+    vec![
+        // n = 3; P_1 evaluates to x + 2^14.
+        input(
+            "clamp-quad-huge-x",
+            path_of(&[mv(x, 0.0), quad(x, 1.0, x, 1.0)]),
+            1.0,
+            vec![near(1.0)],
+        ),
+        // The control point's y 0.75 instead of 1: n = 2, P_1 evaluates to x.
+        input(
+            "clamp-quad-huge-x-inside",
+            path_of(&[mv(x, 0.0), quad(x, 0.75, x, 1.0)]),
+            1.0,
+            vec![near(1.0)],
+        ),
+        // n = 8; P_1 evaluates to x + 2^14 and P_3 to x − 2^14.
+        input(
+            "clamp-cubic-huge-x",
+            path_of(&[mv(x, 0.0), cubic([x, 1.0, x, 0.0, x, 1.0])]),
+            2.0,
+            vec![near(2.0)],
+        ),
+        // h = 0 with curves: m = 0, n = 1, every q is 0.
+        input(
+            "clamp-h-zero-curves",
+            path_of(&[
+                mv(x, -3.0),
+                quad(x, -3.0, x, -3.0),
+                cubic([x, -3.0, x, -3.0, x, -3.0]),
+            ]),
+            1.0,
+            vec![([p2(-60), 0.0, 0.0, 1.0], [-(x * p2(-60)), 3.0])],
+        ),
+        // x = 1e200, y in [0, 2^−500]: h = 2^−501, e = −529. At s = 2^501,
+        // n = 5 and P_1's x evaluates above 1e200 by about 3.4e184, so
+        // (P_x − o_x)·2^529 is +∞ and the clamp gives g_x(x_max) = 0.
+        input(
+            "clamp-g-infinite",
+            path_of(&[mv(xg, 0.0), quad(xg, d, xg, 0.0)]),
+            p2(501),
+            vec![([p2(-680), 0.0, 0.0, p2(490)], [0.25, 0.5])],
+        ),
+    ]
+}
+
 // --------------------------------------------------------- generated cases
 
 /// The smallest power of two at least `v` (> 0, finite).
@@ -834,6 +906,8 @@ pub fn expected_case(input: &FlatInput) -> FlatCase {
 #[derive(Serialize, Deserialize)]
 struct RawFile {
     cases: Vec<RawCase>,
+    #[serde(default)]
+    clamp: Vec<RawCase>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1119,19 +1193,33 @@ fn case_of(r: RawCase) -> FlatCase {
     }
 }
 
-/// The fixture file's text for these cases: one case per line.
-pub fn fixture_text(cases: &[FlatCase]) -> String {
+fn case_lines(cases: &[FlatCase]) -> String {
     let lines: Vec<String> = cases
         .iter()
         .map(|c| serde_json::to_string(&raw_case(c)).expect("serializes"))
         .collect();
-    format!("{{\"cases\":[\n{}\n]}}\n", lines.join(",\n"))
+    lines.join(",\n")
+}
+
+/// The fixture file's text for these cases: one case per line.
+pub fn fixture_text(cases: &[FlatCase]) -> String {
+    format!("{{\"cases\":[\n{}\n]}}\n", case_lines(cases))
+}
+
+/// The fixture file's text for these cases and these clamp cases.
+pub fn fixture_file_text(cases: &[FlatCase], clamp: &[FlatCase]) -> String {
+    format!(
+        "{{\"cases\":[\n{}\n],\n\"clamp\":[\n{}\n]}}\n",
+        case_lines(cases),
+        case_lines(clamp)
+    )
 }
 
 /// The fixture file's text as the reference writes it now.
 pub fn reference_fixture_text() -> String {
     let cases: Vec<FlatCase> = fixture_inputs().iter().map(expected_case).collect();
-    fixture_text(&cases)
+    let clamp: Vec<FlatCase> = clamp_inputs().iter().map(expected_case).collect();
+    fixture_file_text(&cases, &clamp)
 }
 
 /// The path of the fixture file in the source tree.
@@ -1139,17 +1227,34 @@ pub fn fixture_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/flatten.json")
 }
 
-/// The cases of `fixtures/flatten.json` (compiled in).
+/// The cases of `fixtures/flatten.json` (compiled in), its `clamp`
+/// excluded.
 pub fn flatten_cases() -> &'static [FlatCase] {
     static CASES: OnceLock<Vec<FlatCase>> = OnceLock::new();
     CASES.get_or_init(|| parse_fixture(FLATTEN_JSON))
 }
 
-/// Parses a fixture text.
+/// The clamp cases of `fixtures/flatten.json` (compiled in).
+pub fn clamp_cases() -> &'static [FlatCase] {
+    static CASES: OnceLock<Vec<FlatCase>> = OnceLock::new();
+    CASES.get_or_init(|| parse_clamp_fixture(FLATTEN_JSON))
+}
+
+/// Parses a fixture text's `cases`.
 pub fn parse_fixture(text: &str) -> Vec<FlatCase> {
     serde_json::from_str::<RawFile>(text)
         .expect("flatten.json parses")
         .cases
+        .into_iter()
+        .map(case_of)
+        .collect()
+}
+
+/// Parses a fixture text's `clamp`.
+pub fn parse_clamp_fixture(text: &str) -> Vec<FlatCase> {
+    serde_json::from_str::<RawFile>(text)
+        .expect("flatten.json parses")
+        .clamp
         .into_iter()
         .map(case_of)
         .collect()
@@ -1331,6 +1436,16 @@ pub fn check_place_fixtures(f: &FlatFns) -> Failures {
     let mut out = Vec::new();
     for c in flatten_cases() {
         check_case(f, c, true, &mut out);
+    }
+    out
+}
+
+/// Every clamp case of the fixture: flatten, and (when `place` is set)
+/// every placement.
+pub fn check_clamp_fixtures(f: &FlatFns, place: bool) -> Failures {
+    let mut out = Vec::new();
+    for c in clamp_cases() {
+        check_case(f, c, place, &mut out);
     }
     out
 }

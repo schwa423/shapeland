@@ -4,18 +4,20 @@
 //! Tests of the R19b reference (`flat_reference`) itself: example 9.10
 //! figure by figure, the prepared fill's segment order, the by-hand cases of design/016's
 //! testing plan, agreement with `spinext-metal/tests/gpu_xform.rs`'s
-//! reference, and the two inferences on generated near-limit fills.
+//! reference, the two inferences on generated near-limit fills, and
+//! F6's clamp on cases worked by hand.
 
 use std::time::Instant;
 
 use spinext_core::{FillRule, Path, PathCommand, Point, Segment};
 use spinext_testkit::flat::{
-    ExpectedPlace, FlatInput, by_hand_inputs, down, expected_case, fixture_path, fixture_text,
-    flatten_cases, k_decides_n, level_for, random_path, reference_fixture_text, up,
+    ExpectedPlace, FlatInput, by_hand_inputs, clamp_cases, clamp_inputs, down, expected_case,
+    fixture_path, fixture_text, flatten_cases, k_decides_n, level_for, random_path,
+    reference_fixture_text, up,
 };
 use spinext_testkit::flat_reference::{
     FlatError, PlaceError, RefFlat, Refusal, budget_ratio, checks, flatten_ref, frobenius, p2,
-    place_ref, row_sum, segments_ref, vertex_ref, vertices_ref,
+    place_ref, rnd, row_sum, segments_ref, vertex_ref, vertices_ref,
 };
 use spinext_testkit::rng::Rng;
 
@@ -492,6 +494,7 @@ fn flatten_fixture_is_reproducible() {
         cases.len(),
         by_hand_inputs().len() + spinext_testkit::flat::FIXTURE_GENERATED
     );
+    assert_eq!(clamp_cases().len(), clamp_inputs().len());
     let mut tally = std::collections::BTreeMap::new();
     for c in cases {
         for p in &c.placements {
@@ -771,9 +774,11 @@ fn inferences_on_near_limit_fills() {
 /// checks this too) and the by-hand cases are in the file.
 #[test]
 fn fixture_cases_match_the_reference() {
-    for input in by_hand_inputs() {
+    let by_hand = by_hand_inputs().into_iter().map(|i| (i, flatten_cases()));
+    let clamp = clamp_inputs().into_iter().map(|i| (i, clamp_cases()));
+    for (input, cases) in by_hand.chain(clamp) {
         let want = expected_case(&input);
-        let got = flatten_cases()
+        let got = cases
             .iter()
             .find(|c| c.name == input.name)
             .unwrap_or_else(|| panic!("{} missing", input.name));
@@ -784,5 +789,91 @@ fn fixture_cases_match_the_reference() {
             "{}",
             input.name
         );
+    }
+}
+
+fn clamp_flat(name: &str) -> RefFlat {
+    let input = clamp_inputs()
+        .into_iter()
+        .find(|i| i.name == name)
+        .unwrap_or_else(|| panic!("no case {name}"));
+    flatten_ref(&input.path, input.rule, input.level).expect("flattens")
+}
+
+/// F6's clamp on the clamp cases, against values worked by hand: y by
+/// R19's weights at t = i/n, x by each f64 operation of R19's sums.
+#[test]
+fn clamp_cases_by_hand() {
+    let x = 1.0e20;
+    let (a, b) = (1i32 << 28, p2(43));
+
+    // Quadratic, n = 3. y: 5/9 and 8/9, (5/9 − 1/2)·2^29 = 2^29/18 and
+    // (8/9 − 1/2)·2^29 = 7·2^29/18, rounded. x: P_1 evaluates to
+    // 1e20 + 2^14, one ulp, 2^43 grid steps; the clamp gives 0.
+    let r = clamp_flat("clamp-quad-huge-x");
+    let f = r.figures.unwrap();
+    assert_eq!((f.origin, f.h, f.e), ([x, 0.5], 0.5, -29));
+    assert_eq!(r.unrounded[1][0], x + p2(14));
+    assert_eq!(rnd((r.unrounded[1][0] - x) * p2(29)), b);
+    assert_eq!(
+        r.points,
+        vec![[0, -a], [0, 29_826_162], [0, 208_783_132], [0, a]]
+    );
+    assert_eq!(r.q_max, [0, 1 << 28]);
+
+    // One coordinate differs (the control point's y 0.75): n = 2, P_1 =
+    // (1e20, 0.625), inside the box, no clamp.
+    let r = clamp_flat("clamp-quad-huge-x-inside");
+    assert_eq!(r.figures.unwrap().e, -29);
+    assert!(r.unrounded.iter().all(|p| p[0] == x));
+    assert_eq!(r.points, vec![[0, -a], [0, 1 << 26], [0, a]]);
+
+    // Cubic, n = 8, y = 3(1 − t)²t + t³ at t = i/8: 148/512, 224/512,
+    // 252/512, 1/2, 260/512, 288/512, 364/512, each exact. x: P_1 and P_3
+    // evaluate one ulp either side of 1e20; both clamp to 0.
+    let r = clamp_flat("clamp-cubic-huge-x");
+    let f = r.figures.unwrap();
+    assert_eq!((f.origin, f.h, f.e), ([x, 0.5], 0.5, -29));
+    assert_eq!(r.unrounded[1][0], x + p2(14));
+    assert_eq!(r.unrounded[3][0], x - p2(14));
+    let y = |n: i32| (n - 256) << 20;
+    assert_eq!(
+        r.points,
+        [0, 148, 224, 252, 256, 260, 288, 364, 512]
+            .map(|n| [0, y(n)])
+            .to_vec()
+    );
+    assert_eq!(y(148), -113_246_208);
+
+    // h = 0 with curves: m = 0, so n = 1; every q is 0.
+    let r = clamp_flat("clamp-h-zero-curves");
+    let f = r.figures.unwrap();
+    assert_eq!((f.h, f.e, r.q_max), (0.0, 0, [0, 0]));
+    assert_eq!(r.points, vec![[0, 0]; 3]);
+    assert_eq!(r.subpath_ends, vec![3]);
+
+    // g_x = +∞: h = 2^−501, e = −529, n = 5, P_1's x − 1e200 times 2^529
+    // overflows; q_x is g_x(x_max) = 0. y: 0.32 and 0.48 of 2^−500.
+    let r = clamp_flat("clamp-g-infinite");
+    let f = r.figures.unwrap();
+    assert_eq!((f.h, f.e), (p2(-501), -529));
+    assert!(r.unrounded[1][0] > 1.0e200);
+    assert_eq!((r.unrounded[1][0] - 1.0e200) * p2(529), f64::INFINITY);
+    let (c, d) = (-96_636_764, -10_737_418);
+    assert_eq!(
+        r.points,
+        vec![[0, -a], [0, c], [0, d], [0, d], [0, c], [0, -a]]
+    );
+
+    // Each placement is accepted and within ε of the clamped points.
+    for case in clamp_cases() {
+        for p in &case.placements {
+            assert!(
+                matches!(p.expected, ExpectedPlace::Accepted { .. }),
+                "{}: {:?}",
+                case.name,
+                p.expected
+            );
+        }
     }
 }

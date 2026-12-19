@@ -14,8 +14,8 @@
 
 use spinext_core::{Error, FillRule, Path, Point, Transform};
 use spinext_testkit::flat::{
-    ErrorClass, Failures, FlatFns, check_flatten_fixtures, check_inputs, check_place_fixtures,
-    corpus_inputs, generated_inputs, square_9_10,
+    ErrorClass, Failures, FlatFns, check_clamp_fixtures, check_flatten_fixtures, check_inputs,
+    check_place_fixtures, corpus_inputs, generated_inputs, square_9_10,
 };
 
 /// Maps `spinext-core`'s errors onto the classes the checks compare.
@@ -101,6 +101,15 @@ fn flatten_count_at_2_20() {
     p.move_to(2.0, 2.0).line_to(3.0, 3.0);
     let e = spinext_core::flatten(&p, FillRule::NonZero, s).expect_err("2^20 + 2 segments");
     assert_eq!(classify(&e), ErrorClass::TooManySegments);
+}
+
+/// F6's clamp (the fixture's `clamp` cases): a curve point evaluated
+/// outside the box stores the box edge's q; each placement's integers,
+/// vertices and prepared fill.
+#[test]
+#[ignore = "p3-2"]
+fn flatten_clamps_to_the_box() {
+    assert_none("clamp fixtures", check_clamp_fixtures(&FNS, true));
 }
 
 /// Example 9.10, through the implementation, the segments in order.
