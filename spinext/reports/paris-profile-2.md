@@ -305,3 +305,57 @@ is 11 ms longer because it waits for 23 ms of GPU [M].
 - Why the first profile's load average was 6.34: the debug build had
   finished 15 s before; whether anything else ran then is not
   recorded (D-41).
+
+## What the first three steps gave (o1, o2, o3; D-83 item 1)
+
+Tables: `spinext/reports/data/o1-bench/`, `o2-bench/`, `o3-bench/`.
+Each step against the build before it: `compare --runs 16 --blocks
+bench:tiger-1280x800,bench:paris-1280x800`, back to back,
+2026-12-19 11:27:13 to 12:36:49 PST, on a machine the owner had
+freed; one builder was paused and two agents only read files.
+Builds: `141248c` (before), `67afb10` (o1), `8d14d1e` (o2),
+`9ff55da` (o3). Figures are medians of run medians [M], B over A
+with the harness's 95% interval; no-markers blocks unless said.
+
+| Step | Paris zoom `frame_wall`, µs | ratio | Paris deep-zoom `frame_wall`, µs | ratio | Paris zoom `frame_cpu` ratio |
+|---|---|---|---|---|---|
+| o1: `queue_fill`'s three passes over a fill's segments made two, items by a plain loop | 72,400 to 67,765 | 0.936 [0.927, 0.946] | 17,663 to 17,034 | 0.964 [0.943, 0.981] | 0.937 [0.923, 0.944] |
+| o2: one hash per key in the retention layer | 66,883 to 66,883 | 1.000 [0.994, 1.006] | 16,880 to 17,381 | 1.030 [1.007, 1.037], drift | 0.996 [0.989, 1.007] |
+| o3: the demo's full pass without two tree searches an instance; the clipper without a `Vec` an edge | 67,046 to 64,097 | 0.956 [0.950, 0.965] | 17,631 to 11,440 | 0.649 [0.630, 0.660], drift | 0.945 [0.936, 0.959] |
+
+- **o1 and o3 are kept.** Together: Paris zoom 72.4 to 64.1 ms (the
+  two ratios multiply to 0.895), deep-zoom 17.7 to 11.4 ms. Rotate
+  and fracpan move as zoom does (o1 0.924 and 0.937; o3 0.967 and
+  0.957). Tiger: o1 `frame_cpu` 0.94 to 0.95 on zoom, rotate and
+  fracpan, `frame_wall` 0.979 [0.973, 0.984] on fracpan and not
+  established on zoom and rotate (0.988, 0.992); o3 nothing
+  established. Whole-pixel moves unchanged by all three.
+- **o2 gave nothing and is reverted** (`0e79ce6`; the owner agreed):
+  0 rows established faster of 270; one slower (Paris deep-zoom,
+  sampled block, `prepare_wall` 1.024 [1.0002, 1.049]). So the 6.6 ms
+  this report puts in the layer's maps is not hashing: the profile
+  could not separate hashing from probing (the hasher is inlined),
+  and the probing, the insertions and the dropped buffers remain.
+  The change also made the retirees' order depend on the standard
+  map's layout being the same for two key types.
+- **Rows established slower.** o1: one (Tiger rotate
+  `gpu_cb_plain` 1.028 [1.016, 1.033]; that block's `frame_wall`
+  0.992). o3: eleven, all GPU stage rows of the Paris blocks with
+  markers (`composite` 1.15 to 1.20, `gpu_cb` 1.06 to 1.07, `place`,
+  `segment`, `span`; intervals up to ±12%); the same blocks'
+  `frame_wall` is established faster and the no-markers
+  `gpu_cb_plain` is 0.994 [0.954, 1.037]. In o1's run the same stage
+  rows were established faster (`composite` 0.84 to 0.89). Not
+  repeated: no row would revert a step whose frame is faster.
+- **Not explained:** o3 changed only CPU code, yet deep-zoom's
+  `gpu_cb_plain` fell from 3,623 to 2,740 µs (0.756, drift). A
+  shorter frame changing the GPU's clock level
+  (`spinext/reports/gpu-levels.md`) is a guess [I].
+- **Against the profile's figures:** o1's code held 14.8 ms
+  (walks 11.2, `queue_fill`'s own 3.6) and gave back 4.6 ms; o3's
+  held 4.8 ms on zoom and gave back 2.9 ms, and on deep-zoom the
+  clipper's allocation and the placing of 50,620 instances gave
+  back 6.2 ms.
+- Process names: 87, 92 and 101 names in the runs' local files, 5
+  exported files each, 0 occurrences of any name but the harness
+  binaries' own; no samples file exported.
