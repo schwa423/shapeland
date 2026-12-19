@@ -732,3 +732,19 @@ section.
   2026-12-19 (D-83 item 2): Josh approved measuring the three tile
   sizes on the current build; the default stays 16 until the
   figures are in and he decides.
+
+- **OQ-42 — Which intermediates of a Spinext frame are worth keeping
+  besides rasters and flattened paths.** Raised by Josh, 2026-12-19.
+  Kept today: rasters (the retention layer, design/015) and the
+  previous frame's pixels outside the damage (SPEC R42 to R44).
+  Measured, not yet kept: flattened paths (design/016). Not kept:
+  the frame's placement (which raster covers which tile, in paint
+  order: the output of placing and sorting), which stays valid
+  while only colours or opacities change, and would stay valid under
+  a changing image if Spinext had image paint (it has solid colours
+  only); and a group's composited pixels (see OQ-23). Not measured:
+  how much of a frame with every raster held is the GPU's placing
+  and sorting against its compositing, and whether damage already
+  bounds the sort. A video in a fixed path would need image paint
+  first; with it, each video frame is damage over the path's box and
+  no preparation or rasterization. Status: **Open**.
