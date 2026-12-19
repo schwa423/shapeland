@@ -1,0 +1,39 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: d4c08ac5df5590559d38d69ddbfbe401bfbabf3195c2b375ed527c2091bf0c11
+# samples_bytes: 8745825
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_wall	16	840.458	837.709	842.25	839.75	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_cpu	16	80.875	80.666	81.542	81	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	release_wall	16	762.25	759.583	763.9590000000001	761.625	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	render_wall	16	76.416	76.25	76.958	76.45800000000001	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	waits	16	0	0	0	0	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	in_flight_at_release	16	1	1	1	1	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_cpu_loop_us	16	95.959	93.125	99	95.959	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_gpu_us	16	845.625065267086	675.4170171916485	848.3747951686382	845.625065267086	0.0625	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_wall_us	16	2093.708	1223.25	2485.541	2093.708	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_cpu_loop_us	16	94.208	94.167	94.333	94.208	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_gpu_us	16	255.0003118813038	254.9164928495884	255.3747035562992	255.0003118813038	0	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_wall_us	16	623.208	618.333	631.666	623.208	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_wall	16	909.042	907.542	909.4580000000001	908.3340000000001	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_cpu	16	40.125	39.917	40.792	40.083	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	release_wall	16	870.709	869.875	872.209	870.4169999999999	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	render_wall	16	34.75	34.667	34.916000000000004	34.75	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	waits	16	0	0	0	0	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	in_flight_at_release	16	1	1	1	1	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_cpu_loop_us	16	93.208	93.125	96.083	93.208	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_gpu_us	16	512.3750306665897	423.00019413232803	845.625065267086	512.3750306665897	0.4375	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_wall_us	16	2022.875	827.5	2517.125	2022.875	0.1875	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_cpu_loop_us	16	95.375	94.209	97.084	95.375	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_gpu_us	16	254.875048995018	254.75025177001953	255.16655296087265	254.875048995018	0	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_wall_us	16	621.583	610.208	641.041	621.583	0.0625	-	-

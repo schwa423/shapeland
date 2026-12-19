@@ -1,0 +1,57 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: b3cac91334bbe3da6fc6f739c8488e0274703bb1
+# a_binary_sha256: 73165079b8faf3c118bc5acd1571e862087506632dd41254fcda703ad50244dd
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# a_flags: command-line
+# b_runs: 16
+# b_build: f2b51cc3942a474002f6fd3c1981c62329d15ff3
+# b_binary_sha256: c43c3bd097da87597143ffe95dda93ac179039aebc125d7d267315e11be56234
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1
+# b_flags: command-line
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# a_samples_sha256: d4c08ac5df5590559d38d69ddbfbe401bfbabf3195c2b375ed527c2091bf0c11
+# a_samples_bytes: 8745825
+# b_samples_sha256: 94ae2baa0c105890cccfb205dae3a16bcd171181af0847e05ffe72963ceb791f
+# b_samples_bytes: 8762985
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_wall	16	16	840.458	837.709	842.25	510.958	509.041	512.167	0.6079518548220137	0.6055007355800736	0.6104596759870166	1.0081898173124304	drift	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_cpu	16	16	80.875	80.666	81.542	112.083	101.958	113	1.3858794435857804	1.2606862442040185	1.3939863992852177	1.1057361859019594	drift	0	0.875	0.00000025454165956071187	0.9999999999999984	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	release_wall	16	16	762.25	759.583	763.9590000000001	0.5419999999999999	0.541	0.5419999999999999	0.0007110528041980976	0.0007083469721767594	0.0007133925633432049	1.0071230503759199	near zero	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	render_wall	16	16	76.416	76.25	76.958	105.667	95.79199999999999	106	1.3827863274706869	1.2549225105786488	1.3871440536013402	1.1053623167232243	drift	0	0.8125	0.0000016120971772178395	0.9999999999999968	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	waits	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	in_flight_at_release	16	16	1	1	1	1	1	1	1	1	1	1	drift	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_cpu_loop_us	16	16	95.959	93.125	99	96	93.125	99.042	1.0004272658114404	0.9696969696969697	1.06305948521993	1.0962800941330528	probe	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_gpu_us	16	16	845.625065267086	675.4170171916485	848.3747951686382	340.08314833045006	254.9584023654461	847.8746749460697	0.4021677718635701	0.3007073148108	1.0021243979399912	3.3325574356929466	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_wall_us	16	16	2093.708	1223.25	2485.541	2072.708	649.875	2513.458	0.9899699480538834	0.26724050632911395	1.9730164943401152	7.382924547786524	probe	0	0	1	1	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_cpu_loop_us	16	16	94.208	94.167	94.333	132.542	122.708	136.125	1.4069081182065217	1.3019416445623342	1.4451240880563254	1.1099760838682782	probe	0	0.75	0.000008060485886089192	0.9999999999999978	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_gpu_us	16	16	255.0003118813038	254.9164928495884	255.3747035562992	370.79164758324623	348.45806658267975	376.4168359339237	1.4540831140467012	1.3665005505753192	1.4759027785385377	1.0800601418837033	probe	0	0.75	0.000008060485886089192	0.9999999999999978	-	-	-	-
+churn/glyph/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_wall_us	16	16	623.208	618.333	631.666	757.125	729.458	770.208	1.2148833134362846	1.1733128735676555	1.2322190016103058	1.050204961838982	probe	0	0.1875	0.11290322580645172	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_wall	16	16	909.042	907.542	909.4580000000001	637.042	635.208	639.583	0.7007839021739369	0.6988917075445038	0.703945472266408	1.0072311127279792	established	0	0	1	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	frame_cpu	16	16	40.125	39.917	40.792	42.292	42.125	42.75	1.054006230529595	1.040841341439498	1.063683735845275	1.0219460867822427	established	0	0.0625	0.5000000000000027	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	release_wall	16	16	870.709	869.875	872.209	0.458	0.458	0.459	0.000526008115225638	0.0005251035015690047	0.0005273086122478052	1.0041993829258644	near zero	0	0	1	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	render_wall	16	16	34.75	34.667	34.916000000000004	36.875	36.583	37.083	1.0611510791366907	1.0502382729517141	1.0672179324651376	1.0161674354770007	established	0	0.0625	0.5000000000000027	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	waits	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	in_flight_at_release	16	16	1	1	1	1	1	1	1	1	1	1	not established	0	0	1	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_cpu_loop_us	16	16	93.208	93.125	96.083	96.083	95.917	99	1.0308449918461935	0.9991357947564607	1.0626080049803042	1.0635271106860051	probe	0	0	1	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_gpu_us	16	16	512.3750306665897	423.00019413232803	845.625065267086	428.45821008086205	255.37516921758652	848.2919074594975	0.8362199257123174	0.3029345364982666	1.9948783216044108	6.585179572669244	probe	0.4375	0.4375	0.6388032639028527	0.6388032639028527	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_before_wall_us	16	16	2022.875	827.5	2517.125	2072.416	683.833	2545.75	1.0244903911512082	0.3353218920107702	2.045395199357236	6.099796190138222	probe	0.1875	0.25	0.5000000000000013	0.8028055864540868	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_cpu_loop_us	16	16	95.375	94.209	97.084	94.167	94.125	100.292	0.9873342070773263	0.9724561167877179	1.033043549915537	1.0623035138366506	probe	0	0.125	0.24193548387096933	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_gpu_us	16	16	254.875048995018	254.75025177001953	255.16655296087265	257.0003271102905	256.20870292186737	257.2499215602875	1.008338509884167	1.0052325793839296	1.0094853251602363	1.0042306087800228	probe	0	0.0625	0.5000000000000027	1	-	-	-	-
+churn/line/metal in place 640x400; one fill rasterized, the last released; double-buffered; back to back	probe_after_wall_us	16	16	621.583	610.208	641.041	612.625	598.416	618.208	0.9855884089494082	0.9543710932686053	1.0048307048615706	1.052872108081299	probe	0.0625	0.125	0.500000000000001	0.8870967741935503	-	-	-	-
