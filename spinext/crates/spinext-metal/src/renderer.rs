@@ -2721,20 +2721,25 @@ impl Renderer for MetalRenderer {
     }
 
     /// Releases a raster; its id becomes unknown. Never waits and never
-    /// commits (design/014, "Release, fold and reuse"). First a fold
-    /// point: polls, learns what the flushes complete wrote of the pool
-    /// and folds the pending releases that can be. Then a queued fill is
-    /// dropped from the queue (nothing of it is flushed) and its slot
-    /// freed; a held raster whose size is learned is folded (its size
-    /// added to the pool's holes, its slot freed); one not yet learned
-    /// is pending, and folds at a later fold point. When the holes exceed
-    /// the live size, the next flush compacts the pool.
+    /// commits (design/014, "Release, fold and reuse"). A fold point only
+    /// when the pool holds a pending release or the raster is held and not
+    /// yet learned (`GpuPool::release_learns`): then it first polls, learns
+    /// what the flushes complete wrote of the pool and folds the pending
+    /// releases that can be. Otherwise it touches neither the timeline
+    /// nor the command buffers. Then a queued fill is dropped from the
+    /// queue (nothing of it is flushed) and its slot freed; a held raster
+    /// whose size is learned is folded (its size added to the pool's
+    /// holes, its slot freed); one not yet learned is pending, and folds
+    /// at a later fold point. When the holes exceed the live size, the
+    /// next flush compacts the pool.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         self.rasters[raster.0 as usize] = RELEASED;
-        let completed = self.poll_flushes();
-        self.learn_complete(completed);
-        self.pool.fold_pending(completed);
+        if self.pool.release_learns(header) {
+            let completed = self.poll_flushes();
+            self.learn_complete(completed);
+            self.pool.fold_pending(completed);
+        }
         if self.pool.is_queued(header) {
             self.drop_queued(header);
         } else {

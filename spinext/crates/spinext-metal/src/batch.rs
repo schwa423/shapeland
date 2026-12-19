@@ -911,6 +911,14 @@ struct SlotInfo {
     ready_at: TimelineValue,
 }
 
+/// Whether a release needs to know what is complete
+/// ([`GpuPool::release_learns`]): with `pending` a pending release held,
+/// and the released slot's `state` and `entry_bound` (`None` once
+/// learned).
+fn release_learns(pending: bool, state: SlotState, entry_bound: Option<u64>) -> bool {
+    pending || (state == SlotState::Held && entry_bound.is_some())
+}
+
 /// What a flush encoded into a command buffer not yet given a value: set
 /// as it is encoded, given the value at the commit
 /// ([`GpuPool::committed`]).
@@ -1203,6 +1211,15 @@ impl GpuPool {
             self.exact = true;
         }
         learned
+    }
+
+    /// Whether releasing `slot` needs to know what is complete: a pending
+    /// release is held, or `slot` holds a raster not yet learned. A queued
+    /// fill, or a learned raster with no pending release, drops or folds
+    /// without it.
+    pub(crate) fn release_learns(&self, slot: u32) -> bool {
+        let info = &self.info[slot as usize];
+        release_learns(!self.pending.is_empty(), info.state, info.entry_bound)
     }
 
     /// Releases the held raster of `slot`, without waiting: folded at
@@ -1532,5 +1549,27 @@ impl GpuPool {
             ),
             state,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A release learns only with a pending release held or a held raster
+    /// not learned; a queued fill and a learned raster alone do not.
+    ///
+    /// Mutation checked: dropping `pending ||` fails this test (a learned
+    /// raster with a pending release held would not learn); so does
+    /// dropping `&& entry_bound.is_some()` (a learned raster alone would).
+    #[test]
+    fn a_release_learns_only_with_a_pending_release_or_an_unlearned_raster() {
+        use SlotState::{Held, Queued};
+        assert!(!release_learns(false, Queued, Some(8)));
+        assert!(!release_learns(false, Held, None));
+        assert!(release_learns(false, Held, Some(8)));
+        assert!(release_learns(true, Held, None));
+        assert!(release_learns(true, Queued, Some(8)));
+        assert!(release_learns(true, Held, Some(8)));
     }
 }
