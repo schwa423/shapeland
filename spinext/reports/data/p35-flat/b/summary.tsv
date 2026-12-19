@@ -1,0 +1,87 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 2fa5ad346cdd5bef5546d1cd63522a9803817798c9d94861602bf2e6c326f84e
+# samples_bytes: 12927368
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	prepare_wall	16	229.167	228.375	230	229	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	prepare_cpu	16	229.375	228.583	230.208	229.208	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_cpu_loop_us	16	93.167	93.125	96.959	93.167	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_gpu_us	16	846.7501029372215	846.4166894555092	846.9996973872185	846.7501029372215	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_wall_us	16	1497.083	1482.291	1534.416	1497.083	0.125	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_cpu_loop_us	16	93.209	93.125	93.375	93.209	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_gpu_us	16	849.2502383887768	848.500058054924	849.8751558363438	849.2502383887768	0	-	-
+flatten/glyph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_wall_us	16	2842.833	2564.5	3229.875	2842.833	0.0625	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	prepare_wall	16	1411.625	1410.583	1417.6670000000001	1411.625	0	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	prepare_cpu	16	1411.833	1410.792	1417.875	1411.875	0	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_cpu_loop_us	16	93.167	93.125	95.125	93.167	0	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_gpu_us	16	847.499817609787	847.0001630485058	849.1664193570614	847.499817609787	0	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_wall_us	16	1599.291	1494.75	1678.708	1599.291	0.125	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_cpu_loop_us	16	93.167	93.166	93.416	93.167	0.0625	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_gpu_us	16	850.1247502863407	846.6248400509357	851.750373840332	850.1247502863407	0	-	-
+flatten/line/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_wall_us	16	2799.041	2533.958	3309.625	2799.041	0.0625	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	prepare_wall	16	1499	1497.709	1502.4579999999999	1499.25	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	prepare_cpu	16	1499.208	1497.917	1502.667	1499.5	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_cpu_loop_us	16	93.167	93.125	93.208	93.167	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_gpu_us	16	847.0001630485058	846.5000428259373	848.8749153912067	847.0001630485058	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_before_wall_us	16	1569.458	1504.958	1666.625	1569.458	0.125	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_cpu_loop_us	16	93.25	93.208	93.334	93.25	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_gpu_us	16	848.4167046844959	847.4169299006462	850.5000732839108	848.4167046844959	0	-	-
+flatten/paragraph/crate flatten; every fill at its level for scale 1.1; back to back	probe_after_wall_us	16	2756.875	2577	3089.666	2756.875	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	40.958000000000006	40.875	41.125	40.958000000000006	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	41.125	41.042	41.333	41.166	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.166	93.125	93.167	93.166	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	847.3331108689308	846.6667495667934	849.1664193570614	847.3331108689308	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1551	1514.541	1642.166	1551	0.125	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.125	93.084	93.208	93.125	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	846.9582535326481	846.7920124530792	847.25022315979	846.9582535326481	0	-	-
+place/glyph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2471.708	2324.375	2555.666	2471.708	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	207.458	207.375	207.833	207.5	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	207.667	207.583	208.042	207.709	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.167	93.125	93.25	93.167	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	846.7915467917919	846.5000428259373	848.1252007186413	846.7915467917919	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1553.958	1508.75	1581.833	1553.958	0.125	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.125	93.208	93.167	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	847.0835164189339	846.9168096780777	847.3750203847885	847.0835164189339	0	-	-
+place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2482.583	2155.75	2584.791	2482.583	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	219.667	219.625	220.25	219.75	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	219.875	219.833	220.458	219.958	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.166	93.125	96.083	93.166	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	846.249982714653	777.2501558065414	846.9996973872185	846.249982714653	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1561.291	1480.458	1588.75	1561.291	0.125	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.125	93.209	93.167	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	847.3750203847885	847.0835164189339	847.6246148347855	847.3750203847885	0	-	-
+place/paragraph/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2600.416	2417.375	2657	2600.416	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	169	168.75	169.459	168.625	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	169.208	168.916	169.667	168.833	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.167	93.125	93.209	93.167	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	847.0835164189339	846.7501029372215	847.3750203847885	847.0835164189339	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1523.958	1495.416	1596.916	1523.958	0.125	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.125	93.209	93.167	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	847.0416069030762	846.9587191939354	847.3750203847885	847.0416069030762	0	-	-
+prepare-alt/glyph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2541.583	2331.458	2622.041	2541.583	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	637.792	637.333	638.917	637.792	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	638	637.583	639.125	638	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.208	93.125	93.5	93.208	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	846.5414866805077	846.3747799396515	846.87490016222	846.5414866805077	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1554.166	1509.541	1563.541	1554.166	0.0625	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.167	93.125	93.25	93.167	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	846.8753658235073	846.4585989713669	847.1249602735043	846.8753658235073	0	-	-
+prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2513.958	2213.708	2575.791	2513.958	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_wall	16	662.959	662.375	664.2090000000001	662.875	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	prepare_cpu	16	663.208	662.625	664.417	663.084	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_cpu_loop_us	16	93.167	93.166	94.375	93.167	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_gpu_us	16	846.5000428259373	681.624747812748	846.7501029372215	846.5000428259373	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_before_wall_us	16	1513.666	1486.5	1560.958	1513.666	0.0625	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_cpu_loop_us	16	93.208	93.167	93.25	93.208	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_gpu_us	16	846.9996973872185	846.87490016222	847.4583737552166	846.9996973872185	0	-	-
+prepare-alt/paragraph/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back	probe_after_wall_us	16	2472.416	2332.708	2547.041	2472.416	0	-	-
