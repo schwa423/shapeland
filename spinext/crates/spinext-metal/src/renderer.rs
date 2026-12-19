@@ -1473,17 +1473,17 @@ impl MetalRenderer {
 
     /// Queues `fill`, validated, under a new id and header slot.
     fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
-        // The fill's segments are converted straight onto the queue's and
-        // walked there.
+        // The fill's segments are converted straight onto the queue's,
+        // measured as they are, and walked there once more.
         let first = self.queue_segments.len();
-        rasterize::segments_into(fill, &mut self.queue_segments);
+        let (b, cell_runs) = queue_walk_segments(fill, &mut self.queue_segments);
         let segments = &self.queue_segments[first..];
-        let b = raster::walk_box(segments);
         let header = self.pool.assign(b.rows + 1, b.pieces);
         let cell_runs_first = self.queue_cell_runs.len();
-        let bound = raster::walk_open_and_items(
+        let bound = queue_walk_cell_runs(
             segments,
             &b,
+            cell_runs,
             &mut self.bound_rows,
             &mut self.queue_cell_runs,
         );
@@ -2562,6 +2562,126 @@ impl MetalRenderer {
             frame_slot: index,
             counts: counts_out,
         }
+    }
+}
+
+/// The first of [`MetalRenderer::queue_fill`]'s two walks of `fill`'s
+/// segments: appends them to `segments` as
+/// [`rasterize::segments_into`] does, and returns the fill's box and
+/// piece bound, equal to [`raster::walk_box`]'s, with the number of cell
+/// runs its item table holds (the sum of [`rasterize::cell_count`] over
+/// [`ITEM_CELLS`], rounded up, per segment).
+fn queue_walk_segments(
+    fill: &PreparedFill,
+    segments: &mut Vec<Segment>,
+) -> (raster::FillBox, usize) {
+    segments.reserve(fill.segments.len());
+    let (mut r0, mut r1, mut c0, mut c1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+    let mut pieces = 0u64;
+    let mut cell_runs = 0usize;
+    // Selects rather than branches, as in `walk_box`.
+    for s in &fill.segments {
+        segments.push(Segment {
+            x0: s.x0,
+            y0: s.y0,
+            x1: s.x1,
+            y1: s.y1,
+        });
+        let keep = s.y0 != s.y1;
+        let (ra, rb) = (s.y0.div_euclid(32), s.y1.div_euclid(32));
+        let (ca, cb) = (s.x0.div_euclid(32), s.x1.div_euclid(32));
+        r0 = if keep { r0.min(ra).min(rb) } else { r0 };
+        r1 = if keep { r1.max(ra).max(rb) } else { r1 };
+        c0 = if keep { c0.min(ca).min(cb) } else { c0 };
+        c1 = if keep { c1.max(ca).max(cb) } else { c1 };
+        let (lines_y, lines_x) = (raster::crossed(s.y0, s.y1), raster::crossed(s.x0, s.x1));
+        pieces += if keep { lines_y + lines_x + 1 } else { 0 };
+        // `cell_count`: the major axis is y when |dy| ≥ |dx|.
+        let dy = (i64::from(s.y1) - i64::from(s.y0)).abs();
+        let dx = (i64::from(s.x1) - i64::from(s.x0)).abs();
+        let cells = (if dy >= dx { lines_y } else { lines_x }) as u32 + 1;
+        cell_runs += if keep {
+            cells.div_ceil(ITEM_CELLS) as usize
+        } else {
+            0
+        };
+    }
+    if r0 > r1 {
+        return (raster::FillBox::default(), cell_runs);
+    }
+    let b = raster::FillBox {
+        row0: r0,
+        column0: c0,
+        rows: (r1 - r0 + 1) as u32,
+        columns: (c1 - c0 + 1) as u32,
+        pieces,
+    };
+    (b, cell_runs)
+}
+
+/// The second of [`MetalRenderer::queue_fill`]'s two walks, of the
+/// fill's `segments` after [`queue_walk_segments`] gave `b` and
+/// `cell_runs`: appends the fill's item table to `items` and returns its
+/// [`RasterBound`], both equal to [`raster::walk_open_and_items`]', which
+/// `rows` is the scratch of as there. The items, each segment's
+/// `push_segment_items` numbered by its index in `segments`, are written
+/// by a plain loop into `cell_runs` entries reserved once.
+fn queue_walk_cell_runs(
+    segments: &[Segment],
+    b: &raster::FillBox,
+    cell_runs: usize,
+    rows: &mut Vec<[i64; 2]>,
+    items: &mut Vec<BatchItem>,
+) -> RasterBound {
+    const SUB: i64 = 32;
+    let n = b.rows as usize;
+    rows.clear();
+    rows.resize(n + 1, [0, 0]);
+    items.reserve(cell_runs);
+    let row0 = i64::from(b.row0);
+    for (i, s) in segments.iter().enumerate() {
+        if s.y0 == s.y1 {
+            continue;
+        }
+        let sign = if s.y1 > s.y0 { 1 } else { -1 };
+        let (lo, hi) = (i64::from(s.y0.min(s.y1)), i64::from(s.y0.max(s.y1)));
+        let ra = lo.div_euclid(SUB);
+        let rb = (hi - 1).div_euclid(SUB);
+        // `cell_count`: the major axis is y when |dy| ≥ |dx|; rb − ra is
+        // the multiples of 32 strictly between lo and hi.
+        let dx = (i64::from(s.x1) - i64::from(s.x0)).abs();
+        let major = if hi - lo >= dx {
+            (rb - ra) as u64
+        } else {
+            raster::crossed(s.x0, s.x1)
+        };
+        let cells = major as u32 + 1;
+        let segment = i as u32;
+        for k in 0..cells.div_ceil(ITEM_CELLS) {
+            items.push(BatchItem {
+                segment,
+                first: k * ITEM_CELLS,
+            });
+        }
+        let at = |r: i64| (r - row0) as usize;
+        // As in `walk_open_and_items`: no branch for ra = rb.
+        rows[at(ra)][0] += sign * (SUB * (ra + 1) - lo);
+        rows[at(rb)][0] += sign * (hi - SUB * rb);
+        rows[at(ra + 1)][1] += sign * SUB;
+        rows[at(rb)][1] -= sign * SUB;
+    }
+    let mut running = 0i64;
+    let mut open = false;
+    for &[net, whole] in &rows[..n] {
+        running += whole;
+        open |= net + running != 0;
+    }
+    RasterBound {
+        row0: b.row0,
+        column0: b.column0,
+        rows: b.rows,
+        columns: b.columns,
+        open,
     }
 }
 
@@ -4778,5 +4898,184 @@ mod tests {
         let queue = [fill(1, 128, 256), fill(1, 1, 1), fill(1, 1, 1)];
         let plan = plan_flush(&queue, 1000, MAX_BITS);
         assert_eq!(shape(&plan), (vec![vec![0, 1], vec![2]], vec![]));
+    }
+}
+
+#[cfg(test)]
+mod queue_walk_tests {
+    use super::*;
+    use crate::model::rasterize::{cell_count, push_segment_items, segments_into};
+    use crate::raster::{fill_bound, fill_box, walk_box, walk_open_and_items};
+    use spinext_core::FillRule;
+    use spinext_core::limits::MAX_PREPARED_COORDINATE;
+
+    fn fill_of(points: &[(i32, i32, i32, i32)]) -> PreparedFill {
+        PreparedFill {
+            segments: points
+                .iter()
+                .map(|&(x0, y0, x1, y1)| spinext_core::Segment::new(x0, y0, x1, y1))
+                .collect(),
+            rule: FillRule::NonZero,
+        }
+    }
+
+    /// Checks `queue_fill`'s two walks of `fill` against the model and
+    /// reference functions, appending onto `segments`, `rows` and `items`
+    /// as earlier fills left them: the segment list, the box, the piece
+    /// bound, the cell run count, the `RasterBound` and the item table,
+    /// and the reference walks' results too.
+    fn check(
+        fill: &PreparedFill,
+        segments: &mut Vec<Segment>,
+        rows: &mut Vec<[i64; 2]>,
+        items: &mut Vec<BatchItem>,
+    ) {
+        let mut want_segments = segments.clone();
+        segments_into(fill, &mut want_segments);
+        let first = segments.len();
+        let (b, cell_runs) = queue_walk_segments(fill, segments);
+        assert_eq!(segments, &want_segments, "segments of {fill:?}");
+        let s = &segments[first..];
+        let (row0, column0, rows_n, columns) = fill_box(s);
+        assert_eq!(
+            (b.row0, b.column0, b.rows, b.columns),
+            (row0, column0, rows_n, columns),
+            "box of {fill:?}"
+        );
+        assert_eq!(b.pieces, fill_bound(s), "pieces of {fill:?}");
+        assert_eq!(b, walk_box(s), "walk_box of {fill:?}");
+        let mut want_items = items.clone();
+        for (n, seg) in s.iter().enumerate() {
+            push_segment_items(seg, n as u32, &mut want_items);
+        }
+        let runs: usize = s
+            .iter()
+            .map(|seg| cell_count(seg).div_ceil(ITEM_CELLS) as usize)
+            .sum();
+        assert_eq!(cell_runs, runs, "cell runs of {fill:?}");
+        assert_eq!(cell_runs, want_items.len() - items.len(), "{fill:?}");
+        let mut reference_items = items.clone();
+        let mut reference_rows = rows.clone();
+        let reference = walk_open_and_items(s, &b, &mut reference_rows, &mut reference_items);
+        let bound = queue_walk_cell_runs(s, &b, cell_runs, rows, items);
+        assert_eq!(bound, RasterBound::of_segments(s), "bound of {fill:?}");
+        assert_eq!(bound, reference, "walk_open_and_items of {fill:?}");
+        assert_eq!(items, &want_items, "items of {fill:?}");
+        assert_eq!(items, &reference_items, "{fill:?}");
+        assert_eq!(rows, &reference_rows, "row scratch of {fill:?}");
+    }
+
+    /// The two walks equal the model's `segments_into`, `cell_count` and
+    /// `push_segment_items`, `RasterBound::of_segments` and the reference
+    /// box, bound and walks on: an empty fill; an all-horizontal one; one
+    /// segment, within one cell and across many along either axis, in
+    /// either direction, and on the diagonal where the major axis is
+    /// decided by |dy| = |dx|; segments at the largest coordinates R7
+    /// admits; and 3,000 seeded random fills over R7's whole range and
+    /// in small windows, closed and open. The scratch is reused throughout,
+    /// and each fill is appended after a prefix the fills before left.
+    ///
+    /// Mutations checked, each failing this test: in
+    /// `queue_walk_segments`, `dy > dx` for `dy >= dx`, `cells / ITEM_CELLS`
+    /// for the rounded-up division, a horizontal segment's pieces counted,
+    /// and the box's last row one short (`r1 - r0`); in
+    /// `queue_walk_cell_runs`, `hi - lo > dx` for `>=`, `first: k` for
+    /// `k * ITEM_CELLS`, `segment` numbered from 1, a segment's partial
+    /// last row left out of the scratch, and `open` without the partial
+    /// rows (`open |= running != 0`).
+    #[test]
+    fn queue_walks_equal_the_model() {
+        let mut segments = Vec::new();
+        let mut rows = Vec::new();
+        let mut items = Vec::new();
+        let m = MAX_PREPARED_COORDINATE;
+        let fixed: Vec<Vec<(i32, i32, i32, i32)>> = vec![
+            vec![],
+            vec![(0, 5, 300, 5), (300, 5, -40, 5)],
+            vec![(3, 4, 5, 6)],
+            vec![(5, 6, 3, 4)],
+            vec![(10, 700, 10, 3)],
+            vec![(10, 3, 10, 700)],
+            vec![(-1000, -33, 2000, 640)],
+            vec![(2000, 640, -1000, -33)],
+            vec![(31, 0, 63, 32)],
+            vec![(0, 31, 32, 63)],
+            vec![(-5, -5, 300, 300)],
+            vec![(0, 32, 0, 64), (0, 64, 0, 32)],
+            vec![(-m, -m, m, m), (m, m, -m, -m)],
+            vec![
+                (-m, m, m, -m),
+                (m, -m, m, m),
+                (m, m, -m, m),
+                (-m, m, -m, -m),
+            ],
+            vec![(-m, -m, -m, m), (m, -m, -m, -m + 1), (m, m - 1, -m, m)],
+        ];
+        // The lists keep a short prefix from the fills before, so that
+        // each fill is appended after others without the cost of cloning
+        // every fill's segments and items so far.
+        let keep = |segments: &mut Vec<Segment>, items: &mut Vec<BatchItem>| {
+            segments.truncate(7);
+            items.truncate(7);
+        };
+        for points in &fixed {
+            keep(&mut segments, &mut items);
+            check(&fill_of(points), &mut segments, &mut rows, &mut items);
+        }
+
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let limit = i64::from(m);
+        let mut open_seen = [0usize; 2];
+        for case in 0..3000 {
+            let full = case % 2 == 0;
+            let spread = if full {
+                limit
+            } else {
+                [8, 40, 100, 400][(next() % 4) as usize]
+            };
+            let base = if full {
+                0
+            } else {
+                (next() % (2 * (limit - spread) as u64 + 1)) as i64 - (limit - spread)
+            };
+            let coordinate = |r: u64| (base + (r % (2 * spread as u64 + 1)) as i64 - spread) as i32;
+            let len = (next() % 24) as usize;
+            let mut points: Vec<(i32, i32)> = Vec::with_capacity(len + 2);
+            for _ in 0..=len {
+                let (mut x, mut y) = (coordinate(next()), coordinate(next()));
+                if let Some(&(px, py)) = points.last() {
+                    match next() % 6 {
+                        0 => y = py,
+                        1 => x = px,
+                        2 => y = py - py.rem_euclid(32) + (next() % 32) as i32,
+                        _ => {}
+                    }
+                }
+                points.push((x, y));
+            }
+            if next() % 3 != 0 && len > 1 {
+                points.push(points[0]);
+            }
+            let fill = fill_of(
+                &points
+                    .windows(2)
+                    .map(|w| (w[0].0, w[0].1, w[1].0, w[1].1))
+                    .collect::<Vec<_>>(),
+            );
+            keep(&mut segments, &mut items);
+            let before = segments.len();
+            check(&fill, &mut segments, &mut rows, &mut items);
+            open_seen[usize::from(RasterBound::of_segments(&segments[before..]).open)] += 1;
+        }
+        assert!(
+            open_seen[0] > 500 && open_seen[1] > 500,
+            "closed / open bounds: {open_seen:?}"
+        );
     }
 }

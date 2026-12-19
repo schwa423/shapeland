@@ -687,7 +687,7 @@ pub(crate) struct FillBox {
 /// [`lines_between`] of `a` and `b` without a branch: the multiples of
 /// 32 strictly between them. ⌊(hi − 1) / 32⌋ − ⌊lo / 32⌋ counts them
 /// for hi > lo and is −1 or 0 for hi = lo.
-fn crossed(a: i32, b: i32) -> u64 {
+pub(crate) fn crossed(a: i32, b: i32) -> u64 {
     let (lo, hi) = (i64::from(a.min(b)), i64::from(a.max(b)));
     ((hi - 1).div_euclid(32) - lo.div_euclid(32)).max(0) as u64
 }
