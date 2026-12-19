@@ -1164,3 +1164,19 @@ and fixture cases (test agent) and `flatten`'s change (builder) go
 together, before p3-2; until then `flatten` returns F5's error for
 a q that does not fit an i32.
 
+## D-80 — rl5 is built as a reorder of the release
+
+2026-12-18. design/015's rl5 says the demo calls the layer's
+`release_due` right after `render_in_place`. Two ways were put to
+Josh: (A) move the existing release of `Built::stale` before the
+wait, in the demo's window and in the bench blocks, touching no
+test; (B) the stage leaves retirees in the layer, which tags them
+(`issued`) and releases them by frame completion (`release_due`), a
+new build mode through three files and two changed assertions.
+Today both behave alike, since the demo waits for each frame and
+every tag is complete. Josh: "A sounds reasonable." B is built when
+a caller stops waiting for each frame; its benefits then are in the
+PROGRESS log of this date. The ignored test
+`gpu_gap2_releases_across_a_compaction`, which drives the layer and
+`metal` directly, is un-ignored at rl5 either way.
+
