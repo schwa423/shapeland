@@ -1500,3 +1500,938 @@ pub fn corpus_inputs(step: usize, seed: u64) -> Option<Vec<FlatInput>> {
     }
     Some(out)
 }
+
+// ---------------------------------------------------------- the adapters
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use spinext_core::{
+    Color, Fill, Frame, Instance, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target,
+    TileSize,
+};
+
+use crate::compare::compare_exact;
+use crate::goldens::{self, Golden, GoldenScene};
+
+/// How the adapters prepared fills on the calling thread since the last
+/// [`reset_adapter_counts`]: by R19b, or by R19 after a refusal or an
+/// error of R19b (D-57), by kind. The counts are per thread, so tests
+/// running in parallel do not see each other's fills; the checks that
+/// take a [`crate::PrepareFn`] call it on the calling thread.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdapterCounts {
+    /// Fills prepared by R19b.
+    pub second: usize,
+    /// Fills R19b refused, by refusal (G2 to G7), then prepared by R19.
+    pub refused: BTreeMap<String, usize>,
+    /// Fills on which `flatten` or `place` gave an error, by the error's
+    /// variant, then prepared by R19 (whose own error, if any, is the
+    /// fill's).
+    pub errors: BTreeMap<String, usize>,
+}
+
+impl AdapterCounts {
+    /// The fills prepared by R19 after R19b declined them.
+    pub fn fallbacks(&self) -> usize {
+        self.refused.values().sum::<usize>() + self.errors.values().sum::<usize>()
+    }
+
+    /// Every fill counted.
+    pub fn total(&self) -> usize {
+        self.second + self.fallbacks()
+    }
+
+    /// Adds `other`'s counts to these.
+    pub fn add(&mut self, other: &Self) {
+        self.second += other.second;
+        for (k, v) in &other.refused {
+            *self.refused.entry(k.clone()).or_default() += v;
+        }
+        for (k, v) in &other.errors {
+            *self.errors.entry(k.clone()).or_default() += v;
+        }
+    }
+}
+
+thread_local! {
+    static COUNTS: RefCell<AdapterCounts> = RefCell::new(AdapterCounts::default());
+}
+
+/// The calling thread's adapter counts.
+pub fn adapter_counts() -> AdapterCounts {
+    COUNTS.with(|c| c.borrow().clone())
+}
+
+/// Zeroes the calling thread's adapter counts.
+pub fn reset_adapter_counts() {
+    COUNTS.with(|c| *c.borrow_mut() = AdapterCounts::default());
+}
+
+/// The calling thread's adapter counts, zeroing them.
+pub fn take_adapter_counts() -> AdapterCounts {
+    COUNTS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// The name of an error's variant, such as `TooManySegments`.
+fn variant_name(e: &Error) -> String {
+    let text = format!("{e:?}");
+    text.split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The level the adapters use: the smallest power of two at least ‖M‖_F
+/// (design/016 "Levels"), with ‖M‖_F as G2 computes it. A non-finite
+/// ‖M‖_F gives a level that `flatten` or `place` rejects, so such a fill
+/// goes to R19.
+pub fn second_level(m: Transform) -> f64 {
+    level_for(frobenius([m.m00, m.m01, m.m10, m.m11]))
+}
+
+/// Prepares `fill` by R19b at `level` under (M, t), M the fill's
+/// transform: `flatten`, `place`, `transform_flat`. On any refusal or
+/// error of R19b the fill is prepared by `spinext_core::prepare` (D-57),
+/// which ignores t. Counted in the calling thread's [`AdapterCounts`].
+pub fn prepare_second_at(fill: &Fill, level: f64, t: [f64; 2]) -> Result<PreparedFill, Error> {
+    let second = spinext_core::flatten(&fill.path, fill.rule, level).and_then(|flat| {
+        let placed = spinext_core::place(&flat, fill.transform, t)?;
+        Ok(spinext_core::transform_flat(&flat, &placed))
+    });
+    match second {
+        Ok(prepared) => {
+            COUNTS.with(|c| c.borrow_mut().second += 1);
+            Ok(prepared)
+        }
+        Err(e) => {
+            COUNTS.with(|c| {
+                let mut c = c.borrow_mut();
+                match e {
+                    Error::Refused(r) => *c.refused.entry(format!("{r:?}")).or_default() += 1,
+                    _ => *c.errors.entry(variant_name(&e)).or_default() += 1,
+                }
+            });
+            spinext_core::prepare(fill)
+        }
+    }
+}
+
+/// The adapter (design/016 "Conformance"), a [`crate::PrepareFn`]: R19b
+/// at [`second_level`] with t = (0, 0), falling back to R19 as
+/// [`prepare_second_at`] does.
+pub fn prepare_second(fill: &Fill) -> Result<PreparedFill, Error> {
+    prepare_second_at(fill, second_level(fill.transform), [0.0, 0.0])
+}
+
+/// The seed of [`seeded_t`].
+pub const SHIFT_SEED: u64 = 0x016f_33a7;
+
+/// A fractional translation for `fill`, each coordinate in [−1/2, 1/2):
+/// the FNV-1a hash of [`SHIFT_SEED`] and the fill's bits (every
+/// coordinate, the rule, the transform), split into two 53-bit fractions.
+/// A function of the fill alone, so that equal fills get equal t.
+pub fn seeded_t(fill: &Fill) -> [f64; 2] {
+    let mut h = crate::hash::Fnv1a64::new();
+    h.write(&SHIFT_SEED.to_le_bytes());
+    let mut point = |p: &Point| {
+        h.write(&p.x.to_bits().to_le_bytes());
+        h.write(&p.y.to_bits().to_le_bytes());
+    };
+    for cmd in &fill.path.commands {
+        match cmd {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => point(p),
+            PathCommand::QuadTo(a, b) => {
+                point(a);
+                point(b);
+            }
+            PathCommand::CubicTo(a, b, c) => {
+                point(a);
+                point(b);
+                point(c);
+            }
+            PathCommand::Close => {}
+        }
+    }
+    let m = fill.transform;
+    for v in [m.m00, m.m01, m.m10, m.m11] {
+        h.write(&v.to_bits().to_le_bytes());
+    }
+    h.write(&[u8::from(fill.rule == FillRule::EvenOdd)]);
+    let a = h.finish();
+    let b = crate::rng::Rng::new(a).next_u64();
+    let unit = |v: u64| (v >> 11) as f64 * p2(-53) - 0.5;
+    [unit(a), unit(b)]
+}
+
+/// The second adapter, a [`crate::PrepareFn`]: R19b at [`second_level`]
+/// with t = [`seeded_t`] of the fill, falling back to R19 (without t) as
+/// [`prepare_second_at`] does.
+///
+/// How t reaches the fill: the adapter passes it to `place` as the
+/// placement's translation, so the prepared fill is the path under M
+/// moved by t, a fraction of a pixel. The checks it runs (11 and 14)
+/// expect no image of their own: each compares a play with retained
+/// rasters and minimal damage with a play that rebuilds every raster
+/// with the same function, so the expected frame is this adapter's
+/// rendering of the same fill, and it is right because t depends only
+/// on the fill. Their damage stays sufficient because |t| ≤ 1/2 px and
+/// the generators' bounds ([`crate::scene::fill_bounds`]) have a margin
+/// of one pixel on every side.
+pub fn prepare_second_shifted(fill: &Fill) -> Result<PreparedFill, Error> {
+    prepare_second_at(fill, second_level(fill.transform), seeded_t(fill))
+}
+
+/// The reference's R19b preparation of `fill` at `level` under
+/// (M, t) ([`crate::flat_reference`]): `None` when R19b refuses the fill
+/// or `flatten` fails, else its segments in order.
+pub fn second_reference(fill: &Fill, level: f64, t: [f64; 2]) -> Option<PreparedFill> {
+    let m = fill.transform;
+    let r = flatten_ref(&fill.path, fill.rule, level).ok()?;
+    let segments = match place_ref(&r, [m.m00, m.m01, m.m10, m.m11], t).ok()? {
+        None => Vec::new(),
+        Some(p) => segments_ref(&r, &vertices_ref(&r, &p)),
+    };
+    Some(PreparedFill {
+        segments,
+        rule: fill.rule,
+    })
+}
+
+/// Each fill through [`prepare_second`] (`shifted` false) or
+/// [`prepare_second_shifted`] (true) against the reference: where the
+/// reference accepts the fill, the adapter's segments must equal its
+/// segments in order; where it declines, the adapter's output must be
+/// `spinext_core::prepare`'s.
+pub fn check_adapter(fills: &[Fill], shifted: bool) -> Failures {
+    let mut out = Vec::new();
+    for (k, fill) in fills.iter().enumerate() {
+        let t = if shifted { seeded_t(fill) } else { [0.0, 0.0] };
+        let level = second_level(fill.transform);
+        let got = if shifted {
+            prepare_second_shifted(fill)
+        } else {
+            prepare_second(fill)
+        };
+        let want = match second_reference(fill, level, t) {
+            Some(p) => Ok(p),
+            None => spinext_core::prepare(fill),
+        };
+        if got != want {
+            let n = |p: &Result<PreparedFill, Error>| match p {
+                Ok(p) => format!("{} segments", p.segments.len()),
+                Err(e) => format!("error {e:?}"),
+            };
+            out.push(format!(
+                "fill {k} (level {level}, t {t:?}): adapter gave {}, want {}",
+                n(&got),
+                n(&want)
+            ));
+        }
+    }
+    out
+}
+
+// --------------------------------------------------------- mixed frames
+
+/// The seeds of the mixed frames.
+pub const MIXED_SEEDS: [u64; 12] = [
+    0x016f_3301,
+    0x016f_3302,
+    0x016f_3303,
+    0x016f_3304,
+    0x016f_3305,
+    0x016f_3306,
+    0x016f_3307,
+    0x016f_3308,
+    0x016f_3309,
+    0x016f_330a,
+    0x016f_330b,
+    0x016f_330c,
+];
+
+/// The surface of the mixed frames: not a multiple of any tile size.
+pub const MIXED_SURFACE: SurfaceSize = SurfaceSize::new(61, 50);
+
+/// The fills of one mixed frame.
+pub const MIXED_FILLS: usize = 12;
+
+/// A frame mixing fills prepared by R19 and by R19b.
+#[derive(Clone, Debug)]
+pub struct MixedFrame {
+    /// The prepared fills; instance k names `RasterId(k)`.
+    pub fills: Vec<PreparedFill>,
+    /// Whether fill k was prepared by R19b.
+    pub second: Vec<bool>,
+    /// The frame, damaged over the whole surface.
+    pub frame: Frame,
+}
+
+/// A seeded mixed frame on [`MIXED_SURFACE`]: [`MIXED_FILLS`] seeded
+/// paths ([`random_path`]) under rotations, shears, reflections and
+/// non-uniform scales with ‖M‖_F from 1/4 to 6, some far from their own
+/// origin, each placed somewhere on the surface. Each fill is, at
+/// random: R19 (the whole-pixel part of its placement as the instance's
+/// offset); R19b at [`second_level`] with all of its placement in t;
+/// R19b at a level above that (four times, or between ‖M‖_F and three
+/// times it) with the fractional part in t and the whole part as the
+/// offset; or R19b at half of ‖M‖_F, which G2 refuses, so that the fill
+/// goes to R19 through [`prepare_second_at`]. Colours, opacities and
+/// some clip rectangles are seeded too.
+///
+/// # Panics
+///
+/// If a fill fails to prepare by both rules.
+pub fn mixed_frame(seed: u64) -> MixedFrame {
+    let mut rng = Rng::new(seed);
+    let size = MIXED_SURFACE;
+    let mut frame = Frame::new(size, Color::new(20, 30, 40, 255));
+    frame.damage = vec![Rect::of_surface(size)];
+    let mut fills = Vec::new();
+    let mut second = Vec::new();
+    for k in 0..MIXED_FILLS {
+        let f = rng.uniform(0.25, 6.0);
+        let m = match rng.below(4) {
+            0 => rotation(rng.uniform(0.0, core::f64::consts::TAU)),
+            1 => [1.0, rng.uniform(-3.0, 3.0), 0.0, 1.0],
+            2 => [1.0, 0.0, 0.0, -rng.uniform(0.2, 1.0)],
+            _ => [rng.uniform(0.3, 1.0), 0.0, 0.0, rng.uniform(0.3, 1.0)],
+        };
+        let norm0 = frobenius(m);
+        let m = m.map(|v| v * f / norm0);
+        let norm = frobenius(m);
+        let px = rng.uniform(3.0, 30.0);
+        let centre = if rng.below(2) == 0 {
+            [0.0, 0.0]
+        } else {
+            let far = rng.uniform(0.0, 12.0).exp2() / f;
+            [rng.uniform(-far, far), rng.uniform(-far, far)]
+        };
+        let path = random_path(&mut rng, px / f, centre);
+        let rule = if rng.below(2) == 0 {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        };
+        let at = [
+            rng.uniform(0.0, f64::from(size.width)),
+            rng.uniform(0.0, f64::from(size.height)),
+        ];
+        let mc = [
+            (m[0] * centre[0]) + (m[1] * centre[1]),
+            (m[2] * centre[0]) + (m[3] * centre[1]),
+        ];
+        let want = [at[0] - mc[0], at[1] - mc[1]];
+        let whole = want.map(f64::floor);
+        let frac = [want[0] - whole[0], want[1] - whole[1]];
+        let fill = Fill {
+            path,
+            rule,
+            transform: Transform::new(m[0], m[1], m[2], m[3]),
+        };
+        let before = adapter_counts().second;
+        let (prepared, offset) = match rng.below(4) {
+            0 => (spinext_core::prepare(&fill), whole),
+            1 => (prepare_second_at(&fill, level_for(norm), want), [0.0, 0.0]),
+            2 => {
+                let s = if rng.below(2) == 0 {
+                    4.0 * level_for(norm)
+                } else {
+                    norm * rng.uniform(1.0, 3.0)
+                };
+                (prepare_second_at(&fill, s.max(norm), frac), whole)
+            }
+            _ => (prepare_second_at(&fill, norm * 0.5, frac), whole),
+        };
+        let prepared = prepared.unwrap_or_else(|e| panic!("mixed frame {seed:#x} fill {k}: {e:?}"));
+        second.push(adapter_counts().second > before);
+        fills.push(prepared);
+        let a = 64 + rng.below(192);
+        let mut c = || rng.below(a + 1) as u8;
+        let color = Color::new(c(), c(), c(), a as u8);
+        let clip = if rng.below(4) == 0 {
+            let x0 = rng.range(0, 40) as i32;
+            let y0 = rng.range(0, 30) as i32;
+            Rect::new(
+                x0,
+                y0,
+                x0 + rng.range(5, 30) as i32,
+                y0 + rng.range(5, 30) as i32,
+            )
+        } else {
+            Rect::of_surface(size)
+        };
+        frame.instances.push(Instance {
+            raster: RasterId(k as u32),
+            dx: offset[0] as i32,
+            dy: offset[1] as i32,
+            color,
+            opacity: (128 + rng.below(128)) as u8,
+            clip,
+            group: 0,
+        });
+    }
+    MixedFrame {
+        fills,
+        second,
+        frame,
+    }
+}
+
+/// What [`check_mixed_frames`] compared.
+#[derive(Clone, Debug, Default)]
+pub struct MixedReport {
+    /// Frames compared, each at tile sizes 4, 8 and 16.
+    pub frames: usize,
+    /// Fills prepared by R19b.
+    pub second: usize,
+    /// Fills prepared by R19, directly or after a refusal.
+    pub first: usize,
+    /// Frames whose reference rendering differs from the background
+    /// somewhere.
+    pub nonblank: usize,
+    /// Raster values compared, P1's and P2's included.
+    pub values: usize,
+    /// The failures.
+    pub failures: Failures,
+}
+
+/// Rasterizes every fill on `r`, releasing what it made on failure.
+fn rasterize_each(r: &mut dyn Renderer, fills: &[PreparedFill]) -> Result<Vec<RasterId>, String> {
+    let mut ids = Vec::new();
+    for (k, fill) in fills.iter().enumerate() {
+        match r.rasterize(fill) {
+            Ok(id) => ids.push(id),
+            Err(e) => {
+                for id in ids {
+                    let _ = r.release(id);
+                }
+                return Err(format!("{}: rasterizing fill {k}: {e}", r.name()));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// The raster value of `fill` on `r`, releasing the raster.
+fn value_once(r: &mut dyn Renderer, fill: &PreparedFill) -> Result<RasterValue, String> {
+    let id = r.rasterize(fill).map_err(|e| format!("rasterize: {e}"))?;
+    let v = r.raster_value(id).map_err(|e| format!("raster_value: {e}"));
+    r.release(id).map_err(|e| format!("release: {e}"))?;
+    v
+}
+
+/// The mixed frames of `seeds` ([`mixed_frame`]) on `r` against
+/// `reference` (`cpu`), R46 and R47 items 2, 3, 4 and 8 for frames
+/// mixing R19 and R19b fills: every fill's raster value equals the
+/// reference's; each R19b fill with its segments shuffled (P1) has the
+/// reference's value, and moved by whole pixels (P2) the reference's
+/// value moved; and the frame rendered whole at tile sizes 4, 8 and 16
+/// equals the reference's byte for byte.
+pub fn check_mixed_frames(
+    r: &mut dyn Renderer,
+    reference: &mut dyn Renderer,
+    seeds: &[u64],
+) -> MixedReport {
+    let mut out = MixedReport::default();
+    for &seed in seeds {
+        let mf = mixed_frame(seed);
+        let mut rng = Rng::new(seed ^ 0x5eed);
+        out.second += mf.second.iter().filter(|&&s| s).count();
+        out.first += mf.second.iter().filter(|&&s| !s).count();
+        let name = format!("mixed frame {seed:#x}");
+        let ids = match rasterize_each(r, &mf.fills) {
+            Ok(ids) => ids,
+            Err(e) => {
+                out.failures.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        let ref_ids = match rasterize_each(reference, &mf.fills) {
+            Ok(ids) => ids,
+            Err(e) => {
+                out.failures.push(format!("{name}: {e}"));
+                for id in ids {
+                    let _ = r.release(id);
+                }
+                continue;
+            }
+        };
+        for k in 0..mf.fills.len() {
+            out.values += 1;
+            let got = r.raster_value(ids[k]);
+            let want = reference.raster_value(ref_ids[k]);
+            let (Ok(got), Ok(want)) = (got, want) else {
+                out.failures
+                    .push(format!("{name} fill {k}: raster_value failed"));
+                continue;
+            };
+            if got != want {
+                out.failures.push(format!(
+                    "{name} fill {k} (R19b {}): raster value differs from {}'s (R46, R47 item 2)",
+                    mf.second[k],
+                    reference.name()
+                ));
+            }
+            if !mf.second[k] {
+                continue;
+            }
+            let mut shuffled = mf.fills[k].clone();
+            rng.shuffle(&mut shuffled.segments);
+            let (dx, dy) = (rng.range(-37, 37) as i32, rng.range(-37, 37) as i32);
+            let moved = PreparedFill {
+                segments: mf.fills[k]
+                    .segments
+                    .iter()
+                    .map(|s| s.translated_pixels(dx, dy))
+                    .collect(),
+                rule: mf.fills[k].rule,
+            };
+            for (rule, fill, expect) in [
+                ("P1", shuffled, want.clone()),
+                ("P2", moved, want.translated(dx, dy)),
+            ] {
+                out.values += 1;
+                match value_once(r, &fill) {
+                    Ok(v) if v == expect => {}
+                    Ok(_) => out
+                        .failures
+                        .push(format!("{name} fill {k}: {rule} value differs")),
+                    Err(e) => out.failures.push(format!("{name} fill {k}: {rule}: {e}")),
+                }
+            }
+        }
+        let frame = crate::fixtures::with_rasters(&mf.frame, &ids);
+        let ref_frame = crate::fixtures::with_rasters(&mf.frame, &ref_ids);
+        out.frames += 1;
+        for tile in TileSize::ALL {
+            let mut got = Target::new(frame.size);
+            let mut want = Target::new(frame.size);
+            let a = r.render(&frame, tile, &mut got);
+            let b = reference.render(&ref_frame, tile, &mut want);
+            if let Err(e) = a.and(b) {
+                out.failures
+                    .push(format!("{name} T{}: render failed: {e}", tile.pixels()));
+                continue;
+            }
+            let cmp = compare_exact(&got, &want);
+            if !cmp.equal() {
+                out.failures.push(format!(
+                    "{name} T{}: frame differs from {}'s (R46, R47 item 8): {cmp}",
+                    tile.pixels(),
+                    reference.name()
+                ));
+            }
+            if tile == TileSize::T4
+                && want.as_bytes() != Target::filled(frame.size, frame.background).as_bytes()
+            {
+                out.nonblank += 1;
+            }
+        }
+        for id in ids {
+            if let Err(e) = r.release(id) {
+                out.failures.push(format!("{name}: release: {e}"));
+            }
+        }
+        for id in ref_ids {
+            let _ = reference.release(id);
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------ the corpus
+
+/// The corpus manifest's scenes ([`goldens::corpus_scene`]), or `None`
+/// when the corpus is absent. A manifest entry that does not load is an
+/// error naming it.
+pub fn corpus_scenes() -> Option<Result<Vec<GoldenScene>, String>> {
+    let dir = crate::corpus::corpus_tests_dir();
+    if !dir.is_dir() {
+        return None;
+    }
+    Some((|| {
+        let entries = goldens::corpus_entries().map_err(|e| format!("corpus manifest: {e}"))?;
+        entries
+            .iter()
+            .map(|rel| goldens::corpus_scene(&dir, rel).map_err(|e| format!("corpus/{rel}: {e}")))
+            .collect()
+    })())
+}
+
+/// Every fill of every corpus scene through [`prepare_second`]: the
+/// number of scenes, and how the fills were prepared. `None` when the
+/// corpus is absent.
+pub fn corpus_counts() -> Option<Result<(usize, AdapterCounts), String>> {
+    Some(corpus_scenes()?.map(|scenes| {
+        let saved = take_adapter_counts();
+        for scene in &scenes {
+            if let goldens::Content::Scene(desc) = &scene.content {
+                for fill in desc.fills.values() {
+                    let _ = prepare_second(fill);
+                }
+            }
+        }
+        let counts = take_adapter_counts();
+        COUNTS.with(|c| *c.borrow_mut() = saved);
+        (scenes.len(), counts)
+    }))
+}
+
+/// What [`check_corpus_second`] compared.
+#[derive(Clone, Debug, Default)]
+pub struct CorpusReport {
+    /// The corpus was absent: nothing compared.
+    pub absent: bool,
+    /// Scenes compared, each at tile sizes 4, 8 and 16.
+    pub scenes: usize,
+    /// How the reference's renders prepared the fills.
+    pub counts: AdapterCounts,
+    /// The failures.
+    pub failures: Failures,
+}
+
+/// The corpus under R19b: every corpus scene's fills prepared by
+/// [`prepare_second`], rendered whole by `r` and by `reference` (`cpu`)
+/// at tile sizes 4, 8 and 16 ([`goldens::render_scene`]); every render
+/// equals the reference's byte for byte. resvg is not compared and
+/// `corpus-exceptions.txt` is not read.
+pub fn check_corpus_second(r: &mut dyn Renderer, reference: &mut dyn Renderer) -> CorpusReport {
+    let mut out = CorpusReport::default();
+    let scenes = match corpus_scenes() {
+        None => {
+            out.absent = true;
+            return out;
+        }
+        Some(Err(e)) => {
+            out.failures.push(e);
+            return out;
+        }
+        Some(Ok(s)) => s,
+    };
+    let saved = take_adapter_counts();
+    for scene in &scenes {
+        out.scenes += 1;
+        let before = take_adapter_counts();
+        let want = goldens::render_scene(prepare_second, reference, scene);
+        let counted = take_adapter_counts();
+        out.counts.add(&counted);
+        COUNTS.with(|c| *c.borrow_mut() = before);
+        let got = goldens::render_scene(prepare_second, r, scene);
+        match (got, want) {
+            (Ok(got), Ok(want)) => {
+                for ((tile, a), (_, b)) in got.iter().zip(&want) {
+                    let cmp = compare_exact(a, b);
+                    if !cmp.equal() {
+                        out.failures.push(format!(
+                            "{} T{}: differs from {}'s: {cmp}",
+                            scene.name,
+                            tile.pixels(),
+                            reference.name()
+                        ));
+                    }
+                }
+            }
+            (got, want) => out.failures.push(format!(
+                "{}: {} {:?}, {} {:?}",
+                scene.name,
+                r.name(),
+                got.err(),
+                reference.name(),
+                want.err()
+            )),
+        }
+    }
+    COUNTS.with(|c| *c.borrow_mut() = saved);
+    out
+}
+
+// ---------------------------------------------------------- goldens-flat
+
+/// The environment variable that [`write_goldens_flat`]'s caller requires:
+/// `SPINEXT_WRITE_GOLDENS_FLAT`.
+pub const WRITE_GOLDENS_FLAT_VAR: &str = "SPINEXT_WRITE_GOLDENS_FLAT";
+
+/// `goldens/goldens-flat.txt`.
+pub fn goldens_flat_path() -> std::path::PathBuf {
+    goldens::goldens_dir().join("goldens-flat.txt")
+}
+
+const GOLDENS_FLAT_HEADER: &str = concat!(
+    "# Spinext goldens under R19b: cpu's whole-frame renderings of the golden\n",
+    "# scenes, fills prepared by spinext-testkit src/flat.rs prepare_second.\n",
+    "# name WxH fnv1a64-of-target-bytes\n",
+    "# Written by\n",
+    "#   SPINEXT_WRITE_GOLDENS_FLAT=1 cargo test --offline -p spinext-cpu --test flat",
+    " write_goldens_flat -- --ignored\n",
+);
+
+/// The golden scenes under R19b: [`goldens::builtin_scenes`] (their
+/// scene descriptions prepared by [`prepare_second`]; the fixtures'
+/// prepared fills as they are), then every corpus scene when the corpus
+/// is present.
+fn flat_scenes() -> Result<(Vec<GoldenScene>, bool), String> {
+    let mut scenes = goldens::builtin_scenes();
+    let present = match corpus_scenes() {
+        None => false,
+        Some(c) => {
+            scenes.extend(c?);
+            true
+        }
+    };
+    Ok((scenes, present))
+}
+
+/// Renders one scene through [`prepare_second`] and requires tile sizes
+/// 4, 8 and 16 to agree: its golden line.
+fn flat_golden(r: &mut dyn Renderer, scene: &GoldenScene) -> Result<[Golden; 3], String> {
+    let renders = goldens::render_scene(prepare_second, r, scene)
+        .map_err(|e| format!("{}: {e}", scene.name))?;
+    Ok(renders.map(|(_, target)| Golden {
+        name: scene.name.clone(),
+        size: target.size(),
+        hash: goldens::fnv1a64(target.as_bytes()),
+    }))
+}
+
+/// The text of `goldens-flat.txt` as `r` renders it. Needs the corpus.
+/// Every scene's renders at tile sizes 4, 8 and 16 must agree.
+pub fn goldens_flat_text(r: &mut dyn Renderer) -> Result<String, String> {
+    let (scenes, present) = flat_scenes()?;
+    if !present {
+        return Err(format!(
+            "resvg corpus absent; {}",
+            crate::corpus::FETCH_HINT
+        ));
+    }
+    let mut lines = Vec::new();
+    let mut problems = Vec::new();
+    for scene in &scenes {
+        match flat_golden(r, scene) {
+            Ok([a, b, c]) if a == b && a == c => lines.push(a),
+            Ok(_) => problems.push(format!("{}: tile sizes disagree", scene.name)),
+            Err(e) => problems.push(e),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    lines.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut text = String::from(GOLDENS_FLAT_HEADER);
+    for g in lines {
+        text.push_str(&g.to_string());
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// Writes `goldens-flat.txt` from `r` (`cpu`). Its callers check
+/// [`WRITE_GOLDENS_FLAT_VAR`].
+pub fn write_goldens_flat(r: &mut dyn Renderer) -> Result<std::path::PathBuf, String> {
+    let text = goldens_flat_text(r)?;
+    let path = goldens_flat_path();
+    std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// What [`check_goldens_flat`] compared.
+#[derive(Clone, Debug, Default)]
+pub struct GoldensFlatReport {
+    /// Scenes compared, each at tile sizes 4, 8 and 16.
+    pub cases: usize,
+    /// The corpus scenes were among them.
+    pub corpus: bool,
+    /// Goldens in the file.
+    pub goldens: usize,
+    /// The failures.
+    pub failures: Failures,
+}
+
+/// `r`'s whole-frame renderings of the golden scenes through
+/// [`prepare_second`], at tile sizes 4, 8 and 16, against
+/// `goldens-flat.txt`. Without the corpus only the builtin scenes are
+/// compared, unless [`crate::conformance::corpus_required`], when the
+/// absence is a failure. With it, every golden must have a scene.
+pub fn check_goldens_flat(r: &mut dyn Renderer) -> GoldensFlatReport {
+    let mut out = GoldensFlatReport::default();
+    let list = std::fs::read_to_string(goldens_flat_path())
+        .map_err(|e| e.to_string())
+        .and_then(|t| goldens::parse_list(&t).map_err(|e| e.to_string()));
+    let list: BTreeMap<String, Golden> = match list {
+        Ok(l) => l.into_iter().map(|g| (g.name.clone(), g)).collect(),
+        Err(e) => {
+            out.failures.push(format!("goldens-flat.txt: {e}"));
+            return out;
+        }
+    };
+    out.goldens = list.len();
+    let (scenes, present) = match flat_scenes() {
+        Ok(s) => s,
+        Err(e) => {
+            out.failures.push(e);
+            return out;
+        }
+    };
+    out.corpus = present;
+    if !present && crate::conformance::corpus_required() {
+        out.failures
+            .push("the corpus is absent and required".to_owned());
+    }
+    let mut seen = BTreeSet::new();
+    for scene in &scenes {
+        out.cases += 1;
+        seen.insert(scene.name.clone());
+        let Some(golden) = list.get(&scene.name) else {
+            out.failures.push(format!("{}: no golden", scene.name));
+            continue;
+        };
+        match flat_golden(r, scene) {
+            Ok(renders) => {
+                for (g, tile) in renders.iter().zip(TileSize::ALL) {
+                    if g != golden {
+                        out.failures.push(format!(
+                            "{} at T{}: {g}, golden {golden}",
+                            scene.name,
+                            tile.pixels()
+                        ));
+                    }
+                }
+            }
+            Err(e) => out.failures.push(e),
+        }
+    }
+    if present {
+        for name in list.keys().filter(|n| !seen.contains(*n)) {
+            out.failures.push(format!("{name}: a golden with no scene"));
+        }
+    }
+    out
+}
+
+// ------------------------------------------------- the checks under R19b
+
+/// The conformance checks that take a [`crate::PrepareFn`], run with
+/// `prepare` (one of the adapters) on `r`: check 7 (R36) when `r36` is
+/// set, check 11 (sequences) and check 14 (clipped frames). Check 12
+/// compares with resvg and is replaced under R19b by
+/// [`check_corpus_second`]; check 1 pins R19 and is not run. Returns the
+/// report and how `prepare` prepared the fills meanwhile.
+///
+/// Check 7 runs only with t = (0, 0) ([`prepare_second`]): its oracle
+/// takes the original polygon to be the fill's path under its transform,
+/// which is R19b's original polygon (S_x / 2^39, S_y / 2^39) only when t
+/// is zero; with [`prepare_second_shifted`] every polygon is moved by
+/// its t and the check fails, rightly, at most pixels an edge crosses.
+pub fn run_r19b_checks(
+    prepare: crate::PrepareFn,
+    r: &mut dyn Renderer,
+    r36: bool,
+) -> (crate::conformance::Report, AdapterCounts) {
+    use crate::conformance as c;
+    let saved = take_adapter_counts();
+    let mut report = c::Report::default();
+    if r36 {
+        report.merge(c::check_r36_accuracy(prepare, r));
+    }
+    report.merge(c::check_sequences(prepare, r));
+    report.merge(c::check_clipped_frames(prepare, r));
+    let counts = take_adapter_counts();
+    COUNTS.with(|c| *c.borrow_mut() = saved);
+    (report, counts)
+}
+
+/// Requires [`run_r19b_checks`]'s result clean: checks 11 and 14 (and 7
+/// when `r36`) each ran cases with no failures, and R19b prepared fills.
+#[track_caller]
+pub fn assert_r19b_checks(
+    what: &str,
+    result: &(crate::conformance::Report, AdapterCounts),
+    r36: bool,
+) {
+    use crate::conformance::Check;
+    let (report, counts) = result;
+    let checks: &[Check] = if r36 {
+        &[Check::R36Accuracy, Check::Sequences, Check::ClippedFrames]
+    } else {
+        &[Check::Sequences, Check::ClippedFrames]
+    };
+    for &check in checks {
+        let s = report
+            .summary(check)
+            .unwrap_or_else(|| panic!("{what}: {check:?} did not report\n{report}"));
+        assert!(
+            s.cases > 0 && !s.skipped,
+            "{what}: {check:?} ran no cases\n{report}"
+        );
+    }
+    assert!(report.is_ok(), "{what}: failures\n{report}");
+    assert!(
+        counts.second > 0,
+        "{what}: R19b prepared nothing: {counts:?}"
+    );
+}
+
+/// Requires `failures` empty, showing the first few.
+#[track_caller]
+pub fn assert_no_failures(what: &str, failures: &Failures) {
+    assert!(
+        failures.is_empty(),
+        "{what}: {} failures:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// Requires a clean [`check_mixed_frames`] report with both preparations
+/// present and frames that are not blank.
+#[track_caller]
+pub fn assert_mixed_clean(what: &str, m: &MixedReport) {
+    assert_no_failures(what, &m.failures);
+    assert_eq!(m.frames, MIXED_SEEDS.len(), "{what}: frames");
+    assert!(
+        m.second > 0 && m.first > 0,
+        "{what}: R19b {} and R19 {} fills",
+        m.second,
+        m.first
+    );
+    assert_eq!(m.nonblank, m.frames, "{what}: a blank frame");
+}
+
+/// Requires a clean [`check_corpus_second`] report: the corpus present
+/// unless not required, every scene compared, R19b used.
+#[track_caller]
+pub fn assert_corpus_clean(what: &str, c: &CorpusReport) {
+    if c.absent {
+        assert!(
+            !crate::conformance::corpus_required(),
+            "{what}: the corpus is absent and required"
+        );
+        eprintln!("SKIPPED: {what}: resvg corpus absent");
+        return;
+    }
+    assert_no_failures(what, &c.failures);
+    assert!(c.scenes > 0, "{what}: no scene");
+    assert!(c.counts.second > 0, "{what}: R19b prepared nothing");
+}
+
+/// Requires a clean [`check_goldens_flat`] report that compared every
+/// golden when the corpus was present, else every builtin scene.
+#[track_caller]
+pub fn assert_goldens_flat_clean(what: &str, g: &GoldensFlatReport) {
+    assert_no_failures(what, &g.failures);
+    assert!(g.cases > 0, "{what}: nothing compared");
+    if g.corpus {
+        assert_eq!(g.cases, g.goldens, "{what}: every golden compared");
+    } else {
+        assert_eq!(
+            g.cases,
+            goldens::builtin_scenes().len(),
+            "{what}: every builtin golden compared"
+        );
+    }
+}
