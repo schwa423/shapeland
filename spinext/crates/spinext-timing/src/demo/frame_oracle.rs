@@ -1425,7 +1425,6 @@ fn three_renderers_decide_alike() {
 /// complete when `release_due` returns. Needs tl4's release that never
 /// waits (step rl5). GPU, only with `SPINEXT_REQUIRE_METAL=1`.
 #[test]
-#[ignore = "rl5: needs tl4"]
 fn gpu_gap2_releases_across_a_compaction() {
     use spinext_core::{Fill, FillRule, Instance, Path, Point, Preparer, Rect, Transform};
     use spinext_cpu::CpuRenderer;
