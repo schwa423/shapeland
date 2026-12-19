@@ -473,3 +473,115 @@ No finding blocks the build.
 - Anything on a GPU; `model/`; the layer's code beyond `commit` and
   `request`; whether `DemoScene` paths are in the anchored coordinates
   `transformed_box` receives.
+
+## Third pass
+
+Revision `e5df28c` against `5f7bffd` (`design/017` only). I checked
+only what changed. Read only; code at HEAD.
+
+### Findings
+
+No finding blocks the build.
+
+1. **Must fix. "Reporting": a flush whose bound was exceeded can go
+   unreported indefinitely.** The overflow words are read at
+   `take_staging_set` and in `sync_pool`. `take_staging_set` runs only
+   for a flush with chains (`flush_queue`: "A flush without chains
+   ... neither waits nor writes"). `sync_pool` runs only on waiting
+   paths (`add_on_cpu`, CPU place; `renderer.rs` 1538, 2286). After
+   the last zooming frame, a run of move or pan frames makes no
+   chains. The layer then keeps reusing the wrong rasters, and nothing
+   reads the word until the next frame that rasterizes, or never if
+   the renderer is dropped first. "One or two flushes late" holds only
+   while flushes keep making chains. Fix: read a staging set's
+   overflow words as soon as its busy-until is seen complete. That
+   can be in `learn_complete`, which every flush already runs without
+   waiting as completed advances, or in `poll_flushes`. Also check
+   them on drop after the renderer's final wait, if it has one. The
+   renderer must also remember, per set, which chains' `rc` tables
+   the last flush wrote (offsets and count), since the next flush's
+   `write_tables` overwrites them. Say so. Also have the tests that
+   assert `bound_overflows` = 0 sync at the end of the sequence.
+2. **Note. Q5's option (a) is stale** (lines 870-871: "coarser a
+   frame after every request fell to a quarter"). The levels section
+   now coarsens in the same frame, at `begin_frame`, when max_norm is
+   at most a quarter of the current level. Make the question match
+   it.
+3. **Note. "A request whose norm exceeds max_norm is refused by G2"**
+   (line 538) is true only when that norm also exceeds the frame's
+   level, which is the power of two at or above max_norm. Say
+   "exceeds the frame's level".
+
+### Checked and found right
+
+- **The clamps keep every access in the reserve, for a bound too
+  small by any amount.** I followed the chain from `encode_emit`
+  through `encode_sort_reduce` (`batch.rs` 481-699).
+  - `walk`'s cap stops `batch_emit`'s writes at `p.pieces_cap` =
+    max(Σ P, 1). The keys are reserved for Σ P
+    (`keys.reserve(device, input.pieces_bound)`, `batch.rs` 481).
+  - Thread 0's min on `RC_KEYS` is not read in its own dispatch.
+  - Every later reader then sees at most Σ P:
+    - the sort (`IndirectCount.max_count` = bound, `batch.rs`
+      572-577);
+    - `batch_heads` (min added);
+    - the flags scan (cap = bound);
+    - `raster_run_starts` (gated on `RC_KEYS`, writing below
+      `RC_RUNS` ≤ keys);
+    - `raster_run_sums` (`min(rc[RC_KEYS], keys_cap)`, 533);
+    - the second scan (cap = bound);
+    - `batch_compact` (gated on `RC_RUNS`; entries ≤ runs);
+    - `batch_prefix` (min with `pieces_cap`, 804);
+    - `batch_header` (lower_bound over `RC_ENTRIES` ≤ `pieces_cap`
+      entries, within the 4·P-word `entry_fill` and `entry_row`);
+    - `batch_advance` (entries ≤ Σ P, which the pool reserved for
+      the chain).
+  - On the items side, `raster_count` and the item scan stay within
+    I through `RC_ITEMS` = min(total, I), and `counts` is sized I.
+  - I found no kernel the revision missed. A thread-0 gate is no
+    issue: when `RC_ITEMS` is 0, the key total is 0 anyway.
+  - Each change only adds a condition. `raster_emit` and
+    `raster_count` pass `UINT_MAX`, no existing cap is loosened, and
+    when no bound is exceeded every byte is today's.
+- **Timeline of the report.** Reading a staging set's `rc` words
+  after its busy-until is complete is a CPU read the timeline allows,
+  with no new wait. Any wait at `take_staging_set` is today's, and is
+  counted.
+- **R.** The cyclic count with zeros dropped gives 2 for the square
+  under every u. A repeated point gives Δ = 0, which is dropped. The
+  subpath is always closed by Δ_{k−1} = p_0 − p_{k−1}, as
+  `transform_flat` closes it. A cycle with any non-zero product has
+  both signs, since ΣΔ = 0, so its runs equal its sign changes. At a u
+  exactly on a normal (axis-aligned rows), dropping zeros cannot raise
+  the count, so R(u) ≤ R.
+  - P' as restated follows. Per run, (|ΔX_run| + 31)/32 ≤ exact/2^44
+    + 1, within the 33/32 used, and the two rows give (33/16)·R.
+  - The brute force (both sides of every normal, a zero u·Δ_j broken
+    by ±Δ_i·Δ_j) visits every interval of directions. Δ_j ∥ Δ_i with
+    Δ_i·Δ_j = 0 needs Δ_j = 0, which is already dropped. It is a
+    sound check for the sweep.
+- **`begin_frame(max_norm)`.** "p ≤ current/4" and "max_norm ≤
+  current/4" agree, since current/4 is a power of two. The pending
+  level becomes current, and the old level's paths retire, only at a
+  successful commit; a failed or abandoned frame discards both.
+- **e's range.** −988 ≤ e ≤ 931 is flatten's own range: h from 2^−960
+  to just below 2^960 gives biased exponents 63 to 1982, and e =
+  biased − 1051. Then 2^(e+44) spans 2^−944 to 2^975 and 2^(−e) spans
+  2^−931 to 2^988, all normal, inside `pow2`'s assertion (`flat.rs`
+  92-95).
+- **Counts words.** `RC_FLAT_LEN` = 8, `RC_FLAT_TOTAL` = 9,
+  `RC_OVERFLOW` = 10 and `RC_WORDS` = 11 come after `RC_BASE` = 7 and
+  collide with nothing. The CPU's zeroing of the `rc` table clears the
+  overflow word for each chain.
+- No narration of drafting or review in the diff. No protected file
+  is needed: the kernel changes and `gpu_bounded_loops.rs` cases are
+  not on the protected list.
+
+### Not checked (third pass)
+
+- The sorter's own handling of an indirect count against
+  `max_count`, inside `spinext-sort`.
+- Whether a wrong corner box (as opposed to a wrong count) is
+  guarded. The overflow words do not detect it. The box is exact by
+  monotonicity, so I left it.
+- Anything on a GPU.
