@@ -728,3 +728,7 @@ section.
   option on the timing harness's frame blocks and a comparison of 8
   and 4 against 16. Josh, 2026-12-18: not now; try it later if
   nothing easier to gain is left. Status: **Open**.
+
+  2026-12-19 (D-83 item 2): Josh approved measuring the three tile
+  sizes on the current build; the default stays 16 until the
+  figures are in and he decides.

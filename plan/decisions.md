@@ -1223,3 +1223,27 @@ again, after tl6").
    reverted by `d1d957f`). tl6 (`65cb67e`), which it needs to be
    cheap, stays in, as does the test
    `gpu_gap2_releases_across_a_compaction`.
+
+## D-83 — Standing approvals for an unattended stretch
+2026-12-19. Josh wants work queued to run unattended, up to 95% of
+the weekly quota if useful work lasts that long, and answered "Yes
+to all four" to these, each as put to him:
+
+1. **Optimizations the profile of the Paris zoom frame points at
+   that change no behaviour** (inside one function or data
+   structure) are built without asking per item: each a builder
+   step with its own tests, timed before and after, and reverted if
+   a slowdown repeats (D-66).
+2. **Two measurements**: the tile-size comparison (4, 8, 16) on the
+   current build (OQ-41), and timing the Metal renderer with
+   second-preparation fills, which needs new timing units.
+3. **Designs that need approval** (D-1 otherwise unchanged): after
+   a reviewer agent's pass, a drafted design may be built on a
+   separate branch off `spinext`, never merged into `spinext` until
+   Josh approves the design. Limited to designs that the profile's
+   numbers directly support.
+4. **`spinext` is pushed after each checked step.**
+
+Everything else that needs Josh still does (protected files, new
+downloads, corpus exceptions, the private repo, filing upstream).
+The run stops when useful work runs out, not at a quota figure.
