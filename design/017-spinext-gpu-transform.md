@@ -21,22 +21,25 @@ and runs `place` and the core validators itself, so refusals fall
 back to the first preparation at request time; the demo switches
 last.
 
-**What a loose bound costs.** Chains (24 dispatches and a sort each)
-number at least the piece bound over 2^21; the closed-form bound is
-at least about 3 pieces a stored segment, about three times today's
-exact count on short segments, so Paris needs at least two flat
-chains. g0 measures it; Q4 offers a tighter bound. Every chain write
-is clamped to the CPU's reserve, and an exceeded bound is reported
-("When a bound is wrong").
+**What the loose bound costs, measured.** Chains (24 dispatches and a
+sort each) number the piece bound over 2^21 (D-84). The closed-form
+bound P cuts one chain more than today on Paris 1280 × 800 (3 against
+2) and two more at 2048² (5 against 3), none on Tiger; one more chain
+costs about 0.3 ms [M, `gpu-transform-experiment.md`]. A tighter
+bound P' would save one of them but costs twice `flatten` at every
+upload, so P is the pick (Q4). Every chain write is clamped to the
+CPU's reserve, and an exceeded bound is reported ("When a bound is
+wrong").
 
 Picks (Q1 to Q7): a placed fill as the renderer's input; 8 bytes a
-point; items expanded on the GPU; the closed-form bound or a tighter
-proven one as g0 decides; power-of-two levels with hysteresis;
-control-box culling under the second preparation only; flat chains
-of their own. Dispatches added per flush: 1 + 4·c_f + 20·(c_f − c),
-and c_f − c sorts; command buffers: none. Expected [I]: Paris zoom
-72.9 to 35–43 ms (1280 × 800), 84.1 to 43–51 ms (2048²); Tiger up to
-a quarter shorter or unchanged; move frames unchanged.
+point; items expanded on the GPU; the closed-form bound P;
+power-of-two levels with hysteresis; control-box culling under the
+second preparation only; flat chains of their own. Dispatches added
+per flush: 1 + 4·c_f + 20·(c_f − c), and c_f − c sorts; command
+buffers: none. Expected [I, from measured terms]: Paris zoom from
+64.1 to about 30 to 37 ms at 1280 × 800 and from 77.0 to about 41 to
+48 ms at 2048²; Tiger zoom from 2.69 to about 2.1 to 2.4 ms; move
+frames unchanged.
 
 ## Terms
 
@@ -73,19 +76,25 @@ there. Added:
 
 ## Context
 
-**On the Paris zoom frame the CPU spends about 41 of its 58 ms on
-work this piece removes or replaces; the GPU's 13.5 ms adds to the
-frame in full, since the demo waits for each frame.** [M,
-`paris-profile-2.md`, 1280 × 800, `frame_wall` 72.93 ms]: `prepare`
-13.7 ms; `rasterize_all` 16.9 (validation 2.2, copy and box walk 3.6,
-item and `open` walk 11.2); path copy 3.5; `transformed_box` 4.6;
+**On the Paris zoom frame the CPU spends about 36 of its 64 ms on
+work this piece removes or replaces; the GPU's time adds to the frame
+in full, since the demo waits for each frame.** The profile [M,
+`paris-profile-2.md`, 1280 × 800, 72.93 ms]: `prepare` 13.7 ms;
+`rasterize_all` 16.9 (validation 2.2, copy and box walk 3.6, item and
+`open` walk 11.2); path copy 3.5; `transformed_box` 4.6;
 `write_tables`' copies 3.45; the GPU wait 14.64 against a command
-buffer of 13.52 ms. Steps o1 to o3 shrink some of these, untimed yet
-(`spinext/PROGRESS.md`, 2026-12-19). On the CPU, `place` and
-`transform_flat` take 0.345 of `prepare`'s time on Paris and 0.397 on
-Tiger, with 16 to 49% more segments [M, `second-preparation.md`
-p3-6]; the GPU vertex rule takes 9.96 µs at 73,709 points, every
-vertex equal on 13.4 M [M, `xform-kernel.md`].
+buffer of 13.52. Steps o1 (the queue walks merged) and o3 (the demo's
+lookups and clipper) took the zoom frame to 64.1 ms and deep zoom to
+11.4 ms; o2 gave nothing and was reverted [M, there, "What the first
+three steps gave"]. The second preparation on the CPU alone makes a
+`metal` frame 15% shorter on Paris (44.4 to 37.6 ms) and 5% longer on
+Tiger (2.55 to 2.69 ms): `prepare` falls (13.2 to 4.7 ms; 0.35 to 0.13
+ms), but queueing the extra segments (16% on Paris, 49% on Tiger)
+costs 1.7 and 0.21 ms in `rasterize_all`, and Tiger's GPU 0.13 ms [M,
+`second-preparation.md`, "`metal`: whole frames"]. This piece removes
+`rasterize_all`'s walk for flat fills; the GPU's cost of the extra
+segments stays. Tile size 16, which every figure here uses, is the
+fastest on 9 of the 10 bench kinds [M, `tile-sizes.md`].
 
 ## Goals / Non-goals
 
@@ -354,15 +363,15 @@ since the flush joins the render's command buffer (`renderer.rs`
 1840-1845). Against today's walk on the same fills, the frame makes 1
 + 4·c_f + 20·(c_f − c) more dispatches and c_f − c more sorts. c_f is
 set by `plan_flush`'s rule (`renderer.rs` 713-745): a chain closes at
-2^21 pieces of bound (`PIECE_CAPACITY`, `raster.rs` 70, the sorter's
-maximum) or at 45 bits of key widths (`BATCH_PIECE_MAX_BITS`,
-`layout.rs` 759). So c_f ≥ ⌈Σ P / 2^21⌉: proportional to the scene's
-pieces bound, not constant. Paris 1280 × 800: Σ P ≥ 3n + ⌈n/16⌉ =
-3,911,180 for n = 1,277,120, above 2^21 = 2,097,152, so **c_f ≥ 2 from
-the n terms alone**, and 3 once the length term passes 283,124 [I].
-Today's chain count follows the exact piece count, whose per-segment
-minimum is 1, so for short segments c_f grows about three times as
-fast as c. A chunked fill's own command buffers (`renderer.rs`
+2^21 pieces of bound (`PIECE_CAPACITY`, `raster.rs` 70, the sort's
+capacity) or at 45 bits of key widths (`BATCH_PIECE_MAX_BITS`,
+`layout.rs` 759). This is D-84's rule: a fixed number of dispatches
+per chain, chains numbering the frame's piece bound over the sort's
+capacity, nothing else depending on fills, paths or segments; a loose
+bound is a stated cost. Measured at view A [M,
+`gpu-transform-experiment.md`]: Σ P 5.90 M against 3.05 M pieces
+today on Paris 1280 × 800 (c = 2, c_f = 3), 9.27 M against 6.05 M at
+2048² (3 and 5), 0.35 M against 0.20 M on Tiger (1 and 1). A chunked fill's own command buffers (`renderer.rs`
 1807-1836) never apply to a flat fill (Q7).
 
 ### Sizes without a readback
@@ -389,11 +398,11 @@ ceilings (both fit u64: P < 2^42 under G6 [I]):
 
 The 3n term is a per-segment worst case: a short segment can cross
 one vertical and one horizontal pixel line wherever it lies, and the
-phase is not known at upload. On Paris (1.1 M segments for 50,620
-fills, `paris-profile-2.md`), I ≈ 1.13 n but P is at least about 3n
-against an actual count not measured. The cost [I]: c_f − c more
-chains (above), keys and chain scratch sized from P (8 and 24 bytes a
-piece, `batch.rs` 334-349), and the pool's larger reservations.
+phase is not known at upload. On Paris Σ P is 1.9 times the actual
+pieces at 1280 × 800 and 1.5 times at 2048², on Tiger 1.8 and 1.5
+(below). The cost: c_f − c more chains ("Count"), keys and chain
+scratch sized from P (8 and 24 bytes a piece, `batch.rs` 334-349),
+and the pool's larger reservations.
 
 **A tighter proven bound** (Q4 (b)). **The run count R**, exactly:
 for a direction u ≠ 0 and a subpath with stored points p_0, ...,
@@ -410,25 +419,30 @@ the signs are +, 0, −, 0, so the cycle +, − has 2 changes; at u = (1,
 1), +, +, −, − gives 2; R = 2. Counted without the wrap it would give
 1, which undercounts.
 
-Why it bounds [I]: fix a row of A, u = (A00, A01); exact ΔS = u·Δq,
-so over one run S is weakly monotone, and so is the rounded X (the
-rule is monotone in S). `crossed` counts multiples of 32 strictly
-inside each segment's span, and within a run the spans meet only at
-vertices, so the run's Σ crossed_x is at most (|ΔX_run| + 31)/32,
-with |ΔX_run| ≤ |exact ΔS_run|/2^39 + 1; a run may wrap through the
-closing segment. Summed over runs, Σ crossed_x ≤ (|A00|·L_x +
-|A01|·L_y)/2^44 + (33/32)·R, likewise y with row 1; with the n terms
-of the +1s:
+Why it bounds [I]: over one run at a row u of A, exact S and the
+rounded X are weakly monotone, and `crossed` counts multiples of 32
+strictly inside spans that meet only at vertices, so a run's Σ
+crossed_x is at most (|ΔX_run| + 31)/32, with |ΔX_run| ≤ |exact
+ΔS_run|/2^39 + 1; summing over runs and both rows:
 
 P' = ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ + n +
 ⌈(33/16)·R⌉.
 
-R is computed once at upload by an exact angular sweep over the
-stored differences (integer cross products, O(n log n) a path). For
-outlines that turn one way R is a few per subpath and P' approaches
-n plus the length term, close to today's exact count; a zigzag path
-has R near n and P' near P. Its upload cost and Paris's Σ P' are not
-known; g0 counts both.
+R would be computed at upload by an exact angular sweep (integer
+cross products, O(n log n) a path).
+
+**Measured** [M, `gpu-transform-experiment.md`]: no fill of the
+corpus, Tiger or Paris exceeds P, P' or I, and the sweep's R equals a
+brute-force R on every path. Here a fill's *actual pieces* are
+`walk_box`'s bound (crossed_y + crossed_x + 1 per sloped segment),
+which sizes today's chains (R25's exact count is lower); the corpus,
+having no placement, is placed by the testkit's R19b adapter (level
+from the fill's own transform, t = 0). Σ P' is 4.12 M on Paris 1280 ×
+800 (2 chains, as today) and 7.15 M at 2048² (4); the largest
+per-fill ratio of bound to actual is 10.5 to 11.5 for P on Paris and
+2.2 to 3.5 on Tiger. The sweep takes 46.7 ms on Paris's paths, 2.0
+times `flatten` (23.3 ms), and 2.8 to 3.0 times on Tiger [M, one
+informal timing].
 
 Not bounds: counts read back from a counted pass (design/007 rule 5),
 or measured at upload under a reference placement and scaled
@@ -487,7 +501,8 @@ changes. Clipped fills stay on R19 through the clipper.**
   whose control box meets G while its exact box misses is kept: it is
   rasterized and placed, and has no pixel in the surface, which lies
   inside G (design/013 "Terms") [I]. More fills and keys, no change
-  of pixels; g0 counts them.
+  of pixels; at the bench views every fill is in view, so none [M,
+  `gpu-transform-experiment.md`].
 - **Oversized** (`frame.rs` 615-618, `OVERSIZED_PX` = 2^14, `clip.rs`
   47; Q6): a fill whose control box stays within 2^14 px is not
   oversized; otherwise `transformed_box` decides, as today: the same
@@ -539,10 +554,12 @@ includes the level.**
   (22.3 and 24.2 ms on Paris, 0.72 and 0.93 ms on Tiger [M, p3-6
   `flatten`]) plus about 1 to 3 ms of upload [I]: on Paris about
   today's zoom frame. Culled and clipped fills are never flattened.
-- **The bench zoom block** alternates home and home × 1.01; whether
-  their ‖L‖_F straddle a power of two is not recorded (p3-6 gives one
-  level for both). If they do, only the hysteresis keeps the block
-  from flattening every frame; g0 records both norms.
+- **The bench views cross no level** (‖L‖_F of views A and B: Tiger
+  5.66 and 5.71, level 8; Tiger 2048² 14.5 and 14.6, level 16; Paris
+  1.065 and 1.076, level 2; Paris 2048² 2.63 and 2.66, level 4 [M,
+  `gpu-transform-experiment.md`]), so no existing block times a
+  crossing; g7 adds one, alternating views on either side of a power
+  of two.
 - **Keys.** The demo's `Key` (`frame.rs` 163-168: fill, L, phase,
   clip) gains the level's bits: under hysteresis the level is not a
   function of L, and two levels give different segments (R19b). The
@@ -667,86 +684,66 @@ and timing units beside the existing ones.
 
 ### The experiment before the build
 
-**Conclusion: the harness lacks `metal` with R19b fills and the
-counts that size the chains. Two results would show the piece does
-not pay: Tiger's `metal` zoom frame with R19b fills gaining more GPU
-time than the 0.73 ms of CPU removed there [I]; Paris's Σ P cutting
-chains whose sorts exceed the CPU saving. g0 measures both and
-decides Q4.**
+**Conclusion: done (step g0, `gpu-transform-experiment.md`, with
+`second-preparation.md`'s `metal` frames). The bounds hold everywhere;
+P costs one or two chains on Paris at about 0.3 ms each and none on
+Tiger; P' loses on its upload cost; corner-box candidates are within
+2 at the zoom views and 1.8 to 6.0% more at the rotate views; no fill
+is kept by control-box culling at the bench views and no G3 refusal
+occurs at the rotate views; no bench view pair crosses a level.**
 
-What exists [R, `workloads/`]: `xform` (the vertex rule alone);
-`flat` and `flat-frame` (text scenes, CPU renderers); `flat-bench`
-(Tiger and Paris at the zoom views, CPU, `flat_bench.rs` 1-60); the
-`bench` blocks (the demo on `metal`, `bench_blocks.rs` 1-34).
-
-Missing, as step g0 (D-83 item 2 approved timing `metal` with R19b
-fills):
-
-1. **`metal` frames with R19b fills** on Tiger and Paris at the zoom
-   views: `flat-bench`'s fills by `transform_flat`, `rasterize_all`,
-   render, release; against the same fills by `prepare`. Rows as
-   `flat-frame`, plus `gpu_cb_plain`.
-2. **Counts, CPU only**, per view: Σ P, Σ P' (with each path's R and
-   the time to compute it) and Σ I against the actual pieces and
-   items of the fills' segments, and the chains each would cut. R by
-   the sweep must first equal R by brute force on every path of the
-   corpus, Tiger and Paris (R(u) evaluated exactly at both sides of
-   every Δ_i's normal, a side taken by breaking each zero product
-   u·Δ_j with the sign of ±Δ_i·Δ_j; O(n²) a path, offline); a
-   mismatch stops g0 before its counts are used. Then:
-   corner box against `walk_box`'s box in place-item candidates;
-   fills kept by control-box culling that `transformed_box` culls; G3
-   refusals at the `rotate` views; ‖L‖_F of views A and B.
-3. **One more chain's cost**: item 1's frame with the piece capacity
-   forced lower (the existing `force_piece_capacity` hook,
-   `renderer.rs` 3274) so that it cuts one more chain.
-
-Reading: design/012's row "Retained paths (A)" asks that the frame's
-wall fall by more than the transform, item finding and extra
-candidates add. g0 bounds the extra segments, chains and candidates;
-the stage kernels are timed at g3.
+The measured terms answer design/012's row "Retained paths (A)":
+the extra segments cost Paris nothing on the GPU (0.983) and Tiger
+0.13 ms; the extra chains 0.3 to 0.6 ms on Paris; the extra
+candidates are small. What remains unmeasured is the stage's own GPU
+time (g3) and a level-crossing frame (g7 adds a block).
 
 ### Steps
 
-**Conclusion: nine steps; tests by a different agent first (D-19);
-g0, g2 and g5 add files only; the first kernel runs at g3, after a
+**Conclusion: g0 is done; eight steps remain; tests by a different
+agent first (D-19); g2 and g5 add files only; the first kernel runs at g3, after a
 `wip` commit; the first existing bench block gets faster at g7, the
 demo's switch, which is last.**
 
 | Step | Builds | Must pass | Measures |
 |---|---|---|---|
-| g0 | timing units and counts above, R by sweep and by brute force | sweep = brute force on corpus, Tiger, Paris; outputs hashed stable; A/A shows nothing established | the experiment; decides Q4 |
+| g0 | done: counts, `metal` frames with R19b fills, one more chain | bounds held; sweep = brute force | decided Q4 for (a) |
 | g1-t | test agent: core, model, GPU stage, clamp and overflow (`gpu_bounded_loops.rs`) and three-renderer tests, ignored | fail at `unimplemented!` only | |
 | g1 | core: the types, validators, `place_figures`, P (and P' under Q4 (b)), errors, trait, `FlatStore`; `cpu`, `simd` | core tests; `place` and flatten tests unchanged; `cpu` = `simd`; `no_std` clippy; protected files untouched | |
 | g2 | `model/flat.rs`: what `flat_transform`, the scan and `flat_expand` write, byte for byte, with padding | model segments = `transform_flat`'s; model items = `queue_walk_cell_runs`' on them; bounds ≥ actual | |
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps in `walk`, `batch_emit`, `batch_heads` and `RC_OVERFLOW`, encoding behind `testing` hooks | GPU stage = model on seeded, corpus, Tiger, Paris paths; existing stage checks byte-equal; forced-capacity chains in bounds and reported; kernel loop audit | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, CPU fallbacks | three renderers equal on seeded and mixed frames, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
-| g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | as g0 | first faster block: these, against g0's rows |
+| g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
 | g6 | layer: `begin_frame`, flat map, pending uploads, `Make::Placed`, commit's validation and unwinding | layer model tests, including a failing commit; existing tests unchanged | |
-| g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, both |
+| g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
 
-**Expected at g7** [I, from pf1's figures, before o1 to o3's gains,
-which overlap the walks]. The GPU wait is about the whole command
-buffer (14.64 against 13.52 ms at 1280 × 800, 23.97 against 22.95 at
-2048² [M, pf1]), so added GPU time adds to the frame one for one.
+**Expected at g7** [I, from measured terms: the current `bench`
+frames (`tile-sizes.md`, T16, after o1 and o3), `second-preparation.md`'s
+`metal` frames, g0's chain cost and pf1's profile]. The GPU wait is
+about the whole command buffer, so added GPU time adds to the frame
+one for one.
 
-- **Paris 1280 × 800 zoom**: removed 13.7 + 16.9 + 3.5 + 3.0 (the
-  staging copies, of 3.45) + 4.0 (of `transformed_box`'s 4.62) = 41.1
-  ms; added 2 to 7.6 ms of CPU (40 to 150 ns a fill, 50,620 fills) and
-  1 to 3 ms of GPU (the stage, 16% more segments, one or two more
-  chains): 72.93 − 41.1 + 3.0 to 10.6 = **34.8 to 42.4 ms**.
-- **Paris 2048² zoom**: removed 11.63 + 2.61 + 2.35 + 3.89 + 4.70 +
-  7.58 + 3.44 + 3.66 + about 4 = 43.9 ms [M, pf1's 2048² table]; added
-  as above: 84.07 − 43.9 + 3 to 11 = **43.2 to 51.2 ms**.
-- **Tiger 1280 × 800 zoom**: removed `prepare`'s 0.33 ms and about 0.4
-  ms of walks [I, 46,670 segments at about 8 ns], 0.73 of 2.73 ms;
-  added 49% more segments on the GPU, not measured: **about 2.0 to
-  2.7 ms**, up to a quarter shorter or nothing.
-- **Deep zoom**: about 3 ms of 17.6. **Move**: none. **A level
-  crossing** on Paris: about today's zoom frame.
-- **What could remove the gain**: extra chains; the pool grown by
-  reservations of about 3 pieces a segment; more place-item
-  candidates from the corner box and culling.
+- **Paris 1280 × 800 zoom, 64.1 ms**: removed `prepare` 13.2 and
+  `rasterize_all` 12.8 (u1's rows, after o1), the path copy 3.5, the
+  staging copies about 3.0 and `transformed_box` about 4.0: 36.5 ms;
+  added `place`, bounds and queueing at 40 to 150 ns a fill, 2.0 to
+  7.6 ms, and on the GPU one more chain 0.3 ms plus the stage, 0.1 to
+  1 ms unmeasured (the extra segments cost nothing there): 64.1 −
+  36.5 + 2.4 to 8.9 = **30.0 to 36.5 ms**.
+- **Paris 2048² zoom, 77.0 ms**: removed pf1's 2048² terms, 43.9 ms,
+  less about 5.2 ms that o1 took from the walks (its 1280 × 800 share
+  scaled by segments): 38.7 ms; added 2.0 to 7.6 ms of CPU and two
+  chains plus the stage, 0.7 to 1.6 ms: **41.0 to 47.5 ms**.
+- **Tiger 1280 × 800 zoom, 2.69 ms**: removed `prepare` 0.35 and
+  `rasterize_all` 0.45 (u1's rows): 0.80 ms; added `place` for 182
+  fills, about 0.02 ms, the extra segments' 0.13 ms on the GPU and the
+  stage, 0.05 to 0.3 ms: **2.08 to 2.35 ms**, 13 to 23% shorter. The
+  CPU-side second preparation loses 5% on Tiger because
+  `rasterize_all` walks 49% more segments (0.21 ms); here that walk
+  goes, and only the GPU's 0.13 ms of them stays.
+- **Deep zoom, 11.4 ms**: about 3 ms less (`transformed_box`).
+  **Move**: none. **A level crossing** on Paris: the steady frame plus
+  `flatten`'s 23.3 ms and 1 to 3 ms of upload.
 
 ### Testing plan
 
@@ -769,7 +766,8 @@ design/003).**
   1-19): every word the new kernels write, padding included, compared
   with the GPU byte for byte, and itself with `transform_flat` and the
   two queue walks on its output.
-- **Bounds**: P (and P') ≥ pieces, I ≥ items, corner box ⊇ `walk_box`'s
+- **Bounds**: P (and P' under Q4 (b)) ≥ actual pieces as defined in
+  "Sizes, I ≥ items, corner box ⊇ `walk_box`'s
   box, control box ⊇ `transformed_box`, on seeded paths and placements
   across G3's boundary, the corpus (665 files, 2,331 paths), Tiger and
   Paris at the bench views; the largest ratios recorded.
@@ -787,8 +785,8 @@ design/003).**
   by one cell; the fill search taking the first base ≤ g; padding
   dropped; P without 3n; `validate_placed` skipping G6;
   `validate_flat` skipping the Q or e check; growth copying live
-  paths only; `place_figures` testing n = 0; R counted without the
-  wrap, or with zeros as a sign (caught by the brute-force R); the
+  paths only; `place_figures` testing n = 0; under Q4 (b), R counted
+  without the wrap or with zeros as a sign (caught by brute force); the
   emit clamp removed (caught by the guard words); `RC_OVERFLOW` never
   read.
 
@@ -837,27 +835,22 @@ repeated per subpath.
 (b) Count and emit search for their item, two kernels changed. (c)
 Built on the CPU, keeping the walks.
 
-**Q4. The piece bound, and so the chain count.** Chains, 24
-dispatches and a sort each, number at least Σ P / 2^21, as today's do
-with the exact count; P cuts about three times as many on Paris-like
-scenes (c_f ≥ 2 on Paris from 3n). That is a cost g0 measures. (a)
-Accept P for a first version: O(1) per fill, nothing at upload;
-costs c_f − c chains, measured in g0 items 2 and 3. (b) P' from each
-path's largest number of monotone runs R, computed at upload by an
-exact sweep (O(n log n) a path, added to every upload and level
-crossing): near today's count for outlines, P on zigzag paths. (c)
-Raise the per-chain capacity: limited by the sorter's maximum of 2^21
-keys (`raster.rs` 66-70, `MAX_KEY_CAPACITY`), so it needs the sort's
-own design changed, and 16 MB a key buffer per 2^21. (d) A bound
-learned from the previous frame's counts read back through the
-timeline, as raster sizes are: a zoom changes every placement, so it
-bounds nothing, and exceeding it would need detection and a second
-submission, against design/007 rule 5. **Pick: (b) if g0 shows Σ P' within one chain of
-today's count on Paris at an upload cost under about a tenth of the
-crossing frame's `flatten` time; else (a), with g0's figures as its
-stated cost.** g0's counts (item 2), after its brute-force check of
-R, decide between (a) and (b) before anything is built. Either bound
-is guarded by the clamps and the overflow report.
+**Q4. The piece bound.** Chains (24 dispatches and a sort each)
+number Σ P / 2^21 (D-84). Measured: today / P / P' chains are 1 / 1 /
+1 on Tiger, 2 / 3 / 2 on Paris 1280 × 800 and 3 / 5 / 4 at 2048²; one
+more chain costs about 0.3 ms (Paris 0.7%, Tiger 9.5%); the sweep for
+R costs 2.0 times `flatten` on Paris and 2.8 to 3.0 on Tiger. (a) P:
+O(1) per fill, nothing at upload; one chain more than today on Paris
+1280 × 800 (0.3 ms a frame) and two at 2048² (0.6 ms). (b) P': saves
+one chain on Paris (0.3 ms a frame) but adds about 47 ms to every
+Paris level crossing and to every first upload, against a threshold
+of a tenth of `flatten`. (c) A larger per-chain capacity: the sort's
+maximum of 2^21 keys (`raster.rs` 66-70) would have to change, at 16
+MB a key buffer per 2^21. (d) A bound learned from the previous
+frame's counts through the timeline: a zoom changes every placement,
+so it bounds nothing, and exceeding it would need a second
+submission. **Pick: (a)**, by the stated criterion. Either bound is
+guarded by the clamps and the overflow report.
 
 **Q5. Levels.** (a) Powers of two, one per layer, set at
 `begin_frame` from the frame's largest norm: finer when it exceeds the
@@ -877,10 +870,9 @@ it is; R46 covers the case.
 
 ## What approval covers
 
-This design with its picks, for steps g0 to g7, built on a branch
+This design with its picks, for steps g1-t to g7, built on a branch
 off `spinext` and merged only after the owner's approval (D-83 item
-3); Q4's choice between (a) and (b) as g0's figures decide it, by the
-stated threshold. It does not amend `SPEC.md` (Q8 is a separate
+3); Q4 (a). It does not amend `SPEC.md` (Q8 is a separate
 decision), touches no protected file, adds no fast variant, no
 threads and no key index. Changing the demo's default to the second
 preparation is g7's, not earlier.
@@ -888,14 +880,12 @@ preparation is g7's, not earlier.
 ## Not known
 
 - The GPU time of the stage at Paris's 1.28 M segments (x12b timed
-  only the vertex rule); Σ P, Σ P' and R's upload cost against the
-  actual pieces; the extra candidates and kept fills; what more
-  segments and one more chain cost the GPU; `place`'s cost per fill
-  (40 ns inferred). g0 and g3 measure them.
+  only the vertex rule; g3 measures); `place`'s cost per fill (40 ns
+  inferred); a level-crossing frame (g7).
 - That every `Placed` from `place` passes `validate_placed`: argued,
   not proven; the layer falls back to R19 if not.
-- Whether the bench zoom views straddle a power of two of ‖L‖_F.
-- The baseline after o1 to o3; how many subpaths Paris's paths have.
+- How many subpaths Paris's paths have; how o1's saving splits at
+  2048² (not timed there).
 - That retained command buffers keep a replaced arena alive (Metal's
   documented behaviour, which the pool already relies on).
 - Where code and documents disagree, the code wins: design/012's
