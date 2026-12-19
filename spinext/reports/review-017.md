@@ -820,3 +820,144 @@ and g2 onward should wait for findings 1 to 5. As written, two agents
 would lay out the model's tables differently. The overflow counter's
 tests could pass without the words ever being read. g2 cannot be built
 as "files only". The layer tests rest on an undecided `commit`.
+
+## Fifth pass
+
+Revision `d998422` against `b71332c` (`design/017` only). Read only;
+line numbers are the document's at `d998422`. The side worktree was not
+read.
+
+### The fourth pass's findings
+
+Of the eleven must-fix and should-fix findings, 9 are settled, 2 are
+partly settled and none is unsettled. Notes 12 to 14 are settled too:
+112 bytes at line 15; the churn and the forgotten failures are under
+"Not known", 1140; the `size_of` check is at 789.
+
+- 1 (where the overflow count lives): **settled**, 312-343 and 814.
+- 2 (the model's layout): **settled**, 753-779. The layout and the
+  worked example are exact.
+- 3 (g2 is not "files only"): **settled**, 298 and 952.
+- 4 (guards and the reserve): **settled**, 802-812 and 831-838; the
+  mutations at 1036-1043.
+- 5 (the layer): **settled**, 627-675 and 1025-1030.
+- 6 (P and I exact): **settled**, 1005-1012.
+- 7 (exhaustion and "retains nothing"): **partly**. `flat_store_mut`
+  (878) and "consecutive" (869) are fine. But the twin renderer (871)
+  cannot be passed: `check_flat_errors(r: &mut dyn FlatRenderer)`
+  (859) takes no twin. Add `twin: &mut dyn FlatRenderer`, or a
+  factory, to it and to `check_flat_all`.
+- 8 (Q4's criterion): **settled**, 1096-1103 and 1126.
+- 9 (labels on the expected gains): **partly**, 959-990. Two labels are
+  still wrong. "Two chains 0.6 ms [M]" (2048²) is [I]: g0 timed one
+  chain, at 1280 × 800 only. "pf1's 2048² terms, 43.9 ms [M]" includes
+  "about 4" for `transformed_box`, which is [I].
+- 10 (the count with two queues): **settled**, 345-357 and 982-986.
+- 11 (undefined names): **settled**. The audit at 953, `FlushLog` at
+  828-830, the views at 896, `ArenaLog` at 820-825, and e = 0 at 119.
+
+### New findings
+
+None blocks the build.
+
+1. **Must fix before g1-t finishes (g1's shared cases).** The
+   `check_flat_errors` and `check_flat_all` signatures, above.
+2. **Should fix.** The two labels above. Also, the 1280 × 800 terms
+   are scaled by 64.1/72.93 while the base is now 63.9 (a nit). The
+   flat-map probe's lower end, 1.0 ms, has no stated basis.
+3. **Note.** "The two queues together make at most one chain more than
+   one queue would" (351) holds for ⌈a/C⌉ + ⌈b/C⌉ ≤ ⌈(a + b)/C⌉ + 1.
+   `plan_flush` packs whole fills greedily and also cuts at 45 bits of
+   key widths. Mark it [I].
+4. **Note.** `force_flat_reserve(pieces, items)` takes two `u32`s, but
+   its comment says "[u32::MAX; 2] restores" (812). Write "(u32::MAX,
+   u32::MAX)".
+5. **Note.** The 2048² range adds no GPU time for the extra segments.
+   It was measured unchanged only at 1280 × 800 (`gpu_cb_plain`
+   0.983).
+
+### The five points checked
+
+- **(a) The overflow count.**
+  - A `u64` since creation, read through its own hook (814), not
+    `FlushLog`.
+  - The words are read at `poll_flushes`, at `flush()` and every
+    `sync_pool` after its wait (`wait_flushes` precedes the read,
+    `renderer.rs` 1971-1977), and at `Drop`.
+  - The words are counted and forgotten before the panic, so neither a
+    later poll nor the `Drop` reports them twice.
+  - On a thread already panicking, `Drop` counts and does not panic.
+  - The test that fails if nothing reads the words: a forced overflow,
+    then `flush()` panics with the message and `bound_overflows()` = 1
+    (one non-zero word for one chain, bits 0 and 1 together).
+- **(b) The layout and its worked example**, by hand.
+  - Arena: the square's 8 point words and its end 4 (words 0 to 8). The
+    `MoveTo` takes no words. The triangle's 6 point words and its end
+    3 (words 9 to 15). 16 words in all.
+  - Rows: ends 0 + 8 = 8 and 9 + 6 = 15. Dense 0 and 4.
+  - Chain 1's `segment_base` = ⌈4/64⌉·64 = 64, and its `item_base` =
+    ⌈7/32⌉·32 = 32.
+  - Bounds: chain 0's item bound 7 + 0 = 7, piece bound 15 + 0 = 15.
+    Chain 1's are 6 and 18.
+  - Lengths: slots 64 + 3 = 67, items 32 + 6 = 38.
+  - The square's counts are 0, 1, 0, 1: the two horizontal segments
+    give none, and each vertical span of 10 crosses no multiple of 32
+    (M = 0, 1 cell). So its items are (1, 0) and (3, 0), with a total
+    of 2 and `RC_ITEMS` min(2, 7) = 2.
+  - Everything matches.
+- **(c) The guards and the reserve.** Every buffer of
+  `run_flat_stage` gets 64 guard words past its used length. The
+  forced cases use one chain, so the item reserve is the used length
+  and an overrun lands in guards. The hooks validate first (797-799).
+  A clamp is mutated only in the model. No kernel runs with a clamp
+  removed or weakened, and every index stays in its buffer, as the
+  fourth pass argued.
+- **(d) The expected-gain ranges.**
+  - Paris 1280 × 800: 13.2 + 12.8 + 3.1 + 3.0 + 4.0 = 36.1, and 63.9
+    − 36.1 = 27.8. Then 27.8 + (2.0 + 1.0 + 0.3 + 0.1) = 31.2 and 27.8
+    + (7.6 + 3.3 + 0.3 + 1.0) = 40.0. Right. The scalings 3.5, 3.45 and
+    4.62 × 0.879 give 3.08, 3.03 and 4.06.
+  - Paris 2048²: 43.9 − 2.6 − 5.2 = 36.1, and 77.0 − 36.1 = 40.9.
+    Then 40.9 + 3.7 = 44.6 and 40.9 + 12.5 = 53.4. Right.
+  - Tiger: 2.691 − 0.347 − 0.449 = 1.895, plus 0.20 to 0.45, gives
+    2.095 to 2.345, so 2.10 to 2.35. Right.
+  - Deep zoom: 3.54 ms of `transformed_box` (pf1 deep-zoom table),
+    about 3 of it, less 0.3, gives about 2.7. Right.
+  - The labels are as in finding 9 above.
+- **(e) The exact P, I and box values**, from the definitions.
+  - The square has n 4 and L 20, 20; the triangle has n 3 and L 128,
+    128.
+  - Under 2^39·I:
+    - Square: P = ⌈40/32⌉ + 1 + 12 = 15; I = ⌈40/256⌉ + 1 + ⌈36/8⌉ =
+      7; box 0, 0, 1, 1.
+    - Triangle: P = 8 + 1 + 9 = 18; I = 1 + 1 + 4 = 6; box 0, 0, 3, 3
+      (64 div 32 = 2).
+  - Under 2^40·I with X = 2q_x + 5 and Y = 2q_y − 40 (checked through
+    the vertex rule):
+    - Square: P = ⌈2.5⌉ + 1 + 12 = 16; I = 1 + 1 + 5 = 7. X 5 to 25
+      gives column0 0, columns 1. Y −40 to −20 gives −2 and −1, so
+      row0 −2, rows 2.
+    - Triangle: P = 16 + 1 + 9 = 26; I = 2 + 1 + 4 = 7. X 5 to 133
+      gives columns 0 to 4, so 5. Y −40 to 88 gives −2 to 2, so 5.
+  - All agree with lines 1005-1012.
+
+### Passages that could be cut (no definition lost)
+
+1. "Context" (68-85): its u1 and pf1 figures are restated, with
+   labels, in "Expected at g7".
+2. "The experiment before the build" (about 837-843): it repeats the
+   Summary, "Count", "Measured" (379-386) and Q4.
+3. "Byte equality", the bullet "The level is part of the input": it
+   repeats "Levels in the layer".
+4. "Alternatives considered": it restates Q3 (b) and (c), Q7 (b) and
+   the CPU's fill indices, all decided in the body.
+5. The owner questions Q1 to Q3 and Q5 to Q7 could become one line
+   each (option and pick), since each section's Conclusion already
+   argues the pick.
+
+### Verdict (fifth pass)
+
+g1 (core, `cpu`, `simd`) may go from the text once the
+`check_flat_errors` signature takes a twin; that is a one-line change
+for the g1-t finish. g2-t and g2 may go as written. The model's layout,
+its worked example, the counter and the reserve are now unambiguous.
