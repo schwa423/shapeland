@@ -31,7 +31,9 @@
 //!   through `SPINEXT_BENCH_SCENES`, else the demo's lookup), `churn`
 //!   (churn frames of Glyph and Line over the 640 × 400 rectangle,
 //!   design/014 step tl0), `xform` (experiment x12b's transform
-//!   kernels at 73,709 and 737,090 points) or unit
+//!   kernels at 73,709 and 737,090 points), `flat` (the second
+//!   preparation, design/016, CPU only: `flatten`, then `place` and its
+//!   baseline `prepare-alt`, each of Glyph, Line and Paragraph) or unit
 //!   names (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
 //!   `paced:paragraph`, `b2b:glyph`, `b2b:line`, `b2b:paragraph`,
@@ -41,9 +43,12 @@
 //!   `damage:paragraph-rounded`, `typing:glyph`, `typing:line`,
 //!   `typing:paragraph`, `bench:tiger-1280x800`, `bench:tiger-2048x2048`,
 //!   `bench:paris-1280x800`, `bench:paris-2048x2048`, `churn:glyph`,
-//!   `churn:line`, `xform:73709`, `xform:737090`); default
-//!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`
-//!   and `xform` only when named). The units
+//!   `churn:line`, `xform:73709`, `xform:737090`, `flatten:glyph`,
+//!   `flatten:line`, `flatten:paragraph`, `place:glyph`, `place:line`,
+//!   `place:paragraph`, `prepare-alt:glyph`, `prepare-alt:line`,
+//!   `prepare-alt:paragraph`); default
+//!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
+//!   `xform` and `flat` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -88,7 +93,7 @@ use crate::tsv::{
     write_table,
 };
 use crate::workloads::{
-    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS,
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BlockResult, CHURN_UNITS, DAMAGE_UNITS, FLAT_UNITS,
     PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
     Unit, XFORM_UNITS,
     bench::{BENCH_UNITS, BenchKind},
@@ -122,6 +127,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&BENCH_UNITS)
         .chain(&CHURN_UNITS)
         .chain(&XFORM_UNITS)
+        .chain(&FLAT_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -197,6 +203,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "bench" => units.extend(BENCH_UNITS),
                         "churn" => units.extend(CHURN_UNITS),
                         "xform" => units.extend(XFORM_UNITS),
+                        "flat" => units.extend(FLAT_UNITS),
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }

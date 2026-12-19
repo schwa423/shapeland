@@ -19,7 +19,9 @@
 //! builder (the `bench` blocks, design/013 step dm4, [`mod@bench`]),
 //! and churn frames, one fill rasterized and the previous frame's
 //! released while that frame may still run (the `churn` blocks,
-//! design/014 step tl0); [`run_units`] runs them.
+//! design/014 step tl0), and the second preparation's `flatten`,
+//! `place` and `prepare-alt` blocks (design/016, CPU only); [`run_units`]
+//! runs them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -44,6 +46,8 @@ mod churn;
 #[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
+#[cfg(target_os = "macos")]
+mod flat;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -150,12 +154,28 @@ pub enum Unit {
     /// float kernel over this many seeded points, alternating command
     /// buffers, back to back. [`XFORM_FRAMES`] timed samples.
     Xform(u32),
+    /// The second preparation's flattening (design/016, "What to
+    /// measure"): `spinext_core::flatten` over every fill of a scene
+    /// (`glyph`, `line`, `paragraph`) at its level, back to back, CPU
+    /// only: [`FLAT_FRAMES`] timed frames, one block ([`flatten_block`]).
+    Flatten(&'static str),
+    /// The second preparation's transform change: every fill of a scene
+    /// flattened at setup, each frame `spinext_core::place` and
+    /// `spinext_core::transform_flat` for every fill, at scales 1.0 and
+    /// 1.1 alternating from frame to frame, back to back, CPU only:
+    /// [`FLAT_FRAMES`] timed frames, one block ([`place_block`]).
+    Place(&'static str),
+    /// The baseline of [`Unit::Place`]: the same alternating frames
+    /// with every fill prepared by `spinext_core::prepare`: [`FLAT_FRAMES`]
+    /// timed frames, one block ([`prepare_alt_block`]).
+    PrepareAlt(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
     /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
-    /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`, ...
+    /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`,
+    /// `flatten:line`, `place:line`, `prepare-alt:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -169,6 +189,9 @@ impl Unit {
             Unit::Bench(s) => format!("bench:{s}"),
             Unit::Churn(s) => format!("churn:{s}"),
             Unit::Xform(n) => format!("xform:{n}"),
+            Unit::Flatten(s) => format!("flatten:{s}"),
+            Unit::Place(s) => format!("place:{s}"),
+            Unit::PrepareAlt(s) => format!("prepare-alt:{s}"),
         }
     }
 }
@@ -240,6 +263,64 @@ pub const XFORM_UNITS: [Unit; 2] = [Unit::Xform(73_709), Unit::Xform(737_090)];
 /// Timed samples of an `xform` block, as many as a back-to-back
 /// whole-frame block's; each sample is one command buffer of each kernel.
 pub const XFORM_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The second preparation's units (design/016, step p3-4): `flatten`,
+/// `place` and `prepare-alt` of Glyph, Line and Paragraph, in that
+/// order. Not in the default set.
+pub const FLAT_UNITS: [Unit; 9] = [
+    Unit::Flatten("glyph"),
+    Unit::Flatten("line"),
+    Unit::Flatten("paragraph"),
+    Unit::Place("glyph"),
+    Unit::Place("line"),
+    Unit::Place("paragraph"),
+    Unit::PrepareAlt("glyph"),
+    Unit::PrepareAlt("line"),
+    Unit::PrepareAlt("paragraph"),
+];
+
+/// Timed frames of a `flatten`, `place` or `prepare-alt` block, as many
+/// as a back-to-back whole-frame block's.
+pub const FLAT_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The name of the block of the unit `flatten:{scene}`.
+///
+/// ```
+/// use spinext_timing::workloads::flatten_block;
+/// assert_eq!(flatten_block("line"),
+///     "flatten/line/crate flatten; every fill at its level for scale 1.1; back to back");
+/// ```
+pub fn flatten_block(scene: &str) -> String {
+    format!("flatten/{scene}/crate flatten; every fill at its level for scale 1.1; back to back")
+}
+
+/// The name of the block of the unit `place:{scene}`.
+///
+/// ```
+/// use spinext_timing::workloads::place_block;
+/// assert_eq!(place_block("line"),
+///     "place/line/crate place and transform_flat; scales 1.0 and 1.1 alternating; every fill in order; back to back");
+/// ```
+pub fn place_block(scene: &str) -> String {
+    format!(
+        "place/{scene}/crate place and transform_flat; scales 1.0 and 1.1 alternating; every \
+         fill in order; back to back"
+    )
+}
+
+/// The name of the block of the unit `prepare-alt:{scene}`.
+///
+/// ```
+/// use spinext_timing::workloads::prepare_alt_block;
+/// assert_eq!(prepare_alt_block("line"),
+///     "prepare-alt/line/crate prepare; scales 1.0 and 1.1 alternating; every fill in order; back to back");
+/// ```
+pub fn prepare_alt_block(scene: &str) -> String {
+    format!(
+        "prepare-alt/{scene}/crate prepare; scales 1.0 and 1.1 alternating; every fill in \
+         order; back to back"
+    )
+}
 
 /// The name of the `xform` block of `points` points.
 ///
@@ -536,6 +617,14 @@ pub struct BlockResult {
     ///   blocks): the fills prepared each frame, the segments they give,
     ///   and the SHA-256 of the outputs (each fill's rule and segments, in
     ///   order), which `compare` checks equal between two builds;
+    /// - the `flatten` blocks: `fills`, `stored_segments`,
+    ///   `flatten_errors` and `outputs_sha256` (over the flattened
+    ///   paths); the `place` and `prepare-alt` blocks: `fills`,
+    ///   `stored_segments` (`place` only), `output_segments_{s}` and
+    ///   `outputs_sha256_{s}` for each scale `s` (`1.0`, `1.1`),
+    ///   `outputs_sha256` (over both scales' outputs, 1.0 first), and
+    ///   (`place` only) `refused_{s}` and `errors_{s}`, the fills that
+    ///   took the first preparation, by refusal kind and by error;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
