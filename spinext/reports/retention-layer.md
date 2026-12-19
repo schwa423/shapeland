@@ -210,3 +210,43 @@ handling is not what cost the 2% [I]. What moved it both times is
 not measured; code placement or inlining in `prepare` fits, since
 the build's only changes near that path were of that kind. The
 clipper was not timed alone.
+
+## The reorder again, after tl6 (D-81): no CPU cost left on zoom, no gain, reverted
+
+Tables: `spinext/reports/data/rl5b-bench/` and
+`rl5b-bench-rerun/`. A is `65cb67e` (tl6: a release polls, learns
+and folds only with a pending release or an unlearned raster); B
+is `e5de066` (tl6, the reorder, and the gap 2 test switched on).
+`--runs 16 --blocks bench`, 2026-12-19 07:35:12 to 08:24:05 PST;
+repeat `--runs 16 --blocks
+bench:tiger-1280x800,bench:paris-2048x2048`, 08:24:42 to 08:50:25
+PST. One 90 s pause in the first run; nothing else of ours ran.
+
+- **tl6 removed the cost that sank the reorder.** Paris zoom,
+  rotate and fracpan `frame_cpu`, B over A: 1.006 to 1.012 (drift
+  or not established), where the reorder without tl6 gave 1.32 to
+  1.56. Tiger 2048² within 1% on every row.
+- **The reorder gains nothing here.** No `frame_wall` row is
+  established faster in either run; Paris zoom `frame_wall` 0.996
+  to 1.001. The demo waits for each frame, so a release moved
+  under that wait saves no wall time.
+- **One cost repeats: Paris 2048² deep-zoom, about 2% of CPU
+  time.** First run: `frame_cpu` 1.021 [1.010, 1.034] and
+  `prepare_wall` 1.021 [1.010, 1.034], established slower. Repeat:
+  `prepare_wall` 1.018 [1.010, 1.028] (12,615 to 12,842 µs; the
+  harness says not established on this row and established, 1.020
+  [1.014, 1.031], on the sampled block's), `frame_wall` 1.013
+  [1.007, 1.020]. Cause not investigated; a pending release while
+  a compaction is in flight makes every release poll, and the
+  deep-zoom block churns most [I].
+- **The Tiger 1280 × 800 rows did not repeat.** First run: zoom
+  `frame_wall` 1.030 [1.017, 1.045] and `gpu_cb_plain` 1.050,
+  established slower. Repeat: 1.000 [0.999, 1.001] and 0.998.
+- **Outcome.** By the rule agreed for this step (kept if not
+  slower; D-66's repeat), the reorder is reverted (`d1d957f`); tl6
+  stays; `gpu_gap2_releases_across_a_compaction` stays switched on
+  (it does not depend on the window's order and passes: 360 passed,
+  0 failed, 0 ignored on `spinext-timing` and `spinext-retain`
+  with the GPU).
+- Process names: 99 and 90 names in the runs' local files, 5
+  exported files each, 0 occurrences; no samples file exported.
