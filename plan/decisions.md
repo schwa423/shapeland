@@ -1247,3 +1247,25 @@ to all four" to these, each as put to him:
 Everything else that needs Josh still does (protected files, new
 downloads, corpus exceptions, the private repo, filing upstream).
 The run stops when useful work runs out, not at a quota figure.
+
+## D-84 — What a frame's dispatch count may depend on
+2026-12-19. design/017 (Draft) has the CPU bound a frame's pieces
+from per-path figures, since the CPU no longer walks the
+transformed segments; a loose bound cuts more rasterize chains than
+the exact count would. Josh: if deriving the bound on the CPU is
+the best way to do it, do it; the earlier rule (D-28's bar: counts
+must not scale with the number of fills, instances or keys) was
+written before this work moved to the GPU and should not constrain
+it. He agreed to this wording:
+
+> Dispatches per batch are a fixed number. The number of batches is
+> the frame's bound on pieces divided by the sort's capacity.
+> Nothing else may make dispatch count depend on the number of
+> fills, paths or segments. A loose bound is a cost to be measured
+> and stated, not a violation.
+
+("Batch" is a rasterize chain: design/007's 6 dispatches, the sort
+and 14 dispatches; the sort's capacity is 2^21 keys.) The rule
+describes today's renderer too, whose chains follow the exact
+piece count. design/017's Q4 (which bound) stays open until step
+g0 has measured the bounds and one more chain's cost.
