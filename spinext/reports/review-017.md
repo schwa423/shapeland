@@ -585,3 +585,238 @@ No finding blocks the build.
   guarded. The overflow words do not detect it. The box is exact by
   monotonicity, so I left it.
 - Anything on a GPU.
+
+## Fourth pass
+
+Revisions `b0b8209` (g0's results) and `b71332c` (the API the test
+agent found undefined), and the uncommitted skeleton in
+`.claude/worktrees/spinext-017` (written at `b0b8209`). Read only;
+code at HEAD of `spinext`. Severity for this pass: **blocks the
+build**, **must fix before** the step named, **should fix**, **note**.
+
+### Findings
+
+No finding blocks the build. Six must be fixed before the step named.
+
+1. **Must fix before g2-t. "Reporting", "Test surfaces":
+   `bound_overflows` is a per-flush field that no read reaches.**
+   `FlushLog` is replaced whole at every flush (`flush()`,
+   `batch_hooks.rs` 140-145; `flush_queue`, `renderer.rs` 1637-1640:
+   `..FlushLog::default()`), but the overflow words are read only in
+   `poll_flushes`, at a fold, or at drop, after the flush completed. So
+   the count lands in, or is wiped by, whichever later flush's log is
+   current. And `flush()` waits (`sync_pool` calls `wait_flushes`,
+   `renderer.rs` 1971-1977) without calling `poll_flushes`, so
+   "`bound_overflows` 0 after a `flush()`" passes even if the words
+   are never read. The skeleton's `gpu_flat_renderer.rs` already
+   asserts exactly that (`r.flush_log().bound_overflows`, line 542).
+   Fix: make it a counter kept since the renderer was made, read
+   through its own hook (not `FlushLog`). Have `flush()` (and
+   `sync_pool`, which has just waited) read every completed set's
+   words. Say that the words are counted and forgotten before the
+   panic.
+2. **Must fix before g2-t. "Test surfaces", the model: the layout is
+   not pinned down, and the stage = model equality depends on it.**
+   (a) "The row's output base is the fill's padded index" reads as an
+   index rounded up. It should be the chain's `segment_base` plus the
+   prefix of n over the chain's earlier fills: absolute, with no
+   padding between fills. (b) The subpath ends are "one past its last
+   point, relative to the base": in points from the path's first point,
+   or in words from `arena_base`? (c) Point word order (q_x then q_y,
+   as i32 bits). (d) The next chain's `segment_base` =
+   round_up(previous base + segments, 64), and its `item_base` =
+   round_up(previous item_base + item_bound, 32), from the bound, since
+   the total is unknown to the CPU. Say both, and that chain 0 starts
+   at 0. (e) The lengths of `segments`, `fill_index`, `item_count` and
+   `items`, and of the `arena` read back (used words, not capacity).
+   A test agent pinning `flat_tables`' words and a builder reading the
+   GPU buffers will otherwise choose differently.
+3. **Must fix before g2. Step table: g2 cannot "add files only".**
+   `model/flat.rs` needs `pub mod flat` in `model.rs`. Its
+   `FlatStageOutput.rc: Vec<[u32; RC_WORDS]>` and its
+   `RC_FLAT_LEN`/`RC_FLAT_TOTAL`/`RC_OVERFLOW` words also need the new
+   constants and `RC_WORDS` = 11 (`msl.rs` 72, today 8), which the text
+   puts in g3 ("Changes to existing kernels, in g3"). Move the
+   constants to g2, or say g2 edits `msl.rs` and `model.rs`. State
+   `RC_WORDS` once: lines 256 ("becomes 10") and 292 ("becomes 11")
+   invite a test pinning 10.
+4. **Must fix before g2-t. `force_flat_reserve` and the guards.** As
+   defined, the hook cannot make a kernel go out of bounds. Buffers,
+   caps and the sort's `max_count` share the reserve. Every key reader
+   takes min with `pieces_cap`, and `RC_ITEMS` = min(total, reserve).
+   The pool's per-fill entry reservation from P is at least the reserve.
+   A forced-but-unexceeded reserve correctly reports nothing. But the
+   test cannot see a broken `flat_expand` clamp. The guard words sit
+   after "the keys, the chain scratch and the pool's reserved range"
+   only. Under a forced item reserve, chain c's overflow lands in chain
+   c + 1's item region of the shared buffer, not past it. And the
+   mutation list has no "`flat_expand` clamp removed". Fix: guard words
+   after each chain's item region (or one-chain cases with a guard
+   after the items buffer), and that mutation. Also say that
+   `run_flat_stage` and `run_flat_chains` run `validate_flat` and
+   `validate_placed` and panic on failure, so no test feeds the kernels
+   a `Placed` past G6 (overflow of `long` is undefined in MSL).
+5. **Must fix before g2-t (layer tests). "`spinext-retain`": the
+   frame state and the API around it.** (a) Does plain `commit` after
+   `begin_frame` make the pending level current? `level()` is "None
+   until a `commit_flat`", but the skeleton's `layer_levels.rs` promotes
+   the level through `commit` (lines 139, 212-220). Decide. (b) What do
+   `Committed.prepared` and `.segments` count for placed misses? (c)
+   `take_all`, `forget_all`, `len` and `bytes_held` (`layer.rs` 239-270)
+   say nothing about flats. At teardown the held and retired `FlatId`s
+   are lost. Add the flats to them, or add `take_all_flats`. (d) The
+   unwinding list against the real fields (`layer.rs` 64-82): `index`
+   and `miss_values` are dropped with "wants, misses" (fine). Name the
+   new ones: the placed misses, the per-frame map from (path, level) to
+   `Pending(i)`, and the pending level. Say what happens if a `release`
+   or `release_flat` fails during the unwinding.
+6. **Must fix before g1-t completes. P and I are tested only as upper
+   bounds.** Every test of `piece_bound`, `item_bound` and
+   `PlacedBounds` is an inequality against actual counts. So a P too
+   large (4n for 3n, or ⌈n/8⌉ for ⌈n/16⌉) passes everything and
+   silently costs chains (0.3 ms each). Fix: add by-hand exact values
+   (SPEC 9.10's square and a sloped triangle under two `Placed`s:
+   rows, columns, row0, column0, P and I) and the mutation "P with 4n".
+7. **Must fix before g1-t completes. Exhaustion and "retains nothing"
+   on `cpu` and `simd`.** `FlatStore::starting_at` exists, but no
+   `CpuRenderer` or `SimdRenderer` constructor or hook reaches the
+   store. So "exhaustion is per renderer" cannot be written for
+   them through the trait. Add one, or say the store's test stands for
+   both. `check_flat_errors`' "retaining nothing" has no observable
+   through `dyn FlatRenderer`. Name one, for example the next
+   `rasterize` returning the id the failed call would have taken, if
+   that is the contract. `check_flat_uploads`' "ids in order" should
+   say "consecutive from the first", since `check_flat_all` reuses the
+   renderer.
+8. **Should fix. Q4: "Decided: (a)" without a decision or the
+   criterion.** D-84 leaves Q4 open until g0. PROGRESS (14:30) says
+   Josh has not answered, and no D-85 records it. `b71332c` also
+   dropped the criterion `b0b8209` stated: P' only if within one chain
+   of today on Paris *and* its sweep under a tenth of `flatten`. The
+   pick does follow from that criterion. P' is within one chain (2
+   against 2), but the sweep costs 2.0 times `flatten` on Paris and
+   2.8 to 3.0 on Tiger (`counts.tsv` `r_sweep_over_flatten` 2.0047,
+   2.0481, 2.8467, 3.0484), twenty times the threshold. Restore the
+   criterion and write "Pick: (a)".
+9. **Should fix. "Expected at g7": the per-term labels were lost in
+   `b71332c`.** `b0b8209` labelled each term: u1's rows [M] after o1;
+   o1's 5.2 ms "its 1280 × 800 share scaled by segments" [I]
+   (4.63 × 1.447/1.277 = 5.25); the stage "unmeasured". The current
+   text has none of these. "About 3.0" and "about 4.0" are pf1's 3.45
+   and 4.62 scaled by 64.1/72.93 [I, unstated]. Arithmetic: Paris 1280
+   64.1 − 36.5 + 2.4 to 8.9 = 30.0 to 36.5, right. 2048²: 77.0 − 38.7
+   + 2.7 to 9.2 = 41.0 to 47.5, right. Tiger: 2.691 − 0.347 − 0.449 +
+   0.20 to 0.45 = 2.095 to 2.345, so 2.10 to 2.35, not 2.08. The 2048²
+   removal (43.9) includes pf1's "allocation and free inside
+   `request`" (2.61). The 1280 list has no such term, so one of the two
+   is inconsistent. Neither counts the new flat-map probe per fill per
+   frame (the layer's maps cost 6.6 ms in pf1). The base 64.1 is
+   o3-bench's; `tile-sizes.md`, the cited source, gives 63.9.
+10. **Should fix. "Count" assumes one queue.** Under Q7 the flat and
+    prepared queues cut chains separately. A frame mixing them makes
+    c_p + c_f chains, not c_f, so 1 + 4·c_f + 20·(c_p + c_f − c), and
+    D-84's ⌈ΣP / 2^21⌉ becomes a sum per queue. Deep zoom (29 of 31
+    fills on R19, 2 flat) likely goes from 1 chain to 2, about 0.3 ms
+    against its "about 3 ms less", which also has no basis stated
+    (`b0b8209` said `transformed_box`).
+11. **Should fix. Undefined in a Must pass or a test surface.** g3's
+    "kernel loop audit" names no test: none exists in
+    `spinext-metal/tests`, and `gpu_bounded_loops.rs` stays untouched.
+    Also undefined: whether `FlushLog.chains` and `dispatches` include
+    flat chains; `bench_flat_fills`' two views (zoom A and B?);
+    `ArenaLog`'s units (words is the capacity?); "e (0 when h = 0)",
+    a requirement or a description (the skeleton tests it as a
+    requirement, `flat_validate.rs` "e = 1 with h = 0").
+12. **Note.** The Summary's "80 bytes per fill" leaves out the 32-byte
+    `BatchFill` the per-frame section adds (112).
+13. **Note.** A current level's flats are kept "culled or not" until the
+    level changes, so a scene whose paths churn grows the arena without
+    bound. A failed `make` in `request_flat` is not remembered, so the
+    path is flattened again every frame.
+14. **Note.** `FlatRow` has an MSL twin with `long` fields at byte 32.
+    Nothing like `layout!` checks it (`tests/layout.rs`). The model's
+    equality catches a mismatch, but only at g3.
+
+### The skeleton against the text (for the next test pass)
+
+- `FlatFigures {}` and `PlacedBounds {}` are empty and derive
+  nothing (`flat.rs` in the side tree). The text gives 13 and 6
+  fields and their derives.
+- `piece_bound` and `item_bound` are missing, and so is `FlatStore`
+  in `flat_renderer.rs`.
+- The `flat_bytes` doc says "not yet specified". It is 8·n +
+  4·subpaths.
+- The core functions, the new errors' `Display` and
+  `Layer::begin_frame` use `todo!`, but g1-t's Must pass says "fail at
+  `unimplemented!` only".
+- The shared cases sit in `spinext-simd/tests/flat_renderer.rs` (and a
+  copy in metal). The text puts them in testkit `flat_renderer.rs` as
+  `FLAT_SEEDS` and `check_flat_{uploads,errors,rasters,frames,all}`,
+  called from both `cpu` and `simd`. There is no `cpu` test file.
+- The layer has only `begin_frame`. Missing: `level()`, `Flats`,
+  `FlatRef`, `Make`, `request_with`, `commit_flat`, `release_due_flat`.
+  The test file is `layer_levels.rs`, not `flat_layer.rs`. Its header
+  says the new layer's level is undefined (it is `None` now), and its
+  tests promote the level by `commit` (finding 5a).
+- `FlushLog` gained only `bound_overflows`. The text also adds
+  `flat_fills` and `flat_chains`, and finding 1 moves the counter out.
+- `gpu_flat_renderer.rs`'s header places the overflow tests in
+  `gpu_bounded_loops.rs`; they are now `gpu_flat_bounds.rs`. It says
+  the model, the hooks and the Tiger/Paris loader are unnamed; they now
+  are (`model_flat.rs`, `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`,
+  `gpu_flat_scenes.rs`). Its corpus check of `bound_overflows` belongs
+  in `gpu_flat_bounds.rs`.
+- `flat_validate.rs`'s header says the fields are unnamed. Add the
+  figures, P, I and `PlacedBounds` by hand (finding 6).
+- In `spinext-cpu/src/lib.rs`, `spinext-simd/src/lib.rs` and
+  `renderer.rs`, the new `impl FlatRenderer` was inserted between
+  `impl Intermediates`'s doc comment and its impl. That comment now
+  documents the wrong impl.
+
+### Checked and found right (fourth pass)
+
+- Every figure against `gpu-transform-experiment.md` and
+  `g0-counts/counts.tsv`:
+  - Σ P, Σ P', pieces today and chains 1/1/1, 2/3/2 and 3/5/4.
+  - The P to actual ratios: 5,898,003/3,050,806 = 1.93;
+    9,268,210/6,053,386 = 1.53; 352,017/198,835 = 1.77;
+    648,353/439,393 = 1.48.
+  - The largest per-fill ratios 10.5 to 11.5 and 2.2 to 3.5.
+  - Candidates: within 2 at zoom; rotate-B 1.79%, 2.49%, 4.65% and
+    5.99%.
+  - Culling 50,620 and 182 kept either way. Norms and levels.
+  - The sweep at 46.7 against 23.3 ms.
+- One more chain against `g0-chains/compare.tsv`: Paris 37,732 to
+  38,043 (the medians 37,784 to 38,010) and Tiger 2,698 to 2,957 µs.
+  `second-preparation.md`'s u1 rows: 13,212, 12,814, 347, 449,
+  1.7 ms, 0.21 ms, 1.094. `tile-sizes.md`: 2,691 and 77,023.
+- The bounds arithmetic: 2^21 = 2,097,152 gives chains ⌈1.45⌉ = 2,
+  ⌈2.81⌉ = 3, ⌈2.89⌉ = 3, ⌈4.42⌉ = 5, ⌈1.97⌉ = 2, ⌈3.41⌉ = 4.
+- `FlatRow` is 80 bytes under `repr(C)`: 8 u32s, then i64s at 32.
+- `FlatFigures` carries every field `place` reads (`flat.rs`
+  457-547), so `place_figures` can take its body.
+- `BatchFill`'s box semantics (`layout.rs` 963-973) match
+  `PlacedBounds`. `segments_of` and `segment_items` are public where
+  the text says (`model/rasterize.rs` 26, 675; `model.rs` 288-300).
+- `poll_flushes` (1991) and render's call (2156) are as cited, and
+  there is no `impl Drop` in `spinext-metal/src`.
+- The skeleton's `FlatRenderer` and `FlatId` match "The API" exactly.
+  Its error variants match, and its by-hand cases (G6 at 2^63 − 1 and
+  2^63, corners at 2^20 and 2^20 + 1, n = 0) agree with the text.
+
+### Not checked (fourth pass)
+
+- The rest of the side tree's test bodies line by line, and whether
+  the skeleton compiles.
+- pf1's 1280 × 800 table for the "allocation in `request`" term
+  (finding 9).
+
+### Verdict
+
+g1-t can finish, and g1 can be built, from the document once findings
+6 and 7 are settled. Core's definitions (figures, validators, P, I,
+errors, trait, store) are complete and consistent with the code. g2-t
+and g2 onward should wait for findings 1 to 5. As written, two agents
+would lay out the model's tables differently. The overflow counter's
+tests could pass without the words ever being read. g2 cannot be built
+as "files only". The layer tests rest on an undecided `commit`.
