@@ -1345,13 +1345,16 @@ impl MetalRenderer {
     }
 
     /// The value after which `raster` can be read (design/014, "The
-    /// public surface"): that of the command buffer that wrote it, its
-    /// ready-at. `None` while its fill is queued, since no flush has
-    /// committed it yet; a render naming it then rasterizes it first.
-    /// `Some(0)` for a raster written from the CPU. Never polls, never
-    /// blocks. A growth or compaction of the pool committed after it
-    /// moves its entries, and [`Renderer::raster_value()`] waits for
-    /// that too.
+    /// public surface"): the later of its ready-at, the value of the
+    /// command buffer that wrote it (0 for a raster written from the
+    /// CPU), and the pool's layout value, the last command buffer that
+    /// grew or compacted the pool, since that moves every held raster's
+    /// entries. Both are taken as they stand at the call, so a flush
+    /// committed later that grows or compacts the pool makes the answer
+    /// larger; a caller asks again after each frame it issues. `None`
+    /// while its fill is queued, since no flush has committed it yet; a
+    /// render naming it then rasterizes it first. Never polls, never
+    /// blocks.
     ///
     /// # Errors
     ///

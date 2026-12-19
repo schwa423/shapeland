@@ -173,7 +173,6 @@ fn raster_value_after_a_later_flush() {
 /// After `wait_until(ready_at(R))`, `raster_value(R)` makes no blocking
 /// wait, though a later flush that compacts the pool is in flight.
 #[test]
-#[ignore = "tl3: ready_at omits the layout value, so raster_value waits for a compaction in flight"]
 fn raster_value_after_a_compaction() {
     run_in_child("timeline/compaction", SMALL);
 }
@@ -876,8 +875,12 @@ mod cases {
                 assert_eq!(compactions, 1, "{what}: the render's flush compacts");
             }
             let ra = ready(&what, &r, keep).expect("held");
-            assert_eq!(ra, v1, "{what}: R's ready-at kept");
-            assert!(ra < w, "{what}: R's ready-at {ra:?}, the render's {w:?}");
+            if compact {
+                assert_eq!(ra, w, "{what}: R's ready-at the compacting frame's");
+            } else {
+                assert_eq!(ra, v1, "{what}: R's ready-at kept");
+                assert!(ra < w, "{what}: R's ready-at {ra:?}, the render's {w:?}");
+            }
             r.wait_until(ra);
             let c0 = r.completed();
             let start = tally();
