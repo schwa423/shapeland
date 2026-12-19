@@ -17,13 +17,23 @@
 //!   checked against the shadow and the operation's recorded events with
 //!   predicates of this file's own; the model's `check()` runs as well.
 //! - By-hand cases with literal values worked from the design's text.
-//! - The two places the design does not hold together (the brief's gaps
-//!   1 and 2): a release whose flush would wait is skipped by the runs
-//!   (counted) and pinned as a panic by hand; a release pending across a
-//!   compaction is followed by the shadow under a named assumption
-//!   ([`ASSUMPTION_GAP_2`]) and reported by hand without a verdict.
 //!
-//! Mutations checked are named on the tests that caught them.
+//! Step tl4-t restated the release rule as amended (D-71, Q1 (b)): a
+//! queued fill's release drops it from the queue (nothing committed, no
+//! wait, its slot back on the free list without a fold), so the runs no
+//! longer skip a release, and pending releases are settled (waited for,
+//! learned and folded) before a compaction is encoded (Q2 (a)), so a
+//! fold never follows a compaction that the pending raster was released
+//! before. The model in `src/model/timeline.rs` keeps the old rule until
+//! step tl4 is built; every test it fails carries `#[ignore = "tl4"]`.
+//!
+//! Where design/014 is silent the file reads it one way, each place
+//! marked `READING`.
+//!
+//! Mutations checked are named on the tests that caught them; the two
+//! of the testing plan new at tl4 ("a queued fill's release committing a
+//! flush", "a compaction encoded with a release pending") are the old
+//! model's rule, which the tests marked `tl4` fail today.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -32,21 +42,6 @@ use spinext_metal::model::timeline::{
     Event, Guarded, Model, PendingRelease, PoolRead, QueueError, STAGING_SETS, ScriptedQueue,
     SlotState, Timeline, TimelineValue,
 };
-
-/// What the runs assume where design/014 does not decide (gap 2): a
-/// raster released before it was learned and still pending when a
-/// compaction is encoded is folded afterwards all the same, its size
-/// added to the holes ("folded when completed ≥ max(ready-at, layout
-/// value)" and I6's "pending-folded"), though the compaction (which
-/// moves held rasters only) did not carry its bytes. The checks of
-/// holes, `compact_pending` and the compaction count depend on it; the
-/// runs count how often it arises.
-const ASSUMPTION_GAP_2: &str = "gap 2 assumed: a release pending across a compaction folds \
-     later and adds its size to the holes (design/014's text)";
-
-/// The panic text of a release whose flush would wait (gap 1).
-const GAP_1_PANIC: &str = "design/014 leaves undefined: a release of a queued fill whose flush \
-     (Q1 (a)) would wait, against I4 \"release makes no blocking wait and no Tally wait\"";
 
 /// SplitMix64: a fixed, seeded sequence.
 #[derive(Clone)]
@@ -132,14 +127,21 @@ fn from_model(s: &SlotState) -> Slot {
 struct Stats {
     ops: u64,
     releases_tried: u64,
-    /// Releases skipped because their flush would wait (gap 1).
-    gap1_skips: u64,
+    /// Releases of a queued fill: each a drop.
     releases_of_queued: u64,
+    /// Drops after which the queue still held a fill.
+    drops_leaving_a_queue: u64,
+    /// Drops made while a value was in flight.
+    drops_in_flight: u64,
     pending_recorded: u64,
     pending_folded: u64,
     compactions: u64,
     compactions_after_wait: u64,
     cancelled_compactions: u64,
+    /// Pending releases folded while a compaction was being encoded.
+    settled_at_compaction: u64,
+    /// Compactions whose wait was due to a pending release alone.
+    waits_for_pending_alone: u64,
     both_sets_busy: u64,
     set1_chosen: u64,
     grows: u64,
@@ -148,12 +150,14 @@ struct Stats {
     refused_finishes: u64,
     blocking_waits: u64,
     out_of_order_finishes: u64,
-    /// Compactions encoded with a release pending (gap 2).
-    gap2_compactions: u64,
-    /// Folds of releases pending across a compaction (gap 2).
-    gap2_folds: u64,
-    /// Headers learned after a compaction that did not carry them.
-    gap2_late_learns: u64,
+}
+
+/// What an operation did to the pool that the order matters for: a fold
+/// and a compaction, in the order they happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ev {
+    Fold(u32, u64),
+    Compaction,
 }
 
 /// The renderer's bookkeeping as design/014 states it, kept by this
@@ -172,9 +176,9 @@ struct Shadow {
     /// (slot, ready-at, bound).
     pending: Vec<(u32, u64, u64)>,
     released: Vec<u32>,
-    folded: Vec<u32>,
-    /// Whether a slot was pending when a compaction was encoded (gap 2).
-    across: Vec<bool>,
+    /// Times each slot entered the free list: by a fold, or by its fill's
+    /// drop from the queue (I5).
+    freed: Vec<u32>,
     live: u64,
     holes: u64,
     folds_since_compaction: Vec<u64>,
@@ -193,7 +197,7 @@ struct Shadow {
     // The current operation's record.
     waits: Vec<u64>,
     choices: Vec<(usize, u64)>,
-    folds: Vec<(u32, u64)>,
+    evs: Vec<Ev>,
     compactions_now: u32,
     stats: Stats,
 }
@@ -202,7 +206,7 @@ impl Shadow {
     fn begin(&mut self) {
         self.waits.clear();
         self.choices.clear();
-        self.folds.clear();
+        self.evs.clear();
         self.compactions_now = 0;
     }
 
@@ -248,8 +252,7 @@ impl Shadow {
             None => {
                 self.slots.push(Slot::Queued { size });
                 self.released.push(0);
-                self.folded.push(0);
-                self.across.push(false);
+                self.freed.push(0);
                 (self.slots.len() - 1) as u32
             }
         };
@@ -276,9 +279,6 @@ impl Shadow {
                     ready_at, learned, ..
                 } if !*learned && (*ready_at).max(self.layout) <= c => {
                     *learned = true;
-                    if self.across[i] {
-                        self.stats.gap2_late_learns += 1;
-                    }
                 }
                 _ => {}
             }
@@ -286,19 +286,15 @@ impl Shadow {
     }
 
     fn fold(&mut self, slot: u32, size: u64) {
-        if self.across[slot as usize] {
-            self.across[slot as usize] = false;
-            self.stats.gap2_folds += 1;
-        }
         self.slots[slot as usize] = Slot::Free;
-        self.folded[slot as usize] += 1;
+        self.freed[slot as usize] += 1;
         self.free.push(slot);
         self.holes += size;
         self.folds_since_compaction.push(size);
         if self.holes > self.live {
             self.compact_pending = true;
         }
-        self.folds.push((slot, size));
+        self.evs.push(Ev::Fold(slot, size));
     }
 
     fn fold_pending(&mut self) {
@@ -320,11 +316,15 @@ impl Shadow {
         self.pending = kept;
     }
 
-    /// Q2 (a): wait for the writers of unlearned held rasters, learn,
-    /// re-check the threshold, wait for the table if busy, compact.
+    /// Q2 (a) with the pending releases settled ("Release, fold and
+    /// reuse", the bullet "Pending releases at a compaction"): one wait
+    /// until the largest max(writer's value, layout value) over the
+    /// unlearned held rasters and the pending releases, then learn, fold
+    /// every pending release, re-check the threshold, wait for the table
+    /// if busy, compact.
     fn compaction(&mut self) -> bool {
         self.learn_all();
-        let need = self
+        let held = self
             .slots
             .iter()
             .filter_map(|s| match *s {
@@ -336,11 +336,31 @@ impl Shadow {
                 _ => None,
             })
             .max();
-        let waited = need.is_some();
-        if let Some(n) = need {
-            self.wait(n);
+        let pending = self.pending.iter().map(|p| p.1.max(self.layout)).max();
+        let need = held.max(pending);
+        // READING: the wait is made only when its value is not complete
+        // (after the poll of the learning above). An unlearned held
+        // raster's value never is, so for held rasters alone this is the
+        // wait design/014 names; a pending release learned earlier whose
+        // value and the layout value are complete now is folded below
+        // without a wait.
+        let waited = need.is_some_and(|n| n > self.seen);
+        if waited {
+            if held.is_none_or(|h| h <= self.seen) {
+                self.stats.waits_for_pending_alone += 1;
+            }
+            self.wait(need.unwrap());
             self.learn_all();
         }
+        // READING: the pending releases are folded in one pass after the
+        // wait, oldest first, as `fold_pending` folds them anywhere.
+        let before = self.pending.len();
+        self.fold_pending();
+        assert!(
+            self.pending.is_empty(),
+            "shadow: a pending release not folded at a compaction"
+        );
+        self.stats.settled_at_compaction += before as u64;
         if self.holes <= self.live {
             self.compact_pending = false;
             self.stats.cancelled_compactions += 1;
@@ -360,21 +380,17 @@ impl Shadow {
                 .any(|s| matches!(s, Slot::Held { learned: false, .. })),
             "shadow: a held raster unlearned at a compaction"
         );
-        let mut any_pending = false;
-        for (i, s) in self.slots.iter().enumerate() {
-            if matches!(s, Slot::Pending { .. }) {
-                self.across[i] = true;
-                any_pending = true;
-            }
-        }
-        if any_pending {
-            self.stats.gap2_compactions += 1;
-        }
+        // I6's second clause: no release pending.
+        assert!(
+            !self.slots.iter().any(|s| matches!(s, Slot::Pending { .. })),
+            "shadow: a release pending at a compaction"
+        );
         self.holes = 0;
         self.folds_since_compaction.clear();
         self.compact_pending = false;
         self.compactions += 1;
         self.compactions_now += 1;
+        self.evs.push(Ev::Compaction);
         self.stats.compactions += 1;
         if waited {
             self.stats.compactions_after_wait += 1;
@@ -496,18 +512,42 @@ impl Shadow {
         value
     }
 
+    /// `release` (D-71, Q1 (b)): never waits, never commits. A release is
+    /// a fold point: what is complete is learned and the pending releases
+    /// that can fold do, then the raster's own slot is handled.
+    ///
+    /// READING: a queued fill's release learns and folds as any release
+    /// does (design/014 lists "the next `release`" among the fold points
+    /// without excepting a drop), and before its slot goes on the free
+    /// list, so that the dropped slot is the next one taken (the testing
+    /// plan's "its slot the next fill's").
     fn release(&mut self, r: usize) -> Option<()> {
         let slot = self.rasters.get(r).copied().flatten()?;
-        if matches!(self.slots[slot as usize], Slot::Queued { .. }) {
-            self.stats.releases_of_queued += 1;
-            let (c, s) = self.encode_flush();
-            self.commit(c, s, false);
-        }
         self.rasters[r] = None;
         self.released[slot as usize] += 1;
         self.learn_all();
         self.fold_pending();
         match self.slots[slot as usize] {
+            Slot::Queued { .. } => {
+                // Dropped: out of the queue, free without a fold (no size
+                // of it entered live or the holes).
+                self.stats.releases_of_queued += 1;
+                if self.issued > self.seen {
+                    self.stats.drops_in_flight += 1;
+                }
+                let at = self
+                    .queue
+                    .iter()
+                    .position(|&s| s == slot)
+                    .expect("shadow: a queued slot in the queue");
+                self.queue.remove(at);
+                if !self.queue.is_empty() {
+                    self.stats.drops_leaving_a_queue += 1;
+                }
+                self.slots[slot as usize] = Slot::Free;
+                self.freed[slot as usize] += 1;
+                self.free.push(slot);
+            }
             Slot::Held {
                 size,
                 learned: true,
@@ -751,14 +791,14 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
     ensure!(
         ctx,
         (m.live(), m.holes(), m.compact_pending()) == (sh.live, sh.holes, sh.compact_pending),
-        "live, holes, compact pending: {:?}, shadow {:?} ({ASSUMPTION_GAP_2})",
+        "live, holes, compact pending: {:?}, shadow {:?}",
         (m.live(), m.holes(), m.compact_pending()),
         (sh.live, sh.holes, sh.compact_pending)
     );
     ensure!(
         ctx,
         (m.compactions(), m.grows(), m.layout_at().get()) == (sh.compactions, sh.grows, sh.layout),
-        "compactions, grows, layout: {:?}, shadow {:?} ({ASSUMPTION_GAP_2})",
+        "compactions, grows, layout: {:?}, shadow {:?}",
         (m.compactions(), m.grows(), m.layout_at().get()),
         (sh.compactions, sh.grows, sh.layout)
     );
@@ -806,8 +846,8 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
         }
     }
 
-    // I5: each slot in exactly one state; the lists agree; folds once per
-    // release.
+    // I5: each slot in exactly one state; the lists agree; it enters the
+    // free list once per release, by a fold or by its fill's drop.
     let mut on_free = vec![0u32; slots.len()];
     for &s in m.free_list() {
         on_free[s as usize] += 1;
@@ -817,19 +857,19 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
         on_pending[p.slot as usize] += 1;
     }
     for (i, s) in slots.iter().enumerate() {
-        let (want_free, want_pending, folds) = match s {
+        let (want_free, want_pending, freed) = match s {
             Slot::Free => (1, 0, sh.released[i]),
             Slot::Pending { .. } => (0, 1, sh.released[i] - 1),
             _ => (0, 0, sh.released[i]),
         };
         ensure!(
             ctx,
-            on_free[i] == want_free && on_pending[i] == want_pending && sh.folded[i] == folds,
-            "I5: slot {i} {s:?} on free list {}, pending {}, released {}, folded {}",
+            on_free[i] == want_free && on_pending[i] == want_pending && sh.freed[i] == freed,
+            "I5: slot {i} {s:?} on free list {}, pending {}, released {}, freed {}",
             on_free[i],
             on_pending[i],
             sh.released[i],
-            sh.folded[i]
+            sh.freed[i]
         );
     }
 
@@ -849,8 +889,7 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
     ensure!(
         ctx,
         m.live() == held && m.holes() == folded,
-        "I6: live {} holes {}, held learned {held}, folded since compaction {folded} \
-         ({ASSUMPTION_GAP_2})",
+        "I6: live {} holes {}, held learned {held}, folded since compaction {folded}",
         m.live(),
         m.holes()
     );
@@ -858,7 +897,7 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
     // The events: waits, choices, writes, reads, folds, compactions.
     let mut waits = Vec::new();
     let mut choices = Vec::new();
-    let mut folds = Vec::new();
+    let mut evs = Vec::new();
     let mut compactions = 0;
     let mut release_events = 0;
     for e in m.events() {
@@ -940,6 +979,7 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
                     "I6: compaction with {unlearned_held} held unlearned"
                 );
                 compactions += 1;
+                evs.push(Ev::Compaction);
             }
             Event::Release {
                 tally,
@@ -952,7 +992,7 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
                 );
                 release_events += 1;
             }
-            Event::Fold { slot, size } => folds.push((*slot, *size)),
+            Event::Fold { slot, size } => evs.push(Ev::Fold(*slot, *size)),
             Event::Poll { .. } => {}
         }
     }
@@ -968,11 +1008,13 @@ fn compare(ctx: &Ctx, m: &Model, sh: &Shadow, prev_completed: u64, prev_waits: u
         "set choices {choices:?}, shadow {:?}",
         sh.choices
     );
+    // The folds and compactions in order: a pending release is folded
+    // before a compaction is encoded, never after it.
     ensure!(
         ctx,
-        folds == sh.folds,
-        "folds {folds:?}, shadow {:?} ({ASSUMPTION_GAP_2})",
-        sh.folds
+        evs == sh.evs,
+        "folds and compactions {evs:?}, shadow {:?}",
+        sh.evs
     );
     ensure!(
         ctx,
@@ -1050,21 +1092,7 @@ fn run(seed: u64, mix: Mix, stats: &mut Stats) {
             Op::Release(r) => {
                 let id = RasterId(r as u32);
                 sh.stats.releases_tried += 1;
-                let mut probe = sh.clone();
-                probe.begin();
-                let known = probe.release(r).is_some();
-                let would = !probe.waits.is_empty();
-                ensure!(
-                    ctx,
-                    !known || m.release_would_wait(id) == would,
-                    "release_would_wait {}, shadow {would}",
-                    m.release_would_wait(id)
-                );
-                if known && would {
-                    // Gap 1: undefined by the design; skipped and counted.
-                    sh.stats.gap1_skips += 1;
-                    continue;
-                }
+                let issued = m.issued();
                 let got = m.release(id);
                 let want = sh.release(r);
                 if want.is_none() {
@@ -1086,6 +1114,13 @@ fn run(seed: u64, mix: Mix, stats: &mut Stats) {
                     );
                 }
                 ensure!(ctx, sh.waits.is_empty(), "shadow: a release waited");
+                // No release commits: a queued fill's is a drop (Q1 (b)).
+                ensure!(
+                    ctx,
+                    m.issued() == issued,
+                    "a release committed: issued {:?} after {issued:?}",
+                    m.issued()
+                );
             }
             Op::RasterValue(r) => {
                 let got = m.raster_value(RasterId(r as u32)).ok();
@@ -1137,13 +1172,16 @@ fn run(seed: u64, mix: Mix, stats: &mut Stats) {
     let t = stats;
     t.ops += s.ops;
     t.releases_tried += s.releases_tried;
-    t.gap1_skips += s.gap1_skips;
     t.releases_of_queued += s.releases_of_queued;
+    t.drops_leaving_a_queue += s.drops_leaving_a_queue;
+    t.drops_in_flight += s.drops_in_flight;
     t.pending_recorded += s.pending_recorded;
     t.pending_folded += s.pending_folded;
     t.compactions += s.compactions;
     t.compactions_after_wait += s.compactions_after_wait;
     t.cancelled_compactions += s.cancelled_compactions;
+    t.settled_at_compaction += s.settled_at_compaction;
+    t.waits_for_pending_alone += s.waits_for_pending_alone;
     t.both_sets_busy += s.both_sets_busy;
     t.set1_chosen += s.set1_chosen;
     t.grows += s.grows;
@@ -1152,9 +1190,6 @@ fn run(seed: u64, mix: Mix, stats: &mut Stats) {
     t.refused_finishes += s.refused_finishes;
     t.blocking_waits += s.blocking_waits;
     t.out_of_order_finishes += s.out_of_order_finishes;
-    t.gap2_compactions += s.gap2_compactions;
-    t.gap2_folds += s.gap2_folds;
-    t.gap2_late_learns += s.gap2_late_learns;
 }
 
 /// 10,000 runs of `mix`; a model panic is reported with its seed.
@@ -1193,13 +1228,14 @@ fn runs(name: &str, base: u64, mix: Mix) -> Stats {
         stats.out_of_order_finishes > 0 && stats.unknown_raster > 0,
         "{name}: {stats:?}"
     );
-    // Gap 1's skips: some, and not most of the releases.
+    // The rules new at tl4 were reached: drops, also with the queue left
+    // non-empty and while a value was in flight, and pending releases
+    // settled at a compaction.
     assert!(
-        stats.gap1_skips > 0 && stats.gap1_skips * 2 < stats.releases_tried,
-        "{name}: gap 1 skipped {} of {} releases",
-        stats.gap1_skips,
-        stats.releases_tried
+        stats.drops_leaving_a_queue > 0 && stats.drops_in_flight > 0,
+        "{name}: {stats:?}"
     );
+    assert!(stats.settled_at_compaction > 0, "{name}: {stats:?}");
     stats
 }
 
@@ -1207,21 +1243,25 @@ fn runs(name: &str, base: u64, mix: Mix) -> Stats {
 /// order. Mutations caught: completed past a gap; a fold before
 /// ready-at; a busy staging set; `release` waiting; LIFO reuse made FIFO;
 /// compaction not waiting for unlearned rasters; `reclaim` not waiting;
-/// learning without the layout value (see the reply of tl1-t).
+/// learning without the layout value (see the reply of tl1-t). New at
+/// tl4: a queued fill's release committing a flush (the model of tl1
+/// does, and fails at the first such release: `issued` moves); a
+/// compaction encoded with a release pending (the order of folds and
+/// compactions, and the holes).
 #[test]
+#[ignore = "tl4"]
 fn seeded_runs_balanced() {
     runs("balanced", 0x7100_0000, BALANCED);
 }
 
 /// Seeded runs, the churn mix: rasters released while their frames run,
-/// so releases pend and fold late and compactions wait.
+/// so releases pend and fold late, compactions wait, and some wait for
+/// a pending release alone. Mutations as [`seeded_runs_balanced`].
 #[test]
+#[ignore = "tl4"]
 fn seeded_runs_churn() {
     let stats = runs("churn", 0x7200_0000, CHURN);
-    println!(
-        "churn: gap 2 arose in {} compactions, {} folds, {} late learns",
-        stats.gap2_compactions, stats.gap2_folds, stats.gap2_late_learns
-    );
+    assert!(stats.waits_for_pending_alone > 0, "churn: {stats:?}");
 }
 
 // ---- By hand ----
@@ -1540,72 +1580,186 @@ fn a_failed_command_buffer_panics_where_first_seen() {
     );
 }
 
-/// Gap 1, both staging sets busy: releasing a queued fill would make its
-/// flush wait; the model panics with this text and predicts it.
+/// The kinds of `m`'s last operation's events that order a settling:
+/// waits, header reads, folds and compactions.
+fn settling(m: &Model) -> Vec<String> {
+    m.events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Wait { value, .. } => Some(format!("wait {}", value.get())),
+            Event::Read {
+                what: PoolRead::Header(slot),
+                ..
+            } => Some(format!("learn {slot}")),
+            Event::Fold { slot, size } => Some(format!("fold {slot} of {size}")),
+            Event::Compaction { .. } => Some("compaction".to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `m`'s last operation committed, waited, chose a set, folded
+/// or compacted.
+fn did_any_work(m: &Model) -> bool {
+    m.events().iter().any(|e| {
+        matches!(
+            e,
+            Event::Wait { .. }
+                | Event::SetChoice { .. }
+                | Event::Fold { .. }
+                | Event::Compaction { .. }
+                | Event::Write { .. }
+        )
+    })
+}
+
+/// Q1 (b), D-71: a queued fill's release drops it. Nothing is committed
+/// and nothing waits; the queue is one shorter, the other fills still
+/// queued (`ready_at` `None`); its slot is free without a fold (holes
+/// stay 0) and is the next fill's; the id is unknown.
+///
+/// Mutation checked: a queued fill's release committing a flush (the
+/// model of tl1's rule) fails it (`issued` 1).
 #[test]
-fn gap1_release_whose_flush_waits_for_a_set_panics() {
+#[ignore = "tl4"]
+fn release_of_a_queued_fill_drops_it() {
+    let mut m = Model::new();
+    let a = m.queue(5);
+    let b = m.queue(3);
+    let c = m.queue(2);
+    m.release(b).unwrap();
+    m.check().unwrap();
+    assert_eq!(m.issued(), tv(0), "nothing committed");
+    assert_eq!(m.timeline().waits(), 0, "no Tally wait");
+    assert!(!did_any_work(&m), "events {:?}", m.events());
+    assert!(m.events().contains(&Event::Release {
+        tally: 0,
+        blocking_waits: 0
+    }));
+    assert_eq!(m.queued_fills(), 2);
+    assert_eq!(m.slots()[1], SlotState::Free);
+    assert_eq!(m.free_list(), [1]);
+    assert!(m.pending().is_empty());
+    assert_eq!((m.holes(), m.live(), m.compact_pending()), (0, 0, false));
+    assert_eq!((m.ready_at(a), m.ready_at(c)), (Ok(None), Ok(None)));
+    let unknown = Err(Error::UnknownRaster {
+        raster: b,
+        instance: None,
+    });
+    assert_eq!(m.release(b), unknown);
+    assert_eq!(m.ready_at(b).map(|_| ()), unknown);
+    let d = m.queue(4);
+    assert_eq!(m.slot_of(d), Ok(1), "the dropped slot is the next fill's");
+    assert_eq!(m.flush(false), Some(tv(1)));
+    m.check().unwrap();
+    assert_eq!((m.live(), m.holes()), (11, 0));
+    assert_eq!(m.raster_value(d), Ok(4));
+    assert_eq!(m.raster_value(a), Ok(5));
+}
+
+/// The tl1 case `gap1_release_whose_flush_waits_for_a_set_panics`,
+/// restated: both staging sets busy, a queued fill's release is a drop,
+/// with no wait, no set chosen and no command buffer; the other queued
+/// fill's flush then waits for the older set as any flush does.
+///
+/// Mutation checked: a queued fill's release committing a flush (the
+/// model of tl1 panics: its flush would wait).
+#[test]
+#[ignore = "tl4"]
+fn release_of_a_queued_fill_with_both_sets_busy_drops_it() {
     let mut m = Model::new();
     m.queue(1);
     m.render(true, false);
     m.queue(1);
     m.render(true, false);
+    assert_eq!(m.staging(), [Some(tv(1)), Some(tv(2))]);
     let r = m.queue(1);
-    assert!(m.release_would_wait(r));
+    let s = m.queue(2);
+    assert_eq!(m.slot_of(r), Ok(2));
+    m.release(r).unwrap();
+    m.check().unwrap();
+    assert_eq!(m.issued(), tv(2), "nothing committed");
     assert_eq!(
-        panic_text(|| {
-            let _ = m.release(r);
-        }),
-        GAP_1_PANIC
+        (m.timeline().waits(), m.timeline().blocking_waits()),
+        (0, 0)
     );
+    assert!(!did_any_work(&m), "events {:?}", m.events());
+    assert_eq!(m.staging(), [Some(tv(1)), Some(tv(2))], "no set taken");
+    assert_eq!(m.queued_fills(), 1);
+    assert_eq!(m.free_list(), [2]);
+    assert_eq!(m.ready_at(s), Ok(None));
+    let t = m.queue(1);
+    assert_eq!(m.slot_of(t), Ok(2), "the dropped slot is the next fill's");
+    assert_eq!(m.flush(false), Some(tv(3)));
+    m.check().unwrap();
+    assert_eq!(waits_of(&m), [1, 3], "the flush waits for the older set");
+    assert_eq!((m.raster_value(s), m.raster_value(t)), (Ok(2), Ok(1)));
 }
 
-/// Gap 1, a compaction due with a held raster unlearned: the same.
+/// The tl1 case `gap1_release_whose_flush_waits_for_a_compaction_panics`,
+/// restated: a compaction due while a held raster is unlearned; a queued
+/// fill's release drops it without encoding the compaction or waiting;
+/// the next flush compacts, waiting for the unlearned raster's writer
+/// (Q2 (a)).
+///
+/// Mutation checked: a queued fill's release committing a flush (the
+/// model of tl1 panics: its flush would wait for Q2's compaction).
 #[test]
-fn gap1_release_whose_flush_waits_for_a_compaction_panics() {
+#[ignore = "tl4"]
+fn release_of_a_queued_fill_with_a_compaction_due_drops_it() {
     let mut m = Model::new();
     let a = m.queue(10);
     m.queue(1);
     m.flush(false);
-    m.queue(1);
+    let c = m.queue(1);
     m.render(true, false);
     m.release(a).unwrap();
     assert!(m.compact_pending());
+    assert_eq!(m.staging()[1], None, "set 1 is free: a wait would be Q2's");
     let r = m.queue(1);
-    assert_eq!(m.staging()[1], None, "set 1 is free: the wait is Q2's");
-    assert!(m.release_would_wait(r));
     let other = m.queue(1);
-    assert!(m.release_would_wait(other));
-    let mut later = m.clone();
+    assert_eq!(m.slot_of(r), Ok(0), "a's folded slot");
+    m.release(r).unwrap();
+    m.check().unwrap();
+    assert_eq!(m.issued(), tv(2), "nothing committed");
     assert_eq!(
-        panic_text(|| {
-            let _ = m.release(r);
-        }),
-        GAP_1_PANIC
+        (m.timeline().waits(), m.timeline().blocking_waits()),
+        (0, 0)
     );
-    // Once the unlearned raster's value completes, the same release
-    // does not wait.
-    later.finish(tv(2)).unwrap();
-    assert!(!later.release_would_wait(r));
-    later.release(r).unwrap();
-    later.check().unwrap();
-    assert_eq!(later.compactions(), 1);
+    assert!(!did_any_work(&m), "events {:?}", m.events());
+    assert_eq!((m.compactions(), m.compact_pending()), (0, true));
+    assert_eq!(m.queued_fills(), 1);
+    assert_eq!(m.free_list(), [0]);
+    assert_eq!(m.holes(), 10, "a drop adds nothing to the holes");
+    assert_eq!(m.flush(false), Some(tv(3)));
+    m.check().unwrap();
+    assert_eq!(waits_of(&m), [2, 3]);
+    assert_eq!(m.compactions(), 1);
+    assert_eq!(m.layout_at(), tv(3));
+    assert_eq!((m.holes(), m.live(), m.compact_pending()), (0, 3, false));
+    assert_eq!((m.raster_value(c), m.raster_value(other)), (Ok(1), Ok(1)));
 }
 
-/// Gap 2, reported without a verdict: a raster released unlearned is
-/// pending when a compaction (which moves held rasters only) is
-/// encoded; the model then learns its header after the compaction and
-/// folds it, adding its size to the holes. Only what both readings
-/// share is asserted (the slot ends free, the invariants hold); the rest
-/// is printed.
+/// The tl1 case `gap2_a_release_pending_across_a_compaction`, with the
+/// design's answer (D-72's amendment, "Pending releases at a
+/// compaction"): d, released unlearned, is pending when a's fold makes a
+/// compaction due; the compacting flush waits until d's writer (2),
+/// learns d, folds it and only then compacts (at 3, the layout value),
+/// so the holes are 0 afterwards and nothing folds after the compaction.
+///
+/// Mutation checked: a compaction encoded with a release pending (the
+/// model of tl1 compacts at once and folds d after the compaction,
+/// leaving holes 2).
 #[test]
-fn gap2_a_release_pending_across_a_compaction() {
+#[ignore = "tl4"]
+fn a_release_pending_at_a_compaction_folds_before_it() {
     let mut m = Model::new();
     let a = m.queue(10);
     m.queue(1);
     m.queue(1);
     m.flush(false);
     let d = m.queue(2);
-    m.render(true, false);
+    assert_eq!(m.render(true, false), tv(2));
     m.release(d).unwrap();
     m.release(a).unwrap();
     assert_eq!(
@@ -1616,28 +1770,88 @@ fn gap2_a_release_pending_across_a_compaction() {
             learned: false
         }
     );
-    m.flush(false);
+    assert_eq!((m.holes(), m.live(), m.compact_pending()), (10, 2, true));
+    assert_eq!(m.flush(false), Some(tv(3)));
     m.check().unwrap();
-    assert_eq!(m.slots()[3], SlotState::Free);
-    let late_learn = m.events().iter().any(|e| {
-        matches!(
-            e,
-            Event::Read {
-                what: PoolRead::Header(3),
-                ..
-            }
-        )
-    });
-    println!(
-        "gap 2: compactions {}, layout at {}, pending slot 3 learned after the compaction: \
-         {late_learn}, folds {:?}, holes {} live {} (the other reading: holes 0)",
-        m.compactions(),
-        m.layout_at().get(),
-        m.events()
-            .iter()
-            .filter(|e| matches!(e, Event::Fold { .. }))
-            .collect::<Vec<_>>(),
-        m.holes(),
-        m.live()
+    assert_eq!(
+        settling(&m),
+        ["wait 2", "learn 3", "fold 3 of 2", "compaction", "wait 3"]
     );
+    assert!(
+        m.events()
+            .contains(&Event::Compaction { unlearned_held: 0 })
+    );
+    assert_eq!(m.slots()[3], SlotState::Free);
+    assert!(m.pending().is_empty());
+    assert_eq!(m.free_list(), [0, 3]);
+    assert_eq!((m.compactions(), m.layout_at()), (1, tv(3)));
+    assert_eq!((m.holes(), m.live(), m.compact_pending()), (0, 2, false));
+}
+
+/// A compaction's re-check after the settling: the pending release
+/// folded, holes still exceed live, so it compacts; and when the wait
+/// for a pending release is the only wait, it is still made (the case
+/// the churn runs count as `waits_for_pending_alone`).
+#[test]
+#[ignore = "tl4"]
+fn a_compaction_waits_for_a_pending_release_alone() {
+    let mut m = Model::new();
+    let a = m.queue(10);
+    let b = m.queue(4);
+    assert_eq!(m.render(true, false), tv(1));
+    m.release(b).unwrap();
+    assert_eq!(m.pending().len(), 1, "b pending: 1 runs");
+    let c = m.queue(3);
+    m.finish(tv(1)).unwrap();
+    assert_eq!(m.flush(false), Some(tv(2)), "c's flush; a and b learned");
+    assert!(m.pending().is_empty(), "b folded by flush()");
+    assert_eq!((m.holes(), m.live()), (4, 13));
+    let e = m.queue(1);
+    assert_eq!(m.slot_of(e), Ok(1), "b's folded slot");
+    assert_eq!(m.render(true, false), tv(3));
+    m.release(e).unwrap();
+    assert_eq!(m.pending().len(), 1, "e pending: 3 runs");
+    m.release(a).unwrap();
+    assert_eq!((m.holes(), m.live(), m.compact_pending()), (14, 3, true));
+    // Every held raster learned: the compaction's one wait is e's.
+    assert_eq!(m.flush(false), Some(tv(4)));
+    m.check().unwrap();
+    assert_eq!(
+        settling(&m),
+        ["wait 3", "learn 1", "fold 1 of 1", "compaction", "wait 4"]
+    );
+    assert_eq!((m.holes(), m.live(), m.compactions()), (0, 3, 1));
+    assert_eq!(m.raster_value(c), Ok(3));
+}
+
+/// `raster_value` waits only until the later of the raster's ready-at
+/// and the layout value (design/014, "The inventory", row
+/// `raster_value`): a later render in flight that does not grow the pool
+/// is not waited for (one wait, for 1, which does not block); one that
+/// grows it is (the wait is for 3). Holds for the model of tl1 already.
+///
+/// Mutations checked (of this test's expectations, made and restored in
+/// tl4-t): expecting the wait for the later render (2) in place of 1
+/// fails at the first `waits_of`; expecting a wait that ignores the
+/// layout value (1) in place of 3 fails at the second.
+#[test]
+fn raster_value_waits_only_for_its_ready_at_and_the_layout() {
+    let mut m = Model::new();
+    let a = m.queue(10);
+    assert_eq!(m.flush(false), Some(tv(1)));
+    m.queue(3);
+    assert_eq!(m.render(true, false), tv(2));
+    let blocked = m.timeline().blocking_waits();
+    assert_eq!(m.raster_value(a), Ok(10));
+    m.check().unwrap();
+    assert_eq!(waits_of(&m), [1]);
+    assert_eq!(m.timeline().blocking_waits(), blocked, "no blocking wait");
+    assert_eq!(m.unfinished(), [tv(2)], "the later render still runs");
+    m.queue(1);
+    assert_eq!(m.render(true, true), tv(3));
+    assert_eq!(m.layout_at(), tv(3), "the render grew the pool");
+    assert_eq!(m.raster_value(a), Ok(10));
+    m.check().unwrap();
+    assert_eq!(waits_of(&m), [3]);
+    assert!(m.unfinished().is_empty());
 }
