@@ -251,3 +251,47 @@ No fill is clipped, refused or failed at these views. One thread.
   pixels differ between the two preparations.
 - Process names: 80 names in the run's local files, 6 exported
   files, 0 occurrences; no samples file exported.
+
+## `metal`: whole frames from `place` against `prepare` (step u1)
+
+Tables: `spinext/reports/data/u1-flat-metal/`; ratios by
+`pair_ratio.py` there (`... RUN_DIR flat-metal`). Binary `9d9c32f`
+as both sides of `compare --name u1-flat-metal --runs 8 --blocks
+flat-frame-metal`: 16 runs, 2026-12-19 13:18:13 to 13:32:43 PST,
+machine freed by the owner, nothing else of ours running; no
+harness verdict at 8 runs a side. A timed frame prepares every fill
+(the text scenes at alternating scales as `flat-frame`; Tiger and
+Paris at the zoom block's views as `flat-bench`), `rasterize_all`,
+renders the whole surface in place on `metal` at T16, waits,
+releases. `metal`'s frame equals `simd`'s byte for byte from each
+preparation's fills (checked before timing). The demo's stage is
+not in these frames (no culling pass, no retention layer).
+
+Flat (`place`, `transform_flat`) over `prepare`, medians of 16
+per-run ratios [M]; µs:
+
+| scene | `frame_wall` prepare to flat | ratio | `prepare_wall` | `rasterize_wall` | `gpu_cb_plain` ratio |
+|---|---|---|---|---|---|
+| Glyph | 1,858 to 1,768 | 0.952 [0.949, 0.954] | 174 to 43 | 131 to 172 | 0.998 |
+| Line | 3,431 to 3,346 | 0.975 [0.972, 0.977] | 660 to 211 | 718 to 988 | 1.050 |
+| Paragraph | 3,570 to 3,461 | 0.968 [0.967, 0.970] | 686 to 223 | 759 to 1,045 | 1.040 |
+| Tiger 1280 × 800 | 2,551 to 2,691 | **1.053** [1.048, 1.056] | 347 to 134 | 449 to 656 | 1.094 |
+| Paris 1280 × 800 | 44,359 to 37,585 | **0.848** [0.846, 0.849] | 13,212 to 4,705 | 12,814 to 14,557 | 0.983 |
+
+- **Paris gains 6.8 ms a frame (15%)**: `prepare` falls by 8.5 ms,
+  queueing 16% more segments costs 1.7 ms, the GPU's time is
+  unchanged (0.983).
+- **Tiger loses 0.14 ms (5%)**: `prepare` falls by 0.21 ms, but 49%
+  more segments cost 0.21 ms in `rasterize_all` and 0.13 ms on the
+  GPU (1.094). Tiger's level is 8 at this size: its curves are
+  flattened for a scale up to 8 and drawn at about 5.
+- **The text scenes gain 2.5 to 5%**, less than the CPU alone
+  saves, since `rasterize_all` pays for 33 to 39% more segments.
+- So the CPU-side second preparation pays where segments are
+  already short (Paris, 16% more) and not where a level's range
+  costs many more segments (Tiger). design/017 removes
+  `rasterize_all`'s walk for these fills, which is the cost that
+  grows here; the GPU's own cost of the extra segments (Tiger's
+  +0.13 ms) stays.
+- Process names: 78 names in the run's local files, 6 exported
+  files, 0 occurrences; no samples file exported.

@@ -748,3 +748,12 @@ section.
   bounds the sort. A video in a fixed path would need image paint
   first; with it, each video frame is damage over the path's box and
   no preparation or rasterization. Status: **Open**.
+
+  2026-12-19, measured (`spinext/reports/tile-sizes.md`): on Tiger
+  and Paris at 1280 × 800 and 2048 × 2048, whole-surface move, zoom
+  and deep-zoom frames, 16 is fastest on 9 of 10 block kinds and at
+  most 2.4% behind on the tenth; 8 wins only Paris 1280 × 800 move
+  (15% shorter) and loses 43% on the same frame at 2048 × 2048,
+  where it needs a second key pass; 4 is slower everywhere, up to
+  5.5 times. Not measured: small-damage frames. Proposed to Josh:
+  keep 16 as the default.
