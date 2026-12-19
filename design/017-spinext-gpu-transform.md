@@ -10,42 +10,33 @@ design/016, D-74).
 
 ## Summary
 
-**A flattened path is uploaded once, after a check of its structure,
-into a renderer-owned arena (8 bytes a stored point, 4 a subpath,
-written by the CPU, never by the GPU). Per frame the CPU writes 80
-bytes per fill into the staging set and nothing per segment; one GPU
-dispatch per flush writes every segment of every flattened fill with
-its item count, and four dispatches per chain turn the counts into
-the item table the existing rasterize chain reads unchanged. Buffer
-sizes come from per-path figures computed at upload, so nothing is
-read back.** The retention layer keeps flattened paths per (path,
-level), runs `place` and the two core validators itself, so that a
-refused fill falls back to the first preparation at request time and
-commit cannot fail on validation; the demo switches to it last.
+**A flattened path is uploaded once, checked, into a renderer-owned
+arena the GPU only reads (8 bytes a stored point). Per frame the CPU
+writes 80 bytes per fill and nothing per segment; one dispatch per
+flush writes every flat segment with its item count, and four per
+chain build the item table the existing rasterize chain reads
+unchanged. Sizes come from per-path figures, so nothing is read
+back.** The retention layer keeps flattened paths per (path, level)
+and runs `place` and the core validators itself, so refusals fall
+back to the first preparation at request time; the demo switches
+last.
 
-**What a loose bound costs.** Rasterize chains, each with 24
-dispatches and a sort, number at least the frame's piece bound over
-2^21, as today; the closed-form bound is at least about 3 pieces a
-stored segment, so on scenes of short segments it cuts about three
-times as many chains as today's exact walk, and Paris needs at least
-two flat chains from that term alone. g0 measures the cost; Q4 offers
-a tighter bound. Every write of the chain is clamped to the capacity
-the CPU reserved, and a bound found exceeded is reported, never
-silent ("When a bound is wrong").
+**What a loose bound costs.** Chains (24 dispatches and a sort each)
+number at least the piece bound over 2^21; the closed-form bound is
+at least about 3 pieces a stored segment, about three times today's
+exact count on short segments, so Paris needs at least two flat
+chains. g0 measures it; Q4 offers a tighter bound. Every chain write
+is clamped to the CPU's reserve, and an exceeded bound is reported
+("When a bound is wrong").
 
-The picks, each in "Questions for the owner": a placed fill as the
-renderer's input (Q1); 8 bytes a stored point (Q2); items expanded on
-the GPU into design/008's table (Q3); the closed-form piece bound, or
-a tighter proven one if g0's counts favour it (Q4); power-of-two
-levels with hysteresis (Q5); culling on each path's control box under
-the second preparation only (Q6); flat fills in chains of their own
-(Q7).
-
-Dispatches added per flush: 1 + 4·c_f + 20·(c_f − c), and c_f − c more sorts ("Count");
-command buffers added: none. Expected [I]: Paris 1280 × 800 zoom from 72.9 to about
-35 to 43 ms a frame; Paris 2048² from 84.1 to about 43 to 51 ms;
-Tiger's zoom frame up to a quarter shorter, or not at all; move frames
-unchanged.
+Picks (Q1 to Q7): a placed fill as the renderer's input; 8 bytes a
+point; items expanded on the GPU; the closed-form bound or a tighter
+proven one as g0 decides; power-of-two levels with hysteresis;
+control-box culling under the second preparation only; flat chains
+of their own. Dispatches added per flush: 1 + 4·c_f + 20·(c_f − c),
+and c_f − c sorts; command buffers: none. Expected [I]: Paris zoom
+72.9 to 35–43 ms (1280 × 800), 84.1 to 43–51 ms (2048²); Tiger up to
+a quarter shorter or unchanged; move frames unchanged.
 
 ## Terms
 
@@ -83,24 +74,18 @@ there. Added:
 ## Context
 
 **On the Paris zoom frame the CPU spends about 41 of its 58 ms on
-work this piece removes or replaces, and the GPU's 13.5 ms adds to the
-frame in full.** [M, `spinext/reports/paris-profile-2.md`, zoom 1280 ×
-800, `frame_wall` 72.93 ms, `frame_cpu` 58.08 ms]: `prepare` with its
-allocations 13.7 ms; `rasterize_all` 16.9 ms (validation 2.2, the
-copy and box walk 3.6, the item and `open` walk 11.2); the path copy
-before `prepare` 3.5 ms; `transformed_box` and its map 4.6 ms; the
-staging copies in `write_tables` 3.45 ms; the GPU wait 14.64 ms
-against a command buffer of 13.52 ms (`gpu_cb_plain`). The demo waits
-for each frame, so the GPU is not hidden behind the CPU. Steps o1 to
-o3 shrink the walks, the layer's hashing and the per-instance lookups
-without removing per-segment CPU work (`spinext/PROGRESS.md`,
-2026-12-19; o1 and o2 committed, o3 running, none timed yet).
-
-design/016's `place` and `transform_flat` on the CPU take 0.345 of
-`prepare`'s time on Paris and 0.397 on Tiger but store 16 to 49% more
-segments [M, `second-preparation.md`, p3-6]. The GPU vertex rule costs 9.96 µs at 73,709 points and 31.5 µs at 737,090,
-1.16 and 1.11 times a float kernel, every vertex equal three ways on
-13,372,855 points [M, `xform-kernel.md`].
+work this piece removes or replaces; the GPU's 13.5 ms adds to the
+frame in full, since the demo waits for each frame.** [M,
+`paris-profile-2.md`, 1280 × 800, `frame_wall` 72.93 ms]: `prepare`
+13.7 ms; `rasterize_all` 16.9 (validation 2.2, copy and box walk 3.6,
+item and `open` walk 11.2); path copy 3.5; `transformed_box` 4.6;
+`write_tables`' copies 3.45; the GPU wait 14.64 against a command
+buffer of 13.52 ms. Steps o1 to o3 shrink some of these, untimed yet
+(`spinext/PROGRESS.md`, 2026-12-19). On the CPU, `place` and
+`transform_flat` take 0.345 of `prepare`'s time on Paris and 0.397 on
+Tiger, with 16 to 49% more segments [M, `second-preparation.md`
+p3-6]; the GPU vertex rule takes 9.96 µs at 73,709 points, every
+vertex equal on 13.4 M [M, `xform-kernel.md`].
 
 ## Goals / Non-goals
 
@@ -335,19 +320,33 @@ write and one store per chain, small beside walks of up to 16 pieces.
 
 **Reporting.** A clamped chain drew wrong rasters. The `RC_OVERFLOW`
 words sit in the staging set's `rc` table, which the CPU rewrites only
-after the set's busy-until completes. When the renderer next takes
-that set (`take_staging_set`, `renderer.rs` 1676), and in
-`sync_pool`, it reads the previous flush's chains' overflow words
-(shared, complete: no wait), adds them to a counter `bound_overflows`
-in the flush log (`testing`), and asserts zero, panicking with
-"internal error: a flat chain exceeded its piece or item bound", as a
-frame slot's composite error word is checked today (`renderer.rs`
-521-528; failures outside SPEC panic, per the `Renderer` trait). The
-report comes one or two flushes late. Tests in `gpu_bounded_loops.rs` (g1-t, run at
-g3): a chain with its capacity forced below its true count leaves
-guard words past the keys buffer and the pool untouched, sets the
-word and is reported; the corpus, Tiger, Paris and seeded scenes run
-with `bound_overflows` asserted 0.
+after the set's busy-until completes; the next flush's `write_tables`
+overwrites them, so each set remembers the offsets of the flat chains'
+`rc` tables its last flush wrote, with that flush's value. In
+`poll_flushes` (`renderer.rs` 1991), which polls without waiting and
+which every render calls (2156) as do `release`'s and `raster_value`'s
+fold points, each set whose remembered value has completed has its
+words read (shared, complete: no wait) and forgotten; they are added
+to a counter `bound_overflows` in the flush log (`testing`), and a
+non-zero one panics with "internal error: a flat chain exceeded its
+piece or item bound", as a frame slot's composite error word is
+checked today (`renderer.rs` 521-528; failures outside SPEC panic, per
+the `Renderer` trait). **Latest report**: the first render, `release`
+fold or `raster_value` after the flush's command buffer completes; in
+the demo, which waits for each frame, the next frame, move frames
+included. **Drop**: `MetalRenderer` has no `Drop` today and waits for
+nothing when dropped [R, no `impl Drop` in `spinext-metal/src`]. It
+gains one that waits until the last flush value whose set still holds
+unread words, if any (a wait at teardown only, where no frame is
+being built), reads them, and panics on a non-zero one unless the
+thread is already panicking, in which case it only counts. Tests in
+`gpu_bounded_loops.rs` (g1-t, run at g3): a chain with its capacity
+forced below its true count leaves guard words past the keys buffer
+and the pool untouched and is reported; after a forced overflow, a
+run of move frames reports it at the first render after completion;
+a renderer dropped right after one reports it at drop; the corpus,
+Tiger, Paris and seeded scenes end with a `flush()` and
+`bound_overflows` asserted 0.
 
 **Count.** Per flush with flat fills: 1 transform dispatch, then per
 flat chain 4 + 20 dispatches and a sort; no command buffer is added,
@@ -471,9 +470,8 @@ culled now stays culled or is kept with no pixel in the surface.
 whose control box passes 2^14 px. Under the first preparation nothing
 changes. Clipped fills stay on R19 through the clipper.**
 
-- **Today**: `transformed_box` (`clip.rs` 99) transforms every control
-  point of every fill when L changes (`frame.rs` 595), 4.6 ms a Paris
-  zoom frame and 3.5 ms of a deep-zoom frame [M, pf1].
+- **Today** `transformed_box` (`clip.rs` 99) transforms every control
+  point when L changes (`frame.rs` 595).
 - **Where the box comes from.** F3's box is over every point of every
   command (SPEC R19b F3) and does not depend on the level, so a fill
   that is culled, and never flattened, has it too: `DemoScene` holds
@@ -491,11 +489,9 @@ changes. Clipped fills stay on R19 through the clipper.**
   inside G (design/013 "Terms") [I]. More fills and keys, no change
   of pixels; g0 counts them.
 - **Oversized** (`frame.rs` 615-618, `OVERSIZED_PX` = 2^14, `clip.rs`
-  47; Q6): (a) a fill whose control box stays within 2^14 px is not
-  oversized; otherwise `transformed_box` decides, as today (pick: the
-  same clipped set, the same pixels); (b) the control box alone, an
-  amendment to design/013; (c) `transformed_box` for every fill, no
-  saving.
+  47; Q6): a fill whose control box stays within 2^14 px is not
+  oversized; otherwise `transformed_box` decides, as today: the same
+  clipped set and pixels.
 - **Under `First`** the builder keeps `transformed_box` for culling:
   the control box keeps more fills, which would break
   `frame_oracle.rs`'s field-by-field lockstep (`frame_oracle.rs`
@@ -534,8 +530,8 @@ includes the level.**
   on success, makes it current and retires the old level's paths
   (tagged with the issued value, released by `release_due`); a failed
   or abandoned frame discards it, so the current level and its paths
-  are as before. A request whose norm exceeds max_norm is refused by
-  G2 and takes R19, as any refusal.
+  are as before. A request whose norm exceeds the frame's level is
+  refused by G2 and takes R19, as any refusal.
 - **Paths kept while current**: the rasters' rule (design/015 "The
   policy") would release 50,589 culled Paris paths at deep zoom and
   flatten them again on the way out [M, pf1's counts].
@@ -671,15 +667,12 @@ and timing units beside the existing ones.
 
 ### The experiment before the build
 
-**Conclusion: the harness has the CPU side (`flat`, `flat-frame`,
-`flat-bench`) and the bare vertex rule on the GPU (`xform`); it lacks
-`metal` with R19b fills and the counts that size the chains. Two
-results could show the piece does not pay before anything is built:
-Tiger's `metal` zoom frame with R19b fills on the CPU taking more
-extra GPU time than the 0.73 ms of CPU this piece removes there [I];
-and Paris's Σ P cutting so many chains that their sorts exceed the
-CPU saving. g0 measures the first and counts the second, and decides
-Q4.**
+**Conclusion: the harness lacks `metal` with R19b fills and the
+counts that size the chains. Two results would show the piece does
+not pay: Tiger's `metal` zoom frame with R19b fills gaining more GPU
+time than the 0.73 ms of CPU removed there [I]; Paris's Σ P cutting
+chains whose sorts exceed the CPU saving. g0 measures both and
+decides Q4.**
 
 What exists [R, `workloads/`]: `xform` (the vertex rule alone);
 `flat` and `flat-frame` (text scenes, CPU renderers); `flat-bench`
@@ -751,10 +744,9 @@ buffer (14.64 against 13.52 ms at 1280 × 800, 23.97 against 22.95 at
   2.7 ms**, up to a quarter shorter or nothing.
 - **Deep zoom**: about 3 ms of 17.6. **Move**: none. **A level
   crossing** on Paris: about today's zoom frame.
-- **What could remove the gain**: c_f − c extra chains (24 dispatches
-  and a sort each); the pool's reservations at about 3 pieces a
-  segment before `learn`, which can grow the pool; more place-item
-  candidates from the corner box and control-box culling.
+- **What could remove the gain**: extra chains; the pool grown by
+  reservations of about 3 pieces a segment; more place-item
+  candidates from the corner box and culling.
 
 ### Testing plan
 
@@ -867,9 +859,10 @@ stated cost.** g0's counts (item 2), after its brute-force check of
 R, decide between (a) and (b) before anything is built. Either bound
 is guarded by the clamps and the overflow report.
 
-**Q5. Levels.** (a) Powers of two, finer at once, coarser a frame
-after every request fell to a quarter, one per layer, kept while
-current (pick). (b) No hysteresis. (c) Powers of four.
+**Q5. Levels.** (a) Powers of two, one per layer, set at
+`begin_frame` from the frame's largest norm: finer when it exceeds the
+level, coarser when it is at most a quarter of it; kept while current
+(pick). (b) No hysteresis. (c) Powers of four.
 
 **Q6. "Oversized" in the demo.** (a) Control box first, the exact box
 past 2^14 px (pick). (b) Control box alone, amending design/013. (c)
@@ -902,9 +895,7 @@ preparation is g7's, not earlier.
 - That every `Placed` from `place` passes `validate_placed`: argued,
   not proven; the layer falls back to R19 if not.
 - Whether the bench zoom views straddle a power of two of ‖L‖_F.
-- The baseline after o1 to o3, not yet timed (`spinext/PROGRESS.md`,
-  2026-12-19 10:45).
-- How many subpaths Paris's paths have.
+- The baseline after o1 to o3; how many subpaths Paris's paths have.
 - That retained command buffers keep a replaced arena alive (Metal's
   documented behaviour, which the pool already relies on).
 - Where code and documents disagree, the code wins: design/012's
