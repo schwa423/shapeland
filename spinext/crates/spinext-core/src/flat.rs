@@ -6,19 +6,19 @@
 //! the exact per-point transform ([`transform_point`],
 //! [`transform_flat`]).
 //!
-//! [`flatten`] evaluates every f64 expression with the operations and the
-//! parenthesization of the rule it cites, as `prepare` does; R19's curve
-//! points come from the functions `prepare` uses. [`place`],
-//! [`transform_point`] and [`transform_flat`] are not yet written.
+//! [`flatten`] and [`place`] evaluate every f64 expression with the
+//! operations and the parenthesization of the rule they cite, as
+//! `prepare` does; R19's curve points come from the functions `prepare`
+//! uses. Integer steps are exact: G6 in `i128`, the vertex rule in `i64`.
 
 use alloc::vec::Vec;
 
-use crate::error::Error;
+use crate::error::{Error, Refusal};
 use crate::float::{ceil_i64, floor_i64, sqrt};
 use crate::limits::MAX_SEGMENTS_PER_FILL;
 use crate::path::{FillRule, Path, PathCommand, Point, Transform, validate_path};
 use crate::prepare::{flatten_cubic_n, flatten_quad_n};
-use crate::prepared::PreparedFill;
+use crate::prepared::{PreparedFill, Segment};
 
 /// A path flattened at a level (R19b F1 to F6). Immutable.
 ///
@@ -80,8 +80,14 @@ const K2: f64 = f64::from_bits(0x4011_1111_1111_1111);
 /// K3 (R19b), the f64 nearest 64/5, by its bits.
 const K3: f64 = f64::from_bits(0x4029_9999_9999_999A);
 
+/// R (R19b), the f64 nearest √2 times 2^−29, by its bits.
+const R: f64 = f64::from_bits(0x3E26_A09E_667F_3BCD);
+
 /// 2^20: F2's bound on a curve's r.
 const R_LIMIT: f64 = 1_048_576.0;
+
+/// k (R19b G5): the shift of the vertex rule.
+const K: i32 = 39;
 
 /// 2^j as an f64, for −1022 ≤ j ≤ 1023 (R19b's 2^j).
 fn pow2(j: i32) -> f64 {
@@ -144,35 +150,64 @@ fn curve_n(r: f64) -> u64 {
 }
 
 /// R19b: rnd(v), R20's rounding of v to the nearest integer, ties toward
-/// +∞, computed as r = floor(v), f = v − r, r + 1 if f ≥ 0.5 else r.
-///
-/// [`Error::ExtentOutOfRange`] if v is not finite or the result does not
-/// fit an `i32`. F5's range keeps every point within the box in range
-/// (|q| ≤ 2^29 + 1); a curve's P_i may round outside the box by a few
-/// ulps of the coordinates' magnitude, which F5 does not bound against
-/// the grid.
-fn rnd(v: f64) -> Result<i32, Error> {
-    // |v| < 2^31 keeps `floor_i64` exact.
-    if !v.is_finite() || v.abs() >= pow2(31) {
-        return Err(Error::ExtentOutOfRange);
-    }
+/// +∞, computed as r = floor(v), f = v − r, r + 1 if f ≥ 0.5 else r, for
+/// finite |v| < 2^62.
+fn rnd(v: f64) -> i64 {
     let r = floor_i64(v);
     let f = v - (r as f64);
-    let q = if f >= 0.5 { r + 1 } else { r };
-    i32::try_from(q).map_err(|_| Error::ExtentOutOfRange)
+    if f >= 0.5 { r + 1 } else { r }
 }
 
-/// R19b F6: stores q = (rnd((P_x − o_x)·2^(−e)), rnd((P_y − o_y)·2^(−e)))
-/// for a stored vertex P, and raises Q.
+/// rnd(v) for a finite v of any magnitude, as an `i64`. Below 2^62 in
+/// magnitude it is [`rnd`]; above, v is an integer and rnd(v) = v, which
+/// `as` gives exactly below 2^63 and saturates to `i64::MIN` or
+/// `i64::MAX` beyond. Every use compares the result with a bound below
+/// 2^63 − 1 in magnitude, so saturation keeps each comparison's outcome.
+fn rnd_wide(v: f64) -> i64 {
+    debug_assert!(v.is_finite(), "{v}");
+    if v.abs() < pow2(62) { rnd(v) } else { v as i64 }
+}
+
+/// R19b F6: g(v) = rnd(v) clamped to [lo, hi], for v not NaN. An infinite
+/// v, and any v of magnitude at least 2^31, lies beyond both bounds on
+/// its side (|lo|, |hi| ≤ 2^29), so it gives that side's bound.
+fn clamped(v: f64, lo: i32, hi: i32) -> i32 {
+    debug_assert!(!v.is_nan(), "{v}");
+    if v >= pow2(31) {
+        hi
+    } else if v <= -pow2(31) {
+        lo
+    } else {
+        // |rnd(v)| ≤ 2^31, so the clamp yields a value in [lo, hi].
+        rnd(v).clamp(lo.into(), hi.into()) as i32
+    }
+}
+
+/// R19b F6's grid: the origin, the scale 2^(−e), and g of the box's
+/// edges, [g_x(x_min), g_x(x_max), g_y(y_min), g_y(y_max)].
+struct Grid {
+    origin: [f64; 2],
+    scale: f64,
+    edges: [i32; 4],
+}
+
+/// R19b F6: stores q for a stored vertex P, each coordinate g(P) clamped
+/// to the box's grid image, and raises Q. A non-finite coordinate of P
+/// is [`Error::ExtentOutOfRange`].
 fn store(
     points: &mut Vec<[i32; 2]>,
     q_max: &mut [u32; 2],
-    origin: [f64; 2],
-    scale: f64,
+    grid: &Grid,
     p: (f64, f64),
 ) -> Result<(), Error> {
-    let qx = rnd((p.0 - origin[0]) * scale)?;
-    let qy = rnd((p.1 - origin[1]) * scale)?;
+    if !(p.0.is_finite() && p.1.is_finite()) {
+        return Err(Error::ExtentOutOfRange);
+    }
+    // P and o are finite, so each difference and product is finite or
+    // infinite, never NaN.
+    let e = grid.edges;
+    let qx = clamped((p.0 - grid.origin[0]) * grid.scale, e[0], e[1]);
+    let qy = clamped((p.1 - grid.origin[1]) * grid.scale, e[2], e[3]);
     q_max[0] = q_max[0].max(qx.unsigned_abs());
     q_max[1] = q_max[1].max(qy.unsigned_abs());
     points.push([qx, qy]);
@@ -192,9 +227,10 @@ fn store(
 ///   [`Error::TooManySegments`] with that count.
 /// - F3 to F5: the box, origin, half-extent and exponent; h outside
 ///   2^−960 ≤ h < 2^960 (and not 0) is [`Error::ExtentOutOfRange`].
-/// - F6: the stored points on the grid of 2^e around the origin. A point
-///   whose q does not fit an `i32` is also [`Error::ExtentOutOfRange`]
-///   (see `rnd`).
+/// - F6: the stored points on the grid of 2^e around the origin, each
+///   coordinate clamped to the box's grid image; a stored vertex with a
+///   non-finite coordinate is [`Error::ExtentOutOfRange`]. Every q then
+///   lies within ±2^29, so it fits an `i32`.
 ///
 /// The two vectors are allocated once with exact capacity: F2's counts
 /// give the number of stored points and of subpaths before any point is
@@ -334,8 +370,25 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
     // F6: the stored points, evaluated in command order. Pass 2's counts
     // fit: the segment count is at most 2^20, and each extra stored point
     // is a one-vertex subpath, one per command.
+    // g of the box's edges: each (v − o)·2^(−e) has magnitude at most
+    // h·2^(−e) < 2^29 (or is 0 when h = 0), so its rnd lies within ±2^29.
     let origin = [ox, oy];
     let scale = pow2(-exp);
+    let edge = |v: f64, o: f64| {
+        let q = rnd((v - o) * scale);
+        debug_assert!(q.unsigned_abs() <= 1 << 29, "{q}");
+        q as i32
+    };
+    let grid = Grid {
+        origin,
+        scale,
+        edges: [
+            edge(bbox[0], ox),
+            edge(bbox[1], ox),
+            edge(bbox[2], oy),
+            edge(bbox[3], oy),
+        ],
+    };
     let mut points = Vec::with_capacity(stored as usize);
     let mut subpath_ends: Vec<u32> = Vec::with_capacity(subpaths);
     let mut q_max = [0u32; 2];
@@ -345,18 +398,18 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
                 if index > 0 {
                     subpath_ends.push(points.len() as u32);
                 }
-                store(&mut points, &mut q_max, origin, scale, (p.x, p.y))?;
+                store(&mut points, &mut q_max, &grid, (p.x, p.y))?;
                 current = (p.x, p.y);
             }
             PathCommand::LineTo(p) => {
-                store(&mut points, &mut q_max, origin, scale, (p.x, p.y))?;
+                store(&mut points, &mut q_max, &grid, (p.x, p.y))?;
                 current = (p.x, p.y);
             }
             PathCommand::QuadTo(c, p) => {
                 let (c, p) = ((c.x, c.y), (p.x, p.y));
                 let n = curve_n(curve_r(quad_m(current, c, p), level, K2));
                 flatten_quad_n(current, c, p, n as usize, |v| {
-                    store(&mut points, &mut q_max, origin, scale, v)
+                    store(&mut points, &mut q_max, &grid, v)
                 })?;
                 current = p;
             }
@@ -364,7 +417,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
                 let (c1, c2, p) = ((c1.x, c1.y), (c2.x, c2.y), (p.x, p.y));
                 let n = curve_n(curve_r(cubic_m(current, c1, c2, p), level, K3));
                 flatten_cubic_n(current, c1, c2, p, n as usize, |v| {
-                    store(&mut points, &mut q_max, origin, scale, v)
+                    store(&mut points, &mut q_max, &grid, v)
                 })?;
                 current = p;
             }
@@ -388,23 +441,167 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
     })
 }
 
-/// Places a flattened path under (M, t) (R19b G1 to G7).
+/// Places a flattened path under (M, t) (R19b G1 to G7), checks in the
+/// SPEC's order, the first that fails giving the error or refusal.
+///
+/// - G1: an entry of M or t not finite is [`Error::NonFiniteTransform`].
+///   The empty path is checked by G1 only; its `Placed` is all zeros and
+///   gives no segments.
+/// - G2 to G7: [`Error::Refused`] with [`Refusal::Level`],
+///   [`Refusal::Range`], [`Refusal::Origin`], [`Refusal::Matrix`],
+///   [`Refusal::Rows`] or [`Refusal::Budget`]. A non-finite ‖M‖_F fails
+///   G2; a non-finite f64 given to rnd in G5 fails G5.
+///
+/// Each f64 expression is evaluated with the SPEC's operations and
+/// grouping; G6 is exact in `i128`.
 pub fn place(flat: &FlatPath, m: Transform, t: [f64; 2]) -> Result<Placed, Error> {
-    let _ = (flat, m, t);
-    unimplemented!("p3-2: place")
+    // G1.
+    if ![m.m00, m.m01, m.m10, m.m11, t[0], t[1]]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return Err(Error::NonFiniteTransform);
+    }
+    if flat.points.is_empty() {
+        return Ok(Placed {
+            a: [0; 4],
+            c: [0; 2],
+        });
+    }
+    let refuse = |r| Err(Error::Refused(r));
+
+    // G2: ‖M‖_F ≤ s. The squares are not NaN, so neither is the norm; an
+    // infinite sum gives an infinite norm, which fails.
+    let norm = root(((m.m00 * m.m00) + (m.m01 * m.m01)) + ((m.m10 * m.m10) + (m.m11 * m.m11)));
+    if norm > flat.level {
+        return refuse(Refusal::Level);
+    }
+
+    // G3: every corner of the box under (M, t) finite, |32·x'| and
+    // |32·y'| at most 2^20 − 2.
+    let [x_min, x_max, y_min, y_max] = flat.bbox;
+    let limit = 1_048_574.0;
+    for (x, y) in [
+        (x_min, y_min),
+        (x_max, y_min),
+        (x_min, y_max),
+        (x_max, y_max),
+    ] {
+        let xp = ((m.m00 * x) + (m.m01 * y)) + t[0];
+        let yp = ((m.m10 * x) + (m.m11 * y)) + t[1];
+        // A NaN or infinite x' fails the comparison.
+        if !((32.0 * xp).abs() <= limit && (32.0 * yp).abs() <= limit) {
+            return refuse(Refusal::Range);
+        }
+    }
+
+    // G4: Σ_0, Σ_1 ≤ 2^36.
+    let [ox, oy] = flat.origin;
+    let sigma0 = ((m.m00 * ox).abs() + (m.m01 * oy).abs()) + t[0].abs();
+    let sigma1 = ((m.m10 * ox).abs() + (m.m11 * oy).abs()) + t[1].abs();
+    if !(sigma0 <= pow2(36) && sigma1 <= pow2(36)) {
+        return refuse(Refusal::Origin);
+    }
+    let sigma = if sigma0 >= sigma1 { sigma0 } else { sigma1 };
+
+    // G5: A_ij = rnd(m_ij·2^(e+5+k)) with |A_ij| < 2^62, and C. For
+    // finite |v| < 2^62, |rnd(v)| < 2^62 (v ≥ 2^53 is an integer); for
+    // |v| ≥ 2^62, |rnd(v)| ≥ 2^62. So the bound is checked on v.
+    let a_scale = pow2(flat.exp + 5 + K);
+    let mut a = [0i64; 4];
+    for (a, mij) in a.iter_mut().zip([m.m00, m.m01, m.m10, m.m11]) {
+        let v = mij * a_scale;
+        // v is not NaN (m_ij and the scale are finite).
+        if v.abs() >= pow2(62) {
+            return refuse(Refusal::Matrix);
+        }
+        *a = rnd(v);
+    }
+    let x_o = ((m.m00 * ox) + (m.m01 * oy)) + t[0];
+    let y_o = ((m.m10 * ox) + (m.m11 * oy)) + t[1];
+    let c_scale = pow2(5 + K);
+    let (vx, vy) = (x_o * c_scale, y_o * c_scale);
+    if !(vx.is_finite() && vy.is_finite()) {
+        return refuse(Refusal::Matrix);
+    }
+    let c = [rnd_wide(vx), rnd_wide(vy)];
+
+    // G6: each row's |A_i0|·Q_x + |A_i1|·Q_y + |C_i| + 2^(k−1) < 2^63,
+    // exactly. A saturated C (see `rnd_wide`) fails here as the exact
+    // value does.
+    let [qx, qy] = flat.q_max.map(i128::from);
+    for i in 0..2 {
+        let row = i128::from(a[2 * i]).abs() * qx
+            + i128::from(a[2 * i + 1]).abs() * qy
+            + i128::from(c[i]).abs()
+            + (1i128 << (K - 1));
+        if row >= 1i128 << 63 {
+            return refuse(Refusal::Rows);
+        }
+    }
+
+    // G7: ε ≤ 2^−8.
+    let eps =
+        ((((norm * flat.half_extent) * R) + pow2(25 - K)) + pow2(-(K + 6))) + (pow2(-50) * sigma);
+    // Every term is non-negative and not NaN, so ε is not NaN.
+    if eps > pow2(-8) {
+        return refuse(Refusal::Budget);
+    }
+
+    Ok(Placed { a, c })
 }
 
 /// The vertex of one stored point under a placed fill (R19b's vertex
-/// rule).
+/// rule): X = ⌊(S_x + 2^(k−1)) / 2^k⌋ with S_x = (A00·q_x + A01·q_y) +
+/// C_x, likewise Y with row 1.
+///
+/// For a `Placed` from [`place`] and a point of the same `FlatPath`, G6
+/// keeps every product and sum below 2^63 in magnitude, and G3 with G7
+/// keeps |X|, |Y| ≤ 2^20 − 1, so the result fits an `i32`.
 pub fn transform_point(p: &Placed, q: [i32; 2]) -> [i32; 2] {
-    let _ = (p, q);
-    unimplemented!("p3-2: transform_point")
+    let [qx, qy] = q.map(i64::from);
+    let row = |a0: i64, a1: i64, c: i64| {
+        let s = (a0 * qx + a1 * qy) + c;
+        // An arithmetic shift right is floor division by 2^k.
+        let v = (s + (1i64 << (K - 1))) >> K;
+        debug_assert!(i32::try_from(v).is_ok(), "{v}");
+        v as i32
+    };
+    [row(p.a[0], p.a[1], p.c[0]), row(p.a[2], p.a[3], p.c[1])]
 }
 
-/// The prepared fill of a flattened path under a placed fill.
+/// The prepared fill of a flattened path under a placed fill (R19b): for
+/// each subpath in path order with vertices v_0, ..., v_{k−1}, k ≥ 2, the
+/// segments v_0 → v_1, ..., v_{k−2} → v_{k−1}, then v_{k−1} → v_0,
+/// zero-length segments kept; a one-vertex subpath gives none.
+///
+/// The segments are written with exact capacity, the stored segment
+/// count. `p` must come from [`place`] for `flat`, which has checked
+/// everything, so this cannot fail.
 pub fn transform_flat(flat: &FlatPath, p: &Placed) -> PreparedFill {
-    let _ = (flat, p);
-    unimplemented!("p3-2: transform_flat")
+    let mut segments = Vec::with_capacity(flat.segment_count());
+    let mut start = 0usize;
+    for &end in &flat.subpath_ends {
+        let end = end as usize;
+        let sub = &flat.points[start..end];
+        start = end;
+        if sub.len() < 2 {
+            continue;
+        }
+        let first = transform_point(p, sub[0]);
+        let mut prev = first;
+        for &q in &sub[1..] {
+            let v = transform_point(p, q);
+            segments.push(Segment::new(prev[0], prev[1], v[0], v[1]));
+            prev = v;
+        }
+        segments.push(Segment::new(prev[0], prev[1], first[0], first[1]));
+    }
+    debug_assert_eq!(segments.len(), flat.segment_count());
+    PreparedFill {
+        segments,
+        rule: flat.rule,
+    }
 }
 
 #[cfg(test)]
@@ -438,5 +635,116 @@ mod tests {
         let f = flatten(&p, FillRule::NonZero, 1.0).expect("flattens");
         assert_eq!(f.subpath_ends, [1, 4, 5]);
         assert_eq!(f.segment_count(), 3);
+    }
+
+    /// The vertex rule's floor and tie: S = 2^38 gives 1, S = 2^38 − 1
+    /// gives 0, S = −2^38 gives 0, S = −2^38 − 1 gives −1.
+    ///
+    /// Mutations checked: truncating division (`/ (1 << K)` for `>> K`)
+    /// fails the last case; dropping the tie term 2^(k−1) fails the first.
+    #[test]
+    fn vertex_rule_floor_and_tie() {
+        let t = 1i64 << 38;
+        let p = |cx: i64| Placed {
+            a: [1, 0, 0, 1],
+            c: [cx, 0],
+        };
+        assert_eq!(transform_point(&p(t), [0, 0]), [1, 0]);
+        assert_eq!(transform_point(&p(t), [-1, 0]), [0, 0]);
+        assert_eq!(transform_point(&p(-t), [0, 0]), [0, 0]);
+        assert_eq!(transform_point(&p(-t), [-1, 0]), [-1, 0]);
+        assert_eq!(transform_point(&p(0), [0, -1]), [0, 0]);
+    }
+
+    /// F6's g beyond the box: an infinite or very large product gives the
+    /// edge on its side; a product within range is rounded and clamped.
+    ///
+    /// Mutation checked: removing the `v >= 2^31` branch of `clamped`
+    /// fails here (rnd of +∞).
+    #[test]
+    fn clamp_beyond_the_box() {
+        assert_eq!(clamped(f64::INFINITY, -5, 7), 7);
+        assert_eq!(clamped(f64::NEG_INFINITY, -5, 7), -5);
+        assert_eq!(clamped(1e300, -5, 7), 7);
+        assert_eq!(clamped(-1e300, -5, 7), -5);
+        assert_eq!(clamped(6.5, -5, 7), 7);
+        assert_eq!(clamped(7.5, -5, 7), 7);
+        assert_eq!(clamped(-5.5, -5, 7), -5);
+        assert_eq!(clamped(-5.6, -5, 7), -5);
+        assert_eq!(clamped(2.25, -5, 7), 2);
+    }
+
+    /// The segments in the SPEC's order: subpaths in path order, the
+    /// closing segment last, a one-vertex subpath giving none, and a
+    /// zero-length segment kept.
+    ///
+    /// Mutation checked: omitting the closing segment fails here.
+    #[test]
+    fn segments_in_order() {
+        let flat = FlatPath {
+            rule: FillRule::EvenOdd,
+            level: 1.0,
+            bbox: [0.0; 4],
+            origin: [0.0; 2],
+            half_extent: 0.0,
+            exp: 0,
+            q_max: [3, 3],
+            points: alloc::vec![[9, 9], [0, 0], [3, 0], [3, 0], [0, 3]],
+            subpath_ends: alloc::vec![1, 5],
+        };
+        // A = 2^k·I, C = 0: each vertex is its q.
+        let p = Placed {
+            a: [1 << K, 0, 0, 1 << K],
+            c: [0, 0],
+        };
+        let f = transform_flat(&flat, &p);
+        assert_eq!(f.rule, FillRule::EvenOdd);
+        assert_eq!(
+            f.segments,
+            [
+                Segment::new(0, 0, 3, 0),
+                Segment::new(3, 0, 3, 0),
+                Segment::new(3, 0, 0, 3),
+                Segment::new(0, 3, 0, 0),
+            ]
+        );
+    }
+
+    /// G1 alone for the empty path; G2 before G3; G3 with t.
+    ///
+    /// Mutation checked: G3 computed without t fails the last assertion.
+    #[test]
+    fn place_checks() {
+        let empty = flatten(&Path::new(), FillRule::NonZero, 1.0).expect("empty");
+        let big = Transform::new(1e300, 0.0, 0.0, 1e300);
+        assert_eq!(
+            place(&empty, big, [1e300, 0.0]),
+            Ok(Placed {
+                a: [0; 4],
+                c: [0; 2]
+            })
+        );
+        assert_eq!(
+            place(&empty, big, [f64::NAN, 0.0]),
+            Err(Error::NonFiniteTransform)
+        );
+
+        let mut sq = Path::new();
+        sq.move_to(0.0, 0.0)
+            .line_to(2.0, 0.0)
+            .line_to(2.0, 1.0)
+            .close();
+        let flat = flatten(&sq, FillRule::NonZero, 2.0).expect("flattens");
+        let id = Transform::IDENTITY;
+        assert!(place(&flat, id, [0.25, 0.0]).is_ok());
+        assert_eq!(
+            place(&flat, Transform::new(2.0, 0.0, 0.0, 2.0), [1e9, 0.0]),
+            Err(Error::Refused(Refusal::Level))
+        );
+        // The corner x = 2 goes to 32768, and 32·32768 = 2^20 > 2^20 − 2.
+        assert_eq!(
+            place(&flat, id, [32766.0, 0.0]),
+            Err(Error::Refused(Refusal::Range))
+        );
     }
 }

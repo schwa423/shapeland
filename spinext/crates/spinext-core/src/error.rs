@@ -115,9 +115,8 @@ pub enum Error {
     /// R19b F1: the level s is not finite, or not greater than 0.
     InvalidLevel,
     /// R19b F5: the half-extent h is neither 0 nor within
-    /// 2^−960 ≤ h < 2^960. Also given by [`crate::flatten()`] when a
-    /// stored point's q_x or q_y (F6) does not fit an `i32`, which F5's
-    /// range does not exclude for curve points rounded beyond the box.
+    /// 2^−960 ≤ h < 2^960; R19b F6: a stored vertex has a coordinate that
+    /// is not finite.
     ExtentOutOfRange,
     /// R19b G2 to G7: [`crate::place()`] refused the placement.
     Refused(Refusal),
@@ -264,7 +263,7 @@ impl fmt::Display for Error {
             }
             Self::InvalidLevel => f.write_str("level not finite and greater than 0 (R19b F1)"),
             Self::ExtentOutOfRange => f.write_str(
-                "half-extent outside 2^-960..2^960, or a stored point beyond 32 bits (R19b F5, F6)",
+                "half-extent outside 2^-960..2^960, or a stored vertex not finite (R19b F5, F6)",
             ),
             Self::Refused(r) => write!(f, "placement refused: {r:?} (R19b G2 to G7)"),
             Self::TooManyInstances { count } => {

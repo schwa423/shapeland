@@ -107,14 +107,12 @@ fn flatten_count_at_2_20() {
 /// outside the box stores the box edge's q; each placement's integers,
 /// vertices and prepared fill.
 #[test]
-#[ignore = "p3-2"]
 fn flatten_clamps_to_the_box() {
     assert_none("clamp fixtures", check_clamp_fixtures(&FNS, true));
 }
 
 /// Example 9.10, through the implementation, the segments in order.
 #[test]
-#[ignore = "p3-2"]
 fn example_9_10() {
     let flat = spinext_core::flatten(&square_9_10(), FillRule::NonZero, 2.0).expect("flattens");
     assert_eq!(flat.exp, -28);
@@ -143,14 +141,12 @@ fn example_9_10() {
 /// error or refusal (G2 to G7 at their boundaries included), every
 /// vertex, and the prepared fill.
 #[test]
-#[ignore = "p3-2"]
 fn place_matches_fixtures() {
     assert_none("place fixtures", check_place_fixtures(&FNS));
 }
 
 /// Seeded placements beyond the fixture, against the reference.
 #[test]
-#[ignore = "p3-2"]
 fn place_matches_reference_seeded() {
     for seed in 1..=8u64 {
         let inputs = generated_inputs(0x0169_1ac0 + seed, 200);
@@ -162,7 +158,6 @@ fn place_matches_reference_seeded() {
 /// two levels, against the reference (corpus required with
 /// `SPINEXT_REQUIRE_CORPUS=1`).
 #[test]
-#[ignore = "p3-2"]
 fn place_matches_reference_on_corpus() {
     let Some(inputs) = corpus_inputs(if cfg!(debug_assertions) { 16 } else { 1 }, 0x0016_c0c0)
     else {
