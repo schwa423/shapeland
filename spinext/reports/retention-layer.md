@@ -141,7 +141,7 @@ slower except in the four Paris blocks withheld for drift (1280 ×
 800 zoom, 2048² zoom and fracpan without markers; their intervals
 are as far from 1 as the others'). No `frame_wall` row is
 established either way. The move, deep-move and deep-zoom blocks
-are unchanged (they release few rasters or none). The repeat gives
+are unchanged (they release few rasters or none [I]). The repeat gives
 the same ratios (Tiger 1.105 to 1.114, Paris 1.315 to 1.360, every
 interval above 1.29 on Paris and 1.10 on Tiger); at 8 runs a side
 the harness labels every row "not enough runs", so the repeat is in
@@ -157,7 +157,7 @@ the numbers, not in a verdict (D-66).
   1280 × 800, so the release runs slowly until the GPU finishes and
   quickly after: 18.3 ms more, the GPU's time plus about 1 ms. At
   2048² the GPU takes 26 to 27 ms and the release 27 to 30 ms more.
-  In B `frame_cpu` equals `frame_wall` on Paris to within 0.04%:
+  In B `frame_cpu` equals `frame_wall` on Paris to within 0.05%:
   the thread works through the whole of the GPU's time.
 - **The code** [read, not profiled]: `release` (`renderer.rs`) is a
   fold point on every call: it polls the timeline, and the poll asks
