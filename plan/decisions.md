@@ -1147,3 +1147,20 @@ list of expectations changing at tl4 did not name it. Josh agreed
 to one added line, `probe.flush()` between the rasterize and the
 release; its call sites and assertions are unchanged.
 
+## D-79 — R19b F6 clamps a stored point to the box
+
+2026-12-18. p3-1's builder found R19b's informative "each q fits a
+signed 32-bit integer" false: R19's weighted sums, evaluated in
+f64, can land a curve point outside the box when a coordinate is
+huge beside h (q about 2^43, or a non-finite point), and the
+placement checks assume stored points lie in the box. Options: an
+error, or a clamp. Josh: "Clamp to box is fine." F6 is to read: q_x
+is rnd((P_x − o_x)·2^(−e)) clamped to the range from
+rnd((x_min − o_x)·2^(−e)) to rnd((x_max − o_x)·2^(−e)), q_y
+likewise; an evaluated point with a non-finite coordinate is an
+error (the main session's pick within the answer: F5's error, as
+p3-1 built it). Not yet applied: the SPEC sentence, the reference
+and fixture cases (test agent) and `flatten`'s change (builder) go
+together, before p3-2; until then `flatten` returns F5's error for
+a q that does not fit an i32.
+
