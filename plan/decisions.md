@@ -1087,3 +1087,20 @@ decision (p3-0), taken after p3-t1's independent reference has
 confirmed example 9.10. The design does not move the demo onto the
 second preparation; that is a later piece.
 
+## D-75 — rl3 is kept despite a repeated 2% CPU slowdown on one block
+
+2026-12-18. rl4's A/B (report
+[retention-layer.md](../spinext/reports/retention-layer.md)) found
+the demo on the retention layer faster on zoom, rotate and fracpan
+frames (`frame_wall` 0.85 to 0.98, from the reused `Preparer`) and
+unchanged on moves, but about 2% slower on Paris 2048×2048
+deep-zoom in `prepare_wall` (12.73 to 13.02 ms) and `frame_cpu`,
+established in a second run (D-66), so design/015's criterion "no
+judged row established slower" is not met for that block. The GPU
+rows of the block did not move; the whole increase is in
+preparation, which there is mostly the unchanged clipper. Josh
+agreed to keep the migration, with the diagnosis (the clipper timed
+alone in both binaries, to tell a cost in the layer's handling of
+clipped fills from code placement) folded into the next timing run
+on these blocks.
+

@@ -71,6 +71,13 @@ The eight move and deep-move blocks: every `frame_wall` and
   verdict repeats (D-66), on a judged row: design/015's criterion
   ("no such row is established slower") is not met for this one
   block, by about 0.29 ms of 12.7 ms.
+- The block's GPU rows did not move in either run (second run:
+  `gpu_cb_plain` 4174.3 → 4190.6, 1.004; sampled `gpu_cb` 0.996,
+  `place` 0.999, `composite` 0.994; none established), and
+  `frame_cpu`'s increase (0.28 ms) is `prepare_wall`'s (0.29 ms): the
+  slowdown is CPU only, in preparation. [M]
+- Kept by the owner's decision (D-75), the diagnosis to come with
+  the next timing run on these blocks.
 - Not explained. Deep-zoom fills are mostly clipped, prepared by the
   clipper, which the migration did not change and which does not use
   the `Preparer`; the same kind at 1280×800 shows 0.998. Whether the
