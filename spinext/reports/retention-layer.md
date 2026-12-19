@@ -248,5 +248,8 @@ PST. One 90 s pause in the first run; nothing else of ours ran.
   (it does not depend on the window's order and passes: 360 passed,
   0 failed, 0 ignored on `spinext-timing` and `spinext-retain`
   with the GPU).
+- **To bring the reorder back** (D-82: it stays out for now, for
+  a caller that does not wait per frame): `git cherry-pick c27f34a`
+  on `spinext`; tl6, which it needs to be cheap, is in.
 - Process names: 99 and 90 names in the runs' local files, 5
   exported files each, 0 occurrences; no samples file exported.

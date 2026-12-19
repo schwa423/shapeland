@@ -1203,3 +1203,23 @@ to all":
    held, learned raster folds at once). An existing test that would
    have to change for it is brought back to Josh first.
 3. A push of `spinext` (done: `bdde663..938d066`).
+
+## D-82 — The reorder stays out; the Paris zoom frame is profiled first
+2026-12-19. Josh took both picks put to him after the reorder's
+second trial (`spinext/reports/retention-layer.md`, "The reorder
+again, after tl6").
+
+1. The Paris zoom frame is profiled at the current build before any
+   design for the retention layer keeping flattened paths is
+   drafted: `prepare` is 13.3 ms of the frame's 51.6 ms build at
+   1280 × 800, so about 38 ms is something else. Findings only; no
+   code changes.
+2. The reorder (a frame's stale rasters released before the wait
+   for its render) stays out for now: nothing in the demo gains from
+   it, since the demo waits for each frame, and it costs about 2% of
+   CPU time on Paris 2048² deep-zoom. **It is one cherry-pick
+   away** for a caller that does not wait per frame: `git
+   cherry-pick c27f34a` on `spinext` (the same change as `c9f113f`;
+   reverted by `d1d957f`). tl6 (`65cb67e`), which it needs to be
+   cheap, stays in, as does the test
+   `gpu_gap2_releases_across_a_compaction`.
