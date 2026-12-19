@@ -97,6 +97,11 @@ path units to pixels. A fill has no translation; whole-pixel placement
 is the instance offset (R12), and a fractional translation must be
 folded into the path's coordinates by the caller.
 
+A fill may instead be prepared by R19b. Such a fill is a path, a fill
+rule, a level s, a 2×2 transform M as above, and a translation
+t = (t_x, t_y) of f64 in pixels, applied after M. Whole-pixel placement
+may still be the instance offset (R12).
+
 **R11 (raster).** A raster is the result of rasterizing one fill: its
 raster value (R30) together with its fill rule. A raster lives in its own
 pixel grid, the grid in which its prepared vertices are expressed.
@@ -224,12 +229,115 @@ s = 0.5, rounds to 1. −0.015625 px: s = −0.5, rounds to 0.
 **R21 (output).** The prepared fill is the list of directed segments of
 all subpaths. Its order carries no meaning (P1). It must hold at most
 2^20 segments, else the fill is in error.
+Under R19b the 2^20 limit applies to the stored segment count (F2),
+known when the path is flattened.
 
 **R22 (degenerate input).** An empty path, a subpath with a single
 vertex, and a subpath whose vertices round to one point produce no
 segments; the raster is then empty (all zero). A singular transform is
 allowed. Coincident, collinear or self-intersecting segments are
 allowed and need no special treatment.
+
+**R19b (second preparation).** Section 3's conditions apply to every
+f64 operation below. 2^j denotes the f64 of that value; every j used
+lies in −1022..1023. rnd(v) is R20's rounding of an f64 v to the
+nearest integer, ties toward +∞, computed exactly as R20 states (r =
+floor(v), f = v − r, r + 1 if f ≥ 0.5 else r). Integer operations
+are exact. Three constants are f64 given by their bits:
+K2 = 0x4011111111111111 (the f64 nearest 64/15),
+K3 = 0x402999999999999A (the f64 nearest 64/5),
+R = 0x3E26A09E667F3BCD (the f64 nearest √2, times 2^−29).
+
+*Flattening.* A path is flattened at a level s as follows, checks in
+this order, the first that fails giving the error:
+
+F1. The path must be valid (R9); then s must be finite and s > 0;
+then every coordinate of every command must be finite.
+
+F2. For each curve, in path order, with m computed by R19's formulas
+from its current point and untransformed control points,
+r = sqrt((m·s)·K), K = K2 for a quadratic and K3 for a cubic;
+r ≤ 2^20 must hold, and n = max(1, ceil(r)). A curve that fails
+r ≤ 2^20 is R21's error of too many segments. The stored vertices of
+a subpath are, in order, its `MoveTo` point, each `LineTo` point, and
+each curve's P_1 ... P_n, with P_i (0 < i < n) by R19's formulas on
+the untransformed control points and P_n the curve's end point. A
+subpath of k ≥ 2 stored vertices has k stored segments; of one
+vertex, none. After every curve's r has been checked, the path's
+stored segment count must be at most 2^20 (R21). Which count the
+error of too many segments carries is not specified; conformance
+compares only its kind.
+
+F3. Box: x_min, x_max, y_min, y_max over every point of every
+command (end points and control points). An empty path has no box
+and no stored vertices, and no origin, half-extent or exponent: F4
+and F5 do not apply to it. It prepares to no segments under any
+placement.
+
+F4. Origin: o_x = (x_min·0.5) + (x_max·0.5), o_y likewise.
+Half-extent: h = the largest of (x_max − o_x), (o_x − x_min),
+(y_max − o_y), (o_y − y_min).
+
+F5. Exponent: if h = 0, e = 0. Otherwise 2^−960 ≤ h < 2^960 must
+hold, and e = E − 29, E the integer with 2^(E−1) ≤ h < 2^E.
+
+F6. Stored points: for each stored vertex P, q_x = rnd((P_x − o_x)·
+2^(−e)), q_y likewise. Q_x = max |q_x| and Q_y = max |q_y| over the
+path (0 if none).
+
+*Informative.* Each q_x and q_y fits a signed 32-bit integer, a
+consequence of F5 and F6.
+
+*Placing.* A flattened path is placed under (M, t) as follows, checks
+in this order; the first that fails is the refusal (or error) given.
+An empty path is checked by G1 only and gives no segments.
+
+G1. Error: the four entries of M and t_x, t_y must be finite.
+
+G2. Refusal (level): ‖M‖_F = sqrt(((m00·m00) + (m01·m01)) +
+((m10·m10) + (m11·m11))) ≤ s must hold.
+
+G3. Refusal (range): for each corner (x, y) of the box,
+x' = ((m00·x) + (m01·y)) + t_x and y' = ((m10·x) + (m11·y)) + t_y
+must be finite with |32·x'| ≤ 2^20 − 2 and |32·y'| ≤ 2^20 − 2.
+
+G4. Refusal (origin): Σ_0 = (|m00·o_x| + |m01·o_y|) + |t_x| ≤ 2^36
+and Σ_1 = (|m10·o_x| + |m11·o_y|) + |t_y| ≤ 2^36 must hold.
+Σ = max(Σ_0, Σ_1).
+
+G5. Refusal (matrix): with k = 39, A_ij = rnd(m_ij·2^(e+5+k)), each
+|A_ij| < 2^62; x_o = ((m00·o_x) + (m01·o_y)) + t_x, y_o likewise;
+C_x = rnd(x_o·2^(5+k)), C_y = rnd(y_o·2^(5+k)). Every f64 given to
+rnd here must be finite.
+
+G6. Refusal (rows): for each row, |A_i0|·Q_x + |A_i1|·Q_y + |C_i| +
+2^(k−1) < 2^63, evaluated exactly.
+
+G7. Refusal (budget): ε = ((((‖M‖_F·h)·R) + 2^(25−k)) + 2^−(k+6)) +
+(2^−50·Σ) ≤ 2^−8 must hold, each product and sum an f64 operation
+evaluated as written.
+
+*Informative.* A non-finite ‖M‖_F fails G2. G6 is implied by G2 to
+G5; it stays as the guarantee that no sum below overflows. 2^−50·Σ,
+a scaling by a power of two, is exact unless the result is
+subnormal.
+
+Each vertex is X = ⌊(S_x + 2^(k−1)) / 2^k⌋ with
+S_x = (A00·q_x + A01·q_y) + C_x, likewise Y with row 1, in exact
+integer arithmetic; by G6 every product and partial sum is below
+2^63 in magnitude. The prepared fill is, for each subpath, the closed
+polygon of its vertices in stored order: one segment per stored
+segment, zero-length segments kept. Its segments must be in this
+order: subpaths in path order, and for a subpath with vertices
+v_0, ..., v_{k−1} the segments v_0 → v_1, ..., v_{k−2} → v_{k−1}, then
+v_{k−1} → v_0. Conformance compares them in this order (R47); the
+raster value does not depend on it (P1).
+
+*Informative.* G3 and G7 imply |X|, |Y| ≤ 2^20 − 1 for every vertex,
+so R20's range holds; the level is an input, and the same path, rule
+and placement at two levels may give different segments, both
+conforming. R17 to R20 and R22's dropping of segments are the first
+preparation's alone.
 
 ## 4. Rasterization
 
@@ -475,6 +583,10 @@ For fills with curves, R36 applies to the flattened polygon (the points
 P_i of R19 taken as exact); Wang's formula keeps that polygon within
 1/16 px of the curve, up to f64 evaluation error.
 
+For a fill prepared by R19b, the original polygon is the polygon of the
+exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
+it unchanged.
+
 *Observed (informative).* On 4000 random simple polygons (64,625
 pixels where an edge was near), the largest error was 9.03 levels
 (bound there 38.1), the largest ratio of error to bound was 0.965, and
@@ -651,8 +763,13 @@ segments within a fill; or the implementation (`cpu`, `simd`,
 
 **R47 (conformance properties).** Implementations will be tested for:
 
-1. Preparation: the worked examples of section 9 and R19 to R20 bit for
-   bit; errors for every limit of R7 and every malformed input.
+1. Preparation: R19 to R20 bit for bit on the worked examples of
+   section 9 and the fixtures; R19b bit for bit (the stored points and
+   figures of each flattened path, each placed fill's integers or its
+   refusal, every vertex, and the prepared fill's segments in order)
+   on example 9.10 and on generated paths, levels and placements,
+   including each of G2 to G7 at its boundary; errors for every limit
+   of R7 and every malformed input, for both.
 2. Raster value equality with the `cpu` reference, compared in
    canonical form (R30), for every raster.
 3. P1: shuffled segment order gives an equal raster value.
@@ -901,3 +1018,16 @@ halves, the true overlap is nothing: red leaks. If the instance covers
 the whole pixel (coverage 255), the buffer is (255, 0, 0, 255), scaled
 to (128, 0, 0, 128), and F = (255, 127, 127, 255): exactly the clip's
 half.
+
+### 9.10 A square placed at a fractional offset
+
+Path `MoveTo(0, 0) LineTo(2, 0) LineTo(2, 1) LineTo(0, 1) Close`,
+NonZero, level 2 (R19b). Box [0, 2] × [0, 1]; o = (1, 0.5), h = 1,
+e = −28; stored points (−2^28, −2^27), (2^28, −2^27), (2^28, 2^27),
+(−2^28, 2^27); Q = (2^28, 2^27); 4 stored segments. Under M = identity
+(‖M‖_F = √2 ≤ 2): A = diag(2^16, 2^16), C_y = 2^43. With t = (0.25,
+0): C_x = 5·2^42; segments (8, 0) → (72, 0) → (72, 32) → (8, 32) →
+(8, 0). With t = (1/64, 0): C_x = 2^44 + 2^38, the first vertex has
+S_x = 2^38, a tie, X = 1; segments (1, 0) → (65, 0) → (65, 32) →
+(1, 32) → (1, 0), as R19 gives for the path moved by 1/64 (R20's
+example).
