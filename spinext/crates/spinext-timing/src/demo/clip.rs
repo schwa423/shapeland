@@ -479,8 +479,9 @@ fn round_div(n: i128, d: i128) -> i128 {
 /// crosses the extended edge lines of G, in order along it, then π(v).
 /// π(u) is not included.
 fn project_along(u: V, v: V, g: &G, out: &mut Vec<V>) -> Result<(), String> {
-    // (t as num/den, corner) per crossing.
-    let mut cross: Vec<((i128, i128), V)> = Vec::with_capacity(4);
+    // (t as num/den, corner) per crossing: at most one per edge line of G.
+    let mut cross = [((0i128, 1i128), [0i64; 2]); 4];
+    let mut crossings = 0;
     for axis in 0..2 {
         let other = 1 - axis;
         let (p, d) = (i128::from(u[axis]), i128::from(v[axis] - u[axis]));
@@ -508,11 +509,13 @@ fn project_along(u: V, v: V, g: &G, out: &mut Vec<V>) -> Result<(), String> {
             let mut corner = [0i64; 2];
             corner[axis] = edge;
             corner[other] = c as i64;
-            cross.push((t, corner));
+            cross[crossings] = (t, corner);
+            crossings += 1;
         }
     }
+    let cross = &mut cross[..crossings];
     cross.sort_by(|a, b| cmp(a.0, b.0).cmp(&0));
-    out.extend(cross.into_iter().map(|(_, c)| c));
+    out.extend(cross.iter().map(|&(_, c)| c));
     out.push(project(v, g));
     Ok(())
 }
@@ -584,6 +587,8 @@ fn clip_subpath(vs: &[V], g: &G, out: &mut Vec<(V, V)>) -> Result<usize, String>
             // Each kept segment, then the run after it up to the next.
             let mut i = first;
             let mut done = 0;
+            // The run after a kept segment, one buffer for all of them.
+            let mut run: Vec<V> = Vec::new();
             while done < n {
                 let (a, b) = segs[i];
                 let (na, nb, cut) = shorten(a, b);
@@ -593,7 +598,8 @@ fn clip_subpath(vs: &[V], g: &G, out: &mut Vec<(V, V)>) -> Result<usize, String>
                 done += 1;
                 // The run: original vertices from b to the next kept
                 // segment's start, between the shortened ends.
-                let mut run: Vec<V> = vec![nb, b];
+                run.clear();
+                run.extend([nb, b]);
                 let mut j = (i + 1) % n;
                 while !kept[j] {
                     run.push(segs[j].1);
@@ -1201,5 +1207,193 @@ mod tests {
             .cubic_to(pt(1e13, 1e13), pt(-1e13, 1e13), pt(1.0, 0.0))
             .close();
         assert!(clip_fill(&huge, FillRule::NonZero, id, [0.0, 0.0], &region([32, 24])).is_err());
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    //! The clipper's subpath step against a reference form of it:
+    //! `project_along` collecting its crossings in a `Vec` made per edge,
+    //! and `clip_subpath` a new run `Vec` per kept segment.
+    //!
+    //! Mutations, each run and restored (D-19): `project_along`'s
+    //! crossings sorted in reverse (`cmp(b.0, a.0)`): caught by
+    //! `subpaths_equal_the_reference`; its last crossing dropped (`out`
+    //! extended with all but the last): caught by the same; the run
+    //! buffer not cleared between kept segments: caught by the same.
+
+    use super::*;
+
+    fn project_along_reference(u: V, v: V, g: &G, out: &mut Vec<V>) -> Result<(), String> {
+        let mut cross: Vec<((i128, i128), V)> = Vec::with_capacity(4);
+        for axis in 0..2 {
+            let other = 1 - axis;
+            let (p, d) = (i128::from(u[axis]), i128::from(v[axis] - u[axis]));
+            for edge in [g[axis], g[axis + 2]] {
+                let e = i128::from(edge);
+                if !((p < e && e < p + d) || (p + d < e && e < p)) {
+                    continue;
+                }
+                let t = if d > 0 { (e - p, d) } else { (p - e, -d) };
+                let (q, dq) = (i128::from(u[other]), i128::from(v[other] - u[other]));
+                let num = q * t.1 + t.0 * dq;
+                let den = t.1;
+                let low = i128::from(g[other]);
+                let high = i128::from(g[other + 2]);
+                let c = if num <= low * den {
+                    low
+                } else if num >= high * den {
+                    high
+                } else {
+                    return Err("the clipper projected a segment that meets G's interior".into());
+                };
+                let mut corner = [0i64; 2];
+                corner[axis] = edge;
+                corner[other] = c as i64;
+                cross.push((t, corner));
+            }
+        }
+        cross.sort_by(|a, b| cmp(a.0, b.0).cmp(&0));
+        out.extend(cross.into_iter().map(|(_, c)| c));
+        out.push(project(v, g));
+        Ok(())
+    }
+
+    fn clip_subpath_reference(vs: &[V], g: &G, out: &mut Vec<(V, V)>) -> Result<usize, String> {
+        let segs = closed(vs);
+        if segs.is_empty() {
+            return Ok(0);
+        }
+        let n = segs.len();
+        let kept: Vec<bool> = segs.iter().map(|&(a, b)| meets_interior(a, b, g)).collect();
+        let mut poly: Vec<V> = Vec::with_capacity(n + 8);
+        let mut shortened = 0;
+        match kept.iter().position(|&k| k) {
+            None => {
+                poly.push(project(segs[0].0, g));
+                for &(a, b) in &segs {
+                    project_along_reference(a, b, g, &mut poly)?;
+                }
+            }
+            Some(first) => {
+                let mut i = first;
+                let mut done = 0;
+                while done < n {
+                    let (a, b) = segs[i];
+                    let (na, nb, cut) = shorten(a, b);
+                    shortened += usize::from(cut);
+                    poly.push(na);
+                    poly.push(nb);
+                    done += 1;
+                    let mut run: Vec<V> = vec![nb, b];
+                    let mut j = (i + 1) % n;
+                    while !kept[j] {
+                        run.push(segs[j].1);
+                        j = (j + 1) % n;
+                        done += 1;
+                    }
+                    let (next_a, next_b) = segs[j];
+                    let next_start = shorten(next_a, next_b).0;
+                    run.push(next_start);
+                    run.dedup();
+                    if run.len() > 1 {
+                        poly.push(project(run[0], g));
+                        for w in run.windows(2) {
+                            project_along_reference(w[0], w[1], g, &mut poly)?;
+                        }
+                        poly.push(*run.last().expect("a run of two or more"));
+                    }
+                    i = j;
+                    if done >= n {
+                        break;
+                    }
+                }
+            }
+        }
+        poly.dedup();
+        while poly.len() > 1 && poly.first() == poly.last() {
+            poly.pop();
+        }
+        out.extend(closed(&poly));
+        Ok(shortened)
+    }
+
+    /// A small seeded generator (SplitMix64).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        /// An integer in [lo, hi].
+        fn int(&mut self, lo: i64, hi: i64) -> i64 {
+            lo + (self.next() % (hi - lo + 1) as u64) as i64
+        }
+    }
+
+    /// A vertex around `g`: on a coarse grid through G's edges (so that
+    /// vertices lie on G's edge lines and crossings meet at its corners),
+    /// near G, or far beyond R7's range.
+    fn vertex(rng: &mut Rng, g: &G) -> V {
+        let (w, h) = (g[2] - g[0], g[3] - g[1]);
+        match rng.next() % 3 {
+            0 => [g[0] + w * rng.int(-3, 4) / 2, g[1] + h * rng.int(-3, 4) / 2],
+            1 => [
+                rng.int(g[0] - 3 * w, g[2] + 3 * w),
+                rng.int(g[1] - 3 * h, g[3] + 3 * h),
+            ],
+            _ => {
+                let far = 4 * RANGE;
+                [rng.int(-far, far), rng.int(-far, far)]
+            }
+        }
+    }
+
+    /// Seeded polygons of 1 to 12 vertices around seeded G: the subpath
+    /// step's segments, shortened count and errors equal the reference's,
+    /// and so do `project_along`'s points for every segment.
+    #[test]
+    fn subpaths_equal_the_reference() {
+        let mut rng = Rng(83);
+        let (mut kept, mut projected, mut errors) = (0, 0, 0);
+        for _ in 0..20_000 {
+            let x0 = rng.int(-4096, 4096);
+            let y0 = rng.int(-4096, 4096);
+            let g: G = [x0, y0, x0 + rng.int(1, 8192), y0 + rng.int(1, 8192)];
+            let n = rng.int(1, 12) as usize;
+            let vs: Vec<V> = (0..n).map(|_| vertex(&mut rng, &g)).collect();
+            let (mut got, mut want) = (Vec::new(), Vec::new());
+            let a = clip_subpath(&vs, &g, &mut got);
+            let b = clip_subpath_reference(&vs, &g, &mut want);
+            assert_eq!(a, b, "{vs:?} against {g:?}");
+            assert_eq!(got, want, "{vs:?} against {g:?}");
+            for &(u, v) in &closed(&vs) {
+                let (mut p, mut q) = (vec![[7, 7]], vec![[7, 7]]);
+                let a = project_along(u, v, &g, &mut p);
+                let b = project_along_reference(u, v, &g, &mut q);
+                assert_eq!(a, b, "{u:?} to {v:?} against {g:?}");
+                assert_eq!(p, q, "{u:?} to {v:?} against {g:?}");
+                if a.is_ok() && p.len() > 2 {
+                    projected += 1;
+                }
+                if a.is_err() {
+                    errors += 1;
+                }
+                if meets_interior(u, v, &g) {
+                    kept += 1;
+                }
+            }
+        }
+        // The cases reach each branch: segments kept, projections with
+        // crossings, and projections refused.
+        assert!(
+            kept > 1000 && projected > 1000 && errors > 100,
+            "{kept} {projected} {errors}"
+        );
     }
 }

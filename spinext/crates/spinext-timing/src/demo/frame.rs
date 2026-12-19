@@ -29,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::Arc;
 
 use spinext_core::{
     Color, Fill, Frame, Group, GroupClip, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
@@ -214,6 +215,79 @@ impl SceneMark {
     }
 }
 
+/// Each instance of a scene's frame with its anchor and fill, found in
+/// the scene's two maps (`None` where a map lacks the fill), and the
+/// maps' entries they were found in. The full pass checks it against the
+/// scene in one walk of each map and of the instances, and finds them
+/// again when anything differs: the fills are compared by address, and
+/// since it holds every fill's `Arc`, a fill changed in place has a new
+/// one.
+#[derive(Debug, Default)]
+struct Resolved {
+    fills: Vec<(FillId, Arc<Fill>)>,
+    anchors: Vec<(FillId, [u64; 2])>,
+    instances: Vec<ResolvedInstance>,
+}
+
+/// An instance's fill, with its anchor and fill where the scene has them.
+type ResolvedInstance = (FillId, Option<[f64; 2]>, Option<Arc<Fill>>);
+
+impl Resolved {
+    /// Each instance of `scene`'s frame resolved, by one search of each map.
+    fn of(scene: &DemoScene) -> Resolved {
+        Resolved {
+            fills: scene
+                .desc
+                .fills
+                .iter()
+                .map(|(&id, f)| (id, Arc::clone(f)))
+                .collect(),
+            anchors: scene
+                .anchors
+                .iter()
+                .map(|(&id, a)| (id, a.map(f64::to_bits)))
+                .collect(),
+            instances: scene
+                .desc
+                .frame
+                .instances
+                .iter()
+                .map(|i| {
+                    (
+                        i.fill,
+                        scene.anchors.get(&i.fill).copied(),
+                        scene.desc.fills.get(&i.fill).cloned(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether it was resolved from maps and instances equal to `scene`'s.
+    fn holds(&self, scene: &DemoScene) -> bool {
+        let fills = &scene.desc.fills;
+        let instances = &scene.desc.frame.instances;
+        self.fills.len() == fills.len()
+            && self.anchors.len() == scene.anchors.len()
+            && self.instances.len() == instances.len()
+            && self
+                .fills
+                .iter()
+                .zip(fills)
+                .all(|((a, f), (b, g))| a == b && Arc::ptr_eq(f, g))
+            && self
+                .anchors
+                .iter()
+                .zip(&scene.anchors)
+                .all(|((a, x), (b, y))| a == b && *x == y.map(f64::to_bits))
+            && self
+                .instances
+                .iter()
+                .zip(instances)
+                .all(|((id, _, _), i)| *id == i.fill)
+    }
+}
+
 /// The last frame built on a cache, for the next one when it is a move
 /// (design/013: a whole-pixel pan within G keeps every key, culling and
 /// clipping decision and raster, and moves every offset by the pan).
@@ -241,6 +315,8 @@ pub struct RasterCache {
     guard: Option<Guard>,
     boxes: Boxes,
     last: Option<Last>,
+    /// The instances' anchors and fills, for the full pass.
+    resolved: Resolved,
     /// The move frame's shift is off: every frame takes the full pass
     /// (the tests' reference).
     full_only: bool,
@@ -255,6 +331,7 @@ impl Default for RasterCache {
             guard: None,
             boxes: Boxes::default(),
             last: None,
+            resolved: Resolved::default(),
             full_only: false,
             shifted: false,
         }
@@ -563,120 +640,142 @@ fn full<R: Renderer + ?Sized>(
     let mut boxes: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
     let same_l = cache.boxes.l == l;
     let mut culled = 0;
-    // Places `fill` at its anchor plus (dx, dy): culled (guarded, `cull`
-    // set, its box missing G), clipped (guarded, oversized) or whole.
-    let mut placed =
-        |fill: FillId, dx: i32, dy: i32, cull: bool, what: Who| -> Result<Placed, String> {
-            let a = scene
-                .anchors
-                .get(&fill)
-                .ok_or_else(|| format!("{what}: no anchor for {fill}"))?;
-            let f = scene
-                .desc
-                .fills
-                .get(&fill)
-                .ok_or_else(|| format!("{what}: no {fill}"))?;
-            if f.transform != Transform::IDENTITY {
-                return Err(format!(
-                    "{what}: {fill} has a transform; the demo's fills have none"
-                ));
-            }
-            let p = place(view, [a[0] + f64::from(dx), a[1] + f64::from(dy)])
-                .ok_or_else(|| format!("{what}: no placement for {fill}"))?;
-            // Guarded: the fill's box under L (cached per L), culling and the
-            // oversized test.
-            let mut clip_at: Option<[i64; 4]> = None;
-            let mut origin = [0i64; 2];
-            if let Some((g, o)) = region {
-                let b = match same_l.then(|| cache.boxes.of.get(&fill)).flatten() {
-                    Some(b) => *b,
-                    None => *boxes
-                        .entry(fill)
-                        .or_insert_with(|| clip::transformed_box(&f.path, m)),
-                };
-                let Some(b) = b else {
-                    // No points: nothing to draw.
-                    return Ok(None);
-                };
-                if b.iter().any(|v| v.is_nan()) {
-                    return Err(format!("{what}: {fill} has a point that is not finite"));
-                }
-                let c = [
-                    p.offset[0] as f64 + p.phase[0],
-                    p.offset[1] as f64 + p.phase[1],
-                ];
-                let misses = c[0] + b[2] < g[0] as f64
-                    || c[0] + b[0] > g[2] as f64
-                    || c[1] + b[3] < g[1] as f64
-                    || c[1] + b[1] > g[3] as f64;
-                if cull && misses {
-                    return Ok(None);
-                }
-                if b.iter().any(|v| v.abs() > OVERSIZED_PX) {
-                    clip_at = Some(g);
-                    origin = o;
-                }
-            }
-            let key = Key {
-                fill,
-                l,
-                phase: p.phase.map(f64::to_bits),
-                clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
+    // Each instance's anchor and fill: the cache's when they still match
+    // the scene, else found again.
+    let mut resolved = std::mem::take(&mut cache.resolved);
+    if !resolved.holds(scene) {
+        resolved = Resolved::of(scene);
+    }
+    // Places `fill`, whose anchor is `a` and whose fill is `f` (`None` where
+    // the scene lacks it), at its anchor plus (dx, dy): culled (guarded,
+    // `cull` set, its box missing G), clipped (guarded, oversized) or
+    // whole.
+    let mut placed = |fill: FillId,
+                      a: Option<&[f64; 2]>,
+                      f: Option<&Fill>,
+                      dx: i32,
+                      dy: i32,
+                      cull: bool,
+                      what: Who|
+     -> Result<Placed, String> {
+        let a = a.ok_or_else(|| format!("{what}: no anchor for {fill}"))?;
+        let f = f.ok_or_else(|| format!("{what}: no {fill}"))?;
+        if f.transform != Transform::IDENTITY {
+            return Err(format!(
+                "{what}: {fill} has a transform; the demo's fills have none"
+            ));
+        }
+        let p = place(view, [a[0] + f64::from(dx), a[1] + f64::from(dy)])
+            .ok_or_else(|| format!("{what}: no placement for {fill}"))?;
+        // Guarded: the fill's box under L (cached per L), culling and the
+        // oversized test.
+        let mut clip_at: Option<[i64; 4]> = None;
+        let mut origin = [0i64; 2];
+        if let Some((g, o)) = region {
+            let b = match same_l.then(|| cache.boxes.of.get(&fill)).flatten() {
+                Some(b) => *b,
+                None => *boxes
+                    .entry(fill)
+                    .or_insert_with(|| clip::transformed_box(&f.path, m)),
             };
-            // A miss prepares through the layer's `Preparer`; a clipped
-            // fill by the clipper, which prepares on its own.
-            let want = cache
-                .rasters
-                .request(key, |preparer| -> Result<_, String> {
-                    let s = view.inverse_linear(p.phase);
-                    match clip_at {
-                        Some(g) => {
-                            let c = clip::clip_fill(
-                                &f.path,
-                                f.rule,
-                                m,
-                                s,
-                                &Region {
-                                    guard: g,
-                                    origin,
-                                    offset: p.offset,
-                                },
-                            )
-                            .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
-                            let held = Held {
-                                clipped: true,
-                                shortened: c.shortened,
-                            };
-                            Ok((c.fill, held))
-                        }
-                        None => {
-                            let path = map_points(&f.path, |q| {
-                                spinext_core::Point::new(q.x + s[0], q.y + s[1])
-                            });
-                            let fill = Fill {
-                                path,
-                                rule: f.rule,
-                                transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
-                            };
-                            let prepared = preparer
-                                .prepare(&fill)
-                                .map_err(|e| format!("{what}: {e:?}"))?;
-                            let held = Held {
-                                clipped: false,
-                                shortened: 0,
-                            };
-                            Ok((prepared, held))
-                        }
-                    }
-                })?;
-            let offset = if clip_at.is_some() { origin } else { p.offset };
-            Ok(Some((want, offset_i32(offset, what)?)))
+            let Some(b) = b else {
+                // No points: nothing to draw.
+                return Ok(None);
+            };
+            if b.iter().any(|v| v.is_nan()) {
+                return Err(format!("{what}: {fill} has a point that is not finite"));
+            }
+            let c = [
+                p.offset[0] as f64 + p.phase[0],
+                p.offset[1] as f64 + p.phase[1],
+            ];
+            let misses = c[0] + b[2] < g[0] as f64
+                || c[0] + b[0] > g[2] as f64
+                || c[1] + b[3] < g[1] as f64
+                || c[1] + b[1] > g[3] as f64;
+            if cull && misses {
+                return Ok(None);
+            }
+            if b.iter().any(|v| v.abs() > OVERSIZED_PX) {
+                clip_at = Some(g);
+                origin = o;
+            }
+        }
+        let key = Key {
+            fill,
+            l,
+            phase: p.phase.map(f64::to_bits),
+            clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
         };
+        // A miss prepares through the layer's `Preparer`; a clipped
+        // fill by the clipper, which prepares on its own.
+        let want = cache
+            .rasters
+            .request(key, |preparer| -> Result<_, String> {
+                let s = view.inverse_linear(p.phase);
+                match clip_at {
+                    Some(g) => {
+                        let c = clip::clip_fill(
+                            &f.path,
+                            f.rule,
+                            m,
+                            s,
+                            &Region {
+                                guard: g,
+                                origin,
+                                offset: p.offset,
+                            },
+                        )
+                        .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
+                        let held = Held {
+                            clipped: true,
+                            shortened: c.shortened,
+                        };
+                        Ok((c.fill, held))
+                    }
+                    None => {
+                        let path = map_points(&f.path, |q| {
+                            spinext_core::Point::new(q.x + s[0], q.y + s[1])
+                        });
+                        let fill = Fill {
+                            path,
+                            rule: f.rule,
+                            transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
+                        };
+                        let prepared = preparer
+                            .prepare(&fill)
+                            .map_err(|e| format!("{what}: {e:?}"))?;
+                        let held = Held {
+                            clipped: false,
+                            shortened: 0,
+                        };
+                        Ok((prepared, held))
+                    }
+                }
+            })?;
+        let offset = if clip_at.is_some() { origin } else { p.offset };
+        Ok(Some((want, offset_i32(offset, what)?)))
+    };
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     let mut sources = Vec::new();
-    for (n, inst) in scene.desc.frame.instances.iter().enumerate() {
-        let Some((k, (dx, dy))) = placed(inst.fill, inst.dx, inst.dy, true, Who::Instance(n))?
+    for (n, (inst, (_, a, f))) in scene
+        .desc
+        .frame
+        .instances
+        .iter()
+        .zip(&resolved.instances)
+        .enumerate()
+    {
+        let Some((k, (dx, dy))) = placed(
+            inst.fill,
+            a.as_ref(),
+            f.as_deref(),
+            inst.dx,
+            inst.dy,
+            true,
+            Who::Instance(n),
+        )?
         else {
             culled += 1;
             continue;
@@ -701,7 +800,9 @@ fn full<R: Renderer + ?Sized>(
             Some(c) => {
                 let fill = FillId(c.raster.0);
                 let what = Who::Group(n + 1);
-                match placed(fill, c.dx, c.dy, false, what)? {
+                let a = scene.anchors.get(&fill);
+                let f = scene.desc.fills.get(&fill).map(|f| &**f);
+                match placed(fill, a, f, c.dx, c.dy, false, what)? {
                     Some(p) => Some(p),
                     None => return Err(format!("{what}: its clip {fill} has no points")),
                 }
@@ -722,6 +823,7 @@ fn full<R: Renderer + ?Sized>(
         }
     }
     let stale = cache.rasters.take_retired();
+    cache.resolved = resolved;
     if guarded {
         cache.guard = guard;
         if same_l {
@@ -1810,5 +1912,196 @@ mod tests {
         assert!(back.pan_whole([2, 0]));
         build_frame(&scene, &back, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
         assert!(!cache.shifted);
+    }
+}
+
+#[cfg(test)]
+mod resolved_tests {
+    //! The instances' anchors and fills found once ([`Resolved`]) against
+    //! a search of each of the scene's two maps per instance.
+    //!
+    //! Mutations, each run and restored (D-19): `Resolved::of` taking
+    //! every instance's anchor as missing: caught by all three;
+    //! `holds` not comparing the fills' addresses: caught by
+    //! `resolved_equals_the_searches` and
+    //! `a_changed_scene_is_resolved_again`; `holds` not comparing the
+    //! anchors: caught by the same two.
+
+    use super::tests::{SIZE, snippet};
+    use super::*;
+
+    /// A small seeded generator (SplitMix64).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        /// One time in `n`.
+        fn one_in(&mut self, n: u64) -> bool {
+            self.next().is_multiple_of(n)
+        }
+    }
+
+    /// Every instance's resolved anchor and fill equal the two searches.
+    fn assert_resolves(r: &Resolved, scene: &DemoScene) {
+        assert_eq!(r.instances.len(), scene.desc.frame.instances.len());
+        for (n, ((id, a, f), inst)) in r
+            .instances
+            .iter()
+            .zip(&scene.desc.frame.instances)
+            .enumerate()
+        {
+            assert_eq!(*id, inst.fill, "instance {n}");
+            let want_a = scene.anchors.get(&inst.fill).map(|a| a.map(f64::to_bits));
+            assert_eq!(a.map(|a| a.map(f64::to_bits)), want_a, "instance {n}");
+            match (f, scene.desc.fills.get(&inst.fill)) {
+                (Some(f), Some(g)) => assert!(Arc::ptr_eq(f, g), "instance {n}"),
+                (None, None) => {}
+                (f, g) => panic!("instance {n}: {f:?} against {g:?}"),
+            }
+        }
+    }
+
+    /// Seeded changes to a multi-app scene (anchors and fills removed,
+    /// instances naming a fill the scene lacks, fills replaced, anchors
+    /// moved): the resolved vector equals the searches for every
+    /// instance, and a resolved vector of the scene before a change no
+    /// longer holds after it.
+    #[test]
+    fn resolved_equals_the_searches() {
+        let base =
+            multiapp_scene("glyph", MultiAppKind::Glyph, SurfaceSize::new(320, 200)).unwrap();
+        assert!(base.desc.frame.instances.len() > 50);
+        let mut rng = Rng(83);
+        let (mut no_anchor, mut no_fill) = (0, 0);
+        for _ in 0..20 {
+            let mut scene = base.clone();
+            let ids: Vec<FillId> = scene.desc.fills.keys().copied().collect();
+            for id in &ids {
+                if rng.one_in(10) {
+                    scene.anchors.remove(id);
+                }
+                if rng.one_in(10) {
+                    scene.desc.fills.remove(id);
+                }
+            }
+            for inst in &mut scene.desc.frame.instances {
+                if rng.one_in(30) {
+                    inst.fill = FillId(u32::MAX);
+                }
+            }
+            let r = Resolved::of(&scene);
+            assert_resolves(&r, &scene);
+            assert!(r.holds(&scene));
+            no_anchor += r.instances.iter().filter(|i| i.1.is_none()).count();
+            no_fill += r.instances.iter().filter(|i| i.2.is_none()).count();
+            // One change of each kind, each on its own.
+            let id = *scene.anchors.keys().next().unwrap();
+            let mut moved = scene.clone();
+            moved.anchors.insert(id, [0.5, -0.5]);
+            assert!(!r.holds(&moved));
+            assert_resolves(&Resolved::of(&moved), &moved);
+            let id = *scene.desc.fills.keys().next().unwrap();
+            let mut replaced = scene.clone();
+            let copy = Arc::new((*replaced.desc.fills[&id]).clone());
+            replaced.desc.fills.insert(id, copy);
+            assert!(!r.holds(&replaced));
+            assert_resolves(&Resolved::of(&replaced), &replaced);
+            let mut renamed = scene.clone();
+            renamed.desc.frame.instances[0].fill = FillId(u32::MAX - 1);
+            assert!(!r.holds(&renamed));
+            assert_resolves(&Resolved::of(&renamed), &renamed);
+        }
+        assert!(no_anchor > 0 && no_fill > 0, "{no_anchor} {no_fill}");
+    }
+
+    /// The first instance naming `fill`.
+    fn first_of(scene: &DemoScene, fill: FillId) -> usize {
+        scene
+            .desc
+            .frame
+            .instances
+            .iter()
+            .position(|i| i.fill == fill)
+            .unwrap()
+    }
+
+    /// A missing anchor or fill is the full pass's error, as the searches
+    /// gave it, on a fresh cache and on one whose last frame resolved the
+    /// scene before the change; restored, the frame builds again.
+    #[test]
+    fn missing_entries_are_errors_at_the_frame() {
+        let scene = snippet();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut r = CpuRenderer::new();
+        let fill = scene.desc.frame.instances.last().unwrap().fill;
+        let n = first_of(&scene, fill);
+        for guarded in [false, true] {
+            let mut cache = RasterCache::new();
+            cache.full_only = true;
+            let mut make = |s: &DemoScene, c: &mut RasterCache| {
+                build(s, &home, SIZE, Color::WHITE, &mut r, c, guarded)
+            };
+            make(&scene, &mut cache).unwrap();
+            let mut s = scene.clone();
+            s.anchors.remove(&fill);
+            let want = format!("instance {n}: no anchor for {fill}");
+            assert_eq!(make(&s, &mut cache).unwrap_err(), want);
+            assert_eq!(make(&s, &mut RasterCache::new()).unwrap_err(), want);
+            // Both missing: the anchor is named, as before.
+            s.desc.fills.remove(&fill);
+            assert_eq!(make(&s, &mut cache).unwrap_err(), want);
+            let mut s = scene.clone();
+            s.desc.fills.remove(&fill);
+            let want = format!("instance {n}: no {fill}");
+            assert_eq!(make(&s, &mut cache).unwrap_err(), want);
+            assert_eq!(make(&s, &mut RasterCache::new()).unwrap_err(), want);
+            make(&scene, &mut cache).unwrap();
+        }
+    }
+
+    /// On one cache, a scene changed in place between full passes (an
+    /// anchor moved, a fill replaced by one with a transform) builds as
+    /// on a fresh cache.
+    #[test]
+    fn a_changed_scene_is_resolved_again() {
+        let mut scene = snippet();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut r = CpuRenderer::new();
+        let mut cache = RasterCache::new();
+        cache.full_only = true;
+        build_frame(&scene, &home, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
+        let fill = scene.desc.frame.instances[0].fill;
+        let a = scene.anchors[&fill];
+        scene.anchors.insert(fill, [a[0] + 3.0, a[1] - 2.0]);
+        let got = build_frame(&scene, &home, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
+        let mut fresh = RasterCache::new();
+        let mut r2 = CpuRenderer::new();
+        let want = build_frame(&scene, &home, SIZE, Color::WHITE, &mut r2, &mut fresh).unwrap();
+        let offsets = |b: &Built| -> Vec<(i32, i32)> {
+            b.frame.instances.iter().map(|i| (i.dx, i.dy)).collect()
+        };
+        assert_eq!(offsets(&got), offsets(&want));
+        let f = scene.desc.fills[&fill].clone();
+        scene.desc.fills.insert(
+            fill,
+            Arc::new(Fill {
+                path: f.path.clone(),
+                rule: f.rule,
+                transform: Transform::new(2.0, 0.0, 0.0, 2.0),
+            }),
+        );
+        let e = build_frame(&scene, &home, SIZE, Color::WHITE, &mut r, &mut cache).unwrap_err();
+        let n = first_of(&scene, fill);
+        assert_eq!(
+            e,
+            format!("instance {n}: {fill} has a transform; the demo's fills have none")
+        );
     }
 }
