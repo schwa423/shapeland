@@ -1180,3 +1180,26 @@ PROGRESS log of this date. The ignored test
 `gpu_gap2_releases_across_a_compaction`, which drives the layer and
 `metal` directly, is un-ignored at rl5 either way.
 
+
+## D-81 — Place timed on the demo's scenes; a release polls only when it can fold; a push
+
+2026-12-19. After design/016's steps were done and measured
+([second-preparation.md](../spinext/reports/second-preparation.md):
+`place` takes 0.24 to 0.33 of `prepare`'s time; a transform-change
+frame of the text scenes is 2 to 3% shorter on `simd` and up to 6%
+longer on `cpu`), three things were put to Josh, who answered "Yes
+to all":
+
+1. Timing units for `flatten` and `place` against `prepare` on the
+   demo's scenes (Tiger, Paris), which design/016 does not name, and
+   their timing run. The result decides whether a design for the
+   retention layer keeping flattened paths is drafted.
+2. The fix for the cost that sank rl5's reorder
+   ([retention-layer.md](../spinext/reports/retention-layer.md)):
+   `release` polls the timeline on every call, about 0.55 µs a
+   release while a command buffer is in flight. A release with no
+   pending release and a learned raster has nothing to learn from
+   the poll and skips it (design/014, "Release, fold and reuse": a
+   held, learned raster folds at once). An existing test that would
+   have to change for it is brought back to Josh first.
+3. A push of `spinext` (done: `bdde663..938d066`).
