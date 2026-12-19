@@ -711,3 +711,20 @@ section.
   an id. design/014's amendment (D-72) left the trait alone, so
   this waits for its own design. Status: **Open**.
 
+- **OQ-41 — Which tile size Spinext's `metal` should use by default.**
+  The SPEC allows 4, 8 and 16 with equal pixels (R42 to R46), and a
+  stored raster serves all three, so the size is a free choice per
+  render. Every timing run uses 16, by default and not by
+  measurement. What is known: the only `metal` comparison is
+  `spinext/reports/s4-timing.md`'s multi-app rows on a build before
+  the sort-pass and timeline work (Glyph, whole surface: 3.2 times
+  the keys at 8, command buffer 1,181 µs against 1,346 µs at 16;
+  quarter surface 555 µs against 518 µs); `simd` is within 6% across
+  sizes and `cpu` shows none (`s3-timing.md`, `s1.md`); Paris at
+  2048 × 2048 has 0.67, 2.26 and 8.35 million candidate keys at 16,
+  8 and 4 against 2^21 a pass (design/013), so only 16 draws it in
+  one pass. Not measured: Tiger and Paris at 8 and 4 on the current
+  build; small-damage frames at any size. To settle it: a tile-size
+  option on the timing harness's frame blocks and a comparison of 8
+  and 4 against 16. Josh, 2026-12-18: not now; try it later if
+  nothing easier to gain is left. Status: **Open**.
