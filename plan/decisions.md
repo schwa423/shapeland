@@ -1136,3 +1136,14 @@ instead." R21's "order carries no meaning" stands beside R19b's
 order for conformance, reconciled inside R19b (the raster value
 does not depend on the order).
 
+## D-78 — `chunks_at` flushes explicitly
+
+2026-12-18. The helper `chunks_at` in
+`spinext-metal/tests/gpu_rasterize_all.rs` measured a fill's chunk
+count by `rasterize`, `release`, then `rasterize_chunks()`, relying
+on the release to flush the queued fill. With a queued fill's
+release a drop (D-71), five cases using it read 0 chunks; design/014's
+list of expectations changing at tl4 did not name it. Josh agreed
+to one added line, `probe.flush()` between the rasterize and the
+release; its call sites and assertions are unchanged.
+
