@@ -281,12 +281,18 @@ Half-extent: h = the largest of (x_max − o_x), (o_x − x_min),
 F5. Exponent: if h = 0, e = 0. Otherwise 2^−960 ≤ h < 2^960 must
 hold, and e = E − 29, E the integer with 2^(E−1) ≤ h < 2^E.
 
-F6. Stored points: for each stored vertex P, q_x = rnd((P_x − o_x)·
-2^(−e)), q_y likewise. Q_x = max |q_x| and Q_y = max |q_y| over the
-path (0 if none).
+F6. Stored points: both coordinates of every stored vertex P must be
+finite (the error is F5's). With g_x(v) = rnd((v − o_x)·2^(−e)) and
+g_y(v) = rnd((v − o_y)·2^(−e)), q_x = min(max(g_x(P_x), g_x(x_min)),
+g_x(x_max)) and q_y = min(max(g_y(P_y), g_y(y_min)), g_y(y_max)): each
+stored point is clamped to the box. Q_x = max |q_x| and Q_y = max |q_y|
+over the path (0 if none).
 
-*Informative.* Each q_x and q_y fits a signed 32-bit integer, a
-consequence of F5 and F6.
+*Informative.* A curve's P_i, evaluated in f64, can fall outside the
+box by rounding, or be non-finite, when a coordinate is large beside
+h; the exact point lies in the box, so the clamp moves a stored point
+no further from it. |q_x|, |q_y| ≤ 2^29 by F5, so each fits a signed
+32-bit integer.
 
 *Placing.* A flattened path is placed under (M, t) as follows, checks
 in this order; the first that fails is the refusal (or error) given.
