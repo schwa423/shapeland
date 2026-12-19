@@ -21,25 +21,16 @@ and runs `place` and the core validators itself, so refusals fall
 back to the first preparation at request time; the demo switches
 last.
 
-**What the loose bound costs, measured.** Chains (24 dispatches and a
-sort each) number the piece bound over 2^21 (D-84). The closed-form
-bound P cuts one chain more than today on Paris 1280 × 800 (3 against
-2) and two more at 2048² (5 against 3), none on Tiger; one more chain
-costs about 0.3 ms [M, `gpu-transform-experiment.md`]. A tighter
-bound P' would save one of them but costs twice `flatten` at every
-upload, so P is the pick (Q4). Every chain write is clamped to the
-CPU's reserve, and an exceeded bound is reported ("When a bound is
-wrong").
+**What the loose bound costs, measured.** Chains number the piece
+bound over 2^21 (D-84); the closed-form bound P cuts one more than
+today on Paris 1280 × 800 and two more at 2048², none on Tiger, about
+0.3 ms each [M, `gpu-transform-experiment.md`] (Q4). Every chain write
+is clamped to the CPU's reserve, and an exceeded bound is reported.
 
-Picks (Q1 to Q7): a placed fill as the renderer's input; 8 bytes a
-point; items expanded on the GPU; the closed-form bound P;
-power-of-two levels with hysteresis; control-box culling under the
-second preparation only; flat chains of their own. Dispatches added
-per flush: 1 + 4·c_f + 20·(c_f − c), and c_f − c sorts; command
-buffers: none. Expected [I, from measured terms]: Paris zoom from
-64.1 to about 30 to 37 ms at 1280 × 800 and from 77.0 to about 41 to
-48 ms at 2048²; Tiger zoom from 2.69 to about 2.1 to 2.4 ms; move
-frames unchanged.
+Dispatches added per flush: 1 + 4·c_f + 20·(c_f − c), and c_f − c
+sorts; no command buffer. Expected [I]: Paris zoom from 64.1 to about
+30 to 37 ms at 1280 × 800 and from 77.0 to 41 to 48 ms at 2048²;
+Tiger zoom from 2.69 to 2.1 to 2.4 ms; move frames unchanged.
 
 ## Terms
 
@@ -56,12 +47,10 @@ there. Added:
 - **Arena**: the renderer's buffer holding every uploaded path's
   stored points and subpath ends. **Upload**: the CPU's checked copy
   of a `FlatPath` into it; `FlatId` its handle, never reused.
-- **Figures** (`FlatFigures`): a `FlatPath`'s fields but its points,
-  unchanged (rule, level, F3's box, origin, h, e, Q), plus: `empty`
-  (the path has no stored point, F3), the stored segment count n, the
-  box of the stored points after the drop (q_x and q_y minima and
-  maxima), and the sums L_x = Σ|Δq_x| and L_y = Σ|Δq_y| over the
-  stored segments, closing ones included.
+- **Figures** (`FlatFigures`, fields in "The API"): a `FlatPath`'s
+  fields but its points, plus `empty`, n, the subpaths kept, the box
+  of the stored points after the drop, and L_x = Σ|Δq_x|, L_y =
+  Σ|Δq_y| over the stored segments, closing ones included.
 - **Corner box**: the box of the four vertices the vertex rule gives
   the corners of the stored points' box under a `Placed`.
 - **Control box under L**: F3's box's four corners transformed by
@@ -83,18 +72,17 @@ in full, since the demo waits for each frame.** The profile [M,
 `rasterize_all` 16.9 (validation 2.2, copy and box walk 3.6, item and
 `open` walk 11.2); path copy 3.5; `transformed_box` 4.6;
 `write_tables`' copies 3.45; the GPU wait 14.64 against a command
-buffer of 13.52. Steps o1 (the queue walks merged) and o3 (the demo's
-lookups and clipper) took the zoom frame to 64.1 ms and deep zoom to
-11.4 ms; o2 gave nothing and was reverted [M, there, "What the first
-three steps gave"]. The second preparation on the CPU alone makes a
+buffer of 13.52. Steps o1 and o3 took the zoom frame to 64.1 ms and
+deep zoom to 11.4 ms [M, there, "What the first three steps gave"].
+The second preparation on the CPU alone makes a
 `metal` frame 15% shorter on Paris (44.4 to 37.6 ms) and 5% longer on
 Tiger (2.55 to 2.69 ms): `prepare` falls (13.2 to 4.7 ms; 0.35 to 0.13
 ms), but queueing the extra segments (16% on Paris, 49% on Tiger)
 costs 1.7 and 0.21 ms in `rasterize_all`, and Tiger's GPU 0.13 ms [M,
 `second-preparation.md`, "`metal`: whole frames"]. This piece removes
 `rasterize_all`'s walk for flat fills; the GPU's cost of the extra
-segments stays. Tile size 16, which every figure here uses, is the
-fastest on 9 of the 10 bench kinds [M, `tile-sizes.md`].
+segments stays. Every figure here is at tile size 16 [M,
+`tile-sizes.md`].
 
 ## Goals / Non-goals
 
@@ -115,12 +103,10 @@ taking R19b (design/016 "D-62 and the demo's clipper"); a sort above
 ### What lives on the GPU, and for how long
 
 **Conclusion: the arena holds each uploaded path's stored points and
-subpath ends in one shared buffer the CPU appends to and the GPU only
-reads; the renderer keeps each path's figures on the CPU; the layer
-owns the `FlatId` and releases it; a release frees nothing at once,
-and holes are reclaimed by copying the paths still needed into a new
-buffer on the CPU. Nothing waits and nothing commits at an upload or
-a release.**
+subpath ends in one buffer the CPU appends to and the GPU only reads;
+the renderer keeps the figures; the layer owns and releases the
+`FlatId`; holes are reclaimed by a CPU copy into a new buffer. Nothing
+waits and nothing commits at an upload or a release.**
 
 - **Upload checks.** `FlatPath`'s fields are public (`flat.rs` 29-48),
   so `validate_flat(&FlatPath) -> Result<FlatFigures, Error>` (core,
@@ -131,9 +117,7 @@ a release.**
   and positive; e within F5's range, −988 ≤ e ≤ 931 (0 when h = 0),
   so that `place_figures`' 2^(e+44) and 2^(−e) are normal (`pow2`
   asserts its range, `flat.rs` 92-95); n at most 2^20 (R21). It
-  computes n, `empty`, the stored box and L_x, L_y from the points in
-  the same pass, and under Q4 (b) R by the sweep (the renderers'
-  call; the layer's, which needs no bound, skips it). A failure
+  computes the figures from the points in the same pass. A failure
   is `Error::InvalidFlatPath`, the same on all three renderers.
   `flatten`'s output always passes [I]; G6 then bounds the GPU's
   `long` products, since every |q| is within Q.
@@ -148,11 +132,9 @@ a release.**
 - **The closing segment** (Q2): the kernel finds a point's subpath by
   binary search over the path's subpath ends, keeping 8 bytes a point.
 - **Memory** [I, from p3-6's stored counts]: arena 10.2 MB for Paris
-  1280 × 800 (level 2), 11.6 MB at 2048² (level 4), 0.56 and 0.77 MB
-  for Tiger; records about 6 MB in the renderer and 5 MB in the layer
-  for Paris; per flush, GPU-private, about 40 MB on Paris (segments,
-  fill indices, item counts, items), grown by doubling and kept, in
-  place of about 31 MB of staging copies today.
+  1280 × 800, 11.6 MB at 2048², under 1 MB for Tiger; per flush about
+  40 MB GPU-private on Paris, in place of about 31 MB of staging
+  copies today.
 - **Upload** writes at the arena's end, a range no command buffer
   reads, so it needs no wait [I]. When the arena is full, it is
   replaced by one of twice the size into which the CPU copies the old
@@ -171,16 +153,13 @@ a release.**
   fill into a new buffer and rewrites those bases, then writes its
   tables. O(live bytes), about 1 ms for Paris's 10 MB [I], once per
   live size of churn.
-- **Handles**: `FlatId(u32)`, never reused; when exhausted,
-  `upload_flat` returns `Error::FlatIdsExhausted` instead of
-  panicking as raster ids do (`renderer.rs` 1515): a Paris level
-  crossing uploads 50,620 paths.
+- **Handles**: `FlatId(u32)`, never reused; exhaustion is
+  `Error::FlatIdsExhausted`, not a panic as for raster ids
+  (`renderer.rs` 1515).
 - **The raster pool** is unchanged, except that a flat fill reserves
-  its entries from P and its row words from the corner box, both
-  looser than today's walk, until the raster is learned (design/014,
-  `learn_complete`, `renderer.rs` 1982-1989). With P near 3 pieces a
-  segment, the pool may grow to about three times today's reservation
-  before `learn` [I].
+  entries from P and row words from the corner box until the raster is
+  learned (`learn_complete`, `renderer.rs` 1982-1989): up to about
+  three times today's reservation before `learn` [I].
 
 ### The per-frame work
 
@@ -196,18 +175,16 @@ its sort.**
 is, `renderer.rs` 1475-1508):
 
 1. `validate_placed(&figures, &placed) -> Result<PlacedBounds, Error>`
-   (core, new). For an empty path or n = 0: nothing to check;
-   `FillBox::default()`, P = I = 0, and the fill gets no row in the
-   transform table, as an empty `PreparedFill` gets today. Otherwise:
+   For n = 0: nothing to check, every field 0, and no row in the
+   transform table, as an empty `PreparedFill` today. Otherwise:
    G6's row check exactly in i128 (as `place`, `flat.rs` 526-538), and
    the corner box's four vertices by the vertex rule, each |X|, |Y| at
    most 2^20 (`MAX_PREPARED_COORDINATE`, `limits.rs` 21, the limit
    `validate_prepared_fill` applies). A failure is
    `Error::PlacedOutOfRange` on every renderer. A `Placed` from `place`
-   is expected to pass [I: the stored box lies within F3's box rounded
-   by g/2, whose corners G3 keeps within 2^20 − 2 subpixels, and G7's
-   budget and the final rounding add under one subpixel]; the layer
-   checks it anyway and falls back to R19 if not.
+   is expected to pass [I: G3 keeps F3's box within 2^20 − 2 subpixels,
+   and G7's budget and rounding add under one]; the layer checks
+   anyway.
 2. The box: rows and columns of the corner box by `div_euclid(32)`, as
    `walk_box` (`raster.rs` 698) converts endpoints. It contains every
    vertex, each coordinate of the vertex rule being monotone in q_x and
@@ -234,10 +211,9 @@ the flush's staging copies of segments, fill indices and items
 `BatchFill`s go into the staging set chosen by the flush, under its
 busy-until (`flush_queue`, 1618-1633; design/014 "The second staging
 set"): `Tables` gains one table, `flat_fills`, laid out by
-`plan_flush` beside the others at `TABLE_ALIGN`, and the flat chains'
-`BatchFill`s use the existing `fills` table. A row: the dense segment
-base, the output base, arena base, n, subpath base and count, the
-fill's index in its chain, A (4 × i64) and C (2 × i64): 80 bytes.
+`plan_flush` at `TABLE_ALIGN`, of `model::flat::FlatRow`s ("Test
+surfaces"); the flat chains' `BatchFill`s use the existing `fills`
+table.
 
 **GPU-private tables and alignment.** Segments, fill indices, item
 counts and items of all flat chains live in four GPU-private buffers
@@ -303,7 +279,7 @@ counts, because the CPU's walk is exact: `batch_emit` writes
 `keys[at + n]` with `at` a scan position (`walk`, `rasterize.metal`
 385, 393), and `batch_heads` (744), `raster_run_starts` (513) and
 `batch_compact` (769) run to `rc[RC_KEYS]` or `rc[RC_RUNS]` uncapped.
-Under this design P, P' and I are derived, so a mistake in them must
+Under this design P and I are derived, so a mistake in them must
 not write out of bounds. Changes to existing kernels, in g3:
 
 - `walk` gains a `cap` argument and skips any key write at or past it;
@@ -348,14 +324,8 @@ nothing when dropped [R, no `impl Drop` in `spinext-metal/src`]. It
 gains one that waits until the last flush value whose set still holds
 unread words, if any (a wait at teardown only, where no frame is
 being built), reads them, and panics on a non-zero one unless the
-thread is already panicking, in which case it only counts. Tests in
-`gpu_bounded_loops.rs` (g1-t, run at g3): a chain with its capacity
-forced below its true count leaves guard words past the keys buffer
-and the pool untouched and is reported; after a forced overflow, a
-run of move frames reports it at the first render after completion;
-a renderer dropped right after one reports it at drop; the corpus,
-Tiger, Paris and seeded scenes end with a `flush()` and
-`bound_overflows` asserted 0.
+thread is already panicking, in which case it only counts. The tests
+are `gpu_flat_bounds.rs`'s ("Test surfaces").
 
 **Count.** Per flush with flat fills: 1 transform dispatch, then per
 flat chain 4 + 20 dispatches and a sort; no command buffer is added,
@@ -368,11 +338,10 @@ capacity) or at 45 bits of key widths (`BATCH_PIECE_MAX_BITS`,
 `layout.rs` 759). This is D-84's rule: a fixed number of dispatches
 per chain, chains numbering the frame's piece bound over the sort's
 capacity, nothing else depending on fills, paths or segments; a loose
-bound is a stated cost. Measured at view A [M,
-`gpu-transform-experiment.md`]: Σ P 5.90 M against 3.05 M pieces
-today on Paris 1280 × 800 (c = 2, c_f = 3), 9.27 M against 6.05 M at
-2048² (3 and 5), 0.35 M against 0.20 M on Tiger (1 and 1). A chunked fill's own command buffers (`renderer.rs`
-1807-1836) never apply to a flat fill (Q7).
+bound is a stated cost. Σ P is 5.90 M against 3.05 M pieces today on
+Paris 1280 × 800 (c = 2, c_f = 3), 9.27 M against 6.05 M at 2048² (3,
+5), 0.35 M against 0.20 M on Tiger (1, 1) [M,
+`gpu-transform-experiment.md`, view A].
 
 ### Sizes without a readback
 
@@ -392,9 +361,7 @@ ceilings (both fit u64: P < 2^42 under G6 [I]):
   segment (`renderer.rs` 2597-2599).
 - **I** = ⌈(the same numerator) / 2^47⌉ + ⌈n/128⌉ + ⌈9n/8⌉, from
   items = ⌈(M + 1)/8⌉ with M ≤ (|d| + 31)/32 on the major axis. I ≤ P
-  term by term (not I ≤ P': under P', I may exceed it by about 0.13n;
-  the scan scratch is sized from max(pieces, items), `batch.rs`
-  337-338), and Σ I fits the u32 scan [I].
+  term by term, and Σ I fits the u32 scan [I].
 
 The 3n term is a per-segment worst case: a short segment can cross
 one vertical and one horizontal pixel line wherever it lies, and the
@@ -404,45 +371,19 @@ pieces at 1280 × 800 and 1.5 times at 2048², on Tiger 1.8 and 1.5
 scratch sized from P (8 and 24 bytes a piece, `batch.rs` 334-349),
 and the pool's larger reservations.
 
-**A tighter proven bound** (Q4 (b)). **The run count R**, exactly:
-for a direction u ≠ 0 and a subpath with stored points p_0, ...,
-p_{k−1} (k ≥ 2, after the drop), take its k differences Δ_i =
-p_{(i+1) mod k} − p_i, closing one included, and the signs of u·Δ_i
-in exact integer arithmetic; drop the zeros; on the remaining signs
-read as a cycle (last followed by first), count the adjacent pairs
-that differ. That count is the subpath's runs at u (0 if every
-product is 0). R(u) is the sum over the path's subpaths; R is the
-largest R(u) over all u. R(u) changes only where u is perpendicular to
-some Δ_i, so R is reached at a direction just to one side of such a
-normal. The square (0, 0), (10, 0), (10, 10), (0, 10): at u = (1, 0)
-the signs are +, 0, −, 0, so the cycle +, − has 2 changes; at u = (1,
-1), +, +, −, − gives 2; R = 2. Counted without the wrap it would give
-1, which undercounts.
-
-Why it bounds [I]: over one run at a row u of A, exact S and the
-rounded X are weakly monotone, and `crossed` counts multiples of 32
-strictly inside spans that meet only at vertices, so a run's Σ
-crossed_x is at most (|ΔX_run| + 31)/32, with |ΔX_run| ≤ |exact
-ΔS_run|/2^39 + 1; summing over runs and both rows:
-
-P' = ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ + n +
-⌈(33/16)·R⌉.
-
-R would be computed at upload by an exact angular sweep (integer
-cross products, O(n log n) a path).
+**A tighter bound, not built** (Q4 (b)): P' replaces ⌈n/16⌉ + 3n by
+n + ⌈(33/16)·R⌉, with R a path's largest number of monotone runs in
+any direction, found at upload by an exact angular sweep (defined and
+checked against brute force in g0's `workloads/flat_bounds.rs`).
 
 **Measured** [M, `gpu-transform-experiment.md`]: no fill of the
-corpus, Tiger or Paris exceeds P, P' or I, and the sweep's R equals a
-brute-force R on every path. Here a fill's *actual pieces* are
-`walk_box`'s bound (crossed_y + crossed_x + 1 per sloped segment),
-which sizes today's chains (R25's exact count is lower); the corpus,
-having no placement, is placed by the testkit's R19b adapter (level
-from the fill's own transform, t = 0). Σ P' is 4.12 M on Paris 1280 ×
-800 (2 chains, as today) and 7.15 M at 2048² (4); the largest
-per-fill ratio of bound to actual is 10.5 to 11.5 for P on Paris and
-2.2 to 3.5 on Tiger. The sweep takes 46.7 ms on Paris's paths, 2.0
-times `flatten` (23.3 ms), and 2.8 to 3.0 times on Tiger [M, one
-informal timing].
+corpus, Tiger or Paris exceeds P, P' or I. A fill's *actual pieces*
+are `walk_box`'s bound, which sizes today's chains; the corpus is
+placed by the testkit's R19b adapter (level from the fill's own
+transform, t = 0). The largest per-fill ratio of P to actual is 10.5
+to 11.5 on Paris and 2.2 to 3.5 on Tiger. P' gives 2 chains on Paris
+1280 × 800 and 4 at 2048², and its sweep costs 2.0 times `flatten` on
+Paris and 2.8 to 3.0 times on Tiger.
 
 Not bounds: counts read back from a counted pass (design/007 rule 5),
 or measured at upload under a reference placement and scaled
@@ -486,36 +427,26 @@ changes. Clipped fills stay on R19 through the clipper.**
 
 - **Today** `transformed_box` (`clip.rs` 99) transforms every control
   point when L changes (`frame.rs` 595).
-- **Where the box comes from.** F3's box is over every point of every
-  command (SPEC R19b F3) and does not depend on the level, so a fill
-  that is culled, and never flattened, has it too: `DemoScene` holds
-  it per fill, computed with the scene's anchoring, beside `anchors`.
-  `FlatFigures` carries the same box for flattened paths.
+- **Where the box comes from.** F3's box does not depend on the level,
+  so `DemoScene` holds it per fill, beside `anchors`, culled fills
+  included.
 - **Why it contains today's box.** `transformed_box` computes x' =
   (l00·x) + (l01·y) (`clip.rs` 139, R18); rounded multiplication by a
   fixed l00 and rounded addition are monotone, so over the box x' is
   extreme at a corner computed by the same expression [I]. The control
   box must use `clip.rs`'s `transform` on the corners, in that order.
-- **Culling** (`frame.rs` 608-613 tests the box against G): a fill
-  whose control box misses G is culled, and so would be today. A fill
-  whose control box meets G while its exact box misses is kept: it is
-  rasterized and placed, and has no pixel in the surface, which lies
-  inside G (design/013 "Terms") [I]. More fills and keys, no change
-  of pixels; at the bench views every fill is in view, so none [M,
-  `gpu-transform-experiment.md`].
+- **Culling** (`frame.rs` 608-613): a fill whose control box meets G
+  while its exact box misses is kept, with no pixel in the surface,
+  which lies inside G (design/013 "Terms") [I]; at the bench views
+  none is [M, `gpu-transform-experiment.md`].
 - **Oversized** (`frame.rs` 615-618, `OVERSIZED_PX` = 2^14, `clip.rs`
   47; Q6): a fill whose control box stays within 2^14 px is not
   oversized; otherwise `transformed_box` decides, as today: the same
   clipped set and pixels.
-- **Under `First`** the builder keeps `transformed_box` for culling:
-  the control box keeps more fills, which would break
-  `frame_oracle.rs`'s field-by-field lockstep (`frame_oracle.rs`
-  1-12). Those tests run under `First` unchanged.
+- **Under `First`** culling keeps `transformed_box`, so
+  `frame_oracle.rs`'s lockstep tests (1-12) run unchanged.
 - **Clipped fills** (deep zoom, 29 of 31 fills in view [M, pf1]) take
-  the clipper and R19; their keys keep the clip offset. A deep-zoom
-  frame under `Second` saves most of `transformed_box` (about 3 of 3.5
-  ms [I]); the clipper's 4.7 ms and the pass over all 50,620 instances
-  stay.
+  the clipper and R19, as today.
 - **G3 under rotation**: a fill near R17's limit can pass the
   oversized test and fail G3; it takes R19 (D-74's stated cost) [I].
 
@@ -532,38 +463,22 @@ includes the level.**
 
 - **Rule** (Q5): zooming back and forth across a power of two
   flattens once; a level serves down to a quarter of itself at up to
-  twice the segments [I, design/012 "Levels"]. Without hysteresis, as
-  p3-6's units chose levels (`flat_bench.rs` 417, `level_for`), a zoom
-  oscillating across a boundary flattens every frame.
+  twice the segments [I, design/012 "Levels"].
 - **Per layer**: in the demo every fill has M = L (`frame.rs`
-  653-660), so one norm serves the frame [R]. The caller calls
-  `Layer::begin_frame(max_norm)` before its first request, max_norm
-  the largest ‖M‖_F any of its requests will use. It returns the
-  frame's level: the smallest power of two at least max_norm if that
-  exceeds the current level or is at most a quarter of it, else the
-  current level. The level is held as pending for the frame; commit,
-  on success, makes it current and retires the old level's paths
-  (tagged with the issued value, released by `release_due`); a failed
-  or abandoned frame discards it, so the current level and its paths
-  are as before. A request whose norm exceeds the frame's level is
-  refused by G2 and takes R19, as any refusal.
-- **Paths kept while current**: the rasters' rule (design/015 "The
-  policy") would release 50,589 culled Paris paths at deep zoom and
-  flatten them again on the way out [M, pf1's counts].
-- **A crossing costs** flattening every fill in view at the new level
-  (22.3 and 24.2 ms on Paris, 0.72 and 0.93 ms on Tiger [M, p3-6
-  `flatten`]) plus about 1 to 3 ms of upload [I]: on Paris about
-  today's zoom frame. Culled and clipped fills are never flattened.
-- **The bench views cross no level** (‖L‖_F of views A and B: Tiger
-  5.66 and 5.71, level 8; Tiger 2048² 14.5 and 14.6, level 16; Paris
-  1.065 and 1.076, level 2; Paris 2048² 2.63 and 2.66, level 4 [M,
-  `gpu-transform-experiment.md`]), so no existing block times a
-  crossing; g7 adds one, alternating views on either side of a power
-  of two.
-- **Keys.** The demo's `Key` (`frame.rs` 163-168: fill, L, phase,
-  clip) gains the level's bits: under hysteresis the level is not a
-  function of L, and two levels give different segments (R19b). The
-  layer's flat map is keyed by (the caller's path key, level).
+  653-660), so one norm serves the frame [R]. `begin_frame(max_norm)`,
+  before the frame's first request, returns the smallest power of two
+  at least max_norm if that exceeds the current level or is at most a
+  quarter of it (or if there is none), else the current level; it is
+  pending until `commit_flat` succeeds ("The API"). A request whose
+  norm exceeds the frame's level is refused by G2 and takes R19.
+- **Paths kept while current**: the rasters' rule (design/015) would
+  release 50,589 culled Paris paths at deep zoom [M, pf1's counts].
+- **A crossing costs** flattening every fill in view (22.3 to 24.2 ms
+  on Paris [M, p3-6]) plus 1 to 3 ms of upload [I]. No bench view pair
+  crosses a level [M, `gpu-transform-experiment.md`]; g7 adds a block
+  that does.
+- **Keys.** The demo's `Key` (`frame.rs` 163-168) gains the level's
+  bits: under hysteresis the level is not a function of L.
 
 ### The API
 
@@ -577,7 +492,8 @@ abstraction.**
 
 ```rust
 // spinext-core, new file flat_renderer.rs
-pub struct FlatId(pub u32);              // never reused
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FlatId(pub u32);  // issued 0, 1, 2, ... per renderer; never reused
 
 pub trait FlatRenderer: Renderer {
     /// `validate_flat`, then a copy; never waits, never commits.
@@ -596,13 +512,63 @@ pub trait FlatRenderer: Renderer {
 }
 
 // spinext-core flat.rs, beside the existing functions
-pub struct FlatFigures { /* see Terms */ }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatFigures {
+    pub rule: FillRule,       // the FlatPath's, unchanged
+    pub level: f64,           // s
+    pub bbox: [f64; 4],       // F3's box, path units
+    pub origin: [f64; 2],
+    pub half_extent: f64,     // h
+    pub exp: i32,             // e
+    pub q_max: [u32; 2],      // Q
+    pub empty: bool,          // points.is_empty()
+    pub segments: u32,        // n, closing segments included
+    pub subpaths: u32,        // subpaths of at least 2 stored points
+    pub stored_box: [i32; 4], // q_x min, q_x max, q_y min, q_y max over
+                              // the kept subpaths; all 0 when n = 0
+    pub lx: u64,              // L_x, stored units
+    pub ly: u64,              // L_y
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacedBounds {     // all 0 when n = 0
+    pub row0: i32,            // corner box in pixels: Y min div_euclid 32
+    pub column0: i32,         // X min div_euclid 32
+    pub rows: u32,            // Y max div_euclid 32, less row0, plus 1
+    pub columns: u32,         // likewise X
+    pub pieces: u64,          // P
+    pub items: u64,           // I
+}
 pub fn validate_flat(f: &FlatPath) -> Result<FlatFigures, Error>;
 pub fn place_figures(f: &FlatFigures, m: Transform, t: [f64; 2])
     -> Result<Placed, Error>;              // `place` calls it
 pub fn validate_placed(f: &FlatFigures, p: &Placed)
-    -> Result<PlacedBounds, Error>;        // corner box, P, I
+    -> Result<PlacedBounds, Error>;
+pub fn piece_bound(f: &FlatFigures, a: [i64; 4]) -> u64; // P; 0 if n = 0
+pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64;  // I; 0 if n = 0
+
+// spinext-core flat_renderer.rs: `cpu`'s and `simd`'s uploads
+#[derive(Default)]
+pub struct FlatStore { /* BTreeMap<FlatId, (FlatPath, FlatFigures)>, next id */ }
+impl FlatStore {
+    pub fn new() -> Self;
+    pub fn starting_at(next: u32) -> Self;  // for the exhaustion test
+    pub fn upload(&mut self, f: &FlatPath) -> Result<FlatId, Error>;
+    pub fn get(&self, id: FlatId) -> Result<(&FlatPath, &FlatFigures), Error>;
+    pub fn release(&mut self, id: FlatId) -> Result<(), Error>;
+    pub fn bytes(&self, id: FlatId) -> Result<u64, Error>;
+    pub fn len(&self) -> usize;
+}
 ```
+
+`validate_placed` returns `piece_bound` and `item_bound` in its fields;
+they are public so tests and the layer compute them alone. Every
+renderer's `flat_bytes` is the arena's 8·n + 4·subpaths, so the three
+agree. `FlatStore::upload` is `validate_flat` and a clone, with ids in
+order and `FlatIdsExhausted` once id u32::MAX would be issued; `get`,
+`release` and `bytes` return `UnknownFlat` for an id not held. It
+neither grows a buffer nor compacts: a test observes ids, `len` and
+errors only (the arena's growth and compaction are `metal`'s, observed
+through `arena_log`, "Test surfaces").
 
 - **Why a placed fill** (Q1): refusals are then known at request
   time, where the caller can still prepare by R19; with design/012's
@@ -619,36 +585,64 @@ pub fn validate_placed(f: &FlatFigures, p: &Placed)
 - **Errors** (new variants): `UnknownFlat(FlatId)`,
   `InvalidFlatPath`, `PlacedOutOfRange`, `FlatIdsExhausted`.
   `Refused` is never returned by a renderer.
-- **`cpu` and `simd`**: a `FlatStore` in core (a `BTreeMap<FlatId,
-  FlatPath>`, `alloc` only) holds uploads; `rasterize_placed` is
-  `validate_placed`, `transform_flat`, `rasterize`. The testkit
-  compares all three through one trait.
-- **`spinext-retain`**:
-  - `begin_frame(max_norm) -> f64` (the level, above).
-  - `request_flat(path_key, make) -> Result<FlatRef, E>`: a hit returns
-    the held `FlatId` and figures; a miss calls `make` (which flattens
-    at the frame's level), runs `validate_flat`, keeps the `FlatPath`
-    as a pending upload, and returns `FlatRef::Pending(i)` with its
-    figures. A path key requested twice in a frame is one pending
-    upload.
-  - A miss closure returns either a `PreparedFill` or
-    `Make::Placed(FlatRef, Placed)`. The demo's closure runs
-    `place_figures` and `validate_placed` on the figures; on any
-    refusal or error of either it prepares by R19, as today.
-  - Commit runs `validate_prepared_fill` on every prepared miss before
-    any renderer call (placed misses and pending uploads were
-    validated at request time), so the renderer calls cannot fail on
-    validation; then `upload_flat` for each pending path in request
+- **`cpu` and `simd`** hold a `FlatStore`; `rasterize_placed` is
+  `validate_placed`, `transform_flat`, `rasterize`.
+- **`spinext-retain`** (`layer.rs`; `request`, `commit` and
+  `release_due` keep their signatures and tests):
+
+```rust
+pub enum FlatRef { Held(FlatId), Pending(u32) } // Pending(i): the frame's i-th upload
+pub enum Make { Prepared(PreparedFill), Placed(FlatRef, Placed) }
+pub struct Flats<'a> { /* the flat map and pending uploads, lent */ }
+impl Flats<'_> {
+    pub fn level(&self) -> f64;            // the frame's level
+    pub fn request_flat<E: From<Error>>(&mut self, path: u64,
+        make: impl FnOnce(f64) -> Result<FlatPath, E>)
+        -> Result<(FlatRef, FlatFigures), E>;
+}
+impl<K, V, S> Layer<K, V, S> {
+    pub fn level(&self) -> Option<f64>;    // None until a commit_flat
+    pub fn begin_frame(&mut self, max_norm: f64) -> f64;
+    pub fn request_with<E>(&mut self, key: K,
+        make: impl FnOnce(&mut Preparer, &mut Flats<'_>) -> Result<(Make, V), E>)
+        -> Result<Want, E>;
+    pub fn commit_flat<R: FlatRenderer + ?Sized>(&mut self, r: &mut R)
+        -> Result<Committed<V>, Error>;
+    pub fn release_due_flat<R: Intermediates + FlatRenderer + ?Sized>(
+        &mut self, r: &mut R) -> Result<usize, Error>; // rasters + flats
+}
+```
+
+  - `request_flat` keys the flat map by (path, the frame's level); the
+    caller's `path` is a `u64` (the demo's fill id), so `Layer` keeps
+    its three type parameters. A hit returns `Held` and the figures; a
+    miss calls `make(level)`, runs `validate_flat` (an `Error` becomes
+    `E`), keeps the path as the frame's next pending upload and returns
+    `Pending(i)`; a path requested twice in a frame is one upload.
+  - **Level before the first frame**: `level()` is `None`, and the
+    first `begin_frame(max_norm)` returns the smallest power of two at
+    least max_norm (pending until commit). `begin_frame` panics on a
+    max_norm not finite and positive; `Flats::level` and
+    `request_flat` panic in a frame without `begin_frame`; `commit`
+    panics on a frame holding a `Make::Placed` or a pending upload
+    (each a caller's bug).
+  - The demo's closure runs `place_figures` and `validate_placed` on
+    the figures; on any refusal or error it returns
+    `Make::Prepared` by R19, as today.
+  - `commit_flat` runs `validate_prepared_fill` on every prepared miss
+    before any renderer call (placed misses and uploads were validated
+    at request time); then `upload_flat` for each pending path in
     order, resolving `Pending(i)`; `rasterize_all`;
-    `rasterize_placed_all`. If a call still fails (`FlatIdsExhausted`,
-    or a renderer's internal refusal), commit releases the rasters and
-    flats this commit obtained (`release`, `release_flat`: neither
-    waits), drops the frame's requests and returns the error: the
-    layer and the renderer hold what they held before the frame, as
-    `commit` promises today (`layer.rs` 215-222): the pending level
-    is discarded and no path of the old level is retired.
-  - Retired flats are released by `release_due` with `release_flat`.
-    `R: Intermediates + FlatRenderer`.
+    `rasterize_placed_all`; on success the pending level becomes
+    current and the old level's flats are retired, tagged as rasters
+    are. **On any error** it releases the rasters and flats it obtained
+    (`release`, `release_flat`: neither waits) and returns the error,
+    leaving every state as before the frame's first request: held
+    rasters, held flats with their figures, the current level,
+    retirees of both kinds and the issued value; the frame's wants,
+    misses, pending uploads and pending level are dropped; the renderer
+    holds what it held (`layer.rs` 215-222's promise). `abandon` drops
+    the same frame state, with no renderer call.
 - **Demo**: a `Preparation::{First, Second}` switch on `Stage`. Under
   `Second`, a fill not clipped is flattened through the layer at the
   frame's level and placed with M = L and t = the phase (`view.rs`
@@ -656,6 +650,162 @@ pub fn validate_placed(f: &FlatFigures, p: &Placed)
   refusal prepares the shifted path by R19 as today. `First` stays
   the default until g7, so `frame_oracle.rs`'s lockstep tests keep
   running unchanged.
+
+### Test surfaces
+
+**Conclusion: the model and the GPU stage take one input, (path,
+placement) pairs cut into chains, and give one output type, so each
+step's test is an equality; Tiger and Paris are tested inside
+`spinext-timing`, through a new public loader.**
+
+**The model** (g2), `spinext-metal/src/model/flat.rs`, `pub mod flat`
+beside the other stages:
+
+```rust
+pub const FLAT_SEGMENT_ALIGN: u32 = 64;  // a chain's segment base
+pub const FLAT_ITEM_ALIGN: u32 = 32;     // a chain's item base
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlatRow {                     // the table's 80-byte row
+    pub dense_base: u32, pub out_base: u32, pub arena_base: u32,
+    pub segments: u32, pub ends_base: u32, pub subpaths: u32,
+    pub fill: u32,                       // index in its chain
+    pub pad: u32,
+    pub a: [i64; 4], pub c: [i64; 2],
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlatChain {
+    pub rows: Range<u32>,                // its fills' rows
+    pub segment_base: u32,               // a multiple of 64
+    pub segments: u32,                   // Σ n: RC_FLAT_LEN and the scan's cap
+    pub item_base: u32,                  // a multiple of 32
+    pub item_bound: u32,                 // Σ I, or the forced reserve
+    pub piece_bound: u64,                // Σ P, or the forced reserve
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlatTables { pub arena: Vec<u32>, pub rows: Vec<FlatRow>,
+    pub chains: Vec<FlatChain> }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlatStageOutput {
+    pub tables: FlatTables,
+    pub segments: Vec<Segment>,          // per slot; padding slots zero
+    pub fill_index: Vec<u32>,            // likewise
+    pub item_count: Vec<u32>,            // likewise
+    pub items: Vec<BatchItem>,           // per chain from item_base
+    pub rc: Vec<[u32; RC_WORDS]>,        // per chain: RC_FLAT_LEN,
+                                         // RC_FLAT_TOTAL, RC_ITEMS,
+                                         // RC_OVERFLOW bit 1; others 0
+}
+/// The CPU's tables: each path appended to the arena in input order (a
+/// path given twice is copied twice), chains of `chains`' lengths in order.
+pub fn flat_tables(fills: &[(&FlatPath, Placed)], chains: &[usize]) -> FlatTables;
+/// `flat_transform`: (segments, fill indices, item counts) per slot.
+pub fn flat_transform(t: &FlatTables) -> (Vec<Segment>, Vec<u32>, Vec<u32>);
+/// The scan: exclusive positions of counts[..min(len, cap)], and the total.
+pub fn flat_scan(counts: &[u32], len: u32, cap: u32) -> (Vec<u32>, u32);
+/// `flat_expand`: items 0..min(total, bound), and whether total > bound.
+pub fn flat_expand(positions: &[u32], total: u32, bound: u32) -> (Vec<BatchItem>, bool);
+/// All of them for every chain, as the GPU stage leaves its buffers.
+pub fn flat_stage(t: FlatTables) -> FlatStageOutput;
+```
+
+g2's equalities, per fill at row r: slots `out_base` to `out_base` + n
+equal `model::rasterize::segments_of(&transform_flat(path,
+placed))`; their fill index is r's `fill`; slot j's count is
+`segment_items(&s, j).len()` with j counted from `segment_base`; the
+chain's items are the concatenation over j of `segment_items(&s, j)`
+(`model::testing`), which is what `queue_walk_cell_runs` writes (it is
+private; `renderer.rs` 4927-4966 pins that equality); and P and I are
+at least the actual pieces and items.
+
+**The GPU stage** (g3), new methods of `testing::Hooks`
+(`renderer.rs` 3178):
+
+```rust
+/// Uploads the paths to a fresh arena, writes the tables with the
+/// renderer's own writer, runs `flat_transform` and per chain the scan
+/// and `flat_expand` alone, and reads everything back (buffers cleared
+/// first, so padding reads zero).
+fn run_flat_stage(&mut self, fills: &[(&FlatPath, Placed)], chains: &[usize])
+    -> FlatStageOutput;
+/// `run_flat_stage`, then each chain's twenty dispatches and its sort
+/// into a scratch pool, with 64 guard words after the keys, the chain
+/// scratch and the pool's reserved range.
+fn run_flat_chains(&mut self, fills: &[(&FlatPath, Placed)], chains: &[usize])
+    -> FlatChainsOutput;
+/// Each flat chain's reserve becomes min(Σ P, pieces) keys and
+/// min(Σ I, items) items, for its buffers and its kernels' caps alike;
+/// chains are still cut by Σ P. u32::MAX restores. Panics on 0.
+fn force_flat_reserve(&mut self, pieces: u32, items: u32);
+fn arena_log(&self) -> ArenaLog;
+fn force_next_flat_id(&mut self, next: u32);
+pub struct FlatChainsOutput { pub stage: FlatStageOutput,
+    pub rc: Vec<[u32; RC_WORDS]>, pub keys: Vec<Vec<u64>>, // sorted, to RC_KEYS
+    pub guards_intact: bool }
+pub struct ArenaLog { pub words: u64, pub end: u64, pub live: u64,
+    pub holes: u64, pub growths: u32, pub compactions: u32 }
+// FlushLog (`batch_hooks.rs` 50) gains flat_fills, flat_chains and
+// bound_overflows: u32.
+```
+
+Unlike `force_piece_capacity`, which reroutes a fill to the CPU,
+`force_flat_reserve` leaves the bound and shrinks the reserve, so the
+true count exceeds it; buffers and caps share the reserve, so every
+index stays inside them, which the guard words check.
+
+**Test files**, all new, so `gpu_bounded_loops.rs` and every
+existing test stay untouched: `spinext-metal/tests/model_flat.rs`
+(g2); `gpu_flat_stage.rs` (g3, stage = model on seeded and corpus
+paths); `gpu_flat_bounds.rs` (forced reserves: at g3 through
+`run_flat_chains`, items clamped with bit 1, keys clamped to the
+reserve with bit 0, guards intact; at g4 through the renderer, the
+report at the first render after completion over move frames, and at
+drop, each by the panic's message under `catch_unwind` with
+`bound_overflows` counted; and `bound_overflows` 0 after a `flush()`
+on the corpus and seeded scenes); `gpu_flat_renderer.rs` (g4). The
+stage test is `run_flat_stage` = `flat_stage(flat_tables(..))`.
+
+**The shared renderer cases** (g1 on `cpu` and `simd`, g4 on
+`metal`), testkit `flat_renderer.rs`, in `conformance`'s form:
+
+```rust
+pub const FLAT_SEEDS: [u64; 4];
+pub fn check_flat_uploads(r: &mut dyn FlatRenderer) -> Report;
+pub fn check_flat_errors(r: &mut dyn FlatRenderer) -> Report;
+pub fn check_flat_rasters(r: &mut dyn FlatRenderer, reference: &mut dyn Renderer,
+    seed: u64) -> Report;
+pub fn check_flat_frames(r: &mut dyn FlatRenderer, reference: &mut dyn Renderer,
+    seed: u64) -> Report;
+pub fn check_flat_all(r: &mut dyn FlatRenderer, reference: &mut dyn Renderer)
+    -> Report;
+```
+
+Uploads: each `InvalidFlatPath` case, ids in order and never reused,
+`flat_bytes`, `UnknownFlat` after release. Errors: `PlacedOutOfRange`;
+`rasterize_placed_all` retaining nothing when one pair fails. Rasters:
+`rasterize_placed` byte-equal to the reference's
+`rasterize(&transform_flat(..))`. Frames: R19, CPU-made R19b and flat
+fills mixed, across releases, equal to the reference's. Each renderer's
+tests call them with `cpu` as reference; exhaustion is per renderer
+(`starting_at`, `force_next_flat_id`).
+
+**Tiger and Paris**: their loader is private to
+`spinext-timing` (`bench_scene` is `pub(super)`, `bench_blocks.rs`
+60), so their tests live there: `workloads/flat_bounds.rs` (g0's,
+public) gains
+
+```rust
+pub struct BenchFlatFills { pub paths: Vec<FlatPath>,
+    pub views: [Vec<(usize, Placed)>; 2] } // per view: (path index, placement)
+pub fn bench_flat_fills(unit: &str) -> Result<BenchFlatFills, String>;
+```
+
+the unit's distinct whole fills flattened at its level and placed as
+the second preparation places them, from `flat_bench::load`; and
+`spinext-timing/tests/gpu_flat_scenes.rs` runs the stage and the
+renderer on them (g3, g4), with `SPINEXT_BENCH_SCENES` set. The tests
+move to the loader rather than widening it, so the scene files keep
+one reader.
 
 ### SPEC and COUNTERS
 
@@ -669,18 +819,18 @@ nothing; no protected file is edited.**
 > flattened paths kept across frames."
 
 Why no more [I]: R46 already names the implementation, retention and
-layout; R19b, R21 and R22 describe a flat fill; `COUNTERS.md`'s
-`segments` applies as it stands. Protected files
-(`spinext/PROGRESS.md`, "What needs Josh"): none needs an edit. New
+layout; R19b, R21 and R22 describe a flat fill. No protected file
+(`spinext/PROGRESS.md`, "What needs Josh") needs an edit. New
 `Error` variants could break an exhaustive match; `fixtures.rs` 282
 matches a tuple [R, design/016 "Conformance"], and g1 confirms the
-workspace builds with protected files untouched. The two counts words
+workspace builds with protected files untouched. The new counts words
 grow `RC_WORDS`, which existing tests use generically
 (`gpu_bounded_loops.rs` 214, 244; `tests/layout.rs` 260) [R]. New
 files: `spinext-core/src/flat_renderer.rs`,
 `spinext-metal/src/flat.metal`, `spinext-metal/src/flat.rs`,
-`spinext-metal/src/model/flat.rs`, testkit `flat_renderer.rs`, tests
-and timing units beside the existing ones.
+`spinext-metal/src/model/flat.rs`, testkit `flat_renderer.rs`, the
+test files of "Test surfaces" and timing units beside the existing
+ones.
 
 ### The experiment before the build
 
@@ -692,58 +842,46 @@ Tiger; P' loses on its upload cost; corner-box candidates are within
 is kept by control-box culling at the bench views and no G3 refusal
 occurs at the rotate views; no bench view pair crosses a level.**
 
-The measured terms answer design/012's row "Retained paths (A)":
-the extra segments cost Paris nothing on the GPU (0.983) and Tiger
-0.13 ms; the extra chains 0.3 to 0.6 ms on Paris; the extra
-candidates are small. What remains unmeasured is the stage's own GPU
-time (g3) and a level-crossing frame (g7 adds a block).
-
 ### Steps
 
-**Conclusion: g0 is done; eight steps remain; tests by a different
-agent first (D-19); g2 and g5 add files only; the first kernel runs at g3, after a
-`wip` commit; the first existing bench block gets faster at g7, the
-demo's switch, which is last.**
+**Conclusion: g0 is done; nine steps remain; tests by a different
+agent first (D-19), in two passes: g1-t before core, g2-t once core's
+types exist; g2 and g5 add files only; the first kernel runs at g3,
+after a `wip` commit; the first existing bench block gets faster at
+g7, the demo's switch, which is last.**
 
 | Step | Builds | Must pass | Measures |
 |---|---|---|---|
 | g0 | done: counts, `metal` frames with R19b fills, one more chain | bounds held; sweep = brute force | decided Q4 for (a) |
-| g1-t | test agent: core, model, GPU stage, clamp and overflow (`gpu_bounded_loops.rs`) and three-renderer tests, ignored | fail at `unimplemented!` only | |
-| g1 | core: the types, validators, `place_figures`, P (and P' under Q4 (b)), errors, trait, `FlatStore`; `cpu`, `simd` | core tests; `place` and flatten tests unchanged; `cpu` = `simd`; `no_std` clippy; protected files untouched | |
-| g2 | `model/flat.rs`: what `flat_transform`, the scan and `flat_expand` write, byte for byte, with padding | model segments = `transform_flat`'s; model items = `queue_walk_cell_runs`' on them; bounds ≥ actual | |
-| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps in `walk`, `batch_emit`, `batch_heads` and `RC_OVERFLOW`, encoding behind `testing` hooks | GPU stage = model on seeded, corpus, Tiger, Paris paths; existing stage checks byte-equal; forced-capacity chains in bounds and reported; kernel loop audit | the stage's GPU time at Line, Tiger, Paris sizes |
-| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, CPU fallbacks | three renderers equal on seeded and mixed frames, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
+| g1-t | test agent: core tests (g1), the testkit's `flat_renderer.rs` and its calls on `cpu` and `simd` (g1), with the skeleton of "The API"; ignored | fail at `unimplemented!` only | |
+| g1 | core: `FlatFigures`, `PlacedBounds`, validators, `place_figures`, `piece_bound`, `item_bound`, errors, trait, `FlatStore`; `cpu`, `simd` | g1-t's tests; `place` and flatten tests unchanged; `no_std` clippy; protected files untouched | |
+| g2-t | test agent, after g1: `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); the layer's (g6); skeletons of "Test surfaces" and the layer's API; ignored | fail at `unimplemented!` only | |
+| g2 | `model/flat.rs` | `model_flat.rs` | |
+| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps and `RC_OVERFLOW`, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; forced reserves in bounds and reported; existing stage checks byte-equal; kernel loop audit | the stage's GPU time at Line, Tiger, Paris sizes |
+| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, report at poll and drop, CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
-| g6 | layer: `begin_frame`, flat map, pending uploads, `Make::Placed`, commit's validation and unwinding | layer model tests, including a failing commit; existing tests unchanged | |
+| g6 | layer: `Flats`, `begin_frame`, `request_with`, `commit_flat`, `release_due_flat` | g2-t's layer tests, a failing commit's unwinding included; existing tests unchanged | |
 | g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
 
-**Expected at g7** [I, from measured terms: the current `bench`
-frames (`tile-sizes.md`, T16, after o1 and o3), `second-preparation.md`'s
-`metal` frames, g0's chain cost and pf1's profile]. The GPU wait is
-about the whole command buffer, so added GPU time adds to the frame
-one for one.
+**Expected at g7** [I, from the current `bench` frames (`tile-sizes.md`,
+after o1 and o3), `second-preparation.md`'s `metal` frames, g0's chain
+cost and pf1's profile]; the demo waits for each frame, so GPU time
+adds one for one.
 
-- **Paris 1280 × 800 zoom, 64.1 ms**: removed `prepare` 13.2 and
-  `rasterize_all` 12.8 (u1's rows, after o1), the path copy 3.5, the
-  staging copies about 3.0 and `transformed_box` about 4.0: 36.5 ms;
-  added `place`, bounds and queueing at 40 to 150 ns a fill, 2.0 to
-  7.6 ms, and on the GPU one more chain 0.3 ms plus the stage, 0.1 to
-  1 ms unmeasured (the extra segments cost nothing there): 64.1 −
-  36.5 + 2.4 to 8.9 = **30.0 to 36.5 ms**.
-- **Paris 2048² zoom, 77.0 ms**: removed pf1's 2048² terms, 43.9 ms,
-  less about 5.2 ms that o1 took from the walks (its 1280 × 800 share
-  scaled by segments): 38.7 ms; added 2.0 to 7.6 ms of CPU and two
-  chains plus the stage, 0.7 to 1.6 ms: **41.0 to 47.5 ms**.
-- **Tiger 1280 × 800 zoom, 2.69 ms**: removed `prepare` 0.35 and
-  `rasterize_all` 0.45 (u1's rows): 0.80 ms; added `place` for 182
-  fills, about 0.02 ms, the extra segments' 0.13 ms on the GPU and the
-  stage, 0.05 to 0.3 ms: **2.08 to 2.35 ms**, 13 to 23% shorter. The
-  CPU-side second preparation loses 5% on Tiger because
-  `rasterize_all` walks 49% more segments (0.21 ms); here that walk
-  goes, and only the GPU's 0.13 ms of them stays.
-- **Deep zoom, 11.4 ms**: about 3 ms less (`transformed_box`).
-  **Move**: none. **A level crossing** on Paris: the steady frame plus
-  `flatten`'s 23.3 ms and 1 to 3 ms of upload.
+- **Paris 1280 × 800 zoom, 64.1 ms**: removed `prepare` 13.2,
+  `rasterize_all` 12.8, the path copy 3.5, staging copies about 3.0,
+  `transformed_box` about 4.0 (36.5 ms); added `place`, bounds and
+  queueing at 40 to 150 ns a fill (2.0 to 7.6 ms), one chain 0.3 ms,
+  the stage 0.1 to 1 ms: **30.0 to 36.5 ms**.
+- **Paris 2048² zoom, 77.0 ms**: pf1's 2048² terms, 43.9 ms, less about
+  5.2 ms o1 already took: 38.7 ms removed; 2.0 to 7.6 ms of CPU and
+  0.7 to 1.6 ms of GPU added: **41.0 to 47.5 ms**.
+- **Tiger 1280 × 800 zoom, 2.69 ms**: `prepare` 0.35 and `rasterize_all`
+  0.45 removed; `place` 0.02, the extra segments' 0.13 on the GPU and
+  the stage 0.05 to 0.3 added: **2.08 to 2.35 ms**.
+- **Deep zoom, 11.4 ms**: about 3 ms less. **Move**: none. **A level
+  crossing** on Paris: the steady frame plus 23.3 ms of `flatten` and
+  1 to 3 ms of upload.
 
 ### Testing plan
 
@@ -762,21 +900,23 @@ design/003).**
   a `Placed` one past G6; P over 2^21 (CPU fallback); zero-segment
   fills between others in a chain; each `InvalidFlatPath` case of
   `validate_flat`, on all three renderers.
-- **The model** (`model/flat.rs`, as for every stage, `model.rs`
-  1-19): every word the new kernels write, padding included, compared
-  with the GPU byte for byte, and itself with `transform_flat` and the
-  two queue walks on its output.
-- **Bounds**: P (and P' under Q4 (b)) ≥ actual pieces as defined in
-  "Sizes, I ≥ items, corner box ⊇ `walk_box`'s
-  box, control box ⊇ `transformed_box`, on seeded paths and placements
-  across G3's boundary, the corpus (665 files, 2,331 paths), Tiger and
-  Paris at the bench views; the largest ratios recorded.
-- **Seeded equality**: `cpu`, `simd` (1, 2, all threads) and `metal`
-  equal in raster values and frames, in frames mixing R19, CPU-made
-  R19b and flat fills, across releases, compaction and growth in
-  flight and level sequences; the corpus and multi-app scenes at two
-  levels, shears up to refusal, fractional t (R46, R47 items 2, 8,
-  10).
+- **The model** (`model.rs` 1-19's rule for every stage): every word
+  the new kernels write, compared with the GPU byte for byte, and
+  itself with `transform_flat` and the item walk ("Test surfaces").
+- **Bounds**: P ≥ actual pieces ("Sizes without a readback"), I ≥
+  items, corner box ⊇ `walk_box`'s box, control box ⊇
+  `transformed_box`, on seeded placements across G3's boundary, the
+  corpus, Tiger and Paris at the bench views.
+- **Seeded equality**: the shared cases on `cpu`, `simd` (1, 2, all
+  threads) and `metal`, and in `metal` across compaction and growth in
+  flight (`arena_log`); level sequences in the demo (g7) (R46, R47
+  items 2, 8, 10).
+- **Layer** (g6, `spinext-retain/tests/flat_layer.rs`, a
+  `FlatRenderer` stub failing on demand): `begin_frame`'s levels from
+  `None` and across both thresholds; a `commit_flat` failing at upload,
+  at `rasterize_all` and at `rasterize_placed_all` leaves `level()`,
+  the held rasters and flats, `take_retired` and the stub's held ids
+  as before the frame.
 - **Timeline**: `upload_flat` and `release_flat` make no counted wait
   and no command buffer (`testing` tallies, as design/014's tests).
 - **Mutations** (each run and restored): the tie term dropped; the
@@ -785,8 +925,7 @@ design/003).**
   by one cell; the fill search taking the first base ≤ g; padding
   dropped; P without 3n; `validate_placed` skipping G6;
   `validate_flat` skipping the Q or e check; growth copying live
-  paths only; `place_figures` testing n = 0; under Q4 (b), R counted
-  without the wrap or with zeros as a sign (caught by brute force); the
+  paths only; `place_figures` testing n = 0; the
   emit clamp removed (caught by the guard words); `RC_OVERFLOW` never
   read.
 
@@ -813,7 +952,6 @@ design/003).**
 - **Mixed chains** of flat and first-preparation fills: each chain's
   tables would be part CPU-written, part GPU-written; lost to
   separate chains (Q7).
-- **A bound learned from the previous frame**: Q4 (d).
 
 ## Open questions introduced
 
@@ -835,22 +973,14 @@ repeated per subpath.
 (b) Count and emit search for their item, two kernels changed. (c)
 Built on the CPU, keeping the walks.
 
-**Q4. The piece bound.** Chains (24 dispatches and a sort each)
-number Σ P / 2^21 (D-84). Measured: today / P / P' chains are 1 / 1 /
-1 on Tiger, 2 / 3 / 2 on Paris 1280 × 800 and 3 / 5 / 4 at 2048²; one
-more chain costs about 0.3 ms (Paris 0.7%, Tiger 9.5%); the sweep for
-R costs 2.0 times `flatten` on Paris and 2.8 to 3.0 on Tiger. (a) P:
-O(1) per fill, nothing at upload; one chain more than today on Paris
-1280 × 800 (0.3 ms a frame) and two at 2048² (0.6 ms). (b) P': saves
-one chain on Paris (0.3 ms a frame) but adds about 47 ms to every
-Paris level crossing and to every first upload, against a threshold
-of a tenth of `flatten`. (c) A larger per-chain capacity: the sort's
-maximum of 2^21 keys (`raster.rs` 66-70) would have to change, at 16
-MB a key buffer per 2^21. (d) A bound learned from the previous
-frame's counts through the timeline: a zoom changes every placement,
-so it bounds nothing, and exceeding it would need a second
-submission. **Pick: (a)**, by the stated criterion. Either bound is
-guarded by the clamps and the overflow report.
+**Q4. The piece bound.** Chains number Σ P / 2^21 (D-84); today / P /
+P' chains are 1 / 1 / 1 on Tiger, 2 / 3 / 2 on Paris 1280 × 800 and 3 /
+5 / 4 at 2048², about 0.3 ms a chain. (a) P: O(1) a fill, nothing at
+upload; 0.3 ms a Paris frame, 0.6 ms at 2048². (b) P': one chain fewer,
+but about 47 ms more at every Paris level crossing and first upload.
+(c) A larger sort capacity than 2^21 keys. (d) A bound learned from the
+previous frame: a zoom changes every placement. **Decided: (a).**
+Either bound is guarded by the clamps and the report.
 
 **Q5. Levels.** (a) Powers of two, one per layer, set at
 `begin_frame` from the frame's largest norm: finer when it exceeds the
@@ -870,7 +1000,9 @@ it is; R46 covers the case.
 
 ## What approval covers
 
-This design with its picks, for steps g1-t to g7, built on a branch
+This design with its picks and the names and signatures of "The API"
+and "Test surfaces", for steps g1-t, g1, g2-t and g2 to g7 (only new
+test files; `spinext-timing` gains `bench_flat_fills`), built on a branch
 off `spinext` and merged only after the owner's approval (D-83 item
 3); Q4 (a). It does not amend `SPEC.md` (Q8 is a separate
 decision), touches no protected file, adds no fast variant, no
@@ -889,8 +1021,5 @@ preparation is g7's, not earlier.
 - That retained command buffers keep a replaced arena alive (Metal's
   documented behaviour, which the pool already relies on).
 - Where code and documents disagree, the code wins: design/012's
-  piece bound "plus 2n" is 3n (`renderer.rs` 2599); design/012 and
-  design/007 rule 2 describe one chain per batch, but `plan_flush`
-  cuts chains by pieces and gives chunked fills their own command
-  buffers (`renderer.rs` 713-745, 1807-1836); Line's points at level
-  2 take 0.82 MB, not design/012's 0.6 MB (`second-preparation.md`).
+  "plus 2n" is 3n (`renderer.rs` 2599); `plan_flush` cuts chains by
+  pieces, not one per batch (`renderer.rs` 713-745).
