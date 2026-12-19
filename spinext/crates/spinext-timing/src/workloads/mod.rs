@@ -20,8 +20,11 @@
 //! and churn frames, one fill rasterized and the previous frame's
 //! released while that frame may still run (the `churn` blocks,
 //! design/014 step tl0), and the second preparation's `flatten`,
-//! `place` and `prepare-alt` blocks (design/016, CPU only); [`run_units`]
-//! runs them.
+//! `place` and `prepare-alt` blocks (design/016, CPU only), and whole
+//! frames on `cpu` and `simd` with the fills prepared by `place` and
+//! `transform_flat` or by `prepare` (the `frame-flat` and
+//! `frame-prepare` blocks, design/016, CPU only); [`run_units`] runs
+//! them.
 //! The types and functions here that hold no GPU state are plain Rust on
 //! every host.
 //!
@@ -48,6 +51,8 @@ mod damage;
 pub mod display;
 #[cfg(target_os = "macos")]
 mod flat;
+#[cfg(target_os = "macos")]
+mod flat_frame;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -169,13 +174,28 @@ pub enum Unit {
     /// with every fill prepared by `spinext_core::prepare`: [`FLAT_FRAMES`]
     /// timed frames, one block ([`prepare_alt_block`]).
     PrepareAlt(&'static str),
+    /// Whole frames with the second preparation (design/016, "What to
+    /// measure"): each frame every fill of a scene (`glyph`, `line`,
+    /// `paragraph`) placed by `spinext_core::place` and
+    /// `spinext_core::transform_flat` from paths flattened at setup, at
+    /// scales 1.0 and 1.1 alternating, then rasterized, the whole surface
+    /// rendered and the rasters released, back to back, CPU only. Three
+    /// blocks ([`frame_flat_blocks`]): `cpu` ([`FRAME_CPU_FRAMES`] timed
+    /// frames), `simd` at 1 thread and at its default thread count
+    /// ([`FLAT_FRAMES`] each).
+    FrameFlat(&'static str),
+    /// The baseline of [`Unit::FrameFlat`]: the same frames with every
+    /// fill prepared by `spinext_core::prepare`; three blocks
+    /// ([`frame_prepare_blocks`]) with the same frame counts.
+    FramePrepare(&'static str),
 }
 
 impl Unit {
     /// The unit's name: `flush`, `render:glyph`, `stage-paced`,
     /// `paced:line`, `b2b:line`, `prepare:line`, `damage:line-rounded`,
     /// `typing:line`, `bench:paris-1280x800`, `churn:glyph`,
-    /// `flatten:line`, `place:line`, `prepare-alt:line`, ...
+    /// `flatten:line`, `place:line`, `prepare-alt:line`,
+    /// `frame-flat:line`, `frame-prepare:line`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -192,6 +212,8 @@ impl Unit {
             Unit::Flatten(s) => format!("flatten:{s}"),
             Unit::Place(s) => format!("place:{s}"),
             Unit::PrepareAlt(s) => format!("prepare-alt:{s}"),
+            Unit::FrameFlat(s) => format!("frame-flat:{s}"),
+            Unit::FramePrepare(s) => format!("frame-prepare:{s}"),
         }
     }
 }
@@ -282,6 +304,64 @@ pub const FLAT_UNITS: [Unit; 9] = [
 /// Timed frames of a `flatten`, `place` or `prepare-alt` block, as many
 /// as a back-to-back whole-frame block's.
 pub const FLAT_FRAMES: usize = B2B_FULL_FRAMES;
+
+/// The whole-frame units of the second preparation (design/016, step
+/// p3-5a): `frame-flat` and `frame-prepare` of Glyph, Line and
+/// Paragraph, in that order. Not in the default set.
+pub const FLAT_FRAME_UNITS: [Unit; 6] = [
+    Unit::FrameFlat("glyph"),
+    Unit::FrameFlat("line"),
+    Unit::FrameFlat("paragraph"),
+    Unit::FramePrepare("glyph"),
+    Unit::FramePrepare("line"),
+    Unit::FramePrepare("paragraph"),
+];
+
+/// Timed frames of a `frame-flat` or `frame-prepare` block on `cpu`:
+/// fewer than [`FLAT_FRAMES`], so that one block on Line stays under
+/// about 10 s (a Line frame on `cpu` took about 42 ms on an Apple M1 Max,
+/// so 181 frames and the warm-up take about 9 s); odd, as the medians
+/// need.
+pub const FRAME_CPU_FRAMES: usize = 181;
+
+/// The renderers of a `frame-flat` or `frame-prepare` unit's blocks, in
+/// block order, as the block names give them: `cpu`, `simd` at 1
+/// thread, `simd` at its default thread count.
+pub const FRAME_RENDERERS: [&str; 3] = ["cpu", "simd 1 thread", "simd default threads"];
+
+/// The names of the blocks of the unit `frame-flat:{scene}`, one per
+/// renderer of [`FRAME_RENDERERS`].
+///
+/// ```
+/// use spinext_timing::workloads::frame_flat_blocks;
+/// assert_eq!(frame_flat_blocks("line")[1],
+///     "frame-flat/line/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back");
+/// ```
+pub fn frame_flat_blocks(scene: &str) -> [String; 3] {
+    FRAME_RENDERERS.map(|r| {
+        format!(
+            "frame-flat/{scene}/{r}; crate place and transform_flat; scales 1.0 and 1.1 \
+             alternating; rasterize, render the whole surface, release; back to back"
+        )
+    })
+}
+
+/// The names of the blocks of the unit `frame-prepare:{scene}`, one per
+/// renderer of [`FRAME_RENDERERS`].
+///
+/// ```
+/// use spinext_timing::workloads::frame_prepare_blocks;
+/// assert_eq!(frame_prepare_blocks("glyph")[2],
+///     "frame-prepare/glyph/simd default threads; crate prepare; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back");
+/// ```
+pub fn frame_prepare_blocks(scene: &str) -> [String; 3] {
+    FRAME_RENDERERS.map(|r| {
+        format!(
+            "frame-prepare/{scene}/{r}; crate prepare; scales 1.0 and 1.1 alternating; \
+             rasterize, render the whole surface, release; back to back"
+        )
+    })
+}
 
 /// The name of the block of the unit `flatten:{scene}`.
 ///
@@ -625,6 +705,15 @@ pub struct BlockResult {
     ///   `outputs_sha256` (over both scales' outputs, 1.0 first), and
     ///   (`place` only) `refused_{s}` and `errors_{s}`, the fills that
     ///   took the first preparation, by refusal kind and by error;
+    /// - the `frame-flat` and `frame-prepare` blocks: `pixels` (`equal
+    ///   to cpu at both scales`), `fills`, `timed_frames`, `threads` (the
+    ///   renderer's worker threads, 1 for `cpu`), `output_segments_{s}`,
+    ///   (`frame-flat` only) `refused_{s}` and `errors_{s}` as the
+    ///   `place` blocks', `pixels_sha256_{s}` (the SHA-256 of the rendered
+    ///   pixels) and (`frame-flat` only) `pixels_differing_{s}`, the
+    ///   pixels of `cpu`'s frame that differ between the fills prepared
+    ///   by `place` and `transform_flat` and by `prepare`, each for scales
+    ///   `s` `1.0` and `1.1`;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;

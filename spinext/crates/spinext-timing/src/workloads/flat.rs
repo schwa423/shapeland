@@ -62,16 +62,16 @@ pub(super) const SCALES: [f64; 2] = [1.0, 1.1];
 const LEVEL_SCALE: f64 = 1.1;
 
 /// The labels of [`SCALES`] in item names.
-const SCALE_LABELS: [&str; 2] = ["1.0", "1.1"];
+pub(super) const SCALE_LABELS: [&str; 2] = ["1.0", "1.1"];
 
 /// `m` times the scale `s`: every entry multiplied by `s`.
-fn scaled(m: Transform, s: f64) -> Transform {
+pub(super) fn scaled(m: Transform, s: f64) -> Transform {
     Transform::new(m.m00 * s, m.m01 * s, m.m10 * s, m.m11 * s)
 }
 
 /// The level of `fill`: the smallest power of two at least ‖M‖_F of its
 /// transform at scale 1.1, the norm computed as `place`'s G2 computes it.
-fn level_of(fill: &Fill) -> f64 {
+pub(super) fn level_of(fill: &Fill) -> f64 {
     let m = scaled(fill.transform, LEVEL_SCALE);
     level_for(frobenius([m.m00, m.m01, m.m10, m.m11]))
 }
@@ -82,7 +82,7 @@ fn scene_fills(scene: &str, size: spinext_core::SurfaceSize) -> Result<Vec<Arc<F
 }
 
 /// `fills` at each of [`SCALES`], in order.
-fn scaled_fills(fills: &[Arc<Fill>]) -> [Vec<Fill>; 2] {
+pub(super) fn scaled_fills(fills: &[Arc<Fill>]) -> [Vec<Fill>; 2] {
     SCALES.map(|s| {
         fills
             .iter()
@@ -97,7 +97,7 @@ fn scaled_fills(fills: &[Arc<Fill>]) -> [Vec<Fill>; 2] {
 
 /// Every fill flattened at its level, in order; a failure is kept as
 /// the fill's result.
-fn flatten_all(fills: &[Arc<Fill>], levels: &[f64]) -> Vec<Result<FlatPath, Error>> {
+pub(super) fn flatten_all(fills: &[Arc<Fill>], levels: &[f64]) -> Vec<Result<FlatPath, Error>> {
     fills
         .iter()
         .zip(levels)
@@ -166,7 +166,7 @@ pub(super) fn flat_bytes(out: &[Result<FlatPath, Error>]) -> Vec<u8> {
 }
 
 /// The SHA-256 of `bytes` in lower-case hex, by the crate's hash.
-fn sha256(bytes: &[u8]) -> Result<String, String> {
+pub(super) fn sha256(bytes: &[u8]) -> Result<String, String> {
     crate::checksum::checksum_reader(bytes)
         .map_err(|e| format!("outputs hash: {e}"))?
         .sha256
@@ -207,7 +207,7 @@ impl Fallbacks {
     }
 
     /// `level N, range N, origin N, matrix N, rows N, budget N`.
-    fn refused_item(&self) -> String {
+    pub(super) fn refused_item(&self) -> String {
         REFUSAL_NAMES
             .iter()
             .zip(self.refused)
@@ -217,7 +217,7 @@ impl Fallbacks {
     }
 
     /// `none`, or `{variant} N, ...` in name order.
-    fn errors_item(&self) -> String {
+    pub(super) fn errors_item(&self) -> String {
         errors_text(&self.errors)
     }
 }
@@ -239,7 +239,7 @@ fn errors_text(errors: &BTreeMap<String, usize>) -> String {
 /// `place` with t = (0, 0) then `transform_flat`; a refusal or error, or
 /// a failed flattening, prepares the fill by `spinext_core::prepare` and
 /// is counted in the returned [`Fallbacks`].
-fn place_all(
+pub(super) fn place_all(
     fills: &[Fill],
     flats: &[Result<FlatPath, Error>],
 ) -> Result<(Vec<PreparedFill>, Fallbacks), String> {
@@ -264,7 +264,7 @@ fn place_all(
 
 /// One `prepare-alt` frame's outputs at one scale: every fill of `fills`
 /// prepared by `spinext_core::prepare`.
-fn prepare_all(fills: &[Fill]) -> Result<Vec<PreparedFill>, String> {
+pub(super) fn prepare_all(fills: &[Fill]) -> Result<Vec<PreparedFill>, String> {
     fills
         .iter()
         .map(|f| spinext_core::prepare(f).map_err(|e| format!("prepare: {e:?}")))
