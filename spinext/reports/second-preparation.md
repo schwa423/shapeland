@@ -1,6 +1,12 @@
 # The second preparation: measurements (design/016)
 
-**Result so far (step p3-4's units, CPU only): with a path's
+**Whole frames (below): on `simd` a transform-change frame is 1.7
+to 3.1% shorter with the second preparation; on `cpu` it is 0.7 to
+6.1% longer. The cheaper preparation is a small part of these
+frames, and rasterizing the extra segments takes most of it back
+(`simd`) or more than all of it (`cpu`).**
+
+**The preparation alone (step p3-4's units, CPU only): with a path's
 flattening kept, a transform change (`place` then `transform_flat`)
 takes 0.24 of `prepare`'s time on Glyph and 0.33 on Line and
 Paragraph. Flattening once costs 1.35 to 2.26 times one `prepare`.
@@ -89,14 +95,98 @@ Per output segment on Line: `place` 2.03 ns (207.46 µs over
   uploads. A frame-level row with R19b fills is owed (design/016,
   "What to measure") and is not yet built.
 
-## The A/A check
+## Whole frames on `cpu` and `simd` (step p3-5a)
+
+Tables: `spinext/reports/data/p35-frame/`; ratios by
+`frame_ratio.py` there, from the run medians in the samples files.
+Binary `2b2c113` as both sides of `compare --name p35-frame --runs
+16 --blocks flat-frame`: 32 runs, 2026-12-19 00:39:30 to 01:20:49
+PST, one 90 s pause at the start (load average 4.49); no agent and
+no other command of ours ran.
+
+A timed frame is one transform-change frame of the scene at 1280 ×
+800, the whole frame alternating between scales 1.0 and 1.1:
+prepare every fill (`frame-prepare:` by `prepare`; `frame-flat:` by
+`place` and `transform_flat` on paths flattened at setup, level 2),
+`rasterize_all`, render the whole surface, release the rasters.
+`cpu` 181 timed frames, `simd` 241; `simd`'s default is 10 threads
+here. No fill was refused.
+
+`frame_wall`, µs (medians of the 32 run medians), flat over prepare
+as the per-run median [95% bootstrap interval]:
+
+| scene | renderer | `prepare` | flat | flat over prepare | difference |
+|---|---|---|---|---|---|
+| Glyph | `cpu` | 25,161 | 25,310 | 1.0067 [1.0039, 1.0099] | +149 |
+| Glyph | `simd` 1 thread | 4,338 | 4,258 | 0.9807 [0.9793, 0.9825] | −80 |
+| Glyph | `simd` 10 threads | 2,517 | 2,442 | 0.9742 [0.9667, 0.9790] | −74 |
+| Line | `cpu` | 41,028 | 43,432 | 1.0580 [1.0572, 1.0605] | +2,403 |
+| Line | `simd` 1 thread | 6,105 | 5,984 | 0.9806 [0.9797, 0.9813] | −121 |
+| Line | `simd` 10 threads | 4,401 | 4,284 | 0.9738 [0.9725, 0.9779] | −117 |
+| Paragraph | `cpu` | 42,739 | 45,321 | 1.0605 [1.0598, 1.0624] | +2,582 |
+| Paragraph | `simd` 1 thread | 6,561 | 6,450 | 0.9827 [0.9816, 0.9842] | −111 |
+| Paragraph | `simd` 10 threads | 5,106 | 4,948 | 0.9688 [0.9680, 0.9723] | −158 |
+
+The parts, flat over prepare (difference in µs):
+
+| scene | renderer | `prepare_wall` | `rasterize_wall` | `render_wall` |
+|---|---|---|---|---|
+| Glyph | `cpu` | 0.251 (−141) | 1.094 (+366) | 0.997 (−51) |
+| Glyph | `simd` 1 thread | 0.246 (−138) | 1.049 (+58) | 0.999 (−2) |
+| Glyph | `simd` 10 threads | 0.252 (−146) | 1.053 (+72) | 1.002 (+5) |
+| Line | `cpu` | 0.316 (−464) | 1.156 (+2,829) | 0.995 (−60) |
+| Line | `simd` 1 thread | 0.315 (−459) | 1.116 (+341) | 0.999 (−2) |
+| Line | `simd` 10 threads | 0.320 (−475) | 1.123 (+368) | 1.000 (+1) |
+| Paragraph | `cpu` | 0.322 (−476) | 1.154 (+3,048) | 0.998 (−53) |
+| Paragraph | `simd` 1 thread | 0.324 (−470) | 1.108 (+368) | 0.998 (−3) |
+| Paragraph | `simd` 10 threads | 0.335 (−493) | 1.089 (+338) | 1.001 (0) |
+
+`release_wall` is within 2% (under 4 µs) everywhere.
+
+- **The preparation** repeats p3-4's ratios inside a frame (0.25 to
+  0.33).
+- **Rasterizing** 1.33 to 1.39 times the segments costs 5 to 12%
+  more on `simd` and 9 to 16% more on `cpu`: less than in
+  proportion, the same area being covered by shorter segments.
+- **Rendering** does not change: it works on the rasters.
+- **The frame.** `prepare` is 4 to 16% of a `simd` frame and under
+  2% of a `cpu` frame here, so its saving is small against the
+  frame, and on `cpu` the rasterizer's extra work is about six times
+  it on Line and Paragraph.
+- `frame_cpu` follows `frame_wall` except on `simd` at 10 threads,
+  where it is the measuring thread's share only (Paragraph 0.884).
+- **The picture.** On `cpu`, 20,219 of 1,024,000 pixels differ
+  between the two preparations at scale 1.0 (the three scenes draw
+  the same picture) and 18,741 to 19,839 at scale 1.1. Both are
+  within R36's bound by the conformance checks (p3-3); by how much
+  a pixel differs was not recorded.
+- **The A/A check:** 216 rows, 108 of them probes; 84 not
+  established, 0 established, 24 withheld for drift (4 blocks).
+- **Process names:** 93 names in the run's local files, 6 exported
+  files, 0 occurrences; no samples file exported.
+
+### What this says and does not say
+
+- For these three text scenes on the CPU renderers, the second
+  preparation is worth 2 to 3% of a transform-change frame on
+  `simd` and costs up to 6% on `cpu`.
+- It does not say what it is worth where preparation dominates the
+  frame: the demo's Paris zoom frames spend about 51 of 75 ms in
+  the build (`spinext/reports/retention-layer.md`), on `metal`.
+  Paris is mostly straight lines and is clipped when zoomed, so
+  neither p3-4's ratio nor this section's carries over; not
+  measured.
+- `metal` was not timed with R19b fills (design/016 names `cpu` and
+  `simd`).
+
+## The A/A check of the p3-4 run
 
 The same binary on both sides: 72 rows compared, 54 of them probes;
 of the 18 others 0 established faster, 0 established slower, 18 not
 established, none withheld for drift. Interval hi over lo of the 18
 rows: median 1.0043, all under 1.05.
 
-## Process names
+## Process names in the p3-4 run
 
 104 names in the run's local files. One of them occurs 66 times in
 the exported tables: it is the harness binary's own file name, the
@@ -109,9 +199,8 @@ commit is not recognized as the harness; not fixed).
 
 ## Not measured
 
-- A frame with R19b fills on `cpu`, `simd` or `metal` (the cost of
-  the extra segments downstream); mixed frames; p3-3 builds the
-  conformance side first.
+- A frame with R19b fills on `metal`; `place` on the demo's scenes
+  (Tiger, Paris); mixed frames' time.
 - Transforms other than two scales of the identity; refusals in the
   timed region (none arose).
 - `flatten` at other levels; why `flatten` costs 13.8 ns a segment.
