@@ -1,12 +1,13 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! An independent reference of the proposed second preparation, R19b
-//! (design/016 "The SPEC amendment, word for word"): flattening at a
-//! level (F1 to F6), placing under (M, t) (G1 to G7) and the vertex rule.
+//! An independent reference of the second preparation, R19b of
+//! `spinext/SPEC.md`: flattening at a level (F1 to F6), placing under
+//! (M, t) (G1 to G7), the vertex rule and the prepared fill's segments
+//! in R19b's order.
 //!
-//! Written by the test agent of step p3-t1 from the proposed text alone,
-//! without reading `spinext-core`'s `flat` module, in the manner of
+//! Written by the test agent from the SPEC's text alone, without
+//! reading `spinext-core`'s `flat` module, in the manner of
 //! `spinext-metal/tests/gpu_xform.rs`'s reference: the integers of a
 //! placed fill are `i128`, each vertex is floor((S + 2^38) / 2^39) by
 //! Euclidean division of the exact S, and any intermediate of the vertex
@@ -19,8 +20,7 @@
 //! and an add into a fused multiply-add. `std`'s square root and `floor`
 //! are the correctly rounded IEEE 754 operations section 3 allows.
 //!
-//! Places where the proposed text is silent or ambiguous are marked
-//! `READING` with the reading taken; the text is not yet adopted.
+//! Where a choice rests on one sentence of R19b, a comment quotes it.
 //!
 //! [`budget_ratio`] also checks, in double-double, each vertex before
 //! rounding (S / 2^44 px) against the exact transform of its unrounded
@@ -53,10 +53,9 @@ pub fn p2(j: i32) -> f64 {
 /// +∞: r = floor(v), f = v − r (exact), r + 1 if f ≥ 0.5 else r. An
 /// integer valued f64.
 ///
-/// READING: R19b does not say what rnd gives for a non-finite v (G5's
-/// m_ij·2^(e+44) can overflow to ±∞). Here R20's steps are applied as
-/// written: floor(±∞) = ±∞, f = NaN, so the result is ±∞, which fails
-/// G5's |A_ij| < 2^62; the fill is refused (matrix).
+/// A non-finite v gives a non-finite result. G5 checks its own inputs:
+/// "Every f64 given to rnd here must be finite" (R19b G5), a refusal
+/// (matrix).
 pub fn rnd(v: f64) -> f64 {
     let r = v.floor();
     let f = v - r;
@@ -90,15 +89,16 @@ pub enum FlatError {
         command: usize,
     },
     /// F2: this curve's r is not at most 2^20 (the first such curve).
-    ///
-    /// READING: the design (API section) names no `Error` variant for
-    /// this; `TooManySegments` is the obvious candidate, but this
-    /// reference keeps it apart, so a check may compare the kind.
+    /// "A curve that fails r ≤ 2^20 is R21's error of too many
+    /// segments" (R19b F2): it is of the same kind as `TooManySegments`,
+    /// and conformance compares only the kind
+    /// (`flat::ErrorClass::TooManySegments`). The reference keeps the
+    /// command so that its own tests can see F2's order.
     CurveCount {
         /// Index of the curve's command.
         command: usize,
     },
-    /// F2: the stored segment count exceeds 2^20.
+    /// F2: the stored segment count exceeds 2^20 (R21).
     TooManySegments {
         /// The stored segment count, exact.
         count: usize,
@@ -127,11 +127,9 @@ pub struct RefFlat {
     pub rule: FillRule,
     /// The level s.
     pub level: f64,
-    /// F3 to F5; `None` for the empty path, which has no box.
-    ///
-    /// READING: R19b gives the empty path no box, origin, h or e; the
-    /// design's `FlatPath` has non-optional fields for them. This
-    /// reference has none, and checks do not compare them for it.
+    /// F3 to F5; `None` for the empty path: "An empty path has no box
+    /// and no stored vertices, and no origin, half-extent or exponent"
+    /// (R19b F3). Checks do not compare them for it.
     pub figures: Option<Figures>,
     /// Q_x, Q_y (F6; 0 if no stored point).
     pub q_max: [u32; 2],
@@ -231,10 +229,10 @@ fn cubic_point(p0: Point, p1: Point, p2_: Point, p3: Point, i: usize, n: usize) 
 // The negated comparisons are deliberate: NaN and ∞ must fail them.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn flatten_ref(path: &Path, rule: FillRule, s: f64) -> Result<RefFlat, FlatError> {
-    // F1. READING: F1 lists three conditions in one sentence; they are
-    // checked in the order written: the grammar (R9, first offending
-    // command), then s, then the coordinates (first command with a
-    // non-finite coordinate, in command order).
+    // F1: "The path must be valid (R9); then s must be finite and s > 0;
+    // then every coordinate of every command must be finite." The
+    // grammar's error names the first offending command, the
+    // coordinates' the first command with a non-finite coordinate.
     if let Err(e) = spinext_core::validate_path(path) {
         match e {
             Error::PathGrammar { command, error } => {
@@ -255,11 +253,11 @@ pub fn flatten_ref(path: &Path, rule: FillRule, s: f64) -> Result<RefFlat, FlatE
         }
     }
 
-    // F2. Every curve's r first, in command order, then the path's stored
-    // segment count. READING: the text gives r ≤ 2^20 per curve and the
-    // count for the path in one item; this reference checks every
-    // curve's r before the count, so a path failing both gives the
-    // curve's error. The count is the exact stored segment count.
+    // F2: "For each curve, in path order", r ≤ 2^20; "After every
+    // curve's r has been checked, the path's stored segment count must
+    // be at most 2^20 (R21)." The count carried is the exact stored
+    // segment count; "Which count the error of too many segments carries
+    // is not specified".
     let mut ns = vec![0usize; path.commands.len()];
     let mut cur = Point::default();
     for (command, cmd) in path.commands.iter().enumerate() {
@@ -401,9 +399,9 @@ pub fn flatten_ref(path: &Path, rule: FillRule, s: f64) -> Result<RefFlat, FlatE
             let mut q = [0i32; 2];
             for i in 0..2 {
                 let r = rnd((v[i] - o[i]) * scale);
-                // READING: "Each fits a signed 32-bit integer" is read as
-                // a consequence (|q| is about 2^29 at most), not as a
-                // check with an error of its own; the reference asserts it.
+                // "Each q_x and q_y fits a signed 32-bit integer, a
+                // consequence of F5 and F6" (R19b, informative): no check
+                // of its own, so the reference asserts it.
                 assert!(
                     r.is_finite() && r.abs() < p2(31),
                     "a stored coordinate {r} outside i32"
@@ -547,15 +545,18 @@ pub fn checks(flat: &RefFlat, m: [f64; 4], t: [f64; 2]) -> Checks {
     let s1 = ((m[2] * o[0]).abs() + (m[3] * o[1]).abs()) + t[1].abs();
     let g4 = s0 <= p2(36) && s1 <= p2(36);
     let sigma = if s0 >= s1 { s0 } else { s1 };
-    // G5.
+    // G5: each |A_ij| < 2^62, and "Every f64 given to rnd here must be
+    // finite".
     let scale_a = p2(fig.e + 5 + k);
-    let af = m.map(|v| rnd(v * scale_a));
-    let g5 = af.iter().all(|v| v.abs() < p2(62));
+    let a_in = m.map(|v| v * scale_a);
+    let af = a_in.map(rnd);
     let xo = ((m[0] * o[0]) + (m[1] * o[1])) + t[0];
     let yo = ((m[2] * o[0]) + (m[3] * o[1])) + t[1];
-    let cf = [rnd(xo * p2(5 + k)), rnd(yo * p2(5 + k))];
-    // G7. READING: "2^−(k+6)" is 2^−45 and "2^−50·Σ" the product with
-    // 2^−50 on the left; G7's ‖M‖_F is G2's value.
+    let c_in = [xo * p2(5 + k), yo * p2(5 + k)];
+    let cf = c_in.map(rnd);
+    let g5 = a_in.iter().chain(&c_in).all(|v| v.is_finite()) && af.iter().all(|v| v.abs() < p2(62));
+    // G7: "each product and sum an f64 operation evaluated as written";
+    // 2^−(k+6) is 2^−45, and ‖M‖_F is G2's value.
     let eps = ((((frob * fig.h) * R) + p2(25 - k)) + p2(-(k + 6))) + (p2(-50) * sigma);
     let g7 = eps <= p2(-8);
     // G6, exactly.
@@ -599,10 +600,8 @@ pub fn checks(flat: &RefFlat, m: [f64; 4], t: [f64; 2]) -> Checks {
 /// the first that fails is the error or refusal. `Ok(None)` for the empty
 /// path.
 ///
-/// READING: R19b says the empty path "prepares to no segments under any
-/// placement" and has no box, origin or e, so G3 to G7 cannot be
-/// evaluated for it. This reference applies G1 (an error) and nothing
-/// else to it: any finite (M, t) is accepted, with no integers.
+/// "An empty path is checked by G1 only and gives no segments" (R19b
+/// placing): any finite (M, t) is accepted, with no integers.
 pub fn place_ref(
     flat: &RefFlat,
     m: [f64; 4],
@@ -676,9 +675,10 @@ pub fn vertices_ref(flat: &RefFlat, p: &RefPlaced) -> Vec<[i32; 2]> {
     flat.points.iter().map(|&q| vertex_ref(p, q).0).collect()
 }
 
-/// The prepared fill's segments: for each subpath of k ≥ 2 vertices, the
-/// closed polygon in stored order (closing segment last), zero-length
-/// segments kept.
+/// The prepared fill's segments in R19b's order: "subpaths in path
+/// order, and for a subpath with vertices v_0, ..., v_{k−1} the segments
+/// v_0 → v_1, ..., v_{k−2} → v_{k−1}, then v_{k−1} → v_0", zero-length
+/// segments kept. Conformance compares them in this order (R47 item 1).
 pub fn segments_ref(flat: &RefFlat, vertices: &[[i32; 2]]) -> Vec<Segment> {
     let mut out = Vec::with_capacity(flat.segment_count());
     let mut start = 0usize;

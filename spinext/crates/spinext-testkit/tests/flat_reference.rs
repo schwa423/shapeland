@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Tests of the R19b reference (`flat_reference`) itself: the proposed
-//! example 9.10 figure by figure, the by-hand cases of design/016's
+//! Tests of the R19b reference (`flat_reference`) itself: example 9.10
+//! figure by figure, the prepared fill's segment order, the by-hand cases of design/016's
 //! testing plan, agreement with `spinext-metal/tests/gpu_xform.rs`'s
 //! reference, and the two inferences on generated near-limit fills.
 
@@ -32,7 +32,8 @@ fn square_9_10() -> Path {
 
 const ID: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
 
-/// The proposed example 9.10, every figure against the text, bit for bit.
+/// Example 9.10, every figure against the text, bit for bit, the
+/// segments in order.
 #[test]
 fn example_9_10() {
     let flat = flatten_ref(&square_9_10(), FillRule::NonZero, 2.0).expect("9.10 flattens");
@@ -121,6 +122,57 @@ fn example_9_10() {
     })
     .expect("R19 prepares it");
     assert_eq!(r19.segments, segs);
+}
+
+/// R19b's segment order on two drawn subpaths and a curve: subpaths in
+/// path order; within each, v_0 → v_1, ..., v_{k−2} → v_{k−1}, then
+/// v_{k−1} → v_0.
+#[test]
+fn segments_in_order() {
+    let mut p = Path::new();
+    p.move_to(0.0, 0.0)
+        .line_to(4.0, 0.0)
+        .quad_to(Point::new(4.0, 4.0), Point::new(0.0, 4.0))
+        .close()
+        .move_to(8.0, 8.0)
+        .line_to(6.0, 8.0)
+        .line_to(6.0, 6.0);
+    let r = flatten_ref(&p, FillRule::EvenOdd, 4.0).expect("flattens");
+    let k0 = r.subpath_ends[0] as usize;
+    assert!(
+        k0 > 3,
+        "the curve gives interior points: {:?}",
+        r.subpath_ends
+    );
+    assert_eq!(r.subpath_ends, vec![k0 as u32, k0 as u32 + 3]);
+    let placed = place_ref(&r, ID, [0.0, 0.0])
+        .expect("accepted")
+        .expect("integers");
+    let v = vertices_ref(&r, &placed);
+    let segs = segments_ref(&r, &v);
+    let mut want = Vec::new();
+    for (start, end) in [(0, k0), (k0, k0 + 3)] {
+        for i in start..end - 1 {
+            want.push(Segment::new(v[i][0], v[i][1], v[i + 1][0], v[i + 1][1]));
+        }
+        want.push(Segment::new(
+            v[end - 1][0],
+            v[end - 1][1],
+            v[start][0],
+            v[start][1],
+        ));
+    }
+    assert_eq!(segs, want);
+    assert_eq!(segs[0], Segment::new(0, 0, 128, 0));
+    assert_eq!(segs[k0 - 1], Segment::new(0, 128, 0, 0));
+    assert_eq!(
+        segs[k0..],
+        [
+            Segment::new(256, 256, 192, 256),
+            Segment::new(192, 256, 192, 192),
+            Segment::new(192, 192, 256, 256),
+        ]
+    );
 }
 
 /// The constants' bits are the f64 nearest 64/15, 64/5 and √2·2^−29.

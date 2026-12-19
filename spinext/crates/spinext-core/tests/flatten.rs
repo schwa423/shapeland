@@ -22,9 +22,12 @@ use spinext_testkit::flat::{
 ///
 /// STAND-IN for p3-1: the existing variants R19b reuses are classified;
 /// the variants p3-1 adds (F1's non-finite point with its command, the
-/// invalid level, F5's extent, F2's per-curve r if it gets its own, and
-/// `Refused(Refusal)` with `Refusal::{Level, Range, Origin, Matrix, Rows,
-/// Budget}` mapped to `ErrorClass::Refused`) must be added here as arms.
+/// invalid level, F5's extent, and `Refused(Refusal)` with
+/// `Refusal::{Level, Range, Origin, Matrix, Rows, Budget}` mapped to
+/// `ErrorClass::Refused`) must be added here as arms.
+/// F2's curve with r above 2^20 is R21's error of too many segments (R19b
+/// F2), so it classifies as `ErrorClass::TooManySegments` with no arm of
+/// its own.
 fn classify(e: &Error) -> ErrorClass {
     match *e {
         Error::PathGrammar { command, error } => ErrorClass::Grammar { command, error },
@@ -88,7 +91,7 @@ fn flatten_count_at_2_20() {
     assert_eq!(classify(&e), ErrorClass::TooManySegments);
 }
 
-/// Example 9.10 (proposed), through the implementation.
+/// Example 9.10, through the implementation, the segments in order.
 #[test]
 #[ignore = "p3-2"]
 fn example_9_10() {

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The second preparation's conformance data and checks (design/016
-//! "Conformance", R47 item 1 as proposed for R19b).
+//! "Conformance", R47 item 1 for R19b): the stored points and figures of
+//! each flattened path, each placed fill's integers or its refusal, every
+//! vertex, and the prepared fill's segments in order.
 //!
 //! `fixtures/flatten.json` is written by the independent reference
 //! [`crate::flat_reference`] from [`fixture_inputs`]: the by-hand cases
@@ -65,12 +67,11 @@ pub enum ErrorClass {
         /// Its command.
         command: usize,
     },
-    /// F2: a curve's r above 2^20.
-    CurveCount {
-        /// Its command.
-        command: usize,
-    },
-    /// F2: more than 2^20 stored segments.
+    /// F2: R21's error of too many segments, from a curve's r above 2^20
+    /// or from more than 2^20 stored segments. "Which count the error of
+    /// too many segments carries is not specified; conformance compares
+    /// only its kind" (R19b F2), so neither the count nor the curve is
+    /// carried.
     TooManySegments,
     /// F5: the half-extent outside 2^−960 ≤ h < 2^960.
     Extent,
@@ -89,11 +90,9 @@ impl ErrorClass {
             FlatError::Grammar { command, error } => Self::Grammar { command, error },
             FlatError::Level => Self::Level,
             FlatError::NonFinitePoint { command } => Self::NonFinitePoint { command },
-            FlatError::CurveCount { command } => Self::CurveCount { command },
-            // READING: the count an error carries is not compared; the
-            // reference's is exact, R21's existing variant documents a
-            // lower bound.
-            FlatError::TooManySegments { .. } => Self::TooManySegments,
+            FlatError::CurveCount { .. } | FlatError::TooManySegments { .. } => {
+                Self::TooManySegments
+            }
             FlatError::Extent => Self::Extent,
         }
     }
@@ -924,7 +923,6 @@ fn raw_error(e: ErrorClass) -> RawError {
         ),
         ErrorClass::Level => ("level", None, None),
         ErrorClass::NonFinitePoint { command } => ("non-finite-point", Some(command), None),
-        ErrorClass::CurveCount { command } => ("curve-count", Some(command), None),
         ErrorClass::TooManySegments => ("too-many-segments", None, None),
         ErrorClass::Extent => ("extent", None, None),
         other => panic!("not a flatten error: {other:?}"),
@@ -950,7 +948,6 @@ fn error_of(r: &RawError) -> ErrorClass {
         },
         "level" => ErrorClass::Level,
         "non-finite-point" => ErrorClass::NonFinitePoint { command: command() },
-        "curve-count" => ErrorClass::CurveCount { command: command() },
         "too-many-segments" => ErrorClass::TooManySegments,
         "extent" => ErrorClass::Extent,
         other => panic!("flatten error kind {other:?}"),
@@ -1234,11 +1231,6 @@ fn expected_segments(want: &ExpectedFlat, vertices: &[[i32; 2]]) -> Vec<Segment>
     segments_ref(&r, vertices)
 }
 
-fn sorted(mut v: Vec<Segment>) -> Vec<Segment> {
-    v.sort_by_key(|s| (s.x0, s.y0, s.x1, s.y1));
-    v
-}
-
 /// Places one case's placements with the implementation and compares.
 fn check_placements(
     f: &FlatFns,
@@ -1268,13 +1260,10 @@ fn check_placements(
                     }
                 }
                 let prepared = (f.transform_flat)(got, &placed);
-                // READING: R21 gives the segments' order no meaning, so
-                // they are compared as a multiset, though R19b's text
-                // also fixes an order (stored order, closing segment
-                // last).
+                // "Conformance compares them in this order (R47)" (R19b):
+                // the segments are compared in order, not as a multiset.
                 if prepared.rule != case.rule
-                    || sorted(prepared.segments.clone())
-                        != sorted(expected_segments(want, vertices))
+                    || prepared.segments != expected_segments(want, vertices)
                 {
                     out.push(format!(
                         "{tag}: transform_flat differs ({} segments)",
