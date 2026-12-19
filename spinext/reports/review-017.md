@@ -1,0 +1,290 @@
+# Review of design/017 (Draft): flattened paths kept and transformed on the GPU
+
+Reviewer pass under D-83 item 3, brief `spinext/steps/r017.md`. Read
+only; citations checked at `b54db26` (the demo's `frame.rs` and
+`clip.rs` read from `git show b54db26:...`, since o3 changed them at
+HEAD). Severity: **blocks the build**, **must fix before approval**,
+**note**. No finding blocks the build: each gap below has a local fix,
+and none, as I read it, gives wrong pixels or an unbounded GPU loop if
+the builder does the obvious thing. Several would, if the builder
+guesses wrong, which is why they must be settled in the text.
+
+## Findings
+
+### Bounds
+
+1. **Must fix. "Sizes", "Per-frame work": a fill with n = 0 is not
+   defined.** An empty path, or one made only of single-vertex
+   subpaths (`flat.rs` 63-75 counts them as 0 segments), has an empty
+   stored box once those are dropped. The corner box, its rows, P and
+   I are then computed from nothing (a `walk_box`-style MAX/MIN
+   sentinel under a non-zero A gives huge corners and a spurious
+   `PlacedOutOfRange`). On the GPU, the clamp "l to the fill's n less
+   one" underflows for n = 0, and "binary search over the table's
+   segment bases" does not say which fill wins a tie: it must be the
+   last fill whose base is at most g, as `batch_row_words` does
+   (`rasterize.metal` 892-901), or a zero-segment fill is picked. Fix:
+   a flat fill with n = 0 takes `FillBox::default()` and is never put
+   in the transform table (or the table skips it); say "last base ≤ g";
+   clamp with `max(n, 1) − 1` as `xform_int` does with
+   `max(fills, 1u) - 1u` (`xform.metal` 36).
+2. **Must fix. "Per flat chain": the scan's cap is the wrong
+   quantity.** The draft scans the chain's per-segment item counts
+   with "its cap the chain's I". The array scanned has the chain's
+   segment count of words; the cap that keeps the read inside it is
+   that count, not I (I ≥ ⌈9n/8⌉ > n). With the length word
+   CPU-written it is harmless on valid data, but the clamp does not
+   do what D-21's practice (`rasterize.metal` 65-81) asks. The
+   `bound` argument of `scan()` (`batch.rs` 429-469), which sizes the
+   dispatch, must also be the segment count. And `scan()` binds
+   `values` from offset 0 (`Arg::Buf(values)`, 444 and 457); scanning
+   one chain's slice of a flush-wide counts buffer needs an offset
+   variant. Say so.
+
+### Byte equality
+
+3. **Must fix. "The API": `place` changes behaviour.** The draft
+   moves `place` into `place_figures`, whose "empty-path test reads
+   n = 0 instead of `points.is_empty()`". A path of one `MoveTo` has
+   points and n = 0. Today `place` runs G2 to G7 on it (`flat.rs`
+   465 tests `points.is_empty()`) and can refuse; with the n = 0 test
+   it returns an all-zero `Placed`. SPEC R19b checks only the *empty*
+   path by G1 alone, and the testkit's independent `place_ref`
+   (`flat_reference.rs` 629: `flat.figures.is_none()`) agrees with
+   today's code. So "`place` is unchanged in behaviour" is false, and
+   g1's conformance against `place_ref` may fail. Fix: `FlatFigures`
+   keeps the stored point count before the drop, or an `empty` flag,
+   and the test reads that.
+4. **Must fix. "What lives on the GPU": `upload_flat` validates
+   nothing.** `FlatPath`'s fields are all `pub` (`flat.rs` 29-48), so
+   a caller can hand over non-monotone `subpath_ends`, an end past
+   `points.len()`, a last end that is not `points.len()`, points
+   beyond `q_max`, or n over 2^20. Then `cpu` and `simd` panic in
+   `transform_flat` (`&flat.points[start..end]`, 586), and G6 in
+   `validate_placed`, which reads the figures' Q, no longer bounds
+   the GPU's `long` products: overflow is undefined in MSL. That
+   breaks "the same error on every renderer" and R46. Fix: upload
+   checks those five properties (and |q| ≤ 2^29, flatten's own bound,
+   `flat.rs` 379), recomputes n, the stored box, L_x and L_y and Q
+   from the points, and returns a named error on all three
+   renderers. Add the by-hand cases.
+
+### Dispatches and command buffers
+
+5. **Must fix. Summary, "Count": the dispatch figure assumes the
+   chain count does not change, and the draft does not meet the
+   brief's rule.** "1 + 4·c_f more dispatches than the same frame's
+   chains today" holds only if c_f equals today's chain count c.
+   Since P ≥ 3n, it will not on Paris: 3 × 1,277,120 + ⌈1,277,120 /
+   16⌉ = 3,911,180 > 2^21 = 2,097,152. So two flat chains are certain
+   from the n terms alone, not a "may", and three are likely once the
+   length term (above 283,124 to pass 2^22) is added. That costs
+   about 1 + 4·c_f + 20·(c_f − c) dispatches and c_f − c more sorts.
+   Also, every fill with n ≥ 1 adds at least 4 to Σ P, so the chain
+   count, and with it the dispatch count, grows with the number of
+   fills, about three times as fast as today's exact walk. The brief
+   says the count "must not grow with the number of fills or paths".
+   "Not known" admits that today's count already grows; the
+   Conclusion and Summary should say plainly that this design does
+   not meet the rule either, and put the choice to the owner. Fix:
+   correct the formula, state the Paris minimum, and add a question
+   (for example, a tighter P from per-path pieces counted at upload
+   under a reference scale, Q4 (c)).
+6. **Note. `flush_queue`'s early return** reads only `self.queue`
+   (`renderer.rs` 1603). The second queue of flat fills must be added
+   there and to the swap and clear at 1657-1660.
+
+### Lifetime
+
+7. **Must fix. "What lives on the GPU": where the CPU-written
+   per-fill rows and `BatchFill`s go.** They are written every flush
+   and read by the GPU. Unless they go into the staging set, under
+   its busy-until (`flush_queue` 1618-1633, design/014), the CPU can
+   overwrite a table the previous frame's command buffer is still
+   reading, and pixels are wrong. Name the buffer: a new table in
+   `Tables`, laid out by `plan_flush`.
+8. **Must fix. "Upload": growth copies "the live paths" only.**
+   Compaction copies "every path that is live or named by a queued
+   fill"; growth must do the same, or copy the old buffer verbatim.
+   Otherwise a fill queued on a released path reads moved or missing
+   words. Say also whether growth rewrites bases.
+9. **Must fix. "GPU, per flush": chain offsets.** The chains'
+   segments, fill indices and item counts "lie one after another" in
+   one flush-wide buffer and are bound at each chain's offset. Today
+   every chain table is bound at an offset aligned to `TABLE_ALIGN` =
+   256 bytes, chosen because it is accepted on every Mac GPU
+   (`batch.rs` 61-65). Chain c's segment offset 16·s_c is not
+   aligned. Pad each chain's start (and say how `flat_transform` maps
+   g past the gaps), or show that the unaligned offset is valid.
+
+### The layer
+
+10. **Must fix. "The API", `spinext-retain`: commit's error contract
+    and the request API.** `Layer::commit` promises that on `Err`
+    nothing is rasterized or kept and the layer is as it was before
+    the frame (`layer.rs` 215-222). The draft's commit makes three
+    renderer calls (`upload_flat` per new path, `rasterize_all`,
+    `rasterize_placed_all`) and says "both validated before either
+    retains anything". No `FlatRenderer` method validates without
+    retaining. It can be met: the layer runs `validate_prepared_fill`
+    and `validate_placed` (both in core) before any call. The draft
+    must say that, and say what happens to paths already uploaded
+    when a later call fails (released, or kept as current-level
+    paths). Two more gaps: (a) `Make::Placed(flat, placed)` names a
+    `FlatId` at request time, but the draft uploads at commit, so the
+    miss must name a pending path; (b) nothing says how the layer
+    knows the level before the frame's first `request_flat`
+    (`make` must flatten at some level). A frame-start call taking
+    ‖M‖_F, or the level passed by the caller, is needed. Coarsening
+    "when every request of a frame is at most a quarter" can only be
+    decided at commit, so it takes effect the next frame; say so.
+11. **Note. Level history is part of the frame's input.** Under
+    hysteresis the segments of a frame depend on earlier frames. R46
+    holds, since the scene's fills include their level, but the
+    `cpu` reference in g7 must replay the same level sequence.
+    Check whether the `bench` zoom views (A and B alternate) straddle
+    a power of two of ‖L‖_F: if they do, rule (b) re-flattens every
+    frame and rule (a) never does, which should be stated against
+    g7's expected numbers.
+12. **Note. `FlatId` exhaustion**: `new_id` panics when raster ids
+    run out (`renderer.rs` 1515). At 50,620 uploads per Paris
+    level crossing, a u32 lasts about 84,000 crossings. An error is
+    better than a panic; say which.
+
+### Culling on the corner box
+
+13. **Must fix. "Culling and clipping": where the f64 box comes from,
+    and when.** Culling uses "the corners of the stored path's f64
+    box under L", that is F3's box, which is in `FlatFigures`. But
+    "Flattening is lazy: a culled or clipped fill is never
+    flattened", so a fill to be culled has no figures yet. F3's box
+    is the control-point box (SPEC F3: every point of every command)
+    and does not depend on the level. Fix: compute it once per path,
+    held beside the scene or in the layer. Also state the condition
+    that makes "contains today's box" exact in floating point:
+    `transformed_box` computes x' = (l00·x + l01·y) (`clip.rs`
+    99-130 via R18's `transform`, 139); each rounding step is monotone in
+    x and in y, so the same expression on the four corners bounds
+    every point. With a different expression or order it may not.
+    Last, corner-box culling must be under `Second` only: under
+    `First` it keeps more fills and breaks `frame_oracle.rs`'s
+    field-by-field lockstep (`frame_oracle.rs` 1-12), which g7 says
+    stays unchanged.
+14. **Note. `validate_placed`'s limit**: 2^20 − 1 per corner vertex,
+    against `validate_prepared_fill`'s 2^20 (`MAX_PREPARED_COORDINATE`,
+    `limits.rs` 21; `prepared.rs` 71). It is stricter, and it applies
+    to box corners that need not be vertices. The claim that `place`'s
+    output always passes is [I]. If it is wrong for some fill, that
+    fill becomes a commit error instead of an R19 fallback. Have the
+    layer run `validate_placed` at request time and fall back on
+    failure: it is O(1) and in core.
+
+### Steps
+
+15. **Note. Steps g3 and g4: `Stages` other than `All`.** `metal`'s
+    `rasterize_all` sends fills to `add_on_cpu` when not every stage
+    runs on the GPU (`renderer.rs` 2834-2838). `rasterize_placed`
+    needs the same branch (CPU `transform_flat`, then `add_on_cpu`).
+    No step names it.
+16. **Note.** No step needs a protected file as far as I can see.
+    New counts words grow `RC_WORDS` (`msl.rs` 72). The existing
+    tests use it generically (`gpu_bounded_loops.rs` 214, 244;
+    `tests/layout.rs` 260), so they still build, but the draft should
+    give the new word indices. g7 changes the existing `bench_blocks`
+    (by adding a variant); say whether existing block names and
+    outputs stay as they are, for the A/A baselines.
+
+### Claims about the code
+
+17. **Note. D-21** is "GPU tests run only when asked for"
+    (`plan/decisions.md` 234). The rule that every loop is bounded by
+    data the CPU wrote is in `rasterize.metal` 65-81 and design/007.
+    The brief makes the same slip.
+18. **Note. "Removed per flat fill [R, ... `renderer.rs`
+    1691-1750]"**: those lines are `write_tables`, the staging copies
+    only. The validation walk is `rasterize_all` 2828-2830, and the
+    copy and both walks are `queue_fill` 1473-1505.
+
+### The expected gains
+
+19. **Must fix. "Expected at g7": the Paris range does not follow
+    from its own terms.** 72.93 − (13.7 + 16.9 + 3.5 + 3 + 4 = 41.1) +
+    (2 to 8) + (1 to 3) gives 34.8 to 42.8 ms, not "35 to 40". For
+    2048², the same items from pf1's 2048² table (11.63 + 2.61 + 2.35
+    + 3.89 + 4.70 + 7.58 + 3.44 + 3.66 + about 4 = 43.9) give 84.07 −
+    43.9 + 3 to 11 = 43.2 to 51.2, not "45 to 50". Tiger: "about 0.6
+    ms" removed in "The experiment" against 0.33 + 0.4 = 0.73 ms
+    (27% of 2.73) in "Expected". Also say that the GPU wait is about
+    the whole GPU time (`gpu_cb_plain` 13.52 against the wait's 14.64
+    ms; 22.95 against 23.97 at 2048², pf1 table and categories). The
+    GPU is not hidden behind the CPU, so every added GPU millisecond
+    (the stage, 16 to 18% more segments and pieces, one or two more
+    sorts from finding 5) adds to the wall one for one. What could
+    remove the gain: c_f − c extra chains (24 dispatches and a sort
+    each); the pool's entry reservations at about 3× (P) before
+    `learn`, which can grow the pool; and more place-item candidates
+    from the looser box.
+
+## Checked and found right
+
+- **P**: per sloped segment pieces = crossed_y + crossed_x + 1
+  (`renderer.rs` 2597-2598, `raster.rs` 690-693, 716). crossed ≤
+  (|d| + 31)/32. |ΔX| ≤ (|A00||Δq_x| + |A01||Δq_y|)/2^39 + 1, since X
+  is S/2^39 rounded to nearest and C cancels. Summing gives ≤
+  num/2^44 + n/16 + 2.9375n, which is ≤ the draft's P. No input
+  exceeds it as long as the GPU's vertices are `transform_point`'s.
+- **I**: ⌈(M + 1)/8⌉ ≤ M/8 + 1 and M ≤ (|dx| + |dy| + 31)/32. The sum
+  is ≤ num/2^47 + n/128 + n·(1 + 31/256), and 1.1211 ≤ 9/8. I ≤ P
+  term by term, so a chain's Σ I ≤ its Σ P ≤ 2^21, which fits the u32
+  scan totals and `counts` (`batch.rs` 341).
+- **Ranges**: G6 gives |A_i0|·L_x ≤ 2n·2^63 < 2^84, so P < 2^42.
+  That fits u64, and u128 is enough for the numerator.
+- **Vertex rule**: the kernel's `(A0·q_x + A1·q_y) + C`, `+ 2^38`,
+  `>> 39` matches `transform_point` (`flat.rs` 561-573) and
+  `xform_int` (`xform.metal` 25-46). G6 includes the tie term, so
+  nothing wraps.
+- **Segment assembly**: the successor and closing pair match
+  `transform_flat` (581-614); dropping single-vertex subpaths keeps
+  the same order; a zero-length segment has 0 items and 0 pieces.
+- **Expand**: "the last j with pos[j] ≤ gid" never lands on a
+  zero-count segment, because a zero-count j has pos[j+1] = pos[j]
+  unless j is last, and then pos[j] = total > gid.
+- **`open` false** for closed subpaths. The header's j0, rows, i0,
+  i1 and open come from the entries (`batch_header`, `rasterize.metal`
+  834-872), so a looser `BatchFill` box does not change header bytes.
+  It changes only the row-word layout, which R46 allows.
+- **Figures from the reports**: 10.2, 11.6, 0.56 and 0.77 MB (from
+  p3-6's stored counts); 0.345 and 0.397; place at 39.1 ns a fill
+  ((4,572 − 1,277,120 × 2.03 ns)/50,620); 2 to 7.6 ms for 50,620
+  fills at 40 to 150 ns; 9.96 and 31.5 µs and 1.16 and 1.11 (x12b);
+  the pf1 figures 72.93, 58.08, 13.7, 16.9, 3.5, 4.62, 3.45 and
+  14.64; about 40 MB and 31 MB of per-flush buffers.
+- **Citations matching the code** (31): `flat.rs` 526-538, 561-573,
+  581-610; `kernels.rs` 567-569; `renderer.rs` 713-745, 1475-1508,
+  1807-1836, 1840-1845, 1982-1989, 2595-2606, 2599; `raster.rs` 70,
+  690-693, 698; `batch.rs` 6-17, 334-349, 429-469; `rasterize.metal`
+  65-81, 409, 719, 880-912; `xform.metal` 25-46; `layout.rs` 759,
+  1050-1065; `clip.rs` 47, 99; `frame.rs` 163-168, 595, 608-613,
+  615-618, 653-660 (at `b54db26`); `view.rs` 331-355; `fixtures.rs`
+  282. The two that do not match are findings 17 and 18.
+
+## Not checked
+
+- Anything on a GPU: whether Metal accepts unaligned buffer offsets
+  (finding 9), and whether retained command buffers keep a replaced
+  arena alive (the pool's compaction relies on the same mechanism,
+  `batch.rs` 21-22).
+- The proof that a corner vertex of the stored box stays within 2^20
+  − 1 under G3 and G7. I followed it only far enough to find it
+  plausible (stored points are clamped to the rounded box edges,
+  `flat.rs` 209-210).
+- `GpuPool`'s growth and compaction policy under reservations about
+  3× today's, and whether `place_items_from_bounds` sizes anything
+  from the bounds.
+- `model/`, `batch_hooks.rs`, `xform_hooks.rs`, the workloads
+  (`flat_bench.rs`, `bench_blocks.rs`), `view.rs` beyond `place`, and
+  design/008, 014, 015 and 007 in full (read by section only); SPEC
+  R42 to R45; D-51 to D-58.
+- The demo at HEAD (after o3): citations were checked at `b54db26`
+  as the draft states. Line numbers in `frame.rs` and `clip.rs` have
+  moved since.
