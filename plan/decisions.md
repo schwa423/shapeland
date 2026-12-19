@@ -1126,3 +1126,13 @@ G2 to G5 and stays as the overflow guarantee; a non-finite ‖M‖_F
 fails G2. The text is applied to `spinext/SPEC.md`, and p3-t1's
 tests are tightened for (8), before p3-1 is built.
 
+## D-77 — The SPEC defines a refusal
+
+2026-12-18. R19b used "refusal" without saying what it means for
+the fill; R7 defines errors only. Josh agreed to one sentence where
+placing is introduced: "A refusal is not an error: the fill is not
+prepared by this rule, and the caller may prepare it by R19
+instead." R21's "order carries no meaning" stands beside R19b's
+order for conformance, reconciled inside R19b (the raster value
+does not depend on the order).
+

@@ -290,7 +290,9 @@ consequence of F5 and F6.
 
 *Placing.* A flattened path is placed under (M, t) as follows, checks
 in this order; the first that fails is the refusal (or error) given.
-An empty path is checked by G1 only and gives no segments.
+A refusal is not an error: the fill is not prepared by this rule, and
+the caller may prepare it by R19 instead. An empty path is checked by
+G1 only and gives no segments.
 
 G1. Error: the four entries of M and t_x, t_y must be finite.
 
