@@ -17,7 +17,7 @@
 //! ([`super::bench::scripted_views`]), and the frame is the demo's on
 //! `metal`: [`Stage::build`] (culling, clipping, preparing the fills its
 //! rasters lack, `rasterize_all`), `render_in_place` of the whole surface,
-//! the release of the rasters the frame no longer uses, then `wait()`.
+//! `wait()`, then the release of the rasters the frame no longer uses.
 //!
 //! Rows: `frame_wall` and `frame_cpu` (the measuring thread's wall and
 //! CPU time over all of it), `prepare_wall` (the wall time of the build
@@ -76,8 +76,8 @@ fn metal_of(stage: &mut Stage) -> &mut MetalRenderer {
     }
 }
 
-/// One frame of `view` on `stage` (metal): built, rendered in place, its
-/// stale rasters released, then waited for. Returns what the build did,
+/// One frame of `view` on `stage` (metal): built, rendered in place and
+/// waited for, its stale rasters released. Returns what the build did,
 /// the pixels when `read`, and the frame's candidates.
 fn draw(
     stage: &mut Stage,
@@ -88,14 +88,15 @@ fn draw(
     read: bool,
 ) -> Result<(Built, Option<Vec<u8>>, u64), String> {
     let built = stage.build(scene, view, size, scene.background)?;
-    let token = metal_of(stage)
+    let r = metal_of(stage);
+    let token = r
         .render_in_place(&built.frame, tile, &built.frame.damage)
         .map_err(|e| format!("render: {e:?}"))?;
-    stage.release(&built.stale)?;
     token.wait();
     let pixels = read.then(|| token.pixels());
     drop(token);
-    let candidates = metal_of(stage).key_log().candidates;
+    let candidates = r.key_log().candidates;
+    stage.release(&built.stale)?;
     Ok((built, pixels, candidates))
 }
 
@@ -247,14 +248,15 @@ fn bench_block_run(
             next ^= 1;
             let built = stage.build(demo, &view, size, demo.background)?;
             let built_wall = t0.elapsed();
-            let token = metal_of(&mut stage)
+            let r = metal_of(&mut stage);
+            let token = r
                 .render_in_place(&built.frame, tile, &built.frame.damage)
                 .map_err(|e| format!("render: {e:?}"))?;
+            token.wait();
+            drop(token);
             let t1 = Instant::now();
             stage.release(&built.stale)?;
             let release_wall = t1.elapsed();
-            token.wait();
-            drop(token);
             // The test aid's spin (`--busy-loop`), inside the timed region.
             super::busy::spin("frame", t0);
             let wall = t0.elapsed().as_secs_f64() * 1e6;
