@@ -14,12 +14,12 @@
 //! update (and one step of spin) and renders only if something changed:
 //! the frame ([`super::frame::build_frame_guarded`]: culling and
 //! clipping against the guard rectangle); on `metal`,
-//! `render_in_place`, the release of the rasters the frame replaced,
-//! `wait()` and the present of the renderer's target buffer (seam H2);
-//! on `cpu` and `simd`, a render into a `Target` copied into a shared
-//! buffer of the demo's, then the same present, then that release.
-//! Keys `1` to `5`, `c`, `s`, `m` and `t` switch scene, renderer and
-//! tile size; a scene or renderer switch is a full redraw. A bench scene's file is read, checked and
+//! `render_in_place`, `wait()` and the present of the renderer's target
+//! buffer (seam H2); on `cpu` and `simd`, a render into a `Target` copied
+//! into a shared buffer of the demo's, then the same present; then the
+//! rasters the frame replaced are released. Keys `1` to `5`, `c`, `s`,
+//! `m` and `t` switch scene, renderer and tile size; a scene or renderer
+//! switch is a full redraw. A bench scene's file is read, checked and
 //! parsed on the render thread the first time it is shown, the title
 //! saying so; a missing or different file leaves the scene as it was,
 //! with the message in the title. With nothing to render it pauses the
@@ -615,12 +615,6 @@ impl Render {
                     return;
                 }
             };
-            // The rasters the frame replaced go before the wait: the
-            // release never waits on the GPU.
-            let released = self.stage.release(&built.stale);
-            let DemoRenderer::Metal(r) = self.stage.renderer() else {
-                unreachable!("the stage's kind is metal");
-            };
             token.wait();
             let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
             let times = r.take_render_times();
@@ -628,6 +622,7 @@ impl Render {
                 self.presenter
                     .present(&update.drawable, r.in_place_buffer(&token), false);
             drop(token);
+            let released = self.stage.release(&built.stale);
             self.readout.cpu_ms = cpu_ms;
             let gpu =
                 (!times.is_empty()).then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
