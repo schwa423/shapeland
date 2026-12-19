@@ -42,17 +42,26 @@
 //! none. Completion is learned by polling on the renderer's thread
 //! (`SharedTimeline`, over the model's `Timeline`), and every CPU wait on
 //! the GPU waits until a value: a frame slot's busy-until when it is
-//! reclaimed; the value of each flush not yet waited for, before the
-//! staging set is written and before the pool is read; and in an
-//! [`InPlace`] token, the values of its render, of the renders before it
-//! and of the target's writers. The holders keep values: a frame slot its
-//! busy-until, the staging set and the compaction's table theirs, the
-//! pool each slot's ready-at, its layout value and last writer, the
-//! target its ready-at. In debug builds the CPU's writes of a frame slot,
-//! the staging set and the compaction's table assert I2 (completed at
-//! least their busy-until), and its reads of a header, a raster's entries
-//! and the `PoolState` assert I3 (completed at least their ready-at and
-//! the layout value); I1 is the timeline's own.
+//! reclaimed; a staging set's busy-until when a flush finds both sets
+//! busy; a raster's ready-at and the layout value before its entries are
+//! read; the value of each flush not yet waited for before the whole pool
+//! is read (`flush()`, the stages below [`Stages::Place`], test hooks);
+//! and in an [`InPlace`] token, the values of its render, of the renders
+//! before it and of the target's writers. The holders keep values: a
+//! frame slot its busy-until, each staging set and the compaction's table
+//! theirs, the pool each slot's ready-at, its layout value and last
+//! writer, the target its ready-at. In debug builds the CPU's writes of a
+//! frame slot, a staging set and the compaction's table assert I2
+//! (completed at least their busy-until), and its reads of a header, a
+//! raster's entries and the `PoolState` assert I3 (completed at least
+//! their ready-at and the layout value); I1 is the timeline's own.
+//!
+//! Two staging sets hold the CPU-written tables of a flush's chains
+//! (design/014, "The second staging set", Q3 (a)): a flush takes the
+//! first set by index whose busy-until is complete, so set 0 whenever the
+//! previous flush has completed; when both are busy it waits for the
+//! older, one counted wait. Set 1's buffers are made or grown only when a
+//! flush takes it.
 //!
 //! `release` never waits and never commits (step tl4): a queued fill is
 //! dropped from the queue; a held raster folds at once when its size is
@@ -61,13 +70,13 @@
 //! before a compaction is encoded. `raster_value` waits only until the
 //! later of the raster's ready-at and the pool's layout value.
 //!
-//! Where the renderer differs from `crate::model::timeline`'s model,
-//! which is design/014's end state with step tl5: the staging write still
-//! waits until every flush not yet waited for, so there is one staging
-//! set. That wait is one wait per flush, counted as each flush's command
-//! buffer was waited for before (and an [`InPlace`] waits once per
-//! earlier render and target writer), so the counters do not move; the
-//! model makes one wait per call.
+//! Where the renderer differs from `crate::model::timeline`'s model: a
+//! wait for every flush (before the whole pool is read) is one wait per
+//! flush, and an [`InPlace`] waits once per earlier render and target
+//! writer, so that those counted waits stay one per command buffer; the
+//! model makes one wait per call. A flush without chains reserves set 0
+//! without waiting for it, writing nothing into it; the model chooses no
+//! set for it.
 
 use core::ops::Range;
 use std::cell::RefCell;
@@ -106,10 +115,10 @@ use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
 use crate::model::solid;
-use crate::model::timeline::Timeline;
 /// A value on the renderer's timeline (design/014, "The public surface"):
 /// see [`MetalRenderer::completed`].
 pub use crate::model::timeline::TimelineValue;
+use crate::model::timeline::{STAGING_SETS, Timeline};
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
@@ -733,6 +742,33 @@ fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
     plan
 }
 
+/// A flush's choice of staging set ([`choose_staging_set`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StagingChoice {
+    /// The set, free: its busy-until is complete or it was never read.
+    Free(usize),
+    /// The set, the older of the busy ones, and the busy-until to wait
+    /// for before it is written.
+    WaitFor(usize, TimelineValue),
+}
+
+/// Design/014 Q3 (a): the first staging set by index whose busy-until
+/// (`busy`, `None` for a set never read) is at most `completed`; if every
+/// set is busy, the one with the smallest busy-until, to be waited for.
+fn choose_staging_set(
+    busy: &[Option<TimelineValue>; STAGING_SETS],
+    completed: TimelineValue,
+) -> StagingChoice {
+    if let Some(set) = (0..STAGING_SETS).find(|&k| busy[k].is_none_or(|b| b <= completed)) {
+        return StagingChoice::Free(set);
+    }
+    let (set, value) = (0..STAGING_SETS)
+        .filter_map(|k| busy[k].map(|b| (k, b)))
+        .min_by_key(|&(_, b)| b)
+        .expect("every set busy");
+    StagingChoice::WaitFor(set, value)
+}
+
 /// The error word of a counts buffer whose command buffer has completed.
 fn error_word(counts: &Buffer) -> u32 {
     // SAFETY: shared storage, and the command buffer that wrote it has
@@ -1098,23 +1134,31 @@ pub struct MetalRenderer {
     timeline: SharedTimeline,
     /// The values of the flushes committed and not yet waited for or seen
     /// complete: a chunked fill's last command buffer, a flush's own, a
-    /// render's that joined a flush. A wait for the flushes (before the
-    /// staging set is written, and in `flush()`) waits until each value,
-    /// one wait each.
+    /// render's that joined a flush. The calls that wait for every flush
+    /// before reading the whole pool (`flush()`, the pool read of the
+    /// test hooks, the stages below [`Stages::Place`]) wait until each
+    /// value, one wait each, so that their counted waits stay one per
+    /// flush. A flush's choice of staging set does not read it: each set
+    /// keeps its own busy-until.
     flushes: Vec<TimelineValue>,
     /// What the last flush did.
     pub(crate) flush_log: FlushLog,
     /// The bytes the last flush wrote into the staging buffers.
     flush_uploaded: u64,
-    /// The chains' tables as the CPU writes them, one buffer per table:
-    /// one staging set (the second is tl5's).
-    staging: Tables<Grown>,
-    /// The staging set's busy-until: the value of the command buffer
+    /// The waits that blocked in the last flush's choice of staging set
+    /// (0 or 1), which a render adds to its frame log.
+    flush_set_waits: u32,
+    /// The staging sets: the chains' tables as the CPU writes them, one
+    /// buffer per table in each set. A flush takes the first free set by
+    /// index ([`choose_staging_set`]); set 1's buffers are made only when
+    /// a flush takes it.
+    staging: [Tables<Grown>; STAGING_SETS],
+    /// Each staging set's busy-until: the value of the command buffer
     /// whose chains last read it (I2: written only once it is complete).
-    staging_busy_until: Option<TimelineValue>,
-    /// Whether chains reading the staging set were encoded into a command
-    /// buffer not yet given a value.
-    staging_uncommitted: bool,
+    staging_busy_until: [Option<TimelineValue>; STAGING_SETS],
+    /// The staging set whose chains were encoded into a command buffer
+    /// not yet given a value, if any.
+    staging_uncommitted: Option<usize>,
     /// The chains' scratch buffers.
     pub(crate) chain: ChainScratch,
     /// The target buffer, its surface, and the renders issued into it
@@ -1200,15 +1244,16 @@ impl MetalRenderer {
                 flushes: Vec::new(),
                 flush_log: FlushLog::default(),
                 flush_uploaded: 0,
-                staging: Tables {
+                flush_set_waits: 0,
+                staging: core::array::from_fn(|_| Tables {
                     segments: Grown::shared(),
                     fill_of: Grown::shared(),
                     fills: Grown::shared(),
                     rc: Grown::shared(),
                     cell_runs: Grown::shared(),
-                },
-                staging_busy_until: None,
-                staging_uncommitted: false,
+                }),
+                staging_busy_until: [None; STAGING_SETS],
+                staging_uncommitted: None,
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
@@ -1241,9 +1286,9 @@ impl MetalRenderer {
     ///
     /// It waits inside only when it cannot avoid it: when both frame
     /// slots ([`SLOTS`]) hold renders still running (for the older), when
-    /// fills are queued while an earlier flush still runs (its staging
-    /// buffers are rewritten), and below [`Stages::Place`], where the
-    /// model reads the pool. It reads nothing back. The target buffer is
+    /// fills are queued while both staging sets are read by flushes still
+    /// running (for the older set's), and below [`Stages::Place`], where
+    /// the model reads the pool. It reads nothing back. The target buffer is
     /// made, zeroed, when the surface size changes.
     ///
     /// # Errors
@@ -1544,6 +1589,12 @@ impl MetalRenderer {
     /// bound exceeds the capacity is left out of the chains and
     /// rasterized in chunks before them.
     ///
+    /// The chains' tables are written into a staging set
+    /// ([`choose_staging_set`]): the first by index whose busy-until is
+    /// complete, else the older after one wait until its busy-until,
+    /// whose blocking is recorded in `flush_set_waits`. A flush without
+    /// chains writes no staging set and waits for none.
+    ///
     /// # Panics
     ///
     /// At a selection without the sort on the GPU with fills queued, or
@@ -1553,19 +1604,6 @@ impl MetalRenderer {
             return None;
         }
         let call = crate::metal::tally();
-        // The staging buffers are written below: earlier flushes must be
-        // done with them (they are, unless the caller did not wait). The
-        // staging set's busy-until is the last flush to read it; this
-        // waits until every flush not yet waited for, as before
-        // design/014, which a second staging set (tl5) replaces.
-        self.wait_flushes();
-        debug_assert!(
-            self.staging_busy_until
-                .is_none_or(|b| b <= self.timeline.completed()),
-            "internal error: I2: the staging set written at completed {:?}, busy until {:?}",
-            self.timeline.completed(),
-            self.staging_busy_until
-        );
         let compaction_due = self.pool.compact_pending;
         if compaction_due {
             let blocked = self.settle_for_compaction();
@@ -1578,15 +1616,37 @@ impl MetalRenderer {
             u64::from(self.piece_capacity),
             self.piece_max_bits,
         );
+        // The chains' tables are written below into the set taken here,
+        // which no uncompleted command buffer reads. A flush without
+        // chains writes nothing: it reserves set 0 (as every flush does,
+        // so that the buffers made stay those of one set) and neither
+        // waits nor writes, whether or not set 0 is busy.
+        let (set, blocked) = if plan.chains.is_empty() {
+            (0, 0)
+        } else {
+            self.take_staging_set()
+        };
+        self.flush_set_waits = blocked;
+        debug_assert!(
+            plan.chains.is_empty()
+                || self.staging_busy_until[set].is_none_or(|b| b <= self.timeline.completed()),
+            "internal error: I2: staging set {set} written at completed {:?}, busy until {:?}",
+            self.timeline.completed(),
+            self.staging_busy_until[set]
+        );
         let mut log = FlushLog {
             fills: self.queue.len() as u32,
             ..FlushLog::default()
         };
         let mut created = 0u32;
-        let tables = self
-            .staging
-            .reserve(&self.kernels.device, &plan.ends, &mut created);
+        let tables = self.staging[set].reserve(&self.kernels.device, &plan.ends, &mut created);
         self.flush_uploaded = self.write_tables(&plan, &tables);
+        // The chains are encoded below into the command buffer whose value
+        // becomes the set's busy-until (`on_commit`); the chunked fills'
+        // command buffers, committed before it, do not read the set.
+        if !plan.chains.is_empty() {
+            self.staging_uncommitted = Some(set);
+        }
         let start = crate::metal::tally();
         self.encode_and_commit(into, &plan, &tables, &mut log, &mut created, compaction_due);
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
@@ -1601,6 +1661,28 @@ impl MetalRenderer {
         log.bytes_read_back = crate::metal::tally().since(call).bytes_read;
         self.flush_log = log;
         Some(log)
+    }
+
+    /// Takes a staging set for a flush's chains ([`choose_staging_set`]):
+    /// polls, takes the first set by index whose busy-until is complete,
+    /// else waits until the older set's busy-until (one wait, counted in
+    /// the thread's [`crate::metal::Tally`]) and takes it. Returns the set
+    /// and the waits that blocked (0 or 1).
+    ///
+    /// # Panics
+    ///
+    /// If a command buffer up to the older set's busy-until did not
+    /// complete.
+    fn take_staging_set(&mut self) -> (usize, u32) {
+        let completed = self.poll_flushes();
+        match choose_staging_set(&self.staging_busy_until, completed) {
+            StagingChoice::Free(set) => (set, 0),
+            StagingChoice::WaitFor(set, value) => {
+                let blocked = u32::from(self.timeline.wait_until(value));
+                self.poll_flushes();
+                (set, blocked)
+            }
+        }
     }
 
     /// Writes `plan`'s chains' tables into the staging buffers `tables`,
@@ -1810,9 +1892,6 @@ impl MetalRenderer {
             .sum();
         let chain_pieces: u64 = plan.chains.iter().map(|c| c.pieces).sum();
         self.pool.flushed(&flushed, chain_pieces, chain_rows);
-        if !plan.chains.is_empty() {
-            self.staging_uncommitted = true;
-        }
         if let Some(own) = chain_own
             && (encoded || !plan.chains.is_empty())
         {
@@ -1852,8 +1931,8 @@ impl MetalRenderer {
     /// Gives `command_buffer`, just committed, the timeline's next value,
     /// and gives that value to what was encoded into it: the pool's
     /// ready-at, layout value, table's busy-until and last writer
-    /// ([`GpuPool::committed`]), and the staging set's busy-until if its
-    /// chains are in it. Returns the value.
+    /// ([`GpuPool::committed`]), and the busy-until of the staging set
+    /// whose chains are in it, if any. Returns the value.
     fn committed(&mut self, command_buffer: Retained<CommandBuffer>) -> TimelineValue {
         let value = self.timeline.commit(command_buffer);
         self.on_commit(value);
@@ -1864,8 +1943,8 @@ impl MetalRenderer {
     /// command buffer (see [`Self::committed`]).
     fn on_commit(&mut self, value: TimelineValue) {
         self.pool.committed(value);
-        if core::mem::take(&mut self.staging_uncommitted) {
-            self.staging_busy_until = Some(value);
+        if let Some(set) = self.staging_uncommitted.take() {
+            self.staging_busy_until[set] = Some(value);
         }
     }
 
@@ -2070,21 +2149,18 @@ impl MetalRenderer {
         // Flushes that finished need no wait, though the timeline's poll
         // still checks each status up to the first running (one that ended
         // in error panics); one still running is waited for only if this
-        // render flushes again (its staging buffers). No test reaches the
-        // error, since no hook can end a command buffer in error;
-        // `keep_flush()`'s unit tests decide what is kept, dropped or
-        // reported.
-        let completed = self.timeline.poll();
-        self.flushes.retain(|&v| v > completed);
+        // render flushes again while both staging sets are busy (the
+        // older). No test reaches the error, since no hook can end a
+        // command buffer in error; `keep_flush()`'s unit tests decide what
+        // is kept, dropped or reported.
+        self.poll_flushes();
         // With place on the GPU, the flush is encoded into the frame's
         // command buffer, ahead of its passes; below, the model reads the
         // pool from the CPU, so the flush runs (and is waited for) first.
         let frame_cb = self.gpu_place().then(|| self.kernels.command_buffer());
         let mut joined = false;
-        if !self.queue.is_empty() || self.pool.compact_pending {
-            self.frame_log.waits += self.wait_flushes();
-        }
         if let Some(flush) = self.flush_queue(frame_cb.as_deref()) {
+            self.frame_log.waits += self.flush_set_waits;
             self.frame_log.command_buffers += flush.command_buffers;
             self.frame_log.buffers_created += flush.buffers_created;
             self.frame_log.bytes_uploaded += self.flush_uploaded;
@@ -2153,8 +2229,8 @@ impl MetalRenderer {
             writers.push(issued.value);
         }
         if joined {
-            // The flush in it is waited for before the staging set is
-            // written again.
+            // The flush in it: its staging set's busy-until is this value
+            // (`on_commit`), and a wait for every flush waits for it.
             self.flushes.push(issued.value);
         }
         self.log.passes += plans.len() as u32;
@@ -2899,7 +2975,8 @@ pub mod testing {
         pub command_buffers: u32,
         /// Waits that blocked for a command buffer: the render's own,
         /// waits for an earlier render still running, and for an earlier
-        /// flush still running when the render flushes again.
+        /// flush still running when the render flushes while both staging
+        /// sets are busy (the older set's).
         pub waits: u32,
         /// Compute passes (compute command encoders) the frame's own
         /// stages encoded, the probe's markers included. The passes of a
@@ -3354,8 +3431,9 @@ pub mod testing {
 
         /// Flushes the queue as a render's flush would without a render: one
         /// command buffer of its own, committed, not waited for (a later
-        /// flush waits for it; a read waits for its own raster's). For timing the flush's CPU
-        /// part apart from the render's.
+        /// flush waits for it only when both staging sets are busy and its
+        /// set is the older; a read waits for its own raster's). For timing
+        /// the flush's CPU part apart from the render's.
         fn flush_no_wait(&mut self);
 
         /// Queues nothing: does the CPU work `queue_fill` does for `fills` in
@@ -4433,6 +4511,55 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tv(n: u64) -> TimelineValue {
+        TimelineValue::new(n)
+    }
+
+    /// Set 0 whenever it is free, whatever set 1 holds: never read, its
+    /// busy-until complete, or busy.
+    ///
+    /// Mutation checked: alternating sets (taking the set after the last
+    /// written, here set 1 when set 0's busy-until is the larger) fails
+    /// this test.
+    #[test]
+    fn a_flush_takes_set_0_whenever_it_is_free() {
+        for set_1 in [None, Some(tv(2)), Some(tv(7))] {
+            for (set_0, completed) in [(None, tv(0)), (Some(tv(3)), tv(3)), (Some(tv(3)), tv(5))] {
+                assert_eq!(
+                    choose_staging_set(&[set_0, set_1], completed),
+                    StagingChoice::Free(0),
+                    "set 0 {set_0:?}, set 1 {set_1:?}, completed {completed:?}"
+                );
+            }
+        }
+    }
+
+    /// Set 1 when set 0 is busy and set 1 free; with both busy, a wait for
+    /// the older (the smaller busy-until), whichever index it has.
+    ///
+    /// Mutation checked: returning `Free(0)` when every set is busy (no
+    /// wait, the busy set written) fails this test; so does waiting for
+    /// the newer (`max_by_key`).
+    #[test]
+    fn a_busy_set_0_gives_set_1_or_a_wait_for_the_older() {
+        assert_eq!(
+            choose_staging_set(&[Some(tv(4)), None], tv(3)),
+            StagingChoice::Free(1)
+        );
+        assert_eq!(
+            choose_staging_set(&[Some(tv(4)), Some(tv(2))], tv(3)),
+            StagingChoice::Free(1)
+        );
+        assert_eq!(
+            choose_staging_set(&[Some(tv(4)), Some(tv(5))], tv(3)),
+            StagingChoice::WaitFor(0, tv(4))
+        );
+        assert_eq!(
+            choose_staging_set(&[Some(tv(6)), Some(tv(5))], tv(3)),
+            StagingChoice::WaitFor(1, tv(5))
+        );
+    }
 
     /// Mutation checked: `wait_each()` looping over
     /// `buffers.iter().take(0)` fails this test (nothing waited for).

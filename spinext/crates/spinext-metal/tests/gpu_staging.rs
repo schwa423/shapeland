@@ -79,7 +79,6 @@ fn child() {
 /// Fails before tl5: the next frame's flush waits for every earlier
 /// flush, so G's log shows a blocking wait when F was running.
 #[test]
-#[ignore = "tl5"]
 fn queued_fills_after_an_unwaited_flushing_frame_make_no_wait() {
     run_in_child("staging/no_wait", SMALL);
 }
@@ -90,7 +89,6 @@ fn queued_fills_after_an_unwaited_flushing_frame_make_no_wait() {
 /// Fails before tl5: the second batch's `flush_no_wait` waits for F's
 /// flush (one `Tally` wait).
 #[test]
-#[ignore = "tl5"]
 fn three_batches_wait_only_when_both_sets_are_busy() {
     run_in_child("staging/three_batches", THREE);
 }
