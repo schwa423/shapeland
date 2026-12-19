@@ -24,8 +24,8 @@
 //! longer skip a release, and pending releases are settled (waited for,
 //! learned and folded) before a compaction is encoded (Q2 (a)), so a
 //! fold never follows a compaction that the pending raster was released
-//! before. The model in `src/model/timeline.rs` keeps the old rule until
-//! step tl4 is built; every test it fails carries `#[ignore = "tl4"]`.
+//! before. The model in `src/model/timeline.rs` follows that rule; no
+//! test here is ignored.
 //!
 //! Where design/014 is silent the file reads it one way, each place
 //! marked `READING`.
@@ -1849,4 +1849,43 @@ fn raster_value_waits_only_for_its_ready_at_and_the_layout() {
     m.check().unwrap();
     assert_eq!(waits_of(&m), [3]);
     assert!(m.unfinished().is_empty());
+}
+
+/// "The second staging set is grown only when used": renders waited for
+/// (`render(false, ..)`) and a `flush()`, each completing before the
+/// next flush, always find set 0 free and leave set 1 never written; a
+/// frame in place not waited for, then fills queued and a second frame
+/// in place, takes set 1 with no wait (the testing plan's "queued fills
+/// after an unwaited flushing frame make no wait"), and only then is set
+/// 1 grown.
+#[test]
+fn set_1_is_grown_only_when_a_flush_finds_set_0_busy() {
+    let mut m = Model::new();
+    for n in 1..=3 {
+        m.queue(1);
+        assert_eq!(m.render(false, false), tv(n));
+        m.check().unwrap();
+        assert_eq!(m.staging(), [Some(tv(n)), None], "render {n}");
+        assert_eq!(m.staging_grown(), [true, false], "render {n}");
+    }
+    m.queue(1);
+    assert_eq!(m.flush(false), Some(tv(4)));
+    m.check().unwrap();
+    assert_eq!(m.staging(), [Some(tv(4)), None]);
+    assert_eq!(m.staging_grown(), [true, false]);
+    m.queue(1);
+    assert_eq!(m.render(true, false), tv(5));
+    m.check().unwrap();
+    assert_eq!(m.staging_grown(), [true, false], "set 0 was free at 5");
+    let (waits, blocked) = (m.timeline().waits(), m.timeline().blocking_waits());
+    m.queue(1);
+    assert_eq!(m.render(true, false), tv(6));
+    m.check().unwrap();
+    assert_eq!(
+        (m.timeline().waits(), m.timeline().blocking_waits()),
+        (waits, blocked),
+        "fills queued after an unwaited flushing frame: no wait"
+    );
+    assert_eq!(m.staging(), [Some(tv(5)), Some(tv(6))]);
+    assert_eq!(m.staging_grown(), [true, true]);
 }
