@@ -533,6 +533,7 @@ mod cases {
     fn chunks_at(probe: &mut MetalRenderer, fill: &PreparedFill, capacity: u64) -> u32 {
         probe.force_piece_capacity(u32::try_from(capacity).expect("a small capacity"));
         let id = probe.rasterize(fill).expect("rasterize on the probe");
+        probe.flush();
         probe.release(id).expect("release on the probe");
         probe.rasterize_chunks()
     }

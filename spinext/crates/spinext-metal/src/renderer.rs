@@ -54,19 +54,20 @@
 //! and the `PoolState` assert I3 (completed at least their ready-at and
 //! the layout value); I1 is the timeline's own.
 //!
+//! `release` never waits and never commits (step tl4): a queued fill is
+//! dropped from the queue; a held raster folds at once when its size is
+//! learned, else it is pending and folds at a later fold point (a
+//! `release`, `raster_value` or `flush()`); pending releases are settled
+//! before a compaction is encoded. `raster_value` waits only until the
+//! later of the raster's ready-at and the pool's layout value.
+//!
 //! Where the renderer differs from `crate::model::timeline`'s model,
-//! which is design/014's end state with steps tl4 and tl5: `release` still
-//! flushes a queued fill and waits until every flush (`sync_pool`), so
-//! the raster it releases is learned and folds at once, and there is no
-//! pending release; the staging write still waits until every flush not
-//! yet waited for, so there is one staging set. Each of those waits is
-//! one wait per flush, counted as each flush's command buffer was waited
-//! for before (and an [`InPlace`] waits once per earlier render and
-//! target writer), so the counters do not move; the model makes one wait
-//! per call. The model's two undefined states cannot arise here: a
-//! release of a queued fill whose flush would wait (`release` is allowed
-//! to wait, so its flush waits as any flush does), and a release pending
-//! across a compaction (no release is ever pending).
+//! which is design/014's end state with step tl5: the staging write still
+//! waits until every flush not yet waited for, so there is one staging
+//! set. That wait is one wait per flush, counted as each flush's command
+//! buffer was waited for before (and an [`InPlace`] waits once per
+//! earlier render and target writer), so the counters do not move; the
+//! model makes one wait per call.
 
 use core::ops::Range;
 use std::cell::RefCell;
@@ -1097,11 +1098,9 @@ pub struct MetalRenderer {
     timeline: SharedTimeline,
     /// The values of the flushes committed and not yet waited for or seen
     /// complete: a chunked fill's last command buffer, a flush's own, a
-    /// render's that joined a flush. Before design/014 these were the
-    /// flushes' command buffers; a wait for the flushes waits until each
-    /// value, one wait each, as it waited for each command buffer. The
-    /// list goes with tl4 and tl5, when `release` and the staging write
-    /// stop waiting for every flush.
+    /// render's that joined a flush. A wait for the flushes (before the
+    /// staging set is written, and in `flush()`) waits until each value,
+    /// one wait each.
     flushes: Vec<TimelineValue>,
     /// What the last flush did.
     pub(crate) flush_log: FlushLog,
@@ -1227,11 +1226,12 @@ impl MetalRenderer {
     /// render and reads the target buffer. A render issued while this one
     /// runs is encoded after it on the same queue.
     ///
-    /// What the CPU knows of a raster: from `rasterize()` until a release
-    /// or a `raster_value()` read, the bound recorded when its fill was
-    /// queued (from the fill's segments), which a render's flush does not
-    /// change; once a release or a raster-value read waits for the flush,
-    /// its exact extents, read from its header. A frame's place items,
+    /// What the CPU knows of a raster: from `rasterize()` until its
+    /// header is learned, the bound recorded when its fill was queued
+    /// (from the fill's segments), which a render's flush does not
+    /// change; once learned (by a release, a raster-value read or
+    /// `flush()` after the flush that wrote it completed), its exact
+    /// extents, read from its header. A frame's place items,
     /// candidates and key capacity come from those bounds, so nothing the
     /// frame encodes waits for a value only the GPU knows, and the queued
     /// fills' rasterizing and the frame's passes go into one command
@@ -1566,6 +1566,13 @@ impl MetalRenderer {
             self.timeline.completed(),
             self.staging_busy_until
         );
+        let compaction_due = self.pool.compact_pending;
+        if compaction_due {
+            let blocked = self.settle_for_compaction();
+            if into.is_some() {
+                self.frame_log.waits += blocked;
+            }
+        }
         let plan = plan_flush(
             &self.queue,
             u64::from(self.piece_capacity),
@@ -1581,7 +1588,7 @@ impl MetalRenderer {
             .reserve(&self.kernels.device, &plan.ends, &mut created);
         self.flush_uploaded = self.write_tables(&plan, &tables);
         let start = crate::metal::tally();
-        self.encode_and_commit(into, &plan, &tables, &mut log, &mut created);
+        self.encode_and_commit(into, &plan, &tables, &mut log, &mut created, compaction_due);
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
         self.queue.clear();
@@ -1665,7 +1672,10 @@ impl MetalRenderer {
     /// [`Self::flush_queue`] gives: the compaction and growth, the
     /// chunked fills, then the chains from the staging buffers `tables`.
     /// Counts what it encodes and commits in `log`, and the buffers it
-    /// makes in `created`.
+    /// makes in `created`. With `compaction_due` (a compaction was due
+    /// when the flush began), its own command buffer is committed with a
+    /// value even when the settling cancelled the compaction and nothing
+    /// else was encoded (design/014, "A cancelled compaction").
     fn encode_and_commit(
         &mut self,
         into: Option<&CommandBuffer>,
@@ -1673,6 +1683,7 @@ impl MetalRenderer {
         tables: &Tables<Retained<Buffer>>,
         log: &mut FlushLog,
         created: &mut u32,
+        compaction_due: bool,
     ) {
         // `own` is the flush's own command buffer. The compaction and
         // growth go into it when a fill is chunked (it becomes that
@@ -1682,7 +1693,7 @@ impl MetalRenderer {
             Some(into) if plan.chunked.is_empty() => into,
             _ => &own,
         };
-        let mut encoded = false;
+        let mut encoded = compaction_due;
         if self.pool.compact_pending {
             let completed = self.timeline.completed();
             self.pool
@@ -1875,16 +1886,70 @@ impl MetalRenderer {
         self.timeline.wait_each(&flushes)
     }
 
-    /// Waits for the flushes committed and reads what they wrote of the
-    /// pool (`GpuPool::learn`), each learned raster's bound becoming its
-    /// header's; returns the waits that blocked.
+    /// Waits for the flushes committed, reads what they wrote of the pool
+    /// and folds the pending releases ([`Self::learn_complete`],
+    /// `GpuPool::fold_pending`); returns the waits that blocked.
     pub(crate) fn sync_pool(&mut self) -> u32 {
         let blocked = self.wait_flushes();
-        for header in self.pool.learn(self.timeline.completed()) {
+        let completed = self.timeline.completed();
+        self.learn_complete(completed);
+        self.pool.fold_pending(completed);
+        blocked
+    }
+
+    /// Reads, without waiting, what the flushes wrote of the pool as far as
+    /// `completed` covers it (`GpuPool::learn`), each learned raster's
+    /// bound becoming its header's.
+    fn learn_complete(&mut self, completed: TimelineValue) {
+        for header in self.pool.learn(completed) {
             let bound = RasterBound::of_header(&self.pool.mirror[header as usize]);
             self.set_bound(header, bound);
         }
+    }
+
+    /// Polls, forgets the flushes seen complete (they need no wait), and
+    /// returns completed.
+    fn poll_flushes(&mut self) -> TimelineValue {
+        let completed = self.timeline.poll();
+        self.flushes.retain(|&v| v > completed);
+        completed
+    }
+
+    /// Settles the pool before a due compaction is encoded (design/014 Q2
+    /// (a), "Pending releases at a compaction"): learns what is complete;
+    /// waits once, only when it is not complete, until the largest
+    /// max(ready-at, layout value) over the unlearned rasters and the
+    /// pending releases, and learns again; folds the pending releases,
+    /// oldest first; then re-checks the threshold, which may cancel the
+    /// compaction. Returns the waits that blocked (0 or 1).
+    fn settle_for_compaction(&mut self) -> u32 {
+        let mut completed = self.poll_flushes();
+        self.learn_complete(completed);
+        let mut blocked = 0;
+        if let Some(need) = self.pool.settle_value()
+            && need > completed
+        {
+            blocked = u32::from(self.timeline.wait_until(need));
+            completed = self.poll_flushes();
+            self.learn_complete(completed);
+        }
+        self.pool.fold_pending(completed);
+        self.pool.recheck_compaction();
         blocked
+    }
+
+    /// Drops the queued fill of header slot `header` from the queue: its
+    /// segments and cell runs stay in the queue's lists unreferenced until
+    /// the next flush clears them, so nothing of it is flushed; its slot
+    /// goes on the free list.
+    fn drop_queued(&mut self, header: u32) {
+        let at = self
+            .queue
+            .iter()
+            .position(|q| q.header == header)
+            .expect("internal error: a queued slot's fill is in the queue");
+        self.queue.remove(at);
+        self.pool.drop_queued(header);
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -2088,7 +2153,8 @@ impl MetalRenderer {
             writers.push(issued.value);
         }
         if joined {
-            // A raster read or release waits for the flush in it.
+            // The flush in it is waited for before the staging set is
+            // written again.
             self.flushes.push(issued.value);
         }
         self.log.passes += plans.len() as u32;
@@ -2545,8 +2611,9 @@ impl Renderer for MetalRenderer {
 
     /// Validates the fill as `validate_prepared_fill` does, then, at
     /// [`Stages::All`], queues it and returns its id: its raster exists on
-    /// the GPU once the next flush (the next render, `raster_value()` or
-    /// `release()` of it, or [`MetalRenderer::flush()`]) completes. Below
+    /// the GPU once the next flush (the next render, `raster_value()` of
+    /// it, or [`MetalRenderer::flush()`]) completes; a `release()` while
+    /// it is queued drops it. Below
     /// [`Stages::All`], rasterizes it on the model and writes it into the
     /// pool at once.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
@@ -2577,32 +2644,48 @@ impl Renderer for MetalRenderer {
             .collect())
     }
 
-    /// Releases a held raster; its id becomes unknown. A queued fill is
-    /// flushed first. Waits for the flushes committed (until each one's
-    /// value), so that the raster's size is known; when the pool's holes
-    /// then exceed its live size, the next flush compacts it. That it
-    /// waits is held over from before design/014 (step tl4 is held).
+    /// Releases a raster; its id becomes unknown. Never waits and never
+    /// commits (design/014, "Release, fold and reuse"). First a fold
+    /// point: polls, learns what the flushes complete wrote of the pool
+    /// and folds the pending releases that can be. Then a queued fill is
+    /// dropped from the queue (nothing of it is flushed) and its slot
+    /// freed; a held raster whose size is learned is folded (its size
+    /// added to the pool's holes, its slot freed); one not yet learned
+    /// is pending, and folds at a later fold point. When the holes exceed
+    /// the live size, the next flush compacts the pool.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
-        if self.pool.is_queued(header) {
-            self.flush_queue(None);
-        }
-        self.sync_pool();
         self.rasters[raster.0 as usize] = RELEASED;
-        self.pool.release(header);
+        let completed = self.poll_flushes();
+        self.learn_complete(completed);
+        self.pool.fold_pending(completed);
+        if self.pool.is_queued(header) {
+            self.drop_queued(header);
+        } else {
+            self.pool.release(header);
+        }
         Ok(())
     }
 
     /// The raster value read back from the raster's entry list in the
     /// Metal raster pool, after flushing the queue if the raster is queued
-    /// and waiting for the flushes committed.
+    /// and waiting until the later of the raster's ready-at and the pool's
+    /// layout value (not for later flushes). A fold point, as `release`.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(header) {
             self.flush_queue(None);
         }
-        self.sync_pool();
-        let (h, starts, entries) = self.pool.raster(header, self.timeline.completed());
+        let ready = self
+            .pool
+            .ready_at(header)
+            .expect("internal error: a flushed raster has a ready-at");
+        self.timeline.wait_until(ready);
+        let completed = self.timeline.completed();
+        self.flushes.retain(|&v| v > completed);
+        self.learn_complete(completed);
+        let (h, starts, entries) = self.pool.raster(header, completed);
+        self.pool.fold_pending(completed);
         let mut value = RasterValue::new();
         for r in 0..h.rows as usize {
             let j = h.j0 + r as i32;
@@ -3271,7 +3354,7 @@ pub mod testing {
 
         /// Flushes the queue as a render's flush would without a render: one
         /// command buffer of its own, committed, not waited for (a later
-        /// render, release or read waits for it). For timing the flush's CPU
+        /// flush waits for it; a read waits for its own raster's). For timing the flush's CPU
         /// part apart from the render's.
         fn flush_no_wait(&mut self);
 

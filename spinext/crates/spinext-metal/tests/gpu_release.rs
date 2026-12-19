@@ -90,7 +90,6 @@ fn release_and_reuse_line() {
 
 /// A release after a frame not waited for makes no `Tally` wait (I4).
 #[test]
-#[ignore = "tl4"]
 fn release_after_an_unwaited_frame_makes_no_wait() {
     run_in_child("release/no_wait", SMALL);
 }
@@ -98,7 +97,6 @@ fn release_after_an_unwaited_frame_makes_no_wait() {
 /// A queued fill released after a frame not waited for is dropped (Q1
 /// (b)): nothing committed, no wait, its slot the next fill's.
 #[test]
-#[ignore = "tl4"]
 fn queued_fill_released_after_an_unwaited_frame_is_dropped() {
     run_in_child("release/drop_queued", SMALL);
 }
@@ -114,7 +112,6 @@ fn release_pending_at_a_compaction_is_settled_first() {
 /// After `wait_until(ready_at(R))`, `raster_value(R)` makes no blocking
 /// wait though a later flush (no growth, no compaction) is in flight.
 #[test]
-#[ignore = "tl4"]
 fn raster_value_does_not_wait_for_a_later_flush() {
     run_in_child("release/later_flush", SMALL);
 }
@@ -124,7 +121,6 @@ fn raster_value_does_not_wait_for_a_later_flush() {
 /// dropped; the queue is the second batch less one; after a flush the
 /// pool is the model's of the first batch and the second without it.
 #[test]
-#[ignore = "tl4"]
 fn second_batch_release_drops_the_fill() {
     run_in_child("release/second_batch", SMALL);
 }

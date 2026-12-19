@@ -165,7 +165,6 @@ fn queries_leave_the_pixels() {
 /// After `wait_until(ready_at(R))`, `raster_value(R)` makes no blocking
 /// wait, though a later flush (no compaction) is in flight.
 #[test]
-#[ignore = "tl3: raster_value waits for every flush in flight, not only R's ready-at and the layout value"]
 fn raster_value_after_a_later_flush() {
     run_in_child("timeline/later_flush", SMALL);
 }

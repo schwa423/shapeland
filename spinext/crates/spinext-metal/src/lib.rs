@@ -44,9 +44,9 @@
 //!   GPU buffers, a header per slot; rasterize writes at its end, and a
 //!   compaction moves the held rasters to the front.
 //! - **Queue and flush**: a fill is queued when it is given and
-//!   rasterized at the next flush (made by a render, `raster_value()`,
-//!   `release()` or an explicit `flush()`), which cuts the queue into
-//!   **chains**, each one rasterize stage over several fills.
+//!   rasterized at the next flush (made by a render, `raster_value()`
+//!   or an explicit `flush()`; a `release()` drops it), which cuts the
+//!   queue into **chains**, each one rasterize stage over several fills.
 //! - **Cell run**: up to `ITEM_CELLS` cells of one segment along its
 //!   major axis, the unit of work of one count or emit thread
 //!   (`spinext_core::layout::BatchItem`, design/008's "item").

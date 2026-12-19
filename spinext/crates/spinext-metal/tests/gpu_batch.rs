@@ -202,18 +202,6 @@ fn raster_value_flushes_after_a_frame_carrying_a_batch() {
     run_in_child("batch/after_frame_second_value", SMALL);
 }
 
-/// As [`raster_value_flushes_after_a_frame_carrying_a_batch`], the
-/// second flush made by `release` of a queued fill of the second set in
-/// place of a read.
-///
-/// Mutation checked: with the wait for earlier flushes at the top of
-/// `flush_queue` deleted, this case fails (a raster of the first set
-/// differs from `cpu`'s).
-#[test]
-fn release_flushes_after_a_frame_carrying_a_batch() {
-    run_in_child("batch/after_frame_second_release", SMALL);
-}
-
 // -------------------------------------------------------------- counts
 
 /// The Glyph scene's fills flush as one chain: one command buffer, one
@@ -443,7 +431,6 @@ mod cases {
             "after_frame_flush" => after_frame_flush(),
             "after_frame_empty_damage" => after_frame_empty_damage(),
             "after_frame_second_value" => after_frame_second_batch(false),
-            "after_frame_second_release" => after_frame_second_batch(true),
             "one_chain" => one_chain(),
             "dispatches" => dispatches(),
             "no_buffer" => no_buffer(),

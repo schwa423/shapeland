@@ -1249,7 +1249,6 @@ fn runs(name: &str, base: u64, mix: Mix) -> Stats {
 /// compaction encoded with a release pending (the order of folds and
 /// compactions, and the holes).
 #[test]
-#[ignore = "tl4"]
 fn seeded_runs_balanced() {
     runs("balanced", 0x7100_0000, BALANCED);
 }
@@ -1258,7 +1257,6 @@ fn seeded_runs_balanced() {
 /// so releases pend and fold late, compactions wait, and some wait for
 /// a pending release alone. Mutations as [`seeded_runs_balanced`].
 #[test]
-#[ignore = "tl4"]
 fn seeded_runs_churn() {
     let stats = runs("churn", 0x7200_0000, CHURN);
     assert!(stats.waits_for_pending_alone > 0, "churn: {stats:?}");
@@ -1621,7 +1619,6 @@ fn did_any_work(m: &Model) -> bool {
 /// Mutation checked: a queued fill's release committing a flush (the
 /// model of tl1's rule) fails it (`issued` 1).
 #[test]
-#[ignore = "tl4"]
 fn release_of_a_queued_fill_drops_it() {
     let mut m = Model::new();
     let a = m.queue(5);
@@ -1665,7 +1662,6 @@ fn release_of_a_queued_fill_drops_it() {
 /// Mutation checked: a queued fill's release committing a flush (the
 /// model of tl1 panics: its flush would wait).
 #[test]
-#[ignore = "tl4"]
 fn release_of_a_queued_fill_with_both_sets_busy_drops_it() {
     let mut m = Model::new();
     m.queue(1);
@@ -1705,7 +1701,6 @@ fn release_of_a_queued_fill_with_both_sets_busy_drops_it() {
 /// Mutation checked: a queued fill's release committing a flush (the
 /// model of tl1 panics: its flush would wait for Q2's compaction).
 #[test]
-#[ignore = "tl4"]
 fn release_of_a_queued_fill_with_a_compaction_due_drops_it() {
     let mut m = Model::new();
     let a = m.queue(10);
@@ -1713,6 +1708,7 @@ fn release_of_a_queued_fill_with_a_compaction_due_drops_it() {
     m.flush(false);
     let c = m.queue(1);
     m.render(true, false);
+    let waits_before = (m.timeline().waits(), m.timeline().blocking_waits());
     m.release(a).unwrap();
     assert!(m.compact_pending());
     assert_eq!(m.staging()[1], None, "set 1 is free: a wait would be Q2's");
@@ -1724,7 +1720,8 @@ fn release_of_a_queued_fill_with_a_compaction_due_drops_it() {
     assert_eq!(m.issued(), tv(2), "nothing committed");
     assert_eq!(
         (m.timeline().waits(), m.timeline().blocking_waits()),
-        (0, 0)
+        waits_before,
+        "neither release waits"
     );
     assert!(!did_any_work(&m), "events {:?}", m.events());
     assert_eq!((m.compactions(), m.compact_pending()), (0, true));
@@ -1751,7 +1748,6 @@ fn release_of_a_queued_fill_with_a_compaction_due_drops_it() {
 /// model of tl1 compacts at once and folds d after the compaction,
 /// leaving holes 2).
 #[test]
-#[ignore = "tl4"]
 fn a_release_pending_at_a_compaction_folds_before_it() {
     let mut m = Model::new();
     let a = m.queue(10);
@@ -1793,7 +1789,6 @@ fn a_release_pending_at_a_compaction_folds_before_it() {
 /// for a pending release is the only wait, it is still made (the case
 /// the churn runs count as `waits_for_pending_alone`).
 #[test]
-#[ignore = "tl4"]
 fn a_compaction_waits_for_a_pending_release_alone() {
     let mut m = Model::new();
     let a = m.queue(10);

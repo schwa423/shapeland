@@ -888,6 +888,9 @@ enum SlotState {
     /// Its raster is in the pool (or will be when the flush that made it
     /// completes).
     Held,
+    /// Released before its size was learned: folded once it is learned
+    /// (design/014, "Release, fold and reuse").
+    Pending,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -944,10 +947,13 @@ pub(crate) struct GpuPool {
     /// them. A slot not yet learned holds an unspecified header.
     pub(crate) mirror: Vec<RasterHeader>,
     info: Vec<SlotInfo>,
-    /// Free slots, the last released first.
+    /// Free slots, the last freed (by a fold or a drop) first.
     free: Vec<u32>,
-    /// Slots made by flushes whose headers are not read yet.
+    /// Slots made by flushes whose headers are not read yet, held or
+    /// pending.
     unlearned: Vec<u32>,
+    /// The pending releases, oldest first.
+    pending: Vec<u32>,
     /// Entries plus row words of the held rasters learned.
     live: u64,
     /// Entries plus row words of the rasters released since the last
@@ -1005,6 +1011,7 @@ impl GpuPool {
             info: Vec::new(),
             free: Vec::new(),
             unlearned: Vec::new(),
+            pending: Vec::new(),
             live: 0,
             holes: 0,
             compact_pending: false,
@@ -1087,7 +1094,7 @@ impl GpuPool {
     }
 
     /// A slot for a raster of `row_words` row words and at most
-    /// `entry_bound` entries, queued: the last released, else a new one.
+    /// `entry_bound` entries, queued: the last freed, else a new one.
     pub(crate) fn assign(&mut self, row_words: u32, entry_bound: u64) -> u32 {
         let info = SlotInfo {
             state: SlotState::Queued,
@@ -1157,14 +1164,24 @@ impl GpuPool {
         self.exact = false;
     }
 
-    /// Reads what the flushes since the last call wrote: the headers and
-    /// entry counts of their rasters and the state; returns the slots
-    /// learned. Every command buffer that writes the pool must have
-    /// completed: `completed` is the timeline's completed value, against
-    /// which debug builds check each read (I3).
+    /// Reads, without waiting, what the flushes wrote of the pool as far
+    /// as `completed`, the timeline's completed value, covers it: the
+    /// header and entry count of each unlearned slot (held or pending)
+    /// whose ready-at and the layout value are complete, and the state if
+    /// its last writer is. Returns the slots learned. Debug builds check
+    /// each read (I3).
     pub(crate) fn learn(&mut self, completed: TimelineValue) -> Vec<u32> {
-        let slots = core::mem::take(&mut self.unlearned);
-        for &slot in &slots {
+        debug_assert!(
+            self.uncommitted.slots.is_empty() && !self.uncommitted.layout,
+            "internal error: the pool learned with a flush not yet given a value"
+        );
+        let mut learned = Vec::new();
+        let mut kept = Vec::new();
+        for slot in core::mem::take(&mut self.unlearned) {
+            if self.info[slot as usize].ready_at.max(self.layout_at) > completed {
+                kept.push(slot);
+                continue;
+            }
             self.debug_check_read("a header", self.info[slot as usize].ready_at, completed);
             let h: RasterHeader =
                 read_one(&self.headers, slot as usize * size_of::<RasterHeader>());
@@ -1173,30 +1190,92 @@ impl GpuPool {
             let info = &mut self.info[slot as usize];
             info.entries = n;
             info.entry_bound = None;
-            self.live += u64::from(n) + u64::from(info.row_words);
+            if info.state == SlotState::Held {
+                self.live += u64::from(n) + u64::from(info.row_words);
+            }
+            learned.push(slot);
         }
-        if !self.exact {
+        self.unlearned = kept;
+        if !self.exact && self.last_writer <= completed {
             self.debug_check_read("the pool's state", self.last_writer, completed);
             let s: PoolState = read_one(&self.state, 0);
             self.end = (s.entry_end.into(), s.row_end.into());
             self.exact = true;
         }
-        slots
+        learned
     }
 
-    /// Releases the held raster of `slot`, learned; the next flush
-    /// compacts when the holes exceed the live size.
+    /// Releases the held raster of `slot`, without waiting: folded at
+    /// once when learned, else recorded pending, to fold once learned
+    /// ([`Self::fold_pending`]).
     pub(crate) fn release(&mut self, slot: u32) {
         let info = &mut self.info[slot as usize];
         assert_eq!(info.state, SlotState::Held, "a released raster is held");
+        if info.entry_bound.is_none() {
+            self.live -= u64::from(info.entries) + u64::from(info.row_words);
+            self.fold(slot);
+        } else {
+            info.state = SlotState::Pending;
+            self.pending.push(slot);
+        }
+    }
+
+    /// Frees the queued `slot`, whose fill was dropped from the queue
+    /// before any flush: on the free list without a fold, since no size
+    /// of it entered the live size or the holes.
+    pub(crate) fn drop_queued(&mut self, slot: u32) {
+        let info = &mut self.info[slot as usize];
+        assert_eq!(info.state, SlotState::Queued, "a dropped fill is queued");
         info.state = SlotState::Free;
-        let size = u64::from(info.entries) + u64::from(info.row_words);
-        self.live -= size;
-        self.holes += size;
+        self.free.push(slot);
+    }
+
+    /// Adds the learned size of `slot`, released, to the holes and puts it
+    /// on the free list; the next flush compacts when the holes exceed the
+    /// live size.
+    fn fold(&mut self, slot: u32) {
+        let info = &mut self.info[slot as usize];
+        info.state = SlotState::Free;
+        self.holes += u64::from(info.entries) + u64::from(info.row_words);
         self.free.push(slot);
         if self.holes > self.live {
             self.compact_pending = true;
         }
+    }
+
+    /// Folds, oldest first, every pending release that is learned and
+    /// whose ready-at and the layout value are complete at `completed`.
+    pub(crate) fn fold_pending(&mut self, completed: TimelineValue) {
+        let mut kept = Vec::new();
+        for slot in core::mem::take(&mut self.pending) {
+            let info = &self.info[slot as usize];
+            if info.entry_bound.is_none() && info.ready_at.max(self.layout_at) <= completed {
+                self.fold(slot);
+            } else {
+                kept.push(slot);
+            }
+        }
+        self.pending = kept;
+    }
+
+    /// The value a compaction waits until before it is encoded (design/014
+    /// Q2 (a), "Pending releases at a compaction"): the largest max(ready-at,
+    /// layout value) over the unlearned slots (held or pending) and the
+    /// pending releases; `None` when there are none.
+    pub(crate) fn settle_value(&self) -> Option<TimelineValue> {
+        self.unlearned
+            .iter()
+            .chain(&self.pending)
+            .map(|&slot| self.info[slot as usize].ready_at.max(self.layout_at))
+            .max()
+    }
+
+    /// After the pending releases are settled, whether a compaction is
+    /// still due: the holes exceed the live size, now exact. A due
+    /// compaction no longer due is cancelled.
+    pub(crate) fn recheck_compaction(&mut self) -> bool {
+        self.compact_pending = self.holes > self.live;
+        self.compact_pending
     }
 
     /// Encodes into `command_buffer` the growth of each buffer that might
@@ -1273,7 +1352,8 @@ impl GpuPool {
     /// Encodes into `command_buffer` the compaction: every held raster, in
     /// slot order, copied to the front of the spare buffers with its
     /// header's bases moved, and the state set to the held sizes; then
-    /// swaps the sets. Every held raster must be learned, and the table's
+    /// swaps the sets. Every held raster must be learned and no release
+    /// pending, and the table's
     /// last reader complete at `completed`, the timeline's completed value
     /// (I2, checked in debug builds).
     pub(crate) fn encode_compact(
@@ -1284,8 +1364,8 @@ impl GpuPool {
         completed: TimelineValue,
     ) {
         assert!(
-            self.unlearned.is_empty(),
-            "internal error: a compaction before the pool was learned"
+            self.unlearned.is_empty() && self.pending.is_empty(),
+            "internal error: a compaction before the pool was learned and its releases folded"
         );
         let device = &*k.device;
         let mut table = Vec::new();

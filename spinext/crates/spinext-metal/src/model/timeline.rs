@@ -20,10 +20,10 @@
 //!   state", "Release, fold and reuse", "The second staging set").
 //!
 //! The model is design/014's end state: it includes the states of steps
-//! tl4 (non-blocking release, pending folds, Q1 (a), Q2 (a)) and tl5
-//! (the second staging set), which the renderer reaches only in those
-//! steps; their checks are made against this model. Nothing in the
-//! renderer calls it yet (tl2 moves the renderer onto [`Timeline`]).
+//! tl4 (non-blocking release, a queued fill's release dropping it (Q1
+//! (b)), pending folds, Q2 (a) with pending releases settled before a
+//! compaction) and tl5 (the second staging set); their checks are made
+//! against this model. The renderer keeps its own state on [`Timeline`].
 //!
 //! The invariants I1 to I8 of design/014 ("Per-buffer state") are
 //! functions on [`Model`] ([`Model::check_i1`] to [`Model::check_i8`],
@@ -31,10 +31,6 @@
 //! operation. The ones about an access (a write, a read, a wait) are
 //! checked against the [`Event`]s the last operation recorded; the ones
 //! about state against the state.
-//!
-//! Where design/014 leaves a state undefined, the model does not choose:
-//! see [`Model::release`] (a release whose flush would wait) and
-//! [`Model`]'s note on pending releases across a compaction.
 
 use std::collections::VecDeque;
 
@@ -523,19 +519,6 @@ struct Encoded {
     grows: bool,
 }
 
-/// The context of a flush, for the waits design/014 does not define.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Caller {
-    /// A render's joined flush, or `flush()`, or `raster_value`'s.
-    Other,
-    /// `release`'s flush of a queued fill (Q1 (a)).
-    Release,
-}
-
-/// The panic text of a release whose flush would wait.
-const RELEASE_UNDEFINED: &str = "design/014 leaves undefined: a release of a queued fill whose \
-     flush (Q1 (a)) would wait, against I4 \"release makes no blocking wait and no Tally wait\"";
-
 /// The renderer's bookkeeping against a [`Timeline`] over a
 /// [`ScriptedQueue`], in design/014's end state.
 ///
@@ -549,24 +532,22 @@ const RELEASE_UNDEFINED: &str = "design/014 leaves undefined: a release of a que
 /// flush will write, which stands for what the GPU writes; the CPU knows
 /// it only once the slot is learned.
 ///
-/// A note on pending releases across a compaction: a pending raster is
-/// not held, so a compaction (which moves held rasters only) drops its
-/// bytes; the design's rule folds it later all the same ("folded when
-/// completed ≥ max(ready-at, layout value)"), adding its size to the
-/// holes, which I6 states ("holes plus live equals the learned sizes of
-/// every pending-folded and held raster"). The model follows the design;
-/// in the renderer such a fold, if the slot is still unlearned, reads a
-/// header the compaction did not carry.
+/// Pending releases and a compaction: a compaction moves held rasters
+/// only, so the pending releases are settled before one is encoded
+/// (design/014, "Pending releases at a compaction"): learned, after one
+/// wait if their values are not complete, and folded, oldest first. No
+/// release is pending when a compaction is encoded.
 #[derive(Clone, Debug)]
 pub struct Model {
     timeline: Timeline<ScriptedQueue>,
     /// Each raster id's header slot; `None` once released.
     rasters: Vec<Option<u32>>,
     slots: Vec<SlotState>,
-    /// Releases and folds of each slot.
+    /// Releases of each slot, and its entries into the free list (by a
+    /// fold or by its fill's drop from the queue).
     released: Vec<u32>,
-    folded: Vec<u32>,
-    /// Free slots, the last folded first.
+    freed: Vec<u32>,
+    /// Free slots, the last freed first.
     free: Vec<u32>,
     /// Queued slots, in queue order.
     queue: Vec<u32>,
@@ -596,9 +577,6 @@ pub struct Model {
     events: Vec<Event>,
     /// Completed when the last operation began.
     start: TimelineValue,
-    /// Whether a release whose flush waits makes the waits instead of
-    /// panicking ([`Self::release_would_wait`]'s probe).
-    probing: bool,
 }
 
 impl Default for Model {
@@ -615,7 +593,7 @@ impl Model {
             rasters: Vec::new(),
             slots: Vec::new(),
             released: Vec::new(),
-            folded: Vec::new(),
+            freed: Vec::new(),
             free: Vec::new(),
             queue: Vec::new(),
             pending: Vec::new(),
@@ -635,7 +613,6 @@ impl Model {
             grows: 0,
             events: Vec::new(),
             start: TimelineValue::ZERO,
-            probing: false,
         }
     }
 
@@ -802,7 +779,7 @@ impl Model {
     }
 
     /// Queues a fill whose raster will be `size` entries plus row words;
-    /// its slot is the last folded, else a new one.
+    /// its slot is the last freed, else a new one.
     pub fn queue(&mut self, size: u64) -> RasterId {
         self.begin();
         let state = SlotState::Queued { size };
@@ -814,7 +791,7 @@ impl Model {
             None => {
                 self.slots.push(state);
                 self.released.push(0);
-                self.folded.push(0);
+                self.freed.push(0);
                 (self.slots.len() - 1) as u32
             }
         };
@@ -843,7 +820,7 @@ impl Model {
                     .expect("at least one frame slot")
             });
         self.reclaim(i);
-        let encoded = self.encode_flush(grow, Caller::Other);
+        let encoded = self.encode_flush(grow);
         let value = self.commit(encoded);
         self.frames[i] = Some(value);
         self.target = value;
@@ -869,7 +846,7 @@ impl Model {
     /// At a command buffer that finished in error.
     pub fn flush(&mut self, grow: bool) -> Option<TimelineValue> {
         self.begin();
-        let value = self.flush_apart(grow, Caller::Other);
+        let value = self.flush_apart(grow);
         let last = value.unwrap_or(self.last_writer);
         if last > self.timeline.completed() {
             self.wait_logged(last);
@@ -879,34 +856,37 @@ impl Model {
         value
     }
 
-    /// Releases `raster` without waiting (design/014, "Release, fold
-    /// and reuse"): its id is unknown from now on; a queued fill is first
-    /// flushed in a command buffer of its own, not waited for (Q1 (a));
-    /// every slot whose writer and layout are complete is learned; the
-    /// pending releases that can be folded are; then the raster is folded
-    /// if learned, else recorded pending.
+    /// Releases `raster` without waiting and without committing
+    /// (design/014, "Release, fold and reuse"): its id is unknown from now
+    /// on; every slot whose writer and layout are complete is learned; the
+    /// pending releases that can be folded are; then a queued fill is
+    /// dropped from the queue (Q1 (b): nothing of it is flushed, its slot
+    /// goes on the free list last, without a fold), a learned raster is
+    /// folded, and an unlearned one is recorded pending.
     ///
     /// # Panics
     ///
-    /// If `raster` is queued and its flush would wait (both staging sets
-    /// busy, or a compaction due with a held raster unlearned or the
-    /// compaction's table busy): design/014 gives that flush the waits of
-    /// any flush (Q2 (a), Q3 (a)) and states I4 ("release makes no
-    /// blocking wait and no Tally wait"), so the model does not define
-    /// it. [`Self::release_would_wait`] tells beforehand. Also at a
-    /// command buffer that finished in error.
+    /// At a command buffer that finished in error.
     pub fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         self.begin();
         let slot = self.slot_of(raster)?;
         let (tally, blocked) = (self.timeline.waits(), self.timeline.blocking_waits());
-        if matches!(self.slots[slot as usize], SlotState::Queued { .. }) {
-            self.flush_apart(false, Caller::Release);
-        }
         self.rasters[raster.0 as usize] = None;
         self.released[slot as usize] += 1;
         self.learn_complete();
         self.fold_pending();
         match self.slots[slot as usize] {
+            SlotState::Queued { .. } => {
+                let at = self
+                    .queue
+                    .iter()
+                    .position(|&s| s == slot)
+                    .expect("internal error: a queued slot is in the queue");
+                self.queue.remove(at);
+                self.slots[slot as usize] = SlotState::Free;
+                self.freed[slot as usize] += 1;
+                self.free.push(slot);
+            }
             SlotState::Held {
                 size,
                 learned: true,
@@ -940,16 +920,6 @@ impl Model {
         Ok(())
     }
 
-    /// Whether [`Self::release`] of `raster` would wait (and so panic):
-    /// the release run on a copy that makes the waits.
-    pub fn release_would_wait(&self, raster: RasterId) -> bool {
-        let mut copy = self.clone();
-        copy.probing = true;
-        let tally = copy.timeline.waits();
-        let _ = copy.release(raster);
-        copy.timeline.waits() != tally
-    }
-
     /// `raster_value`: a queued fill flushed first (in a command buffer
     /// of its own), then a wait until the raster's ready-at and the
     /// layout value, the pool learned as far as complete, the raster's
@@ -963,7 +933,7 @@ impl Model {
         self.begin();
         let slot = self.slot_of(raster)?;
         if matches!(self.slots[slot as usize], SlotState::Queued { .. }) {
-            self.flush_apart(false, Caller::Other);
+            self.flush_apart(false);
         }
         let SlotState::Held { ready_at, .. } = self.slots[slot as usize] else {
             unreachable!("internal error: a flushed raster is not held");
@@ -1006,16 +976,6 @@ impl Model {
             tally: self.timeline.waits() - tally,
         });
         blocked
-    }
-
-    /// A wait inside a flush; for release's flush, undefined (see
-    /// [`Self::release`]).
-    fn flush_wait(&mut self, value: TimelineValue, caller: Caller) {
-        assert!(
-            caller != Caller::Release || self.probing,
-            "{RELEASE_UNDEFINED}"
-        );
-        self.wait_logged(value);
     }
 
     /// Frees frame slot `i` for the CPU: a wait until its busy-until, if
@@ -1070,50 +1030,58 @@ impl Model {
 
     /// A flush in a command buffer of its own, committed and not waited
     /// for; its value, if anything was flushed.
-    fn flush_apart(&mut self, grow: bool, caller: Caller) -> Option<TimelineValue> {
+    fn flush_apart(&mut self, grow: bool) -> Option<TimelineValue> {
         if self.queue.is_empty() && !self.compact_pending {
             return None;
         }
-        let encoded = self.encode_flush(grow, caller);
+        let encoded = self.encode_flush(grow);
         Some(self.commit(encoded))
     }
 
     /// Encodes a flush: the compaction if one is due (Q2 (a)), then the
     /// queued fills into a staging set (Q3 (a)).
-    fn encode_flush(&mut self, grow: bool, caller: Caller) -> Encoded {
+    fn encode_flush(&mut self, grow: bool) -> Encoded {
         let mut encoded = Encoded::default();
         if self.compact_pending {
-            encoded.compacts = self.encode_compaction(caller);
+            encoded.compacts = self.encode_compaction();
         }
         if !self.queue.is_empty() {
-            encoded.set = Some(self.choose_set(caller));
+            encoded.set = Some(self.choose_set());
             encoded.grows = grow;
         }
         encoded
     }
 
-    /// Q2 (a): learns what is complete; if a held raster is still
-    /// unlearned, waits for its writer and learns again; then compacts if
-    /// the holes still exceed the live size, now exact, waiting for the
-    /// table if busy. Returns whether it compacts.
-    fn encode_compaction(&mut self, caller: Caller) -> bool {
+    /// Q2 (a) with the pending releases settled: learns what is complete;
+    /// waits once, when it is not complete, until the largest max(ready-at,
+    /// layout value) over the unlearned held rasters and the pending
+    /// releases, and learns again; folds every pending release, oldest
+    /// first; then compacts if the holes still exceed the live size, now
+    /// exact, waiting for the table if busy. Returns whether it compacts.
+    fn encode_compaction(&mut self) -> bool {
         self.learn_complete();
-        let need = self
-            .slots
-            .iter()
-            .filter_map(|s| match *s {
-                SlotState::Held {
-                    ready_at,
-                    learned: false,
-                    ..
-                } => Some(ready_at.max(self.layout_at)),
-                _ => None,
-            })
-            .max();
-        if let Some(need) = need {
-            self.flush_wait(need, caller);
+        let layout_at = self.layout_at;
+        let held = self.slots.iter().filter_map(|s| match *s {
+            SlotState::Held {
+                ready_at,
+                learned: false,
+                ..
+            } => Some(ready_at.max(layout_at)),
+            _ => None,
+        });
+        let pending = self.pending.iter().map(|p| p.ready_at.max(layout_at));
+        let need = held.chain(pending).max();
+        if let Some(need) = need
+            && need > self.timeline.completed()
+        {
+            self.wait_logged(need);
             self.learn_complete();
         }
+        self.fold_pending();
+        debug_assert!(
+            self.pending.is_empty(),
+            "internal error: a release pending at a compaction"
+        );
         if self.holes <= self.live {
             self.compact_pending = false;
             return false;
@@ -1121,7 +1089,7 @@ impl Model {
         if let Some(b) = self.table
             && b > self.timeline.completed()
         {
-            self.flush_wait(b, caller);
+            self.wait_logged(b);
         }
         self.events.push(Event::Write {
             what: Guarded::Table,
@@ -1143,7 +1111,7 @@ impl Model {
 
     /// Q3 (a): the first free staging set by index; if both are busy, a
     /// wait for the older. Records the choice and the write.
-    fn choose_set(&mut self, caller: Caller) -> usize {
+    fn choose_set(&mut self) -> usize {
         let completed = self.poll_logged();
         let busy = self.staging;
         let blocked = self.timeline.blocking_waits();
@@ -1153,7 +1121,7 @@ impl Model {
                 let older = (0..STAGING_SETS)
                     .min_by_key(|&i| busy[i])
                     .expect("at least one staging set");
-                self.flush_wait(busy[older].expect("a busy set"), caller);
+                self.wait_logged(busy[older].expect("a busy set"));
                 older
             }
         };
@@ -1241,7 +1209,7 @@ impl Model {
     /// compaction is due when the holes exceed the live size.
     fn fold(&mut self, slot: u32, size: u64) {
         self.slots[slot as usize] = SlotState::Free;
-        self.folded[slot as usize] += 1;
+        self.freed[slot as usize] += 1;
         self.free.push(slot);
         self.holes += size;
         self.holes_log.push(size);
@@ -1368,7 +1336,8 @@ impl Model {
 
     /// I5: a slot is in exactly one of queued, held, pending, free (the
     /// free list, the pending list and the queue agree with the states);
-    /// it enters the free list only by a fold, once.
+    /// it enters the free list once per release, by a fold or by its
+    /// fill's drop from the queue.
     pub fn check_i5(&self) -> Result<(), Violation> {
         let mut on_free = vec![0u32; self.slots.len()];
         for &s in &self.free {
@@ -1387,7 +1356,7 @@ impl Model {
             named[s as usize] += 1;
         }
         for (i, state) in self.slots.iter().enumerate() {
-            let (r, f) = (self.released[i], self.folded[i]);
+            let (r, f) = (self.released[i], self.freed[i]);
             let expected = match state {
                 SlotState::Queued { .. } => (0, 0, 1, 1, r == f),
                 SlotState::Held { .. } => (0, 0, 0, 1, r == f),
@@ -1400,7 +1369,7 @@ impl Model {
                     5,
                     format!(
                         "slot {i} {state:?}: on free list {}, pending {}, queued {}, named {}, \
-                         released {r}, folded {f}",
+                         released {r}, freed {f}",
                         on_free[i], on_pending[i], on_queue[i], named[i]
                     ),
                 );
@@ -1411,7 +1380,8 @@ impl Model {
 
     /// I6: holes plus live equals the learned sizes of every folded (since
     /// the last compaction) and held raster; a compaction is encoded only
-    /// with no held raster unlearned.
+    /// with no held raster unlearned (and, by the settling before
+    /// it, no release pending).
     pub fn check_i6(&self) -> Result<(), Violation> {
         let held: u64 = self
             .slots
@@ -1604,20 +1574,5 @@ mod tests {
         m.check().unwrap();
         assert_eq!(m.staging()[0], Some(fourth));
         assert_eq!(m.staging_grown(), [true, true]);
-    }
-
-    /// Mutation checked: letting release's flush wait (dropping the
-    /// assertion in `flush_wait`) makes the release return, and I4 fail.
-    #[test]
-    #[should_panic(expected = "design/014 leaves undefined")]
-    fn a_release_whose_flush_would_wait_is_undefined() {
-        let mut m = Model::new();
-        m.queue(1);
-        m.render(true, false);
-        m.queue(1);
-        m.render(true, false);
-        let r = m.queue(1);
-        assert!(m.release_would_wait(r));
-        let _ = m.release(r);
     }
 }

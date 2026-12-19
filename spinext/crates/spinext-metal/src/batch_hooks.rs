@@ -79,11 +79,12 @@ pub struct FlushLog {
     /// Bytes the CPU read back from Metal buffers during the flush
     /// itself: what the thread's [`crate::metal::Tally`] counted from the
     /// start of the flush of the queue to its return, a wait for an
-    /// earlier flush and a chunked fill's counts word included. The read
-    /// of the pool that [`MetalRenderer::flush()`], `raster_value()` and
-    /// `release()` make after the flush (its headers, row words and
-    /// state, to make the bounds exact) is not the flush's and is not
-    /// included: below [`crate::renderer::testing::Stages::Place`] a render's is
+    /// earlier flush, a chunked fill's counts word and the pool read that
+    /// settles a due compaction included. The read of the pool that
+    /// [`MetalRenderer::flush()`], `raster_value()` and `release()` make
+    /// (its headers, row words and state, to make the bounds exact;
+    /// `release()` reads only what has completed) is not the flush's and
+    /// is not included: below [`crate::renderer::testing::Stages::Place`] a render's is
     /// in its frame log's `bytes_read_back`, and the others' are counted
     /// only in the thread's tally.
     pub bytes_read_back: u64,
