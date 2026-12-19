@@ -325,9 +325,12 @@ fn flatten_quad(
     flatten_quad_n(p0, p1, p2, quad_count(p0, p1, p2), emit)
 }
 
-/// R19: `flatten_quad` with its count `n`, which is
-/// `quad_count(p0, p1, p2)`.
-fn flatten_quad_n(
+/// R19: flattens a quadratic from `p0` (the current point) into `n`
+/// segments, passing P_1 ... P_n to `emit`; P_n is the end point itself,
+/// not evaluated. The first preparation passes R19's n
+/// (`quad_count(p0, p1, p2)` on transformed points), the second R19b F2's
+/// n on untransformed points (`crate::flat`).
+pub(crate) fn flatten_quad_n(
     p0: (f64, f64),
     p1: (f64, f64),
     p2: (f64, f64),
@@ -361,9 +364,12 @@ fn flatten_cubic(
     flatten_cubic_n(p0, p1, p2, p3, cubic_count(p0, p1, p2, p3), emit)
 }
 
-/// R19: `flatten_cubic` with its count `n`, which is
-/// `cubic_count(p0, p1, p2, p3)`.
-fn flatten_cubic_n(
+/// R19: flattens a cubic from `p0` (the current point) into `n`
+/// segments, passing P_1 ... P_n to `emit`; P_n is the end point itself,
+/// not evaluated. The first preparation passes R19's n
+/// (`cubic_count(p0, p1, p2, p3)` on transformed points), the second
+/// R19b F2's n on untransformed points (`crate::flat`).
+pub(crate) fn flatten_cubic_n(
     p0: (f64, f64),
     p1: (f64, f64),
     p2: (f64, f64),

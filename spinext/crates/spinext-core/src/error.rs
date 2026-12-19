@@ -31,6 +31,26 @@ pub enum PathGrammarError {
     CloseWithoutMoveTo,
 }
 
+/// R19b G2 to G7: why placing a flattened path refused it. A refusal is
+/// not an error of the fill: the caller may prepare it by R19 instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Refusal {
+    /// G2: ‖M‖_F exceeds the level.
+    Level,
+    /// G3: a corner of the box under (M, t) is not finite or lies beyond
+    /// 2^20 − 2 subpixels.
+    Range,
+    /// G4: Σ_0 or Σ_1 exceeds 2^36.
+    Origin,
+    /// G5: some |A_ij| is at least 2^62, or rnd is given a non-finite
+    /// value.
+    Matrix,
+    /// G6: a row sum is at least 2^63.
+    Rows,
+    /// G7: the error budget ε exceeds 2^−8.
+    Budget,
+}
+
 /// Every error the specification defines. An error in preparing or
 /// rasterizing a fill fails that fill; an error in a frame fails the whole
 /// frame and leaves the target unchanged (R7).
@@ -76,13 +96,31 @@ pub enum Error {
         /// The vertex's y, in subpixels.
         y: i64,
     },
-    /// R7, R21: a prepared fill has more than 2^20 segments.
+    /// R7, R21: a prepared fill has more than 2^20 segments; from
+    /// [`crate::flatten()`], R19b F2: a curve with r > 2^20, or more than
+    /// 2^20 stored segments.
     TooManySegments {
         /// The number of segments. From [`crate::prepare()`], the count at
         /// which preparation stopped (2^20 + 1), a lower bound on the
-        /// fill's.
+        /// fill's. From [`crate::flatten()`], for a curve with r > 2^20,
+        /// 2^20 + 1, a lower bound on that curve's n; for the path, its
+        /// stored segment count.
         count: usize,
     },
+    /// R19b F1: a coordinate of a path command is not finite.
+    NonFinitePoint {
+        /// Index of the path command holding the coordinate.
+        command: usize,
+    },
+    /// R19b F1: the level s is not finite, or not greater than 0.
+    InvalidLevel,
+    /// R19b F5: the half-extent h is neither 0 nor within
+    /// 2^−960 ≤ h < 2^960. Also given by [`crate::flatten()`] when a
+    /// stored point's q_x or q_y (F6) does not fit an `i32`, which F5's
+    /// range does not exclude for curve points rounded beyond the box.
+    ExtentOutOfRange,
+    /// R19b G2 to G7: [`crate::place()`] refused the placement.
+    Refused(Refusal),
     /// R7: a frame has more than 2^20 instances.
     TooManyInstances {
         /// The number of instances.
@@ -221,6 +259,14 @@ impl fmt::Display for Error {
             Self::TooManySegments { count } => {
                 write!(f, "{count} prepared segments, more than 2^20 (R21)")
             }
+            Self::NonFinitePoint { command } => {
+                write!(f, "path command {command}: coordinate not finite (R19b F1)")
+            }
+            Self::InvalidLevel => f.write_str("level not finite and greater than 0 (R19b F1)"),
+            Self::ExtentOutOfRange => f.write_str(
+                "half-extent outside 2^-960..2^960, or a stored point beyond 32 bits (R19b F5, F6)",
+            ),
+            Self::Refused(r) => write!(f, "placement refused: {r:?} (R19b G2 to G7)"),
             Self::TooManyInstances { count } => {
                 write!(f, "{count} instances, more than 2^20 (R7)")
             }

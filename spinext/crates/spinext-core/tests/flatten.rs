@@ -33,6 +33,21 @@ fn classify(e: &Error) -> ErrorClass {
         Error::PathGrammar { command, error } => ErrorClass::Grammar { command, error },
         Error::NonFiniteTransform => ErrorClass::NonFiniteTransform,
         Error::TooManySegments { .. } => ErrorClass::TooManySegments,
+        Error::NonFinitePoint { command } => ErrorClass::NonFinitePoint { command },
+        Error::InvalidLevel => ErrorClass::Level,
+        Error::ExtentOutOfRange => ErrorClass::Extent,
+        Error::Refused(r) => {
+            use spinext_core::Refusal as R;
+            use spinext_testkit::flat_reference::Refusal as Ref;
+            ErrorClass::Refused(match r {
+                R::Level => Ref::Level,
+                R::Range => Ref::Range,
+                R::Origin => Ref::Origin,
+                R::Matrix => Ref::Matrix,
+                R::Rows => Ref::Rows,
+                R::Budget => Ref::Budget,
+            })
+        }
         _ => ErrorClass::Other,
     }
 }
@@ -57,14 +72,12 @@ fn assert_none(what: &str, failures: Failures) {
 
 /// Every fixture case's flattened path or error, bit for bit.
 #[test]
-#[ignore = "p3-1"]
 fn flatten_matches_fixtures() {
     assert_none("flatten fixtures", check_flatten_fixtures(&FNS));
 }
 
 /// Seeded paths and levels beyond the fixture, against the reference.
 #[test]
-#[ignore = "p3-1"]
 fn flatten_matches_reference_seeded() {
     for seed in 1..=8u64 {
         let inputs = generated_inputs(0x0165_5eed + seed, 200);
@@ -74,7 +87,6 @@ fn flatten_matches_reference_seeded() {
 
 /// A path of exactly 2^20 stored segments flattens; one more is an error.
 #[test]
-#[ignore = "p3-1"]
 fn flatten_count_at_2_20() {
     let k2 = spinext_testkit::flat_reference::K2;
     let mut s = (((1u64 << 20) - 1) as f64).powi(2) / k2;
