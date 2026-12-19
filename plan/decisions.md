@@ -1104,3 +1104,25 @@ alone in both binaries, to tell a cost in the layer's handling of
 clipped fills from code placement) folded into the next timing run
 on these blocks.
 
+## D-76 — The SPEC adopts R19b (the second preparation), with nine clarifications
+
+2026-12-18. After p3-t1's independent reference confirmed example
+9.10 on every figure, Josh adopted design/016's proposed SPEC text
+(R19b; the additions to R10, R21 and R36; R47 item 1 replaced;
+example 9.10), step p3-0, with the main session's picks on the nine
+places the test agent found silent: (1) a non-finite A_ij or C in
+G5 is a refusal (matrix); (2) F1's order is path validity, then s,
+then finite coordinates; (3) F2 checks every curve's r ≤ 2^20 in
+path order before the path's stored segment count; (4) a curve with
+r > 2^20 is the error of too many segments (R21); (5) the count
+that error carries is not specified, conformance compares the kind;
+(6) "each fits a signed 32-bit integer" is informative, a
+consequence of F5 and F6; (7) the empty path has no box, origin, h
+or e, and placing it checks G1 only and gives no segments; (8) the
+prepared fill's segments are in stored order, normatively, and
+conformance compares them in order; (9) G7's products are as
+written (2^−50·Σ is exact). Two informative notes: G6 is implied by
+G2 to G5 and stays as the overflow guarantee; a non-finite ‖M‖_F
+fails G2. The text is applied to `spinext/SPEC.md`, and p3-t1's
+tests are tightened for (8), before p3-1 is built.
+
