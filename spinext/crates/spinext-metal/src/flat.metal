@@ -80,7 +80,7 @@ static inline uint flat_items(Segment s) {
 // 2^63 for a placement the CPU accepted.
 static inline int flat_vertex(long a0, long a1, long c, long qx, long qy) {
     long s = (a0 * qx + a1 * qy) + c;
-    return int(s >> FLAT_K);
+    return int((s + (long(1) << (FLAT_K - 1u))) >> FLAT_K);
 }
 
 // Transform: one thread per dense segment of the flush.
@@ -122,7 +122,7 @@ kernel void flat_transform(device const FlatRow* rows [[buffer(0)]],
     uint sub = min(slo, max(row.subpaths, 1u) - 1u);
     uint start = sub == 0u ? 0u : arena[min(row.ends_base + (sub - 1u), last_word)];
     uint end = arena[min(row.ends_base + sub, last_word)];
-    uint next = l + 1u == end ? start : l + 1u;
+    uint next = l + 1u == end ? start + 1u : l + 1u;
     uint at0 = row.arena_base + 2u * l;
     uint at1 = row.arena_base + 2u * next;
     long qx0 = long(as_type<int>(arena[min(at0, last_word)]));
