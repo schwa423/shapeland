@@ -1171,10 +1171,16 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
   their signatures unchanged, since its tests call them).
 - **Items**: the `bench` items (`pixels`, `note`, `fills_in_view`,
   `fills_prepared`, `fills_clipped`, `fills_culled`,
-  `segments_prepared`, `candidates`), plus from `SecondBuilt` of the
-  two steady frames: `level`, `fills_placed`, `segments_placed`,
+  `segments_prepared`, `candidates`), plus from `SecondBuilt` of each
+  of the three frames of the check below (A, B, A again; item names
+  end `_A`, `_B`, `_A2`): `level`, `fills_placed`, `segments_placed`,
   `fills_refused`, `paths_uploaded`, `flats_released`, `flats_held`,
-  `flat_bytes_held`, and `bound_overflows` after the block.
+  `flat_bytes_held`; and `bound_overflows`, read after a `flush()`
+  that follows those three frames, before the timed loop
+  (`bench_time` takes the stage by value and keeps its signature, so
+  nothing is read after it; the renderer panics on any overflow word
+  it reads, at drop included, so a block that completes had none).
+  `--bench-only` does not apply to the group, as with `bench-tiles`.
 - **Before timing**: views A, B, A drawn by
   `Stage::with_preparation(Metal, Second)` equal byte for byte those
   drawn by `Stage::with_preparation(reference, Second)` in the same
@@ -1189,8 +1195,9 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
   B to A: a is at most a quarter of B's level (5.66 ≤ 8, 14.5 ≤ 16,
   1.065 ≤ 2, 2.63 ≤ 4), so it falls back to A's. Every frame of the
   alternation crosses: two crossings a cycle of two frames. Its items
-  add `levels` (each steady frame's) and, per frame, `paths_uploaded`
-  (paths flattened), `flats_released` and `flat_bytes_held`.
+  are the group's, nothing more: `level_A`, `level_B`, `level_A2` show
+  the crossing, and `paths_uploaded` (paths flattened),
+  `flats_released` and `flat_bytes_held` per frame its cost.
 
 **g7's tests**, all in new files; none edits an existing test:
 
