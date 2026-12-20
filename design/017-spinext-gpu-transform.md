@@ -29,10 +29,14 @@ today on Paris 1280 × 800 and two more at 2048², none on Tiger, about
 is clamped to the CPU's reserve, and an exceeded bound is reported.
 
 Dispatches added per flush: 1 + 4·c_f + 20·(c_p + c_f − c), and c_p +
-c_f − c sorts ("Count"); no command buffer. Expected [I]: Paris zoom
-from 63.9 to about 32 to 41 ms at 1280 × 800 and from 77.0 to 45 to
-55 ms at 2048²; Tiger zoom from 2.69 to about 2.19 ms; move frames
-unchanged.
+c_f − c sorts ("Count"); no command buffer. **Measured at g5** [M,
+`gpu-transform-g5.md`, 16 runs]: frames without culling or layer drawn
+through the trait are 0.699 of the first preparation's on Paris 1280
+× 800 (45.3 to 31.7 ms), 0.745 at 2048², 0.735 on Tiger 1280 × 800,
+no bound exceeded, no CPU fallback. Expected for the demo's frames [I,
+from those]: Paris zoom from 63.9 to about 46 to 50 ms at 1280 × 800
+and from 77.0 to about 58 to 61 ms at 2048²; Tiger zoom from 2.69 to
+about 2.0 ms; move frames unchanged.
 
 ## Terms
 
@@ -698,13 +702,125 @@ pub struct CommittedFlats {
     just obtained, is a renderer's internal error: it panics, naming
     both errors. `abandon` drops the same frame state, with no renderer
     call.
-- **Demo**: a `Preparation::{First, Second}` switch on `Stage`. Under
-  `Second`, a fill not clipped is flattened through the layer at the
-  frame's level and placed with M = L and t = the phase (`view.rs`
-  331-355 gives d and the phase; the path is not shifted by L⁻¹·f); a
-  refusal prepares the shifted path by R19 as today. `First` stays
-  the default until g7, so `frame_oracle.rs`'s lockstep tests keep
-  running unchanged.
+- **Demo** (g7), "The demo under the second preparation" below.
+
+### The demo under the second preparation (g7)
+
+**Conclusion: `Stage` gains a preparation, fixed at its making and
+changed only by a call that empties it; `Stage::new` stays `First`
+for good, so every existing test, the oracle and the `bench` blocks
+draw as today; the window and the `demo` subcommand take
+`--preparation`, whose default becomes `second` at g7's last commit. A
+`Second` frame is today's guarded frame with the control box for
+culling, the layer's level, and a placed fill in place of a prepared
+one wherever the fill is not clipped and not refused.**
+
+```rust
+// spinext-timing/src/demo/frame.rs
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Preparation { #[default] First, Second }
+
+pub struct DemoScene {
+    /* the existing fields, unchanged */
+    /// F3's box (x0, y0, x1, y1) of each fill's anchored path, path
+    /// units, over every point of every command; absent for a fill with
+    /// no point. Computed by `load_scene` and `multiapp_scene` for every
+    /// fill of `desc.fills`, culled or not.
+    pub control_boxes: BTreeMap<FillId, [f64; 4]>,
+}
+
+/// A `Second` frame's counts, beside its `Built` (whose fields stay as
+/// they are: `frame_oracle.rs` builds `Built` by a struct literal).
+/// `Built::prepared` and `segments` count the fills prepared by R19
+/// (clipped or refused) and their segments.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SecondBuilt {
+    pub level: f64,              // the frame's level (the layer's after commit)
+    pub placed: usize,           // CommittedFlats::placed
+    pub placed_segments: usize,  // CommittedFlats::placed_segments
+    pub refused: usize,          // unclipped misses that fell back to R19
+    pub uploaded: usize,         // CommittedFlats::uploaded: paths flattened
+    pub flats_released: usize,   // retired flats released by this frame
+    pub flats_held: usize,       // Layer::flats_held after the frame
+    pub flat_bytes_held: u64,    // Layer::flat_bytes_held after the frame
+}
+
+pub fn build_frame_second<R: Intermediates + FlatRenderer>(
+    scene: &DemoScene, view: &View, size: SurfaceSize, background: Color,
+    renderer: &mut R, cache: &mut RasterCache,
+) -> Result<(Built, SecondBuilt), String>;
+
+impl Stage {
+    pub fn new(kind: RendererKind) -> Result<Stage, String>; // First, as today
+    pub fn with_preparation(kind: RendererKind, p: Preparation)
+        -> Result<Stage, String>;
+    pub fn preparation(&self) -> Preparation;
+    /// Releases every raster and flat held (as `clear`), then sets `p`.
+    pub fn set_preparation(&mut self, p: Preparation) -> Result<(), String>;
+    pub fn second(&self) -> Option<SecondBuilt>; // the last frame's; None under First
+    pub fn level(&self) -> Option<f64>;          // the layer's current level
+    #[doc(hidden)]
+    pub fn refuse_fills(&mut self, fills: Vec<FillId>); // tests: treated as Refused
+}
+
+// spinext-timing/src/demo/mod.rs
+pub struct DemoArgs { /* scene, size, unchanged */ pub preparation: Preparation }
+// `--preparation first|second`, at most once; default First until g7's
+// last commit, Second from it; HELP gains the line.
+```
+
+- **`Stage`** gains the private fields `preparation`, `second:
+  Option<SecondBuilt>` and `refused: Vec<FillId>`. `Stage::build`
+  calls `build_frame_guarded` under `First` (as today) and, under
+  `Second`, `build_frame_second` on the concrete renderer (a `match`
+  on `DemoRenderer`, so no trait object needs both traits). `switch`
+  keeps the preparation; `clear` also takes and releases every flat
+  (`take_all_flats`). **What "the default changes at g7" means**:
+  `DemoArgs::preparation`'s default, which the window's render thread
+  passes to `Stage::with_preparation` (`window.rs` 667, today
+  `Stage::new`), and nothing else: `Stage::new`, the existing `bench`
+  and `bench-tiles` blocks (`bench_blocks.rs` 174, 313) and every
+  existing test stay on `First`, with their names, rows, items and
+  hashes, because R19b's pixels differ from R19's.
+- **`Key`** gains `level: u64`: the frame's level's bits for a fill
+  not clipped under `Second`; 0 under `First` and for clipped fills,
+  whose rasters do not depend on the level. Under `First` keys are
+  therefore today's. Under `Second` two keys are equal when fill, L,
+  phase, clip offset and level are; the refusal is a function of
+  them, so one key is always placed or always refused.
+- **The frame's flow under `Second`** (`build_frame_second`, the full
+  pass; a move's shift is today's, with no layer call: its
+  `SecondBuilt` carries the current level and the held counts, every
+  other count 0):
+  1. G as today. Before the first request,
+     `begin_frame(frobenius(L))` (the testkit's
+     `flat_reference::frobenius`, as `flat_bench.rs` uses): every fill
+     has M = L.
+  2. Per instance and group clip: the control box is the fill's
+     `control_boxes` corners through `clip.rs`'s `transform` (R18),
+     cached per L as `transformed_box` is today; a fill with none is
+     skipped as today. Culling tests it against G (group clips never
+     culled); "oversized" is decided by it when within 2^14 px, else
+     by `transformed_box`, as "Culling and clipping" says.
+  3. A clipped fill: `request` with the clipper, as today (R19).
+  4. Any other fill: `request_with(key, ..)`, whose closure calls
+     `flats.request_flat(fill.0, |level| flatten(&f.path, f.rule,
+     level))`, then `place_figures(&figures, L, phase)` and
+     `validate_placed`; success gives `Make::Placed`. A flatten error,
+     a refusal, a `validate_placed` error or a fill listed by
+     `refuse_fills` gives `Make::Prepared` of the shifted path by R19,
+     exactly as `First` prepares it, and counts as refused; an R19
+     error then fails the frame as today.
+  5. `commit_flat`. On error the layer has unwound ("`spinext-retain`")
+     and the frame fails with the cache, G and boxes as before it.
+  6. `take_retired` gives `Built::stale` (rasters of other keys,
+     the old level's included at a level change), released by the
+     caller after the render as today; then `release_due_flat` releases
+     the retired flats (the old level's): the demo never calls
+     `issued`, so every retiree is due, and a release never waits.
+  7. `SecondBuilt` from `CommittedFlats`, the refusals counted in step
+     4, and the layer's held counts; kept as `Stage::second()`.
+
 
 ### Test surfaces
 
@@ -995,6 +1111,118 @@ renderer on them (g3, g4), with `SPINEXT_BENCH_SCENES` set. The tests
 move to the loader rather than widening it, so the scene files keep
 one reader.
 
+**The `bench-second` blocks** (g7), in the new
+`spinext-timing/src/workloads/bench_second.rs` (macOS), group
+`bench-second`:
+
+```rust
+// workloads/bench.rs (every host)
+pub const CROSS_ZOOM: f64 = 4.0;
+pub enum SecondKind { Bench(BenchKind), Crossing }  // name: the kind's, or "crossing"
+/// Home, and home times CROSS_ZOOM about the surface's centre.
+pub fn crossing_views(home: View, size: (u32, u32)) -> Option<[View; 2]>;
+/// "bench-second/{scene}-{W}x{H}/{kind}; metal in place; b2b warm; no markers"
+pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> String;
+// workloads/mod.rs
+// Unit::BenchSecond(&'static str), named "bench-second:{unit}";
+// pub const BENCH_SECOND_UNITS: [Unit; 4] over BENCH_UNITS' four units;
+// `--blocks bench-second` selects them (`run.rs`). Not in the default set.
+```
+
+- **Kinds**: every kind of `kinds_of(scene)` (move, zoom, rotate,
+  fracpan; deep-move and deep-zoom on Paris) as `SecondKind::Bench`,
+  with `scripted_views`' views, and `SecondKind::Crossing`. One block
+  each, without markers, as `bench-tiles`' are.
+- **Rows**: the `bench` blocks' without markers: `frame_wall`,
+  `frame_cpu`, `prepare_wall`, `gpu_cb_plain`, by `bench_time`
+  (`bench_blocks.rs`, made `pub(super)` with `draw` and `load_unit`;
+  their signatures unchanged, since its tests call them).
+- **Items**: the `bench` items (`pixels`, `note`, `fills_in_view`,
+  `fills_prepared`, `fills_clipped`, `fills_culled`,
+  `segments_prepared`, `candidates`), plus from `SecondBuilt` of the
+  two steady frames: `level`, `fills_placed`, `segments_placed`,
+  `fills_refused`, `paths_uploaded`, `flats_released`, `flats_held`,
+  `flat_bytes_held`, and `bound_overflows` after the block.
+- **Before timing**: views A, B, A drawn by
+  `Stage::with_preparation(Metal, Second)` equal byte for byte those
+  drawn by `Stage::with_preparation(reference, Second)` in the same
+  order (`cpu` for Tiger, `simd` for Paris, as `bench`), so both replay
+  one level sequence.
+- **The crossing** (`crossing_views`): ‖L‖_F = √2 × scale, and home's
+  norm a is 5.66 (Tiger 1280 × 800), 14.5 (Tiger 2048²), 1.065 (Paris
+  1280 × 800), 2.63 (Paris 2048²) [M, `gpu-transform-experiment.md`];
+  view B's is 4a: 22.6, 58.0, 4.26, 10.5. Levels (smallest power of
+  two at least the norm, "Levels in the layer"): A 8, 16, 2, 4; B 32,
+  64, 8, 16. A to B: 4a exceeds A's level, so the level rises to B's.
+  B to A: a is at most a quarter of B's level (5.66 ≤ 8, 14.5 ≤ 16,
+  1.065 ≤ 2, 2.63 ≤ 4), so it falls back to A's. Every frame of the
+  alternation crosses: two crossings a cycle of two frames. Its items
+  add `levels` (each steady frame's) and, per frame, `paths_uploaded`
+  (paths flattened), `flats_released` and `flat_bytes_held`.
+
+**g7's tests**, all in new files; none edits an existing test:
+
+- `spinext-timing/tests/demo_second.rs` (`cpu` and `simd` only, no
+  GPU), on the snippet scene (as `demo_frames2.rs` loads it) at 320 ×
+  200 unless named:
+  - `second_frames_over_levels`: views `View::new(s, 0, c)` for s = 1,
+    3, 10, 3, 2, 0.5 (norms 1.41, 4.24, 14.1, 4.24, 2.83, 0.71) give
+    levels 2, 8, 16, 16, 4, 1 (rising through two levels, held by
+    hysteresis, falling past the quarter threshold twice); `cpu` and
+    `simd` (1 and all threads) equal byte for byte at every frame; and
+    each frame equals a fresh `cpu` `Second` stage's that first draws
+    one view of norm equal to that level (`View::new(level/√2, 0,
+    c)`, which sets it exactly) and then the frame's view, whose norm
+    lies above a quarter of that level and at most at it, so the level
+    is kept.
+  - `second_layer_across_levels`: on that sequence, `flats_held` is
+    the number of distinct unclipped fills placed at the current level,
+    `flat_bytes_held` their Σ (8n + 4·subpaths) from `validate_flat` of
+    `flatten` at that level, and `flats_released` at a level change the
+    previous level's count.
+  - `second_refused_fill_draws_as_first`: a one-fill scene with the
+    fill listed by `refuse_fills` draws the pixels `Stage::new` draws;
+    `refused` 1, `placed` 0.
+  - `second_culls_on_the_control_box`: a cubic whose control point
+    reaches into G while its curve misses it: under `First` culled 1,
+    under `Second` culled 0 and placed 1, both frames all background.
+  - `second_oversized_threshold`: rectangles whose control box is 2^14
+    − 1 px and 2^14 + 1 px wide (clipped 0, then 1), and a curve whose
+    control box passes 2^14 px while its `transformed_box` does not
+    (clipped 0 under both preparations).
+  - `second_deep_zoom_clips_on_r19`: the snippet at 1000 times: clipped
+    fills counted in `Built::clipped` and `prepared`, not in `placed`;
+    `cpu` = `simd`.
+  - `second_failed_commit_leaves_the_stage`: a `cpu` stage whose store
+    is `FlatStore::starting_at(u32::MAX − u)` (`flat_store_mut`), u the
+    uploads of the sequence's first two frames: the third frame fails;
+    `cache().len()`, `second()`, `level()` are as after frame two, and
+    drawing frame two's view again succeeds with no upload and its
+    earlier pixels.
+- `spinext-timing/tests/gpu_demo_second.rs` (`metal`, run only with
+  `SPINEXT_REQUIRE_METAL=1`, as `gpu_run.rs`): the sequence of
+  `second_frames_over_levels` on `metal` equal to `cpu`'s at every
+  frame, and
+  `bound_overflows()` 0 after it.
+- `spinext-timing/tests/bench_second.rs` (every host):
+  `bench_second_block`'s names, the four units, and `crossing_views`'
+  norms and levels as the bullet above gives them for given home
+  scales.
+- Under `First`, `frame_oracle.rs`, `demo_frames.rs`,
+  `demo_frames2.rs`, `demo_clip.rs` and the `bench` blocks' tests run
+  unchanged.
+
+**Files g7 edits**: `demo/frame.rs`, `demo/mod.rs`, `demo/window.rs`,
+`workloads/bench.rs`, `workloads/bench_blocks.rs` (visibility only),
+`workloads/mod.rs`, `run.rs`; new `workloads/bench_second.rs`. Checked
+for struct literals and exhaustive matches in existing tests: `Built`
+(built by `frame_oracle.rs` 330 and 588, so unchanged; the counts go
+to `SecondBuilt`), `DemoScene` (built only in `frame.rs` 99 and 137),
+`DemoArgs` (tests read fields only), `Stage` and `RasterCache`
+(private fields), `Unit` (tests use `matches!` and `let ... else`),
+`BenchKind` (unchanged: `SecondKind` wraps it, so `BenchKind::ALL`
+and the `bench` units keep their six kinds), `Key` (private).
+
 ### SPEC and COUNTERS
 
 **Conclusion: no rule changes meaning. One sentence is added to
@@ -1042,46 +1270,40 @@ g7, the demo's switch, which is last.**
 | g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 and `RC_LOOP_WORDS` = 8 in `msl.rs` (the three indices exist from g2-t); `check_loop_input` against `RC_LOOP_WORDS` | `model_flat.rs`; every existing test unchanged | |
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds, with `RC_OVERFLOW`'s bits set in the chain's `rc` (the kernels' writes; reading them is g4's); existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes (one unjudged read, `g3-stage.md`) |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (reading the `RC_OVERFLOW` words at the poll after a flush completes, after `flush()`'s and `sync_pool`'s wait, and at drop; the `bound_overflows` counter and hook), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight; the fallback at `rasterize_placed` with P = capacity flat and P = capacity + 1 on the CPU; `bound_overflows()` never falling across flushes | flush log: dispatches, chains |
-| g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
+| g5 | done: harness, `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; `bound_overflows` 0 in 112 blocks; no CPU fallback; flat chains 1 / 3 / 5 as predicted | [M, `gpu-transform-g5.md`, 16 runs, one binary both sides] `frame_wall` gpuflat over prepare: Glyph 0.886, Line 0.621, Paragraph 0.611, Tiger 1280 × 800 0.735 [0.727, 0.736], Tiger 2048² 0.765, Paris 1280 × 800 0.699 [0.698, 0.703], Paris 2048² 0.745; `gpu_cb_plain` 0.996 to 1.117 |
 | g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
-| g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
+| g7 | demo, as "The demo under the second preparation": `Preparation`, `Stage::with_preparation`, `DemoScene::control_boxes`, `Key::level`, `build_frame_second`, `SecondBuilt`, `--preparation`; the `bench-second` blocks with the crossing; the default to `second` in the last commit; report | `demo_second.rs`, `gpu_demo_second.rs`, `bench_second.rs`; every existing test unchanged, the oracle under `First` included | `bench-second:` every unit, every kind and the crossing, against `bench:`'s rows |
 
-**Expected at g7** [I: each sum below is inferred from the labelled
-terms]. Bases are `tile-sizes.md`'s T16 frames after o1 and o3 [M];
-the demo waits for each frame, so GPU time adds one for one. The
-stage's figures are one read through `run_flat_stage` after a warm-up
-(transform, then each chain's scan and expand), with the hook's own
-chain packing at P: 3 chains on Paris 1280 × 800 and 5 at 2048², as
-g0's counts give. Whether that command buffer's time includes the
-hook's buffer clearing and guard words, which a frame does not pay,
-is not known until g5 times the stage inside a frame; the figures are
-used as read.
+**Expected at g7** [I, from measured terms]. Bases are
+`tile-sizes.md`'s T16 frames after o1 and o3 [M]; the demo waits for
+each frame. g5 measured the frames without culling or layer drawn by
+the first preparation ("prepare") and through the trait ("gpuflat")
+on the same fills [M, `gpu-transform-g5.md`]: Paris 1280 × 800 45,262
+to 31,709 µs (−13.55 ms), 2048² 59,306 to 44,156 µs (−15.15 ms), Tiger
+1280 × 800 2,583 to 1,892 µs (−0.69 ms). The demo's frame is that
+frame plus its own work (culling, the layer, the instance loop); under
+`Second` that work loses most of `transformed_box`, about 4.0 ms on
+Paris [I, pf1 scaled], and gains the flat map's probe, 0 to 3.3 ms
+[I, up to half of pf1's 6.6 ms in the layer's maps].
 
-- **Paris 1280 × 800 zoom, 63.9 ms** [M]. Removed: `prepare` 13.2 and
-  `rasterize_all` 12.8 [M, `second-preparation.md`'s u1 rows, after
-  o1]; the path copy, staging copies and `transformed_box`, pf1's 3.5,
-  3.45 and 4.62 ms scaled by 63.9/72.93 to 3.1, 3.0 and 4.0 [I]: 36.1
-  ms. Added: `place`, bounds and queueing at 40 to 150 ns a fill, 2.0
-  to 7.6 ms [I]; the flat map's probe per fill, 0 to 3.3 ms [I: from
-  nothing to half of pf1's 6.6 ms in the layer's maps, unmeasured];
-  one chain 0.3 ms [M, g0]; the stage 1.78 to 1.94 ms [M, one
-  unjudged read at views B and A, `g3-stage.md` on `spinext-017`]:
-  27.8 + 4.1 to 13.1 = **31.9 to 40.9 ms**.
-- **Paris 2048² zoom, 77.0 ms** [M]. Removed: pf1's 2048² terms, 43.9
-  ms [M, but for `transformed_box`'s about 4 ms, I], less their
-  allocation inside `request`, 2.6 ms, which stays, and less about 5.2
-  ms o1 already took [I: its 1280 × 800 share, 4.63 ms, scaled by
-  segments, 1.447/1.277]: 36.1 ms. Added: 2.0 to 7.6 and 0 to 3.3 ms
-  of CPU [I]; two chains 0.6 ms [I: g0 timed one, at 1280 × 800]; the
-  stage 1.22 to 1.87 ms [M, one unjudged read, views B and A]; the
-  extra segments on the GPU, 0 to 1 ms [I: unchanged at 1280 × 800
-  only, `gpu_cb_plain` 0.983 [M]]: 40.9 + 3.8 to 14.4 = **44.7 to 55.3
-  ms**.
-- **Tiger 1280 × 800 zoom, 2.69 ms** [M]. Removed: `prepare` 0.35 and
-  `rasterize_all` 0.45 [M, u1's rows]. Added: `place` for 182 fills,
-  0.02 ms [I]; the extra segments' 0.13 ms on the GPU [M,
-  `second-preparation.md`]; the stage 0.147 to 0.148 ms [M, one
-  unjudged read, views A and B]: 1.895 + 0.297 = **about 2.19 ms**.
+- **Paris 1280 × 800 zoom, 63.9 ms** [M]: 63.9 − 13.55 − 4.0 + 0 to
+  3.3 = **46.3 to 49.6 ms**. Cross-check by terms: removed 36.1 ms
+  [as before: u1's `prepare` 13.2 and `rasterize_all` 12.8 [M]; path
+  copy, staging copies and `transformed_box` 3.1, 3.0, 4.0 [I]];
+  added `place_figures` with `validate_placed` 2.69 ms (53 ns a fill,
+  [M], against 40 ns inferred), `rasterize_placed_all` 7.25 ms (143 ns
+  a fill [M], a queueing cost the earlier sum left out), the render
+  call's CPU 7.66 against 4.89 ms, +2.78 [M], the probe 0 to 3.3 [I],
+  the command buffer +0.20 ms [M, `gpu_cb_plain`, stage, extra chain
+  and segments together]: 63.9 − 36.1 + 12.9 to 16.2 = 40.7 to 44.0
+  ms. The terms overstate the saving by about 5.6 ms (g5's CPU fell by
+  13.9 ms, 32,963 to 19,076 µs, where the terms remove 32.1 and add
+  12.7, a net 19.4) [I: part of u1's rows stays]; the direct figure is
+  the expectation.
+- **Paris 2048² zoom, 77.0 ms** [M]: 77.0 − 15.15 − 4.0 + 0 to 3.3 =
+  **57.9 to 61.2 ms**.
+- **Tiger 1280 × 800 zoom, 2.69 ms** [M]: 2.69 − 0.69 = **about 2.0
+  ms** (Tiger's `transformed_box` and probe are under 0.05 ms [I]).
 - **Deep zoom, 11.4 ms** [M]: about 2.7 ms less [I: `transformed_box`'s
   about 3 of its 3.5 ms, less 0.3 ms for the chain its 2 flat fills
   make apart from the 29 prepared ones (Q7)]. **Move**: none [I]. **A
@@ -1127,7 +1349,8 @@ rule; tests by another agent than the builder (D-19).**
   corpus, Tiger and Paris at the bench views.
 - **Seeded equality**: the shared cases on `cpu`, `simd` (1, 2, all
   threads) and `metal`, and in `metal` across compaction and growth in
-  flight (`arena_log`); level sequences in the demo (g7) (R46, R47
+  flight (`arena_log`); level sequences in the demo (g7,
+  `demo_second.rs`, `gpu_demo_second.rs`, "Test surfaces") (R46, R47
   items 2, 8, 10).
 - **Layer** (g6, `spinext-retain/tests/flat_layer.rs`, a
   `FlatRenderer` stub failing on demand): `begin_frame`'s levels from
@@ -1231,10 +1454,12 @@ preparation is g7's, not earlier.
 
 ## Not known
 
-- The stage's GPU time inside a frame: g3 read it once, unjudged,
-  through a hook that also clears and guards its buffers (g5 times
-  it); `place`'s cost per fill (40 ns inferred); a level-crossing
-  frame (g7).
+- The stage's own GPU time inside a frame: g5's command buffer grows
+  by 0.20 ms on Paris 1280 × 800, 1.87 ms at 2048² and 0.17 ms on
+  Tiger [M], the stage, the extra chains and the extra segments
+  together, which no run has separated; a level-crossing frame (g7);
+  the demo's frame under `Second` (g7: the expectation above rests on
+  g5's frames, which have no culling pass and no layer).
 - That every `Placed` from `place` passes `validate_placed`: argued,
   not proven; the layer falls back to R19 if not.
 - How many subpaths Paris's paths have; how o1's saving splits at
