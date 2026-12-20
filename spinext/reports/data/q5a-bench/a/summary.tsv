@@ -1,0 +1,297 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: f85670466838dd1003455d6dd47bf604120fafa31b7362c92cce1824fa91c0b0
+# samples_bytes: 13222349
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	gpu_cb_plain	16	534.1251380741596	532.2503857314587	537.7917550504208	535.1249128580093	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	frame_wall	16	821.4169999999999	818.417	824.7919999999999	819.625	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	frame_cpu	16	40.667	40.375	40.875	40.542	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	prepare_wall	16	0.5	0.5	0.5	0.5	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.209	93.166	93.292	93.209	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_before_gpu_us	16	560.4582838714123	508.124940097332	844.2080579698086	560.4582838714123	0.4375	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_before_wall_us	16	1277.25	940.875	2111.708	1277.25	0.375	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.333	94.292	94.375	94.333	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.79169562458992	254.74978610873222	254.9169585108757	254.79169562458992	0	-	-
+bench-second/tiger-1280x800/move; metal in place; b2b warm; no markers	probe_after_wall_us	16	600.666	584.333	611.041	600.666	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	1472.583506256342	1467.7084982395172	1474.1253107786179	1471.2084084749222	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	frame_wall	16	1840.208	1835.75	1844.2079999999999	1838.125	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	frame_cpu	16	107.25	106.667	110.875	107.709	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	prepare_wall	16	41.125	40.667	42.291	41.083	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.125	94.959	93.125	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	424.66679587960243	374.45826455950737	508.91656428575516	424.66679587960243	0.125	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	886.583	802.458	926.125	886.583	0.125	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.208	94.208	94.291	94.208	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.9584023654461	254.875048995018	255.20846247673035	254.9584023654461	0	-	-
+bench-second/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	605.875	602.416	610.75	605.875	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	gpu_cb_plain	16	1472.374889999628	1469.3336561322212	1475.3751456737518	1470.7916416227818	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	frame_wall	16	1844.2079999999999	1835.209	1850.0420000000001	1840.875	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	frame_cpu	16	109.458	108.167	110.25	109.292	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	prepare_wall	16	42.25	41.792	43.376	42.125	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.166	93.125	93.25	93.166	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_gpu_us	16	508.41690972447395	424.2914728820324	508.87512043118477	508.41690972447395	0.1875	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_wall_us	16	890.541	804.083	922.875	890.541	0.125	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.25	94.208	94.25	94.25	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.99984622001648	254.875048995018	255.20846247673035	254.99984622001648	0	-	-
+bench-second/tiger-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_wall_us	16	599.75	594.5	620.958	599.75	0	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	gpu_cb_plain	16	1468.7501825392246	1461.1249789595604	1475.9167097508907	1460.9582722187042	0	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	frame_wall	16	1835.1660000000002	1830.8339999999998	1846.5829999999999	1834.125	0	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	frame_cpu	16	107.958	106.666	108.916	107.625	0.0625	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	prepare_wall	16	40.708999999999996	40.375	41.624	40.75	0.0625	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.125	93.209	93.167	0	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_gpu_us	16	425.04165321588516	346.91672772169113	508.91656428575516	425.04165321588516	0.1875	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_wall_us	16	842.166	818.541	931.5	842.166	0.1875	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.209	94.167	94.542	94.209	0.0625	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.9584023654461	254.875048995018	255.20799681544304	254.9584023654461	0	-	-
+bench-second/tiger-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_wall_us	16	616.041	596	625.416	616.041	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	gpu_cb_plain	16	1614.8332506418228	1603.5833396017551	3125.125076621771	1614.8332506418228	0.375	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	frame_wall	16	3528.083	3414.792	5683.9580000000005	3731.542	0.375	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	frame_cpu	16	1534.333	1390.958	2015.291	1632.084	0.3125	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	prepare_wall	16	1333.2089999999998	1236.917	1946.875	1353.417	0.3125	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.166	93.375	93.167	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_gpu_us	16	424.12523180246353	339.49967473745346	424.7082397341728	424.12523180246353	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_wall_us	16	817.333	742.75	823.25	817.333	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.166	94.125	94.167	94.166	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.99984622001648	254.79169562458992	255.12510910630226	254.99984622001648	0	-	-
+bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_wall_us	16	606.875	597.375	616.166	606.875	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	gpu_cb_plain	16	2857.4583120644093	2847.9997999966145	2870.0833208858967	2855.3749434649944	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	frame_wall	16	4379.459	4359.25	4386.0419999999995	4372.209	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	frame_cpu	16	1219.875	1216.792	1222.208	1219.625	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	prepare_wall	16	79.667	79.25	80.292	79.709	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.166	93.459	93.167	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_gpu_us	16	342.0836292207241	261.0837109386921	345.08341923356056	342.0836292207241	0.125	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_wall_us	16	1411.5	1284.333	2036.625	1411.5	0.3125	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.083	94.042	94.167	94.083	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_gpu_us	16	255.16655296087265	255.12464344501495	255.24990633130074	255.16655296087265	0	-	-
+bench-second/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_wall_us	16	629.625	608.208	640.5	629.625	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	11784.791946411133	11746.624950319529	11794.20854896307	11772.166471928358	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_wall	16	34166	34105.666	34313.667	34141.791	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_cpu	16	21536.833	21447.084	21637.958	21508.25	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	prepare_wall	16	16238.666999999998	16164.291000000001	16328.916999999998	16237.749999999998	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.208	93.166	93.291	93.208	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	846.5414866805077	341.4163365960121	847.5002832710743	846.5414866805077	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	1804.333	1621.041	2679.625	1804.333	0.3125	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.083	93.042	93.125	93.083	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.00034233927727	258.54166597127914	259.12513956427574	259.00034233927727	0	-	-
+bench-second/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	1147.958	1127.208	1669.166	1147.958	0.25	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	gpu_cb_plain	16	11817.374732345343	11784.333270043135	11843.333020806313	11812.416836619377	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	frame_wall	16	34336.792	34241.875	34393.625	34296.958000000006	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	frame_cpu	16	21610.166	21499.5	21744.5	21540.542	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	prepare_wall	16	16302.707999999999	16243.708999999999	16378.582999999999	16296.874999999998	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.125	93.25	93.167	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_gpu_us	16	258.00010189414024	257.8333951532841	258.45831260085106	258.00010189414024	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_wall_us	16	1279.625	1223.5	1345.916	1279.625	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.08323004841805	259.04132053256035	259.2084929347038	259.08323004841805	0	-	-
+bench-second/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_wall_us	16	1128.25	1119.583	1147.958	1128.25	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	gpu_cb_plain	16	11740.041431039572	11715.250089764595	11750.374920666218	11735.49983650446	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	frame_wall	16	34151	34122.292	34272.292	34159.875	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	frame_cpu	16	21567.75	21503.375	21672.792	21535.375	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	prepare_wall	16	16239.75	16210.625	16332.625	16244.000000000002	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.209	93.125	93.417	93.209	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_gpu_us	16	258.1248991191387	257.8333951532841	258.1668086349964	258.1248991191387	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_wall_us	16	1259.333	1190.875	1317.416	1259.333	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.083	93.083	93.125	93.083	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.16658341884613	258.99987667798996	259.2084929347038	259.16658341884613	0	-	-
+bench-second/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_wall_us	16	1153.916	1118.75	1232.041	1153.916	0.0625	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	gpu_cb_plain	16	685.9581917524338	685.1246580481529	686.6669282317162	685.7914850115776	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	frame_wall	16	982.5000000000001	981.125	983.792	982.0840000000001	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	frame_cpu	16	49.792	49.584	50.084	49.792	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	prepare_wall	16	2.125	2.124	2.166	2.125	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.125	93.167	93.125	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_gpu_us	16	424.41627010703087	367.37509071826935	424.58344250917435	424.41627010703087	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_wall_us	16	839.5	823.75	866.333	839.5	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.25	94.25	94.333	94.25	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.8745833337307	254.62498888373375	254.9584023654461	254.8745833337307	0	-	-
+bench-second/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_wall_us	16	594.208	587.791	607.041	594.208	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	2949.4166374206543	2798.500005155802	3011.499997228384	2879.8747807741165	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	frame_wall	16	8287.375	8235.833	8308.125	8246.082999999999	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	frame_cpu	16	4636.5	4599.416	4658.583	4633.292	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	prepare_wall	16	4498.875	4467.541	4521.458	4498.374000000001	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.208	93.125	94.917	93.208	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	676.1248223483562	424.45817962288857	844.1247045993805	676.1248223483562	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	1097.875	871.541	1260.791	1097.875	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	95.25	93.875	95.292	95.25	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.99984622001648	254.9169585108757	255.20799681544304	254.99984622001648	0	-	-
+bench-second/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	621.791	608.583	638.416	621.791	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	gpu_cb_plain	16	14878.74984741211	14791.625086218119	14946.458395570517	14857.083093374968	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	frame_wall	16	84182.125	60967.75	84511.292	82518.708	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	frame_cpu	16	68023.166	42867.625	68594.417	67667.791	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	prepare_wall	16	63922.87500000001	37716.833999999995	64426.708	63558.541999999994	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.208	93.167	93.292	93.208	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_gpu_us	16	258.2916058599949	257.99963623285294	261.29186153411865	258.2916058599949	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_before_wall_us	16	1305.375	1262.166	1374.458	1305.375	0.125	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.125	93.083	93.125	93.125	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_gpu_us	16	258.6664631962776	258.49975645542145	259.12513956427574	258.6664631962776	0	-	-
+bench-second/paris-1280x800/crossing; metal in place; b2b warm; no markers	probe_after_wall_us	16	1125.75	1078.583	1251.5	1125.75	0.0625	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	gpu_cb	16	3042.2499403357506	3035.8750373125076	3049.583174288273	3041.041549295187	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	place	16	707.333	703.292	713.083	707.042	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	sort	16	181.416	179.209	182.417	180.958	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	segment	16	116.666	115.042	118.625	116.584	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	composite	16	2017.833	2012.708	2021.667	2015.958	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	span	16	3042.291	3035.916	3049.542	3041.042	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	cb_outside_span	16	0.000008519172752130544	-0.000040411949157714844	0.00011104345321655273	-0.000007569789886474609	0.4375	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	tick_ratio	16	1.0000000067737973	0.9999999673666102	1.0000000221798684	1.0000000033120557	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	frame_wall	16	4527.125	4519.5419999999995	4538.25	4525.834	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	frame_cpu	16	1237.542	1235.958	1241.125	1238.25	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	prepare_wall	16	79.042	78.208	79.791	79.083	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.209	93.125	103.5	93.209	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_before_gpu_us	16	255.12510910630226	255.0003118813038	259.12467390298843	255.12510910630226	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_before_wall_us	16	654.541	650.166	1838.833	654.541	0.3125	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	93.959	93.916	96.625	93.959	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_after_gpu_us	16	254.9169585108757	254.79169562458992	254.99984622001648	254.9169585108757	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; sampled	probe_after_wall_us	16	616.833	610.875	627.666	616.833	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	gpu_cb_plain	16	2856.4585372805595	2851.999830454588	2858.29184576869	2852.083183825016	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	frame_wall	16	4367.75	4363	4374.2080000000005	4368.5	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	frame_cpu	16	1217.958	1215.417	1220.875	1218.584	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	prepare_wall	16	79.416	78.584	80.292	79.625	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.084	93.167	93.125	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_gpu_us	16	255.3747035562992	255.20846247673035	255.62476366758347	255.3747035562992	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_before_wall_us	16	646.166	640.708	653.916	646.166	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.042	94	94.083	94.042	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_gpu_us	16	255.20799681544304	255.12510910630226	255.3747035562992	255.20799681544304	0	-	-
+bench/paris-1280x800/move; metal in place; b2b warm; no markers	probe_after_wall_us	16	608.083	602.291	617.75	608.083	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	gpu_cb	16	15810.249838978052	15653.666574507952	16029.166989028454	15806.499868631363	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	place	16	13317.917	13246.125	13556.084	13379.792	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	sort	16	192.25	191.208	195.083	192.833	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	segment	16	125.667	124.167	127.25	125.292	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	composite	16	2028.833	2024.25	2032.042	2028.125	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	span	16	15803.708	15646.75	16020.208	15799	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	cb_outside_span	16	6.750040028809963	6.6672879500383715	6.792634853363779	6.750133275985718	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	tick_ratio	16	0.9995745021738947	0.9995654997532251	0.9995802863359504	0.9995676627168278	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	frame_wall	16	66685.709	66664.667	66736.833	66690.75	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	frame_cpu	16	50113.75	49911.5	50255.708	50027.625	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	prepare_wall	16	43162.125	42936.958	43271.708999999995	43165.084	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.125	93.125	93.167	93.125	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_before_gpu_us	16	255.4166130721569	255.29181584715843	255.58331981301308	255.4166130721569	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_before_wall_us	16	691.833	676.291	696	691.833	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.083	93.125	93.125	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_after_gpu_us	16	258.7083727121353	258.08345526456833	258.8750794529915	258.7083727121353	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; sampled	probe_after_wall_us	16	1324	1132.916	1408.083	1324	0.125	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	15763.874631375074	15611.125156283379	16001.750249415636	15778.500121086836	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_wall	16	66700.459	66630.542	66744.708	66678.167	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_cpu	16	50033.375	49783.292	50249.708	50033.375	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	prepare_wall	16	43141.751	42922.25	43320.041	43157.916	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.125	93.291	93.167	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	255.87482377886772	255.62476366758347	255.9996210038662	255.87482377886772	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	688.625	679	701.958	688.625	0.0625	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.12467390298843	258.9169889688492	259.2913806438446	259.12467390298843	0	-	-
+bench/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	1137.458	1119.125	1203.333	1137.458	0.0625	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	gpu_cb	16	15656.666364520788	15498.95852804184	15824.24994558096	15661.625191569328	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	place	16	13222.75	13071.25	13414.5	13226.042	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	sort	16	193.417	190.125	194.666	191.75	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	segment	16	129.166	128.292	130.292	128.916	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	composite	16	2026.125	2020.792	2028.042	2026.209	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	span	16	15650.583	15487.875	15817.791	15655.625	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	cb_outside_span	16	6.749935950518193	6.707723464251103	6.874226680754873	6.749596318959448	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	tick_ratio	16	0.9995673728030312	0.9995560089100626	0.9995783955310358	0.9995609622056963	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	frame_wall	16	66859.875	66700.916	66906.541	66766.792	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	frame_cpu	16	50471.166	50209.75	50587.541	50310	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	prepare_wall	16	43518.209	43252.376000000004	43618.666	43356	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.166	93.125	93.209	93.166	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_before_gpu_us	16	255.4580569267273	255.3747035562992	255.62476366758347	255.4580569267273	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_before_wall_us	16	684.166	678.375	691.625	684.166	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.083	95.917	93.125	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_after_gpu_us	16	258.7083727121353	255.37516921758652	258.7917260825634	258.7083727121353	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; sampled	probe_after_wall_us	16	1315.916	1141.791	1389.875	1315.916	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	gpu_cb_plain	16	15693.875029683113	15473.249834030867	15818.249899894	15620.124991983175	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	frame_wall	16	66797.209	66647	66851.5	66793.125	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	frame_cpu	16	50333.125	50178.125	50547.125	50206.042	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	prepare_wall	16	43378.833	43259.041999999994	43602.25	43322.917	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.084	93.291	93.125	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_gpu_us	16	255.75002655386925	255.58331981301308	256.0000866651535	255.75002655386925	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_before_wall_us	16	686.583	682.25	696	686.583	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.125	93.083	93.125	93.125	0	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.12467390298843	258.95843282341957	259.2499367892742	259.12467390298843	0.0625	-	-
+bench/paris-1280x800/rotate; metal in place; b2b warm; no markers	probe_after_wall_us	16	1167.625	1124.75	1266.208	1167.625	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	gpu_cb	16	16143.208369612694	16079.541761428118	16241.916920989752	16141.500324010849	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	place	16	13710.042	13655.416	13819	13708.542	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	sort	16	195	192.792	197.5	194.5	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	segment	16	124.708	124.25	125.75	124.625	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	composite	16	2026.041	2021.75	2028.084	2024.625	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	span	16	16136.625	16072.958	16233.333	16133.625	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	cb_outside_span	16	6.749920129776001	6.708575074195323	6.834037193297263	6.749832004308701	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	tick_ratio	16	0.9995803355076516	0.999575015925939	0.9995851058141101	0.9995768018177584	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	frame_wall	16	66672.25	66609.54199999999	66713.084	66659.167	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	frame_cpu	16	49738.333	49600.041	49851.084	49736.875	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	prepare_wall	16	42796.541	42699.375	42899.541	42821.666000000005	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.167	93.125	93.209	93.167	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_before_gpu_us	16	255.58331981301308	255.4166130721569	255.66667318344116	255.58331981301308	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_before_wall_us	16	689.208	681.708	694.041	689.208	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	93.125	93.083	93.125	93.125	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_after_gpu_us	16	258.750282227993	258.6669288575649	258.8750794529915	258.750282227993	0.0625	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; sampled	probe_after_wall_us	16	1207	1114.833	1294.291	1207	0.0625	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	gpu_cb_plain	16	16152.000054717064	15959.958545863628	16242.375131696463	16139.416489750147	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	frame_wall	16	66629.958	66591.95800000001	66695.5	66629.542	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	frame_cpu	16	49698.875	49596.667	49801.875	49659.209	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	prepare_wall	16	42753.375	42685.333999999995	42884.457	42773.916000000005	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.167	93.125	93.25	93.167	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_gpu_us	16	255.83337992429733	255.66667318344116	255.87482377886772	255.83337992429733	0.0625	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_before_wall_us	16	693	686.75	699.208	693	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_gpu_us	16	259.16658341884613	259.04132053256035	259.2913806438446	259.16658341884613	0	-	-
+bench/paris-1280x800/fracpan; metal in place; b2b warm; no markers	probe_after_wall_us	16	1202.416	1138	1256.958	1202.416	0.0625	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	gpu_cb	16	868.3330379426479	863.7499995529652	871.8753233551979	867.7500300109386	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	place	16	234.458	233.333	236.375	234.666	0.0625	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	sort	16	151.833	150.875	152.625	151.708	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	segment	16	37.25	33.667	37.75	37.167	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	composite	16	429.083	423.583	430.541	427.667	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	span	16	868.333	863.709	871.875	867.791	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	cb_outside_span	16	0.00004604458808898926	-0.000006854534149169922	0.0001421315670313561	0.00006768107414245605	0.4375	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	tick_ratio	16	0.9999999558910415	0.9999998525756181	1.0000000605055392	0.9999999223383292	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	frame_wall	16	1133.4170000000001	1132.084	1135.75	1134.209	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	frame_cpu	16	65.291	65.208	65.459	65.292	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	prepare_wall	16	2.125	2.084	2.1670000000000003	2.125	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.167	93.083	93.209	93.167	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_before_gpu_us	16	338.95857632160187	338.8333134353161	339.1667269170284	338.95857632160187	0.0625	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_before_wall_us	16	718.541	709.666	725.708	718.541	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	94.167	94.125	94.209	94.167	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_after_gpu_us	16	254.8331394791603	254.58307936787605	254.9584023654461	254.8331394791603	0.0625	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; sampled	probe_after_wall_us	16	587.416	584.583	607.333	587.416	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	gpu_cb_plain	16	689.083244651556	688.5416805744171	690.5831396579742	689.1251541674137	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	frame_wall	16	985.3329999999999	983.9580000000001	989.791	985.1250000000001	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	frame_cpu	16	49.709	49.625	49.834	49.75	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	prepare_wall	16	2.125	2.124	2.125	2.125	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.083	95.125	93.125	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_gpu_us	16	255.499966442585	254.99984622001648	422.9997284710407	255.499966442585	0.4375	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_before_wall_us	16	658.5	619.125	777.416	658.5	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.209	94.208	94.291	94.209	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_gpu_us	16	254.83360514044762	254.74978610873222	255.0003118813038	254.83360514044762	0	-	-
+bench/paris-1280x800/deep-move; metal in place; b2b warm; no markers	probe_after_wall_us	16	587.541	584.958	601.166	587.541	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	gpu_cb	16	2908.499911427498	2897.166647017002	2917.2496870160103	2907.6249338686466	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	place	16	2231.334	2227.834	2241.583	2232.292	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	sort	16	162.417	160	163	162.458	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	segment	16	36.792	35.666	38.458	37.042	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	composite	16	440.709	435.583	449.417	443.833	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	span	16	2902.791	2890.875	2910.75	2902.125	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	cb_outside_span	16	6.041160609006965	5.87509885430336	6.083116437673652	5.99999388623246	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	tick_ratio	16	0.997910774586796	0.9978782071776715	0.9979376157713387	0.9979125826636402	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	frame_wall	16	12271.25	12142.167000000001	12294.875	12192.458	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	frame_cpu	16	8616.25	8526.125	8672.833	8597.958	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	prepare_wall	16	8438.582999999999	8347.167000000001	8494.583999999999	8425.876	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	93.166	93.125	93.209	93.166	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_before_gpu_us	16	675.249844789505	423.2916980981827	843.7912911176682	675.249844789505	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_before_wall_us	16	1207	806.5	1235.458	1207	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	93.667	93.625	95.209	93.667	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_after_gpu_us	16	254.99984622001648	254.875048995018	255.33325970172882	254.99984622001648	0.125	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; sampled	probe_after_wall_us	16	618.5	606.833	635.083	618.5	0.125	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	2740.7081797719	2734.624780714512	2746.9168417155743	2741.541713476181	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	frame_wall	16	12108.792	12013.457999999999	12160.459	12037.375	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	frame_cpu	16	8593.541	8463.417	8663.417	8573.209	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	prepare_wall	16	8446.333	8311.083	8516.292	8426	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	93.125	93.083	93.167	93.125	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	506.74984231591225	255.08319959044456	843.4997871518135	506.74984231591225	0.25	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	866.25	660.583	1213.125	866.25	0.25	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	93.834	93.75	95.208	93.834	0	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	255.12464344501495	254.8331394791603	255.24990633130074	255.12464344501495	0.1875	-	-
+bench/paris-1280x800/deep-zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	612.916	602.958	618.916	612.916	0.1875	-	-

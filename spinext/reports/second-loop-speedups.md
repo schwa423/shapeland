@@ -1,4 +1,4 @@
-# Steps q1 to q3: the demo's loop under the second preparation, three speed-ups judged
+# Steps q1 to q5: the demo's loop under the second preparation, speed-ups judged
 
 Side branch `spinext-017` (design/017 is a Draft; nothing here is on
 `spinext`). The three candidates of `second-loop-profile.md` that
@@ -60,6 +60,54 @@ The repeat on Tiger's blocks did not establish either row (`frame_cpu`
 1.017 [0.997, 1.043], `prepare_wall` 1.017 [0.985, 1.080], `frame_wall`
 1.004 [0.995, 1.006]): by D-66 the step stays.
 
+## Steps q4 and q5 (from `second-loop-profile-2.md`'s class (a))
+
+| step | commit | what | outcome |
+|---|---|---|---|
+| q4 | `3bf8d0d` | `spinext-retain`: the flat map and the segment counts in hash maps (`FlatTable`) | reverted (`02e197f`) |
+| q5, item 1 | `60bfa45` | `spinext-metal`: a path's words written straight into the arena | reverted (`4a8b8f6`) |
+| q5, item 2 | `60bfa45`, alone as `daa8c4d` | `spinext-metal`: the pool's `learn` reads each buffer's length and contents once (`Mapped`) | kept |
+
+Runs, 2026-12-20 PST, each `--runs 16`, nothing else of ours running:
+`q4-bench` (`1bd1378` against `3bf8d0d`) and `q5-bench` (`3bf8d0d`
+against `60bfa45`) 10:06:02 to 10:53:16; `q4-bench-repeat` and
+`q5-bench-repeat` 10:53:59 to 11:29:35; `q5a-bench` (`1bd1378` against
+`b6a1c4f`, item 1 alone) 11:46:08 to 12:19:03; `q5b-bench` (`1bd1378`
+against `daa8c4d`, item 2 alone) 12:33:26 to 13:04:47. The crossing
+block is read only through its two frames taken apart per run.
+
+- **q4** made Paris's steady frames slower in both runs: zoom
+  `frame_wall` 34,101 to 39,002 µs, 1.144 [1.141, 1.146]; repeat 34,152
+  to 38,994, 1.142 [1.121, 1.147]. Its crossing frames moved by about
+  1 ms (cheaper and dearer 56,641 and 84,999 to 55,144 and 84,211).
+  The profile's 4.6 ms for the tree's search was not there to save:
+  the hash map's lookups cost more than the tree's [M]; why is not
+  determined (the tree is searched in nearly its own order [I]).
+- **q5, item 1** alone: Paris zoom 34,166 to 34,110 (0.998, not
+  established); Paris's crossing frames 57,117 and 84,647 to 56,363
+  and 85,309; Tiger's crossing frames 3,343 and 6,006 to 3,444 and
+  6,149, slower in both runs that had it. No gain: reverted.
+- **q5, item 2** alone: Paris zoom under the second preparation 34,227
+  to 33,150 µs, 0.969 [0.964, 0.972], rotate and fracpan the same,
+  established; Tiger's `frame_wall` not established different; Paris's
+  crossing frames 57,150 and 84,651 to 56,111 and 85,495. Under the
+  first preparation (`bench:paris-1280x800`) `frame_wall` is unchanged
+  (zoom 66,710 to 66,646, 0.999 [0.998, 1.001]) while `frame_cpu` falls
+  1.1 ms (0.978) and `gpu_cb_plain` rises 1.1 ms (15,632 to 16,744,
+  1.071 [1.042, 1.080]), as in the two runs of q5 as a whole: the
+  command buffer takes longer by what the CPU saves, cause not known.
+  No frame is slower, one kind is 3% faster: kept.
+
+A caution on small verdicts: `q5a-bench` gave the first preparation's
+deep-zoom frame as established slower (12,109 to 12,472 µs, 1.030
+[1.017, 1.045]) for a change that frame never runs, and `q5b-bench`
+did not (1.002). A difference of a few percent between two binaries
+can be established without a cause in the change.
+
+After q1, q2, q3 and q5's second item a Paris 1280 × 800 zoom frame
+under the second preparation takes 33.2 ms; the first preparation's
+takes 66.7 ms.
+
 ## Not done
 
 Candidate 4's second half (a hash index for the layer's flat map,
@@ -73,4 +121,6 @@ Names check on each run's five exported files (`runs.tsv` and
 `summary.tsv` of both sides, `compare.tsv`; no samples file is
 exported): 94, 92, 107 and 100 names read from the runs'
 `names.local.tsv` files (9 entries of `q3-bench` that are the
-harness's own commit hash set aside), 0 occurrences in each.
+harness's own commit hash set aside), 0 occurrences in each. The six
+later runs the same way: 96, 92, 104, 103, 100 and 96 names, 0
+occurrences in each.
