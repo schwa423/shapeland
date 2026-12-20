@@ -1427,6 +1427,14 @@ norm doubles, and one zooming out once each time it falls by four
 ("Levels in the layer"). `bound_overflows` 0
 and `fills_refused` 0 in every block of every run.
 
+Three changes of data structure after g7, none changing a pixel or a
+count (the arena's records behind a hash index, the demo's control
+boxes resolved at load, the layer's byte count as a running total),
+take Paris 1280 × 800's zoom frame from 48.1 to 34.1 ms, each step
+established against the one before, and its dearer crossing frame
+from 96.3 to 84.9 ms [M, `second-loop-speedups.md`]; Tiger's frame is
+unchanged.
+
 ### Testing plan
 
 **Conclusion: the stage equal to a model equal to `transform_flat`
