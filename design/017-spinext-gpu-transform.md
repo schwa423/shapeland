@@ -468,6 +468,11 @@ box. Clipped fills stay on R19.**
   fixed l00 and rounded addition are monotone, so over the box x' is
   extreme at a corner computed by the same expression [I]. The control
   box must use `clip.rs`'s `transform` on the corners, in that order.
+  **Without rotation or shear the two boxes are equal**: l01 = l10 =
+  0, so x' = l00·x is extreme where x is, at a corner's x, and so for
+  y [I]. That is why the zoom, move, fracpan and deep views show no
+  difference; they differ only under rotation or shear (the rotate
+  views' 1.8 to 6.0% more candidates).
 - **Culling** (`frame.rs` 608-613): a fill whose control box meets G
   while its exact box misses is kept, with no pixel in the surface,
   which lies inside G (design/013 "Terms") [I]; at the bench views
@@ -1182,34 +1187,72 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
 - `spinext-timing/tests/demo_second.rs` (`cpu` and `simd` only, no
   GPU), on the snippet scene (as `demo_frames2.rs` loads it) at 320 ×
   200 unless named:
-  - `second_frames_over_levels`: views `View::new(s, 0, c)` for s = 1,
-    3, 10, 3, 2, 0.5 (norms 1.41, 4.24, 14.1, 4.24, 2.83, 0.71) give
-    levels 2, 8, 16, 16, 4, 1 (rising through two levels, held by
-    hysteresis, falling past the quarter threshold twice); `cpu` and
-    `simd` (1 and all threads) equal byte for byte at every frame; and
-    each frame equals a fresh `cpu` `Second` stage's that first draws
-    one view of norm equal to that level (`View::new(level/√2, 0,
-    c)`, which sets it exactly) and then the frame's view, whose norm
-    lies above a quarter of that level and at most at it, so the level
-    is kept.
+  - `second_frames_over_levels`: views `View::new(s, 0.0, [0.0,
+    0.0])` for s = 1, 3, 10, 3, 2, 0.5 (‖L‖_F = √2·s: 1.41, 4.24,
+    14.1, 4.24, 2.83, 0.71) give levels 2, 8, 16, 16, 4, 1 (rising
+    through two levels, held by hysteresis, falling past the quarter
+    threshold twice); `cpu` and `simd` (1 and all threads) equal byte
+    for byte at every frame; and each frame equals a fresh `cpu`
+    `Second` stage's that first draws `View::new(0.6·level, 0.0, [0.0,
+    0.0])` (norm 0.85·level, so its first level is exactly that level;
+    a norm of exactly the level is not used, since √2·(level/√2) may
+    round above it) and then the frame's view, whose norm lies above a
+    quarter of that level and at most at it, so the level is kept.
   - `second_layer_across_levels`: on that sequence, `flats_held` is
-    the number of distinct unclipped fills placed at the current level,
+    the number of distinct fills not clipped and not culled in any
+    frame since the current level became current (`request_flat` runs
+    before placement, so a refused fill's path counts; a path stays
+    while its level is current),
     `flat_bytes_held` their Σ (8n + 4·subpaths) from `validate_flat` of
     `flatten` at that level, and `flats_released` at a level change the
     previous level's count.
   - `second_refused_fill_draws_as_first`: a one-fill scene with the
     fill listed by `refuse_fills` draws the pixels `Stage::new` draws;
     `refused` 1, `placed` 0.
-  - `second_culls_on_the_control_box`: a cubic whose control point
-    reaches into G while its curve misses it: under `First` culled 1,
-    under `Second` culled 0 and placed 1, both frames all background.
-  - `second_oversized_threshold`: rectangles whose control box is 2^14
-    − 1 px and 2^14 + 1 px wide (clipped 0, then 1), and a curve whose
-    control box passes 2^14 px while its `transformed_box` does not
-    (clipped 0 under both preparations).
-  - `second_deep_zoom_clips_on_r19`: the snippet at 1000 times: clipped
-    fills counted in `Built::clipped` and `prepared`, not in `placed`;
-    `cpu` = `simd`.
+  - `second_culls_on_the_control_box`: on a 64 × 48 surface (G =
+    [−32, −24, 96, 72] by `Guard::around`: (w + 1)/2 = 32, (h + 1)/2 =
+    24), the one-fill scene `<path d="M -50.5 -50 L 49.5 50 L 50.5 50
+    Z"/>`, a thin triangle along the diagonal whose box corners
+    (50.5, −50) and (−50.5, 50) lie far from it. F3's box is [−50.5,
+    −50, 50.5, 50], centred on the origin, so the anchor is (0, 0)
+    and the path is unchanged. View `View::new(1.0, π/4, [−60.0,
+    24.0])`: L = c·[[1, −1], [1, 1]] with c = cos π/4 ≈ 0.7071; the
+    anchor lands at (−60, 24), phase 0. Transformed control points:
+    (−50.5, −50) → (−0.35, −71.06), (49.5, 50) → (−0.35, 70.36), (50.5,
+    50) → (0.35, 71.06), so `transformed_box`'s x spans −60.35 to −59.65
+    on the surface, wholly left of G's left edge (−59.65 < −32):
+    `First` culls it
+    (`frame.rs` 675-698). The box corners (50.5, −50) → (71.06, 0.35) and
+    (−50.5, 50) → (−71.06, −0.35) widen the control box to x −131.06 to
+    11.06 and y −47.06 to 95.06, which meets G: `Second` keeps it.
+    Expected: `First` culled 1, placed none; `Second` culled 0, placed
+    1; both frames all background, equal byte for byte (the triangle's
+    x stays below −59, off the surface).
+  - `second_oversized_threshold`: `frame.rs` 699 calls a fill oversized
+    when a coordinate of its box, measured from its anchor (the box's
+    centre), has |v| > 2^14 px (`OVERSIZED_PX`, strictly greater), so a
+    width W at scale 1 reaches W/2. One-fill scenes `<rect x="0" y="0"
+    width="W" height="10"/>`, view `View::new(1.0, 0.0, [32 − W/2,
+    19.0])` (anchor at the surface's centre, phase 0): W = 32766 (reach
+    16383), W = 32768 (reach 16384, exactly 2^14, not greater), W =
+    32770 (reach 16385). Without rotation the control box equals
+    `transformed_box`, so under both preparations clipped is 0, 0 and
+    1. And the triangle `M -18000 -3000 L 18000 3000 L 17999 3000 Z`
+    (anchor (0, 0)) under `View::new(1.0, π/6, [32.0, 24.0])`, cos 0.866,
+    sin 0.5: its control box's corner (18000, −3000) reaches x =
+    15588.5 + 1500 = 17088.5 > 2^14, so `Second` asks
+    `transformed_box`, whose farthest point (18000, 3000) reaches x =
+    15588.5 − 1500 = 14088.5 and y = 9000 + 2598.1 = 11598.1, both
+    within 2^14: clipped 0 under both preparations (and within G3's
+    2^20 − 2 subpixels, 17088.5 px being about 546,831, so `Second` may place
+    it).
+  - `second_deep_zoom_clips_on_r19`: the snippet under
+    `View::new(1000.0, 0.0, [160.0 − 25000.0, 100.0 − 20000.0])`
+    (scene point (25, 20), inside its 40 × 30 rectangle, at the
+    surface's centre): that rectangle reaches 20,000 px from its
+    anchor, past 2^14, so it is clipped; clipped fills (at least 1)
+    counted in `Built::clipped` and `prepared`, not in `placed`; `cpu`
+    = `simd`.
   - `second_failed_commit_leaves_the_stage`: a `cpu` stage whose store
     is `FlatStore::starting_at(u32::MAX − u)` (`flat_store_mut`), u the
     uploads of the sequence's first two frames: the third frame fails;
