@@ -72,7 +72,7 @@ static inline uint flat_items(Segment s) {
     long dx = abs(long(s.x1) - long(s.x0));
     long dy = abs(long(s.y1) - long(s.y0));
     uint m = dy >= dx ? flat_lines(long(s.y0), long(s.y1)) : flat_lines(long(s.x0), long(s.x1));
-    return (m + 1u + ITEM_CELLS - 1u) / ITEM_CELLS;
+    return (m + 1u) / ITEM_CELLS;
 }
 
 // One coordinate of R19b's vertex rule: (S + 2^(k-1)) >> k, an arithmetic
@@ -122,7 +122,7 @@ kernel void flat_transform(device const FlatRow* rows [[buffer(0)]],
     uint sub = min(slo, max(row.subpaths, 1u) - 1u);
     uint start = sub == 0u ? 0u : arena[min(row.ends_base + (sub - 1u), last_word)];
     uint end = arena[min(row.ends_base + sub, last_word)];
-    uint next = l + 1u == end ? start + 1u : l + 1u;
+    uint next = l + 1u == end ? start : l + 1u;
     uint at0 = row.arena_base + 2u * l;
     uint at1 = row.arena_base + 2u * next;
     long qx0 = long(as_type<int>(arena[min(at0, last_word)]));
