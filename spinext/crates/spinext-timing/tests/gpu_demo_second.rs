@@ -50,7 +50,6 @@ fn snippet() -> DemoScene {
 /// `Second` stage's frame; the levels as on `cpu`; after the sequence
 /// and a `flush()`, `bound_overflows()` 0.
 #[test]
-#[ignore = "g7"]
 fn gpu_second_frames_over_levels() {
     if std::env::var(REQUIRE_VAR).map_or(true, |v| v != "1") {
         eprintln!("SKIPPED: gpu_second_frames_over_levels: set {REQUIRE_VAR}=1 to run it");

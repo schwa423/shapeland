@@ -32,7 +32,9 @@
 //! D-83 item 2), and the `frame-flat-metal` frames of Tiger and Paris
 //! with the piece capacity forced to one more chain (the
 //! `frame-chains-base` and `frame-chains-plus1` blocks, design/017's
-//! experiment before the build, item 3); [`run_units`] runs them.
+//! experiment before the build, item 3), and the `bench` blocks' views
+//! and a level crossing drawn under the second preparation (the
+//! `bench-second` blocks, design/017 step g7); [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -53,6 +55,8 @@ use crate::tsv::{SampleRecord, SummaryRecord};
 pub mod bench;
 #[cfg(target_os = "macos")]
 mod bench_blocks;
+#[cfg(target_os = "macos")]
+mod bench_second;
 pub mod busy;
 #[cfg(target_os = "macos")]
 mod churn;
@@ -282,17 +286,19 @@ impl Unit {
             Unit::FrameChainsBase(s) => format!("frame-chains-base:{s}"),
             Unit::FrameChainsPlus(s) => format!("frame-chains-plus1:{s}"),
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
-            Unit::BenchSecond(s) => {
-                let _ = s;
-                todo!("g7: the bench-second unit's name")
-            }
+            Unit::BenchSecond(s) => format!("bench-second:{s}"),
         }
     }
 }
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.
-pub const BENCH_SECOND_UNITS: [Unit; 4] = [Unit::BenchSecond(""); 4];
+pub const BENCH_SECOND_UNITS: [Unit; 4] = [
+    Unit::BenchSecond("tiger-1280x800"),
+    Unit::BenchSecond("tiger-2048x2048"),
+    Unit::BenchSecond("paris-1280x800"),
+    Unit::BenchSecond("paris-2048x2048"),
+];
 
 /// The stage set's units, in `stage_timing.rs`'s order.
 pub const STAGE_UNITS: [Unit; 4] = [
@@ -1083,6 +1089,15 @@ pub struct BlockResult {
     ///   `command_buffers_{s}`; `pixels_sha256_{s}`; after the host's
     ///   items, `bound_overflows`, the renderer's counter after the block
     ///   (0, else the block is an error);
+    /// - the `bench-second` blocks (design/017 step g7): the `bench`
+    ///   blocks' items (`pixels` naming the reference under the second
+    ///   preparation), then for each frame `v` of the pixel check (`A`,
+    ///   `B`, `A2`), from its `SecondBuilt`: `level_{v}`,
+    ///   `fills_placed_{v}`, `segments_placed_{v}`, `fills_refused_{v}`,
+    ///   `paths_uploaded_{v}`, `flats_released_{v}`, `flats_held_{v}` and
+    ///   `flat_bytes_held_{v}`; then `bound_overflows`, the renderer's
+    ///   counter after a `flush()` that follows the check, before the
+    ///   timed frames;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;

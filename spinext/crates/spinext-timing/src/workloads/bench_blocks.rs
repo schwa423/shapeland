@@ -82,7 +82,7 @@ fn metal_of(stage: &mut Stage) -> &mut MetalRenderer {
 /// One frame of `view` on `stage` (metal): built, rendered in place and
 /// waited for, its stale rasters released. Returns what the build did,
 /// the pixels when `read`, and what the render did with keys.
-fn draw(
+pub(super) fn draw(
     stage: &mut Stage,
     scene: &DemoScene,
     view: &View,
@@ -106,20 +106,20 @@ fn draw(
 /// A `bench` unit's scene as its blocks use it: the scene loaded on its
 /// surface, its home view, where the file was found, and the reference
 /// renderer with the `pixels` item's text.
-struct BenchUnit {
-    name: &'static str,
-    dims: (u32, u32),
-    size: SurfaceSize,
-    demo: DemoScene,
-    home: View,
-    source: &'static str,
-    reference: RendererKind,
-    reference_note: &'static str,
+pub(super) struct BenchUnit {
+    pub(super) name: &'static str,
+    pub(super) dims: (u32, u32),
+    pub(super) size: SurfaceSize,
+    pub(super) demo: DemoScene,
+    pub(super) home: View,
+    pub(super) source: &'static str,
+    pub(super) reference: RendererKind,
+    pub(super) reference_note: &'static str,
 }
 
 /// Reads and loads the scene of the `bench` unit `unit`
 /// (`{scene}-{W}x{H}`), as the module says.
-fn load_unit(unit: &str) -> Result<BenchUnit, String> {
+pub(super) fn load_unit(unit: &str) -> Result<BenchUnit, String> {
     let (name, dims) = unit_parts(unit).ok_or_else(|| format!("no bench unit {unit:?}"))?;
     let scene = scenes::find(name).ok_or_else(|| format!("no bench scene {name:?}"))?;
     let var = std::env::var_os(BENCH_SCENES_VAR);
@@ -297,7 +297,7 @@ fn tile_size(px: u32) -> Result<TileSize, String> {
 
 /// A checked `bench` block: its stage after the pixel check, the device,
 /// and its items so far.
-type Checked = (Stage, Retained<Device>, Vec<(String, String)>);
+pub(super) type Checked = (Stage, Retained<Device>, Vec<(String, String)>);
 
 /// A `bench` block's renderer and its pixel check on views A, B, A, and
 /// its items; with `tiles`, also the tile size and the key counters
@@ -472,7 +472,7 @@ fn tile_items(keys: &[(&KeyLog, Option<u32>)]) -> Vec<(String, String)> {
 }
 
 /// The timed frames of a checked `bench` block.
-fn bench_time(
+pub(super) fn bench_time(
     h: &mut Host<'_>,
     block: &str,
     (mut stage, device, items): Checked,

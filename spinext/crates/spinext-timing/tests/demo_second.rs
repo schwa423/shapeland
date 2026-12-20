@@ -160,7 +160,6 @@ fn three_stages() -> [(&'static str, Stage); 3] {
 /// the level is kept: the frame depends on its level, not on the path
 /// that led to it.
 #[test]
-#[ignore = "g7"]
 fn second_frames_over_levels() {
     let scene = snippet();
     let mut stages = three_stages();
@@ -249,7 +248,6 @@ fn flat_bytes(scene: &DemoScene, fill: FillId, level: f64) -> u64 {
 /// `validate_flat` of `flatten` at that level, and `flats_released` at
 /// a level change the previous level's count, else 0.
 #[test]
-#[ignore = "g7"]
 fn second_layer_across_levels() {
     let scene = snippet();
     let mut stage = second(RendererKind::Cpu);
@@ -282,7 +280,6 @@ fn second_layer_across_levels() {
 /// `Second` the pixels `Stage::new` (`First`) draws: it is prepared by
 /// R19 as `First` prepares it; `refused` 1, `placed` 0.
 #[test]
-#[ignore = "g7"]
 fn second_refused_fill_draws_as_first() {
     let scene = one_fill(
         r##"<path d="M 5 5 C 30 0 38 20 20 26 Z" fill="#2050c0"/>"##,
@@ -315,7 +312,6 @@ fn second_refused_fill_draws_as_first() {
 /// `Second` keeps it, placed, with no pixel on the surface. Both frames
 /// are all background.
 #[test]
-#[ignore = "g7"]
 fn second_culls_on_the_control_box() {
     let size = SurfaceSize::new(64, 48);
     let scene = one_fill(r#"<path d="M -50.5 -50 L 49.5 50 L 50.5 50 Z"/>"#, 64, 48);
@@ -347,7 +343,6 @@ fn second_culls_on_the_control_box() {
 /// `Second` asks `transformed_box`, whose farthest point reaches
 /// 14088.5 and 11598.1, within 2^14: clipped 0 under both.
 #[test]
-#[ignore = "g7"]
 fn second_oversized_threshold() {
     let size = SurfaceSize::new(64, 48);
     let mut cases: Vec<(String, DemoScene, View, usize)> = Vec::new();
@@ -393,7 +388,6 @@ fn second_oversized_threshold() {
 /// count in `Built::clipped` and `prepared` (R19), not in `placed`, and
 /// every fill drawn is prepared or placed; `cpu` = `simd`.
 #[test]
-#[ignore = "g7"]
 fn second_deep_zoom_clips_on_r19() {
     let scene = snippet();
     let view = View::new(1000.0, 0.0, [160.0 - 25000.0, 100.0 - 20000.0]).unwrap();
@@ -425,7 +419,6 @@ fn second_deep_zoom_clips_on_r19() {
 /// after frame two; drawing frame two's view again succeeds with no
 /// upload and its earlier pixels.
 #[test]
-#[ignore = "g7"]
 fn second_failed_commit_leaves_the_stage() {
     let scene = snippet();
     let views = sequence();
@@ -490,7 +483,6 @@ fn preparation_flag() {
 /// change); the enum's own default, which `Stage::new` and every existing
 /// test use, stays `First`.
 #[test]
-#[ignore = "g7"]
 fn preparation_defaults_to_second_without_the_flag() {
     let none: Vec<String> = Vec::new();
     assert_eq!(

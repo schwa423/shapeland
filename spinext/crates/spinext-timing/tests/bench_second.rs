@@ -26,7 +26,6 @@ use spinext_timing::workloads::bench::{
 /// `bench_second_block`'s names: the `bench` block's with the group
 /// `bench-second` and no markers, the kind's name or `crossing`.
 #[test]
-#[ignore = "g7"]
 fn bench_second_names() {
     assert_eq!(
         bench_second_block("paris", (1280, 800), SecondKind::Crossing),
@@ -54,7 +53,6 @@ fn bench_second_names() {
 /// `bench-second:{unit}`; `--blocks bench-second` selects exactly them;
 /// they are not in the default set.
 #[test]
-#[ignore = "g7"]
 fn bench_second_units() {
     let names: Vec<String> = BENCH_SECOND_UNITS.iter().map(|u| u.name()).collect();
     let want: Vec<String> = BENCH_UNITS
@@ -116,7 +114,6 @@ fn next_level(level: Option<f64>, norm: f64) -> f64 {
 /// and of the second 4a = 22.6, 57.9, 4.26, 10.5; the alternation's
 /// levels A, B, A, B: 8, 32, 16, 64, 2, 8, 4, 16, each frame a crossing.
 #[test]
-#[ignore = "g7"]
 fn crossing_norms_and_levels() {
     assert_eq!(CROSS_ZOOM, 4.0);
     let tiger = [0.0, 0.0, 200.0, 200.0];
