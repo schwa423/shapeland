@@ -3,8 +3,8 @@
 
 //! The layer: its map, the frame being built, the retirees.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash};
 use std::mem;
 use std::ops::Index;
@@ -17,7 +17,6 @@ use spinext_core::{
 };
 
 use crate::WordBuild;
-use crate::flat_table::FlatTable;
 
 /// A request's result: the index of its key in the frame's list of
 /// distinct keys, resolved to a [`RasterId`] at [`Layer::commit`].
@@ -42,11 +41,14 @@ pub enum Make {
     Placed(FlatRef, Placed),
 }
 
+/// The flat paths a layer holds, keyed by (path, the level's bits).
+type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
+
 /// design/017: the layer's flat map and the frame's pending uploads,
 /// lent to a miss closure of [`Layer::request_with`].
 pub struct Flats<'a> {
     /// The flats the layer holds, all at the current level.
-    held: &'a FlatTable,
+    held: &'a FlatMap,
     /// The frame's pending uploads in request order: the caller's path,
     /// the flattened path and its figures.
     uploads: &'a mut Vec<(u64, FlatPath, FlatFigures)>,
@@ -80,7 +82,7 @@ impl Flats<'_> {
         make: impl FnOnce(f64) -> Result<FlatPath, E>,
     ) -> Result<(FlatRef, FlatFigures), E> {
         let level = self.level();
-        if let Some((id, figures)) = self.held.get(path, level.to_bits()) {
+        if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
             return Ok(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
@@ -187,7 +189,8 @@ pub struct Layer<K, V = (), S = WordBuild> {
     /// in retirement order.
     retirees: Vec<(RasterId, TimelineValue)>,
     /// The flats held, all at `level`, and each one's n by handle.
-    flats: FlatTable,
+    flats: FlatMap,
+    flat_segments: BTreeMap<FlatId, u32>,
     /// Σ `flat_bytes` over `flats`, each term the renderer's value when
     /// the flat became held (a held flat's `flat_bytes` does not change),
     /// or the first error one of those calls returned.
@@ -220,7 +223,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             upload_index: HashMap::with_hasher(WordBuild),
             pending_level: None,
             retirees: Vec::new(),
-            flats: FlatTable::new(),
+            flats: BTreeMap::new(),
+            flat_segments: BTreeMap::new(),
             flat_bytes: Ok(0),
             flat_retirees: Vec::new(),
             level: None,
@@ -339,15 +343,19 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         if let Some(level) = self.pending_level
             && self.level != Some(level)
         {
-            self.flat_retirees
-                .extend(self.flats.take_in_order().into_iter().map(|id| (id, tag)));
+            self.flat_retirees.extend(
+                mem::take(&mut self.flats)
+                    .into_values()
+                    .map(|(id, _)| (id, tag)),
+            );
+            self.flat_segments.clear();
             self.flat_bytes = Ok(0);
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
-            self.flats.reserve(uploaded.len());
             for (&(path, _, figures), &id) in self.uploads.iter().zip(uploaded) {
-                self.flats.insert(path, level.to_bits(), id, figures);
+                self.flats.insert((path, level.to_bits()), (id, figures));
+                self.flat_segments.insert(id, figures.segments);
             }
         }
         self.abandon();
@@ -417,9 +425,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                                     // The ref `request_flat` gave last: its
                                     // n is at hand.
                                     (_, Some((g, n))) if g == flat => n,
-                                    (FlatRef::Held(id), _) => self
-                                        .flats
-                                        .segments(id)
+                                    (FlatRef::Held(id), _) => *self
+                                        .flat_segments
+                                        .get(&id)
                                         .expect("a FlatRef::Held of a flat the layer holds"),
                                     (FlatRef::Pending(i), _) => {
                                         self.uploads
@@ -580,8 +588,12 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// the retired ones (in retirement order), returning them for the
     /// caller to release; the level becomes `None`.
     pub fn take_all_flats(&mut self) -> Vec<FlatId> {
-        let mut out = self.flats.take_in_order();
+        let mut out: Vec<FlatId> = mem::take(&mut self.flats)
+            .into_values()
+            .map(|(id, _)| id)
+            .collect();
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
+        self.flat_segments.clear();
         self.flat_bytes = Ok(0);
         self.level = None;
         out
@@ -605,7 +617,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     #[cfg(test)]
     fn flat_bytes_summed<R: FlatRenderer + ?Sized>(&self, r: &R) -> Result<u64, Error> {
         let mut sum = 0u64;
-        for id in self.flats.ids_in_order() {
+        for &(id, _) in self.flats.values() {
             sum += r.flat_bytes(id)?;
         }
         Ok(sum)
@@ -686,6 +698,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.held.clear();
         self.retirees.clear();
         self.flats.clear();
+        self.flat_segments.clear();
         self.flat_bytes = Ok(0);
         self.flat_retirees.clear();
         self.level = None;
@@ -1176,137 +1189,5 @@ mod flat_total_tests {
                 "seed {seed}: flats were held at {checked} steps"
             );
         }
-    }
-
-    /// The hashed flat table against the ordered maps it replaced (kept
-    /// in the table under `cfg(test)`, given every operation, each
-    /// result compared): seeded frames over 30 paths and 7 norms with
-    /// hits, misses, level changes, a placed miss on a held flat that is
-    /// not the last given (its n from the table), failing uploads and
-    /// batches, a failing `request_with`, `abandon`, plain `commit`,
-    /// `release_due_flat`, `take_all_flats` and `forget_all`. After every
-    /// step every key and handle of either is looked up in the other;
-    /// the orders compared are those of `take_all_flats` and of a level
-    /// change's retirees.
-    ///
-    /// Mutations, each run and restored (D-19), each caught here:
-    /// - `take_in_order` not sorting (the hash's order);
-    /// - `take_in_order` sorting by handle, or by key descending;
-    /// - `take_in_order` not clearing the n map;
-    /// - `insert` not keeping the n;
-    /// - `get` ignoring the level (looking up level bits 0).
-    #[test]
-    fn flat_table_matches_the_trees() {
-        let mut ordered = 0;
-        for seed in 0..40u64 {
-            let mut rng = Rng(seed.wrapping_mul(0xd1b5_4a32_d192_ed03) | 1);
-            let mut r = Stub::default();
-            let mut layer: Layer<u32> = Layer::new();
-            let mut key = 0u32;
-            for step in 0..150 {
-                let what = format!("seed {seed} step {step}");
-                match rng.below(16) {
-                    0 => {
-                        let all = layer.take_all_flats();
-                        if all.len() > 1 {
-                            ordered += 1;
-                        }
-                        for id in all {
-                            r.release_flat(id).expect("a flat the stub holds");
-                        }
-                    }
-                    1 => layer.forget_all(),
-                    2 => {
-                        layer
-                            .release_due_flat(&mut r)
-                            .expect("releases the due retirees");
-                    }
-                    3 => {
-                        layer.begin_frame(NORMS[rng.below(7) as usize]);
-                        key += 1;
-                        layer
-                            .request_with(key, |_, _| Ok::<_, Error>((Make::Prepared(good()), ())))
-                            .expect("the request succeeds");
-                        layer.commit(&mut r).expect("commits");
-                    }
-                    _ => {
-                        let (held_before, level_before) = (layer.flats_held(), layer.level());
-                        layer.begin_frame(NORMS[rng.below(7) as usize]);
-                        let fail_request = rng.below(10) == 0;
-                        let requests = 1 + rng.below(10);
-                        let mut failed = false;
-                        for q in 0..requests {
-                            let k = rng.below(20) as u32;
-                            let path = rng.below(30);
-                            let other = rng.below(30);
-                            let fail = fail_request && q + 1 == requests;
-                            let got = layer.request_with(k, |_, flats| {
-                                let (ra, _) = flats.request_flat(path, |level| {
-                                    flatten(&path_of(path), FillRule::NonZero, level)
-                                })?;
-                                // Another path given last, so a held `ra`
-                                // takes its n from the table.
-                                flats.request_flat(other, |level| {
-                                    flatten(&path_of(other), FillRule::NonZero, level)
-                                })?;
-                                if fail {
-                                    return Err(Error::PlacedOutOfRange);
-                                }
-                                Ok((Make::Placed(ra, UNIT), ()))
-                            });
-                            if got.is_err() {
-                                assert!(fail, "{what}: only the injected failure fails");
-                                failed = true;
-                                break;
-                            }
-                        }
-                        if !failed {
-                            match rng.below(8) {
-                                0 => layer.abandon(),
-                                1 => {
-                                    r.fail_upload = Some(r.uploads);
-                                    let _ = layer.commit_flat(&mut r);
-                                }
-                                2 => {
-                                    r.fail_placed_all = true;
-                                    assert!(layer.commit_flat(&mut r).is_err(), "{what}");
-                                }
-                                _ => {
-                                    layer.commit_flat(&mut r).expect("commits");
-                                }
-                            }
-                            r.fail_upload = None;
-                            r.fail_placed_all = false;
-                        }
-                        // A level change read the order of the flats held.
-                        if held_before > 1 && layer.level() != level_before {
-                            ordered += 1;
-                        }
-                    }
-                }
-                layer.flats.check();
-                assert_eq!(
-                    layer.flat_bytes_held(&r),
-                    layer.flat_bytes_summed(&r),
-                    "{what}"
-                );
-            }
-        }
-        assert!(ordered > 200, "orders read {ordered} times");
-    }
-
-    /// A placed miss naming a held flat that is not the last given and
-    /// that the layer does not hold panics as before the table.
-    ///
-    /// Mutation, run and restored (D-19): `segments` returning `Some(0)`
-    /// for a handle not held: caught here.
-    #[test]
-    #[should_panic(expected = "a FlatRef::Held of a flat the layer holds")]
-    fn a_held_ref_not_held_panics() {
-        let mut layer: Layer<u32> = Layer::new();
-        layer.begin_frame(1.0);
-        let _ = layer.request_with(1, |_, _| {
-            Ok::<_, Error>((Make::Placed(super::FlatRef::Held(FlatId(7)), UNIT), ()))
-        });
     }
 }
