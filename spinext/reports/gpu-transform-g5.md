@@ -55,9 +55,12 @@ Where it comes from, gpuflat against `prepare`, µs:
 - **The GPU pays 0 to 12% more**: the stage and the finer segments.
   Tiger 1280 × 800 +0.17 ms, Paris 2048² +1.87 ms, Tiger 2048² nothing.
 - **Paris keeps 19 ms of CPU a frame.** Placing 50,620 fills costs 2.7
-  ms (53 ns a fill) and queueing them 7.2 ms (143 ns a fill); the rest
-  is the render and the release. The queueing is the next thing to
-  look at: it no longer walks segments, so its cost is per fill.
+  ms (53 ns a fill) and queueing them 7.2 ms (143 ns a fill); the
+  render takes 7.7 ms, 2.8 ms more than with `prepare`'s fills (4.9 ms;
+  1.569 [1.566, 1.573]: the flush now writes the flat tables), and the
+  release 1.4 ms, unchanged. The queueing and the flush's table writing
+  are the next things to look at: neither walks segments any more, so
+  their cost is per fill.
 - Flush log, one frame a view: Glyph, Line, Paragraph and Tiger 1 flat
   chain and 25 dispatches; Paris 3 chains and 73 dispatches at 1280 ×
   800, 5 and 121 at 2048² (the loose bound P, D-85 item 4).
