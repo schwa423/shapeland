@@ -275,7 +275,6 @@ fn layer_at_four(r: &mut Stub) -> L {
 /// commit; the first level rounded down or not rounded; `commit_flat`
 /// not making the pending level current.
 #[test]
-#[ignore = "g6"]
 fn levels_from_none() {
     for (norm, want) in [(3.0, 4.0), (4.0, 4.0), (0.3, 0.5), (1000.5, 1024.0)] {
         let mut r = Stub::default();
@@ -301,7 +300,6 @@ fn levels_from_none() {
 /// for ≤ ℓ/4 (1 keeps 4); the finer test with ≥ for > ℓ (4 gives 8);
 /// `abandon` keeping the pending level; powers of four.
 #[test]
-#[ignore = "g6"]
 fn levels_across_both_thresholds() {
     let mut r = Stub::default();
     let mut layer = L::new();
@@ -340,7 +338,6 @@ fn levels_across_both_thresholds() {
 /// without `begin_frame` setting the level to `None` or reusing the last
 /// pending one.
 #[test]
-#[ignore = "g6"]
 fn plain_commit_and_no_begin_frame() {
     let mut r = Stub::default();
     let mut layer = L::new();
@@ -363,7 +360,6 @@ fn plain_commit_and_no_begin_frame() {
 /// Mutations caught: the check missing (a NaN norm gives a NaN level),
 /// or accepting 0.
 #[test]
-#[ignore = "g6"]
 fn begin_frame_panics_on_a_bad_norm() {
     // A good norm returns, so that the panics below are the check's.
     assert_eq!(L::new().begin_frame(3.0).to_bits(), 4f64.to_bits());
@@ -380,7 +376,6 @@ fn begin_frame_panics_on_a_bad_norm() {
 /// Mutations caught: `request_flat` using the current level, or 0, when
 /// no frame level was given; `commit` dropping the placed misses.
 #[test]
-#[ignore = "g6"]
 fn caller_bugs_panic() {
     let mut r = Stub::default();
     let mut layer = L::new();
@@ -415,7 +410,6 @@ fn caller_bugs_panic() {
 /// `Pending(i)` resolved to the wrong upload; a hit calling `make`; the
 /// flat map keyed by path alone (see [`level_change_retires_flats`]).
 #[test]
-#[ignore = "g6"]
 fn flat_hits_and_misses() {
     let mut r = Stub::default();
     let mut layer = L::new();
@@ -479,7 +473,6 @@ fn flat_hits_and_misses() {
 /// flats never released, or released before their tag completes; the
 /// count leaving out the flats.
 #[test]
-#[ignore = "g6"]
 fn level_change_retires_flats() {
     let mut r = Stub::default();
     let mut layer = layer_at_four(&mut r);
@@ -517,7 +510,6 @@ fn level_change_retires_flats() {
 /// the calls; `Pending` uploads kept in the flat map; the retirees
 /// replaced or dropped.
 #[test]
-#[ignore = "g6"]
 fn failed_commit_flat_unwinds() {
     for point in ["upload", "rasterize_all", "rasterize_placed_all"] {
         let mut r = Stub::default();
@@ -569,7 +561,6 @@ fn failed_commit_flat_unwinds() {
 /// keeping the level; `forget_all` keeping flats or the level;
 /// `flat_bytes_held` counting retired flats.
 #[test]
-#[ignore = "g6"]
 fn take_all_flats_and_forget_all() {
     let mut r = Stub::default();
     let mut layer = layer_at_four(&mut r);
