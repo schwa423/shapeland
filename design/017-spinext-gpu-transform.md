@@ -1432,8 +1432,10 @@ count (the arena's records behind a hash index, the demo's control
 boxes resolved at load, the layer's byte count as a running total),
 take Paris 1280 × 800's zoom frame from 48.1 to 34.1 ms, each step
 established against the one before, and its dearer crossing frame
-from 96.3 to 84.9 ms [M, `second-loop-speedups.md`]; Tiger's frame is
-unchanged.
+from 96.3 to 84.9 ms; a fourth (the pool's headers read through one
+mapping) takes the zoom frame to 33.2 ms [M,
+`second-loop-speedups.md`, which also records two changes tried and
+taken out]; Tiger's frame is unchanged.
 
 ### Testing plan
 
