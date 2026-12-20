@@ -738,9 +738,13 @@ culling, the layer's level, and a placed fill in place of a prepared
 one wherever the fill is not clipped and not refused.**
 
 ```rust
-// spinext-timing/src/demo/frame.rs
+// spinext-timing/src/demo/mod.rs (every host, beside `DemoArgs`, whose
+// field names it; `frame.rs`, macOS only, re-exports it)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Preparation { #[default] First, Second }
+
+// spinext-timing/src/demo/frame.rs (macOS only)
+pub use super::Preparation;
 
 pub struct DemoScene {
     /* the existing fields, unchanged */
