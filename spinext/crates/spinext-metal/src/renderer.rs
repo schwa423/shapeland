@@ -2923,9 +2923,6 @@ impl Renderer for MetalRenderer {
     }
 }
 
-/// The timeline's queries delegate to the inherent methods of the same
-/// names; [`Intermediates::bytes`] reads only the CPU's own record of the
-/// raster's slot.
 /// design/017's flat paths: a skeleton for step g1-t; step g4
 /// implements it.
 impl spinext_core::flat_renderer::FlatRenderer for MetalRenderer {
@@ -2965,6 +2962,9 @@ impl spinext_core::flat_renderer::FlatRenderer for MetalRenderer {
     }
 }
 
+/// The timeline's queries delegate to the inherent methods of the same
+/// names; [`Intermediates::bytes`] reads only the CPU's own record of the
+/// raster's slot.
 impl Intermediates for MetalRenderer {
     fn completed(&self) -> TimelineValue {
         MetalRenderer::completed(self)

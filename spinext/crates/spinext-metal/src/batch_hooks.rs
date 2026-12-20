@@ -95,10 +95,12 @@ pub struct FlushLog {
     /// largest per-item count, at most 2·`ITEM_CELLS`; 0 when the chains
     /// have no item.
     pub largest_walk: u32,
-    /// design/017 "Reporting": flat chains whose piece or item bound was
-    /// exceeded. A skeleton for step g1-t: nothing writes it before step
-    /// g3.
-    pub bound_overflows: u32,
+    /// design/017: flat fills rasterized. A skeleton for step g1-t:
+    /// nothing writes it before step g4.
+    pub flat_fills: u32,
+    /// design/017: flat chains encoded. A skeleton for step g1-t:
+    /// nothing writes it before step g4.
+    pub flat_chains: u32,
 }
 
 /// The pool's capacity and what it did since the renderer was made.

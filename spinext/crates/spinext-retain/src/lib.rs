@@ -24,4 +24,4 @@ mod hasher;
 mod layer;
 
 pub use hasher::{WordBuild, WordHasher};
-pub use layer::{Committed, Layer, Want};
+pub use layer::{Committed, FlatRef, Flats, Layer, Make, Want};

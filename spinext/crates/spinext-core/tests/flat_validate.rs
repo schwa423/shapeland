@@ -1,23 +1,27 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! design/017 step g1-t, core (g1): `validate_flat`, `place_figures` and
-//! `validate_placed` ("The API", "What lives on the GPU" item "Upload
-//! checks", "The per-frame work" item 1, "Testing plan" item "By hand").
+//! design/017 step g1-t, core (g1): `validate_flat`, `place_figures`,
+//! `validate_placed`, `piece_bound`, `item_bound` and `FlatStore` ("The
+//! API", "What lives on the GPU" item "Upload checks", "The per-frame
+//! work" item 1, "Sizes without a readback", "Testing plan" items "By
+//! hand" and "P, I and the corner box exactly").
 //!
 //! Every test is ignored until step g1 implements the functions
 //! (`#[ignore = "g1"]`). `place` and `flatten` keep their own tests
 //! (`src/flat.rs`, `tests/flatten.rs`), untouched.
 //!
-//! Not written here, because design/017 does not name the fields of
-//! `FlatFigures` (n, the stored box, L_x, L_y) or of `PlacedBounds` (the
-//! corner box, P, I): the figures, P and I by hand, and the bounds as
-//! inequalities against actual counts. Each test below uses only the
-//! functions' signatures and `Error`'s variants.
+//! The figures, P, I and `PlacedBounds` are checked by exact values, so
+//! that a bound too large fails as well as one too small; the bounds as
+//! inequalities against actual counts are step g2-t's (`model_flat.rs`).
 //!
 //! Each test's comment names the mutation it is meant to catch.
 
-use spinext_core::flat::{place_figures, validate_flat, validate_placed};
+use spinext_core::flat::{
+    FlatFigures, PlacedBounds, item_bound, piece_bound, place_figures, validate_flat,
+    validate_placed,
+};
+use spinext_core::flat_renderer::{FlatId, FlatStore};
 use spinext_core::{Error, FillRule, FlatPath, Path, Placed, Transform, flatten, place};
 use spinext_testkit::flat::{by_hand_inputs, clamp_inputs, generated_inputs, square_9_10};
 
@@ -485,10 +489,12 @@ fn g6_row_check_exactly() {
 
 /// For the empty path and for n = 0 (one `MoveTo`; single-vertex subpaths
 /// only) `validate_placed` checks nothing: a `Placed` that fails G6 and
-/// the range passes.
+/// the range gives every field 0, and P and I are 0.
 ///
 /// Mutations caught: `validate_placed` checking G6 or the corner box when
-/// n = 0 (the one-`MoveTo` case fails); its early return on `empty` only.
+/// n = 0 (the one-`MoveTo` case fails); its early return on `empty` only;
+/// P or I without their n = 0 case (⌈0/16⌉ is 0, but the numerator
+/// under `i64::MAX` is not).
 #[test]
 #[ignore = "g1"]
 fn nothing_to_check_without_segments() {
@@ -513,6 +519,259 @@ fn nothing_to_check_without_segments() {
     cases.push(("single-vertex subpaths", f));
     for (name, f) in cases {
         let fig = validate_flat(&f).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        assert!(validate_placed(&fig, &worst).is_ok(), "{name}");
+        assert_eq!(
+            validate_placed(&fig, &worst),
+            Ok(PlacedBounds::default()),
+            "{name}: every field 0"
+        );
+        assert_eq!(piece_bound(&fig, worst.a), 0, "{name}: P");
+        assert_eq!(item_bound(&fig, worst.a), 0, "{name}: I");
     }
+}
+
+/// The expected figures of `f`: its own fields but the points, and the
+/// computed ones given.
+fn figures_of(
+    f: &FlatPath,
+    empty: bool,
+    segments: u32,
+    subpaths: u32,
+    stored_box: [i32; 4],
+    lx: u64,
+    ly: u64,
+) -> FlatFigures {
+    FlatFigures {
+        rule: f.rule,
+        level: f.level,
+        bbox: f.bbox,
+        origin: f.origin,
+        half_extent: f.half_extent,
+        exp: f.exp,
+        q_max: f.q_max,
+        empty,
+        segments,
+        subpaths,
+        stored_box,
+        lx,
+        ly,
+    }
+}
+
+/// The square (0, 0), (10, 0), (10, 10), (0, 10) of the testing plan.
+fn square() -> FlatPath {
+    flat_of(vec![[0, 0], [10, 0], [10, 10], [0, 10]], vec![4])
+}
+
+/// The triangle (0, 0), (64, 0), (0, 64) of the testing plan.
+fn triangle() -> FlatPath {
+    flat_of(vec![[0, 0], [64, 0], [0, 64]], vec![3])
+}
+
+/// Seventeen points, (0, 0) to (15, 0) and (0, 1): n = 17, where ⌈n/16⌉
+/// is 2 and ⌈n/8⌉ is 3; L_x = 15 + 15 = 30, L_y = 1 + 1 = 2.
+fn seventeen() -> FlatPath {
+    let mut points: Vec<[i32; 2]> = (0..16).map(|i| [i, 0]).collect();
+    points.push([0, 1]);
+    flat_of(points, vec![17])
+}
+
+/// `validate_flat`'s figures, exactly: the square and the triangle of the
+/// testing plan; a single-vertex subpath (far outside the others) between
+/// two kept subpaths; equal ends and single-vertex subpaths around one
+/// kept subpath; negative coordinates; one `MoveTo` (n = 0, not empty);
+/// the empty path; the seventeen points.
+///
+/// Mutations caught: the closing segment left out of n or of L (the
+/// square's n 3, L_x 10); a single-vertex subpath counted in n,
+/// `subpaths` or the stored box (the box takes (100, −100)); the stored
+/// box over Q instead of the points; `empty` set for n = 0 (one
+/// `MoveTo`); |Δq| without `abs` (the negative case); a carried field
+/// not copied.
+#[test]
+#[ignore = "g1"]
+fn figures_by_hand() {
+    let between = flat_of(
+        vec![[0, 0], [4, 0], [0, 3], [100, -100], [5, 5], [8, 5], [5, 8]],
+        vec![3, 4, 7],
+    );
+    let around = flat_of(
+        vec![[5, 5], [0, 0], [4, 0], [0, 3], [9, 9]],
+        vec![1, 1, 4, 4, 5],
+    );
+    let negative = flat_of(vec![[-7, 3], [2, -5], [-1, -9]], vec![3]);
+    let one = flat_of(vec![[3, 4]], vec![1]);
+    let mut empty = flatten(&Path::new(), FillRule::EvenOdd, 3.0).expect("flattens");
+    empty.level = 3.0;
+    let cases = [
+        ("square", square(), (false, 4, 1, [0, 10, 0, 10], 20, 20)),
+        (
+            "triangle",
+            triangle(),
+            (false, 3, 1, [0, 64, 0, 64], 128, 128),
+        ),
+        (
+            "single-vertex between",
+            between,
+            (false, 6, 2, [0, 8, 0, 8], 14, 12),
+        ),
+        ("equal ends", around, (false, 3, 1, [0, 4, 0, 3], 8, 6)),
+        ("negative", negative, (false, 3, 1, [-7, 2, -9, 3], 18, 24)),
+        ("one MoveTo", one, (false, 0, 0, [0; 4], 0, 0)),
+        ("empty", empty, (true, 0, 0, [0; 4], 0, 0)),
+        (
+            "seventeen",
+            seventeen(),
+            (false, 17, 1, [0, 15, 0, 1], 30, 2),
+        ),
+    ];
+    for (name, f, (e, n, sub, b, lx, ly)) in cases {
+        let got = validate_flat(&f).unwrap_or_else(|err| panic!("{name}: {err:?}"));
+        assert_eq!(got, figures_of(&f, e, n, sub, b, lx, ly), "{name}");
+    }
+}
+
+/// `validate_placed`, `piece_bound` and `item_bound`, exactly, on the
+/// testing plan's cases: the square and the triangle under A = (2^39, 0,
+/// 0, 2^39), C = 0 (X = q_x, Y = q_y), and under A = (2^40, 0, 0, 2^40),
+/// C = (5·2^39, −40·2^39) (X = 2q_x + 5, Y = 2q_y − 40); and three more:
+/// the seventeen points under the first, the second, and A = (2^39, 2^40,
+/// 0, 2^39) (X = q_x + 2q_y, so the numerator's pairing of rows and
+/// columns matters); the square under A = (−2^39, 0, 0, 2^39) (X = −q_x).
+///
+/// P = ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ + ⌈n/16⌉ + 3n,
+/// I = ⌈(the same) / 2^47⌉ + ⌈n/128⌉ + ⌈9n/8⌉; the square under the
+/// first: ⌈40/32⌉ + 1 + 12 = 15 and ⌈40/256⌉ + 1 + 5 = 7.
+///
+/// Mutations caught: P without 3n (15 becomes 3); P with 4n (19); ⌈n/8⌉
+/// for ⌈n/16⌉ (the seventeen points' 54 becomes 55); ⌊ for ⌈ in the
+/// numerator's term (the square's 15 becomes 14); ⌊ for ⌈ in ⌈9n/8⌉ (the
+/// square's I 7 becomes 6); the numerator pairing |A00| with |A01| (the
+/// shear's 55 becomes 56); |A| without `abs` (the reflection); the corner
+/// box by truncating division instead of `div_euclid` (row0 −2 becomes
+/// −1); `rows` without its plus 1; `validate_placed`'s P or I not
+/// `piece_bound`'s or `item_bound`'s.
+#[test]
+#[ignore = "g1"]
+fn bounds_exact_by_hand() {
+    let k = 1i64 << K;
+    let first = Placed {
+        a: [k, 0, 0, k],
+        c: [0, 0],
+    };
+    let second = Placed {
+        a: [2 * k, 0, 0, 2 * k],
+        c: [5 * k, -40 * k],
+    };
+    let shear = Placed {
+        a: [k, 2 * k, 0, k],
+        c: [0, 0],
+    };
+    let reflect = Placed {
+        a: [-k, 0, 0, k],
+        c: [0, 0],
+    };
+    let b = |row0, column0, rows, columns, pieces, items| PlacedBounds {
+        row0,
+        column0,
+        rows,
+        columns,
+        pieces,
+        items,
+    };
+    let cases = [
+        ("square, first", square(), first, b(0, 0, 1, 1, 15, 7)),
+        ("triangle, first", triangle(), first, b(0, 0, 3, 3, 18, 6)),
+        ("square, second", square(), second, b(-2, 0, 2, 1, 16, 7)),
+        (
+            "triangle, second",
+            triangle(),
+            second,
+            b(-2, 0, 5, 5, 26, 7),
+        ),
+        (
+            "seventeen, first",
+            seventeen(),
+            first,
+            b(0, 0, 1, 1, 54, 22),
+        ),
+        (
+            "seventeen, second",
+            seventeen(),
+            second,
+            b(-2, 0, 1, 2, 55, 22),
+        ),
+        (
+            "seventeen, shear",
+            seventeen(),
+            shear,
+            b(0, 0, 1, 1, 55, 22),
+        ),
+        (
+            "square, reflected",
+            square(),
+            reflect,
+            b(0, -1, 1, 2, 15, 7),
+        ),
+    ];
+    for (name, f, p, want) in cases {
+        // Each case's vertices are the rule's, as the comment says.
+        let fig = validate_flat(&f).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(validate_placed(&fig, &p), Ok(want), "{name}");
+        assert_eq!(piece_bound(&fig, p.a), want.pieces, "{name}: piece_bound");
+        assert_eq!(item_bound(&fig, p.a), want.items, "{name}: item_bound");
+    }
+}
+
+/// `FlatStore`: ids issued 0, 1, 2 in order; `get` gives the path and
+/// `validate_flat`'s figures; `bytes` is 8·n + 4·subpaths; an invalid
+/// path is `InvalidFlatPath`; a released id is `UnknownFlat` at `get`,
+/// `release` and `bytes`, and is never issued again; `len` counts the
+/// paths held; from `starting_at(u32::MAX − 1)`, one upload succeeds and
+/// the next is `FlatIdsExhausted`, holding nothing more.
+///
+/// Mutations caught: `bytes` counting dropped single-vertex points (the
+/// second path's 56 becomes 64); ids reused after release; `release`
+/// keeping the path; `upload` without `validate_flat`; exhaustion
+/// checked at u32::MAX − 1 or not at all (wrapping to 0).
+#[test]
+#[ignore = "g1"]
+fn flat_store() {
+    let between = flat_of(
+        vec![[0, 0], [4, 0], [0, 3], [100, -100], [5, 5], [8, 5], [5, 8]],
+        vec![3, 4, 7],
+    );
+    let one = flat_of(vec![[3, 4]], vec![1]);
+    let mut s = FlatStore::new();
+    let ids: Vec<FlatId> = [square(), between.clone(), one.clone()]
+        .iter()
+        .map(|f| s.upload(f).expect("valid"))
+        .collect();
+    assert_eq!(ids, [FlatId(0), FlatId(1), FlatId(2)]);
+    assert_eq!(s.len(), 3);
+    for (id, f, bytes) in [
+        (ids[0], square(), 36),
+        (ids[1], between, 56),
+        (ids[2], one, 0),
+    ] {
+        let (path, fig) = s.get(id).expect("held");
+        assert_eq!(path, &f, "{id:?}: the path");
+        assert_eq!(Ok(*fig), validate_flat(&f), "{id:?}: the figures");
+        assert_eq!(s.bytes(id), Ok(bytes), "{id:?}: bytes");
+    }
+    let mut bad = square();
+    bad.q_max[0] -= 1;
+    assert_eq!(s.upload(&bad), Err(Error::InvalidFlatPath));
+    assert_eq!(s.len(), 3);
+    s.release(ids[1]).expect("held");
+    assert_eq!(s.len(), 2);
+    assert_eq!(s.get(ids[1]).err(), Some(Error::UnknownFlat(ids[1])));
+    assert_eq!(s.release(ids[1]), Err(Error::UnknownFlat(ids[1])));
+    assert_eq!(s.bytes(ids[1]), Err(Error::UnknownFlat(ids[1])));
+    let again = s.upload(&square()).expect("valid");
+    assert!(!ids.contains(&again), "{again:?} issued again");
+
+    let mut s = FlatStore::starting_at(u32::MAX - 1);
+    assert_eq!(s.upload(&square()), Ok(FlatId(u32::MAX - 1)));
+    assert_eq!(s.upload(&square()), Err(Error::FlatIdsExhausted));
+    assert_eq!(s.len(), 1);
 }

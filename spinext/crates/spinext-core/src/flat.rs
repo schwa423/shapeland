@@ -604,16 +604,56 @@ pub fn transform_flat(flat: &FlatPath, p: &Placed) -> PreparedFill {
     }
 }
 
-/// design/017's figures of a flattened path (its "Terms"): `FlatPath`'s
-/// fields but its points, `empty`, the stored segment count n, the box
-/// of the stored points and L_x, L_y. A skeleton for step g1-t: the
-/// design does not name the fields, so none is declared yet.
-pub struct FlatFigures {}
+/// design/017's figures of a flattened path ("The API"): its fields but
+/// its points, and what the upload checks compute from the points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatFigures {
+    /// The `FlatPath`'s, unchanged.
+    pub rule: FillRule,
+    /// s.
+    pub level: f64,
+    /// F3's box, path units.
+    pub bbox: [f64; 4],
+    /// o.
+    pub origin: [f64; 2],
+    /// h.
+    pub half_extent: f64,
+    /// e.
+    pub exp: i32,
+    /// Q.
+    pub q_max: [u32; 2],
+    /// `points.is_empty()`.
+    pub empty: bool,
+    /// n, closing segments included.
+    pub segments: u32,
+    /// Subpaths of at least 2 stored points.
+    pub subpaths: u32,
+    /// q_x min, q_x max, q_y min, q_y max over the kept subpaths; all 0
+    /// when n = 0.
+    pub stored_box: [i32; 4],
+    /// L_x, stored units.
+    pub lx: u64,
+    /// L_y.
+    pub ly: u64,
+}
 
-/// design/017's bounds of a flat fill under a [`Placed`]: the corner box,
-/// the piece bound P and the item bound I. A skeleton for step g1-t: the
-/// design does not name the fields, so none is declared yet.
-pub struct PlacedBounds {}
+/// design/017's bounds of a flat fill under a [`Placed`]; all 0 when
+/// n = 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacedBounds {
+    /// The corner box in pixels: Y min `div_euclid` 32.
+    pub row0: i32,
+    /// X min `div_euclid` 32.
+    pub column0: i32,
+    /// Y max `div_euclid` 32, less `row0`, plus 1.
+    pub rows: u32,
+    /// Likewise X.
+    pub columns: u32,
+    /// P.
+    pub pieces: u64,
+    /// I.
+    pub items: u64,
+}
 
 /// design/017 "What lives on the GPU": the upload checks, and the
 /// figures computed in the same pass; a failure is
@@ -636,6 +676,20 @@ pub fn place_figures(f: &FlatFigures, m: Transform, t: [f64; 2]) -> Result<Place
 pub fn validate_placed(f: &FlatFigures, p: &Placed) -> Result<PlacedBounds, Error> {
     let _ = (f, p);
     todo!("design/017 step g1: validate_placed")
+}
+
+/// design/017 "Sizes without a readback": the piece bound P; 0 if
+/// n = 0. Step g1 implements it.
+pub fn piece_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
+    let _ = (f, a);
+    todo!("design/017 step g1: piece_bound")
+}
+
+/// design/017 "Sizes without a readback": the item bound I; 0 if n = 0.
+/// Step g1 implements it.
+pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
+    let _ = (f, a);
+    todo!("design/017 step g1: item_bound")
 }
 
 #[cfg(test)]

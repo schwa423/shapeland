@@ -10,10 +10,10 @@
 //! Every test is ignored until step g1 implements the trait for `cpu`
 //! and `simd` (`#[ignore = "g1"]`).
 //!
-//! The cases are written here rather than in the testkit: design/017
-//! names a testkit file `flat_renderer.rs` that compares the three
-//! renderers through one trait, but not its functions. `metal`'s copy of
-//! these cases is in `spinext-metal/tests/gpu_flat_renderer.rs`.
+//! g1-t's first pass. design/017 moves these cases into testkit
+//! `flat_renderer.rs` (`check_flat_*`, in `conformance`'s `Report`
+//! form); they stay here until the `Check` those reports carry is
+//! settled. `metal`'s copy is in `spinext-metal/tests/gpu_flat_renderer.rs`.
 //!
 //! Each test's comment names the mutation it is meant to catch.
 

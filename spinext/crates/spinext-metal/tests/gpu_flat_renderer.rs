@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! design/017 step g1-t, `metal` through `FlatRenderer` (g4, and the
-//! overflow counter of g3), as cases of the GPU harness (`harness`,
+//! design/017 step g1-t's first pass, `metal` through `FlatRenderer`
+//! (g4), as cases of the GPU harness (`harness`,
 //! described in `gpu.rs`): each in a child process under API and shader
 //! validation, killed at its timeout, run only when
 //! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip
@@ -12,8 +12,7 @@
 //! - `flat_renderer/values_{composite,sort,place,all}`: by-hand and
 //!   seeded flat fills at each `Stages`, raster values equal to `cpu`'s
 //!   `rasterize` of `transform_flat`, one at a time and through
-//!   `rasterize_placed_all` with zero-segment fills between others; at
-//!   `Stages::All` the last flush reports no bound overflow.
+//!   `rasterize_placed_all` with zero-segment fills between others.
 //! - `flat_renderer/mixed_{composite,sort,place,all}`: frames mixing R19,
 //!   CPU-made R19b and flat fills, equal to `cpu`'s at tile sizes 4, 8
 //!   and 16, across releases of paths and rasters, rendered in place
@@ -33,19 +32,17 @@
 //!   `cpu`'s.
 //! - `flat_renderer/corpus`: every corpus fill flattened and placed as
 //!   the corpus's R19b adapter does (level `second_level` of its
-//!   transform, t = 0), equal to `cpu`'s, and no bound overflow; skipped
+//!   transform, t = 0), equal to `cpu`'s; skipped
 //!   when the corpus is absent unless `SPINEXT_REQUIRE_CORPUS=1`.
 //!
-//! Not written here, because design/017 leaves their names open: the GPU
-//! stage against the model (the model's functions in `model/flat.rs` and
-//! the stage's `testing` hooks are not named); a chain forced past its
-//! reserve and its report at the first render after completion, by move
-//! frames and at drop (no hook forces a flat chain's reserve below its
-//! true count: `force_piece_capacity` moves fills to the CPU fallback
-//! instead); confirming that compaction and growth happened (`arena`
-//! checks the values only); Tiger and Paris (their loader is private to
-//! `spinext-timing`). design/017 places the overflow tests in
-//! `gpu_bounded_loops.rs`, an existing file this step may not edit.
+//! Step g2-t revises this file against design/017's "Test surfaces":
+//! the shared cases of testkit `flat_renderer.rs` on `metal`, the
+//! fallback through `force_piece_capacity`, growth and compaction
+//! through `arena_log`. The model's tests are `model_flat.rs`, the
+//! stage's `gpu_flat_stage.rs`, the forced reserves and the overflow
+//! count (`bound_overflows`, 0 after `flush()` on the corpus and seeded
+//! scenes) `gpu_flat_bounds.rs`, Tiger and Paris
+//! `spinext-timing/tests/gpu_flat_scenes.rs`.
 //!
 //! Each test's comment names the mutation it is meant to catch.
 
@@ -113,8 +110,7 @@ fn values_at_place() {
 /// segment to the subpath's second point; a single-vertex subpath kept;
 /// ⌊ for ⌈ in the item count; `flat_expand`'s `first` off by one cell;
 /// the fill search taking the first base ≤ g (a zero-segment fill
-/// before another wins its segments); the padding dropped; the overflow
-/// counter counting a chain that did not clamp.
+/// before another wins its segments); the padding dropped.
 #[test]
 #[ignore = "g4"]
 fn values_at_all() {
@@ -203,11 +199,10 @@ fn piece_capacity_fallback() {
     run_in_child("flat_renderer/fallback", FALLBACK);
 }
 
-/// The corpus's flat fills equal `cpu`'s, with no bound overflow.
+/// The corpus's flat fills equal `cpu`'s.
 ///
 /// Mutations caught: as [`values_at_all`], on the corpus's paths; P
-/// without its 3n term (a chain clamps: values differ or an overflow is
-/// counted).
+/// without its 3n term (a chain clamps: values differ).
 #[test]
 #[ignore = "g4"]
 fn corpus_equals_cpu() {
@@ -536,11 +531,11 @@ mod cases {
         }
     }
 
-    /// The bound overflows of the last flush, after a `flush()`.
+    /// A `flush()` at the end of a case: its chains run under validation.
+    /// The overflow count is `gpu_flat_bounds.rs`'s (step g2-t).
     fn assert_no_overflow(what: &str, r: &mut MetalRenderer) {
+        let _ = what;
         r.flush();
-        let n = r.flush_log().bound_overflows;
-        assert_eq!(n, 0, "{what}: {n} bound overflows");
     }
 
     fn values(stages: Stages) {

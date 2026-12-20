@@ -9,8 +9,11 @@ use std::hash::{BuildHasher, Hash};
 use std::mem;
 use std::ops::Index;
 
+use spinext_core::flat::FlatFigures;
+use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::{
-    Error, Intermediates, PreparedFill, Preparer, RasterBytes, RasterId, Renderer, TimelineValue,
+    Error, FlatPath, Intermediates, Placed, PreparedFill, Preparer, RasterBytes, RasterId,
+    Renderer, TimelineValue,
 };
 
 use crate::WordBuild;
@@ -19,6 +22,51 @@ use crate::WordBuild;
 /// distinct keys, resolved to a [`RasterId`] at [`Layer::commit`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want(u32);
+
+/// design/017: a flat path a frame uses: one the layer holds, or the
+/// frame's i-th pending upload.
+pub enum FlatRef {
+    /// A path the layer holds.
+    Held(FlatId),
+    /// The frame's i-th upload.
+    Pending(u32),
+}
+
+/// design/017: what a miss closure of [`Layer::request_with`] makes.
+pub enum Make {
+    /// A fill prepared by R19 (or by `transform_flat` on the CPU).
+    Prepared(PreparedFill),
+    /// A flat path under a placement.
+    Placed(FlatRef, Placed),
+}
+
+/// design/017: the layer's flat map and the frame's pending uploads,
+/// lent to a miss closure of [`Layer::request_with`]. A skeleton for
+/// step g1-t; step g6 implements it.
+pub struct Flats<'a> {
+    lent: core::marker::PhantomData<&'a mut ()>,
+}
+
+impl Flats<'_> {
+    /// The frame's level.
+    pub fn level(&self) -> f64 {
+        let _ = self.lent;
+        unimplemented!("design/017 step g6: Flats::level")
+    }
+
+    /// The flat path `path` at the frame's level: a hit returns
+    /// [`FlatRef::Held`] and its figures; a miss calls `make(level)`,
+    /// runs `validate_flat` and keeps the path as the frame's next
+    /// pending upload.
+    pub fn request_flat<E: From<Error>>(
+        &mut self,
+        path: u64,
+        make: impl FnOnce(f64) -> Result<FlatPath, E>,
+    ) -> Result<(FlatRef, FlatFigures), E> {
+        let _ = (path, make);
+        unimplemented!("design/017 step g6: Flats::request_flat")
+    }
+}
 
 /// What [`Layer::commit`] returns for the frame it ends.
 pub struct Committed<V> {
@@ -182,13 +230,72 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         })
     }
 
+    /// design/017: the current level; `None` until a commit makes one
+    /// current. A skeleton for step g1-t; step g6 implements it.
+    pub fn level(&self) -> Option<f64> {
+        unimplemented!("design/017 step g6: level")
+    }
+
     /// design/017 "Levels in the layer": the frame's level from the
     /// largest ‖M‖_F its requests will use, held as pending until the
     /// frame's commit succeeds. A skeleton for step g1-t; step g6
     /// implements it.
     pub fn begin_frame(&mut self, max_norm: f64) -> f64 {
         let _ = max_norm;
-        todo!("design/017 step g6: begin_frame")
+        unimplemented!("design/017 step g6: begin_frame")
+    }
+
+    /// design/017: [`Layer::request`] whose miss closure may also use
+    /// flat paths and return a placed fill. A skeleton for step g1-t;
+    /// step g6 implements it.
+    pub fn request_with<E>(
+        &mut self,
+        key: K,
+        make: impl FnOnce(&mut Preparer, &mut Flats<'_>) -> Result<(Make, V), E>,
+    ) -> Result<Want, E> {
+        let _ = (key, make);
+        unimplemented!("design/017 step g6: request_with")
+    }
+
+    /// design/017: the frame's uploads, prepared misses and placed
+    /// misses in that order; on any error everything is as before the
+    /// frame. A skeleton for step g1-t; step g6 implements it.
+    pub fn commit_flat<R: FlatRenderer + ?Sized>(
+        &mut self,
+        r: &mut R,
+    ) -> Result<Committed<V>, Error> {
+        let _ = r;
+        unimplemented!("design/017 step g6: commit_flat")
+    }
+
+    /// design/017: [`Layer::release_due`] for rasters and flats; the
+    /// count of both released. A skeleton for step g1-t; step g6
+    /// implements it.
+    pub fn release_due_flat<R: Intermediates + FlatRenderer + ?Sized>(
+        &mut self,
+        r: &mut R,
+    ) -> Result<usize, Error> {
+        let _ = r;
+        unimplemented!("design/017 step g6: release_due_flat")
+    }
+
+    /// design/017: the held flats, then the retired ones; the level
+    /// becomes `None`. A skeleton for step g1-t; step g6 implements it.
+    pub fn take_all_flats(&mut self) -> Vec<FlatId> {
+        unimplemented!("design/017 step g6: take_all_flats")
+    }
+
+    /// design/017: the flats held. A skeleton for step g1-t; step g6
+    /// implements it.
+    pub fn flats_held(&self) -> usize {
+        unimplemented!("design/017 step g6: flats_held")
+    }
+
+    /// design/017: Σ `flat_bytes` over the held flats. A skeleton for
+    /// step g1-t; step g6 implements it.
+    pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, r: &R) -> Result<u64, Error> {
+        let _ = r;
+        unimplemented!("design/017 step g6: flat_bytes_held")
     }
 
     /// Drops the frame's requests (a frame abandoned before commit). The

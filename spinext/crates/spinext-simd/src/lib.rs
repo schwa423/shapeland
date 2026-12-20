@@ -224,8 +224,17 @@ impl Renderer for SimdRenderer {
     }
 }
 
-/// `simd` finishes every call before returning, so its timeline has only
-/// [`TimelineValue::default()`], both issued and completed.
+impl SimdRenderer {
+    /// The renderer's store of uploaded paths (design/017 "Test
+    /// surfaces"), so that a test installs
+    /// `FlatStore::starting_at(u32::MAX - 1)` for the exhaustion case.
+    /// A skeleton for step g1-t; step g1 implements it.
+    #[doc(hidden)]
+    pub fn flat_store_mut(&mut self) -> &mut spinext_core::flat_renderer::FlatStore {
+        unimplemented!("design/017 step g1: flat_store_mut")
+    }
+}
+
 /// design/017's flat paths: a skeleton for step g1-t; step g1
 /// implements it.
 impl spinext_core::flat_renderer::FlatRenderer for SimdRenderer {
@@ -265,6 +274,8 @@ impl spinext_core::flat_renderer::FlatRenderer for SimdRenderer {
     }
 }
 
+/// `simd` finishes every call before returning, so its timeline has only
+/// [`TimelineValue::default()`], both issued and completed.
 impl Intermediates for SimdRenderer {
     /// [`TimelineValue::default()`].
     fn completed(&self) -> TimelineValue {
