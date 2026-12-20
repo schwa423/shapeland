@@ -18,6 +18,10 @@
 //! - `flat_stage/large`: chains of many fills and segments, so that the
 //!   transform's searches and the scan run over many threadgroups and
 //!   scan blocks.
+//! - `flat_stage/chain_keys`: `run_flat_chains` on the by-hand shapes
+//!   with zero-segment fills between them and seeded paths, in several
+//!   chains: each chain's keys equal to `flat_chain_keys` of the model's
+//!   `flat_batch`, word for word, and its counts words to the model's.
 //! - `flat_stage/corpus`: the corpus's fills in chains of 64; skipped
 //!   when the corpus is absent unless `SPINEXT_REQUIRE_CORPUS=1`.
 //!
@@ -114,6 +118,21 @@ fn large_chains() {
     run_in_child("flat_stage/large", LARGE);
 }
 
+/// Every flat chain's sorted keys equal the model's, unforced, over
+/// several chains.
+///
+/// Mutations caught (each keeps every index in bounds): a flat fill's
+/// `BatchFill` box other than its corner box (rows and columns packed
+/// differently); `row_base` without the plus 1; `header` the fill's
+/// index in the flush rather than its chain; a chain's items read from
+/// the flush's item 0 rather than its `item_base`; `batch_emit` gating
+/// on the dispatch size rather than `RC_ITEMS`.
+#[test]
+#[ignore = "g3"]
+fn chain_keys() {
+    run_in_child("flat_stage/chain_keys", SEEDED);
+}
+
 /// The corpus's fills on the GPU equal the model.
 ///
 /// Mutations caught: as [`seeded_paths`], on the corpus's paths.
@@ -126,14 +145,15 @@ fn corpus_paths() {
 #[cfg(target_os = "macos")]
 mod cases {
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
-    use spinext_metal::model::flat::{flat_stage, flat_tables};
+    use spinext_metal::model::flat::{flat_batch, flat_chain_keys, flat_stage, flat_tables};
+    use spinext_metal::msl::RC_KEYS;
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::{Hooks, Stages};
     use spinext_testkit::rng::Rng;
 
     use super::flat_common::{
         FlatCase, NO_RESERVE, UNIT, assert_stage_eq, by_hand_cases, case, chains_of, corpus_cases,
-        flat_of, pairs, seeded_cases, square, triangle, zero_segment_cases,
+        flat_of, pairs, seeded_cases, square, triangle, word, zero_segment_cases,
     };
     use super::harness::{NO_DEVICE, PASSED};
 
@@ -147,6 +167,7 @@ mod cases {
             "flat_stage/layout" => layout(),
             "flat_stage/seeded" => seeded(),
             "flat_stage/large" => large(),
+            "flat_stage/chain_keys" => chain_keys(),
             "flat_stage/corpus" => corpus(),
             _ => panic!("unknown GPU case {case}"),
         });
@@ -279,6 +300,38 @@ mod cases {
         check("large, chains of 300", &mut r, &cases, &chains_of(n, 300));
         let cuts = seeded_cuts(&mut rng, n, 120);
         check("large, seeded cuts", &mut r, &cases, &cuts);
+    }
+
+    fn chain_keys() {
+        let mut r = renderer();
+        let zeros = zero_segment_cases();
+        let mut cases = Vec::new();
+        for (k, c) in by_hand_cases().into_iter().enumerate() {
+            cases.push(c);
+            cases.push(zeros[k % zeros.len()].clone());
+        }
+        cases.extend(seeded_cases(0x017_3004, 40));
+        let n = cases.len();
+        let fills = pairs(&cases);
+        let mut rng = Rng::new(0x017_3005);
+        for chains in [chains_of(n, 5), seeded_cuts(&mut rng, n, 20)] {
+            let got = r.run_flat_chains(&fills, &chains);
+            let model = flat_stage(flat_tables(&fills, &chains, NO_RESERVE));
+            let what = format!("{} chains", chains.len());
+            assert_stage_eq(&what, &got.stage, &model);
+            assert!(got.guards_intact, "{what}: a guard word changed");
+            assert_eq!(got.keys.len(), chains.len(), "{what}: chains");
+            for (c, chain) in model.tables.chains.iter().enumerate() {
+                let b = flat_batch(&fills, &chains, &model, c);
+                let want = flat_chain_keys(&b, chain.piece_bound);
+                assert_eq!(
+                    word(&got.rc[c][..], RC_KEYS) as usize,
+                    want.len(),
+                    "{what}: chain {c}: RC_KEYS"
+                );
+                assert!(got.keys[c] == want, "{what}: chain {c}: keys differ");
+            }
+        }
     }
 
     fn corpus() {

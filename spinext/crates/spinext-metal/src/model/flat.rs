@@ -14,6 +14,7 @@ use core::ops::Range;
 use spinext_core::layout::{BatchItem, Segment};
 use spinext_core::{FlatPath, Placed};
 
+use super::batch::Batch;
 use crate::msl::RC_WORDS;
 
 /// A chain's segment base is a multiple of this.
@@ -128,4 +129,30 @@ pub fn flat_expand(positions: &[u32], total: u32, bound: u32) -> (Vec<BatchItem>
 pub fn flat_stage(t: FlatTables) -> FlatStageOutput {
     let _ = t;
     todo!("design/017 step g2: flat_stage")
+}
+
+/// Chain `c`'s `Batch` as its kernels read it: segments, `fill_of` and
+/// items from `out`'s region of the chain (items to its RC_ITEMS);
+/// one `BatchFill` per fill of the chain, n = 0 ones included: the
+/// corner box, `row_base` the prefix of rows + 1, `header` the fill's
+/// index in the chain, `rule` its path's; `key` = `for_batch` of the
+/// fill count and the largest corner-box rows and columns;
+/// `pieces_bound` the chain's `piece_bound`; `row_words` Σ (rows + 1).
+pub fn flat_batch(
+    fills: &[(&FlatPath, Placed)],
+    chains: &[usize],
+    out: &FlatStageOutput,
+    c: usize,
+) -> Batch {
+    let _ = (fills, chains, out, c);
+    todo!("design/017 step g2: flat_batch")
+}
+
+/// `emit_batch_items`' count, scan and emit over `batch.items` as
+/// given (without its check that they are the segments' whole table),
+/// the pieces at the first min(total, `reserve`) positions kept, then
+/// `sort_batch`.
+pub fn flat_chain_keys(batch: &Batch, reserve: u64) -> Vec<u64> {
+    let _ = (batch, reserve);
+    todo!("design/017 step g2: flat_chain_keys")
 }

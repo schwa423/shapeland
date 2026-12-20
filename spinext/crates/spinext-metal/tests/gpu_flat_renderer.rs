@@ -267,7 +267,9 @@ fn arena_growth_and_compaction() {
 ///
 /// Mutations caught: the fallback skipped (the fill's chain clamps and
 /// draws a wrong raster, or the bound overflows); the fallback reading
-/// the path from a released or moved place.
+/// the path from a released or moved place; the fallback fill counted in
+/// `flat_fills` or cut into a flat chain (`flat_fills` and `flat_chains`
+/// count the flat queue only); a fallback fill missing from `fills`.
 #[test]
 #[ignore = "g4"]
 fn piece_capacity_fallback() {
@@ -1101,9 +1103,14 @@ mod cases {
         r.flush();
         let log = r.flush_log();
         assert_eq!(
-            (log.chunked_fills, log.flat_chains),
-            (1, 0),
-            "alone: {log:?}"
+            (
+                log.fills,
+                log.chunked_fills,
+                log.flat_fills,
+                log.flat_chains
+            ),
+            (1, 1, 0, 0),
+            "alone: the fallback counts in fills and chunked_fills only: {log:?}"
         );
         let got = r.raster_value(id).expect("held");
         assert!(got == reference_value(&big, &UNIT), "alone: differs");
@@ -1116,9 +1123,14 @@ mod cases {
         r.flush();
         let log = r.flush_log();
         assert_eq!(
-            (log.chunked_fills, log.flat_chains),
-            (1, 1),
-            "between small ones: {log:?}"
+            (
+                log.fills,
+                log.chunked_fills,
+                log.flat_fills,
+                log.flat_chains
+            ),
+            (4, 1, 3, 1),
+            "between small ones: the flat queue's three fills in one flat chain: {log:?}"
         );
         let mut refs: Vec<&FlatPath> = small.iter().collect();
         refs.insert(1, &big);
@@ -1180,6 +1192,7 @@ mod cases {
         let log = r.flush_log();
         let flat_fills = fills.len().div_ceil(2) as u32;
         assert_eq!(log.flat_fills, flat_fills, "{log:?}");
+        assert_eq!(log.fills as usize, fills.len(), "{log:?}");
         assert_eq!(log.chunked_fills, 0, "{log:?}");
         assert!(
             u64::from(log.flat_chains) >= flat_p.div_ceil(capacity),

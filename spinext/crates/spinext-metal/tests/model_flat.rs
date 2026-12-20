@@ -21,6 +21,11 @@
 //!   nothing past it, leaves the padding zero and reports what the
 //!   document says.
 //! - `FlatRow`'s layout and the counts words.
+//! - A flat chain's keys exactly: `flat_batch` on the worked example by
+//!   hand and against the corner boxes; `flat_chain_keys` equal to the
+//!   batch model (`emit_batch`, `emit_batch_items`, `sort_batch`) on
+//!   `transform_flat`'s segments, unforced and under forced reserves
+//!   (the emission prefix up to the reserve, sorted).
 //!
 //! Every test is ignored until step g2 implements the model
 //! (`#[ignore = "g2"]`). Each test's comment names the mutation it is
@@ -32,11 +37,18 @@ mod flat_common;
 
 use core::mem::{offset_of, size_of};
 
-use spinext_core::layout::{BatchItem, Segment};
-use spinext_metal::model::flat::{
-    FLAT_ITEM_ALIGN, FLAT_SEGMENT_ALIGN, FlatChain, FlatRow, FlatTables, flat_expand, flat_scan,
-    flat_stage, flat_tables, flat_transform,
+use spinext_core::flat::{validate_flat, validate_placed};
+use spinext_core::layout::ITEM_CELLS;
+use spinext_core::layout::{
+    BatchFill, BatchItem, BatchPieceKey, RULE_EVEN_ODD, RULE_NON_ZERO, Segment,
 };
+use spinext_core::{FillRule, FlatPath, Placed};
+use spinext_metal::model::batch::{Batch, emit_batch, emit_batch_items, sort_batch};
+use spinext_metal::model::flat::{
+    FLAT_ITEM_ALIGN, FLAT_SEGMENT_ALIGN, FlatChain, FlatRow, FlatStageOutput, FlatTables,
+    flat_batch, flat_chain_keys, flat_expand, flat_scan, flat_stage, flat_tables, flat_transform,
+};
+use spinext_metal::model::testing::count_item_pieces;
 use spinext_metal::model::testing::segment_items;
 use spinext_metal::msl::{RC_FLAT_LEN, RC_FLAT_TOTAL, RC_ITEMS, RC_OVERFLOW, RC_WORDS};
 use spinext_testkit::rng::Rng;
@@ -596,4 +608,241 @@ fn flat_row_layout_and_counts_words() {
     assert_eq!(offset_of!(FlatRow, a), 32, "FlatRow::a");
     assert_eq!(offset_of!(FlatRow, c), 64, "FlatRow::c");
     assert_eq!(offset_of!(FlatRow, pad), 28, "FlatRow::pad");
+}
+
+/// The `BatchFill` of a fill at its corner box.
+fn batch_fill(f: &FlatPath, placed: &Placed, row_base: u32, header: u32) -> BatchFill {
+    let fig = validate_flat(f).expect("valid");
+    let b = validate_placed(&fig, placed).expect("valid");
+    BatchFill {
+        row0: b.row0,
+        column0: b.column0,
+        rows: b.rows,
+        columns: b.columns,
+        row_base,
+        header,
+        rule: match f.rule {
+            FillRule::NonZero => RULE_NON_ZERO,
+            FillRule::EvenOdd => RULE_EVEN_ODD,
+        },
+        reserved0: 0,
+    }
+}
+
+/// `flat_batch` of every chain of `out`, checked against the document:
+/// the chain's slots, `fill_of` its fill indices, its items to
+/// `RC_ITEMS`, one `BatchFill` per fill (n = 0 ones included) at its
+/// corner box with `row_base` the prefix of rows + 1 and `header` its
+/// index in the chain, the key widths of the largest corner box,
+/// `pieces_bound` the chain's bound, `row_words` Σ (rows + 1).
+fn check_batches(
+    what: &str,
+    fills: &[(&FlatPath, Placed)],
+    chains: &[usize],
+    out: &FlatStageOutput,
+) -> Vec<Batch> {
+    let mut batches = Vec::new();
+    let mut first = 0usize;
+    for (c, (&len, chain)) in chains.iter().zip(&out.tables.chains).enumerate() {
+        let b = flat_batch(fills, chains, out, c);
+        let (lo, hi) = (
+            chain.segment_base as usize,
+            (chain.segment_base + chain.segments) as usize,
+        );
+        let mut want = Batch {
+            segments: out.segments[lo..hi].to_vec(),
+            fill_of: out.fill_index[lo..hi].to_vec(),
+            pieces_bound: chain.piece_bound,
+            ..Batch::default()
+        };
+        let kept = word(&out.rc[c][..], RC_ITEMS) as usize;
+        let ib = chain.item_base as usize;
+        want.items = out.items[ib..ib + kept].to_vec();
+        let (mut rows, mut columns) = (0, 0);
+        for (k, (f, placed)) in fills[first..first + len].iter().enumerate() {
+            let bf = batch_fill(f, placed, want.row_words, k as u32);
+            want.row_words += bf.rows + 1;
+            rows = rows.max(bf.rows);
+            columns = columns.max(bf.columns);
+            want.fills.push(bf);
+        }
+        want.key = BatchPieceKey::for_batch(len as u32, rows, columns);
+        first += len;
+        assert_eq!(b, want, "{what}: chain {c}'s batch");
+        batches.push(b);
+    }
+    batches
+}
+
+/// `flat_batch` on the worked example, by hand: chain 0 the square's
+/// four segments and two `BatchFill`s (the square's box (0, 0, 1, 1),
+/// the lone `MoveTo`'s all 0 at `row_base` 2, header 1), widths for 2
+/// fills of 1 × 1, bound 15, row words 3, items (1, 0) and (3, 0);
+/// chain 1 the triangle's three segments, one `BatchFill` (0, 0, 3, 3),
+/// widths for 1 fill of 3 × 3, bound 18, row words 4. Each chain's
+/// unforced keys are the batch model's, `sort_batch(emit_batch(..))`.
+///
+/// Mutations caught: a fill of n = 0 given no `BatchFill` (the chain's
+/// fill numbers shift); `row_base` without the plus 1; `header` the
+/// fill's index in the flush (2 for the triangle); the segments read from
+/// the flush's slot 0 rather than the chain's base; `pieces_bound` the
+/// actual pieces.
+#[test]
+#[ignore = "g2"]
+fn flat_batch_on_the_worked_example() {
+    let (sq, mv, tri) = (square(), lone_move_to(), triangle());
+    let fills = [(&sq, UNIT), (&mv, UNIT), (&tri, UNIT)];
+    let chains = [2, 1];
+    let out = flat_stage(flat_tables(&fills, &chains, NO_RESERVE));
+    let b0 = flat_batch(&fills, &chains, &out, 0);
+    let b1 = flat_batch(&fills, &chains, &out, 1);
+    let bf = |rows, columns, row_base, header| BatchFill {
+        row0: 0,
+        column0: 0,
+        rows,
+        columns,
+        row_base,
+        header,
+        rule: RULE_NON_ZERO,
+        reserved0: 0,
+    };
+    let seg = |x0, y0, x1, y1| Segment { x0, y0, x1, y1 };
+    let item = |segment, first| BatchItem { segment, first };
+    assert_eq!(
+        b0.segments,
+        vec![
+            seg(0, 0, 10, 0),
+            seg(10, 0, 10, 10),
+            seg(10, 10, 0, 10),
+            seg(0, 10, 0, 0)
+        ]
+    );
+    assert_eq!(b0.fill_of, vec![0; 4]);
+    assert_eq!(b0.fills, vec![bf(1, 1, 0, 0), bf(0, 0, 2, 1)]);
+    assert_eq!(b0.key, BatchPieceKey::for_batch(2, 1, 1));
+    assert_eq!((b0.pieces_bound, b0.row_words), (15, 3));
+    assert_eq!(b0.items, vec![item(1, 0), item(3, 0)]);
+    let tri_segments = vec![seg(0, 0, 64, 0), seg(64, 0, 0, 64), seg(0, 64, 0, 0)];
+    let tri_items: Vec<BatchItem> = tri_segments
+        .iter()
+        .enumerate()
+        .flat_map(|(j, s)| segment_items(s, j as u32))
+        .collect();
+    assert_eq!(b1.segments, tri_segments);
+    assert_eq!(b1.fill_of, vec![0; 3]);
+    assert_eq!(b1.fills, vec![bf(3, 3, 0, 0)]);
+    assert_eq!(b1.key, BatchPieceKey::for_batch(1, 3, 3));
+    assert_eq!((b1.pieces_bound, b1.row_words), (18, 4));
+    assert_eq!(b1.items, tri_items);
+    for (c, b) in [b0, b1].iter().enumerate() {
+        let want = sort_batch(&emit_batch(b), b.key);
+        assert_eq!(flat_chain_keys(b, b.pieces_bound), want, "chain {c}'s keys");
+    }
+}
+
+/// `flat_batch` and `flat_chain_keys` unforced on the by-hand shapes
+/// (zero-segment fills between them) and seeded paths, in several cuts:
+/// each batch as the document describes it, each chain's keys equal to
+/// the batch model's on `transform_flat`'s segments, both by whole
+/// segments (`emit_batch`) and by items (`emit_batch_items`), sorted by
+/// `sort_batch`, and at most the chain's P.
+///
+/// Mutations caught: a `BatchFill` at the vertices' box (`walk_box`'s)
+/// rather than the corner box (a rotated or sheared placement); the key
+/// widths from the actual box; the keys left unsorted, or sorted on all
+/// 64 bits rather than from `key.lo()`; the reserve applied to items
+/// rather than positions.
+#[test]
+#[ignore = "g2"]
+fn flat_chain_keys_equal_the_batch_model() {
+    let zeros = zero_segment_cases();
+    let mut cases = Vec::new();
+    for (k, c) in by_hand_cases().into_iter().enumerate() {
+        if c.name.contains("2^20") {
+            continue;
+        }
+        cases.push(c);
+        cases.push(zeros[k % zeros.len()].clone());
+    }
+    cases.extend(seeded_cases(0x017_2006, 40));
+    let n = cases.len();
+    let fills = pairs(&cases);
+    for chains in [vec![n], chains_of(n, 3), chains_of(n, 17)] {
+        let out = flat_stage(flat_tables(&fills, &chains, NO_RESERVE));
+        let what = format!("{} chains", chains.len());
+        for (c, b) in check_batches(&what, &fills, &chains, &out)
+            .iter()
+            .enumerate()
+        {
+            let want = sort_batch(&emit_batch(b), b.key);
+            assert_eq!(
+                sort_batch(&emit_batch_items(b), b.key),
+                want,
+                "{what}: chain {c}: items and segments"
+            );
+            assert!(want.len() as u64 <= b.pieces_bound, "{what}: chain {c}: P");
+            assert_eq!(
+                flat_chain_keys(b, b.pieces_bound),
+                want,
+                "{what}: chain {c}"
+            );
+            assert_eq!(
+                flat_chain_keys(b, u64::MAX),
+                want,
+                "{what}: chain {c}, no cap"
+            );
+        }
+    }
+}
+
+/// `flat_chain_keys` under forced reserves, one chain of the by-hand
+/// shapes: pieces forced to 1, 5, half and all of the pieces, and past
+/// them, each with items unforced and forced to 3. The keys are the
+/// first min(emitted, reserve) pieces of the unforced chain's emission
+/// in item order (the items kept being a prefix of the items), sorted.
+///
+/// Mutations caught: the reserve ignored (every key); the last pieces
+/// kept rather than the first; the prefix taken after the sort rather
+/// than before it; the items past `RC_ITEMS` emitted; `flat_batch`'s
+/// `pieces_bound` not the forced reserve.
+#[test]
+#[ignore = "g2"]
+fn flat_chain_keys_under_forced_reserves() {
+    let cases: Vec<FlatCase> = by_hand_cases()
+        .into_iter()
+        .filter(|c| !c.name.contains("2^20"))
+        .collect();
+    let fills = pairs(&cases);
+    let chains = [cases.len()];
+    let free_out = flat_stage(flat_tables(&fills, &chains, NO_RESERVE));
+    let free = flat_batch(&fills, &chains, &free_out, 0);
+    let emission = emit_batch_items(&free);
+    let total = emission.len() as u32;
+    assert!(total > 10, "the shapes' pieces: {total}");
+    // The pieces of the first k items.
+    let first_items = |k: usize| -> usize {
+        free.items
+            .iter()
+            .take(k)
+            .map(|i| count_item_pieces(&free.segments[i.segment as usize], i.first, ITEM_CELLS))
+            .sum::<u32>() as usize
+    };
+    for items in [u32::MAX, 3] {
+        for pieces in [1, 5, total / 2, total, total + 3] {
+            let reserve = [pieces, items];
+            let out = flat_stage(flat_tables(&fills, &chains, reserve));
+            let b = flat_batch(&fills, &chains, &out, 0);
+            let what = format!("reserve {reserve:?}");
+            assert_eq!(
+                b.pieces_bound,
+                free.pieces_bound.min(u64::from(pieces)),
+                "{what}: pieces_bound"
+            );
+            let kept = free.items.len().min(items as usize);
+            assert_eq!(b.items, free.items[..kept], "{what}: items");
+            let len = first_items(kept).min(pieces as usize);
+            let want = sort_batch(&emission[..len], free.key);
+            assert_eq!(flat_chain_keys(&b, b.pieces_bound), want, "{what}");
+        }
+    }
 }

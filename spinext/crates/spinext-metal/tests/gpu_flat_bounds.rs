@@ -16,8 +16,8 @@
 //!   intact); then items forced below the total (clamped, bit 1), keys
 //!   forced below the pieces (clamped to the reserve, bit 0) and both
 //!   (bits 0 and 1), each with the stage equal to the model under the
-//!   same reserve, every guard word intact and the keys among the
-//!   unforced chain's; then the reserve restored.
+//!   same reserve, every guard word intact and the keys equal to the
+//!   model's `flat_chain_keys` word for word; then the reserve restored.
 //!
 //! Step g4, through the renderer, the report ("Reporting"), each by the
 //! panic's message under `catch_unwind` and `bound_overflows()`:
@@ -77,7 +77,10 @@ fn child() {
 /// thread 0 writing the total to `RC_ITEMS`; the hook's buffers sized
 /// from Σ P and Σ I while the caps take the reserve (the stage differs
 /// from the model's under the reserve: `items`' length); the reserve not
-/// restored by (u32::MAX, u32::MAX).
+/// restored by (u32::MAX, u32::MAX); the keys other than the emission
+/// prefix up to the reserve, sorted (`flat_chain_keys`): a key written
+/// at a position past the reserve kept in place of an earlier one, or a
+/// flat fill's `BatchFill` box other than its corner box.
 #[test]
 #[ignore = "g3"]
 fn forced_reserves_through_the_hooks() {
@@ -162,10 +165,13 @@ mod cases {
     use spinext_core::flat_renderer::FlatRenderer;
     use spinext_core::layout::ITEM_CELLS;
     use spinext_core::{
-        Color, Frame, Instance, Placed, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize,
+        Color, FlatPath, Frame, Instance, Placed, RasterId, Rect, Renderer, SurfaceSize, Target,
+        TileSize,
     };
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
-    use spinext_metal::model::flat::{FlatStageOutput, flat_stage, flat_tables};
+    use spinext_metal::model::flat::{
+        FlatStageOutput, flat_batch, flat_chain_keys, flat_stage, flat_tables,
+    };
     use spinext_metal::model::testing::count_item_pieces;
     use spinext_metal::msl::{RC_FLAT_LEN, RC_FLAT_TOTAL, RC_ITEMS, RC_KEYS, RC_OVERFLOW};
     use spinext_metal::renderer::MetalRenderer;
@@ -260,23 +266,11 @@ mod cases {
             .sum()
     }
 
-    /// Whether every key of `part` is in `whole`, counted with
-    /// multiplicity.
-    fn is_sub_multiset(part: &[u64], whole: &[u64]) -> bool {
-        let (mut a, mut b) = (part.to_vec(), whole.to_vec());
-        a.sort_unstable();
-        b.sort_unstable();
-        let mut j = 0;
-        for x in a {
-            while j < b.len() && b[j] < x {
-                j += 1;
-            }
-            if j == b.len() || b[j] != x {
-                return false;
-            }
-            j += 1;
-        }
-        true
+    /// The model's keys of the only chain of `out` (`n` fills):
+    /// `flat_chain_keys` of `flat_batch`, up to the chain's reserve.
+    fn chain_keys(fills: &[(&FlatPath, Placed)], n: usize, out: &FlatStageOutput) -> Vec<u64> {
+        let b = flat_batch(fills, &[n], out, 0);
+        flat_chain_keys(&b, out.tables.chains[0].piece_bound)
     }
 
     fn chains() {
@@ -294,7 +288,16 @@ mod cases {
         let pieces = pieces_of_items(&model, total);
         let rc = &free.rc[0][..];
         assert_eq!(word(rc, RC_KEYS), pieces, "unforced: RC_KEYS");
-        assert_eq!(free.keys[0].len(), pieces as usize, "unforced: keys");
+        let want_keys = chain_keys(&fills, n, &model);
+        assert!(
+            free.keys[0] == want_keys,
+            "unforced: keys differ from flat_chain_keys"
+        );
+        assert_eq!(
+            want_keys.len(),
+            pieces as usize,
+            "unforced: the model's keys"
+        );
         assert_eq!(word(rc, RC_OVERFLOW), 0, "unforced: RC_OVERFLOW");
         for w in [RC_FLAT_LEN, RC_FLAT_TOTAL, RC_ITEMS] {
             assert_eq!(word(rc, w), word(&model.rc[0][..], w), "unforced: word {w}");
@@ -317,11 +320,12 @@ mod cases {
             let emitted = pieces_of_items(&want, kept_items);
             let keys = emitted.min(reserve[0]);
             assert_eq!(word(rc, RC_KEYS), keys, "{what}: RC_KEYS");
-            assert_eq!(got.keys[0].len(), keys as usize, "{what}: keys");
             assert_eq!(word(rc, RC_OVERFLOW), bits, "{what}: RC_OVERFLOW");
+            let want_keys = chain_keys(&fills, n, &want);
+            assert_eq!(want_keys.len(), keys as usize, "{what}: the model's keys");
             assert!(
-                is_sub_multiset(&got.keys[0], &free.keys[0]),
-                "{what}: a key not among the unforced chain's"
+                got.keys[0] == want_keys,
+                "{what}: keys differ from flat_chain_keys"
             );
         }
         r.force_flat_reserve(u32::MAX, u32::MAX);
