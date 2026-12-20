@@ -173,6 +173,6 @@ kernel void flat_expand(device const uint* positions [[buffer(0)]],
     uint j = min(lo, max(p.segments, 1u) - 1u);
     BatchItem item;
     item.segment = j;
-    item.first = (gid - positions[j]) * ITEM_CELLS + 1u;
+    item.first = (gid - positions[j]) * ITEM_CELLS;
     items[gid] = item;
 }
