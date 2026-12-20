@@ -231,6 +231,12 @@ fn control_box_under(b: [f64; 4], l: [[f64; 2]; 2]) -> [f64; 4] {
     out
 }
 
+/// An instance's control box under L: [`control_box_under`] of its
+/// resolved control box `control` (F3's box); `None` without one.
+fn control_under(control: Option<[f64; 4]>, l: [[f64; 2]; 2]) -> Option<[f64; 4]> {
+    control.map(|b| control_box_under(b, l))
+}
+
 /// A multi-app instance's clip `clip` (its window's rectangle at the home
 /// view) under `view` on a surface of `size`: [`map_clip`], each edge
 /// then clamped to the surface (which leaves the pixels it covers there
@@ -285,13 +291,11 @@ struct Held {
 }
 
 /// Each fill's transformed control-point box (`None` for no points) under
-/// one L, bit for bit; under [`Preparation::Second`] also its control box
-/// under L (`None` for a fill without a control box).
+/// one L, bit for bit.
 #[derive(Debug, Default)]
 struct Boxes {
     l: [u64; 4],
     of: WordMap<FillId, Option<[f64; 4]>>,
-    control: WordMap<FillId, Option<[f64; 4]>>,
 }
 
 /// What identifies a scene to the fast path: its address, its instance
@@ -322,18 +326,22 @@ impl SceneMark {
     }
 }
 
-/// Each instance of a scene's frame with its anchor and fill, found in
-/// the scene's two maps (`None` where a map lacks the fill), and the
-/// maps' entries they were found in. The full pass checks it against the
-/// scene in one walk of each map and of the instances, and finds them
-/// again when anything differs: the fills are compared by address, and
-/// since it holds every fill's `Arc`, a fill changed in place has a new
-/// one.
+/// Each instance of a scene's frame with its anchor, fill and control box,
+/// found in the scene's three maps (`None` where a map lacks the fill),
+/// and the maps' entries they were found in. The full pass checks it
+/// against the scene in one walk of each map and of the instances, and
+/// finds them again when anything differs: the fills are compared by
+/// address, and since it holds every fill's `Arc`, a fill changed in place
+/// has a new one; the anchors and control boxes by their bits.
 #[derive(Debug, Default)]
 struct Resolved {
     fills: Vec<(FillId, Arc<Fill>)>,
     anchors: Vec<(FillId, [u64; 2])>,
+    control_boxes: Vec<(FillId, [u64; 4])>,
     instances: Vec<ResolvedInstance>,
+    /// Per instance, its fill's entry in `control_boxes` (F3's box, path
+    /// units); `None` for a fill without one.
+    controls: Vec<Option<[f64; 4]>>,
 }
 
 /// An instance's fill, with its anchor and fill where the scene has them.
@@ -342,6 +350,7 @@ type ResolvedInstance = (FillId, Option<[f64; 2]>, Option<Arc<Fill>>);
 impl Resolved {
     /// Each instance of `scene`'s frame resolved, by one search of each map.
     fn of(scene: &DemoScene) -> Resolved {
+        let instances = &scene.desc.frame.instances;
         Resolved {
             fills: scene
                 .desc
@@ -354,10 +363,12 @@ impl Resolved {
                 .iter()
                 .map(|(&id, a)| (id, a.map(f64::to_bits)))
                 .collect(),
-            instances: scene
-                .desc
-                .frame
-                .instances
+            control_boxes: scene
+                .control_boxes
+                .iter()
+                .map(|(&id, b)| (id, b.map(f64::to_bits)))
+                .collect(),
+            instances: instances
                 .iter()
                 .map(|i| {
                     (
@@ -366,6 +377,10 @@ impl Resolved {
                         scene.desc.fills.get(&i.fill).cloned(),
                     )
                 })
+                .collect(),
+            controls: instances
+                .iter()
+                .map(|i| scene.control_boxes.get(&i.fill).copied())
                 .collect(),
         }
     }
@@ -376,6 +391,7 @@ impl Resolved {
         let instances = &scene.desc.frame.instances;
         self.fills.len() == fills.len()
             && self.anchors.len() == scene.anchors.len()
+            && self.control_boxes.len() == scene.control_boxes.len()
             && self.instances.len() == instances.len()
             && self
                 .fills
@@ -386,6 +402,11 @@ impl Resolved {
                 .anchors
                 .iter()
                 .zip(&scene.anchors)
+                .all(|((a, x), (b, y))| a == b && *x == y.map(f64::to_bits))
+            && self
+                .control_boxes
+                .iter()
+                .zip(&scene.control_boxes)
                 .all(|((a, x), (b, y))| a == b && *x == y.map(f64::to_bits))
             && self
                 .instances
@@ -629,9 +650,9 @@ pub struct SecondBuilt {
 ///
 /// The full pass: G as [`build_frame_guarded`] makes it; the layer's
 /// frame begun at ‖L‖_F (every fill has M = L); each instance and group
-/// clip culled on its fill's control box under L (cached per L), and
-/// oversized when that box passes 2^14 px and its transformed
-/// control-point box does too; a clipped fill requested with the
+/// clip culled on its fill's control box under L, and oversized when
+/// that box passes 2^14 px and its transformed control-point box does
+/// too; a clipped fill requested with the
 /// clipper (R19); any other fill requested with its flattened path at the
 /// frame's level, placed at (L, its phase) when `place_figures` and
 /// `validate_placed` accept it, else prepared by R19 as
@@ -919,14 +940,15 @@ fn full(
         None => None,
     };
     // Boxes computed for this frame: those the cache lacks under this L
-    // (every fill's after a change of L).
+    // (every fill's after a change of L). The control boxes under L (the
+    // second preparation's) are computed per instance from its resolved
+    // control box: four points through L cost less than a map's search
+    // and insertion, so a fill named twice computes its box twice.
     let mut boxes: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
-    // Likewise the control boxes under L (the second preparation's).
-    let mut controls: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
     let same_l = cache.boxes.l == l;
     let mut culled = 0;
-    // Each instance's anchor and fill: the cache's when they still match
-    // the scene, else found again.
+    // Each instance's anchor, fill and control box: the cache's when they
+    // still match the scene, else found again.
     let mut resolved = std::mem::take(&mut cache.resolved);
     if !resolved.holds(scene) {
         resolved = Resolved::of(scene);
@@ -941,13 +963,14 @@ fn full(
     });
     let refuse = second.unwrap_or(&[]);
     let mut refused = 0usize;
-    // Places `fill`, whose anchor is `a` and whose fill is `f` (`None` where
-    // the scene lacks it), at its anchor plus (dx, dy): culled (guarded,
-    // `cull` set, its box missing G), clipped (guarded, oversized) or
-    // whole.
+    // Places `fill`, whose anchor is `a`, whose fill is `f` and whose
+    // control box is `control` (`None` where the scene lacks it), at its
+    // anchor plus (dx, dy): culled (guarded, `cull` set, its box missing
+    // G), clipped (guarded, oversized) or whole.
     let mut placed = |fill: FillId,
                       a: Option<&[f64; 2]>,
                       f: Option<&Fill>,
+                      control: Option<[f64; 4]>,
                       dx: i32,
                       dy: i32,
                       cull: bool,
@@ -962,10 +985,12 @@ fn full(
         }
         let p = place(view, [a[0] + f64::from(dx), a[1] + f64::from(dy)])
             .ok_or_else(|| format!("{what}: no placement for {fill}"))?;
-        // Guarded: the fill's box under L (cached per L), culling and the
-        // oversized test. Under the second preparation the box is the
-        // control box, and the transformed control-point box decides
-        // "oversized" only when the control box passes 2^14 px.
+        // Guarded: the fill's box under L, culling and the oversized test.
+        // Under the first preparation the box is the transformed
+        // control-point box (cached per L); under the second it is the
+        // control box (computed here), and the transformed control-point
+        // box decides "oversized" only when the control box passes 2^14
+        // px.
         let mut clip_at: Option<[i64; 4]> = None;
         let mut origin = [0i64; 2];
         if let Some((g, o)) = region {
@@ -976,12 +1001,7 @@ fn full(
             };
             let b = match level {
                 None => exact(&mut boxes),
-                Some(_) => cached(same_l, &cache.boxes.control, &mut controls, fill, || {
-                    scene
-                        .control_boxes
-                        .get(&fill)
-                        .map(|&b| control_box_under(b, m))
-                }),
+                Some(_) => control_under(control, m),
             };
             let Some(b) = b else {
                 // No points: nothing to draw.
@@ -1103,18 +1123,19 @@ fn full(
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     let mut sources = Vec::new();
-    for (n, (inst, (_, a, f))) in scene
+    for (n, (inst, ((_, a, f), &control))) in scene
         .desc
         .frame
         .instances
         .iter()
-        .zip(&resolved.instances)
+        .zip(resolved.instances.iter().zip(&resolved.controls))
         .enumerate()
     {
         let Some((k, (dx, dy))) = placed(
             inst.fill,
             a.as_ref(),
             f.as_deref(),
+            control,
             inst.dx,
             inst.dy,
             true,
@@ -1146,7 +1167,8 @@ fn full(
                 let what = Who::Group(n + 1);
                 let a = scene.anchors.get(&fill);
                 let f = scene.desc.fills.get(&fill).map(|f| &**f);
-                match placed(fill, a, f, c.dx, c.dy, false, what)? {
+                let control = scene.control_boxes.get(&fill).copied();
+                match placed(fill, a, f, control, c.dx, c.dy, false, what)? {
                     Some(p) => Some(p),
                     None => return Err(format!("{what}: its clip {fill} has no points")),
                 }
@@ -1169,13 +1191,8 @@ fn full(
         cache.guard = guard;
         if same_l {
             cache.boxes.of.extend(boxes);
-            cache.boxes.control.extend(controls);
         } else {
-            cache.boxes = Boxes {
-                l,
-                of: boxes,
-                control: controls,
-            };
+            cache.boxes = Boxes { l, of: boxes };
         }
     }
     let frame = Frame {
@@ -2461,6 +2478,15 @@ mod resolved_tests {
     //! `resolved_equals_the_searches` and
     //! `a_changed_scene_is_resolved_again`; `holds` not comparing the
     //! anchors: caught by the same two.
+    //!
+    //! The control boxes, resolved with them, against a search of
+    //! `control_boxes`. Mutations, each run and restored (D-19):
+    //! `Resolved::of` taking every control box as missing: caught by
+    //! `resolved_control_boxes_equal_the_map` and
+    //! `control_boxes_on_a_resolved_cache_are_the_scene_s`; `holds` not
+    //! comparing the control boxes: caught by the same two;
+    //! `control_under` taking L transposed: caught by
+    //! `resolved_control_boxes_equal_the_map` (its rotations).
 
     use super::tests::{SIZE, snippet};
     use super::*;
@@ -2637,6 +2663,148 @@ mod resolved_tests {
         assert_eq!(
             e,
             format!("instance {n}: {fill} has a transform; the demo's fills have none")
+        );
+    }
+
+    /// The snippet with its first fill's path emptied (no point, so no
+    /// control box, as `load_scene` computes them), named by an instance.
+    fn with_a_pointless_fill() -> (DemoScene, FillId) {
+        let mut scene = snippet();
+        let id = scene.desc.frame.instances[0].fill;
+        let f = (*scene.desc.fills[&id]).clone();
+        scene.desc.fills.insert(
+            id,
+            Arc::new(Fill {
+                path: Path { commands: vec![] },
+                ..f
+            }),
+        );
+        scene.control_boxes = control_boxes(&scene.desc);
+        assert!(!scene.control_boxes.contains_key(&id));
+        (scene, id)
+    }
+
+    /// Seeded changes to the snippet (control boxes removed, instances
+    /// naming a fill the scene lacks, a fill with no point): every
+    /// instance's resolved control box equals the map's, bit for bit, and
+    /// under seeded views with rotation, shear and zoom its box under L
+    /// equals `control_box_under` of the map's box; a resolved vector of
+    /// the scene before a change of a control box no longer holds after it.
+    #[test]
+    fn resolved_control_boxes_equal_the_map() {
+        let (base, pointless) = with_a_pointless_fill();
+        let home = View::home(base.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut rng = Rng(17);
+        let unit = |rng: &mut Rng| (rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+        let bits = |b: Option<[f64; 4]>| b.map(|b| b.map(f64::to_bits));
+        let (mut missing, mut rotated) = (0, 0);
+        for _ in 0..20 {
+            let mut scene = base.clone();
+            let ids: Vec<FillId> = scene.control_boxes.keys().copied().collect();
+            for id in &ids {
+                if rng.one_in(8) {
+                    scene.control_boxes.remove(id);
+                }
+            }
+            for inst in &mut scene.desc.frame.instances[1..] {
+                if rng.one_in(10) {
+                    inst.fill = FillId(u32::MAX);
+                }
+            }
+            let r = Resolved::of(&scene);
+            assert!(r.holds(&scene));
+            assert_eq!(r.controls.len(), scene.desc.frame.instances.len());
+            let mut views = vec![home];
+            for _ in 0..4 {
+                let mut v = home;
+                v.zoom_about(0.25 + 8.0 * unit(&mut rng), [160.0, 100.0]);
+                v.rotate_about(6.3 * unit(&mut rng), [unit(&mut rng) * 320.0, 90.0]);
+                views.push(v);
+            }
+            for (n, (inst, &got)) in scene
+                .desc
+                .frame
+                .instances
+                .iter()
+                .zip(&r.controls)
+                .enumerate()
+            {
+                let want = scene.control_boxes.get(&inst.fill).copied();
+                assert_eq!(bits(got), bits(want), "instance {n}");
+                missing += usize::from(want.is_none());
+                for v in &views {
+                    let m = v.matrix();
+                    rotated += usize::from(m[0][1] != 0.0);
+                    assert_eq!(
+                        bits(control_under(got, m)),
+                        bits(want.map(|b| control_box_under(b, m))),
+                        "instance {n} under {m:?}"
+                    );
+                }
+            }
+            assert_eq!(r.controls[0], None, "the fill {pointless} has no point");
+            // A control box changed, and one removed: no longer held.
+            let id = *scene.control_boxes.keys().next().unwrap();
+            let mut grown = scene.clone();
+            grown.control_boxes.get_mut(&id).unwrap()[2] += 1.0;
+            assert!(!r.holds(&grown));
+            let mut removed = scene.clone();
+            removed.control_boxes.remove(&id);
+            assert!(!r.holds(&removed));
+        }
+        assert!(missing > 20 && rotated > 0, "{missing} {rotated}");
+    }
+
+    /// Under the second preparation, on one cache whose last frame
+    /// resolved the scene, a rotated frame after a change of the scene's
+    /// control boxes is the fresh cache's: a box with a point that is not
+    /// finite is the same error; a fill whose box is removed is culled
+    /// (no points), as is the fill with no point from the start.
+    #[test]
+    fn control_boxes_on_a_resolved_cache_are_the_scene_s() {
+        let (scene, pointless) = with_a_pointless_fill();
+        let mut view = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        view.rotate_about(0.7, [160.0, 100.0]);
+        view.zoom_about(1.3, [100.0, 60.0]);
+        // A frame on `c`, whose renderer is `r`.
+        let frame = |s: &DemoScene, r: &mut CpuRenderer, c: &mut RasterCache| {
+            build_frame_second(s, &view, SIZE, Color::WHITE, r, c).map(|(b, _)| b)
+        };
+        let fresh = |s: &DemoScene| frame(s, &mut CpuRenderer::new(), &mut RasterCache::new());
+        let mut r = CpuRenderer::new();
+        let offsets = |b: &Built| -> Vec<(i32, i32)> {
+            b.frame.instances.iter().map(|i| (i.dx, i.dy)).collect()
+        };
+        let mut cache = RasterCache::new();
+        cache.full_only = true;
+        let base = frame(&scene, &mut r, &mut cache).unwrap();
+        // The pointless fill's instance, culled.
+        assert!(base.culled >= 1);
+        let fill = scene.desc.frame.instances.last().unwrap().fill;
+        assert_ne!(fill, pointless);
+        let n = first_of(&scene, fill);
+        let mut nan = scene.clone();
+        nan.control_boxes.get_mut(&fill).unwrap()[1] = f64::NAN;
+        let want = format!("instance {n}: {fill} has a point that is not finite");
+        assert_eq!(frame(&nan, &mut r, &mut cache).unwrap_err(), want);
+        assert_eq!(fresh(&nan).unwrap_err(), want);
+        let mut gone = scene.clone();
+        gone.control_boxes.remove(&fill);
+        let got = frame(&gone, &mut r, &mut cache).unwrap();
+        let want = fresh(&gone).unwrap();
+        let named = gone
+            .desc
+            .frame
+            .instances
+            .iter()
+            .filter(|i| i.fill == fill)
+            .count();
+        assert_eq!(got.culled, base.culled + named);
+        assert_eq!((got.culled, offsets(&got)), (want.culled, offsets(&want)));
+        let again = frame(&scene, &mut r, &mut cache).unwrap();
+        assert_eq!(
+            (again.culled, offsets(&again)),
+            (base.culled, offsets(&base))
         );
     }
 }
