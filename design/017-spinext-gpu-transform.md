@@ -231,8 +231,13 @@ Each fill's slots follow the previous fill's in its chain with no gap;
   fill's index in its chain, and the item count: 0 for a horizontal
   segment, else ⌈(M + 1)/8⌉ with M the major lines, as
   `queue_walk_segments` computes it (`renderer.rs` 2595-2606). Clamps,
-  each the identity on valid data: f to max(rows, 1) − 1; l to max(n,
-  1) − 1; every arena index to the arena's words less one; the
+  each the identity on valid data: f to max(rows, 1) − 1, kept in the
+  kernel and the model as a second guard because the kernels' rule
+  clamps every index against a CPU-written count before the read,
+  without relying on an argument about the search, at the cost of one
+  `min` (no test can distinguish it while the search is correct: its
+  removal in the model is caught by nothing, as expected, and g3's
+  loop audit lists it); l to max(n, 1) − 1; every arena index to the arena's words less one; the
   subpath index to max(count, 1) − 1; the output index to the
   buffer's length less one. No other loop.
 - **Per flat chain**, in its compute pass before `batch_init`: the
@@ -281,7 +286,21 @@ not write out of bounds. Changes to existing kernels, in g3:
   p.pieces_cap) (no thread of that dispatch reads it) and sets bit 0
   of a new counts word `RC_OVERFLOW` = 10 when it clamps.
   **`RC_WORDS` becomes 11** (`msl.rs` 72, today 8), with the three
-  constants, at g2. Every later count then stays within the reserve: the sort
+  constants, at g2. **The existing loops never name the new words**:
+  g2 also adds `pub const RC_LOOP_WORDS: usize = 8` to `msl.rs`, the
+  counts words the batch and raster kernels' loops may name, and
+  `check_loop_input` (`raster.rs`, the `run_loop_kernel` hook's check)
+  tests `len_word` and `total_word` against it instead of `RC_WORDS`,
+  with its messages unchanged, so its two unit tests that refuse word
+  8 (`raster.rs`, `loop_input_refuses_a_len_word_past_the_counts` and
+  its `total_word` twin) pass unedited and an existing
+  kernel's loop cannot be pointed at a flat word. The flat scan's
+  words come only from `fn flat_scan_params(cap: u32) -> ScanParams`
+  (`spinext-metal/src/flat.rs`, g3): `len_word` `RC_FLAT_LEN`,
+  `total_word` `RC_FLAT_TOTAL`, `cap` the chain's segment count; it
+  asserts both words lie in `RC_LOOP_WORDS..RC_WORDS` and differ, and
+  g3 adds its unit tests (a word below 8, a word at 11, the two
+  equal, each refused). Every later count then stays within the reserve: the sort
   reads `RC_KEYS` (its `max_count` is already the bound, `batch.rs`
   572-577), runs and entries are scanned from keys, and entries,
   written at the pool's end, number at most the Σ P the pool reserved
@@ -720,7 +739,11 @@ pub struct FlatStageOutput {
 /// The CPU's tables: each path appended to the arena in input order (a
 /// path given twice is copied twice), chains of `chains`' lengths (in
 /// fills) in order, each chain's bounds capped by `reserve` (pieces,
-/// items; [u32::MAX; 2] for none).
+/// items; [u32::MAX; 2] for none). Σ P and Σ I over a chain saturate,
+/// and the piece bound is capped at u32::MAX with no reserve: neither
+/// is reached, since `plan_flush` closes a chain at 2^21 of Σ P and
+/// sends a fill over 2^21 to the CPU (and P < 2^42 for any placement
+/// `validate_placed` accepts); the hooks assert a chain's Σ P ≤ 2^21.
 pub fn flat_tables(fills: &[(&FlatPath, Placed)], chains: &[usize], reserve: [u32; 2])
     -> FlatTables;
 /// `flat_transform`: (segments, fill indices, item counts) per slot.
@@ -989,7 +1012,7 @@ g7, the demo's switch, which is last.**
 | g1-t | test agent, against "The API": core's `spinext-core/tests/flat_validate.rs` (figures, P, I and `PlacedBounds` by hand, exact); testkit `flat_renderer.rs` (the shared cases); `spinext-cpu/tests/flat_renderer.rs` and `spinext-simd/tests/flat_renderer.rs` calling them; `spinext-retain/tests/flat_layer.rs` (g6); the skeleton of every type and function of "The API"; ignored with their steps | fail at `todo!` or `unimplemented!` only | |
 | g1 | core: `FlatFigures`, `PlacedBounds`, validators, `place_figures`, `piece_bound`, `item_bound`, errors, trait, `FlatStore`; `cpu`, `simd` | g1-t's tests; `place` and flatten tests unchanged; `no_std` clippy; protected files untouched | |
 | g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces", the three counts constants defined with `RC_WORDS` left at 8 (g2 makes it 11); ignored | fail at `todo!` or `unimplemented!` only | |
-| g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 in `msl.rs` (the three indices exist from g2-t) | `model_flat.rs`; every existing test unchanged | |
+| g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 and `RC_LOOP_WORDS` = 8 in `msl.rs` (the three indices exist from g2-t); `check_loop_input` against `RC_LOOP_WORDS` | `model_flat.rs`; every existing test unchanged | |
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (poll, `flush()`, drop), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
