@@ -29,6 +29,9 @@
 //!   reports nothing before its command buffer completes, and the first
 //!   render after it (a move frame) panics, leaving 1; the drop after
 //!   reports nothing more.
+//! - `flat_bounds/count_accumulates`: two forced overflows, each
+//!   reported by `flush()`, with clean flushes between: the count goes
+//!   1, 1, 2, 2.
 //! - `flat_bounds/report_drop`: a forced overflow flushed without a wait
 //!   is reported when the renderer is dropped.
 //! - `flat_bounds/drop_while_panicking`: the same, dropped while the
@@ -131,6 +134,19 @@ fn drop_while_panicking() {
     run_in_child("flat_bounds/drop_while_panicking", SMALL);
 }
 
+/// The count is since the renderer's creation: a forced overflow then
+/// `flush()` makes it 1, a flush without overflow leaves it 1, another
+/// forced overflow then `flush()` makes it 2, a last clean flush leaves
+/// it 2.
+///
+/// Mutations caught: `bound_overflows` reset by a flush (or by a read of
+/// the sets that finds nothing); the count set to the latest flush's
+/// overflows rather than added to.
+#[test]
+fn count_accumulates() {
+    run_in_child("flat_bounds/count_accumulates", SMALL);
+}
+
 /// No overflow on seeded and by-hand fills.
 ///
 /// Mutations caught: P without its 3n term, or I without ⌈9n/8⌉ (a
@@ -189,6 +205,7 @@ mod cases {
             "flat_bounds/report_flush" => report_flush(),
             "flat_bounds/report_render" => report_render(),
             "flat_bounds/report_drop" => report_drop(),
+            "flat_bounds/count_accumulates" => count_accumulates(),
             "flat_bounds/drop_while_panicking" => drop_while_panicking(),
             "flat_bounds/zero_seeded" => zero_seeded(),
             "flat_bounds/zero_corpus" => zero_corpus(),
@@ -404,6 +421,29 @@ mod cases {
         assert_report("the first move frame after completion", got);
         assert_eq!(r.bound_overflows(), 1, "after the move frame");
         assert_drop_quiet("after the move frame", r);
+    }
+
+    fn count_accumulates() {
+        let (mut r, _) = forced([16, u32::MAX]);
+        let got = catch_unwind(AssertUnwindSafe(|| r.flush()));
+        assert_report("the first overflow", got);
+        assert_eq!(r.bound_overflows(), 1, "after the first overflow");
+        let clean = |r: &mut MetalRenderer, what: &str, want: u64| {
+            r.force_flat_reserve(u32::MAX, u32::MAX);
+            let f = r.upload_flat(&many_pieces()).expect("valid");
+            r.rasterize_placed(f, &place_at(1000)).expect("valid");
+            r.flush();
+            assert_eq!(r.bound_overflows(), want, "{what}");
+        };
+        clean(&mut r, "a clean flush after one overflow", 1);
+        r.force_flat_reserve(u32::MAX, 1);
+        let f = r.upload_flat(&many_pieces()).expect("valid");
+        r.rasterize_placed(f, &place_at(1000)).expect("valid");
+        let got = catch_unwind(AssertUnwindSafe(|| r.flush()));
+        assert_report("the second overflow", got);
+        assert_eq!(r.bound_overflows(), 2, "after the second overflow");
+        clean(&mut r, "a clean flush after two overflows", 2);
+        assert_drop_quiet("after two overflows", r);
     }
 
     fn report_drop() {

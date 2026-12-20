@@ -141,10 +141,25 @@ fn ids_exhausted() {
 /// flat chain counted); the flat chains' `BatchFill`s written over the
 /// prepared chains' in the `fills` table (values differ); every flat
 /// fill taking the CPU's fallback (no flat fill counted); the flat queue
-/// cut at the piece capacity by actual pieces rather than Σ P.
+/// cut at the piece capacity by actual pieces rather than Σ P (fewer
+/// chains); a chain closed one fill early or late (`<` for `≤` in the
+/// cut); the prepared queue's chains not counted in `chains`.
 #[test]
 fn mixed_chains() {
     run_in_child("flat_renderer/mixed_chains", CHAINS);
+}
+
+/// The CPU fallback's threshold under `force_piece_capacity`: a flat
+/// fill whose P equals the capacity goes in a flat chain; one whose P is
+/// the capacity plus one falls back.
+///
+/// Mutations caught: the fallback taken at P ≥ capacity rather than P >
+/// capacity (the first fill counts in no flat chain); the fallback taken
+/// only past capacity + 1 (the second counts in `flat_fills`); a fallback
+/// fill missing from `fills`.
+#[test]
+fn fallback_threshold() {
+    run_in_child("flat_renderer/fallback_threshold", SMALL);
 }
 
 /// Flat fills' raster values equal `cpu`'s with only segment and
@@ -323,6 +338,7 @@ mod cases {
                 "flat_renderer/no_wait" => no_wait(),
                 "flat_renderer/arena" => arena(),
                 "flat_renderer/fallback" => fallback(),
+                "flat_renderer/fallback_threshold" => fallback_threshold(),
                 "flat_renderer/corpus" => corpus(),
                 _ => panic!("unknown GPU case {case}"),
             },
@@ -1125,6 +1141,62 @@ mod cases {
         assert_no_overflow("fallback", &mut r);
     }
 
+    /// One fill of `f` under [`UNIT`] on a renderer whose piece capacity
+    /// is forced to `capacity`; the flush's log, the value checked
+    /// against `cpu`'s.
+    fn one_fill_at_capacity(
+        f: &FlatPath,
+        capacity: u32,
+    ) -> spinext_metal::renderer::testing::FlushLog {
+        let mut r = renderer(Stages::All);
+        r.force_piece_capacity(capacity);
+        let id = r.upload_flat(f).expect("valid");
+        let raster = r.rasterize_placed(id, &UNIT).expect("valid");
+        r.flush();
+        let log = r.flush_log();
+        let got = r.raster_value(raster).expect("held");
+        assert!(
+            got == reference_value(f, &UNIT),
+            "capacity {capacity}: differs"
+        );
+        assert_no_overflow("threshold", &mut r);
+        log
+    }
+
+    fn fallback_threshold() {
+        // A by-hand shape whose P under UNIT is well above 1.
+        let f = circle(64, 100.0, [40, 40]);
+        let fig = spinext_core::flat::validate_flat(&f).expect("valid");
+        let p = spinext_core::flat::piece_bound(&fig, UNIT.a);
+        assert!(p > 16, "P {p}");
+        let p = u32::try_from(p).expect("small");
+        // P equal to the capacity: the flat queue, one flat chain.
+        let log = one_fill_at_capacity(&f, p);
+        assert_eq!(
+            (
+                log.fills,
+                log.flat_fills,
+                log.flat_chains,
+                log.chunked_fills
+            ),
+            (1, 1, 1, 0),
+            "P = capacity {p}: {log:?}"
+        );
+        // P one past the capacity: the CPU fallback, a prepared fill.
+        let log = one_fill_at_capacity(&f, p - 1);
+        assert_eq!(
+            (log.fills, log.flat_fills, log.flat_chains),
+            (1, 0, 0),
+            "P = capacity {} + 1: {log:?}",
+            p - 1
+        );
+        assert_eq!(
+            log.chunked_fills + (log.chains - log.flat_chains),
+            1,
+            "P = capacity + 1: chunked or in one prepared chain: {log:?}"
+        );
+    }
+
     /// The pieces' bound of a prepared fill: per segment not horizontal,
     /// the pixel lines it crosses plus one.
     fn prepared_bound(fill: &PreparedFill) -> u64 {
@@ -1137,6 +1209,21 @@ mod cases {
             .filter(|s| s.y0 != s.y1)
             .map(|s| crossed(s.y0, s.y1) + crossed(s.x0, s.x1) + 1)
             .sum()
+    }
+
+    /// The chains a queue of fills with these piece bounds is cut into,
+    /// in order, when a chain closes before the fill that would take its
+    /// Σ bound past `capacity` (every bound at most `capacity`).
+    fn greedy_chains(bounds: &[u64], capacity: u64) -> u32 {
+        let (mut chains, mut sum) = (0u32, 0u64);
+        for &p in bounds {
+            if chains == 0 || sum + p > capacity {
+                chains += 1;
+                sum = 0;
+            }
+            sum += p;
+        }
+        chains
     }
 
     fn mixed_chains() {
@@ -1156,7 +1243,32 @@ mod cases {
             .map(|(c, p)| p_of(c).max(prepared_bound(p)))
             .max()
             .expect("fills");
-        let flat_p: u64 = fills.iter().map(|(c, _)| p_of(c)).sum();
+        // The flat queue holds the even-indexed fills, the prepared queue
+        // the odd ones; each is cut by `plan_flush`'s rule (design/017
+        // "Count"): a chain closes when the next fill would take its Σ
+        // bound past the capacity, or its key widths past 45 bits.
+        let flat_bounds: Vec<u64> = fills.iter().step_by(2).map(|(c, _)| p_of(c)).collect();
+        let prepared_bounds: Vec<u64> = fills
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|(_, p)| prepared_bound(p))
+            .collect();
+        // The widths' cut cannot fire here: under 2^10 fills, rows and
+        // columns per chain take at most 30 bits.
+        let largest_box = fills
+            .iter()
+            .map(|(c, _)| {
+                let fig = spinext_core::flat::validate_flat(&c.flat).expect("valid");
+                let b = spinext_core::flat::validate_placed(&fig, &c.placed).expect("valid");
+                b.rows.max(b.columns)
+            })
+            .max()
+            .expect("fills");
+        assert!(
+            largest_box < 1 << 10 && fills.len() < 1 << 10,
+            "the widths' cut could fire"
+        );
         let mut r = renderer(Stages::All);
         r.force_piece_capacity(u32::try_from(capacity).expect("small fills"));
         let mut ours = Vec::new();
@@ -1175,11 +1287,18 @@ mod cases {
         assert_eq!(log.flat_fills, flat_fills, "{log:?}");
         assert_eq!(log.fills as usize, fills.len(), "{log:?}");
         assert_eq!(log.chunked_fills, 0, "{log:?}");
-        assert!(
-            u64::from(log.flat_chains) >= flat_p.div_ceil(capacity),
+        let flat_chains = greedy_chains(&flat_bounds, capacity);
+        let prepared_chains = greedy_chains(&prepared_bounds, capacity);
+        assert!(flat_chains >= 2, "the flat queue fits one chain");
+        assert_eq!(
+            log.flat_chains, flat_chains,
             "flat chains cut by Σ P at {capacity}: {log:?}"
         );
-        assert!(log.chains > log.flat_chains, "{log:?}");
+        assert_eq!(
+            log.chains,
+            flat_chains + prepared_chains,
+            "chains of both queues at {capacity}: {log:?}"
+        );
         for (k, ((c, p), id)) in fills.iter().zip(ours).enumerate() {
             let got = r.raster_value(id).expect("held");
             let want = if k % 2 == 0 {
