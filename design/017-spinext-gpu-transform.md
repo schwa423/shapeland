@@ -198,7 +198,12 @@ busy-until (`flush_queue`, 1618-1633; design/014 "The second staging
 set"): `Tables` gains one table, `flat_fills`, laid out by
 `plan_flush` at `TABLE_ALIGN`, of `model::flat::FlatRow`s ("Test
 surfaces"); the flat chains' `BatchFill`s use the existing `fills`
-table.
+table. **A flat fill's `BatchFill` carries its corner box**
+(`PlacedBounds`' `row0`, `column0`, `rows`, `columns`, in pixels),
+not clipped to the surface or any grid, as today's bound is not: it
+contains every piece, being looser than the walk's bound that
+`layout.rs` 963-973 describes for prepared fills, and the chain's key
+widths come from it. An n = 0 fill has all four 0.
 
 **GPU-private tables and alignment.** Segments, fill indices, item
 counts and items of all flat chains live in four GPU-private buffers
@@ -767,8 +772,33 @@ at least the actual pieces and items. `model_flat.rs` also checks
 `size_of::<FlatRow>()` = 80 and `a` at byte 32, the MSL twin's layout
 (compared in effect at g3).
 
+**A flat chain's keys exactly**, in `model/flat.rs` too:
+
+```rust
+/// Chain `c`'s `Batch` as its kernels read it: segments, `fill_of` and
+/// items from `out`'s region of the chain (items to its RC_ITEMS);
+/// one `BatchFill` per fill of the chain, n = 0 ones included: the
+/// corner box, `row_base` the prefix of rows + 1, `header` the fill's
+/// index in the chain, `rule` its path's; `key` = `for_batch` of the
+/// fill count and the largest corner-box rows and columns;
+/// `pieces_bound` the chain's `piece_bound`; `row_words` Σ (rows + 1).
+pub fn flat_batch(fills: &[(&FlatPath, Placed)], chains: &[usize],
+    out: &FlatStageOutput, c: usize) -> Batch;
+/// `emit_batch_items`' count, scan and emit over `batch.items` as
+/// given (without its check that they are the segments' whole table),
+/// the pieces at the first min(total, `reserve`) positions kept, then
+/// `sort_batch`.
+pub fn flat_chain_keys(batch: &Batch, reserve: u64) -> Vec<u64>;
+```
+
+Since `walk` skips exactly the key writes at positions at or past the
+reserve, a clamped chain's keys are this prefix, sorted: g3 compares
+`run_flat_chains`' keys with `flat_chain_keys` word for word, forced
+and unforced, in place of a multiset check.
+
 **The GPU stage** (g3), new methods of `testing::Hooks`
-(`renderer.rs` 3178):
+(`renderer.rs` 3178), with `FlatChainsOutput` and `ArenaLog` in the
+same `testing` module:
 
 ```rust
 /// Runs `validate_flat` and `validate_placed` on every pair and panics
@@ -802,9 +832,13 @@ pub struct ArenaLog {                    // u32 words; counts since creation
     pub live: u64,                       // words of paths not released
     pub holes: u64,                      // words of released paths
     pub growths: u32, pub compactions: u32 }
-// FlushLog (`batch_hooks.rs` 50) gains flat_fills and flat_chains: u32;
-// its chains, dispatches and sorts include the flat chains and the
-// transform dispatch.
+// FlushLog (`batch_hooks.rs` 50) gains flat_fills (fills the flush
+// rasterized from its flat queue) and flat_chains (chains cut from that
+// queue): u32. A flat fill over the piece capacity is transformed on the
+// CPU and queued as a prepared fill: it counts in `fills` and, as today,
+// in `chunked_fills` or a prepared chain, never in flat_fills, and its
+// pieces in no flat chain. `fills`, `chains`, `dispatches` and `sorts`
+// include the flat fills, the flat chains and the transform dispatch.
 ```
 
 `run_flat_stage` checks its own guard words and panics if one
@@ -820,8 +854,9 @@ existing test stay untouched: `spinext-metal/tests/model_flat.rs`
 (g2); `gpu_flat_stage.rs` (g3, stage = model on seeded and corpus
 paths); `gpu_flat_bounds.rs` (forced reserves: at g3 through
 `run_flat_chains`, one chain each: items clamped with bit 1, keys
-clamped to the reserve with bit 0, guards intact, and the stage equal
-to the model under the same reserve; at g4 through the renderer: the
+clamped to the reserve with bit 0 and equal to `flat_chain_keys`,
+guards intact, and the stage equal to the model under the same
+reserve; at g4 through the renderer: the
 report by `flush()`, at the first render after completion over move
 frames, and at drop, each by the panic's message under `catch_unwind`
 and `bound_overflows()` 1; and 0 after `flush()` on the corpus and
@@ -893,7 +928,8 @@ with `force_piece_capacity`.
 **Tiger and Paris**: their loader is private to
 `spinext-timing` (`bench_scene` is `pub(super)`, `bench_blocks.rs`
 60), so their tests live there: `workloads/flat_bounds.rs` (g0's,
-public) gains
+public) gains, under `#[cfg(target_os = "macos")]` since the timing
+crate depends on its core only on macOS,
 
 ```rust
 pub struct BenchFlatFills { pub paths: Vec<FlatPath>,
@@ -952,9 +988,9 @@ g7, the demo's switch, which is last.**
 | g0 | done: counts, `metal` frames with R19b fills, one more chain | bounds held; sweep = brute force | the measurements behind Q4's pick |
 | g1-t | test agent, against "The API": core's `spinext-core/tests/flat_validate.rs` (figures, P, I and `PlacedBounds` by hand, exact); testkit `flat_renderer.rs` (the shared cases); `spinext-cpu/tests/flat_renderer.rs` and `spinext-simd/tests/flat_renderer.rs` calling them; `spinext-retain/tests/flat_layer.rs` (g6); the skeleton of every type and function of "The API"; ignored with their steps | fail at `todo!` or `unimplemented!` only | |
 | g1 | core: `FlatFigures`, `PlacedBounds`, validators, `place_figures`, `piece_bound`, `item_bound`, errors, trait, `FlatStore`; `cpu`, `simd` | g1-t's tests; `place` and flatten tests unchanged; `no_std` clippy; protected files untouched | |
-| g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces"; ignored | fail at `todo!` or `unimplemented!` only | |
-| g2 | `model/flat.rs`; `pub mod flat` in `model.rs`; `RC_FLAT_LEN`, `RC_FLAT_TOTAL`, `RC_OVERFLOW` and `RC_WORDS` = 11 in `msl.rs` | `model_flat.rs`; every existing test unchanged | |
-| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
+| g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces", the three counts constants defined with `RC_WORDS` left at 8 (g2 makes it 11); ignored | fail at `todo!` or `unimplemented!` only | |
+| g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 in `msl.rs` (the three indices exist from g2-t) | `model_flat.rs`; every existing test unchanged | |
+| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (poll, `flush()`, drop), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
 | g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
