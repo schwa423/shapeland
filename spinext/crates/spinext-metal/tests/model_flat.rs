@@ -94,7 +94,6 @@ fn check(what: &str, cases: &[FlatCase], chains: &[usize], reserve: [u32; 2]) {
 /// flush rather than its chain's base (65, 66); `flat_expand`'s `first`
 /// off by one cell; ⌊ for ⌈ in the item count.
 #[test]
-#[ignore = "g2"]
 fn worked_example() {
     let (sq, mv, tri) = (square(), lone_move_to(), triangle());
     let fills = [(&sq, UNIT), (&mv, UNIT), (&tri, UNIT)];
@@ -240,7 +239,6 @@ fn worked_example() {
 /// Mutations caught: a chain made for no fill; the slot vectors given
 /// one alignment's padding with no chain.
 #[test]
-#[ignore = "g2"]
 fn no_fill_no_chain() {
     let out = flat_stage(flat_tables(&[], &[], NO_RESERVE));
     assert_eq!(out.tables, FlatTables::default(), "tables");
@@ -261,7 +259,6 @@ fn no_fill_no_chain() {
 /// positions run to 4 and its total is 2); the scan ignoring its length
 /// (the second case's); an inclusive scan.
 #[test]
-#[ignore = "g2"]
 fn flat_scan_by_hand() {
     assert_eq!(flat_scan(&[0, 1, 0, 1], 4, 4), (vec![0, 0, 1, 1], 2));
     assert_eq!(flat_scan(&[0, 1, 0, 1, 7, 7], 4, 9), (vec![0, 0, 1, 1], 2));
@@ -280,7 +277,6 @@ fn flat_scan_by_hand() {
 /// `first` in items rather than cells; the overflow flag set at total =
 /// bound.
 #[test]
-#[ignore = "g2"]
 fn flat_expand_by_hand() {
     let item = |segment, first| BatchItem { segment, first };
     assert_eq!(
@@ -316,7 +312,6 @@ fn flat_expand_by_hand() {
 /// where rows share a base: see [`empty_fills_and_chains`]); the padding
 /// dropped.
 #[test]
-#[ignore = "g2"]
 fn by_hand_shapes() {
     let mut cases = by_hand_cases();
     let zeros = zero_segment_cases();
@@ -348,7 +343,6 @@ fn by_hand_shapes() {
 /// successor at 128, not 64; item base 160 becomes 192); the item base
 /// aligned from the chain's actual items rather than its bound.
 #[test]
-#[ignore = "g2"]
 fn chains_that_fill_exactly() {
     let mut cases: Vec<FlatCase> = (0..18)
         .map(|k| flat_common::case(&format!("square {k}"), square(), UNIT))
@@ -386,7 +380,6 @@ fn chains_that_fill_exactly() {
 /// fill search taking the first row whose dense base is at most g (the
 /// empty chain's successor shares no row base, but a row of n = 0 would).
 #[test]
-#[ignore = "g2"]
 fn empty_fills_and_chains() {
     let zeros = zero_segment_cases();
     let cases = vec![
@@ -421,7 +414,6 @@ fn empty_fills_and_chains() {
 /// placements of every kind; a path given twice copied once (the second
 /// row's arena base); `dense_base` restarted per chain.
 #[test]
-#[ignore = "g2"]
 fn seeded_paths() {
     for seed in [0x017_2001u64, 0x017_2002] {
         let mut cases = seeded_cases(seed, 60);
@@ -457,7 +449,6 @@ fn seeded_paths() {
 ///
 /// Mutations caught: as [`seeded_paths`], on the corpus's paths.
 #[test]
-#[ignore = "g2"]
 fn corpus_paths() {
     let Some(cases) = corpus_cases() else {
         return;
@@ -476,7 +467,6 @@ fn corpus_paths() {
 /// corners only (a rotated placement); a chain's bound the largest of its
 /// fills' rather than their sum.
 #[test]
-#[ignore = "g2"]
 fn bounds_at_least_actual() {
     let mut cases = by_hand_cases();
     for seed in [0x017_2003u64, 0x017_2004, 0x017_2005] {
@@ -523,7 +513,6 @@ fn bounds_at_least_actual() {
 /// (the chain's bounds Σ P and Σ I); the overflow bit set at total =
 /// bound, or as bit 0; `RC_FLAT_TOTAL` clamped.
 #[test]
-#[ignore = "g2"]
 fn forced_reserve_in_the_model() {
     let cases: Vec<FlatCase> = by_hand_cases()
         .into_iter()
@@ -600,7 +589,6 @@ fn forced_reserve_in_the_model() {
 /// Mutations caught: a field reordered or widened; `RC_WORDS` left at 8
 /// (the new words outside the counts buffer).
 #[test]
-#[ignore = "g2"]
 fn flat_row_layout_and_counts_words() {
     assert_eq!(RC_WORDS, 11, "RC_WORDS");
     assert_eq!((RC_FLAT_LEN, RC_FLAT_TOTAL, RC_OVERFLOW), (8, 9, 10));
@@ -688,7 +676,6 @@ fn check_batches(
 /// the flush's slot 0 rather than the chain's base; `pieces_bound` the
 /// actual pieces.
 #[test]
-#[ignore = "g2"]
 fn flat_batch_on_the_worked_example() {
     let (sq, mv, tri) = (square(), lone_move_to(), triangle());
     let fills = [(&sq, UNIT), (&mv, UNIT), (&tri, UNIT)];
@@ -753,7 +740,6 @@ fn flat_batch_on_the_worked_example() {
 /// 64 bits rather than from `key.lo()`; the reserve applied to items
 /// rather than positions.
 #[test]
-#[ignore = "g2"]
 fn flat_chain_keys_equal_the_batch_model() {
     let zeros = zero_segment_cases();
     let mut cases = Vec::new();
@@ -806,7 +792,6 @@ fn flat_chain_keys_equal_the_batch_model() {
 /// than before it; the items past `RC_ITEMS` emitted; `flat_batch`'s
 /// `pieces_bound` not the forced reserve.
 #[test]
-#[ignore = "g2"]
 fn flat_chain_keys_under_forced_reserves() {
     let cases: Vec<FlatCase> = by_hand_cases()
         .into_iter()
