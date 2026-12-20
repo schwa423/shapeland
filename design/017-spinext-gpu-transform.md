@@ -1401,12 +1401,12 @@ Paris [I, pf1 scaled], and gains the flat map's probe, 0 to 3.3 ms
 second preparation, and the median of the 16 per-run ratios with its
 95% interval; `gpu-transform-g7.md`]:
 
-| Unit | zoom, µs | ratio | rotate | fracpan | deep-zoom | move | crossing, µs |
+| Unit | zoom, µs | ratio | rotate | fracpan | deep-zoom | move | crossing, µs: cheaper, dearer frame |
 |---|---|---|---|---|---|---|---|
-| Tiger 1280 × 800 | 2,689 to 1,865 | 0.693 [0.690, 0.696] | 0.693 | 0.704 | | 1.000 | 4,553 |
-| Tiger 2048² | 5,118 to 3,884 | 0.758 [0.753, 0.764] | 0.755 | 0.762 | | 1.046 | 5,855 |
-| Paris 1280 × 800 | 66,742 to 48,320 | 0.724 [0.721, 0.728] | 0.733 | 0.714 | 0.895 | 1.000 | 76,961 |
-| Paris 2048² | 82,235 to 60,749 | 0.741 [0.736, 0.748] | 0.743 | 0.738 | 0.924 | 0.996 | 71,529 |
+| Tiger 1280 × 800 | 2,689 to 1,865 | 0.693 [0.690, 0.696] | 0.693 | 0.704 | | 1.000 | 3,388, 5,999 |
+| Tiger 2048² | 5,118 to 3,884 | 0.758 [0.753, 0.764] | 0.755 | 0.762 | | 1.046 | 5,769, 11,693 |
+| Paris 1280 × 800 | 66,742 to 48,320 | 0.724 [0.721, 0.728] | 0.733 | 0.714 | 0.895 | 1.000 | 74,399, 97,907 |
+| Paris 2048² | 82,235 to 60,749 | 0.741 [0.736, 0.748] | 0.743 | 0.738 | 0.924 | 0.996 | 70,384, 113,018 |
 
 Each zoom figure lies inside its expectation above. Deep zoom gains
 1.2 ms on Paris 1280 × 800 (11,634 to 10,420 µs), under half the 2.7
@@ -1414,8 +1414,14 @@ expected. A move is unchanged but on Tiger 2048², 4.6% slower (1,998
 to 2,086 µs, all of it in `gpu_cb_plain`, 1,646 to 1,742 µs), with no
 cause known. A crossing frame re-flattens every path in view (view A
 all 50,620 of Paris's, view B the 20,592 or 13,402 not culled at 4×
-home): on Paris 1280 × 800 it costs 15% more than the first
-preparation's zoom frame, on Tiger 1280 × 800 69% more. The block
+home), and the block's two frames cost differently, so each is given
+apart (each run's samples by parity): the dearer costs 1.47 times the
+first preparation's zoom frame on Paris 1280 × 800, 1.37 on Paris
+2048², 2.23 and 2.28 on Tiger; the cheaper 1.12, 0.86, 1.26, 1.13.
+Paris 1280 × 800's dearer frame is 49.6 ms over its steady frame,
+where `flatten` and the upload were expected to add 24 to 26: the
+rest is the layer's and the arena's work on 50,620 new and 20,592
+released flats (`second-loop-profile.md`). The block
 crosses on every frame; a view zooming in crosses once each time the
 norm doubles, and one zooming out once each time it falls by four
 ("Levels in the layer"). `bound_overflows` 0
