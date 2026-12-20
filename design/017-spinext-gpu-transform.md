@@ -819,7 +819,13 @@ pub struct DemoArgs { /* scene, size, unchanged */ pub preparation: Preparation 
   order of `take_all` and of the retired list follows the hash. Under
   `Second` two keys are equal when fill, L,
   phase, clip offset and level are; the refusal is a function of
-  them, so one key is always placed or always refused.
+  them, so one key is always placed or always refused. The cache
+  keeps the rasters of one frame, and one L in two frames running has
+  one level, so no frame can show the level's part in the key; it is
+  there so that the key alone says what a raster is, should the cache
+  ever keep more than a frame. What a level change must do, and tests
+  can see, is release: `second_releases_the_rasters_it_no_longer_draws`
+  reads the renderer's held set after every frame.
 - **The frame's flow under `Second`** (`build_frame_second`, the full
   pass; a move's shift is today's, with no layer call: its
   `SecondBuilt` carries the current level and the held counts, every
@@ -1291,8 +1297,10 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
   unchanged.
 
 **Files g7 edits**: `demo/frame.rs`, `demo/mod.rs`, `demo/window.rs`,
-`workloads/bench.rs`, `workloads/bench_blocks.rs` (visibility only),
-`workloads/mod.rs`, `run.rs`; new `workloads/bench_second.rs`. Checked
+`demo/clip.rs` (`transform`'s visibility only, the control box using
+R18's expression), `workloads/bench.rs`, `workloads/bench_blocks.rs`
+(visibility only), `workloads/mod.rs`, `workloads/host.rs`, `run.rs`;
+new `workloads/bench_second.rs`. Checked
 for struct literals and exhaustive matches in existing tests: `Built`
 (built by `frame_oracle.rs` 330 and 588, so unchanged; the counts go
 to `SecondBuilt`), `DemoScene` (built only in `frame.rs` 99 and 137),
@@ -1387,6 +1395,31 @@ Paris [I, pf1 scaled], and gains the flat map's probe, 0 to 3.3 ms
   make apart from the 29 prepared ones (Q7)]. **Move**: none [I]. **A
   level crossing** on Paris: the steady frame plus 23.3 ms of
   `flatten` [M, p3-6] and 1 to 3 ms of upload [I].
+
+**Measured at g7** [M, run `g7-bench-second`: one binary, 16 runs,
+`bench` and `bench-second` in each; `frame_wall` medians, first then
+second preparation, and the median of the 16 per-run ratios with its
+95% interval; `gpu-transform-g7.md`]:
+
+| Unit | zoom, µs | ratio | rotate | fracpan | deep-zoom | move | crossing, µs |
+|---|---|---|---|---|---|---|---|
+| Tiger 1280 × 800 | 2,689 to 1,865 | 0.693 [0.690, 0.696] | 0.693 | 0.704 | | 1.000 | 4,553 |
+| Tiger 2048² | 5,118 to 3,884 | 0.758 [0.753, 0.764] | 0.755 | 0.762 | | 1.046 | 5,855 |
+| Paris 1280 × 800 | 66,742 to 48,320 | 0.724 [0.721, 0.728] | 0.733 | 0.714 | 0.895 | 1.000 | 76,961 |
+| Paris 2048² | 82,235 to 60,749 | 0.741 [0.736, 0.748] | 0.743 | 0.738 | 0.924 | 0.996 | 71,529 |
+
+Each zoom figure lies inside its expectation above. Deep zoom gains
+1.2 ms on Paris 1280 × 800 (11,634 to 10,420 µs), under half the 2.7
+expected. A move is unchanged but on Tiger 2048², 4.6% slower (1,998
+to 2,086 µs, all of it in `gpu_cb_plain`, 1,646 to 1,742 µs), with no
+cause known. A crossing frame re-flattens every path in view (view A
+all 50,620 of Paris's, view B the 20,592 or 13,402 not culled at 4×
+home): on Paris 1280 × 800 it costs 15% more than the first
+preparation's zoom frame, on Tiger 1280 × 800 69% more. The block
+crosses on every frame; a view zooming in crosses once each time the
+norm doubles, and one zooming out once each time it falls by four
+("Levels in the layer"). `bound_overflows` 0
+and `fills_refused` 0 in every block of every run.
 
 ### Testing plan
 
