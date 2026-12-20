@@ -185,6 +185,42 @@ pub fn bench_block(scene: &str, size: (u32, u32), kind: BenchKind, sampled: bool
     )
 }
 
+/// The crossing's zoom (design/017, "The `bench-second` blocks"): its
+/// second view is home times this about the surface's centre, so that
+/// each frame of the alternation changes the retention layer's level.
+pub const CROSS_ZOOM: f64 = 4.0;
+
+/// A `bench-second` block's kind: a `bench` kind, or the level crossing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecondKind {
+    /// The `bench` kind's views ([`scripted_views`]).
+    Bench(BenchKind),
+    /// Home and home times [`CROSS_ZOOM`] ([`crossing_views`]).
+    Crossing,
+}
+
+impl SecondKind {
+    /// The kind's name: the `bench` kind's, or `crossing`.
+    pub fn name(self) -> &'static str {
+        todo!("g7: SecondKind::name")
+    }
+}
+
+/// The crossing's two views: home, and home times [`CROSS_ZOOM`] about
+/// the surface's centre; `None` when the zoom leaves the view unchanged
+/// (past a clamp).
+pub fn crossing_views(home: View, size: (u32, u32)) -> Option<[View; 2]> {
+    let _ = (home, size);
+    todo!("g7: crossing_views")
+}
+
+/// A `bench-second` block's name: `bench-second/{scene}-{W}x{H}/{kind};
+/// metal in place; b2b warm; no markers`.
+pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> String {
+    let _ = (scene, size, kind);
+    todo!("g7: bench_second_block")
+}
+
 /// The `bench-tiles` units (OQ-41, D-83 item 2): the `bench` units'
 /// scenes and sizes, each of [`tile_kinds_of`]'s kinds at every tile
 /// size of [`TILE_SIZES`]. The block group `bench-tiles`; not in the

@@ -766,6 +766,10 @@ pub(crate) fn run_units_in(
             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
+            Unit::BenchSecond(u) => {
+                let _ = u;
+                todo!("g7: the bench-second blocks")
+            }
             Unit::FrameFlatMetal(scene) => flat_metal::frame_metal_part(&mut host, scene, true)?,
             Unit::FramePrepareMetal(scene) => {
                 flat_metal::frame_metal_part(&mut host, scene, false)?

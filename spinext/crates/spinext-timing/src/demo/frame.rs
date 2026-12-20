@@ -29,11 +29,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
-    Color, Fill, Frame, Group, GroupClip, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
-    TileSize, Transform,
+    Color, Fill, Frame, Group, GroupClip, Instance, Intermediates, RasterId, Rect, Renderer,
+    SurfaceSize, Target, TileSize, Transform,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
@@ -47,6 +49,8 @@ use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_p
 use super::clip::{self, OVERSIZED_PX, Region};
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
 use super::view::{FrameKind, Guard, RendererKind, View, frame_kind, map_clip, place};
+
+pub use super::Preparation;
 
 /// What a scene's instances clip to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +82,11 @@ pub struct DemoScene {
     pub clips: Clips,
     /// The background the window draws it on.
     pub background: Color,
+    /// F3's box (x0, y0, x1, y1) of each fill's anchored path, path
+    /// units, over every point of every command; absent for a fill with
+    /// no point. Computed by [`load_scene`] and [`multiapp_scene`] for
+    /// every fill of `desc.fills`, culled or not.
+    pub control_boxes: BTreeMap<FillId, [f64; 4]>,
 }
 
 /// Loads the SVG document `text` as the scene `name`: the corpus loader
@@ -104,6 +113,7 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         level,
         clips: Clips::Surface,
         background: Color::WHITE,
+        control_boxes: BTreeMap::new(),
     })
 }
 
@@ -142,6 +152,7 @@ pub fn multiapp_scene(
         level: 0,
         clips: Clips::Windows,
         background,
+        control_boxes: BTreeMap::new(),
     })
 }
 
@@ -159,13 +170,32 @@ pub fn window_clip(view: &View, clip: Rect, size: SurfaceSize) -> Option<Rect> {
 
 /// A raster's key: its fill, L and phase, bit for bit, and for a clipped
 /// fill its offset from G's origin, d − O (which with L and the phase
-/// fixes the clipped polygon, G being the same shape around O always).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// fixes the clipped polygon, G being the same shape around O always);
+/// under [`Preparation::Second`] for a fill not clipped, the frame's
+/// level's bits, else 0. Its hash is the four other fields' in that
+/// order, then the level's only when it is not 0 (a level's bits never
+/// are): a level-0 key hashes as the four-field key does, so the maps'
+/// iteration order, and with it the stale list's, is unchanged under
+/// [`Preparation::First`]. Equality compares all five fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
     fill: FillId,
     l: [u64; 4],
     phase: [u64; 2],
     clip: Option<[i64; 2]>,
+    level: u64,
+}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.fill.hash(state);
+        self.l.hash(state);
+        self.phase.hash(state);
+        self.clip.hash(state);
+        if self.level != 0 {
+            self.level.hash(state);
+        }
+    }
 }
 
 /// A map hashed by the retention layer's word hasher.
@@ -487,6 +517,46 @@ pub fn build_frame_guarded<R: Renderer + ?Sized>(
     build(scene, view, size, background, renderer, cache, true)
 }
 
+/// A [`Preparation::Second`] frame's counts, beside its [`Built`] (whose
+/// fields stay as they are); [`Built::prepared`] and [`Built::segments`]
+/// count the fills prepared by R19 (clipped or refused) and their
+/// segments.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SecondBuilt {
+    /// The frame's level (the layer's after the commit).
+    pub level: f64,
+    /// Placed misses rasterized (`CommittedFlats::placed`).
+    pub placed: usize,
+    /// Their segments (`CommittedFlats::placed_segments`).
+    pub placed_segments: usize,
+    /// Misses not clipped that fell back to R19.
+    pub refused: usize,
+    /// Paths flattened and uploaded (`CommittedFlats::uploaded`).
+    pub uploaded: usize,
+    /// Retired flats released by this frame.
+    pub flats_released: usize,
+    /// `Layer::flats_held` after the frame.
+    pub flats_held: usize,
+    /// `Layer::flat_bytes_held` after the frame.
+    pub flat_bytes_held: u64,
+}
+
+/// [`build_frame_guarded`] under [`Preparation::Second`] (design/017,
+/// "The demo under the second preparation"): culling on the control box,
+/// the layer's level, and a placed fill wherever the fill is not clipped
+/// and not refused.
+pub fn build_frame_second<R: Intermediates + FlatRenderer>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+) -> Result<(Built, SecondBuilt), String> {
+    let _ = (scene, view, size, background, renderer, cache);
+    todo!("g7: build_frame_second")
+}
+
 /// A fill placed for the frame: its key's want in the layer and its
 /// offset; `None` when culled.
 type Placed = Option<(Want, (i32, i32))>;
@@ -706,6 +776,7 @@ fn full<R: Renderer + ?Sized>(
             l,
             phase: p.phase.map(f64::to_bits),
             clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
+            level: 0,
         };
         // A miss prepares through the layer's `Preparer`; a clipped
         // fill by the clipper, which prepares on its own.
@@ -927,15 +998,56 @@ impl DemoRenderer {
 pub struct Stage {
     renderer: DemoRenderer,
     cache: RasterCache,
+    preparation: Preparation,
+    second: Option<SecondBuilt>,
+    refused: Vec<FillId>,
 }
 
 impl Stage {
-    /// A stage on a new renderer of `kind`.
+    /// A stage on a new renderer of `kind`, under [`Preparation::First`].
     pub fn new(kind: RendererKind) -> Result<Stage, String> {
+        Stage::with_preparation(kind, Preparation::First)
+    }
+
+    /// A stage on a new renderer of `kind` under the preparation `p`.
+    pub fn with_preparation(kind: RendererKind, p: Preparation) -> Result<Stage, String> {
         Ok(Stage {
             renderer: DemoRenderer::new(kind)?,
             cache: RasterCache::new(),
+            preparation: p,
+            second: None,
+            refused: Vec::new(),
         })
+    }
+
+    /// Its preparation.
+    pub fn preparation(&self) -> Preparation {
+        self.preparation
+    }
+
+    /// Releases every raster and flat held (as [`Stage::clear`]), then
+    /// sets `p`.
+    pub fn set_preparation(&mut self, p: Preparation) -> Result<(), String> {
+        let _ = p;
+        todo!("g7: Stage::set_preparation")
+    }
+
+    /// The last frame's [`SecondBuilt`]; `None` under
+    /// [`Preparation::First`].
+    pub fn second(&self) -> Option<SecondBuilt> {
+        self.second
+    }
+
+    /// The retention layer's current level.
+    pub fn level(&self) -> Option<f64> {
+        self.cache.rasters.level()
+    }
+
+    /// Tests: the fills `fills` are treated as refused by the second
+    /// preparation, and prepared by R19.
+    #[doc(hidden)]
+    pub fn refuse_fills(&mut self, fills: Vec<FillId>) {
+        self.refused = fills;
     }
 
     /// The renderer's kind.
@@ -1002,6 +1114,9 @@ impl Stage {
         size: SurfaceSize,
         background: Color,
     ) -> Result<Built, String> {
+        if self.preparation == Preparation::Second {
+            todo!("g7: Stage::build under the second preparation")
+        }
         build_frame_guarded(
             scene,
             view,
@@ -1154,6 +1269,74 @@ mod tests {
         r.render(&plain.to_frame(&map).unwrap(), TileSize::T16, &mut want)
             .unwrap();
         assert!(got.as_bytes() == want.as_bytes());
+    }
+
+    /// design/017's `Key` rule: a level-0 key hashes, with the layer's
+    /// hasher, exactly as today's four-field key (fill, L, phase, clip,
+    /// derived `Hash`) and as those four fields hashed in that order; two
+    /// keys differing only in level are unequal, and a nonzero level
+    /// changes the hash.
+    #[test]
+    fn a_level_zero_key_hashes_as_the_four_field_key() {
+        use std::hash::BuildHasher;
+        #[derive(Hash)]
+        struct Four {
+            fill: FillId,
+            l: [u64; 4],
+            phase: [u64; 2],
+            clip: Option<[i64; 2]>,
+        }
+        let b = WordBuild;
+        let keys = [
+            Key {
+                fill: FillId(7),
+                l: [1.5f64, 0.0, 0.0, 1.5].map(f64::to_bits),
+                phase: [0.25f64, -0.125].map(f64::to_bits),
+                clip: None,
+                level: 0,
+            },
+            Key {
+                fill: FillId(123_456),
+                l: [3.0f64, -0.5, 0.5, 3.0].map(f64::to_bits),
+                phase: [-0.5f64, 0.5].map(f64::to_bits),
+                clip: Some([-40, 1 << 33]),
+                level: 0,
+            },
+        ];
+        for k in keys {
+            let four = Four {
+                fill: k.fill,
+                l: k.l,
+                phase: k.phase,
+                clip: k.clip,
+            };
+            assert_eq!(b.hash_one(k), b.hash_one(&four), "{k:?}");
+            let mut h = b.build_hasher();
+            k.fill.hash(&mut h);
+            k.l.hash(&mut h);
+            k.phase.hash(&mut h);
+            k.clip.hash(&mut h);
+            assert_eq!(b.hash_one(k), h.finish(), "{k:?}: in order");
+            for level in [1.0f64, 2.0, 16.0, 0.5] {
+                let leveled = Key {
+                    level: level.to_bits(),
+                    ..k
+                };
+                assert_ne!(leveled, k, "{k:?} at level {level}");
+                assert_ne!(b.hash_one(leveled), b.hash_one(k), "{k:?} at {level}");
+            }
+            let (a, c) = (
+                Key {
+                    level: 2f64.to_bits(),
+                    ..k
+                },
+                Key {
+                    level: 4f64.to_bits(),
+                    ..k
+                },
+            );
+            assert_ne!(a, c);
+        }
     }
 
     /// A whole-pixel pan prepares nothing, keeps every raster, and moves

@@ -242,6 +242,10 @@ pub enum Unit {
     /// waited for, and the rasters released, back to back. One block
     /// ([`frame_gpuflat_block`]).
     FrameGpuFlatMetal(&'static str),
+    /// [`Unit::Bench`]'s views without markers drawn under the second
+    /// preparation (design/017, "The `bench-second` blocks"): every kind
+    /// of [`bench::kinds_of`] and the level crossing. One block each.
+    BenchSecond(&'static str),
 }
 
 impl Unit {
@@ -278,9 +282,17 @@ impl Unit {
             Unit::FrameChainsBase(s) => format!("frame-chains-base:{s}"),
             Unit::FrameChainsPlus(s) => format!("frame-chains-plus1:{s}"),
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
+            Unit::BenchSecond(s) => {
+                let _ = s;
+                todo!("g7: the bench-second unit's name")
+            }
         }
     }
 }
+
+/// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
+/// (`bench-second:tiger-1280x800`, ...). Not in the default set.
+pub const BENCH_SECOND_UNITS: [Unit; 4] = [Unit::BenchSecond(""); 4];
 
 /// The stage set's units, in `stage_timing.rs`'s order.
 pub const STAGE_UNITS: [Unit; 4] = [
