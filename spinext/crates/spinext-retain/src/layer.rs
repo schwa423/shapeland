@@ -68,6 +68,18 @@ impl Flats<'_> {
     }
 }
 
+/// design/017: what [`Layer::commit_flat`] returns beside [`Committed`],
+/// which counts prepared misses only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommittedFlats {
+    /// Placed misses rasterized.
+    pub placed: usize,
+    /// Their Σ n.
+    pub placed_segments: usize,
+    /// Paths uploaded by this commit.
+    pub uploaded: usize,
+}
+
 /// What [`Layer::commit`] returns for the frame it ends.
 pub struct Committed<V> {
     /// Each want's raster and the caller's value, in want order.
@@ -263,7 +275,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     pub fn commit_flat<R: FlatRenderer + ?Sized>(
         &mut self,
         r: &mut R,
-    ) -> Result<Committed<V>, Error> {
+    ) -> Result<(Committed<V>, CommittedFlats), Error> {
         let _ = r;
         unimplemented!("design/017 step g6: commit_flat")
     }

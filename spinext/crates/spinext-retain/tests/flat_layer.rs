@@ -15,16 +15,13 @@
 //! - `commit_flat`: uploads, then prepared misses, then placed misses; a
 //!   level change retires the old level's flats, released by
 //!   `release_due_flat`; failing at upload, at `rasterize_all` and at
-//!   `rasterize_placed_all`, everything as before the frame.
+//!   `rasterize_placed_all`, everything as before the frame; a successful
+//!   one's `CommittedFlats`, and `Committed` counting prepared misses
+//!   only.
 //! - `take_all_flats`, `forget_all`, `flats_held`, `flat_bytes_held`.
 //!
 //! Every test is ignored until step g6 implements the layer's flat API
 //! (`#[ignore = "g6"]`).
-//!
-//! Not written here: `Committed`'s `placed` and `placed_segments`.
-//! design/017 adds them to `Committed`, which `tests/layer_model.rs`
-//! (line 548) builds with a struct literal of its three fields; adding
-//! fields breaks that existing test, which this step may not edit.
 //!
 //! Each test's comment names the mutation it is meant to catch.
 
@@ -36,7 +33,7 @@ use spinext_core::{
     Error, FillRule, FlatPath, Frame, Intermediates, Path, Placed, PreparedFill, RasterBytes,
     RasterId, RasterValue, Renderer, Segment, Target, TileSize, TimelineValue, flatten,
 };
-use spinext_retain::{FlatRef, Layer, Make, Want};
+use spinext_retain::{CommittedFlats, FlatRef, Layer, Make, Want};
 
 /// A renderer that issues ids, holds sets of them, checks every release
 /// and fails one call on demand. It rasterizes nothing.
@@ -406,10 +403,15 @@ fn caller_bugs_panic() {
 /// another key `Pending(0)` again with one `make` call, another path
 /// `Pending(1)`; `commit_flat` uploads each once, in order, then makes
 /// one `rasterize_placed_all` naming the uploaded ids for the three
-/// keys; the next frame at the same level gets `Held` with no `make`
-/// call; `flats_held` and `flat_bytes_held` count the two paths.
+/// keys; `Committed` counts the one prepared miss and `CommittedFlats`
+/// the three placed misses, their segments and the two uploads; the next
+/// frame at the same level gets `Held` with no `make` call, and its
+/// `CommittedFlats` counts no upload; `flats_held` and `flat_bytes_held`
+/// count the two paths.
 ///
-/// Mutations caught: one upload per request instead of per path;
+/// Mutations caught: `Committed` counting placed misses too;
+/// `placed_segments` counting each path once rather than each miss;
+/// `uploaded` counting requests; one upload per request instead of per path;
 /// `Pending(i)` resolved to the wrong upload; a hit calling `make`; the
 /// flat map keyed by path alone (see [`level_change_retires_flats`]).
 #[test]
@@ -424,8 +426,27 @@ fn flat_hits_and_misses() {
     let (_, c) = request_placed(&mut layer, 3, 8, &mut calls);
     assert!(is_pending(&a, 0) && is_pending(&b, 0) && is_pending(&c, 1));
     assert_eq!(calls, 2, "make once per path");
-    let committed = layer.commit_flat(&mut r).expect("commits");
-    assert_eq!(committed.rasters.len(), 3);
+    request_prepared(&mut layer, 4);
+    let n = |k: u64| {
+        flatten(&path_of(k), FillRule::NonZero, 4.0)
+            .expect("flattens")
+            .segment_count()
+    };
+    let (committed, flats) = layer.commit_flat(&mut r).expect("commits");
+    assert_eq!(committed.rasters.len(), 4);
+    assert_eq!(
+        (committed.prepared, committed.segments),
+        (1, 1),
+        "Committed counts the prepared miss only"
+    );
+    assert_eq!(
+        flats,
+        CommittedFlats {
+            placed: 3,
+            placed_segments: 2 * n(7) + n(8),
+            uploaded: 2,
+        }
+    );
     assert_eq!(r.flats.len(), 2, "one upload per path");
     assert_eq!(r.placed_calls, [vec![FlatId(0), FlatId(0), FlatId(1)]]);
     assert_eq!(layer.flats_held(), 2);
@@ -436,8 +457,16 @@ fn flat_hits_and_misses() {
     let (_, held) = request_placed(&mut layer, 5, 7, &mut calls);
     assert_eq!(is_held(&held), Some(FlatId(0)), "a hit");
     assert_eq!(calls, 2, "a hit calls no make");
-    layer.commit_flat(&mut r).expect("commits");
+    let (_, flats) = layer.commit_flat(&mut r).expect("commits");
     assert_eq!(r.flats.len(), 2, "no upload for a hit");
+    assert_eq!(
+        flats,
+        CommittedFlats {
+            placed: 1,
+            placed_segments: n(7),
+            uploaded: 0,
+        }
+    );
 }
 
 /// A frame at a new level misses on a path held at the old one, and its

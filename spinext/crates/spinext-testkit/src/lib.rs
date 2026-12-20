@@ -36,6 +36,7 @@ pub mod exact_area;
 pub mod fixtures;
 pub mod flat;
 pub mod flat_reference;
+pub mod flat_renderer;
 pub mod generate;
 pub mod goldens;
 pub mod hash;
