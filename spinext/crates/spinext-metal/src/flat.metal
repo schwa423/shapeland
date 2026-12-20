@@ -80,7 +80,7 @@ static inline uint flat_items(Segment s) {
 // 2^63 for a placement the CPU accepted.
 static inline int flat_vertex(long a0, long a1, long c, long qx, long qy) {
     long s = (a0 * qx + a1 * qy) + c;
-    return int((s + (long(1) << (FLAT_K - 1u))) >> FLAT_K);
+    return int(s >> FLAT_K);
 }
 
 // Transform: one thread per dense segment of the flush.
