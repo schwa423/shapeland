@@ -1,5 +1,8 @@
 # Tidy-ups to approved design documents
 
+Applied 2026-12-20 with the owner's approval (D-88): all 26, as worded
+below. "Current" is each design's text before that.
+
 One list for the owner's approval. Each entry: where it is, the current
 text quoted exactly, why it is outdated (the later source), a proposed
 replacement, and a size: **wording** (no meaning changes) or

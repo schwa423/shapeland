@@ -1310,3 +1310,16 @@ a Paris frame on `metal` and loses 5% on Tiger
 (`spinext/reports/second-preparation.md`); the demo is not switched
 to it meanwhile. The demo's default changes once, at design/017's
 step g7, if that design is approved and its measurement supports it.
+
+## D-88 — Outdated sentences in six approved designs replaced
+2026-12-20. Josh: "Yes, approved, apply all 26". The 26 replacements
+listed in `spinext/reports/design-tidyups.md` are applied to
+design/007, 012, 013, 014, 015 and 016 as worded there. Each records
+a decision already made or a figure already measured (D-63, D-67,
+D-71 to D-73, D-80 to D-82, D-84, D-85; the 3n piece bound; Line's
+0.82 MB; the poll's 0.55 µs); none changes what was approved to be
+built. Two that Josh was pointed at: design/007's Goal 3 joins
+D-84's list (fills, paths, segments) with the goal's own
+(instances, groups, keys); design/012's "Levels" paragraph names
+power-of-two levels kept down to a quarter (D-85 item 5) where it
+said a factor of 4 apart.

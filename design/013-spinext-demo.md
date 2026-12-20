@@ -344,14 +344,14 @@ in view, about 20 ms of CPU on Paris [I].**
 | pan bringing fills into view (Paris zoomed) | move plus a few new fills | as a typing step | 533 to 1,102 µs wall for one new fill on the multi-app scenes [M, design/012's table] |
 | scene or renderer switch | full redraw | all of the above for every fill | |
 
-`release()` also waits for every committed flush (design/012). What
-design/012's pieces change, in its order: (1) the timeline removes that
-wait; (2) the raster-only retention layer replaces the demo's
+What design/012's pieces change, in its order: (1) the timeline:
+`release()` never waits for a flush (design/014); (2) the raster-only retention layer replaces the demo's
 per-(fill, L, f_i) bookkeeping; (3) the second preparation flattens
 each path once per level and transforms exactly per (M, t), and the
 demo's inputs are already R19b's (M = L, t's fraction f_i, the box
-centre as origin), rotation needing no new level and zoom one per
-factor of 4; (4) the transform stage makes a transform change O(fills)
+centre as origin), rotation needing no new level and zoom a new one
+per factor of 2 in one direction (levels are powers of two, each kept
+until the scale falls to a quarter of it, D-85); (4) the transform stage makes a transform change O(fills)
 on the CPU plus one GPU dispatch, so spin on Paris goes from about 20
 ms of CPU [I] to a move frame plus a dispatch. The key index would not
 help: a pan changes every instance's keys (design/012, topic 3).

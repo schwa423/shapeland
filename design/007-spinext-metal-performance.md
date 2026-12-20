@@ -23,13 +23,17 @@ established about correctness: the stages, the staged CPU model, byte
 equality with `cpu`, the tests. The changes:
 
 1. **A frame is one command buffer** holding a fixed number of compute
-   passes, whatever the scene: the rasterizing of every fill that is
-   new this frame, then place, sort, segment and composite.
+   passes per rasterize chain, with one chain per 2^21 pieces of the
+   frame's bound on pieces (D-84): the rasterizing of every fill that
+   is new this frame, then place, sort, segment and composite. A fill
+   whose own bound exceeds 2^21 pieces is rasterized in chunks, in
+   command buffers of its own.
 2. **Rasterize is deferred and batched.** `rasterize()` validates,
    queues the fill's segments and returns its id. The next frame
-   rasterizes the whole queue with one emit, one sort and one reduce,
-   the fill's index in the top bits of the piece key, and writes the
-   rasters straight into the raster pool on the GPU.
+   rasterizes the queue in chains of at most 2^21 pieces of bound,
+   each with one emit, one sort and one reduce, the fill's index in
+   the top bits of the piece key, and writes the rasters straight into
+   the raster pool on the GPU.
 3. **Nothing is allocated or re-uploaded per frame** except the frame's
    own tables, written into buffers that persist.
 4. **Keys are packed into the bits a frame uses,** so the sort runs
@@ -95,10 +99,14 @@ Goals:
 2. **Retained frames** faster than the reference's frame for the same
    content: with whole-surface damage, and with a 640 × 400 damage,
    where the target is 1 ms.
-3. **Structure:** per frame, a fixed number of command buffers (one),
-   compute passes and buffer allocations (none in the steady state),
-   independent of the number of fills, instances, groups and keys.
-   CPU work per frame is one pass over the frame's tables.
+3. **Structure:** per frame, one command buffer (and more only for a
+   fill over the sort's capacity), no buffer allocation in the steady
+   state, and a fixed number of compute passes and dispatches per
+   batch. The number of batches is the frame's bound on pieces divided
+   by the sort's capacity (2^21 keys). Nothing else may make the
+   dispatch count depend on the number of fills, paths, segments,
+   instances, groups or keys (D-84). CPU work per frame is one pass
+   over the frame's tables.
 4. **Correctness unchanged:** every existing check passes; each
    changed stage equals the changed model byte for byte; pixels equal
    `cpu`'s.
@@ -144,14 +152,17 @@ Non-goals:
 ### Rules every stage obeys
 
 **Conclusion: counts of GPU and CPU operations may depend on the
-frame's shape only through data, never through the number of
-commands.**
+frame's shape only through data and through the frame's bound on
+pieces, which sets the number of rasterize chains (D-84).**
 
 1. One command buffer per frame. No wait inside a frame.
-2. The number of compute passes and dispatches of a frame is a
-   constant of the code path taken, not of the scene. A stage that
-   needs to treat fills, instances or tiles separately does so with
-   one thread per item and an index in the data.
+2. Dispatches per batch are a fixed number. The number of batches is
+   the frame's bound on pieces divided by the sort's capacity (2^21
+   keys). Nothing else may make the dispatch count depend on the
+   number of fills, paths or segments; a loose bound is a cost to be
+   measured and stated, not a violation (D-84). A stage that needs to
+   treat fills, instances or tiles separately does so with one thread
+   per item and an index in the data.
 3. No buffer is created in the steady state. Every buffer persists
    and grows by doubling; a frame that grows one says so in the pass
    log.
@@ -184,10 +195,11 @@ when the token completes.
 
 ### Rasterize: deferred, batched, written into the pool
 
-**Conclusion: all fills queued for a frame are rasterized by one
-chain of about 20 dispatches plus one sort, with the fill's index
-leading the piece key; the rasters land in the pool at positions the
-GPU computes; neither the flush nor the frame reads anything back.**
+**Conclusion: the fills queued for a frame are rasterized in chains
+of about 20 dispatches plus one sort, one chain per 2^21 pieces of
+bound, with the fill's index leading the piece key; the rasters land
+in the pool at positions the GPU computes; neither the flush nor the
+frame reads anything back.**
 
 *Deferred.* `rasterize(fill)` and `rasterize_all(fills)` validate as
 now (errors are decided on the CPU, before anything is encoded),
@@ -195,25 +207,21 @@ append the fill's segments and one word per segment naming the fill
 to persistent staging buffers, record a CPU bound for the fill
 (pieces: as design/006; rows: its y-range) and return the id. The
 fill's raster exists on the GPU after the next frame's command buffer
-completes. `raster_value()` and `release()` of a queued fill first
-flush the queue in a command buffer of its own; only tests do that.
+completes. `raster_value()` of a queued fill first flushes the
+queue in a command buffer of its own; only tests do that. `release()`
+of a queued fill drops it from the queue (design/014, D-71).
 
-*Waits outside a frame.* `raster_value()` and `release()` of any
-raster wait for every flush still outstanding, a frame that carried
-one included, and then read back the headers and entry counts those
-flushes wrote and the pool's state (`GpuPool::learn`):
-`raster_value()` to read the raster, `release()` so that the
-released raster's size counts toward compaction (Q4). A render with
-queued fills waits likewise for an earlier flush still outstanding
-before it rewrites the staging buffers, of which there is one set.
-So a caller that releases a raster or queues a fill every frame
-blocks the CPU on the previous frame's GPU work at that call; this
-design builds those waits. D-37 item 1 decides that `release()` and
-a render with queued fills must not block (staging double-buffered,
-a release recorded and folded in when the raster's size is next
-learned, a queued fill released by dropping it from the queue); that
-is built in the design that follows S4, from a measurement of what
-the wait costs.
+*Waits outside a frame* (design/014). `release()` never waits and
+never commits: a queued fill is dropped from the queue; a held
+raster whose size is learned is folded at once, and one not yet
+learned is folded once the flush that wrote it has completed. A
+release polls the timeline only when a release is pending or the
+raster is held and not learned (D-71, D-81). `raster_value()` waits
+until the later of the raster's ready-at and the pool's layout value,
+not for later flushes (D-72). A render with queued fills writes them
+into one of two staging sets and waits only when both are busy. A
+compacting flush makes one counted wait for the held rasters not yet
+learned and the pending releases (design/014 Q2 (a), D-72).
 
 *The piece key* is packed per batch, left-aligned, so that the sort's
 passes cover only bits that vary:
