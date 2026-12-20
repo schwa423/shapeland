@@ -318,35 +318,62 @@ impl ChainScratch {
     }
 }
 
-/// The scratch buffers of one chain, at its sizes.
-struct Scratch {
-    counts: Retained<Buffer>,
-    positions: Retained<Buffer>,
-    sums: Retained<Buffer>,
-    flags: Retained<Buffer>,
-    run_start: Retained<Buffer>,
-    run_sums: Retained<Buffer>,
-    entry_fill: Retained<Buffer>,
-    entry_row: Retained<Buffer>,
-    fills: Retained<Buffer>,
+/// The scratch buffers of one chain, at its sizes ([`scratch_bytes`]).
+pub(crate) struct Scratch {
+    pub(crate) counts: Retained<Buffer>,
+    pub(crate) positions: Retained<Buffer>,
+    pub(crate) sums: Retained<Buffer>,
+    pub(crate) flags: Retained<Buffer>,
+    pub(crate) run_start: Retained<Buffer>,
+    pub(crate) run_sums: Retained<Buffer>,
+    pub(crate) entry_fill: Retained<Buffer>,
+    pub(crate) entry_row: Retained<Buffer>,
+    pub(crate) fills: Retained<Buffer>,
+}
+
+/// The bytes each of a chain's scratch buffers needs for `input`, in
+/// [`Scratch`]'s field order.
+pub(crate) fn scratch_bytes(input: &ChainInput<'_>) -> [usize; 9] {
+    let pieces = input.pieces_bound;
+    let longest = pieces.max(input.cell_run_count);
+    let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
+    [
+        4 * input.cell_run_count,
+        4 * longest,
+        4 * blocks,
+        4 * pieces,
+        4 * pieces,
+        8 * pieces,
+        4 * pieces,
+        4 * pieces,
+        4 * FILL_WORDS * input.fill_count as usize,
+    ]
 }
 
 impl ChainScratch {
     fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
-        let pieces = input.pieces_bound;
-        let longest = pieces.max(input.cell_run_count);
-        let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
+        let [
+            counts,
+            positions,
+            sums,
+            flags,
+            run_start,
+            run_sums,
+            entry_fill,
+            entry_row,
+            fills,
+        ] = scratch_bytes(input);
         let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
         Scratch {
-            counts: r(&mut self.counts, 4 * input.cell_run_count),
-            positions: r(&mut self.positions, 4 * longest),
-            sums: r(&mut self.sums, 4 * blocks),
-            flags: r(&mut self.flags, 4 * pieces),
-            run_start: r(&mut self.run_start, 4 * pieces),
-            run_sums: r(&mut self.run_sums, 8 * pieces),
-            entry_fill: r(&mut self.entry_fill, 4 * pieces),
-            entry_row: r(&mut self.entry_row, 4 * pieces),
-            fills: r(&mut self.fills, 4 * FILL_WORDS * input.fill_count as usize),
+            counts: r(&mut self.counts, counts),
+            positions: r(&mut self.positions, positions),
+            sums: r(&mut self.sums, sums),
+            flags: r(&mut self.flags, flags),
+            run_start: r(&mut self.run_start, run_start),
+            run_sums: r(&mut self.run_sums, run_sums),
+            entry_fill: r(&mut self.entry_fill, entry_fill),
+            entry_row: r(&mut self.entry_row, entry_row),
+            fills: r(&mut self.fills, fills),
         }
     }
 }
@@ -435,30 +462,61 @@ fn scan(
     words: ScanParams,
     bound: usize,
 ) {
+    scan_into(
+        k,
+        encoder,
+        Arg::Buf(values),
+        rc,
+        words,
+        bound,
+        &s.sums,
+        &s.positions,
+    );
+}
+
+/// [`scan`]'s three dispatches with `values` given as an argument, bound
+/// at an offset or from its start (design/017's variant binds a flat
+/// chain's item counts at the chain's offset), the block sums in `sums`
+/// (at least ⌈`bound` / `RASTER_SCAN_BLOCK`⌉ words) and the positions in
+/// `positions` (at least `bound` words).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scan's three bindings and its words"
+)]
+pub(crate) fn scan_into(
+    k: &Kernels,
+    encoder: &ComputeEncoder,
+    values: Arg<'_>,
+    rc: Arg<'_>,
+    words: ScanParams,
+    bound: usize,
+    sums: &Buffer,
+    positions: &Buffer,
+) {
     let p = &k.raster;
     let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
     let sp = bytes_of(core::slice::from_ref(&words));
     run(
         encoder,
         &p.scan_reduce,
-        &[Arg::Buf(values), Arg::Bytes(sp), rc, Arg::Buf(&s.sums)],
+        &[values, Arg::Bytes(sp), rc, Arg::Buf(sums)],
         blocks * RASTER_THREADS,
     );
     run(
         encoder,
         &p.scan_sums,
-        &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc],
+        &[Arg::Buf(sums), Arg::Bytes(sp), rc],
         RASTER_THREADS,
     );
     run(
         encoder,
         &p.scan_blocks,
         &[
-            Arg::Buf(values),
+            values,
             Arg::Bytes(sp),
             rc,
-            Arg::Buf(&s.sums),
-            Arg::Buf(&s.positions),
+            Arg::Buf(sums),
+            Arg::Buf(positions),
         ],
         blocks * RASTER_THREADS,
     );
@@ -480,18 +538,33 @@ pub(crate) fn encode_emit(
     let device = &*k.device;
     *created += keys.reserve(device, input.pieces_bound);
     let s = scratch.reserve(device, input, created);
+    let encoder = compute_encoder(command_buffer);
+    encode_emit_into(k, &encoder, &s, &keys.a, input);
+    encoder.endEncoding();
+    EMIT_DISPATCHES
+}
+
+/// [`encode_emit`]'s six dispatches into `encoder`, on the scratch `s` and
+/// the key buffer `keys_a`, both at least the sizes `input` needs
+/// ([`scratch_bytes`], 8 bytes a key of the piece bound).
+pub(crate) fn encode_emit_into(
+    k: &Kernels,
+    encoder: &ComputeEncoder,
+    s: &Scratch,
+    keys_a: &Buffer,
+    input: &ChainInput<'_>,
+) {
     let p = &k.raster;
     let params = [input.params()];
     let params = bytes_of(&params);
-    let encoder = compute_encoder(command_buffer);
     run(
-        &encoder,
+        encoder,
         &p.batch_init,
         &[Arg::Bytes(params), Arg::Buf(&s.fills)],
         input.fill_count as usize,
     );
     run(
-        &encoder,
+        encoder,
         &p.count,
         &[
             at(input.segments),
@@ -503,8 +576,8 @@ pub(crate) fn encode_emit(
     );
     scan(
         k,
-        &encoder,
-        &s,
+        encoder,
+        s,
         &s.counts,
         at(input.rc),
         ScanParams {
@@ -515,7 +588,7 @@ pub(crate) fn encode_emit(
         input.cell_run_count,
     );
     run(
-        &encoder,
+        encoder,
         &p.batch_emit,
         &[
             at(input.segments),
@@ -525,12 +598,10 @@ pub(crate) fn encode_emit(
             at(input.fill_of),
             at(input.fills),
             Arg::Bytes(params),
-            Arg::Buf(&keys.a),
+            Arg::Buf(keys_a),
         ],
         input.cell_run_count,
     );
-    encoder.endEncoding();
-    EMIT_DISPATCHES
 }
 
 /// What [`encode_sort_reduce`] encoded.
@@ -565,6 +636,32 @@ pub(crate) fn encode_sort_reduce(
     let mut created = 0;
     let s = scratch.reserve(&k.device, input, &mut created);
     debug_assert_eq!(created, 0, "encode_emit reserved the scratch");
+    encode_sort_reduce_into(
+        k,
+        sorter,
+        command_buffer,
+        &s,
+        (&keys.a, &keys.b),
+        input,
+        pool,
+    )
+}
+
+/// [`encode_sort_reduce`] on the scratch `s` and the key buffers `keys`
+/// (`A`, `B`), as [`encode_emit_into`] left them.
+///
+/// # Panics
+///
+/// If the sorter refuses its arguments.
+pub(crate) fn encode_sort_reduce_into(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    command_buffer: &CommandBuffer,
+    s: &Scratch,
+    keys: (&Buffer, &Buffer),
+    input: &ChainInput<'_>,
+    pool: &PoolTarget<'_>,
+) -> Reduced {
     let p = &k.raster;
     let bound = input.pieces_bound;
     let lo = input.key.lo();
@@ -574,15 +671,15 @@ pub(crate) fn encode_sort_reduce(
             offset: input.rc.1 + 4 * RC_KEYS as usize,
             max_count: bound,
         };
-        let result = sort_indirect(sorter, command_buffer, &keys.a, &keys.b, count, lo)
+        let result = sort_indirect(sorter, command_buffer, keys.0, keys.1, count, lo)
             .unwrap_or_else(|e| panic!("internal error: the batch's piece sort was refused: {e}"));
         (result, Some((64 - lo).div_ceil(8)))
     } else {
         (ResultBuffer::A, None)
     };
     let sorted_keys = match sorted {
-        ResultBuffer::A => &keys.a,
-        ResultBuffer::B => &keys.b,
+        ResultBuffer::A => keys.0,
+        ResultBuffer::B => keys.1,
     };
     let params = [input.params()];
     let params = bytes_of(&params);
@@ -611,7 +708,7 @@ pub(crate) fn encode_sort_reduce(
     scan(
         k,
         &encoder,
-        &s,
+        s,
         &s.flags,
         rc(),
         ScanParams {
@@ -651,7 +748,7 @@ pub(crate) fn encode_sort_reduce(
     scan(
         k,
         &encoder,
-        &s,
+        s,
         &s.flags,
         rc(),
         ScanParams {

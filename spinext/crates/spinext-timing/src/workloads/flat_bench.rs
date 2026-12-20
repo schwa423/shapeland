@@ -572,6 +572,18 @@ pub(super) fn place_view(
     Ok((out, fb))
 }
 
+/// design/017 (`flat_bounds::bench_flat_fills`): the fills of `vf` not
+/// clipped, as (index of their anchored path among the flattened paths,
+/// `place`'s M, t), in the builder's order.
+pub(super) fn whole_fills(
+    vf: &ViewFills,
+) -> impl Iterator<Item = (usize, Transform, [f64; 2])> + '_ {
+    vf.entries.iter().filter_map(|e| match e {
+        Entry::Whole { phase, flat, .. } => Some((*flat, vf.m, *phase)),
+        Entry::Clipped { .. } => None,
+    })
+}
+
 /// Every path of `paths` flattened at `level`, in order.
 pub(super) fn flatten_paths(paths: &[Arc<Fill>], level: f64) -> Vec<Result<FlatPath, Error>> {
     paths

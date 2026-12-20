@@ -60,7 +60,8 @@ use crate::msl::{
 pub(crate) use crate::msl::{RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 
 /// The rasterize kernels' source, after the generated header, the batch
-/// structs and the block scan ([`crate::msl::with_scan()`]).
+/// structs, the flat counts words ([`crate::msl::flat_constants()`], for
+/// `RC_OVERFLOW`) and the block scan ([`crate::msl::with_scan()`]).
 pub const RASTER_SOURCE: &str = include_str!("rasterize.metal");
 
 /// The piece capacity a renderer starts with: 2^21 pieces (design/007,
@@ -107,8 +108,9 @@ impl RasterPipelines {
     /// As [`make_pipeline`] does, or if the source does not compile.
     pub(crate) fn new(device: &Device) -> Self {
         let source = format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             crate::msl::batch_declarations(),
+            crate::msl::flat_constants(),
             crate::msl::with_scan("RASTER_THREADS", RASTER_SOURCE)
         );
         let library = compile(device, &source).unwrap_or_else(|e| panic!("rasterize.metal: {e}"));

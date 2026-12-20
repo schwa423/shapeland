@@ -74,28 +74,24 @@ fn child() {
 /// `flat_expand`'s `first` off by one cell; the scan's block sums not
 /// added (a chain of many scan blocks); each on the demo's own paths.
 #[test]
-#[ignore = "g3"]
 fn stage_tiger_1280x800() {
     run_in_child("flat_scenes/stage_tiger-1280x800", STAGE);
 }
 
 /// As [`stage_tiger_1280x800`], Tiger at 2048².
 #[test]
-#[ignore = "g3"]
 fn stage_tiger_2048x2048() {
     run_in_child("flat_scenes/stage_tiger-2048x2048", STAGE);
 }
 
 /// As [`stage_tiger_1280x800`], Paris at 1280 × 800: more than one chain.
 #[test]
-#[ignore = "g3"]
 fn stage_paris_1280x800() {
     run_in_child("flat_scenes/stage_paris-1280x800", STAGE);
 }
 
 /// As [`stage_tiger_1280x800`], Paris at 2048².
 #[test]
-#[ignore = "g3"]
 fn stage_paris_2048x2048() {
     run_in_child("flat_scenes/stage_paris-2048x2048", STAGE);
 }
@@ -141,7 +137,6 @@ fn renderer_paris_2048x2048() {
 /// `bench_flat_fills` placing a fill other than the second preparation
 /// does (a fill `validate_placed` refuses).
 #[test]
-#[ignore = "g3"]
 fn bounds_hold_at_the_bench_views() {
     for unit in UNITS {
         let Some(fills) = cases::load(unit) else {

@@ -75,7 +75,6 @@ fn child() {
 /// the scan bound at offset 0 rather than the chain's (a second chain's
 /// counts).
 #[test]
-#[ignore = "g3"]
 fn by_hand_shapes() {
     run_in_child("flat_stage/by_hand", SMALL);
 }
@@ -87,7 +86,6 @@ fn by_hand_shapes() {
 /// unwritten (`RC_FLAT_LEN`); `RC_ITEMS` written as the total rather than
 /// min(total, I).
 #[test]
-#[ignore = "g3"]
 fn layout_edge_cases() {
     run_in_child("flat_stage/layout", SMALL);
 }
@@ -98,7 +96,6 @@ fn layout_edge_cases() {
 /// placements of every kind (shears, reflections, fractional t); the
 /// vertex rule's product in 32 bits (the low word of a `long`).
 #[test]
-#[ignore = "g3"]
 fn seeded_paths() {
     run_in_child("flat_stage/seeded", SEEDED);
 }
@@ -113,7 +110,6 @@ fn seeded_paths() {
 /// of counts); `flat_expand`'s search taking the first segment whose
 /// position is at most gid (a zero-count segment wins).
 #[test]
-#[ignore = "g3"]
 fn large_chains() {
     run_in_child("flat_stage/large", LARGE);
 }
@@ -128,7 +124,6 @@ fn large_chains() {
 /// the flush's item 0 rather than its `item_base`; `batch_emit` gating
 /// on the dispatch size rather than `RC_ITEMS`.
 #[test]
-#[ignore = "g3"]
 fn chain_keys() {
     run_in_child("flat_stage/chain_keys", SEEDED);
 }
@@ -137,7 +132,6 @@ fn chain_keys() {
 ///
 /// Mutations caught: as [`seeded_paths`], on the corpus's paths.
 #[test]
-#[ignore = "g3"]
 fn corpus_paths() {
     run_in_child("flat_stage/corpus", CORPUS);
 }

@@ -75,7 +75,11 @@
 // merge key's index below RasterParams::values_cap), an entry's rows
 // (RasterParams::rows_cap), and a batch's entries (BatchParams::pieces_cap).
 // The clamps also keep in range the indices each clamped loop takes from
-// its own counter. Indices taken from other words a kernel wrote (the
+// its own counter. A batch's key writes and key count are clamped to its
+// piece bound too (BatchParams::pieces_cap: `walk()`'s `cap`, `batch_emit()`
+// and `batch_heads()`), since a flat chain's bounds are derived rather than
+// walked (design/017); `batch_emit()` sets bit 0 of RC_OVERFLOW when it
+// clamps. Indices taken from other words a kernel wrote (the
 // pool's `entry_end`, a fill index from `entry_fill` or a key, a scan
 // position) are not clamped: a wrong count upstream can make them access
 // past a buffer. On valid data each clamp returns the count unchanged.
@@ -281,8 +285,10 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
 // first cell (`item_start()`) until the cut of the major line that ends
 // its last cell, or, for the cell run holding the segment's last cell,
 // through every cut and then to (x1, y1). With `emit`, writes the n-th
-// piece to keys[at + n], packed as `k` says. A cell holds at most 2
-// pieces, so the loop takes at most 2·ITEM_CELLS steps.
+// piece to keys[at + n], packed as `k` says, when at + n is below `cap`
+// (the keys the buffer holds; design/017, "When a bound is wrong"), and
+// skips the write otherwise. A cell holds at most 2 pieces, so the loop
+// takes at most 2·ITEM_CELLS steps.
 //
 // Each cut is measured from the cell run's anchor (U, q, r), through
 // which the segment passes at (U, q + r / d) exactly: with u the major
@@ -307,7 +313,7 @@ static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool majo
 // (32·B + 1)·2^21, are below 2^30. All of it is 32-bit.
 // `anchored_item_points()` in the model checks these bounds.
 static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
-                        thread const KeyPack& k) {
+                        thread const KeyPack& k, uint cap) {
     long x0 = long(s.x0);
     long y0 = long(s.y0);
     long x1 = long(s.x1);
@@ -381,7 +387,7 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
             a += 1u;
             b += 1u;
         }
-        if (emit) {
+        if (emit && at + n < cap) {
             keys[at + n] = pack_piece(k, xa, ya, xb, yb);
         }
         n += 1u;
@@ -389,7 +395,7 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
         ya = yb;
     }
     if (last) {
-        if (emit) {
+        if (emit && at + n < cap) {
             keys[at + n] = pack_piece(k, xa, ya, x1, y1);
         }
         n += 1u;
@@ -399,6 +405,10 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
 
 // The packing of design/006's per-fill pieces.
 constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
+
+// `walk()`'s cap for the per-fill kernels, whose keys their own bound
+// sizes: no key write skipped below 2^32 - 1.
+constant uint NO_CAP = 0xffffffffu;
 
 // Count: one thread per cell run writes its number of pieces.
 kernel void raster_count(device const Segment* segments [[buffer(0)]],
@@ -411,7 +421,7 @@ kernel void raster_count(device const Segment* segments [[buffer(0)]],
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    counts[gid] = walk(segments[item.segment], item, false, nullptr, 0u, k);
+    counts[gid] = walk(segments[item.segment], item, false, nullptr, 0u, k, NO_CAP);
 }
 
 // Emit: one thread per cell run writes its pieces from its position.
@@ -426,7 +436,7 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    walk(segments[item.segment], item, true, keys, positions[gid], k);
+    walk(segments[item.segment], item, true, keys, positions[gid], k, NO_CAP);
 }
 
 // ---------------------------------------------------------------- scan
@@ -706,16 +716,24 @@ kernel void batch_init(constant BatchParams& p [[buffer(0)]],
 }
 
 // Emit: one thread per cell run writes its pieces from its position, as
-// batch piece keys of its segment's fill.
+// batch piece keys of its segment's fill, each key at or past the chain's
+// piece bound `pieces_cap` (the keys reserved) skipped. Thread 0 clamps
+// the key count RC_KEYS to `pieces_cap`, which no thread of this dispatch
+// reads, and sets bit 0 of RC_OVERFLOW when it clamps (design/017, "When a
+// bound is wrong"); on a count within the bound it writes nothing.
 kernel void batch_emit(device const Segment* segments [[buffer(0)]],
                        device const BatchItem* items [[buffer(1)]],
-                       device const uint* rc [[buffer(2)]],
+                       device uint* rc [[buffer(2)]],
                        device const uint* positions [[buffer(3)]],
                        device const uint* fill_of [[buffer(4)]],
                        device const BatchFill* fills [[buffer(5)]],
                        constant BatchParams& p [[buffer(6)]],
                        device ulong* keys [[buffer(7)]],
                        uint gid [[thread_position_in_grid]]) {
+    if (gid == 0u && rc[RC_KEYS] > p.pieces_cap) {
+        rc[RC_KEYS] = p.pieces_cap;
+        rc[RC_OVERFLOW] |= 1u;
+    }
     if (gid >= rc[RC_ITEMS]) {
         return;
     }
@@ -731,17 +749,17 @@ kernel void batch_emit(device const Segment* segments [[buffer(0)]],
     k.row_bits = p.row_bits;
     k.column_shift = p.column_shift;
     k.column_bits = p.column_bits;
-    walk(segments[item.segment], item, true, keys, positions[gid], k);
+    walk(segments[item.segment], item, true, keys, positions[gid], k, p.pieces_cap);
 }
 
 // Heads: one thread per sorted key writes 1 if it starts a run of equal
-// (fill, row, column), else 0.
+// (fill, row, column), else 0; the key count clamped to `pieces_cap`.
 kernel void batch_heads(device const ulong* keys [[buffer(0)]],
                         device const uint* rc [[buffer(1)]],
                         constant BatchParams& p [[buffer(2)]],
                         device uint* flags [[buffer(3)]],
                         uint gid [[thread_position_in_grid]]) {
-    if (gid >= rc[RC_KEYS]) {
+    if (gid >= min(rc[RC_KEYS], p.pieces_cap)) {
         return;
     }
     bool head = gid == 0u || (p.lo < 64u && (keys[gid] >> p.lo) != (keys[gid - 1u] >> p.lo));

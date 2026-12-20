@@ -82,7 +82,6 @@ fn child() {
 /// at a position past the reserve kept in place of an earlier one, or a
 /// flat fill's `BatchFill` box other than its corner box.
 #[test]
-#[ignore = "g3"]
 fn forced_reserves_through_the_hooks() {
     run_in_child("flat_bounds/chains", SMALL);
 }

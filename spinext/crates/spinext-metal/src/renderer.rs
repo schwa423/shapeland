@@ -1167,6 +1167,8 @@ pub struct MetalRenderer {
     target: Option<(SurfaceSize, Retained<Buffer>, Writers)>,
     /// What [`testing`] records of each pass; `None` records nothing.
     probe: Option<testing::Probe>,
+    /// design/017's arena, flat ids and forced reserve.
+    pub(crate) flat: crate::flat::FlatState,
 }
 
 impl core::fmt::Debug for MetalRenderer {
@@ -1257,6 +1259,7 @@ impl MetalRenderer {
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
+                flat: crate::flat::FlatState::new(),
             })
         })
     }
@@ -3322,7 +3325,7 @@ pub mod testing {
         /// # Panics
         ///
         /// If an input vector exceeds its buffer; if the scan's `len_word`
-        /// or `total_word` is not below `RC_WORDS`, or they are equal; if
+        /// or `total_word` is not below `RC_LOOP_WORDS`, or they are equal; if
         /// an `entry_fill` value is not 0, the batch's one fill. The kernels
         /// do not clamp these words, which index the counts buffer and the
         /// fill's scratch words, so the hook checks them before it makes
@@ -3978,16 +3981,12 @@ pub mod testing {
             MetalRenderer::time_compaction(self)
         }
 
-        // design/017's hooks: skeletons for step g2-t; step g3 implements
-        // them. Each panics before any encoder is made.
-
         fn run_flat_stage(
             &mut self,
             fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
             chains: &[usize],
         ) -> crate::model::flat::FlatStageOutput {
-            let _ = (fills, chains);
-            unimplemented!("design/017 step g3: run_flat_stage")
+            MetalRenderer::run_flat_stage(self, fills, chains)
         }
 
         fn run_flat_chains(
@@ -3995,26 +3994,25 @@ pub mod testing {
             fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
             chains: &[usize],
         ) -> FlatChainsOutput {
-            let _ = (fills, chains);
-            unimplemented!("design/017 step g3: run_flat_chains")
+            MetalRenderer::run_flat_chains(self, fills, chains)
         }
 
         fn force_flat_reserve(&mut self, pieces: u32, items: u32) {
-            let _ = (pieces, items);
-            unimplemented!("design/017 step g3: force_flat_reserve")
+            MetalRenderer::force_flat_reserve(self, pieces, items)
         }
 
+        // A skeleton for step g2-t: the overflow words are read from step
+        // g4 ("Reporting"). It panics before any encoder is made.
         fn bound_overflows(&self) -> u64 {
             unimplemented!("design/017 step g3: bound_overflows")
         }
 
         fn arena_log(&self) -> ArenaLog {
-            unimplemented!("design/017 step g3: arena_log")
+            MetalRenderer::arena_log(self)
         }
 
         fn force_next_flat_id(&mut self, next: u32) {
-            let _ = next;
-            unimplemented!("design/017 step g3: force_next_flat_id")
+            MetalRenderer::force_next_flat_id(self, next)
         }
     }
 
