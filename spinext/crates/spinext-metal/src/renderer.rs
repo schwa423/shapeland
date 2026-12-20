@@ -1656,18 +1656,19 @@ impl MetalRenderer {
         }
         // design/017: the arena is compacted on the CPU before the flush
         // writes its tables, then each queued flat fill's base is its
-        // path's, moved or not.
+        // path's as moved. Only a compaction moves a path, and only here,
+        // so without one each fill keeps the base `place_flat` read.
         if self.flat.arena.book.needs_compaction() {
             self.flat.arena.compact(&self.kernels.device);
-        }
-        for (f, q) in self.flat.queue.iter_mut().zip(&self.flat.queued) {
-            f.arena_base = self
-                .flat
-                .arena
-                .book
-                .record_mut(q.id)
-                .expect("internal error: a queued flat fill's path is kept")
-                .base;
+            for (f, q) in self.flat.queue.iter_mut().zip(&self.flat.queued) {
+                f.arena_base = self
+                    .flat
+                    .arena
+                    .book
+                    .record_mut(q.id)
+                    .expect("internal error: a queued flat fill's path is kept")
+                    .base;
+            }
         }
         let mut plan = plan_flush(
             &self.queue,

@@ -36,7 +36,8 @@
 //! ([`crate::batch::encode_emit_into`],
 //! [`crate::batch::encode_sort_reduce_into`]).
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
@@ -156,11 +157,116 @@ pub(crate) struct ArenaRecord {
     pub(crate) queued: u32,
 }
 
+/// A hasher for flat ids: the id times a 64-bit odd constant, the
+/// 128-bit product's halves xored, so that both the low bits (the
+/// table's bucket) and the high bits (its tag) depend on every bit of
+/// the id.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IdHasher(u64);
+
+impl IdHasher {
+    const K: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    fn mix(&mut self, v: u64) {
+        let p = u128::from(self.0 ^ v) * u128::from(Self::K);
+        self.0 = (p as u64) ^ ((p >> 64) as u64);
+    }
+}
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.mix(u64::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.mix(u64::from(v));
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The book's records by flat id, with the operations of the ordered map
+/// it replaces: `entries` in increasing id order (the order of
+/// [`Self::retain`] and [`Self::iter_mut`]), and `index`, each held id's
+/// position in `entries`, a hash table, so a lookup is O(1) expected and
+/// no search of a tree. Memory is O(records held), whatever the ids'
+/// values: a store whose ids start near `u32::MAX`, or that skips ids,
+/// allocates nothing by an id's value. An insert above every held id
+/// appends; one below shifts the entries above it and their positions,
+/// O(records) (ids are issued in increasing order, so only a forced next
+/// id does that).
+#[derive(Debug, Default)]
+pub(crate) struct FlatRecords {
+    entries: Vec<(u32, ArenaRecord)>,
+    index: HashMap<u32, u32, BuildHasherDefault<IdHasher>>,
+}
+
+impl FlatRecords {
+    /// Holds `record` under `id`; returns the record it replaces.
+    pub(crate) fn insert(&mut self, id: u32, record: ArenaRecord) -> Option<ArenaRecord> {
+        if let Some(&at) = self.index.get(&id) {
+            return Some(core::mem::replace(&mut self.entries[at as usize].1, record));
+        }
+        let at = self.entries.partition_point(|&(held, _)| held < id);
+        self.entries.insert(at, (id, record));
+        for (i, &(held, _)) in self.entries.iter().enumerate().skip(at) {
+            self.index.insert(held, i as u32);
+        }
+        None
+    }
+
+    /// The record of `id`.
+    pub(crate) fn get(&self, id: &u32) -> Option<&ArenaRecord> {
+        let &at = self.index.get(id)?;
+        Some(&self.entries[at as usize].1)
+    }
+
+    /// The record of `id`, mutable.
+    pub(crate) fn get_mut(&mut self, id: &u32) -> Option<&mut ArenaRecord> {
+        let &at = self.index.get(id)?;
+        Some(&mut self.entries[at as usize].1)
+    }
+
+    /// Whether `id` is held.
+    #[cfg(test)]
+    pub(crate) fn contains_key(&self, id: &u32) -> bool {
+        self.index.contains_key(id)
+    }
+
+    /// Keeps the records for which `keep` holds, visited in increasing id
+    /// order.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&u32, &mut ArenaRecord) -> bool) {
+        let before = self.entries.len();
+        self.entries.retain_mut(|(id, r)| keep(id, r));
+        if self.entries.len() != before {
+            self.index.clear();
+            for (i, &(id, _)) in self.entries.iter().enumerate() {
+                self.index.insert(id, i as u32);
+            }
+        }
+    }
+
+    /// The records, in increasing id order.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (u32, &mut ArenaRecord)> {
+        self.entries.iter_mut().map(|(id, r)| (*id, r))
+    }
+
+    /// The records held.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 /// The arena's layout and counts, apart from its buffer: where each path
 /// is, the capacity, and what growth and compaction do.
 #[derive(Debug, Default)]
 pub(crate) struct ArenaBook {
-    records: BTreeMap<u32, ArenaRecord>,
+    records: FlatRecords,
     /// The buffer's capacity in words.
     capacity: u64,
     /// Words appended: the next base.
@@ -276,7 +382,9 @@ impl ArenaBook {
     /// copies to make into a new buffer of the same capacity.
     pub(crate) fn compact(&mut self) -> Vec<Move> {
         self.records.retain(|_, r| !r.dead || r.queued > 0);
-        let mut order: Vec<&mut ArenaRecord> = self.records.values_mut().collect();
+        // In id order, then stably by base: paths of equal base (n = 0)
+        // keep their id order.
+        let mut order: Vec<&mut ArenaRecord> = self.records.iter_mut().map(|(_, r)| r).collect();
         order.sort_by_key(|r| r.base);
         let mut moves = Vec::with_capacity(order.len());
         let (mut end, mut holes) = (0u64, 0u64);
@@ -1237,7 +1345,8 @@ pub(crate) struct FlatState {
     /// The forced reserve (pieces, items); `[u32::MAX; 2]` for none.
     pub(crate) reserve: [u32; 2],
     /// The flat fills queued for the next flush, in order; their
-    /// `arena_base` is set when the flush writes its rows.
+    /// `arena_base` is their path's base when queued, rewritten by the
+    /// flush when its compaction moves the path.
     pub(crate) queue: Vec<FlatFill>,
     /// Each queued flat fill's header slot and path.
     pub(crate) queued: Vec<QueuedFlat>,
@@ -1599,5 +1708,315 @@ mod tests {
         even.upload(1, figures(4, 1));
         even.release(0).expect("held");
         assert!(!even.needs_compaction(), "holes 9 = live 9 is not due");
+    }
+
+    /// The book as it was with an ordered map: the reference the
+    /// `FlatRecords` book is checked against.
+    #[derive(Default)]
+    struct RefBook {
+        records: std::collections::BTreeMap<u32, ArenaRecord>,
+        end: u64,
+        live: u64,
+        holes: u64,
+    }
+
+    impl RefBook {
+        fn upload(&mut self, id: u32, figures: FlatFigures) -> u32 {
+            let words = 2 * figures.segments + figures.subpaths;
+            let base = self.end as u32;
+            let r = ArenaRecord {
+                figures,
+                base,
+                words,
+                dead: false,
+                queued: 0,
+            };
+            assert!(self.records.insert(id, r).is_none());
+            self.end += u64::from(words);
+            self.live += u64::from(words);
+            base
+        }
+
+        fn get(&self, id: u32) -> Option<&ArenaRecord> {
+            self.records.get(&id).filter(|r| !r.dead)
+        }
+
+        fn release(&mut self, id: u32) -> bool {
+            match self.records.get_mut(&id) {
+                Some(r) if !r.dead => {
+                    r.dead = true;
+                    self.live -= u64::from(r.words);
+                    self.holes += u64::from(r.words);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn compact(&mut self) -> Vec<Move> {
+            self.records.retain(|_, r| !r.dead || r.queued > 0);
+            let mut order: Vec<&mut ArenaRecord> = self.records.values_mut().collect();
+            order.sort_by_key(|r| r.base);
+            let mut moves = Vec::new();
+            let (mut end, mut holes) = (0u64, 0u64);
+            for r in order {
+                moves.push(Move {
+                    from: r.base,
+                    to: end as u32,
+                    words: r.words,
+                });
+                r.base = end as u32;
+                end += u64::from(r.words);
+                if r.dead {
+                    holes += u64::from(r.words);
+                }
+            }
+            self.end = end;
+            self.holes = holes;
+            moves
+        }
+    }
+
+    /// A record's fields the book sets, for comparison.
+    fn fields(r: &ArenaRecord) -> (u32, u32, bool, u32, u32, u32) {
+        (
+            r.base,
+            r.words,
+            r.dead,
+            r.queued,
+            r.figures.segments,
+            r.figures.subpaths,
+        )
+    }
+
+    /// Every record of `book` against `want`'s, in increasing id order.
+    fn same_iteration(book: &mut ArenaBook, want: &RefBook, what: &str) {
+        let got: Vec<_> = book
+            .records
+            .iter_mut()
+            .map(|(id, r)| (id, fields(r)))
+            .collect();
+        let want: Vec<_> = want
+            .records
+            .iter()
+            .map(|(&id, r)| (id, fields(r)))
+            .collect();
+        assert_eq!(got, want, "{what}: the ordered records");
+        assert_eq!(book.records.len(), want.len(), "{what}: held");
+    }
+
+    /// Every lookup of `id` on `book` against `want`: `get` (live or
+    /// `UnknownFlat`), `record_mut`, `contains_key`.
+    fn same_lookup(book: &mut ArenaBook, want: &RefBook, id: u32, what: &str) {
+        let got = book.get(id).ok().map(fields);
+        assert_eq!(got, want.get(id).map(fields), "{what}: get({id})");
+        if got.is_none() {
+            assert!(
+                matches!(book.get(id), Err(Error::UnknownFlat(f)) if f.0 == id),
+                "{what}: get({id})'s error"
+            );
+        }
+        assert_eq!(
+            book.record_mut(id).map(|r| fields(r)),
+            want.records.get(&id).map(fields),
+            "{what}: record_mut({id})"
+        );
+        assert_eq!(
+            book.records.contains_key(&id),
+            want.records.contains_key(&id),
+            "{what}: contains_key({id})"
+        );
+    }
+
+    /// The ids a regime issues: in increasing order from `start`, the
+    /// next `1 + rng % gap` above; with `below`, one upload in eight
+    /// takes instead a fresh id below every id issued so far.
+    struct Ids {
+        next: u32,
+        gap: u64,
+        below: Option<u32>,
+    }
+
+    /// The `FlatRecords` book against an ordered map's under a seeded
+    /// sequence of uploads, releases, queued counts, compactions and
+    /// lookups, for ids dense from 0, sparse (gaps up to 2^16), from
+    /// `u32::MAX` − 2100, and dense with uploads below the held ids:
+    /// every lookup (held, released, dropped, never issued), every
+    /// compaction's moves and the counts, and the records in id order,
+    /// equal; the entries' capacity bounded by the records, not by the
+    /// ids' values.
+    ///
+    /// Mutations caught: an insert below the held ids not shifting the
+    /// positions above it; `retain` not rebuilding the index after a
+    /// removal; `iter_mut` in decreasing id order (the compaction's
+    /// moves of n = 0 paths of equal base reorder); `get_mut` reading
+    /// the entry after the one indexed.
+    #[test]
+    fn flat_records_match_an_ordered_map() {
+        let regimes = [
+            (
+                "dense",
+                Ids {
+                    next: 0,
+                    gap: 1,
+                    below: None,
+                },
+            ),
+            (
+                "sparse",
+                Ids {
+                    next: 7,
+                    gap: 1 << 16,
+                    below: None,
+                },
+            ),
+            (
+                "near u32::MAX",
+                Ids {
+                    next: u32::MAX - 2100,
+                    gap: 1,
+                    below: None,
+                },
+            ),
+            (
+                "below",
+                Ids {
+                    next: 1 << 20,
+                    gap: 1,
+                    below: Some((1 << 20) - 1),
+                },
+            ),
+        ];
+        for (seed, (what, mut ids)) in regimes.into_iter().enumerate() {
+            let mut rng = 0x2545_f491_4f6c_dd1d_u64 ^ (seed as u64 + 1);
+            let mut next = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+            let mut book = ArenaBook::default();
+            let mut want = RefBook::default();
+            let mut issued: Vec<u32> = Vec::new();
+            let mut compactions = 0;
+            for step in 0..3000 {
+                let what = format!("{what}, step {step}");
+                let pick = |issued: &[u32], r: u64| issued[(r % issued.len() as u64) as usize];
+                match next() % 100 {
+                    0..35 => {
+                        let id = match ids.below {
+                            Some(b) if next() % 8 == 0 => {
+                                ids.below = Some(b - 1);
+                                b
+                            }
+                            _ => {
+                                let id = ids.next;
+                                ids.next += (1 + next() % ids.gap) as u32;
+                                id
+                            }
+                        };
+                        let n = (next() % 6) as u32;
+                        let fig = figures(n, u32::from(n > 0) + (next() % 2) as u32 * n.min(1));
+                        let (base, _) = book.upload(id, fig);
+                        assert_eq!(base, want.upload(id, fig), "{what}: upload's base");
+                        issued.push(id);
+                    }
+                    35..55 if !issued.is_empty() => {
+                        let id = pick(&issued, next());
+                        let ok = want.release(id);
+                        assert_eq!(book.release(id).is_ok(), ok, "{what}: release({id})");
+                    }
+                    55..65 if !issued.is_empty() => {
+                        let id = pick(&issued, next());
+                        if let Some(r) = want.records.get_mut(&id) {
+                            r.queued += 1;
+                        }
+                        if let Some(r) = book.record_mut(id) {
+                            r.queued += 1;
+                        }
+                    }
+                    65..72 if !issued.is_empty() => {
+                        let id = pick(&issued, next());
+                        if let Some(r) = want.records.get_mut(&id).filter(|r| r.queued > 0) {
+                            r.queued -= 1;
+                        }
+                        if let Some(r) = book.record_mut(id).filter(|r| r.queued > 0) {
+                            r.queued -= 1;
+                        }
+                    }
+                    72..76 => {
+                        assert_eq!(
+                            book.needs_compaction(),
+                            want.holes > want.live,
+                            "{what}: compaction due"
+                        );
+                        if book.needs_compaction() || next() % 2 == 0 {
+                            assert_eq!(book.compact(), want.compact(), "{what}: moves");
+                            compactions += 1;
+                            same_iteration(&mut book, &want, &what);
+                        }
+                    }
+                    _ => {}
+                }
+                let log = book.log();
+                assert_eq!(
+                    (log.end, log.live, log.holes),
+                    (want.end, want.live, want.holes),
+                    "{what}: counts"
+                );
+                let r = next();
+                let probe = match r % 4 {
+                    0 if !issued.is_empty() => pick(&issued, r >> 2),
+                    1 if !issued.is_empty() => pick(&issued, r >> 2).wrapping_add(1),
+                    2 => (r >> 32) as u32,
+                    _ => ids.next,
+                };
+                same_lookup(&mut book, &want, probe, &what);
+                if step % 50 == 0 {
+                    same_iteration(&mut book, &want, &what);
+                    for &id in &issued {
+                        same_lookup(&mut book, &want, id, &what);
+                    }
+                }
+            }
+            same_iteration(&mut book, &want, what);
+            for &id in &issued {
+                same_lookup(&mut book, &want, id, what);
+            }
+            assert!(compactions > 10, "{what}: {compactions} compactions");
+            assert!(
+                book.records.entries.capacity() <= 2 * issued.len().max(4),
+                "{what}: {} entries' capacity for {} ids",
+                book.records.entries.capacity(),
+                issued.len()
+            );
+        }
+    }
+
+    /// A path a compaction moved: its base read after the compaction, by
+    /// `get` and `record_mut`, is the new one; a dead path a queued fill
+    /// names keeps its record at its new base; ids from near `u32::MAX`.
+    ///
+    /// Mutations caught: `retain` not rebuilding the index after a
+    /// removal (the moved path's position is stale); the compaction not
+    /// rewriting bases.
+    #[test]
+    fn base_read_after_a_compaction_that_moved_the_path() {
+        let top = u32::MAX - 3;
+        let mut book = ArenaBook::default();
+        for id in top..top + 3 {
+            book.upload(id, figures(4, 1));
+        }
+        assert_eq!(book.get(top + 2).expect("held").base, 18);
+        book.release(top).expect("held");
+        book.release(top + 1).expect("held");
+        book.record_mut(top + 1).expect("kept").queued = 1;
+        assert!(book.needs_compaction());
+        book.compact();
+        assert!(!book.records.contains_key(&top), "dropped");
+        assert_eq!(book.record_mut(top + 1).expect("queued").base, 0);
+        assert_eq!(book.get(top + 2).expect("held").base, 9, "moved");
+        assert_eq!(book.record_mut(top + 2).expect("held").base, 9);
+        assert_eq!(book.records.len(), 2);
     }
 }
