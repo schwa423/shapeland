@@ -975,11 +975,11 @@ one reader.
 
 ### SPEC and COUNTERS
 
-**Conclusion: no rule changes meaning. One sentence is proposed for
-R47 item 10, for the owner to adopt separately; `COUNTERS.md` needs
-nothing; no protected file is edited.**
+**Conclusion: no rule changes meaning. One sentence is added to
+R47 item 10, adopted by the owner separately from this design (D-85);
+`COUNTERS.md` needs nothing; no protected file is edited.**
 
-> **R47 item 10, proposed:** "R46: identical bytes across thread
+> **R47 item 10:** "R46: identical bytes across thread
 > counts, repeated runs, and frame sequences rendered with and
 > without raster reuse, and with fills prepared by R19b from
 > flattened paths kept across frames."
@@ -1151,6 +1151,8 @@ None; OQ-42 is untouched.
 
 ## Questions for the owner
 
+Answered by the owner, 2026-12-20: (a), the pick, in each (D-85).
+
 **Q1. The rasterize call.** (a) `rasterize_placed(FlatId, &Placed)`
 (pick); (b) `rasterize_flat(FlatId, M, t)`; (c) both place.
 
@@ -1192,8 +1194,8 @@ This design with its picks and the names and signatures of "The API"
 and "Test surfaces", for steps g1-t, g1, g2-t and g2 to g7 (only new
 test files; `spinext-timing` gains `bench_flat_fills`), built on a branch
 off `spinext` and merged only after the owner's approval (D-83 item
-3); Q4 as picked, (a), unless the owner answers otherwise. It does not amend `SPEC.md` (Q8 is a separate
-decision), touches no protected file (`conformance.rs` included: the
+3); Q4 is (a) (D-85). It does not amend `SPEC.md` (Q8's sentence was
+adopted separately, D-85), touches no protected file (`conformance.rs` included: the
 shared cases report through their own `FlatReport`), changes no field
 of an existing public type that a test builds by a struct literal
 (`Committed` stays as it is; `FlushLog`, `DemoScene` and the demo's

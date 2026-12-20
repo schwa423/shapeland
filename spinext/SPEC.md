@@ -797,7 +797,8 @@ segments within a fill; or the implementation (`cpu`, `simd`,
    leave every other pixel untouched; tile sizes 4, 8 and 16 agree as
    R45 states.
 10. R46: identical bytes across thread counts, repeated runs, and
-    frame sequences rendered with and without raster reuse.
+    frame sequences rendered with and without raster reuse, and with
+    fills prepared by R19b from flattened paths kept across frames.
 11. R48, R40, P5 and P6: frames with clipped groups byte-identical to
     `cpu`; a whole-pixel rectangular clip against the frame P5 names; a
     group of opacity 255 without a clip against the frame P6 names,

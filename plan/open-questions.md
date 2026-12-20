@@ -727,11 +727,22 @@ section.
   build; small-damage frames at any size. To settle it: a tile-size
   option on the timing harness's frame blocks and a comparison of 8
   and 4 against 16. Josh, 2026-12-18: not now; try it later if
-  nothing easier to gain is left. Status: **Open**.
+  nothing easier to gain is left. Status: **Resolved by D-86** (16 stays).
 
   2026-12-19 (D-83 item 2): Josh approved measuring the three tile
   sizes on the current build; the default stays 16 until the
   figures are in and he decides.
+
+  2026-12-19, measured (`spinext/reports/tile-sizes.md`): on Tiger
+  and Paris at 1280 × 800 and 2048 × 2048, whole-surface move, zoom
+  and deep-zoom frames, 16 is fastest on 9 of 10 block kinds and at
+  most 2.4% behind on the tenth; 8 wins only Paris 1280 × 800 move
+  (15% shorter) and loses 43% on the same frame at 2048 × 2048,
+  where it needs a second key pass; 4 is slower everywhere, up to
+  5.5 times. Not measured: small-damage frames. Proposed to Josh:
+  keep 16 as the default.
+
+  2026-12-20: Josh agreed; 16 stays the default (D-86).
 
 - **OQ-42 — Which intermediates of a Spinext frame are worth keeping
   besides rasters and flattened paths.** Raised by Josh, 2026-12-19.
@@ -748,12 +759,3 @@ section.
   bounds the sort. A video in a fixed path would need image paint
   first; with it, each video frame is damage over the path's box and
   no preparation or rasterization. Status: **Open**.
-
-  2026-12-19, measured (`spinext/reports/tile-sizes.md`): on Tiger
-  and Paris at 1280 × 800 and 2048 × 2048, whole-surface move, zoom
-  and deep-zoom frames, 16 is fastest on 9 of 10 block kinds and at
-  most 2.4% behind on the tenth; 8 wins only Paris 1280 × 800 move
-  (15% shorter) and loses 43% on the same frame at 2048 × 2048,
-  where it needs a second key pass; 4 is slower everywhere, up to
-  5.5 times. Not measured: small-damage frames. Proposed to Josh:
-  keep 16 as the default.
