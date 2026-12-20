@@ -431,10 +431,9 @@ fractional phase into the path (`demo/frame.rs:669-689`); moving it to
 t is the retention layer's, not this piece's.
 
 **design/011.** It restructures `prepare` into passes with a reusable
-`Preparer` (design/011 "Step rs1") and is held (D-52). The two meet at
-R19's evaluation: rs1 makes `flatten_quad` and `flatten_cubic` take n,
-which this piece's extraction also does. Whichever lands second uses
-the other's functions; neither changes `prepare`'s bits. `flatten`
+`Preparer` (design/011 "Step rs1"; approved, D-63). The two meet at
+R19's evaluation: rs1's `flatten_quad_n` and `flatten_cubic_n` take n,
+and `flatten` calls them; neither changes `prepare`'s bits. `flatten`
 needs no `Preparer`: its counts give the exact output size before any
 evaluation (no dedup, no shrink rule), so it allocates its two vectors
 once [I].
@@ -588,8 +587,8 @@ M, which R17 allows.
 
 **Q5. R19's evaluation shared.** (a) Extract it into functions both
 preparations call (pick: one copy of the formulas; `prepare`'s tests
-pin its bits). (b) A copy in `flat.rs`: no edit to `prepare.rs` while
-design/011 is held, two copies to keep equal.
+pin its bits). (b) A copy in `flat.rs`: no edit to `prepare.rs`, two
+copies to keep equal.
 
 **Q6. Errors.** (a) New `Error` variants, refusals under one
 `Refused(Refusal)` (pick: one error type for every Spinext call). (b) A

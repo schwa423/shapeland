@@ -1269,3 +1269,57 @@ and 14 dispatches; the sort's capacity is 2^21 keys.) The rule
 describes today's renderer too, whose chains follow the exact
 piece count. design/017's Q4 (which bound) stays open until step
 g0 has measured the bounds and one more chain's cost.
+
+## D-85 — design/017's eight questions answered
+2026-12-20. Josh: "Go with your picks for all." Each of the
+questions design/017 (Draft) puts to the owner is answered (a):
+
+1. **Q1**: the layer places and validates a fill and hands the
+   renderer a placed fill (`rasterize_placed(FlatId, &Placed)`).
+2. **Q2**: a stored point takes 8 bytes.
+3. **Q3**: items are expanded on the GPU.
+4. **Q4**: the piece bound is the loose bound P (O(1) a fill,
+   nothing at upload; one more rasterize chain on Paris, about 0.3
+   ms, two at 2048 × 2048), under D-84's rule.
+5. **Q5**: levels are powers of two with hysteresis, per layer.
+6. **Q6**: the demo's "oversized" test uses the control box, then
+   the exact box past 2^14 px.
+7. **Q7**: flat fills go in chains of their own; a fill over the
+   sort's capacity is rasterized on the CPU.
+8. **Q8**: SPEC R47 item 10 gains "and with fills prepared by R19b
+   from flattened paths kept across frames". No rule changes
+   meaning; no conformance check is edited.
+
+This answers the questions; it is not approval of design/017, which
+stays Draft, built on the branch `spinext-017` and unmerged (D-83
+item 3) until Josh approves it.
+
+## D-86 — Tile size 16 stays `metal`'s default
+2026-12-20. Josh: "Go with your picks for all." Measured on Tiger
+and Paris at 1280 × 800 and 2048 × 2048 (whole-surface move, zoom
+and deep-zoom frames; `spinext/reports/tile-sizes.md`): 16 is
+fastest on 9 of 10 block kinds and at most 2.4% behind on the
+tenth; 8 wins only Paris 1280 × 800 move and needs a second key
+pass at 2048 × 2048; 4 is slower everywhere. Small-damage frames
+are not measured. Resolves OQ-41.
+
+## D-87 — The demo stays on the first preparation until design/017's last step
+2026-12-20. Josh: "Go with your picks for all." The CPU-side second
+preparation (`place` and `transform_flat`, design/016) gains 15% on
+a Paris frame on `metal` and loses 5% on Tiger
+(`spinext/reports/second-preparation.md`); the demo is not switched
+to it meanwhile. The demo's default changes once, at design/017's
+step g7, if that design is approved and its measurement supports it.
+
+## D-88 — Outdated sentences in six approved designs replaced
+2026-12-20. Josh: "Yes, approved, apply all 26". The 26 replacements
+listed in `spinext/reports/design-tidyups.md` are applied to
+design/007, 012, 013, 014, 015 and 016 as worded there. Each records
+a decision already made or a figure already measured (D-63, D-67,
+D-71 to D-73, D-80 to D-82, D-84, D-85; the 3n piece bound; Line's
+0.82 MB; the poll's 0.55 µs); none changes what was approved to be
+built. Two that Josh was pointed at: design/007's Goal 3 joins
+D-84's list (fills, paths, segments) with the goal's own
+(instances, groups, keys); design/012's "Levels" paragraph names
+power-of-two levels kept down to a quarter (D-85 item 5) where it
+said a factor of 4 apart.

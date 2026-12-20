@@ -243,7 +243,10 @@ Invariants a test checks (I1 to I8):
 raster at once when its size is known or learnable without waiting;
 otherwise records it as pending. Pending releases fold at the next
 `release`, `raster_value` or `flush()`, and before a compaction is
-encoded.**
+encoded. A release polls the timeline, learns and folds only when a
+release is pending or the raster released is held and not learned;
+otherwise it touches neither the timeline nor the command buffers
+(D-81).**
 
 - **A held, learned raster** folds at once: its size is in `SlotInfo`
   (`batch.rs` 1064-1075 needs nothing more).
@@ -465,6 +468,7 @@ owner's ban on GPU work still holds, in which case the step waits.
 | tl3a | `ready_at` the later of the writer's value and the layout value | behaviour-preserving; `ready_at`'s answer only | existing tests; `raster_value_after_a_compaction` runs with its expectation changed (above) |
 | tl4 | Non-blocking release, a queued fill dropped (Q1 (b)), pending folds, Q2 (a) with pending releases settled before a compaction; `raster_value` waits only until max(ready-at, layout value); the model's release rule and its tests to match | changes when the CPU waits | existing tests, the tl4 changes above; `raster_value_after_a_later_flush` runs; new: release after an unwaited frame makes no `Tally` wait; reuse-after-release case; drop and compaction cases (Testing plan) |
 | tl5 | Second staging set | changes when the CPU waits; buffers only where it waited | existing tests; new: queued fills after an unwaited flushing frame make no wait; both sets busy makes one |
+| tl6 | `release` polls, learns and folds only with a pending release or a held, unlearned raster (D-81) | changes when the CPU polls; no wait added or removed | every existing test unedited; a unit test of the rule |
 
 design/007's "Waits outside a frame" is amended to match after tl5,
 with the owner's yes (as D-37 item 7 amended it before).
@@ -617,7 +621,9 @@ or any change to the `Renderer` trait.
 - On which thread Metal calls a completion handler; whether statuses
   become visible in commit order (the design does not depend on it).
 - Whether Metal runs command buffers committed after a failed one.
-- What polling `status()` costs per query (not measured).
+- What polling `status()` costs per query: about 0.55 µs a release
+  made while a command buffer is in flight [I from three sizes,
+  retention-layer.md "rl5 as a reorder"]; other queries not measured.
 - Whether churn's wait is a measurable share of a frame: the
   experiment.
 - Line's item count, hence a staging set's exact size.

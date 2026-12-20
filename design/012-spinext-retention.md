@@ -464,8 +464,9 @@ transform stage, measured first. GPU flattening of curves stays
 possible behind the same `FlatId`.**
 
 Options: **(A)** CPU flatten at levels, transform on the GPU (pick):
-topic 1's second preparation, one output per input, one dispatch per
-batch whatever the fill count (D-28's rule). **(B)** Curves on the GPU,
+topic 1's second preparation, one output per input, a fixed number of
+dispatches per batch whatever the fill count, the number of batches
+following the frame's bound on pieces (D-84's rule). **(B)** Curves on the GPU,
 flattened at each transform change (Vello flattens every frame [state
 of the art §1.1]; Spinel flattened on the GPU when it built a raster
 [spinel-like-renderer §1]): no level, but a count, a scan and an
@@ -481,7 +482,8 @@ design/011 [M, fp1, scratch variant]), plus queue walks, 0.61 ms [M,
 fp1]. (A) costs O(fills) on the CPU (k, A, C, box and piece bound) and
 on the GPU one transform dispatch over about 74,000 segments plus items
 found on the GPU (design/008's alternative: three dispatches), keeping 8
-bytes per stored point, about 0.6 MB per level of Line [I]. The frame
+bytes per stored point, about 0.82 MB for Line at level 2 (102,113
+stored segments [M, second-preparation.md "Segments"]). The frame
 would approach "paths retained" less its queue walks, about 2.2 ms
 against 5.62 ms today, plus the transform and item cost, which nothing
 has measured [I, s4-perf less fp1's walks]. It also serves fractional
@@ -490,14 +492,15 @@ s2-meas §2]. Rotation never needs a new level.
 
 **Levels.** R19's count is ⌈√(c·m)⌉ with m linear in scale, so a level 4
 times the scale in use carries at most about twice the segments, and
-levels a factor of 4 apart cover every scale at that cost [I, R19;
-OQ-31]. Which levels exist is the layer's; the renderer refuses ‖M‖_F > s.
+a power-of-two level kept until the scale falls to a quarter of it
+covers every scale at that cost [I, R19; OQ-31; D-85 item 5]. Which levels exist is the layer's; the renderer refuses ‖M‖_F > s.
 
 **What the CPU no longer sees, and where it comes from:** the box, from
 the control-point box under (M, t), rounded outward (the curve lies in
 its hull) [I], an overestimate that grows candidates by an amount to be
 counted; the piece bound, from the stored segment count n and the sum
-of |Δx| + |Δy|, times ‖M‖, plus 2n [I]; `open`, false for every
+of |Δx| + |Δy|, times ‖M‖, plus ⌈n/16⌉ + 3n (a segment of any length
+may cross one vertical and one horizontal pixel line) [I]; `open`, false for every
 path-derived fill since R20 closes every subpath [I, COUNTERS "Per
 raster"]; the item table, found on the GPU (design/008 Q3).
 

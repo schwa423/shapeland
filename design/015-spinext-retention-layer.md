@@ -25,9 +25,9 @@ What it buys: a single place for reuse policy, the `Preparer`
 design/011 needs held across frames, and the interface pieces 3 and 4
 extend. No frame kind is expected to get faster from the layer alone;
 the zoom, rotate and fractional-pan frames may gain what design/011's
-`Preparer` gives (below, "What to measure"). It does not end the hold
-on design/014's tl4 and tl5 (D-61): the demo still waits for each
-frame.
+`Preparer` gives (below, "What to measure"). With the layer built and
+the demo on it, design/014's tl4 and tl5 go ahead (D-73), though the
+demo still waits for each frame.
 
 ## Terms
 
@@ -340,22 +340,19 @@ of the last frame issued (which named it; the frame just committed
 does not); `release_due` releases those whose tag is complete and
 never waits; a caller may instead take them and release them itself;
 (b) release at `commit`; (c) leave timing entirely to callers. **Pick
-(a)** (Q5). Under today's renderer (tl4 held), `release` waits for
-every committed flush (`renderer.rs` 2575-2590), so (b) would block on
-the frame being built when its render has joined a flush [I, as
-design/014 "What to measure" reads it for the churn block]; (a) makes
-the layer's own releases wait only for flushes committed after the
-tag, and the demo, which waits for each frame before releasing
-(`demo/window.rs` 616-625), releases the same ids in the same order at
-the same point.
+(a)** (Q5). Under design/014's tl4 `release` never waits (`renderer.rs`
+2843-2869), so neither (a) nor (b) blocks; (a) releases a retiree
+once the frame that last named it has completed, and the demo, which
+waits for each frame before releasing (`demo/window.rs` 618-625),
+releases the same ids in the same order at the same point.
 
 **What it needs from tl4 and tl5.** From tl4: `release` that never
-waits; then `release_due` may run right after the render is issued,
-and step rl5 moves the demo there. From tl5: nothing directly; a
-caller that queues the next frame's misses while the last flush runs
-gains from it. While they are held the layer runs as above; the demo
-keeps waiting, so the layer does not by itself make the caller D-61
-waits for.
+waits; with it a frame's retirees may be released right after its
+render is issued (step rl5). The demo waits for each frame, so that
+move gains it nothing and costs about 2% of CPU time on Paris 2048²
+deep-zoom; it stays out until a caller does not wait per frame
+(D-82). From tl5: nothing directly; a caller that queues the next
+frame's misses while the last flush runs gains from it.
 
 **Errors.** A miss whose closure fails (R17, the clipper's refusal,
 `demo/frame.rs` 672-701) returns the closure's error and drops the
@@ -371,21 +368,20 @@ later "failed values", the layer would drop every handle whose
 ready-at is at or after the failed value and let the next frame's
 requests miss.
 
-### The five open points on design/014
+### Five points of design/014 the layer touches
 
 **Conclusion: the layer needs no particular outcome of any of the
-five; two of them (gap 1, gap 2) must be settled before tl4, and the
-layer's tests exercise the cases they describe.** Each is a proposal
-the owner has not decided (`spinext/PROGRESS.md` 2026-12-18 03:10,
-03:25, 04:13, 04:45, 05:08).
+five; the owner settled all five in design/014's amendment before tl4
+(D-67, D-71, D-72), and the layer's tests exercise the cases they
+describe.**
 
 | Open point | What the layer does | Needs of each outcome |
 |---|---|---|
-| Gap 1: releasing a queued fill can be forced to wait (Q1 (a) with Q2, Q3) | it retires only rasters a committed and issued frame named, whose fills that render flushed; a queued fill is released only by `take_all` after a failed render | either outcome (defer, or a stated wait) is acceptable; with "defer", `release_due`'s "never waits" holds in every case |
-| Gap 2: a pending release across a compaction | a Paris zoom frame retires 50,620 rasters, which under tl4 are pending while the compacting flush runs: the layer's workload is where it shows | settled before tl4 by either amendment; the layer's GPU test (rl2-t) includes this sequence |
-| Gap 3: `ready_at` omits the layout value (`renderer.rs` 1347-1354; `gpu_timeline.rs` 176-177) | it reads no raster on the CPU; `ready_at` would only be a scheduling hint (a frame naming a raster needs no CPU wait: the GPU orders it) | none; if `ready_at` comes to include the layout value, a later fallback (piece 4) keeps the old raster slightly longer |
-| Lists of values where one wait per pending command buffer is counted (tl2's departure) | it counts no wait itself | none: the equality tests compare two paths on the same renderer build |
-| The value type's extra methods (`ZERO`, `next`) | needs `Ord`, `Copy`, `Default` | none; the move to `spinext-core` carries whatever surface the owner keeps |
+| Gap 1: releasing a queued fill | it retires only rasters a committed and issued frame named, whose fills that render flushed; a queued fill is released only by `take_all` after a failed render | settled (D-71): the release drops the fill from the queue and submits nothing, so `release_due`'s "never waits" holds in every case |
+| Gap 2: a pending release across a compaction | a Paris zoom frame retires 50,620 rasters, which under tl4 are pending while the compacting flush runs: the layer's workload is where it shows | settled (D-72): pending releases are settled before a compaction is encoded, in the compacting flush's one counted wait; the layer's GPU test (rl2-t, `gpu_gap2_releases_across_a_compaction`) runs this sequence |
+| Gap 3: `ready_at` and the layout value | it reads no raster on the CPU; `ready_at` is only a scheduling hint (a frame naming a raster needs no CPU wait: the GPU orders it) | settled (D-72, step tl3a): `ready_at` is the later of the writer's value and the layout value, so a later fallback (piece 4) keeps the old raster slightly longer after a compaction |
+| Lists of values where one wait per pending command buffer is counted (tl2's departure) | it counts no wait itself | settled (D-72): design/014 states the lists tl1 to tl3 built |
+| The value type's methods | needs `Ord`, `Copy`, `Default` | settled (D-67): `TimelineValue::new(u64)` is public in `spinext-core`; `ZERO`, `next` and `get` stay public |
 
 ### The `Preparer`
 
@@ -448,7 +444,8 @@ no-retention baseline, whose timed region a layer would only lengthen;
 ## Steps
 
 **Conclusion: eight steps, four of them tests or a measurement; rl0, rl1 and rl3 preserve behaviour; rl5
-changes when the CPU waits and is held with tl4.** Each ends with
+changes when the CPU waits and stays out while every caller waits for
+each frame (D-82).** Each ends with
 `scripts/presubmit.sh` green and, where a GPU crate is touched, the
 `spinext-metal` and `spinext-timing` GPU suites with
 `SPINEXT_REQUIRE_METAL=1` (D-21) and the corpus. Tests come from an
@@ -464,7 +461,7 @@ covers only optimizations, and rl0 adds behaviour).
 | rl2-t | the oracle and the equality tests in `demo/frame.rs`'s tests, and the GPU sequence for gap 2 (held until tl4) | tests only | rl1 | pass against today's demo |
 | rl3 | the demo's `RasterCache` on the layer | behaviour-preserving | rl1, rl2-t | every existing test unedited; rl2-t |
 | rl4 | the A/B (below) | measurement | rl3; benchmarking allowed | its verdict, reported |
-| rl5 | the demo calls `release_due` right after `render_in_place` | changes when the CPU waits | tl4 approved and built | existing tests; rl2-t's gap 2 case |
+| rl5 | the caller releases a frame's retirees right after `render_in_place` (the demo: `Built::stale` before the wait, D-80); out while the demo waits for each frame (D-82), applied by `git cherry-pick c27f34a` | changes when the CPU waits | tl4 and tl6 built | existing tests; rl2-t's gap 2 case |
 
 ## Testing plan
 

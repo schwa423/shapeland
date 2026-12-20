@@ -184,6 +184,23 @@ is, `renderer.rs` 1475-1508):
    `flush_queue`'s early return (`renderer.rs` 1603) tests both
    queues, and the end of a flush clears both (1657-1660).
 
+**The over-capacity fallback is decided at the `rasterize_placed`
+call**, once: if the fill's P (`piece_bound` of the uploaded path's
+figures and the placement's A) exceeds the renderer's piece capacity
+(2^21, or the capacity `force_piece_capacity` sets), the renderer reads
+the path's points from its CPU-side copy of the arena (never
+GPU-written), runs `transform_flat` to a `PreparedFill` and queues it
+as a prepared fill is queued today (Q7), which may chunk it; else
+(P equal to the capacity included) the fill joins the flat queue. The
+fallback fill counts in `FlushLog`'s `fills` and, as a prepared fill
+does, in `chunked_fills` or a prepared chain, never in `flat_fills`. A
+fill already in the flat queue is not examined again: if a test then
+forces the capacity below its P (only the testing hook can; in
+production the capacity is constant), the flush gives it a flat chain
+of its own, since the cutting rule closes a chain before a fill that
+would pass the capacity and a chain always takes at least one fill;
+the clamps and the overflow report guard it as any bound.
+
 Below `Stages::All`, `rasterize_placed` runs `transform_flat` on the
 CPU and `add_on_cpu`, as `rasterize_all` does for prepared fills
 (`renderer.rs` 2834-2838).
@@ -424,9 +441,8 @@ never reaches the renderer: the layer prepares it by R19.**
   the rest is the model's to check. A zero-length segment is kept.
 - Refusals, and a `Placed` failing `validate_placed`, are decided in
   the layer before the renderer is called; the fill takes R19 (D-57).
-- A flat fill over the piece capacity: `metal` reads its points from
-  the arena (never GPU-written), runs `transform_flat` and queues the
-  `PreparedFill` as today, which may chunk it.
+- A flat fill over the piece capacity takes the fallback of "The
+  per-frame work": `transform_flat` on the CPU, then a prepared fill.
 - **The level is part of the input** ("Levels in the layer"): a
   reference replays the level sequence.
 
@@ -862,8 +878,9 @@ pub struct ArenaLog {                    // u32 words; counts since creation
     pub growths: u32, pub compactions: u32 }
 // FlushLog (`batch_hooks.rs` 50) gains flat_fills (fills the flush
 // rasterized from its flat queue) and flat_chains (chains cut from that
-// queue): u32. A flat fill over the piece capacity is transformed on the
-// CPU and queued as a prepared fill: it counts in `fills` and, as today,
+// queue): u32. A flat fill whose P exceeds the piece capacity at its
+// `rasterize_placed` call is transformed on the CPU and queued as a
+// prepared fill ("The per-frame work"): it counts in `fills` and, as today,
 // in `chunked_fills` or a prepared chain, never in flat_fills, and its
 // pieces in no flat chain. `fills`, `chains`, `dispatches` and `sorts`
 // include the flat fills, the flat chains and the transform dispatch.
@@ -951,7 +968,12 @@ tests call them with `cpu` as reference. Id exhaustion: `cpu` and
 FlatStore`, so a test installs `FlatStore::starting_at(u32::MAX − 1)`;
 `metal` has `force_next_flat_id`. The over-capacity fallback is
 `metal`'s alone (`cpu` and `simd` have no piece capacity), reached
-with `force_piece_capacity`.
+with `force_piece_capacity`; `gpu_flat_renderer.rs` pins its threshold
+(P equal to the forced capacity stays flat, P one above falls back,
+by `flat_fills` and `fills`; `chunked_fills` only when the walk's own bound also exceeds the capacity) and the single-fill flat chain of
+a queued fill whose capacity is forced below its P afterwards.
+`gpu_flat_bounds.rs` pins that `bound_overflows()` never falls across
+flushes: it counts since creation.
 
 **Tiger and Paris**: their loader is private to
 `spinext-timing` (`bench_scene` is `pub(super)`, `bench_blocks.rs`
@@ -975,11 +997,11 @@ one reader.
 
 ### SPEC and COUNTERS
 
-**Conclusion: no rule changes meaning. One sentence is proposed for
-R47 item 10, for the owner to adopt separately; `COUNTERS.md` needs
-nothing; no protected file is edited.**
+**Conclusion: no rule changes meaning. One sentence is added to
+R47 item 10, adopted by the owner separately from this design (D-85);
+`COUNTERS.md` needs nothing; no protected file is edited.**
 
-> **R47 item 10, proposed:** "R46: identical bytes across thread
+> **R47 item 10:** "R46: identical bytes across thread
 > counts, repeated runs, and frame sequences rendered with and
 > without raster reuse, and with fills prepared by R19b from
 > flattened paths kept across frames."
@@ -1019,7 +1041,7 @@ g7, the demo's switch, which is last.**
 | g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces", the three counts constants defined with `RC_WORDS` left at 8 (g2 makes it 11); ignored | fail at `todo!` or `unimplemented!` only | |
 | g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 and `RC_LOOP_WORDS` = 8 in `msl.rs` (the three indices exist from g2-t); `check_loop_input` against `RC_LOOP_WORDS` | `model_flat.rs`; every existing test unchanged | |
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds, with `RC_OVERFLOW`'s bits set in the chain's `rc` (the kernels' writes; reading them is g4's); existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes (one unjudged read, `g3-stage.md`) |
-| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (reading the `RC_OVERFLOW` words at the poll after a flush completes, after `flush()`'s and `sync_pool`'s wait, and at drop; the `bound_overflows` counter and hook), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
+| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (reading the `RC_OVERFLOW` words at the poll after a flush completes, after `flush()`'s and `sync_pool`'s wait, and at drop; the `bound_overflows` counter and hook), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight; the fallback at `rasterize_placed` with P = capacity flat and P = capacity + 1 on the CPU; `bound_overflows()` never falling across flushes | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
 | g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
 | g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
@@ -1078,7 +1100,8 @@ rule; tests by another agent than the builder (D-19).**
   empty: G2 to G7 still run); the empty path; a zero-length segment;
   an all-horizontal fill; segments of 8 and 9 cells; a vertical
   segment of 2^20 subpixels; a corner vertex at 2^20 and one past it;
-  a `Placed` one past G6; P over 2^21 (CPU fallback); zero-segment
+  a `Placed` one past G6; P at the capacity (flat) and one above it
+  (CPU fallback); zero-segment
   fills between others in a chain; each `InvalidFlatPath` case of
   `validate_flat`, on all three renderers.
 - **P, I and the corner box exactly** (`flat_validate.rs`), so a
@@ -1151,6 +1174,8 @@ None; OQ-42 is untouched.
 
 ## Questions for the owner
 
+Answered by the owner, 2026-12-20: (a), the pick, in each (D-85).
+
 **Q1. The rasterize call.** (a) `rasterize_placed(FlatId, &Placed)`
 (pick); (b) `rasterize_flat(FlatId, M, t)`; (c) both place.
 
@@ -1192,8 +1217,8 @@ This design with its picks and the names and signatures of "The API"
 and "Test surfaces", for steps g1-t, g1, g2-t and g2 to g7 (only new
 test files; `spinext-timing` gains `bench_flat_fills`), built on a branch
 off `spinext` and merged only after the owner's approval (D-83 item
-3); Q4 as picked, (a), unless the owner answers otherwise. It does not amend `SPEC.md` (Q8 is a separate
-decision), touches no protected file (`conformance.rs` included: the
+3); Q4 is (a) (D-85). It does not amend `SPEC.md` (Q8's sentence was
+adopted separately, D-85), touches no protected file (`conformance.rs` included: the
 shared cases report through their own `FlatReport`), changes no field
 of an existing public type that a test builds by a struct literal
 (`Committed` stays as it is; `FlushLog`, `DemoScene` and the demo's
