@@ -72,7 +72,7 @@ static inline uint flat_items(Segment s) {
     long dx = abs(long(s.x1) - long(s.x0));
     long dy = abs(long(s.y1) - long(s.y0));
     uint m = dy >= dx ? flat_lines(long(s.y0), long(s.y1)) : flat_lines(long(s.x0), long(s.x1));
-    return (m + 1u) / ITEM_CELLS;
+    return (m + 1u + ITEM_CELLS - 1u) / ITEM_CELLS;
 }
 
 // One coordinate of R19b's vertex rule: (S + 2^(k-1)) >> k, an arithmetic
@@ -173,6 +173,6 @@ kernel void flat_expand(device const uint* positions [[buffer(0)]],
     uint j = min(lo, max(p.segments, 1u) - 1u);
     BatchItem item;
     item.segment = j;
-    item.first = (gid - positions[j]) * ITEM_CELLS;
+    item.first = (gid - positions[j]) * ITEM_CELLS + 1u;
     items[gid] = item;
 }
