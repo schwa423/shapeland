@@ -56,6 +56,9 @@ pub struct Flats<'a> {
     upload_index: &'a mut HashMap<u64, u32, WordBuild>,
     /// The frame's level; `None` in a frame without `begin_frame`.
     level: Option<f64>,
+    /// The last [`FlatRef`] `request_flat` gave and its n, so that
+    /// [`Layer::request_with`] finds a placed miss's n without a search.
+    given: Option<(FlatRef, u32)>,
 }
 
 impl Flats<'_> {
@@ -80,17 +83,24 @@ impl Flats<'_> {
     ) -> Result<(FlatRef, FlatFigures), E> {
         let level = self.level();
         if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
-            return Ok((FlatRef::Held(id), figures));
+            return Ok(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
-            return Ok((FlatRef::Pending(i), self.uploads[i as usize].2));
+            let figures = self.uploads[i as usize].2;
+            return Ok(self.give(FlatRef::Pending(i), figures));
         }
         let flat = make(level)?;
         let figures = validate_flat(&flat)?;
         let i = u32::try_from(self.uploads.len()).expect("fewer than 2³² uploads in a frame");
         self.uploads.push((path, flat, figures));
         self.upload_index.insert(path, i);
-        Ok((FlatRef::Pending(i), figures))
+        Ok(self.give(FlatRef::Pending(i), figures))
+    }
+
+    /// Records `flat` and its n as the last given, and returns them.
+    fn give(&mut self, flat: FlatRef, figures: FlatFigures) -> (FlatRef, FlatFigures) {
+        self.given = Some((flat, figures.segments));
+        (flat, figures)
     }
 }
 
@@ -181,6 +191,10 @@ pub struct Layer<K, V = (), S = WordBuild> {
     /// The flats held, all at `level`, and each one's n by handle.
     flats: FlatMap,
     flat_segments: BTreeMap<FlatId, u32>,
+    /// Σ `flat_bytes` over `flats`, each term the renderer's value when
+    /// the flat became held (a held flat's `flat_bytes` does not change),
+    /// or the first error one of those calls returned.
+    flat_bytes: Result<u64, Error>,
     /// Flats retired and not yet released or taken, each with its tag,
     /// in retirement order.
     flat_retirees: Vec<(FlatId, TimelineValue)>,
@@ -211,6 +225,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             retirees: Vec::new(),
             flats: BTreeMap::new(),
             flat_segments: BTreeMap::new(),
+            flat_bytes: Ok(0),
             flat_retirees: Vec::new(),
             level: None,
             issued: TimelineValue::default(),
@@ -334,6 +349,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                     .map(|(id, _)| (id, tag)),
             );
             self.flat_segments.clear();
+            self.flat_bytes = Ok(0);
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
@@ -394,20 +410,26 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                             uploads: &mut self.uploads,
                             upload_index: &mut self.upload_index,
                             level: self.pending_level,
+                            given: None,
                         };
-                        match make(&mut self.preparer, &mut flats) {
+                        let made = make(&mut self.preparer, &mut flats);
+                        let given = flats.given;
+                        match made {
                             Ok((Make::Prepared(fill), v)) => {
                                 self.misses.push(fill);
                                 self.miss_values.push(v);
                                 Source::Miss(self.misses.len() - 1)
                             }
                             Ok((Make::Placed(flat, placed), v)) => {
-                                let n = match flat {
-                                    FlatRef::Held(id) => *self
+                                let n = match (flat, given) {
+                                    // The ref `request_flat` gave last: its
+                                    // n is at hand.
+                                    (_, Some((g, n))) if g == flat => n,
+                                    (FlatRef::Held(id), _) => *self
                                         .flat_segments
                                         .get(&id)
                                         .expect("a FlatRef::Held of a flat the layer holds"),
-                                    FlatRef::Pending(i) => {
+                                    (FlatRef::Pending(i), _) => {
                                         self.uploads
                                             .get(i as usize)
                                             .expect("a FlatRef::Pending of this frame's uploads")
@@ -512,7 +534,12 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             placed_segments: self.placed_segments,
             uploaded: uploaded.len(),
         };
+        let added = uploaded
+            .iter()
+            .try_fold(0u64, |sum, &id| Ok(sum + r.flat_bytes(id)?));
         let rasters = self.finish(&ids, &placed_ids, &uploaded);
+        // After `finish`, which zeroes the total when the level changes.
+        self.flat_bytes = self.flat_bytes.and_then(|held| added.map(|b| held + b));
         Ok((
             Committed {
                 rasters,
@@ -567,6 +594,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             .collect();
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
         self.flat_segments.clear();
+        self.flat_bytes = Ok(0);
         self.level = None;
         out
     }
@@ -577,8 +605,17 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     }
 
     /// design/017: Σ `flat_bytes` over the held flats; retirees are not
-    /// counted.
-    pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, r: &R) -> Result<u64, Error> {
+    /// counted. The layer keeps the sum as flats become held and leave,
+    /// from `r`'s values when each was uploaded, so this makes no
+    /// renderer call.
+    pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, _r: &R) -> Result<u64, Error> {
+        self.flat_bytes
+    }
+
+    /// The sum [`Layer::flat_bytes_held`] keeps, computed over the held
+    /// flats on each call: the tests' reference.
+    #[cfg(test)]
+    fn flat_bytes_summed<R: FlatRenderer + ?Sized>(&self, r: &R) -> Result<u64, Error> {
         let mut sum = 0u64;
         for &(id, _) in self.flats.values() {
             sum += r.flat_bytes(id)?;
@@ -662,6 +699,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.retirees.clear();
         self.flats.clear();
         self.flat_segments.clear();
+        self.flat_bytes = Ok(0);
         self.flat_retirees.clear();
         self.level = None;
         self.abandon();
@@ -813,5 +851,343 @@ mod tests {
         assert_eq!(c[b2], (RasterId(101), 20));
         assert_eq!(c[d], (RasterId(102), 30));
         assert_eq!(c.prepared, 1);
+    }
+}
+
+#[cfg(test)]
+mod flat_total_tests {
+    //! The running total of `flat_bytes_held` against
+    //! `flat_bytes_summed`, and a placed miss's n taken from the ref
+    //! `request_flat` gave last, over a seeded sequence of frames.
+    //!
+    //! Mutations, each run and restored (D-19), each caught by
+    //! `running_total_matches_the_sum`:
+    //! - `finish` not zeroing the total when the level changes;
+    //! - `take_all_flats` not zeroing it;
+    //! - `forget_all` not zeroing it;
+    //! - `commit_flat` adding an upload's bytes as it uploads, before
+    //!   the batch succeeds (a failed commit counted);
+    //! - `commit_flat` adding the frame's bytes before `finish`, so that
+    //!   a level change drops them;
+    //! - `request_with` taking the last given n for any ref (the guard
+    //!   `g == flat` dropped).
+
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use spinext_core::flat_renderer::{FlatId, FlatRenderer};
+    use spinext_core::{
+        Error, FillRule, FlatPath, Frame, Intermediates, Path, Placed, Point, PreparedFill,
+        RasterBytes, RasterId, RasterValue, Renderer, Segment, Target, TileSize, TimelineValue,
+        flatten,
+    };
+
+    use super::{Layer, Make};
+
+    /// A renderer that issues ids, holds flats with a `flat_bytes` that
+    /// depends on the handle too (so the total must come from the
+    /// renderer, not the figures), and fails one call on demand.
+    #[derive(Default)]
+    struct Stub {
+        next_raster: u32,
+        rasters: BTreeSet<RasterId>,
+        next_flat: u32,
+        flats: BTreeMap<FlatId, u64>,
+        fail_upload: Option<usize>,
+        uploads: usize,
+        fail_rasterize_all: bool,
+        fail_placed_all: bool,
+    }
+
+    impl Stub {
+        fn new_raster(&mut self) -> RasterId {
+            let id = RasterId(self.next_raster);
+            self.next_raster += 1;
+            self.rasters.insert(id);
+            id
+        }
+    }
+
+    impl Renderer for Stub {
+        fn name(&self) -> &str {
+            "stub"
+        }
+
+        fn rasterize(&mut self, _: &PreparedFill) -> Result<RasterId, Error> {
+            Ok(self.new_raster())
+        }
+
+        fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
+            if self.fail_rasterize_all {
+                return Err(Error::TooManySegments { count: 0 });
+            }
+            Ok(fills.iter().map(|_| self.new_raster()).collect())
+        }
+
+        fn release(&mut self, raster: RasterId) -> Result<(), Error> {
+            if self.rasters.remove(&raster) {
+                Ok(())
+            } else {
+                Err(Error::UnknownRaster {
+                    raster,
+                    instance: None,
+                })
+            }
+        }
+
+        fn raster_value(&mut self, _: RasterId) -> Result<RasterValue, Error> {
+            Ok(RasterValue::new())
+        }
+
+        fn render(&mut self, _: &Frame, _: TileSize, _: &mut Target) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    impl Intermediates for Stub {
+        fn completed(&self) -> TimelineValue {
+            TimelineValue::default()
+        }
+
+        fn ready_at(&self, _: RasterId) -> Result<Option<TimelineValue>, Error> {
+            Ok(Some(TimelineValue::default()))
+        }
+
+        fn wait_until(&self, _: TimelineValue) {}
+
+        fn bytes(&self, _: RasterId) -> Result<RasterBytes, Error> {
+            Ok(RasterBytes {
+                bytes: 0,
+                exact: true,
+            })
+        }
+    }
+
+    impl FlatRenderer for Stub {
+        fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
+            let call = self.uploads;
+            self.uploads += 1;
+            if self.fail_upload == Some(call) {
+                return Err(Error::FlatIdsExhausted);
+            }
+            let id = FlatId(self.next_flat);
+            self.next_flat += 1;
+            let bytes = 8 * flat.segment_count() as u64 + u64::from(id.0 % 5);
+            self.flats.insert(id, bytes);
+            Ok(id)
+        }
+
+        fn rasterize_placed(&mut self, flat: FlatId, _: &Placed) -> Result<RasterId, Error> {
+            if !self.flats.contains_key(&flat) {
+                return Err(Error::UnknownFlat(flat));
+            }
+            Ok(self.new_raster())
+        }
+
+        fn rasterize_placed_all(
+            &mut self,
+            fills: &[(FlatId, Placed)],
+        ) -> Result<Vec<RasterId>, Error> {
+            if self.fail_placed_all {
+                return Err(Error::PlacedOutOfRange);
+            }
+            if let Some(&(f, _)) = fills.iter().find(|(f, _)| !self.flats.contains_key(f)) {
+                return Err(Error::UnknownFlat(f));
+            }
+            Ok(fills.iter().map(|_| self.new_raster()).collect())
+        }
+
+        fn release_flat(&mut self, flat: FlatId) -> Result<(), Error> {
+            self.flats
+                .remove(&flat)
+                .map(|_| ())
+                .ok_or(Error::UnknownFlat(flat))
+        }
+
+        fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error> {
+            self.flats
+                .get(&flat)
+                .copied()
+                .ok_or(Error::UnknownFlat(flat))
+        }
+    }
+
+    const UNIT: Placed = Placed {
+        a: [1 << 39, 0, 0, 1 << 39],
+        c: [0, 0],
+    };
+
+    /// Path `k`: a curved triangle of its own size, whose flattening
+    /// depends on the level.
+    fn path_of(k: u64) -> Path {
+        let s = 2.0 + 3.0 * k as f64;
+        let mut p = Path::new();
+        p.move_to(0.0, 0.0)
+            .line_to(s, 0.0)
+            .quad_to(Point::new(s, s), Point::new(0.0, s))
+            .close();
+        p
+    }
+
+    fn good() -> PreparedFill {
+        PreparedFill {
+            segments: vec![Segment::new(0, 0, 32, 32)],
+            rule: FillRule::NonZero,
+        }
+    }
+
+    /// A small LCG.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    const NORMS: [f64; 7] = [0.3, 1.0, 1.5, 3.0, 5.0, 20.0, 70.0];
+
+    /// Seeded frames with hits and misses, level changes, a closure that
+    /// returns a ref other than the last it was given, prepared misses,
+    /// failing uploads, `rasterize_all` and `rasterize_placed_all`, a
+    /// failing `request_with`, `abandon`, plain `commit`,
+    /// `release_due_flat`, `take_all_flats` and `forget_all`. After every
+    /// step `flat_bytes_held` equals the sum over the held flats, and each
+    /// successful commit's `placed_segments` equals the Σ n of the refs
+    /// its placed misses returned.
+    #[test]
+    fn running_total_matches_the_sum() {
+        for seed in 0..40u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let mut r = Stub::default();
+            let mut layer: Layer<u32> = Layer::new();
+            let mut key = 0u32;
+            let mut checked = 0;
+            for step in 0..120 {
+                let what = format!("seed {seed} step {step}");
+                match rng.below(20) {
+                    0 => {
+                        for id in layer.take_all_flats() {
+                            r.release_flat(id).expect("a flat the stub holds");
+                        }
+                    }
+                    1 => layer.forget_all(),
+                    2 => {
+                        layer
+                            .release_due_flat(&mut r)
+                            .expect("releases the due retirees");
+                    }
+                    3 => {
+                        // Prepared misses only, committed by plain
+                        // `commit`, with or without `begin_frame`.
+                        if rng.below(2) == 0 {
+                            layer.begin_frame(NORMS[rng.below(7) as usize]);
+                        }
+                        for _ in 0..rng.below(3) {
+                            key += 1;
+                            layer
+                                .request_with(key, |_, _| {
+                                    Ok::<_, Error>((Make::Prepared(good()), ()))
+                                })
+                                .expect("the request succeeds");
+                        }
+                        layer.commit(&mut r).expect("commits");
+                    }
+                    _ => {
+                        layer.begin_frame(NORMS[rng.below(7) as usize]);
+                        let mut expected_n = 0usize;
+                        let fail_request = rng.below(10) == 0;
+                        let mut failed = false;
+                        let requests = 1 + rng.below(6);
+                        for q in 0..requests {
+                            // Keys repeat across frames, so some hit.
+                            let k = rng.below(12) as u32;
+                            let path = rng.below(8);
+                            let other = rng.below(8);
+                            let twice = rng.below(3) == 0;
+                            let fail = fail_request && q + 1 == requests;
+                            let mut n_returned = None;
+                            let got = layer.request_with(k, |_, flats| {
+                                let made =
+                                    |level| flatten(&path_of(path), FillRule::NonZero, level);
+                                let (ra, fa) = flats.request_flat(path, made)?;
+                                if twice {
+                                    // A second path given last; the first
+                                    // is returned.
+                                    flats.request_flat(other, |level| {
+                                        flatten(&path_of(other), FillRule::NonZero, level)
+                                    })?;
+                                }
+                                if fail {
+                                    return Err(Error::PlacedOutOfRange);
+                                }
+                                n_returned = Some(fa.segments as usize);
+                                Ok((Make::Placed(ra, UNIT), ()))
+                            });
+                            match got {
+                                Ok(_) => expected_n += n_returned.unwrap_or(0),
+                                Err(_) => {
+                                    assert!(fail, "{what}: only the injected failure fails");
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                            if rng.below(4) == 0 {
+                                key += 1;
+                                layer
+                                    .request_with(1000 + key, |_, _| {
+                                        Ok::<_, Error>((Make::Prepared(good()), ()))
+                                    })
+                                    .expect("the request succeeds");
+                            }
+                        }
+                        if !failed {
+                            match rng.below(8) {
+                                0 => layer.abandon(),
+                                1 => {
+                                    r.fail_upload = Some(r.uploads);
+                                    // Fails at its first upload; with none
+                                    // pending, it commits.
+                                    if let Ok((_, flats)) = layer.commit_flat(&mut r) {
+                                        assert_eq!(flats.uploaded, 0, "{what}");
+                                        assert_eq!(flats.placed_segments, expected_n, "{what}");
+                                    }
+                                }
+                                2 => {
+                                    r.fail_rasterize_all = true;
+                                    assert!(layer.commit_flat(&mut r).is_err(), "{what}");
+                                }
+                                3 => {
+                                    r.fail_placed_all = true;
+                                    assert!(layer.commit_flat(&mut r).is_err(), "{what}");
+                                }
+                                _ => {
+                                    let (_, flats) = layer.commit_flat(&mut r).expect("commits");
+                                    assert_eq!(flats.placed_segments, expected_n, "{what}");
+                                }
+                            }
+                            r.fail_upload = None;
+                            r.fail_rasterize_all = false;
+                            r.fail_placed_all = false;
+                        }
+                    }
+                }
+                assert_eq!(
+                    layer.flat_bytes_held(&r),
+                    layer.flat_bytes_summed(&r),
+                    "{what}"
+                );
+                if layer.flats_held() > 0 {
+                    checked += 1;
+                }
+            }
+            assert!(
+                checked > 10,
+                "seed {seed}: flats were held at {checked} steps"
+            );
+        }
     }
 }
