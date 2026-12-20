@@ -330,10 +330,15 @@ impl fmt::Display for Error {
                 "target is {}×{} but the frame surface is {}×{}",
                 target.width, target.height, frame.width, frame.height
             ),
-            Self::UnknownFlat(_)
-            | Self::InvalidFlatPath
-            | Self::PlacedOutOfRange
-            | Self::FlatIdsExhausted => todo!("design/017 step g1: the new errors' text"),
+            Self::UnknownFlat(id) => write!(f, "unknown flat path {}", id.0),
+            Self::InvalidFlatPath => write!(f, "flattened path fails the upload checks"),
+            Self::PlacedOutOfRange => write!(
+                f,
+                "placement out of range: a row past G6 or a corner vertex beyond 2^20 (R19b)"
+            ),
+            Self::FlatIdsExhausted => {
+                write!(f, "flat path ids exhausted: ids are never reused")
+            }
         }
     }
 }

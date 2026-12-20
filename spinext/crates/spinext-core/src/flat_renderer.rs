@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! design/017 "The API": flattened paths kept by a renderer and
-//! rasterized under a placement. A skeleton for step g1-t: the trait's
-//! implementations are step g1's (`cpu`, `simd`) and g4's (`metal`).
+//! rasterized under a placement. `cpu` and `simd` implement the trait
+//! over a [`FlatStore`]; `metal` keeps its own arena (design/017 step g4).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::error::Error;
-use crate::flat::{FlatFigures, FlatPath, Placed};
+use crate::flat::{FlatFigures, FlatPath, Placed, validate_flat};
 use crate::frame::RasterId;
 use crate::renderer::Renderer;
 
@@ -39,12 +39,13 @@ pub trait FlatRenderer: Renderer {
 /// `validate_flat` and a clone, with ids in order and
 /// [`Error::FlatIdsExhausted`] once id `u32::MAX` would be issued; `get`,
 /// `release` and `bytes` return [`Error::UnknownFlat`] for an id not
-/// held. A skeleton for step g1-t; step g1 implements it.
-#[derive(Default)]
+/// held. It neither grows a buffer nor compacts.
+#[derive(Debug, Default)]
 pub struct FlatStore {
     /// The paths held, with their figures.
     paths: BTreeMap<FlatId, (FlatPath, FlatFigures)>,
-    /// The next id to issue.
+    /// The next id to issue. Ids are issued in increasing order, so a
+    /// released id is never issued again.
     next: u32,
 }
 
@@ -52,41 +53,57 @@ pub struct FlatStore {
 impl FlatStore {
     /// An empty store whose first id is 0.
     pub fn new() -> Self {
-        unimplemented!("design/017 step g1: FlatStore::new")
+        Self::default()
     }
 
     /// An empty store whose first id is `next`, for the exhaustion test.
     pub fn starting_at(next: u32) -> Self {
-        let _ = next;
-        unimplemented!("design/017 step g1: FlatStore::starting_at")
+        Self {
+            paths: BTreeMap::new(),
+            next,
+        }
     }
 
-    /// `validate_flat`, then a clone under the next id.
+    /// `validate_flat`, then a clone under the next id. A path that fails
+    /// is [`Error::InvalidFlatPath`]; once the next id would be
+    /// `u32::MAX`, [`Error::FlatIdsExhausted`]. Neither failure holds
+    /// anything or uses an id.
     pub fn upload(&mut self, f: &FlatPath) -> Result<FlatId, Error> {
-        let _ = (f, &self.paths, self.next);
-        unimplemented!("design/017 step g1: FlatStore::upload")
+        let figures = validate_flat(f)?;
+        if self.next == u32::MAX {
+            return Err(Error::FlatIdsExhausted);
+        }
+        let id = FlatId(self.next);
+        self.next += 1;
+        self.paths.insert(id, (f.clone(), figures));
+        Ok(id)
     }
 
     /// The path held under `id` and its figures.
     pub fn get(&self, id: FlatId) -> Result<(&FlatPath, &FlatFigures), Error> {
-        let _ = id;
-        unimplemented!("design/017 step g1: FlatStore::get")
+        self.paths
+            .get(&id)
+            .map(|(path, figures)| (path, figures))
+            .ok_or(Error::UnknownFlat(id))
     }
 
     /// Forgets `id`.
     pub fn release(&mut self, id: FlatId) -> Result<(), Error> {
-        let _ = id;
-        unimplemented!("design/017 step g1: FlatStore::release")
+        self.paths
+            .remove(&id)
+            .map(|_| ())
+            .ok_or(Error::UnknownFlat(id))
     }
 
-    /// `flat_bytes` of `id`: 8·n + 4·subpaths.
+    /// `flat_bytes` of `id`: 8·n + 4·subpaths, the arena's words for the
+    /// path's kept points and subpath ends.
     pub fn bytes(&self, id: FlatId) -> Result<u64, Error> {
-        let _ = id;
-        unimplemented!("design/017 step g1: FlatStore::bytes")
+        let (_, f) = self.get(id)?;
+        Ok(8 * u64::from(f.segments) + 4 * u64::from(f.subpaths))
     }
 
     /// The paths held.
     pub fn len(&self) -> usize {
-        unimplemented!("design/017 step g1: FlatStore::len")
+        self.paths.len()
     }
 }

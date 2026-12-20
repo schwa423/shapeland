@@ -18,9 +18,12 @@ mod raster;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
+use spinext_core::flat::validate_placed;
+use spinext_core::flat_renderer::{FlatId, FlatRenderer, FlatStore};
 use spinext_core::{
-    Error, Frame, Intermediates, PreparedFill, RasterBytes, RasterId, RasterValue, Renderer,
-    Target, TileSize, TimelineValue, validate_prepared_fill, validate_render,
+    Error, FlatPath, Frame, Intermediates, Placed, PreparedFill, RasterBytes, RasterId,
+    RasterValue, Renderer, Target, TileSize, TimelineValue, transform_flat, validate_prepared_fill,
+    validate_render,
 };
 
 pub use crate::kernels::Kernels;
@@ -46,6 +49,8 @@ pub struct SimdRenderer {
     /// The id the next raster gets; ids only increase.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
+    /// The flattened paths uploaded (design/017).
+    flats: FlatStore,
 }
 
 impl SimdRenderer {
@@ -146,6 +151,7 @@ impl SimdRenderer {
             kernels,
             next_id: 0,
             rasters: BTreeMap::new(),
+            flats: FlatStore::new(),
         }
     }
 
@@ -228,49 +234,52 @@ impl SimdRenderer {
     /// The renderer's store of uploaded paths (design/017 "Test
     /// surfaces"), so that a test installs
     /// `FlatStore::starting_at(u32::MAX - 1)` for the exhaustion case.
-    /// A skeleton for step g1-t; step g1 implements it.
     #[doc(hidden)]
-    pub fn flat_store_mut(&mut self) -> &mut spinext_core::flat_renderer::FlatStore {
-        unimplemented!("design/017 step g1: flat_store_mut")
+    pub fn flat_store_mut(&mut self) -> &mut FlatStore {
+        &mut self.flats
+    }
+
+    /// The prepared fill of the path held under `flat` under `placed`:
+    /// [`UnknownFlat`](Error::UnknownFlat) for an id not held, then
+    /// `validate_placed`, then `transform_flat`.
+    fn placed_fill(&self, flat: FlatId, placed: &Placed) -> Result<PreparedFill, Error> {
+        let (path, figures) = self.flats.get(flat)?;
+        validate_placed(figures, placed)?;
+        Ok(transform_flat(path, placed))
     }
 }
 
-/// design/017's flat paths: a skeleton for step g1-t; step g1
-/// implements it.
-impl spinext_core::flat_renderer::FlatRenderer for SimdRenderer {
-    fn upload_flat(
-        &mut self,
-        flat: &spinext_core::FlatPath,
-    ) -> Result<spinext_core::flat_renderer::FlatId, Error> {
-        let _ = flat;
-        unimplemented!("design/017 step g1: upload_flat")
+/// design/017's flat paths, held in a [`FlatStore`]: `rasterize_placed`
+/// is `validate_placed`, `transform_flat`, `rasterize`.
+impl FlatRenderer for SimdRenderer {
+    fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
+        self.flats.upload(flat)
     }
 
-    fn rasterize_placed(
-        &mut self,
-        flat: spinext_core::flat_renderer::FlatId,
-        placed: &spinext_core::Placed,
-    ) -> Result<RasterId, Error> {
-        let _ = (flat, placed);
-        unimplemented!("design/017 step g1: rasterize_placed")
+    fn rasterize_placed(&mut self, flat: FlatId, placed: &Placed) -> Result<RasterId, Error> {
+        let fill = self.placed_fill(flat, placed)?;
+        self.rasterize(&fill)
     }
 
-    fn rasterize_placed_all(
-        &mut self,
-        fills: &[(spinext_core::flat_renderer::FlatId, spinext_core::Placed)],
-    ) -> Result<Vec<RasterId>, Error> {
-        let _ = fills;
-        unimplemented!("design/017 step g1: rasterize_placed_all")
+    /// Every pair is checked before any is rasterized, so a failure
+    /// retains nothing.
+    fn rasterize_placed_all(&mut self, fills: &[(FlatId, Placed)]) -> Result<Vec<RasterId>, Error> {
+        for (flat, placed) in fills {
+            let (_, figures) = self.flats.get(*flat)?;
+            validate_placed(figures, placed)?;
+        }
+        fills
+            .iter()
+            .map(|(flat, placed)| self.rasterize_placed(*flat, placed))
+            .collect()
     }
 
-    fn release_flat(&mut self, flat: spinext_core::flat_renderer::FlatId) -> Result<(), Error> {
-        let _ = flat;
-        unimplemented!("design/017 step g1: release_flat")
+    fn release_flat(&mut self, flat: FlatId) -> Result<(), Error> {
+        self.flats.release(flat)
     }
 
-    fn flat_bytes(&self, flat: spinext_core::flat_renderer::FlatId) -> Result<u64, Error> {
-        let _ = flat;
-        unimplemented!("design/017 step g1: flat_bytes")
+    fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error> {
+        self.flats.bytes(flat)
     }
 }
 

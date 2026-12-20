@@ -136,7 +136,6 @@ fn placements(
 /// is its Q fails); a single-vertex subpath counted as a segment, so that
 /// the subpath ends check fails on the path that has one.
 #[test]
-#[ignore = "g1"]
 fn flatten_output_passes() {
     for (name, f) in by_hand_flats() {
         assert!(validate_flat(&f).is_ok(), "{name}");
@@ -166,7 +165,6 @@ fn flatten_output_passes() {
 /// passes); the e range one wider on either side; n compared with < 2^20
 /// + 1 counted with the single-vertex subpaths.
 #[test]
-#[ignore = "g1"]
 fn each_invalid_flat_path_case() {
     for (name, f) in invalid_flats() {
         assert_eq!(
@@ -248,7 +246,6 @@ fn invalid_flats() -> Vec<(&'static str, FlatPath)> {
 /// check with < for ≤; n checked with < 2^20; subpath ends required to
 /// increase strictly.
 #[test]
-#[ignore = "g1"]
 fn the_extremes_pass() {
     let mut cases = Vec::new();
     let mut f = base();
@@ -291,7 +288,6 @@ fn the_extremes_pass() {
 /// `Refused(Level)`); any check of G1 to G7 reordered or dropped; a
 /// figure (box, origin, h, e, Q) not carried from the path.
 #[test]
-#[ignore = "g1"]
 fn place_figures_equals_place() {
     let mut inputs = by_hand_inputs();
     inputs.extend(clamp_inputs());
@@ -339,7 +335,6 @@ fn place_figures_equals_place() {
 /// instead of the stored points' box (generated paths far from their
 /// origin fail the range); the G6 check with ≥ 2^62 for ≥ 2^63.
 #[test]
-#[ignore = "g1"]
 fn placed_from_place_passes() {
     let square = flatten(&square_9_10(), FillRule::NonZero, 2.0).expect("flattens");
     let fig = validate_flat(&square).expect("valid");
@@ -374,7 +369,6 @@ fn placed_from_place_passes() {
 /// the check skipped, or on one axis only; the corner box replaced by the
 /// stored points' own vertices (the diamond passes).
 #[test]
-#[ignore = "g1"]
 fn corner_box_range() {
     let tri = |a: [i32; 2]| flat_of(vec![[0, 0], a, [a[0] / 2, a[1] / 2 + 1]], vec![3]);
     for (name, f, ok) in [
@@ -444,7 +438,6 @@ fn corner_box_range() {
 /// without the 2^38 term, or without `abs`; G6 computed in i64 (it
 /// overflows); Q_x and Q_y swapped.
 #[test]
-#[ignore = "g1"]
 fn g6_row_check_exactly() {
     let q = 1i64 << 29;
     // a·2^29 = 2^63 − 2^38 − 2^29: with |C| = 2^29 − 1 the row is 2^63 − 1.
@@ -496,7 +489,6 @@ fn g6_row_check_exactly() {
 /// P or I without their n = 0 case (⌈0/16⌉ is 0, but the numerator
 /// under `i64::MAX` is not).
 #[test]
-#[ignore = "g1"]
 fn nothing_to_check_without_segments() {
     let worst = Placed {
         a: [i64::MAX; 4],
@@ -588,7 +580,6 @@ fn seventeen() -> FlatPath {
 /// `MoveTo`); |Δq| without `abs` (the negative case); a carried field
 /// not copied.
 #[test]
-#[ignore = "g1"]
 fn figures_by_hand() {
     let between = flat_of(
         vec![[0, 0], [4, 0], [0, 3], [100, -100], [5, 5], [8, 5], [5, 8]],
@@ -651,7 +642,6 @@ fn figures_by_hand() {
 /// −1); `rows` without its plus 1; `validate_placed`'s P or I not
 /// `piece_bound`'s or `item_bound`'s.
 #[test]
-#[ignore = "g1"]
 fn bounds_exact_by_hand() {
     let k = 1i64 << K;
     let first = Placed {
@@ -734,7 +724,6 @@ fn bounds_exact_by_hand() {
 /// keeping the path; `upload` without `validate_flat`; exhaustion
 /// checked at u32::MAX − 1 or not at all (wrapping to 0).
 #[test]
-#[ignore = "g1"]
 fn flat_store() {
     let between = flat_of(
         vec![[0, 0], [4, 0], [0, 3], [100, -100], [5, 5], [8, 5], [5, 8]],

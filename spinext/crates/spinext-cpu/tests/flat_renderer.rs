@@ -27,7 +27,6 @@ use spinext_testkit::flat_renderer::{
 ///
 /// Mutations caught: any of the faults of [`Faulty`] in `cpu` itself.
 #[test]
-#[ignore = "g1"]
 fn shared_cases() {
     let report = check_flat_all(
         &mut CpuRenderer::new(),
@@ -44,7 +43,6 @@ fn shared_cases() {
 /// Mutations caught: `cpu` not using its store's ids; exhaustion not
 /// checked (the id wraps to 0).
 #[test]
-#[ignore = "g1"]
 fn ids_exhausted() {
     let mut r = CpuRenderer::new();
     *r.flat_store_mut() = FlatStore::starting_at(u32::MAX - 1);
@@ -212,7 +210,6 @@ fn assert_fails(report: &FlatReport, check: &str) {
 ///
 /// Mutations caught: a check failing an honest renderer.
 #[test]
-#[ignore = "g1"]
 fn the_faultless_wrapper_passes() {
     let report = check_flat_all(
         &mut Faulty::new(Fault::None),
@@ -224,7 +221,6 @@ fn the_faultless_wrapper_passes() {
 
 /// `check_flat_uploads` reports an id reused after a release.
 #[test]
-#[ignore = "g1"]
 fn uploads_catch_a_reused_id() {
     assert_fails(
         &check_flat_uploads(&mut Faulty::new(Fault::ReuseId)),
@@ -235,7 +231,6 @@ fn uploads_catch_a_reused_id() {
 /// `check_flat_errors` reports a failing `rasterize_placed_all` that
 /// retains the pairs before the bad one.
 #[test]
-#[ignore = "g1"]
 fn errors_catch_a_retained_fill() {
     let report = check_flat_errors(
         &mut Faulty::new(Fault::RetainOnFailure),
@@ -246,7 +241,6 @@ fn errors_catch_a_retained_fill() {
 
 /// `check_flat_errors` reports a missing refusal.
 #[test]
-#[ignore = "g1"]
 fn errors_catch_a_missing_refusal() {
     let report = check_flat_errors(
         &mut Faulty::new(Fault::NoRefusal),
@@ -257,7 +251,6 @@ fn errors_catch_a_missing_refusal() {
 
 /// `check_flat_rasters` reports a wrong t.
 #[test]
-#[ignore = "g1"]
 fn rasters_catch_a_wrong_t() {
     let report = check_flat_rasters(&mut Faulty::new(Fault::WrongT), &mut CpuRenderer::new(), 1);
     assert_fails(&report, "rasters");
@@ -265,7 +258,6 @@ fn rasters_catch_a_wrong_t() {
 
 /// `check_flat_frames` reports a wrong t in a frame's flat fills.
 #[test]
-#[ignore = "g1"]
 fn frames_catch_a_wrong_t() {
     let report = check_flat_frames(&mut Faulty::new(Fault::WrongT), &mut CpuRenderer::new(), 1);
     assert_fails(&report, "frames");

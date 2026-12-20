@@ -28,7 +28,6 @@ fn thread_counts() -> Vec<usize> {
 /// its `rasterize_placed_all` retaining a pair before a failing one;
 /// its store issuing ids out of order or again after a release.
 #[test]
-#[ignore = "g1"]
 fn shared_cases() {
     for n in thread_counts() {
         let report = check_flat_all(
@@ -47,7 +46,6 @@ fn shared_cases() {
 /// Mutations caught: `simd` not using its store's ids; exhaustion not
 /// checked (the id wraps to 0).
 #[test]
-#[ignore = "g1"]
 fn ids_exhausted() {
     let mut r = SimdRenderer::with_threads(2);
     *r.flat_store_mut() = FlatStore::starting_at(u32::MAX - 1);
