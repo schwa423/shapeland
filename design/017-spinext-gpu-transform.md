@@ -350,7 +350,8 @@ Per segment, the rounded endpoints being within half a subpixel of
 the exact ones, |ΔX| ≤ (|A00|·|Δq_x| + |A01|·|Δq_y|)/2^39 + 1, so Σ|ΔX|
 ≤ (|A00|·L_x + |A01|·L_y)/2^39 + n, likewise Y [I]; `crossed`
 (`raster.rs` 690-693) is at most (|d| + 31)/32. Hence, in u128 with
-ceilings (both fit u64: P < 2^42 under G6 [I]):
+ceilings, saturated to `u64::MAX` (P < 2^42 under G6 [I], so a
+placement `validate_placed` accepts never saturates):
 
 - **P** = ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ +
   ⌈n/16⌉ + 3n, from pieces = crossed_y + crossed_x + 1 per sloped
@@ -525,14 +526,15 @@ pub struct PlacedBounds {     // all 0 when n = 0
 }
 pub fn validate_flat(f: &FlatPath) -> Result<FlatFigures, Error>;
 pub fn place_figures(f: &FlatFigures, m: Transform, t: [f64; 2])
-    -> Result<Placed, Error>;              // `place` calls it
+    -> Result<Placed, Error>;              // `place`'s G1 to G7, copied
 pub fn validate_placed(f: &FlatFigures, p: &Placed)
     -> Result<PlacedBounds, Error>;
 pub fn piece_bound(f: &FlatFigures, a: [i64; 4]) -> u64; // P; 0 if n = 0
 pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64;  // I; 0 if n = 0
+// Both total: u128 inside, saturating to u64::MAX for any A.
 
 // spinext-core flat_renderer.rs: `cpu`'s and `simd`'s uploads
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct FlatStore { /* BTreeMap<FlatId, (FlatPath, FlatFigures)>, next id */ }
 impl FlatStore {
     pub fn new() -> Self;
@@ -558,15 +560,20 @@ through `arena_log`, "Test surfaces").
 - **Why a placed fill** (Q1): refusals are known at request time,
   where the caller can still prepare by R19, not at commit. `place`
   costs about 40 ns a fill [I, from p3-6's Paris `place`].
-- **`place` keeps its behaviour.** Its body moves into
-  `place_figures`, whose early return for the empty path reads
-  `empty` (no stored point at all, today's `points.is_empty()`,
+- **`place` is untouched; `place_figures` is a copy** of its G1 to G7
+  on the figures, since `place` must not gain a pass over the points
+  nor change behaviour before the owner approves. A test keeps the two
+  equal (`place_figures(validate_flat(f)?, m, t)` = `place(f, m, t)`,
+  values and errors) on the seeded and by-hand paths, and on Tiger and
+  Paris where a step has the scenes. Its early return for the empty
+  path reads `empty` (no stored point, today's `points.is_empty()`,
   `flat.rs` 465), not n = 0: a path of one `MoveTo` has n = 0 and
-  still runs G2 to G7, as today and as the testkit's `place_ref`
-  (`flat_reference.rs` 629). `place`'s tests pin it.
+  still runs G2 to G7, as `place` and the testkit's `place_ref`
+  (`flat_reference.rs` 629) do.
 - **Errors** (new variants): `UnknownFlat(FlatId)`,
   `InvalidFlatPath`, `PlacedOutOfRange`, `FlatIdsExhausted`.
-  `Refused` is never returned by a renderer.
+  `Refused` is never returned by a renderer. Their `Display` wording
+  is the implementer's; no test matches on it (tests match variants).
 - **`cpu` and `simd`** hold a `FlatStore`; `rasterize_placed` is
   `validate_placed`, `transform_flat`, `rasterize`.
 - **`spinext-retain`** (`layer.rs`; `request`, `commit` and
@@ -945,7 +952,7 @@ g7, the demo's switch, which is last.**
 | g0 | done: counts, `metal` frames with R19b fills, one more chain | bounds held; sweep = brute force | the measurements behind Q4's pick |
 | g1-t | test agent, against "The API": core's `spinext-core/tests/flat_validate.rs` (figures, P, I and `PlacedBounds` by hand, exact); testkit `flat_renderer.rs` (the shared cases); `spinext-cpu/tests/flat_renderer.rs` and `spinext-simd/tests/flat_renderer.rs` calling them; `spinext-retain/tests/flat_layer.rs` (g6); the skeleton of every type and function of "The API"; ignored with their steps | fail at `todo!` or `unimplemented!` only | |
 | g1 | core: `FlatFigures`, `PlacedBounds`, validators, `place_figures`, `piece_bound`, `item_bound`, errors, trait, `FlatStore`; `cpu`, `simd` | g1-t's tests; `place` and flatten tests unchanged; `no_std` clippy; protected files untouched | |
-| g2-t | test agent, after g1: `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces"; ignored | fail at `todo!` or `unimplemented!` only | |
+| g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces"; ignored | fail at `todo!` or `unimplemented!` only | |
 | g2 | `model/flat.rs`; `pub mod flat` in `model.rs`; `RC_FLAT_LEN`, `RC_FLAT_TOTAL`, `RC_OVERFLOW` and `RC_WORDS` = 11 in `msl.rs` | `model_flat.rs`; every existing test unchanged | |
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (poll, `flush()`, drop), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
@@ -1008,7 +1015,13 @@ rule; tests by another agent than the builder (D-19).**
   column0 0, rows 1, columns 1, P 15, I 7; triangle 0, 0, 3, 3, P 18,
   I 6. Under A = (2^40, 0, 0, 2^40), C = (5·2^39, −40·2^39), so X =
   2q_x + 5, Y = 2q_y − 40: square row0 −2, column0 0, rows 2, columns
-  1, P 16, I 7; triangle −2, 0, 5, 5, P 26, I 7.
+  1, P 16, I 7; triangle −2, 0, 5, 5, P 26, I 7. **n > 128** (g2-t),
+  so ⌈n/64⌉ for ⌈n/128⌉ fails: the sawtooth q_i = (i, i mod 2), i = 0
+  to 199, one subpath, n 200, L_x = 199 + 199 = 398, L_y = 199 + 1 =
+  200, under A = (2^39, 0, 0, 2^39), C = 0: P = ⌈598/32⌉ + ⌈200/16⌉ +
+  600 = 19 + 13 + 600 = 632; I = ⌈598/256⌉ + ⌈200/128⌉ + ⌈1800/8⌉ = 3
+  + 2 + 225 = 230 (232 under ⌈n/64⌉); row0 0, column0 0, rows 1,
+  columns 7.
 - **The model** (`model.rs` 1-19's rule for every stage): every word
   the new kernels write, compared with the GPU byte for byte, and
   itself with `transform_flat` and the item walk ("Test surfaces").
@@ -1035,8 +1048,8 @@ rule; tests by another agent than the builder (D-19).**
   closing segment to the subpath's second point; a single-vertex
   subpath kept; ⌊ for ⌈ in the item count; `flat_expand`'s `first` off
   by one cell; the fill search taking the first base ≤ g; padding
-  dropped; P without 3n, P with 4n, ⌈n/8⌉ for ⌈n/16⌉ (the exact
-  values); `validate_placed` skipping G6; `validate_flat` skipping the
+  dropped; P without 3n, P with 4n, ⌈n/8⌉ for ⌈n/16⌉, ⌈n/64⌉ for ⌈n/128⌉ (the
+  exact values); `validate_placed` skipping G6; `validate_flat` skipping the
   Q or e check; growth copying live paths only; `place_figures`
   testing n = 0; the overflow words never read (the `flush()` case).
   **A clamp is mutated only in the model** (`flat_expand` ignoring
