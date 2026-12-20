@@ -584,6 +584,40 @@ pub(super) fn whole_fills(
     })
 }
 
+/// design/017 (`frame-gpuflat-metal`): every fill of `vf` in the builder's
+/// order, as (index of its anchored path among the flattened paths,
+/// `place`'s M, t) when it is not clipped, `None` when it is.
+pub(super) fn entry_placements(
+    vf: &ViewFills,
+) -> impl Iterator<Item = Option<(usize, Transform, [f64; 2])>> + '_ {
+    vf.entries.iter().map(|e| match e {
+        Entry::Whole { phase, flat, .. } => Some((*flat, vf.m, *phase)),
+        Entry::Clipped { .. } => None,
+    })
+}
+
+/// design/017 (`frame-gpuflat-metal`): fill `k` of `vf` prepared as
+/// [`place_view`] prepares a fill it does not place: a fill not clipped by
+/// `preparer`, a clipped one by the clipper.
+pub(super) fn first_preparation(
+    vf: &ViewFills,
+    k: usize,
+    preparer: &mut Preparer,
+) -> Result<PreparedFill, String> {
+    match &vf.entries[k] {
+        Entry::Whole { shifted, .. } => preparer
+            .prepare(shifted)
+            .map_err(|e| format!("prepare: {e:?}")),
+        Entry::Clipped {
+            fill,
+            shift,
+            region,
+        } => clip::clip_fill(&fill.path, fill.rule, vf.l, *shift, region)
+            .map(|c| c.fill)
+            .map_err(|e| format!("clipping: {e}")),
+    }
+}
+
 /// Every path of `paths` flattened at `level`, in order.
 pub(super) fn flatten_paths(paths: &[Arc<Fill>], level: f64) -> Vec<Result<FlatPath, Error>> {
     paths

@@ -216,7 +216,8 @@ pub enum Unit {
     /// Whole frames on `metal` in place with the second preparation
     /// (D-83 item 2): the fills of [`Unit::FrameFlat`] (`glyph`, `line`,
     /// `paragraph`) or of [`Unit::Place`]'s bench units
-    /// (`tiger-1280x800`, `paris-1280x800`), placed by
+    /// (`tiger-1280x800`, `paris-1280x800`, and in `flat-frame-gpu`
+    /// `tiger-2048x2048`, `paris-2048x2048`), placed by
     /// `spinext_core::place` and `spinext_core::transform_flat`, then
     /// rasterized, the whole surface rendered in place and waited for, and
     /// the rasters released, back to back. One block
@@ -234,6 +235,13 @@ pub enum Unit {
     /// capacity forced lower (`force_piece_capacity`) so that each view's
     /// flush cuts exactly one more chain, no fill chunked. One block.
     FrameChainsPlus(&'static str),
+    /// [`Unit::FrameFlatMetal`]'s frames drawn through design/017's
+    /// `FlatRenderer` on `metal`: every path flattened and uploaded once at
+    /// setup, each frame `place_figures` for every fill, then
+    /// `rasterize_placed_all`, the whole surface rendered in place and
+    /// waited for, and the rasters released, back to back. One block
+    /// ([`frame_gpuflat_block`]).
+    FrameGpuFlatMetal(&'static str),
 }
 
 impl Unit {
@@ -244,7 +252,8 @@ impl Unit {
     /// `frame-flat:line`, `frame-prepare:line`, `bench-tiles:tiger-1280x800`,
     /// `frame-flat-metal:line`, `frame-prepare-metal:line`,
     /// `frame-chains-base:paris-1280x800`,
-    /// `frame-chains-plus1:paris-1280x800`, ...
+    /// `frame-chains-plus1:paris-1280x800`,
+    /// `frame-gpuflat-metal:paris-2048x2048`, ...
     pub fn name(self) -> String {
         match self {
             Unit::Flush => "flush".into(),
@@ -268,6 +277,7 @@ impl Unit {
             Unit::FramePrepareMetal(s) => format!("frame-prepare-metal:{s}"),
             Unit::FrameChainsBase(s) => format!("frame-chains-base:{s}"),
             Unit::FrameChainsPlus(s) => format!("frame-chains-plus1:{s}"),
+            Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
         }
     }
 }
@@ -545,6 +555,80 @@ pub fn frame_metal_block(scene: &str, flattened: bool) -> String {
     format!(
         "{unit}/{scene}/metal in place T16; {prep}; {frames}; rasterize, render the whole \
          surface, wait, release; back to back"
+    )
+}
+
+/// The scenes of the block group `flat-frame-gpu` (design/017 step g5):
+/// the five of [`FLAT_FRAME_METAL_UNITS`] and Tiger and Paris-30k at
+/// 2048 × 2048.
+pub const FLAT_FRAME_GPU_SCENES: [&str; 7] = [
+    "glyph",
+    "line",
+    "paragraph",
+    "tiger-1280x800",
+    "paris-1280x800",
+    "tiger-2048x2048",
+    "paris-2048x2048",
+];
+
+/// The units of design/017 step g5: `frame-flat-metal` of each scene of
+/// [`FLAT_FRAME_GPU_SCENES`], then `frame-prepare-metal`, then
+/// `frame-gpuflat-metal` of each, so that the three kinds are timed in one
+/// run. The block group `flat-frame-gpu`; not in the default
+/// set. The first ten are [`FLAT_FRAME_METAL_UNITS`]'s units, the same
+/// blocks.
+pub const FLAT_FRAME_GPU_UNITS: [Unit; 21] = [
+    Unit::FrameFlatMetal("glyph"),
+    Unit::FrameFlatMetal("line"),
+    Unit::FrameFlatMetal("paragraph"),
+    Unit::FrameFlatMetal("tiger-1280x800"),
+    Unit::FrameFlatMetal("paris-1280x800"),
+    Unit::FrameFlatMetal("tiger-2048x2048"),
+    Unit::FrameFlatMetal("paris-2048x2048"),
+    Unit::FramePrepareMetal("glyph"),
+    Unit::FramePrepareMetal("line"),
+    Unit::FramePrepareMetal("paragraph"),
+    Unit::FramePrepareMetal("tiger-1280x800"),
+    Unit::FramePrepareMetal("paris-1280x800"),
+    Unit::FramePrepareMetal("tiger-2048x2048"),
+    Unit::FramePrepareMetal("paris-2048x2048"),
+    Unit::FrameGpuFlatMetal("glyph"),
+    Unit::FrameGpuFlatMetal("line"),
+    Unit::FrameGpuFlatMetal("paragraph"),
+    Unit::FrameGpuFlatMetal("tiger-1280x800"),
+    Unit::FrameGpuFlatMetal("paris-1280x800"),
+    Unit::FrameGpuFlatMetal("tiger-2048x2048"),
+    Unit::FrameGpuFlatMetal("paris-2048x2048"),
+];
+
+/// Timed frames of a `paris-2048x2048` block of `flat-frame-gpu` (the
+/// other Paris blocks take [`FRAME_METAL_PARIS_FRAMES`], Tiger's and the
+/// text scenes' [`FLAT_FRAMES`]): a `frame-prepare-metal:paris-2048x2048`
+/// frame took about 59 ms on an Apple M1 Max in one unjudged run
+/// (`frame-flat-metal:` about 54 ms, `frame-gpuflat-metal:` about 44 ms),
+/// so 251 frames take about 15 s; odd, as the medians need.
+pub const FRAME_METAL_PARIS_2048_FRAMES: usize = 251;
+
+/// The name of the block of the unit `frame-gpuflat-metal:{scene}`:
+/// [`frame_metal_block`]'s frame, its fills drawn through `FlatRenderer`.
+///
+/// ```
+/// use spinext_timing::workloads::frame_gpuflat_block;
+/// assert_eq!(frame_gpuflat_block("line"),
+///     "frame-gpuflat-metal/line/metal in place T16; FlatRenderer place_figures and rasterize_placed_all, paths uploaded at setup; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, wait, release; back to back");
+/// assert_eq!(frame_gpuflat_block("paris-2048x2048"),
+///     "frame-gpuflat-metal/paris-2048x2048/metal in place T16; FlatRenderer place_figures and rasterize_placed_all, paths uploaded at setup; zoom views A and B alternating; the fills the demo's build prepares; rasterize, render the whole surface, wait, release; back to back");
+/// ```
+pub fn frame_gpuflat_block(scene: &str) -> String {
+    let rest = frame_metal_block(scene, true);
+    let rest = rest
+        .strip_prefix("frame-flat-metal")
+        .and_then(|r| r.split_once("crate place and transform_flat"))
+        .expect("frame_metal_block's unit and preparation");
+    format!(
+        "frame-gpuflat-metal{}FlatRenderer place_figures and rasterize_placed_all, paths \
+         uploaded at setup{}",
+        rest.0, rest.1
     )
 }
 
@@ -971,6 +1055,22 @@ pub struct BlockResult {
     ///   `chains_A` and `chains_B` (the chains each view's flush cuts,
     ///   checked against the renderer's flush log), and in
     ///   `frame-chains-plus1` `chains_A_at_2^21` and `chains_B_at_2^21`;
+    /// - the `frame-gpuflat-metal` blocks (design/017 step g5): `pixels`
+    ///   (`equal to simd from place and transform_flat on the same
+    ///   flattened paths, at both scales or views`), the
+    ///   `frame-flat-metal` block's `note`, `fills` or `fills_{v}`,
+    ///   `fills_clipped_{v}` and `level`, `stored_segments` and
+    ///   `timed_frames`; `uploaded_paths`; then per scale or view `s`:
+    ///   `placed_fills_{s}`, `refused_{s}` and `errors_{s}` (the fills
+    ///   that took the first preparation, as the `frame-flat-metal`
+    ///   block's), `pieces_bound_{s}` and `items_bound_{s}` (Σ P and Σ I
+    ///   of the placed fills), and from the flush log of one frame drawn
+    ///   before timing `flush_fills_{s}`, `flat_fills_{s}`,
+    ///   `flat_chains_{s}`, `chains_{s}`, `cpu_fallback_fills_{s}` (placed
+    ///   fills the renderer transformed on the CPU), `dispatches_{s}` and
+    ///   `command_buffers_{s}`; `pixels_sha256_{s}`; after the host's
+    ///   items, `bound_overflows`, the renderer's counter after the block
+    ///   (0, else the block is an error);
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;

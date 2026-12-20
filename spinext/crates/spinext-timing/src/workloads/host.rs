@@ -776,6 +776,7 @@ pub(crate) fn run_units_in(
             Unit::FrameChainsPlus(scene) => {
                 flat_metal::chains::chains_part(&mut host, scene, true)?
             }
+            Unit::FrameGpuFlatMetal(scene) => flat_metal::gpuflat::gpuflat_part(&mut host, scene)?,
         }
     }
     let _ = profile::set_standard_policy();
