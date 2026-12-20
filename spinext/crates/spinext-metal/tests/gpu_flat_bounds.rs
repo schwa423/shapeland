@@ -95,7 +95,6 @@ fn forced_reserves_through_the_hooks() {
 /// the panic before the count (`bound_overflows()` 0 after it); a word
 /// counted once per bit (2 for both).
 #[test]
-#[ignore = "g4"]
 fn report_at_flush() {
     run_in_child("flat_bounds/report_flush", SMALL);
 }
@@ -110,7 +109,6 @@ fn report_at_flush() {
 /// written); the offsets not forgotten after the read (the drop reports
 /// them again).
 #[test]
-#[ignore = "g4"]
 fn report_at_render() {
     run_in_child("flat_bounds/report_render", SMALL);
 }
@@ -120,7 +118,6 @@ fn report_at_render() {
 /// Mutations caught: `MetalRenderer` without `Drop`, or its drop not
 /// waiting for the set's last value (no panic).
 #[test]
-#[ignore = "g4"]
 fn report_at_drop() {
     run_in_child("flat_bounds/report_drop", SMALL);
 }
@@ -130,7 +127,6 @@ fn report_at_drop() {
 /// Mutations caught: the drop panicking while the thread panics (the
 /// process aborts: the child exits without its pass marker).
 #[test]
-#[ignore = "g4"]
 fn drop_while_panicking() {
     run_in_child("flat_bounds/drop_while_panicking", SMALL);
 }
@@ -141,7 +137,6 @@ fn drop_while_panicking() {
 /// chain clamps and the count is not 0); bit 1 set when the total equals
 /// I.
 #[test]
-#[ignore = "g4"]
 fn zero_on_seeded_fills() {
     run_in_child("flat_bounds/zero_seeded", ZERO);
 }
@@ -151,7 +146,6 @@ fn zero_on_seeded_fills() {
 ///
 /// Mutations caught: as [`zero_on_seeded_fills`], on the corpus's paths.
 #[test]
-#[ignore = "g4"]
 fn zero_on_the_corpus() {
     run_in_child("flat_bounds/zero_corpus", CORPUS);
 }

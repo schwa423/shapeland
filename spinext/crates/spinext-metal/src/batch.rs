@@ -535,10 +535,27 @@ pub(crate) fn encode_emit(
     input: &ChainInput<'_>,
     created: &mut u32,
 ) -> u32 {
+    encode_emit_after(k, command_buffer, scratch, keys, input, created, |_| {})
+}
+
+/// [`encode_emit`] with `before` encoded into the same compute pass ahead
+/// of `batch_init`: design/017's flat transform and a flat chain's scan
+/// and `flat_expand`, which make the item table the chain reads. Returns
+/// the chain's dispatches, `before`'s excluded.
+pub(crate) fn encode_emit_after(
+    k: &Kernels,
+    command_buffer: &CommandBuffer,
+    scratch: &mut ChainScratch,
+    keys: &mut PieceKeys,
+    input: &ChainInput<'_>,
+    created: &mut u32,
+    before: impl FnOnce(&ComputeEncoder),
+) -> u32 {
     let device = &*k.device;
     *created += keys.reserve(device, input.pieces_bound);
     let s = scratch.reserve(device, input, created);
     let encoder = compute_encoder(command_buffer);
+    before(&encoder);
     encode_emit_into(k, &encoder, &s, &keys.a, input);
     encoder.endEncoding();
     EMIT_DISPATCHES

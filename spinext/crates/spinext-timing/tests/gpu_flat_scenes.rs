@@ -103,28 +103,24 @@ fn stage_paris_2048x2048() {
 /// P without its 3n term (a chain clamps: values differ, the count is
 /// not 0); the flat queue's chains cut by actual pieces rather than Σ P.
 #[test]
-#[ignore = "g4"]
 fn renderer_tiger_1280x800() {
     run_in_child("flat_scenes/renderer_tiger-1280x800", RENDERER);
 }
 
 /// As [`renderer_tiger_1280x800`], Tiger at 2048².
 #[test]
-#[ignore = "g4"]
 fn renderer_tiger_2048x2048() {
     run_in_child("flat_scenes/renderer_tiger-2048x2048", RENDERER);
 }
 
 /// As [`renderer_tiger_1280x800`], Paris at 1280 × 800.
 #[test]
-#[ignore = "g4"]
 fn renderer_paris_1280x800() {
     run_in_child("flat_scenes/renderer_paris-1280x800", RENDERER);
 }
 
 /// As [`renderer_tiger_1280x800`], Paris at 2048².
 #[test]
-#[ignore = "g4"]
 fn renderer_paris_2048x2048() {
     run_in_child("flat_scenes/renderer_paris-2048x2048", RENDERER);
 }

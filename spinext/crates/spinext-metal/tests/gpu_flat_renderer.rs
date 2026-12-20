@@ -96,21 +96,18 @@ fn child() {
 /// pair before a failing one; ids reused after release; `flat_bytes`
 /// other than 8·n + 4·subpaths.
 #[test]
-#[ignore = "g4"]
 fn shared_at_composite() {
     run_in_child("flat_renderer/shared_composite", SHARED);
 }
 
 /// As [`shared_at_composite`], sort on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn shared_at_sort() {
     run_in_child("flat_renderer/shared_sort", SHARED);
 }
 
 /// As [`shared_at_composite`], place on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn shared_at_place() {
     run_in_child("flat_renderer/shared_place", SHARED);
 }
@@ -124,7 +121,6 @@ fn shared_at_place() {
 /// by one cell; the frames' flat fills drawn from a released path's
 /// moved points.
 #[test]
-#[ignore = "g4"]
 fn shared_at_all() {
     run_in_child("flat_renderer/shared_all", SHARED);
 }
@@ -135,7 +131,6 @@ fn shared_at_all() {
 /// Mutations caught: exhaustion not checked (the id wraps to 0), or
 /// checked one id early; `force_next_flat_id` not setting the next id.
 #[test]
-#[ignore = "g4"]
 fn ids_exhausted() {
     run_in_child("flat_renderer/ids_exhausted", SMALL);
 }
@@ -148,7 +143,6 @@ fn ids_exhausted() {
 /// fill taking the CPU's fallback (no flat fill counted); the flat queue
 /// cut at the piece capacity by actual pieces rather than Σ P.
 #[test]
-#[ignore = "g4"]
 fn mixed_chains() {
     run_in_child("flat_renderer/mixed_chains", CHAINS);
 }
@@ -159,21 +153,18 @@ fn mixed_chains() {
 /// Mutations caught: below `Stages::All`, `rasterize_placed` queueing the
 /// fill for the GPU instead of `transform_flat` and `add_on_cpu`.
 #[test]
-#[ignore = "g4"]
 fn values_at_composite() {
     run_in_child("flat_renderer/values_composite", VALUES);
 }
 
 /// As [`values_at_composite`], sort on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn values_at_sort() {
     run_in_child("flat_renderer/values_sort", VALUES);
 }
 
 /// As [`values_at_composite`], place on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn values_at_place() {
     run_in_child("flat_renderer/values_place", VALUES);
 }
@@ -187,7 +178,6 @@ fn values_at_place() {
 /// the fill search taking the first base ≤ g (a zero-segment fill
 /// before another wins its segments); the padding dropped.
 #[test]
-#[ignore = "g4"]
 fn values_at_all() {
     run_in_child("flat_renderer/values_all", VALUES);
 }
@@ -196,21 +186,18 @@ fn values_at_all() {
 ///
 /// Mutations caught: as [`values_at_composite`], seen in whole frames.
 #[test]
-#[ignore = "g4"]
 fn mixed_at_composite() {
     run_in_child("flat_renderer/mixed_composite", MIXED);
 }
 
 /// As [`mixed_at_composite`], sort on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn mixed_at_sort() {
     run_in_child("flat_renderer/mixed_sort", MIXED);
 }
 
 /// As [`mixed_at_composite`], place on the GPU too.
 #[test]
-#[ignore = "g4"]
 fn mixed_at_place() {
     run_in_child("flat_renderer/mixed_place", MIXED);
 }
@@ -224,7 +211,6 @@ fn mixed_at_place() {
 /// testing the first queue only (a frame of flat fills alone draws
 /// nothing).
 #[test]
-#[ignore = "g4"]
 fn mixed_at_all() {
     run_in_child("flat_renderer/mixed_all", MIXED);
 }
@@ -236,7 +222,6 @@ fn mixed_at_all() {
 /// queueing the pairs before a later one fails; a released handle issued
 /// again.
 #[test]
-#[ignore = "g4"]
 fn errors() {
     run_in_child("flat_renderer/errors", SMALL);
 }
@@ -246,7 +231,6 @@ fn errors() {
 /// Mutations caught: `upload_flat` waiting for the frames in flight
 /// before writing the arena; `release_flat` flushing the queue.
 #[test]
-#[ignore = "g4"]
 fn no_wait_at_upload_or_release() {
     run_in_child("flat_renderer/no_wait", SMALL);
 }
@@ -258,7 +242,6 @@ fn no_wait_at_upload_or_release() {
 /// a committed frame still reads; bases rewritten for live paths but not
 /// for released ones named by queued fills.
 #[test]
-#[ignore = "g4"]
 fn arena_growth_and_compaction() {
     run_in_child("flat_renderer/arena", ARENA);
 }
@@ -271,7 +254,6 @@ fn arena_growth_and_compaction() {
 /// `flat_fills` or cut into a flat chain (`flat_fills` and `flat_chains`
 /// count the flat queue only); a fallback fill missing from `fills`.
 #[test]
-#[ignore = "g4"]
 fn piece_capacity_fallback() {
     run_in_child("flat_renderer/fallback", FALLBACK);
 }
@@ -281,7 +263,6 @@ fn piece_capacity_fallback() {
 /// Mutations caught: as [`values_at_all`], on the corpus's paths; P
 /// without its 3n term (a chain clamps: values differ).
 #[test]
-#[ignore = "g4"]
 fn corpus_equals_cpu() {
     run_in_child("flat_renderer/corpus", CORPUS);
 }

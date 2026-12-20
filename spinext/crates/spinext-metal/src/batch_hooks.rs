@@ -95,11 +95,16 @@ pub struct FlushLog {
     /// largest per-item count, at most 2·`ITEM_CELLS`; 0 when the chains
     /// have no item.
     pub largest_walk: u32,
-    /// design/017: flat fills rasterized. A skeleton for step g1-t:
-    /// nothing writes it before step g4.
+    /// design/017: flat fills rasterized from the flat queue, in flat
+    /// chains. A flat fill over the piece capacity, transformed on the
+    /// CPU and queued as a prepared fill, counts in [`Self::fills`] and
+    /// in [`Self::chunked_fills`] or a prepared chain, never here.
+    /// [`Self::fills`] includes these.
     pub flat_fills: u32,
-    /// design/017: flat chains encoded. A skeleton for step g1-t:
-    /// nothing writes it before step g4.
+    /// design/017: flat chains encoded. [`Self::chains`] includes them,
+    /// and [`Self::dispatches`] and [`Self::sorts`] their dispatches (the
+    /// flush's one transform dispatch, then per flat chain the scan's
+    /// three and `flat_expand` before its twenty) and sorts.
     pub flat_chains: u32,
 }
 
@@ -119,11 +124,12 @@ pub struct PoolLog {
 }
 
 impl MetalRenderer {
-    /// The number of fills queued and not yet rasterized. A caller that
-    /// schedules its own work reads it to learn whether fills wait for a
-    /// flush, and so whether to [`Self::flush`] them ahead of a frame.
+    /// The number of fills queued and not yet rasterized, design/017's
+    /// flat fills included. A caller that schedules its own work reads it
+    /// to learn whether fills wait for a flush, and so whether to
+    /// [`Self::flush`] them ahead of a frame.
     pub fn queued_fills(&self) -> u32 {
-        self.queue.len() as u32
+        (self.queue.len() + self.flat.queue.len()) as u32
     }
 
     /// Rasterizes the queue now, in a command buffer of its own (two if a

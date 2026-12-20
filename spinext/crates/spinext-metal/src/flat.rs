@@ -42,13 +42,13 @@ use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
 use spinext_core::flat::{FlatFigures, PlacedBounds, validate_flat, validate_placed};
 use spinext_core::layout::{
-    BatchFill, BatchItem, BatchPieceKey, Entry, PoolState, RasterHeader, Segment,
+    BatchFill, BatchItem, BatchPieceKey, Entry, PoolState, RasterHeader, Segment, bits_for,
 };
 use spinext_core::{Error, FlatPath, Placed};
 
 use crate::batch::{
-    Arg, ChainInput, PoolTarget, Scratch, TABLE_ALIGN, encode_emit_into, encode_sort_reduce_into,
-    fill_at, read_at, run, scan_into, scratch_bytes, write_at,
+    Arg, ChainInput, Grown, PoolTarget, Scratch, TABLE_ALIGN, encode_emit_into,
+    encode_sort_reduce_into, fill_at, read_at, run, scan_into, scratch_bytes, write_at,
 };
 use crate::kernels::{Kernels, bytes_of, make_pipeline, upload};
 use crate::metal::{
@@ -145,7 +145,6 @@ const ARENA_START_WORDS: u64 = 1 << 16;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ArenaRecord {
     /// Its figures.
-    #[expect(dead_code, reason = "read by the renderer's rasterize_placed, step g4")]
     pub(crate) figures: FlatFigures,
     /// Its first word.
     pub(crate) base: u32,
@@ -245,15 +244,18 @@ impl ArenaBook {
         }
     }
 
+    /// The record of `id`, live or released, while the book keeps it: a
+    /// released path stays until a compaction finds no queued fill
+    /// naming it.
+    pub(crate) fn record_mut(&mut self, id: u32) -> Option<&mut ArenaRecord> {
+        self.records.get_mut(&id)
+    }
+
     /// Marks `id` released: its words become holes.
     ///
     /// # Errors
     ///
     /// As [`Self::get`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the renderer's release_flat, step g4")
-    )]
     pub(crate) fn release(&mut self, id: u32) -> Result<(), Error> {
         self.get(id)?;
         let r = self.records.get_mut(&id).expect("held above");
@@ -265,7 +267,6 @@ impl ArenaBook {
 
     /// Whether the next flush compacts first: the holes exceed the live
     /// words.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the renderer's flush, step g4"))]
     pub(crate) fn needs_compaction(&self) -> bool {
         self.holes > self.live
     }
@@ -273,7 +274,6 @@ impl ArenaBook {
     /// The compaction: every path live or named by a queued fill, in base
     /// order, moved to the front; the others forgotten. Returns the
     /// copies to make into a new buffer of the same capacity.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the renderer's flush, step g4"))]
     pub(crate) fn compact(&mut self) -> Vec<Move> {
         self.records.retain(|_, r| !r.dead || r.queued > 0);
         let mut order: Vec<&mut ArenaRecord> = self.records.values_mut().collect();
@@ -392,16 +392,17 @@ impl Arena {
         }
     }
 
-    /// Validates `f` (`validate_flat`) and appends it as `id`; returns its
-    /// base. Never waits and never commits: the words written lie past
+    /// Appends `f`, whose `validate_flat` gave `figures`, as `id`; returns
+    /// its base. Never waits and never commits: the words written lie past
     /// every range a command buffer reads, and a growth copies into a new
     /// buffer.
-    ///
-    /// # Errors
-    ///
-    /// `InvalidFlatPath` from `validate_flat`.
-    pub(crate) fn upload(&mut self, device: &Device, id: u32, f: &FlatPath) -> Result<u32, Error> {
-        let figures = validate_flat(f)?;
+    pub(crate) fn upload(
+        &mut self,
+        device: &Device,
+        id: u32,
+        f: &FlatPath,
+        figures: FlatFigures,
+    ) -> u32 {
         let old_end = self.book.end as u32;
         let (base, grow) = self.book.upload(id, figures);
         if let Some(words) = grow {
@@ -415,12 +416,70 @@ impl Arena {
         if !words.is_empty() {
             write_at(self.buffer(), 4 * base as usize, &words);
         }
-        Ok(base)
+        base
+    }
+
+    /// The path of `record` as the arena holds it: its kept subpaths'
+    /// points and ends, with its figures' other fields. `transform_flat`
+    /// gives the uploaded path's segments for it, since a dropped
+    /// single-vertex subpath gives none. Read on the CPU from the buffer,
+    /// which no command buffer writes, so it neither waits nor counts a
+    /// read back.
+    ///
+    /// # Panics
+    ///
+    /// If the record's words lie past the buffer.
+    pub(crate) fn path(&self, record: &ArenaRecord) -> FlatPath {
+        let fig = &record.figures;
+        let n = fig.segments as usize;
+        let words = record.words as usize;
+        let mut w = vec![0u32; words];
+        if words > 0 {
+            let buffer = self.buffer();
+            let from = 4 * record.base as usize;
+            assert!(
+                from + 4 * words <= buffer.length()
+                    && 4 * u64::from(record.base) + 4 * words as u64 <= 4 * self.book.end,
+                "internal error: a flat path's words past the arena"
+            );
+            // SAFETY: shared storage holding the range (checked above),
+            // which no command buffer writes (the GPU only reads an
+            // arena) and the CPU wrote at upload or compaction, before
+            // this call; `w` is a distinct allocation of `words` words.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    buffer
+                        .contents()
+                        .as_ptr()
+                        .cast::<u8>()
+                        .add(from)
+                        .cast_const(),
+                    w.as_mut_ptr().cast::<u8>(),
+                    4 * words,
+                );
+            }
+        }
+        let points = w[..2 * n]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| [p[0] as i32, p[1] as i32])
+            .collect();
+        FlatPath {
+            rule: fig.rule,
+            level: fig.level,
+            bbox: fig.bbox,
+            origin: fig.origin,
+            half_extent: fig.half_extent,
+            exp: fig.exp,
+            q_max: fig.q_max,
+            points,
+            subpath_ends: w[2 * n..].to_vec(),
+        }
     }
 
     /// Compacts as [`ArenaBook::compact`] says, into a new buffer of the
     /// same capacity.
-    #[expect(dead_code, reason = "the renderer's flush, step g4")]
     pub(crate) fn compact(&mut self, device: &Device) {
         let moves = self.book.compact();
         let buffer = arena_buffer(device, self.book.capacity);
@@ -437,6 +496,11 @@ impl Arena {
     /// Before the first upload of an arena made by [`Self::new`].
     pub(crate) fn buffer(&self) -> &Buffer {
         self.buffer.as_deref().expect("an arena with a buffer")
+    }
+
+    /// The buffer, `None` before the first upload of a path with points.
+    pub(crate) fn buffer_opt(&self) -> Option<&Buffer> {
+        self.buffer.as_deref()
     }
 }
 
@@ -933,7 +997,7 @@ impl MetalRenderer {
         let mut arena = Arena::with_capacity(device, words + GUARD_WORDS as u64);
         let mut flat_fills = Vec::with_capacity(fills.len());
         for (i, ((f, placed), (fig, b))) in fills.iter().zip(&checked).enumerate() {
-            let base = arena.upload(device, i as u32, f).expect("validated above");
+            let base = arena.upload(device, i as u32, f, *fig);
             flat_fills.push(FlatFill {
                 arena_base: base,
                 segments: fig.segments,
@@ -1055,13 +1119,135 @@ impl MetalRenderer {
     }
 }
 
-/// The renderer's flat state: the arena, the next id, the forced reserve.
+/// A flat fill of the renderer's flat queue besides its [`FlatFill`]: its
+/// header slot and its path's id.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QueuedFlat {
+    /// Its header slot in the pool.
+    pub(crate) header: u32,
+    /// Its path's id; the record's `queued` counts the fill.
+    pub(crate) id: u32,
+}
+
+/// One flat chain of a flush ("Count"): its fills, a range of the flat
+/// queue, and what they sum to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FlatChainPlan {
+    /// Its fills, in queue order.
+    pub(crate) fills: core::ops::Range<usize>,
+    /// Σ P over its fills.
+    pub(crate) pieces: u64,
+    /// Σ (rows + 1) over its fills' corner boxes.
+    pub(crate) row_words: u32,
+    /// The most rows of a fill's corner box, and the most columns.
+    pub(crate) rows: u32,
+    pub(crate) columns: u32,
+}
+
+impl FlatChainPlan {
+    /// Whether a fill of bounds `b` may join it: Σ P stays within
+    /// `capacity` and the key's widths within `max_bits`, as
+    /// `plan_flush`'s rule for prepared fills.
+    fn takes(&self, b: &PlacedBounds, capacity: u64, max_bits: u32) -> bool {
+        let widths = bits_for(self.fills.len() as u32 + 1)
+            + bits_for(self.rows.max(b.rows))
+            + bits_for(self.columns.max(b.columns));
+        self.pieces.saturating_add(b.pieces) <= capacity && widths <= max_bits
+    }
+
+    /// Adds the next fill, of bounds `b`.
+    fn add(&mut self, b: &PlacedBounds) {
+        self.fills.end += 1;
+        self.pieces = self.pieces.saturating_add(b.pieces);
+        self.row_words += b.rows + 1;
+        self.rows = self.rows.max(b.rows);
+        self.columns = self.columns.max(b.columns);
+    }
+
+    /// Its fill count.
+    pub(crate) fn fill_count(&self) -> u32 {
+        self.fills.len() as u32
+    }
+
+    /// Its piece key's widths: `for_batch` of the fill count and the
+    /// largest corner-box rows and columns.
+    pub(crate) fn key(&self) -> BatchPieceKey {
+        BatchPieceKey::for_batch(self.fill_count(), self.rows, self.columns)
+    }
+}
+
+/// Cuts the flat queue `fills`, in order, into flat chains (Q7 (a)) by
+/// `plan_flush`'s rule: a chain closes before the fill whose P would take
+/// its Σ P past `capacity` (2^21, the sort's capacity, unless forced), or
+/// whose corner box would take the key's widths past `max_bits`. A fill
+/// over `capacity` never reaches the flat queue (`rasterize_placed` sends
+/// it to the CPU); one queued before the capacity was forced lower takes
+/// a chain of its own.
+pub(crate) fn cut_flat_chains(
+    fills: &[FlatFill],
+    capacity: u64,
+    max_bits: u32,
+) -> Vec<FlatChainPlan> {
+    let mut chains = Vec::new();
+    let mut open: Option<FlatChainPlan> = None;
+    for (n, f) in fills.iter().enumerate() {
+        if let Some(chain) = open.take_if(|c| !c.takes(&f.bounds, capacity, max_bits)) {
+            chains.push(chain);
+        }
+        open.get_or_insert_with(|| FlatChainPlan {
+            fills: n..n,
+            ..FlatChainPlan::default()
+        })
+        .add(&f.bounds);
+    }
+    chains.extend(open);
+    chains
+}
+
+/// A staging set's flat counts rows not yet read ("Reporting"): the `rc`
+/// buffer the flush wrote them into, each row's byte offset in it, and
+/// the value of the command buffer holding the chains, once committed.
+pub(crate) struct UnreadWords {
+    pub(crate) rc: Retained<Buffer>,
+    pub(crate) offsets: Vec<usize>,
+    pub(crate) value: Option<crate::model::timeline::TimelineValue>,
+}
+
+/// The flush's GPU-private flat buffers ("GPU-private tables and
+/// alignment"), shared by every flush and ordered by Metal's hazard
+/// tracking as the chain scratch is: segments, fill indices, item counts
+/// and items of every flat chain, and the flat scan's positions and block
+/// sums.
+pub(crate) struct FlatScratch {
+    pub(crate) segments: Grown,
+    pub(crate) fill_index: Grown,
+    pub(crate) item_count: Grown,
+    pub(crate) items: Grown,
+    pub(crate) positions: Grown,
+    pub(crate) sums: Grown,
+}
+
+/// The renderer's flat state: the arena, the next id, the forced reserve,
+/// the flat queue, the GPU-private buffers, the unread counts rows and the
+/// overflow count.
 pub(crate) struct FlatState {
     pub(crate) arena: Arena,
     /// The id the next upload gets.
     pub(crate) next_id: u32,
     /// The forced reserve (pieces, items); `[u32::MAX; 2]` for none.
     pub(crate) reserve: [u32; 2],
+    /// The flat fills queued for the next flush, in order; their
+    /// `arena_base` is set when the flush writes its rows.
+    pub(crate) queue: Vec<FlatFill>,
+    /// Each queued flat fill's header slot and path.
+    pub(crate) queued: Vec<QueuedFlat>,
+    pub(crate) scratch: FlatScratch,
+    /// Per staging set, the flat counts rows its last flush wrote and no
+    /// read has seen.
+    pub(crate) unread: [Option<UnreadWords>; crate::model::timeline::STAGING_SETS],
+    /// The non-zero `RC_OVERFLOW` words read since the renderer was made;
+    /// never reset.
+    pub(crate) bound_overflows: u64,
 }
 
 impl FlatState {
@@ -1070,6 +1256,18 @@ impl FlatState {
             arena: Arena::new(),
             next_id: 0,
             reserve: [u32::MAX; 2],
+            queue: Vec::new(),
+            queued: Vec::new(),
+            scratch: FlatScratch {
+                segments: Grown::private(),
+                fill_index: Grown::private(),
+                item_count: Grown::private(),
+                items: Grown::private(),
+                positions: Grown::private(),
+                sums: Grown::private(),
+            },
+            unread: core::array::from_fn(|_| None),
+            bound_overflows: 0,
         }
     }
 }
@@ -1239,6 +1437,78 @@ mod tests {
             assert_eq!(row_words, want.row_words, "chain {c}");
             assert_eq!(key, want.key, "chain {c}");
         }
+    }
+
+    /// A flat fill of P `pieces` and a corner box of `rows` × `columns`,
+    /// for the cut.
+    fn bounded(pieces: u64, rows: u32, columns: u32) -> FlatFill {
+        FlatFill {
+            arena_base: 0,
+            segments: 1,
+            subpaths: 1,
+            rule: 0,
+            placed: UNIT,
+            bounds: PlacedBounds {
+                row0: 0,
+                column0: 0,
+                rows,
+                columns,
+                pieces,
+                items: 1,
+            },
+        }
+    }
+
+    /// The fills of each chain of `cut_flat_chains`.
+    fn cut(fills: &[FlatFill], capacity: u64, max_bits: u32) -> Vec<core::ops::Range<usize>> {
+        cut_flat_chains(fills, capacity, max_bits)
+            .into_iter()
+            .map(|c| c.fills)
+            .collect()
+    }
+
+    /// The flat queue is cut by `plan_flush`'s rule: Σ P exactly at the
+    /// capacity joins, one over cuts; P is summed over the chain; the
+    /// key's widths (fill count with the joining fill, the greatest rows
+    /// and columns) at most `max_bits` join, one bit over cuts; a fill
+    /// over the capacity (queued before a lower capacity was forced)
+    /// takes a chain of its own; a chain's row words and key are its
+    /// fills'.
+    ///
+    /// Mutations caught: `<` for `<=` at the capacity (the chain cut at
+    /// 2^21 + 1's twin: Σ P = capacity cut); the chain's pieces from its
+    /// last fill alone; the widths without the joining fill; the rows not
+    /// kept as the greatest.
+    #[test]
+    fn flat_chains_cut_at_the_capacity_and_the_widths() {
+        const BITS: u32 = 16;
+        let at = [bounded(60, 1, 1), bounded(40, 1, 1)];
+        assert_eq!(cut(&at, 100, BITS), vec![0..2]);
+        let over = [bounded(60, 1, 1), bounded(41, 1, 1)];
+        assert_eq!(cut(&over, 100, BITS), vec![0..1, 1..2]);
+        let three = [bounded(40, 1, 1), bounded(40, 1, 1), bounded(40, 1, 1)];
+        assert_eq!(cut(&three, 100, BITS), vec![0..2, 2..3]);
+        let widths = [bounded(1, 128, 256), bounded(1, 1, 1)];
+        assert_eq!(cut(&widths, 1000, BITS), vec![0..2]);
+        let wider = [bounded(1, 129, 256), bounded(1, 1, 1)];
+        assert_eq!(cut(&wider, 1000, BITS), vec![0..1, 1..2]);
+        let greatest = [bounded(1, 128, 256), bounded(1, 1, 1), bounded(1, 1, 1)];
+        assert_eq!(cut(&greatest, 1000, BITS), vec![0..2, 2..3]);
+        let big = [bounded(10, 1, 1), bounded(200, 4, 4), bounded(10, 1, 1)];
+        assert_eq!(cut(&big, 100, BITS), vec![0..1, 1..2, 2..3]);
+        assert!(cut(&[], 100, BITS).is_empty());
+        let chains = cut_flat_chains(&[bounded(5, 3, 7), bounded(6, 2, 9)], 100, BITS);
+        assert_eq!(chains.len(), 1);
+        assert_eq!(
+            (
+                chains[0].pieces,
+                chains[0].row_words,
+                chains[0].rows,
+                chains[0].columns
+            ),
+            (11, 4 + 3, 3, 9)
+        );
+        assert_eq!(chains[0].key(), BatchPieceKey::for_batch(2, 3, 9));
     }
 
     fn figures(n: u32, subpaths: u32) -> FlatFigures {
