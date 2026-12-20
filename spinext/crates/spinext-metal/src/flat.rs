@@ -49,7 +49,7 @@ use spinext_core::{Error, FlatPath, Placed};
 
 use crate::batch::{
     Arg, ChainInput, Grown, PoolTarget, Scratch, TABLE_ALIGN, encode_emit_into,
-    encode_sort_reduce_into, fill_at, read_at, run, scan_into, scratch_bytes, write_at,
+    encode_sort_reduce_into, fill_at, read_at, run, scan_into, scratch_bytes, write_at, write_each,
 };
 use crate::kernels::{Kernels, bytes_of, make_pipeline, upload};
 use crate::metal::{
@@ -419,8 +419,38 @@ impl ArenaBook {
     }
 }
 
+/// The subpaths of `f` the arena keeps: those of at least two points, in
+/// order.
+fn kept_subpaths(f: &FlatPath) -> impl Iterator<Item = &[[i32; 2]]> + Clone {
+    let mut start = 0usize;
+    f.subpath_ends.iter().filter_map(move |&end| {
+        let sub = &f.points[start..end as usize];
+        start = end as usize;
+        (sub.len() >= 2).then_some(sub)
+    })
+}
+
+/// The number of words of `f`'s kept subpaths in the arena's layout, and
+/// those words in order: their points, then one end per kept subpath
+/// (the words [`arena_words`] collects).
+fn path_words(f: &FlatPath) -> (usize, impl Iterator<Item = u32>) {
+    let kept = kept_subpaths(f);
+    let (points, subpaths) = kept
+        .clone()
+        .fold((0usize, 0usize), |(p, s), sub| (p + sub.len(), s + 1));
+    let words = kept
+        .clone()
+        .flat_map(|sub| sub.iter().flat_map(|q| [q[0] as u32, q[1] as u32]))
+        .chain(kept.scan(0u32, |n, sub| {
+            *n += sub.len() as u32;
+            Some(*n)
+        }));
+    (2 * points + subpaths, words)
+}
+
 /// The words of `f`'s kept subpaths in the arena's layout: their points,
 /// then one end per kept subpath.
+#[cfg(test)]
 fn arena_words(f: &FlatPath, figures: &FlatFigures) -> Vec<u32> {
     let mut out = Vec::with_capacity(2 * figures.segments as usize + figures.subpaths as usize);
     let mut ends = Vec::with_capacity(figures.subpaths as usize);
@@ -520,9 +550,11 @@ impl Arena {
             }
             self.buffer = Some(buffer);
         }
-        let words = arena_words(f, &figures);
-        if !words.is_empty() {
-            write_at(self.buffer(), 4 * base as usize, &words);
+        let (n, mut words) = path_words(f);
+        if n > 0 {
+            write_each(self.buffer(), 4 * base as usize, n, |_| {
+                words.next().expect("a path's words as counted")
+            });
         }
         base
     }
@@ -2018,5 +2050,204 @@ mod tests {
         assert_eq!(book.get(top + 2).expect("held").base, 9, "moved");
         assert_eq!(book.record_mut(top + 2).expect("held").base, 9);
         assert_eq!(book.records.len(), 2);
+    }
+
+    /// One step of a seeded arena sequence.
+    enum ArenaStep {
+        Upload(u32, FlatPath),
+        Release(u32),
+        Compact,
+    }
+
+    /// The figures `validate_flat` gives a path for the arena's counts:
+    /// its kept points and kept subpaths.
+    fn kept_figures(f: &FlatPath) -> FlatFigures {
+        let (points, subpaths) =
+            kept_subpaths(f).fold((0u32, 0u32), |(p, s), sub| (p + sub.len() as u32, s + 1));
+        figures(points, subpaths)
+    }
+
+    /// A seeded sequence of uploads (paths with empty, single-point and
+    /// longer subpaths, some long enough to grow the arena past a
+    /// doubling), releases of held paths, and compactions when due.
+    fn arena_steps() -> Vec<ArenaStep> {
+        let mut rng = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let (mut steps, mut held, mut id) = (Vec::new(), Vec::new(), 7u32);
+        let mut book = ArenaBook::default();
+        for _ in 0..400 {
+            let r = next();
+            if r % 3 == 0 && !held.is_empty() {
+                let at = (r >> 8) as usize % held.len();
+                let gone: u32 = held.swap_remove(at);
+                book.release(gone).expect("held");
+                steps.push(ArenaStep::Release(gone));
+                if book.needs_compaction() {
+                    book.compact();
+                    steps.push(ArenaStep::Compact);
+                }
+                continue;
+            }
+            let (mut points, mut ends) = (Vec::new(), Vec::new());
+            for _ in 0..(r >> 8) % 5 {
+                let len = match next() % 8 {
+                    0 => 0,
+                    1 => 1,
+                    7 if next() % 16 == 0 => 30_000 + (next() % 50_000) as usize,
+                    k => k as usize,
+                };
+                for _ in 0..len {
+                    let v = next();
+                    points.push([v as i32, (v >> 32) as i32]);
+                }
+                ends.push(points.len() as u32);
+            }
+            let f = flat_of(points, ends);
+            book.upload(id, kept_figures(&f));
+            steps.push(ArenaStep::Upload(id, f));
+            held.push(id);
+            id += 3;
+        }
+        steps
+    }
+
+    /// Plays `steps` on a book and an arena memory of words, writing each
+    /// path's words with `write`, as `Arena` grows and compacts its
+    /// buffer (`Arena::upload`, `Arena::compact`); `check` sees the book
+    /// and the memory after every step. Words a buffer holds before they
+    /// are written are `0xdead_beef`.
+    fn play_arena(
+        steps: &[ArenaStep],
+        write: impl Fn(&FlatPath, &mut [u32]),
+        mut check: impl FnMut(&ArenaBook, &[u32]),
+    ) {
+        let (mut book, mut mem) = (ArenaBook::default(), Vec::<u32>::new());
+        for step in steps {
+            match step {
+                ArenaStep::Upload(id, f) => {
+                    let old_end = book.end as usize;
+                    let (base, grow) = book.upload(*id, kept_figures(f));
+                    if let Some(words) = grow {
+                        let mut new = vec![0xdead_beef; words as usize];
+                        new[..old_end].copy_from_slice(&mem[..old_end]);
+                        mem = new;
+                    }
+                    write(f, &mut mem[base as usize..]);
+                }
+                ArenaStep::Release(id) => book.release(*id).expect("held"),
+                ArenaStep::Compact => {
+                    let mut new = vec![0xdead_beef; book.capacity as usize];
+                    for m in book.compact() {
+                        let (from, to, n) = (m.from as usize, m.to as usize, m.words as usize);
+                        new[to..to + n].copy_from_slice(&mem[from..from + n]);
+                    }
+                    mem = new;
+                }
+            }
+            check(&book, &mem);
+        }
+    }
+
+    /// The words `path_words` gives, written as `Arena::upload` writes
+    /// them: none for a path of no words, else `n` words from the start
+    /// of `at`.
+    fn write_path_words(f: &FlatPath, at: &mut [u32]) {
+        let (n, mut words) = path_words(f);
+        if n > 0 {
+            let dst = &mut at[..n];
+            for w in dst.iter_mut() {
+                *w = words.next().expect("a path's words as counted");
+            }
+        }
+        assert!(words.next().is_none(), "more words than counted");
+    }
+
+    /// The words `arena_words` gives, written as the arena wrote them
+    /// with `write_at`.
+    fn write_arena_words(f: &FlatPath, at: &mut [u32]) {
+        let words = arena_words(f, &kept_figures(f));
+        if !words.is_empty() {
+            at[..words.len()].copy_from_slice(&words);
+        }
+    }
+
+    /// Under a seeded sequence of uploads, releases and compactions (with
+    /// growths), the arena's words written through `path_words` equal,
+    /// word for word over the whole buffer after every step, those
+    /// written through `arena_words`, and every held path's words read
+    /// back at its base are `arena_words` of it.
+    ///
+    /// Mutations caught: the single-point subpath kept
+    /// (`sub.len() >= 1`); the points' halves swapped (`q[1], q[0]`); the
+    /// ends counted per subpath rather than cumulatively (`*n =`); the
+    /// count without the ends (`2 * points`); the count one word short
+    /// (`+ subpaths - 1`).
+    #[test]
+    fn arena_words_written_directly_equal_the_vectors() {
+        let steps = arena_steps();
+        let mut want = Vec::new();
+        play_arena(&steps, write_arena_words, |_, mem| want.push(mem.to_vec()));
+        let paths: HashMap<u32, &FlatPath> = steps
+            .iter()
+            .filter_map(|s| match s {
+                ArenaStep::Upload(id, f) => Some((*id, f)),
+                _ => None,
+            })
+            .collect();
+        let (mut at, mut growths, mut compactions) = (0usize, 0u32, 0u32);
+        play_arena(&steps, write_path_words, |book, mem| {
+            assert!(mem == want[at].as_slice(), "step {at}: the arena's words");
+            for (id, r) in &book.records.entries {
+                let base = r.base as usize;
+                assert_eq!(
+                    mem[base..base + r.words as usize],
+                    arena_words(paths[id], &r.figures),
+                    "step {at}: path {id}"
+                );
+            }
+            (growths, compactions) = (book.growths, book.compactions);
+            at += 1;
+        });
+        assert!(growths >= 3 && compactions >= 3, "{growths} {compactions}");
+    }
+
+    /// `Arena` itself on a Metal device: after every step of the seeded
+    /// sequence, its buffer's used words equal those the arena wrote
+    /// through `arena_words`. Runs only with `SPINEXT_REQUIRE_METAL=1`
+    /// (D-21); it makes buffers and writes them on the CPU, and runs no
+    /// kernel.
+    #[test]
+    fn the_arena_buffer_equals_the_vectors_on_a_device() {
+        if std::env::var("SPINEXT_REQUIRE_METAL").as_deref() != Ok("1") {
+            eprintln!("arena on a device skipped: set SPINEXT_REQUIRE_METAL=1 to run it");
+            return;
+        }
+        let device = crate::metal::MTLCreateSystemDefaultDevice().expect("a Metal device");
+        let steps = arena_steps();
+        let mut want = Vec::new();
+        play_arena(&steps, write_arena_words, |book, mem| {
+            want.push(mem[..book.end as usize].to_vec());
+        });
+        let mut arena = Arena::new();
+        for (at, step) in steps.iter().enumerate() {
+            match step {
+                ArenaStep::Upload(id, f) => {
+                    arena.upload(&device, *id, f, kept_figures(f));
+                }
+                ArenaStep::Release(id) => arena.book.release(*id).expect("held"),
+                ArenaStep::Compact => arena.compact(&device),
+            }
+            let end = arena.book.end as usize;
+            let got: Vec<u32> = match arena.buffer_opt() {
+                Some(buffer) => read_at(buffer, 0, end),
+                None => Vec::new(),
+            };
+            assert!(got == want[at], "step {at}: the arena's buffer");
+        }
     }
 }
