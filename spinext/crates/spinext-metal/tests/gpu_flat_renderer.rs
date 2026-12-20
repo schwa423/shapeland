@@ -1,14 +1,18 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! design/017 step g1-t's first pass, `metal` through `FlatRenderer`
-//! (g4), as cases of the GPU harness (`harness`,
-//! described in `gpu.rs`): each in a child process under API and shader
-//! validation, killed at its timeout, run only when
-//! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip
-//! line and passing. Every test is ignored until step g4 implements the
-//! trait for `metal` (`#[ignore = "g4"]`).
+//! design/017's `metal` through `FlatRenderer` (step g4), as cases of
+//! the GPU harness (`harness`, described in `gpu.rs`): each in a child
+//! process under API and shader validation, killed at its timeout, run
+//! only when `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise
+//! printing a skip line and passing. Every test is ignored until step g4
+//! implements the trait for `metal` (`#[ignore = "g4"]`).
 //!
+//! - `flat_renderer/shared_{composite,sort,place,all}`: the testkit's
+//!   shared cases (`check_flat_all`) on `metal`, with a fresh `metal`
+//!   twin and `cpu` as the reference, at each `Stages`.
+//! - `flat_renderer/ids_exhausted`: from `force_next_flat_id(u32::MAX −
+//!   1)`, one upload and then `FlatIdsExhausted`.
 //! - `flat_renderer/values_{composite,sort,place,all}`: by-hand and
 //!   seeded flat fills at each `Stages`, raster values equal to `cpu`'s
 //!   `rasterize` of `transform_flat`, one at a time and through
@@ -17,31 +21,31 @@
 //!   CPU-made R19b and flat fills, equal to `cpu`'s at tile sizes 4, 8
 //!   and 16, across releases of paths and rasters, rendered in place
 //!   with frames in flight.
-//! - `flat_renderer/errors`: the trait's errors, as `cpu`'s and `simd`'s
-//!   (`spinext-simd/tests/flat_renderer.rs`), and a failed
-//!   `rasterize_placed_all` queues nothing.
+//! - `flat_renderer/mixed_chains`: one flush of flat and prepared fills
+//!   cut into several chains of each kind (`force_piece_capacity`), the
+//!   flush log's flat fills and chains, values equal to `cpu`'s.
+//! - `flat_renderer/errors`: the trait's errors, as `cpu`'s and `simd`'s,
+//!   and a failed `rasterize_placed_all` queues nothing.
 //! - `flat_renderer/no_wait`: `upload_flat` and `release_flat` with a
-//!   render in flight and fills queued count no wait, encode nothing and
-//!   read nothing back (the thread's `Tally`), and queue nothing.
-//! - `flat_renderer/arena`: uploads past any small arena, releases past
-//!   half of it with fills queued on released paths and renders in
-//!   flight, more uploads, then every queued and new flat fill equal to
-//!   `cpu`'s.
-//! - `flat_renderer/fallback`: a flat fill whose piece bound P passes
-//!   2^21 (720,000 segments), alone and between small ones, equal to
-//!   `cpu`'s.
+//!   render in flight and fills queued count no wait, encode nothing,
+//!   read nothing back (the thread's `Tally`), flush nothing (the flush
+//!   log, the queue, `ready_at` of the queued rasters) and commit
+//!   nothing.
+//! - `flat_renderer/arena`: growth with a frame in flight and fills
+//!   queued on released paths, then compaction with frames in flight,
+//!   observed through `arena_log`; every flat fill equal to `cpu`'s.
+//! - `flat_renderer/fallback`: a flat fill over the piece capacity forced
+//!   by `force_piece_capacity`, alone and between small ones: chunked as
+//!   a prepared fill, equal to `cpu`'s.
 //! - `flat_renderer/corpus`: every corpus fill flattened and placed as
 //!   the corpus's R19b adapter does (level `second_level` of its
-//!   transform, t = 0), equal to `cpu`'s; skipped
-//!   when the corpus is absent unless `SPINEXT_REQUIRE_CORPUS=1`.
+//!   transform, t = 0), equal to `cpu`'s; skipped when the corpus is
+//!   absent unless `SPINEXT_REQUIRE_CORPUS=1`.
 //!
-//! Step g2-t revises this file against design/017's "Test surfaces":
-//! the shared cases of testkit `flat_renderer.rs` on `metal`, the
-//! fallback through `force_piece_capacity`, growth and compaction
-//! through `arena_log`. The model's tests are `model_flat.rs`, the
-//! stage's `gpu_flat_stage.rs`, the forced reserves and the overflow
-//! count (`bound_overflows`, 0 after `flush()` on the corpus and seeded
-//! scenes) `gpu_flat_bounds.rs`, Tiger and Paris
+//! The cases that flush at `Stages::All` end with `bound_overflows()` 0.
+//! The model's tests are `model_flat.rs`, the stage's
+//! `gpu_flat_stage.rs`, the forced reserves and the report
+//! `gpu_flat_bounds.rs`, Tiger and Paris
 //! `spinext-timing/tests/gpu_flat_scenes.rs`.
 //!
 //! Each test's comment names the mutation it is meant to catch.
@@ -55,6 +59,11 @@ use harness::{CASE_VAR, SMALL, run_in_child};
 
 const MIN: u64 = 60;
 
+/// The shared cases at one stage setting: about 1,000 cases on `metal`,
+/// its twin and `cpu`.
+const SHARED: Duration = Duration::from_secs(10 * MIN);
+/// Twelve frames' worth of fills in one flush, and `cpu`'s.
+const CHAINS: Duration = Duration::from_secs(3 * MIN);
 /// The seeded cases at one stage setting, with `cpu`'s references.
 const VALUES: Duration = Duration::from_secs(5 * MIN);
 /// Three frames of twelve fills at three tile sizes, plus in place.
@@ -76,6 +85,72 @@ fn child() {
     cases::run(&case);
     #[cfg(not(target_os = "macos"))]
     panic!("GPU case {case} in a child on a host without Metal");
+}
+
+/// The shared cases on `metal` with only segment and composite on the
+/// GPU: `rasterize_placed` below `Stages::All` is `transform_flat` and
+/// the CPU's rasterize.
+///
+/// Mutations caught: below `Stages::All`, `rasterize_placed` queueing the
+/// fill for the GPU's flat chains; `rasterize_placed_all` retaining a
+/// pair before a failing one; ids reused after release; `flat_bytes`
+/// other than 8·n + 4·subpaths.
+#[test]
+#[ignore = "g4"]
+fn shared_at_composite() {
+    run_in_child("flat_renderer/shared_composite", SHARED);
+}
+
+/// As [`shared_at_composite`], sort on the GPU too.
+#[test]
+#[ignore = "g4"]
+fn shared_at_sort() {
+    run_in_child("flat_renderer/shared_sort", SHARED);
+}
+
+/// As [`shared_at_composite`], place on the GPU too.
+#[test]
+#[ignore = "g4"]
+fn shared_at_place() {
+    run_in_child("flat_renderer/shared_place", SHARED);
+}
+
+/// The shared cases on `metal` with every stage on the GPU: the
+/// transform dispatch, the scan, `flat_expand` and the flat chains.
+///
+/// Mutations caught: as [`shared_at_composite`]; the vertex rule's tie
+/// term dropped; the closing segment to the subpath's second point; a
+/// single-vertex subpath kept in the arena; `flat_expand`'s `first` off
+/// by one cell; the frames' flat fills drawn from a released path's
+/// moved points.
+#[test]
+#[ignore = "g4"]
+fn shared_at_all() {
+    run_in_child("flat_renderer/shared_all", SHARED);
+}
+
+/// From `force_next_flat_id(u32::MAX − 1)`, one upload gets
+/// `FlatId(u32::MAX − 1)` and the next is `FlatIdsExhausted`.
+///
+/// Mutations caught: exhaustion not checked (the id wraps to 0), or
+/// checked one id early; `force_next_flat_id` not setting the next id.
+#[test]
+#[ignore = "g4"]
+fn ids_exhausted() {
+    run_in_child("flat_renderer/ids_exhausted", SMALL);
+}
+
+/// One flush of flat and prepared fills cut into chains of each kind.
+///
+/// Mutations caught: flat and prepared fills in one chain (Q7 (a): no
+/// flat chain counted); the flat chains' `BatchFill`s written over the
+/// prepared chains' in the `fills` table (values differ); every flat
+/// fill taking the CPU's fallback (no flat fill counted); the flat queue
+/// cut at the piece capacity by actual pieces rather than Σ P.
+#[test]
+#[ignore = "g4"]
+fn mixed_chains() {
+    run_in_child("flat_renderer/mixed_chains", CHAINS);
 }
 
 /// Flat fills' raster values equal `cpu`'s with only segment and
@@ -220,10 +295,11 @@ mod cases {
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::{MTLCreateSystemDefaultDevice, tally};
     use spinext_metal::renderer::MetalRenderer;
-    use spinext_metal::renderer::testing::{Hooks, Stages};
+    use spinext_metal::renderer::testing::{ArenaLog, Hooks, Stages};
     use spinext_testkit::flat::{
         generated_inputs, level_for, random_path, second_level, square_9_10,
     };
+    use spinext_testkit::flat_renderer::check_flat_all;
     use spinext_testkit::goldens::Content;
     use spinext_testkit::rng::Rng;
 
@@ -254,9 +330,12 @@ mod cases {
             _ => panic!("unknown stages {s}"),
         };
         objc2::rc::autoreleasepool(|_| match case.rsplit_once('_') {
+            Some(("flat_renderer/shared", s)) => shared(stage(s)),
             Some(("flat_renderer/values", s)) => values(stage(s)),
-            Some(("flat_renderer/mixed", s)) => mixed(stage(s)),
+            Some(("flat_renderer/mixed", s)) if s != "chains" => mixed(stage(s)),
             _ => match case {
+                "flat_renderer/ids_exhausted" => ids_exhausted(),
+                "flat_renderer/mixed_chains" => mixed_chains(),
                 "flat_renderer/errors" => errors(),
                 "flat_renderer/no_wait" => no_wait(),
                 "flat_renderer/arena" => arena(),
@@ -270,6 +349,26 @@ mod cases {
 
     fn renderer(stages: Stages) -> MetalRenderer {
         MetalRenderer::with_stages(stages).expect("a Metal device")
+    }
+
+    /// The shared cases with a fresh `metal` twin of the same stages and
+    /// `cpu` as the reference.
+    fn shared(stages: Stages) {
+        let mut r = renderer(stages);
+        let report = check_flat_all(&mut r, &mut renderer(stages), &mut CpuRenderer::new());
+        assert!(report.passed(), "{stages:?}: {report}");
+        assert!(report.cases > 500, "{stages:?}: {report}");
+        if stages == Stages::All {
+            assert_no_overflow("shared", &mut r);
+        }
+    }
+
+    fn ids_exhausted() {
+        let mut r = renderer(Stages::All);
+        let f = flat_of(vec![[0, 0], [10, 0], [10, 10], [0, 10]], vec![4]);
+        r.force_next_flat_id(u32::MAX - 1);
+        assert_eq!(r.upload_flat(&f), Ok(FlatId(u32::MAX - 1)));
+        assert_eq!(r.upload_flat(&f), Err(Error::FlatIdsExhausted));
     }
 
     /// A flat fill to compare.
@@ -531,11 +630,10 @@ mod cases {
         }
     }
 
-    /// A `flush()` at the end of a case: its chains run under validation.
-    /// The overflow count is `gpu_flat_bounds.rs`'s (step g2-t).
+    /// A `flush()` at the end of a case, then no overflow reported.
     fn assert_no_overflow(what: &str, r: &mut MetalRenderer) {
-        let _ = what;
         r.flush();
+        assert_eq!(r.bound_overflows(), 0, "{what}: bound_overflows");
     }
 
     fn values(stages: Stages) {
@@ -810,10 +908,14 @@ mod cases {
             .render_in_place(&frame, TileSize::T16, &[Rect::of_surface(size)])
             .expect("renders");
         // Fills queued on paths that are then released.
-        for (c, &f) in cases.iter().zip(&ids).skip(8) {
-            r.rasterize_placed(f, &c.placed).expect("valid");
-        }
+        let queued_ids: Vec<RasterId> = cases
+            .iter()
+            .zip(&ids)
+            .skip(8)
+            .map(|(c, &f)| r.rasterize_placed(f, &c.placed).expect("valid"))
+            .collect();
         let queued = r.queued_fills();
+        let log = r.flush_log();
         let start = tally();
         for c in &cases {
             r.upload_flat(&c.flat).expect("valid");
@@ -826,6 +928,14 @@ mod cases {
         assert_eq!(t.encoders, 0, "upload and release encoded");
         assert_eq!(t.bytes_read, 0, "upload and release read back");
         assert_eq!(r.queued_fills(), queued, "upload or release flushed");
+        assert_eq!(r.flush_log(), log, "upload or release flushed");
+        for id in queued_ids {
+            assert_eq!(
+                r.ready_at(id),
+                Ok(None),
+                "upload or release committed a queued fill"
+            );
+        }
         token.wait();
     }
 
@@ -844,63 +954,124 @@ mod cases {
         flat_of(points, vec![n as u32])
     }
 
+    /// The arena words of `f`: 2n + its kept subpaths.
+    fn words_of(f: &FlatPath) -> u64 {
+        let fig = spinext_core::flat::validate_flat(f).expect("valid");
+        2 * u64::from(fig.segments) + u64::from(fig.subpaths)
+    }
+
+    /// Asserts the arena log's counts against what was uploaded and
+    /// released, before any compaction.
+    fn assert_counts(what: &str, log: ArenaLog, appended: u64, released: u64) {
+        assert_eq!(log.end, appended, "{what}: end");
+        assert_eq!(log.live, appended - released, "{what}: live");
+        assert_eq!(log.holes, released, "{what}: holes");
+        assert!(log.words >= log.end, "{what}: capacity {log:?}");
+    }
+
     fn arena() {
         let size = SurfaceSize::new(61, 50);
         let mut r = renderer(Stages::All);
         let mut frame = Frame::new(size, Color::new(0, 0, 0, 255));
         frame.damage = vec![Rect::of_surface(size)];
+        let damage = [Rect::of_surface(size)];
+        let log0 = r.arena_log();
+        assert_eq!(
+            (
+                log0.end,
+                log0.live,
+                log0.holes,
+                log0.growths,
+                log0.compactions
+            ),
+            (0, 0, 0, 0, 0),
+            "a new renderer's arena"
+        );
+        let make = |k: usize| circle(256 + 64 * (k % 13), 200.0 + (k % 37) as f64 * 9.0, [0, 0]);
         let mut want: Vec<(RasterId, FlatPath)> = Vec::new();
         let mut tokens = Vec::new();
-        let make = |k: usize| circle(256 + 64 * (k % 13), 200.0 + (k % 37) as f64 * 9.0, [0, 0]);
-        // About 2 M stored points: past any small arena.
-        let first: Vec<(FlatId, FlatPath)> = (0..4000)
-            .map(|k| {
-                let f = make(k);
-                (r.upload_flat(&f).expect("valid"), f)
-            })
-            .collect();
-        // Queue fills on every tenth path, render in place unwaited, then
-        // release nine paths in ten, those queued included.
-        for (k, (id, f)) in first.iter().enumerate() {
-            if k % 10 == 0 {
-                want.push((r.rasterize_placed(*id, &UNIT).expect("valid"), f.clone()));
-            }
+        let (mut appended, mut released) = (0u64, 0u64);
+        let mut held: Vec<(FlatId, usize)> = Vec::new();
+        let upload = |r: &mut MetalRenderer, k: usize, appended: &mut u64| {
+            let f = make(k);
+            *appended += words_of(&f);
+            (r.upload_flat(&f).expect("valid"), k)
+        };
+        for k in 0..400 {
+            held.push(upload(&mut r, k, &mut appended));
+        }
+        // Fills on every tenth path, rendered in place and left in flight.
+        for &(id, k) in held.iter().filter(|(_, k)| k % 10 == 0) {
+            want.push((r.rasterize_placed(id, &UNIT).expect("valid"), make(k)));
         }
         tokens.push(
-            r.render_in_place(&frame, TileSize::T16, &[Rect::of_surface(size)])
+            r.render_in_place(&frame, TileSize::T16, &damage)
                 .expect("renders"),
         );
-        for (k, (id, f)) in first.iter().enumerate() {
-            if k % 10 == 3 {
-                want.push((r.rasterize_placed(*id, &UNIT).expect("valid"), f.clone()));
+        // Fills queued on paths then released before any flush.
+        for &(id, k) in held.iter().filter(|(_, k)| k % 10 == 3) {
+            want.push((r.rasterize_placed(id, &UNIT).expect("valid"), make(k)));
+            r.release_flat(id).expect("held");
+            released += words_of(&make(k));
+        }
+        held.retain(|(_, k)| k % 10 != 3);
+        assert_counts(
+            "after the first releases",
+            r.arena_log(),
+            appended,
+            released,
+        );
+        // Uploads until the arena grows, the frame in flight and the fills
+        // on released paths queued.
+        let growths = r.arena_log().growths;
+        let mut k = 400;
+        while r.arena_log().growths == growths && appended < 1 << 24 {
+            held.push(upload(&mut r, k, &mut appended));
+            k += 1;
+        }
+        let grown = r.arena_log();
+        assert!(
+            grown.growths > growths,
+            "no growth in {appended} words: {grown:?}"
+        );
+        assert_counts("after growth", grown, appended, released);
+        for &(id, k) in held.iter().filter(|(_, k)| k % 50 == 1) {
+            want.push((r.rasterize_placed(id, &UNIT).expect("valid"), make(k)));
+        }
+        // Nine paths in ten released, queued ones included, so that the
+        // holes exceed the live words; the next flush compacts, with the
+        // first frame possibly still in flight.
+        let mut kept = Vec::new();
+        for (n, &(id, k)) in held.iter().enumerate() {
+            if n % 10 == 7 {
+                kept.push((id, k));
+            } else {
+                r.release_flat(id).expect("held");
+                released += words_of(&make(k));
             }
         }
-        for (k, (id, _)) in first.iter().enumerate() {
-            if k % 10 != 7 {
-                r.release_flat(*id).expect("held");
-            }
-        }
-        // More uploads while that frame is in flight; then the live paths
-        // and the new ones rasterized, with another frame in flight.
-        let second: Vec<(FlatId, FlatPath)> = (0..4000)
-            .map(|k| {
-                let f = make(k + 5);
-                (r.upload_flat(&f).expect("valid"), f)
-            })
-            .collect();
+        let before = r.arena_log();
+        assert_counts("before compaction", before, appended, released);
+        assert!(before.holes > before.live, "{before:?}");
         tokens.push(
-            r.render_in_place(&frame, TileSize::T16, &[Rect::of_surface(size)])
+            r.render_in_place(&frame, TileSize::T16, &damage)
                 .expect("renders"),
         );
-        for (k, (id, f)) in first.iter().enumerate() {
-            if k % 10 == 7 && k % 20 == 7 {
-                want.push((r.rasterize_placed(*id, &UNIT).expect("valid"), f.clone()));
-            }
+        let after = r.arena_log();
+        assert_eq!(
+            after.compactions,
+            before.compactions + 1,
+            "the flush did not compact: {after:?}"
+        );
+        assert_eq!(after.live, before.live, "compaction: live");
+        assert!(after.end < before.end, "compaction: {after:?}");
+        // The kept paths and new ones after compaction.
+        for &(id, k) in kept.iter().step_by(3) {
+            want.push((r.rasterize_placed(id, &UNIT).expect("valid"), make(k)));
         }
-        for (k, (id, f)) in second.iter().enumerate() {
-            if k % 8 == 0 {
-                want.push((r.rasterize_placed(*id, &UNIT).expect("valid"), f.clone()));
-            }
+        for j in 0..40 {
+            let (id, k) = upload(&mut r, k + j, &mut appended);
+            want.push((r.rasterize_placed(id, &UNIT).expect("valid"), make(k)));
         }
         for (id, f) in &want {
             let got = r.raster_value(*id).expect("held");
@@ -917,30 +1088,116 @@ mod cases {
 
     fn fallback() {
         let mut r = renderer(Stages::All);
-        // P = ⌈...⌉ + ⌈n/16⌉ + 3n > 2^21 for n = 720,000.
-        let big = circle(720_000, 30_000.0, [0, 0]);
-        let small: Vec<Case> = seeded_cases(0x017_4004, 4);
+        // P > 1,000 and the actual pieces too: about 2,750.
+        r.force_piece_capacity(1000);
+        let big = circle(2000, 3000.0, [0, 0]);
+        let small = [
+            flat_of(vec![[0, 0], [10, 0], [10, 10], [0, 10]], vec![4]),
+            flat_of(vec![[0, 0], [64, 0], [0, 64]], vec![3]),
+            circle(64, 100.0, [40, 40]),
+        ];
         let b = r.upload_flat(&big).expect("valid");
         let id = r.rasterize_placed(b, &UNIT).expect("valid");
+        r.flush();
+        let log = r.flush_log();
+        assert_eq!(
+            (log.chunked_fills, log.flat_chains),
+            (1, 0),
+            "alone: {log:?}"
+        );
         let got = r.raster_value(id).expect("held");
         assert!(got == reference_value(&big, &UNIT), "alone: differs");
-        let mut pairs = Vec::new();
-        for c in small.iter().take(3) {
-            pairs.push((r.upload_flat(&c.flat).expect("valid"), c.placed));
-        }
+        let mut pairs: Vec<(FlatId, Placed)> = small
+            .iter()
+            .map(|f| (r.upload_flat(f).expect("valid"), UNIT))
+            .collect();
         pairs.insert(1, (b, UNIT));
         let ids = r.rasterize_placed_all(&pairs).expect("valid");
-        let mut refs: Vec<(&FlatPath, &Placed)> =
-            small.iter().take(3).map(|c| (&c.flat, &c.placed)).collect();
-        refs.insert(1, (&big, &UNIT));
-        for (k, (id, (f, p))) in ids.into_iter().zip(refs).enumerate() {
+        r.flush();
+        let log = r.flush_log();
+        assert_eq!(
+            (log.chunked_fills, log.flat_chains),
+            (1, 1),
+            "between small ones: {log:?}"
+        );
+        let mut refs: Vec<&FlatPath> = small.iter().collect();
+        refs.insert(1, &big);
+        for (k, (id, f)) in ids.into_iter().zip(refs).enumerate() {
             let got = r.raster_value(id).expect("held");
             assert!(
-                got == reference_value(f, p),
+                got == reference_value(f, &UNIT),
                 "fill {k} of the batch differs"
             );
         }
         assert_no_overflow("fallback", &mut r);
+    }
+
+    /// The pieces' bound of a prepared fill: per segment not horizontal,
+    /// the pixel lines it crosses plus one.
+    fn prepared_bound(fill: &PreparedFill) -> u64 {
+        let crossed = |a: i32, b: i32| {
+            let (lo, hi) = (i64::from(a.min(b)), i64::from(a.max(b)));
+            ((hi - 1).div_euclid(32) - lo.div_euclid(32)).max(0) as u64
+        };
+        fill.segments
+            .iter()
+            .filter(|s| s.y0 != s.y1)
+            .map(|s| crossed(s.y0, s.y1) + crossed(s.x0, s.x1) + 1)
+            .sum()
+    }
+
+    fn mixed_chains() {
+        let mut rng = Rng::new(0x017_4005);
+        let mut fills = Vec::new();
+        for _ in 0..4 {
+            fills.extend(seeded_frame_fills(&mut rng));
+        }
+        let p_of = |c: &Case| {
+            let fig = spinext_core::flat::validate_flat(&c.flat).expect("valid");
+            spinext_core::flat::piece_bound(&fig, c.placed.a)
+        };
+        // A capacity no fill exceeds, so that the flush cuts each queue
+        // into several chains and chunks nothing.
+        let capacity = fills
+            .iter()
+            .map(|(c, p)| p_of(c).max(prepared_bound(p)))
+            .max()
+            .expect("fills");
+        let flat_p: u64 = fills.iter().map(|(c, _)| p_of(c)).sum();
+        let mut r = renderer(Stages::All);
+        r.force_piece_capacity(u32::try_from(capacity).expect("small fills"));
+        let mut ours = Vec::new();
+        for (k, (c, p)) in fills.iter().enumerate() {
+            let id = if k % 2 == 0 {
+                let f = r.upload_flat(&c.flat).expect("valid");
+                r.rasterize_placed(f, &c.placed).expect("valid")
+            } else {
+                r.rasterize(p).expect("valid")
+            };
+            ours.push(id);
+        }
+        r.flush();
+        let log = r.flush_log();
+        let flat_fills = fills.len().div_ceil(2) as u32;
+        assert_eq!(log.flat_fills, flat_fills, "{log:?}");
+        assert_eq!(log.chunked_fills, 0, "{log:?}");
+        assert!(
+            u64::from(log.flat_chains) >= flat_p.div_ceil(capacity),
+            "flat chains cut by Σ P at {capacity}: {log:?}"
+        );
+        assert!(log.chains > log.flat_chains, "{log:?}");
+        for (k, ((c, p), id)) in fills.iter().zip(ours).enumerate() {
+            let got = r.raster_value(id).expect("held");
+            let want = if k % 2 == 0 {
+                reference_value(&c.flat, &c.placed)
+            } else {
+                let mut cpu = CpuRenderer::new();
+                let id = cpu.rasterize(p).expect("valid");
+                cpu.raster_value(id).expect("held")
+            };
+            assert!(got == want, "fill {k} differs");
+        }
+        assert_no_overflow("mixed chains", &mut r);
     }
 
     fn corpus() {

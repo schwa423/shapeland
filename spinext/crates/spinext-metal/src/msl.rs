@@ -70,6 +70,17 @@ pub const RC_ITEMS: u32 = 6;
 pub const RC_BASE: u32 = 7;
 /// The counts buffer's length in words: one past its last word.
 pub const RC_WORDS: usize = 8;
+/// design/017: word of `rc`: a flat chain's segment count, the scan's
+/// length, which the CPU writes. A skeleton for step g2-t: step g2 makes
+/// [`RC_WORDS`] 11.
+pub const RC_FLAT_LEN: u32 = 8;
+/// design/017: word of `rc`: the scan's total over a flat chain's item
+/// counts. A skeleton for step g2-t, as [`RC_FLAT_LEN`].
+pub const RC_FLAT_TOTAL: u32 = 9;
+/// design/017: word of `rc`: bit 0 set when `batch_emit` clamped the
+/// chain's keys, bit 1 when `flat_expand` clamped its items. A skeleton
+/// for step g2-t, as [`RC_FLAT_LEN`].
+pub const RC_OVERFLOW: u32 = 10;
 
 /// Words per fill of a batch's fill scratch: the least and greatest
 /// column of its entries, nonzero when some row's covers do not sum to

@@ -3184,6 +3184,37 @@ pub mod testing {
         pub raster: RasterBuffers,
     }
 
+    /// design/017: what [`Hooks::run_flat_chains`] reads back.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct FlatChainsOutput {
+        /// [`Hooks::run_flat_stage`]'s output for the same pairs.
+        pub stage: crate::model::flat::FlatStageOutput,
+        /// Per chain, its counts words after its sort.
+        pub rc: Vec<[u32; RC_WORDS]>,
+        /// Per chain, its keys after its sort, to `RC_KEYS`.
+        pub keys: Vec<Vec<u64>>,
+        /// Every guard word as written.
+        pub guards_intact: bool,
+    }
+
+    /// design/017: the arena's capacity and counts, in u32 words; counts
+    /// since the renderer was made.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct ArenaLog {
+        /// The buffer's capacity.
+        pub words: u64,
+        /// Words appended: the next base.
+        pub end: u64,
+        /// Words of paths not released.
+        pub live: u64,
+        /// Words of released paths.
+        pub holes: u64,
+        /// Replacements by a buffer of twice the size.
+        pub growths: u32,
+        /// Compactions.
+        pub compactions: u32,
+    }
+
     /// The test hooks of [`MetalRenderer`]: the seam through which the
     /// tests and the timing programs drive one stage alone, force a
     /// capacity, and read the logs, the statistics read back from the GPU
@@ -3656,6 +3687,49 @@ pub mod testing {
         ///
         /// As [`Self::force_compaction`].
         fn time_compaction(&mut self) -> f64;
+
+        /// design/017: runs `validate_flat` and `validate_placed` on every
+        /// pair and panics on a failure (no kernel sees a `Placed` past
+        /// G6: `long` overflow is undefined in MSL); uploads the paths to a
+        /// fresh arena, writes `flat_tables`' tables (under the forced
+        /// reserve) with the renderer's own writer, runs `flat_transform`
+        /// and per chain the scan and `flat_expand` alone, and reads
+        /// everything back. Every buffer is cleared first and has 64 guard
+        /// words past its used length; panics if a guard word changed.
+        fn run_flat_stage(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> crate::model::flat::FlatStageOutput;
+
+        /// design/017: [`Self::run_flat_stage`], then each chain's twenty
+        /// dispatches and its sort into a scratch pool; keys, chain scratch
+        /// and the pool's reserved range also get 64 guard words.
+        fn run_flat_chains(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> FlatChainsOutput;
+
+        /// design/017: each flat chain's reserve becomes min(Σ P, `pieces`)
+        /// keys and min(Σ I, `items`) items, for its buffers and its
+        /// kernels' caps alike; chains are still cut by Σ P. (u32::MAX,
+        /// u32::MAX) restores.
+        ///
+        /// # Panics
+        ///
+        /// If either is 0.
+        fn force_flat_reserve(&mut self, pieces: u32, items: u32);
+
+        /// design/017: the flat chains' overflow words read since the
+        /// renderer was made ("Reporting").
+        fn bound_overflows(&self) -> u64;
+
+        /// design/017: the arena's capacity and counts.
+        fn arena_log(&self) -> ArenaLog;
+
+        /// design/017: the next `FlatId` issued becomes `next`.
+        fn force_next_flat_id(&mut self, next: u32);
     }
 
     impl Hooks for MetalRenderer {
@@ -3902,6 +3976,45 @@ pub mod testing {
 
         fn time_compaction(&mut self) -> f64 {
             MetalRenderer::time_compaction(self)
+        }
+
+        // design/017's hooks: skeletons for step g2-t; step g3 implements
+        // them. Each panics before any encoder is made.
+
+        fn run_flat_stage(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> crate::model::flat::FlatStageOutput {
+            let _ = (fills, chains);
+            unimplemented!("design/017 step g3: run_flat_stage")
+        }
+
+        fn run_flat_chains(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> FlatChainsOutput {
+            let _ = (fills, chains);
+            unimplemented!("design/017 step g3: run_flat_chains")
+        }
+
+        fn force_flat_reserve(&mut self, pieces: u32, items: u32) {
+            let _ = (pieces, items);
+            unimplemented!("design/017 step g3: force_flat_reserve")
+        }
+
+        fn bound_overflows(&self) -> u64 {
+            unimplemented!("design/017 step g3: bound_overflows")
+        }
+
+        fn arena_log(&self) -> ArenaLog {
+            unimplemented!("design/017 step g3: arena_log")
+        }
+
+        fn force_next_flat_id(&mut self, next: u32) {
+            let _ = next;
+            unimplemented!("design/017 step g3: force_next_flat_id")
         }
     }
 

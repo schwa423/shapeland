@@ -712,6 +712,36 @@ fn bounds_exact_by_hand() {
     }
 }
 
+/// The sawtooth q_i = (i, i mod 2), i = 0 to 199, one subpath (design/017
+/// "Testing plan", n > 128, step g2-t): n 200, L_x = 199 + 199 = 398,
+/// L_y = 199 + 1 = 200; under A = (2^39, 0, 0, 2^39), C = 0: P =
+/// ⌈598/32⌉ + ⌈200/16⌉ + 600 = 19 + 13 + 600 = 632, I = ⌈598/256⌉ +
+/// ⌈200/128⌉ + ⌈1800/8⌉ = 3 + 2 + 225 = 230; row0 0, column0 0, rows 1,
+/// columns 7.
+///
+/// Mutations caught: ⌈n/64⌉ for ⌈n/128⌉ in I (230 becomes 232), which the
+/// cases of [`bounds_exact_by_hand`] cannot see (n ≤ 64 there); ⌈n/8⌉ for
+/// ⌈n/16⌉ in P (632 becomes 644); ⌊ for ⌈ in P's numerator term (631) or
+/// in I's (229).
+#[test]
+fn sawtooth_of_200_by_hand() {
+    let points: Vec<[i32; 2]> = (0..200).map(|i| [i, i % 2]).collect();
+    let f = flat_of(points, vec![200]);
+    let fig = validate_flat(&f).expect("valid");
+    assert_eq!(fig, figures_of(&f, false, 200, 1, [0, 199, 0, 1], 398, 200));
+    let want = PlacedBounds {
+        row0: 0,
+        column0: 0,
+        rows: 1,
+        columns: 7,
+        pieces: 632,
+        items: 230,
+    };
+    assert_eq!(validate_placed(&fig, &UNIT), Ok(want));
+    assert_eq!(piece_bound(&fig, UNIT.a), 632, "piece_bound");
+    assert_eq!(item_bound(&fig, UNIT.a), 230, "item_bound");
+}
+
 /// `FlatStore`: ids issued 0, 1, 2 in order; `get` gives the path and
 /// `validate_flat`'s figures; `bytes` is 8·n + 4·subpaths; an invalid
 /// path is `InvalidFlatPath`; a released id is `UnknownFlat` at `get`,

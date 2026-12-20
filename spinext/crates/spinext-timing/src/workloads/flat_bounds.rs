@@ -278,6 +278,28 @@ pub fn runs_sweep(points: &[[i32; 2]], ends: &[u32]) -> u64 {
     best
 }
 
+/// design/017 ("Tiger and Paris"): a bench unit's distinct whole fills,
+/// flattened at its level, and their placements at its zoom views A and
+/// B, as the second preparation places them. macOS only, as the scenes'
+/// loader is.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug)]
+pub struct BenchFlatFills {
+    /// The flattened paths.
+    pub paths: Vec<spinext_core::FlatPath>,
+    /// Per view: (path index, placement).
+    pub views: [Vec<(usize, spinext_core::Placed)>; 2],
+}
+
+/// design/017: `unit`'s [`BenchFlatFills`], from the scenes' loader
+/// (`flat_bench::load`). A skeleton for step g2-t; step g3 implements it
+/// (`spinext-timing/tests/gpu_flat_scenes.rs`).
+#[cfg(target_os = "macos")]
+pub fn bench_flat_fills(unit: &str) -> Result<BenchFlatFills, String> {
+    let _ = unit;
+    todo!("design/017 step g3: bench_flat_fills")
+}
+
 #[cfg(test)]
 mod tests {
     //! Mutations, run and restored (D-19): listed on each test.
