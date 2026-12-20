@@ -624,6 +624,7 @@ through `arena_log`, "Test surfaces").
   `release_due` keep their signatures and tests):
 
 ```rust
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlatRef { Held(FlatId), Pending(u32) } // Pending(i): the frame's i-th upload
 pub enum Make { Prepared(PreparedFill), Placed(FlatRef, Placed) }
 pub struct Flats<'a> { /* the flat map and pending uploads, lent */ }
@@ -666,19 +667,35 @@ pub struct CommittedFlats {
     `Pending(i)`; a path requested twice in a frame is one upload.
   - **Level before the first frame**: `level()` is `None`, and the
     first `begin_frame(max_norm)` returns the smallest power of two at
-    least max_norm (pending until commit). `begin_frame` panics on a
-    max_norm not finite and positive; `Flats::level` and
+    least max_norm (pending until commit). `begin_frame`'s domain is
+    max_norm finite, above 0 and at most 2^1023 (the largest finite
+    power of two; above it no power of two is at least max_norm); it
+    panics outside it; `Flats::level` and
     `request_flat` panic in a frame without `begin_frame`; `commit`
     panics on a frame holding a `Make::Placed` or a pending upload
     (each a caller's bug). **Either commit, on success, makes the
     pending level current** and retires the old level's flats, since
     the level is the layer's state, not the renderer's; a frame with
     no `begin_frame` keeps the current level.
+  - **A failing `request_with`** (its closure, or `request_flat`'s
+    `make` through it, returning the caller's error) drops the frame's
+    state as `abandon` does, as a failing `request` does today: wants,
+    misses, placed misses, pending uploads, the per-frame flat map and
+    the pending level. The current level is untouched, so the next
+    frame's `begin_frame` decides its level afresh from it.
   - **The rest of the layer**: `take_all` and `len` keep their meaning
-    (rasters); `take_all_flats` empties the held and retired flats and
-    sets the level to `None`; `forget_all` also forgets flats, flat
-    retirees and the level; `bytes_held` counts rasters, and
-    `flat_bytes_held` flats.
+    (rasters); `take_all` also drops the frame in progress as `abandon`
+    does (design/015), its flat parts and pending level included, and
+    leaves the flats held. `take_all_flats` empties the held flats
+    (in the flat map's order) then the retired ones (in retirement
+    order) for the caller to release, and sets the level to `None`; it
+    leaves the frame's state untouched, so it is called between frames
+    (after a commit or `abandon`), never mid-frame: a frame in
+    progress may name a `Held` flat it returns, whose release would
+    make that frame's `commit_flat` fail with `UnknownFlat` (and unwind).
+    `abandon` drops the flat frame state with the rest; `forget_all`
+    also forgets flats, flat retirees and the level; `bytes_held`
+    counts rasters, and `flat_bytes_held` flats.
   - The demo's closure runs `place_figures` and `validate_placed` on
     the figures; on any refusal or error it returns
     `Make::Prepared` by R19, as today.
@@ -1271,7 +1288,7 @@ g7, the demo's switch, which is last.**
 | g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds, with `RC_OVERFLOW`'s bits set in the chain's `rc` (the kernels' writes; reading them is g4's); existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes (one unjudged read, `g3-stage.md`) |
 | g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (reading the `RC_OVERFLOW` words at the poll after a flush completes, after `flush()`'s and `sync_pool`'s wait, and at drop; the `bound_overflows` counter and hook), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight; the fallback at `rasterize_placed` with P = capacity flat and P = capacity + 1 on the CPU; `bound_overflows()` never falling across flushes | flush log: dispatches, chains |
 | g5 | done: harness, `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; `bound_overflows` 0 in 112 blocks; no CPU fallback; flat chains 1 / 3 / 5 as predicted | [M, `gpu-transform-g5.md`, 16 runs, one binary both sides] `frame_wall` gpuflat over prepare: Glyph 0.886, Line 0.621, Paragraph 0.611, Tiger 1280 × 800 0.735 [0.727, 0.736], Tiger 2048² 0.765, Paris 1280 × 800 0.699 [0.698, 0.703], Paris 2048² 0.745; `gpu_cb_plain` 0.996 to 1.117 |
-| g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
+| g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included: `commit_flat` validating, then uploading, then `rasterize_all`, then `rasterize_placed_all`; plain `commit` promoting the pending level and panicking on placed misses or pending uploads; `abandon`, a failing `request_with` and `forget_all` dropping the flat state; `begin_frame` panicking outside (0, 2^1023] or on a non-finite norm | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
 | g7 | demo, as "The demo under the second preparation": `Preparation`, `Stage::with_preparation`, `DemoScene::control_boxes`, `Key::level`, `build_frame_second`, `SecondBuilt`, `--preparation`; the `bench-second` blocks with the crossing; the default to `second` in the last commit; report | `demo_second.rs`, `gpu_demo_second.rs`, `bench_second.rs`; every existing test unchanged, the oracle under `First` included | `bench-second:` every unit, every kind and the crossing, against `bench:`'s rows |
 
 **Expected at g7** [I, from measured terms]. Bases are
