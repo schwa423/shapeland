@@ -1242,6 +1242,11 @@ pub(crate) struct FlatState {
     /// Each queued flat fill's header slot and path.
     pub(crate) queued: Vec<QueuedFlat>,
     pub(crate) scratch: FlatScratch,
+    /// Per staging set, its transform table: one `FlatRow` per flat fill
+    /// with n > 0 of the flush that last took the set, made at the first
+    /// flush with a flat chain to take it, under the set's busy-until as
+    /// the set's other tables.
+    pub(crate) rows: [Grown; crate::model::timeline::STAGING_SETS],
     /// Per staging set, the flat counts rows its last flush wrote and no
     /// read has seen.
     pub(crate) unread: [Option<UnreadWords>; crate::model::timeline::STAGING_SETS],
@@ -1266,6 +1271,7 @@ impl FlatState {
                 positions: Grown::private(),
                 sums: Grown::private(),
             },
+            rows: core::array::from_fn(|_| Grown::shared()),
             unread: core::array::from_fn(|_| None),
             bound_overflows: 0,
         }

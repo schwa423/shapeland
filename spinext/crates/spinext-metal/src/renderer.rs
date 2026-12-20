@@ -580,9 +580,6 @@ struct Tables<T> {
     rc: T,
     /// One [`BatchItem`] per cell run, in segment order.
     cell_runs: T,
-    /// design/017's transform table: one `FlatRow` per flat fill with
-    /// n > 0, the flush's one table, from offset 0.
-    flat_fills: T,
 }
 
 impl Tables<usize> {
@@ -596,13 +593,12 @@ impl Tables<usize> {
             fills: self.fills + align(sizes.fills),
             rc: self.rc + align(sizes.rc),
             cell_runs: self.cell_runs + align(sizes.cell_runs),
-            flat_fills: self.flat_fills + align(sizes.flat_fills),
         }
     }
 
     /// The sum over the tables.
     fn total(self) -> usize {
-        self.segments + self.fill_of + self.fills + self.rc + self.cell_runs + self.flat_fills
+        self.segments + self.fill_of + self.fills + self.rc + self.cell_runs
     }
 }
 
@@ -620,7 +616,6 @@ impl Tables<Grown> {
             fills: self.fills.reserve(device, ends.fills, created),
             rc: self.rc.reserve(device, ends.rc, created),
             cell_runs: self.cell_runs.reserve(device, ends.cell_runs, created),
-            flat_fills: self.flat_fills.reserve(device, ends.flat_fills, created),
         }
     }
 }
@@ -694,7 +689,6 @@ impl ChainLayout {
             fills: size_of::<BatchFill>() * self.fills.len(),
             rc: 4 * raster::RC_WORDS,
             cell_runs: size_of::<BatchItem>() * self.cell_runs,
-            flat_fills: 0,
         }
     }
 
@@ -764,13 +758,11 @@ fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
 
 /// Cuts the flat queue `fills` into flat chains ([`cut_flat_chains`], the
 /// rule of [`plan_flush`] at `capacity` and `max_bits`) and lays out their
-/// tables after `plan`'s: the transform table, one `FlatRow` per fill with
-/// n > 0, from offset 0 of its buffer; per chain, its `BatchFill`s and
-/// counts row after the last chain's, each at an offset aligned to
-/// [`TABLE_ALIGN`].
+/// tables after `plan`'s: per chain, its `BatchFill`s and counts row after
+/// the last chain's, each at an offset aligned to [`TABLE_ALIGN`]. The
+/// transform table, the flush's one, is the staging set's flat rows
+/// buffer from offset 0 ([`crate::flat::FlatState::rows`]).
 fn plan_flat(plan: &mut FlushPlan, fills: &[FlatFill], capacity: u64, max_bits: u32) {
-    let rows = fills.iter().filter(|f| f.segments > 0).count();
-    plan.ends.flat_fills = size_of::<FlatRow>() * rows;
     for chain in cut_flat_chains(fills, capacity, max_bits) {
         let at = plan.ends;
         plan.ends = plan.ends.advanced(Tables {
@@ -1301,7 +1293,6 @@ impl MetalRenderer {
                     fills: Grown::shared(),
                     rc: Grown::shared(),
                     cell_runs: Grown::shared(),
-                    flat_fills: Grown::shared(),
                 }),
                 staging_busy_until: [None; STAGING_SETS],
                 staging_uncommitted: None,
@@ -1715,7 +1706,8 @@ impl MetalRenderer {
         let mut created = 0u32;
         let tables = self.staging[set].reserve(&self.kernels.device, &plan.ends, &mut created);
         self.flush_uploaded = self.write_tables(&plan, &tables);
-        let (flat, flat_bytes) = self.write_flat_tables(&plan, &tables, set);
+        let (flat, flat_rows_table, flat_bytes) =
+            self.write_flat_tables(&plan, &tables, set, &mut created);
         self.flush_uploaded += flat_bytes;
         // The chains are encoded below into the command buffer whose value
         // becomes the set's busy-until (`on_commit`); the chunked fills'
@@ -1728,7 +1720,7 @@ impl MetalRenderer {
             into,
             &plan,
             &tables,
-            &flat,
+            (&flat, flat_rows_table.as_deref()),
             &mut log,
             &mut created,
             compaction_due,
@@ -1842,13 +1834,15 @@ impl MetalRenderer {
         uploaded
     }
 
-    /// Writes `plan`'s flat chains' tables into the staging buffers
-    /// `tables` of set `set` (design/017, "CPU-written tables"): the
-    /// transform table's rows ([`flat_rows`], under the forced reserve),
-    /// and per flat chain its `BatchFill`s (its fills' corner boxes and
-    /// header slots) and its counts row, zero but for `RC_FLAT_LEN`, its
-    /// segments. Records the counts rows as the set's unread words.
-    /// Returns the layout and the bytes written.
+    /// Writes `plan`'s flat chains' tables into staging set `set`
+    /// (design/017, "CPU-written tables"): the transform table's rows
+    /// ([`flat_rows`], under the forced reserve) into the set's flat rows
+    /// buffer, grown as needed (each new buffer counted in `created`), and
+    /// per flat chain, into the buffers `tables`, its `BatchFill`s (its
+    /// fills' corner boxes and header slots) and its counts row, zero but
+    /// for `RC_FLAT_LEN`, its segments. Records the counts rows as the
+    /// set's unread words. Returns the layout, the rows buffer (none
+    /// without a flat chain) and the bytes written.
     ///
     /// # Panics
     ///
@@ -1859,20 +1853,26 @@ impl MetalRenderer {
         plan: &FlushPlan,
         tables: &Tables<Retained<Buffer>>,
         set: usize,
-    ) -> (FlatLayout, u64) {
+        created: &mut u32,
+    ) -> (FlatLayout, Option<Retained<Buffer>>, u64) {
         if plan.flat.is_empty() {
-            return (FlatLayout::default(), 0);
+            return (FlatLayout::default(), None, 0);
         }
         let arena_words = self.flat.arena.book.log().end;
         let lens: Vec<usize> = plan.flat.iter().map(|(c, _)| c.fills.len()).collect();
-        let rows_table = &tables.flat_fills;
+        let rows = self.flat.queue.iter().filter(|f| f.segments > 0).count();
+        let rows_table = self.flat.rows[set].reserve(
+            &self.kernels.device,
+            size_of::<FlatRow>() * rows.max(1),
+            created,
+        );
         let layout = flat_rows(&self.flat.queue, &lens, self.flat.reserve, |r, row| {
             assert!(
                 u64::from(row.ends_base) + u64::from(row.subpaths) <= arena_words
                     && row.ends_base == row.arena_base + 2 * row.segments,
                 "internal error: a flat row's path past the arena's {arena_words} words"
             );
-            write_at(rows_table, size_of::<FlatRow>() * r as usize, &[row]);
+            write_at(&rows_table, size_of::<FlatRow>() * r as usize, &[row]);
         });
         let mut bytes = (size_of::<FlatRow>() * layout.rows as usize) as u64;
         let mut offsets = Vec::with_capacity(plan.flat.len());
@@ -1915,7 +1915,7 @@ impl MetalRenderer {
             offsets,
             value: None,
         });
-        (layout, bytes)
+        (layout, Some(rows_table), bytes)
     }
 
     /// Encodes `plan`'s work and commits it, in the order
@@ -1935,7 +1935,7 @@ impl MetalRenderer {
         into: Option<&CommandBuffer>,
         plan: &FlushPlan,
         tables: &Tables<Retained<Buffer>>,
-        flat: &FlatLayout,
+        flat: (&FlatLayout, Option<&Buffer>),
         log: &mut FlushLog,
         created: &mut u32,
         compaction_due: bool,
@@ -1966,7 +1966,7 @@ impl MetalRenderer {
             .iter()
             .map(|c| c.pieces)
             .chain(plan.chunked.iter().map(|&(_, bound)| bound))
-            .chain(flat.chains.iter().map(|c| c.piece_bound))
+            .chain(flat.0.chains.iter().map(|c| c.piece_bound))
             .sum();
         encoded |= self
             .pool
@@ -2073,9 +2073,9 @@ impl MetalRenderer {
             .sum();
         let chain_pieces: u64 = plan.chains.iter().map(|c| c.pieces).sum();
         self.pool.flushed(&flushed, chain_pieces, chain_rows);
-        if !plan.flat.is_empty() {
+        if let (false, (layout, Some(rows))) = (plan.flat.is_empty(), flat) {
             let chain_cb = chain_cb.expect("a command buffer for the chains");
-            self.encode_flat_chains(chain_cb, plan, tables, flat, log, created);
+            self.encode_flat_chains(chain_cb, plan, tables, (layout, rows), log, created);
         }
         if let Some(own) = chain_own
             && (encoded || !plan.chains.is_empty() || !plan.flat.is_empty())
@@ -2108,7 +2108,7 @@ impl MetalRenderer {
         command_buffer: &CommandBuffer,
         plan: &FlushPlan,
         tables: &Tables<Retained<Buffer>>,
-        flat: &FlatLayout,
+        (flat, rows_table): (&FlatLayout, &Buffer),
         log: &mut FlushLog,
         created: &mut u32,
     ) {
@@ -2157,7 +2157,7 @@ impl MetalRenderer {
             Some(b) => b,
             None => {
                 assert_eq!(flat.segments, 0, "internal error: segments with no arena");
-                &*tables.flat_fills
+                rows_table
             }
         };
         let params = crate::msl::FlatTransformParams {
@@ -2170,7 +2170,7 @@ impl MetalRenderer {
         // words, and each output buffer's slots (every count at least 1,
         // as the kernel's clamps take it).
         holds(
-            &tables.flat_fills,
+            rows_table,
             0,
             size_of::<FlatRow>() * (flat.rows as usize).max(1),
             "the transform table",
@@ -2270,7 +2270,7 @@ impl MetalRenderer {
                         encode_flat_transform(
                             k,
                             encoder,
-                            &tables.flat_fills,
+                            rows_table,
                             arena,
                             params,
                             &segments,
