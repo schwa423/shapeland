@@ -810,8 +810,14 @@ pub struct DemoArgs { /* scene, size, unchanged */ pub preparation: Preparation 
   hashes, because R19b's pixels differ from R19's.
 - **`Key`** gains `level: u64`: the frame's level's bits for a fill
   not clipped under `Second`; 0 under `First` and for clipped fills,
-  whose rasters do not depend on the level. Under `First` keys are
-  therefore today's. Under `Second` two keys are equal when fill, L,
+  whose rasters do not depend on the level. `Key`'s `Hash` is written
+  by hand: the four existing fields in today's order, then the level
+  only when it is not 0 (a level's bits never are), and `Eq` compares
+  all five. Under `First` a key therefore hashes and compares exactly
+  as today's four-field key does, which the frame oracle relies on: it
+  keeps its own copy of that key (`frame_oracle.rs` 71-79), and the
+  order of `take_all` and of the retired list follows the hash. Under
+  `Second` two keys are equal when fill, L,
   phase, clip offset and level are; the refusal is a function of
   them, so one key is always placed or always refused.
 - **The frame's flow under `Second`** (`build_frame_second`, the full
@@ -1252,9 +1258,10 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
     it).
   - `second_deep_zoom_clips_on_r19`: the snippet under
     `View::new(1000.0, 0.0, [160.0 − 25000.0, 100.0 − 20000.0])`
-    (scene point (25, 20), inside its 40 × 30 rectangle, at the
-    surface's centre): that rectangle reaches 20,000 px from its
-    anchor, past 2^14, so it is clipped; clipped fills (at least 1)
+    (scene point (25, 20), inside the 47 × 31 rectangle of
+    `demo_frames2.rs`'s snippet, at the surface's centre): that
+    rectangle reaches 23,500 px from its anchor, past 2^14, so it is
+    clipped; clipped fills (at least 1)
     counted in `Built::clipped` and `prepared`, not in `placed`; `cpu`
     = `simd`.
   - `second_failed_commit_leaves_the_stage`: a `cpu` stage whose store
