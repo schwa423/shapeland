@@ -37,7 +37,7 @@ use std::f64::consts::{FRAC_PI_4, FRAC_PI_6};
 
 use spinext_core::flat::validate_flat;
 use spinext_core::flat_renderer::FlatStore;
-use spinext_core::{Color, SurfaceSize, Target, TileSize, flatten};
+use spinext_core::{Color, RasterId, SurfaceSize, Target, TileSize, flatten};
 use spinext_simd::SimdRenderer;
 use spinext_testkit::scene::FillId;
 use spinext_timing::demo::clip::{OVERSIZED_PX, transformed_box};
@@ -452,6 +452,57 @@ fn second_failed_commit_leaves_the_stage() {
         "uploads drawing frame two again"
     );
     same(&again, &two, SIZE, "frame two again");
+}
+
+/// The raster ids `cpu` holds, probed by `raster_counts` (`Some` only
+/// for a held id) over every id up to `bound`: `cpu` issues ids 0, 1,
+/// 2, ... and never reuses one.
+fn cpu_held(stage: &mut Stage, bound: u32) -> BTreeSet<RasterId> {
+    let DemoRenderer::Cpu(r) = stage.renderer() else {
+        panic!("a cpu stage");
+    };
+    (0..bound)
+        .map(RasterId)
+        .filter(|&id| r.raster_counts(id).is_some())
+        .collect()
+}
+
+/// The raster ids a frame draws: its instances' and group clips'.
+fn drawn_ids(built: &Built) -> BTreeSet<RasterId> {
+    let f = &built.frame;
+    f.instances
+        .iter()
+        .map(|i| i.raster)
+        .chain(f.groups.iter().filter_map(|g| g.clip.map(|c| c.raster)))
+        .collect()
+}
+
+/// Over the level sequence on `cpu`, after each frame drawn by
+/// `draw_into` (which releases `Built::stale`), the renderer holds
+/// exactly the rasters that frame draws, as many as the cache holds:
+/// nothing of an earlier level or view survives. The same holds under
+/// `First` on the same sequence, and both hold as many rasters at each
+/// frame (without rotation or shear the two cull and clip alike).
+#[test]
+fn second_releases_the_rasters_it_no_longer_draws() {
+    let scene = snippet();
+    let mut first = Stage::new(RendererKind::Cpu).unwrap();
+    let mut stage = second(RendererKind::Cpu);
+    let mut seen = 0u32;
+    for (i, view) in sequence().iter().enumerate() {
+        let what = format!("frame {i} (scale {})", SCALES[i]);
+        let mut held = Vec::new();
+        for (name, st) in [("First", &mut first), ("Second", &mut stage)] {
+            let (_, built, _) = drawn(st, &scene, view, SIZE);
+            let ids = drawn_ids(&built);
+            seen = seen.max(ids.iter().map(|r| r.0 + 1).max().unwrap_or(0));
+            let on_cpu = cpu_held(st, seen + 256);
+            assert_eq!(on_cpu, ids, "{what} {name}: rasters held on cpu");
+            assert_eq!(st.cache().len(), ids.len(), "{what} {name}: the cache");
+            held.push(on_cpu.len());
+        }
+        assert_eq!(held[0], held[1], "{what}: held under First and Second");
+    }
 }
 
 /// `demo --preparation first|second`, at most once, a value required.
