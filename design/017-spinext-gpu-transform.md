@@ -30,8 +30,8 @@ is clamped to the CPU's reserve, and an exceeded bound is reported.
 
 Dispatches added per flush: 1 + 4·c_f + 20·(c_p + c_f − c), and c_p +
 c_f − c sorts ("Count"); no command buffer. Expected [I]: Paris zoom
-from 63.9 to about 30 to 40 ms at 1280 × 800 and from 77.0 to 44 to
-54 ms at 2048²; Tiger zoom from 2.69 to 2.10 to 2.35 ms; move frames
+from 63.9 to about 32 to 41 ms at 1280 × 800 and from 77.0 to 45 to
+55 ms at 2048²; Tiger zoom from 2.69 to about 2.19 ms; move frames
 unchanged.
 
 ## Terms
@@ -743,7 +743,7 @@ pub struct FlatStageOutput {
 /// and the piece bound is capped at u32::MAX with no reserve: neither
 /// is reached, since `plan_flush` closes a chain at 2^21 of Σ P and
 /// sends a fill over 2^21 to the CPU (and P < 2^42 for any placement
-/// `validate_placed` accepts); the hooks assert a chain's Σ P ≤ 2^21.
+/// `validate_placed` accepts); `run_flat_chains` asserts it.
 pub fn flat_tables(fills: &[(&FlatPath, Placed)], chains: &[usize], reserve: [u32; 2])
     -> FlatTables;
 /// `flat_transform`: (segments, fill indices, item counts) per slot.
@@ -819,7 +819,8 @@ reserve, a clamped chain's keys are this prefix, sorted: g3 compares
 `run_flat_chains`' keys with `flat_chain_keys` word for word, forced
 and unforced, in place of a multiset check.
 
-**The GPU stage** (g3), new methods of `testing::Hooks`
+**The GPU stage** (g3; `bound_overflows` is g4's), new methods of
+`testing::Hooks`
 (`renderer.rs` 3178), with `FlatChainsOutput` and `ArenaLog` in the
 same `testing` module:
 
@@ -833,9 +834,13 @@ same `testing` module:
 /// cleared first and has 64 guard words past its used length.
 fn run_flat_stage(&mut self, fills: &[(&FlatPath, Placed)], chains: &[usize])
     -> FlatStageOutput;
+/// Asserts every chain's Σ P ≤ 2^21 before any buffer is made; then
 /// `run_flat_stage`, then each chain's twenty dispatches and its sort
 /// into a scratch pool; keys, chain scratch and the pool's reserved
-/// range also get 64 guard words.
+/// range also get 64 guard words. (`run_flat_stage` asserts no Σ P:
+/// no kernel it runs reads or writes a piece, and its buffers are sized
+/// by segments and by I, so a chain far above 2^21 of Σ P, as
+/// `gpu_flat_stage.rs`'s `large_chains` uses, is valid input there.)
 fn run_flat_chains(&mut self, fills: &[(&FlatPath, Placed)], chains: &[usize])
     -> FlatChainsOutput;
 /// Each flat chain's reserve becomes min(Σ P, pieces) keys and
@@ -843,7 +848,7 @@ fn run_flat_chains(&mut self, fills: &[(&FlatPath, Placed)], chains: &[usize])
 /// chains are still cut by Σ P. (u32::MAX, u32::MAX) restores. Panics
 /// if either is 0.
 fn force_flat_reserve(&mut self, pieces: u32, items: u32);
-fn bound_overflows(&self) -> u64;        // since creation ("Reporting")
+fn bound_overflows(&self) -> u64;        // g4: since creation ("Reporting")
 fn arena_log(&self) -> ArenaLog;
 fn force_next_flat_id(&mut self, next: u32);
 pub struct FlatChainsOutput { pub stage: FlatStageOutput,
@@ -1013,15 +1018,22 @@ g7, the demo's switch, which is last.**
 | g1 | core: `FlatFigures`, `PlacedBounds`, validators, `place_figures`, `piece_bound`, `item_bound`, errors, trait, `FlatStore`; `cpu`, `simd` | g1-t's tests; `place` and flatten tests unchanged; `no_std` clippy; protected files untouched | |
 | g2-t | test agent, after g1: adds to `flat_validate.rs` the by-hand case with n > 128 ("Testing plan"); `model_flat.rs` (g2); `gpu_flat_stage.rs`, `gpu_flat_bounds.rs`, `gpu_flat_scenes.rs` (g3, g4); `gpu_flat_renderer.rs` (g4); skeletons of "Test surfaces", the three counts constants defined with `RC_WORDS` left at 8 (g2 makes it 11); ignored | fail at `todo!` or `unimplemented!` only | |
 | g2 | `model/flat.rs` with `flat_batch` and `flat_chain_keys`; `pub mod flat` in `model.rs`; `RC_WORDS` from 8 to 11 and `RC_LOOP_WORDS` = 8 in `msl.rs` (the three indices exist from g2-t); `check_loop_input` against `RC_LOOP_WORDS` | `model_flat.rs`; every existing test unchanged | |
-| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds and reported; existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes |
-| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (poll, `flush()`, drop), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
+| g3 | `wip` commit, then `flat.metal`, the arena, the scan's offset variant, the clamps, the hooks, `bench_flat_fills` | stage = model on seeded, corpus, Tiger, Paris; chain keys = `flat_chain_keys`, forced and unforced; forced reserves in bounds, with `RC_OVERFLOW`'s bits set in the chain's `rc` (the kernels' writes; reading them is g4's); existing stage checks byte-equal; a loop audit of `flat.metal` and the changed kernels in g3's report (each loop and index against the CPU-written bound clamping it; a reading, not a test) | the stage's GPU time at Line, Tiger, Paris sizes (one unjudged read, `g3-stage.md`) |
+| g4 | `MetalRenderer: FlatRenderer`: flat queue, staging table, flat chains, the report (reading the `RC_OVERFLOW` words at the poll after a flush completes, after `flush()`'s and `sync_pool`'s wait, and at drop; the `bound_overflows` counter and hook), CPU fallbacks | shared cases on `metal`, every `Stages`; no wait or commit at upload or release; compaction and growth in flight | flush log: dispatches, chains |
 | g5 | harness: `metal` flat-frame blocks on Tiger and Paris through the trait | outputs hashed stable; A/A nothing established | first faster block: these, against `flat-frame-metal`'s rows |
 | g6 | layer: the API of "`spinext-retain`", `CommittedFlats` included | `flat_layer.rs`, a failing commit's unwinding included; existing tests, `layer_model.rs` with its `Committed` literal, unchanged | |
 | g7 | demo: `Preparation::Second`, level in `Key`, control boxes, culling under `Second`; new bench blocks under new names, a level-crossing block, existing ones unchanged; report | `Second` frames equal `cpu`'s over a level sequence; oracle tests under `First` unchanged | `bench:` zoom, rotate, frac-pan, deep-zoom, the crossing, both |
 
 **Expected at g7** [I: each sum below is inferred from the labelled
 terms]. Bases are `tile-sizes.md`'s T16 frames after o1 and o3 [M];
-the demo waits for each frame, so GPU time adds one for one.
+the demo waits for each frame, so GPU time adds one for one. The
+stage's figures are one read through `run_flat_stage` after a warm-up
+(transform, then each chain's scan and expand), with the hook's own
+chain packing at P: 3 chains on Paris 1280 × 800 and 5 at 2048², as
+g0's counts give. Whether that command buffer's time includes the
+hook's buffer clearing and guard words, which a frame does not pay,
+is not known until g5 times the stage inside a frame; the figures are
+used as read.
 
 - **Paris 1280 × 800 zoom, 63.9 ms** [M]. Removed: `prepare` 13.2 and
   `rasterize_all` 12.8 [M, `second-preparation.md`'s u1 rows, after
@@ -1030,22 +1042,24 @@ the demo waits for each frame, so GPU time adds one for one.
   ms. Added: `place`, bounds and queueing at 40 to 150 ns a fill, 2.0
   to 7.6 ms [I]; the flat map's probe per fill, 0 to 3.3 ms [I: from
   nothing to half of pf1's 6.6 ms in the layer's maps, unmeasured];
-  one chain 0.3 ms [M, g0]; the stage 0.1 to 1 ms [I, unmeasured]:
-  **30.2 to 40.0 ms**.
+  one chain 0.3 ms [M, g0]; the stage 1.78 to 1.94 ms [M, one
+  unjudged read at views B and A, `g3-stage.md` on `spinext-017`]:
+  27.8 + 4.1 to 13.1 = **31.9 to 40.9 ms**.
 - **Paris 2048² zoom, 77.0 ms** [M]. Removed: pf1's 2048² terms, 43.9
   ms [M, but for `transformed_box`'s about 4 ms, I], less their
   allocation inside `request`, 2.6 ms, which stays, and less about 5.2
   ms o1 already took [I: its 1280 × 800 share, 4.63 ms, scaled by
   segments, 1.447/1.277]: 36.1 ms. Added: 2.0 to 7.6 and 0 to 3.3 ms
   of CPU [I]; two chains 0.6 ms [I: g0 timed one, at 1280 × 800]; the
-  stage 0.1 to 1 ms [I]; the extra segments on the GPU, 0 to 1 ms [I:
-  unchanged at 1280 × 800 only, `gpu_cb_plain` 0.983 [M]]: **43.6 to
-  54.4 ms**.
+  stage 1.22 to 1.87 ms [M, one unjudged read, views B and A]; the
+  extra segments on the GPU, 0 to 1 ms [I: unchanged at 1280 × 800
+  only, `gpu_cb_plain` 0.983 [M]]: 40.9 + 3.8 to 14.4 = **44.7 to 55.3
+  ms**.
 - **Tiger 1280 × 800 zoom, 2.69 ms** [M]. Removed: `prepare` 0.35 and
   `rasterize_all` 0.45 [M, u1's rows]. Added: `place` for 182 fills,
   0.02 ms [I]; the extra segments' 0.13 ms on the GPU [M,
-  `second-preparation.md`]; the stage 0.05 to 0.3 ms [I]: **2.10 to
-  2.35 ms**.
+  `second-preparation.md`]; the stage 0.147 to 0.148 ms [M, one
+  unjudged read, views A and B]: 1.895 + 0.297 = **about 2.19 ms**.
 - **Deep zoom, 11.4 ms** [M]: about 2.7 ms less [I: `transformed_box`'s
   about 3 of its 3.5 ms, less 0.3 ms for the chain its 2 flat fills
   make apart from the 29 prepared ones (Q7)]. **Move**: none [I]. **A
@@ -1192,9 +1206,10 @@ preparation is g7's, not earlier.
 
 ## Not known
 
-- The GPU time of the stage at Paris's 1.28 M segments (x12b timed
-  only the vertex rule; g3 measures); `place`'s cost per fill (40 ns
-  inferred); a level-crossing frame (g7).
+- The stage's GPU time inside a frame: g3 read it once, unjudged,
+  through a hook that also clears and guards its buffers (g5 times
+  it); `place`'s cost per fill (40 ns inferred); a level-crossing
+  frame (g7).
 - That every `Placed` from `place` passes `validate_placed`: argued,
   not proven; the layer falls back to R19 if not.
 - How many subpaths Paris's paths have; how o1's saving splits at
