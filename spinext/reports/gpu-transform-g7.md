@@ -88,22 +88,28 @@ home's scale, so every frame changes the level (Tiger 8 and 32, 16 and
 64; Paris 2 and 8, 4 and 16; `level_A`, `level_B`, `level_A2` in
 `runs.tsv`) and flattens again every path in view: all 182 or 50,620
 at A; at B the fills not culled, 161 and 144 of Tiger's, 20,592 and
-13,402 of Paris's. µs, medians of 16 per-run medians [M]:
+13,402 of Paris's. The two frames of the cycle cost differently, so
+the block's own median is one of the two (the cheaper, in this run) and
+is not used; `crossing_split.py` in the tables' directory takes each
+run's samples by parity. `frame_wall`, µs, medians of 16 per-run
+medians, and the median per-run ratio to that run's first-preparation
+zoom frame [M]:
 
-| unit | crossing `frame_wall` | `frame_cpu` | `prepare_wall` | `gpu_cb_plain` |
+| unit | cheaper frame | dearer frame | cheaper over first zoom | dearer over first zoom |
 |---|---|---|---|---|
-| Tiger 1280 × 800 | 4,553 | 1,854 | 1,684 | 2,362 |
-| Tiger 2048² | 5,855 | 1,887 | 1,636 | 3,519 |
-| Paris 1280 × 800 | 76,961 | 53,830 | 43,762 | 17,386 |
-| Paris 2048² | 71,529 | 44,784 | 36,466 | 25,219 |
+| Tiger 1280 × 800 | 3,388 | 5,999 | 1.263 | 2.226 |
+| Tiger 2048² | 5,769 | 11,693 | 1.125 | 2.275 |
+| Paris 1280 × 800 | 74,399 | 97,907 | 1.117 | 1.468 |
+| Paris 2048² | 70,384 | 113,018 | 0.856 | 1.369 |
 
-Against the first preparation's zoom frame a crossing frame costs 69%
-more on Tiger 1280 × 800, 14% more on Tiger 2048², 15% more on Paris
-1280 × 800, and 13% less on Paris 2048² (B's frame there draws about a
-quarter of the fills). The views differ from the zoom block's, so these
-are bounds on a bad frame, not a like-for-like ratio. A real zoom
-crosses once each time the norm doubles on the way in and once each
-time it falls by four on the way out, not every frame.
+On Paris the dearer frame is the one back to A, which flattens all
+50,620 paths [I, from the fill counts; `second-loop-profile.md` finds
+the same split]. A frame that crosses a level therefore costs 1.4 to
+2.3 times the first preparation's zoom frame at worst. The views differ
+from the zoom block's, so these bound a bad frame and are not a
+like-for-like ratio. A real zoom crosses once each time the norm
+doubles on the way in and once each time it falls by four on the way
+out, not every frame.
 
 ## Items
 
