@@ -55,6 +55,14 @@ cd $ROOT || exit 1
 mkdir -p $D
 export SPINEXT_CORPUS=${SPINEXT_CORPUS:-$ROOT/spinext/corpus}
 export SPINEXT_BENCH_SCENES=${SPINEXT_BENCH_SCENES:-$ROOT/target/bench-scenes}
+# A side worktree has neither directory (both are fetched, not tracked):
+# tests that walk them would find nothing and fail. Refuse instead.
+for d in $SPINEXT_CORPUS $SPINEXT_BENCH_SCENES; do
+    if [[ ! -d $d ]]; then
+        echo "check: $d does not exist; set SPINEXT_CORPUS and SPINEXT_BENCH_SCENES to the main worktree's" >&2
+        exit 2
+    fi
+done
 
 GPU_CRATES=(spinext-metal spinext-retain spinext-timing)
 ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing)
