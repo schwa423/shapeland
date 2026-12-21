@@ -63,3 +63,6 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   kernels. Never merged.
 - `data/d2-counts/d2-counts.tsv`: measurement A for the four bench
   units; piece totals equal `pieces_true` of `flush-scenes`.
+- `data/flush-scenes-4/` (2026-12-21, 13:55:23 to 14:00:40 PST, a quiet
+  machine: nothing building, no other GPU job): the same third-round
+  blocks as `flush-scenes-3`, and the run to cite for S1 to S3.
