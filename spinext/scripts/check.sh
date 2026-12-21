@@ -1,0 +1,108 @@
+#!/bin/zsh
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Usage: spinext/scripts/check.sh TIER OUT_DIR [CRATE...]
+#
+# Runs the checks of a Spinext step in the worktree this script is in and
+# writes one log per stage and a `status` file (one "stage exit-code" line
+# per stage, then "end HH:MM:SS") into OUT_DIR. Run it in the background:
+# the full tier takes about a quarter of an hour.
+#
+# TIER is one of:
+#
+#   fast  for the work inside a step. The crates named (at least one):
+#         fmt, clippy and android clippy of them, then their tests. The
+#         tests of a GPU crate (spinext-metal, spinext-retain,
+#         spinext-timing) run once, with Metal required, under the lock.
+#
+#   full  before a commit lands on `spinext` and before a merge. The
+#         whole workspace: fmt, clippy, android clippy of the crates named
+#         (default: every Spinext crate that builds for android), every
+#         test once. The GPU crates' tests run with Metal required, under
+#         the lock; the other crates' tests run without it.
+#
+# Environment:
+#   FEATURES=baselines   also clippy and test spinext-timing with that
+#                        feature (Metal required, under the lock)
+#   IGNORED="..."        cargo test arguments for an extra run with
+#                        `-- --ignored` (a test step's not-yet-built tests)
+#   TESTS="..."          fast tier only: extra cargo test arguments that
+#                        narrow the tests, e.g. "--test flat_layer"
+#   GPU_LOCK=DIR         the lock directory shared by every job that uses
+#                        the GPU or times anything (required)
+#   SPINEXT_CORPUS, SPINEXT_BENCH_SCENES: default to this worktree's
+#                        spinext/corpus and target/bench-scenes
+#
+# Every test runs once per tier. A GPU crate's tests that skip themselves
+# without Metal are not run in that skipping form here; CI, which has no
+# Metal, runs them so.
+
+set -u
+if [[ $# -lt 2 || ( $1 != fast && $1 != full ) ]]; then
+    echo "usage: $0 fast|full OUT_DIR [CRATE...]" >&2
+    exit 2
+fi
+TIER=$1
+D=${2:a}
+shift 2
+if [[ -z "${GPU_LOCK:-}" ]]; then
+    echo "check: GPU_LOCK is not set" >&2
+    exit 2
+fi
+ROOT=${0:a:h:h:h}
+cd $ROOT || exit 1
+mkdir -p $D
+export SPINEXT_CORPUS=${SPINEXT_CORPUS:-$ROOT/spinext/corpus}
+export SPINEXT_BENCH_SCENES=${SPINEXT_BENCH_SCENES:-$ROOT/target/bench-scenes}
+
+GPU_CRATES=(spinext-metal spinext-retain spinext-timing)
+ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing)
+NAMED=($@)
+if [[ $TIER == fast && ${#NAMED} -eq 0 ]]; then
+    echo "check: the fast tier needs at least one crate" >&2
+    exit 2
+fi
+
+: > $D/status
+step() { name=$1; shift; "$@" > $D/$name.log 2>&1; echo "$name $?" >> $D/status; }
+locked() {
+    until mkdir $GPU_LOCK 2>/dev/null; do sleep 15; done
+    "$@"
+    rmdir $GPU_LOCK
+}
+metal() { SPINEXT_REQUIRE_METAL=1 "$@"; }
+pkgs() { for c in $@; do print -n -- "-p $c "; done; }
+
+step fmt cargo fmt --check
+
+if [[ $TIER == fast ]]; then
+    CPU=(); GPU=()
+    for c in $NAMED; do
+        if (( ${GPU_CRATES[(Ie)$c]} )); then GPU+=($c); else CPU+=($c); fi
+    done
+    step clippy cargo clippy --offline $(pkgs $NAMED) --all-targets -- -D warnings
+    step android cargo clippy --offline --target aarch64-linux-android $(pkgs $NAMED) --all-targets -- -D warnings
+    if (( ${#CPU} )); then
+        step test cargo test --offline --release $(pkgs $CPU) ${=TESTS:-} --no-fail-fast
+    fi
+    if (( ${#GPU} )); then
+        locked step gpu metal cargo test --offline --release $(pkgs $GPU) ${=TESTS:-} --no-fail-fast
+    fi
+else
+    ANDROID=(${NAMED:-$ANDROID_DEFAULT})
+    step clippy cargo clippy --offline --workspace --all-targets -- -D warnings
+    step android cargo clippy --offline --target aarch64-linux-android $(pkgs $ANDROID) --all-targets -- -D warnings
+    EXCLUDE=(); for c in $GPU_CRATES; do EXCLUDE+=(--exclude $c); done
+    step test cargo test --offline --release --workspace $EXCLUDE --no-fail-fast
+    locked step gpu metal cargo test --offline --release $(pkgs $GPU_CRATES) --no-fail-fast
+fi
+
+if [[ -n "${FEATURES:-}" ]]; then
+    step clippy-features cargo clippy --offline -p spinext-timing --features $FEATURES --all-targets -- -D warnings
+    locked step test-features metal cargo test --offline --release -p spinext-timing --features $FEATURES --no-fail-fast
+fi
+if [[ -n "${IGNORED:-}" ]]; then
+    locked step ignored metal cargo test --offline --release ${=IGNORED} --no-fail-fast -- --ignored
+fi
+date "+end %H:%M:%S" >> $D/status
