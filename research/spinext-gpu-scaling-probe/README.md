@@ -66,3 +66,7 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
 - `data/flush-scenes-4/` (2026-12-21, 13:55:23 to 14:00:40 PST, a quiet
   machine: nothing building, no other GPU job): the same third-round
   blocks as `flush-scenes-3`, and the run to cite for S1 to S3.
+- `data/d2-variants/` (2026-12-21, ended 15:53:02 PST, the same quiet
+  gate): measurement B, `run --blocks d2`, one run; `runs.tsv`,
+  `summary.tsv`, `samples.sha256`. Read with
+  `../spinext-gpu-scaling-followup.md` section 3.

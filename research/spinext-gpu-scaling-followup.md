@@ -1,0 +1,110 @@
+# Spinext GPU scaling: measurements after the findings
+
+Follows [spinext-gpu-scaling-findings.md](spinext-gpu-scaling-findings.md)
+(its section 8, items 1, 2 and 4). All runs on 2026-12-21 at a timing
+gate: no agent building or using the GPU, one command at a time
+(13:55:23 to 15:53:02 PST). Tables: `spinext-gpu-scaling-probe/data/`
+and `spinext/reports/data/n1-bench/`.
+
+## 1. The real flush against the staged sum: the GPU's performance state
+
+Section 6 of the findings left the gap unexplained. Run `flush-scenes-4`
+(two runs, `data/flush-scenes-4/{a,b}`) settles it. Paris, rasterize
+flush, GPU ms, the two runs:
+
+| | 1280 × 800 | 2048 × 2048 |
+|---|---|---|
+| Staged, back to back | 7.3 / 7.3 | 15.3 / 15.4 |
+| Staged, after 5 ms asleep | 14.4 / 16.2 | 27 to 34 (5 to 100 ms) |
+| Staged, after 50 ms of a spinning thread | 13.9 / 13.3 | 21.3 / 21.6 |
+| Real flush in a frame | 13.6 / 13.6 | 19.6 / 19.7 |
+| Real flush after about 4 ms of GPU load | 12.0 / 13.2 | |
+| Real flush after about 14 ms of GPU load | 7.5 / 7.6 | 16.0 / 15.7 |
+
+- The same dispatches cost up to 2 times more (2.8 on Tiger at
+  2048 × 2048: 1.59 against 4.3 to 4.4 ms) when the GPU has been idle.
+  Under 5 ms of idle is enough with the thread asleep; a spinning thread
+  holds full speed for about 20 ms.
+- About 10 ms or more of GPU load restores the staged figure. 4 ms does
+  not.
+- Inside a frame the first chain's emit stage carries most of it: 6.9
+  to 7.4 ms against 2.75 staged (1280 × 800).
+- The other candidate of section 6, the pool writing fresh memory, is
+  not needed to explain the gap: warming alone closes it at both sizes.
+
+What follows from it: a frame's GPU time depends on what the GPU did in
+the 10 to 20 ms before, so (a) starting the flush while the CPU still
+prepares (design/019) should gain more than its overlap alone, (b) a
+keep-alive load is a candidate (OQ-45), and (c) back-to-back timing
+understates a paced application's GPU time, which the paced blocks of
+design/019 and the application blocks measure.
+
+## 2. The atomics change (n1): faster, merged
+
+`compare` of the commit before against n1 (`spinext/reports/data/n1-bench`,
+16 runs a side, `bench`, ended 15:49:41). Whole-frame time, after ÷
+before, with the 95% interval:
+
+| Block | Before, ms | After, ms | Ratio |
+|---|---|---|---|
+| Tiger 1280 × 800 zoom | 2.68 | 2.46 | 0.920 [0.914, 0.930] |
+| Tiger 2048 × 2048 zoom | 5.50 | 4.78 | 0.868 [0.849, 0.911] |
+| Paris 1280 × 800 zoom | 66.33 | 65.35 | 0.985 [0.957, 1.031], not established |
+| Paris 2048 × 2048 zoom | 80.62 | 75.69 | 0.939 [0.917, 0.992] |
+| Paris 1280 × 800 deep zoom | 12.00 | 11.68 | 0.973 [0.955, 0.993] |
+| Paris 2048 × 2048 deep zoom | 13.80 | 13.51 | 0.979 [0.968, 0.989] |
+
+- GPU time of the frame's command buffer: Tiger 0.82 to 0.89 of before;
+  Paris 2048 × 2048 zoom 26.86 to 22.42 ms (0.835 [0.767, 0.982]); Paris
+  1280 × 800 zoom 15.98 to 14.73 ms, not established. The Paris intervals
+  are wide because of section 1: the flush's time swings with the GPU's
+  state from run to run.
+- No whole-frame row is slower. Move frames, which make no rasters, are
+  unchanged (0.997 to 1.016, none established).
+- Small stage rows read slower with tight intervals: key sort and
+  segment by about 0.01 ms, composite by 0.02 ms on the deep zoom and
+  by 0.3 ms on one Paris block (fracpan at 1280 × 800, 2.08 to 2.38 ms).
+  n1 touches none of those kernels; a shorter flush ahead of them leaves
+  the GPU less warmed is the likely reading, not tested.
+
+## 3. Cell runs per tile (D2): not competitive as an exact kernel
+
+Quiet run `d2-variants` (`data/d2-variants`, one run, ended 15:53:02).
+GPU ms for every edge key of a first zoom frame, tile 16:
+
+| Form | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Accumulate in the tile's threadgroup | 1.77 | 5.84 | 29.9 | 83.6 |
+| Eight fills a round of barriers | 1.49 | 6.10 | 18.1 | 53.1 |
+| One pixel a thread | 3.18 | 9.25 | 44.5 | 118.1 |
+| Barriers only | 0.01 | 0.03 | 0.08 | 0.15 |
+| Piece loop removed | 0.10 | 0.22 | 1.50 | 2.80 |
+| Barriers removed, work kept (not a correct kernel) | 0.74 | 1.78 | 9.7 | 23.8 |
+| Today: rasterize flush + composite | | | 9.7 | 19.9 |
+
+- The quiet figures equal the busy-machine smoke values within 1%.
+- The best correct form is 1.9 and 2.7 times today's cost on Paris.
+  Even with its barriers removed the walk alone only ties today's whole
+  flush and composite.
+- The cost is the exact walk of cell runs into pieces (64-bit steps and
+  a division a cut, `d2-kernel-audit.md`), done by a few threads of each
+  group while the rest wait. Today's emit stage does the same walk with
+  every thread busy.
+- So option D2 of section 7 is withdrawn in the form measured: its
+  predicted gain (0.3 to 2.7 and 1.2 to 7.2 ms) rested on an accumulate
+  cost of 0.6 to 1.9 and 1.9 to 6.4 ms, and the measured cost is 10 to
+  15 times that.
+
+Not measured, and what would reopen it: a walk without the division
+(N2 of section 7), which would also speed today's emit stage; or a
+relaxed exactness rule for `metal`, which the spec does not allow and
+which is the owner's call.
+
+## 4. Where the ranking of section 7 stands
+
+1. The unexplained flush: explained (section 1).
+2. Atomics: built, faster, merged.
+3. Early flush (OQ-43): design/019, approved; in build.
+4. D2: withdrawn as measured. The slope (time per piece × pieces per
+   pixel of scale) is unchanged by anything above; N2 is the next
+   kernel item, and it lowers the constant, not the slope.
