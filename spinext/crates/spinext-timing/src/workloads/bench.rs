@@ -190,23 +190,53 @@ pub fn bench_block(scene: &str, size: (u32, u32), kind: BenchKind, sampled: bool
 /// each frame of the alternation changes the retention layer's level.
 pub const CROSS_ZOOM: f64 = 4.0;
 
-/// A `bench-second` block's kind: a `bench` kind, or the level crossing.
+/// A `bench-second` block's kind: a `bench` kind, the level crossing,
+/// or one of the four crossing kinds of design/018 (section 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecondKind {
     /// The `bench` kind's views ([`scripted_views`]).
     Bench(BenchKind),
     /// Home and home times [`CROSS_ZOOM`] ([`crossing_views`]).
     Crossing,
+    /// `crossing-in`: set-up `Stage::clear`, A; timed B, a cold crossing.
+    CrossingIn,
+    /// `crossing-out`: set-up `Stage::clear`, B; timed A, a cold crossing.
+    CrossingOut,
+    /// `crossing-back-in`: set-up B, A; timed B.
+    CrossingBackIn,
+    /// `crossing-back-out`: set-up A, B; timed A.
+    CrossingBackOut,
 }
 
 impl SecondKind {
-    /// The kind's name: the `bench` kind's, or `crossing`.
+    /// The kind's name: the `bench` kind's, `crossing`, `crossing-in`,
+    /// `crossing-out`, `crossing-back-in` or `crossing-back-out`.
     pub fn name(self) -> &'static str {
         match self {
             SecondKind::Bench(k) => k.name(),
             SecondKind::Crossing => "crossing",
+            SecondKind::CrossingIn => "crossing-in",
+            SecondKind::CrossingOut => "crossing-out",
+            SecondKind::CrossingBackIn => "crossing-back-in",
+            SecondKind::CrossingBackOut => "crossing-back-out",
         }
     }
+}
+
+/// The group's kinds for a scene in block order (the scene's bench
+/// kinds, `Crossing`, then the four).
+pub fn second_kinds_of(scene: &str) -> Vec<SecondKind> {
+    kinds_of(scene)
+        .iter()
+        .map(|&k| SecondKind::Bench(k))
+        .chain([
+            SecondKind::Crossing,
+            SecondKind::CrossingIn,
+            SecondKind::CrossingOut,
+            SecondKind::CrossingBackIn,
+            SecondKind::CrossingBackOut,
+        ])
+        .collect()
 }
 
 /// The crossing's two views: home, and home times [`CROSS_ZOOM`] about

@@ -667,6 +667,8 @@ fn render_main(
     let layer = layer.0;
     let size = job.size;
     let mut stage = Stage::with_preparation(RendererKind::Metal, job.preparation)?;
+    // design/018 section 2 (a): the window keeps the level it leaves.
+    stage.set_levels_kept(2);
     let layer_device = layer.device().ok_or("the layer has no device")?;
     let presenter = Presenter::new(&layer_device, size.0, size.1)?;
     if let DemoRenderer::Metal(r) = stage.renderer()

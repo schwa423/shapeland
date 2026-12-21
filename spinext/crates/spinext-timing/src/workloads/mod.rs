@@ -63,6 +63,8 @@ pub mod busy;
 #[cfg(target_os = "macos")]
 mod churn;
 #[cfg(target_os = "macos")]
+pub mod crossing;
+#[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
 #[cfg(target_os = "macos")]

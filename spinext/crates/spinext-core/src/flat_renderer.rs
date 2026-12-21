@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::error::Error;
-use crate::flat::{FlatFigures, FlatPath, Placed, validate_flat};
+use crate::flat::{CheckedFlat, CheckedPlaced, FlatFigures, FlatPath, Placed, validate_flat};
 use crate::frame::RasterId;
 use crate::renderer::Renderer;
 
@@ -33,6 +33,25 @@ pub trait FlatRenderer: Renderer {
     fn release_flat(&mut self, flat: FlatId) -> Result<(), Error>;
     /// The arena's bytes for `flat`: 8·n + 4·subpaths, on every renderer.
     fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error>;
+
+    /// design/018 section 3: the upload of a path [`CheckedFlat::new`]
+    /// validated. By default `upload_flat` of its path, which validates it
+    /// again.
+    fn upload_checked(&mut self, flat: &CheckedFlat) -> Result<FlatId, Error> {
+        self.upload_flat(flat.path())
+    }
+
+    /// design/018 section 3: `rasterize_placed_all` of placements
+    /// [`CheckedPlaced::new`] validated. By default `rasterize_placed_all`
+    /// of their placements, which validates them again against the
+    /// figures the renderer holds.
+    fn rasterize_checked_all(
+        &mut self,
+        fills: &[(FlatId, CheckedPlaced)],
+    ) -> Result<Vec<RasterId>, Error> {
+        let v: Vec<(FlatId, Placed)> = fills.iter().map(|(i, c)| (*i, c.placed())).collect();
+        self.rasterize_placed_all(&v)
+    }
 }
 
 /// `cpu`'s and `simd`'s uploads (design/017 "The API"): `upload` is

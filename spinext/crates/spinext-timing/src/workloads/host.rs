@@ -177,6 +177,23 @@ pub(super) struct Host<'w> {
 }
 
 impl Host<'_> {
+    /// Tests: a command-line host with `params` under [`Profile::V1`]
+    /// (no workgroup, no policy), its b2b period 8,333,333 ns.
+    #[cfg(test)]
+    pub(super) fn for_tests(params: Params) -> Result<Host<'static>, String> {
+        Ok(Host {
+            params,
+            profile: Profile::V1,
+            tb: profile::timebase().map_err(|e| e.to_string())?,
+            display_period_ns: 8_333_333,
+            factor: WorkFactor::One,
+            probe: None,
+            workgroup: None,
+            display: None,
+            blocks: Vec::new(),
+        })
+    }
+
     /// The tile size of the parameters.
     pub fn tile(&self) -> spinext_core::TileSize {
         match self.params.tile {
