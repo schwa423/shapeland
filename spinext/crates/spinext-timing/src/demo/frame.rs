@@ -29,24 +29,31 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use spinext_core::flat::{place_figures, validate_placed};
+use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
-    Color, Fill, Frame, Group, GroupClip, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
-    TileSize, Transform,
+    Color, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand, Point,
+    PreparedFill, Preparer, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize, Transform,
+    flatten,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
 use spinext_metal::renderer::testing::Hooks;
-use spinext_retain::{Layer, Want, WordBuild};
+use spinext_retain::{Committed, Layer, Make, Want, WordBuild};
 use spinext_simd::SimdRenderer;
 use spinext_testkit::corpus::{self, ClipPaths};
+use spinext_testkit::flat_reference::frobenius;
 use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
 use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_points};
 
 use super::clip::{self, OVERSIZED_PX, Region};
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
 use super::view::{FrameKind, Guard, RendererKind, View, frame_kind, map_clip, place};
+
+pub use super::Preparation;
 
 /// What a scene's instances clip to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +85,11 @@ pub struct DemoScene {
     pub clips: Clips,
     /// The background the window draws it on.
     pub background: Color,
+    /// F3's box (x0, y0, x1, y1) of each fill's anchored path, path
+    /// units, over every point of every command; absent for a fill with
+    /// no point. Computed by [`load_scene`] and [`multiapp_scene`] for
+    /// every fill of `desc.fills`, culled or not.
+    pub control_boxes: BTreeMap<FillId, [f64; 4]>,
 }
 
 /// Loads the SVG document `text` as the scene `name`: the corpus loader
@@ -96,6 +108,7 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         Home::SceneSize => [0.0, 0.0, f64::from(scene.width), f64::from(scene.height)],
         Home::Rect(r) => r,
     };
+    let control_boxes = control_boxes(&desc);
     Ok(DemoScene {
         name: name.to_string(),
         desc,
@@ -104,6 +117,7 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         level,
         clips: Clips::Surface,
         background: Color::WHITE,
+        control_boxes,
     })
 }
 
@@ -134,6 +148,7 @@ pub fn multiapp_scene(
         .map(|(id, a)| (id, [a.x, a.y]))
         .collect();
     let background = desc.frame.background;
+    let control_boxes = control_boxes(&desc);
     Ok(DemoScene {
         name: name.to_string(),
         desc,
@@ -142,7 +157,84 @@ pub fn multiapp_scene(
         level: 0,
         clips: Clips::Windows,
         background,
+        control_boxes,
     })
+}
+
+/// F3's box (x0, y0, x1, y1) of every fill of `desc` with a point: over
+/// every point of every command, as `flatten` takes it (the first point,
+/// then each later one widening it where strictly beyond).
+fn control_boxes(desc: &SceneDesc) -> BTreeMap<FillId, [f64; 4]> {
+    desc.fills
+        .iter()
+        .filter_map(|(&id, f)| path_box(&f.path).map(|b| (id, b)))
+        .collect()
+}
+
+/// F3's box of `path`'s points, (x0, y0, x1, y1); `None` with no point.
+fn path_box(path: &Path) -> Option<[f64; 4]> {
+    // x_min, x_max, y_min, y_max, as F3 keeps them.
+    let mut b: Option<[f64; 4]> = None;
+    let mut add = |p: Point| match &mut b {
+        None => b = Some([p.x, p.x, p.y, p.y]),
+        Some(b) => {
+            if p.x < b[0] {
+                b[0] = p.x;
+            }
+            if p.x > b[1] {
+                b[1] = p.x;
+            }
+            if p.y < b[2] {
+                b[2] = p.y;
+            }
+            if p.y > b[3] {
+                b[3] = p.y;
+            }
+        }
+    };
+    for c in &path.commands {
+        match *c {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => add(p),
+            PathCommand::QuadTo(c, p) => {
+                add(c);
+                add(p);
+            }
+            PathCommand::CubicTo(c1, c2, p) => {
+                add(c1);
+                add(c2);
+                add(p);
+            }
+            PathCommand::Close => {}
+        }
+    }
+    b.map(|b| [b[0], b[2], b[1], b[3]])
+}
+
+/// The control box under L (design/017, "Culling and clipping"): the
+/// four corners of F3's box `b` (x0, y0, x1, y1) through R18's
+/// expression ([`clip::transform`]), and the box (x0, y0, x1, y1) of
+/// those; NaN entries when a corner is not finite.
+fn control_box_under(b: [f64; 4], l: [[f64; 2]; 2]) -> [f64; 4] {
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for (x, y) in [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3])] {
+        let (x, y) = clip::transform(l, x, y);
+        if !(x.is_finite() && y.is_finite()) {
+            return [f64::NAN; 4];
+        }
+        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+    }
+    out
+}
+
+/// An instance's control box under L: [`control_box_under`] of its
+/// resolved control box `control` (F3's box); `None` without one.
+fn control_under(control: Option<[f64; 4]>, l: [[f64; 2]; 2]) -> Option<[f64; 4]> {
+    control.map(|b| control_box_under(b, l))
 }
 
 /// A multi-app instance's clip `clip` (its window's rectangle at the home
@@ -159,13 +251,32 @@ pub fn window_clip(view: &View, clip: Rect, size: SurfaceSize) -> Option<Rect> {
 
 /// A raster's key: its fill, L and phase, bit for bit, and for a clipped
 /// fill its offset from G's origin, d − O (which with L and the phase
-/// fixes the clipped polygon, G being the same shape around O always).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// fixes the clipped polygon, G being the same shape around O always);
+/// under [`Preparation::Second`] for a fill not clipped, the frame's
+/// level's bits, else 0. Its hash is the four other fields' in that
+/// order, then the level's only when it is not 0 (a level's bits never
+/// are): a level-0 key hashes as the four-field key does, so the maps'
+/// iteration order, and with it the stale list's, is unchanged under
+/// [`Preparation::First`]. Equality compares all five fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
     fill: FillId,
     l: [u64; 4],
     phase: [u64; 2],
     clip: Option<[i64; 2]>,
+    level: u64,
+}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.fill.hash(state);
+        self.l.hash(state);
+        self.phase.hash(state);
+        self.clip.hash(state);
+        if self.level != 0 {
+            self.level.hash(state);
+        }
+    }
 }
 
 /// A map hashed by the retention layer's word hasher.
@@ -215,18 +326,22 @@ impl SceneMark {
     }
 }
 
-/// Each instance of a scene's frame with its anchor and fill, found in
-/// the scene's two maps (`None` where a map lacks the fill), and the
-/// maps' entries they were found in. The full pass checks it against the
-/// scene in one walk of each map and of the instances, and finds them
-/// again when anything differs: the fills are compared by address, and
-/// since it holds every fill's `Arc`, a fill changed in place has a new
-/// one.
+/// Each instance of a scene's frame with its anchor, fill and control box,
+/// found in the scene's three maps (`None` where a map lacks the fill),
+/// and the maps' entries they were found in. The full pass checks it
+/// against the scene in one walk of each map and of the instances, and
+/// finds them again when anything differs: the fills are compared by
+/// address, and since it holds every fill's `Arc`, a fill changed in place
+/// has a new one; the anchors and control boxes by their bits.
 #[derive(Debug, Default)]
 struct Resolved {
     fills: Vec<(FillId, Arc<Fill>)>,
     anchors: Vec<(FillId, [u64; 2])>,
+    control_boxes: Vec<(FillId, [u64; 4])>,
     instances: Vec<ResolvedInstance>,
+    /// Per instance, its fill's entry in `control_boxes` (F3's box, path
+    /// units); `None` for a fill without one.
+    controls: Vec<Option<[f64; 4]>>,
 }
 
 /// An instance's fill, with its anchor and fill where the scene has them.
@@ -235,6 +350,7 @@ type ResolvedInstance = (FillId, Option<[f64; 2]>, Option<Arc<Fill>>);
 impl Resolved {
     /// Each instance of `scene`'s frame resolved, by one search of each map.
     fn of(scene: &DemoScene) -> Resolved {
+        let instances = &scene.desc.frame.instances;
         Resolved {
             fills: scene
                 .desc
@@ -247,10 +363,12 @@ impl Resolved {
                 .iter()
                 .map(|(&id, a)| (id, a.map(f64::to_bits)))
                 .collect(),
-            instances: scene
-                .desc
-                .frame
-                .instances
+            control_boxes: scene
+                .control_boxes
+                .iter()
+                .map(|(&id, b)| (id, b.map(f64::to_bits)))
+                .collect(),
+            instances: instances
                 .iter()
                 .map(|i| {
                     (
@@ -259,6 +377,10 @@ impl Resolved {
                         scene.desc.fills.get(&i.fill).cloned(),
                     )
                 })
+                .collect(),
+            controls: instances
+                .iter()
+                .map(|i| scene.control_boxes.get(&i.fill).copied())
                 .collect(),
         }
     }
@@ -269,6 +391,7 @@ impl Resolved {
         let instances = &scene.desc.frame.instances;
         self.fills.len() == fills.len()
             && self.anchors.len() == scene.anchors.len()
+            && self.control_boxes.len() == scene.control_boxes.len()
             && self.instances.len() == instances.len()
             && self
                 .fills
@@ -279,6 +402,11 @@ impl Resolved {
                 .anchors
                 .iter()
                 .zip(&scene.anchors)
+                .all(|((a, x), (b, y))| a == b && *x == y.map(f64::to_bits))
+            && self
+                .control_boxes
+                .iter()
+                .zip(&scene.control_boxes)
                 .all(|((a, x), (b, y))| a == b && *x == y.map(f64::to_bits))
             && self
                 .instances
@@ -304,6 +432,10 @@ struct Last {
     culled: usize,
     clipped: usize,
     shortened: usize,
+    /// The frame's counts under [`Preparation::Second`]; `None` under
+    /// [`Preparation::First`]. A move shifts only a frame of its own
+    /// preparation.
+    second: Option<SecondBuilt>,
 }
 
 /// The rasters the frames hold, by key, in the retention layer; the
@@ -487,9 +619,118 @@ pub fn build_frame_guarded<R: Renderer + ?Sized>(
     build(scene, view, size, background, renderer, cache, true)
 }
 
+/// A [`Preparation::Second`] frame's counts, beside its [`Built`] (whose
+/// fields stay as they are); [`Built::prepared`] and [`Built::segments`]
+/// count the fills prepared by R19 (clipped or refused) and their
+/// segments.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SecondBuilt {
+    /// The frame's level (the layer's after the commit).
+    pub level: f64,
+    /// Placed misses rasterized (`CommittedFlats::placed`).
+    pub placed: usize,
+    /// Their segments (`CommittedFlats::placed_segments`).
+    pub placed_segments: usize,
+    /// Misses not clipped that fell back to R19.
+    pub refused: usize,
+    /// Paths flattened and uploaded (`CommittedFlats::uploaded`).
+    pub uploaded: usize,
+    /// Retired flats released by this frame.
+    pub flats_released: usize,
+    /// `Layer::flats_held` after the frame.
+    pub flats_held: usize,
+    /// `Layer::flat_bytes_held` after the frame.
+    pub flat_bytes_held: u64,
+}
+
+/// [`build_frame_guarded`] under [`Preparation::Second`] (design/017,
+/// "The demo under the second preparation"): culling on the control box,
+/// the layer's level, and a placed fill wherever the fill is not clipped
+/// and not refused.
+///
+/// The full pass: G as [`build_frame_guarded`] makes it; the layer's
+/// frame begun at ‖L‖_F (every fill has M = L); each instance and group
+/// clip culled on its fill's control box under L, and oversized when
+/// that box passes 2^14 px and its transformed control-point box does
+/// too; a clipped fill requested with the
+/// clipper (R19); any other fill requested with its flattened path at the
+/// frame's level, placed at (L, its phase) when `place_figures` and
+/// `validate_placed` accept it, else prepared by R19 as
+/// [`build_frame_guarded`] prepares it (counted as refused). Then one
+/// `commit_flat`; the rasters of other keys (the old level's included)
+/// are [`Built::stale`], released by the caller after the render; the
+/// retired flats (the old level's) are released here. A move within G
+/// shifts the last frame, with no layer call: its [`SecondBuilt`]
+/// carries the level and the held counts, every other count 0. On an
+/// error the cache (G, the boxes and the layer's level included) and
+/// the renderer are as they were.
+pub fn build_frame_second<R: Intermediates + FlatRenderer>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+) -> Result<(Built, SecondBuilt), String> {
+    build_second(scene, view, size, background, renderer, cache, &[])
+}
+
+/// [`build_frame_second`], the fills of `refuse` treated as refused.
+fn build_second<R: Intermediates + FlatRenderer + ?Sized>(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    renderer: &mut R,
+    cache: &mut RasterCache,
+    refuse: &[FillId],
+) -> Result<(Built, SecondBuilt), String> {
+    let (built, second) = build_with(
+        scene,
+        view,
+        size,
+        background,
+        cache,
+        true,
+        Some(refuse),
+        |layer| {
+            let (committed, flats) = layer
+                .commit_flat(renderer)
+                .map_err(|e| format!("rasterize: {e:?}"))?;
+            let stale = layer.take_retired();
+            // The demo never calls `issued`: every retiree is due, and a
+            // release never waits. The rasters were taken above, so this
+            // releases the retired flats only.
+            let flats_released = layer
+                .release_due_flat(renderer)
+                .map_err(|e| format!("release: {e:?}"))?;
+            let flat_bytes_held = layer
+                .flat_bytes_held(renderer)
+                .map_err(|e| format!("flat bytes: {e:?}"))?;
+            let second = SecondBuilt {
+                level: layer.level().ok_or("no level after a commit")?,
+                placed: flats.placed,
+                placed_segments: flats.placed_segments,
+                refused: 0,
+                uploaded: flats.uploaded,
+                flats_released,
+                flats_held: layer.flats_held(),
+                flat_bytes_held,
+            };
+            Ok((committed, stale, Some(second)))
+        },
+    )?;
+    Ok((built, second.ok_or("a second frame without its counts")?))
+}
+
 /// A fill placed for the frame: its key's want in the layer and its
 /// offset; `None` when culled.
 type Placed = Option<(Want, (i32, i32))>;
+
+/// What a frame's commit gives: the layer's [`Committed`], the rasters
+/// it retired (taken), and under [`Preparation::Second`] the frame's
+/// counts but `refused`.
+type Commit = (Committed<Held>, Vec<RasterId>, Option<SecondBuilt>);
 
 #[allow(clippy::too_many_arguments)]
 fn build<R: Renderer + ?Sized>(
@@ -501,17 +742,70 @@ fn build<R: Renderer + ?Sized>(
     cache: &mut RasterCache,
     guarded: bool,
 ) -> Result<Built, String> {
-    if let Some(b) = shift(scene, view, size, background, cache, guarded) {
+    build_with(
+        scene,
+        view,
+        size,
+        background,
+        cache,
+        guarded,
+        None,
+        |layer| {
+            let committed = layer
+                .commit(renderer)
+                .map_err(|e| format!("rasterize: {e:?}"))?;
+            let stale = layer.take_retired();
+            Ok((committed, stale, None))
+        },
+    )
+    .map(|(built, _)| built)
+}
+
+/// A frame: the move's shift when it applies, else the full pass, whose
+/// commit is `commit`. `second` is `None` under [`Preparation::First`],
+/// else the fills to treat as refused.
+#[allow(clippy::too_many_arguments)]
+fn build_with(
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    background: Color,
+    cache: &mut RasterCache,
+    guarded: bool,
+    second: Option<&[FillId]>,
+    commit: impl FnOnce(&mut Layer<Key, Held>) -> Result<Commit, String>,
+) -> Result<(Built, Option<SecondBuilt>), String> {
+    if let Some(b) = shift(
+        scene,
+        view,
+        size,
+        background,
+        cache,
+        guarded,
+        second.is_some(),
+    ) {
         cache.shifted = true;
-        return Ok(b);
+        let counts = cache
+            .last
+            .as_ref()
+            .and_then(|l| l.second)
+            .map(|s| SecondBuilt {
+                level: s.level,
+                flats_held: s.flats_held,
+                flat_bytes_held: s.flat_bytes_held,
+                ..SecondBuilt::default()
+            });
+        return Ok((b, counts));
     }
     cache.shifted = false;
     // The full pass replaces the last frame on success; on an error there
     // is none to shift, and the frame's requests are dropped from the
     // layer, so it holds what it held before.
     cache.last = None;
-    let built = full(scene, view, size, background, renderer, cache, guarded)
-        .inspect_err(|_| cache.rasters.abandon())?;
+    let built = full(
+        scene, view, size, background, cache, guarded, second, commit,
+    )
+    .inspect_err(|_| cache.rasters.abandon())?;
     if !cache.full_only {
         let sources = match scene.clips {
             Clips::Surface => Vec::new(),
@@ -527,9 +821,10 @@ fn build<R: Renderer + ?Sized>(
             culled: built.0.culled,
             clipped: built.0.clipped,
             shortened: built.0.shortened,
+            second: built.2,
         });
     }
-    Ok(built.0)
+    Ok((built.0, built.2))
 }
 
 /// A move's frame: the last one with every instance's and group clip's
@@ -538,7 +833,8 @@ fn build<R: Renderer + ?Sized>(
 /// when `view` is a move from the last frame's view of the same scene and
 /// size and, guarded, G still holds. Nothing is hashed, prepared or
 /// released. `None` (the full pass to run) otherwise, or when an offset
-/// or clip would leave its range: the full pass then reports it.
+/// or clip would leave its range: the full pass then reports it, or when
+/// the last frame was not drawn by the preparation `second` names.
 fn shift(
     scene: &DemoScene,
     view: &View,
@@ -546,12 +842,14 @@ fn shift(
     background: Color,
     cache: &mut RasterCache,
     guarded: bool,
+    second: bool,
 ) -> Option<Built> {
     if cache.full_only {
         return None;
     }
     let last = cache.last.as_mut()?;
     if last.guarded != guarded
+        || last.second.is_some() != second
         || last.size != size
         || last.scene != SceneMark::of(scene)
         || frame_kind(Some(&last.view), view) != FrameKind::Move
@@ -605,20 +903,26 @@ fn shift(
 
 /// The full pass: every instance placed, culled and clipped, and its key
 /// requested from the layer, which lends its `Preparer` to prepare the
-/// fills it lacks; then one commit rasterizes them, and the rasters the
-/// frame did not request are taken as stale. Returns the frame and, per
-/// frame instance, its index in the scene's instances. On an error the
-/// frame's requests may be left in the layer: the caller abandons them.
+/// fills it lacks; then one commit (`commit`) rasterizes them, and the
+/// rasters the frame did not request are taken as stale. Under
+/// [`Preparation::Second`] (`second` the fills to treat as refused) the
+/// layer's frame is begun at ‖L‖_F, culling and the oversized test go by
+/// the control box, and a fill not clipped is requested with its
+/// flattened path ([`build_frame_second`]). Returns the frame, per frame
+/// instance its index in the scene's instances, and the second
+/// preparation's counts. On an error the frame's requests may be left in
+/// the layer: the caller abandons them.
 #[allow(clippy::too_many_arguments)]
-fn full<R: Renderer + ?Sized>(
+fn full(
     scene: &DemoScene,
     view: &View,
     size: SurfaceSize,
     background: Color,
-    renderer: &mut R,
     cache: &mut RasterCache,
     guarded: bool,
-) -> Result<(Built, Vec<usize>), String> {
+    second: Option<&[FillId]>,
+    commit: impl FnOnce(&mut Layer<Key, Held>) -> Result<Commit, String>,
+) -> Result<(Built, Vec<usize>, Option<SecondBuilt>), String> {
     let m = view.matrix();
     let l = [m[0][0], m[0][1], m[1][0], m[1][1]].map(f64::to_bits);
     let dims = (size.width, size.height);
@@ -636,23 +940,37 @@ fn full<R: Renderer + ?Sized>(
         None => None,
     };
     // Boxes computed for this frame: those the cache lacks under this L
-    // (every fill's after a change of L).
+    // (every fill's after a change of L). The control boxes under L (the
+    // second preparation's) are computed per instance from its resolved
+    // control box: four points through L cost less than a map's search
+    // and insertion, so a fill named twice computes its box twice.
     let mut boxes: WordMap<FillId, Option<[f64; 4]>> = WordMap::default();
     let same_l = cache.boxes.l == l;
     let mut culled = 0;
-    // Each instance's anchor and fill: the cache's when they still match
-    // the scene, else found again.
+    // Each instance's anchor, fill and control box: the cache's when they
+    // still match the scene, else found again.
     let mut resolved = std::mem::take(&mut cache.resolved);
     if !resolved.holds(scene) {
         resolved = Resolved::of(scene);
     }
-    // Places `fill`, whose anchor is `a` and whose fill is `f` (`None` where
-    // the scene lacks it), at its anchor plus (dx, dy): culled (guarded,
-    // `cull` set, its box missing G), clipped (guarded, oversized) or
-    // whole.
+    // The second preparation: the frame's level, begun before the first
+    // request from ‖L‖_F (every fill has M = L), and the misses not
+    // clipped that fall back to R19.
+    let level = second.map(|_| {
+        cache
+            .rasters
+            .begin_frame(frobenius([m[0][0], m[0][1], m[1][0], m[1][1]]))
+    });
+    let refuse = second.unwrap_or(&[]);
+    let mut refused = 0usize;
+    // Places `fill`, whose anchor is `a`, whose fill is `f` and whose
+    // control box is `control` (`None` where the scene lacks it), at its
+    // anchor plus (dx, dy): culled (guarded, `cull` set, its box missing
+    // G), clipped (guarded, oversized) or whole.
     let mut placed = |fill: FillId,
                       a: Option<&[f64; 2]>,
                       f: Option<&Fill>,
+                      control: Option<[f64; 4]>,
                       dx: i32,
                       dy: i32,
                       cull: bool,
@@ -667,16 +985,23 @@ fn full<R: Renderer + ?Sized>(
         }
         let p = place(view, [a[0] + f64::from(dx), a[1] + f64::from(dy)])
             .ok_or_else(|| format!("{what}: no placement for {fill}"))?;
-        // Guarded: the fill's box under L (cached per L), culling and the
-        // oversized test.
+        // Guarded: the fill's box under L, culling and the oversized test.
+        // Under the first preparation the box is the transformed
+        // control-point box (cached per L); under the second it is the
+        // control box (computed here), and the transformed control-point
+        // box decides "oversized" only when the control box passes 2^14
+        // px.
         let mut clip_at: Option<[i64; 4]> = None;
         let mut origin = [0i64; 2];
         if let Some((g, o)) = region {
-            let b = match same_l.then(|| cache.boxes.of.get(&fill)).flatten() {
-                Some(b) => *b,
-                None => *boxes
-                    .entry(fill)
-                    .or_insert_with(|| clip::transformed_box(&f.path, m)),
+            let exact = |boxes: &mut WordMap<FillId, Option<[f64; 4]>>| {
+                cached(same_l, &cache.boxes.of, boxes, fill, || {
+                    clip::transformed_box(&f.path, m)
+                })
+            };
+            let b = match level {
+                None => exact(&mut boxes),
+                Some(_) => control_under(control, m),
             };
             let Some(b) = b else {
                 // No points: nothing to draw.
@@ -696,7 +1021,19 @@ fn full<R: Renderer + ?Sized>(
             if cull && misses {
                 return Ok(None);
             }
-            if b.iter().any(|v| v.abs() > OVERSIZED_PX) {
+            let reaches = |b: &[f64; 4]| b.iter().any(|v| v.abs() > OVERSIZED_PX);
+            let oversized = match level {
+                None => reaches(&b),
+                Some(_) if !reaches(&b) => false,
+                Some(_) => match exact(&mut boxes) {
+                    Some(e) if e.iter().any(|v| v.is_nan()) => {
+                        return Err(format!("{what}: {fill} has a point that is not finite"));
+                    }
+                    Some(e) => reaches(&e),
+                    None => false,
+                },
+            };
+            if oversized {
                 clip_at = Some(g);
                 origin = o;
             }
@@ -706,7 +1043,51 @@ fn full<R: Renderer + ?Sized>(
             l,
             phase: p.phase.map(f64::to_bits),
             clip: clip_at.map(|_| [p.offset[0] - origin[0], p.offset[1] - origin[1]]),
+            level: match (level, clip_at) {
+                (Some(level), None) => level.to_bits(),
+                _ => 0,
+            },
         };
+        // Under the second preparation a fill not clipped is requested
+        // with its flattened path at the frame's level and placed; refused
+        // (by `place_figures`, `validate_placed`, its flattening or
+        // `refuse`), it is prepared by R19 as under the first.
+        if let (Some(_), None) = (level, clip_at) {
+            let refused = &mut refused;
+            let want = cache.rasters.request_with(
+                key,
+                |preparer, flats| -> Result<(Make, Held), String> {
+                    let flat = flats
+                        .request_flat(u64::from(fill.0), |level| flatten(&f.path, f.rule, level));
+                    let lm = Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]);
+                    let placement = match flat {
+                        Ok((r, fig)) if !refuse.contains(&fill) => {
+                            match place_figures(&fig, lm, p.phase) {
+                                Ok(pl) if validate_placed(&fig, &pl).is_ok() => Some((r, pl)),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    match placement {
+                        Some((r, pl)) => Ok((
+                            Make::Placed(r, pl),
+                            Held {
+                                clipped: false,
+                                shortened: 0,
+                            },
+                        )),
+                        None => {
+                            *refused += 1;
+                            let s = view.inverse_linear(p.phase);
+                            let (prepared, held) = prepare_whole(preparer, f, m, s, what)?;
+                            Ok((Make::Prepared(prepared), held))
+                        }
+                    }
+                },
+            )?;
+            return Ok(Some((want, offset_i32(p.offset, what)?)));
+        }
         // A miss prepares through the layer's `Preparer`; a clipped
         // fill by the clipper, which prepares on its own.
         let want = cache
@@ -733,24 +1114,7 @@ fn full<R: Renderer + ?Sized>(
                         };
                         Ok((c.fill, held))
                     }
-                    None => {
-                        let path = map_points(&f.path, |q| {
-                            spinext_core::Point::new(q.x + s[0], q.y + s[1])
-                        });
-                        let fill = Fill {
-                            path,
-                            rule: f.rule,
-                            transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
-                        };
-                        let prepared = preparer
-                            .prepare(&fill)
-                            .map_err(|e| format!("{what}: {e:?}"))?;
-                        let held = Held {
-                            clipped: false,
-                            shortened: 0,
-                        };
-                        Ok((prepared, held))
-                    }
+                    None => prepare_whole(preparer, f, m, s, what),
                 }
             })?;
         let offset = if clip_at.is_some() { origin } else { p.offset };
@@ -759,18 +1123,19 @@ fn full<R: Renderer + ?Sized>(
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     let mut sources = Vec::new();
-    for (n, (inst, (_, a, f))) in scene
+    for (n, (inst, ((_, a, f), &control))) in scene
         .desc
         .frame
         .instances
         .iter()
-        .zip(&resolved.instances)
+        .zip(resolved.instances.iter().zip(&resolved.controls))
         .enumerate()
     {
         let Some((k, (dx, dy))) = placed(
             inst.fill,
             a.as_ref(),
             f.as_deref(),
+            control,
             inst.dx,
             inst.dy,
             true,
@@ -802,7 +1167,8 @@ fn full<R: Renderer + ?Sized>(
                 let what = Who::Group(n + 1);
                 let a = scene.anchors.get(&fill);
                 let f = scene.desc.fills.get(&fill).map(|f| &**f);
-                match placed(fill, a, f, c.dx, c.dy, false, what)? {
+                let control = scene.control_boxes.get(&fill).copied();
+                match placed(fill, a, f, control, c.dx, c.dy, false, what)? {
                     Some(p) => Some(p),
                     None => return Err(format!("{what}: its clip {fill} has no points")),
                 }
@@ -811,10 +1177,8 @@ fn full<R: Renderer + ?Sized>(
         };
         groups.push((g, clip));
     }
-    let committed = cache
-        .rasters
-        .commit(renderer)
-        .map_err(|e| format!("rasterize: {e:?}"))?;
+    let (committed, stale, counts) = commit(&mut cache.rasters)?;
+    let counts = counts.map(|c| SecondBuilt { refused, ..c });
     let (mut clipped, mut shortened) = (0, 0);
     for (_, held) in &committed.rasters {
         if held.clipped {
@@ -822,7 +1186,6 @@ fn full<R: Renderer + ?Sized>(
             shortened += held.shortened;
         }
     }
-    let stale = cache.rasters.take_retired();
     cache.resolved = resolved;
     if guarded {
         cache.guard = guard;
@@ -873,7 +1236,49 @@ fn full<R: Renderer + ?Sized>(
             reguarded,
         },
         sources,
+        counts,
     ))
+}
+
+/// A fill's box under the frame's L: the cache's (`held`) when it was
+/// computed under the same L, else this frame's (`fresh`), made by
+/// `make` once.
+fn cached(
+    same_l: bool,
+    held: &WordMap<FillId, Option<[f64; 4]>>,
+    fresh: &mut WordMap<FillId, Option<[f64; 4]>>,
+    fill: FillId,
+    make: impl FnOnce() -> Option<[f64; 4]>,
+) -> Option<[f64; 4]> {
+    match same_l.then(|| held.get(&fill)).flatten() {
+        Some(b) => *b,
+        None => *fresh.entry(fill).or_insert_with(make),
+    }
+}
+
+/// A fill prepared whole by R19 (M = L, the path shifted by `s` =
+/// L⁻¹·f), through the layer's `Preparer`.
+fn prepare_whole(
+    preparer: &mut Preparer,
+    f: &Fill,
+    m: [[f64; 2]; 2],
+    s: [f64; 2],
+    what: Who,
+) -> Result<(PreparedFill, Held), String> {
+    let path = map_points(&f.path, |q| Point::new(q.x + s[0], q.y + s[1]));
+    let fill = Fill {
+        path,
+        rule: f.rule,
+        transform: Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]),
+    };
+    let prepared = preparer
+        .prepare(&fill)
+        .map_err(|e| format!("{what}: {e:?}"))?;
+    let held = Held {
+        clipped: false,
+        shortened: 0,
+    };
+    Ok((prepared, held))
 }
 
 /// One of the demo's renderers.
@@ -927,15 +1332,58 @@ impl DemoRenderer {
 pub struct Stage {
     renderer: DemoRenderer,
     cache: RasterCache,
+    preparation: Preparation,
+    second: Option<SecondBuilt>,
+    refused: Vec<FillId>,
 }
 
 impl Stage {
-    /// A stage on a new renderer of `kind`.
+    /// A stage on a new renderer of `kind`, under [`Preparation::First`].
     pub fn new(kind: RendererKind) -> Result<Stage, String> {
+        Stage::with_preparation(kind, Preparation::First)
+    }
+
+    /// A stage on a new renderer of `kind` under the preparation `p`.
+    pub fn with_preparation(kind: RendererKind, p: Preparation) -> Result<Stage, String> {
         Ok(Stage {
             renderer: DemoRenderer::new(kind)?,
             cache: RasterCache::new(),
+            preparation: p,
+            second: None,
+            refused: Vec::new(),
         })
+    }
+
+    /// Its preparation.
+    pub fn preparation(&self) -> Preparation {
+        self.preparation
+    }
+
+    /// Releases every raster and flat held (as [`Stage::clear`]), then
+    /// sets `p`.
+    pub fn set_preparation(&mut self, p: Preparation) -> Result<(), String> {
+        let cleared = self.clear();
+        self.preparation = p;
+        self.second = None;
+        cleared
+    }
+
+    /// The last frame's [`SecondBuilt`]; `None` under
+    /// [`Preparation::First`].
+    pub fn second(&self) -> Option<SecondBuilt> {
+        self.second
+    }
+
+    /// The retention layer's current level.
+    pub fn level(&self) -> Option<f64> {
+        self.cache.rasters.level()
+    }
+
+    /// Tests: the fills `fills` are treated as refused by the second
+    /// preparation, and prepared by R19.
+    #[doc(hidden)]
+    pub fn refuse_fills(&mut self, fills: Vec<FillId>) {
+        self.refused = fills;
     }
 
     /// The renderer's kind.
@@ -972,11 +1420,27 @@ impl Stage {
         Ok(())
     }
 
-    /// Releases every raster the cache holds (the scene's fills are being
-    /// replaced); the first release error, after trying them all.
+    /// Releases every raster the cache holds and every flat path its layer
+    /// holds (the scene's fills are being replaced); the first release
+    /// error, after trying them all.
     pub fn clear(&mut self) -> Result<(), String> {
         let ids = self.cache.take_all();
-        self.release(&ids)
+        let flats = self.cache.rasters.take_all_flats();
+        let rasters = self.release(&ids);
+        let r: &mut dyn FlatRenderer = match &mut self.renderer {
+            DemoRenderer::Cpu(r) => r,
+            DemoRenderer::Simd(r) => r,
+            DemoRenderer::Metal(r) => r.as_mut(),
+        };
+        let mut first = rasters;
+        for id in flats {
+            if let Err(e) = r.release_flat(id)
+                && first.is_ok()
+            {
+                first = Err(format!("release_flat: {e:?}"));
+            }
+        }
+        first
     }
 
     /// Releases `ids`; the first error, after trying them all.
@@ -994,7 +1458,10 @@ impl Stage {
     }
 
     /// [`build_frame_guarded`] on this stage's renderer and rasters: the
-    /// demo's frame, with culling and clipping against G.
+    /// demo's frame, with culling and clipping against G; under
+    /// [`Preparation::Second`], [`build_frame_second`] (the fills given to
+    /// [`Stage::refuse_fills`] treated as refused), its counts kept as
+    /// [`Stage::second`].
     pub fn build(
         &mut self,
         scene: &DemoScene,
@@ -1002,6 +1469,23 @@ impl Stage {
         size: SurfaceSize,
         background: Color,
     ) -> Result<Built, String> {
+        if self.preparation == Preparation::Second {
+            let refuse = &self.refused;
+            let cache = &mut self.cache;
+            let (built, second) = match &mut self.renderer {
+                DemoRenderer::Cpu(r) => {
+                    build_second(scene, view, size, background, r, cache, refuse)
+                }
+                DemoRenderer::Simd(r) => {
+                    build_second(scene, view, size, background, r, cache, refuse)
+                }
+                DemoRenderer::Metal(r) => {
+                    build_second(scene, view, size, background, r.as_mut(), cache, refuse)
+                }
+            }?;
+            self.second = Some(second);
+            return Ok(built);
+        }
         build_frame_guarded(
             scene,
             view,
@@ -1154,6 +1638,74 @@ mod tests {
         r.render(&plain.to_frame(&map).unwrap(), TileSize::T16, &mut want)
             .unwrap();
         assert!(got.as_bytes() == want.as_bytes());
+    }
+
+    /// design/017's `Key` rule: a level-0 key hashes, with the layer's
+    /// hasher, exactly as today's four-field key (fill, L, phase, clip,
+    /// derived `Hash`) and as those four fields hashed in that order; two
+    /// keys differing only in level are unequal, and a nonzero level
+    /// changes the hash.
+    #[test]
+    fn a_level_zero_key_hashes_as_the_four_field_key() {
+        use std::hash::BuildHasher;
+        #[derive(Hash)]
+        struct Four {
+            fill: FillId,
+            l: [u64; 4],
+            phase: [u64; 2],
+            clip: Option<[i64; 2]>,
+        }
+        let b = WordBuild;
+        let keys = [
+            Key {
+                fill: FillId(7),
+                l: [1.5f64, 0.0, 0.0, 1.5].map(f64::to_bits),
+                phase: [0.25f64, -0.125].map(f64::to_bits),
+                clip: None,
+                level: 0,
+            },
+            Key {
+                fill: FillId(123_456),
+                l: [3.0f64, -0.5, 0.5, 3.0].map(f64::to_bits),
+                phase: [-0.5f64, 0.5].map(f64::to_bits),
+                clip: Some([-40, 1 << 33]),
+                level: 0,
+            },
+        ];
+        for k in keys {
+            let four = Four {
+                fill: k.fill,
+                l: k.l,
+                phase: k.phase,
+                clip: k.clip,
+            };
+            assert_eq!(b.hash_one(k), b.hash_one(&four), "{k:?}");
+            let mut h = b.build_hasher();
+            k.fill.hash(&mut h);
+            k.l.hash(&mut h);
+            k.phase.hash(&mut h);
+            k.clip.hash(&mut h);
+            assert_eq!(b.hash_one(k), h.finish(), "{k:?}: in order");
+            for level in [1.0f64, 2.0, 16.0, 0.5] {
+                let leveled = Key {
+                    level: level.to_bits(),
+                    ..k
+                };
+                assert_ne!(leveled, k, "{k:?} at level {level}");
+                assert_ne!(b.hash_one(leveled), b.hash_one(k), "{k:?} at {level}");
+            }
+            let (a, c) = (
+                Key {
+                    level: 2f64.to_bits(),
+                    ..k
+                },
+                Key {
+                    level: 4f64.to_bits(),
+                    ..k
+                },
+            );
+            assert_ne!(a, c);
+        }
     }
 
     /// A whole-pixel pan prepares nothing, keeps every raster, and moves
@@ -1926,6 +2478,15 @@ mod resolved_tests {
     //! `resolved_equals_the_searches` and
     //! `a_changed_scene_is_resolved_again`; `holds` not comparing the
     //! anchors: caught by the same two.
+    //!
+    //! The control boxes, resolved with them, against a search of
+    //! `control_boxes`. Mutations, each run and restored (D-19):
+    //! `Resolved::of` taking every control box as missing: caught by
+    //! `resolved_control_boxes_equal_the_map` and
+    //! `control_boxes_on_a_resolved_cache_are_the_scene_s`; `holds` not
+    //! comparing the control boxes: caught by the same two;
+    //! `control_under` taking L transposed: caught by
+    //! `resolved_control_boxes_equal_the_map` (its rotations).
 
     use super::tests::{SIZE, snippet};
     use super::*;
@@ -2102,6 +2663,148 @@ mod resolved_tests {
         assert_eq!(
             e,
             format!("instance {n}: {fill} has a transform; the demo's fills have none")
+        );
+    }
+
+    /// The snippet with its first fill's path emptied (no point, so no
+    /// control box, as `load_scene` computes them), named by an instance.
+    fn with_a_pointless_fill() -> (DemoScene, FillId) {
+        let mut scene = snippet();
+        let id = scene.desc.frame.instances[0].fill;
+        let f = (*scene.desc.fills[&id]).clone();
+        scene.desc.fills.insert(
+            id,
+            Arc::new(Fill {
+                path: Path { commands: vec![] },
+                ..f
+            }),
+        );
+        scene.control_boxes = control_boxes(&scene.desc);
+        assert!(!scene.control_boxes.contains_key(&id));
+        (scene, id)
+    }
+
+    /// Seeded changes to the snippet (control boxes removed, instances
+    /// naming a fill the scene lacks, a fill with no point): every
+    /// instance's resolved control box equals the map's, bit for bit, and
+    /// under seeded views with rotation, shear and zoom its box under L
+    /// equals `control_box_under` of the map's box; a resolved vector of
+    /// the scene before a change of a control box no longer holds after it.
+    #[test]
+    fn resolved_control_boxes_equal_the_map() {
+        let (base, pointless) = with_a_pointless_fill();
+        let home = View::home(base.home, (SIZE.width, SIZE.height)).unwrap();
+        let mut rng = Rng(17);
+        let unit = |rng: &mut Rng| (rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+        let bits = |b: Option<[f64; 4]>| b.map(|b| b.map(f64::to_bits));
+        let (mut missing, mut rotated) = (0, 0);
+        for _ in 0..20 {
+            let mut scene = base.clone();
+            let ids: Vec<FillId> = scene.control_boxes.keys().copied().collect();
+            for id in &ids {
+                if rng.one_in(8) {
+                    scene.control_boxes.remove(id);
+                }
+            }
+            for inst in &mut scene.desc.frame.instances[1..] {
+                if rng.one_in(10) {
+                    inst.fill = FillId(u32::MAX);
+                }
+            }
+            let r = Resolved::of(&scene);
+            assert!(r.holds(&scene));
+            assert_eq!(r.controls.len(), scene.desc.frame.instances.len());
+            let mut views = vec![home];
+            for _ in 0..4 {
+                let mut v = home;
+                v.zoom_about(0.25 + 8.0 * unit(&mut rng), [160.0, 100.0]);
+                v.rotate_about(6.3 * unit(&mut rng), [unit(&mut rng) * 320.0, 90.0]);
+                views.push(v);
+            }
+            for (n, (inst, &got)) in scene
+                .desc
+                .frame
+                .instances
+                .iter()
+                .zip(&r.controls)
+                .enumerate()
+            {
+                let want = scene.control_boxes.get(&inst.fill).copied();
+                assert_eq!(bits(got), bits(want), "instance {n}");
+                missing += usize::from(want.is_none());
+                for v in &views {
+                    let m = v.matrix();
+                    rotated += usize::from(m[0][1] != 0.0);
+                    assert_eq!(
+                        bits(control_under(got, m)),
+                        bits(want.map(|b| control_box_under(b, m))),
+                        "instance {n} under {m:?}"
+                    );
+                }
+            }
+            assert_eq!(r.controls[0], None, "the fill {pointless} has no point");
+            // A control box changed, and one removed: no longer held.
+            let id = *scene.control_boxes.keys().next().unwrap();
+            let mut grown = scene.clone();
+            grown.control_boxes.get_mut(&id).unwrap()[2] += 1.0;
+            assert!(!r.holds(&grown));
+            let mut removed = scene.clone();
+            removed.control_boxes.remove(&id);
+            assert!(!r.holds(&removed));
+        }
+        assert!(missing > 20 && rotated > 0, "{missing} {rotated}");
+    }
+
+    /// Under the second preparation, on one cache whose last frame
+    /// resolved the scene, a rotated frame after a change of the scene's
+    /// control boxes is the fresh cache's: a box with a point that is not
+    /// finite is the same error; a fill whose box is removed is culled
+    /// (no points), as is the fill with no point from the start.
+    #[test]
+    fn control_boxes_on_a_resolved_cache_are_the_scene_s() {
+        let (scene, pointless) = with_a_pointless_fill();
+        let mut view = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        view.rotate_about(0.7, [160.0, 100.0]);
+        view.zoom_about(1.3, [100.0, 60.0]);
+        // A frame on `c`, whose renderer is `r`.
+        let frame = |s: &DemoScene, r: &mut CpuRenderer, c: &mut RasterCache| {
+            build_frame_second(s, &view, SIZE, Color::WHITE, r, c).map(|(b, _)| b)
+        };
+        let fresh = |s: &DemoScene| frame(s, &mut CpuRenderer::new(), &mut RasterCache::new());
+        let mut r = CpuRenderer::new();
+        let offsets = |b: &Built| -> Vec<(i32, i32)> {
+            b.frame.instances.iter().map(|i| (i.dx, i.dy)).collect()
+        };
+        let mut cache = RasterCache::new();
+        cache.full_only = true;
+        let base = frame(&scene, &mut r, &mut cache).unwrap();
+        // The pointless fill's instance, culled.
+        assert!(base.culled >= 1);
+        let fill = scene.desc.frame.instances.last().unwrap().fill;
+        assert_ne!(fill, pointless);
+        let n = first_of(&scene, fill);
+        let mut nan = scene.clone();
+        nan.control_boxes.get_mut(&fill).unwrap()[1] = f64::NAN;
+        let want = format!("instance {n}: {fill} has a point that is not finite");
+        assert_eq!(frame(&nan, &mut r, &mut cache).unwrap_err(), want);
+        assert_eq!(fresh(&nan).unwrap_err(), want);
+        let mut gone = scene.clone();
+        gone.control_boxes.remove(&fill);
+        let got = frame(&gone, &mut r, &mut cache).unwrap();
+        let want = fresh(&gone).unwrap();
+        let named = gone
+            .desc
+            .frame
+            .instances
+            .iter()
+            .filter(|i| i.fill == fill)
+            .count();
+        assert_eq!(got.culled, base.culled + named);
+        assert_eq!((got.culled, offsets(&got)), (want.culled, offsets(&want)));
+        let again = frame(&scene, &mut r, &mut cache).unwrap();
+        assert_eq!(
+            (again.culled, offsets(&again)),
+            (base.culled, offsets(&base))
         );
     }
 }

@@ -6,6 +6,7 @@
 use core::fmt;
 
 use crate::color::Color;
+use crate::flat_renderer::FlatId;
 use crate::frame::{RasterId, Rect, SurfaceSize};
 
 /// Where a colour that failed R5 came from.
@@ -221,6 +222,15 @@ pub enum Error {
         /// The frame's surface size.
         frame: SurfaceSize,
     },
+    /// design/017: a flat handle the renderer does not hold (released, or
+    /// never returned by it).
+    UnknownFlat(FlatId),
+    /// design/017: a `FlatPath` failed `validate_flat`.
+    InvalidFlatPath,
+    /// design/017: a `Placed` failed `validate_placed`.
+    PlacedOutOfRange,
+    /// design/017: the renderer has no flat handle left to issue.
+    FlatIdsExhausted,
 }
 
 impl fmt::Display for PathGrammarError {
@@ -320,6 +330,15 @@ impl fmt::Display for Error {
                 "target is {}×{} but the frame surface is {}×{}",
                 target.width, target.height, frame.width, frame.height
             ),
+            Self::UnknownFlat(id) => write!(f, "unknown flat path {}", id.0),
+            Self::InvalidFlatPath => write!(f, "flattened path fails the upload checks"),
+            Self::PlacedOutOfRange => write!(
+                f,
+                "placement out of range: a row past G6 or a corner vertex beyond 2^20 (R19b)"
+            ),
+            Self::FlatIdsExhausted => {
+                write!(f, "flat path ids exhausted: ids are never reused")
+            }
         }
     }
 }

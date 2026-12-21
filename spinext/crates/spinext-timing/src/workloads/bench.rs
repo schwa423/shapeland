@@ -185,6 +185,56 @@ pub fn bench_block(scene: &str, size: (u32, u32), kind: BenchKind, sampled: bool
     )
 }
 
+/// The crossing's zoom (design/017, "The `bench-second` blocks"): its
+/// second view is home times this about the surface's centre, so that
+/// each frame of the alternation changes the retention layer's level.
+pub const CROSS_ZOOM: f64 = 4.0;
+
+/// A `bench-second` block's kind: a `bench` kind, or the level crossing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecondKind {
+    /// The `bench` kind's views ([`scripted_views`]).
+    Bench(BenchKind),
+    /// Home and home times [`CROSS_ZOOM`] ([`crossing_views`]).
+    Crossing,
+}
+
+impl SecondKind {
+    /// The kind's name: the `bench` kind's, or `crossing`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SecondKind::Bench(k) => k.name(),
+            SecondKind::Crossing => "crossing",
+        }
+    }
+}
+
+/// The crossing's two views: home, and home times [`CROSS_ZOOM`] about
+/// the surface's centre; `None` when the zoom leaves the view unchanged
+/// (past a clamp).
+pub fn crossing_views(home: View, size: (u32, u32)) -> Option<[View; 2]> {
+    let c = [f64::from(size.0) / 2.0, f64::from(size.1) / 2.0];
+    let mut b = home;
+    (b.zoom_about(CROSS_ZOOM, c) && home != b).then_some([home, b])
+}
+
+/// A `bench-second` block's name: `bench-second/{scene}-{W}x{H}/{kind};
+/// metal in place; b2b warm; no markers`.
+///
+/// ```
+/// use spinext_timing::workloads::bench::{bench_second_block, SecondKind};
+/// assert_eq!(bench_second_block("tiger", (1280, 800), SecondKind::Crossing),
+///     "bench-second/tiger-1280x800/crossing; metal in place; b2b warm; no markers");
+/// ```
+pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> String {
+    format!(
+        "bench-second/{scene}-{}x{}/{}; metal in place; b2b warm; no markers",
+        size.0,
+        size.1,
+        kind.name()
+    )
+}
+
 /// The `bench-tiles` units (OQ-41, D-83 item 2): the `bench` units'
 /// scenes and sizes, each of [`tile_kinds_of`]'s kinds at every tile
 /// size of [`TILE_SIZES`]. The block group `bench-tiles`; not in the

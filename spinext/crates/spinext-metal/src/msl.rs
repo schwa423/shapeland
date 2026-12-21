@@ -69,7 +69,20 @@ pub const RC_ITEMS: u32 = 6;
 /// to.
 pub const RC_BASE: u32 = 7;
 /// The counts buffer's length in words: one past its last word.
-pub const RC_WORDS: usize = 8;
+pub const RC_WORDS: usize = 11;
+/// The counts words the batch and raster kernels' loops may name, as a
+/// scan's length or total: [`RC_KEYS`] to [`RC_BASE`]. The flat words
+/// from [`RC_FLAT_LEN`] on are never named by them.
+pub const RC_LOOP_WORDS: usize = 8;
+/// design/017: word of `rc`: a flat chain's segment count, the scan's
+/// length, which the CPU writes.
+pub const RC_FLAT_LEN: u32 = 8;
+/// design/017: word of `rc`: the scan's total over a flat chain's item
+/// counts.
+pub const RC_FLAT_TOTAL: u32 = 9;
+/// design/017: word of `rc`: bit 0 set when `batch_emit` clamped the
+/// chain's keys, bit 1 when `flat_expand` clamped its items.
+pub const RC_OVERFLOW: u32 = 10;
 
 /// Words per fill of a batch's fill scratch: the least and greatest
 /// column of its entries, nonzero when some row's covers do not sum to
@@ -476,6 +489,118 @@ pub struct LinkParams {
 }
 kernel_layout!(LinkParams, [a, b, dst]);
 
+/// design/017: `flat_transform()`'s parameters (`flat.metal`), each a
+/// count the CPU wrote.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlatTransformParams {
+    /// Σ n over the rows: the dense segments, one thread each.
+    pub segments: u32,
+    /// The rows of the transform table.
+    pub rows: u32,
+    /// The arena's used words: every arena index is clamped below it.
+    pub arena_words: u32,
+    /// The slots of the segment, fill-index and item-count buffers: the
+    /// output index is clamped below it.
+    pub slots: u32,
+}
+kernel_layout!(FlatTransformParams, [segments, rows, arena_words, slots]);
+
+/// design/017: `flat_expand()`'s parameters for one flat chain, each a
+/// count the CPU wrote.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlatExpandParams {
+    /// The chain's segments: the scan's positions it searches.
+    pub segments: u32,
+    /// The chain's item bound I: the item slots, one thread each.
+    pub items: u32,
+}
+kernel_layout!(FlatExpandParams, [segments, items]);
+
+/// design/017: the structs of `flat.metal` with only `u32` fields, declared
+/// by [`flat_declarations()`].
+pub const FLAT_STRUCTS: &[StructLayout] = &[FlatTransformParams::LAYOUT, FlatExpandParams::LAYOUT];
+
+/// design/017: k of R19b's vertex rule, which `flat_transform()` applies
+/// with k fixed (`spinext_core::transform_point`).
+pub const FLAT_K: u32 = 39;
+
+/// design/017: the counts words of the flat stage and the overflow word,
+/// as MSL constants: the rasterize kernels' source and `flat.metal` start
+/// with them. Not among [`KERNEL_CONSTANTS`], so that no other kernel
+/// source names them.
+pub fn flat_constants() -> String {
+    let mut out = String::new();
+    for (name, value) in [
+        ("RC_FLAT_LEN", RC_FLAT_LEN),
+        ("RC_FLAT_TOTAL", RC_FLAT_TOTAL),
+        ("RC_OVERFLOW", RC_OVERFLOW),
+    ] {
+        let _ = writeln!(out, "constant uint {name} = {value:#x}u;");
+    }
+    out
+}
+
+/// design/017: `flat.metal`'s declarations: k, the structs of
+/// [`FLAT_STRUCTS`] (generated as [`header()`] generates its structs), and
+/// `FlatRow`, the transform table's row (`crate::model::flat::FlatRow`),
+/// with `static_assert`s of its size, alignment and every field's offset
+/// as Rust lays them out.
+pub fn flat_declarations() -> String {
+    use crate::model::flat::FlatRow;
+    let mut out = String::new();
+    let _ = writeln!(out, "constant uint FLAT_K = {FLAT_K}u;\n");
+    for s in FLAT_STRUCTS {
+        write_struct(&mut out, s);
+    }
+    let words = [
+        "dense_base",
+        "out_base",
+        "arena_base",
+        "segments",
+        "ends_base",
+        "subpaths",
+        "fill",
+        "pad",
+    ];
+    let _ = writeln!(out, "struct FlatRow {{");
+    for w in words {
+        let _ = writeln!(out, "    uint {w};");
+    }
+    let _ = writeln!(out, "    long a[4];\n    long c[2];\n}};");
+    let _ = writeln!(
+        out,
+        "static_assert(sizeof(FlatRow) == {}, \"FlatRow: size\");",
+        size_of::<FlatRow>()
+    );
+    let _ = writeln!(
+        out,
+        "static_assert(alignof(FlatRow) == {}, \"FlatRow: align\");",
+        align_of::<FlatRow>()
+    );
+    let offsets = [
+        offset_of!(FlatRow, dense_base),
+        offset_of!(FlatRow, out_base),
+        offset_of!(FlatRow, arena_base),
+        offset_of!(FlatRow, segments),
+        offset_of!(FlatRow, ends_base),
+        offset_of!(FlatRow, subpaths),
+        offset_of!(FlatRow, fill),
+        offset_of!(FlatRow, pad),
+        offset_of!(FlatRow, a),
+        offset_of!(FlatRow, c),
+    ];
+    for (name, offset) in words.iter().chain(&["a", "c"]).zip(offsets) {
+        let _ = writeln!(
+            out,
+            "static_assert(__builtin_offsetof(FlatRow, {name}) == {offset}, \"FlatRow.{name}: offset\");"
+        );
+    }
+    out.push('\n');
+    out
+}
+
 /// The structs that only this crate's kernels and its Rust share: the
 /// kernels' parameter structs and the compaction table's row. Every
 /// kernel source declares them after the generated header
@@ -626,4 +751,34 @@ pub fn kernel_source(body: &str) -> String {
     source.push_str(&kernel_declarations());
     source.push_str(body);
     source
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// design/017: the flat declarations carry the counts words, k and the
+    /// two parameter structs, and `FlatRow` at the model's 80 bytes with
+    /// `a` at byte 32; k is the one `transform_point` applies.
+    ///
+    /// Mutation checked: `FLAT_K` 38 fails the identity placement's check.
+    #[test]
+    fn flat_declarations_carry_the_rows_layout() {
+        let c = flat_constants();
+        for name in ["RC_FLAT_LEN", "RC_FLAT_TOTAL", "RC_OVERFLOW"] {
+            assert!(c.contains(&format!("constant uint {name} = ")), "{name}");
+        }
+        assert!(c.contains("RC_OVERFLOW = 0xau;"), "{c}");
+        let d = flat_declarations();
+        assert!(d.contains("struct FlatTransformParams {"));
+        assert!(d.contains("struct FlatExpandParams {"));
+        assert!(d.contains("static_assert(sizeof(FlatRow) == 80"));
+        assert!(d.contains("static_assert(__builtin_offsetof(FlatRow, a) == 32"));
+        assert!(d.contains("static_assert(__builtin_offsetof(FlatRow, c) == 64"));
+        let unit = spinext_core::Placed {
+            a: [1 << FLAT_K, 0, 0, 1 << FLAT_K],
+            c: [0, 0],
+        };
+        assert_eq!(spinext_core::transform_point(&unit, [-7, 9]), [-7, 9]);
+    }
 }

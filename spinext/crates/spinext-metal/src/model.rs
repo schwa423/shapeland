@@ -21,6 +21,7 @@
 pub mod band;
 pub mod batch;
 pub mod composite;
+pub mod flat;
 pub mod packed;
 pub mod place;
 pub mod pool;

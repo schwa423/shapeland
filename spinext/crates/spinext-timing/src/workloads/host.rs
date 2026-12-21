@@ -19,8 +19,8 @@ use super::display::{decide_update, missed_deadline, update_slot};
 use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{
-    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, churn, damage,
-    flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
+    BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
+    churn, damage, flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
     ticks_to_seconds, xform,
 };
 use crate::profile::{
@@ -766,6 +766,7 @@ pub(crate) fn run_units_in(
             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
+            Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
             Unit::FrameFlatMetal(scene) => flat_metal::frame_metal_part(&mut host, scene, true)?,
             Unit::FramePrepareMetal(scene) => {
                 flat_metal::frame_metal_part(&mut host, scene, false)?
@@ -776,6 +777,7 @@ pub(crate) fn run_units_in(
             Unit::FrameChainsPlus(scene) => {
                 flat_metal::chains::chains_part(&mut host, scene, true)?
             }
+            Unit::FrameGpuFlatMetal(scene) => flat_metal::gpuflat::gpuflat_part(&mut host, scene)?,
         }
     }
     let _ = profile::set_standard_policy();

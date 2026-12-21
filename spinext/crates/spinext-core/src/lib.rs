@@ -25,6 +25,7 @@ pub mod color;
 pub mod damage;
 pub mod error;
 pub mod flat;
+pub mod flat_renderer;
 mod float;
 pub mod frame;
 pub mod layout;

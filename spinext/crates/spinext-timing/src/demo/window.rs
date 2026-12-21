@@ -49,7 +49,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::{Window, WindowId};
 
-use super::frame::{DemoRenderer, DemoScene, Stage, load_scene, multiapp_scene};
+use super::frame::{DemoRenderer, DemoScene, Preparation, Stage, load_scene, multiapp_scene};
 use super::scenes::{self, KeyedScene, Source, stroke_level};
 use super::view::{
     Command, Controller, FrameKind, Freedom, Input, Key, Readout, RendererKind, View, frame_kind,
@@ -124,6 +124,8 @@ struct Job {
     /// was missing or different).
     error: Option<String>,
     size: (u32, u32),
+    /// The preparation the stage draws with (`--preparation`).
+    preparation: Preparation,
 }
 
 /// The event loop's state on the main thread.
@@ -664,7 +666,7 @@ fn render_main(
     let _done = DoneOnDrop(proxy.clone());
     let layer = layer.0;
     let size = job.size;
-    let mut stage = Stage::new(RendererKind::Metal)?;
+    let mut stage = Stage::with_preparation(RendererKind::Metal, job.preparation)?;
     let layer_device = layer.device().ok_or("the layer has no device")?;
     let presenter = Presenter::new(&layer_device, size.0, size.1)?;
     if let DemoRenderer::Metal(r) = stage.renderer()
@@ -754,12 +756,14 @@ fn render_main(
 /// Runs the demo from `scene` (with its file's checked `bytes`, if it has
 /// a file, and `error` in the title from the start, if any) in a window
 /// of `size` physical pixels on the calling thread, which must be the
-/// main thread, until escape or the window's close.
+/// main thread, until escape or the window's close; its stage draws by
+/// `preparation`.
 pub fn run(
     scene: &'static KeyedScene,
     bytes: Option<Vec<u8>>,
     error: Option<String>,
     size: (u32, u32),
+    preparation: Preparation,
 ) -> Result<(), String> {
     let text = bytes
         .map(|b| String::from_utf8(b).map_err(|e| format!("scene {}: {e}", scene.name)))
@@ -774,6 +778,7 @@ pub fn run(
             text,
             error,
             size,
+            preparation,
         }),
         window: None,
         input: None,

@@ -53,14 +53,15 @@ use crate::model::packed::RasterBound;
 use crate::model::rasterize::{RasterBuffers, push_segment_items};
 use crate::msl::{
     BatchParams, FILL_WORDS, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE,
-    RC_MAX_I, RC_MIN_I, RasterParams, ScanParams,
+    RC_LOOP_WORDS, RC_MAX_I, RC_MIN_I, RasterParams, ScanParams,
 };
 // The counts buffer's words, as the generated header gives them to
 // `rasterize.metal`.
 pub(crate) use crate::msl::{RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 
 /// The rasterize kernels' source, after the generated header, the batch
-/// structs and the block scan ([`crate::msl::with_scan()`]).
+/// structs, the flat counts words ([`crate::msl::flat_constants()`], for
+/// `RC_OVERFLOW`) and the block scan ([`crate::msl::with_scan()`]).
 pub const RASTER_SOURCE: &str = include_str!("rasterize.metal");
 
 /// The piece capacity a renderer starts with: 2^21 pieces (design/007,
@@ -107,8 +108,9 @@ impl RasterPipelines {
     /// As [`make_pipeline`] does, or if the source does not compile.
     pub(crate) fn new(device: &Device) -> Self {
         let source = format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             crate::msl::batch_declarations(),
+            crate::msl::flat_constants(),
             crate::msl::with_scan("RASTER_THREADS", RASTER_SOURCE)
         );
         let library = compile(device, &source).unwrap_or_else(|e| panic!("rasterize.metal: {e}"));
@@ -1208,10 +1210,10 @@ pub enum LoopKernel {
     Scan {
         /// The values scanned.
         values: Vec<u32>,
-        /// The counts word holding the length: below [`RC_WORDS`]. The
+        /// The counts word holding the length: below [`RC_LOOP_WORDS`]. The
         /// kernels index the counts buffer with it, unclamped.
         len_word: u32,
-        /// The counts word the total goes to: below [`RC_WORDS`] and not
+        /// The counts word the total goes to: below [`RC_LOOP_WORDS`] and not
         /// `len_word`. The kernels index the counts buffer with it,
         /// unclamped.
         total_word: u32,
@@ -1261,11 +1263,11 @@ fn check_loop_input(kernel: &LoopKernel) {
             ..
         } => {
             assert!(
-                (*len_word as usize) < RC_WORDS,
+                (*len_word as usize) < RC_LOOP_WORDS,
                 "the scan's len_word {len_word} is not a counts word"
             );
             assert!(
-                (*total_word as usize) < RC_WORDS,
+                (*total_word as usize) < RC_LOOP_WORDS,
                 "the scan's total_word {total_word} is not a counts word"
             );
             assert!(
@@ -1292,7 +1294,7 @@ fn check_loop_input(kernel: &LoopKernel) {
 /// # Panics
 ///
 /// If an input vector exceeds its buffer; if the scan's `len_word` or
-/// `total_word` is not below [`RC_WORDS`], or they are equal; if an
+/// `total_word` is not below [`RC_LOOP_WORDS`], or they are equal; if an
 /// `entry_fill` value is not 0. The kernels do not clamp these words, so
 /// they are checked before any buffer is made.
 pub(crate) fn run_loop_kernel(

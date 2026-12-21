@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use crate::error::{Error, Refusal};
 use crate::float::{ceil_i64, floor_i64, sqrt};
-use crate::limits::MAX_SEGMENTS_PER_FILL;
+use crate::limits::{MAX_PREPARED_COORDINATE, MAX_SEGMENTS_PER_FILL, SUBPIXELS_PER_PIXEL};
 use crate::path::{FillRule, Path, PathCommand, Point, Transform, validate_path};
 use crate::prepare::{flatten_cubic_n, flatten_quad_n};
 use crate::prepared::{PreparedFill, Segment};
@@ -604,6 +604,354 @@ pub fn transform_flat(flat: &FlatPath, p: &Placed) -> PreparedFill {
     }
 }
 
+/// design/017's figures of a flattened path ("The API"): its fields but
+/// its points, and what the upload checks compute from the points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatFigures {
+    /// The `FlatPath`'s, unchanged.
+    pub rule: FillRule,
+    /// s.
+    pub level: f64,
+    /// F3's box, path units.
+    pub bbox: [f64; 4],
+    /// o.
+    pub origin: [f64; 2],
+    /// h.
+    pub half_extent: f64,
+    /// e.
+    pub exp: i32,
+    /// Q.
+    pub q_max: [u32; 2],
+    /// `points.is_empty()`.
+    pub empty: bool,
+    /// n, closing segments included.
+    pub segments: u32,
+    /// Subpaths of at least 2 stored points.
+    pub subpaths: u32,
+    /// q_x min, q_x max, q_y min, q_y max over the kept subpaths; all 0
+    /// when n = 0.
+    pub stored_box: [i32; 4],
+    /// L_x, stored units.
+    pub lx: u64,
+    /// L_y.
+    pub ly: u64,
+}
+
+/// design/017's bounds of a flat fill under a [`Placed`]; all 0 when
+/// n = 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacedBounds {
+    /// The corner box in pixels: Y min `div_euclid` 32.
+    pub row0: i32,
+    /// X min `div_euclid` 32.
+    pub column0: i32,
+    /// Y max `div_euclid` 32, less `row0`, plus 1.
+    pub rows: u32,
+    /// Likewise X.
+    pub columns: u32,
+    /// P.
+    pub pieces: u64,
+    /// I.
+    pub items: u64,
+}
+
+/// The largest |q| `flatten` stores (R19b F6): 2^29.
+const Q_LIMIT: u32 = 1 << 29;
+
+/// F5's range of e: −988 ≤ e ≤ 931.
+const EXP_RANGE: core::ops::RangeInclusive<i32> = -988..=931;
+
+/// design/017 "What lives on the GPU": the upload checks, and the
+/// figures computed in the same pass; a failure is
+/// [`Error::InvalidFlatPath`].
+///
+/// The checks: `subpath_ends` non-decreasing, each at most the point
+/// count, the last equal to it (or both empty); every |q| at most 2^29
+/// and at most Q on its axis; the level finite and positive; e within
+/// F5's range, −988 ≤ e ≤ 931, and e = 0 when h = 0; n at most 2^20
+/// (R21). The figures: the path's fields but its points; `empty`; n and
+/// the subpaths of at least two stored points; the box of those
+/// subpaths' points (all 0 when n = 0); and L_x = Σ|Δq_x|, L_y = Σ|Δq_y|
+/// over the stored segments, closing ones included.
+pub fn validate_flat(f: &FlatPath) -> Result<FlatFigures, Error> {
+    let invalid = Err(Error::InvalidFlatPath);
+    if !(f.level.is_finite() && f.level > 0.0) {
+        return invalid;
+    }
+    if !EXP_RANGE.contains(&f.exp) || (f.half_extent == 0.0 && f.exp != 0) {
+        return invalid;
+    }
+    let len = f.points.len();
+    match f.subpath_ends.last() {
+        None if len != 0 => return invalid,
+        Some(&last) if last as usize != len => return invalid,
+        _ => {}
+    }
+    let q_limit = [Q_LIMIT.min(f.q_max[0]), Q_LIMIT.min(f.q_max[1])];
+    // n ≤ 2^20 is checked as each subpath is counted, so no sum nears
+    // u64's range: each |Δq| is at most 2^30.
+    let mut segments: u64 = 0;
+    let mut subpaths: u32 = 0;
+    let mut stored_box = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
+    let (mut lx, mut ly) = (0u64, 0u64);
+    let mut start = 0usize;
+    for &end in &f.subpath_ends {
+        let end = end as usize;
+        if end < start || end > len {
+            return invalid;
+        }
+        let sub = &f.points[start..end];
+        start = end;
+        for q in sub {
+            if q[0].unsigned_abs() > q_limit[0] || q[1].unsigned_abs() > q_limit[1] {
+                return invalid;
+            }
+        }
+        if sub.len() < 2 {
+            continue;
+        }
+        segments += sub.len() as u64;
+        if segments > MAX_SEGMENTS_PER_FILL as u64 {
+            return invalid;
+        }
+        subpaths += 1;
+        // Each stored point starts one segment; the last one's successor
+        // is the subpath's first point.
+        for (i, q) in sub.iter().enumerate() {
+            let next = sub[(i + 1) % sub.len()];
+            stored_box[0] = stored_box[0].min(q[0]);
+            stored_box[1] = stored_box[1].max(q[0]);
+            stored_box[2] = stored_box[2].min(q[1]);
+            stored_box[3] = stored_box[3].max(q[1]);
+            lx += (i64::from(next[0]) - i64::from(q[0])).unsigned_abs();
+            ly += (i64::from(next[1]) - i64::from(q[1])).unsigned_abs();
+        }
+    }
+    if segments == 0 {
+        stored_box = [0; 4];
+    }
+    Ok(FlatFigures {
+        rule: f.rule,
+        level: f.level,
+        bbox: f.bbox,
+        origin: f.origin,
+        half_extent: f.half_extent,
+        exp: f.exp,
+        q_max: f.q_max,
+        empty: f.points.is_empty(),
+        segments: segments as u32,
+        subpaths,
+        stored_box,
+        lx,
+        ly,
+    })
+}
+
+/// design/017 "The API": [`place`]'s checks and arithmetic (R19b G1 to
+/// G7) on a path's figures, outcome for outcome. The early return for
+/// the empty path reads `empty` (no stored point at all), not n = 0: a
+/// path of one `MoveTo` still runs G2 to G7.
+pub fn place_figures(f: &FlatFigures, m: Transform, t: [f64; 2]) -> Result<Placed, Error> {
+    // G1.
+    if ![m.m00, m.m01, m.m10, m.m11, t[0], t[1]]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return Err(Error::NonFiniteTransform);
+    }
+    if f.empty {
+        return Ok(Placed {
+            a: [0; 4],
+            c: [0; 2],
+        });
+    }
+    let refuse = |r| Err(Error::Refused(r));
+
+    // G2: ‖M‖_F ≤ s. The squares are not NaN, so neither is the norm; an
+    // infinite sum gives an infinite norm, which fails.
+    let norm = root(((m.m00 * m.m00) + (m.m01 * m.m01)) + ((m.m10 * m.m10) + (m.m11 * m.m11)));
+    if norm > f.level {
+        return refuse(Refusal::Level);
+    }
+
+    // G3: every corner of the box under (M, t) finite, |32·x'| and
+    // |32·y'| at most 2^20 − 2.
+    let [x_min, x_max, y_min, y_max] = f.bbox;
+    let limit = 1_048_574.0;
+    for (x, y) in [
+        (x_min, y_min),
+        (x_max, y_min),
+        (x_min, y_max),
+        (x_max, y_max),
+    ] {
+        let xp = ((m.m00 * x) + (m.m01 * y)) + t[0];
+        let yp = ((m.m10 * x) + (m.m11 * y)) + t[1];
+        // A NaN or infinite x' fails the comparison.
+        if !((32.0 * xp).abs() <= limit && (32.0 * yp).abs() <= limit) {
+            return refuse(Refusal::Range);
+        }
+    }
+
+    // G4: Σ_0, Σ_1 ≤ 2^36.
+    let [ox, oy] = f.origin;
+    let sigma0 = ((m.m00 * ox).abs() + (m.m01 * oy).abs()) + t[0].abs();
+    let sigma1 = ((m.m10 * ox).abs() + (m.m11 * oy).abs()) + t[1].abs();
+    if !(sigma0 <= pow2(36) && sigma1 <= pow2(36)) {
+        return refuse(Refusal::Origin);
+    }
+    let sigma = if sigma0 >= sigma1 { sigma0 } else { sigma1 };
+
+    // G5: A_ij = rnd(m_ij·2^(e+5+k)) with |A_ij| < 2^62, and C. For
+    // finite |v| < 2^62, |rnd(v)| < 2^62 (v ≥ 2^53 is an integer); for
+    // |v| ≥ 2^62, |rnd(v)| ≥ 2^62. So the bound is checked on v.
+    let a_scale = pow2(f.exp + 5 + K);
+    let mut a = [0i64; 4];
+    for (a, mij) in a.iter_mut().zip([m.m00, m.m01, m.m10, m.m11]) {
+        let v = mij * a_scale;
+        // v is not NaN (m_ij and the scale are finite).
+        if v.abs() >= pow2(62) {
+            return refuse(Refusal::Matrix);
+        }
+        *a = rnd(v);
+    }
+    let x_o = ((m.m00 * ox) + (m.m01 * oy)) + t[0];
+    let y_o = ((m.m10 * ox) + (m.m11 * oy)) + t[1];
+    let c_scale = pow2(5 + K);
+    let (vx, vy) = (x_o * c_scale, y_o * c_scale);
+    if !(vx.is_finite() && vy.is_finite()) {
+        return refuse(Refusal::Matrix);
+    }
+    let c = [rnd_wide(vx), rnd_wide(vy)];
+
+    // G6: each row's |A_i0|·Q_x + |A_i1|·Q_y + |C_i| + 2^(k−1) < 2^63,
+    // exactly. A saturated C (see `rnd_wide`) fails here as the exact
+    // value does.
+    if !rows_fit(f.q_max, &a, &c) {
+        return refuse(Refusal::Rows);
+    }
+
+    // G7: ε ≤ 2^−8.
+    let eps =
+        ((((norm * f.half_extent) * R) + pow2(25 - K)) + pow2(-(K + 6))) + (pow2(-50) * sigma);
+    // Every term is non-negative and not NaN, so ε is not NaN.
+    if eps > pow2(-8) {
+        return refuse(Refusal::Budget);
+    }
+
+    Ok(Placed { a, c })
+}
+
+/// R19b G6, exactly in `i128`: each row's |A_i0|·Q_x + |A_i1|·Q_y +
+/// |C_i| + 2^(k−1) is less than 2^63.
+fn rows_fit(q_max: [u32; 2], a: &[i64; 4], c: &[i64; 2]) -> bool {
+    let [qx, qy] = q_max.map(i128::from);
+    (0..2).all(|i| {
+        let row = i128::from(a[2 * i]).abs() * qx
+            + i128::from(a[2 * i + 1]).abs() * qy
+            + i128::from(c[i]).abs()
+            + (1i128 << (K - 1));
+        row < 1i128 << 63
+    })
+}
+
+/// The vertex rule on one point in `i128`: ⌊(S + 2^(k−1)) / 2^k⌋ with S =
+/// (A_i0·q_x + A_i1·q_y) + C_i, for both rows. Equal to
+/// [`transform_point`] wherever that is exact, and defined for any
+/// figures.
+fn vertex_wide(p: &Placed, q: [i32; 2]) -> [i128; 2] {
+    let [qx, qy] = q.map(i128::from);
+    let row = |a0: i64, a1: i64, c: i64| {
+        let s = (i128::from(a0) * qx + i128::from(a1) * qy) + i128::from(c);
+        // An arithmetic shift right is floor division by 2^k.
+        (s + (1i128 << (K - 1))) >> K
+    };
+    [row(p.a[0], p.a[1], p.c[0]), row(p.a[2], p.a[3], p.c[1])]
+}
+
+/// design/017 "The per-frame work", item 1: for n = 0, nothing to check
+/// and every field 0. Otherwise G6's row check exactly in `i128` (as
+/// [`place`]), and the corner box's four vertices (the corners of the
+/// stored points' box under the vertex rule), each |X|, |Y| at most 2^20;
+/// a failure is [`Error::PlacedOutOfRange`]. Then the corner box in
+/// pixels by `div_euclid(32)`, P ([`piece_bound`]) and I ([`item_bound`]).
+pub fn validate_placed(f: &FlatFigures, p: &Placed) -> Result<PlacedBounds, Error> {
+    if f.segments == 0 {
+        return Ok(PlacedBounds::default());
+    }
+    if !rows_fit(f.q_max, &p.a, &p.c) {
+        return Err(Error::PlacedOutOfRange);
+    }
+    let [x_min, x_max, y_min, y_max] = f.stored_box;
+    let limit = i128::from(MAX_PREPARED_COORDINATE);
+    // X min, X max, Y min, Y max over the four vertices.
+    let mut corner = [i128::MAX, i128::MIN, i128::MAX, i128::MIN];
+    for q in [
+        [x_min, y_min],
+        [x_max, y_min],
+        [x_min, y_max],
+        [x_max, y_max],
+    ] {
+        let [x, y] = vertex_wide(p, q);
+        if x.abs() > limit || y.abs() > limit {
+            return Err(Error::PlacedOutOfRange);
+        }
+        corner[0] = corner[0].min(x);
+        corner[1] = corner[1].max(x);
+        corner[2] = corner[2].min(y);
+        corner[3] = corner[3].max(y);
+    }
+    // Every coordinate is within ±2^20, so each fits an i32.
+    let [x0, x1, y0, y1] = corner.map(|v| v as i32);
+    let s = SUBPIXELS_PER_PIXEL;
+    let (row0, column0) = (y0.div_euclid(s), x0.div_euclid(s));
+    Ok(PlacedBounds {
+        row0,
+        column0,
+        rows: (y1.div_euclid(s) - row0 + 1) as u32,
+        columns: (x1.div_euclid(s) - column0 + 1) as u32,
+        pieces: piece_bound(f, p.a),
+        items: item_bound(f, p.a),
+    })
+}
+
+/// design/017 "Sizes without a readback": the numerator
+/// (|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y in `u128`, and n. Under G6
+/// on figures from [`validate_flat`] it is below 2^86; past that it
+/// saturates.
+fn bound_terms(f: &FlatFigures, a: [i64; 4]) -> (u128, u128) {
+    let [a00, a01, a10, a11] = a.map(|v| u128::from(v.unsigned_abs()));
+    let x = (a00 + a10).saturating_mul(u128::from(f.lx));
+    let y = (a01 + a11).saturating_mul(u128::from(f.ly));
+    (x.saturating_add(y), u128::from(f.segments))
+}
+
+/// A bound computed in `u128` as a `u64`. Under G6 every bound fits (P <
+/// 2^42); a value past `u64::MAX`, from a placement past G6, saturates.
+fn to_u64(v: u128) -> u64 {
+    u64::try_from(v).unwrap_or(u64::MAX)
+}
+
+/// design/017 "Sizes without a readback": the piece bound P =
+/// ⌈((|A00| + |A10|)·L_x + (|A01| + |A11|)·L_y) / 2^44⌉ + ⌈n/16⌉ + 3n,
+/// in `u128`; 0 if n = 0.
+pub fn piece_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
+    if f.segments == 0 {
+        return 0;
+    }
+    let (num, n) = bound_terms(f, a);
+    to_u64(num.div_ceil(1 << 44) + n.div_ceil(16) + 3 * n)
+}
+
+/// design/017 "Sizes without a readback": the item bound I = ⌈(the
+/// numerator of P) / 2^47⌉ + ⌈n/128⌉ + ⌈9n/8⌉, in `u128`; 0 if n = 0.
+pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
+    if f.segments == 0 {
+        return 0;
+    }
+    let (num, n) = bound_terms(f, a);
+    to_u64(num.div_ceil(1 << 47) + n.div_ceil(128) + (9 * n).div_ceil(8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,6 +1056,55 @@ mod tests {
                 Segment::new(0, 3, 0, 0),
             ]
         );
+    }
+
+    /// `vertex_wide` is the vertex rule: equal to `transform_point` on
+    /// points and placements where that is exact, the floor and the tie
+    /// included; and a bound past `u64::MAX` saturates.
+    ///
+    /// Mutation checked: `vertex_wide` without the tie term 2^(k−1)
+    /// fails here.
+    #[test]
+    fn vertex_wide_is_the_vertex_rule() {
+        let t = 1i64 << 38;
+        let placements = [
+            Placed {
+                a: [1, 0, 0, 1],
+                c: [t, -t],
+            },
+            Placed {
+                a: [3 << 37, -(5 << 36), 7 << 35, 1 << 39],
+                c: [-(9 << 40), 11 << 38],
+            },
+        ];
+        for p in &placements {
+            for q in [[0, 0], [-1, 0], [0, -1], [1000, -999], [-4097, 65_537]] {
+                let v = transform_point(p, q);
+                assert_eq!(vertex_wide(p, q), v.map(i128::from), "{p:?} {q:?}");
+            }
+        }
+        let f = validate_flat(&FlatPath {
+            rule: FillRule::NonZero,
+            level: 1.0,
+            bbox: [0.0; 4],
+            origin: [0.0; 2],
+            half_extent: 1.0,
+            exp: 0,
+            q_max: [1 << 29, 1 << 29],
+            points: alloc::vec![[1 << 29, 0], [0, 1 << 29], [-(1 << 29), 0]],
+            subpath_ends: alloc::vec![3],
+        })
+        .expect("valid");
+        // L_x = 2^31, L_y = 2^30: ⌈3·2^69 / 2^44⌉ + ⌈3/16⌉ + 3·3.
+        assert_eq!(piece_bound(&f, [1 << 39, 0, 0, 1 << 39]), (3 << 25) + 1 + 9);
+        // Figures not from `validate_flat`, past any G6.
+        let f = FlatFigures {
+            lx: u64::MAX,
+            ly: u64::MAX,
+            ..f
+        };
+        assert_eq!(piece_bound(&f, [i64::MIN; 4]), u64::MAX);
+        assert_eq!(item_bound(&f, [i64::MIN; 4]), u64::MAX);
     }
 
     /// G1 alone for the empty path; G2 before G3; G3 with t.

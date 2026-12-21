@@ -278,6 +278,61 @@ pub fn runs_sweep(points: &[[i32; 2]], ends: &[u32]) -> u64 {
     best
 }
 
+/// design/017 ("Tiger and Paris"): a bench unit's distinct whole fills,
+/// flattened at its level, and their placements at its zoom views A and
+/// B, as the second preparation places them. macOS only, as the scenes'
+/// loader is.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug)]
+pub struct BenchFlatFills {
+    /// The flattened paths.
+    pub paths: Vec<spinext_core::FlatPath>,
+    /// Per view: (path index, placement).
+    pub views: [Vec<(usize, spinext_core::Placed)>; 2],
+}
+
+/// design/017: `unit`'s [`BenchFlatFills`], from the scenes' loader
+/// (`flat_bench::load`): the distinct anchored paths of the fills its zoom
+/// views A and B do not clip, flattened at the unit's level, and per view
+/// each such fill placed as the second preparation places it (`place`
+/// with the view's L and the fill's phase), in the builder's order. A
+/// fill the second preparation leaves to the first is left out: a path
+/// whose flattening fails (and with it the path), a placement `place`
+/// refuses or rejects, or one `validate_placed` refuses.
+///
+/// # Errors
+///
+/// As the loader's: the unit is not a bench unit, or its scene cannot be
+/// read or built.
+#[cfg(target_os = "macos")]
+pub fn bench_flat_fills(unit: &str) -> Result<BenchFlatFills, String> {
+    use super::flat_bench::{flatten_paths, load, whole_fills};
+    use spinext_core::flat::{validate_flat, validate_placed};
+    let b = load(unit)?;
+    let mut index = Vec::with_capacity(b.paths.len());
+    let mut paths = Vec::new();
+    for flat in flatten_paths(&b.paths, b.level) {
+        let kept = flat
+            .ok()
+            .and_then(|f| validate_flat(&f).ok().map(|fig| (f, fig)));
+        index.push(kept.map(|(f, fig)| {
+            paths.push(f);
+            (paths.len() - 1, fig)
+        }));
+    }
+    let views = b.per_view.each_ref().map(|vf| {
+        whole_fills(vf)
+            .filter_map(|(flat, m, t)| {
+                let (i, fig) = index[flat]?;
+                let placed = spinext_core::place(&paths[i], m, t).ok()?;
+                validate_placed(&fig, &placed).ok()?;
+                Some((i, placed))
+            })
+            .collect()
+    });
+    Ok(BenchFlatFills { paths, views })
+}
+
 #[cfg(test)]
 mod tests {
     //! Mutations, run and restored (D-19): listed on each test.

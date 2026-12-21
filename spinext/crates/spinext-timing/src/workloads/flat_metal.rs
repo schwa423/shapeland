@@ -12,7 +12,8 @@
 //! fill of the scene at scale 1.0 or 1.1, alternating, by `place` and
 //! `transform_flat` from paths flattened at setup at each fill's level
 //! ([`place_all`]) or by `spinext_core::prepare` ([`prepare_all`]). For
-//! Tiger and Paris-30k at 1280 × 800, those of the `place:` and
+//! Tiger and Paris-30k at 1280 × 800 (and at 2048 × 2048 in the group
+//! `flat-frame-gpu`, [`super::FLAT_FRAME_GPU_UNITS`]), those of the `place:` and
 //! `prepare-alt:` bench units ([`super::flat_bench`]): the fills the
 //! demo's guarded builder prepares for zoom views A and B, alternating,
 //! by [`place_view`] or [`prepare_view`] (the builder's batch checked at
@@ -63,9 +64,13 @@ use super::flat_bench::{
 };
 use super::host::{FrameOut, Frames, Host, Pace};
 use super::stages::{multiapp, plain_measures, with_damage};
-use super::{FLAT_FRAMES, FRAME_METAL_PARIS_FRAMES, frame_metal_block, is_flat_bench};
+use super::{
+    FLAT_FRAMES, FRAME_METAL_PARIS_2048_FRAMES, FRAME_METAL_PARIS_FRAMES, frame_metal_block,
+    is_flat_bench,
+};
 
 pub(super) mod chains;
+pub(super) mod gpuflat;
 
 /// The tile size of every block.
 const TILE: TileSize = TileSize::T16;
@@ -267,7 +272,9 @@ fn labels(scene: &str) -> [&'static str; 2] {
 
 /// Timed frames of `scene`'s blocks.
 fn frames_of(scene: &str) -> usize {
-    if scene.starts_with("paris") {
+    if scene == "paris-2048x2048" {
+        FRAME_METAL_PARIS_2048_FRAMES
+    } else if scene.starts_with("paris") {
         FRAME_METAL_PARIS_FRAMES
     } else {
         FLAT_FRAMES

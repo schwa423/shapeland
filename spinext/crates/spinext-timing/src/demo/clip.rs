@@ -136,7 +136,7 @@ pub fn transformed_box(path: &Path, l: [[f64; 2]; 2]) -> Option<[f64; 4]> {
 }
 
 /// R18: x' = (m00·x) + (m01·y), y' = (m10·x) + (m11·y).
-fn transform(l: [[f64; 2]; 2], x: f64, y: f64) -> (f64, f64) {
+pub(super) fn transform(l: [[f64; 2]; 2], x: f64, y: f64) -> (f64, f64) {
     ((l[0][0] * x) + (l[0][1] * y), (l[1][0] * x) + (l[1][1] * y))
 }
 

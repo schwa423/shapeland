@@ -38,13 +38,16 @@ use scenes::KeyedScene;
 /// `demo --help`'s text.
 pub const HELP: &str = "\
 usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris] [--size WxH]
+                          [--preparation first|second]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
 pixels (default 1280x800; each side 256 to 2048; not resizable) drawn by
-metal, T16. Tiger's and Paris's files are not in git; each is checked by
-SHA-256 first, and when it is missing or different the demo says so and
-starts on glyph. The bundle spinext/scripts/make-app.sh makes starts it as
-a foreground app:
+metal, T16. --preparation picks how fills not clipped are prepared: first
+(R19, every fill from its path) or second (R19b, flattened paths kept per
+level and placed; design/017); default second. Tiger's and Paris's files
+are not in git; each is checked by SHA-256 first, and when it is missing or
+different the demo says so and starts on glyph. The bundle
+spinext/scripts/make-app.sh makes starts it as a foreground app:
 
   open -n target/timing-app/SpinextTiming.app --args demo --scene tiger
 
@@ -80,6 +83,19 @@ pub const MIN_SIDE: u32 = 256;
 /// covers every scene up to 2048 × 2048; above that is not checked.
 pub const MAX_SIDE: u32 = 2048;
 
+/// How the demo's frames prepare a fill not clipped (design/017, "The
+/// demo under the second preparation"): `First` by R19 from the path,
+/// `Second` from a flattened path kept by the retention layer and placed
+/// (R19b).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Preparation {
+    /// R19: every fill prepared from its path.
+    #[default]
+    First,
+    /// R19b: flattened paths kept per level and placed.
+    Second,
+}
+
 /// The `demo` subcommand's arguments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DemoArgs {
@@ -87,6 +103,8 @@ pub struct DemoArgs {
     pub scene: &'static KeyedScene,
     /// The window's surface, physical pixels, fixed when it opens.
     pub size: (u32, u32),
+    /// The preparation the window's stage draws with (`--preparation`).
+    pub preparation: Preparation,
 }
 
 /// Parses `--size`'s value `WxH`: two decimal integers joined by `x`,
@@ -109,11 +127,13 @@ pub fn parse_size(value: &str) -> Result<(u32, u32), String> {
 }
 
 /// Parses `demo`'s arguments (after `demo`): `--scene NAME` (default
-/// `tiger`) and `--size WxH` ([`parse_size`], default [`DEFAULT_SIZE`]),
-/// each at most once. `--help` is the caller's.
+/// `tiger`), `--size WxH` ([`parse_size`], default [`DEFAULT_SIZE`]) and
+/// `--preparation first|second` (default [`Preparation::Second`]), each at
+/// most once. `--help` is the caller's.
 pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
     let mut scene = None;
     let mut size = None;
+    let mut preparation = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -134,12 +154,24 @@ pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
                     format!("no scene {name:?} (scenes: {})", names.join(", "))
                 })?);
             }
+            "--preparation" => {
+                if preparation.is_some() {
+                    return Err("--preparation given twice".into());
+                }
+                let v = it.next().ok_or("--preparation needs a value")?;
+                preparation = Some(match v.as_str() {
+                    "first" => Preparation::First,
+                    "second" => Preparation::Second,
+                    _ => return Err(format!("--preparation {v:?}: want first or second")),
+                });
+            }
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
     Ok(DemoArgs {
         scene: scene.unwrap_or(scenes::by_key(4).expect("Tiger's key")),
         size: size.unwrap_or(DEFAULT_SIZE),
+        preparation: preparation.unwrap_or(Preparation::Second),
     })
 }
 
@@ -169,7 +201,7 @@ pub fn run(args: &DemoArgs) -> Result<(), String> {
         }
         scenes::Source::MultiApp(_) => (args.scene, None, None),
     };
-    window::run(scene, bytes, error, args.size)
+    window::run(scene, bytes, error, args.size, args.preparation)
 }
 
 #[cfg(test)]

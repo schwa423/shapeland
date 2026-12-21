@@ -254,29 +254,74 @@ pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value:
 ///
 /// If the buffer is too short.
 pub(crate) fn read_one<T: Plain>(buffer: &Buffer, offset: usize) -> T {
-    let end = offset
-        .checked_add(size_of::<T>())
-        .expect("a range within usize");
-    assert!(
-        end <= buffer.length(),
-        "bytes {offset}..{end} of a buffer of {}",
-        buffer.length()
-    );
-    count_read(size_of::<T>());
-    // SAFETY: shared storage, and every command buffer that wrote it has
-    // completed (the callers wait first); `offset..end` lies within the
-    // buffer (checked above); the load is unaligned, so any offset will
-    // do, and every bit pattern is a `T` (`Plain`).
-    unsafe {
-        core::ptr::read_unaligned(
-            buffer
-                .contents()
-                .as_ptr()
-                .cast::<u8>()
-                .cast_const()
-                .add(offset)
-                .cast::<T>(),
-        )
+    Mapped::of(buffer).read(offset)
+}
+
+/// A buffer's mapped storage, whose writers have completed, with its
+/// length and base address taken once: values read from it as
+/// [`read_one`] reads them, their bytes counted in the thread's
+/// [`crate::metal::Tally`] once, when it is dropped.
+pub(crate) struct Mapped<'a> {
+    at: *const u8,
+    len: usize,
+    /// Bytes read so far, not yet counted.
+    read: usize,
+    storage: core::marker::PhantomData<&'a [u8]>,
+}
+
+impl<'a> Mapped<'a> {
+    /// The storage of `buffer`: shared, every command buffer that wrote
+    /// it complete before any read (the callers wait first).
+    pub(crate) fn of(buffer: &'a Buffer) -> Self {
+        Self {
+            at: buffer.contents().as_ptr().cast::<u8>().cast_const(),
+            len: buffer.length(),
+            read: 0,
+            storage: core::marker::PhantomData,
+        }
+    }
+
+    /// The bytes of `bytes` as storage, for the tests.
+    #[cfg(test)]
+    fn of_bytes(bytes: &'a [u8]) -> Self {
+        Self {
+            at: bytes.as_ptr(),
+            len: bytes.len(),
+            read: 0,
+            storage: core::marker::PhantomData,
+        }
+    }
+
+    /// The value of `T` at byte `offset`.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is too short.
+    pub(crate) fn read<T: Plain>(&mut self, offset: usize) -> T {
+        let end = offset
+            .checked_add(size_of::<T>())
+            .expect("a range within usize");
+        assert!(
+            end <= self.len,
+            "bytes {offset}..{end} of a buffer of {}",
+            self.len
+        );
+        self.read += size_of::<T>();
+        // SAFETY: `at` is the base of `len` bytes of storage that lives
+        // for `'a` and that nothing writes meanwhile (shared, and every
+        // command buffer that wrote it has completed: the callers wait
+        // first; or a borrowed slice); `offset..end` lies within it
+        // (checked above); the load is unaligned, so any offset will do,
+        // and every bit pattern is a `T` (`Plain`).
+        unsafe { core::ptr::read_unaligned(self.at.add(offset).cast::<T>()) }
+    }
+}
+
+impl Drop for Mapped<'_> {
+    fn drop(&mut self) {
+        if self.read > 0 {
+            count_read(self.read);
+        }
     }
 }
 
@@ -318,35 +363,62 @@ impl ChainScratch {
     }
 }
 
-/// The scratch buffers of one chain, at its sizes.
-struct Scratch {
-    counts: Retained<Buffer>,
-    positions: Retained<Buffer>,
-    sums: Retained<Buffer>,
-    flags: Retained<Buffer>,
-    run_start: Retained<Buffer>,
-    run_sums: Retained<Buffer>,
-    entry_fill: Retained<Buffer>,
-    entry_row: Retained<Buffer>,
-    fills: Retained<Buffer>,
+/// The scratch buffers of one chain, at its sizes ([`scratch_bytes`]).
+pub(crate) struct Scratch {
+    pub(crate) counts: Retained<Buffer>,
+    pub(crate) positions: Retained<Buffer>,
+    pub(crate) sums: Retained<Buffer>,
+    pub(crate) flags: Retained<Buffer>,
+    pub(crate) run_start: Retained<Buffer>,
+    pub(crate) run_sums: Retained<Buffer>,
+    pub(crate) entry_fill: Retained<Buffer>,
+    pub(crate) entry_row: Retained<Buffer>,
+    pub(crate) fills: Retained<Buffer>,
+}
+
+/// The bytes each of a chain's scratch buffers needs for `input`, in
+/// [`Scratch`]'s field order.
+pub(crate) fn scratch_bytes(input: &ChainInput<'_>) -> [usize; 9] {
+    let pieces = input.pieces_bound;
+    let longest = pieces.max(input.cell_run_count);
+    let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
+    [
+        4 * input.cell_run_count,
+        4 * longest,
+        4 * blocks,
+        4 * pieces,
+        4 * pieces,
+        8 * pieces,
+        4 * pieces,
+        4 * pieces,
+        4 * FILL_WORDS * input.fill_count as usize,
+    ]
 }
 
 impl ChainScratch {
     fn reserve(&mut self, device: &Device, input: &ChainInput<'_>, created: &mut u32) -> Scratch {
-        let pieces = input.pieces_bound;
-        let longest = pieces.max(input.cell_run_count);
-        let blocks = longest.div_ceil(RASTER_SCAN_BLOCK).max(1);
+        let [
+            counts,
+            positions,
+            sums,
+            flags,
+            run_start,
+            run_sums,
+            entry_fill,
+            entry_row,
+            fills,
+        ] = scratch_bytes(input);
         let mut r = |g: &mut Grown, bytes: usize| g.reserve(device, bytes, created);
         Scratch {
-            counts: r(&mut self.counts, 4 * input.cell_run_count),
-            positions: r(&mut self.positions, 4 * longest),
-            sums: r(&mut self.sums, 4 * blocks),
-            flags: r(&mut self.flags, 4 * pieces),
-            run_start: r(&mut self.run_start, 4 * pieces),
-            run_sums: r(&mut self.run_sums, 8 * pieces),
-            entry_fill: r(&mut self.entry_fill, 4 * pieces),
-            entry_row: r(&mut self.entry_row, 4 * pieces),
-            fills: r(&mut self.fills, 4 * FILL_WORDS * input.fill_count as usize),
+            counts: r(&mut self.counts, counts),
+            positions: r(&mut self.positions, positions),
+            sums: r(&mut self.sums, sums),
+            flags: r(&mut self.flags, flags),
+            run_start: r(&mut self.run_start, run_start),
+            run_sums: r(&mut self.run_sums, run_sums),
+            entry_fill: r(&mut self.entry_fill, entry_fill),
+            entry_row: r(&mut self.entry_row, entry_row),
+            fills: r(&mut self.fills, fills),
         }
     }
 }
@@ -435,30 +507,61 @@ fn scan(
     words: ScanParams,
     bound: usize,
 ) {
+    scan_into(
+        k,
+        encoder,
+        Arg::Buf(values),
+        rc,
+        words,
+        bound,
+        &s.sums,
+        &s.positions,
+    );
+}
+
+/// [`scan`]'s three dispatches with `values` given as an argument, bound
+/// at an offset or from its start (design/017's variant binds a flat
+/// chain's item counts at the chain's offset), the block sums in `sums`
+/// (at least ⌈`bound` / `RASTER_SCAN_BLOCK`⌉ words) and the positions in
+/// `positions` (at least `bound` words).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scan's three bindings and its words"
+)]
+pub(crate) fn scan_into(
+    k: &Kernels,
+    encoder: &ComputeEncoder,
+    values: Arg<'_>,
+    rc: Arg<'_>,
+    words: ScanParams,
+    bound: usize,
+    sums: &Buffer,
+    positions: &Buffer,
+) {
     let p = &k.raster;
     let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
     let sp = bytes_of(core::slice::from_ref(&words));
     run(
         encoder,
         &p.scan_reduce,
-        &[Arg::Buf(values), Arg::Bytes(sp), rc, Arg::Buf(&s.sums)],
+        &[values, Arg::Bytes(sp), rc, Arg::Buf(sums)],
         blocks * RASTER_THREADS,
     );
     run(
         encoder,
         &p.scan_sums,
-        &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc],
+        &[Arg::Buf(sums), Arg::Bytes(sp), rc],
         RASTER_THREADS,
     );
     run(
         encoder,
         &p.scan_blocks,
         &[
-            Arg::Buf(values),
+            values,
             Arg::Bytes(sp),
             rc,
-            Arg::Buf(&s.sums),
-            Arg::Buf(&s.positions),
+            Arg::Buf(sums),
+            Arg::Buf(positions),
         ],
         blocks * RASTER_THREADS,
     );
@@ -477,21 +580,53 @@ pub(crate) fn encode_emit(
     input: &ChainInput<'_>,
     created: &mut u32,
 ) -> u32 {
+    encode_emit_after(k, command_buffer, scratch, keys, input, created, |_| {})
+}
+
+/// [`encode_emit`] with `before` encoded into the same compute pass ahead
+/// of `batch_init`: design/017's flat transform and a flat chain's scan
+/// and `flat_expand`, which make the item table the chain reads. Returns
+/// the chain's dispatches, `before`'s excluded.
+pub(crate) fn encode_emit_after(
+    k: &Kernels,
+    command_buffer: &CommandBuffer,
+    scratch: &mut ChainScratch,
+    keys: &mut PieceKeys,
+    input: &ChainInput<'_>,
+    created: &mut u32,
+    before: impl FnOnce(&ComputeEncoder),
+) -> u32 {
     let device = &*k.device;
     *created += keys.reserve(device, input.pieces_bound);
     let s = scratch.reserve(device, input, created);
+    let encoder = compute_encoder(command_buffer);
+    before(&encoder);
+    encode_emit_into(k, &encoder, &s, &keys.a, input);
+    encoder.endEncoding();
+    EMIT_DISPATCHES
+}
+
+/// [`encode_emit`]'s six dispatches into `encoder`, on the scratch `s` and
+/// the key buffer `keys_a`, both at least the sizes `input` needs
+/// ([`scratch_bytes`], 8 bytes a key of the piece bound).
+pub(crate) fn encode_emit_into(
+    k: &Kernels,
+    encoder: &ComputeEncoder,
+    s: &Scratch,
+    keys_a: &Buffer,
+    input: &ChainInput<'_>,
+) {
     let p = &k.raster;
     let params = [input.params()];
     let params = bytes_of(&params);
-    let encoder = compute_encoder(command_buffer);
     run(
-        &encoder,
+        encoder,
         &p.batch_init,
         &[Arg::Bytes(params), Arg::Buf(&s.fills)],
         input.fill_count as usize,
     );
     run(
-        &encoder,
+        encoder,
         &p.count,
         &[
             at(input.segments),
@@ -503,8 +638,8 @@ pub(crate) fn encode_emit(
     );
     scan(
         k,
-        &encoder,
-        &s,
+        encoder,
+        s,
         &s.counts,
         at(input.rc),
         ScanParams {
@@ -515,7 +650,7 @@ pub(crate) fn encode_emit(
         input.cell_run_count,
     );
     run(
-        &encoder,
+        encoder,
         &p.batch_emit,
         &[
             at(input.segments),
@@ -525,12 +660,10 @@ pub(crate) fn encode_emit(
             at(input.fill_of),
             at(input.fills),
             Arg::Bytes(params),
-            Arg::Buf(&keys.a),
+            Arg::Buf(keys_a),
         ],
         input.cell_run_count,
     );
-    encoder.endEncoding();
-    EMIT_DISPATCHES
 }
 
 /// What [`encode_sort_reduce`] encoded.
@@ -565,6 +698,32 @@ pub(crate) fn encode_sort_reduce(
     let mut created = 0;
     let s = scratch.reserve(&k.device, input, &mut created);
     debug_assert_eq!(created, 0, "encode_emit reserved the scratch");
+    encode_sort_reduce_into(
+        k,
+        sorter,
+        command_buffer,
+        &s,
+        (&keys.a, &keys.b),
+        input,
+        pool,
+    )
+}
+
+/// [`encode_sort_reduce`] on the scratch `s` and the key buffers `keys`
+/// (`A`, `B`), as [`encode_emit_into`] left them.
+///
+/// # Panics
+///
+/// If the sorter refuses its arguments.
+pub(crate) fn encode_sort_reduce_into(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    command_buffer: &CommandBuffer,
+    s: &Scratch,
+    keys: (&Buffer, &Buffer),
+    input: &ChainInput<'_>,
+    pool: &PoolTarget<'_>,
+) -> Reduced {
     let p = &k.raster;
     let bound = input.pieces_bound;
     let lo = input.key.lo();
@@ -574,15 +733,15 @@ pub(crate) fn encode_sort_reduce(
             offset: input.rc.1 + 4 * RC_KEYS as usize,
             max_count: bound,
         };
-        let result = sort_indirect(sorter, command_buffer, &keys.a, &keys.b, count, lo)
+        let result = sort_indirect(sorter, command_buffer, keys.0, keys.1, count, lo)
             .unwrap_or_else(|e| panic!("internal error: the batch's piece sort was refused: {e}"));
         (result, Some((64 - lo).div_ceil(8)))
     } else {
         (ResultBuffer::A, None)
     };
     let sorted_keys = match sorted {
-        ResultBuffer::A => &keys.a,
-        ResultBuffer::B => &keys.b,
+        ResultBuffer::A => keys.0,
+        ResultBuffer::B => keys.1,
     };
     let params = [input.params()];
     let params = bytes_of(&params);
@@ -611,7 +770,7 @@ pub(crate) fn encode_sort_reduce(
     scan(
         k,
         &encoder,
-        &s,
+        s,
         &s.flags,
         rc(),
         ScanParams {
@@ -651,7 +810,7 @@ pub(crate) fn encode_sort_reduce(
     scan(
         k,
         &encoder,
-        &s,
+        s,
         &s.flags,
         rc(),
         ScanParams {
@@ -1185,15 +1344,15 @@ impl GpuPool {
         );
         let mut learned = Vec::new();
         let mut kept = Vec::new();
+        let (mut headers, mut rows) = (Mapped::of(&self.headers), Mapped::of(&self.rows));
         for slot in core::mem::take(&mut self.unlearned) {
             if self.info[slot as usize].ready_at.max(self.layout_at) > completed {
                 kept.push(slot);
                 continue;
             }
             self.debug_check_read("a header", self.info[slot as usize].ready_at, completed);
-            let h: RasterHeader =
-                read_one(&self.headers, slot as usize * size_of::<RasterHeader>());
-            let n: u32 = read_one(&self.rows, 4 * (h.row_base + h.rows) as usize);
+            let h: RasterHeader = headers.read(slot as usize * size_of::<RasterHeader>());
+            let n: u32 = rows.read(4 * (h.row_base + h.rows) as usize);
             self.mirror[slot as usize] = h;
             let info = &mut self.info[slot as usize];
             info.entries = n;
@@ -1203,6 +1362,7 @@ impl GpuPool {
             }
             learned.push(slot);
         }
+        drop((headers, rows));
         self.unlearned = kept;
         if !self.exact && self.last_writer <= completed {
             self.debug_check_read("the pool's state", self.last_writer, completed);
@@ -1571,5 +1731,86 @@ mod tests {
         assert!(release_learns(true, Held, None));
         assert!(release_learns(true, Queued, Some(8)));
         assert!(release_learns(true, Held, Some(8)));
+    }
+
+    /// The storage `learn` reads: seeded bytes, a word at an odd offset
+    /// so the reads are unaligned.
+    fn seeded_bytes(n: usize) -> Vec<u8> {
+        let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+        (0..n)
+            .map(|_| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng as u8
+            })
+            .collect()
+    }
+
+    /// `Mapped` reads the values `read_one` reads (each `T` copied from
+    /// its bytes, at any offset) and, once dropped, has counted in the
+    /// tally the bytes of every read and nothing else, as one `read_one`
+    /// a value counts: a learn of headers and row counts as `learn`
+    /// makes them, on a seeded storage.
+    ///
+    /// Mutations caught: the offset ignored (`self.at` read for every
+    /// value); `read` not added to (0 counted); `+=` of 4 rather than
+    /// `size_of::<T>()` (32 counted per header as 4); the count made at
+    /// every read and again at the drop (twice the bytes).
+    #[test]
+    fn mapped_reads_and_counts_as_read_one() {
+        let bytes = seeded_bytes(4099);
+        let header = size_of::<RasterHeader>();
+        let mut rng = 0x2545_f491_4f6c_dd1d_u64;
+        let mut want_headers = Vec::new();
+        let mut want_rows = Vec::new();
+        let mut expected = 0u64;
+        let start = crate::metal::tally();
+        let (mut headers, mut rows) = (Mapped::of_bytes(&bytes), Mapped::of_bytes(&bytes[1..]));
+        let (mut got_headers, mut got_rows) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let h_at = rng as usize % (bytes.len() - header + 1);
+            let r_at = (rng >> 32) as usize % (bytes.len() - 1 - 4 + 1);
+            want_headers.push(values_of::<RasterHeader>(&bytes[h_at..h_at + header])[0]);
+            want_rows.push(u32::from_ne_bytes(
+                bytes[1 + r_at..1 + r_at + 4]
+                    .try_into()
+                    .expect("four bytes"),
+            ));
+            got_headers.push(headers.read::<RasterHeader>(h_at));
+            got_rows.push(rows.read::<u32>(r_at));
+            expected += (header + 4) as u64;
+        }
+        drop((headers, rows));
+        assert_eq!(got_headers, want_headers, "the headers read");
+        assert_eq!(got_rows, want_rows, "the row counts read");
+        assert_eq!(
+            crate::metal::tally().since(start).bytes_read,
+            expected,
+            "the bytes counted"
+        );
+        let nothing = crate::metal::tally();
+        drop(Mapped::of_bytes(&bytes));
+        assert_eq!(crate::metal::tally().since(nothing).bytes_read, 0);
+    }
+
+    /// A read past the storage panics as `read_one`'s does, at the last
+    /// value that fits plus one byte.
+    ///
+    /// Mutation caught: the bound `end <= len` as `end < len` (the last
+    /// value that fits refused).
+    #[test]
+    #[should_panic(expected = "bytes 13..17 of a buffer of 16")]
+    fn mapped_refuses_a_read_past_the_storage() {
+        let bytes = seeded_bytes(16);
+        let mut m = Mapped::of_bytes(&bytes);
+        assert_eq!(
+            m.read::<u32>(12),
+            u32::from_ne_bytes(bytes[12..].try_into().expect("four bytes"))
+        );
+        let _: u32 = m.read(13);
     }
 }

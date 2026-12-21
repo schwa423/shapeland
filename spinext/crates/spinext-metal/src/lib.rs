@@ -80,6 +80,8 @@ pub mod xform_hooks;
 #[cfg(target_os = "macos")]
 mod batch;
 #[cfg(target_os = "macos")]
+mod flat;
+#[cfg(target_os = "macos")]
 mod kernels;
 #[cfg(target_os = "macos")]
 pub mod metal;

@@ -86,6 +86,8 @@ use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
+use spinext_core::flat::{PlacedBounds, validate_flat, validate_placed};
+use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
     COUNT_TOTAL, FrameKey, ITEM_CELLS, MAX_KEY_CAPACITY, PlaceItem, Segment, TILE_TX, TILE_TY,
@@ -93,13 +95,18 @@ use spinext_core::layout::{
 };
 use spinext_core::limits::MAX_DAMAGE_RECTS;
 use spinext_core::{
-    Error, Frame, Intermediates, PreparedFill, RasterBytes, RasterId, RasterValue, Rect, Renderer,
-    SurfaceSize, Target, TileSize, validate_frame, validate_prepared_fill, validate_render,
+    Error, FlatPath, Frame, Intermediates, Placed, PreparedFill, RasterBytes, RasterId,
+    RasterValue, Rect, Renderer, SurfaceSize, Target, TileSize, transform_flat, validate_frame,
+    validate_prepared_fill, validate_render,
 };
 
 use crate::batch::{
-    ChainInput, ChainScratch, GpuPool, Grown, POOL_START, TABLE_ALIGN, encode_emit,
-    encode_sort_reduce, fill_at, write_at, write_each,
+    Arg, ChainInput, ChainScratch, GpuPool, Grown, POOL_START, TABLE_ALIGN, encode_emit,
+    encode_emit_after, encode_sort_reduce, fill_at, read_one, write_at, write_each,
+};
+use crate::flat::{
+    FlatChainPlan, FlatFill, FlatLayout, ItemBuffers, QueuedFlat, UnreadWords, cut_flat_chains,
+    encode_flat_items, encode_flat_transform, flat_rows,
 };
 use crate::kernels::{
     CompositeBindings, Given, Kernels, KeyShifts, PlaceBindings, Plain, Skip, bytes_of,
@@ -110,6 +117,7 @@ use crate::metal::{
     Buffer, CommandBuffer, Device, MTLCreateSystemDefaultDevice, Statuses, read_shared_range,
 };
 use crate::model::band::Band;
+use crate::model::flat::FlatRow;
 use crate::model::packed::{self, RasterBound};
 use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
@@ -703,6 +711,11 @@ struct FlushPlan {
     chunked: Vec<(usize, u64)>,
     /// Where the staging tables end: the bytes each buffer must hold.
     ends: Tables<usize>,
+    /// design/017's flat chains (Q7 (a)), cut from the flat queue apart
+    /// from the prepared fills ([`plan_flat`]), each with its tables' byte
+    /// offsets in the staging buffers: its `BatchFill`s in `fills`, its
+    /// counts row in `rc`.
+    flat: Vec<(FlatChainPlan, Tables<usize>)>,
 }
 
 /// Cuts `queue`, in order, into chains of at most `capacity` pieces'
@@ -716,6 +729,7 @@ fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
         chains: Vec::new(),
         chunked: Vec::new(),
         ends: Tables::default(),
+        flat: Vec::new(),
     };
     let close = |plan: &mut FlushPlan, mut chain: ChainLayout| {
         chain.at = plan.ends;
@@ -740,6 +754,24 @@ fn plan_flush(queue: &[QueuedFill], capacity: u64, max_bits: u32) -> FlushPlan {
         close(&mut plan, chain);
     }
     plan
+}
+
+/// Cuts the flat queue `fills` into flat chains ([`cut_flat_chains`], the
+/// rule of [`plan_flush`] at `capacity` and `max_bits`) and lays out their
+/// tables after `plan`'s: per chain, its `BatchFill`s and counts row after
+/// the last chain's, each at an offset aligned to [`TABLE_ALIGN`]. The
+/// transform table, the flush's one, is the staging set's flat rows
+/// buffer from offset 0 ([`crate::flat::FlatState::rows`]).
+fn plan_flat(plan: &mut FlushPlan, fills: &[FlatFill], capacity: u64, max_bits: u32) {
+    for chain in cut_flat_chains(fills, capacity, max_bits) {
+        let at = plan.ends;
+        plan.ends = plan.ends.advanced(Tables {
+            fills: size_of::<BatchFill>() * chain.fills.len(),
+            rc: 4 * raster::RC_WORDS,
+            ..Tables::default()
+        });
+        plan.flat.push((chain, at));
+    }
 }
 
 /// A flush's choice of staging set ([`choose_staging_set`]).
@@ -775,6 +807,14 @@ fn error_word(counts: &Buffer) -> u32 {
     // completed.
     values_of(&unsafe { read_shared_range(counts, 4 * COUNT_ERROR as usize, 4) })[0]
 }
+
+/// design/017: the dispatches a flat chain adds before its twenty: the
+/// scan's three over its item counts and `flat_expand`.
+const FLAT_ITEM_DISPATCHES: u32 = 4;
+
+/// design/017 "Reporting": the panic when a read finds a flat chain's
+/// `RC_OVERFLOW` word set.
+const FLAT_OVERFLOW: &str = "internal error: a flat chain exceeded its piece or item bound";
 
 /// The header slot [`MetalRenderer`] records for a released raster's id.
 const RELEASED: u32 = u32::MAX;
@@ -1167,6 +1207,8 @@ pub struct MetalRenderer {
     target: Option<(SurfaceSize, Retained<Buffer>, Writers)>,
     /// What [`testing`] records of each pass; `None` records nothing.
     probe: Option<testing::Probe>,
+    /// design/017's arena, flat ids and forced reserve.
+    pub(crate) flat: crate::flat::FlatState,
 }
 
 impl core::fmt::Debug for MetalRenderer {
@@ -1257,6 +1299,7 @@ impl MetalRenderer {
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
+                flat: crate::flat::FlatState::new(),
             })
         })
     }
@@ -1600,7 +1643,7 @@ impl MetalRenderer {
     /// At a selection without the sort on the GPU with fills queued, or
     /// if an earlier flush did not complete.
     pub(crate) fn flush_queue(&mut self, into: Option<&CommandBuffer>) -> Option<FlushLog> {
-        if self.queue.is_empty() && !self.pool.compact_pending {
+        if self.queue.is_empty() && self.flat.queue.is_empty() && !self.pool.compact_pending {
             return None;
         }
         let call = crate::metal::tally();
@@ -1611,47 +1654,89 @@ impl MetalRenderer {
                 self.frame_log.waits += blocked;
             }
         }
-        let plan = plan_flush(
+        // design/017: the arena is compacted on the CPU before the flush
+        // writes its tables, then each queued flat fill's base is its
+        // path's as moved. Only a compaction moves a path, and only here,
+        // so without one each fill keeps the base `place_flat` read.
+        if self.flat.arena.book.needs_compaction() {
+            self.flat.arena.compact(&self.kernels.device);
+            for (f, q) in self.flat.queue.iter_mut().zip(&self.flat.queued) {
+                f.arena_base = self
+                    .flat
+                    .arena
+                    .book
+                    .record_mut(q.id)
+                    .expect("internal error: a queued flat fill's path is kept")
+                    .base;
+            }
+        }
+        let mut plan = plan_flush(
             &self.queue,
             u64::from(self.piece_capacity),
             self.piece_max_bits,
         );
+        plan_flat(
+            &mut plan,
+            &self.flat.queue,
+            u64::from(self.piece_capacity),
+            self.piece_max_bits,
+        );
+        let chained = !plan.chains.is_empty() || !plan.flat.is_empty();
         // The chains' tables are written below into the set taken here,
         // which no uncompleted command buffer reads. A flush without
         // chains writes nothing: it reserves set 0 (as every flush does,
         // so that the buffers made stay those of one set) and neither
         // waits nor writes, whether or not set 0 is busy.
-        let (set, blocked) = if plan.chains.is_empty() {
-            (0, 0)
-        } else {
+        let (set, blocked) = if chained {
             self.take_staging_set()
+        } else {
+            (0, 0)
         };
         self.flush_set_waits = blocked;
         debug_assert!(
-            plan.chains.is_empty()
-                || self.staging_busy_until[set].is_none_or(|b| b <= self.timeline.completed()),
+            !chained || self.staging_busy_until[set].is_none_or(|b| b <= self.timeline.completed()),
             "internal error: I2: staging set {set} written at completed {:?}, busy until {:?}",
             self.timeline.completed(),
             self.staging_busy_until[set]
         );
         let mut log = FlushLog {
-            fills: self.queue.len() as u32,
+            fills: (self.queue.len() + self.flat.queue.len()) as u32,
+            flat_fills: self.flat.queue.len() as u32,
             ..FlushLog::default()
         };
         let mut created = 0u32;
         let tables = self.staging[set].reserve(&self.kernels.device, &plan.ends, &mut created);
         self.flush_uploaded = self.write_tables(&plan, &tables);
+        let (flat, flat_rows_table, flat_bytes) =
+            self.write_flat_tables(&plan, &tables, set, &mut created);
+        self.flush_uploaded += flat_bytes;
         // The chains are encoded below into the command buffer whose value
         // becomes the set's busy-until (`on_commit`); the chunked fills'
         // command buffers, committed before it, do not read the set.
-        if !plan.chains.is_empty() {
+        if chained {
             self.staging_uncommitted = Some(set);
         }
         let start = crate::metal::tally();
-        self.encode_and_commit(into, &plan, &tables, &mut log, &mut created, compaction_due);
+        self.encode_and_commit(
+            into,
+            &plan,
+            &tables,
+            (&flat, flat_rows_table.as_deref()),
+            &mut log,
+            &mut created,
+            compaction_due,
+        );
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
         self.queue.clear();
+        // The flushed flat fills no longer name their paths.
+        for q in &self.flat.queued {
+            if let Some(r) = self.flat.arena.book.record_mut(q.id) {
+                r.queued -= 1;
+            }
+        }
+        self.flat.queue.clear();
+        self.flat.queued.clear();
         // The queue's lists become the last flush's; the last flush's,
         // emptied, the queue's: no allocation in the steady state.
         core::mem::swap(&mut self.queue_segments, &mut self.last_segments);
@@ -1750,6 +1835,90 @@ impl MetalRenderer {
         uploaded
     }
 
+    /// Writes `plan`'s flat chains' tables into staging set `set`
+    /// (design/017, "CPU-written tables"): the transform table's rows
+    /// ([`flat_rows`], under the forced reserve) into the set's flat rows
+    /// buffer, grown as needed (each new buffer counted in `created`), and
+    /// per flat chain, into the buffers `tables`, its `BatchFill`s (its
+    /// fills' corner boxes and header slots) and its counts row, zero but
+    /// for `RC_FLAT_LEN`, its segments. Records the counts rows as the
+    /// set's unread words. Returns the layout, the rows buffer (none
+    /// without a flat chain) and the bytes written.
+    ///
+    /// # Panics
+    ///
+    /// If a row's path lies past the arena's used words, or the set holds
+    /// committed words no read has seen.
+    fn write_flat_tables(
+        &mut self,
+        plan: &FlushPlan,
+        tables: &Tables<Retained<Buffer>>,
+        set: usize,
+        created: &mut u32,
+    ) -> (FlatLayout, Option<Retained<Buffer>>, u64) {
+        if plan.flat.is_empty() {
+            return (FlatLayout::default(), None, 0);
+        }
+        let arena_words = self.flat.arena.book.log().end;
+        let lens: Vec<usize> = plan.flat.iter().map(|(c, _)| c.fills.len()).collect();
+        let rows = self.flat.queue.iter().filter(|f| f.segments > 0).count();
+        let rows_table = self.flat.rows[set].reserve(
+            &self.kernels.device,
+            size_of::<FlatRow>() * rows.max(1),
+            created,
+        );
+        let layout = flat_rows(&self.flat.queue, &lens, self.flat.reserve, |r, row| {
+            assert!(
+                u64::from(row.ends_base) + u64::from(row.subpaths) <= arena_words
+                    && row.ends_base == row.arena_base + 2 * row.segments,
+                "internal error: a flat row's path past the arena's {arena_words} words"
+            );
+            write_at(&rows_table, size_of::<FlatRow>() * r as usize, &[row]);
+        });
+        let mut bytes = (size_of::<FlatRow>() * layout.rows as usize) as u64;
+        let mut offsets = Vec::with_capacity(plan.flat.len());
+        for ((chain, at), laid) in plan.flat.iter().zip(&layout.chains) {
+            let mut row_base = 0u32;
+            for (local, n) in chain.fills.clone().enumerate() {
+                let b = self.flat.queue[n].bounds;
+                let fill = BatchFill {
+                    row0: b.row0,
+                    column0: b.column0,
+                    rows: b.rows,
+                    columns: b.columns,
+                    row_base,
+                    header: self.flat.queued[n].header,
+                    rule: self.flat.queue[n].rule,
+                    reserved0: 0,
+                };
+                write_at(
+                    &tables.fills,
+                    at.fills + size_of::<BatchFill>() * local,
+                    &[fill],
+                );
+                row_base += b.rows + 1;
+            }
+            debug_assert_eq!(row_base, chain.row_words);
+            let mut rc = [0u32; raster::RC_WORDS];
+            rc[crate::msl::RC_FLAT_LEN as usize] = laid.segments;
+            write_at(&tables.rc, at.rc, &rc);
+            offsets.push(at.rc);
+            bytes += (size_of::<BatchFill>() * chain.fills.len() + 4 * raster::RC_WORDS) as u64;
+        }
+        assert!(
+            self.flat.unread[set]
+                .as_ref()
+                .is_none_or(|u| u.value.is_none()),
+            "internal error: staging set {set}'s flat counts rows rewritten unread"
+        );
+        self.flat.unread[set] = Some(UnreadWords {
+            rc: tables.rc.clone(),
+            offsets,
+            value: None,
+        });
+        (layout, Some(rows_table), bytes)
+    }
+
     /// Encodes `plan`'s work and commits it, in the order
     /// [`Self::flush_queue`] gives: the compaction and growth, the
     /// chunked fills, then the chains from the staging buffers `tables`.
@@ -1758,11 +1927,16 @@ impl MetalRenderer {
     /// when the flush began), its own command buffer is committed with a
     /// value even when the settling cancelled the compaction and nothing
     /// else was encoded (design/014, "A cancelled compaction").
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the flush's plan, tables, flat layout, log and counts"
+    )]
     fn encode_and_commit(
         &mut self,
         into: Option<&CommandBuffer>,
         plan: &FlushPlan,
         tables: &Tables<Retained<Buffer>>,
+        flat: (&FlatLayout, Option<&Buffer>),
         log: &mut FlushLog,
         created: &mut u32,
         compaction_due: bool,
@@ -1782,12 +1956,18 @@ impl MetalRenderer {
                 .encode_compact(&self.kernels, pre, created, completed);
             encoded = true;
         }
-        let row_words: u64 = self.queue.iter().map(|q| u64::from(q.rows) + 1).sum();
+        let row_words: u64 = self
+            .queue
+            .iter()
+            .map(|q| u64::from(q.rows) + 1)
+            .chain(self.flat.queue.iter().map(|f| u64::from(f.bounds.rows) + 1))
+            .sum();
         let entries: u64 = plan
             .chains
             .iter()
             .map(|c| c.pieces)
             .chain(plan.chunked.iter().map(|&(_, bound)| bound))
+            .chain(flat.0.chains.iter().map(|c| c.piece_bound))
             .sum();
         encoded |= self
             .pool
@@ -1839,7 +2019,9 @@ impl MetalRenderer {
         // or into a new command buffer if there are chains.
         let chain_own = match (into, own) {
             (None, Some(own)) => Some(own),
-            (None, None) if !plan.chains.is_empty() => Some(self.kernels.command_buffer()),
+            (None, None) if !plan.chains.is_empty() || !plan.flat.is_empty() => {
+                Some(self.kernels.command_buffer())
+            }
             _ => None,
         };
         let chain_cb: Option<&CommandBuffer> = into.or(chain_own.as_deref());
@@ -1892,14 +2074,237 @@ impl MetalRenderer {
             .sum();
         let chain_pieces: u64 = plan.chains.iter().map(|c| c.pieces).sum();
         self.pool.flushed(&flushed, chain_pieces, chain_rows);
+        if let (false, (layout, Some(rows))) = (plan.flat.is_empty(), flat) {
+            let chain_cb = chain_cb.expect("a command buffer for the chains");
+            self.encode_flat_chains(chain_cb, plan, tables, (layout, rows), log, created);
+        }
         if let Some(own) = chain_own
-            && (encoded || !plan.chains.is_empty())
+            && (encoded || !plan.chains.is_empty() || !plan.flat.is_empty())
         {
             own.commit();
             log.command_buffers += 1;
             let value = self.committed(own);
             self.flushes.push(value);
         }
+    }
+
+    /// Encodes the flush's flat chains into `command_buffer` (design/017,
+    /// "The per-frame work"): in the first flat chain's emit pass the
+    /// transform, one thread per dense segment; per flat chain, in its emit
+    /// pass before `batch_init`, the scan over its item counts and
+    /// `flat_expand`; then its twenty dispatches and its sort as a prepared
+    /// chain's, its segments, fill indices and items from the GPU-private
+    /// buffers at its bases, its `BatchFill`s and counts row from the
+    /// staging set. Marks the flat fills' slots flushed. Every size, offset
+    /// and count given to a kernel is checked against its buffer's length
+    /// first. Counts what it encodes in `log`, the buffers it makes in
+    /// `created`.
+    ///
+    /// # Panics
+    ///
+    /// If a check fails (an internal error), or without the sort on the
+    /// GPU.
+    fn encode_flat_chains(
+        &mut self,
+        command_buffer: &CommandBuffer,
+        plan: &FlushPlan,
+        tables: &Tables<Retained<Buffer>>,
+        (flat, rows_table): (&FlatLayout, &Buffer),
+        log: &mut FlushLog,
+        created: &mut u32,
+    ) {
+        /// A table of `bytes` bytes from byte `at` lies in `buffer`.
+        fn holds(buffer: &Buffer, at: usize, bytes: usize, what: &str) {
+            assert!(
+                at.checked_add(bytes)
+                    .is_some_and(|end| end <= buffer.length()),
+                "internal error: {what}: bytes {at}..+{bytes} of a buffer of {}",
+                buffer.length()
+            );
+        }
+        let k = &self.kernels;
+        let device = &*k.device;
+        let sorter = &self
+            .sort
+            .as_ref()
+            .expect("rasterize on the GPU sorts on the GPU")
+            .sorter;
+        let keys = self.pieces.get_or_insert_with(|| PieceKeys::new(device));
+        let fs = &mut self.flat.scratch;
+        let slots = flat.slots as usize;
+        let longest = flat
+            .chains
+            .iter()
+            .map(|c| c.segments as usize)
+            .max()
+            .unwrap_or(0);
+        let blocks = longest.div_ceil(crate::msl::RASTER_SCAN_BLOCK).max(1);
+        let segments = fs
+            .segments
+            .reserve(device, size_of::<Segment>() * slots.max(1), created);
+        let fill_index = fs.fill_index.reserve(device, 4 * slots.max(1), created);
+        let item_count = fs.item_count.reserve(device, 4 * slots.max(1), created);
+        let items = fs.items.reserve(
+            device,
+            size_of::<BatchItem>() * (flat.items as usize).max(1),
+            created,
+        );
+        let positions = fs.positions.reserve(device, 4 * longest.max(1), created);
+        let sums = fs.sums.reserve(device, 4 * blocks, created);
+        // The arena, or before any path with points, a stand-in no thread
+        // reads: with no segment every transform thread returns first.
+        let arena_words = self.flat.arena.book.log().end;
+        let arena = match self.flat.arena.buffer_opt() {
+            Some(b) => b,
+            None => {
+                assert_eq!(flat.segments, 0, "internal error: segments with no arena");
+                rows_table
+            }
+        };
+        let params = crate::msl::FlatTransformParams {
+            segments: flat.segments,
+            rows: flat.rows,
+            arena_words: u32::try_from(arena_words).expect("an arena within 2^32 words"),
+            slots: flat.slots,
+        };
+        // The transform's reads and writes: the rows, the arena's used
+        // words, and each output buffer's slots (every count at least 1,
+        // as the kernel's clamps take it).
+        holds(
+            rows_table,
+            0,
+            size_of::<FlatRow>() * (flat.rows as usize).max(1),
+            "the transform table",
+        );
+        holds(arena, 0, 4 * (arena_words as usize).max(1), "the arena");
+        holds(
+            &segments,
+            0,
+            size_of::<Segment>() * slots.max(1),
+            "the flat segments",
+        );
+        holds(&fill_index, 0, 4 * slots.max(1), "the flat fill indices");
+        holds(&item_count, 0, 4 * slots.max(1), "the flat item counts");
+        assert!(
+            flat.segments <= flat.slots,
+            "internal error: {} flat segments in {} slots",
+            flat.segments,
+            flat.slots
+        );
+        let mut headers = Vec::with_capacity(self.flat.queued.len());
+        for (c, ((chain, at), laid)) in plan.flat.iter().zip(&flat.chains).enumerate() {
+            let n = laid.segments as usize;
+            let base = laid.segment_base as usize;
+            let bound = laid.piece_bound as usize;
+            // The chain's regions of the flush's buffers, its counts row and
+            // `BatchFill`s, the scan's positions and sums, and its items.
+            assert!(
+                base.is_multiple_of(crate::model::flat::FLAT_SEGMENT_ALIGN as usize)
+                    && laid
+                        .item_base
+                        .is_multiple_of(crate::model::flat::FLAT_ITEM_ALIGN),
+                "internal error: a flat chain's bases unaligned"
+            );
+            holds(
+                &segments,
+                size_of::<Segment>() * base,
+                size_of::<Segment>() * n,
+                "a flat chain's segments",
+            );
+            holds(&fill_index, 4 * base, 4 * n, "a flat chain's fill indices");
+            holds(&item_count, 4 * base, 4 * n, "a flat chain's item counts");
+            holds(&positions, 0, 4 * n, "a flat chain's positions");
+            holds(
+                &sums,
+                0,
+                4 * n.div_ceil(crate::msl::RASTER_SCAN_BLOCK).max(1),
+                "a flat chain's block sums",
+            );
+            holds(
+                &items,
+                size_of::<BatchItem>() * laid.item_base as usize,
+                size_of::<BatchItem>() * laid.item_bound as usize,
+                "a flat chain's items",
+            );
+            holds(
+                &tables.rc,
+                at.rc,
+                4 * raster::RC_WORDS,
+                "a flat chain's counts row",
+            );
+            holds(
+                &tables.fills,
+                at.fills,
+                size_of::<BatchFill>() * chain.fills.len(),
+                "a flat chain's fills",
+            );
+            let input = ChainInput {
+                segments: (&segments, size_of::<Segment>() * base),
+                fill_of: (&fill_index, 4 * base),
+                cell_runs: (&items, size_of::<BatchItem>() * laid.item_base as usize),
+                fills: (&tables.fills, at.fills),
+                rc: (&tables.rc, at.rc),
+                cell_run_count: laid.item_bound as usize,
+                fill_count: chain.fill_count(),
+                row_words: chain.row_words,
+                key: chain.key(),
+                pieces_bound: bound,
+            };
+            *created += keys.reserve(device, bound);
+            holds(&keys.a, 0, 8 * bound.max(1), "the piece keys A");
+            holds(&keys.b, 0, 8 * bound.max(1), "the piece keys B");
+            let item_buffers = ItemBuffers {
+                item_count: &item_count,
+                positions: &positions,
+                sums: &sums,
+                items: &items,
+            };
+            log.dispatches += encode_emit_after(
+                k,
+                command_buffer,
+                &mut self.chain,
+                keys,
+                &input,
+                created,
+                |encoder| {
+                    if c == 0 {
+                        encode_flat_transform(
+                            k,
+                            encoder,
+                            rows_table,
+                            arena,
+                            params,
+                            &segments,
+                            &fill_index,
+                            &item_count,
+                        );
+                    }
+                    encode_flat_items(k, encoder, laid, Arg::At(&tables.rc, at.rc), &item_buffers);
+                },
+            );
+            log.dispatches += FLAT_ITEM_DISPATCHES + u32::from(c == 0);
+            let reduced = encode_sort_reduce(
+                k,
+                sorter,
+                command_buffer,
+                &mut self.chain,
+                keys,
+                &input,
+                &self.pool.target(),
+            );
+            log.dispatches += reduced.dispatches;
+            if let Some(passes) = reduced.sort_passes {
+                log.sorts += 1;
+                log.sort_passes += passes;
+            }
+            log.chains += 1;
+            log.flat_chains += 1;
+            self.last_chunks = 1;
+            headers.extend(chain.fills.clone().map(|n| self.flat.queued[n].header));
+        }
+        let entries: u64 = flat.chains.iter().map(|c| c.piece_bound).sum();
+        let row_words: u64 = plan.flat.iter().map(|(c, _)| u64::from(c.row_words)).sum();
+        self.pool.flushed(&headers, entries, row_words);
     }
 
     /// The most pieces any one cell run of the last flush's chains walks:
@@ -1945,6 +2350,38 @@ impl MetalRenderer {
         self.pool.committed(value);
         if let Some(set) = self.staging_uncommitted.take() {
             self.staging_busy_until[set] = Some(value);
+            if let Some(u) = &mut self.flat.unread[set]
+                && u.value.is_none()
+            {
+                u.value = Some(value);
+            }
+        }
+    }
+
+    /// design/017 "Reporting": reads each staging set whose flat counts
+    /// rows are unread and whose value is at most `completed` (shared and
+    /// complete: no wait), adds one per non-zero `RC_OVERFLOW` word to the
+    /// overflow count and forgets the rows; then, if a word was non-zero
+    /// and the thread is not already panicking, panics with the report.
+    /// Counting and forgetting come before the panic.
+    fn read_flat_words(&mut self, completed: TimelineValue) {
+        let mut over = 0u64;
+        for unread in &mut self.flat.unread {
+            let ready = unread
+                .as_ref()
+                .is_some_and(|u| u.value.is_some_and(|v| v <= completed));
+            if !ready {
+                continue;
+            }
+            let u = unread.take().expect("ready above");
+            for &at in &u.offsets {
+                let word: u32 = read_one(&u.rc, at + 4 * crate::msl::RC_OVERFLOW as usize);
+                over += u64::from(word != 0);
+            }
+        }
+        self.flat.bound_overflows += over;
+        if over > 0 && !std::thread::panicking() {
+            panic!("{FLAT_OVERFLOW}");
         }
     }
 
@@ -1971,6 +2408,7 @@ impl MetalRenderer {
     pub(crate) fn sync_pool(&mut self) -> u32 {
         let blocked = self.wait_flushes();
         let completed = self.timeline.completed();
+        self.read_flat_words(completed);
         self.learn_complete(completed);
         self.pool.fold_pending(completed);
         blocked
@@ -1991,6 +2429,7 @@ impl MetalRenderer {
     fn poll_flushes(&mut self) -> TimelineValue {
         let completed = self.timeline.poll();
         self.flushes.retain(|&v| v > completed);
+        self.read_flat_words(completed);
         completed
     }
 
@@ -2022,12 +2461,21 @@ impl MetalRenderer {
     /// the next flush clears them, so nothing of it is flushed; its slot
     /// goes on the free list.
     fn drop_queued(&mut self, header: u32) {
-        let at = self
-            .queue
-            .iter()
-            .position(|q| q.header == header)
-            .expect("internal error: a queued slot's fill is in the queue");
-        self.queue.remove(at);
+        if let Some(at) = self.queue.iter().position(|q| q.header == header) {
+            self.queue.remove(at);
+        } else {
+            let at = self
+                .flat
+                .queued
+                .iter()
+                .position(|q| q.header == header)
+                .expect("internal error: a queued slot's fill is in a queue");
+            let q = self.flat.queued.remove(at);
+            self.flat.queue.remove(at);
+            if let Some(r) = self.flat.arena.book.record_mut(q.id) {
+                r.queued -= 1;
+            }
+        }
         self.pool.drop_queued(header);
     }
 
@@ -2884,6 +3332,7 @@ impl Renderer for MetalRenderer {
         self.timeline.wait_until(ready);
         let completed = self.timeline.completed();
         self.flushes.retain(|&v| v > completed);
+        self.read_flat_words(completed);
         self.learn_complete(completed);
         let (h, starts, entries) = self.pool.raster(header, completed);
         self.pool.fold_pending(completed);
@@ -2920,6 +3369,158 @@ impl Renderer for MetalRenderer {
             assert_eq!(error, 0, "internal error: composite set the error word");
         });
         Ok(())
+    }
+}
+
+/// design/017 "The API": flattened paths kept in the renderer's arena and
+/// rasterized under a placement. At [`Stages::All`] a flat fill is queued
+/// apart from the prepared fills and rasterized by the next flush in flat
+/// chains of its own, its segments and items made on the GPU; a fill whose
+/// piece bound P exceeds the piece capacity, and every flat fill below
+/// [`Stages::All`], is `transform_flat` of the path as the arena holds it,
+/// rasterized as `rasterize` does.
+impl FlatRenderer for MetalRenderer {
+    /// `validate_flat`, then the path's kept points and subpath ends
+    /// appended to the arena under the next id. Never waits, never
+    /// commits, reads nothing back.
+    fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
+        let figures = validate_flat(flat)?;
+        let id = self.flat.next_id;
+        if id == u32::MAX {
+            return Err(Error::FlatIdsExhausted);
+        }
+        self.flat
+            .arena
+            .upload(&self.kernels.device, id, flat, figures);
+        self.flat.next_id = id + 1;
+        Ok(FlatId(id))
+    }
+
+    /// `validate_placed`, then the flat fill queued (at [`Stages::All`]
+    /// with P within the piece capacity): its header slot reserving P
+    /// entries and the corner box's rows, its bound the corner box
+    /// (`open` false), its id issued. Otherwise as `rasterize` of
+    /// `transform_flat`.
+    fn rasterize_placed(&mut self, flat: FlatId, placed: &Placed) -> Result<RasterId, Error> {
+        let record = *self.flat.arena.book.get(flat.0)?;
+        let bounds = validate_placed(&record.figures, placed)?;
+        Ok(self.place_flat(flat.0, *placed, bounds))
+    }
+
+    /// Validates every pair (a path held, `validate_placed`) before any
+    /// is queued, so a failure retains nothing; then one
+    /// `rasterize_placed` per pair in order.
+    fn rasterize_placed_all(&mut self, fills: &[(FlatId, Placed)]) -> Result<Vec<RasterId>, Error> {
+        let mut bounds = Vec::with_capacity(fills.len());
+        for (flat, placed) in fills {
+            let record = self.flat.arena.book.get(flat.0)?;
+            bounds.push(validate_placed(&record.figures, placed)?);
+        }
+        Ok(fills
+            .iter()
+            .zip(bounds)
+            .map(|((flat, placed), b)| self.place_flat(flat.0, *placed, b))
+            .collect())
+    }
+
+    /// Marks the path released, its words holes of the arena; a queued
+    /// fill naming it still reads it. Never waits, never commits.
+    fn release_flat(&mut self, flat: FlatId) -> Result<(), Error> {
+        self.flat.arena.book.release(flat.0)
+    }
+
+    /// 8·n + 4·subpaths: the arena's words for the path.
+    fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error> {
+        let f = &self.flat.arena.book.get(flat.0)?.figures;
+        Ok(8 * u64::from(f.segments) + 4 * u64::from(f.subpaths))
+    }
+}
+
+impl MetalRenderer {
+    /// The flat fill of the held path `id` under `placed`, whose
+    /// `validate_placed` gave `b`: at [`Stages::All`] with P within the
+    /// piece capacity, pushed on the flat queue; otherwise the CPU's
+    /// fallback, `transform_flat` of the path read from the arena,
+    /// queued as a prepared fill (which the flush may chunk) or, below
+    /// [`Stages::All`], rasterized on the model.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not held, or the fallback's fill fails
+    /// `validate_prepared_fill` (an internal error: `validate_placed`
+    /// keeps every vertex within the limit).
+    fn place_flat(&mut self, id: u32, placed: Placed, b: PlacedBounds) -> RasterId {
+        let record = *self
+            .flat
+            .arena
+            .book
+            .get(id)
+            .expect("internal error: a validated flat path is held");
+        let gpu = self.stages == Stages::All;
+        if !gpu || b.pieces > u64::from(self.piece_capacity) {
+            let fill = transform_flat(&self.flat.arena.path(&record), &placed);
+            validate_prepared_fill(&fill).unwrap_or_else(|e| {
+                panic!("internal error: a placed flat fill is not a valid prepared fill: {e:?}")
+            });
+            return if gpu {
+                self.queue_fill(&fill)
+            } else {
+                self.add_on_cpu(&fill)
+            };
+        }
+        let fig = &record.figures;
+        let header = self.pool.assign(b.rows + 1, b.pieces);
+        self.set_bound(
+            header,
+            RasterBound {
+                row0: b.row0,
+                column0: b.column0,
+                rows: b.rows,
+                columns: b.columns,
+                open: false,
+            },
+        );
+        self.flat.queue.push(FlatFill {
+            arena_base: record.base,
+            segments: fig.segments,
+            subpaths: fig.subpaths,
+            rule: rasterize::rule_word(fig.rule),
+            placed,
+            bounds: b,
+        });
+        self.flat.queued.push(QueuedFlat { header, id });
+        self.flat
+            .arena
+            .book
+            .record_mut(id)
+            .expect("held above")
+            .queued += 1;
+        self.new_id(header)
+    }
+}
+
+/// design/017 "Reporting": a renderer whose staging set holds flat counts
+/// rows not yet read waits, at teardown only, for the last value of such a
+/// set and reads them. On a thread already panicking it counts and does
+/// not panic.
+impl Drop for MetalRenderer {
+    fn drop(&mut self) {
+        let last = self
+            .flat
+            .unread
+            .iter()
+            .flatten()
+            .filter(|u| !u.offsets.is_empty())
+            .filter_map(|u| u.value)
+            .max();
+        let Some(last) = last else {
+            return;
+        };
+        if last > self.timeline.poll() {
+            self.timeline.wait_until(last);
+        }
+        let completed = self.timeline.completed();
+        self.read_flat_words(completed);
     }
 }
 
@@ -3119,7 +3720,9 @@ pub mod testing {
         /// waits for; and the probe's key counts and samples, of the
         /// render's own passes (`render()`, `render_unchecked()`) and of
         /// an in-place render whose frame slot the call reclaims while
-        /// its entry is open ([`Probe`]). A steady
+        /// its entry is open ([`Probe`]); and design/017's `RC_OVERFLOW`
+        /// words, 4 bytes per flat chain, of each staging set the call
+        /// finds complete with its flat counts rows unread. A steady
         /// `render_in_place()` reads only the error words of the frame
         /// slot it reuses when an in-place render last used it and has
         /// not been reclaimed: 4 bytes for that render's one pass, else 0.
@@ -3143,6 +3746,37 @@ pub mod testing {
         /// The entry list, row table and header after reduce, with
         /// `entry_base` and `row_base` 0: `rasterize::reduce`.
         pub raster: RasterBuffers,
+    }
+
+    /// design/017: what [`Hooks::run_flat_chains`] reads back.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct FlatChainsOutput {
+        /// [`Hooks::run_flat_stage`]'s output for the same pairs.
+        pub stage: crate::model::flat::FlatStageOutput,
+        /// Per chain, its counts words after its sort.
+        pub rc: Vec<[u32; RC_WORDS]>,
+        /// Per chain, its keys after its sort, to `RC_KEYS`.
+        pub keys: Vec<Vec<u64>>,
+        /// Every guard word as written.
+        pub guards_intact: bool,
+    }
+
+    /// design/017: the arena's capacity and counts, in u32 words; counts
+    /// since the renderer was made.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct ArenaLog {
+        /// The buffer's capacity.
+        pub words: u64,
+        /// Words appended: the next base.
+        pub end: u64,
+        /// Words of paths not released.
+        pub live: u64,
+        /// Words of released paths.
+        pub holes: u64,
+        /// Replacements by a buffer of twice the size.
+        pub growths: u32,
+        /// Compactions.
+        pub compactions: u32,
     }
 
     /// The test hooks of [`MetalRenderer`]: the seam through which the
@@ -3252,7 +3886,7 @@ pub mod testing {
         /// # Panics
         ///
         /// If an input vector exceeds its buffer; if the scan's `len_word`
-        /// or `total_word` is not below `RC_WORDS`, or they are equal; if
+        /// or `total_word` is not below `RC_LOOP_WORDS`, or they are equal; if
         /// an `entry_fill` value is not 0, the batch's one fill. The kernels
         /// do not clamp these words, which index the counts buffer and the
         /// fill's scratch words, so the hook checks them before it makes
@@ -3617,6 +4251,49 @@ pub mod testing {
         ///
         /// As [`Self::force_compaction`].
         fn time_compaction(&mut self) -> f64;
+
+        /// design/017: runs `validate_flat` and `validate_placed` on every
+        /// pair and panics on a failure (no kernel sees a `Placed` past
+        /// G6: `long` overflow is undefined in MSL); uploads the paths to a
+        /// fresh arena, writes `flat_tables`' tables (under the forced
+        /// reserve) with the renderer's own writer, runs `flat_transform`
+        /// and per chain the scan and `flat_expand` alone, and reads
+        /// everything back. Every buffer is cleared first and has 64 guard
+        /// words past its used length; panics if a guard word changed.
+        fn run_flat_stage(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> crate::model::flat::FlatStageOutput;
+
+        /// design/017: [`Self::run_flat_stage`], then each chain's twenty
+        /// dispatches and its sort into a scratch pool; keys, chain scratch
+        /// and the pool's reserved range also get 64 guard words.
+        fn run_flat_chains(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> FlatChainsOutput;
+
+        /// design/017: each flat chain's reserve becomes min(Σ P, `pieces`)
+        /// keys and min(Σ I, `items`) items, for its buffers and its
+        /// kernels' caps alike; chains are still cut by Σ P. (u32::MAX,
+        /// u32::MAX) restores.
+        ///
+        /// # Panics
+        ///
+        /// If either is 0.
+        fn force_flat_reserve(&mut self, pieces: u32, items: u32);
+
+        /// design/017: the flat chains' overflow words read since the
+        /// renderer was made ("Reporting").
+        fn bound_overflows(&self) -> u64;
+
+        /// design/017: the arena's capacity and counts.
+        fn arena_log(&self) -> ArenaLog;
+
+        /// design/017: the next `FlatId` issued becomes `next`.
+        fn force_next_flat_id(&mut self, next: u32);
     }
 
     impl Hooks for MetalRenderer {
@@ -3863,6 +4540,38 @@ pub mod testing {
 
         fn time_compaction(&mut self) -> f64 {
             MetalRenderer::time_compaction(self)
+        }
+
+        fn run_flat_stage(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> crate::model::flat::FlatStageOutput {
+            MetalRenderer::run_flat_stage(self, fills, chains)
+        }
+
+        fn run_flat_chains(
+            &mut self,
+            fills: &[(&spinext_core::FlatPath, spinext_core::Placed)],
+            chains: &[usize],
+        ) -> FlatChainsOutput {
+            MetalRenderer::run_flat_chains(self, fills, chains)
+        }
+
+        fn force_flat_reserve(&mut self, pieces: u32, items: u32) {
+            MetalRenderer::force_flat_reserve(self, pieces, items)
+        }
+
+        fn bound_overflows(&self) -> u64 {
+            self.flat.bound_overflows
+        }
+
+        fn arena_log(&self) -> ArenaLog {
+            MetalRenderer::arena_log(self)
+        }
+
+        fn force_next_flat_id(&mut self, next: u32) {
+            MetalRenderer::force_next_flat_id(self, next)
         }
     }
 

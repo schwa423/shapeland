@@ -144,6 +144,15 @@ unsafe impl Plain for CompactParams {}
 unsafe impl Plain for IntoPool {}
 // SAFETY: as for `PlaceParams`.
 unsafe impl Plain for LinkParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::FlatTransformParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::FlatExpandParams {}
+// SAFETY: `#[repr(C)]`, eight `u32` fields (32 bytes) then six `i64`
+// fields, which start at byte 32, a multiple of their alignment: 80 bytes
+// with no padding (`model_flat.rs` checks the size and offsets); every
+// bit pattern is a valid value.
+unsafe impl Plain for crate::model::flat::FlatRow {}
 
 /// The bytes of `values`.
 pub fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {
@@ -487,6 +496,8 @@ pub struct Kernels {
     place: PlacePipelines,
     /// The rasterize stage's pipelines.
     pub(crate) raster: RasterPipelines,
+    /// design/017's flat stage's pipelines (`flat.metal`).
+    pub(crate) flat: crate::flat::FlatPipelines,
 }
 
 impl core::fmt::Debug for Kernels {
@@ -526,6 +537,7 @@ impl Kernels {
         let segment = make("segment", SEGMENT_THREADS);
         let composite = make("composite", composite_threads());
         let raster = RasterPipelines::new(&device);
+        let flat = crate::flat::FlatPipelines::new(&device);
         let queue = device.newCommandQueue().expect("a command queue");
         Self {
             device,
@@ -534,6 +546,7 @@ impl Kernels {
             composite,
             place,
             raster,
+            flat,
         }
     }
 
