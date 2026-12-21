@@ -129,7 +129,6 @@ fn rehearse(
 /// `crossing_setup` on `metal`; the rehearsal's counts equal `cpu`'s and
 /// equal across two fresh `metal` stages; `bound_overflows` 0.
 #[test]
-#[ignore = "h0"]
 fn gpu_setup_leaves_no_render_time() {
     if !gate("gpu_setup_leaves_no_render_time") {
         return;
@@ -283,7 +282,6 @@ fn values(s: &SecondBuilt) -> Vec<String> {
 /// Two runs of Tiger's `bench-second` unit at one sample a block: the
 /// blocks, rows, items and `_T` items as the module says.
 #[test]
-#[ignore = "h0"]
 fn gpu_crossing_blocks_run() {
     if !gate("gpu_crossing_blocks_run") {
         return;

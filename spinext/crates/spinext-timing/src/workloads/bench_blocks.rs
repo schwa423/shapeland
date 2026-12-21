@@ -488,42 +488,60 @@ pub(super) fn bench_time(
         samples,
         &device,
         &mut FrameFn(|| {
-            let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
-            let t0 = Instant::now();
             let view = views[next];
             next ^= 1;
-            let built = stage.build(demo, &view, size, demo.background)?;
-            let built_wall = t0.elapsed();
-            let r = metal_of(&mut stage);
-            let token = r
-                .render_in_place(&built.frame, tile, &built.frame.damage)
-                .map_err(|e| format!("render: {e:?}"))?;
-            token.wait();
-            drop(token);
-            let t1 = Instant::now();
-            stage.release(&built.stale)?;
-            let release_wall = t1.elapsed();
-            // The test aid's spin (`--busy-loop`), inside the timed region.
-            super::busy::spin("frame", t0);
-            let wall = t0.elapsed().as_secs_f64() * 1e6;
-            let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
-            let r = metal_of(&mut stage);
-            let mut out: FrameOut = if sampled {
-                render_measures(r)?
-            } else {
-                plain_measures(r)
-            };
-            out.rows.push(("frame_wall".to_string(), wall));
-            out.rows
-                .push(("frame_cpu".to_string(), c1.saturating_sub(c0) as f64 / 1e3));
-            out.rows.push((
-                "prepare_wall".to_string(),
-                (built_wall + release_wall).as_secs_f64() * 1e6,
-            ));
-            Ok(out)
+            timed_frame(&mut stage, demo, &view, size, tile, sampled)
         }),
         items,
     )
+}
+
+/// One timed frame of a `bench` or `bench-second` block on `stage`: `view`
+/// built, rendered in place on `metal` and waited for, its stale rasters
+/// released, with the rows the module names (the render's GPU rows with
+/// markers when `sampled`, else `gpu_cb_plain`). An error, after the
+/// build, when the stage is not `metal`'s.
+pub(super) fn timed_frame(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    sampled: bool,
+) -> Result<FrameOut, String> {
+    let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
+    let t0 = Instant::now();
+    let built = stage.build(demo, view, size, demo.background)?;
+    let built_wall = t0.elapsed();
+    let DemoRenderer::Metal(r) = stage.renderer() else {
+        return Err("a bench stage is metal's".into());
+    };
+    let token = r
+        .render_in_place(&built.frame, tile, &built.frame.damage)
+        .map_err(|e| format!("render: {e:?}"))?;
+    token.wait();
+    drop(token);
+    let t1 = Instant::now();
+    stage.release(&built.stale)?;
+    let release_wall = t1.elapsed();
+    // The test aid's spin (`--busy-loop`), inside the timed region.
+    super::busy::spin("frame", t0);
+    let wall = t0.elapsed().as_secs_f64() * 1e6;
+    let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
+    let r = metal_of(stage);
+    let mut out: FrameOut = if sampled {
+        render_measures(r)?
+    } else {
+        plain_measures(r)
+    };
+    out.rows.push(("frame_wall".to_string(), wall));
+    out.rows
+        .push(("frame_cpu".to_string(), c1.saturating_sub(c0) as f64 / 1e3));
+    out.rows.push((
+        "prepare_wall".to_string(),
+        (built_wall + release_wall).as_secs_f64() * 1e6,
+    ));
+    Ok(out)
 }
 
 #[cfg(test)]

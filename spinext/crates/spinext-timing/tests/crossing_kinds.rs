@@ -205,7 +205,6 @@ fn snippet_figures() {
 
 /// The four kinds' names and block names; the existing ones unchanged.
 #[test]
-#[ignore = "h0"]
 fn crossing_kind_names() {
     let names: Vec<&str> = CROSSINGS.iter().map(|k| k.name()).collect();
     assert_eq!(
@@ -239,7 +238,6 @@ fn crossing_kind_names() {
 /// The group's kinds: the scene's bench kinds in order, `crossing`, then
 /// the four in section 5's order; the block names all distinct.
 #[test]
-#[ignore = "h0"]
 fn second_kinds_in_block_order() {
     for scene in ["tiger", "paris"] {
         let mut want: Vec<SecondKind> = kinds_of(scene)
@@ -260,7 +258,6 @@ fn second_kinds_in_block_order() {
 /// B for the `-in` kinds, A for the `-out` kinds; `None` for `crossing`
 /// and every bench kind.
 #[test]
-#[ignore = "h0"]
 fn crossing_timed_views() {
     let views = views(&snippet());
     let [a, b] = views;
@@ -279,7 +276,6 @@ fn crossing_timed_views() {
 /// the rehearsal equal to the set-up and the timed view drawn by hand,
 /// and `simd` equal to `cpu`.
 #[test]
-#[ignore = "h0"]
 fn rehearsal_levels_and_uploads() {
     let scene = snippet();
     let views = views(&scene);
@@ -324,7 +320,6 @@ fn rehearsal_levels_and_uploads() {
 /// without the clear". On fresh stages (levels kept 1) the timed frame's
 /// counts of each back kind equal its cold kind's.
 #[test]
-#[ignore = "h0"]
 fn back_kinds_equal_cold_kinds_at_levels_kept_1() {
     let scene = snippet();
     let views = views(&scene);
@@ -352,7 +347,6 @@ fn back_kinds_equal_cold_kinds_at_levels_kept_1() {
 /// view; a back kind's first set-up view releases the timed level's
 /// flats. The cold rehearsal on that stage equals a fresh stage's.
 #[test]
-#[ignore = "h0"]
 fn cold_kinds_start_from_a_cleared_stage() {
     let scene = snippet();
     let views = views(&scene);
@@ -399,7 +393,6 @@ fn cold_kinds_start_from_a_cleared_stage() {
 /// `crossing_setup` and `crossing_rehearsal` refuse a kind that is not
 /// one of the four.
 #[test]
-#[ignore = "h0"]
 fn other_kinds_are_refused() {
     let scene = snippet();
     let views = views(&scene);
