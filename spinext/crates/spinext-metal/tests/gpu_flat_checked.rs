@@ -58,7 +58,6 @@ fn child() {
 /// `rasterize_checked_all` dropping or reordering pairs; a witness that
 /// does not fit accepted; a refused batch retaining a pair.
 #[test]
-#[ignore = "h2"]
 fn shared_at_composite() {
     run_in_child("flat_checked/shared_composite", SHARED);
 }
@@ -70,7 +69,6 @@ fn shared_at_composite() {
 /// used for another pair of the batch (a chain clamps: values differ, or
 /// `bound_overflows` is not 0).
 #[test]
-#[ignore = "h2"]
 fn shared_at_all() {
     run_in_child("flat_checked/shared_all", SHARED);
 }
@@ -82,7 +80,6 @@ fn shared_at_all() {
 /// batch is accepted); `fits` ignoring n, Q_x or L_x; the refusal after
 /// queueing the pairs before the bad one.
 #[test]
-#[ignore = "h2"]
 fn unfit_witness_refused() {
     run_in_child("flat_checked/unfit", UNFIT);
 }

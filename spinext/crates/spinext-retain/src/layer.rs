@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, Hash};
 use std::mem;
 use std::ops::Index;
 
-use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures, validate_flat};
+use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures};
 use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::{
     Error, FlatPath, Intermediates, Placed, PreparedFill, Preparer, RasterBytes, RasterId,
@@ -53,9 +53,9 @@ pub struct Flats<'a> {
     /// The flats the layer holds at the frame's level: the kept level's
     /// map when the frame returns to it, else the current level's.
     held: &'a FlatMap,
-    /// The frame's pending uploads in request order: the caller's path,
-    /// the flattened path and its figures.
-    uploads: &'a mut Vec<(u64, FlatPath, FlatFigures)>,
+    /// The frame's pending uploads in request order: the caller's path
+    /// and the validated path with its figures.
+    uploads: &'a mut Vec<(u64, CheckedFlat)>,
     /// The frame's map from path to its pending upload's index.
     upload_index: &'a mut HashMap<u64, u32, WordBuild>,
     /// The frame's level; `None` in a frame without `begin_frame`.
@@ -75,8 +75,8 @@ impl Flats<'_> {
 
     /// The flat path `path` at the frame's level: a hit returns
     /// [`FlatRef::Held`] and its figures; a miss calls `make(level)`,
-    /// runs `validate_flat` (its `Error` becoming `E`) and keeps the path
-    /// as the frame's next pending upload, returning
+    /// runs `validate_flat` (by [`CheckedFlat::new`], its `Error` becoming
+    /// `E`) and keeps the path as the frame's next pending upload, returning
     /// [`FlatRef::Pending`]. A path requested twice in a frame is one
     /// upload, and its second request calls no closure. Panics in a frame
     /// without [`Layer::begin_frame`].
@@ -85,20 +85,11 @@ impl Flats<'_> {
         path: u64,
         make: impl FnOnce(f64) -> Result<FlatPath, E>,
     ) -> Result<(FlatRef, FlatFigures), E> {
-        let level = self.level();
-        if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
-            return Ok(self.give(FlatRef::Held(id), figures));
+        if let Some(found) = self.find(path) {
+            return Ok(found);
         }
-        if let Some(&i) = self.upload_index.get(&path) {
-            let figures = self.uploads[i as usize].2;
-            return Ok(self.give(FlatRef::Pending(i), figures));
-        }
-        let flat = make(level)?;
-        let figures = validate_flat(&flat)?;
-        let i = u32::try_from(self.uploads.len()).expect("fewer than 2³² uploads in a frame");
-        self.uploads.push((path, flat, figures));
-        self.upload_index.insert(path, i);
-        Ok(self.give(FlatRef::Pending(i), figures))
+        let checked = CheckedFlat::new(make(self.level())?)?;
+        Ok(self.push(path, checked))
     }
 
     /// design/018 section 3: [`Flats::request_flat`] whose `make` returns
@@ -111,8 +102,39 @@ impl Flats<'_> {
         path: u64,
         make: impl FnOnce(f64) -> Result<CheckedFlat, E>,
     ) -> Result<(FlatRef, FlatFigures), E> {
-        let _ = (path, make);
-        todo!("h2: Flats::request_flat_checked")
+        if let Some(found) = self.find(path) {
+            return Ok(found);
+        }
+        let level = self.level();
+        let checked = make(level)?;
+        if checked.figures().level.to_bits() != level.to_bits() {
+            return Err(Error::InvalidFlatPath.into());
+        }
+        Ok(self.push(path, checked))
+    }
+
+    /// A hit on `path` at the frame's level, held or pending, given.
+    /// Panics in a frame without [`Layer::begin_frame`].
+    fn find(&mut self, path: u64) -> Option<(FlatRef, FlatFigures)> {
+        let level = self.level();
+        if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
+            return Some(self.give(FlatRef::Held(id), figures));
+        }
+        if let Some(&i) = self.upload_index.get(&path) {
+            let figures = *self.uploads[i as usize].1.figures();
+            return Some(self.give(FlatRef::Pending(i), figures));
+        }
+        None
+    }
+
+    /// Keeps `checked` as the frame's next pending upload of `path`,
+    /// given.
+    fn push(&mut self, path: u64, checked: CheckedFlat) -> (FlatRef, FlatFigures) {
+        let figures = *checked.figures();
+        let i = u32::try_from(self.uploads.len()).expect("fewer than 2³² uploads in a frame");
+        self.uploads.push((path, checked));
+        self.upload_index.insert(path, i);
+        self.give(FlatRef::Pending(i), figures)
     }
 
     /// Records `flat` and its n as the last given, and returns them.
@@ -152,6 +174,26 @@ impl<V> Index<Want> for Committed<V> {
 
     fn index(&self, want: Want) -> &(RasterId, V) {
         &self.rasters[want.0 as usize]
+    }
+}
+
+/// A placed miss's placement: as the closure gave it, or with its
+/// witness.
+#[derive(Clone, Copy, Debug)]
+enum Placement {
+    /// From [`Make::Placed`].
+    Plain(Placed),
+    /// From [`Make::PlacedChecked`].
+    Checked(CheckedPlaced),
+}
+
+impl Placement {
+    /// The placement, unwrapped.
+    fn placed(&self) -> Placed {
+        match self {
+            Placement::Plain(p) => *p,
+            Placement::Checked(c) => c.placed(),
+        }
     }
 }
 
@@ -201,11 +243,13 @@ pub struct Layer<K, V = (), S = WordBuild> {
     miss_values: Vec<V>,
     /// The frame's placed misses in request order, the caller's value of
     /// each, and their Σ n.
-    placed: Vec<(FlatRef, Placed)>,
+    placed: Vec<(FlatRef, Placement)>,
     placed_values: Vec<V>,
     placed_segments: usize,
+    /// How many of the frame's placed misses are [`Placement::Checked`].
+    placed_checked: usize,
     /// The frame's pending uploads and its map from path to upload.
-    uploads: Vec<(u64, FlatPath, FlatFigures)>,
+    uploads: Vec<(u64, CheckedFlat)>,
     upload_index: HashMap<u64, u32, WordBuild>,
     /// The frame's level, from `begin_frame`; `None` without one.
     pending_level: Option<f64>,
@@ -253,6 +297,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             placed: Vec::new(),
             placed_values: Vec::new(),
             placed_segments: 0,
+            placed_checked: 0,
             uploads: Vec::new(),
             upload_index: HashMap::with_hasher(WordBuild),
             pending_level: None,
@@ -407,7 +452,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
-            for (&(path, _, figures), &id) in self.uploads.iter().zip(uploaded) {
+            for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
+                let (path, figures) = (*path, *checked.figures());
                 self.flats.insert((path, level.to_bits()), (id, figures));
                 self.flat_segments.insert(id, figures.segments);
             }
@@ -520,41 +566,44 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                         };
                         let made = make(&mut self.preparer, &mut flats);
                         let given = flats.given;
-                        match made {
-                            Ok((Make::Prepared(fill), v)) => {
-                                self.misses.push(fill);
-                                self.miss_values.push(v);
-                                Source::Miss(self.misses.len() - 1)
-                            }
-                            Ok((Make::Placed(flat, placed), v)) => {
-                                let n = match (flat, given) {
-                                    // The ref `request_flat` gave last: its
-                                    // n is at hand.
-                                    (_, Some((g, n))) if g == flat => n,
-                                    (FlatRef::Held(id), _) => *self
-                                        .flat_segments
-                                        .get(&id)
-                                        .expect("a FlatRef::Held of a flat the layer holds"),
-                                    (FlatRef::Pending(i), _) => {
-                                        self.uploads
-                                            .get(i as usize)
-                                            .expect("a FlatRef::Pending of this frame's uploads")
-                                            .2
-                                            .segments
-                                    }
-                                };
-                                self.placed.push((flat, placed));
-                                self.placed_values.push(v);
-                                self.placed_segments += n as usize;
-                                Source::Placed(self.placed.len() - 1)
-                            }
-                            Ok((Make::PlacedChecked(..), _)) => {
-                                todo!("h2: a Make::PlacedChecked miss")
-                            }
-                            Err(err) => {
-                                self.abandon();
-                                return Err(err);
-                            }
+                        'source: {
+                            let (flat, placement, v) = match made {
+                                Ok((Make::Prepared(fill), v)) => {
+                                    self.misses.push(fill);
+                                    self.miss_values.push(v);
+                                    break 'source Source::Miss(self.misses.len() - 1);
+                                }
+                                Ok((Make::Placed(flat, p), v)) => (flat, Placement::Plain(p), v),
+                                Ok((Make::PlacedChecked(flat, c), v)) => {
+                                    self.placed_checked += 1;
+                                    (flat, Placement::Checked(c), v)
+                                }
+                                Err(err) => {
+                                    self.abandon();
+                                    return Err(err);
+                                }
+                            };
+                            let n = match (flat, given) {
+                                // The ref `request_flat` gave last: its
+                                // n is at hand.
+                                (_, Some((g, n))) if g == flat => n,
+                                (FlatRef::Held(id), _) => *self
+                                    .flat_segments
+                                    .get(&id)
+                                    .expect("a FlatRef::Held of a flat the layer holds"),
+                                (FlatRef::Pending(i), _) => {
+                                    self.uploads
+                                        .get(i as usize)
+                                        .expect("a FlatRef::Pending of this frame's uploads")
+                                        .1
+                                        .figures()
+                                        .segments
+                                }
+                            };
+                            self.placed.push((flat, placement));
+                            self.placed_values.push(v);
+                            self.placed_segments += n as usize;
+                            Source::Placed(self.placed.len() - 1)
                         }
                     }
                 };
@@ -566,10 +615,12 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     }
 
     /// design/017: `validate_prepared_fill` on every prepared miss before
-    /// any renderer call; then `upload_flat` for each pending path in
-    /// order; one `rasterize_all` of the prepared misses; one
-    /// `rasterize_placed_all` of the placed misses, each `Pending(i)`
-    /// resolved to the frame's i-th upload. On success it ends the frame
+    /// any renderer call; then `upload_checked` for each pending path in
+    /// order; one `rasterize_all` of the prepared misses; one batch of
+    /// the placed misses in request order, each `Pending(i)` resolved to
+    /// the frame's i-th upload: `rasterize_checked_all` when every placed
+    /// miss is [`Make::PlacedChecked`], else `rasterize_placed_all` with
+    /// the checked ones unwrapped (design/018 section 3). On success it ends the frame
     /// as [`Layer::commit`] does and holds the uploads at the frame's
     /// level. On any error it releases the rasters and flats it obtained
     /// (neither call waits) and returns the error, with every state as
@@ -589,8 +640,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             return Err(e);
         }
         let mut uploaded = Vec::with_capacity(self.uploads.len());
-        for (_, path, _) in &self.uploads {
-            match r.upload_flat(path) {
+        for (_, checked) in &self.uploads {
+            match r.upload_checked(checked) {
                 Ok(id) => uploaded.push(id),
                 Err(e) => {
                     unwind(r, &[], &uploaded, &e);
@@ -612,18 +663,33 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             self.misses.len(),
             "rasterize_all returned one id per fill"
         );
-        let fills: Vec<(FlatId, Placed)> = self
-            .placed
-            .iter()
-            .map(|&(flat, placed)| {
-                let id = match flat {
-                    FlatRef::Held(id) => id,
-                    FlatRef::Pending(i) => uploaded[i as usize],
-                };
-                (id, placed)
-            })
-            .collect();
-        let placed_ids = match r.rasterize_placed_all(&fills) {
+        let id_of = |flat: FlatRef| match flat {
+            FlatRef::Held(id) => id,
+            FlatRef::Pending(i) => uploaded[i as usize],
+        };
+        // Every placed miss checked: one `rasterize_checked_all`; else
+        // (none at all included) one `rasterize_placed_all`, the checked
+        // ones unwrapped.
+        let all_checked = !self.placed.is_empty() && self.placed_checked == self.placed.len();
+        let placed_ids = if all_checked {
+            let fills: Vec<(FlatId, CheckedPlaced)> = self
+                .placed
+                .iter()
+                .map(|&(flat, placement)| match placement {
+                    Placement::Checked(c) => (id_of(flat), c),
+                    Placement::Plain(_) => unreachable!("every placed miss is checked"),
+                })
+                .collect();
+            r.rasterize_checked_all(&fills)
+        } else {
+            let fills: Vec<(FlatId, Placed)> = self
+                .placed
+                .iter()
+                .map(|&(flat, placement)| (id_of(flat), placement.placed()))
+                .collect();
+            r.rasterize_placed_all(&fills)
+        };
+        let placed_ids = match placed_ids {
             Ok(ids) => ids,
             Err(e) => {
                 unwind(r, &ids, &uploaded, &e);
@@ -633,8 +699,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         };
         assert_eq!(
             placed_ids.len(),
-            fills.len(),
-            "rasterize_placed_all returned one id per fill"
+            self.placed.len(),
+            "the placed batch returned one id per fill"
         );
         let prepared = self.misses.len();
         let segments = self.misses.iter().map(|f| f.segments.len()).sum();
@@ -755,6 +821,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.placed.clear();
         self.placed_values.clear();
         self.placed_segments = 0;
+        self.placed_checked = 0;
         self.uploads.clear();
         self.upload_index.clear();
         self.pending_level = None;

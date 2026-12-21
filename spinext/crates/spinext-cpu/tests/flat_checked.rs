@@ -28,7 +28,6 @@ use spinext_testkit::flat_renderer::FlatReport;
 /// the witness's path; the default `rasterize_checked_all` dropping or
 /// reordering pairs, or not validating again.
 #[test]
-#[ignore = "h2"]
 fn shared_case() {
     for seed in CHECKED_SEEDS {
         let report = check_flat_checked(&mut CpuRenderer::new(), &mut CpuRenderer::new(), seed);
@@ -190,7 +189,6 @@ fn assert_fails(report: &FlatReport, case: &str) {
 ///
 /// Mutations caught: a check failing an honest renderer.
 #[test]
-#[ignore = "h2"]
 fn the_faultless_wrapper_passes() {
     let report = run(Fault::None);
     assert!(report.passed(), "{report}");
@@ -198,7 +196,6 @@ fn the_faultless_wrapper_passes() {
 
 /// The check reports a witness that does not fit accepted.
 #[test]
-#[ignore = "h2"]
 fn catches_an_unfit_witness_accepted() {
     assert_fails(&run(Fault::AcceptUnfit), "witness of other figures");
 }
@@ -206,21 +203,18 @@ fn catches_an_unfit_witness_accepted() {
 /// The check reports a refused batch that retains the pairs before the
 /// bad one (the ids after it run ahead of the twin's).
 #[test]
-#[ignore = "h2"]
 fn catches_a_retained_pair() {
     assert_fails(&run(Fault::RetainOnFailure), "after the refusal");
 }
 
 /// The check reports a batch rasterized out of order.
 #[test]
-#[ignore = "h2"]
 fn catches_a_reordered_batch() {
     assert_fails(&run(Fault::Sorted), "raster");
 }
 
 /// The check reports a checked upload of another path.
 #[test]
-#[ignore = "h2"]
 fn catches_another_path_uploaded() {
     assert_fails(&run(Fault::Reversed), "raster");
 }

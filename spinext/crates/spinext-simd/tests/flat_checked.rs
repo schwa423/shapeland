@@ -22,7 +22,6 @@ use spinext_testkit::flat_checked::{CHECKED_SEEDS, check_flat_checked};
 /// `rasterize_checked_all` with pairs dropped, reordered, or a witness
 /// that does not fit accepted.
 #[test]
-#[ignore = "h2"]
 fn shared_case() {
     for n in [1, 2, SimdRenderer::new().threads()] {
         for seed in CHECKED_SEEDS {

@@ -209,7 +209,6 @@ fn checked_flat(f: &FlatPath) -> Result<(FlatPath, FlatFigures), Error> {
 /// other than the one given (its points sorted or deduplicated); `new`
 /// returning another error than `validate_flat`'s.
 #[test]
-#[ignore = "h2"]
 fn checked_flat_equals_validate_flat() {
     let mut valid = 0;
     for (name, f, _) in flattened() {
@@ -247,7 +246,6 @@ fn checked_flat_equals_validate_flat() {
 /// Mutations caught: the closing segment left out of L (L_x 10, L_y 7);
 /// a field of the path not carried into the figures.
 #[test]
-#[ignore = "h2"]
 fn checked_flat_figures_by_hand() {
     let f = base();
     let c = CheckedFlat::new(f.clone()).expect("valid");
@@ -349,7 +347,6 @@ fn range_cases() -> Vec<(String, FlatPath, Placed)> {
 /// I computed again without a term); `new` storing another placement (C
 /// rounded); `new` returning another error.
 #[test]
-#[ignore = "h2"]
 fn checked_placed_equals_validate_placed() {
     let (mut ok, mut err) = (0, 0);
     let mut check = |name: &str, fig: &FlatFigures, p: Placed| {
@@ -397,7 +394,6 @@ fn checked_placed_equals_validate_placed() {
 /// Mutations caught: the witness's bounds not `validate_placed`'s (P
 /// without its 3n term, the corner box in subpixels).
 #[test]
-#[ignore = "h2"]
 fn checked_placed_bounds_by_hand() {
     let fig = validate_flat(&base()).expect("valid");
     let shifted = Placed {
@@ -466,7 +462,6 @@ fn witness() -> (FlatFigures, CheckedPlaced) {
 /// Mutations caught: `fits` comparing every field of the figures (a
 /// field it need not read changes the answer); `fits` always false.
 #[test]
-#[ignore = "h2"]
 fn fits_its_own_figures() {
     let (fig, c) = witness();
     assert!(c.fits(&fig), "its own figures");
@@ -500,7 +495,6 @@ fn fits_its_own_figures() {
 /// (`lx` among them); `fits` comparing a field with ≤ for = (the change
 /// down passes).
 #[test]
-#[ignore = "h2"]
 fn fits_no_figures_with_one_field_changed() {
     let (fig, c) = witness();
     type Change = (&'static str, fn(&mut FlatFigures, i64));
@@ -542,7 +536,6 @@ fn fits_no_figures_with_one_field_changed() {
 /// Mutations caught: `fits` comparing the placement or the bounds
 /// instead of the figures; `fits` true for every figures of the same n.
 #[test]
-#[ignore = "h2"]
 fn fits_other_paths_by_their_key() {
     let (fig, c) = witness();
     let square =

@@ -86,7 +86,9 @@ use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
-use spinext_core::flat::{PlacedBounds, validate_flat, validate_placed};
+use spinext_core::flat::{
+    CheckedFlat, CheckedPlaced, FlatFigures, PlacedBounds, validate_flat, validate_placed,
+};
 use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::layout::{
     BATCH_PIECE_MAX_BITS, BatchFill, BatchItem, BatchPieceKey, COUNT_ERROR, COUNT_ROWS,
@@ -3385,15 +3387,7 @@ impl FlatRenderer for MetalRenderer {
     /// commits, reads nothing back.
     fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
         let figures = validate_flat(flat)?;
-        let id = self.flat.next_id;
-        if id == u32::MAX {
-            return Err(Error::FlatIdsExhausted);
-        }
-        self.flat
-            .arena
-            .upload(&self.kernels.device, id, flat, figures);
-        self.flat.next_id = id + 1;
-        Ok(FlatId(id))
+        self.upload_validated(flat, figures)
     }
 
     /// `validate_placed`, then the flat fill queued (at [`Stages::All`]
@@ -3423,6 +3417,35 @@ impl FlatRenderer for MetalRenderer {
             .collect())
     }
 
+    /// design/018 section 3: as `upload_flat` with the witness's path and
+    /// figures, which `validate_flat` gave; the path is not validated
+    /// again.
+    fn upload_checked(&mut self, flat: &CheckedFlat) -> Result<FlatId, Error> {
+        self.upload_validated(flat.path(), *flat.figures())
+    }
+
+    /// design/018 section 3: every pair's path held and its witness
+    /// fitting the record's figures (else `PlacedOutOfRange`), checked
+    /// before any is queued, so a failure retains nothing; then one
+    /// flat fill per pair in order, under the witness's bounds. Equal
+    /// fields and the same placement give the bounds `validate_placed`
+    /// would give, so it is not run again.
+    fn rasterize_checked_all(
+        &mut self,
+        fills: &[(FlatId, CheckedPlaced)],
+    ) -> Result<Vec<RasterId>, Error> {
+        for (flat, checked) in fills {
+            let record = self.flat.arena.book.get(flat.0)?;
+            if !checked.fits(&record.figures) {
+                return Err(Error::PlacedOutOfRange);
+            }
+        }
+        Ok(fills
+            .iter()
+            .map(|(flat, checked)| self.place_flat(flat.0, checked.placed(), checked.bounds()))
+            .collect())
+    }
+
     /// Marks the path released, its words holes of the arena; a queued
     /// fill naming it still reads it. Never waits, never commits.
     fn release_flat(&mut self, flat: FlatId) -> Result<(), Error> {
@@ -3437,6 +3460,20 @@ impl FlatRenderer for MetalRenderer {
 }
 
 impl MetalRenderer {
+    /// `flat`, whose `validate_flat` gave `figures`, appended to the arena
+    /// under the next id.
+    fn upload_validated(&mut self, flat: &FlatPath, figures: FlatFigures) -> Result<FlatId, Error> {
+        let id = self.flat.next_id;
+        if id == u32::MAX {
+            return Err(Error::FlatIdsExhausted);
+        }
+        self.flat
+            .arena
+            .upload(&self.kernels.device, id, flat, figures);
+        self.flat.next_id = id + 1;
+        Ok(FlatId(id))
+    }
+
     /// The flat fill of the held path `id` under `placed`, whose
     /// `validate_placed` gave `b`: at [`Stages::All`] with P within the
     /// piece capacity, pushed on the flat queue; otherwise the CPU's

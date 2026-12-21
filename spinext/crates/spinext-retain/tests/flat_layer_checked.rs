@@ -369,7 +369,6 @@ fn request_prepared(layer: &mut L, key: u8) -> Want {
 /// handle); a witness replaced by one made again; `placed_segments`
 /// without the checked misses.
 #[test]
-#[ignore = "h2"]
 fn all_checked_frame_makes_one_checked_call() {
     let mut r = Rec::default();
     let mut layer = L::new();
@@ -435,7 +434,6 @@ fn all_checked_frame_makes_one_checked_call() {
 /// lost); a checked pair dropped from the batch or unwrapped to another
 /// placement.
 #[test]
-#[ignore = "h2"]
 fn mixed_frame_makes_one_placed_call() {
     let mut r = Rec::default();
     let mut layer = L::new();
@@ -481,7 +479,6 @@ fn mixed_frame_makes_one_placed_call() {
 /// (an empty set of checked misses taken as "all checked" once there is
 /// a placed miss); the layer validating unchecked placements.
 #[test]
-#[ignore = "h2"]
 fn unchecked_frame_makes_todays_call() {
     let mut r = Rec::default();
     let mut layer = L::new();
@@ -523,7 +520,6 @@ fn unchecked_frame_makes_todays_call() {
 /// again); `request_flat` keeping figures of its own beside the witness
 /// (another level's); uploads reordered.
 #[test]
-#[ignore = "h2"]
 fn uploads_go_through_upload_checked() {
     let mut r = Rec::default();
     let mut layer = L::new();
@@ -607,7 +603,6 @@ fn request_at(
 /// the refused path as a pending upload; comparing against the current
 /// level instead of the frame's.
 #[test]
-#[ignore = "h2"]
 fn witness_at_another_level_is_refused() {
     let mut r = Rec::default();
     let mut layer = L::new();
@@ -664,7 +659,6 @@ fn witness_at_another_level_is_refused() {
 /// current level (16) rather than the frame's; the kept level's map not
 /// consulted before `make`.
 #[test]
-#[ignore = "h2"]
 fn kept_level_return_refuses_another_level() {
     let mut r = Rec::default();
     let mut layer = L::new();

@@ -965,8 +965,8 @@ impl CheckedFlat {
     /// [`validate_flat`] of `path`: the witness of the path and its
     /// figures, or that function's error.
     pub fn new(path: FlatPath) -> Result<Self, Error> {
-        let _ = path;
-        todo!("h2: CheckedFlat::new")
+        let figures = validate_flat(&path)?;
+        Ok(Self { path, figures })
     }
 
     /// The path.
@@ -994,8 +994,12 @@ impl CheckedPlaced {
     /// [`validate_placed`] of `p` on `f`: the witness of the placement,
     /// its bounds and `f`'s fields that function reads, or its error.
     pub fn new(f: &FlatFigures, p: Placed) -> Result<Self, Error> {
-        let _ = (f, p);
-        todo!("h2: CheckedPlaced::new")
+        let bounds = validate_placed(f, &p)?;
+        Ok(Self {
+            placed: p,
+            bounds,
+            key: FigureKey::of(f),
+        })
     }
 
     /// The placement.
@@ -1010,8 +1014,7 @@ impl CheckedPlaced {
 
     /// Whether `f` has the fields `validate_placed` read.
     pub fn fits(&self, f: &FlatFigures) -> bool {
-        let _ = (f, &self.key);
-        todo!("h2: CheckedPlaced::fits")
+        self.key == FigureKey::of(f)
     }
 }
 
@@ -1024,6 +1027,19 @@ struct FigureKey {
     stored_box: [i32; 4],
     lx: u64,
     ly: u64,
+}
+
+impl FigureKey {
+    /// `f`'s fields that [`validate_placed`] reads.
+    fn of(f: &FlatFigures) -> Self {
+        Self {
+            segments: f.segments,
+            q_max: f.q_max,
+            stored_box: f.stored_box,
+            lx: f.lx,
+            ly: f.ly,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use spinext_core::flat::{place_figures, validate_placed};
+use spinext_core::flat::{CheckedFlat, CheckedPlaced, place_figures};
 use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
     Color, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand, Point,
@@ -1049,7 +1049,8 @@ fn full(
             },
         };
         // Under the second preparation a fill not clipped is requested
-        // with its flattened path at the frame's level and placed; refused
+        // with its flattened path at the frame's level and placed, each
+        // validated once into its witness (design/018 section 3); refused
         // (by `place_figures`, `validate_placed`, its flattening or
         // `refuse`), it is prepared by R19 as under the first.
         if let (Some(_), None) = (level, clip_at) {
@@ -1057,21 +1058,22 @@ fn full(
             let want = cache.rasters.request_with(
                 key,
                 |preparer, flats| -> Result<(Make, Held), String> {
-                    let flat = flats
-                        .request_flat(u64::from(fill.0), |level| flatten(&f.path, f.rule, level));
+                    let flat = flats.request_flat_checked(u64::from(fill.0), |level| {
+                        CheckedFlat::new(flatten(&f.path, f.rule, level)?)
+                    });
                     let lm = Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]);
                     let placement = match flat {
                         Ok((r, fig)) if !refuse.contains(&fill) => {
                             match place_figures(&fig, lm, p.phase) {
-                                Ok(pl) if validate_placed(&fig, &pl).is_ok() => Some((r, pl)),
-                                _ => None,
+                                Ok(pl) => CheckedPlaced::new(&fig, pl).ok().map(|c| (r, c)),
+                                Err(_) => None,
                             }
                         }
                         _ => None,
                     };
                     match placement {
                         Some((r, pl)) => Ok((
-                            Make::Placed(r, pl),
+                            Make::PlacedChecked(r, pl),
                             Held {
                                 clipped: false,
                                 shortened: 0,
