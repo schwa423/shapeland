@@ -57,7 +57,7 @@ within 1% on every row.
 | Renderer and frame | Tiger wall | Tiger CPU | Paris wall | Paris CPU |
 |---|---|---|---|---|
 | `vello_cpu`, 1 thread, full | 5.56 | 5.56 | 127.8 | 127.8 |
-| `vello_cpu`, 8 threads, full | 1.36 | 0.99 | 33.4 | 26.2 |
+| `vello_cpu`, 8 threads, full | 1.36 | 0.99 | 33.4 | 26.1 |
 | `vello_hybrid`, full | 5.78 | 4.26 | 93.6 | 85.6 |
 | Compute Vello, full | 3.58 | 0.59 | 29.0 | 18.8 |
 | Compute Vello, retransform | 3.43 | 0.45 | 11.9 | 2.9 |
