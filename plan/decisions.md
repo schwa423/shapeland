@@ -1388,3 +1388,16 @@ models to pull in and search through relevant information." Charter:
 models; the synthesis runs on Fable; measuring uses a probe that is
 never merged; nothing is built on `spinext`; the findings feed a
 design that needs approval as any other (D-1).
+
+## D-93 — design/018's Q2 answered (a): the demo lends at most two threads for flattening
+
+2026-12-21. Josh: "Yes to threads". design/018's Q2 option (a) is
+approved: the demo, not the layer, runs a frame's flattening misses
+(256 or more) on at most two scoped threads plus the render thread
+(OQ-31), each at user-interactive QoS; the layer gains only
+`flat_held` and the checked request; `spinext-retain` and
+`spinext-core` gain no thread (D-40); the per-frame deadline of D-40
+is deferred until a frame passes one through. This amends D-57 ("no
+flattening threads") and design/012's "Threads for flattening" as
+design/018 section 2 (b) states. Step h3 is built on a branch off
+`spinext` and merged when checked and timed (D-66).
