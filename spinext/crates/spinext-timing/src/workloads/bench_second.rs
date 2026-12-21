@@ -27,13 +27,13 @@
 //! its [`SecondBuilt`]'s counts, then `bound_overflows`.
 
 use objc2::Message;
-use spinext_core::{Target, TileSize};
+use spinext_core::{SurfaceSize, Target, TileSize};
 use spinext_metal::renderer::testing::{Hooks, KeyLog};
 
 use super::bench::{SecondKind, bench_second_block, crossing_views, kinds_of, scripted_views};
 use super::bench_blocks::{BenchUnit, Checked, bench_time, draw, load_unit};
-use super::host::Host;
-use crate::demo::frame::{Built, DemoRenderer, Preparation, SecondBuilt, Stage};
+use super::host::{FrameOut, Frames, Host};
+use crate::demo::frame::{Built, DemoRenderer, DemoScene, Preparation, SecondBuilt, Stage};
 use crate::demo::view::{RendererKind, View};
 
 /// The `bench-second` unit `unit` (`{scene}-{W}x{H}`): its blocks, as the
@@ -50,6 +50,10 @@ pub(super) fn bench_second_part(h: &mut Host<'_>, unit: &str) -> Result<(), Stri
         let views = match kind {
             SecondKind::Bench(k) => scripted_views(k, u.home, u.dims),
             SecondKind::Crossing => crossing_views(u.home, u.dims),
+            SecondKind::CrossingIn
+            | SecondKind::CrossingOut
+            | SecondKind::CrossingBackIn
+            | SecondKind::CrossingBackOut => todo!("h0: the crossing kinds' blocks"),
         }
         .ok_or_else(|| format!("bench-second {unit} {}: no second view", kind.name()))?;
         let block = bench_second_block(u.name, u.dims, kind);
@@ -64,6 +68,29 @@ pub(super) fn bench_second_part(h: &mut Host<'_>, unit: &str) -> Result<(), Stri
         )?;
     }
     Ok(())
+}
+
+/// A crossing block's frames (design/018, section 5): `setup` is
+/// [`super::crossing::crossing_setup`], `frame` is [`bench_time`]'s frame
+/// body with the view [`super::crossing::crossing_timed`] gives.
+#[allow(dead_code)]
+pub(super) struct SetupFrames<'a> {
+    pub(super) stage: Stage,
+    pub(super) scene: &'a DemoScene,
+    pub(super) kind: SecondKind,
+    pub(super) views: [View; 2],
+    pub(super) size: SurfaceSize,
+    pub(super) tile: TileSize,
+}
+
+impl Frames for SetupFrames<'_> {
+    fn setup(&mut self) -> Result<(), String> {
+        todo!("h0: SetupFrames::setup")
+    }
+
+    fn frame(&mut self) -> Result<FrameOut, String> {
+        todo!("h0: SetupFrames::frame")
+    }
 }
 
 /// The frame names of the check's three frames, as item suffixes.

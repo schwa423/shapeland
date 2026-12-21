@@ -197,6 +197,14 @@ pub enum SecondKind {
     Bench(BenchKind),
     /// Home and home times [`CROSS_ZOOM`] ([`crossing_views`]).
     Crossing,
+    /// `crossing-in`: set-up `Stage::clear`, A; timed B, a cold crossing.
+    CrossingIn,
+    /// `crossing-out`: set-up `Stage::clear`, B; timed A, a cold crossing.
+    CrossingOut,
+    /// `crossing-back-in`: set-up B, A; timed B.
+    CrossingBackIn,
+    /// `crossing-back-out`: set-up A, B; timed A.
+    CrossingBackOut,
 }
 
 impl SecondKind {
@@ -205,8 +213,19 @@ impl SecondKind {
         match self {
             SecondKind::Bench(k) => k.name(),
             SecondKind::Crossing => "crossing",
+            SecondKind::CrossingIn
+            | SecondKind::CrossingOut
+            | SecondKind::CrossingBackIn
+            | SecondKind::CrossingBackOut => todo!("h0: the crossing kinds' names"),
         }
     }
+}
+
+/// The group's kinds for a scene in block order (the scene's bench
+/// kinds, `Crossing`, then the four).
+pub fn second_kinds_of(scene: &str) -> Vec<SecondKind> {
+    let _ = scene;
+    todo!("h0: second_kinds_of")
 }
 
 /// The crossing's two views: home, and home times [`CROSS_ZOOM`] about
