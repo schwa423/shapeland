@@ -359,6 +359,9 @@ section.
   no flattening threads; the key index deferred behind a
   measurement. Still open: the SPEC amendment itself (a separate
   decision of Josh's), and each piece's build design.
+  **(c) is built** per [design/017](../design/017-spinext-gpu-transform.md)
+  (approved, D-89): flattened paths kept in GPU memory per
+  power-of-two level and transformed there; (a) and (b) stay open.
 
 - **OQ-32 — Sequencing stage outputs: a timeline.** Raised by Josh
   (2026-12-16) with D-32: should a timeline semaphore, or something

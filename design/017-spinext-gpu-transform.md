@@ -1,5 +1,5 @@
 # 017 — Flattened paths kept and transformed on the GPU (design/012, piece 4)
-Status: Draft
+Status: Approved (2026-12-20)
 Answers: design/012 "Build order" item 4 (the transform stage in
 `metal`, `upload_flat`, the rasterize call for flattened paths,
 per-path bounds, items found on the GPU, levels in the layer);

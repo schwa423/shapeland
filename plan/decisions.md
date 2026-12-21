@@ -1323,3 +1323,19 @@ D-84's list (fills, paths, segments) with the goal's own
 (instances, groups, keys); design/012's "Levels" paragraph names
 power-of-two levels kept down to a quarter (D-85 item 5) where it
 said a factor of 4 apart.
+
+## D-89 — design/017 approved; the side branch merged into `spinext`
+2026-12-20. Josh: "Mark 017 approved." design/017 (flattened paths
+kept and transformed on the GPU; design/012's piece 4) is Approved
+as built on the side branch `spinext-017` (steps g0 to g7 and the
+speed-ups that held when timed), which is merged into `spinext`
+(D-83 item 3). Told to Josh before he approved: a Paris 1280 × 800
+zoom frame takes 33.2 ms under the second preparation against
+66.7 ms under the first, Tiger 1.84 against 2.69 ms, pan-only frames
+unchanged; the dearer frame at a level crossing costs more than the
+first preparation's zoom frame (about 85 ms on Paris, 6.0 ms on
+Tiger), which a later design takes up; the demo's default becomes
+the second preparation (`--preparation first` selects the first,
+D-87); two GPU timings are unexplained
+(`spinext/reports/second-loop-speedups.md`,
+`spinext/reports/gpu-transform-g7.md`).
