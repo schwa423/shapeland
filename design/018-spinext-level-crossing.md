@@ -332,7 +332,8 @@ fn rasterize_checked_all(&mut self, fills: &[(FlatId, CheckedPlaced)])
     self.rasterize_placed_all(&v)
 }
 // spinext-retain: Flats::request_flat_checked(path, make: FnOnce(f64)
-// -> Result<CheckedFlat, E>); pending uploads hold CheckedFlat;
+// -> Result<CheckedFlat, E>) -> Result<(FlatRef, FlatFigures), E>, as
+// request_flat returns; pending uploads hold CheckedFlat;
 // Make::PlacedChecked(FlatRef, CheckedPlaced). The existing methods and
 // variants stay.
 ```
@@ -351,7 +352,7 @@ fn rasterize_checked_all(&mut self, fills: &[(FlatId, CheckedPlaced)])
   ones unwrapped by `placed()`. So a frame of unchecked `Make::Placed`
   misses, as the existing layer tests make (`flat_layer.rs` 187-191,
   whose `UNIT` placement `validate_placed` would refuse), makes today's
-  one call.
+  one call. A frame with no placed miss makes the call it makes today.
 - **`metal`**: `upload_checked` stores the witness's figures and copies
   its points; `rasterize_checked_all` looks up each record (as today),
   refuses the batch with `Error::PlacedOutOfRange` when `fits` is false,
@@ -360,6 +361,9 @@ fn rasterize_checked_all(&mut self, fills: &[(FlatId, CheckedPlaced)])
   877-955: `segments`, `rows_fit` on `q_max`, `stored_box`, and
   `piece_bound`/`item_bound` on `lx`, `ly`, `segments`], equal fields
   and the same `Placed` give the bounds a second call would give [I].
+  `cpu` and `simd` keep the default bodies, which validate each
+  placement against the record they hold, so a witness that does not
+  `fit` is refused by them only when that validation refuses it.
 
 **Why the comparison stays.** `FlatFigures` has public fields, so
 `CheckedPlaced::new` can be called on figures that no path has; the
