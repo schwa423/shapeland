@@ -47,7 +47,32 @@ within 1.5% on every row quoted, and the first is given.
 | Spinext `metal`, full redraw | 2.70 | 0.99 | 63.3 | 49.5 |
 | Spinext `metal`, retained zoom | 1.93 | 0.11 | 33.4 | 21.0 |
 
-## Reading
+## Results at 2048 × 2048 (`frame_wall` and `frame_cpu`, ms)
+
+Run `vello-scenes-2048`, 2026-12-21, 00:56:05 to 01:35:00 PST, the
+same binary and method; tables
+`spinext/reports/data/vello-scenes-2048/`. The two sides agree
+within 1% on every row.
+
+| Renderer and frame | Tiger wall | Tiger CPU | Paris wall | Paris CPU |
+|---|---|---|---|---|
+| `vello_cpu`, 1 thread, full | 5.56 | 5.56 | 127.8 | 127.8 |
+| `vello_cpu`, 8 threads, full | 1.36 | 0.99 | 33.4 | 26.2 |
+| `vello_hybrid`, full | 5.78 | 4.26 | 93.6 | 85.6 |
+| Compute Vello, full | 3.58 | 0.59 | 29.0 | 18.8 |
+| Compute Vello, retransform | 3.43 | 0.45 | 11.9 | 2.9 |
+| Spinext `metal`, full redraw | 5.15 | 1.53 | 82.6 | 52.6 |
+| Spinext `metal`, retained zoom | 3.83 | 0.16 | 45.9 | 21.1 |
+
+At this size Spinext's GPU share grows (Paris: 28.7 ms of the full
+redraw's 82.6, 24.1 of the retained frame's 45.9; 13.1 and 11.8 at
+1280 × 800), while the compute Vello's Paris frame does not grow
+(29.0 against 29.1). Spinext's full redraw of Paris is 2.8 times
+the compute Vello's and 2.5 times `vello_cpu`'s at 8 threads; the
+retained zoom frame is 1.6 and 1.4 times them. It is faster than
+`vello_hybrid` and than `vello_cpu` at one thread.
+
+## Reading (1280 × 800)
 
 - **Paris, full redraw.** Spinext takes 2.2 times the compute
   Vello's frame and 2.0 times `vello_cpu`'s at 8 threads; it is
@@ -85,4 +110,3 @@ within 1.5% on every row quoted, and the first is given.
   `bench` blocks do the same.
 - Vello at the revision in `Cargo.lock` (D-18); default settings;
   `vello_cpu` thread counts 1 and 8 only.
-- 2048 × 2048 was not run.
