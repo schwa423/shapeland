@@ -767,6 +767,10 @@ pub(crate) fn run_units_in(
             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
+            #[cfg(feature = "baselines")]
+            Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
+            #[cfg(not(feature = "baselines"))]
+            Unit::Baselines(_) => return Err(super::BASELINES_NEEDS_FEATURE.to_string()),
             Unit::FrameFlatMetal(scene) => flat_metal::frame_metal_part(&mut host, scene, true)?,
             Unit::FramePrepareMetal(scene) => {
                 flat_metal::frame_metal_part(&mut host, scene, false)?

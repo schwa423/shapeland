@@ -52,6 +52,8 @@ use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+#[cfg(all(target_os = "macos", feature = "baselines"))]
+pub mod baselines;
 pub mod bench;
 #[cfg(target_os = "macos")]
 mod bench_blocks;
@@ -250,6 +252,11 @@ pub enum Unit {
     /// preparation (design/017, "The `bench-second` blocks"): every kind
     /// of [`bench::kinds_of`] and the level crossing. One block each.
     BenchSecond(&'static str),
+    /// [`Unit::Bench`]'s zoom views drawn by the Vello renderers (the
+    /// `baselines` blocks, design/009 goal 6, D-90): with the feature
+    /// `baselines` only, else the run is refused
+    /// ([`BASELINES_NEEDS_FEATURE`]).
+    Baselines(&'static str),
 }
 
 impl Unit {
@@ -287,9 +294,25 @@ impl Unit {
             Unit::FrameChainsPlus(s) => format!("frame-chains-plus1:{s}"),
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
+            Unit::Baselines(s) => format!("baselines:{s}"),
         }
     }
 }
+
+/// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
+/// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
+/// a build with the feature `baselines`.
+pub const BASELINES_UNITS: [Unit; 4] = [
+    Unit::Baselines("tiger-1280x800"),
+    Unit::Baselines("tiger-2048x2048"),
+    Unit::Baselines("paris-1280x800"),
+    Unit::Baselines("paris-2048x2048"),
+];
+
+/// The error for the `baselines` group, or one of its units, in a build
+/// without the feature `baselines`.
+pub const BASELINES_NEEDS_FEATURE: &str =
+    "the baselines blocks need spinext-timing built with --features baselines";
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.

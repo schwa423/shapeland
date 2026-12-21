@@ -2516,6 +2516,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "pollster",
  "raw-window-handle",
  "raw-window-metal",
  "spinext-core",
@@ -2524,6 +2525,11 @@ dependencies = [
  "spinext-retain",
  "spinext-simd",
  "spinext-testkit",
+ "vello",
+ "vello_common",
+ "vello_cpu",
+ "vello_hybrid",
+ "wgpu",
  "winit",
 ]
 
