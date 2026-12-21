@@ -784,6 +784,8 @@ pub(crate) fn run_units_in(
             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
+            Unit::FlushApart(_) => todo!("f0: the flush-apart blocks"),
+            Unit::BenchPaced(_) => todo!("f0: the bench-paced blocks"),
             #[cfg(feature = "baselines")]
             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
             #[cfg(not(feature = "baselines"))]

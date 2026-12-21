@@ -259,6 +259,18 @@ pub enum Unit {
     /// `baselines` only, else the run is refused
     /// ([`BASELINES_NEEDS_FEATURE`]).
     Baselines(&'static str),
+    /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
+    /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
+    /// flush joined to the render (`joined`), and the flush apart
+    /// (`apart`: `Hooks::flush_no_wait()` between the build and
+    /// `render_in_place`). [`FLUSH_APART_UNITS`]; the group
+    /// `flush-apart`. SKELETON (f0-t).
+    FlushApart(&'static str),
+    /// design/019 section 8 (step f0): `timed_frame`'s zoom frame of a
+    /// bench unit (`paris-1280x800`), no markers, paced at 100 ms, in two
+    /// blocks: `bench`'s builder and `bench-second`'s (`second`).
+    /// [`BENCH_PACED_UNITS`]; the group `bench-paced`. SKELETON (f0-t).
+    BenchPaced(&'static str),
 }
 
 impl Unit {
@@ -297,6 +309,8 @@ impl Unit {
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
+            Unit::FlushApart(_) => todo!("f0: flush-apart:{{unit}}"),
+            Unit::BenchPaced(_) => todo!("f0: bench-paced:{{unit}}"),
         }
     }
 }
@@ -315,6 +329,14 @@ pub const BASELINES_UNITS: [Unit; 4] = [
 /// without the feature `baselines`.
 pub const BASELINES_NEEDS_FEATURE: &str =
     "the baselines blocks need spinext-timing built with --features baselines";
+
+/// design/019 section 8: the `flush-apart` unit, Tiger at
+/// 2048 × 2048. Not in the default set.
+pub const FLUSH_APART_UNITS: [Unit; 1] = [Unit::FlushApart("tiger-2048x2048")];
+
+/// design/019 section 8: the `bench-paced` unit, Paris at 1280 × 800.
+/// Not in the default set, not in [`PACED_UNITS`].
+pub const BENCH_PACED_UNITS: [Unit; 1] = [Unit::BenchPaced("paris-1280x800")];
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.

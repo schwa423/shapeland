@@ -4029,6 +4029,13 @@ pub mod testing {
         /// nothing.
         fn take_render_times(&mut self) -> Vec<RenderTimes>;
 
+        /// design/019 (section 6): the flushes committed in command
+        /// buffers of their own while a probe is set ([`FlushTimes`]),
+        /// oldest first, up to the first not complete at this call (one
+        /// poll, no wait); those returned are removed. Empty without a
+        /// probe.
+        fn take_flush_times(&mut self) -> Vec<FlushTimes>;
+
         /// The target buffer `token` refers to: the renderer's target
         /// buffer when the render was issued (a later size change makes the
         /// renderer a new one; the token keeps its own), W × H `RGBA8`
@@ -4426,6 +4433,10 @@ pub mod testing {
 
         fn take_render_times(&mut self) -> Vec<RenderTimes> {
             MetalRenderer::take_render_times(self)
+        }
+
+        fn take_flush_times(&mut self) -> Vec<FlushTimes> {
+            MetalRenderer::take_flush_times(self)
         }
 
         fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
@@ -5052,6 +5063,30 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         pub marks: Option<[[Option<u64>; 2]; MARKS]>,
     }
 
+    /// design/019 (section 6, step f0): what a [`Probe`] recorded of one
+    /// flush committed in a command buffer of its own: `flush()`,
+    /// `flush_no_wait`, `raster_value()`'s, and from step f2 each early
+    /// flush; not a render's joined flush, not a chunked fill's buffers.
+    ///
+    /// SKELETON (f0-t): fields as design/019 section 6 gives them; the
+    /// builder of f0 records them.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct FlushTimes {
+        /// Its command buffer's value.
+        pub value: super::TimelineValue,
+        /// Whether it was an early flush: false until step f2.
+        pub early: bool,
+        /// Wall time of the `flush_queue` call that made it, seconds.
+        pub cpu_seconds: f64,
+        /// Read as its commit returns.
+        pub committed: std::time::Instant,
+        /// Its command buffer's `GPUStartTime`, host seconds, on the
+        /// clock of [`RenderTimes::gpu_start`].
+        pub gpu_start: f64,
+        /// Its command buffer's `GPUEndTime`, on the same clock.
+        pub gpu_end: f64,
+    }
+
     /// The marker pipeline and its counter sample buffers, one per frame
     /// slot ([`super::SLOTS`]): a render samples into its frame slot's,
     /// which no later render writes before the frame slot is reclaimed.
@@ -5365,6 +5400,13 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         /// See [`crate::renderer::testing::Hooks::take_render_times`].
         pub(crate) fn take_render_times(&mut self) -> Vec<RenderTimes> {
             self.probe.as_ref().map(Probe::take).unwrap_or_default()
+        }
+
+        /// See [`crate::renderer::testing::Hooks::take_flush_times`].
+        ///
+        /// SKELETON (f0-t): the builder of f0 implements it.
+        pub(crate) fn take_flush_times(&mut self) -> Vec<FlushTimes> {
+            todo!("f0: take_flush_times")
         }
 
         /// See [`crate::renderer::testing::Hooks::in_place_buffer`].

@@ -106,6 +106,12 @@ pub struct FlushLog {
     /// flush's one transform dispatch, then per flat chain the scan's
     /// three and `flat_expand` before its twenty) and sorts.
     pub flat_chains: u32,
+    /// design/019: the early flushes made in the group. 0 until step f2,
+    /// which makes the first early flush.
+    pub early: u32,
+    /// design/019: the T1s and T2s of the group at which early flushes
+    /// were on and none was made. 0 until step f2.
+    pub early_deferred: u32,
 }
 
 /// The pool's capacity and what it did since the renderer was made.
