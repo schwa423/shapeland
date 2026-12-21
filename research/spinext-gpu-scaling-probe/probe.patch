@@ -1,3 +1,27 @@
+diff --git a/spinext/crates/spinext-metal/src/batch.rs b/spinext/crates/spinext-metal/src/batch.rs
+index 27ce4f2..7cb512e 100644
+--- a/spinext/crates/spinext-metal/src/batch.rs
++++ b/spinext/crates/spinext-metal/src/batch.rs
+@@ -599,7 +599,8 @@ pub(crate) fn encode_emit_after(
+     let device = &*k.device;
+     *created += keys.reserve(device, input.pieces_bound);
+     let s = scratch.reserve(device, input, created);
+-    let encoder = compute_encoder(command_buffer);
++    let encoder =
++        crate::flush_samples::encoder(command_buffer, crate::flush_samples::SampleTag::Emit);
+     before(&encoder);
+     encode_emit_into(k, &encoder, &s, &keys.a, input);
+     encoder.endEncoding();
+@@ -755,7 +756,8 @@ pub(crate) fn encode_sort_reduce_into(
+     let raster_params = bytes_of(&raster_params);
+     let rc = || at(input.rc);
+     let fills = || at(input.fills);
+-    let encoder = compute_encoder(command_buffer);
++    let encoder =
++        crate::flush_samples::encoder(command_buffer, crate::flush_samples::SampleTag::Reduce);
+     run(
+         &encoder,
+         &p.batch_heads,
 diff --git a/spinext/crates/spinext-metal/src/batch_hooks.rs b/spinext/crates/spinext-metal/src/batch_hooks.rs
 index 86492d3..73d5458 100644
 --- a/spinext/crates/spinext-metal/src/batch_hooks.rs
@@ -275,31 +299,222 @@ index 86492d3..73d5458 100644
      /// See [`crate::renderer::testing::Hooks::batch_stages_output`].
      pub(crate) fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
          let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+diff --git a/spinext/crates/spinext-metal/src/flush_samples.rs b/spinext/crates/spinext-metal/src/flush_samples.rs
+new file mode 100644
+index 0000000..4f8a319
+--- /dev/null
++++ b/spinext/crates/spinext-metal/src/flush_samples.rs
+@@ -0,0 +1,170 @@
++// Copyright 2026 the Shapeland Authors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++//! PROBE (gscale, never merged): GPU counter samples attached to the
++//! compute encoders of a flush's chains. While enabled on the thread,
++//! `encode_emit_after` and `encode_sort_reduce_into` make their encoder
++//! through [`encoder`], which attaches start and end samples to its pass
++//! descriptor; disabled (the default) it is exactly `compute_encoder`.
++//! The sort's own encoders are not sampled (the sorter makes them).
++
++#![cfg(target_os = "macos")]
++
++use core::cell::RefCell;
++
++use objc2::rc::{Retained, autoreleasepool};
++use objc2::runtime::ProtocolObject;
++use objc2_foundation::NSRange;
++use objc2_metal::{
++    MTLCommandBuffer, MTLCommonCounterSetTimestamp, MTLComputePassDescriptor, MTLCounterErrorValue,
++    MTLCounterSampleBuffer, MTLCounterSampleBufferDescriptor, MTLCounterSamplingPoint,
++    MTLCounterSet, MTLDevice, MTLStorageMode,
++};
++
++use crate::metal::{CommandBuffer, ComputeEncoder, Device, compute_encoder, count_encoder};
++
++/// Which encoder a sample pair belongs to.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum SampleTag {
++    /// A chain's emit encoder (`batch_init` to `batch_emit`).
++    Emit,
++    /// A chain's reduce encoder (`batch_heads` to `batch_advance`).
++    Reduce,
++}
++
++/// One sampled encoder: its tag and its start and end timestamps in GPU
++/// ticks (`None` where the sample failed).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FlushSample {
++    /// The encoder.
++    pub tag: SampleTag,
++    /// Start of encoder.
++    pub start: Option<u64>,
++    /// End of encoder.
++    pub end: Option<u64>,
++}
++
++struct Sampler {
++    buffer: Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>,
++    capacity: usize,
++    enabled: bool,
++    tags: Vec<SampleTag>,
++}
++
++thread_local! {
++    static SAMPLER: RefCell<Option<Sampler>> = const { RefCell::new(None) };
++}
++
++/// Makes the thread's sample buffer for up to `encoders` sampled encoders.
++pub(crate) fn install(device: &Device, encoders: usize) -> Result<(), String> {
++    let name = unsafe { MTLCommonCounterSetTimestamp }.to_string();
++    let sets = device
++        .counterSets()
++        .ok_or("the device has no counter sets")?;
++    let set: Retained<ProtocolObject<dyn MTLCounterSet>> = (0..sets.count())
++        .map(|i| sets.objectAtIndex(i))
++        .find(|s| s.name().to_string() == name)
++        .ok_or_else(|| format!("the device has no {name} counter set"))?;
++    if !device.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary) {
++        return Err("the device does not sample at stage boundaries".into());
++    }
++    let descriptor = MTLCounterSampleBufferDescriptor::new();
++    descriptor.setCounterSet(Some(&set));
++    descriptor.setStorageMode(MTLStorageMode::Shared);
++    // SAFETY: a small positive count.
++    unsafe { descriptor.setSampleCount(2 * encoders) };
++    let buffer = device
++        .newCounterSampleBufferWithDescriptor_error(&descriptor)
++        .map_err(|e| e.localizedDescription().to_string())?;
++    SAMPLER.with(|s| {
++        *s.borrow_mut() = Some(Sampler {
++            buffer,
++            capacity: encoders,
++            enabled: false,
++            tags: Vec::new(),
++        })
++    });
++    Ok(())
++}
++
++/// Enables or disables sampling and forgets the samples of the last
++/// enabled stretch.
++pub(crate) fn enable(on: bool) {
++    SAMPLER.with(|s| {
++        if let Some(s) = s.borrow_mut().as_mut() {
++            s.enabled = on;
++            s.tags.clear();
++        }
++    });
++}
++
++/// A compute encoder on `command_buffer`, with samples attached when
++/// sampling is enabled and room is left; else `compute_encoder`'s.
++pub(crate) fn encoder(command_buffer: &CommandBuffer, tag: SampleTag) -> Retained<ComputeEncoder> {
++    let slot = SAMPLER.with(|s| {
++        let mut s = s.borrow_mut();
++        let s = s.as_mut()?;
++        (s.enabled && s.tags.len() < s.capacity).then(|| {
++            s.tags.push(tag);
++            (s.buffer.clone(), s.tags.len() - 1)
++        })
++    });
++    let Some((buffer, n)) = slot else {
++        return compute_encoder(command_buffer);
++    };
++    count_encoder();
++    autoreleasepool(|_| {
++        let descriptor = MTLComputePassDescriptor::computePassDescriptor();
++        // SAFETY: attachment 0 exists; both indices are below 2 · capacity.
++        let attachment = unsafe {
++            descriptor
++                .sampleBufferAttachments()
++                .objectAtIndexedSubscript(0)
++        };
++        attachment.setSampleBuffer(Some(&buffer));
++        unsafe {
++            attachment.setStartOfEncoderSampleIndex(2 * n);
++            attachment.setEndOfEncoderSampleIndex(2 * n + 1);
++        }
++        command_buffer
++            .computeCommandEncoderWithDescriptor(&descriptor)
++            .expect("a sampled compute encoder")
++    })
++}
++
++/// The samples of the encoders made since [`enable`], their command
++/// buffers completed; clears them.
++pub(crate) fn take() -> Vec<FlushSample> {
++    SAMPLER.with(|s| {
++        let mut s = s.borrow_mut();
++        let Some(s) = s.as_mut() else {
++            return Vec::new();
++        };
++        let tags = core::mem::take(&mut s.tags);
++        if tags.is_empty() {
++            return Vec::new();
++        }
++        // SAFETY: the range is within the buffer, shared storage, and the
++        // command buffers that wrote it have completed.
++        let data = unsafe {
++            s.buffer.resolveCounterRange(NSRange {
++                location: 0,
++                length: 2 * tags.len(),
++            })
++        }
++        .expect("resolved counter data");
++        let bytes = data.to_vec();
++        let word = |i: usize| {
++            let t = u64::from_ne_bytes(bytes[8 * i..8 * i + 8].try_into().expect("8 bytes"));
++            (t != 0 && t != MTLCounterErrorValue).then_some(t)
++        };
++        tags.iter()
++            .enumerate()
++            .map(|(n, &tag)| FlushSample {
++                tag,
++                start: word(2 * n),
++                end: word(2 * n + 1),
++            })
++            .collect()
++    })
++}
+diff --git a/spinext/crates/spinext-metal/src/lib.rs b/spinext/crates/spinext-metal/src/lib.rs
+index b486980..0d473dc 100644
+--- a/spinext/crates/spinext-metal/src/lib.rs
++++ b/spinext/crates/spinext-metal/src/lib.rs
+@@ -71,6 +71,8 @@
+ //! not yet selected on the model ([`renderer::testing`]).
+ 
+ mod batch_hooks;
++#[cfg(target_os = "macos")]
++mod flush_samples;
+ mod frame_hooks;
+ pub mod model;
+ pub mod msl;
 diff --git a/spinext/crates/spinext-metal/src/renderer.rs b/spinext/crates/spinext-metal/src/renderer.rs
-index 7cd8169..14cf482 100644
+index 7cd8169..3cfe321 100644
 --- a/spinext/crates/spinext-metal/src/renderer.rs
 +++ b/spinext/crates/spinext-metal/src/renderer.rs
-@@ -1171,6 +1171,10 @@ pub struct MetalRenderer {
+@@ -1171,6 +1171,11 @@ pub struct MetalRenderer {
      last_segments: Vec<Segment>,
      last_cell_runs: Vec<BatchItem>,
      last_chained: Vec<(usize, usize, usize)>,
 +    /// PROBE (gscale): whether a flush keeps the command buffers it
 +    /// commits itself, and those kept.
 +    flush_capture: bool,
++    flush_samples_installed: bool,
 +    flush_cbs: Vec<Retained<CommandBuffer>>,
      /// The timeline (design/014): every valued command buffer, polled
      /// and waited on here and by the [`InPlace`] tokens.
      timeline: SharedTimeline,
-@@ -1284,6 +1288,8 @@ impl MetalRenderer {
+@@ -1284,6 +1289,9 @@ impl MetalRenderer {
                  last_segments: Vec::new(),
                  last_cell_runs: Vec::new(),
                  last_chained: Vec::new(),
 +                flush_capture: false,
++                flush_samples_installed: false,
 +                flush_cbs: Vec::new(),
                  timeline: SharedTimeline::new(),
                  flushes: Vec::new(),
                  flush_log: FlushLog::default(),
-@@ -2085,6 +2091,9 @@ impl MetalRenderer {
+@@ -2085,6 +2093,9 @@ impl MetalRenderer {
          {
              own.commit();
              log.command_buffers += 1;
@@ -309,7 +524,15 @@ index 7cd8169..14cf482 100644
              let value = self.committed(own);
              self.flushes.push(value);
          }
-@@ -3627,7 +3636,7 @@ pub mod testing {
+@@ -3617,6 +3628,7 @@ impl Intermediates for MetalRenderer {
+ /// compares the two directly.
+ pub mod testing {
+     pub use crate::batch_hooks::{FlushLog, PoolLog};
++    pub use crate::flush_samples::{FlushSample, SampleTag};
+     pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
+     pub use crate::raster::{LoopKernel, LoopOutput};
+ 
+@@ -3627,7 +3639,7 @@ pub mod testing {
      use spinext_core::{Frame, SurfaceSize, Target, TileSize};
  
      use super::MetalRenderer;
@@ -318,7 +541,7 @@ index 7cd8169..14cf482 100644
      use crate::kernels::{
          CompositeBindings, KeyShifts, PlaceBindings, Skip, candidates, composite_params,
          place_params, place_scratch, segment_params, upload, values_of,
-@@ -3654,6 +3663,32 @@ pub mod testing {
+@@ -3654,6 +3666,32 @@ pub mod testing {
  
      use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, pipeline};
  
@@ -351,7 +574,7 @@ index 7cd8169..14cf482 100644
      /// Which stages run on the GPU: a suffix of the pipeline (design/006,
      /// "Feeding stages from the model during bring-up"). For the stages
      /// not selected the staged model writes their output into the same
-@@ -3955,6 +3990,13 @@ pub mod testing {
+@@ -3955,6 +3993,13 @@ pub mod testing {
          /// If `bits` is above `BATCH_PIECE_MAX_BITS`.
          fn force_piece_bits(&mut self, bits: u32);
  
@@ -365,7 +588,7 @@ index 7cd8169..14cf482 100644
          /// The chunks the last rasterize on the GPU took; 0 before the
          /// first. A flush counts as rasterizing its fills in the order they
          /// run, the fills over the piece capacity first, then the chains:
-@@ -4158,6 +4200,16 @@ pub mod testing {
+@@ -4158,6 +4203,26 @@ pub mod testing {
          /// What the last flush did.
          fn flush_log(&self) -> FlushLog;
  
@@ -379,10 +602,20 @@ index 7cd8169..14cf482 100644
 +        /// completed (after [`MetalRenderer::flush`] they have).
 +        fn take_flush_gpu_seconds(&mut self) -> f64;
 +
++        /// PROBE (gscale): attaches counter samples to the emit and reduce
++        /// encoders of every chain the next flushes encode, until
++        /// [`Self::take_flush_samples`]. Makes the sample buffer on the
++        /// first call.
++        fn arm_flush_samples(&mut self) -> Result<(), String>;
++
++        /// PROBE (gscale): the samples of the encoders made since the last
++        /// arm or take, their command buffers completed; sampling stays on.
++        fn take_flush_samples(&mut self) -> Vec<FlushSample>;
++
          /// One batch on the GPU, as the model's
          /// [`crate::model::batch::rasterize_batch`]: the CPU's tables, emit,
          /// sort and reduce as one chain, into a pool loaded from `pool`,
-@@ -4280,6 +4332,13 @@ pub mod testing {
+@@ -4280,6 +4345,13 @@ pub mod testing {
          /// into an empty pool.
          fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers);
  
@@ -396,7 +629,7 @@ index 7cd8169..14cf482 100644
          /// Flushes the queue, then compacts the pool whatever its holes, as
          /// [`Self::force_compaction`] does, and returns the compaction's
          /// command buffer's GPU time in seconds.
-@@ -4383,6 +4442,10 @@ pub mod testing {
+@@ -4383,6 +4455,10 @@ pub mod testing {
              MetalRenderer::force_piece_bits(self, bits)
          }
  
@@ -407,12 +640,25 @@ index 7cd8169..14cf482 100644
          fn rasterize_chunks(&self) -> u32 {
              MetalRenderer::rasterize_chunks(self)
          }
-@@ -4519,6 +4582,17 @@ pub mod testing {
+@@ -4519,6 +4595,30 @@ pub mod testing {
              MetalRenderer::flush_log(self)
          }
  
 +        fn capture_flush_gpu(&mut self) {
 +            self.flush_capture = true;
++        }
++
++        fn arm_flush_samples(&mut self) -> Result<(), String> {
++            if !self.flush_samples_installed {
++                crate::flush_samples::install(&self.kernels.device, 64)?;
++                self.flush_samples_installed = true;
++            }
++            crate::flush_samples::enable(true);
++            Ok(())
++        }
++
++        fn take_flush_samples(&mut self) -> Vec<FlushSample> {
++            crate::flush_samples::take()
 +        }
 +
 +        fn take_flush_gpu_seconds(&mut self) -> f64 {
@@ -425,7 +671,7 @@ index 7cd8169..14cf482 100644
          fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
              MetalRenderer::run_batch(self, fills, pool)
          }
-@@ -4575,6 +4649,10 @@ pub mod testing {
+@@ -4575,6 +4675,10 @@ pub mod testing {
              MetalRenderer::batch_stages_output(self, s)
          }
  
@@ -436,7 +682,7 @@ index 7cd8169..14cf482 100644
          fn time_compaction(&mut self) -> f64 {
              MetalRenderer::time_compaction(self)
          }
-@@ -4686,6 +4764,32 @@ pub mod testing {
+@@ -4686,6 +4790,32 @@ pub mod testing {
              self.piece_capacity = pieces;
          }
  
@@ -501,10 +747,25 @@ index dc1530a..84d87e4 100644
                          n if n.starts_with("baselines:") => {
                              baselines_units()?;
 diff --git a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
-index f63344d..96e26f4 100644
+index f63344d..b9f400c 100644
 --- a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
 +++ b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
-@@ -208,6 +208,105 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+@@ -41,12 +41,13 @@ use objc2::rc::Retained;
+ use spinext_core::{Rect, SurfaceSize, Target, TileSize};
+ use spinext_metal::metal::Device;
+ use spinext_metal::renderer::MetalRenderer;
+-use spinext_metal::renderer::testing::{Hooks, KeyLog};
++use spinext_metal::renderer::testing::{FlushSample, Hooks, KeyLog, SampleTag};
+ 
+ use super::bench::{
+     BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
+     scripted_views, tile_kinds_of, unit_parts,
+ };
++use super::gpu_probe::{GpuProbe, WorkFactor};
+ use super::host::{FrameFn, FrameOut, Host, Pace};
+ use super::stages::{plain_measures, render_measures};
+ use crate::demo::frame::{Built, DemoRenderer, DemoScene, Stage, load_scene};
+@@ -208,6 +209,226 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
      Ok(())
  }
  
@@ -513,12 +774,52 @@ index f63344d..96e26f4 100644
 +/// views A, B, A checked against the reference, same alternation from view
 +/// B, same warm-up), with each timed frame's queued fills flushed in the
 +/// flush's own command buffer after the build and before the render.
-+pub(super) fn flush_early_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++/// What a `flush_early_part` block adds to the plain real flush.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum EarlyVariant {
++    /// Nothing: the block `...; the real flush in its own command buffer`.
++    Plain,
++    /// A fixed GPU load of about this many ms, waited for just before the
++    /// flush (S2): `...; the real flush; warm <W> ms`.
++    Warm(u32),
++    /// GPU counter samples at the flush's chain encoders (S3):
++    /// `...; the real flush; by stage`.
++    ByStage,
++}
++
++/// The harness's calibration kernel, run `n` times so that `n` of its
++/// runs take about `ms` ms on a warmed GPU: `n`.
++fn warm_runs(probe: &GpuProbe, ms: u32) -> Result<usize, String> {
++    let mut each = Vec::new();
++    for i in 0..24 {
++        let t = probe.run(WorkFactor::One)?.seconds();
++        if i >= 8 {
++            each.push(t);
++        }
++    }
++    each.sort_by(f64::total_cmp);
++    let median = each[each.len() / 2];
++    Ok(((f64::from(ms) * 1e-3 / median).round() as usize).max(1))
++}
++
++pub(super) fn flush_early_part(
++    h: &mut Host<'_>,
++    unit: &str,
++    variant: EarlyVariant,
++) -> Result<(), String> {
 +    let u = load_unit(unit)?;
 +    let tile = h.tile();
 +    let samples = h.params.b2b_samples;
 +    let kind = BenchKind::Zoom;
-+    let block = format!("flush-scenes/{unit}/zoom; the real flush in its own command buffer");
++    let block = match variant {
++        EarlyVariant::Plain => {
++            format!("flush-scenes/{unit}/zoom; the real flush in its own command buffer")
++        }
++        EarlyVariant::Warm(ms) => {
++            format!("flush-scenes/{unit}/zoom; the real flush; warm {ms} ms")
++        }
++        EarlyVariant::ByStage => format!("flush-scenes/{unit}/zoom; the real flush; by stage"),
++    };
 +    let views =
 +        scripted_views(kind, u.home, u.dims).ok_or_else(|| format!("{block}: no second view"))?;
 +    let mut refstage = Stage::new(u.reference)?;
@@ -540,6 +841,18 @@ index f63344d..96e26f4 100644
 +            .into(),
 +    ));
 +    metal_of(&mut stage).capture_flush_gpu();
++    if variant == EarlyVariant::ByStage {
++        metal_of(&mut stage).arm_flush_samples()?;
++    }
++    let warm = match variant {
++        EarlyVariant::Warm(ms) => {
++            let probe = GpuProbe::new(&device)?;
++            let n = warm_runs(&probe, ms)?;
++            items.push(("warm_runs".into(), n.to_string()));
++            Some((probe, n))
++        }
++        _ => None,
++    };
 +    let mut next = 1usize;
 +    let (demo, size) = (&u.demo, u.size);
 +    h.block(
@@ -553,6 +866,14 @@ index f63344d..96e26f4 100644
 +            let t0 = Instant::now();
 +            let built = stage.build(demo, &view, size, demo.background)?;
 +            let r = metal_of(&mut stage);
++            let mut warm_gpu = None;
++            if let Some((probe, n)) = &warm {
++                let mut total = 0.0;
++                for _ in 0..*n {
++                    total += probe.run(WorkFactor::One)?.seconds();
++                }
++                warm_gpu = Some(total * 1e6);
++            }
 +            let before = r.pool_log();
 +            let tf = Instant::now();
 +            r.flush();
@@ -560,6 +881,11 @@ index f63344d..96e26f4 100644
 +            let after = r.pool_log();
 +            let log = r.flush_log();
 +            let flush_gpu = r.take_flush_gpu_seconds() * 1e6;
++            let samples = if variant == EarlyVariant::ByStage {
++                r.take_flush_samples()
++            } else {
++                Vec::new()
++            };
 +            let token = r
 +                .render_in_place(&built.frame, tile, &built.frame.damage)
 +                .map_err(|e| format!("render: {e:?}"))?;
@@ -601,10 +927,66 @@ index f63344d..96e26f4 100644
 +                ("flush_flat_chains".to_string(), n(log.flat_chains)),
 +                ("flush_buffers_created".to_string(), n(log.buffers_created)),
 +            ]);
++            let compacted = after.compactions != before.compactions;
++            out.rows.push((
++                if compacted {
++                    "flush_gpu_if_compaction"
++                } else {
++                    "flush_gpu_if_none"
++                }
++                .to_string(),
++                flush_gpu,
++            ));
++            if let Some(w) = warm_gpu {
++                out.rows.push(("warm_gpu".to_string(), w));
++            }
++            out.rows.extend(stage_rows(&samples)?);
 +            Ok(out)
 +        }),
 +        items,
 +    )
++}
++
++/// S3's rows from the flush's samples (an emit encoder then a reduce
++/// encoder per chain, in order): `real.emit`, `real.sort` (each chain's
++/// reduce start less its emit end), `real.reduce`, summed over chains, and
++/// `real.chain<n>` (emit start to reduce end), microseconds at 1 tick per
++/// nanosecond.
++fn stage_rows(samples: &[FlushSample]) -> Result<Vec<(String, f64)>, String> {
++    if samples.is_empty() {
++        return Ok(Vec::new());
++    }
++    if !samples.len().is_multiple_of(2) {
++        return Err(format!("{} sampled encoders, not pairs", samples.len()));
++    }
++    let (mut emit, mut sort, mut reduce) = (0.0, 0.0, 0.0);
++    let mut chains = Vec::new();
++    for (c, pair) in samples.chunks(2).enumerate() {
++        let [e, r] = pair else { unreachable!() };
++        if e.tag != SampleTag::Emit || r.tag != SampleTag::Reduce {
++            return Err(format!("chain {c}: sampled encoders out of order"));
++        }
++        let (Some(e0), Some(e1), Some(r0), Some(r1)) = (e.start, e.end, r.start, r.end) else {
++            return Err(format!("chain {c}: a counter sample failed"));
++        };
++        let us = |a: u64, b: u64| b.saturating_sub(a) as f64 / 1e3;
++        emit += us(e0, e1);
++        sort += us(e1, r0);
++        reduce += us(r0, r1);
++        chains.push(us(e0, r1));
++    }
++    let mut rows = vec![
++        ("real.emit".to_string(), emit),
++        ("real.sort".to_string(), sort),
++        ("real.reduce".to_string(), reduce),
++    ];
++    rows.extend(
++        chains
++            .into_iter()
++            .enumerate()
++            .map(|(c, v)| (format!("real.chain{c}"), v)),
++    );
++    Ok(rows)
 +}
 +
  /// The `bench-tiles` unit `unit` (`{scene}-{W}x{H}`): for each kind of
@@ -612,10 +994,10 @@ index f63344d..96e26f4 100644
  /// block without markers as [`bench_part`] runs it, on a renderer at that
 diff --git a/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
 new file mode 100644
-index 0000000..a84dbe0
+index 0000000..f67f2bd
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,316 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -629,6 +1011,8 @@ index 0000000..a84dbe0
 +//! Before timing, and again after timing with the split reduce, each
 +//! chain's staged output must equal `run_batch_items`'s.
 +
++use std::time::{Duration, Instant};
++
 +use objc2::Message;
 +use spinext_metal::model::batch::{BatchRun, FillSegments};
 +use spinext_metal::model::pool::PoolBuffers;
@@ -637,10 +1021,36 @@ index 0000000..a84dbe0
 +
 +use super::bench::{BenchKind, scripted_views};
 +use super::bench_blocks::load_unit;
-+use super::host::{FrameFn, FrameOut, Host, Pace};
++use super::host::{FrameFn, FrameOut, Frames, Host, Pace};
 +use super::stages::metal;
 +use crate::demo::frame::{DemoRenderer, Stage};
 +use crate::demo::view::RendererKind;
++
++/// S1's frames: `gap` of sleep or spin before each repetition (in `setup`,
++/// outside every row), then `f`.
++struct GapFrames<F> {
++    gap: Duration,
++    spin: bool,
++    f: F,
++}
++
++impl<F: FnMut() -> Result<FrameOut, String>> Frames for GapFrames<F> {
++    fn setup(&mut self) -> Result<(), String> {
++        if self.spin {
++            let t = Instant::now();
++            while t.elapsed() < self.gap {
++                std::hint::spin_loop();
++            }
++        } else if !self.gap.is_zero() {
++            std::thread::sleep(self.gap);
++        }
++        Ok(())
++    }
++
++    fn frame(&mut self) -> Result<FrameOut, String> {
++        (self.f)()
++    }
++}
 +
 +/// A chain's piece bound, true pieces, key low bit and radix passes.
 +type ChainRow = (usize, usize, u32, u32);
@@ -843,7 +1253,66 @@ index 0000000..a84dbe0
 +        r.time_batch_reduce_split(s);
 +        check(&r, s, &run, &pool, c, "after timing, split reduce")?;
 +    }
-+    super::bench_blocks::flush_early_part(h, unit)
++    if matches!(
++        unit,
++        "paris-1280x800" | "paris-2048x2048" | "tiger-2048x2048"
++    ) {
++        // S1: the staged flush after an idle gap.
++        for (kind, spin) in [("sleep", false), ("spin", true)] {
++            for gap in [0u64, 5, 20, 50, 100] {
++                let name = format!("flush-scenes/{unit}/zoom; staged; gap {gap} ms; {kind}");
++                let mut frames = GapFrames {
++                    gap: Duration::from_millis(gap),
++                    spin,
++                    f: || {
++                        let mut v = [0.0f64; 6];
++                        for s in &mut stages {
++                            let t = r.time_batch_stages(s);
++                            for (a, b) in v
++                                .iter_mut()
++                                .zip([t.init, t.count, t.scan, t.emit, t.sort, t.reduce])
++                            {
++                                *a += b * 1e6;
++                            }
++                        }
++                        let mut rows: Vec<(String, f64)> =
++                            ["init", "count", "scan", "emit", "sort", "reduce"]
++                                .iter()
++                                .zip(v)
++                                .map(|(n, x)| (n.to_string(), x))
++                                .collect();
++                        rows.push(("sum".to_string(), v.iter().sum()));
++                        Ok(FrameOut { rows, gpu: None })
++                    },
++                };
++                h.block(
++                    name,
++                    Pace::B2b,
++                    samples,
++                    &device,
++                    &mut frames,
++                    vec![(
++                        "note".to_string(),
++                        format!(
++                            "S1: {gap} ms {kind} before each repetition, not in any row; chains \
++                             in order, no reduce split"
++                        ),
++                    )],
++                )?;
++            }
++        }
++    }
++    use super::bench_blocks::{EarlyVariant, flush_early_part};
++    flush_early_part(h, unit, EarlyVariant::Plain)?;
++    if matches!(
++        unit,
++        "paris-1280x800" | "paris-2048x2048" | "tiger-2048x2048"
++    ) {
++        flush_early_part(h, unit, EarlyVariant::Warm(2))?;
++        flush_early_part(h, unit, EarlyVariant::Warm(8))?;
++        flush_early_part(h, unit, EarlyVariant::ByStage)?;
++    }
++    Ok(())
 +}
 diff --git a/spinext/crates/spinext-timing/src/workloads/host.rs b/spinext/crates/spinext-timing/src/workloads/host.rs
 index 1741649..51026e1 100644

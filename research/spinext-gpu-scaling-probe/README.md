@@ -35,3 +35,13 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   PST; both blocks): `runs.tsv` and `summary.tsv` of two runs each (`a`,
   `b`), 31 samples a block; `samples.sha256` records the samples files,
   which are not kept.
+- `data/flush-scenes-3/` (2026-12-21, 12:19:23 to 12:25:11 PST; **a
+  preliminary run on a busy machine**, load average 6 to 19, other
+  builds running): the patch's third round, for `paris-1280x800`,
+  `paris-2048x2048` and `tiger-2048x2048`: `staged; gap <G> ms;
+  <sleep|spin>` (findings section 6, S1), `the real flush; warm <W> ms`
+  (S2), `the real flush; by stage` (S3: counter samples on the flush's
+  emit and reduce encoders; `real.sort` is the interval between them),
+  and in every real block `flush_gpu_if_compaction` and
+  `flush_gpu_if_none`. A staged block for flat chains was not built
+  (it would need the flat chains' encoding rewritten).
