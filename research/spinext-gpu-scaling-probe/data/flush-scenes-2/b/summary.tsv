@@ -1,0 +1,195 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 1
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: e51e8414d72b7f66b44cb9d4eaed47c1106731f20de0b53d31261bed0df2f31e
+# samples_bytes: 743414
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	init	1	4.624947905540466	4.624947905540466	4.624947905540466	4.624947905540466	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	count	1	39.66642543673515	39.66642543673515	39.66642543673515	39.66642543673515	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	scan	1	18.9170241355896	18.9170241355896	18.9170241355896	18.9170241355896	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	emit	1	134.62500646710396	134.62500646710396	134.62500646710396	134.62500646710396	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	sort	1	304.49964106082916	304.49964106082916	304.49964106082916	304.49964106082916	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce	1	359.7498871386051	359.7498871386051	359.7498871386051	359.7498871386051	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	sum	1	866.7497895658016	866.7497895658016	866.7497895658016	866.7497895658016	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.heads	1	9.4585120677948	9.4585120677948	9.4585120677948	9.4585120677948	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.scan_heads	1	25.70822834968567	25.70822834968567	25.70822834968567	25.70822834968567	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.runs	1	21.374784409999847	21.374784409999847	21.374784409999847	21.374784409999847	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.scan_runs	1	22.7498821914196	22.7498821914196	22.7498821914196	22.7498821914196	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.compact	1	212.29172125458717	212.29172125458717	212.29172125458717	212.29172125458717	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.prefix	1	46.54191434383392	46.54191434383392	46.54191434383392	46.54191434383392	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.tail	1	30.91711550951004	30.91711550951004	30.91711550951004	30.91711550951004	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	95.958	95.958	95.958	95.958	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_gpu_us	1	847.9999378323555	847.9999378323555	847.9999378323555	847.9999378323555	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_wall_us	1	2350.166	2350.166	2350.166	2350.166	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	94.042	94.042	94.042	94.042	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_gpu_us	1	255.62476366758347	255.62476366758347	255.62476366758347	255.62476366758347	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_wall_us	1	631.708	631.708	631.708	631.708	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	frame_gpu	1	579.3748423457146	579.3748423457146	579.3748423457146	579.3748423457146	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_gpu	1	864.7502399981022	864.7502399981022	864.7502399981022	864.7502399981022	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_wall	1	1158.5	1158.5	1158.5	1158.5	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	frame_wall	1	4004.2080000000005	4004.2080000000005	4004.2080000000005	4004.2080000000005	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	compactions	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	entry_capacity	1	524288	524288	524288	524288	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	row_capacity	1	65536	65536	65536	65536	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	93.166	93.166	93.166	93.166	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	843.6250500380993	843.6250500380993	843.6250500380993	843.6250500380993	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_wall_us	1	1250.958	1250.958	1250.958	1250.958	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	94.042	94.042	94.042	94.042	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	254.8745833337307	254.8745833337307	254.8745833337307	254.8745833337307	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_wall_us	1	592.583	592.583	592.583	592.583	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	init	1	4.74974513053894	4.74974513053894	4.74974513053894	4.74974513053894	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	count	1	72.70835340023041	72.70835340023041	72.70835340023041	72.70835340023041	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	scan	1	20.95801755785942	20.95801755785942	20.95801755785942	20.95801755785942	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	emit	1	273.2919529080391	273.2919529080391	273.2919529080391	273.2919529080391	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	sort	1	487.87519335746765	487.87519335746765	487.87519335746765	487.87519335746765	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce	1	731.6246628761292	731.6246628761292	731.6246628761292	731.6246628761292	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	sum	1	1586.8330374360085	1586.8330374360085	1586.8330374360085	1586.8330374360085	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.heads	1	12.083444744348526	12.083444744348526	12.083444744348526	12.083444744348526	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.scan_heads	1	33.9169055223465	33.9169055223465	33.9169055223465	33.9169055223465	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.runs	1	31.583011150360107	31.583011150360107	31.583011150360107	31.583011150360107	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.scan_runs	1	29.750168323516846	29.750168323516846	29.750168323516846	29.750168323516846	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.compact	1	619.666650891304	619.666650891304	619.666650891304	619.666650891304	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.prefix	1	92.7499495446682	92.7499495446682	92.7499495446682	92.7499495446682	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.tail	1	38.29179331660271	38.29179331660271	38.29179331660271	38.29179331660271	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	93.333	93.333	93.333	93.333	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_gpu_us	1	847.6665243506432	847.6665243506432	847.6665243506432	847.6665243506432	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_wall_us	1	1551.083	1551.083	1551.083	1551.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	94.125	94.125	94.125	94.125	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_gpu_us	1	255.4585225880146	255.4585225880146	255.4585225880146	255.4585225880146	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_wall_us	1	630.333	630.333	630.333	630.333	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	frame_gpu	1	1881.0001201927662	1881.0001201927662	1881.0001201927662	1881.0001201927662	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_gpu	1	1581.2083147466183	1581.2083147466183	1581.2083147466183	1581.2083147466183	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_wall	1	1936.833	1936.833	1936.833	1936.833	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	frame_wall	1	8091.542	8091.542	8091.542	8091.542	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	compactions	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	entry_capacity	1	1048576	1048576	1048576	1048576	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	row_capacity	1	262144	262144	262144	262144	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	93	93	93	93	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	424.62488636374474	424.62488636374474	424.62488636374474	424.62488636374474	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_wall_us	1	907.708	907.708	907.708	907.708	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	94.083	94.083	94.083	94.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	255.04175573587418	255.04175573587418	255.04175573587418	255.04175573587418	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_wall_us	1	604.25	604.25	604.25	604.25	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	init	1	28.625130653381348	28.625130653381348	28.625130653381348	28.625130653381348	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	count	1	610.3748455643654	610.3748455643654	610.3748455643654	610.3748455643654	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	scan	1	88.20835500955582	88.20835500955582	88.20835500955582	88.20835500955582	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	emit	1	2077.000215649605	2077.000215649605	2077.000215649605	2077.000215649605	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	sort	1	2349.3333719670773	2349.3333719670773	2349.3333719670773	2349.3333719670773	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce	1	2177.000045776367	2177.000045776367	2177.000045776367	2177.000045776367	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	sum	1	7331.8337090313435	7331.8337090313435	7331.8337090313435	7331.8337090313435	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.heads	1	107.54214599728584	107.54214599728584	107.54214599728584	107.54214599728584	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.scan_heads	1	148.37505295872688	148.37505295872688	148.37505295872688	148.37505295872688	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.runs	1	160.58329492807388	160.58329492807388	160.58329492807388	160.58329492807388	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.scan_runs	1	104.29229587316513	104.29229587316513	104.29229587316513	104.29229587316513	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.compact	1	1210.333313792944	1210.333313792944	1210.333313792944	1210.333313792944	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.prefix	1	311.70807778835297	311.70807778835297	311.70807778835297	311.70807778835297	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.tail	1	180.70871010422707	180.70871010422707	180.70871010422707	180.70871010422707	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	93.125	93.125	93.125	93.125	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_gpu_us	1	846.3747799396515	846.3747799396515	846.3747799396515	846.3747799396515	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_wall_us	1	1267.625	1267.625	1267.625	1267.625	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	94.042	94.042	94.042	94.042	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_gpu_us	1	255.24990633130074	255.24990633130074	255.24990633130074	255.24990633130074	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_wall_us	1	641.416	641.416	641.416	641.416	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	frame_gpu	1	4602.624569088221	4602.624569088221	4602.624569088221	4602.624569088221	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_gpu	1	14609.166886657476	14609.166886657476	14609.166886657476	14609.166886657476	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_wall	1	19707.041	19707.041	19707.041	19707.041	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	frame_wall	1	98540.041	98540.041	98540.041	98540.041	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	compactions	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	entry_capacity	1	8388608	8388608	8388608	8388608	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	row_capacity	1	2097152	2097152	2097152	2097152	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_chains	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_dispatches	1	40	40	40	40	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_sorts	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_sort_passes	1	10	10	10	10	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	93.125	93.125	93.125	93.125	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	259.37519967556	259.37519967556	259.37519967556	259.37519967556	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_wall_us	1	1158.041	1158.041	1158.041	1158.041	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	93.125	93.125	93.125	93.125	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	512.5831812620163	512.5831812620163	512.5831812620163	512.5831812620163	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_wall_us	1	1626.083	1626.083	1626.083	1626.083	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	init	1	33.95881503820419	33.95881503820419	33.95881503820419	33.95881503820419	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	count	1	1171.4166030287743	1171.4166030287743	1171.4166030287743	1171.4166030287743	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	scan	1	119.12453919649124	119.12453919649124	119.12453919649124	119.12453919649124	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	emit	1	3835.999872535467	3835.999872535467	3835.999872535467	3835.999872535467	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	sort	1	4590.374883264303	4590.374883264303	4590.374883264303	4590.374883264303	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce	1	5638.54118809104	5638.54118809104	5638.54118809104	5638.54118809104	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	sum	1	15391.833614557981	15391.833614557981	15391.833614557981	15391.833614557981	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.heads	1	269.2081034183502	269.2081034183502	269.2081034183502	269.2081034183502	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.scan_heads	1	286.91673651337624	286.91673651337624	286.91673651337624	286.91673651337624	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.runs	1	341.0833887755871	341.0833887755871	341.0833887755871	341.0833887755871	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.scan_runs	1	220.16651928424835	220.16651928424835	220.16651928424835	220.16651928424835	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.compact	1	3661.958035081625	3661.958035081625	3661.958035081625	3661.958035081625	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.prefix	1	783.3335548639297	783.3335548639297	783.3335548639297	783.3335548639297	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.tail	1	296.5833991765976	296.5833991765976	296.5833991765976	296.5833991765976	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	93.25	93.25	93.25	93.25	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_gpu_us	1	258.45831260085106	258.45831260085106	258.45831260085106	258.45831260085106	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_wall_us	1	1180.125	1180.125	1180.125	1180.125	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	93.958	93.958	93.958	93.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_gpu_us	1	258.2916058599949	258.2916058599949	258.2916058599949	258.2916058599949	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_wall_us	1	1132.833	1132.833	1132.833	1132.833	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	frame_gpu	1	7538.291625678539	7538.291625678539	7538.291625678539	7538.291625678539	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_gpu	1	20097.958389669657	20097.958389669657	20097.958389669657	20097.958389669657	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_wall	1	25572.833	25572.833	25572.833	25572.833	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	frame_wall	1	123612.875	123612.875	123612.875	123612.875	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	compactions	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	entry_capacity	1	16777216	16777216	16777216	16777216	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	row_capacity	1	4194304	4194304	4194304	4194304	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_chains	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_dispatches	1	60	60	60	60	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_sorts	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_sort_passes	1	16	16	16	16	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	98	98	98	98	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	257.95819237828255	257.95819237828255	257.95819237828255	257.95819237828255	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_wall_us	1	1620.333	1620.333	1620.333	1620.333	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	93.125	93.125	93.125	93.125	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	342.24987030029297	342.24987030029297	342.24987030029297	342.24987030029297	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_wall_us	1	1961.583	1961.583	1961.583	1961.583	0	-	-

@@ -1,0 +1,914 @@
+diff --git a/spinext/crates/spinext-metal/src/batch_hooks.rs b/spinext/crates/spinext-metal/src/batch_hooks.rs
+index 86492d3..73d5458 100644
+--- a/spinext/crates/spinext-metal/src/batch_hooks.rs
++++ b/spinext/crates/spinext-metal/src/batch_hooks.rs
+@@ -340,6 +340,54 @@ impl BatchStages {
+     }
+ }
+ 
++/// PROBE (gscale): the sizes of a staged chain that the timing reports.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct BatchStagesShape {
++    /// Fills in the chain.
++    pub fills: u32,
++    /// Cell runs (items).
++    pub cell_runs: usize,
++    /// The CPU's bound on the chain's pieces (sizes the reduce dispatches).
++    pub pieces_bound: usize,
++    /// The key's low sorted bit.
++    pub lo: u32,
++    /// Row words (the row-words dispatch size).
++    pub row_words: u32,
++}
++
++impl BatchStages {
++    /// PROBE (gscale): the chain's sizes.
++    pub fn shape(&self) -> BatchStagesShape {
++        BatchStagesShape {
++            fills: self.fill_count,
++            cell_runs: self.cell_run_count,
++            pieces_bound: self.bound,
++            lo: self.lo,
++            row_words: self.row_words,
++        }
++    }
++}
++
++/// PROBE (gscale): GPU time in seconds of the reduce's parts, each part
++/// committed in a command buffer of its own.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct ReduceSplitTimes {
++    /// `batch_heads`.
++    pub heads: f64,
++    /// The scan of the heads' flags (three dispatches).
++    pub scan_heads: f64,
++    /// `raster_run_starts` and `raster_run_sums`.
++    pub runs: f64,
++    /// The scan of the kept runs (three dispatches).
++    pub scan_runs: f64,
++    /// `batch_compact`.
++    pub compact: f64,
++    /// `batch_prefix`.
++    pub prefix: f64,
++    /// `batch_header`, `batch_row_words` and `batch_advance`.
++    pub tail: f64,
++}
++
+ impl core::fmt::Debug for BatchStages {
+     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+         f.debug_struct("BatchStages")
+@@ -696,6 +744,217 @@ impl MetalRenderer {
+         t
+     }
+ 
++    /// See [`crate::renderer::testing::Hooks::time_batch_reduce_split`].
++    ///
++    /// The same fourteen dispatches and arguments as the reduce of
++    /// [`MetalRenderer::time_batch_stages`], in seven command buffers.
++    /// Runs on `s`'s sorted keys and `RC_KEYS` as the last
++    /// `time_batch_stages` left them; resets the pool state and the
++    /// fills' scratch first (`batch_init`, in a command buffer not timed),
++    /// as `time_batch_stages` does before its reduce.
++    pub(crate) fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes {
++        write_at(&s.state, 0, &[PoolState::default()]);
++        let k = &self.kernels;
++        let p = &k.raster;
++        let params = bytes_of(core::slice::from_ref(&s.params));
++        let rc = || Arg::Buf(&s.rc);
++        let one = |encode: &dyn Fn(&ComputeEncoder)| {
++            let cb = k.command_buffer();
++            let encoder = compute_encoder(&cb);
++            encode(&encoder);
++            encoder.endEncoding();
++            timed(&cb)
++        };
++        let scan = |encoder: &ComputeEncoder, values: &Buffer, words: ScanParams, bound: usize| {
++            let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
++            let sp = bytes_of(core::slice::from_ref(&words));
++            run(
++                encoder,
++                &p.scan_reduce,
++                &[Arg::Buf(values), Arg::Bytes(sp), rc(), Arg::Buf(&s.sums)],
++                blocks * RASTER_THREADS,
++            );
++            run(
++                encoder,
++                &p.scan_sums,
++                &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc()],
++                RASTER_THREADS,
++            );
++            run(
++                encoder,
++                &p.scan_blocks,
++                &[
++                    Arg::Buf(values),
++                    Arg::Bytes(sp),
++                    rc(),
++                    Arg::Buf(&s.sums),
++                    Arg::Buf(&s.positions),
++                ],
++                blocks * RASTER_THREADS,
++            );
++        };
++        let _ = one(&|e| {
++            run(
++                e,
++                &p.batch_init,
++                &[Arg::Bytes(params), Arg::Buf(&s.fill_scratch)],
++                s.fill_count as usize,
++            );
++        });
++        let bound = s.bound;
++        let sorted_keys = match s.sorted {
++            ResultBuffer::A => &s.keys_a,
++            ResultBuffer::B => &s.keys_b,
++        };
++        let raster_params = [RasterParams {
++            keys_cap: bound.max(1) as u32,
++            values_cap: 1,
++            ..RasterParams::default()
++        }];
++        let raster_params = bytes_of(&raster_params);
++        ReduceSplitTimes {
++            heads: one(&|e| {
++                run(
++                    e,
++                    &p.batch_heads,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        rc(),
++                        Arg::Bytes(params),
++                        Arg::Buf(&s.flags),
++                    ],
++                    bound,
++                );
++            }),
++            scan_heads: one(&|e| {
++                scan(
++                    e,
++                    &s.flags,
++                    ScanParams {
++                        len_word: RC_KEYS,
++                        total_word: RC_RUNS,
++                        cap: bound as u32,
++                    },
++                    bound,
++                )
++            }),
++            runs: one(&|e| {
++                run(
++                    e,
++                    &p.run_starts,
++                    &[
++                        Arg::Buf(&s.flags),
++                        Arg::Buf(&s.positions),
++                        rc(),
++                        Arg::Buf(&s.run_start),
++                    ],
++                    bound,
++                );
++                run(
++                    e,
++                    &p.run_sums,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        Arg::Buf(&s.run_start),
++                        rc(),
++                        Arg::Bytes(raster_params),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.flags),
++                    ],
++                    bound,
++                );
++            }),
++            scan_runs: one(&|e| {
++                scan(
++                    e,
++                    &s.flags,
++                    ScanParams {
++                        len_word: RC_RUNS,
++                        total_word: RC_ENTRIES,
++                        cap: bound as u32,
++                    },
++                    bound,
++                )
++            }),
++            compact: one(&|e| {
++                run(
++                    e,
++                    &p.batch_compact,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        Arg::Buf(&s.run_start),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.flags),
++                        Arg::Buf(&s.positions),
++                        rc(),
++                        Arg::Bytes(params),
++                        Arg::Buf(&s.fills),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entries),
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.fill_scratch),
++                    ],
++                    bound,
++                );
++            }),
++            prefix: one(&|e| {
++                run(
++                    e,
++                    &p.batch_prefix,
++                    &[
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entries),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Bytes(params),
++                    ],
++                    bound,
++                );
++            }),
++            tail: one(&|e| {
++                run(
++                    e,
++                    &p.batch_header,
++                    &[
++                        Arg::Buf(&s.fills),
++                        Arg::Bytes(params),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Buf(&s.headers),
++                    ],
++                    s.fill_count as usize,
++                );
++                run(
++                    e,
++                    &p.batch_row_words,
++                    &[
++                        Arg::Buf(&s.fills),
++                        Arg::Bytes(params),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.rows),
++                    ],
++                    s.row_words as usize,
++                );
++                run(
++                    e,
++                    &p.batch_advance,
++                    &[rc(), Arg::Bytes(params), Arg::Buf(&s.state)],
++                    1,
++                );
++            }),
++        }
++    }
++
+     /// See [`crate::renderer::testing::Hooks::batch_stages_output`].
+     pub(crate) fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
+         let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+diff --git a/spinext/crates/spinext-metal/src/renderer.rs b/spinext/crates/spinext-metal/src/renderer.rs
+index 7cd8169..14cf482 100644
+--- a/spinext/crates/spinext-metal/src/renderer.rs
++++ b/spinext/crates/spinext-metal/src/renderer.rs
+@@ -1171,6 +1171,10 @@ pub struct MetalRenderer {
+     last_segments: Vec<Segment>,
+     last_cell_runs: Vec<BatchItem>,
+     last_chained: Vec<(usize, usize, usize)>,
++    /// PROBE (gscale): whether a flush keeps the command buffers it
++    /// commits itself, and those kept.
++    flush_capture: bool,
++    flush_cbs: Vec<Retained<CommandBuffer>>,
+     /// The timeline (design/014): every valued command buffer, polled
+     /// and waited on here and by the [`InPlace`] tokens.
+     timeline: SharedTimeline,
+@@ -1284,6 +1288,8 @@ impl MetalRenderer {
+                 last_segments: Vec::new(),
+                 last_cell_runs: Vec::new(),
+                 last_chained: Vec::new(),
++                flush_capture: false,
++                flush_cbs: Vec::new(),
+                 timeline: SharedTimeline::new(),
+                 flushes: Vec::new(),
+                 flush_log: FlushLog::default(),
+@@ -2085,6 +2091,9 @@ impl MetalRenderer {
+         {
+             own.commit();
+             log.command_buffers += 1;
++            if self.flush_capture {
++                self.flush_cbs.push(own.clone());
++            }
+             let value = self.committed(own);
+             self.flushes.push(value);
+         }
+@@ -3627,7 +3636,7 @@ pub mod testing {
+     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
+ 
+     use super::MetalRenderer;
+-    use crate::batch_hooks::{BatchStageTimes, BatchStages};
++    use crate::batch_hooks::{BatchStageTimes, BatchStages, ReduceSplitTimes};
+     use crate::kernels::{
+         CompositeBindings, KeyShifts, PlaceBindings, Skip, candidates, composite_params,
+         place_params, place_scratch, segment_params, upload, values_of,
+@@ -3654,6 +3663,32 @@ pub mod testing {
+ 
+     use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, pipeline};
+ 
++    /// One queued fill, as [`QueuedFlushPlan`] reports it.
++    pub struct QueuedFillOut {
++        /// Its segments as the queue holds them.
++        pub segments: Vec<Segment>,
++        /// `RULE_NON_ZERO` or `RULE_EVEN_ODD`.
++        pub rule: u32,
++        /// The CPU's bound on its pieces.
++        pub pieces_bound: u64,
++    }
++
++    /// The queue and the flush's cut of it ([`Hooks::queued_flush_plan`]).
++    pub struct QueuedFlushPlan {
++        /// The queued fills, in queue order.
++        pub fills: Vec<QueuedFillOut>,
++        /// Each chain's fills, as indices into `fills`.
++        pub chains: Vec<Vec<usize>>,
++        /// The fills over the capacity (rasterized in chunks, not chained).
++        pub chunked: Vec<usize>,
++        /// Queued flat fills (not in `fills`).
++        pub flat_fills: usize,
++        /// The piece capacity the cut used.
++        pub capacity: u64,
++        /// The key width budget the cut used.
++        pub max_bits: u32,
++    }
++
+     /// Which stages run on the GPU: a suffix of the pipeline (design/006,
+     /// "Feeding stages from the model during bring-up"). For the stages
+     /// not selected the staged model writes their output into the same
+@@ -3955,6 +3990,13 @@ pub mod testing {
+         /// If `bits` is above `BATCH_PIECE_MAX_BITS`.
+         fn force_piece_bits(&mut self, bits: u32);
+ 
++        /// PROBE (gscale): the queued fills as the next flush would cut
++        /// them, without flushing: every queued fill's segments and rule,
++        /// each chain as the queue indices it holds (`plan_flush` at the
++        /// renderer's capacity and bit budget), and the fills it would
++        /// chunk. Reads the queue only.
++        fn queued_flush_plan(&self) -> QueuedFlushPlan;
++
+         /// The chunks the last rasterize on the GPU took; 0 before the
+         /// first. A flush counts as rasterizing its fills in the order they
+         /// run, the fills over the piece capacity first, then the chains:
+@@ -4158,6 +4200,16 @@ pub mod testing {
+         /// What the last flush did.
+         fn flush_log(&self) -> FlushLog;
+ 
++        /// PROBE (gscale): from now on a flush keeps the command buffers it
++        /// commits itself (chains, compaction and growth; not a chunked
++        /// fill's), for [`Self::take_flush_gpu_seconds`].
++        fn capture_flush_gpu(&mut self);
++
++        /// PROBE (gscale): the summed `GPUEndTime - GPUStartTime` in seconds
++        /// of the command buffers kept since the last call, which must have
++        /// completed (after [`MetalRenderer::flush`] they have).
++        fn take_flush_gpu_seconds(&mut self) -> f64;
++
+         /// One batch on the GPU, as the model's
+         /// [`crate::model::batch::rasterize_batch`]: the CPU's tables, emit,
+         /// sort and reduce as one chain, into a pool loaded from `pool`,
+@@ -4280,6 +4332,13 @@ pub mod testing {
+         /// into an empty pool.
+         fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers);
+ 
++        /// PROBE (gscale): the reduce of `s`'s chain again, in seven command
++        /// buffers of its own, on the sorted keys the last
++        /// [`Self::time_batch_stages`] left; each part's GPU time. Resets
++        /// the pool state and the fills' scratch first, so that
++        /// [`Self::batch_stages_output`] after it reads the same pool.
++        fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes;
++
+         /// Flushes the queue, then compacts the pool whatever its holes, as
+         /// [`Self::force_compaction`] does, and returns the compaction's
+         /// command buffer's GPU time in seconds.
+@@ -4383,6 +4442,10 @@ pub mod testing {
+             MetalRenderer::force_piece_bits(self, bits)
+         }
+ 
++        fn queued_flush_plan(&self) -> QueuedFlushPlan {
++            MetalRenderer::queued_flush_plan(self)
++        }
++
+         fn rasterize_chunks(&self) -> u32 {
+             MetalRenderer::rasterize_chunks(self)
+         }
+@@ -4519,6 +4582,17 @@ pub mod testing {
+             MetalRenderer::flush_log(self)
+         }
+ 
++        fn capture_flush_gpu(&mut self) {
++            self.flush_capture = true;
++        }
++
++        fn take_flush_gpu_seconds(&mut self) -> f64 {
++            self.flush_cbs
++                .drain(..)
++                .map(|cb| cb.GPUEndTime() - cb.GPUStartTime())
++                .sum()
++        }
++
+         fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
+             MetalRenderer::run_batch(self, fills, pool)
+         }
+@@ -4575,6 +4649,10 @@ pub mod testing {
+             MetalRenderer::batch_stages_output(self, s)
+         }
+ 
++        fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes {
++            MetalRenderer::time_batch_reduce_split(self, s)
++        }
++
+         fn time_compaction(&mut self) -> f64 {
+             MetalRenderer::time_compaction(self)
+         }
+@@ -4686,6 +4764,32 @@ pub mod testing {
+             self.piece_capacity = pieces;
+         }
+ 
++        /// See [`crate::renderer::testing::Hooks::queued_flush_plan`].
++        pub(crate) fn queued_flush_plan(&self) -> QueuedFlushPlan {
++            let capacity = u64::from(self.piece_capacity);
++            let plan = super::plan_flush(&self.queue, capacity, self.piece_max_bits);
++            QueuedFlushPlan {
++                fills: self
++                    .queue
++                    .iter()
++                    .map(|q| QueuedFillOut {
++                        segments: self.queue_segments[q.first..q.first + q.len].to_vec(),
++                        rule: q.rule,
++                        pieces_bound: q.pieces,
++                    })
++                    .collect(),
++                chains: plan
++                    .chains
++                    .iter()
++                    .map(|c| plan.chained[c.fills.clone()].to_vec())
++                    .collect(),
++                chunked: plan.chunked.iter().map(|&(n, _)| n).collect(),
++                flat_fills: self.flat.queue.len(),
++                capacity,
++                max_bits: self.piece_max_bits,
++            }
++        }
++
+         /// See [`crate::renderer::testing::Hooks::force_piece_bits`].
+         pub(crate) fn force_piece_bits(&mut self, bits: u32) {
+             assert!(
+diff --git a/spinext/crates/spinext-timing/src/run.rs b/spinext/crates/spinext-timing/src/run.rs
+index dc1530a..84d87e4 100644
+--- a/spinext/crates/spinext-timing/src/run.rs
++++ b/spinext/crates/spinext-timing/src/run.rs
+@@ -131,8 +131,8 @@ use crate::tsv::{
+ use crate::workloads::{
+     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_SECOND_UNITS, BlockResult,
+     CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
+-    FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
+-    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
++    FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_SCENES_UNITS, PACED_FULL_PREFIX,
++    PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
+ };
+ 
+@@ -172,6 +172,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
+         .chain(&FLAT_FRAME_CHAINS_UNITS)
+         .chain(&FLAT_FRAME_GPU_UNITS)
+         .chain(&BENCH_SECOND_UNITS)
++        .chain(&FLUSH_SCENES_UNITS)
+         .chain(&BASELINES_UNITS)
+         .copied()
+         .find(|u| u.name() == name)
+@@ -266,6 +267,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+                         "flat-frame-chains" => units.extend(FLAT_FRAME_CHAINS_UNITS),
+                         "flat-frame-gpu" => units.extend(FLAT_FRAME_GPU_UNITS),
+                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
++                        "flush-scenes" => units.extend(FLUSH_SCENES_UNITS),
+                         "baselines" => units.extend(baselines_units()?),
+                         n if n.starts_with("baselines:") => {
+                             baselines_units()?;
+diff --git a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
+index f63344d..96e26f4 100644
+--- a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
++++ b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
+@@ -208,6 +208,105 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+     Ok(())
+ }
+ 
++/// PROBE (gscale): the `flush-scenes/<unit>/zoom; the real flush in its own
++/// command buffer` block. The `bench` zoom block unsampled (same stage,
++/// views A, B, A checked against the reference, same alternation from view
++/// B, same warm-up), with each timed frame's queued fills flushed in the
++/// flush's own command buffer after the build and before the render.
++pub(super) fn flush_early_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    let u = load_unit(unit)?;
++    let tile = h.tile();
++    let samples = h.params.b2b_samples;
++    let kind = BenchKind::Zoom;
++    let block = format!("flush-scenes/{unit}/zoom; the real flush in its own command buffer");
++    let views =
++        scripted_views(kind, u.home, u.dims).ok_or_else(|| format!("{block}: no second view"))?;
++    let mut refstage = Stage::new(u.reference)?;
++    let want = reference_frames(&mut refstage, &u, &views, tile)
++        .map_err(|e| format!("{block} reference: {e}"))?;
++    let (mut stage, device, mut items) = bench_check(
++        &block,
++        (&u.demo, u.size, tile),
++        (kind, &views, &want),
++        false,
++        (u.source, u.reference_note),
++        false,
++    )?;
++    items.push((
++        "note".into(),
++        "the zoom frames of the bench block, unsampled, with Hooks::flush() between the build and \
++         the render (the render's own flush is then empty); flush_gpu sums the GPU times of the \
++         command buffers the flush committed itself (compaction, growth and chains share one)"
++            .into(),
++    ));
++    metal_of(&mut stage).capture_flush_gpu();
++    let mut next = 1usize;
++    let (demo, size) = (&u.demo, u.size);
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let view = views[next];
++            next ^= 1;
++            let t0 = Instant::now();
++            let built = stage.build(demo, &view, size, demo.background)?;
++            let r = metal_of(&mut stage);
++            let before = r.pool_log();
++            let tf = Instant::now();
++            r.flush();
++            let flush_wall = tf.elapsed().as_secs_f64() * 1e6;
++            let after = r.pool_log();
++            let log = r.flush_log();
++            let flush_gpu = r.take_flush_gpu_seconds() * 1e6;
++            let token = r
++                .render_in_place(&built.frame, tile, &built.frame.damage)
++                .map_err(|e| format!("render: {e:?}"))?;
++            token.wait();
++            drop(token);
++            let rendered = r.pool_log();
++            stage.release(&built.stale)?;
++            let frame_wall = t0.elapsed().as_secs_f64() * 1e6;
++            let r = metal_of(&mut stage);
++            let mut out = plain_measures(r);
++            out.rows[0].0 = "frame_gpu".to_string();
++            let n = |x: u32| f64::from(x);
++            out.rows.extend([
++                ("flush_gpu".to_string(), flush_gpu),
++                ("flush_wall".to_string(), flush_wall),
++                ("frame_wall".to_string(), frame_wall),
++                (
++                    "compactions".to_string(),
++                    n(after.compactions - before.compactions),
++                ),
++                ("growths".to_string(), n(after.grows - before.grows)),
++                (
++                    "compactions_in_render".to_string(),
++                    n(rendered.compactions - after.compactions),
++                ),
++                (
++                    "growths_in_render".to_string(),
++                    n(rendered.grows - after.grows),
++                ),
++                ("entry_capacity".to_string(), n(after.entry_capacity)),
++                ("row_capacity".to_string(), n(after.row_capacity)),
++                ("flush_fills".to_string(), n(log.fills)),
++                ("flush_chains".to_string(), n(log.chains)),
++                ("flush_chunked_fills".to_string(), n(log.chunked_fills)),
++                ("flush_command_buffers".to_string(), n(log.command_buffers)),
++                ("flush_dispatches".to_string(), n(log.dispatches)),
++                ("flush_sorts".to_string(), n(log.sorts)),
++                ("flush_sort_passes".to_string(), n(log.sort_passes)),
++                ("flush_flat_chains".to_string(), n(log.flat_chains)),
++                ("flush_buffers_created".to_string(), n(log.buffers_created)),
++            ]);
++            Ok(out)
++        }),
++        items,
++    )
++}
++
+ /// The `bench-tiles` unit `unit` (`{scene}-{W}x{H}`): for each kind of
+ /// [`tile_kinds_of`] and each tile size of [`TILE_SIZES`], the kind's
+ /// block without markers as [`bench_part`] runs it, on a renderer at that
+diff --git a/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
+new file mode 100644
+index 0000000..a84dbe0
+--- /dev/null
++++ b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
+@@ -0,0 +1,229 @@
++// Copyright 2026 the Shapeland Authors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++//! PROBE (gscale, never merged): the `flush-scenes` blocks. For a
++//! `bench` unit, the fills of its zoom frame's first preparation (view A
++//! on a fresh stage), cut into chains as the renderer's flush cuts them
++//! (`Hooks::queued_flush_plan`), each chain's stages timed in command
++//! buffers of their own by `time_batch_stages`, summed over chains, and
++//! the reduce again in seven parts by `time_batch_reduce_split`.
++//!
++//! Before timing, and again after timing with the split reduce, each
++//! chain's staged output must equal `run_batch_items`'s.
++
++use objc2::Message;
++use spinext_metal::model::batch::{BatchRun, FillSegments};
++use spinext_metal::model::pool::PoolBuffers;
++use spinext_metal::renderer::MetalRenderer;
++use spinext_metal::renderer::testing::Hooks;
++
++use super::bench::{BenchKind, scripted_views};
++use super::bench_blocks::load_unit;
++use super::host::{FrameFn, FrameOut, Host, Pace};
++use super::stages::metal;
++use crate::demo::frame::{DemoRenderer, Stage};
++use crate::demo::view::RendererKind;
++
++/// A chain's piece bound, true pieces, key low bit and radix passes.
++type ChainRow = (usize, usize, u32, u32);
++
++/// The radix passes of a key whose sorted bits start at `lo`.
++fn passes(lo: u32) -> u32 {
++    if lo < 64 { (64 - lo).div_ceil(8) } else { 0 }
++}
++
++/// One chain's fills as `FillSegments` over `segs`, headers 0, 1, ...
++fn fills_of<'a>(
++    segs: &'a [(&'a Vec<spinext_core::layout::Segment>, u32)],
++) -> Vec<FillSegments<'a>> {
++    segs.iter()
++        .enumerate()
++        .map(|(n, (segments, rule))| FillSegments {
++            segments,
++            rule: *rule,
++            header: n as u32,
++        })
++        .collect()
++}
++
++/// The `flush-scenes` unit `unit` (`{scene}-{W}x{H}`): one block.
++pub(super) fn flush_scenes_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    let block = format!("flush-scenes/{unit}/zoom; each stage its own command buffer");
++    let samples = h.params.b2b_samples;
++    let u = load_unit(unit)?;
++    let views = scripted_views(BenchKind::Zoom, u.home, u.dims)
++        .ok_or_else(|| format!("{block}: no zoom views"))?;
++
++    // The fills: a fresh stage builds view A (first preparation, every
++    // fill queued by `rasterize_all`); the queue and its cut are read
++    // without flushing.
++    let plan = {
++        let mut stage = Stage::new(RendererKind::Metal).map_err(|e| format!("{block}: {e}"))?;
++        stage
++            .build(&u.demo, &views[0], u.size, u.demo.background)
++            .map_err(|e| format!("{block}: build: {e}"))?;
++        let DemoRenderer::Metal(r) = stage.renderer() else {
++            return Err(format!("{block}: the stage is not metal's"));
++        };
++        r.queued_flush_plan()
++    };
++    if plan.flat_fills != 0 {
++        return Err(format!("{block}: {} flat fills queued", plan.flat_fills));
++    }
++
++    let check = |r: &MetalRenderer,
++                 s: &_,
++                 run: &BatchRun,
++                 pool: &PoolBuffers,
++                 c: usize,
++                 when: &str|
++     -> Result<(), String> {
++        let (pieces, sorted, got) = r.batch_stages_output(s);
++        if pieces == run.pieces && sorted == run.sorted && got == *pool {
++            Ok(())
++        } else {
++            Err(format!(
++                "{block}: chain {c}: the staged chain's output differs from \
++                 run_batch_items's ({when})"
++            ))
++        }
++    };
++    let mut r = metal(&block)?;
++    let device = r.device().retain();
++    let mut stages = Vec::new();
++    let mut per_chain: Vec<ChainRow> = Vec::new(); // bound, true pieces, lo, passes
++    let (mut n_fills, mut n_segments, mut n_runs, mut n_pieces) = (0usize, 0usize, 0usize, 0usize);
++    let (mut n_bound, mut n_entries, mut n_row_words) = (0usize, 0usize, 0usize);
++    // (item, staged) per chain, to check again after timing.
++    let mut chain_inputs: Vec<Vec<(&Vec<spinext_core::layout::Segment>, u32)>> = Vec::new();
++    for chain in &plan.chains {
++        chain_inputs.push(
++            chain
++                .iter()
++                .map(|&n| (&plan.fills[n].segments, plan.fills[n].rule))
++                .collect(),
++        );
++    }
++    for (c, inputs) in chain_inputs.iter().enumerate() {
++        let fills = fills_of(inputs);
++        let mut pool = PoolBuffers::default();
++        let (run, items, _) = r.run_batch_items(&fills, &mut pool);
++        let mut s = r.batch_stages(&fills);
++        s.keep_pieces();
++        r.time_batch_stages(&mut s);
++        check(&r, &s, &run, &pool, c, "before timing")?;
++        let shape = s.shape();
++        n_fills += fills.len();
++        n_segments += inputs.iter().map(|(s, _)| s.len()).sum::<usize>();
++        n_runs += items.len();
++        n_pieces += run.pieces.len();
++        n_bound += shape.pieces_bound;
++        n_entries += pool.state.entry_end as usize;
++        n_row_words += shape.row_words as usize;
++        per_chain.push((
++            shape.pieces_bound,
++            run.pieces.len(),
++            shape.lo,
++            passes(shape.lo),
++        ));
++        stages.push(s);
++    }
++
++    let list =
++        |f: &dyn Fn(&ChainRow) -> String| per_chain.iter().map(f).collect::<Vec<_>>().join(",");
++    let block_items = vec![
++        (
++            "pixels".to_string(),
++            "no frame; each staged chain's output equals run_batch_items's before timing \
++             and after timing with the split reduce"
++                .to_string(),
++        ),
++        (
++            "note".to_string(),
++            format!(
++                "fills of view A of the zoom kind, first preparation on a fresh stage; chains cut \
++                 by the renderer's plan_flush at capacity {} and {} key bits; sums are over chains",
++                plan.capacity, plan.max_bits
++            ),
++        ),
++        ("chains".to_string(), plan.chains.len().to_string()),
++        (
++            "chunked_fills".to_string(),
++            format!("{} (not timed)", plan.chunked.len()),
++        ),
++        ("fills".to_string(), n_fills.to_string()),
++        ("segments".to_string(), n_segments.to_string()),
++        ("cell_runs".to_string(), n_runs.to_string()),
++        ("pieces_true".to_string(), n_pieces.to_string()),
++        ("pieces_bound".to_string(), n_bound.to_string()),
++        ("entries".to_string(), n_entries.to_string()),
++        ("row_words".to_string(), n_row_words.to_string()),
++        ("chain_pieces_bound".to_string(), list(&|c| c.0.to_string())),
++        ("chain_pieces_true".to_string(), list(&|c| c.1.to_string())),
++        ("chain_lo".to_string(), list(&|c| c.2.to_string())),
++        ("chain_passes".to_string(), list(&|c| c.3.to_string())),
++    ];
++
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let mut v = [0.0f64; 6];
++            let mut split = [0.0f64; 7];
++            for s in &mut stages {
++                let t = r.time_batch_stages(s);
++                for (a, b) in v
++                    .iter_mut()
++                    .zip([t.init, t.count, t.scan, t.emit, t.sort, t.reduce])
++                {
++                    *a += b * 1e6;
++                }
++                let t = r.time_batch_reduce_split(s);
++                for (a, b) in split.iter_mut().zip([
++                    t.heads,
++                    t.scan_heads,
++                    t.runs,
++                    t.scan_runs,
++                    t.compact,
++                    t.prefix,
++                    t.tail,
++                ]) {
++                    *a += b * 1e6;
++                }
++            }
++            let names = ["init", "count", "scan", "emit", "sort", "reduce"];
++            let parts = [
++                "reduce.heads",
++                "reduce.scan_heads",
++                "reduce.runs",
++                "reduce.scan_runs",
++                "reduce.compact",
++                "reduce.prefix",
++                "reduce.tail",
++            ];
++            let mut rows: Vec<(String, f64)> = names
++                .iter()
++                .zip(v)
++                .map(|(n, x)| (n.to_string(), x))
++                .collect();
++            rows.push(("sum".to_string(), v.iter().sum()));
++            rows.extend(parts.iter().zip(split).map(|(n, x)| (n.to_string(), x)));
++            Ok(FrameOut { rows, gpu: None })
++        }),
++        block_items,
++    )?;
++
++    // After timing, with the split reduce as the last writer of each pool.
++    for (c, (s, inputs)) in stages.iter_mut().zip(&chain_inputs).enumerate() {
++        let fills = fills_of(inputs);
++        let mut pool = PoolBuffers::default();
++        let (run, _, _) = r.run_batch_items(&fills, &mut pool);
++        s.keep_pieces();
++        r.time_batch_stages(s);
++        r.time_batch_reduce_split(s);
++        check(&r, s, &run, &pool, c, "after timing, split reduce")?;
++    }
++    super::bench_blocks::flush_early_part(h, unit)
++}
+diff --git a/spinext/crates/spinext-timing/src/workloads/host.rs b/spinext/crates/spinext-timing/src/workloads/host.rs
+index 1741649..51026e1 100644
+--- a/spinext/crates/spinext-timing/src/workloads/host.rs
++++ b/spinext/crates/spinext-timing/src/workloads/host.rs
+@@ -20,8 +20,8 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
+ use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
+ use super::{
+     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
+-    churn, damage, flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
+-    ticks_to_seconds, xform,
++    churn, damage, flat, flat_bench, flat_frame, flat_metal, flush_scenes, is_flat_bench, paced,
++    prepare, stages, ticks_to_seconds, xform,
+ };
+ use crate::profile::{
+     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
+@@ -783,6 +783,7 @@ pub(crate) fn run_units_in(
+             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
+             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
+             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
++            Unit::FlushScenes(u) => flush_scenes::flush_scenes_part(&mut host, u)?,
+             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
+             #[cfg(feature = "baselines")]
+             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
+diff --git a/spinext/crates/spinext-timing/src/workloads/mod.rs b/spinext/crates/spinext-timing/src/workloads/mod.rs
+index 56492cf..859c04a 100644
+--- a/spinext/crates/spinext-timing/src/workloads/mod.rs
++++ b/spinext/crates/spinext-timing/src/workloads/mod.rs
+@@ -77,6 +77,8 @@ mod flat_frame;
+ #[cfg(target_os = "macos")]
+ mod flat_metal;
+ #[cfg(target_os = "macos")]
++mod flush_scenes;
++#[cfg(target_os = "macos")]
+ pub mod gpu_probe;
+ pub mod grid;
+ #[cfg(target_os = "macos")]
+@@ -259,6 +261,9 @@ pub enum Unit {
+     /// `baselines` only, else the run is refused
+     /// ([`BASELINES_NEEDS_FEATURE`]).
+     Baselines(&'static str),
++    /// PROBE (gscale): the stage-timed rasterize flush of a bench unit's
++    /// zoom frame ([`flush_scenes`]).
++    FlushScenes(&'static str),
+ }
+ 
+ impl Unit {
+@@ -297,10 +302,20 @@ impl Unit {
+             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
+             Unit::BenchSecond(s) => format!("bench-second:{s}"),
+             Unit::Baselines(s) => format!("baselines:{s}"),
++            Unit::FlushScenes(s) => format!("flush-scenes:{s}"),
+         }
+     }
+ }
+ 
++/// PROBE (gscale): the `flush-scenes` units, over
++/// [`bench::BENCH_UNITS`]' four units. Not in the default set.
++pub const FLUSH_SCENES_UNITS: [Unit; 4] = [
++    Unit::FlushScenes("tiger-1280x800"),
++    Unit::FlushScenes("tiger-2048x2048"),
++    Unit::FlushScenes("paris-1280x800"),
++    Unit::FlushScenes("paris-2048x2048"),
++];
++
+ /// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
+ /// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
+ /// a build with the feature `baselines`.
