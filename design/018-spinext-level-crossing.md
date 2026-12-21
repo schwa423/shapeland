@@ -85,7 +85,8 @@ Goals: a crossing block per frame kind with usable verdicts; returning
 crossings at about the cost of the steady frame, with no level flipping
 on a wobbling norm; cold crossings shorter; one validation of each path
 and placement with the kernels' safety rules intact; bytes unchanged
-for a given level sequence (R46); no existing test edited.
+for a given level sequence (R46); no test from before this design
+edited.
 
 Non-goals ("What stays out"): placement reuse (OQ-42); anything about
 the first preparation; flattening on the GPU; the tighter bound P'
@@ -190,12 +191,17 @@ threads shorten a cold crossing; neither makes a cold crossing free.**
   `flat_bytes_held` count both levels. `take_all_flats` returns the
   current level's flats, then the kept level's (each in its map's
   order), then the retirees (in retirement order). New:
-  `Layer::set_levels_kept(n)`, n 1 or 2 (panics otherwise), called
-  between frames: going to 1 while a kept level is held retires its
-  flats with the issued value, counted by the next `release_due_flat`;
-  going to 2 with nothing kept changes nothing held. `levels_kept()`.
-  Default 1.
-- **The demo.** `Stage::set_levels_kept(n)` passes it through. Only the
+  `Layer::set_levels_kept(&mut self, n: u8)`, n 1 or 2 (panics
+  otherwise, and inside a frame), called between frames: going to 1
+  while a kept level is held retires its flats with the issued value,
+  counted by the next `release_due_flat`; going to 2 with nothing kept
+  changes nothing held. `levels_kept(&self) -> u8`. Default 1. It is a
+  setting, not held state: `forget_all` and `take_all_flats` drop or
+  return both levels' flats and leave it as set.
+- **The demo.** `Stage::set_levels_kept(&mut self, n: u8)` (panics as
+  the layer's does) records n and sets it on the stage's layer, and on
+  the layer of every renderer the stage switches to; `Stage::levels_kept(&self)
+  -> u8`. Under the first preparation it changes nothing drawn. Only the
   window's render thread and the new returning blocks (section 5) set
   2; every other stage keeps 1. **The existing `crossing` block stays at
   levels kept 1**: its frames, items and values are design/017's (every
@@ -229,8 +235,10 @@ threads shorten a cold crossing; neither makes a cold crossing free.**
   first runs each instance's decision once (cull, clip, key; it alone
   updates `culled` and the box map, `frame.rs` 978-1050) and records it;
   it collects the distinct paths of unclipped fills that the layer does
-  not hold at the frame's level (new read-only `Layer::flat_held(path)
-  -> bool`, at the pending level). If they number at least 256 [I: fp1
+  not hold at the frame's level (new read-only `Layer::flat_held(&self,
+  path) -> bool`, built at h3: between `begin_frame` and the frame's
+  commit, whether the frame level's map holds the path or this frame
+  has a pending upload of it; false outside a frame). If they number at least 256 [I: fp1
   found thread start-up equal to the work below about 0.1 ms], they are
   cut into contiguous ranges, run on at most two `std::thread::scope`
   threads plus the render thread, each computing
@@ -476,15 +484,22 @@ pub fn second_kinds_of(scene: &str) -> Vec<SecondKind>;
   field (a unit test builds it by a literal, `bench_second.rs`
   205-214).
 - **Check before timing**: as today, both stages with the block's
-  levels kept.
+  levels kept. From h1 the back blocks' check therefore runs at 2: its
+  third frame (A again) is a reversal (`paths_uploaded_A2` 0, the held
+  counts over both levels) and `paths_uploaded_T` is 0.
 - **Changed existing files**: `workloads/bench.rs` (`SecondKind`),
   `workloads/bench_second.rs`, `workloads/mod.rs` (the new module),
   `workloads/bench_blocks.rs` (`bench_time`'s frame body as a function
   `SetupFrames` shares; `bench_time`'s behaviour unchanged),
-  `workloads/host.rs` (a constructor for unit tests only). No
-  existing test is edited: `tests/bench_second.rs` names `Crossing` only
-  and matches no kind [R, `tests/bench_second.rs` 27-50]. No protected
-  file.
+  `workloads/host.rs` (a constructor for unit tests only). No test
+  from before this design is edited: `tests/bench_second.rs` names
+  `Crossing` only and matches no kind [R, `tests/bench_second.rs`
+  27-50]. No protected file. One test of this design's own is amended
+  at h1 by the test agent: `tests/gpu_crossing_kinds.rs` (written at
+  h0, when every block ran at levels kept 1) asserts the back kinds'
+  `_A2` and `_T` items equal the cold ones (332-383); from h1 it
+  asserts section 5's values for the back kinds at levels kept 2 and
+  keeps its assertions for the cold kinds.
 
 Option not picked: **rows per kind in one block** (alternate samples
 naming different rows): whether `compare` accepts a row present in half
@@ -503,7 +518,7 @@ Q2, since D-57 stands until then.**
 | Step | Builds | Must pass |
 |---|---|---|
 | h0 | the four kinds, `second_kinds_of`, `crossing_setup`, `crossing_timed`, `crossing_rehearsal`, `SetupFrames`, the `_T` items (all at levels kept 1) | names, order, views; `crossing_rehearsal` on `cpu`: `paths_uploaded` of the timed frame = its fills in view for every kind; on `metal` no render time left after `crossing_setup`, the same counts as `cpu`; existing tests unchanged |
-| h1 | levels kept, the rule, `set_levels_kept`, `levels_kept`, `flat_held`; per-level flat maps; `Stage::set_levels_kept`; the window and the back blocks set 2 | new `flat_layer_kept.rs`: the rule at each band's ends; the sequences 6, 1.9, 2.1, 1.9, 2.1 (levels 8, 2, 4, 4, 4) and 0.6, 2.1, 1.9, 2.1 (1, 4, 4, 4); a 2×-apart swap and its return; a swap retiring nothing; a third level retiring the kept one by its tag; `set_levels_kept(1)` with a kept level retiring it, counted by the next `release_due_flat`; `set_levels_kept(2)` with none kept changing nothing; `take_all_flats`' order; new `demo_second_kept.rs`: levels and counts with 2, `cpu` = `simd` byte for byte, the back kinds' timed frame uploading nothing; the `crossing` block's items as at g7; existing tests unchanged |
+| h1 | levels kept, the rule, `set_levels_kept`, `levels_kept`; per-level flat maps; `Stage::set_levels_kept`; the window and the back blocks set 2 | new `flat_layer_kept.rs`: the rule at each band's ends; the sequences 6, 1.9, 2.1, 1.9, 2.1 (levels 8, 2, 4, 4, 4) and 0.6, 2.1, 1.9, 2.1 (1, 4, 4, 4); a 2×-apart swap and its return; a swap retiring nothing; a third level retiring the kept one by its tag; `set_levels_kept(1)` with a kept level retiring it, counted by the next `release_due_flat`; `set_levels_kept(2)` with none kept changing nothing; `take_all_flats`' order; new `demo_second_kept.rs`: levels and counts with 2, `cpu` = `simd` byte for byte, the back kinds' timed frame uploading nothing; the `crossing` block's items as at g7; existing tests unchanged |
 | h2 | `CheckedFlat`, `CheckedPlaced`, the two trait methods, `metal`'s overrides, `request_flat_checked`, `Make::PlacedChecked`, `commit_flat`'s two batches, the demo using them | new `flat_checked.rs` (core): constructors equal the validators, values and errors; `fits` false for each field changed; layer: an all-checked frame makes one `rasterize_checked_all`, a mixed frame one `rasterize_placed_all` in request order; a witness at another level refused, nothing held; testkit shared case on all three renderers: checked = unchecked rasters and ids, a mismatched witness refused with nothing retained; existing tests unchanged |
 | h3 | (after Q2 (a)) the demo's two loops, at most two scoped threads, the threshold | `demo_second_threads.rs`: frames, `FlatId` sequences and `SecondBuilt` equal at 1, 2 and 3 threads on `cpu` and `simd`, with an instance repeating a path whose flattening fails; `gpu_demo_second_threads.rs` (`SPINEXT_REQUIRE_METAL=1`) on `metal` |
 | h4 | report: per-kind table, the cold frame profiled once (unjudged) | |
@@ -545,8 +560,10 @@ renderer abstraction; Forma stays a drop-in, untouched (OQ-23).
 ## Testing plan
 
 Tests first, by a different agent (design/003; D-19 for any equality
-tests a builder adds), all in new files; no existing test or protected
-file is edited (`PROGRESS.md` "What needs Josh"). Cases are listed in
+tests a builder adds), all in new files; no test from before this
+design and no protected file is edited (`PROGRESS.md` "What needs
+Josh"); h1's test step amends the back kinds' assertions of h0's
+`gpu_crossing_kinds.rs` (section 5). Cases are listed in
 "Steps". Mutations (each run and restored): each condition of the rule
 dropped; a swap retiring; `set_levels_kept(1)` keeping the level;
 `fits` ignoring `lx`; `request_flat_checked` ignoring the level; a
@@ -586,7 +603,8 @@ that deferral. (b) No threads: D-57 stands, cold crossings keep
 (against D-40).
 
 **Q3. Levels kept.** (a) A layer setting, default 1, set to 2 by the
-window and the returning blocks; no existing test edited (pick); (b)
+window and the returning blocks; no test from before this design
+edited (pick); (b)
 default 2, with `level_change_retires_flats` (`flat_layer.rs` 476),
 `second_layer_across_levels` and `second_frames_over_levels`
 (`demo_second.rs`) edited by a test agent, listed.
@@ -611,8 +629,8 @@ design/017 in:
 - the level rule (a kept level, preferred under section 2 (a)'s
   conditions, with levels kept 2 only), held flats per level,
   `flats_held` and `flat_bytes_held` counting both levels,
-  `take_all_flats`' order, and the new `set_levels_kept`,
-  `levels_kept` and `flat_held`;
+  `take_all_flats`' order, and the new `set_levels_kept` and
+  `levels_kept` (`flat_held` with h3);
 - `FlatRenderer`'s two added methods with defaults; `CheckedFlat` and
   `CheckedPlaced` in core; `request_flat_checked`; `Make::PlacedChecked`;
   `commit_flat` uploading by `upload_checked` and choosing between the
@@ -621,7 +639,9 @@ design/017 in:
   `bench-second` group's four new kinds and blocks (the `crossing` block
   unchanged); the two-loop frame (h3).
 
-It edits no existing test and no protected file, changes no rule of
+It edits no test from before this design (h1 amends the back kinds'
+assertions of its own h0 test, `tests/gpu_crossing_kinds.rs`) and no
+protected file, changes no rule of
 `SPEC.md` or `COUNTERS.md`, adds no field to a type an existing test
 builds by a literal (`SecondBuilt`, `Committed`, `CommittedFlats`,
 `FlatRef` and `Make` keep theirs; `Make` gains a variant, matched only
