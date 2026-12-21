@@ -67,13 +67,20 @@ Never read, `cat`, `head` or glob over a `names.local.tsv`.
     view's transform is applied and the frame rendered). A
     renderer with no such API has no `retransform` block, and the
     module's doc says so.
-- **Translation**: one pure function per renderer family from a
-  `DemoScene` and a `View` to that renderer's drawing calls: every
-  fill of the scene in paint order with its path, fill rule,
-  colour and the composed transform; no culling by the harness
-  (the baselines are given the whole scene). A bench scene's
-  instances clip to the whole surface only, which the baselines'
-  own surface bounds give; any other clip in a scene is an error.
+- **Translation**: one pure function from a `DemoScene` and a
+  `View` to a plain list of drawing entries in paint order, which
+  each renderer's adapter consumes: a fill (its path, fill rule,
+  colour and the composed transform), and, for a group whose
+  opacity is below 255, a layer pushed before the group's fills
+  and popped after them with that opacity ("groups as layers",
+  as `reference_timing.rs` 1111-1212 and `simd-timing` do; Paris
+  has 2,437 such groups, Tiger none). No culling by the harness
+  (the baselines are given the whole scene). A group clip in a
+  scene is an error (the bench scenes have none).
+- **`retransform`** exists for the compute `vello` only
+  (`Scene::append(&other, Some(affine))`); `vello_cpu` and
+  `vello_hybrid` record strips in device space and have no such
+  block.
 - **Check before timing** (not timed): each baseline's frame at
   view A is read back once and compared with `cpu`'s frame of the
   same scene and view (first preparation): items `diff_mean` (mean
