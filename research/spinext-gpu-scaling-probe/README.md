@@ -45,3 +45,28 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   and in every real block `flush_gpu_if_compaction` and
   `flush_gpu_if_none`. A staged block for flat chains was not built
   (it would need the flat chains' encoding rewritten).
+
+## The per-tile redesign's two measurements (findings section 7.3, D2)
+
+- `d2.patch`: a second throwaway probe, against `e2eb854` (it contains
+  `probe.patch`'s first two rounds). It adds the command
+  `spinext-timing d2-counts --out DIR` (measurement A: counts of cell
+  runs per (fill, tile) at tiles of 8, 16 and 32 pixels, CPU only) and
+  the block group `d2` (measurement B: throwaway kernels in
+  `workloads/d2.metal` that make a tile's pieces from its keys' cell
+  runs and accumulate cover and area; variants: `accumulate` in the
+  tile's threadgroup with four barriers a key; `P`, one pixel a thread,
+  no shared memory; `G4` and `G8`, four or eight keys a round of
+  barriers; and attribution variants that leave work out). Each variant
+  that computes sums is checked against the CPU before and after
+  timing. `d2-kernel-audit.md` is the loop and bounds audit of those
+  kernels. Never merged.
+- `data/d2-counts/d2-counts.tsv`: measurement A for the four bench
+  units; piece totals equal `pieces_true` of `flush-scenes`.
+- `data/flush-scenes-4/` (2026-12-21, 13:55:23 to 14:00:40 PST, a quiet
+  machine: nothing building, no other GPU job): the same third-round
+  blocks as `flush-scenes-3`, and the run to cite for S1 to S3.
+- `data/d2-variants/` (2026-12-21, ended 15:53:02 PST, the same quiet
+  gate): measurement B, `run --blocks d2`, one run; `runs.tsv`,
+  `summary.tsv`, `samples.sha256`. Read with
+  `../spinext-gpu-scaling-followup.md` section 3.
