@@ -362,6 +362,21 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         rasters
     }
 
+    /// design/018 section 2 (a): sets levels kept, 1 or 2, between
+    /// frames. Skeleton: 1 does nothing; any other value reaches
+    /// `todo!`.
+    pub fn set_levels_kept(&mut self, n: u8) {
+        if n == 1 {
+            return;
+        }
+        todo!("h1: set_levels_kept({n})")
+    }
+
+    /// design/018 section 2 (a): levels kept, 1 or 2. Skeleton: 1.
+    pub fn levels_kept(&self) -> u8 {
+        1
+    }
+
     /// design/017: the current level; `None` until a commit makes one
     /// current.
     pub fn level(&self) -> Option<f64> {

@@ -19,20 +19,27 @@
 //!   the `crossing` block's (`frame_wall`, `frame_cpu`, `prepare_wall`,
 //!   `gpu_cb_plain` and the probes'); its check before timing passed
 //!   (`pixels` and `bound_overflows` 0, the run exiting 0); its items the
-//!   `crossing` block's names plus the eight `_T` items, its `_A`, `_B`,
-//!   `_A2` items equal to the `crossing` block's; the `_T` items equal
-//!   across the two runs and equal to `crossing_rehearsal` of the same
-//!   kind on `cpu` over the scene loaded as the bench loads it; the
-//!   level pair 8 → 32 for the `-in` kinds and 32 → 8 for the `-out`
-//!   kinds, and `paths_uploaded_T` the timed view's fills in view (161
-//!   for B, 182 for A, the `crossing` block's `fills_in_view`).
+//!   `crossing` block's names plus the eight `_T` items; the `_T` items
+//!   equal across the two runs; the level pair 8 → 32 for the `-in`
+//!   kinds and 32 → 8 for the `-out` kinds. For the cold kinds (levels
+//!   kept 1): the `_A`, `_B`, `_A2` items equal to the `crossing`
+//!   block's; the `_T` items equal to `crossing_rehearsal` of the same
+//!   kind on `cpu` over the scene loaded as the bench loads it, and
+//!   `paths_uploaded_T` the timed view's fills in view (161 for B, 182
+//!   for A, the `crossing` block's `fills_in_view`). For the back kinds
+//!   (levels kept 2 from h1, design/018 section 5, check included): `_A`
+//!   equal to the `crossing` block's; `_B` its cold crossing keeping A's
+//!   level and `_A2` a reversal ([`back_check_items`]); the `_T` items
+//!   equal to `crossing_rehearsal` on a `cpu` stage at levels kept 2,
+//!   `paths_uploaded_T` 0.
 //!
 //! Not reachable from here and left to a builder's unit test in
 //! `bench_second.rs`: that `SetupFrames::frame` uses `crossing_timed`'s
 //! view (the rows above do not name the view), and that `setup` runs
 //! before every warm-up frame.
 //!
-//! Every case needs h0's code and is ignored until then.
+//! `gpu_crossing_blocks_run` asserts the back kinds at levels kept 2 and
+//! is ignored until h1 (`#[ignore = "h1"]`).
 
 #![cfg(target_os = "macos")]
 
@@ -282,6 +289,7 @@ fn values(s: &SecondBuilt) -> Vec<String> {
 /// Two runs of Tiger's `bench-second` unit at one sample a block: the
 /// blocks, rows, items and `_T` items as the module says.
 #[test]
+#[ignore = "h1"]
 fn gpu_crossing_blocks_run() {
     if !gate("gpu_crossing_blocks_run") {
         return;
@@ -345,13 +353,29 @@ fn gpu_crossing_blocks_run() {
             want.iter().collect::<BTreeSet<_>>(),
             "{what}: item names"
         );
+        let back = matches!(k, SecondKind::CrossingBackIn | SecondKind::CrossingBackOut);
         for c in COUNTS {
             for v in ["A", "B", "A2"] {
                 let n = format!("{c}_{v}");
+                if back && v != "A" {
+                    continue;
+                }
                 assert_eq!(one[&n], crossing_items[&n], "{what}: {n}");
             }
         }
-        let cpu = values(&rehearse(RendererKind::Cpu, &scene, k, &views, size));
+        if back {
+            back_check_items(what, &one, &crossing_items);
+        }
+        let cpu = if back {
+            let mut stage = second(RendererKind::Cpu);
+            stage.set_levels_kept(2);
+            values(
+                &crossing_rehearsal(&mut stage, &scene, k, &views, size, TileSize::T16)
+                    .unwrap_or_else(|e| panic!("{what} on cpu at levels kept 2: {e}")),
+            )
+        } else {
+            values(&rehearse(RendererKind::Cpu, &scene, k, &views, size))
+        };
         for (c, want) in COUNTS.iter().zip(&cpu) {
             let n = format!("{c}_T");
             assert_eq!(one[&n], two[&n], "{what}: {n} across two runs");
@@ -368,6 +392,10 @@ fn gpu_crossing_blocks_run() {
             before,
             "{what}: level before"
         );
+        if back {
+            assert_eq!(one["paths_uploaded_T"], "0", "{what}: paths_uploaded_T");
+            continue;
+        }
         assert_eq!(
             one["paths_uploaded_T"],
             one[&format!("paths_uploaded{timed}")],
@@ -382,4 +410,39 @@ fn gpu_crossing_blocks_run() {
         };
         assert_eq!(one["paths_uploaded_T"], n, "{what}: = fills in view");
     }
+}
+
+/// A back block's check frames at levels kept 2 against the `crossing`
+/// block's (levels kept 1), whose `_A`, `_B` and `_A2` frames are the
+/// same views: `_B` is the same cold crossing but keeps A's level, so it
+/// releases nothing and holds both levels; `_A2` returns to A's level, a
+/// reversal: it uploads and releases nothing and holds both levels.
+fn back_check_items(
+    what: &str,
+    one: &BTreeMap<String, String>,
+    crossing: &BTreeMap<String, String>,
+) {
+    let num = |m: &BTreeMap<String, String>, n: &str| -> u64 {
+        m[n].parse()
+            .unwrap_or_else(|e| panic!("{what}: {n} = {}: {e}", m[n]))
+    };
+    let both =
+        |c: &str| (num(crossing, &format!("{c}_A")) + num(crossing, &format!("{c}_B"))).to_string();
+    for v in ["B", "A2"] {
+        for c in ["level", "fills_placed", "segments_placed", "fills_refused"] {
+            let n = format!("{c}_{v}");
+            assert_eq!(one[&n], crossing[&n], "{what}: {n}");
+        }
+        let n = format!("flats_released_{v}");
+        assert_eq!(one[&n], "0", "{what}: {n}");
+        for c in ["flats_held", "flat_bytes_held"] {
+            let n = format!("{c}_{v}");
+            assert_eq!(one[&n], both(c), "{what}: {n}, both levels");
+        }
+    }
+    assert_eq!(
+        one["paths_uploaded_B"], crossing["paths_uploaded_B"],
+        "{what}: paths_uploaded_B"
+    );
+    assert_eq!(one["paths_uploaded_A2"], "0", "{what}: paths_uploaded_A2");
 }

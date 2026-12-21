@@ -1379,6 +1379,18 @@ impl Stage {
         self.cache.rasters.level()
     }
 
+    /// design/018 section 2 (a): sets levels kept, 1 or 2, on the
+    /// stage's layer. Skeleton: passes `n` to the layer.
+    pub fn set_levels_kept(&mut self, n: u8) {
+        self.cache.rasters.set_levels_kept(n);
+    }
+
+    /// design/018 section 2 (a): the stage's levels kept. Skeleton: the
+    /// layer's.
+    pub fn levels_kept(&self) -> u8 {
+        self.cache.rasters.levels_kept()
+    }
+
     /// Tests: the fills `fills` are treated as refused by the second
     /// preparation, and prepared by R19.
     #[doc(hidden)]
