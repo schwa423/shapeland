@@ -762,3 +762,15 @@ section.
   bounds the sort. A video in a fixed path would need image paint
   first; with it, each video frame is damage over the path's box and
   no preparation or rasterization. Status: **Open**.
+
+- **OQ-43 — Overlapping a frame's CPU work with its GPU work in
+  Spinext.** Raised by design/018 (Draft). In a bench or demo frame
+  the command buffer is committed only when the frame's CPU work
+  ends, so `frame_wall` is the sum of the two (a Paris 1280 × 800
+  zoom frame under the second preparation: about 21 ms of CPU, then
+  about 12 ms of GPU). Committing rasterize chains while later fills
+  are prepared, or pipelining frames, would amend design/007's rule
+  1 (one command buffer a frame) and design/014's staging sets, so
+  it needs a design of its own. Not measured: the rasterize chains'
+  share of a frame's GPU time, which bounds the gain.
+
