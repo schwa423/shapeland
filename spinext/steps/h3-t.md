@@ -49,6 +49,17 @@ binds you**, with this worktree's path, logs under
      (`SPINEXT_REQUIRE_METAL=1`): the same equality on `metal`.
 3. No existing test, fixture or golden is edited.
 
+## Settled after the first pass (main session, 2026-12-21; told to the owner)
+
+The design names no way to choose the number of threads. The demo's
+`Stage` gains: `set_flatten_threads(&mut self, n: u8)` (`n` counts the
+render thread, 1 to 3, default 3; panics on another value and inside
+a frame), `flatten_threads(&self) -> u8`, and `#[doc(hidden)]
+threads_started(&self) -> usize` (the scoped threads the last full
+pass started). `SecondBuilt` gains no field. Tests: the default; the
+panics; `threads_started` 0 with no miss and below the threshold, and
+`n - 1` on a cold crossing of at least 256 distinct missing paths.
+
 ## Must pass (you run it; the main session reruns it)
 
 `GPU_LOCK=/private/tmp/claude-501/s/206079216828/scratchpad/gpu.lock
