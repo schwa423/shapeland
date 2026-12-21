@@ -98,7 +98,6 @@ fn cpu_frame(scene: &DemoScene, view: &View) -> Vec<u8> {
 /// `vello_hybrid` and the compute `vello` against `cpu` on the snippet:
 /// within the bound.
 #[test]
-#[ignore = "t7b"]
 fn gpu_baselines_snippet_within_the_bound() {
     if !gate("gpu_baselines_snippet_within_the_bound") {
         return;
@@ -189,7 +188,6 @@ fn open(p: &Path) -> std::io::BufReader<std::fs::File> {
 /// Tiger's file is found: exit 0, every block with both rows, every
 /// block's items.
 #[test]
-#[ignore = "t7b"]
 fn gpu_baselines_tiger_run() {
     if !gate("gpu_baselines_tiger_run") {
         return;

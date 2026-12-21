@@ -195,7 +195,6 @@ fn the_dropped_fill_and_the_left_out_view_change_many_pixels() {
 /// view puts a_k + p (a_k its anchor), and the rectangle's first point
 /// to where the view puts the scene point (9, 11).
 #[test]
-#[ignore = "t7b"]
 fn snippet_list_by_hand() {
     let s = snippet();
     for view in [identity(), turned()] {
@@ -259,7 +258,6 @@ fn snippet_list_by_hand() {
 /// Nothing is culled: a view that puts the whole snippet far off the
 /// surface still gives every fill and the layer.
 #[test]
-#[ignore = "t7b"]
 fn nothing_is_culled() {
     let s = snippet();
     let away = View::new(1.0, 0.0, [100_000.0, -50_000.0]).unwrap();
@@ -270,7 +268,6 @@ fn nothing_is_culled() {
 
 /// A group clip is an error.
 #[test]
-#[ignore = "t7b"]
 fn a_group_clip_is_an_error() {
     let mut s = snippet();
     s.desc.frame.groups[0].clip = Some(clip_of(FillId(0), 0, 0));
@@ -280,7 +277,6 @@ fn a_group_clip_is_an_error() {
 /// Tiger's list at its home view on 1280 × 800, when its file is found:
 /// one fill entry per instance, in order, and no layer.
 #[test]
-#[ignore = "t7b"]
 fn tiger_has_no_layer() {
     let var = std::env::var_os(BENCH_SCENES_VAR);
     let (path, _) = bench_file(&TIGER, var.as_deref());
@@ -312,7 +308,6 @@ fn tiger_has_no_layer() {
 /// not; the mean is per channel; lengths that differ or are not whole
 /// pixels give `None`.
 #[test]
-#[ignore = "t7b"]
 fn pixel_diff_by_hand() {
     let n = 10usize;
     let a: Vec<u8> = (0..n * 4).map(|i| (i * 7 % 200) as u8).collect();
@@ -353,7 +348,6 @@ fn vello_cpu(s: &DemoScene, list: &[Entry<'_>], threads: u16) -> Vec<u8> {
 /// under the identity and the turned view: within the bound (the values
 /// printed).
 #[test]
-#[ignore = "t7b"]
 fn vello_cpu_frames_within_the_bound() {
     let s = snippet();
     for (name, view) in [("identity", identity()), ("turned", turned())] {
@@ -374,7 +368,6 @@ fn vello_cpu_frames_within_the_bound() {
 /// (under [`near`]), and with the view's transform left out (the identity's list against
 /// `cpu`'s frame under the turned view).
 #[test]
-#[ignore = "t7b"]
 fn vello_cpu_outside_the_bound_when_wrong() {
     let s = snippet();
     let want = cpu_frame(&s, &near());

@@ -88,7 +88,6 @@ mod with_feature {
     /// then the compute `vello`'s `retransform`; no `retransform` for
     /// `vello_cpu` or `vello_hybrid`.
     #[test]
-    #[ignore = "t7b"]
     fn block_names_and_order() {
         for u in BASELINES_UNITS {
             let Unit::Baselines(unit) = u else { panic!() };
