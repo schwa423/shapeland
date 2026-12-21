@@ -431,27 +431,49 @@ run in the harness's `Frames::setup`, outside the timed span. The
   clear [I]; with 2 its timed frame uploads nothing. The cold blocks
   stay at 1 because there the timed frame retires the level it leaves,
   as a cold crossing with two levels held retires the kept one.
-- **One set-up sequence, every renderer**: `pub fn crossing_setup(stage:
-  &mut Stage, scene: &DemoScene, kind: SecondKind, views: &[View; 2],
-  size: SurfaceSize) -> Result<(), String>` in a new public module
-  `workloads/crossing.rs` (macOS), drawing its kind's set-up frames
-  with `Stage::draw_into` (which every renderer kind takes, as the
-  reference stage does, `bench_second.rs` 99-101) and releasing as
-  `Stage::release` does; `Stage::clear` for the cold kinds.
+- **One set-up sequence, every renderer**, in a new public module
+  `workloads/crossing.rs` (macOS):
+
+```rust
+/// The kind's set-up frames drawn on `stage` (`Stage::clear` first for
+/// the cold kinds), each built, rendered and its stale rasters
+/// released: on `metal` as `bench_blocks::draw` does (in place, waited
+/// for), on `cpu` and `simd` by `Stage::draw_into` into a scratch
+/// target. On `metal` the renderer's render times are taken and
+/// dropped before it returns, so none is left for a later frame's
+/// rows. An error for a kind that is not one of the four.
+pub fn crossing_setup(stage: &mut Stage, scene: &DemoScene, kind: SecondKind,
+    views: &[View; 2], size: SurfaceSize, tile: TileSize) -> Result<(), String>;
+/// The view a kind times: B for the `-in` kinds, A for the `-out`
+/// kinds; `None` for a kind that is not one of the four.
+pub fn crossing_timed(kind: SecondKind, views: &[View; 2]) -> Option<View>;
+/// `crossing_setup`, then the timed view drawn the same way: what that
+/// frame's build did.
+pub fn crossing_rehearsal(stage: &mut Stage, scene: &DemoScene, kind: SecondKind,
+    views: &[View; 2], size: SurfaceSize, tile: TileSize) -> Result<SecondBuilt, String>;
+// workloads/bench.rs, beside `kinds_of`: the group's kinds for a scene
+// in block order (the scene's bench kinds, `Crossing`, then the four).
+pub fn second_kinds_of(scene: &str) -> Vec<SecondKind>;
+```
+
+  `Stage::draw_into` refuses a `metal` stage (`demo/frame.rs`
+  1513-1515) and `bench_blocks::draw` takes only one (75-104) [R],
+  hence the two ways; the reference stage of a check draws with
+  `draw_into` and the `metal` stage with `draw` today
+  (`bench_second.rs` 94-101) [R].
 - **Rows**: `SetupFrames`, a `Frames` implementation in
-  `bench_second.rs`: `setup` calls `crossing_setup` and then
-  `take_render_times`, discarding the set-up frames' GPU times;
-  `frame` is `bench_time`'s frame body (`bench_blocks.rs` 490-523) with
-  the timed view fixed. `Host::observe` times `frame` alone and calls
+  `bench_second.rs`: `setup` is `crossing_setup`; `frame` is
+  `bench_time`'s frame body (`bench_blocks.rs` 490-523) with the view
+  `crossing_timed` gives. `Host::observe` times `frame` alone and calls
   `setup` before every warm-up and timed frame [R, `host.rs` 55-60,
   247-268, 495-512]. Rows as `bench_time`'s: `frame_wall`, `frame_cpu`,
   `prepare_wall`, `gpu_cb_plain`. `bench_time` is unchanged.
 - **Items**: the `crossing` block's, plus `_T` items: in
-  `second_check`, after the A, B, A pixel check, an untimed rehearsal
-  (`crossing_setup`, then the timed view) records the timed frame's
-  `SecondBuilt` through `second_items("T", ..)`, before `h.block` takes
-  the items [R, `host.rs` 438-446]. No harness change; `SecondBuilt`
-  gains no field (a unit test builds it by a literal, `bench_second.rs`
+  `second_check`, after the A, B, A pixel check, `crossing_rehearsal`
+  on the check's `metal` stage records the timed frame's `SecondBuilt`
+  through `second_items("T", ..)`, before `h.block` takes the items
+  [R, `host.rs` 438-446]. No harness change; `SecondBuilt` gains no
+  field (a unit test builds it by a literal, `bench_second.rs`
   205-214).
 - **Check before timing**: as today, both stages with the block's
   levels kept.
@@ -477,7 +499,7 @@ Q2, since D-57 stands until then.**
 
 | Step | Builds | Must pass |
 |---|---|---|
-| h0 | the four kinds, `crossing_setup`, `SetupFrames`, the `_T` rehearsal (all at levels kept 1) | names, views; `crossing_setup` then the timed view on `cpu`: `paths_uploaded` of the timed frame = its fills in view for every kind; existing tests unchanged |
+| h0 | the four kinds, `second_kinds_of`, `crossing_setup`, `crossing_timed`, `crossing_rehearsal`, `SetupFrames`, the `_T` items (all at levels kept 1) | names, order, views; `crossing_rehearsal` on `cpu`: `paths_uploaded` of the timed frame = its fills in view for every kind; on `metal` no render time left after `crossing_setup`, the same counts as `cpu`; existing tests unchanged |
 | h1 | levels kept, the rule, `set_levels_kept`, `levels_kept`, `flat_held`; per-level flat maps; `Stage::set_levels_kept`; the window and the back blocks set 2 | new `flat_layer_kept.rs`: the rule at each band's ends; the sequences 6, 1.9, 2.1, 1.9, 2.1 (levels 8, 2, 4, 4, 4) and 0.6, 2.1, 1.9, 2.1 (1, 4, 4, 4); a 2×-apart swap and its return; a swap retiring nothing; a third level retiring the kept one by its tag; `set_levels_kept(1)` with a kept level retiring it, counted by the next `release_due_flat`; `set_levels_kept(2)` with none kept changing nothing; `take_all_flats`' order; new `demo_second_kept.rs`: levels and counts with 2, `cpu` = `simd` byte for byte, the back kinds' timed frame uploading nothing; the `crossing` block's items as at g7; existing tests unchanged |
 | h2 | `CheckedFlat`, `CheckedPlaced`, the two trait methods, `metal`'s overrides, `request_flat_checked`, `Make::PlacedChecked`, `commit_flat`'s two batches, the demo using them | new `flat_checked.rs` (core): constructors equal the validators, values and errors; `fits` false for each field changed; layer: an all-checked frame makes one `rasterize_checked_all`, a mixed frame one `rasterize_placed_all` in request order; a witness at another level refused, nothing held; testkit shared case on all three renderers: checked = unchecked rasters and ids, a mismatched witness refused with nothing retained; existing tests unchanged |
 | h3 | (after Q2 (a)) the demo's two loops, at most two scoped threads, the threshold | `demo_second_threads.rs`: frames, `FlatId` sequences and `SecondBuilt` equal at 1, 2 and 3 threads on `cpu` and `simd`, with an instance repeating a path whose flattening fails; `gpu_demo_second_threads.rs` (`SPINEXT_REQUIRE_METAL=1`) on `metal` |
