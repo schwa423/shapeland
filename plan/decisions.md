@@ -1350,3 +1350,31 @@ zoom views, beside Spinext's own `bench` and `bench-second` rows in
 the same run. Nothing is downloaded (the crates are in
 `Cargo.lock`, D-18, D-37 item 8). The December example programs
 stay and are rerun on today's build for the three small scenes.
+
+## D-91 — design/018 approved; the side branch merged into `spinext`; threads not built for now
+2026-12-21. Josh: "018 approved. Let's not build the 'demo lends at
+most two extra threads' right now, leave that for after quota
+reset". design/018 (the level crossing under the second
+preparation) is Approved with its picks as built on the side branch
+`spinext-018` (steps h0 to h2 and the report
+`spinext/reports/level-crossing.md`), which is merged into `spinext`
+(D-83 item 3): the layer keeps the level it left when "levels kept"
+is 2 (a setting, default 1; the demo window sets 2); each path and
+placement is validated once through the witness types `CheckedFlat`
+and `CheckedPlaced`; the `bench-second` group has a block per
+crossing kind; overlapping CPU and GPU work stays OQ-43. Its Q2 (the
+demo lending at most two threads for flattening, which would amend
+D-57 and design/012) is not answered: step h3 is not built and D-57
+stands until Josh takes it up again. Told to Josh before he
+approved: Paris 1280 × 800 returning crossings 58.2 and 84.2 ms →
+26.6 and 30.6 ms; first-time crossings 59.0 and 85.1 → 54.7 and
+83.2 ms; the zoom frame 33.6 → 32.7 ms; two of the design's
+predictions were false (single validation's gain on the zoom frame,
+0.5 ms against 1.0 to 1.8 expected; Tiger's returning crossing
+inward, 3.75 ms against a 3.5 ms bound); h1's test step amended
+assertions of the design's own h0 test. Josh names the GPU side's
+scaling with surface size as the next work
+(`spinext/reports/vello-scenes.md`: Spinext's GPU time on Paris
+about doubles from 1280 × 800 to 2048 × 2048 while the compute
+Vello's frame does not grow), and is curious about flattening on
+the GPU.

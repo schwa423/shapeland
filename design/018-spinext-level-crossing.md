@@ -1,5 +1,5 @@
 # 018 — The level crossing under the second preparation, and the costs taken with it
-Status: Draft
+Status: Approved (2026-12-21)
 Answers: none; amends design/017 (Approved) in its layer's level rule,
 `FlatRenderer` and the demo; raises OQ-43.
 
