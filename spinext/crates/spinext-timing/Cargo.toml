@@ -84,6 +84,29 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "objc2-core-foundation",
     "objc2-metal",
 ] }
+# The Vello baselines (design/009 goal 6, the `baselines` feature; D-90),
+# timed against Spinext's renderers on the bench scenes. Optional: without
+# the feature the crate's dependency graph holds no Vello crate
+# (CLAUDE.md's timing-baseline exception, D-18, D-37 item 8).
+vello_cpu = { workspace = true, optional = true }
+vello_hybrid = { workspace = true, optional = true }
+vello_common = { workspace = true, optional = true }
+vello = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+
+[features]
+# The `baselines` block group (`workloads/baselines.rs`): `vello_cpu`,
+# `vello_hybrid` and the compute `vello` on the bench scenes. Off by
+# default.
+baselines = [
+    "dep:vello_cpu",
+    "dep:vello_hybrid",
+    "dep:vello_common",
+    "dep:vello",
+    "dep:wgpu",
+    "dep:pollster",
+]
 
 [lints]
 workspace = true

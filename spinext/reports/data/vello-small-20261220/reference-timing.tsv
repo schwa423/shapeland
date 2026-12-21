@@ -1,76 +1,76 @@
 # times of metal and its references; one row per (configuration, renderer, frame, cadence, measure)
 # spinext-metal reference timing (spinext/crates/spinext-metal/examples/reference_timing.rs), for spinext/reports/s4-metal-performance.md, "Goals"
-# commit: 80017a2b3bc319e9fc940644b3740c8e2cba9f22
-# date: 2026-12-21T03:18:13Z
+# commit: c7ea2804d5cb567aa07660c48cf20b9e859e58f4 with uncommitted changes to tracked files
+# date: 2026-12-21T03:50:08Z
 # machine: Apple M1 Max, 64 GiB, macOS 26.6.2 (25G83)
-# command: reference-timing target/timing-data/vello-small
+# command: reference-timing target/timing-data/vello-small-2
 # runs: each block (renderer, frame, cadence) runs in two halves, the configuration's blocks in opposite orders, 31 timed runs in each after a warm-up (b2b and throughput: back to back until the median of the last 8 is within 3% of the 8 before, at least 30 and 0.5 s, at most 2 s; 16.7ms: 30 paced); upper median (the 32nd of 62 at the default runs), minimum and maximum of both halves' 62 runs; throughput rows: of estimates (T16 - T1) / 15
 # each configuration in a child process, MTL_* variables removed (validation off), wgpu instance flags empty, 90 s pause before the first and 2 s before each
 # metal at tile size T16; reference checks: mean |difference| per channel at most 1, pixels with a channel more than 16 apart at most 2%
 # measuring thread: --qos interactive (QOS_CLASS_USER_INTERACTIVE set with pthread_set_qos_class_self_np at the child's start)
 # configurations: 18 of 18
-# load average at start (1, 5, 15 min): { 2.47 3.66 3.17 }
-# load average at end (1, 5, 15 min): { 2.11 2.56 2.75 }
-# duration: 346 s after the first pause
-# load average before glyph/metal: { 1.67 3.13 3.01 }
+# load average at start (1, 5, 15 min): { 2.20 3.01 3.03 }
+# load average at end (1, 5, 15 min): { 1.56 2.21 2.61 }
+# duration: 354 s after the first pause
+# load average before glyph/metal: { 1.95 2.71 2.91 }
 # measuring thread's QoS class (qos_class_self) in the children: QOS_CLASS_USER_INTERACTIVE
 # order of glyph/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before glyph/vello_hybrid: { 1.80 3.04 2.98 }
+# load average before glyph/vello_hybrid: { 1.86 2.61 2.87 }
 # vello_hybrid vs cpu, glyph/vello_hybrid full: mean |difference| per channel 0.267, largest 81, pixels with a channel more than 16 apart 0.837%
 # vello_hybrid vs cpu, glyph/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, glyph/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of glyph/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before glyph/vello: { 1.58 2.90 2.93 }
+# load average before glyph/vello: { 2.11 2.63 2.87 }
 # vello vs cpu, glyph/vello full: mean |difference| per channel 0.261, largest 105, pixels with a channel more than 16 apart 0.771%
 # order of glyph/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
-# load average before line/metal: { 1.64 2.87 2.92 }
+# load average before line/metal: { 2.25 2.64 2.87 }
 # order of line/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before line/vello_hybrid: { 1.41 2.72 2.86 }
+# load average before line/vello_hybrid: { 2.25 2.61 2.85 }
 # vello_hybrid vs cpu, line/vello_hybrid full: mean |difference| per channel 0.267, largest 81, pixels with a channel more than 16 apart 0.837%
 # vello_hybrid vs cpu, line/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, line/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of line/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before line/vello: { 1.51 2.66 2.84 }
+# load average before line/vello: { 1.82 2.50 2.80 }
 # vello vs cpu, line/vello full: mean |difference| per channel 0.260, largest 105, pixels with a channel more than 16 apart 0.770%
 # order of line/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
-# load average before paragraph/metal: { 1.35 2.58 2.81 }
+# load average before paragraph/metal: { 1.84 2.48 2.79 }
 # order of paragraph/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before paragraph/vello_hybrid: { 1.79 2.59 2.80 }
+# load average before paragraph/vello_hybrid: { 1.79 2.41 2.76 }
 # vello_hybrid vs cpu, paragraph/vello_hybrid full: mean |difference| per channel 0.267, largest 81, pixels with a channel more than 16 apart 0.837%
 # vello_hybrid vs cpu, paragraph/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, paragraph/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of paragraph/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before paragraph/vello: { 1.81 2.53 2.78 }
+# load average before paragraph/vello: { 2.94 2.67 2.84 }
 # vello vs cpu, paragraph/vello full: mean |difference| per channel 0.260, largest 105, pixels with a channel more than 16 apart 0.770%
 # order of paragraph/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
-# load average before glyph-rounded/metal: { 1.90 2.53 2.77 }
+# load average before glyph-rounded/metal: { 2.86 2.66 2.84 }
 # order of glyph-rounded/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before glyph-rounded/vello_hybrid: { 2.33 2.59 2.79 }
+# load average before glyph-rounded/vello_hybrid: { 2.72 2.64 2.82 }
 # vello_hybrid vs cpu, glyph-rounded/vello_hybrid full: mean |difference| per channel 0.268, largest 81, pixels with a channel more than 16 apart 0.842%
 # vello_hybrid vs cpu, glyph-rounded/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, glyph-rounded/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of glyph-rounded/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before glyph-rounded/vello: { 3.69 2.88 2.89 }
+# load average before glyph-rounded/vello: { 2.90 2.69 2.83 }
 # vello vs cpu, glyph-rounded/vello full: mean |difference| per channel 0.263, largest 105, pixels with a channel more than 16 apart 0.782%
 # order of glyph-rounded/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
-# load average before line-rounded/metal: { 3.94 2.97 2.92 }
+# load average before line-rounded/metal: { 2.54 2.61 2.81 }
 # order of line-rounded/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before line-rounded/vello_hybrid: { 2.80 2.78 2.85 }
+# load average before line-rounded/vello_hybrid: { 1.88 2.46 2.74 }
 # vello_hybrid vs cpu, line-rounded/vello_hybrid full: mean |difference| per channel 0.268, largest 81, pixels with a channel more than 16 apart 0.842%
 # vello_hybrid vs cpu, line-rounded/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, line-rounded/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of line-rounded/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before line-rounded/vello: { 2.43 2.70 2.82 }
+# load average before line-rounded/vello: { 1.71 2.37 2.70 }
 # vello vs cpu, line-rounded/vello full: mean |difference| per channel 0.263, largest 105, pixels with a channel more than 16 apart 0.781%
 # order of line-rounded/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
-# load average before paragraph-rounded/metal: { 2.20 2.64 2.79 }
+# load average before paragraph-rounded/metal: { 1.90 2.39 2.71 }
 # order of paragraph-rounded/metal's blocks in the first half (the second half runs them in reverse): 1 metal/full/b2b, 2 metal/full/16.7ms, 3 metal/full-new/b2b, 4 metal/full-new/16.7ms, 5 metal_in_place/full-new/b2b, 6 metal_in_place/full-new/16.7ms, 7 metal/retained-whole/b2b, 8 metal_in_place/retained-whole/b2b, 9 metal/retained-whole/16.7ms, 10 metal_in_place/retained-whole/16.7ms, 11 metal/window/b2b, 12 metal_in_place/window/b2b, 13 metal/window/16.7ms, 14 metal_in_place/window/16.7ms
-# load average before paragraph-rounded/vello_hybrid: { 2.30 2.64 2.79 }
+# load average before paragraph-rounded/vello_hybrid: { 1.79 2.32 2.67 }
 # vello_hybrid vs cpu, paragraph-rounded/vello_hybrid full: mean |difference| per channel 0.268, largest 81, pixels with a channel more than 16 apart 0.842%
 # vello_hybrid vs cpu, paragraph-rounded/vello_hybrid window: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # vello_hybrid vs cpu, paragraph-rounded/vello_hybrid window-culled: mean |difference| per channel 0.185, largest 81, pixels with a channel more than 16 apart 0.518%
 # order of paragraph-rounded/vello_hybrid's blocks in the first half (the second half runs them in reverse): 1 vello_hybrid/full/b2b, 2 vello_hybrid/full/16.7ms, 3 vello_hybrid/full/throughput, 4 vello_hybrid/window/b2b, 5 vello_hybrid/window/16.7ms, 6 vello_hybrid/window/throughput, 7 vello_hybrid/window-culled/b2b, 8 vello_hybrid/window-culled/16.7ms, 9 vello_hybrid/window-culled/throughput
-# load average before paragraph-rounded/vello: { 2.21 2.59 2.77 }
+# load average before paragraph-rounded/vello: { 1.58 2.23 2.63 }
 # vello vs cpu, paragraph-rounded/vello full: mean |difference| per channel 0.263, largest 105, pixels with a channel more than 16 apart 0.781%
 # order of paragraph-rounded/vello's blocks in the first half (the second half runs them in reverse): 1 vello/full/b2b, 2 vello/full/16.7ms, 3 vello/full/throughput
 # column config: the configuration's name, SCENE/RENDERER
@@ -90,399 +90,399 @@
 # column warmup_frames: untimed frames before the timed runs, first half;second half: b2b and throughput until the median of the last 8 is within 3% of the 8 before, at least 30 and 0.5 s, at most 2 s; 16.7ms 30 paced
 # column warmup_capped: whether the 2 s ceiling ended the warm-up, first half;second half
 config	scene	renderer	frame	cadence	measure	instances	runs	median_us	min_us	max_us	order	median_first_us	median_second_us	warmup_frames	warmup_capped
-glyph/metal	glyph	metal	full	b2b	wall	2223	62	1825.125	1766.792	2171.500	1;14	1827.000	1824.834	205;178	no;no
-glyph/metal	glyph	metal	full	b2b	cpu	2223	62	415.500	401.000	494.792	1;14	411.041	416.333	205;178	no;no
-glyph/metal	glyph	metal	full	b2b	gpu_render	2223	62	1145.125	1075.916	1412.000	1;14	1145.125	1144.083	205;178	no;no
-glyph/metal	glyph	metal	full	16.7ms	wall	2223	62	4833.041	2926.875	6887.292	2;13	4188.708	5319.459	30;30	no;no
-glyph/metal	glyph	metal	full	16.7ms	cpu	2223	62	1118.583	608.458	3005.791	2;13	895.042	1397.834	30;30	no;no
-glyph/metal	glyph	metal	full	16.7ms	gpu_render	2223	62	2657.167	1731.917	3727.625	2;13	2657.167	2654.000	30;30	no;no
-glyph/metal	glyph	metal	full-new	b2b	wall	2223	62	2033.375	1954.667	2467.667	3;12	2037.667	2027.167	166;165	no;no
-glyph/metal	glyph	metal	full-new	b2b	cpu	2223	62	592.584	577.417	676.584	3;12	592.584	592.583	166;165	no;no
-glyph/metal	glyph	metal	full-new	b2b	cpu_prepare	2223	62	167.750	164.875	196.791	3;12	167.958	167.292	166;165	no;no
-glyph/metal	glyph	metal	full-new	b2b	gpu_render	2223	62	1169.959	1073.666	1573.167	3;12	1171.042	1166.750	166;165	no;no
-glyph/metal	glyph	metal	full-new	16.7ms	wall	2223	62	5187.750	3180.667	9145.459	4;11	6085.375	4837.000	30;30	no;no
-glyph/metal	glyph	metal	full-new	16.7ms	cpu	2223	62	1418.833	1055.500	4550.875	4;11	2116.583	1344.417	30;30	no;no
-glyph/metal	glyph	metal	full-new	16.7ms	cpu_prepare	2223	62	434.458	312.000	1775.250	4;11	750.583	399.833	30;30	no;no
-glyph/metal	glyph	metal	full-new	16.7ms	gpu_render	2223	62	2740.667	1615.458	3476.750	4;11	2958.542	2715.209	30;30	no;no
-glyph/metal	glyph	metal_in_place	full-new	b2b	wall	2223	62	1913.333	1830.791	2388.833	5;10	1912.834	1913.333	162;170	no;no
-glyph/metal	glyph	metal_in_place	full-new	b2b	cpu	2223	62	484.708	476.125	585.167	5;10	490.416	484.125	162;170	no;no
-glyph/metal	glyph	metal_in_place	full-new	b2b	cpu_prepare	2223	62	167.416	165.375	190.000	5;10	168.500	166.583	162;170	no;no
-glyph/metal	glyph	metal_in_place	full-new	b2b	gpu_render	2223	62	1162.125	1073.041	1544.625	5;10	1156.250	1169.125	162;170	no;no
-glyph/metal	glyph	metal_in_place	full-new	16.7ms	wall	2223	62	5172.250	3789.666	8412.500	6;9	5692.084	5045.458	30;30	no;no
-glyph/metal	glyph	metal_in_place	full-new	16.7ms	cpu	2223	62	1532.917	929.208	3788.000	6;9	1543.833	1430.708	30;30	no;no
-glyph/metal	glyph	metal_in_place	full-new	16.7ms	cpu_prepare	2223	62	519.500	326.875	1676.791	6;9	534.250	489.625	30;30	no;no
-glyph/metal	glyph	metal_in_place	full-new	16.7ms	gpu_render	2223	62	2946.708	1852.917	3408.250	6;9	3087.209	2700.625	30;30	no;no
-glyph/metal	glyph	metal	retained-whole	b2b	wall	2223	62	1070.084	1035.833	1502.750	7;8	1060.917	1072.834	314;469	no;no
-glyph/metal	glyph	metal	retained-whole	b2b	cpu	2223	62	170.709	166.708	210.167	7;8	170.709	170.625	314;469	no;no
-glyph/metal	glyph	metal	retained-whole	b2b	gpu	2223	62	644.375	626.250	951.875	7;8	644.000	644.500	314;469	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	b2b	wall	2223	62	966.083	900.000	1343.208	8;7	958.458	970.833	512;360	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	b2b	cpu	2223	62	80.750	76.833	98.584	8;7	80.083	81.250	512;360	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	b2b	gpu	2223	62	642.375	620.750	961.958	8;7	640.458	643.125	512;360	no;no
-glyph/metal	glyph	metal	retained-whole	16.7ms	wall	2223	62	3125.291	2035.709	5071.292	9;6	3055.625	3155.334	30;30	no;no
-glyph/metal	glyph	metal	retained-whole	16.7ms	cpu	2223	62	465.750	286.416	1460.750	9;6	445.792	475.584	30;30	no;no
-glyph/metal	glyph	metal	retained-whole	16.7ms	gpu	2223	62	1851.500	1180.458	2971.958	9;6	1691.375	1904.208	30;30	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	wall	2223	62	2927.542	1800.459	10420.875	10;5	3029.459	2816.625	30;30	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	cpu	2223	62	348.417	150.250	1128.500	10;5	528.334	312.875	30;30	no;no
-glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	gpu	2223	62	1729.250	969.458	2455.708	10;5	1894.667	1621.125	30;30	no;no
-glyph/metal	glyph	metal	window	b2b	wall	2223	62	749.958	706.083	1389.166	11;4	745.750	752.917	279;638	no;no
-glyph/metal	glyph	metal	window	b2b	cpu	2223	62	151.833	127.791	175.750	11;4	151.500	152.208	279;638	no;no
-glyph/metal	glyph	metal	window	b2b	gpu	2223	62	352.625	330.958	633.291	11;4	352.959	351.750	279;638	no;no
-glyph/metal	glyph	metal_in_place	window	b2b	wall	2223	62	669.375	640.625	845.958	12;3	667.208	672.208	743;540	no;no
-glyph/metal	glyph	metal_in_place	window	b2b	cpu	2223	62	68.583	64.625	82.833	12;3	69.166	68.083	743;540	no;no
-glyph/metal	glyph	metal_in_place	window	b2b	gpu	2223	62	351.917	332.250	561.000	12;3	350.083	353.208	743;540	no;no
-glyph/metal	glyph	metal	window	16.7ms	wall	2223	62	2517.916	1394.000	3739.417	13;2	2605.167	2451.625	30;30	no;no
-glyph/metal	glyph	metal	window	16.7ms	cpu	2223	62	569.667	231.083	1395.875	13;2	569.667	566.375	30;30	no;no
-glyph/metal	glyph	metal	window	16.7ms	gpu	2223	62	1115.541	597.000	2074.583	13;2	1164.958	1108.209	30;30	no;no
-glyph/metal	glyph	metal_in_place	window	16.7ms	wall	2223	62	2364.500	1343.125	3738.542	14;1	2428.875	2313.792	30;30	no;no
-glyph/metal	glyph	metal_in_place	window	16.7ms	cpu	2223	62	461.333	153.041	990.666	14;1	544.750	290.084	30;30	no;no
-glyph/metal	glyph	metal_in_place	window	16.7ms	gpu	2223	62	1102.000	614.875	1997.333	14;1	1071.792	1112.375	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	full	b2b	wall	2223	62	4392.583	4354.750	5426.625	1;9	4399.583	4392.500	112;110	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	full	b2b	cpu	2223	62	3140.250	3100.625	3402.250	1;9	3144.917	3138.000	112;110	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	full	16.7ms	wall	2223	62	5997.542	4644.292	6933.583	2;8	5811.416	6385.958	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	full	16.7ms	cpu	2223	62	4737.542	3391.916	5610.417	2;8	4560.125	5132.708	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	full	throughput	gpu	2223	62	278.400	186.603	533.089	3;7	278.050	353.967	30;31	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window	b2b	wall	2223	62	4390.959	4351.125	4933.750	4;6	4391.459	4388.792	113;109	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window	b2b	cpu	2223	62	3136.834	3095.375	3674.209	4;6	3137.458	3134.917	113;109	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window	16.7ms	wall	2223	62	6288.958	4856.708	7120.250	5;5	5806.333	6433.208	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window	16.7ms	cpu	2223	62	5030.875	3583.083	5749.291	5;5	4552.083	5177.250	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window	throughput	gpu	2223	62	272.517	101.328	361.386	6;4	273.450	271.478	30;31	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window-culled	b2b	wall	2223	62	2998.833	2865.083	4361.625	7;3	2962.500	3007.959	173;160	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window-culled	b2b	cpu	2223	62	1739.792	1610.416	1901.417	7;3	1707.458	1754.167	173;160	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window-culled	16.7ms	wall	2223	62	4607.916	3029.792	9362.625	8;2	5032.750	4488.833	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window-culled	16.7ms	cpu	2223	62	3351.917	1776.417	7761.500	8;2	3776.625	3233.000	30;30	no;no
-glyph/vello_hybrid	glyph	vello_hybrid	window-culled	throughput	gpu	2223	62	271.872	104.208	372.400	9;1	271.819	271.914	37;38	no;no
-glyph/vello	glyph	vello	full	b2b	wall	2223	62	5956.792	4323.417	8416.667	1;3	5835.833	6014.125	87;70	no;no
-glyph/vello	glyph	vello	full	b2b	cpu	2223	62	906.292	724.083	1194.875	1;3	836.334	943.542	87;70	no;no
-glyph/vello	glyph	vello	full	16.7ms	wall	2223	62	7011.208	4590.041	10401.958	2;2	6483.000	7485.958	30;30	no;no
-glyph/vello	glyph	vello	full	16.7ms	cpu	2223	62	1605.958	754.083	4530.084	2;2	1334.125	1652.959	30;30	no;no
-glyph/vello	glyph	vello	full	throughput	gpu	2223	62	1935.186	1827.611	2197.244	3;1	1934.225	1940.817	30;30	no;no
-line/metal	line	metal	full	b2b	wall	209	62	2811.833	2681.917	3247.708	1;14	2810.084	2816.750	141;137	no;no
-line/metal	line	metal	full	b2b	cpu	209	62	915.625	902.458	1023.750	1;14	913.791	917.833	141;137	no;no
-line/metal	line	metal	full	b2b	gpu_render	209	62	1615.125	1507.083	1938.000	1;14	1608.542	1615.125	141;137	no;no
-line/metal	line	metal	full	16.7ms	wall	209	62	7252.458	4674.834	11568.875	2;13	8388.792	6637.792	30;30	no;no
-line/metal	line	metal	full	16.7ms	cpu	209	62	3088.542	1418.709	5885.041	2;13	3954.667	1963.917	30;30	no;no
-line/metal	line	metal	full	16.7ms	gpu_render	209	62	3136.750	1978.583	4640.750	2;13	3136.750	3132.416	30;30	no;no
-line/metal	line	metal	full-new	b2b	wall	209	62	3502.000	3403.833	3889.375	3;12	3494.000	3522.583	109;116	no;no
-line/metal	line	metal	full-new	b2b	cpu	209	62	1581.167	1555.166	1864.791	3;12	1576.333	1585.250	109;116	no;no
-line/metal	line	metal	full-new	b2b	cpu_prepare	209	62	651.625	640.500	743.750	3;12	652.458	648.084	109;116	no;no
-line/metal	line	metal	full-new	b2b	gpu_render	209	62	1636.459	1554.000	1944.750	3;12	1632.000	1637.750	109;116	no;no
-line/metal	line	metal	full-new	16.7ms	wall	209	62	7331.917	4944.666	9658.166	4;11	7352.208	6893.458	30;30	no;no
-line/metal	line	metal	full-new	16.7ms	cpu	209	62	3231.042	1844.959	3733.584	4;11	3498.625	3076.209	30;30	no;no
-line/metal	line	metal	full-new	16.7ms	cpu_prepare	209	62	1389.750	782.542	1602.042	4;11	1491.500	1301.625	30;30	no;no
-line/metal	line	metal	full-new	16.7ms	gpu_render	209	62	3157.417	1975.083	5706.750	4;11	3081.833	3280.208	30;30	no;no
-line/metal	line	metal_in_place	full-new	b2b	wall	209	62	3377.500	3281.417	3990.042	5;10	3377.500	3368.625	115;105	no;no
-line/metal	line	metal_in_place	full-new	b2b	cpu	209	62	1466.917	1447.833	1718.084	5;10	1466.917	1465.209	115;105	no;no
-line/metal	line	metal_in_place	full-new	b2b	cpu_prepare	209	62	644.750	638.041	781.042	5;10	650.291	643.625	115;105	no;no
-line/metal	line	metal_in_place	full-new	b2b	gpu_render	209	62	1611.666	1526.459	1897.250	5;10	1602.375	1620.625	115;105	no;no
-line/metal	line	metal_in_place	full-new	16.7ms	wall	209	62	8834.292	4725.542	12562.625	6;9	7346.375	9352.667	30;30	no;no
-line/metal	line	metal_in_place	full-new	16.7ms	cpu	209	62	4575.667	1791.708	8440.333	6;9	2771.292	5404.625	30;30	no;no
-line/metal	line	metal_in_place	full-new	16.7ms	cpu_prepare	209	62	2276.666	781.792	5430.875	6;9	1339.417	2796.125	30;30	no;no
-line/metal	line	metal_in_place	full-new	16.7ms	gpu_render	209	62	3553.250	2144.666	5393.042	6;9	3491.250	3553.250	30;30	no;no
-line/metal	line	metal	retained-whole	b2b	wall	209	62	2145.709	1016.792	7358.708	7;8	1037.834	2360.625	396;206	no;no
-line/metal	line	metal	retained-whole	b2b	cpu	209	62	260.375	125.667	720.667	7;8	130.208	366.875	396;206	no;no
-line/metal	line	metal	retained-whole	b2b	gpu	209	62	1577.250	642.500	2598.125	7;8	658.708	1620.375	396;206	no;no
-line/metal	line	metal_in_place	retained-whole	b2b	wall	209	62	1407.750	901.417	2247.291	8;7	948.792	1724.833	524;301	no;no
-line/metal	line	metal_in_place	retained-whole	b2b	cpu	209	62	115.083	38.625	214.458	8;7	41.917	128.958	524;301	no;no
-line/metal	line	metal_in_place	retained-whole	b2b	gpu	209	62	968.000	643.125	1815.250	8;7	663.292	1256.000	524;301	no;no
-line/metal	line	metal	retained-whole	16.7ms	wall	209	62	3310.917	1713.000	5020.291	9;6	3252.666	3327.375	30;30	no;no
-line/metal	line	metal	retained-whole	16.7ms	cpu	209	62	624.333	273.958	1199.875	9;6	563.042	677.583	30;30	no;no
-line/metal	line	metal	retained-whole	16.7ms	gpu	209	62	1927.250	1020.875	2864.541	9;6	1946.167	1895.291	30;30	no;no
-line/metal	line	metal_in_place	retained-whole	16.7ms	wall	209	62	3178.333	1570.625	4488.292	10;5	2998.000	3259.500	30;30	no;no
-line/metal	line	metal_in_place	retained-whole	16.7ms	cpu	209	62	321.666	118.500	778.000	10;5	308.875	378.958	30;30	no;no
-line/metal	line	metal_in_place	retained-whole	16.7ms	gpu	209	62	1918.083	1056.334	3071.583	10;5	1885.000	1932.750	30;30	no;no
-line/metal	line	metal	window	b2b	wall	209	62	761.666	722.417	1358.500	11;4	761.208	761.917	468;533	no;no
-line/metal	line	metal	window	b2b	cpu	209	62	113.041	95.208	146.958	11;4	112.708	113.083	468;533	no;no
-line/metal	line	metal	window	b2b	gpu	209	62	403.750	376.625	682.500	11;4	405.250	403.542	468;533	no;no
-line/metal	line	metal_in_place	window	b2b	wall	209	62	981.041	646.584	2143.750	12;3	673.958	1331.000	737;336	no;no
-line/metal	line	metal_in_place	window	b2b	cpu	209	62	43.000	24.750	73.458	12;3	25.125	49.083	737;336	no;no
-line/metal	line	metal_in_place	window	b2b	gpu	209	62	664.000	383.875	1843.833	12;3	402.042	990.083	737;336	no;no
-line/metal	line	metal	window	16.7ms	wall	209	62	2806.791	1749.084	7793.375	13;2	2775.959	2948.792	30;30	no;no
-line/metal	line	metal	window	16.7ms	cpu	209	62	692.209	167.542	1120.417	13;2	689.417	697.792	30;30	no;no
-line/metal	line	metal	window	16.7ms	gpu	209	62	1260.667	619.000	1897.375	13;2	1230.500	1263.917	30;30	no;no
-line/metal	line	metal_in_place	window	16.7ms	wall	209	62	2147.625	1244.916	2930.625	14;1	2202.084	2068.917	30;30	no;no
-line/metal	line	metal_in_place	window	16.7ms	cpu	209	62	145.542	66.625	660.750	14;1	165.458	138.291	30;30	no;no
-line/metal	line	metal_in_place	window	16.7ms	gpu	209	62	1269.625	727.625	2258.083	14;1	1276.375	1244.250	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	full	b2b	wall	209	62	4363.583	4297.750	5759.959	1;9	4346.000	4363.583	113;110	no;no
-line/vello_hybrid	line	vello_hybrid	full	b2b	cpu	209	62	3097.208	3043.209	3353.792	1;9	3092.292	3097.208	113;110	no;no
-line/vello_hybrid	line	vello_hybrid	full	16.7ms	wall	209	62	6328.333	5803.541	8439.542	2;8	6316.000	6328.333	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	full	16.7ms	cpu	209	62	5065.709	4548.959	5927.875	2;8	5033.459	5065.916	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	full	throughput	gpu	209	62	283.669	183.000	536.497	3;7	276.817	337.914	44;45	no;no
-line/vello_hybrid	line	vello_hybrid	window	b2b	wall	209	62	4343.250	4167.041	5673.375	4;6	4347.750	4333.625	114;111	no;no
-line/vello_hybrid	line	vello_hybrid	window	b2b	cpu	209	62	3079.500	3028.542	3336.041	4;6	3079.500	3079.417	114;111	no;no
-line/vello_hybrid	line	vello_hybrid	window	16.7ms	wall	209	62	6247.458	5369.375	7461.792	5;5	6249.667	6226.042	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	window	16.7ms	cpu	209	62	4976.208	4107.000	5287.375	5;5	4984.917	4957.125	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	window	throughput	gpu	209	62	269.383	102.578	352.256	6;4	269.736	201.733	33;33	no;no
-line/vello_hybrid	line	vello_hybrid	window-culled	b2b	wall	209	62	3239.542	3164.125	4545.541	7;3	3240.041	3237.291	153;149	no;no
-line/vello_hybrid	line	vello_hybrid	window-culled	b2b	cpu	209	62	1985.833	1906.959	2324.792	7;3	1985.917	1983.542	153;149	no;no
-line/vello_hybrid	line	vello_hybrid	window-culled	16.7ms	wall	209	62	4743.459	3502.375	6251.959	8;2	4686.083	4764.541	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	window-culled	16.7ms	cpu	209	62	3406.833	2250.125	4110.500	8;2	3364.250	3490.917	30;30	no;no
-line/vello_hybrid	line	vello_hybrid	window-culled	throughput	gpu	209	62	272.244	183.942	365.100	9;1	271.422	272.244	38;40	no;no
-line/vello	line	vello	full	b2b	wall	209	62	4738.875	4383.958	6256.209	1;3	4760.833	4654.375	108;105	no;no
-line/vello	line	vello	full	b2b	cpu	209	62	973.750	614.208	1389.291	1;3	1003.583	892.875	108;105	no;no
-line/vello	line	vello	full	16.7ms	wall	209	62	6015.625	3597.000	15871.459	2;2	6176.375	5314.125	30;30	no;no
-line/vello	line	vello	full	16.7ms	cpu	209	62	1481.084	795.125	4577.208	2;2	1636.042	1435.792	30;30	no;no
-line/vello	line	vello	full	throughput	gpu	209	62	1210.814	1115.553	1284.589	3;1	1208.631	1210.814	30;30	no;no
-paragraph/metal	paragraph	metal	full	b2b	wall	194	62	2886.167	2776.167	3279.125	1;14	2884.959	2886.167	147;128	no;no
-paragraph/metal	paragraph	metal	full	b2b	cpu	194	62	960.750	943.542	1086.750	1;14	964.167	953.750	147;128	no;no
-paragraph/metal	paragraph	metal	full	b2b	gpu_render	194	62	1645.667	1521.500	1937.666	1;14	1630.292	1654.500	147;128	no;no
-paragraph/metal	paragraph	metal	full	16.7ms	wall	194	62	7997.458	4295.708	11182.208	2;13	8955.750	6832.500	30;30	no;no
-paragraph/metal	paragraph	metal	full	16.7ms	cpu	194	62	3381.500	1627.791	5237.084	2;13	3966.375	2007.083	30;30	no;no
-paragraph/metal	paragraph	metal	full	16.7ms	gpu_render	194	62	3722.250	2066.125	5600.708	2;13	3920.375	3571.125	30;30	no;no
-paragraph/metal	paragraph	metal	full-new	b2b	wall	194	62	3575.917	3506.458	3963.958	3;12	3594.959	3568.250	102;112	no;no
-paragraph/metal	paragraph	metal	full-new	b2b	cpu	194	62	1648.500	1619.625	1806.917	3;12	1653.750	1636.334	102;112	no;no
-paragraph/metal	paragraph	metal	full-new	b2b	cpu_prepare	194	62	674.583	666.709	747.042	3;12	681.959	670.334	102;112	no;no
-paragraph/metal	paragraph	metal	full-new	b2b	gpu_render	194	62	1649.292	1577.375	1951.542	3;12	1646.500	1652.292	102;112	no;no
-paragraph/metal	paragraph	metal	full-new	16.7ms	wall	194	62	7366.292	5906.625	10132.958	4;11	7601.166	7079.958	30;30	no;no
-paragraph/metal	paragraph	metal	full-new	16.7ms	cpu	194	62	3296.417	2627.875	3838.958	4;11	3592.084	3231.416	30;30	no;no
-paragraph/metal	paragraph	metal	full-new	16.7ms	cpu_prepare	194	62	1390.083	1093.042	1614.750	4;11	1491.792	1367.583	30;30	no;no
-paragraph/metal	paragraph	metal	full-new	16.7ms	gpu_render	194	62	3261.125	2211.458	5674.917	4;11	3357.125	2958.875	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	b2b	wall	194	62	3486.042	3353.666	3974.375	5;10	3481.333	3486.625	115;110	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	b2b	cpu	194	62	1534.042	1516.041	1708.417	5;10	1534.042	1533.542	115;110	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	b2b	cpu_prepare	194	62	669.334	662.833	746.500	5;10	668.208	670.791	115;110	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	b2b	gpu_render	194	62	1659.167	1562.250	2051.500	5;10	1646.333	1659.167	115;110	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	wall	194	62	7497.500	5723.833	11282.000	6;9	7497.500	7447.833	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	cpu	194	62	3196.834	2444.041	6646.708	6;9	3223.083	2975.208	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	cpu_prepare	194	62	1453.125	1135.375	3979.042	6;9	1453.125	1313.375	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	gpu_render	194	62	3376.625	2104.000	5052.000	6;9	3402.000	3301.583	30;30	no;no
-paragraph/metal	paragraph	metal	retained-whole	b2b	wall	194	62	1040.958	1011.375	1170.708	7;8	1041.042	1040.167	301;381	no;no
-paragraph/metal	paragraph	metal	retained-whole	b2b	cpu	194	62	128.375	126.042	182.833	7;8	129.042	128.250	301;381	no;no
-paragraph/metal	paragraph	metal	retained-whole	b2b	gpu	194	62	665.250	643.125	735.667	7;8	664.292	665.375	301;381	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	wall	194	62	1737.292	922.417	3048.958	8;7	949.583	1938.916	522;239	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	cpu	194	62	116.333	37.917	246.833	8;7	40.917	148.292	522;239	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	gpu	194	62	1265.333	648.125	2485.625	8;7	665.208	1407.917	522;239	no;no
-paragraph/metal	paragraph	metal	retained-whole	16.7ms	wall	194	62	2920.167	1625.750	4732.250	9;6	2764.834	2992.417	30;30	no;no
-paragraph/metal	paragraph	metal	retained-whole	16.7ms	cpu	194	62	364.333	238.666	1100.208	9;6	366.083	354.833	30;30	no;no
-paragraph/metal	paragraph	metal	retained-whole	16.7ms	gpu	194	62	1702.875	1035.000	3066.375	9;6	1651.875	1936.709	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	wall	194	62	2889.625	1894.834	8909.959	10;5	3012.750	2842.750	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	cpu	194	62	348.375	81.834	753.792	10;5	284.500	348.375	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	gpu	194	62	1833.500	1109.375	2871.750	10;5	1888.750	1480.708	30;30	no;no
-paragraph/metal	paragraph	metal	window	b2b	wall	194	62	757.333	722.584	1357.792	11;4	764.875	748.500	423;529	no;no
-paragraph/metal	paragraph	metal	window	b2b	cpu	194	62	113.166	92.458	130.333	11;4	114.125	110.458	423;529	no;no
-paragraph/metal	paragraph	metal	window	b2b	gpu	194	62	399.750	375.250	846.250	11;4	400.458	399.333	423;529	no;no
-paragraph/metal	paragraph	metal_in_place	window	b2b	wall	194	62	1389.000	619.041	2644.792	12;3	658.208	1518.625	741;301	no;no
-paragraph/metal	paragraph	metal_in_place	window	b2b	cpu	194	62	65.875	24.625	367.000	12;3	26.791	95.250	741;301	no;no
-paragraph/metal	paragraph	metal_in_place	window	b2b	gpu	194	62	998.625	373.083	1742.750	12;3	394.000	1058.000	741;301	no;no
-paragraph/metal	paragraph	metal	window	16.7ms	wall	194	62	2887.708	1609.584	3710.625	13;2	2990.042	2635.625	30;30	no;no
-paragraph/metal	paragraph	metal	window	16.7ms	cpu	194	62	690.000	319.500	1158.000	13;2	758.792	483.375	30;30	no;no
-paragraph/metal	paragraph	metal	window	16.7ms	gpu	194	62	1330.333	641.209	2172.292	13;2	1319.625	1357.250	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	window	16.7ms	wall	194	62	2357.709	1521.916	3105.250	14;1	2380.458	2270.917	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	window	16.7ms	cpu	194	62	277.417	85.750	678.625	14;1	195.708	296.833	30;30	no;no
-paragraph/metal	paragraph	metal_in_place	window	16.7ms	gpu	194	62	1255.125	735.500	2041.709	14;1	1243.375	1256.667	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	full	b2b	wall	194	62	4397.083	4346.333	5830.375	1;9	4471.959	4376.416	112;110	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	full	b2b	cpu	194	62	3141.958	3091.625	3415.375	1;9	3217.709	3121.417	112;110	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	full	16.7ms	wall	194	62	6052.209	4799.416	7391.375	2;8	6271.041	5890.875	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	full	16.7ms	cpu	194	62	4797.625	3544.958	5405.792	2;8	4849.958	4626.958	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	full	throughput	gpu	194	62	275.464	184.967	527.108	3;7	274.572	279.717	48;37	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window	b2b	wall	194	62	4383.500	4311.792	5717.834	4;6	4383.500	4379.209	113;111	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window	b2b	cpu	194	62	3128.542	3060.083	3389.959	4;6	3128.542	3124.750	113;111	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window	16.7ms	wall	194	62	6325.417	5447.500	6733.708	5;5	6376.541	5937.541	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window	16.7ms	cpu	194	62	5072.500	4192.333	5477.708	5;5	5121.292	4683.875	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window	throughput	gpu	194	62	271.839	103.461	363.328	6;4	268.425	274.120	32;31	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	b2b	wall	194	62	3264.791	3210.958	3616.375	7;3	3289.750	3244.042	151;143	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	b2b	cpu	194	62	2010.500	1959.416	2332.750	7;3	2032.959	1989.375	151;143	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	16.7ms	wall	194	62	5106.000	4151.750	6578.208	8;2	5051.416	5158.125	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	16.7ms	cpu	194	62	3838.916	2889.125	4813.875	8;2	3763.250	3901.166	30;30	no;no
-paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	throughput	gpu	194	62	272.431	186.100	368.078	9;1	272.194	273.008	37;38	no;no
-paragraph/vello	paragraph	vello	full	b2b	wall	194	62	5007.708	4551.125	7594.083	1;3	4774.208	6124.208	106;110	no;no
-paragraph/vello	paragraph	vello	full	b2b	cpu	194	62	1077.750	911.959	1637.459	1;3	1010.542	1120.500	106;110	no;no
-paragraph/vello	paragraph	vello	full	16.7ms	wall	194	62	6564.750	3788.583	9296.500	2;2	6599.209	5743.167	30;30	no;no
-paragraph/vello	paragraph	vello	full	16.7ms	cpu	194	62	1800.500	1056.750	4181.708	2;2	1743.667	1823.792	30;30	no;no
-paragraph/vello	paragraph	vello	full	throughput	gpu	194	62	1275.586	1195.247	1330.703	3;1	1274.608	1275.586	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	b2b	wall	2223	62	1876.542	1800.750	2220.042	1;14	1889.375	1864.542	201;176	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	b2b	cpu	2223	62	417.958	405.666	516.292	1;14	414.834	426.084	201;176	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	b2b	gpu_render	2223	62	1182.375	1102.416	1531.875	1;14	1203.750	1173.459	201;176	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	wall	2223	62	4955.917	3085.250	12701.959	2;13	4269.166	5563.083	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	cpu	2223	62	1141.375	577.792	3262.375	2;13	898.541	1357.209	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	gpu_render	2223	62	2725.416	1739.500	3543.458	2;13	2427.125	2993.292	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	wall	2223	62	2067.375	1988.834	2434.458	3;12	2064.041	2075.500	183;161	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	cpu	2223	62	593.125	576.125	697.500	3;12	591.958	593.125	183;161	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	cpu_prepare	2223	62	167.959	165.750	197.875	3;12	167.583	167.959	183;161	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	gpu_render	2223	62	1204.375	1132.167	1529.375	3;12	1199.375	1208.000	183;161	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	wall	2223	62	5093.958	3251.375	8988.000	4;11	4708.625	5665.584	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	cpu	2223	62	1527.458	712.750	4030.291	4;11	1242.083	1716.333	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	cpu_prepare	2223	62	460.083	198.500	1759.709	4;11	386.792	514.000	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	gpu_render	2223	62	2863.417	1460.500	4503.333	4;11	2653.041	2916.125	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	wall	2223	62	1954.666	1927.417	2298.250	5;10	1950.167	1958.583	173;170	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	cpu	2223	62	482.791	478.042	530.458	5;10	480.083	486.917	173;170	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	cpu_prepare	2223	62	166.708	165.875	178.417	5;10	166.750	166.583	173;170	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	gpu_render	2223	62	1200.833	1123.708	1444.667	5;10	1201.000	1200.000	173;170	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	wall	2223	62	5432.750	3710.125	8156.208	6;9	5751.333	5187.291	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	cpu	2223	62	1535.750	1013.250	3796.375	6;9	1463.708	1535.750	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	2223	62	541.417	357.750	1826.417	6;9	554.167	534.333	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	gpu_render	2223	62	2730.125	1600.583	4424.000	6;9	2738.625	2689.959	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	wall	2223	62	1113.792	1067.708	1494.500	7;8	1113.625	1113.792	348;443	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	cpu	2223	62	178.208	171.500	230.541	7;8	178.209	177.584	348;443	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	gpu	2223	62	677.084	656.250	1041.625	7;8	677.333	676.750	348;443	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	wall	2223	62	1136.292	971.958	1885.667	8;7	1008.625	1345.833	495;227	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	cpu	2223	62	101.625	78.667	153.375	8;7	81.083	119.625	495;227	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	gpu	2223	62	777.708	654.250	1441.083	8;7	670.375	947.416	495;227	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	wall	2223	62	3102.125	1817.958	4653.875	9;6	3723.458	2979.375	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	cpu	2223	62	570.125	296.666	1564.958	9;6	888.708	499.667	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	gpu	2223	62	1852.666	995.875	2974.000	9;6	1859.875	1802.875	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	wall	2223	62	3184.666	1651.750	4991.583	10;5	3183.500	3184.666	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	cpu	2223	62	469.250	199.459	1023.167	10;5	361.834	607.625	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	gpu	2223	62	1828.625	1033.875	3191.167	10;5	1969.250	1791.250	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	b2b	wall	2223	62	775.125	740.500	858.042	11;4	775.125	774.875	316;502	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	b2b	cpu	2223	62	141.000	129.583	168.709	11;4	140.542	141.250	316;502	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	b2b	gpu	2223	62	384.500	355.166	396.125	11;4	382.167	385.375	316;502	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	wall	2223	62	1430.417	679.459	2512.375	12;3	698.833	1526.875	712;282	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	cpu	2223	62	138.583	66.333	204.417	12;3	68.000	165.042	712;282	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	gpu	2223	62	981.959	373.000	1964.458	12;3	382.667	1008.084	712;282	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	wall	2223	62	2661.917	1510.750	8005.750	13;2	2453.500	2826.958	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	cpu	2223	62	616.083	353.250	1394.667	13;2	510.709	749.917	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	gpu	2223	62	1209.083	679.250	1626.083	13;2	1206.750	1209.083	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	wall	2223	62	2509.084	1564.625	6167.750	14;1	2284.584	2522.917	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	cpu	2223	62	430.708	181.750	1044.625	14;1	291.083	465.542	30;30	no;no
-glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	gpu	2223	62	1216.875	677.542	2120.625	14;1	1256.000	1081.375	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	b2b	wall	2223	62	6419.334	5865.708	7462.666	1;9	5991.167	6642.833	83;74	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	b2b	cpu	2223	62	3575.458	3420.542	4142.333	1;9	3471.417	3677.375	83;74	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	16.7ms	wall	2223	62	7681.708	6116.458	8824.625	2;8	7599.042	8211.625	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	16.7ms	cpu	2223	62	5152.791	4491.417	5796.000	2;8	5095.750	5217.541	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	throughput	gpu	2223	62	839.750	492.761	1182.214	3;7	837.269	851.456	30;31	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	b2b	wall	2223	62	6237.750	5139.667	7116.417	4;6	5951.459	6555.417	84;75	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	b2b	cpu	2223	62	3525.041	3397.584	3823.666	4;6	3450.417	3562.708	84;75	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	16.7ms	wall	2223	62	7498.083	5831.500	8913.792	5;5	7361.875	8599.500	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	16.7ms	cpu	2223	62	5216.041	4393.083	5868.042	5;5	4869.625	5650.666	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	throughput	gpu	2223	62	774.425	471.839	1184.181	6;4	776.547	760.631	32;33	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	b2b	wall	2223	62	3470.542	3247.625	5384.875	7;3	4919.667	3348.875	135;134	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	b2b	cpu	2223	62	1938.541	1746.042	2366.791	7;3	1989.833	1845.250	135;134	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	16.7ms	wall	2223	62	6167.083	4092.208	16487.708	8;2	6167.083	6043.375	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	16.7ms	cpu	2223	62	3358.375	2275.792	5406.917	8;2	3241.875	3436.209	30;30	no;no
-glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	throughput	gpu	2223	62	684.436	361.111	969.881	9;1	679.117	690.478	30;32	no;no
-glyph-rounded/vello	glyph-rounded	vello	full	b2b	wall	2223	62	8382.500	5547.792	10435.083	1;3	7516.541	8415.583	69;67	no;no
-glyph-rounded/vello	glyph-rounded	vello	full	b2b	cpu	2223	62	1209.917	775.083	1742.250	1;3	1340.750	962.375	69;67	no;no
-glyph-rounded/vello	glyph-rounded	vello	full	16.7ms	wall	2223	62	8528.209	5519.334	12205.209	2;2	8528.209	8394.708	30;30	no;no
-glyph-rounded/vello	glyph-rounded	vello	full	16.7ms	cpu	2223	62	1806.000	1008.917	5182.083	2;2	1806.000	1776.667	30;30	no;no
-glyph-rounded/vello	glyph-rounded	vello	full	throughput	gpu	2223	62	1969.772	1706.781	2080.103	3;1	1954.628	1981.669	30;30	no;no
-line-rounded/metal	line-rounded	metal	full	b2b	wall	209	62	2838.750	2704.292	3309.333	1;14	2839.000	2834.708	142;132	no;no
-line-rounded/metal	line-rounded	metal	full	b2b	cpu	209	62	959.166	903.458	1072.666	1;14	920.583	977.083	142;132	no;no
-line-rounded/metal	line-rounded	metal	full	b2b	gpu_render	209	62	1598.958	1504.167	1947.458	1;14	1640.000	1576.500	142;132	no;no
-line-rounded/metal	line-rounded	metal	full	16.7ms	wall	209	62	7126.667	4702.167	15187.709	2;13	7135.167	7048.791	30;30	no;no
-line-rounded/metal	line-rounded	metal	full	16.7ms	cpu	209	62	2180.292	1814.000	5852.667	2;13	2172.042	2187.625	30;30	no;no
-line-rounded/metal	line-rounded	metal	full	16.7ms	gpu_render	209	62	3677.875	2359.375	5751.208	2;13	3575.875	3679.667	30;30	no;no
-line-rounded/metal	line-rounded	metal	full-new	b2b	wall	209	62	3509.833	3374.625	3961.083	3;12	3498.541	3525.917	93;108	no;no
-line-rounded/metal	line-rounded	metal	full-new	b2b	cpu	209	62	1564.459	1551.875	1725.500	3;12	1561.375	1574.042	93;108	no;no
-line-rounded/metal	line-rounded	metal	full-new	b2b	cpu_prepare	209	62	646.667	640.583	728.000	3;12	645.166	650.292	93;108	no;no
-line-rounded/metal	line-rounded	metal	full-new	b2b	gpu_render	209	62	1667.625	1531.333	1981.583	3;12	1667.625	1665.625	93;108	no;no
-line-rounded/metal	line-rounded	metal	full-new	16.7ms	wall	209	62	7919.875	6189.417	12629.833	4;11	7663.292	8022.083	30;30	no;no
-line-rounded/metal	line-rounded	metal	full-new	16.7ms	cpu	209	62	3220.583	2717.458	7431.167	4;11	3216.584	3251.250	30;30	no;no
-line-rounded/metal	line-rounded	metal	full-new	16.7ms	cpu_prepare	209	62	1355.208	1148.292	4188.334	4;11	1355.208	1354.542	30;30	no;no
-line-rounded/metal	line-rounded	metal	full-new	16.7ms	gpu_render	209	62	3502.625	2137.917	5096.417	4;11	3470.125	3504.250	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	wall	209	62	3379.250	3294.542	3826.125	5;10	3375.750	3384.375	114;116	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	cpu	209	62	1476.834	1454.041	1655.250	5;10	1478.417	1476.083	114;116	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	cpu_prepare	209	62	647.875	641.125	763.459	5;10	652.083	647.750	114;116	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	gpu_render	209	62	1620.375	1527.833	1922.042	5;10	1603.125	1630.500	114;116	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	wall	209	62	8298.333	5046.292	12398.334	6;9	8968.125	7976.875	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	cpu	209	62	3487.916	2359.916	7098.666	6;9	4563.542	3081.292	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	209	62	1497.208	1156.958	4458.959	6;9	1566.959	1323.916	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	gpu_render	209	62	3231.625	2237.875	5143.250	6;9	3393.458	3225.875	30;30	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	b2b	wall	209	62	1062.250	1031.625	1220.000	7;8	1068.542	1061.125	397;465	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	b2b	cpu	209	62	130.166	126.292	168.416	7;8	130.166	130.625	397;465	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	b2b	gpu	209	62	681.500	654.500	758.000	7;8	680.750	681.500	397;465	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	wall	209	62	966.042	927.708	1501.125	8;7	963.917	967.500	512;254	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	cpu	209	62	41.208	38.875	56.666	8;7	41.042	41.250	512;254	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	gpu	209	62	679.875	664.875	1008.166	8;7	679.208	680.625	512;254	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	wall	209	62	3201.333	2093.500	7588.208	9;6	3284.750	3012.000	30;30	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	cpu	209	62	397.542	250.583	1131.542	9;6	568.959	382.458	30;30	no;no
-line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	gpu	209	62	1903.125	1015.125	2527.583	9;6	1992.875	1879.208	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	wall	209	62	3092.000	1671.291	4512.583	10;5	3061.417	3092.000	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	cpu	209	62	367.791	106.583	786.542	10;5	300.875	405.708	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	gpu	209	62	1926.125	971.208	3031.667	10;5	2005.792	1825.792	30;30	no;no
-line-rounded/metal	line-rounded	metal	window	b2b	wall	209	62	1648.750	705.750	5982.125	11;4	1802.584	749.750	255;651	no;no
-line-rounded/metal	line-rounded	metal	window	b2b	cpu	209	62	189.291	96.208	649.584	11;4	293.333	112.875	255;651	no;no
-line-rounded/metal	line-rounded	metal	window	b2b	gpu	209	62	1048.000	378.292	2112.000	11;4	1154.125	403.167	255;651	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	b2b	wall	209	62	679.792	642.291	846.042	12;3	679.792	679.583	663;456	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	b2b	cpu	209	62	26.167	25.042	42.541	12;3	26.750	25.875	663;456	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	b2b	gpu	209	62	407.916	379.583	604.500	12;3	407.916	407.417	663;456	no;no
-line-rounded/metal	line-rounded	metal	window	16.7ms	wall	209	62	2620.542	1319.000	5471.709	13;2	2749.125	2546.542	30;30	no;no
-line-rounded/metal	line-rounded	metal	window	16.7ms	cpu	209	62	541.375	205.125	1142.459	13;2	693.625	411.625	30;30	no;no
-line-rounded/metal	line-rounded	metal	window	16.7ms	gpu	209	62	1227.375	553.917	2185.625	13;2	1242.000	1148.291	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	wall	209	62	2342.209	1050.625	3854.750	14;1	2200.875	2342.209	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	cpu	209	62	242.042	78.833	703.584	14;1	239.583	249.750	30;30	no;no
-line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	gpu	209	62	1274.750	550.916	1580.542	14;1	1231.875	1349.125	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	b2b	wall	209	62	6404.084	5724.417	7540.875	1;9	6608.417	6018.500	76;80	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	b2b	cpu	209	62	3588.834	3369.917	4045.958	1;9	3635.791	3506.625	76;80	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	16.7ms	wall	209	62	7555.458	5795.625	8905.625	2;8	8293.125	7015.125	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	16.7ms	cpu	209	62	4943.875	4106.917	5890.750	2;8	5333.334	4535.583	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	throughput	gpu	209	62	908.556	474.981	1274.589	3;7	890.158	925.867	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	b2b	wall	209	62	6450.583	5899.167	7158.541	4;6	6678.291	6098.000	78;79	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	b2b	cpu	209	62	3626.709	3394.333	4142.750	4;6	3656.834	3583.042	78;79	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	16.7ms	wall	209	62	7618.625	6041.583	8585.917	5;5	8015.500	7593.250	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	16.7ms	cpu	209	62	5186.208	4487.042	5856.959	5;5	5149.666	5197.917	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	throughput	gpu	209	62	774.478	455.719	1183.567	6;4	774.478	752.003	31;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	b2b	wall	209	62	4752.250	3655.125	5290.125	7;3	3740.750	4816.291	124;100	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	b2b	cpu	209	62	2256.667	2153.709	2500.709	7;3	2228.083	2302.209	124;100	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	16.7ms	wall	209	62	6673.167	4782.375	12666.000	8;2	6763.334	6655.667	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	16.7ms	cpu	209	62	4062.333	3034.375	4765.750	8;2	4023.958	4064.958	30;30	no;no
-line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	throughput	gpu	209	62	691.578	469.058	978.486	9;1	676.908	691.578	31;31	no;no
-line-rounded/vello	line-rounded	vello	full	b2b	wall	209	62	5840.500	3161.125	7407.334	1;3	3569.291	6110.292	90;87	no;no
-line-rounded/vello	line-rounded	vello	full	b2b	cpu	209	62	853.666	652.667	1543.750	1;3	772.125	1141.541	90;87	no;no
-line-rounded/vello	line-rounded	vello	full	16.7ms	wall	209	62	6636.334	3722.958	11929.000	2;2	6935.875	5709.083	30;30	no;no
-line-rounded/vello	line-rounded	vello	full	16.7ms	cpu	209	62	1757.250	1051.792	4426.417	2;2	2330.000	1685.875	30;30	no;no
-line-rounded/vello	line-rounded	vello	full	throughput	gpu	209	62	1357.761	1278.381	1402.122	3;1	1360.625	1357.139	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	wall	194	62	2919.417	2850.459	3551.708	1;14	2930.375	2916.084	143;122	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	cpu	194	62	964.208	944.833	1096.041	1;14	964.208	962.875	143;122	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	gpu_render	194	62	1673.833	1624.167	1945.250	1;14	1662.875	1682.208	143;122	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	wall	194	62	6574.625	4268.750	10680.209	2;13	6442.416	6743.625	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	cpu	194	62	2104.708	1299.042	4129.917	2;13	2172.625	1911.084	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	gpu_render	194	62	3565.291	2212.458	5533.667	2;13	3364.625	3752.625	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	wall	194	62	3659.291	3563.250	3953.875	3;12	3670.500	3635.083	109;101	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	cpu	194	62	1649.542	1624.916	1858.250	3;12	1649.542	1649.458	109;101	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	cpu_prepare	194	62	676.041	666.708	771.958	3;12	676.041	675.208	109;101	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	gpu_render	194	62	1727.375	1639.667	1946.250	3;12	1728.375	1722.834	109;101	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	wall	194	62	7847.167	6501.125	11281.083	4;11	7602.083	8048.083	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	cpu	194	62	3507.750	2999.500	6185.166	4;11	3628.875	3234.666	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	cpu_prepare	194	62	1464.333	1261.792	3765.333	4;11	1526.625	1365.417	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	gpu_render	194	62	3528.125	2332.333	5925.208	4;11	3170.875	3745.291	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	wall	194	62	3552.125	3405.000	4084.667	5;10	3552.167	3550.292	113;113	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	cpu	194	62	1535.417	1512.000	1699.000	5;10	1530.542	1539.833	113;113	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	cpu_prepare	194	62	672.792	662.667	764.458	5;10	668.125	675.959	113;113	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	gpu_render	194	62	1733.875	1608.250	2087.667	5;10	1735.792	1728.375	113;113	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	wall	194	62	8601.958	6443.833	12120.458	6;9	8422.458	9344.833	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	cpu	194	62	3602.250	2769.625	7031.250	6;9	3470.292	4315.500	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	194	62	1585.959	1226.417	4009.041	6;9	1532.875	1846.875	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	gpu_render	194	62	3768.583	2142.583	5512.500	6;9	3884.167	3623.500	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	wall	194	62	1569.000	1041.917	3672.084	7;8	2086.542	1077.833	180;460	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	cpu	194	62	203.875	126.584	466.916	7;8	236.917	131.958	180;460	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	gpu	194	62	1086.375	667.583	2918.292	7;8	1465.166	694.958	180;460	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	wall	194	62	978.167	955.875	1602.583	8;7	978.417	978.125	496;310	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	cpu	194	62	40.958	37.875	101.167	8;7	40.958	40.958	496;310	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	gpu	194	62	695.375	667.917	999.500	8;7	694.708	695.375	496;310	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	wall	194	62	3264.959	1806.667	5070.167	9;6	3450.292	3169.208	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	cpu	194	62	474.917	274.792	1120.167	9;6	583.667	409.542	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	gpu	194	62	2050.500	1126.625	3533.667	9;6	2051.750	2033.417	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	wall	194	62	2923.500	1912.709	4450.375	10;5	2923.500	2899.417	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	cpu	194	62	216.666	89.292	719.834	10;5	250.542	209.958	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	gpu	194	62	1873.000	1047.208	3088.875	10;5	1727.375	1876.375	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	wall	194	62	764.959	738.708	1007.667	11;4	764.959	764.542	511;564	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	cpu	194	62	112.750	99.084	146.542	11;4	110.708	113.250	511;564	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	gpu	194	62	410.000	389.083	692.250	11;4	409.625	410.083	511;564	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	wall	194	62	964.833	658.458	1908.375	12;3	675.334	1160.166	725;318	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	cpu	194	62	29.833	24.750	54.250	12;3	25.416	30.625	725;318	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	gpu	194	62	685.000	388.625	1583.375	12;3	410.500	880.333	725;318	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	wall	194	62	2730.708	1517.125	6765.334	13;2	2744.375	2624.125	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	cpu	194	62	631.208	196.000	1107.917	13;2	650.166	586.083	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	gpu	194	62	1260.000	564.250	2712.125	13;2	1235.417	1283.833	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	wall	194	62	2235.000	1342.250	3081.541	14;1	2226.583	2267.209	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	cpu	194	62	161.459	79.625	676.833	14;1	158.708	170.708	30;30	no;no
-paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	gpu	194	62	1303.875	761.167	2223.000	14;1	1326.125	1245.250	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	b2b	wall	194	62	6020.083	5921.958	6562.500	1;9	6021.083	5998.250	83;82	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	b2b	cpu	194	62	3503.458	3411.709	4011.708	1;9	3506.666	3480.750	83;82	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	16.7ms	wall	194	62	7568.250	6194.000	9006.125	2;8	7562.917	7653.625	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	16.7ms	cpu	194	62	5069.709	4518.500	5613.959	2;8	5058.083	5139.333	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	throughput	gpu	194	62	829.033	489.347	1182.036	3;7	835.508	821.758	32;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	b2b	wall	194	62	5958.709	5900.750	7432.083	4;6	5968.667	5958.542	84;82	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	b2b	cpu	194	62	3451.375	3397.333	3779.250	4;6	3463.417	3447.459	84;82	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	16.7ms	wall	194	62	7397.084	5230.416	8779.917	5;5	6869.750	7595.750	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	16.7ms	cpu	194	62	4881.166	3970.084	5497.209	5;5	4644.875	5069.000	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	throughput	gpu	194	62	817.997	492.622	1090.264	6;4	823.775	742.931	30;31	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	b2b	wall	194	62	4919.625	3583.167	8316.333	7;3	4919.625	4911.833	104;97	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	b2b	cpu	194	62	2411.333	2314.584	2648.833	7;3	2419.792	2408.958	104;97	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	16.7ms	wall	194	62	6427.334	4718.333	7578.542	8;2	6341.167	6624.209	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	16.7ms	cpu	194	62	3918.708	3145.709	4715.375	8;2	3839.667	4117.083	30;30	no;no
-paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	throughput	gpu	194	62	656.089	488.533	912.500	9;1	654.531	656.169	35;30	no;no
-paragraph-rounded/vello	paragraph-rounded	vello	full	b2b	wall	194	62	5874.291	3307.333	7508.709	1;3	4711.958	5932.875	101;85	no;no
-paragraph-rounded/vello	paragraph-rounded	vello	full	b2b	cpu	194	62	922.625	727.250	1405.917	1;3	960.042	915.125	101;85	no;no
-paragraph-rounded/vello	paragraph-rounded	vello	full	16.7ms	wall	194	62	6798.833	3817.334	10245.333	2;2	5597.334	7592.375	30;30	no;no
-paragraph-rounded/vello	paragraph-rounded	vello	full	16.7ms	cpu	194	62	1841.958	1246.000	4890.458	2;2	1624.208	3509.500	30;30	no;no
-paragraph-rounded/vello	paragraph-rounded	vello	full	throughput	gpu	194	62	1370.625	1327.633	1440.347	3;1	1360.653	1373.822	30;30	no;no
+glyph/metal	glyph	metal	full	b2b	wall	2223	62	1799.250	1671.000	2355.666	1;14	1829.375	1695.791	211;210	no;no
+glyph/metal	glyph	metal	full	b2b	cpu	2223	62	437.083	404.333	482.292	1;14	413.833	445.000	211;210	no;no
+glyph/metal	glyph	metal	full	b2b	gpu_render	2223	62	1101.833	1050.125	1490.458	1;14	1146.125	1057.250	211;210	no;no
+glyph/metal	glyph	metal	full	16.7ms	wall	2223	62	4788.042	2846.375	9711.250	2;13	5010.542	4466.584	30;30	no;no
+glyph/metal	glyph	metal	full	16.7ms	cpu	2223	62	1234.875	485.875	2801.125	2;13	1331.375	1153.458	30;30	no;no
+glyph/metal	glyph	metal	full	16.7ms	gpu_render	2223	62	2657.500	1603.667	3403.916	2;13	2744.209	2404.875	30;30	no;no
+glyph/metal	glyph	metal	full-new	b2b	wall	2223	62	2010.125	1892.792	2601.250	3;12	2032.625	1957.750	151;185	no;no
+glyph/metal	glyph	metal	full-new	b2b	cpu	2223	62	609.542	577.958	743.875	3;12	594.209	635.291	151;185	no;no
+glyph/metal	glyph	metal	full-new	b2b	cpu_prepare	2223	62	174.000	166.584	211.792	3;12	169.917	183.125	151;185	no;no
+glyph/metal	glyph	metal	full-new	b2b	gpu_render	2223	62	1159.167	1060.917	1416.042	3;12	1172.167	1108.417	151;185	no;no
+glyph/metal	glyph	metal	full-new	16.7ms	wall	2223	62	6524.000	3800.750	8598.792	4;11	6598.542	6227.000	30;30	no;no
+glyph/metal	glyph	metal	full-new	16.7ms	cpu	2223	62	2698.709	1070.083	4096.917	4;11	3214.333	2316.542	30;30	no;no
+glyph/metal	glyph	metal	full-new	16.7ms	cpu_prepare	2223	62	997.875	321.042	1656.291	4;11	1150.250	892.208	30;30	no;no
+glyph/metal	glyph	metal	full-new	16.7ms	gpu_render	2223	62	2755.125	1628.625	3568.500	4;11	2898.000	2590.375	30;30	no;no
+glyph/metal	glyph	metal_in_place	full-new	b2b	wall	2223	62	1919.750	1846.084	2406.625	5;10	1919.750	1917.542	158;182	no;no
+glyph/metal	glyph	metal_in_place	full-new	b2b	cpu	2223	62	487.750	478.375	611.459	5;10	487.667	487.750	158;182	no;no
+glyph/metal	glyph	metal_in_place	full-new	b2b	cpu_prepare	2223	62	168.000	166.083	207.500	5;10	168.292	167.958	158;182	no;no
+glyph/metal	glyph	metal_in_place	full-new	b2b	gpu_render	2223	62	1165.541	1082.000	1560.625	5;10	1164.500	1167.625	158;182	no;no
+glyph/metal	glyph	metal_in_place	full-new	16.7ms	wall	2223	62	5496.792	3538.083	9361.959	6;9	5543.959	5454.250	30;30	no;no
+glyph/metal	glyph	metal_in_place	full-new	16.7ms	cpu	2223	62	1538.375	932.458	3979.375	6;9	1579.209	1530.750	30;30	no;no
+glyph/metal	glyph	metal_in_place	full-new	16.7ms	cpu_prepare	2223	62	516.791	314.666	1652.083	6;9	536.292	503.833	30;30	no;no
+glyph/metal	glyph	metal_in_place	full-new	16.7ms	gpu_render	2223	62	2818.417	1871.708	4595.417	6;9	3076.334	2592.292	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	wall	2223	62	1075.542	1041.708	1497.000	7;8	1076.667	1074.458	301;460	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	cpu	2223	62	170.250	167.209	226.416	7;8	170.083	171.291	301;460	no;no
+glyph/metal	glyph	metal	retained-whole	b2b	gpu	2223	62	650.375	629.000	1004.125	7;8	651.875	649.417	301;460	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	b2b	wall	2223	62	974.333	922.625	1420.166	8;7	974.708	970.708	507;409	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	b2b	cpu	2223	62	83.375	77.333	113.500	8;7	80.958	89.708	507;409	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	b2b	gpu	2223	62	648.875	619.500	1041.000	8;7	649.500	638.375	507;409	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	wall	2223	62	3034.958	1994.959	4270.292	9;6	3009.084	3154.375	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	cpu	2223	62	504.375	308.750	1340.875	9;6	437.916	646.417	30;30	no;no
+glyph/metal	glyph	metal	retained-whole	16.7ms	gpu	2223	62	1653.750	991.250	2864.750	9;6	1685.000	1616.667	30;30	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	wall	2223	62	2847.000	1750.291	4509.458	10;5	2716.916	2866.667	30;30	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	cpu	2223	62	326.125	208.250	1023.583	10;5	344.167	302.333	30;30	no;no
+glyph/metal	glyph	metal_in_place	retained-whole	16.7ms	gpu	2223	62	1679.583	1119.292	2037.875	10;5	1635.208	1818.667	30;30	no;no
+glyph/metal	glyph	metal	window	b2b	wall	2223	62	757.584	717.083	1390.959	11;4	757.584	756.167	477;652	no;no
+glyph/metal	glyph	metal	window	b2b	cpu	2223	62	152.375	137.792	168.916	11;4	152.041	152.833	477;652	no;no
+glyph/metal	glyph	metal	window	b2b	gpu	2223	62	354.750	334.250	634.125	11;4	354.375	354.875	477;652	no;no
+glyph/metal	glyph	metal_in_place	window	b2b	wall	2223	62	671.500	635.875	1335.417	12;3	670.167	674.042	733;343	no;no
+glyph/metal	glyph	metal_in_place	window	b2b	cpu	2223	62	68.125	65.000	79.833	12;3	68.834	67.917	733;343	no;no
+glyph/metal	glyph	metal_in_place	window	b2b	gpu	2223	62	354.458	330.792	637.792	12;3	353.625	355.458	733;343	no;no
+glyph/metal	glyph	metal	window	16.7ms	wall	2223	62	2669.250	1771.583	3701.709	13;2	2654.791	2669.250	30;30	no;no
+glyph/metal	glyph	metal	window	16.7ms	cpu	2223	62	622.292	383.333	1500.459	13;2	572.792	629.292	30;30	no;no
+glyph/metal	glyph	metal	window	16.7ms	gpu	2223	62	1182.333	731.875	2094.375	13;2	1190.125	1167.250	30;30	no;no
+glyph/metal	glyph	metal_in_place	window	16.7ms	wall	2223	62	2088.583	1440.208	2914.542	14;1	2066.375	2105.167	30;30	no;no
+glyph/metal	glyph	metal_in_place	window	16.7ms	cpu	2223	62	259.417	120.958	869.875	14;1	275.292	250.875	30;30	no;no
+glyph/metal	glyph	metal_in_place	window	16.7ms	gpu	2223	62	986.375	553.375	2052.833	14;1	970.083	1048.875	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	full	b2b	wall	2223	62	4410.459	4239.833	4683.334	1;9	4403.916	4410.459	112;110	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	full	b2b	cpu	2223	62	3157.167	3093.459	3422.625	1;9	3149.875	3168.792	112;110	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	full	16.7ms	wall	2223	62	6277.500	5042.583	7677.875	2;8	6352.833	5987.625	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	full	16.7ms	cpu	2223	62	4993.292	3758.792	5381.916	2;8	5097.667	4723.417	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	full	throughput	gpu	2223	62	280.197	177.731	536.900	3;7	284.972	277.736	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window	b2b	wall	2223	62	4398.042	4265.500	5803.875	4;6	4404.625	4387.666	113;110	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window	b2b	cpu	2223	62	3143.791	3076.416	3438.000	4;6	3147.667	3133.125	113;110	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window	16.7ms	wall	2223	62	6379.000	4718.833	7199.416	5;5	6043.875	6828.542	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window	16.7ms	cpu	2223	62	5123.334	3420.292	5945.083	5;5	4770.083	5577.000	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window	throughput	gpu	2223	62	272.525	101.619	282.842	6;4	272.650	272.358	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window-culled	b2b	wall	2223	62	2904.541	2870.458	4204.166	7;3	2897.834	2908.709	169;154	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window-culled	b2b	cpu	2223	62	1649.416	1618.584	1861.875	7;3	1646.125	1656.208	169;154	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window-culled	16.7ms	wall	2223	62	4949.708	3515.584	10237.833	8;2	4552.542	6683.583	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window-culled	16.7ms	cpu	2223	62	3606.959	1780.333	8465.042	8;2	3278.417	4887.666	30;30	no;no
+glyph/vello_hybrid	glyph	vello_hybrid	window-culled	throughput	gpu	2223	62	272.203	183.950	361.600	9;1	273.694	269.811	38;38	no;no
+glyph/vello	glyph	vello	full	b2b	wall	2223	62	7213.375	4577.250	14102.042	1;3	7345.875	5941.041	73;81	no;no
+glyph/vello	glyph	vello	full	b2b	cpu	2223	62	980.417	803.125	1614.125	1;3	1073.459	899.875	73;81	no;no
+glyph/vello	glyph	vello	full	16.7ms	wall	2223	62	7642.458	4978.291	18861.375	2;2	6739.625	8052.583	30;30	no;no
+glyph/vello	glyph	vello	full	16.7ms	cpu	2223	62	1618.458	1189.250	5056.209	2;2	1493.792	1819.000	30;30	no;no
+glyph/vello	glyph	vello	full	throughput	gpu	2223	62	1951.244	1814.419	2864.644	3;1	1951.967	1948.194	30;30	no;no
+line/metal	line	metal	full	b2b	wall	209	62	2797.625	2664.375	3173.083	1;14	2797.625	2776.000	139;130	no;no
+line/metal	line	metal	full	b2b	cpu	209	62	916.500	902.958	1194.458	1;14	921.416	915.917	139;130	no;no
+line/metal	line	metal	full	b2b	gpu_render	209	62	1577.833	1474.667	1910.083	1;14	1575.375	1577.833	139;130	no;no
+line/metal	line	metal	full	16.7ms	wall	209	62	7862.417	4449.417	10831.167	2;13	7563.167	8503.792	30;30	no;no
+line/metal	line	metal	full	16.7ms	cpu	209	62	3305.750	1253.375	5597.958	2;13	2880.500	3735.250	30;30	no;no
+line/metal	line	metal	full	16.7ms	gpu_render	209	62	3543.625	2117.375	4653.125	2;13	3543.625	3507.000	30;30	no;no
+line/metal	line	metal	full-new	b2b	wall	209	62	3491.209	3387.917	3912.417	3;12	3519.000	3487.500	117;109	no;no
+line/metal	line	metal	full-new	b2b	cpu	209	62	1590.250	1557.875	1779.167	3;12	1604.291	1585.875	117;109	no;no
+line/metal	line	metal	full-new	b2b	cpu_prepare	209	62	656.333	644.834	731.250	3;12	659.500	650.958	117;109	no;no
+line/metal	line	metal	full-new	b2b	gpu_render	209	62	1618.125	1513.250	1948.417	3;12	1614.833	1618.125	117;109	no;no
+line/metal	line	metal	full-new	16.7ms	wall	209	62	7797.250	5001.000	11277.459	4;11	7460.958	8141.458	30;30	no;no
+line/metal	line	metal	full-new	16.7ms	cpu	209	62	3527.833	1827.708	6669.334	4;11	3412.958	3627.917	30;30	no;no
+line/metal	line	metal	full-new	16.7ms	cpu_prepare	209	62	1493.583	759.208	4153.875	4;11	1443.750	1513.750	30;30	no;no
+line/metal	line	metal	full-new	16.7ms	gpu_render	209	62	3403.250	2162.375	4900.000	4;11	3169.375	3972.375	30;30	no;no
+line/metal	line	metal_in_place	full-new	b2b	wall	209	62	3364.042	3260.000	3900.667	5;10	3353.375	3390.375	116;118	no;no
+line/metal	line	metal_in_place	full-new	b2b	cpu	209	62	1481.750	1455.458	1697.833	5;10	1478.166	1481.875	116;118	no;no
+line/metal	line	metal_in_place	full-new	b2b	cpu_prepare	209	62	653.916	640.250	762.333	5;10	645.416	656.250	116;118	no;no
+line/metal	line	metal_in_place	full-new	b2b	gpu_render	209	62	1596.000	1503.167	1903.792	5;10	1586.625	1617.417	116;118	no;no
+line/metal	line	metal_in_place	full-new	16.7ms	wall	209	62	8608.250	5126.625	11899.958	6;9	9476.958	8335.000	30;30	no;no
+line/metal	line	metal_in_place	full-new	16.7ms	cpu	209	62	4288.542	2429.167	7297.417	6;9	5081.916	3437.166	30;30	no;no
+line/metal	line	metal_in_place	full-new	16.7ms	cpu_prepare	209	62	2223.291	1079.209	4393.042	6;9	3006.375	1554.000	30;30	no;no
+line/metal	line	metal_in_place	full-new	16.7ms	gpu_render	209	62	3422.250	2022.875	5761.250	6;9	3508.166	3308.292	30;30	no;no
+line/metal	line	metal	retained-whole	b2b	wall	209	62	1059.042	1017.042	1522.083	7;8	1059.667	1056.667	355;360	no;no
+line/metal	line	metal	retained-whole	b2b	cpu	209	62	130.000	126.792	182.500	7;8	130.000	129.959	355;360	no;no
+line/metal	line	metal	retained-whole	b2b	gpu	209	62	673.917	644.875	997.500	7;8	674.458	673.042	355;360	no;no
+line/metal	line	metal_in_place	retained-whole	b2b	wall	209	62	1701.791	918.209	4466.625	8;7	961.250	2059.792	514;222	no;no
+line/metal	line	metal_in_place	retained-whole	b2b	cpu	209	62	82.375	39.000	305.750	8;7	41.209	133.000	514;222	no;no
+line/metal	line	metal_in_place	retained-whole	b2b	gpu	209	62	1261.875	657.208	2548.459	8;7	674.042	1583.708	514;222	no;no
+line/metal	line	metal	retained-whole	16.7ms	wall	209	62	3186.834	1733.708	6943.791	9;6	3178.458	3212.333	30;30	no;no
+line/metal	line	metal	retained-whole	16.7ms	cpu	209	62	448.167	249.042	1153.209	9;6	366.750	571.500	30;30	no;no
+line/metal	line	metal	retained-whole	16.7ms	gpu	209	62	1903.417	1159.750	2832.292	9;6	1937.500	1886.459	30;30	no;no
+line/metal	line	metal_in_place	retained-whole	16.7ms	wall	209	62	2779.375	1430.000	4463.292	10;5	2697.375	2872.584	30;30	no;no
+line/metal	line	metal_in_place	retained-whole	16.7ms	cpu	209	62	234.416	87.042	659.750	10;5	250.750	231.500	30;30	no;no
+line/metal	line	metal_in_place	retained-whole	16.7ms	gpu	209	62	1770.750	991.583	3391.625	10;5	1681.708	1897.375	30;30	no;no
+line/metal	line	metal	window	b2b	wall	209	62	1016.584	735.459	2602.750	11;4	1452.583	765.666	252;647	no;no
+line/metal	line	metal	window	b2b	cpu	209	62	137.709	97.000	659.917	11;4	227.292	113.333	252;647	no;no
+line/metal	line	metal	window	b2b	gpu	209	62	647.125	377.375	1483.667	11;4	883.125	404.125	252;647	no;no
+line/metal	line	metal_in_place	window	b2b	wall	209	62	673.834	630.125	1101.916	12;3	675.459	670.041	720;439	no;no
+line/metal	line	metal_in_place	window	b2b	cpu	209	62	26.083	24.875	40.708	12;3	26.625	25.750	720;439	no;no
+line/metal	line	metal_in_place	window	b2b	gpu	209	62	403.250	379.167	690.125	12;3	404.833	402.250	720;439	no;no
+line/metal	line	metal	window	16.7ms	wall	209	62	2751.292	1725.666	4127.875	13;2	2785.250	2707.958	30;30	no;no
+line/metal	line	metal	window	16.7ms	cpu	209	62	694.125	212.709	1143.833	13;2	572.708	731.333	30;30	no;no
+line/metal	line	metal	window	16.7ms	gpu	209	62	1278.167	718.792	2202.292	13;2	1281.125	1272.000	30;30	no;no
+line/metal	line	metal_in_place	window	16.7ms	wall	209	62	2308.084	1086.208	4116.708	14;1	2333.708	2297.750	30;30	no;no
+line/metal	line	metal_in_place	window	16.7ms	cpu	209	62	166.500	95.917	713.542	14;1	167.333	161.583	30;30	no;no
+line/metal	line	metal_in_place	window	16.7ms	gpu	209	62	1288.041	627.167	2254.833	14;1	1302.250	1277.542	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	full	b2b	wall	209	62	4581.583	4159.584	4916.875	1;9	4361.458	4616.167	120;103	no;no
+line/vello_hybrid	line	vello_hybrid	full	b2b	cpu	209	62	3111.792	3064.292	3504.042	1;9	3105.959	3112.583	120;103	no;no
+line/vello_hybrid	line	vello_hybrid	full	16.7ms	wall	209	62	6481.250	5948.416	7719.291	2;8	6331.000	6604.375	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	full	16.7ms	cpu	209	62	5091.625	4594.125	5811.875	2;8	5054.250	5099.584	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	full	throughput	gpu	209	62	357.094	176.761	536.189	3;7	357.967	328.553	30;32	no;no
+line/vello_hybrid	line	vello_hybrid	window	b2b	wall	209	62	4568.625	4292.625	4883.375	4;6	4360.000	4612.125	114;104	no;no
+line/vello_hybrid	line	vello_hybrid	window	b2b	cpu	209	62	3103.167	3038.333	3371.292	4;6	3103.167	3096.875	114;104	no;no
+line/vello_hybrid	line	vello_hybrid	window	16.7ms	wall	209	62	6062.459	5342.542	6735.167	5;5	6023.250	6142.333	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	window	16.7ms	cpu	209	62	4807.291	4087.416	5244.042	5;5	4762.291	4886.791	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	window	throughput	gpu	209	62	270.622	103.392	363.375	6;4	269.500	271.142	34;33	no;no
+line/vello_hybrid	line	vello_hybrid	window-culled	b2b	wall	209	62	3196.625	3145.209	4420.708	7;3	3200.667	3193.458	155;148	no;no
+line/vello_hybrid	line	vello_hybrid	window-culled	b2b	cpu	209	62	1942.291	1890.750	2198.500	7;3	1943.000	1936.917	155;148	no;no
+line/vello_hybrid	line	vello_hybrid	window-culled	16.7ms	wall	209	62	5031.375	3658.042	6361.167	8;2	4792.042	5085.125	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	window-culled	16.7ms	cpu	209	62	3754.959	2383.167	4521.750	8;2	3475.458	3798.750	30;30	no;no
+line/vello_hybrid	line	vello_hybrid	window-culled	throughput	gpu	209	62	272.572	185.419	361.583	9;1	272.111	273.428	38;38	no;no
+line/vello	line	vello	full	b2b	wall	209	62	5346.125	3765.584	6680.000	1;3	5437.250	5305.833	92;105	no;no
+line/vello	line	vello	full	b2b	cpu	209	62	923.250	677.250	1358.291	1;3	991.834	811.209	92;105	no;no
+line/vello	line	vello	full	16.7ms	wall	209	62	6044.750	3880.875	35510.625	2;2	6044.750	6026.459	30;30	no;no
+line/vello	line	vello	full	16.7ms	cpu	209	62	1575.959	763.417	4264.709	2;2	1560.917	1575.959	30;30	no;no
+line/vello	line	vello	full	throughput	gpu	209	62	1173.450	1137.542	1324.394	3;1	1166.461	1178.975	35;30	no;no
+paragraph/metal	paragraph	metal	full	b2b	wall	194	62	2887.167	2803.167	3475.208	1;14	2885.000	2894.459	133;133	no;no
+paragraph/metal	paragraph	metal	full	b2b	cpu	194	62	960.708	942.750	1093.417	1;14	958.917	963.458	133;133	no;no
+paragraph/metal	paragraph	metal	full	b2b	gpu_render	194	62	1650.708	1540.125	1925.125	1;14	1656.875	1640.250	133;133	no;no
+paragraph/metal	paragraph	metal	full	16.7ms	wall	194	62	7470.000	4884.041	12585.584	2;13	7941.042	6851.292	30;30	no;no
+paragraph/metal	paragraph	metal	full	16.7ms	cpu	194	62	2331.500	1608.958	6025.875	2;13	3227.750	2271.250	30;30	no;no
+paragraph/metal	paragraph	metal	full	16.7ms	gpu_render	194	62	3231.125	2063.000	5034.000	2;13	3425.250	3127.250	30;30	no;no
+paragraph/metal	paragraph	metal	full-new	b2b	wall	194	62	3603.084	3504.417	6438.750	3;12	3630.125	3579.750	99;109	no;no
+paragraph/metal	paragraph	metal	full-new	b2b	cpu	194	62	1661.125	1626.333	1821.584	3;12	1684.958	1656.875	99;109	no;no
+paragraph/metal	paragraph	metal	full-new	b2b	cpu_prepare	194	62	682.708	669.417	788.875	3;12	685.542	681.208	99;109	no;no
+paragraph/metal	paragraph	metal	full-new	b2b	gpu_render	194	62	1643.792	1566.458	4289.375	3;12	1666.750	1631.209	99;109	no;no
+paragraph/metal	paragraph	metal	full-new	16.7ms	wall	194	62	7428.833	5672.250	11095.000	4;11	7436.750	7412.542	30;30	no;no
+paragraph/metal	paragraph	metal	full-new	16.7ms	cpu	194	62	3259.334	2708.625	6702.041	4;11	3311.375	3109.958	30;30	no;no
+paragraph/metal	paragraph	metal	full-new	16.7ms	cpu_prepare	194	62	1376.875	1128.958	4558.500	4;11	1387.875	1312.542	30;30	no;no
+paragraph/metal	paragraph	metal	full-new	16.7ms	gpu_render	194	62	3224.333	2197.791	4618.541	4;11	3630.583	3118.625	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	b2b	wall	194	62	3493.750	3392.417	3894.166	5;10	3479.042	3502.333	112;104	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	b2b	cpu	194	62	1542.708	1517.084	1726.458	5;10	1534.750	1545.125	112;104	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	b2b	cpu_prepare	194	62	674.209	665.917	787.291	5;10	670.500	677.458	112;104	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	b2b	gpu_render	194	62	1672.833	1565.292	1842.250	5;10	1666.083	1676.583	112;104	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	wall	194	62	7596.125	5742.167	11602.083	6;9	8342.667	7230.458	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	cpu	194	62	3171.083	2379.333	7483.375	6;9	3288.250	3096.625	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	cpu_prepare	194	62	1398.833	1039.708	4718.709	6;9	1428.500	1353.167	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	full-new	16.7ms	gpu_render	194	62	3319.417	2118.667	5688.000	6;9	3221.083	3350.500	30;30	no;no
+paragraph/metal	paragraph	metal	retained-whole	b2b	wall	194	62	2112.167	1027.792	3285.917	7;8	2550.250	1060.042	187;470	no;no
+paragraph/metal	paragraph	metal	retained-whole	b2b	cpu	194	62	226.417	125.542	608.125	7;8	369.250	129.125	187;470	no;no
+paragraph/metal	paragraph	metal	retained-whole	b2b	gpu	194	62	1610.292	647.500	2548.291	7;8	1796.625	676.750	187;470	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	wall	194	62	1189.417	926.209	2016.291	8;7	1265.541	965.625	265;349	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	cpu	194	62	68.209	37.708	99.500	8;7	79.625	40.583	265;349	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	b2b	gpu	194	62	833.500	648.333	1281.500	8;7	864.166	677.667	265;349	no;no
+paragraph/metal	paragraph	metal	retained-whole	16.7ms	wall	194	62	3005.583	1727.500	4224.125	9;6	3057.459	2901.500	30;30	no;no
+paragraph/metal	paragraph	metal	retained-whole	16.7ms	cpu	194	62	434.292	192.458	1189.167	9;6	577.375	401.125	30;30	no;no
+paragraph/metal	paragraph	metal	retained-whole	16.7ms	gpu	194	62	1704.500	829.750	3010.375	9;6	1702.583	1704.500	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	wall	194	62	2891.833	1924.333	4066.291	10;5	2577.084	3095.375	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	cpu	194	62	225.000	72.542	655.625	10;5	172.500	305.417	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	retained-whole	16.7ms	gpu	194	62	1777.625	956.625	3069.250	10;5	1668.875	1888.667	30;30	no;no
+paragraph/metal	paragraph	metal	window	b2b	wall	194	62	769.916	736.625	985.750	11;4	770.834	768.417	424;621	no;no
+paragraph/metal	paragraph	metal	window	b2b	cpu	194	62	112.833	95.417	142.916	11;4	112.667	112.917	424;621	no;no
+paragraph/metal	paragraph	metal	window	b2b	gpu	194	62	404.000	378.000	648.917	11;4	405.792	402.958	424;621	no;no
+paragraph/metal	paragraph	metal_in_place	window	b2b	wall	194	62	1433.792	632.000	2475.958	12;3	660.958	1583.000	735;286	no;no
+paragraph/metal	paragraph	metal_in_place	window	b2b	cpu	194	62	61.958	24.375	219.542	12;3	27.958	96.042	735;286	no;no
+paragraph/metal	paragraph	metal_in_place	window	b2b	gpu	194	62	1021.292	378.333	2015.708	12;3	401.000	1061.250	735;286	no;no
+paragraph/metal	paragraph	metal	window	16.7ms	wall	194	62	2522.000	1264.125	4153.042	13;2	2521.250	2526.583	30;30	no;no
+paragraph/metal	paragraph	metal	window	16.7ms	cpu	194	62	468.208	238.917	1169.291	13;2	471.916	449.167	30;30	no;no
+paragraph/metal	paragraph	metal	window	16.7ms	gpu	194	62	1274.167	545.750	2172.417	13;2	1284.834	1238.500	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	window	16.7ms	wall	194	62	2176.333	1278.333	4693.916	14;1	2151.917	2176.333	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	window	16.7ms	cpu	194	62	210.916	66.709	625.208	14;1	171.209	210.916	30;30	no;no
+paragraph/metal	paragraph	metal_in_place	window	16.7ms	gpu	194	62	1222.208	547.250	1798.500	14;1	1191.875	1230.375	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	full	b2b	wall	194	62	4654.583	4167.125	6337.041	1;9	4646.458	4659.500	106;104	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	full	b2b	cpu	194	62	3150.208	3092.916	3407.166	1;9	3147.458	3150.250	106;104	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	full	16.7ms	wall	194	62	6691.166	5717.459	8102.500	2;8	6702.917	6689.708	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	full	16.7ms	cpu	194	62	5182.125	4213.125	6051.583	2;8	5207.541	5160.166	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	full	throughput	gpu	194	62	322.200	212.800	532.747	3;7	322.200	321.389	33;41	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window	b2b	wall	194	62	4681.084	4566.750	4903.167	4;6	4687.709	4677.792	99;104	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window	b2b	cpu	194	62	3179.250	3065.417	3396.292	4;6	3182.416	3173.000	99;104	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window	16.7ms	wall	194	62	6695.125	6113.875	7406.542	5;5	6718.750	6620.500	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window	16.7ms	cpu	194	62	5184.917	4609.208	5904.083	5;5	5216.041	5115.667	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window	throughput	gpu	194	62	320.569	102.344	342.514	6;4	321.222	298.406	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	b2b	wall	194	62	3664.375	3548.292	5149.750	7;3	3682.167	3589.833	136;136	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	b2b	cpu	194	62	2162.459	2043.542	2364.791	7;3	2177.791	2085.208	136;136	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	16.7ms	wall	194	62	5518.250	3390.958	9612.042	8;2	5570.291	5401.583	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	16.7ms	cpu	194	62	4000.666	2225.708	6889.875	8;2	4051.458	3886.417	30;30	no;no
+paragraph/vello_hybrid	paragraph	vello_hybrid	window-culled	throughput	gpu	194	62	320.922	120.133	350.119	9;1	321.456	320.317	33;41	no;no
+paragraph/vello	paragraph	vello	full	b2b	wall	194	62	5560.542	5125.333	7389.042	1;3	5605.750	5467.958	94;109	no;no
+paragraph/vello	paragraph	vello	full	b2b	cpu	194	62	1053.333	739.917	1654.333	1;3	1050.750	1115.125	94;109	no;no
+paragraph/vello	paragraph	vello	full	16.7ms	wall	194	62	6411.000	3666.500	10987.291	2;2	7723.750	6172.583	30;30	no;no
+paragraph/vello	paragraph	vello	full	16.7ms	cpu	194	62	1880.667	855.792	5035.166	2;2	3522.500	1660.791	30;30	no;no
+paragraph/vello	paragraph	vello	full	throughput	gpu	194	62	1253.431	1166.406	1312.775	3;1	1256.742	1246.150	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	b2b	wall	2223	62	1837.417	1747.250	2414.667	1;14	1775.792	1869.792	206;163	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	b2b	cpu	2223	62	434.125	410.917	555.042	1;14	439.792	424.834	206;163	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	b2b	gpu_render	2223	62	1124.875	1069.291	1430.000	1;14	1075.958	1160.500	206;163	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	wall	2223	62	5767.583	3112.291	9957.792	2;13	5030.167	6209.792	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	cpu	2223	62	1702.167	714.042	3176.125	2;13	1592.875	1947.500	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full	16.7ms	gpu_render	2223	62	2953.000	1765.875	4552.875	2;13	2509.709	3281.375	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	wall	2223	62	2056.042	1935.041	2487.875	3;12	2005.209	2070.417	156;148	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	cpu	2223	62	618.334	582.000	706.209	3;12	626.709	595.458	156;148	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	cpu_prepare	2223	62	177.042	168.708	204.334	3;12	180.417	170.917	156;148	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	b2b	gpu_render	2223	62	1181.250	1070.958	1541.958	3;12	1114.416	1192.333	156;148	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	wall	2223	62	5801.791	3597.541	8110.167	4;11	5759.250	5809.667	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	cpu	2223	62	1695.500	1283.000	4155.333	4;11	1729.750	1598.333	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	cpu_prepare	2223	62	522.792	401.875	1798.833	4;11	533.000	501.834	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	full-new	16.7ms	gpu_render	2223	62	2802.667	1577.708	4679.125	4;11	2707.625	2802.667	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	wall	2223	62	1937.625	1826.792	2550.542	5;10	1870.833	1958.917	191;155	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	cpu	2223	62	502.459	482.667	568.959	5;10	508.875	495.667	191;155	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	cpu_prepare	2223	62	174.583	167.750	190.958	5;10	175.542	169.709	191;155	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	b2b	gpu_render	2223	62	1164.416	1069.750	1503.292	5;10	1085.208	1193.250	191;155	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	wall	2223	62	6182.250	3460.250	8607.375	6;9	5875.833	6182.250	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	cpu	2223	62	2327.750	829.625	4293.166	6;9	2344.791	1635.750	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	2223	62	789.708	292.917	1835.166	6;9	876.084	555.666	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	full-new	16.7ms	gpu_render	2223	62	2811.084	1701.250	4608.167	6;9	2741.500	3044.750	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	wall	2223	62	1097.542	1046.125	1498.209	7;8	1084.958	1103.125	238;446	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	cpu	2223	62	185.000	173.875	275.041	7;8	193.541	176.708	238;446	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	b2b	gpu	2223	62	666.750	643.167	1016.500	7;8	648.125	671.000	238;446	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	wall	2223	62	992.042	948.042	1619.375	8;7	981.417	999.542	504;328	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	cpu	2223	62	81.917	76.959	109.167	8;7	83.000	81.792	504;328	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	b2b	gpu	2223	62	668.666	642.875	999.000	8;7	651.666	672.083	504;328	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	wall	2223	62	3558.084	2595.666	8492.208	9;6	3551.042	3558.084	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	cpu	2223	62	815.375	308.500	1448.542	9;6	937.625	768.791	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	retained-whole	16.7ms	gpu	2223	62	1877.500	1030.208	3439.083	9;6	1796.667	2010.750	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	wall	2223	62	3225.875	2006.958	4162.459	10;5	3422.167	3178.958	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	cpu	2223	62	558.917	196.541	1084.292	10;5	569.417	472.542	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	retained-whole	16.7ms	gpu	2223	62	1925.792	963.125	3029.083	10;5	2014.083	1918.125	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	b2b	wall	2223	62	770.417	709.209	1327.750	11;4	746.583	775.125	294;657	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	b2b	cpu	2223	62	144.167	126.375	195.250	11;4	145.417	141.750	294;657	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	b2b	gpu	2223	62	370.125	351.500	647.750	11;4	354.375	383.333	294;657	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	wall	2223	62	674.041	629.584	1331.750	12;3	678.125	662.541	735;391	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	cpu	2223	62	70.375	66.833	85.667	12;3	70.541	70.167	735;391	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	b2b	gpu	2223	62	353.625	350.459	653.792	12;3	353.625	353.666	735;391	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	wall	2223	62	2696.666	1581.833	3992.958	13;2	2729.542	2654.416	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	cpu	2223	62	622.083	356.792	1554.083	13;2	670.083	614.625	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal	window	16.7ms	gpu	2223	62	1213.125	534.958	2131.625	13;2	1204.958	1213.125	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	wall	2223	62	2347.750	1194.916	3931.833	14;1	2191.750	2406.333	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	cpu	2223	62	339.542	172.584	963.084	14;1	339.542	326.875	30;30	no;no
+glyph-rounded/metal	glyph-rounded	metal_in_place	window	16.7ms	gpu	2223	62	1205.125	555.375	2390.375	14;1	1173.000	1223.667	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	b2b	wall	2223	62	6510.250	6236.416	6905.584	1;9	6507.875	6510.250	77;74	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	b2b	cpu	2223	62	3505.208	3373.959	3887.583	1;9	3512.958	3505.000	77;74	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	16.7ms	wall	2223	62	8270.500	6027.917	8955.917	2;8	8231.083	8332.792	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	16.7ms	cpu	2223	62	5261.292	4516.708	5924.166	2;8	5250.417	5327.042	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	full	throughput	gpu	2223	62	873.986	564.169	1199.033	3;7	871.228	880.039	33;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	b2b	wall	2223	62	6557.250	5139.875	7108.792	4;6	6537.625	6557.709	79;76	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	b2b	cpu	2223	62	3549.625	3418.416	4068.875	4;6	3544.500	3554.875	79;76	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	16.7ms	wall	2223	62	8181.417	6814.583	8873.250	5;5	8177.833	8184.958	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	16.7ms	cpu	2223	62	5224.250	4751.917	5775.500	5;5	5224.250	5175.250	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window	throughput	gpu	2223	62	786.750	559.514	1182.628	6;4	783.294	786.750	36;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	b2b	wall	2223	62	3690.625	3329.833	5146.209	7;3	4860.417	3493.084	129;119	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	b2b	cpu	2223	62	1937.208	1818.167	2273.792	7;3	1982.334	1880.292	129;119	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	16.7ms	wall	2223	62	6638.584	4364.958	11122.292	8;2	6552.459	6672.667	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	16.7ms	cpu	2223	62	3705.291	2077.041	7374.000	8;2	3666.375	3949.667	30;30	no;no
+glyph-rounded/vello_hybrid	glyph-rounded	vello_hybrid	window-culled	throughput	gpu	2223	62	699.275	474.567	1072.217	9;1	693.597	699.275	30;30	no;no
+glyph-rounded/vello	glyph-rounded	vello	full	b2b	wall	2223	62	8544.709	5311.209	10349.084	1;3	8547.917	7537.167	76;76	no;no
+glyph-rounded/vello	glyph-rounded	vello	full	b2b	cpu	2223	62	1259.625	980.125	1932.292	1;3	1211.333	1324.583	76;76	no;no
+glyph-rounded/vello	glyph-rounded	vello	full	16.7ms	wall	2223	62	7775.583	5374.875	35363.167	2;2	7258.584	7789.875	30;30	no;no
+glyph-rounded/vello	glyph-rounded	vello	full	16.7ms	cpu	2223	62	1763.708	1300.916	4533.333	2;2	1648.583	1813.667	30;30	no;no
+glyph-rounded/vello	glyph-rounded	vello	full	throughput	gpu	2223	62	1984.756	1955.303	2049.322	3;1	1983.594	1985.206	30;30	no;no
+line-rounded/metal	line-rounded	metal	full	b2b	wall	209	62	2857.666	2713.792	3266.875	1;14	2859.333	2855.584	143;119	no;no
+line-rounded/metal	line-rounded	metal	full	b2b	cpu	209	62	920.042	905.541	1045.459	1;14	915.334	920.375	143;119	no;no
+line-rounded/metal	line-rounded	metal	full	b2b	gpu_render	209	62	1663.500	1519.375	1991.375	1;14	1663.500	1662.875	143;119	no;no
+line-rounded/metal	line-rounded	metal	full	16.7ms	wall	209	62	7295.500	4151.166	10613.875	2;13	6364.375	8488.833	30;30	no;no
+line-rounded/metal	line-rounded	metal	full	16.7ms	cpu	209	62	2507.083	1559.709	5704.667	2;13	2327.458	4292.625	30;30	no;no
+line-rounded/metal	line-rounded	metal	full	16.7ms	gpu_render	209	62	3334.542	2026.625	5539.833	2;13	3395.583	3221.625	30;30	no;no
+line-rounded/metal	line-rounded	metal	full-new	b2b	wall	209	62	3543.292	3456.542	7201.250	3;12	3530.958	3575.167	100;111	no;no
+line-rounded/metal	line-rounded	metal	full-new	b2b	cpu	209	62	1590.542	1567.166	1791.917	3;12	1585.208	1611.084	100;111	no;no
+line-rounded/metal	line-rounded	metal	full-new	b2b	cpu_prepare	209	62	655.833	646.459	761.959	3;12	654.500	668.208	100;111	no;no
+line-rounded/metal	line-rounded	metal	full-new	b2b	gpu_render	209	62	1665.791	1581.500	5245.875	3;12	1660.166	1672.250	100;111	no;no
+line-rounded/metal	line-rounded	metal	full-new	16.7ms	wall	209	62	8046.250	6218.125	12644.542	4;11	8227.375	7933.833	30;30	no;no
+line-rounded/metal	line-rounded	metal	full-new	16.7ms	cpu	209	62	3637.000	2895.792	8100.458	4;11	3655.583	3589.834	30;30	no;no
+line-rounded/metal	line-rounded	metal	full-new	16.7ms	cpu_prepare	209	62	1549.333	1219.333	4990.041	4;11	1580.833	1511.250	30;30	no;no
+line-rounded/metal	line-rounded	metal	full-new	16.7ms	gpu_render	209	62	3374.375	2250.125	5670.791	4;11	3483.167	3296.250	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	wall	209	62	3416.375	3300.333	3934.458	5;10	3407.334	3423.667	115;118	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	cpu	209	62	1472.875	1456.875	1670.458	5;10	1470.166	1478.125	115;118	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	cpu_prepare	209	62	650.666	640.834	759.750	5;10	650.666	650.666	115;118	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	b2b	gpu_render	209	62	1638.917	1550.250	2009.250	5;10	1628.042	1647.792	115;118	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	wall	209	62	7736.458	5223.542	11736.041	6;9	7810.834	7668.959	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	cpu	209	62	3458.750	2252.458	6338.125	6;9	3450.416	3463.917	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	209	62	1522.500	995.167	3485.875	6;9	1528.584	1522.208	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	full-new	16.7ms	gpu_render	209	62	3381.625	2093.750	5610.041	6;9	3603.334	3298.292	30;30	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	b2b	wall	209	62	1068.250	1015.875	1231.584	7;8	1068.625	1066.875	398;394	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	b2b	cpu	209	62	131.250	127.250	173.208	7;8	131.250	130.750	398;394	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	b2b	gpu	209	62	686.125	657.250	754.250	7;8	685.958	686.125	398;394	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	wall	209	62	1353.125	940.458	3001.166	8;7	970.875	2142.583	509;240	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	cpu	209	62	93.250	39.042	277.667	8;7	41.709	121.875	509;240	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	b2b	gpu	209	62	807.042	667.500	2412.750	8;7	686.167	1331.250	509;240	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	wall	209	62	2926.042	1961.250	5687.625	9;6	2869.458	3211.500	30;30	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	cpu	209	62	366.208	202.916	1046.958	9;6	288.333	652.042	30;30	no;no
+line-rounded/metal	line-rounded	metal	retained-whole	16.7ms	gpu	209	62	1811.333	959.708	2955.209	9;6	1866.334	1799.500	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	wall	209	62	2893.750	1681.875	5032.084	10;5	2787.666	3057.708	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	cpu	209	62	207.042	96.792	679.542	10;5	193.000	235.375	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	retained-whole	16.7ms	gpu	209	62	1889.500	1007.625	3076.584	10;5	1889.500	1880.750	30;30	no;no
+line-rounded/metal	line-rounded	metal	window	b2b	wall	209	62	765.458	733.458	996.583	11;4	763.125	765.458	466;645	no;no
+line-rounded/metal	line-rounded	metal	window	b2b	cpu	209	62	113.291	100.625	146.375	11;4	113.875	113.250	466;645	no;no
+line-rounded/metal	line-rounded	metal	window	b2b	gpu	209	62	409.500	383.875	678.125	11;4	408.542	409.834	466;645	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	b2b	wall	209	62	678.917	640.625	1221.458	12;3	673.792	682.458	731;451	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	b2b	cpu	209	62	25.916	24.791	40.750	12;3	26.625	25.500	731;451	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	b2b	gpu	209	62	407.875	384.875	682.667	12;3	409.666	407.500	731;451	no;no
+line-rounded/metal	line-rounded	metal	window	16.7ms	wall	209	62	2702.833	1596.542	4996.250	13;2	2647.708	2821.625	30;30	no;no
+line-rounded/metal	line-rounded	metal	window	16.7ms	cpu	209	62	484.917	253.583	1133.625	13;2	484.917	456.958	30;30	no;no
+line-rounded/metal	line-rounded	metal	window	16.7ms	gpu	209	62	1290.542	565.125	2210.750	13;2	1313.500	1281.875	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	wall	209	62	2300.083	1348.750	3353.667	14;1	2332.291	2156.833	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	cpu	209	62	262.833	66.833	708.875	14;1	301.500	178.583	30;30	no;no
+line-rounded/metal	line-rounded	metal_in_place	window	16.7ms	gpu	209	62	1197.708	565.916	2299.625	14;1	1245.792	1123.875	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	b2b	wall	209	62	6480.041	6384.875	8004.375	1;9	6488.166	6472.834	76;75	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	b2b	cpu	209	62	3472.791	3369.958	3767.250	1;9	3483.541	3462.459	76;75	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	16.7ms	wall	209	62	8124.542	6136.625	8707.125	2;8	7985.750	8140.250	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	16.7ms	cpu	209	62	5180.833	4446.083	5701.334	2;8	5470.583	5127.667	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	full	throughput	gpu	209	62	883.475	520.508	1251.369	3;7	870.264	898.769	32;31	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	b2b	wall	209	62	6435.250	5191.625	6758.459	4;6	6414.417	6451.084	79;75	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	b2b	cpu	209	62	3456.750	3358.291	3746.584	4;6	3447.167	3489.084	79;75	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	16.7ms	wall	209	62	8278.916	6638.709	8780.583	5;5	8080.125	8348.792	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	16.7ms	cpu	209	62	5323.292	4973.750	5756.459	5;5	5322.084	5352.000	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window	throughput	gpu	209	62	773.600	569.089	1079.897	6;4	749.639	785.414	32;37	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	b2b	wall	209	62	5052.917	3705.000	5451.959	7;3	5167.708	3986.459	121;105	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	b2b	cpu	209	62	2320.041	2196.375	2609.916	7;3	2342.542	2290.833	121;105	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	16.7ms	wall	209	62	6983.625	4737.500	7711.042	8;2	6363.708	7089.916	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	16.7ms	cpu	209	62	4088.375	2832.333	4696.333	8;2	3677.708	4139.333	30;30	no;no
+line-rounded/vello_hybrid	line-rounded	vello_hybrid	window-culled	throughput	gpu	209	62	639.261	471.125	1002.319	9;1	639.261	615.639	30;30	no;no
+line-rounded/vello	line-rounded	vello	full	b2b	wall	209	62	5493.625	4965.750	12030.667	1;3	5353.667	5576.834	103;96	no;no
+line-rounded/vello	line-rounded	vello	full	b2b	cpu	209	62	925.208	676.625	1654.167	1;3	830.125	1029.083	103;96	no;no
+line-rounded/vello	line-rounded	vello	full	16.7ms	wall	209	62	6273.208	3800.375	16553.416	2;2	6019.958	6358.458	30;30	no;no
+line-rounded/vello	line-rounded	vello	full	16.7ms	cpu	209	62	1692.209	719.625	4701.083	2;2	1557.000	1784.667	30;30	no;no
+line-rounded/vello	line-rounded	vello	full	throughput	gpu	209	62	1328.414	1253.767	1410.122	3;1	1317.017	1334.100	32;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	wall	194	62	2900.875	2810.292	3344.834	1;14	2921.500	2879.625	118;119	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	cpu	194	62	955.833	945.375	1065.250	1;14	964.917	951.791	118;119	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	b2b	gpu_render	194	62	1657.084	1611.167	1917.083	1;14	1665.125	1655.875	118;119	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	wall	194	62	7728.625	4350.000	12318.917	2;13	8393.167	7089.917	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	cpu	194	62	2486.250	1619.791	5964.250	2;13	2951.584	2213.167	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full	16.7ms	gpu_render	194	62	3822.083	2251.875	5684.333	2;13	3928.000	3625.208	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	wall	194	62	3642.333	3539.791	4189.417	3;12	3637.750	3647.416	109;113	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	cpu	194	62	1651.375	1621.959	1840.208	3;12	1643.500	1657.459	109;113	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	cpu_prepare	194	62	675.875	666.958	789.333	3;12	674.875	681.542	109;113	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	b2b	gpu_render	194	62	1696.625	1609.375	2027.792	3;12	1672.708	1698.000	109;113	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	wall	194	62	8957.500	6218.792	13226.459	4;11	8789.958	8975.541	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	cpu	194	62	3358.750	3013.291	8012.541	4;11	3349.500	3358.750	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	cpu_prepare	194	62	1424.583	1211.375	4932.292	4;11	1418.458	1432.500	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	full-new	16.7ms	gpu_render	194	62	4017.292	2172.125	5421.250	4;11	3952.417	4177.750	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	wall	194	62	3546.875	3436.708	3994.958	5;10	3562.833	3539.458	111;112	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	cpu	194	62	1540.084	1518.250	1788.000	5;10	1561.208	1535.584	111;112	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	cpu_prepare	194	62	674.292	663.958	783.666	5;10	673.250	674.292	111;112	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	b2b	gpu_render	194	62	1725.833	1605.000	2021.458	5;10	1715.625	1729.000	111;112	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	wall	194	62	7858.959	5068.292	13094.041	6;9	8314.166	7698.333	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	cpu	194	62	3339.875	2679.458	7059.584	6;9	3202.125	3382.000	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	cpu_prepare	194	62	1470.250	1132.375	4392.084	6;9	1420.084	1481.375	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	full-new	16.7ms	gpu_render	194	62	3730.125	2060.541	6110.208	6;9	3383.500	3802.625	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	wall	194	62	1057.625	1012.583	1470.541	7;8	1058.209	1056.250	386;466	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	cpu	194	62	130.416	126.042	169.791	7;8	130.500	130.208	386;466	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	b2b	gpu	194	62	679.000	655.458	1058.333	7;8	678.542	680.000	386;466	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	wall	194	62	963.333	929.250	1504.333	8;7	960.417	964.750	510;307	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	cpu	194	62	41.125	37.459	64.167	8;7	40.750	41.250	510;307	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	b2b	gpu	194	62	681.625	654.500	993.167	8;7	681.625	681.500	510;307	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	wall	194	62	3228.500	2039.166	5334.292	9;6	3336.542	3091.959	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	cpu	194	62	496.541	247.791	1156.917	9;6	642.250	387.000	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	retained-whole	16.7ms	gpu	194	62	1938.125	977.750	3539.250	9;6	2019.625	1859.750	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	wall	194	62	2988.875	1519.375	4773.542	10;5	2974.875	2994.167	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	cpu	194	62	226.250	105.875	690.791	10;5	201.500	247.167	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	retained-whole	16.7ms	gpu	194	62	1849.125	947.375	3045.583	10;5	1827.000	1929.041	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	wall	194	62	764.250	715.041	1197.500	11;4	764.250	760.958	305;359	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	cpu	194	62	113.584	91.000	145.750	11;4	113.334	113.791	305;359	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	b2b	gpu	194	62	406.375	382.875	738.458	11;4	406.833	406.125	305;359	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	wall	194	62	1434.833	653.125	2644.750	12;3	678.416	1562.500	731;331	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	cpu	194	62	62.125	24.417	382.625	12;3	25.375	90.417	731;331	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	b2b	gpu	194	62	1056.166	384.583	2055.208	12;3	406.125	1102.125	731;331	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	wall	194	62	2709.625	1241.417	4407.833	13;2	2927.458	2437.417	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	cpu	194	62	515.084	257.750	1203.166	13;2	619.250	455.792	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal	window	16.7ms	gpu	194	62	1259.125	565.541	2523.250	13;2	1255.750	1266.125	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	wall	194	62	2246.250	1329.250	3076.458	14;1	2160.709	2463.708	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	cpu	194	62	250.375	88.458	679.917	14;1	186.459	332.916	30;30	no;no
+paragraph-rounded/metal	paragraph-rounded	metal_in_place	window	16.7ms	gpu	194	62	1235.417	552.500	1758.625	14;1	1151.542	1236.334	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	b2b	wall	194	62	6514.292	6422.917	8135.958	1;9	6504.208	6517.417	76;74	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	b2b	cpu	194	62	3495.250	3411.791	3829.250	1;9	3489.458	3511.875	76;74	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	16.7ms	wall	194	62	8208.500	6241.708	9686.500	2;8	8463.333	8087.250	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	16.7ms	cpu	194	62	5269.375	4021.084	5758.416	2;8	5455.000	5119.583	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	full	throughput	gpu	194	62	882.331	431.400	1289.589	3;7	881.600	884.303	30;34	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	b2b	wall	194	62	6525.875	5235.917	7711.458	4;6	6542.333	6501.583	78;76	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	b2b	cpu	194	62	3524.417	3413.083	3821.875	4;6	3540.709	3500.500	78;76	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	16.7ms	wall	194	62	8052.500	5822.500	9179.125	5;5	8096.250	7781.792	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	16.7ms	cpu	194	62	5110.375	4311.208	5705.958	5;5	5131.417	5097.417	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window	throughput	gpu	194	62	781.000	481.989	1210.522	6;4	775.731	794.883	31;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	b2b	wall	194	62	4156.084	3753.000	5553.792	7;3	3870.250	5366.416	110;102	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	b2b	cpu	194	62	2388.416	2248.292	2618.041	7;3	2354.333	2394.792	110;102	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	16.7ms	wall	194	62	6684.792	4283.208	8415.333	8;2	6137.250	7222.917	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	16.7ms	cpu	194	62	4165.750	2744.666	5549.167	8;2	3675.375	4341.625	30;30	no;no
+paragraph-rounded/vello_hybrid	paragraph-rounded	vello_hybrid	window-culled	throughput	gpu	194	62	662.319	448.086	987.078	9;1	668.908	635.322	30;32	no;no
+paragraph-rounded/vello	paragraph-rounded	vello	full	b2b	wall	194	62	5402.625	4888.625	11089.417	1;3	5332.542	5561.250	94;87	no;no
+paragraph-rounded/vello	paragraph-rounded	vello	full	b2b	cpu	194	62	881.041	677.833	1563.042	1;3	828.792	965.750	94;87	no;no
+paragraph-rounded/vello	paragraph-rounded	vello	full	16.7ms	wall	194	62	7592.500	4511.000	14994.375	2;2	6523.833	7968.542	30;30	no;no
+paragraph-rounded/vello	paragraph-rounded	vello	full	16.7ms	cpu	194	62	2031.083	1402.167	5006.000	2;2	1864.125	3223.542	30;30	no;no
+paragraph-rounded/vello	paragraph-rounded	vello	full	throughput	gpu	194	62	1367.967	1287.742	1418.611	3;1	1368.906	1362.822	30;30	no;no

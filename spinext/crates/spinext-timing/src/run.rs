@@ -59,7 +59,11 @@
 //!   `tiger-2048x2048`, `paris-2048x2048`), `bench-second` (the `bench`
 //!   blocks' views without markers and a level crossing, under the
 //!   second preparation, design/017 step g7:
-//!   `bench-second:tiger-1280x800`, ..., `bench-second:paris-2048x2048`)
+//!   `bench-second:tiger-1280x800`, ..., `bench-second:paris-2048x2048`),
+//!   `baselines` (the `bench` units' zoom views drawn by `vello_cpu`,
+//!   `vello_hybrid` and the compute `vello`, design/009 goal 6, D-90:
+//!   `baselines:tiger-1280x800`, ..., `baselines:paris-2048x2048`; only in
+//!   a build with `--features baselines`, else an error that says so)
 //!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
@@ -79,8 +83,8 @@
 //!   `prepare-alt:paris-2048x2048`); default
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
 //!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
-//!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu` and
-//!   `bench-second` only when named). The units
+//!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu`,
+//!   `bench-second` and `baselines` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -125,8 +129,8 @@ use crate::tsv::{
     write_table,
 };
 use crate::workloads::{
-    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BENCH_SECOND_UNITS, BlockResult, CHURN_UNITS,
-    DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
+    self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_SECOND_UNITS, BlockResult,
+    CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
     FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
     PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
@@ -168,8 +172,19 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLAT_FRAME_CHAINS_UNITS)
         .chain(&FLAT_FRAME_GPU_UNITS)
         .chain(&BENCH_SECOND_UNITS)
+        .chain(&BASELINES_UNITS)
         .copied()
         .find(|u| u.name() == name)
+}
+
+/// The `baselines` units in a build with the feature `baselines`; in one
+/// without, [`workloads::BASELINES_NEEDS_FEATURE`].
+fn baselines_units() -> Result<[Unit; 4], String> {
+    if cfg!(feature = "baselines") {
+        Ok(BASELINES_UNITS)
+    } else {
+        Err(workloads::BASELINES_NEEDS_FEATURE.to_string())
+    }
 }
 
 fn count(v: &str, flag: &str) -> Result<usize, String> {
@@ -251,6 +266,11 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flat-frame-chains" => units.extend(FLAT_FRAME_CHAINS_UNITS),
                         "flat-frame-gpu" => units.extend(FLAT_FRAME_GPU_UNITS),
                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
+                        "baselines" => units.extend(baselines_units()?),
+                        n if n.starts_with("baselines:") => {
+                            baselines_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
                         n => units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?),
                     }
                 }
