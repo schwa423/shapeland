@@ -952,6 +952,80 @@ pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
     to_u64(num.div_ceil(1 << 47) + n.div_ceil(128) + (9 * n).div_ceil(8))
 }
 
+/// design/018 section 3: a flattened path and its figures, which only
+/// [`CheckedFlat::new`] constructs (by [`validate_flat`]), so that a
+/// renderer taking one need not validate the path again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedFlat {
+    path: FlatPath,
+    figures: FlatFigures,
+}
+
+impl CheckedFlat {
+    /// [`validate_flat`] of `path`: the witness of the path and its
+    /// figures, or that function's error.
+    pub fn new(path: FlatPath) -> Result<Self, Error> {
+        let _ = path;
+        todo!("h2: CheckedFlat::new")
+    }
+
+    /// The path.
+    pub fn path(&self) -> &FlatPath {
+        &self.path
+    }
+
+    /// Its figures, as [`validate_flat`] gave them.
+    pub fn figures(&self) -> &FlatFigures {
+        &self.figures
+    }
+}
+
+/// design/018 section 3: a [`Placed`], its [`PlacedBounds`] and the
+/// figure fields [`validate_placed`] read, which only
+/// [`CheckedPlaced::new`] constructs (by [`validate_placed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckedPlaced {
+    placed: Placed,
+    bounds: PlacedBounds,
+    key: FigureKey,
+}
+
+impl CheckedPlaced {
+    /// [`validate_placed`] of `p` on `f`: the witness of the placement,
+    /// its bounds and `f`'s fields that function reads, or its error.
+    pub fn new(f: &FlatFigures, p: Placed) -> Result<Self, Error> {
+        let _ = (f, p);
+        todo!("h2: CheckedPlaced::new")
+    }
+
+    /// The placement.
+    pub fn placed(&self) -> Placed {
+        self.placed
+    }
+
+    /// Its bounds, as [`validate_placed`] gave them.
+    pub fn bounds(&self) -> PlacedBounds {
+        self.bounds
+    }
+
+    /// Whether `f` has the fields `validate_placed` read.
+    pub fn fits(&self, f: &FlatFigures) -> bool {
+        let _ = (f, &self.key);
+        todo!("h2: CheckedPlaced::fits")
+    }
+}
+
+/// The fields of [`FlatFigures`] that [`validate_placed`] reads:
+/// `segments`, `q_max`, `stored_box`, `lx`, `ly`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FigureKey {
+    segments: u32,
+    q_max: [u32; 2],
+    stored_box: [i32; 4],
+    lx: u64,
+    ly: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

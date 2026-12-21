@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, Hash};
 use std::mem;
 use std::ops::Index;
 
-use spinext_core::flat::{FlatFigures, validate_flat};
+use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures, validate_flat};
 use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::{
     Error, FlatPath, Intermediates, Placed, PreparedFill, Preparer, RasterBytes, RasterId,
@@ -39,6 +39,9 @@ pub enum Make {
     Prepared(PreparedFill),
     /// A flat path under a placement.
     Placed(FlatRef, Placed),
+    /// design/018 section 3: a flat path under a placement
+    /// [`CheckedPlaced::new`] validated.
+    PlacedChecked(FlatRef, CheckedPlaced),
 }
 
 /// The flat paths a layer holds, keyed by (path, the level's bits).
@@ -96,6 +99,20 @@ impl Flats<'_> {
         self.uploads.push((path, flat, figures));
         self.upload_index.insert(path, i);
         Ok(self.give(FlatRef::Pending(i), figures))
+    }
+
+    /// design/018 section 3: [`Flats::request_flat`] whose `make` returns
+    /// a [`CheckedFlat`], kept as is (no second `validate_flat`). A
+    /// witness whose `figures().level` is not the frame's level, bit for
+    /// bit, is refused with [`Error::InvalidFlatPath`] and nothing is
+    /// held. Panics in a frame without [`Layer::begin_frame`].
+    pub fn request_flat_checked<E: From<Error>>(
+        &mut self,
+        path: u64,
+        make: impl FnOnce(f64) -> Result<CheckedFlat, E>,
+    ) -> Result<(FlatRef, FlatFigures), E> {
+        let _ = (path, make);
+        todo!("h2: Flats::request_flat_checked")
     }
 
     /// Records `flat` and its n as the last given, and returns them.
@@ -530,6 +547,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                                 self.placed_values.push(v);
                                 self.placed_segments += n as usize;
                                 Source::Placed(self.placed.len() - 1)
+                            }
+                            Ok((Make::PlacedChecked(..), _)) => {
+                                todo!("h2: a Make::PlacedChecked miss")
                             }
                             Err(err) => {
                                 self.abandon();
