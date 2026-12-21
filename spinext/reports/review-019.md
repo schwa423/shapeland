@@ -265,3 +265,114 @@ is one thread's: `SharedTimeline` is `Rc<RefCell>`, 856).
 - The recomputed windows rest on pf1's and pf3's shares, which predate
   design/018's steps, as the draft's do; f0's rows would measure them.
 - Designs 012, 013 and 017 beyond the lines 019 cites.
+
+## Second pass
+
+Of the revision at `9a01b3b` (520 lines), against the code there.
+Nothing run.
+
+**The first pass's items.** M1 fixed (T2's window is the layer's
+`finish`, all after `rasterize_all`: `layer.rs` 373-387). M2 partly
+(N6). M3 fixed. M4 fixed by a new rule, sound (below). M5 partly (N1).
+S1, S2, S3, S5, S6, S7, S9, S10 fixed. S4 partly (N3). S8 partly (N5).
+
+**Must fix**
+
+- **N1. "For a waiting caller all four are fixed before the frame
+  starts" (section 2) fails when a release falls between two triggers
+  of one group.** The release sets `compact_pending` when holes exceed
+  live, live counting learned rasters only (`batch.rs` 1360-1362,
+  1413-1421); at the next trigger the guard asks whether `settle_value`
+  is complete, and that is the group's own first early flush: GPU
+  timing decides `early`, `early_deferred` and the grouping. Nor does
+  the text say whether an early flush k ≥ 1 compacts when settling
+  needs no wait. No caller in the tree does this (`layer.rs` 653-690;
+  `frame.rs` 700-706 takes the rasters first, so `release_due_flat`
+  releases flats only; bench and window release after the wait). Fix,
+  one sentence: only a group's first flush may start a compaction; an
+  early flush k ≥ 1 neither compacts nor is deferred for one. f1
+  models it.
+- **N2. Tiger at 2048 × 2048 under the second preparation is over the
+  floor.** `g0-counts/counts.tsv`, `sum_p`: 648,353 to 651,889 (352,017
+  to 353,411 at 1280 × 800); 2^19 is 524,288. So `bench-second`'s Tiger
+  zoom there gets one T2 flush of the whole frame, as does
+  `gpu_flat_scenes.rs`'s `renderer_tiger_2048x2048`. The predictions
+  say "Tiger ...: no early flush; a slower verdict that repeats is a
+  fault", quote prepared pieces only, and list these bounds as not
+  known. It is FS3's worst gap (3.7 to 4.1 against 1.5 ms). Fix: a row
+  for it (`early` 1; a ratio, or "stated, not judged").
+
+**Should fix**
+
+- **N3. Memory: no figure for the worst case.** By design/014 320-323
+  (20 bytes a segment, 8 an item, 32 a fill) Paris writes 37.1 MB a
+  frame at 1280 × 800 and 43.0 MB at 2048 × 2048; a full chain at 1280
+  × 800 is 25.5 MB, as the document says (about 15 MB at 2048 × 2048).
+  A waiting caller's sets sum to the frame's tables. "Each set grows to
+  a whole frame's tables" is six sets, 220 to 260 MB written, against
+  two today (74 to 86), doubling on top. State it, or let a deferred
+  flush use sets 0 and 1 only. "About 2 MiB": not checked.
+- **N4. A closing flush with nothing queued.** After T2 a `flush()`
+  finds an empty queue; today it stores `FlushLog::default()` and
+  forgets the last chains (`batch_hooks.rs` 148-153).
+  `gpu_flat_scenes.rs` 263-275 (Paris, Tiger 2048) and
+  `gpu_flat_bounds.rs` 469-483 (batches of 500, default capacity)
+  assert `flat_chains >= 1` after it: they stand only by the group sum.
+  Say so in section 7; f0's test pins it. The table's reason for
+  `gpu_flat_bounds.rs` is not true of that case. The Summary's "chains
+  hold the fills they hold today" contradicts section 1's three cases.
+- **N5. Two test cases cannot pass as written.** Equality ("closes
+  four chains ... `early` = 4, sets 0 and 1 hold no buffer") is f3's:
+  with T1 alone the fill that closes the last chain stays queued, so
+  f2 gives `early` 3 and the render writes set 0; the mutation "an
+  early flush writing set 0" needs "early set k holds a buffer".
+  Release before the render: `release` polls and learns when the
+  released raster is unlearned (`renderer.rs` 3305-3312), so
+  "compaction pending" is exact only if the released rasters outweigh
+  the new frame's; the mutation "the closing flush compacting" is
+  caught by `PoolLog::compactions`, not by a wait.
+- **N6. Predictions.** Ratios recomputed from the falls and VS's A
+  medians (63.33, 82.61, 33.40, 45.91 ms): 0.848 to 0.889, 0.776 to
+  0.812, 0.775 to 0.820, 0.826 to 0.869, as stated. F by its mark is
+  10.2 and 22.2 for `bench` (13.10 − 2.89; 28.70 − 6.53), not 9.6 and
+  22.4; `bench` 1280's fall "7 to 9.6" is not min(F, W) − p (7.5 to
+  9.2). Refutable at 16 runs: `frame_wall`'s intervals on these rows
+  are 0.2% to 3.1% wide (`tl5-bench`, `h2-bench`; 0.7% to 2.8% at 8
+  runs in `vello-scenes`, `g7-bench-second`), the falls 11% to 23%.
+  Missing: the verdict when an interval straddles its threshold, and a
+  floor (a ratio under 1 − F/`frame_wall` is not this mechanism).
+- **N7. The window's gain is predicted, never measured.** The bench
+  (`bench_blocks.rs` 504-545), the window (`window.rs` 608-627), the
+  paced blocks (`paced.rs` 73-75) and the oracle wait per frame, and
+  the wait covers every early flush (`renderer.rs` 1015-1020,
+  `model/timeline.rs` 206-228): no caller in the tree has frames in
+  flight with a batch call. But the window is paced, its GPU idle
+  between frames, and the steps compare back-to-back blocks only. Fix:
+  f4 reports a paced Paris pair or the window's readout before and
+  after (not judged, D-44), or lists it under Not known.
+
+**Checked and found right**
+
+- Compaction is not starved. One due at a group's start is started in
+  that group: by its first early flush made, or, if all are deferred,
+  by the closing flush with design/014's wait. Only one that becomes
+  due after the first early flush moves, by one group; the pool's peak
+  for a caller that releases before each render rises by a frame's
+  entries (worth a clause; "no early flush" should read "none made").
+  No existing test of compaction timing has an early flush
+  (`gpu_release`, `gpu_batch`, the oracle's gap 2 at `frame_oracle.rs`
+  1482-1500: all under the floor).
+- T2 changes no chain for the layer: prepared and flat fills never
+  share one, and `commit_flat` makes one batch per queue. Other callers
+  gain at most four chains a group; rasters are today's (section 7).
+- `early` 2, 3, 3, 4 and `early_deferred` 0, 0, 0, 1 follow from
+  `chains_actual` 2, 3 and `chains_p` 3, 5.
+- `spinext-timing/tests` pin no `command_buffers`, `waits`, `chains` or
+  `dispatches`. The `spinext-metal` tests that pin logs force a
+  capacity or use small scenes as far as reading shows; only a run can
+  tell whether a default-capacity case reaches 2^19 in one batch call.
+
+**Verdict.** For the owner: ready once N1 and N2 are in the text; N3
+to N7 are a few lines each and change no pick. For f0 to f2 on a side
+branch: f0 can start; f1 needs N1's rule; f2 needs N1 and N5. A build
+before approval needs the owner's say (`CLAUDE.md`, D-1).
