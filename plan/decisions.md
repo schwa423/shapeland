@@ -1339,3 +1339,14 @@ the second preparation (`--preparation first` selects the first,
 D-87); two GPU timings are unexplained
 (`spinext/reports/second-loop-speedups.md`,
 `spinext/reports/gpu-transform-g7.md`).
+
+## D-90 — Tiger and Paris timed against the Vello renderers, in the harness
+2026-12-20. Josh, asked whether to build the Tiger and Paris
+comparison against `vello_cpu`, `vello_hybrid` and the compute
+Vello: "Yeah!" Built as design/009's `baselines` feature of
+`spinext-timing` (its goal 6 and step t7), for the bench scenes
+only: back-to-back whole-frame rows per renderer on the bench's
+zoom views, beside Spinext's own `bench` and `bench-second` rows in
+the same run. Nothing is downloaded (the crates are in
+`Cargo.lock`, D-18, D-37 item 8). The December example programs
+stay and are rerun on today's build for the three small scenes.
