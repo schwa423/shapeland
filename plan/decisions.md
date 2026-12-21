@@ -1378,3 +1378,13 @@ scaling with surface size as the next work
 about doubles from 1280 × 800 to 2048 × 2048 while the compute
 Vello's frame does not grow), and is curious about flattening on
 the GPU.
+
+## D-92 — The GPU scaling research is started
+
+2026-12-21. Josh: "Start the GPU scaling research. Have subagent use
+Fable if there's some hard thinking/synthesis to do, and cheaper
+models to pull in and search through relevant information." Charter:
+`research/spinext-gpu-scaling.md`. Gathering agents run on cheaper
+models; the synthesis runs on Fable; measuring uses a probe that is
+never merged; nothing is built on `spinext`; the findings feed a
+design that needs approval as any other (D-1).
