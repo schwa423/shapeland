@@ -1,0 +1,2771 @@
+diff --git a/spinext/crates/spinext-metal/src/batch_hooks.rs b/spinext/crates/spinext-metal/src/batch_hooks.rs
+index 86492d3..73d5458 100644
+--- a/spinext/crates/spinext-metal/src/batch_hooks.rs
++++ b/spinext/crates/spinext-metal/src/batch_hooks.rs
+@@ -340,6 +340,54 @@ impl BatchStages {
+     }
+ }
+ 
++/// PROBE (gscale): the sizes of a staged chain that the timing reports.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct BatchStagesShape {
++    /// Fills in the chain.
++    pub fills: u32,
++    /// Cell runs (items).
++    pub cell_runs: usize,
++    /// The CPU's bound on the chain's pieces (sizes the reduce dispatches).
++    pub pieces_bound: usize,
++    /// The key's low sorted bit.
++    pub lo: u32,
++    /// Row words (the row-words dispatch size).
++    pub row_words: u32,
++}
++
++impl BatchStages {
++    /// PROBE (gscale): the chain's sizes.
++    pub fn shape(&self) -> BatchStagesShape {
++        BatchStagesShape {
++            fills: self.fill_count,
++            cell_runs: self.cell_run_count,
++            pieces_bound: self.bound,
++            lo: self.lo,
++            row_words: self.row_words,
++        }
++    }
++}
++
++/// PROBE (gscale): GPU time in seconds of the reduce's parts, each part
++/// committed in a command buffer of its own.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct ReduceSplitTimes {
++    /// `batch_heads`.
++    pub heads: f64,
++    /// The scan of the heads' flags (three dispatches).
++    pub scan_heads: f64,
++    /// `raster_run_starts` and `raster_run_sums`.
++    pub runs: f64,
++    /// The scan of the kept runs (three dispatches).
++    pub scan_runs: f64,
++    /// `batch_compact`.
++    pub compact: f64,
++    /// `batch_prefix`.
++    pub prefix: f64,
++    /// `batch_header`, `batch_row_words` and `batch_advance`.
++    pub tail: f64,
++}
++
+ impl core::fmt::Debug for BatchStages {
+     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+         f.debug_struct("BatchStages")
+@@ -696,6 +744,217 @@ impl MetalRenderer {
+         t
+     }
+ 
++    /// See [`crate::renderer::testing::Hooks::time_batch_reduce_split`].
++    ///
++    /// The same fourteen dispatches and arguments as the reduce of
++    /// [`MetalRenderer::time_batch_stages`], in seven command buffers.
++    /// Runs on `s`'s sorted keys and `RC_KEYS` as the last
++    /// `time_batch_stages` left them; resets the pool state and the
++    /// fills' scratch first (`batch_init`, in a command buffer not timed),
++    /// as `time_batch_stages` does before its reduce.
++    pub(crate) fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes {
++        write_at(&s.state, 0, &[PoolState::default()]);
++        let k = &self.kernels;
++        let p = &k.raster;
++        let params = bytes_of(core::slice::from_ref(&s.params));
++        let rc = || Arg::Buf(&s.rc);
++        let one = |encode: &dyn Fn(&ComputeEncoder)| {
++            let cb = k.command_buffer();
++            let encoder = compute_encoder(&cb);
++            encode(&encoder);
++            encoder.endEncoding();
++            timed(&cb)
++        };
++        let scan = |encoder: &ComputeEncoder, values: &Buffer, words: ScanParams, bound: usize| {
++            let blocks = bound.div_ceil(RASTER_SCAN_BLOCK).max(1);
++            let sp = bytes_of(core::slice::from_ref(&words));
++            run(
++                encoder,
++                &p.scan_reduce,
++                &[Arg::Buf(values), Arg::Bytes(sp), rc(), Arg::Buf(&s.sums)],
++                blocks * RASTER_THREADS,
++            );
++            run(
++                encoder,
++                &p.scan_sums,
++                &[Arg::Buf(&s.sums), Arg::Bytes(sp), rc()],
++                RASTER_THREADS,
++            );
++            run(
++                encoder,
++                &p.scan_blocks,
++                &[
++                    Arg::Buf(values),
++                    Arg::Bytes(sp),
++                    rc(),
++                    Arg::Buf(&s.sums),
++                    Arg::Buf(&s.positions),
++                ],
++                blocks * RASTER_THREADS,
++            );
++        };
++        let _ = one(&|e| {
++            run(
++                e,
++                &p.batch_init,
++                &[Arg::Bytes(params), Arg::Buf(&s.fill_scratch)],
++                s.fill_count as usize,
++            );
++        });
++        let bound = s.bound;
++        let sorted_keys = match s.sorted {
++            ResultBuffer::A => &s.keys_a,
++            ResultBuffer::B => &s.keys_b,
++        };
++        let raster_params = [RasterParams {
++            keys_cap: bound.max(1) as u32,
++            values_cap: 1,
++            ..RasterParams::default()
++        }];
++        let raster_params = bytes_of(&raster_params);
++        ReduceSplitTimes {
++            heads: one(&|e| {
++                run(
++                    e,
++                    &p.batch_heads,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        rc(),
++                        Arg::Bytes(params),
++                        Arg::Buf(&s.flags),
++                    ],
++                    bound,
++                );
++            }),
++            scan_heads: one(&|e| {
++                scan(
++                    e,
++                    &s.flags,
++                    ScanParams {
++                        len_word: RC_KEYS,
++                        total_word: RC_RUNS,
++                        cap: bound as u32,
++                    },
++                    bound,
++                )
++            }),
++            runs: one(&|e| {
++                run(
++                    e,
++                    &p.run_starts,
++                    &[
++                        Arg::Buf(&s.flags),
++                        Arg::Buf(&s.positions),
++                        rc(),
++                        Arg::Buf(&s.run_start),
++                    ],
++                    bound,
++                );
++                run(
++                    e,
++                    &p.run_sums,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        Arg::Buf(&s.run_start),
++                        rc(),
++                        Arg::Bytes(raster_params),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.flags),
++                    ],
++                    bound,
++                );
++            }),
++            scan_runs: one(&|e| {
++                scan(
++                    e,
++                    &s.flags,
++                    ScanParams {
++                        len_word: RC_RUNS,
++                        total_word: RC_ENTRIES,
++                        cap: bound as u32,
++                    },
++                    bound,
++                )
++            }),
++            compact: one(&|e| {
++                run(
++                    e,
++                    &p.batch_compact,
++                    &[
++                        Arg::Buf(sorted_keys),
++                        Arg::Buf(&s.run_start),
++                        Arg::Buf(&s.run_sums),
++                        Arg::Buf(&s.flags),
++                        Arg::Buf(&s.positions),
++                        rc(),
++                        Arg::Bytes(params),
++                        Arg::Buf(&s.fills),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entries),
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.fill_scratch),
++                    ],
++                    bound,
++                );
++            }),
++            prefix: one(&|e| {
++                run(
++                    e,
++                    &p.batch_prefix,
++                    &[
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entries),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Bytes(params),
++                    ],
++                    bound,
++                );
++            }),
++            tail: one(&|e| {
++                run(
++                    e,
++                    &p.batch_header,
++                    &[
++                        Arg::Buf(&s.fills),
++                        Arg::Bytes(params),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.entry_fill),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Buf(&s.headers),
++                    ],
++                    s.fill_count as usize,
++                );
++                run(
++                    e,
++                    &p.batch_row_words,
++                    &[
++                        Arg::Buf(&s.fills),
++                        Arg::Bytes(params),
++                        rc(),
++                        Arg::Buf(&s.state),
++                        Arg::Buf(&s.fill_scratch),
++                        Arg::Buf(&s.entry_row),
++                        Arg::Buf(&s.rows),
++                    ],
++                    s.row_words as usize,
++                );
++                run(
++                    e,
++                    &p.batch_advance,
++                    &[rc(), Arg::Bytes(params), Arg::Buf(&s.state)],
++                    1,
++                );
++            }),
++        }
++    }
++
+     /// See [`crate::renderer::testing::Hooks::batch_stages_output`].
+     pub(crate) fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers) {
+         let count = read_at::<u32>(&s.rc, 4 * RC_KEYS as usize, 1)[0] as usize;
+diff --git a/spinext/crates/spinext-metal/src/renderer.rs b/spinext/crates/spinext-metal/src/renderer.rs
+index 7cd8169..328d308 100644
+--- a/spinext/crates/spinext-metal/src/renderer.rs
++++ b/spinext/crates/spinext-metal/src/renderer.rs
+@@ -1171,6 +1171,10 @@ pub struct MetalRenderer {
+     last_segments: Vec<Segment>,
+     last_cell_runs: Vec<BatchItem>,
+     last_chained: Vec<(usize, usize, usize)>,
++    /// PROBE (gscale): whether a flush keeps the command buffers it
++    /// commits itself, and those kept.
++    flush_capture: bool,
++    flush_cbs: Vec<Retained<CommandBuffer>>,
+     /// The timeline (design/014): every valued command buffer, polled
+     /// and waited on here and by the [`InPlace`] tokens.
+     timeline: SharedTimeline,
+@@ -1284,6 +1288,8 @@ impl MetalRenderer {
+                 last_segments: Vec::new(),
+                 last_cell_runs: Vec::new(),
+                 last_chained: Vec::new(),
++                flush_capture: false,
++                flush_cbs: Vec::new(),
+                 timeline: SharedTimeline::new(),
+                 flushes: Vec::new(),
+                 flush_log: FlushLog::default(),
+@@ -2085,6 +2091,9 @@ impl MetalRenderer {
+         {
+             own.commit();
+             log.command_buffers += 1;
++            if self.flush_capture {
++                self.flush_cbs.push(own.clone());
++            }
+             let value = self.committed(own);
+             self.flushes.push(value);
+         }
+@@ -3627,7 +3636,7 @@ pub mod testing {
+     use spinext_core::{Frame, SurfaceSize, Target, TileSize};
+ 
+     use super::MetalRenderer;
+-    use crate::batch_hooks::{BatchStageTimes, BatchStages};
++    use crate::batch_hooks::{BatchStageTimes, BatchStages, ReduceSplitTimes};
+     use crate::kernels::{
+         CompositeBindings, KeyShifts, PlaceBindings, Skip, candidates, composite_params,
+         place_params, place_scratch, segment_params, upload, values_of,
+@@ -3654,6 +3663,34 @@ pub mod testing {
+ 
+     use crate::metal::{Buffer, CommandBuffer, Device, Pipeline, compile, pipeline};
+ 
++    /// One queued fill, as [`QueuedFlushPlan`] reports it.
++    pub struct QueuedFillOut {
++        /// Its segments as the queue holds them.
++        pub segments: Vec<Segment>,
++        /// `RULE_NON_ZERO` or `RULE_EVEN_ODD`.
++        pub rule: u32,
++        /// The CPU's bound on its pieces.
++        pub pieces_bound: u64,
++        /// PROBE (D2): its header slot ([`Hooks::raster_header`]).
++        pub header: u32,
++    }
++
++    /// The queue and the flush's cut of it ([`Hooks::queued_flush_plan`]).
++    pub struct QueuedFlushPlan {
++        /// The queued fills, in queue order.
++        pub fills: Vec<QueuedFillOut>,
++        /// Each chain's fills, as indices into `fills`.
++        pub chains: Vec<Vec<usize>>,
++        /// The fills over the capacity (rasterized in chunks, not chained).
++        pub chunked: Vec<usize>,
++        /// Queued flat fills (not in `fills`).
++        pub flat_fills: usize,
++        /// The piece capacity the cut used.
++        pub capacity: u64,
++        /// The key width budget the cut used.
++        pub max_bits: u32,
++    }
++
+     /// Which stages run on the GPU: a suffix of the pipeline (design/006,
+     /// "Feeding stages from the model during bring-up"). For the stages
+     /// not selected the staged model writes their output into the same
+@@ -3955,6 +3992,17 @@ pub mod testing {
+         /// If `bits` is above `BATCH_PIECE_MAX_BITS`.
+         fn force_piece_bits(&mut self, bits: u32);
+ 
++        /// PROBE (gscale): the queued fills as the next flush would cut
++        /// them, without flushing: every queued fill's segments and rule,
++        /// each chain as the queue indices it holds (`plan_flush` at the
++        /// renderer's capacity and bit budget), and the fills it would
++        /// chunk. Reads the queue only.
++        fn queued_flush_plan(&self) -> QueuedFlushPlan;
++
++        /// PROBE (D2): the header slot of the raster `id` names; `None`
++        /// when the id was never issued or its raster was released.
++        fn raster_header(&self, id: spinext_core::RasterId) -> Option<u32>;
++
+         /// The chunks the last rasterize on the GPU took; 0 before the
+         /// first. A flush counts as rasterizing its fills in the order they
+         /// run, the fills over the piece capacity first, then the chains:
+@@ -4158,6 +4206,16 @@ pub mod testing {
+         /// What the last flush did.
+         fn flush_log(&self) -> FlushLog;
+ 
++        /// PROBE (gscale): from now on a flush keeps the command buffers it
++        /// commits itself (chains, compaction and growth; not a chunked
++        /// fill's), for [`Self::take_flush_gpu_seconds`].
++        fn capture_flush_gpu(&mut self);
++
++        /// PROBE (gscale): the summed `GPUEndTime - GPUStartTime` in seconds
++        /// of the command buffers kept since the last call, which must have
++        /// completed (after [`MetalRenderer::flush`] they have).
++        fn take_flush_gpu_seconds(&mut self) -> f64;
++
+         /// One batch on the GPU, as the model's
+         /// [`crate::model::batch::rasterize_batch`]: the CPU's tables, emit,
+         /// sort and reduce as one chain, into a pool loaded from `pool`,
+@@ -4280,6 +4338,13 @@ pub mod testing {
+         /// into an empty pool.
+         fn batch_stages_output(&self, s: &BatchStages) -> (Vec<u64>, Vec<u64>, PoolBuffers);
+ 
++        /// PROBE (gscale): the reduce of `s`'s chain again, in seven command
++        /// buffers of its own, on the sorted keys the last
++        /// [`Self::time_batch_stages`] left; each part's GPU time. Resets
++        /// the pool state and the fills' scratch first, so that
++        /// [`Self::batch_stages_output`] after it reads the same pool.
++        fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes;
++
+         /// Flushes the queue, then compacts the pool whatever its holes, as
+         /// [`Self::force_compaction`] does, and returns the compaction's
+         /// command buffer's GPU time in seconds.
+@@ -4383,6 +4448,14 @@ pub mod testing {
+             MetalRenderer::force_piece_bits(self, bits)
+         }
+ 
++        fn queued_flush_plan(&self) -> QueuedFlushPlan {
++            MetalRenderer::queued_flush_plan(self)
++        }
++
++        fn raster_header(&self, id: spinext_core::RasterId) -> Option<u32> {
++            self.header_of(id)
++        }
++
+         fn rasterize_chunks(&self) -> u32 {
+             MetalRenderer::rasterize_chunks(self)
+         }
+@@ -4519,6 +4592,17 @@ pub mod testing {
+             MetalRenderer::flush_log(self)
+         }
+ 
++        fn capture_flush_gpu(&mut self) {
++            self.flush_capture = true;
++        }
++
++        fn take_flush_gpu_seconds(&mut self) -> f64 {
++            self.flush_cbs
++                .drain(..)
++                .map(|cb| cb.GPUEndTime() - cb.GPUStartTime())
++                .sum()
++        }
++
+         fn run_batch(&mut self, fills: &[FillSegments<'_>], pool: &mut PoolBuffers) -> BatchRun {
+             MetalRenderer::run_batch(self, fills, pool)
+         }
+@@ -4575,6 +4659,10 @@ pub mod testing {
+             MetalRenderer::batch_stages_output(self, s)
+         }
+ 
++        fn time_batch_reduce_split(&mut self, s: &mut BatchStages) -> ReduceSplitTimes {
++            MetalRenderer::time_batch_reduce_split(self, s)
++        }
++
+         fn time_compaction(&mut self) -> f64 {
+             MetalRenderer::time_compaction(self)
+         }
+@@ -4686,6 +4774,33 @@ pub mod testing {
+             self.piece_capacity = pieces;
+         }
+ 
++        /// See [`crate::renderer::testing::Hooks::queued_flush_plan`].
++        pub(crate) fn queued_flush_plan(&self) -> QueuedFlushPlan {
++            let capacity = u64::from(self.piece_capacity);
++            let plan = super::plan_flush(&self.queue, capacity, self.piece_max_bits);
++            QueuedFlushPlan {
++                fills: self
++                    .queue
++                    .iter()
++                    .map(|q| QueuedFillOut {
++                        segments: self.queue_segments[q.first..q.first + q.len].to_vec(),
++                        header: q.header,
++                        rule: q.rule,
++                        pieces_bound: q.pieces,
++                    })
++                    .collect(),
++                chains: plan
++                    .chains
++                    .iter()
++                    .map(|c| plan.chained[c.fills.clone()].to_vec())
++                    .collect(),
++                chunked: plan.chunked.iter().map(|&(n, _)| n).collect(),
++                flat_fills: self.flat.queue.len(),
++                capacity,
++                max_bits: self.piece_max_bits,
++            }
++        }
++
+         /// See [`crate::renderer::testing::Hooks::force_piece_bits`].
+         pub(crate) fn force_piece_bits(&mut self, bits: u32) {
+             assert!(
+diff --git a/spinext/crates/spinext-timing/src/bin/spinext-timing.rs b/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
+index 1850e85..0c8ba48 100644
+--- a/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
++++ b/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
+@@ -99,6 +99,7 @@ fn main() -> ExitCode {
+         Some("compare") => compare_cmd(&args[1..]),
+         Some("demo") => demo_cmd(&args[1..]),
+         Some("flat-counts") => flat_counts_cmd(&args[1..]),
++        Some("d2-counts") => d2_counts_cmd(&args[1..]),
+         _ => {
+             eprintln!(
+                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
+@@ -221,6 +222,29 @@ fn flat_counts_cmd(args: &[String]) -> ExitCode {
+     }
+ }
+ 
++/// PROBE (D2): `d2-counts --out DIR [--units LIST]`.
++fn d2_counts_cmd(args: &[String]) -> ExitCode {
++    #[cfg(target_os = "macos")]
++    let result = spinext_timing::workloads::d2_counts(args);
++    #[cfg(not(target_os = "macos"))]
++    let result: Result<Vec<String>, (u8, String)> = {
++        let _ = args;
++        Err((1, "d2-counts runs on macOS only".into()))
++    };
++    match result {
++        Ok(lines) => {
++            for l in lines {
++                println!("{l}");
++            }
++            ExitCode::SUCCESS
++        }
++        Err((code, e)) => {
++            eprintln!("spinext-timing d2-counts: {e}");
++            ExitCode::from(code)
++        }
++    }
++}
++
+ fn demo_cmd(args: &[String]) -> ExitCode {
+     if args.iter().any(|a| a == "--help" || a == "-h") {
+         print!("{}", spinext_timing::demo::HELP);
+diff --git a/spinext/crates/spinext-timing/src/run.rs b/spinext/crates/spinext-timing/src/run.rs
+index dc1530a..f93de1a 100644
+--- a/spinext/crates/spinext-timing/src/run.rs
++++ b/spinext/crates/spinext-timing/src/run.rs
+@@ -130,9 +130,10 @@ use crate::tsv::{
+ };
+ use crate::workloads::{
+     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_SECOND_UNITS, BlockResult,
+-    CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
+-    FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
+-    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
++    CHURN_UNITS, D2_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
++    FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_SCENES_UNITS,
++    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
++    Unit, XFORM_UNITS,
+     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
+ };
+ 
+@@ -172,6 +173,8 @@ fn unit_by_name(name: &str) -> Option<Unit> {
+         .chain(&FLAT_FRAME_CHAINS_UNITS)
+         .chain(&FLAT_FRAME_GPU_UNITS)
+         .chain(&BENCH_SECOND_UNITS)
++        .chain(&FLUSH_SCENES_UNITS)
++        .chain(&D2_UNITS)
+         .chain(&BASELINES_UNITS)
+         .copied()
+         .find(|u| u.name() == name)
+@@ -266,6 +269,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+                         "flat-frame-chains" => units.extend(FLAT_FRAME_CHAINS_UNITS),
+                         "flat-frame-gpu" => units.extend(FLAT_FRAME_GPU_UNITS),
+                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
++                        "flush-scenes" => units.extend(FLUSH_SCENES_UNITS),
++                        "d2" => units.extend(D2_UNITS),
+                         "baselines" => units.extend(baselines_units()?),
+                         n if n.starts_with("baselines:") => {
+                             baselines_units()?;
+diff --git a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
+index f63344d..96e26f4 100644
+--- a/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
++++ b/spinext/crates/spinext-timing/src/workloads/bench_blocks.rs
+@@ -208,6 +208,105 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+     Ok(())
+ }
+ 
++/// PROBE (gscale): the `flush-scenes/<unit>/zoom; the real flush in its own
++/// command buffer` block. The `bench` zoom block unsampled (same stage,
++/// views A, B, A checked against the reference, same alternation from view
++/// B, same warm-up), with each timed frame's queued fills flushed in the
++/// flush's own command buffer after the build and before the render.
++pub(super) fn flush_early_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    let u = load_unit(unit)?;
++    let tile = h.tile();
++    let samples = h.params.b2b_samples;
++    let kind = BenchKind::Zoom;
++    let block = format!("flush-scenes/{unit}/zoom; the real flush in its own command buffer");
++    let views =
++        scripted_views(kind, u.home, u.dims).ok_or_else(|| format!("{block}: no second view"))?;
++    let mut refstage = Stage::new(u.reference)?;
++    let want = reference_frames(&mut refstage, &u, &views, tile)
++        .map_err(|e| format!("{block} reference: {e}"))?;
++    let (mut stage, device, mut items) = bench_check(
++        &block,
++        (&u.demo, u.size, tile),
++        (kind, &views, &want),
++        false,
++        (u.source, u.reference_note),
++        false,
++    )?;
++    items.push((
++        "note".into(),
++        "the zoom frames of the bench block, unsampled, with Hooks::flush() between the build and \
++         the render (the render's own flush is then empty); flush_gpu sums the GPU times of the \
++         command buffers the flush committed itself (compaction, growth and chains share one)"
++            .into(),
++    ));
++    metal_of(&mut stage).capture_flush_gpu();
++    let mut next = 1usize;
++    let (demo, size) = (&u.demo, u.size);
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let view = views[next];
++            next ^= 1;
++            let t0 = Instant::now();
++            let built = stage.build(demo, &view, size, demo.background)?;
++            let r = metal_of(&mut stage);
++            let before = r.pool_log();
++            let tf = Instant::now();
++            r.flush();
++            let flush_wall = tf.elapsed().as_secs_f64() * 1e6;
++            let after = r.pool_log();
++            let log = r.flush_log();
++            let flush_gpu = r.take_flush_gpu_seconds() * 1e6;
++            let token = r
++                .render_in_place(&built.frame, tile, &built.frame.damage)
++                .map_err(|e| format!("render: {e:?}"))?;
++            token.wait();
++            drop(token);
++            let rendered = r.pool_log();
++            stage.release(&built.stale)?;
++            let frame_wall = t0.elapsed().as_secs_f64() * 1e6;
++            let r = metal_of(&mut stage);
++            let mut out = plain_measures(r);
++            out.rows[0].0 = "frame_gpu".to_string();
++            let n = |x: u32| f64::from(x);
++            out.rows.extend([
++                ("flush_gpu".to_string(), flush_gpu),
++                ("flush_wall".to_string(), flush_wall),
++                ("frame_wall".to_string(), frame_wall),
++                (
++                    "compactions".to_string(),
++                    n(after.compactions - before.compactions),
++                ),
++                ("growths".to_string(), n(after.grows - before.grows)),
++                (
++                    "compactions_in_render".to_string(),
++                    n(rendered.compactions - after.compactions),
++                ),
++                (
++                    "growths_in_render".to_string(),
++                    n(rendered.grows - after.grows),
++                ),
++                ("entry_capacity".to_string(), n(after.entry_capacity)),
++                ("row_capacity".to_string(), n(after.row_capacity)),
++                ("flush_fills".to_string(), n(log.fills)),
++                ("flush_chains".to_string(), n(log.chains)),
++                ("flush_chunked_fills".to_string(), n(log.chunked_fills)),
++                ("flush_command_buffers".to_string(), n(log.command_buffers)),
++                ("flush_dispatches".to_string(), n(log.dispatches)),
++                ("flush_sorts".to_string(), n(log.sorts)),
++                ("flush_sort_passes".to_string(), n(log.sort_passes)),
++                ("flush_flat_chains".to_string(), n(log.flat_chains)),
++                ("flush_buffers_created".to_string(), n(log.buffers_created)),
++            ]);
++            Ok(out)
++        }),
++        items,
++    )
++}
++
+ /// The `bench-tiles` unit `unit` (`{scene}-{W}x{H}`): for each kind of
+ /// [`tile_kinds_of`] and each tile size of [`TILE_SIZES`], the kind's
+ /// block without markers as [`bench_part`] runs it, on a renderer at that
+diff --git a/spinext/crates/spinext-timing/src/workloads/d2.metal b/spinext/crates/spinext-timing/src/workloads/d2.metal
+new file mode 100644
+index 0000000..d7f2add
+--- /dev/null
++++ b/spinext/crates/spinext-timing/src/workloads/d2.metal
+@@ -0,0 +1,641 @@
++// Copyright 2026 the Shapeland Authors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++// PROBE (D2, never merged): the throwaway accumulate kernel of the GPU
++// scaling findings' option D2 (research/spinext-gpu-scaling-findings.md,
++// section 7.2). Compiled only by the probe (`workloads/d2.rs`); no
++// renderer kernel includes it.
++//
++// One threadgroup of 256 threads per tile of 16 x 16 pixels. For each key
++// of the tile (a fill with cell runs whose pieces lie in the tile), in
++// turn: the threads clear a 17 x 16 array of (cover, area) cells in
++// threadgroup memory (column 0 is "left of the tile", columns 1 to 16 the
++// tile's pixel columns); take the key's cell runs round-robin in rounds of
++// 256; walk each run's pieces with the arithmetic of `walk()` in
++// `spinext-metal/src/rasterize.metal` (copied below, the key writes
++// replaced by an atomic add into the piece's cell when the piece's pixel
++// row is in the tile and its column is in the tile or left of it); copy
++// the cells to plain threadgroup words; then each thread (a pixel) sums the covers of its row up to its column (the
++// running sum) and reads its own cell's area, and folds 64·cover sum −
++// area into its accumulator. One output word per pixel.
++//
++// With `check` set, each (key, pixel) also writes its cell's (cover,
++// area) and the running cover sum, for the CPU's comparison.
++//
++// Kernel safety (spinext/steps/g3.md, "Kernel safety"): every loop is
++// bounded by a constant of this source or by a value the CPU wrote in
++// `D2Params`, and every index is tested or clamped against a count the
++// CPU wrote before the access. The loop audit is in the probe's report.
++
++#include <metal_stdlib>
++using namespace metal;
++
++// Subpixels per pixel (R2).
++constant long SUB = 32;
++
++// B, the most cells of a cell run (`spinext_core::layout::ITEM_CELLS`);
++// the probe checks that this line declares the same value.
++constant uint ITEM_CELLS = 8u;
++
++// Threads per threadgroup; pixels per tile.
++constant uint D2_THREADS = 256u;
++
++// The tile's side in pixels.
++constant long D2_TILE = 16;
++
++// Columns of the cell array: 16 pixel columns and the column left of the
++// tile.
++constant uint D2_COLUMNS = 17u;
++
++// Cells of the array: 16 rows of D2_COLUMNS.
++constant uint D2_CELLS = 272u;
++
++struct D2Params {
++    // Tile records in `tiles`.
++    uint tiles;
++    // Key records in `keys`.
++    uint keys;
++    // Run records in `runs`.
++    uint runs;
++    // Segments in `segments`.
++    uint segments;
++    // The most keys of one tile (the CPU's maximum): bounds the key loop.
++    uint keys_per_tile;
++    // The most rounds of 256 runs of one key (the CPU's maximum): bounds
++    // the round loop.
++    uint rounds;
++    // 1: write check records.
++    uint check;
++    // The first tile of this dispatch: threadgroup g runs tile
++    // tile_base + g.
++    uint tile_base;
++    // The key of check record 0.
++    uint check_key_base;
++    // Keys the check buffer holds (256 records each).
++    uint check_cap;
++    // Tiles the output buffer holds (256 words each).
++    uint out_tiles;
++    // The most runs of one key (the CPU's maximum): bounds variant P's
++    // run loop.
++    uint max_runs;
++    // G of variant G: keys a round of barriers, at most D2_G_MAX.
++    uint group_keys;
++    uint reserved0;
++    uint reserved1;
++    uint reserved2;
++};
++
++struct D2Tile {
++    uint key_start;
++    uint key_count;
++    // The tile's top-left pixel.
++    int x0;
++    int y0;
++};
++
++struct D2Key {
++    uint run_start;
++    uint run_count;
++    // The key's tile's top-left pixel in its fill's own grid (the tile's
++    // less the placement's offset).
++    int x0;
++    int y0;
++};
++
++struct D2Run {
++    uint segment;
++    uint first;
++};
++
++// The most keys variant G handles a round (its threadgroup arrays' size).
++constant uint D2_G_MAX = 8u;
++
++// --------------------------------------------- walk() and its helpers
++// Copied from rasterize.metal (same integers); see the comments there.
++
++static inline long floor_div(long a, long b) {
++    long q = a / b;
++    return (a % b != 0 && a < 0) ? q - 1 : q;
++}
++
++static inline int anchored_rhu(int n, int d) {
++    int a = 2 * n + d;
++    int b = 2 * d;
++    int q = a / b;
++    return q * b > a ? q - 1 : q;
++}
++
++struct AnchoredCuts {
++    long base;
++    int n0;
++    int mul;
++    int from;
++    int den;
++};
++
++static inline long anchored_cut(thread const AnchoredCuts& c, long line) {
++    return c.base + long(anchored_rhu(c.n0 + c.mul * (int(line) - c.from), c.den));
++}
++
++struct Lines {
++    long first;
++    long step;
++    uint count;
++};
++
++static inline Lines grid_lines(long from, long to) {
++    Lines l;
++    if (to > from) {
++        l.first = SUB * (floor_div(from, SUB) + 1);
++        l.step = SUB;
++        l.count = to > l.first ? uint((to - l.first + SUB - 1) / SUB) : 0u;
++    } else {
++        l.first = SUB * floor_div(from - 1, SUB);
++        l.step = -SUB;
++        l.count = l.first > to ? uint((l.first - to + SUB - 1) / SUB) : 0u;
++    }
++    return l;
++}
++
++struct ItemStart {
++    long x;
++    long y;
++    uint a;
++    uint b;
++    long u;
++    long q;
++    long r;
++};
++
++static inline ItemStart item_start(long x0, long y0, long x1, long y1, bool major_y,
++                                   Lines major, uint cell) {
++    ItemStart st;
++    if (cell == 0u) {
++        st.x = x0;
++        st.y = y0;
++        st.a = 0u;
++        st.b = 0u;
++        st.u = major_y ? y0 : x0;
++        st.q = major_y ? x0 : y0;
++        st.r = 0;
++        return st;
++    }
++    long u0 = major_y ? y0 : x0;
++    long u1 = major_y ? y1 : x1;
++    long v0 = major_y ? x0 : y0;
++    long v1 = major_y ? x1 : y1;
++    long u = major.first + long(cell - 1u) * major.step;
++    long n = v0 * (u1 - u) + v1 * (u - u0);
++    long d = u1 - u0;
++    if (d < 0) {
++        n = -n;
++        d = -d;
++    }
++    long q = floor_div(n, d);
++    long r = n - q * d;
++    long v = q + (2 * r >= d ? 1 : 0);
++    long minor = 0;
++    if (v1 > v0) {
++        minor = floor_div(q, SUB) - floor_div(v0, SUB);
++    } else if (v1 < v0) {
++        long ceil_n = q + (r != 0 ? 1 : 0);
++        minor = floor_div(v0 + SUB - 1, SUB) - floor_div(ceil_n + SUB - 1, SUB);
++    }
++    st.x = major_y ? v : u;
++    st.y = major_y ? u : v;
++    st.a = major_y ? cell : uint(minor);
++    st.b = major_y ? uint(minor) : cell;
++    st.u = u;
++    st.q = q;
++    st.r = r;
++    return st;
++}
++
++// R26 for the piece (xa, ya) -> (xb, yb), added into its cell when its
++// pixel row is one of the tile's and its column is the tile's or left of
++// it (column 0; cover only). A horizontal piece adds nothing. The cell's
++// index is below D2_CELLS by the two tests.
++struct CellSink {
++    long tx0;
++    long ty0;
++    threadgroup atomic_int* cover;
++    threadgroup atomic_int* area;
++
++    inline void add(long xa, long ya, long xb, long yb) thread {
++        long cv = yb - ya;
++        if (cv == 0) {
++            return;
++        }
++        long px = floor_div(xa + xb, 2 * SUB);
++        long py = floor_div(ya + yb, 2 * SUB);
++        long row = py - ty0;
++        long col = px - tx0;
++        if (row < 0 || row >= D2_TILE || col >= D2_TILE) {
++            return;
++        }
++        uint c = uint(row) * D2_COLUMNS + (col < 0 ? 0u : uint(col) + 1u);
++        atomic_fetch_add_explicit(&cover[c], int(cv), memory_order_relaxed);
++        if (col >= 0) {
++            long ar = cv * ((xa - SUB * px) + (xb - SUB * px));
++            atomic_fetch_add_explicit(&area[c], int(ar), memory_order_relaxed);
++        }
++    }
++};
++
++// Variant P's sink: one pixel (column `col` of the tile whose left pixel
++// is tx0, pixel row `row` of the fill's grid). The same pieces the cells
++// would get: a piece of the pixel's row at a column at or left of the
++// pixel's adds its cover to `sum` (column 0 of the cells is every column
++// left of the tile, so "at or left of" is the same set); a piece in the
++// pixel adds its cover to `own_cover` and its area to `own_area`.
++struct PixelSink {
++    long tx0;
++    long row;
++    long col;
++    int sum;
++    int own_cover;
++    int own_area;
++
++    inline void add(long xa, long ya, long xb, long yb) thread {
++        long cv = yb - ya;
++        if (cv == 0) {
++            return;
++        }
++        long py = floor_div(ya + yb, 2 * SUB);
++        if (py != row) {
++            return;
++        }
++        long px = floor_div(xa + xb, 2 * SUB);
++        long c = px - tx0;
++        if (c > col) {
++            return;
++        }
++        sum += int(cv);
++        if (c == col) {
++            own_cover += int(cv);
++            own_area += int(cv * ((xa - SUB * px) + (xb - SUB * px)));
++        }
++    }
++};
++
++// `walk()` of rasterize.metal with each piece given to `sink.add()`
++// instead of written as a key. At most 2·ITEM_CELLS steps.
++template <typename Sink>
++static inline void walk_into(int4 s, uint first, thread Sink& sink) {
++    long x0 = long(s.x);
++    long y0 = long(s.y);
++    long x1 = long(s.z);
++    long y1 = long(s.w);
++    long dx = x1 - x0;
++    long dy = y1 - y0;
++    if (dy == 0) {
++        return;
++    }
++    Lines rows = grid_lines(y0, y1);
++    Lines cols = grid_lines(x0, x1);
++    long den_r = abs(dy);
++    long den_c = abs(dx);
++    bool major_y = den_r >= den_c;
++    Lines major = major_y ? rows : cols;
++    uint end = first + ITEM_CELLS;
++    bool last = end > major.count;
++    ItemStart st = item_start(x0, y0, x1, y1, major_y, major, first);
++    long xa = st.x;
++    long ya = st.y;
++    uint a = st.a;
++    uint b = st.b;
++    long du = major_y ? dy : dx;
++    long dv = major_y ? dx : dy;
++    int s_u = du > 0 ? 1 : -1;
++    int s_v = dv < 0 ? -1 : 1;
++    int r = int(st.r);
++    AnchoredCuts major_cuts = {st.q, r, s_u * int(dv), int(st.u), int(abs(du))};
++    AnchoredCuts minor_cuts = {st.u, -s_v * s_u * r, s_v * int(du), int(st.q), int(abs(dv))};
++    AnchoredCuts row_cuts = major_y ? major_cuts : minor_cuts;
++    AnchoredCuts col_cuts = major_y ? minor_cuts : major_cuts;
++    for (uint step = 0u; step < 2u * ITEM_CELLS; ++step) {
++        if (!last && (major_y ? a : b) >= end) {
++            break;
++        }
++        if (a >= rows.count && b >= cols.count) {
++            break;
++        }
++        long yy = rows.first + long(a) * rows.step;
++        long xx = cols.first + long(b) * cols.step;
++        int order;
++        if (b >= cols.count) {
++            order = -1;
++        } else if (a >= rows.count) {
++            order = 1;
++        } else {
++            long row_t = abs(yy - y0) * den_c;
++            long col_t = abs(xx - x0) * den_r;
++            order = row_t < col_t ? -1 : (row_t > col_t ? 1 : 0);
++        }
++        long xb;
++        long yb;
++        if (order < 0) {
++            xb = anchored_cut(row_cuts, yy);
++            yb = yy;
++            a += 1u;
++        } else if (order > 0) {
++            xb = xx;
++            yb = anchored_cut(col_cuts, xx);
++            b += 1u;
++        } else {
++            xb = xx;
++            yb = yy;
++            a += 1u;
++            b += 1u;
++        }
++        sink.add(xa, ya, xb, yb);
++        xa = xb;
++        ya = yb;
++    }
++    if (last) {
++        sink.add(xa, ya, x1, y1);
++    }
++}
++
++// ------------------------------------------------------------ kernels
++
++// The kernels' common arguments.
++#define D2_ARGS                                                               \
++    constant D2Params& p [[buffer(0)]], device const D2Tile* tiles [[buffer(1)]], \
++        device const D2Key* keys [[buffer(2)]], device const D2Run* runs [[buffer(3)]], \
++        device const int4* segments [[buffer(4)]], device uint* out [[buffer(5)]],   \
++        device int4* check [[buffer(6)]], device const int2* run_rows [[buffer(7)]], \
++        uint group [[threadgroup_position_in_grid]],                          \
++        uint lid [[thread_position_in_threadgroup]]
++
++// The accumulate form and its attribution variants, by MODE:
++// 0 the accumulate form (d2_accumulate);
++// 1 the key loop and its four barriers only: no key read, no clear, no
++//   pieces, no copy, no sums (d2_barriers_only);
++// 2 everything but the piece loop: the key read, clear, copy and running
++//   sums with their barriers (d2_no_pieces);
++// 3 everything but the four barriers (d2_no_barriers; its sums race and
++//   are not checked);
++// 4 the accumulate form with one barrier a key fewer: the clear of the
++//   next key's cells is done by the threads after their copy (d2_three).
++// 5 the accumulate form with each run's walk replaced by its loads (the
++//   run and its segment) and one atomic add of a value from them
++//   (d2_loads_only).
++// Only modes 0 and 4 produce the sums; 1 to 3 and 5 are timed for
++// attribution.
++template <uint MODE>
++kernel void d2_acc(D2_ARGS) {
++    threadgroup atomic_int cover[D2_CELLS];
++    threadgroup atomic_int area[D2_CELLS];
++    threadgroup int plain_cover[D2_CELLS];
++    threadgroup int plain_area[D2_CELLS];
++    uint tile = p.tile_base + group;
++    // The same for every thread of the group: no thread is left at a
++    // barrier.
++    if (tile >= p.tiles || tile < p.tile_base) {
++        return;
++    }
++    D2Tile t = tiles[tile];
++    uint k0 = min(t.key_start, p.keys);
++    uint kn = min(min(t.key_count, p.keys - k0), p.keys_per_tile);
++    uint lx = lid & 15u;
++    uint ly = (lid >> 4u) & 15u;
++    uint acc = 0u;
++    if (MODE == 4u) {
++        for (uint c = lid; c < D2_CELLS; c += D2_THREADS) {
++            atomic_store_explicit(&cover[c], 0, memory_order_relaxed);
++            atomic_store_explicit(&area[c], 0, memory_order_relaxed);
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++    }
++    for (uint kk = 0u; kk < kn; ++kk) {
++        uint key_index = k0 + kk;
++        if (MODE == 1u) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++            acc = acc * 31u + key_index;
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++            continue;
++        }
++        D2Key key = keys[key_index];
++        uint r0 = min(key.run_start, p.runs);
++        uint rn = min(min(key.run_count, p.runs - r0), p.rounds * D2_THREADS);
++        uint rounds = min((rn + D2_THREADS - 1u) / D2_THREADS, p.rounds);
++        if (MODE != 4u) {
++            for (uint c = lid; c < D2_CELLS; c += D2_THREADS) {
++                atomic_store_explicit(&cover[c], 0, memory_order_relaxed);
++                atomic_store_explicit(&area[c], 0, memory_order_relaxed);
++            }
++            if (MODE != 3u) {
++                threadgroup_barrier(mem_flags::mem_threadgroup);
++            }
++        }
++        if (MODE == 5u) {
++            for (uint round = 0u; round < rounds; ++round) {
++                uint r = round * D2_THREADS + lid;
++                if (r < rn) {
++                    D2Run run = runs[r0 + r];
++                    if (run.segment < p.segments) {
++                        int4 sg = segments[run.segment];
++                        atomic_fetch_add_explicit(&cover[(uint(sg.x ^ sg.w) + run.first) % D2_CELLS],
++                                                  1, memory_order_relaxed);
++                    }
++                }
++            }
++        }
++        if (MODE != 2u && MODE != 5u) {
++            CellSink sink = {long(key.x0), long(key.y0), cover, area};
++            for (uint round = 0u; round < rounds; ++round) {
++                uint r = round * D2_THREADS + lid;
++                if (r < rn) {
++                    D2Run run = runs[r0 + r];
++                    if (run.segment < p.segments) {
++                        walk_into(segments[run.segment], run.first, sink);
++                    }
++                }
++            }
++        }
++        if (MODE != 3u) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++        for (uint c = lid; c < D2_CELLS; c += D2_THREADS) {
++            plain_cover[c] = atomic_load_explicit(&cover[c], memory_order_relaxed);
++            plain_area[c] = atomic_load_explicit(&area[c], memory_order_relaxed);
++            if (MODE == 4u) {
++                // Each thread clears the cells it alone copied; the next
++                // key's adds come after the barrier below.
++                atomic_store_explicit(&cover[c], 0, memory_order_relaxed);
++                atomic_store_explicit(&area[c], 0, memory_order_relaxed);
++            }
++        }
++        if (MODE != 3u) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++        uint base = ly * D2_COLUMNS;
++        int sum = 0;
++        for (uint c = 0u; c <= lx + 1u && c < D2_COLUMNS; ++c) {
++            sum += plain_cover[base + c];
++        }
++        int own_cover = plain_cover[base + lx + 1u];
++        int own_area = plain_area[base + lx + 1u];
++        acc = acc * 31u + uint(64 * sum - own_area);
++        if (p.check != 0u && key_index >= p.check_key_base &&
++            key_index - p.check_key_base < p.check_cap) {
++            check[(key_index - p.check_key_base) * D2_THREADS + lid] =
++                int4(own_cover, own_area, sum, 0);
++        }
++        if (MODE != 3u && MODE != 4u) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++        // Mode 4: the plain copies read above are written again only after
++        // the next key's second barrier, which every thread reaches after
++        // its reads here.
++    }
++    if (tile < p.out_tiles) {
++        out[tile * D2_THREADS + lid] = acc;
++    }
++}
++
++template [[host_name("d2_accumulate")]] kernel void d2_acc<0u>(D2_ARGS);
++template [[host_name("d2_barriers_only")]] kernel void d2_acc<1u>(D2_ARGS);
++template [[host_name("d2_no_pieces")]] kernel void d2_acc<2u>(D2_ARGS);
++template [[host_name("d2_no_barriers")]] kernel void d2_acc<3u>(D2_ARGS);
++template [[host_name("d2_three")]] kernel void d2_acc<4u>(D2_ARGS);
++template [[host_name("d2_loads_only")]] kernel void d2_acc<5u>(D2_ARGS);
++
++// Variant P: per pixel, no threadgroup memory, no barrier. Each thread
++// is one pixel of its tile; for each key it walks the key's runs itself,
++// skipping by one compare a run whose rows (run_rows, the CPU's least and
++// most pixel row of the run's pieces in the fill's grid) miss the
++// pixel's row, and gets the same (cover, area, running sum) as the
++// accumulate form.
++kernel void d2_pixel(D2_ARGS) {
++    uint tile = p.tile_base + group;
++    if (tile >= p.tiles || tile < p.tile_base) {
++        return;
++    }
++    D2Tile t = tiles[tile];
++    uint k0 = min(t.key_start, p.keys);
++    uint kn = min(min(t.key_count, p.keys - k0), p.keys_per_tile);
++    uint lx = lid & 15u;
++    uint ly = (lid >> 4u) & 15u;
++    uint acc = 0u;
++    for (uint kk = 0u; kk < kn; ++kk) {
++        uint key_index = k0 + kk;
++        D2Key key = keys[key_index];
++        uint r0 = min(key.run_start, p.runs);
++        uint rn = min(min(key.run_count, p.runs - r0), p.max_runs);
++        int row = key.y0 + int(ly);
++        PixelSink sink = {long(key.x0), long(row), long(lx), 0, 0, 0};
++        for (uint r = 0u; r < rn; ++r) {
++            int2 rr = run_rows[r0 + r];
++            if (row < rr.x || row > rr.y) {
++                continue;
++            }
++            D2Run run = runs[r0 + r];
++            if (run.segment < p.segments) {
++                walk_into(segments[run.segment], run.first, sink);
++            }
++        }
++        acc = acc * 31u + uint(64 * sink.sum - sink.own_area);
++        if (p.check != 0u && key_index >= p.check_key_base &&
++            key_index - p.check_key_base < p.check_cap) {
++            check[(key_index - p.check_key_base) * D2_THREADS + lid] =
++                int4(sink.own_cover, sink.own_area, sink.sum, 0);
++        }
++    }
++    if (tile < p.out_tiles) {
++        out[tile * D2_THREADS + lid] = acc;
++    }
++}
++
++// Variant G: G keys a round of barriers (G = p.group_keys clamped to 1 to
++// D2_G_MAX), with G sets of cells. Each round: every thread reads the G
++// key records; the threads clear the G sets; barrier; the threads take
++// the G keys' runs together, round-robin over their concatenation, each
++// adding into its key's set; barrier; each pixel sums its row of each
++// set in key order and folds it; barrier. Three barriers a round.
++kernel void d2_grouped(D2_ARGS) {
++    threadgroup atomic_int gcover[D2_G_MAX * D2_CELLS];
++    threadgroup atomic_int garea[D2_G_MAX * D2_CELLS];
++    uint tile = p.tile_base + group;
++    if (tile >= p.tiles || tile < p.tile_base) {
++        return;
++    }
++    D2Tile t = tiles[tile];
++    uint k0 = min(t.key_start, p.keys);
++    uint kn = min(min(t.key_count, p.keys - k0), p.keys_per_tile);
++    uint gk = clamp(p.group_keys, 1u, D2_G_MAX);
++    uint lx = lid & 15u;
++    uint ly = (lid >> 4u) & 15u;
++    uint acc = 0u;
++    // Rounds: at most p.keys_per_tile (kn is clamped to it).
++    uint key_rounds = (kn + gk - 1u) / gk;
++    for (uint kr = 0u; kr < key_rounds; ++kr) {
++        uint kb = kr * gk;
++        uint g = min(gk, kn - kb);
++        uint starts[D2_G_MAX + 1u];
++        uint rstart[D2_G_MAX];
++        long ox[D2_G_MAX];
++        long oy[D2_G_MAX];
++        starts[0] = 0u;
++        for (uint i = 0u; i < D2_G_MAX; ++i) {
++            uint rn = 0u;
++            rstart[i] = 0u;
++            ox[i] = 0;
++            oy[i] = 0;
++            if (i < g) {
++                D2Key key = keys[k0 + kb + i];
++                uint r0 = min(key.run_start, p.runs);
++                rn = min(min(key.run_count, p.runs - r0), p.rounds * D2_THREADS);
++                rstart[i] = r0;
++                ox[i] = long(key.x0);
++                oy[i] = long(key.y0);
++            }
++            starts[i + 1u] = starts[i] + rn;
++        }
++        // At most D2_G_MAX · p.rounds · 256.
++        uint total = starts[D2_G_MAX];
++        for (uint c = lid; c < g * D2_CELLS; c += D2_THREADS) {
++            atomic_store_explicit(&gcover[c], 0, memory_order_relaxed);
++            atomic_store_explicit(&garea[c], 0, memory_order_relaxed);
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        for (uint j = lid; j < total; j += D2_THREADS) {
++            uint i = 0u;
++            while (i + 1u < D2_G_MAX && j >= starts[i + 1u]) {
++                i += 1u;
++            }
++            D2Run run = runs[rstart[i] + (j - starts[i])];
++            if (run.segment < p.segments) {
++                CellSink sink = {ox[i], oy[i], gcover + i * D2_CELLS, garea + i * D2_CELLS};
++                walk_into(segments[run.segment], run.first, sink);
++            }
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        for (uint i = 0u; i < D2_G_MAX; ++i) {
++            if (i >= g) {
++                break;
++            }
++            uint base = i * D2_CELLS + ly * D2_COLUMNS;
++            int sum = 0;
++            for (uint c = 0u; c <= lx + 1u && c < D2_COLUMNS; ++c) {
++                sum += atomic_load_explicit(&gcover[base + c], memory_order_relaxed);
++            }
++            int own_cover = atomic_load_explicit(&gcover[base + lx + 1u], memory_order_relaxed);
++            int own_area = atomic_load_explicit(&garea[base + lx + 1u], memory_order_relaxed);
++            acc = acc * 31u + uint(64 * sum - own_area);
++            uint key_index = k0 + kb + i;
++            if (p.check != 0u && key_index >= p.check_key_base &&
++                key_index - p.check_key_base < p.check_cap) {
++                check[(key_index - p.check_key_base) * D2_THREADS + lid] =
++                    int4(own_cover, own_area, sum, 0);
++            }
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++    }
++    if (tile < p.out_tiles) {
++        out[tile * D2_THREADS + lid] = acc;
++    }
++}
+diff --git a/spinext/crates/spinext-timing/src/workloads/d2.rs b/spinext/crates/spinext-timing/src/workloads/d2.rs
+new file mode 100644
+index 0000000..7a13ddb
+--- /dev/null
++++ b/spinext/crates/spinext-timing/src/workloads/d2.rs
+@@ -0,0 +1,1107 @@
++// Copyright 2026 the Shapeland Authors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++//! PROBE (D2, never merged): the two measurements of the GPU scaling
++//! findings' option D2 (research/spinext-gpu-scaling-findings.md, section
++//! 7.2 and section 8 item 1).
++//!
++//! The fills are those of the `bench` group's zoom view A, first
++//! preparation, as the `flush-scenes` probe reads them
++//! (`Hooks::queued_flush_plan` after a fresh metal stage builds view A,
++//! without flushing): every queued fill, chained or chunked. Each fill's
++//! cell runs are `batch_items` of its segments, and each run's pieces
++//! `item_pieces` with `ITEM_CELLS` cells (R24 to R26, in segment order).
++//! A piece lies in pixel (px, py) of the fill's own grid; tiles are
++//! squares of T pixels from pixel (0, 0) of that grid. A cell run
++//! **touches** a tile when one of its pieces (any cover, horizontal pieces
++//! of a sloped segment included) lies in the tile; an **edge key** is a
++//! (fill, tile) that some run touches.
++//!
++//! - Measurement A (`spinext-timing d2-counts`, CPU only): per unit and
++//!   T in {8, 16, 32}, (run, tile) pairs, pieces and edge keys, and their
++//!   spread per key and per tile, into `DIR/d2-counts.tsv`.
++//! - Measurement B (block group `d2`): the throwaway kernel of `d2.metal`
++//!   over every edge key of every tile at T = 16, checked against the CPU
++//!   for every (key, pixel) before it is timed; and a synthetic sweep of
++//!   K keys a tile and N runs a key.
++
++use std::collections::BTreeMap;
++use std::fmt::Write as _;
++use std::path::PathBuf;
++
++use objc2::rc::{Retained, autoreleasepool};
++use objc2::runtime::ProtocolObject;
++use objc2_foundation::NSString;
++use objc2_metal::{
++    MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputePipelineState, MTLDevice,
++};
++use spinext_core::layout::{ITEM_CELLS, Segment};
++use spinext_metal::metal::{
++    Buffer, Device, Pipeline, compute_encoder, dispatch_in, pipeline, read_shared, shared_buffer,
++};
++use spinext_metal::model::batch::batch_items;
++use spinext_metal::model::rasterize::item_pieces;
++use spinext_metal::renderer::testing::Hooks;
++
++use super::bench::{BenchKind, scripted_views};
++use super::bench_blocks::load_unit;
++use super::host::{FrameFn, FrameOut, Host, Pace};
++use super::stages::metal;
++use crate::demo::frame::{DemoRenderer, Stage};
++use crate::demo::view::RendererKind;
++
++/// The kernel's source.
++const SOURCE: &str = include_str!("d2.metal");
++
++/// The kernel variants (follow-up attribution): row name, kernel
++/// function, G (keys a round, variant G only), and whether the variant
++/// produces the sums (and so is checked before timing). The others are
++/// timed for attribution only.
++const VARIANTS: [(&str, &str, u32, bool); 9] = [
++    ("accumulate", "d2_accumulate", 0, true),
++    ("barriers_only", "d2_barriers_only", 0, false),
++    ("no_pieces", "d2_no_pieces", 0, false),
++    ("no_barriers", "d2_no_barriers", 0, false),
++    ("loads_only", "d2_loads_only", 0, false),
++    ("three_barriers", "d2_three", 0, true),
++    ("pixel", "d2_pixel", 0, true),
++    ("grouped4", "d2_grouped", 4, true),
++    ("grouped8", "d2_grouped", 8, true),
++];
++
++/// `D2_G_MAX` of `d2.metal`.
++const G_MAX: u32 = 8;
++
++/// Threads a threadgroup; pixels a tile (16 × 16).
++const THREADS: usize = 256;
++
++/// The tile sizes of Measurement A.
++const TILE_SHIFTS: [u32; 3] = [3, 4, 5];
++
++/// The keys of one check dispatch at most (one tile's keys excepted):
++/// 256 records of 16 bytes each, 32 MiB.
++const CHECK_KEYS: usize = 8192;
++
++/// The bench units.
++pub const D2_BENCH_UNITS: [&str; 4] = [
++    "tiger-1280x800",
++    "tiger-2048x2048",
++    "paris-1280x800",
++    "paris-2048x2048",
++];
++
++/// The synthetic sweep's keys a tile, runs a key and tiles.
++const SWEEP_K: [u32; 4] = [1, 4, 16, 64];
++const SWEEP_N: [u32; 3] = [1, 4, 16];
++const SWEEP_TILES: u32 = 4096;
++
++// ------------------------------------------------------------- inputs
++
++/// A unit's fills: segments, and whether a chain holds the fill (else the
++/// flush rasterizes it in chunks); and the frame's placements of them.
++struct UnitFills {
++    fills: Vec<(Vec<Segment>, bool)>,
++    /// (fill, dx, dy): each instance and each group clip of the frame
++    /// whose raster is a queued fill, in frame order (instances, then
++    /// group clips).
++    placements: Vec<(u32, i32, i32)>,
++    /// Instances, group clips, and placements of rasters not queued.
++    instances: usize,
++    clips: usize,
++    not_queued: usize,
++    /// The surface, pixels.
++    size: (i32, i32),
++}
++
++/// The fills of `unit`'s zoom view A, first preparation, as the flush
++/// would take them (no flush runs).
++fn unit_fills(unit: &str) -> Result<UnitFills, String> {
++    let u = load_unit(unit)?;
++    let views = scripted_views(BenchKind::Zoom, u.home, u.dims)
++        .ok_or_else(|| format!("{unit}: no zoom views"))?;
++    let mut stage = Stage::new(RendererKind::Metal).map_err(|e| format!("{unit}: {e}"))?;
++    let built = stage
++        .build(&u.demo, &views[0], u.size, u.demo.background)
++        .map_err(|e| format!("{unit}: build: {e}"))?;
++    let DemoRenderer::Metal(r) = stage.renderer() else {
++        return Err(format!("{unit}: the stage is not metal's"));
++    };
++    let plan = r.queued_flush_plan();
++    let by_header: std::collections::HashMap<u32, u32> = plan
++        .fills
++        .iter()
++        .enumerate()
++        .map(|(n, f)| (f.header, n as u32))
++        .collect();
++    let frame = &built.frame;
++    let mut placements = Vec::new();
++    let mut not_queued = 0;
++    let clips: Vec<_> = frame.groups.iter().filter_map(|g| g.clip).collect();
++    for (raster, dx, dy) in frame
++        .instances
++        .iter()
++        .map(|i| (i.raster, i.dx, i.dy))
++        .chain(clips.iter().map(|c| (c.raster, c.dx, c.dy)))
++    {
++        match r.raster_header(raster).and_then(|h| by_header.get(&h)) {
++            Some(&n) => placements.push((n, dx, dy)),
++            None => not_queued += 1,
++        }
++    }
++    let instances = frame.instances.len();
++    let size = (frame.size.width as i32, frame.size.height as i32);
++    if plan.flat_fills != 0 {
++        return Err(format!("{unit}: {} flat fills queued", plan.flat_fills));
++    }
++    let mut chained = vec![false; plan.fills.len()];
++    for c in &plan.chains {
++        for &n in c {
++            chained[n] = true;
++        }
++    }
++    Ok(UnitFills {
++        fills: plan
++            .fills
++            .into_iter()
++            .zip(chained)
++            .map(|(f, c)| (f.segments, c))
++            .collect(),
++        placements,
++        instances,
++        clips: clips.len(),
++        not_queued,
++        size,
++    })
++}
++
++/// A cell run over all fills of a unit: its fill, its segment's index in
++/// [`Flat::segments`] and its first cell.
++#[derive(Clone, Copy)]
++struct Run {
++    fill: u32,
++    segment: u32,
++    first: u32,
++}
++
++/// One piece: its run's index in [`Flat::runs`] and its pixel.
++#[derive(Clone, Copy)]
++struct Piece {
++    run: u32,
++    px: i32,
++    py: i32,
++}
++
++/// Every fill's segments, cell runs and pieces, concatenated.
++struct Flat {
++    segments: Vec<Segment>,
++    runs: Vec<Run>,
++    /// Pieces of each run, in run order.
++    pieces: Vec<Piece>,
++    /// Pieces of each run.
++    run_pieces: Vec<u32>,
++    /// Each fill's first run and runs.
++    fill_runs: Vec<(u32, u32)>,
++    /// Each run's first piece, and the total last.
++    run_piece_start: Vec<u32>,
++}
++
++fn flatten(fills: &[(Vec<Segment>, bool)]) -> Flat {
++    let mut f = Flat {
++        segments: Vec::new(),
++        runs: Vec::new(),
++        pieces: Vec::new(),
++        run_pieces: Vec::new(),
++        fill_runs: Vec::new(),
++        run_piece_start: Vec::new(),
++    };
++    for (n, (segments, _)) in fills.iter().enumerate() {
++        let first_run = f.runs.len() as u32;
++        let base = f.segments.len() as u32;
++        f.segments.extend_from_slice(segments);
++        for item in batch_items(segments) {
++            let run = f.runs.len() as u32;
++            f.runs.push(Run {
++                fill: n as u32,
++                segment: base + item.segment,
++                first: item.first,
++            });
++            let before = f.pieces.len();
++            item_pieces(
++                &segments[item.segment as usize],
++                item.first,
++                ITEM_CELLS,
++                |px, py, _, _| {
++                    f.pieces.push(Piece {
++                        run,
++                        px: px as i32,
++                        py: py as i32,
++                    })
++                },
++            );
++            f.run_piece_start.push(before as u32);
++            f.run_pieces.push((f.pieces.len() - before) as u32);
++        }
++        f.fill_runs
++            .push((first_run, f.runs.len() as u32 - first_run));
++    }
++    f.run_piece_start.push(f.pieces.len() as u32);
++    f
++}
++
++/// The edge keys at tiles of 2^`shift` pixels of the surface: tiles in
++/// (row, column) order, each tile's keys in placement order, each key's
++/// runs in run order. A placement's pieces move by its offset (P2). With
++/// `surface`, only tiles that meet the surface.
++struct Binned {
++    shift: u32,
++    /// (tile row, tile column, first key, keys).
++    tiles: Vec<(i32, i32, u32, u32)>,
++    /// (placement, first run in `runs`, runs, pieces in the tile).
++    keys: Vec<(u32, u32, u32, u32)>,
++    /// Indices into [`Flat::runs`].
++    runs: Vec<u32>,
++}
++
++fn bin(f: &Flat, u: &UnitFills, shift: u32, surface: bool) -> Binned {
++    let (w, h) = u.size;
++    let (tw, th) = ((w - 1) >> shift, (h - 1) >> shift);
++    let mut v: Vec<(i32, i32, u32, u32)> = Vec::new();
++    for (pl, &(fill, dx, dy)) in u.placements.iter().enumerate() {
++        let (rs, rn) = f.fill_runs[fill as usize];
++        let (p0, p1) = (
++            f.run_piece_start[rs as usize] as usize,
++            f.run_piece_start[(rs + rn) as usize] as usize,
++        );
++        for p in &f.pieces[p0..p1] {
++            let (ty, tx) = ((p.py + dy) >> shift, (p.px + dx) >> shift);
++            if surface && !(0 <= tx && tx <= tw && 0 <= ty && ty <= th) {
++                continue;
++            }
++            v.push((ty, tx, pl as u32, p.run));
++        }
++    }
++    v.sort_unstable();
++    let mut b = Binned {
++        shift,
++        tiles: Vec::new(),
++        keys: Vec::new(),
++        runs: Vec::new(),
++    };
++    let mut i = 0;
++    while i < v.len() {
++        let (ty, tx, _, _) = v[i];
++        let key_start = b.keys.len() as u32;
++        while i < v.len() && (v[i].0, v[i].1) == (ty, tx) {
++            let pl = v[i].2;
++            let run_start = b.runs.len() as u32;
++            let mut pieces = 0u32;
++            while i < v.len() && (v[i].0, v[i].1, v[i].2) == (ty, tx, pl) {
++                let run = v[i].3;
++                if b.runs.len() == run_start as usize || *b.runs.last().unwrap() != run {
++                    b.runs.push(run);
++                }
++                pieces += 1;
++                i += 1;
++            }
++            b.keys
++                .push((pl, run_start, b.runs.len() as u32 - run_start, pieces));
++        }
++        b.tiles
++            .push((ty, tx, key_start, b.keys.len() as u32 - key_start));
++    }
++    b
++}
++
++// -------------------------------------------------------- Measurement A
++
++/// n, total, mean, median, 99th percentile (nearest rank), most.
++fn stats(mut v: Vec<u64>) -> [String; 6] {
++    if v.is_empty() {
++        return [
++            "0".into(),
++            "0".into(),
++            "-".into(),
++            "-".into(),
++            "-".into(),
++            "-".into(),
++        ];
++    }
++    v.sort_unstable();
++    let n = v.len();
++    let total: u64 = v.iter().sum();
++    let rank = |q: f64| v[((q * n as f64).ceil() as usize).clamp(1, n) - 1];
++    [
++        n.to_string(),
++        total.to_string(),
++        format!("{:.3}", total as f64 / n as f64),
++        rank(0.5).to_string(),
++        rank(0.99).to_string(),
++        v[n - 1].to_string(),
++    ]
++}
++
++const COUNTS_HEADER: &str = "unit\tscope\ttile_px\tquantity\tn\ttotal\tmean\tmedian\tp99\tmax";
++
++fn counts_rows(unit: &str, u: &UnitFills, f: &Flat) -> Vec<String> {
++    let mut rows = Vec::new();
++    let scalar = |q: &str, v: usize| format!("{unit}\t-\t-\t{q}\t-\t{v}\t-\t-\t-\t-");
++    let chained_pieces: usize = {
++        let mut per_fill = vec![0usize; u.fills.len()];
++        for p in &f.pieces {
++            per_fill[f.runs[p.run as usize].fill as usize] += 1;
++        }
++        per_fill
++            .iter()
++            .zip(&u.fills)
++            .filter(|(_, (_, c))| *c)
++            .map(|(n, _)| n)
++            .sum()
++    };
++    let chained = u.fills.iter().filter(|(_, c)| *c).count();
++    rows.push(scalar("fills", u.fills.len()));
++    rows.push(scalar("fills_chained", chained));
++    rows.push(scalar("fills_chunked", u.fills.len() - chained));
++    rows.push(scalar("segments", f.segments.len()));
++    rows.push(scalar("cell_runs", f.runs.len()));
++    rows.push(scalar("pieces", f.pieces.len()));
++    rows.push(scalar("pieces_chained", chained_pieces));
++    rows.push(scalar("instances", u.instances));
++    rows.push(scalar("group_clips", u.clips));
++    rows.push(scalar("placements_of_queued_fills", u.placements.len()));
++    rows.push(scalar("placements_not_queued", u.not_queued));
++    let mut placed = vec![0usize; u.fills.len()];
++    for &(n, _, _) in &u.placements {
++        placed[n as usize] += 1;
++    }
++    rows.push(scalar(
++        "fills_unplaced",
++        placed.iter().filter(|&&n| n == 0).count(),
++    ));
++    rows.push(scalar(
++        "fills_placed_more_than_once",
++        placed.iter().filter(|&&n| n > 1).count(),
++    ));
++    for (scope, surface) in [("all", false), ("surface", true)] {
++        for shift in TILE_SHIFTS {
++            let b = bin(f, u, shift, surface);
++            let t = 1u32 << shift;
++            let mut push = |q: &str, v: Vec<u64>| {
++                rows.push(format!(
++                    "{unit}\t{scope}\t{t}\t{q}\t{}",
++                    stats(v).join("\t")
++                ));
++            };
++            push(
++                "runs_per_key",
++                b.keys.iter().map(|k| u64::from(k.2)).collect(),
++            );
++            push(
++                "pieces_per_key",
++                b.keys.iter().map(|k| u64::from(k.3)).collect(),
++            );
++            push(
++                "keys_per_tile",
++                b.tiles.iter().map(|t| u64::from(t.3)).collect(),
++            );
++            // The pieces the kernel walks: every piece of each (run, tile).
++            push(
++                "walked_pieces_per_key",
++                b.keys
++                    .iter()
++                    .map(|k| {
++                        b.runs[k.1 as usize..(k.1 + k.2) as usize]
++                            .iter()
++                            .map(|&r| u64::from(f.run_pieces[r as usize]))
++                            .sum()
++                    })
++                    .collect(),
++            );
++        }
++    }
++    rows
++}
++
++/// `spinext-timing d2-counts --out DIR [--units LIST]`: Measurement A
++/// into `DIR/d2-counts.tsv`. Returns the lines to print.
++pub fn d2_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
++    let mut out: Option<PathBuf> = None;
++    let mut units: Vec<String> = D2_BENCH_UNITS.iter().map(|s| s.to_string()).collect();
++    let mut it = args.iter();
++    while let Some(a) = it.next() {
++        match a.as_str() {
++            "--out" => out = it.next().map(PathBuf::from),
++            "--units" => {
++                units = it
++                    .next()
++                    .ok_or((2, "--units needs a list".to_string()))?
++                    .split(',')
++                    .map(str::to_string)
++                    .collect()
++            }
++            x => return Err((2, format!("unknown argument {x:?}"))),
++        }
++    }
++    let out = out.ok_or((2, "--out DIR is required".to_string()))?;
++    std::fs::create_dir_all(&out).map_err(|e| (1, format!("{}: {e}", out.display())))?;
++    let mut text = String::new();
++    writeln!(text, "{COUNTS_HEADER}").unwrap();
++    for unit in &units {
++        let u = unit_fills(unit).map_err(|e| (1, e))?;
++        let f = flatten(&u.fills);
++        for r in counts_rows(unit, &u, &f) {
++            writeln!(text, "{r}").unwrap();
++        }
++    }
++    let path = out.join("d2-counts.tsv");
++    std::fs::write(&path, &text).map_err(|e| (1, format!("{}: {e}", path.display())))?;
++    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
++    lines.push(format!("wrote {}", path.display()));
++    Ok(lines)
++}
++
++// -------------------------------------------------------- Measurement B
++
++/// The kernel's input, as `d2.metal` declares it.
++struct Input {
++    /// (key_start, key_count, x0, y0) a tile.
++    tiles: Vec<[i32; 4]>,
++    /// (run_start, run_count, x0, y0) a key: (x0, y0) is its tile's
++    /// top-left pixel in its fill's own grid (the tile's less the
++    /// placement's offset).
++    keys: Vec<[i32; 4]>,
++    /// (segment, first) a run.
++    runs: Vec<[u32; 2]>,
++    /// The least and most pixel row of each run's pieces, in the fill's
++    /// grid (variant P's early-out).
++    run_rows: Vec<[i32; 2]>,
++    segments: Vec<Segment>,
++    /// The most runs of a key.
++    max_runs: u32,
++    /// The most keys of a tile.
++    keys_per_tile: u32,
++    /// The most rounds of 256 runs of a key.
++    rounds: u32,
++    /// Pieces the kernel walks (every piece of each listed run).
++    walked: u64,
++    /// Pieces lying in their key's tile.
++    in_tile: u64,
++}
++
++fn input_of(f: &Flat, u: &UnitFills, b: &Binned) -> Input {
++    assert_eq!(b.shift, 4, "the kernel's tiles are 16 pixels");
++    let mut walked = 0u64;
++    let runs = b
++        .runs
++        .iter()
++        .map(|&r| {
++            walked += u64::from(f.run_pieces[r as usize]);
++            let run = f.runs[r as usize];
++            [run.segment, run.first]
++        })
++        .collect();
++    Input {
++        tiles: b
++            .tiles
++            .iter()
++            .map(|&(ty, tx, ks, kn)| [ks as i32, kn as i32, tx << 4, ty << 4])
++            .collect(),
++        keys: b
++            .tiles
++            .iter()
++            .flat_map(|&(ty, tx, ks, kn)| {
++                b.keys[ks as usize..(ks + kn) as usize]
++                    .iter()
++                    .map(move |k| {
++                        let (_, dx, dy) = u.placements[k.0 as usize];
++                        [k.1 as i32, k.2 as i32, (tx << 4) - dx, (ty << 4) - dy]
++                    })
++            })
++            .collect(),
++        runs,
++        run_rows: Vec::new(),
++        max_runs: b.keys.iter().map(|k| k.2).max().unwrap_or(0),
++        segments: f.segments.clone(),
++        keys_per_tile: b.tiles.iter().map(|t| t.3).max().unwrap_or(0),
++        rounds: b
++            .keys
++            .iter()
++            .map(|k| k.2.div_ceil(THREADS as u32))
++            .max()
++            .unwrap_or(0),
++        walked,
++        in_tile: b.keys.iter().map(|k| u64::from(k.3)).sum(),
++    }
++}
++
++/// The synthetic input: `SWEEP_TILES` tiles in a 64-tile-wide grid, `k`
++/// keys a tile, `n` runs a key, each run the one run of a segment of 8
++/// cells (7 pixel rows crossed, 3 or 4 columns) inside the tile.
++fn sweep_input(k: u32, n: u32) -> Input {
++    let mut inp = Input {
++        tiles: Vec::new(),
++        keys: Vec::new(),
++        runs: Vec::new(),
++        run_rows: Vec::new(),
++        max_runs: n,
++        segments: Vec::new(),
++        keys_per_tile: k,
++        rounds: n.div_ceil(THREADS as u32),
++        walked: 0,
++        in_tile: 0,
++    };
++    for t in 0..SWEEP_TILES {
++        let (tx, ty) = ((t % 64) as i32 * 16, (t / 64) as i32 * 16);
++        inp.tiles.push([inp.keys.len() as i32, k as i32, tx, ty]);
++        for key in 0..k {
++            inp.keys.push([inp.runs.len() as i32, n as i32, tx, ty]);
++            for run in 0..n {
++                let col = ((key * 5 + run * 3) % 12) as i32;
++                let row = ((key + run) % 8) as i32;
++                let x0 = (tx + col) * 32 + 5 + (run as i32 % 7);
++                let y0 = (ty + row) * 32 + 7;
++                let s = Segment {
++                    x0,
++                    y0,
++                    x1: x0 + 107,
++                    y1: y0 + 234,
++                };
++                inp.runs.push([inp.segments.len() as u32, 0]);
++                inp.segments.push(s);
++                let mut c = 0;
++                item_pieces(&s, 0, ITEM_CELLS, |_, _, _, _| c += 1);
++                inp.walked += c;
++                inp.in_tile += c;
++            }
++        }
++    }
++    inp
++}
++
++/// Fills `inp.run_rows`.
++fn with_run_rows(mut inp: Input) -> Input {
++    inp.run_rows = inp
++        .runs
++        .iter()
++        .map(|&[seg, first]| {
++            let (mut lo, mut hi) = (i32::MAX, i32::MIN);
++            item_pieces(
++                &inp.segments[seg as usize],
++                first,
++                ITEM_CELLS,
++                |_, py, _, _| {
++                    lo = lo.min(py as i32);
++                    hi = hi.max(py as i32);
++                },
++            );
++            [lo, hi]
++        })
++        .collect();
++    inp
++}
++
++/// `D2Params` of `d2.metal`.
++#[derive(Clone, Copy, Default)]
++struct Params {
++    tiles: u32,
++    keys: u32,
++    runs: u32,
++    segments: u32,
++    keys_per_tile: u32,
++    rounds: u32,
++    check: u32,
++    tile_base: u32,
++    check_key_base: u32,
++    check_cap: u32,
++    out_tiles: u32,
++    max_runs: u32,
++    group_keys: u32,
++}
++
++impl Params {
++    fn bytes(&self) -> Vec<u8> {
++        [
++            self.tiles,
++            self.keys,
++            self.runs,
++            self.segments,
++            self.keys_per_tile,
++            self.rounds,
++            self.check,
++            self.tile_base,
++            self.check_key_base,
++            self.check_cap,
++            self.out_tiles,
++            self.max_runs,
++            self.group_keys,
++            0,
++            0,
++            0,
++        ]
++        .iter()
++        .flat_map(|w| w.to_le_bytes())
++        .collect()
++    }
++}
++
++fn words<T: Copy, const N: usize>(v: &[[T; N]], w: impl Fn(T) -> [u8; 4]) -> Vec<u8> {
++    let mut out: Vec<u8> = v.iter().flatten().flat_map(|&x| w(x)).collect();
++    if out.is_empty() {
++        out.resize(16, 0);
++    }
++    out
++}
++
++type Queue = ProtocolObject<dyn MTLCommandQueue>;
++
++/// The kernel on a device, with one input's buffers.
++struct Gpu {
++    queue: Retained<Queue>,
++    /// (function, pipeline) of each kernel of `VARIANTS`.
++    pipelines: Vec<(&'static str, Retained<Pipeline>)>,
++    /// The device's `maxThreadgroupMemoryLength`.
++    max_tg_memory: usize,
++}
++
++impl Gpu {
++    /// The pipelines' limits and the device's threadgroup memory, as an
++    /// item.
++    fn pipeline_item(&self) -> (String, String) {
++        let each: Vec<String> = self
++            .pipelines
++            .iter()
++            .map(|(name, p)| {
++                format!(
++                    "{name}: max threads {}, static threadgroup memory {} bytes",
++                    p.maxTotalThreadsPerThreadgroup(),
++                    p.staticThreadgroupMemoryLength()
++                )
++            })
++            .collect();
++        (
++            "pipeline".to_string(),
++            format!(
++                "device maxThreadgroupMemoryLength {} bytes; {}",
++                self.max_tg_memory,
++                each.join("; ")
++            ),
++        )
++    }
++
++    fn pipeline(&self, function: &str) -> &Pipeline {
++        &self
++            .pipelines
++            .iter()
++            .find(|(n, _)| *n == function)
++            .expect("a variant's pipeline")
++            .1
++    }
++}
++
++/// One input's buffers.
++struct Loaded {
++    base: Params,
++    tiles: Retained<Buffer>,
++    keys: Retained<Buffer>,
++    runs: Retained<Buffer>,
++    segments: Retained<Buffer>,
++    out: Retained<Buffer>,
++    no_check: Retained<Buffer>,
++    run_rows: Retained<Buffer>,
++}
++
++impl Gpu {
++    fn new(device: &Device) -> Result<Gpu, String> {
++        for declared in [
++            format!("constant uint ITEM_CELLS = {ITEM_CELLS}u;"),
++            format!("constant uint D2_G_MAX = {G_MAX}u;"),
++        ] {
++            if !SOURCE.contains(&declared) {
++                return Err(format!("d2.metal does not declare {declared:?}"));
++            }
++        }
++        if let Some(&(_, _, g, _)) = VARIANTS.iter().find(|v| v.2 > G_MAX) {
++            return Err(format!("a variant's G {g} is above {G_MAX}"));
++        }
++        autoreleasepool(|_| {
++            let library = device
++                .newLibraryWithSource_options_error(&NSString::from_str(SOURCE), None)
++                .map_err(|e| format!("d2.metal: {}", e.localizedDescription()))?;
++            let mut pipelines: Vec<(&'static str, Retained<Pipeline>)> = Vec::new();
++            for (_, function, _, _) in VARIANTS {
++                if pipelines.iter().any(|(n, _)| *n == function) {
++                    continue;
++                }
++                let pipeline = pipeline(device, &library, function)?;
++                if pipeline.maxTotalThreadsPerThreadgroup() < THREADS {
++                    return Err(format!(
++                        "{function} runs at most {} threads a threadgroup",
++                        pipeline.maxTotalThreadsPerThreadgroup()
++                    ));
++                }
++                pipelines.push((function, pipeline));
++            }
++            let max_tg_memory = device.maxThreadgroupMemoryLength();
++            let queue = device.newCommandQueue().ok_or("d2's command queue")?;
++            Ok(Gpu {
++                queue,
++                pipelines,
++                max_tg_memory,
++            })
++        })
++    }
++
++    fn load(&self, device: &Device, inp: &Input) -> Loaded {
++        let base = Params {
++            tiles: inp.tiles.len() as u32,
++            keys: inp.keys.len() as u32,
++            runs: inp.runs.len() as u32,
++            segments: inp.segments.len() as u32,
++            keys_per_tile: inp.keys_per_tile,
++            rounds: inp.rounds,
++            out_tiles: inp.tiles.len() as u32,
++            max_runs: inp.max_runs,
++            ..Params::default()
++        };
++        let segs: Vec<[i32; 4]> = inp
++            .segments
++            .iter()
++            .map(|s| [s.x0, s.y0, s.x1, s.y1])
++            .collect();
++        Loaded {
++            base,
++            tiles: shared_buffer(device, &words(&inp.tiles, i32::to_le_bytes)),
++            keys: shared_buffer(device, &words(&inp.keys, i32::to_le_bytes)),
++            runs: shared_buffer(device, &words(&inp.runs, u32::to_le_bytes)),
++            segments: shared_buffer(device, &words(&segs, i32::to_le_bytes)),
++            out: shared_buffer(device, &vec![0u8; (inp.tiles.len().max(1)) * THREADS * 4]),
++            no_check: shared_buffer(device, &[0u8; 16]),
++            run_rows: shared_buffer(device, &words(&inp.run_rows, i32::to_le_bytes)),
++        }
++    }
++
++    /// One dispatch of `groups` tiles from `p.tile_base`, in a command
++    /// buffer of its own; its GPU seconds.
++    fn run(
++        &self,
++        device: &Device,
++        function: &str,
++        l: &Loaded,
++        p: Params,
++        check: &Buffer,
++        groups: usize,
++    ) -> Result<f64, String> {
++        autoreleasepool(|_| {
++            let params = shared_buffer(device, &p.bytes());
++            let cb = self.queue.commandBuffer().ok_or("d2's command buffer")?;
++            let encoder = compute_encoder(&cb);
++            dispatch_in(
++                &encoder,
++                self.pipeline(function),
++                &[
++                    &params,
++                    &l.tiles,
++                    &l.keys,
++                    &l.runs,
++                    &l.segments,
++                    &l.out,
++                    check,
++                    &l.run_rows,
++                ],
++                groups.max(1),
++                THREADS,
++            );
++            encoder.endEncoding();
++            spinext_metal::metal::commit_and_wait(&cb)?;
++            Ok(cb.GPUEndTime() - cb.GPUStartTime())
++        })
++    }
++
++    /// Every tile in one dispatch of `function` with G `g`; its GPU
++    /// seconds.
++    fn time_all(&self, device: &Device, function: &str, g: u32, l: &Loaded) -> Result<f64, String> {
++        let p = Params {
++            group_keys: g,
++            ..l.base
++        };
++        self.run(device, function, l, p, &l.no_check, l.base.tiles as usize)
++    }
++}
++
++/// The CPU's (cover, area, running cover sum) of each pixel of key
++/// `key` in its tile.
++fn expected_key(inp: &Input, key: usize) -> Vec<[i32; 3]> {
++    let [rs, rn, x0, y0] = inp.keys[key];
++    let (rs, rn) = (rs as u32, rn as u32);
++    let mut cover = [0i32; 272];
++    let mut area = [0i32; 272];
++    for &[seg, first] in &inp.runs[rs as usize..(rs + rn) as usize] {
++        let s = &inp.segments[seg as usize];
++        item_pieces(s, first, ITEM_CELLS, |px, py, c, a| {
++            if c == 0 {
++                return;
++            }
++            let (row, col) = (py - i64::from(y0), px - i64::from(x0));
++            if !(0..16).contains(&row) || col >= 16 {
++                return;
++            }
++            let i = row as usize * 17 + if col < 0 { 0 } else { col as usize + 1 };
++            cover[i] += c as i32;
++            if col >= 0 {
++                area[i] += a as i32;
++            }
++        });
++    }
++    (0..THREADS)
++        .map(|lid| {
++            let (lx, ly) = (lid % 16, lid / 16);
++            let base = ly * 17;
++            let sum: i32 = cover[base..=base + lx + 1].iter().sum();
++            [cover[base + lx + 1], area[base + lx + 1], sum]
++        })
++        .collect()
++}
++
++/// Runs the kernel in check mode over every tile, in dispatches of at
++/// most `CHECK_KEYS` keys (or one tile's), and compares every (key,
++/// pixel)'s (cover, area, running sum) and every pixel's fold with the
++/// CPU's. Returns the keys checked.
++fn check(
++    gpu: &Gpu,
++    device: &Device,
++    (function, g): (&str, u32),
++    inp: &Input,
++    l: &Loaded,
++    what: &str,
++) -> Result<usize, String> {
++    let max_tile_keys = inp.keys_per_tile as usize;
++    let cap = CHECK_KEYS.max(max_tile_keys).max(1);
++    let check_buf = shared_buffer(device, &vec![0u8; cap * THREADS * 16]);
++    let mut t0 = 0usize;
++    let mut checked = 0usize;
++    while t0 < inp.tiles.len() {
++        let key_base = inp.tiles[t0][0] as usize;
++        let mut t1 = t0;
++        while t1 < inp.tiles.len() {
++            let end = inp.tiles[t1][0] as usize + inp.tiles[t1][1] as usize;
++            if end - key_base > cap {
++                break;
++            }
++            t1 += 1;
++        }
++        let p = Params {
++            check: 1,
++            tile_base: t0 as u32,
++            check_key_base: key_base as u32,
++            check_cap: cap as u32,
++            group_keys: g,
++            ..l.base
++        };
++        gpu.run(device, function, l, p, &check_buf, t1 - t0)?;
++        // SAFETY: shared storage; the command buffer that wrote it has
++        // completed (`run` waits).
++        let got = unsafe { read_shared(&check_buf) };
++        let out = unsafe { read_shared(&l.out) };
++        let word = |b: &[u8], i: usize| i32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
++        for t in t0..t1 {
++            let [ks, kn, x0, y0] = inp.tiles[t];
++            let mut acc = vec![0u32; THREADS];
++            for key in ks as usize..(ks + kn) as usize {
++                let want = expected_key(inp, key);
++                for (lid, w) in want.iter().enumerate() {
++                    let i = ((key - key_base) * THREADS + lid) * 4;
++                    let g = [word(&got, i), word(&got, i + 1), word(&got, i + 2)];
++                    if g != *w {
++                        return Err(format!(
++                            "{what}: tile ({x0}, {y0}) key {key} pixel {lid}: gpu (cover, area, \
++                             sum) {g:?}, cpu {w:?}"
++                        ));
++                    }
++                    acc[lid] = acc[lid]
++                        .wrapping_mul(31)
++                        .wrapping_add((64 * w[2] - w[1]) as u32);
++                }
++                checked += 1;
++            }
++            for (lid, a) in acc.iter().enumerate() {
++                let g = word(&out, t * THREADS + lid) as u32;
++                if g != *a {
++                    return Err(format!(
++                        "{what}: tile ({x0}, {y0}) pixel {lid}: gpu fold {g:#x}, cpu {a:#x}"
++                    ));
++                }
++            }
++        }
++        t0 = t1;
++    }
++    Ok(checked)
++}
++
++/// The `d2:<unit>` unit: one block, or the sweep for `sweep`.
++pub(super) fn d2_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    if unit == "sweep" {
++        return sweep_part(h);
++    }
++    let block = format!(
++        "d2/{unit}/accumulate and variants; zoom view A, first preparation, every edge key at \
++         tile 16; one dispatch a variant"
++    );
++    let samples = h.params.b2b_samples;
++    let u = unit_fills(unit)?;
++    let f = flatten(&u.fills);
++    let b = bin(&f, &u, 4, false);
++    let inp = with_run_rows(input_of(&f, &u, &b));
++    drop(f);
++    let r = metal(&block)?;
++    let device: Retained<Device> = objc2::Message::retain(r.device());
++    let gpu = Gpu::new(&device)?;
++    let l = gpu.load(&device, &inp);
++    let mut checked = Vec::new();
++    for (name, function, g, sums) in VARIANTS {
++        if sums {
++            let n = check(
++                &gpu,
++                &device,
++                (function, g),
++                &inp,
++                &l,
++                &format!("{block} {name}"),
++            )?;
++            checked.push(format!("{name} ({n} keys)"));
++        }
++    }
++    let items = vec![
++        (
++            "pixels".to_string(),
++            format!(
++                "no frame; every (key, pixel)'s (cover, area, running cover sum) and every \
++                 pixel's fold equal the CPU's before timing for {}; barriers_only, no_pieces \
++                 and no_barriers compute no sums and are timed for attribution only",
++                checked.join(", ")
++            ),
++        ),
++        ("tiles".to_string(), inp.tiles.len().to_string()),
++        ("keys".to_string(), inp.keys.len().to_string()),
++        ("runs".to_string(), inp.runs.len().to_string()),
++        ("pieces".to_string(), inp.in_tile.to_string()),
++        ("pieces_walked".to_string(), inp.walked.to_string()),
++        (
++            "keys_per_tile_max".to_string(),
++            inp.keys_per_tile.to_string(),
++        ),
++        ("runs_per_key_max".to_string(), inp.max_runs.to_string()),
++        (
++            "keys_per_tile_max_at".to_string(),
++            inp.tiles
++                .iter()
++                .max_by_key(|t| t[1])
++                .map(|t| format!("pixel ({}, {}) of the surface", t[2], t[3]))
++                .unwrap_or_default(),
++        ),
++        ("rounds_max".to_string(), inp.rounds.to_string()),
++        gpu.pipeline_item(),
++    ];
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let mut rows = Vec::new();
++            for (name, function, g, _) in VARIANTS {
++                rows.push((
++                    name.to_string(),
++                    gpu.time_all(&device, function, g, &l)? * 1e6,
++                ));
++            }
++            Ok(FrameOut { rows, gpu: None })
++        }),
++        items,
++    )?;
++    for (name, function, g, sums) in VARIANTS {
++        if sums {
++            check(
++                &gpu,
++                &device,
++                (function, g),
++                &inp,
++                &l,
++                &format!("{block} {name} (after timing)"),
++            )?;
++        }
++    }
++    Ok(())
++}
++
++fn sweep_part(h: &mut Host<'_>) -> Result<(), String> {
++    let block = format!(
++        "d2/sweep/accumulate and variants; synthetic, {SWEEP_TILES} tiles, K keys a tile, N runs \
++         a key, runs of 8 cells; one dispatch a variant and configuration"
++    );
++    let samples = h.params.b2b_samples;
++    let r = metal(&block)?;
++    let device: Retained<Device> = objc2::Message::retain(r.device());
++    let gpu = Gpu::new(&device)?;
++    let mut configs = Vec::new();
++    let mut items = BTreeMap::new();
++    for k in SWEEP_K {
++        for n in SWEEP_N {
++            let name = format!("k{k}_n{n}");
++            let inp = with_run_rows(sweep_input(k, n));
++            let l = gpu.load(&device, &inp);
++            for (variant, function, g, sums) in VARIANTS {
++                if sums {
++                    check(
++                        &gpu,
++                        &device,
++                        (function, g),
++                        &inp,
++                        &l,
++                        &format!("{block} {variant} {name}"),
++                    )?;
++                }
++            }
++            items.insert(
++                format!("{name}.counts"),
++                format!(
++                    "tiles {}, keys {}, runs {}, pieces {}",
++                    inp.tiles.len(),
++                    inp.keys.len(),
++                    inp.runs.len(),
++                    inp.walked
++                ),
++            );
++            configs.push((name, l));
++        }
++    }
++    let mut items: Vec<(String, String)> = items.into_iter().collect();
++    items.push(gpu.pipeline_item());
++    items.insert(
++        0,
++        (
++            "pixels".to_string(),
++            "no frame; for every configuration the (key, pixel) sums and folds of accumulate, \
++             three_barriers, pixel, grouped4 and grouped8 equal the CPU's before timing; the \
++             other variants are timed for attribution only"
++                .to_string(),
++        ),
++    );
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let mut rows = Vec::new();
++            for (variant, function, g, _) in VARIANTS {
++                for (name, l) in &configs {
++                    rows.push((
++                        format!("{variant}.{name}"),
++                        gpu.time_all(&device, function, g, l)? * 1e6,
++                    ));
++                }
++            }
++            Ok(FrameOut { rows, gpu: None })
++        }),
++        items,
++    )
++}
+diff --git a/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
+new file mode 100644
+index 0000000..a84dbe0
+--- /dev/null
++++ b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
+@@ -0,0 +1,229 @@
++// Copyright 2026 the Shapeland Authors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++//! PROBE (gscale, never merged): the `flush-scenes` blocks. For a
++//! `bench` unit, the fills of its zoom frame's first preparation (view A
++//! on a fresh stage), cut into chains as the renderer's flush cuts them
++//! (`Hooks::queued_flush_plan`), each chain's stages timed in command
++//! buffers of their own by `time_batch_stages`, summed over chains, and
++//! the reduce again in seven parts by `time_batch_reduce_split`.
++//!
++//! Before timing, and again after timing with the split reduce, each
++//! chain's staged output must equal `run_batch_items`'s.
++
++use objc2::Message;
++use spinext_metal::model::batch::{BatchRun, FillSegments};
++use spinext_metal::model::pool::PoolBuffers;
++use spinext_metal::renderer::MetalRenderer;
++use spinext_metal::renderer::testing::Hooks;
++
++use super::bench::{BenchKind, scripted_views};
++use super::bench_blocks::load_unit;
++use super::host::{FrameFn, FrameOut, Host, Pace};
++use super::stages::metal;
++use crate::demo::frame::{DemoRenderer, Stage};
++use crate::demo::view::RendererKind;
++
++/// A chain's piece bound, true pieces, key low bit and radix passes.
++type ChainRow = (usize, usize, u32, u32);
++
++/// The radix passes of a key whose sorted bits start at `lo`.
++fn passes(lo: u32) -> u32 {
++    if lo < 64 { (64 - lo).div_ceil(8) } else { 0 }
++}
++
++/// One chain's fills as `FillSegments` over `segs`, headers 0, 1, ...
++fn fills_of<'a>(
++    segs: &'a [(&'a Vec<spinext_core::layout::Segment>, u32)],
++) -> Vec<FillSegments<'a>> {
++    segs.iter()
++        .enumerate()
++        .map(|(n, (segments, rule))| FillSegments {
++            segments,
++            rule: *rule,
++            header: n as u32,
++        })
++        .collect()
++}
++
++/// The `flush-scenes` unit `unit` (`{scene}-{W}x{H}`): one block.
++pub(super) fn flush_scenes_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    let block = format!("flush-scenes/{unit}/zoom; each stage its own command buffer");
++    let samples = h.params.b2b_samples;
++    let u = load_unit(unit)?;
++    let views = scripted_views(BenchKind::Zoom, u.home, u.dims)
++        .ok_or_else(|| format!("{block}: no zoom views"))?;
++
++    // The fills: a fresh stage builds view A (first preparation, every
++    // fill queued by `rasterize_all`); the queue and its cut are read
++    // without flushing.
++    let plan = {
++        let mut stage = Stage::new(RendererKind::Metal).map_err(|e| format!("{block}: {e}"))?;
++        stage
++            .build(&u.demo, &views[0], u.size, u.demo.background)
++            .map_err(|e| format!("{block}: build: {e}"))?;
++        let DemoRenderer::Metal(r) = stage.renderer() else {
++            return Err(format!("{block}: the stage is not metal's"));
++        };
++        r.queued_flush_plan()
++    };
++    if plan.flat_fills != 0 {
++        return Err(format!("{block}: {} flat fills queued", plan.flat_fills));
++    }
++
++    let check = |r: &MetalRenderer,
++                 s: &_,
++                 run: &BatchRun,
++                 pool: &PoolBuffers,
++                 c: usize,
++                 when: &str|
++     -> Result<(), String> {
++        let (pieces, sorted, got) = r.batch_stages_output(s);
++        if pieces == run.pieces && sorted == run.sorted && got == *pool {
++            Ok(())
++        } else {
++            Err(format!(
++                "{block}: chain {c}: the staged chain's output differs from \
++                 run_batch_items's ({when})"
++            ))
++        }
++    };
++    let mut r = metal(&block)?;
++    let device = r.device().retain();
++    let mut stages = Vec::new();
++    let mut per_chain: Vec<ChainRow> = Vec::new(); // bound, true pieces, lo, passes
++    let (mut n_fills, mut n_segments, mut n_runs, mut n_pieces) = (0usize, 0usize, 0usize, 0usize);
++    let (mut n_bound, mut n_entries, mut n_row_words) = (0usize, 0usize, 0usize);
++    // (item, staged) per chain, to check again after timing.
++    let mut chain_inputs: Vec<Vec<(&Vec<spinext_core::layout::Segment>, u32)>> = Vec::new();
++    for chain in &plan.chains {
++        chain_inputs.push(
++            chain
++                .iter()
++                .map(|&n| (&plan.fills[n].segments, plan.fills[n].rule))
++                .collect(),
++        );
++    }
++    for (c, inputs) in chain_inputs.iter().enumerate() {
++        let fills = fills_of(inputs);
++        let mut pool = PoolBuffers::default();
++        let (run, items, _) = r.run_batch_items(&fills, &mut pool);
++        let mut s = r.batch_stages(&fills);
++        s.keep_pieces();
++        r.time_batch_stages(&mut s);
++        check(&r, &s, &run, &pool, c, "before timing")?;
++        let shape = s.shape();
++        n_fills += fills.len();
++        n_segments += inputs.iter().map(|(s, _)| s.len()).sum::<usize>();
++        n_runs += items.len();
++        n_pieces += run.pieces.len();
++        n_bound += shape.pieces_bound;
++        n_entries += pool.state.entry_end as usize;
++        n_row_words += shape.row_words as usize;
++        per_chain.push((
++            shape.pieces_bound,
++            run.pieces.len(),
++            shape.lo,
++            passes(shape.lo),
++        ));
++        stages.push(s);
++    }
++
++    let list =
++        |f: &dyn Fn(&ChainRow) -> String| per_chain.iter().map(f).collect::<Vec<_>>().join(",");
++    let block_items = vec![
++        (
++            "pixels".to_string(),
++            "no frame; each staged chain's output equals run_batch_items's before timing \
++             and after timing with the split reduce"
++                .to_string(),
++        ),
++        (
++            "note".to_string(),
++            format!(
++                "fills of view A of the zoom kind, first preparation on a fresh stage; chains cut \
++                 by the renderer's plan_flush at capacity {} and {} key bits; sums are over chains",
++                plan.capacity, plan.max_bits
++            ),
++        ),
++        ("chains".to_string(), plan.chains.len().to_string()),
++        (
++            "chunked_fills".to_string(),
++            format!("{} (not timed)", plan.chunked.len()),
++        ),
++        ("fills".to_string(), n_fills.to_string()),
++        ("segments".to_string(), n_segments.to_string()),
++        ("cell_runs".to_string(), n_runs.to_string()),
++        ("pieces_true".to_string(), n_pieces.to_string()),
++        ("pieces_bound".to_string(), n_bound.to_string()),
++        ("entries".to_string(), n_entries.to_string()),
++        ("row_words".to_string(), n_row_words.to_string()),
++        ("chain_pieces_bound".to_string(), list(&|c| c.0.to_string())),
++        ("chain_pieces_true".to_string(), list(&|c| c.1.to_string())),
++        ("chain_lo".to_string(), list(&|c| c.2.to_string())),
++        ("chain_passes".to_string(), list(&|c| c.3.to_string())),
++    ];
++
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let mut v = [0.0f64; 6];
++            let mut split = [0.0f64; 7];
++            for s in &mut stages {
++                let t = r.time_batch_stages(s);
++                for (a, b) in v
++                    .iter_mut()
++                    .zip([t.init, t.count, t.scan, t.emit, t.sort, t.reduce])
++                {
++                    *a += b * 1e6;
++                }
++                let t = r.time_batch_reduce_split(s);
++                for (a, b) in split.iter_mut().zip([
++                    t.heads,
++                    t.scan_heads,
++                    t.runs,
++                    t.scan_runs,
++                    t.compact,
++                    t.prefix,
++                    t.tail,
++                ]) {
++                    *a += b * 1e6;
++                }
++            }
++            let names = ["init", "count", "scan", "emit", "sort", "reduce"];
++            let parts = [
++                "reduce.heads",
++                "reduce.scan_heads",
++                "reduce.runs",
++                "reduce.scan_runs",
++                "reduce.compact",
++                "reduce.prefix",
++                "reduce.tail",
++            ];
++            let mut rows: Vec<(String, f64)> = names
++                .iter()
++                .zip(v)
++                .map(|(n, x)| (n.to_string(), x))
++                .collect();
++            rows.push(("sum".to_string(), v.iter().sum()));
++            rows.extend(parts.iter().zip(split).map(|(n, x)| (n.to_string(), x)));
++            Ok(FrameOut { rows, gpu: None })
++        }),
++        block_items,
++    )?;
++
++    // After timing, with the split reduce as the last writer of each pool.
++    for (c, (s, inputs)) in stages.iter_mut().zip(&chain_inputs).enumerate() {
++        let fills = fills_of(inputs);
++        let mut pool = PoolBuffers::default();
++        let (run, _, _) = r.run_batch_items(&fills, &mut pool);
++        s.keep_pieces();
++        r.time_batch_stages(s);
++        r.time_batch_reduce_split(s);
++        check(&r, s, &run, &pool, c, "after timing, split reduce")?;
++    }
++    super::bench_blocks::flush_early_part(h, unit)
++}
+diff --git a/spinext/crates/spinext-timing/src/workloads/host.rs b/spinext/crates/spinext-timing/src/workloads/host.rs
+index 1741649..7824f09 100644
+--- a/spinext/crates/spinext-timing/src/workloads/host.rs
++++ b/spinext/crates/spinext-timing/src/workloads/host.rs
+@@ -20,8 +20,8 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
+ use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
+ use super::{
+     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
+-    churn, damage, flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
+-    ticks_to_seconds, xform,
++    churn, d2, damage, flat, flat_bench, flat_frame, flat_metal, flush_scenes, is_flat_bench,
++    paced, prepare, stages, ticks_to_seconds, xform,
+ };
+ use crate::profile::{
+     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
+@@ -783,6 +783,8 @@ pub(crate) fn run_units_in(
+             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
+             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
+             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
++            Unit::FlushScenes(u) => flush_scenes::flush_scenes_part(&mut host, u)?,
++            Unit::D2(u) => d2::d2_part(&mut host, u)?,
+             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
+             #[cfg(feature = "baselines")]
+             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
+diff --git a/spinext/crates/spinext-timing/src/workloads/mod.rs b/spinext/crates/spinext-timing/src/workloads/mod.rs
+index 56492cf..04b48c9 100644
+--- a/spinext/crates/spinext-timing/src/workloads/mod.rs
++++ b/spinext/crates/spinext-timing/src/workloads/mod.rs
+@@ -65,6 +65,8 @@ mod churn;
+ #[cfg(target_os = "macos")]
+ pub mod crossing;
+ #[cfg(target_os = "macos")]
++mod d2;
++#[cfg(target_os = "macos")]
+ mod damage;
+ pub mod display;
+ #[cfg(target_os = "macos")]
+@@ -77,6 +79,8 @@ mod flat_frame;
+ #[cfg(target_os = "macos")]
+ mod flat_metal;
+ #[cfg(target_os = "macos")]
++mod flush_scenes;
++#[cfg(target_os = "macos")]
+ pub mod gpu_probe;
+ pub mod grid;
+ #[cfg(target_os = "macos")]
+@@ -259,6 +263,12 @@ pub enum Unit {
+     /// `baselines` only, else the run is refused
+     /// ([`BASELINES_NEEDS_FEATURE`]).
+     Baselines(&'static str),
++    /// PROBE (gscale): the stage-timed rasterize flush of a bench unit's
++    /// zoom frame ([`flush_scenes`]).
++    FlushScenes(&'static str),
++    /// PROBE (D2): the accumulate kernel on a bench unit, or `sweep`
++    /// ([`d2`]).
++    D2(&'static str),
+ }
+ 
+ impl Unit {
+@@ -297,10 +307,31 @@ impl Unit {
+             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
+             Unit::BenchSecond(s) => format!("bench-second:{s}"),
+             Unit::Baselines(s) => format!("baselines:{s}"),
++            Unit::FlushScenes(s) => format!("flush-scenes:{s}"),
++            Unit::D2(s) => format!("d2:{s}"),
+         }
+     }
+ }
+ 
++/// PROBE (D2): the `d2` units: the four bench units and the sweep. Not
++/// in the default set.
++pub const D2_UNITS: [Unit; 5] = [
++    Unit::D2("tiger-1280x800"),
++    Unit::D2("tiger-2048x2048"),
++    Unit::D2("paris-1280x800"),
++    Unit::D2("paris-2048x2048"),
++    Unit::D2("sweep"),
++];
++
++/// PROBE (gscale): the `flush-scenes` units, over
++/// [`bench::BENCH_UNITS`]' four units. Not in the default set.
++pub const FLUSH_SCENES_UNITS: [Unit; 4] = [
++    Unit::FlushScenes("tiger-1280x800"),
++    Unit::FlushScenes("tiger-2048x2048"),
++    Unit::FlushScenes("paris-1280x800"),
++    Unit::FlushScenes("paris-2048x2048"),
++];
++
+ /// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
+ /// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
+ /// a build with the feature `baselines`.
+@@ -713,6 +744,14 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
+     format!("{unit}{rest}; {capacity}")
+ }
+ 
++/// PROBE (D2): the subcommand `spinext-timing d2-counts --out DIR
++/// [--units LIST]` (CPU only): Measurement A of the D2 probe into
++/// `DIR/d2-counts.tsv`. Returns the lines to print.
++#[cfg(target_os = "macos")]
++pub fn d2_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
++    d2::d2_counts(args)
++}
++
+ /// The subcommand `spinext-timing flat-counts --out DIR [--scenes
+ /// LIST]` (design/017's experiment before the build, item 2, CPU only):
+ /// R by brute force against the sweep on every path, then per scene and

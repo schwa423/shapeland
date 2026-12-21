@@ -1,0 +1,857 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 1
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: ad2b8a3e22617d25ec29c2668c7005035e5be7121292ff9f2715429630fb6752
+# samples_bytes: 2882435
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	init	1	4.00003045797348	4.00003045797348	4.00003045797348	4.00003045797348	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	count	1	38.95815461874008	38.95815461874008	38.95815461874008	38.95815461874008	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	scan	1	17.582904547452927	17.582904547452927	17.582904547452927	17.582904547452927	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	emit	1	134.66645032167435	134.66645032167435	134.66645032167435	134.66645032167435	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	sort	1	265.79154655337334	265.79154655337334	265.79154655337334	265.79154655337334	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce	1	341.9998101890087	341.9998101890087	341.9998101890087	341.9998101890087	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	sum	1	803.6666549742222	803.6666549742222	803.6666549742222	803.6666549742222	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.heads	1	8.750241249799728	8.750241249799728	8.750241249799728	8.750241249799728	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.scan_heads	1	24.625100195407867	24.625100195407867	24.625100195407867	24.625100195407867	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.runs	1	20.166859030723572	20.166859030723572	20.166859030723572	20.166859030723572	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.scan_runs	1	21.624844521284103	21.624844521284103	21.624844521284103	21.624844521284103	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.compact	1	211.87495440244675	211.87495440244675	211.87495440244675	211.87495440244675	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.prefix	1	45.50023004412651	45.50023004412651	45.50023004412651	45.50023004412651	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	reduce.tail	1	25.83349123597145	25.83349123597145	25.83349123597145	25.83349123597145	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	95.958	95.958	95.958	95.958	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_gpu_us	1	844.2504331469536	844.2504331469536	844.2504331469536	844.2504331469536	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_before_wall_us	1	2396.666	2396.666	2396.666	2396.666	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	96.875	96.875	96.875	96.875	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_gpu_us	1	254.875048995018	254.875048995018	254.875048995018	254.875048995018	0	-	-
+flush-scenes/tiger-1280x800/zoom; each stage its own command buffer	probe_after_wall_us	1	599.958	599.958	599.958	599.958	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	frame_gpu	1	553.8747645914555	553.8747645914555	553.8747645914555	553.8747645914555	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_gpu	1	798.2496172189713	798.2496172189713	798.2496172189713	798.2496172189713	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_wall	1	1140.042	1140.042	1140.042	1140.042	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	frame_wall	1	4059.7080000000005	4059.7080000000005	4059.7080000000005	4059.7080000000005	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	compactions	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	entry_capacity	1	524288	524288	524288	524288	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	row_capacity	1	65536	65536	65536	65536	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_gpu_if_none	1	793.0416613817215	793.0416613817215	793.0416613817215	793.0416613817215	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	flush_gpu_if_compaction	1	805.8748207986355	805.8748207986355	805.8748207986355	805.8748207986355	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	96.042	96.042	96.042	96.042	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	254.50019165873528	254.50019165873528	254.50019165873528	254.50019165873528	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_before_wall_us	1	687.875	687.875	687.875	687.875	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	97	97	97	97	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	254.62498888373375	254.62498888373375	254.62498888373375	254.62498888373375	0	-	-
+flush-scenes/tiger-1280x800/zoom; the real flush in its own command buffer	probe_after_wall_us	1	606.791	606.791	606.791	606.791	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	init	1	4.041474312543869	4.041474312543869	4.041474312543869	4.041474312543869	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	count	1	71.58331573009491	71.58331573009491	71.58331573009491	71.58331573009491	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	scan	1	20.0001522898674	20.0001522898674	20.0001522898674	20.0001522898674	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	emit	1	275.3334119915962	275.3334119915962	275.3334119915962	275.3334119915962	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	sort	1	437.24989518523216	437.24989518523216	437.24989518523216	437.24989518523216	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce	1	706.8333216011524	706.8333216011524	706.8333216011524	706.8333216011524	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	sum	1	1514.6252699196339	1514.6252699196339	1514.6252699196339	1514.6252699196339	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.heads	1	11.624768376350403	11.624768376350403	11.624768376350403	11.624768376350403	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.scan_heads	1	30.916649848222733	30.916649848222733	30.916649848222733	30.916649848222733	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.runs	1	31.374860554933548	31.374860554933548	31.374860554933548	31.374860554933548	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.scan_runs	1	27.958303689956665	27.958303689956665	27.958303689956665	27.958303689956665	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.compact	1	617.2498688101768	617.2498688101768	617.2498688101768	617.2498688101768	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.prefix	1	91.66635572910309	91.66635572910309	91.66635572910309	91.66635572910309	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	reduce.tail	1	30.666589736938477	30.666589736938477	30.666589736938477	30.666589736938477	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	93.084	93.084	93.084	93.084	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_gpu_us	1	628.374982625246	628.374982625246	628.374982625246	628.374982625246	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_before_wall_us	1	1370.958	1370.958	1370.958	1370.958	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	96.875	96.875	96.875	96.875	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_gpu_us	1	254.9164928495884	254.9164928495884	254.9164928495884	254.9164928495884	0	-	-
+flush-scenes/tiger-2048x2048/zoom; each stage its own command buffer	probe_after_wall_us	1	608.666	608.666	608.666	608.666	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	init	1	4.124827682971954	4.124827682971954	4.124827682971954	4.124827682971954	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	count	1	73.8753005862236	73.8753005862236	73.8753005862236	73.8753005862236	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	scan	1	23.62532541155815	23.62532541155815	23.62532541155815	23.62532541155815	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	emit	1	357.2502173483372	357.2502173483372	357.2502173483372	357.2502173483372	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	sort	1	481.79179430007935	481.79179430007935	481.79179430007935	481.79179430007935	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	reduce	1	763.249583542347	763.249583542347	763.249583542347	763.249583542347	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	sum	1	1680.5417835712433	1680.5417835712433	1680.5417835712433	1680.5417835712433	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_cpu_loop_us	1	93.042	93.042	93.042	93.042	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_gpu_us	1	255.12464344501495	255.12464344501495	255.12464344501495	255.12464344501495	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_wall_us	1	713.416	713.416	713.416	713.416	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_cpu_loop_us	1	97.125	97.125	97.125	97.125	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_gpu_us	1	422.37527668476105	422.37527668476105	422.37527668476105	422.37527668476105	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_wall_us	1	808.083	808.083	808.083	808.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	init	1	12.249685823917389	12.249685823917389	12.249685823917389	12.249685823917389	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	count	1	230.3747460246086	230.3747460246086	230.3747460246086	230.3747460246086	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	scan	1	54.166652262210846	54.166652262210846	54.166652262210846	54.166652262210846	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	emit	1	898.8748304545879	898.8748304545879	898.8748304545879	898.8748304545879	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	sort	1	1233.0417521297932	1233.0417521297932	1233.0417521297932	1233.0417521297932	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	reduce	1	1756.166573613882	1756.166573613882	1756.166573613882	1756.166573613882	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	sum	1	4162.834025919437	4162.834025919437	4162.834025919437	4162.834025919437	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_cpu_loop_us	1	99	99	99	99	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_gpu_us	1	423.49984869360924	423.49984869360924	423.49984869360924	423.49984869360924	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_wall_us	1	793.833	793.833	793.833	793.833	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_cpu_loop_us	1	103.375	103.375	103.375	103.375	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_gpu_us	1	843.7498472630978	843.7498472630978	843.7498472630978	843.7498472630978	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_wall_us	1	1242.666	1242.666	1242.666	1242.666	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	init	1	12.291595339775085	12.291595339775085	12.291595339775085	12.291595339775085	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	count	1	229.8746258020401	229.8746258020401	229.8746258020401	229.8746258020401	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	scan	1	54.25000563263893	54.25000563263893	54.25000563263893	54.25000563263893	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	emit	1	897.0834314823151	897.0834314823151	897.0834314823151	897.0834314823151	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	sort	1	1204.7914788126945	1204.7914788126945	1204.7914788126945	1204.7914788126945	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	reduce	1	1736.166886985302	1736.166886985302	1736.166886985302	1736.166886985302	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	sum	1	4135.457798838615	4135.457798838615	4135.457798838615	4135.457798838615	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_cpu_loop_us	1	99.042	99.042	99.042	99.042	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_gpu_us	1	843.3335460722446	843.3335460722446	843.3335460722446	843.3335460722446	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_wall_us	1	1189.541	1189.541	1189.541	1189.541	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_cpu_loop_us	1	164.792	164.792	164.792	164.792	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_gpu_us	1	846.6248400509357	846.6248400509357	846.6248400509357	846.6248400509357	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_wall_us	1	3072.625	3072.625	3072.625	3072.625	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	init	1	12.583564966917038	12.583564966917038	12.583564966917038	12.583564966917038	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	count	1	230.5000089108944	230.5000089108944	230.5000089108944	230.5000089108944	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	scan	1	54.45815622806549	54.45815622806549	54.45815622806549	54.45815622806549	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	emit	1	902.7495980262756	902.7495980262756	902.7495980262756	902.7495980262756	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	sort	1	1241.2499636411667	1241.2499636411667	1241.2499636411667	1241.2499636411667	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	reduce	1	1744.1250383853912	1744.1250383853912	1744.1250383853912	1744.1250383853912	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	sum	1	4167.291801422834	4167.291801422834	4167.291801422834	4167.291801422834	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_cpu_loop_us	1	136.042	136.042	136.042	136.042	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_gpu_us	1	843.4997871518135	843.4997871518135	843.4997871518135	843.4997871518135	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_wall_us	1	1303.083	1303.083	1303.083	1303.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_cpu_loop_us	1	288.792	288.792	288.792	288.792	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_gpu_us	1	845.4998023808002	845.4998023808002	845.4998023808002	845.4998023808002	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_wall_us	1	4898.208	4898.208	4898.208	4898.208	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	init	1	12.541655451059341	12.541655451059341	12.541655451059341	12.541655451059341	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	count	1	230.16659542918205	230.16659542918205	230.16659542918205	230.16659542918205	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	scan	1	54.33335900306702	54.33335900306702	54.33335900306702	54.33335900306702	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	emit	1	902.6667103171349	902.6667103171349	902.6667103171349	902.6667103171349	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	sort	1	1207.2501704096794	1207.2501704096794	1207.2501704096794	1207.2501704096794	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	reduce	1	1742.4169927835464	1742.4169927835464	1742.4169927835464	1742.4169927835464	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	sum	1	4153.374582529068	4153.374582529068	4153.374582529068	4153.374582529068	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_cpu_loop_us	1	136.417	136.417	136.417	136.417	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_gpu_us	1	844.6252904832363	844.6252904832363	844.6252904832363	844.6252904832363	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_wall_us	1	1432.291	1432.291	1432.291	1432.291	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_cpu_loop_us	1	335.292	335.292	335.292	335.292	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_gpu_us	1	846.8334563076496	846.8334563076496	846.8334563076496	846.8334563076496	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_wall_us	1	3934.625	3934.625	3934.625	3934.625	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	init	1	3.916677087545395	3.916677087545395	3.916677087545395	3.916677087545395	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	count	1	70.58307528495789	70.58307528495789	70.58307528495789	70.58307528495789	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	scan	1	19.12517473101616	19.12517473101616	19.12517473101616	19.12517473101616	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	emit	1	275.2915024757385	275.2915024757385	275.2915024757385	275.2915024757385	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	sort	1	433.583278208971	433.583278208971	433.583278208971	433.583278208971	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	reduce	1	698.9166140556335	698.9166140556335	698.9166140556335	698.9166140556335	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	sum	1	1498.5417947173119	1498.5417947173119	1498.5417947173119	1498.5417947173119	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_cpu_loop_us	1	136.125	136.125	136.125	136.125	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_gpu_us	1	843.5002528131008	843.5002528131008	843.5002528131008	843.5002528131008	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_wall_us	1	1268.708	1268.708	1268.708	1268.708	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_cpu_loop_us	1	97.167	97.167	97.167	97.167	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_gpu_us	1	254.50019165873528	254.50019165873528	254.50019165873528	254.50019165873528	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_wall_us	1	573.041	573.041	573.041	573.041	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	init	1	7.4999406933784485	7.4999406933784485	7.4999406933784485	7.4999406933784485	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	count	1	72.41638377308846	72.41638377308846	72.41638377308846	72.41638377308846	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	scan	1	20.24974673986435	20.24974673986435	20.24974673986435	20.24974673986435	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	emit	1	275.5001187324524	275.5001187324524	275.5001187324524	275.5001187324524	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	sort	1	437.6252181828022	437.6252181828022	437.6252181828022	437.6252181828022	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	reduce	1	715.1253521442413	715.1253521442413	715.1253521442413	715.1253521442413	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	sum	1	1536.0834077000618	1536.0834077000618	1536.0834077000618	1536.0834077000618	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_cpu_loop_us	1	97.041	97.041	97.041	97.041	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_gpu_us	1	254.3749287724495	254.3749287724495	254.3749287724495	254.3749287724495	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_wall_us	1	587.25	587.25	587.25	587.25	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_cpu_loop_us	1	97.083	97.083	97.083	97.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_gpu_us	1	254.54163551330566	254.54163551330566	254.54163551330566	254.54163551330566	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_wall_us	1	612.458	612.458	612.458	612.458	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	init	1	12.291595339775085	12.291595339775085	12.291595339775085	12.291595339775085	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	count	1	230.12468591332436	230.12468591332436	230.12468591332436	230.12468591332436	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	scan	1	54.25000563263893	54.25000563263893	54.25000563263893	54.25000563263893	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	emit	1	901.1249057948589	901.1249057948589	901.1249057948589	901.1249057948589	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	sort	1	1202.249899506569	1202.249899506569	1202.249899506569	1202.249899506569	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	reduce	1	1733.5833981633186	1733.5833981633186	1733.5833981633186	1733.5833981633186	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	sum	1	4141.666926443577	4141.666926443577	4141.666926443577	4141.666926443577	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_cpu_loop_us	1	97.083	97.083	97.083	97.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_gpu_us	1	254.58354502916336	254.58354502916336	254.58354502916336	254.58354502916336	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_wall_us	1	585.791	585.791	585.791	585.791	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_cpu_loop_us	1	108.125	108.125	108.125	108.125	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_gpu_us	1	844.3333208560944	844.3333208560944	844.3333208560944	844.3333208560944	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_wall_us	1	1844.041	1844.041	1844.041	1844.041	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	init	1	12.499745935201645	12.499745935201645	12.499745935201645	12.499745935201645	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	count	1	229.9165353178978	229.9165353178978	229.9165353178978	229.9165353178978	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	scan	1	54.25000563263893	54.25000563263893	54.25000563263893	54.25000563263893	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	emit	1	898.7500332295895	898.7500332295895	898.7500332295895	898.7500332295895	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	sort	1	1204.7914788126945	1204.7914788126945	1204.7914788126945	1204.7914788126945	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	reduce	1	1734.4998195767403	1734.4998195767403	1734.4998195767403	1734.4998195767403	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	sum	1	4144.083242863417	4144.083242863417	4144.083242863417	4144.083242863417	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_cpu_loop_us	1	96.458	96.458	96.458	96.458	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_gpu_us	1	843.3330804109573	843.3330804109573	843.3330804109573	843.3330804109573	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_wall_us	1	1217.458	1217.458	1217.458	1217.458	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_cpu_loop_us	1	113.667	113.667	113.667	113.667	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_gpu_us	1	843.8751101493835	843.8751101493835	843.8751101493835	843.8751101493835	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_wall_us	1	1795.583	1795.583	1795.583	1795.583	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	init	1	12.458302080631256	12.458302080631256	12.458302080631256	12.458302080631256	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	count	1	230.12468591332436	230.12468591332436	230.12468591332436	230.12468591332436	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	scan	1	54.29144948720932	54.29144948720932	54.29144948720932	54.29144948720932	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	emit	1	902.5833569467068	902.5833569467068	902.5833569467068	902.5833569467068	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	sort	1	1202.8752826154232	1202.8752826154232	1202.8752826154232	1202.8752826154232	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	reduce	1	1739.2085865139961	1739.2085865139961	1739.2085865139961	1739.2085865139961	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	sum	1	4130.124114453793	4130.124114453793	4130.124114453793	4130.124114453793	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_cpu_loop_us	1	97.042	97.042	97.042	97.042	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_gpu_us	1	843.2082831859589	843.2082831859589	843.2082831859589	843.2082831859589	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_wall_us	1	1184.583	1184.583	1184.583	1184.583	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_cpu_loop_us	1	96.833	96.833	96.833	96.833	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_gpu_us	1	843.7503129243851	843.7503129243851	843.7503129243851	843.7503129243851	0	-	-
+flush-scenes/tiger-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_wall_us	1	1603.875	1603.875	1603.875	1603.875	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	frame_gpu	1	1883.62505286932	1883.62505286932	1883.62505286932	1883.62505286932	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_gpu	1	1516.750082373619	1516.750082373619	1516.750082373619	1516.750082373619	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_wall	1	1902.208	1902.208	1902.208	1902.208	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	frame_wall	1	8109.959	8109.959	8109.959	8109.959	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	compactions	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	entry_capacity	1	1048576	1048576	1048576	1048576	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	row_capacity	1	262144	262144	262144	262144	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_gpu_if_none	1	1514.7915109992027	1514.7915109992027	1514.7915109992027	1514.7915109992027	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	flush_gpu_if_compaction	1	1521.3335864245892	1521.3335864245892	1521.3335864245892	1521.3335864245892	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	95.958	95.958	95.958	95.958	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	255.75002655386925	255.75002655386925	255.75002655386925	255.75002655386925	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_before_wall_us	1	713.666	713.666	713.666	713.666	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	98.959	98.959	98.959	98.959	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	255.3747035562992	255.3747035562992	255.3747035562992	255.3747035562992	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush in its own command buffer	probe_after_wall_us	1	584.916	584.916	584.916	584.916	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	frame_gpu	1	1953.9999775588512	1953.9999775588512	1953.9999775588512	1953.9999775588512	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu	1	1531.749963760376	1531.749963760376	1531.749963760376	1531.749963760376	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_wall	1	1901.334	1901.334	1901.334	1901.334	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	frame_wall	1	12157.541	12157.541	12157.541	12157.541	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	compactions	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	entry_capacity	1	1048576	1048576	1048576	1048576	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	row_capacity	1	262144	262144	262144	262144	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu_if_none	1	1526.3333916664124	1526.3333916664124	1526.3333916664124	1526.3333916664124	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	warm_gpu	1	2037.6667380332947	2037.6667380332947	2037.6667380332947	2037.6667380332947	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu_if_compaction	1	1538.9169566333294	1538.9169566333294	1538.9169566333294	1538.9169566333294	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_before_cpu_loop_us	1	97.458	97.458	97.458	97.458	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_before_gpu_us	1	254.9164928495884	254.9164928495884	254.9164928495884	254.9164928495884	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_before_wall_us	1	583.625	583.625	583.625	583.625	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_after_cpu_loop_us	1	99.542	99.542	99.542	99.542	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_after_gpu_us	1	284.2498943209648	284.2498943209648	284.2498943209648	284.2498943209648	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 2 ms	probe_after_wall_us	1	742.75	742.75	742.75	742.75	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	frame_gpu	1	1866.6251562535763	1866.6251562535763	1866.6251562535763	1866.6251562535763	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu	1	1529.875211417675	1529.875211417675	1529.875211417675	1529.875211417675	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_wall	1	1904.0839999999998	1904.0839999999998	1904.0839999999998	1904.0839999999998	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	frame_wall	1	22786.041999999998	22786.041999999998	22786.041999999998	22786.041999999998	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	compactions	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	entry_capacity	1	1048576	1048576	1048576	1048576	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	row_capacity	1	262144	262144	262144	262144	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu_if_compaction	1	1529.875211417675	1529.875211417675	1529.875211417675	1529.875211417675	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	warm_gpu	1	7895.000744611025	7895.000744611025	7895.000744611025	7895.000744611025	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu_if_none	1	1540.041994303465	1540.041994303465	1540.041994303465	1540.041994303465	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_before_cpu_loop_us	1	97.417	97.417	97.417	97.417	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_before_gpu_us	1	255.499966442585	255.499966442585	255.499966442585	255.499966442585	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_before_wall_us	1	557.166	557.166	557.166	557.166	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_after_cpu_loop_us	1	96.875	96.875	96.875	96.875	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_after_gpu_us	1	255.0003118813038	255.0003118813038	255.0003118813038	255.0003118813038	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; warm 8 ms	probe_after_wall_us	1	1125.958	1125.958	1125.958	1125.958	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	frame_gpu	1	1920.9585152566433	1920.9585152566433	1920.9585152566433	1920.9585152566433	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_gpu	1	1566.875260323286	1566.875260323286	1566.875260323286	1566.875260323286	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_wall	1	1956.9579999999999	1956.9579999999999	1956.9579999999999	1956.9579999999999	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	frame_wall	1	8224.167	8224.167	8224.167	8224.167	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	compactions	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	growths	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	entry_capacity	1	1048576	1048576	1048576	1048576	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	row_capacity	1	262144	262144	262144	262144	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_fills	1	182	182	182	182	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_chains	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_dispatches	1	20	20	20	20	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_sorts	1	1	1	1	1	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_sort_passes	1	4	4	4	4	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_gpu_if_none	1	1565.9998171031475	1565.9998171031475	1565.9998171031475	1565.9998171031475	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	real.emit	1	367.75	367.75	367.75	367.75	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	real.sort	1	489.833	489.833	489.833	489.833	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	real.reduce	1	706	706	706	706	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	real.chain0	1	1566.834	1566.834	1566.834	1566.834	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	flush_gpu_if_compaction	1	1606.4168885350227	1606.4168885350227	1606.4168885350227	1606.4168885350227	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_before_cpu_loop_us	1	96.083	96.083	96.083	96.083	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_before_gpu_us	1	424.7501492500305	424.7501492500305	424.7501492500305	424.7501492500305	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_before_wall_us	1	838.416	838.416	838.416	838.416	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_after_cpu_loop_us	1	98.916	98.916	98.916	98.916	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_after_gpu_us	1	254.99984622001648	254.99984622001648	254.99984622001648	254.99984622001648	0	-	-
+flush-scenes/tiger-2048x2048/zoom; the real flush; by stage	probe_after_wall_us	1	622.375	622.375	622.375	622.375	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	init	1	28.666574507951736	28.666574507951736	28.666574507951736	28.666574507951736	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	count	1	609.3336269259453	609.3336269259453	609.3336269259453	609.3336269259453	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	scan	1	83.20808410644531	83.20808410644531	83.20808410644531	83.20808410644531	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	emit	1	2026.0000601410866	2026.0000601410866	2026.0000601410866	2026.0000601410866	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	sort	1	2255.499828606844	2255.499828606844	2255.499828606844	2255.499828606844	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce	1	2132.958732545376	2132.958732545376	2132.958732545376	2132.958732545376	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	sum	1	7153.042126446962	7153.042126446962	7153.042126446962	7153.042126446962	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.heads	1	104.62477803230286	104.62477803230286	104.62477803230286	104.62477803230286	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.scan_heads	1	143.2914286851883	143.2914286851883	143.2914286851883	143.2914286851883	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.runs	1	154.20792624354362	154.20792624354362	154.20792624354362	154.20792624354362	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.scan_runs	1	96.16650640964508	96.16650640964508	96.16650640964508	96.16650640964508	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.compact	1	1202.7919292449951	1202.7919292449951	1202.7919292449951	1202.7919292449951	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.prefix	1	311.1250698566437	311.1250698566437	311.1250698566437	311.1250698566437	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	reduce.tail	1	169.20827329158783	169.20827329158783	169.20827329158783	169.20827329158783	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	94.917	94.917	94.917	94.917	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_gpu_us	1	427.99999937415123	427.99999937415123	427.99999937415123	427.99999937415123	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_before_wall_us	1	1270.041	1270.041	1270.041	1270.041	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	97.125	97.125	97.125	97.125	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_gpu_us	1	255.08366525173187	255.08366525173187	255.08366525173187	255.08366525173187	0	-	-
+flush-scenes/paris-1280x800/zoom; each stage its own command buffer	probe_after_wall_us	1	619.333	619.333	619.333	619.333	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	init	1	27.916859835386276	27.916859835386276	27.916859835386276	27.916859835386276	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	count	1	609.7080186009407	609.7080186009407	609.7080186009407	609.7080186009407	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	scan	1	81.00038394331932	81.00038394331932	81.00038394331932	81.00038394331932	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	emit	1	2022.0419391989708	2022.0419391989708	2022.0419391989708	2022.0419391989708	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	sort	1	2233.500126749277	2233.500126749277	2233.500126749277	2233.500126749277	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	reduce	1	2122.0832131803036	2122.0832131803036	2122.0832131803036	2122.0832131803036	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	sum	1	7107.457611709833	7107.457611709833	7107.457611709833	7107.457611709833	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_before_cpu_loop_us	1	95.875	95.875	95.875	95.875	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_before_gpu_us	1	258.1248991191387	258.1248991191387	258.1248991191387	258.1248991191387	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_before_wall_us	1	1007.416	1007.416	1007.416	1007.416	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_after_cpu_loop_us	1	97.083	97.083	97.083	97.083	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_after_gpu_us	1	254.75025177001953	254.75025177001953	254.75025177001953	254.75025177001953	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; sleep	probe_after_wall_us	1	601.125	601.125	601.125	601.125	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	init	1	55.87516352534294	55.87516352534294	55.87516352534294	55.87516352534294	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	count	1	1456.6248282790184	1456.6248282790184	1456.6248282790184	1456.6248282790184	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	scan	1	153.58347445726395	153.58347445726395	153.58347445726395	153.58347445726395	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	emit	1	4659.625235944986	4659.625235944986	4659.625235944986	4659.625235944986	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	sort	1	4915.999714285135	4915.999714285135	4915.999714285135	4915.999714285135	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	reduce	1	3033.083863556385	3033.083863556385	3033.083863556385	3033.083863556385	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	sum	1	14867.459423840046	14867.459423840046	14867.459423840046	14867.459423840046	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_before_cpu_loop_us	1	97.125	97.125	97.125	97.125	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_before_gpu_us	1	254.4168382883072	254.4168382883072	254.4168382883072	254.4168382883072	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_before_wall_us	1	593.416	593.416	593.416	593.416	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_after_cpu_loop_us	1	137.167	137.167	137.167	137.167	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_after_gpu_us	1	426.9997589290142	426.9997589290142	426.9997589290142	426.9997589290142	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; sleep	probe_after_wall_us	1	2411.541	2411.541	2411.541	2411.541	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	init	1	58.75015631318092	58.75015631318092	58.75015631318092	58.75015631318092	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	count	1	1757.7912658452988	1757.7912658452988	1757.7912658452988	1757.7912658452988	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	scan	1	178.70822921395302	178.70822921395302	178.70822921395302	178.70822921395302	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	emit	1	5843.500141054392	5843.500141054392	5843.500141054392	5843.500141054392	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	sort	1	5369.917023926973	5369.917023926973	5369.917023926973	5369.917023926973	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	reduce	1	3742.3749454319477	3742.3749454319477	3742.3749454319477	3742.3749454319477	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	sum	1	16878.95879149437	16878.95879149437	16878.95879149437	16878.95879149437	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_before_cpu_loop_us	1	96.25	96.25	96.25	96.25	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_before_gpu_us	1	423.7084649503231	423.7084649503231	423.7084649503231	423.7084649503231	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_before_wall_us	1	770.75	770.75	770.75	770.75	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_after_cpu_loop_us	1	96.917	96.917	96.917	96.917	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_after_gpu_us	1	422.5834272801876	422.5834272801876	422.5834272801876	422.5834272801876	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; sleep	probe_after_wall_us	1	1396.833	1396.833	1396.833	1396.833	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	init	1	59.125013649463654	59.125013649463654	59.125013649463654	59.125013649463654	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	count	1	1748.8333396613598	1748.8333396613598	1748.8333396613598	1748.8333396613598	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	scan	1	180.66680058836937	180.66680058836937	180.66680058836937	180.66680058836937	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	emit	1	5916.29184782505	5916.29184782505	5916.29184782505	5916.29184782505	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	sort	1	5388.041492551565	5388.041492551565	5388.041492551565	5388.041492551565	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	reduce	1	3283.7502658367157	3283.7502658367157	3283.7502658367157	3283.7502658367157	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	sum	1	16434.291377663612	16434.291377663612	16434.291377663612	16434.291377663612	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_before_cpu_loop_us	1	97.125	97.125	97.125	97.125	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_before_gpu_us	1	423.7918183207512	423.7918183207512	423.7918183207512	423.7918183207512	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_before_wall_us	1	772.916	772.916	772.916	772.916	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_after_cpu_loop_us	1	294.208	294.208	294.208	294.208	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_after_gpu_us	1	341.87501296401024	341.87501296401024	341.87501296401024	341.87501296401024	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; sleep	probe_after_wall_us	1	3335.5	3335.5	3335.5	3335.5	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	init	1	58.20859223604202	58.20859223604202	58.20859223604202	58.20859223604202	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	count	1	1760.8748748898506	1760.8748748898506	1760.8748748898506	1760.8748748898506	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	scan	1	177.6665449142456	177.6665449142456	177.6665449142456	177.6665449142456	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	emit	1	6021.250039339066	6021.250039339066	6021.250039339066	6021.250039339066	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	sort	1	5366.99965596199	5366.99965596199	5366.99965596199	5366.99965596199	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	reduce	1	3512.3745910823345	3512.3745910823345	3512.3745910823345	3512.3745910823345	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	sum	1	16422.333661466837	16422.333661466837	16422.333661466837	16422.333661466837	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_before_cpu_loop_us	1	136.083	136.083	136.083	136.083	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_before_gpu_us	1	338.8333134353161	338.8333134353161	338.8333134353161	338.8333134353161	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_before_wall_us	1	763.875	763.875	763.875	763.875	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_after_cpu_loop_us	1	300.667	300.667	300.667	300.667	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_after_gpu_us	1	847.1249602735043	847.1249602735043	847.1249602735043	847.1249602735043	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; sleep	probe_after_wall_us	1	4218.041	4218.041	4218.041	4218.041	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	init	1	28.124544769525528	28.124544769525528	28.124544769525528	28.124544769525528	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	count	1	610.1662293076515	610.1662293076515	610.1662293076515	610.1662293076515	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	scan	1	81.70865476131439	81.70865476131439	81.70865476131439	81.70865476131439	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	emit	1	2028.8750529289246	2028.8750529289246	2028.8750529289246	2028.8750529289246	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	sort	1	2235.7082925736904	2235.7082925736904	2235.7082925736904	2235.7082925736904	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	reduce	1	2122.958190739155	2122.958190739155	2122.958190739155	2122.958190739155	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	sum	1	7121.834438294172	7121.834438294172	7121.834438294172	7121.834438294172	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_before_cpu_loop_us	1	164.833	164.833	164.833	164.833	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_before_gpu_us	1	843.6250500380993	843.6250500380993	843.6250500380993	843.6250500380993	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_before_wall_us	1	1335.208	1335.208	1335.208	1335.208	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_after_cpu_loop_us	1	97.042	97.042	97.042	97.042	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_after_gpu_us	1	254.54210117459297	254.54210117459297	254.54210117459297	254.54210117459297	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 0 ms; spin	probe_after_wall_us	1	600.291	600.291	600.291	600.291	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	init	1	50.58338865637779	50.58338865637779	50.58338865637779	50.58338865637779	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	count	1	610.4162894189358	610.4162894189358	610.4162894189358	610.4162894189358	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	scan	1	83.41623470187187	83.41623470187187	83.41623470187187	83.41623470187187	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	emit	1	2028.8331434130669	2028.8331434130669	2028.8331434130669	2028.8331434130669	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	sort	1	2231.6668182611465	2231.6668182611465	2231.6668182611465	2231.6668182611465	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	reduce	1	2124.750055372715	2124.750055372715	2124.750055372715	2124.750055372715	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	sum	1	7131.9579146802425	7131.9579146802425	7131.9579146802425	7131.9579146802425	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_before_cpu_loop_us	1	97.042	97.042	97.042	97.042	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_before_gpu_us	1	254.25013154745102	254.25013154745102	254.25013154745102	254.25013154745102	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_before_wall_us	1	572.958	572.958	572.958	572.958	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_after_cpu_loop_us	1	97.25	97.25	97.25	97.25	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_after_gpu_us	1	254.75025177001953	254.75025177001953	254.75025177001953	254.75025177001953	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 5 ms; spin	probe_after_wall_us	1	617.166	617.166	617.166	617.166	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	init	1	52.374787628650665	52.374787628650665	52.374787628650665	52.374787628650665	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	count	1	662.1666252613068	662.1666252613068	662.1666252613068	662.1666252613068	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	scan	1	88.74991908669472	88.74991908669472	88.74991908669472	88.74991908669472	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	emit	1	2265.7914087176323	2265.7914087176323	2265.7914087176323	2265.7914087176323	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	sort	1	2535.250037908554	2535.250037908554	2535.250037908554	2535.250037908554	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	reduce	1	2390.4587142169476	2390.4587142169476	2390.4587142169476	2390.4587142169476	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	sum	1	7430.292200297117	7430.292200297117	7430.292200297117	7430.292200297117	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_before_cpu_loop_us	1	97.125	97.125	97.125	97.125	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_before_gpu_us	1	254.25013154745102	254.25013154745102	254.25013154745102	254.25013154745102	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_before_wall_us	1	588.458	588.458	588.458	588.458	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_after_cpu_loop_us	1	96.958	96.958	96.958	96.958	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_after_gpu_us	1	254.62498888373375	254.62498888373375	254.62498888373375	254.62498888373375	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 20 ms; spin	probe_after_wall_us	1	1064.458	1064.458	1064.458	1064.458	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	init	1	56.249555200338364	56.249555200338364	56.249555200338364	56.249555200338364	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	count	1	1458.8749036192894	1458.8749036192894	1458.8749036192894	1458.8749036192894	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	scan	1	163.7912355363369	163.7912355363369	163.7912355363369	163.7912355363369	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	emit	1	5248.37477132678	5248.37477132678	5248.37477132678	5248.37477132678	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	sort	1	3984.50018838048	3984.50018838048	3984.50018838048	3984.50018838048	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	reduce	1	2785.1667255163193	2785.1667255163193	2785.1667255163193	2785.1667255163193	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	sum	1	13634.958770126104	13634.958770126104	13634.958770126104	13634.958770126104	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_before_cpu_loop_us	1	97.042	97.042	97.042	97.042	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_before_gpu_us	1	254.16677817702293	254.16677817702293	254.16677817702293	254.16677817702293	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_before_wall_us	1	579.166	579.166	579.166	579.166	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_after_cpu_loop_us	1	95.917	95.917	95.917	95.917	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_after_gpu_us	1	422.5834272801876	422.5834272801876	422.5834272801876	422.5834272801876	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 50 ms; spin	probe_after_wall_us	1	1238.041	1238.041	1238.041	1238.041	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	init	1	56.208111345767975	56.208111345767975	56.208111345767975	56.208111345767975	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	count	1	1709.54130589962	1709.54130589962	1709.54130589962	1709.54130589962	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	scan	1	170.5000177025795	170.5000177025795	170.5000177025795	170.5000177025795	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	emit	1	5603.54208573699	5603.54208573699	5603.54208573699	5603.54208573699	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	sort	1	3701.1667154729366	3701.1667154729366	3701.1667154729366	3701.1667154729366	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	reduce	1	2565.958071500063	2565.958071500063	2565.958071500063	2565.958071500063	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	sum	1	14047.791250050068	14047.791250050068	14047.791250050068	14047.791250050068	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_before_cpu_loop_us	1	99.041	99.041	99.041	99.041	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_before_gpu_us	1	423.33314195275307	423.33314195275307	423.33314195275307	423.33314195275307	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_before_wall_us	1	764.125	764.125	764.125	764.125	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_after_cpu_loop_us	1	99.667	99.667	99.667	99.667	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_after_gpu_us	1	422.624871134758	422.624871134758	422.624871134758	422.624871134758	0	-	-
+flush-scenes/paris-1280x800/zoom; staged; gap 100 ms; spin	probe_after_wall_us	1	1411.291	1411.291	1411.291	1411.291	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	frame_gpu	1	4566.5414072573185	4566.5414072573185	4566.5414072573185	4566.5414072573185	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_gpu	1	14810.750260949135	14810.750260949135	14810.750260949135	14810.750260949135	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_wall	1	20124.084	20124.084	20124.084	20124.084	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	frame_wall	1	96016.5	96016.5	96016.5	96016.5	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	compactions	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	entry_capacity	1	8388608	8388608	8388608	8388608	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	row_capacity	1	2097152	2097152	2097152	2097152	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_chains	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_dispatches	1	40	40	40	40	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_sorts	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_sort_passes	1	10	10	10	10	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_gpu_if_none	1	13929.708395153284	13929.708395153284	13929.708395153284	13929.708395153284	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	flush_gpu_if_compaction	1	14921.70849815011	14921.70849815011	14921.70849815011	14921.70849815011	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	95.958	95.958	95.958	95.958	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	255.33325970172882	255.33325970172882	255.33325970172882	255.33325970172882	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_before_wall_us	1	716.916	716.916	716.916	716.916	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	95.959	95.959	95.959	95.959	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	255.499966442585	255.499966442585	255.499966442585	255.499966442585	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush in its own command buffer	probe_after_wall_us	1	1318.708	1318.708	1318.708	1318.708	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	frame_gpu	1	5462.2916504740715	5462.2916504740715	5462.2916504740715	5462.2916504740715	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_gpu	1	14362.458605319262	14362.458605319262	14362.458605319262	14362.458605319262	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_wall	1	27491	27491	27491	27491	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	frame_wall	1	162680.792	162680.792	162680.792	162680.792	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	compactions	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	entry_capacity	1	8388608	8388608	8388608	8388608	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	row_capacity	1	2097152	2097152	2097152	2097152	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_chains	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_dispatches	1	40	40	40	40	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_sorts	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_sort_passes	1	10	10	10	10	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_gpu_if_compaction	1	14362.458605319262	14362.458605319262	14362.458605319262	14362.458605319262	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	warm_gpu	1	6750.458385795355	6750.458385795355	6750.458385795355	6750.458385795355	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	flush_gpu_if_none	1	14473.999850451946	14473.999850451946	14473.999850451946	14473.999850451946	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_before_cpu_loop_us	1	99.042	99.042	99.042	99.042	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_before_gpu_us	1	255.499966442585	255.499966442585	255.499966442585	255.499966442585	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_before_wall_us	1	603.625	603.625	603.625	603.625	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_after_cpu_loop_us	1	137.917	137.917	137.917	137.917	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_after_gpu_us	1	426.87496170401573	426.87496170401573	426.87496170401573	426.87496170401573	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 2 ms	probe_after_wall_us	1	2506.208	2506.208	2506.208	2506.208	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	frame_gpu	1	5700.0829838216305	5700.0829838216305	5700.0829838216305	5700.0829838216305	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_gpu	1	13920.208439230919	13920.208439230919	13920.208439230919	13920.208439230919	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_wall	1	26170.583000000002	26170.583000000002	26170.583000000002	26170.583000000002	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	frame_wall	1	166237.625	166237.625	166237.625	166237.625	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	compactions	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	entry_capacity	1	8388608	8388608	8388608	8388608	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	row_capacity	1	2097152	2097152	2097152	2097152	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_chains	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_dispatches	1	40	40	40	40	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_sorts	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_sort_passes	1	10	10	10	10	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_gpu_if_none	1	13920.208439230919	13920.208439230919	13920.208439230919	13920.208439230919	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	warm_gpu	1	16032.376792281866	16032.376792281866	16032.376792281866	16032.376792281866	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	flush_gpu_if_compaction	1	15925.041399896145	15925.041399896145	15925.041399896145	15925.041399896145	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_before_cpu_loop_us	1	136.083	136.083	136.083	136.083	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_before_gpu_us	1	423.7499088048935	423.7499088048935	423.7499088048935	423.7499088048935	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_before_wall_us	1	2357.333	2357.333	2357.333	2357.333	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_after_cpu_loop_us	1	98.958	98.958	98.958	98.958	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_after_gpu_us	1	341.29153937101364	341.29153937101364	341.29153937101364	341.29153937101364	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; warm 8 ms	probe_after_wall_us	1	6808.666	6808.666	6808.666	6808.666	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	frame_gpu	1	5565.1250295341015	5565.1250295341015	5565.1250295341015	5565.1250295341015	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_gpu	1	13798.624742776155	13798.624742776155	13798.624742776155	13798.624742776155	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_wall	1	26323.5	26323.5	26323.5	26323.5	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	frame_wall	1	166223.667	166223.667	166223.667	166223.667	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	compactions	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	entry_capacity	1	8388608	8388608	8388608	8388608	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	row_capacity	1	2097152	2097152	2097152	2097152	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_chains	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_dispatches	1	40	40	40	40	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_sorts	1	2	2	2	2	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_sort_passes	1	10	10	10	10	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_gpu_if_none	1	13598.7913236022	13598.7913236022	13598.7913236022	13598.7913236022	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	real.emit	1	7476.958	7476.958	7476.958	7476.958	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	real.sort	1	3717.209	3717.209	3717.209	3717.209	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	real.reduce	1	2612.625	2612.625	2612.625	2612.625	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	real.chain0	1	10770.167	10770.167	10770.167	10770.167	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	real.chain1	1	3106.166	3106.166	3106.166	3106.166	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	flush_gpu_if_compaction	1	14082.041569054127	14082.041569054127	14082.041569054127	14082.041569054127	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_before_cpu_loop_us	1	136.417	136.417	136.417	136.417	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_before_gpu_us	1	426.83351784944534	426.83351784944534	426.83351784944534	426.83351784944534	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_before_wall_us	1	1867.125	1867.125	1867.125	1867.125	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_after_cpu_loop_us	1	99	99	99	99	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_after_gpu_us	1	341.16674214601517	341.16674214601517	341.16674214601517	341.16674214601517	0	-	-
+flush-scenes/paris-1280x800/zoom; the real flush; by stage	probe_after_wall_us	1	6061.291	6061.291	6061.291	6061.291	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	init	1	53.95850166678429	53.95850166678429	53.95850166678429	53.95850166678429	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	count	1	2946.500200778246	2946.500200778246	2946.500200778246	2946.500200778246	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	scan	1	237.37503215670586	237.37503215670586	237.37503215670586	237.37503215670586	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	emit	1	10001.166723668575	10001.166723668575	10001.166723668575	10001.166723668575	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	sort	1	9685.208089649677	9685.208089649677	9685.208089649677	9685.208089649677	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce	1	8663.20775821805	8663.20775821805	8663.20775821805	8663.20775821805	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	sum	1	31082.37450942397	31082.37450942397	31082.37450942397	31082.37450942397	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.heads	1	287.1663309633732	287.1663309633732	287.1663309633732	287.1663309633732	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.scan_heads	1	570.0835026800632	570.0835026800632	570.0835026800632	570.0835026800632	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.runs	1	548.5001020133495	548.5001020133495	548.5001020133495	548.5001020133495	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.scan_runs	1	458.1245593726635	458.1245593726635	458.1245593726635	458.1245593726635	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.compact	1	5848.957691341639	5848.957691341639	5848.957691341639	5848.957691341639	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.prefix	1	1750.4580318927765	1750.4580318927765	1750.4580318927765	1750.4580318927765	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	reduce.tail	1	611.0831163823605	611.0831163823605	611.0831163823605	611.0831163823605	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_cpu_loop_us	1	99.042	99.042	99.042	99.042	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_gpu_us	1	715.8750668168068	715.8750668168068	715.8750668168068	715.8750668168068	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_before_wall_us	1	1519.833	1519.833	1519.833	1519.833	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_cpu_loop_us	1	101.084	101.084	101.084	101.084	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_gpu_us	1	846.6667495667934	846.6667495667934	846.6667495667934	846.6667495667934	0	-	-
+flush-scenes/paris-2048x2048/zoom; each stage its own command buffer	probe_after_wall_us	1	11764.416	11764.416	11764.416	11764.416	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	init	1	69.70856338739395	69.70856338739395	69.70856338739395	69.70856338739395	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	count	1	3230.9996895492077	3230.9996895492077	3230.9996895492077	3230.9996895492077	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	scan	1	247.24937975406647	247.24937975406647	247.24937975406647	247.24937975406647	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	emit	1	11426.333338022232	11426.333338022232	11426.333338022232	11426.333338022232	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	sort	1	11488.541960716248	11488.541960716248	11488.541960716248	11488.541960716248	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	reduce	1	10103.042237460613	10103.042237460613	10103.042237460613	10103.042237460613	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	sum	1	35775.167401880026	35775.167401880026	35775.167401880026	35775.167401880026	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_cpu_loop_us	1	99.5	99.5	99.5	99.5	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_gpu_us	1	846.3747799396515	846.3747799396515	846.3747799396515	846.3747799396515	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_before_wall_us	1	2238.875	2238.875	2238.875	2238.875	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_cpu_loop_us	1	99.041	99.041	99.041	99.041	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_gpu_us	1	678.2915443181992	678.2915443181992	678.2915443181992	678.2915443181992	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; sleep	probe_after_wall_us	1	3191.416	3191.416	3191.416	3191.416	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	init	1	70.37445902824402	70.37445902824402	70.37445902824402	70.37445902824402	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	count	1	3195.5414451658726	3195.5414451658726	3195.5414451658726	3195.5414451658726	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	scan	1	251.37513875961304	251.37513875961304	251.37513875961304	251.37513875961304	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	emit	1	10665.874928236008	10665.874928236008	10665.874928236008	10665.874928236008	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	sort	1	10379.249695688486	10379.249695688486	10379.249695688486	10379.249695688486	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	reduce	1	9693.833533674479	9693.833533674479	9693.833533674479	9693.833533674479	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	sum	1	33511.91803812981	33511.91803812981	33511.91803812981	33511.91803812981	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_cpu_loop_us	1	98.958	98.958	98.958	98.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_gpu_us	1	675.2917543053627	675.2917543053627	675.2917543053627	675.2917543053627	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_before_wall_us	1	1804.791	1804.791	1804.791	1804.791	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_cpu_loop_us	1	98.916	98.916	98.916	98.916	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_gpu_us	1	846.3747799396515	846.3747799396515	846.3747799396515	846.3747799396515	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; sleep	probe_after_wall_us	1	2606.708	2606.708	2606.708	2606.708	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	init	1	64.16626274585724	64.16626274585724	64.16626274585724	64.16626274585724	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	count	1	2866.7086735367775	2866.7086735367775	2866.7086735367775	2866.7086735367775	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	scan	1	237.83324286341667	237.83324286341667	237.83324286341667	237.83324286341667	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	emit	1	9418.792091310024	9418.792091310024	9418.792091310024	9418.792091310024	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	sort	1	9079.250041395426	9079.250041395426	9079.250041395426	9079.250041395426	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	reduce	1	8468.625135719776	8468.625135719776	8468.625135719776	8468.625135719776	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	sum	1	28650.042600929737	28650.042600929737	28650.042600929737	28650.042600929737	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_cpu_loop_us	1	99.167	99.167	99.167	99.167	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_gpu_us	1	843.291636556387	843.291636556387	843.291636556387	843.291636556387	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_before_wall_us	1	2320.875	2320.875	2320.875	2320.875	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_cpu_loop_us	1	288.792	288.792	288.792	288.792	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_gpu_us	1	341.79165959358215	341.79165959358215	341.79165959358215	341.79165959358215	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; sleep	probe_after_wall_us	1	3691.25	3691.25	3691.25	3691.25	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	init	1	56.58343434333801	56.58343434333801	56.58343434333801	56.58343434333801	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	count	1	2878.875471651554	2878.875471651554	2878.875471651554	2878.875471651554	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	scan	1	212.29218691587448	212.29218691587448	212.29218691587448	212.29218691587448	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	emit	1	10227.750055491924	10227.750055491924	10227.750055491924	10227.750055491924	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	sort	1	9591.375011950731	9591.375011950731	9591.375011950731	9591.375011950731	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	reduce	1	7984.083145856857	7984.083145856857	7984.083145856857	7984.083145856857	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	sum	1	30989.958439022303	30989.958439022303	30989.958439022303	30989.958439022303	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_cpu_loop_us	1	294.958	294.958	294.958	294.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_gpu_us	1	338.6666066944599	338.6666066944599	338.6666066944599	338.6666066944599	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_before_wall_us	1	1048.083	1048.083	1048.083	1048.083	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_cpu_loop_us	1	298.959	298.959	298.959	298.959	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_gpu_us	1	679.0417246520519	679.0417246520519	679.0417246520519	679.0417246520519	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; sleep	probe_after_wall_us	1	3989.791	3989.791	3989.791	3989.791	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	init	1	52.33334377408028	52.33334377408028	52.33334377408028	52.33334377408028	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	count	1	2655.208110809326	2655.208110809326	2655.208110809326	2655.208110809326	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	scan	1	215.58348089456558	215.58348089456558	215.58348089456558	215.58348089456558	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	emit	1	8486.833423376083	8486.833423376083	8486.833423376083	8486.833423376083	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	sort	1	8503.958117216825	8503.958117216825	8503.958117216825	8503.958117216825	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	reduce	1	8065.124973654747	8065.124973654747	8065.124973654747	8065.124973654747	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	sum	1	28352.458495646715	28352.458495646715	28352.458495646715	28352.458495646715	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_cpu_loop_us	1	164.875	164.875	164.875	164.875	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_gpu_us	1	675.5003705620766	675.5003705620766	675.5003705620766	675.5003705620766	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_before_wall_us	1	1140.625	1140.625	1140.625	1140.625	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_cpu_loop_us	1	299.792	299.792	299.792	299.792	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_gpu_us	1	426.87496170401573	426.87496170401573	426.87496170401573	426.87496170401573	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; sleep	probe_after_wall_us	1	3314.041	3314.041	3314.041	3314.041	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	init	1	33.41585397720337	33.41585397720337	33.41585397720337	33.41585397720337	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	count	1	1172.3749339580536	1172.3749339580536	1172.3749339580536	1172.3749339580536	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	scan	1	112.7501018345356	112.7501018345356	112.7501018345356	112.7501018345356	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	emit	1	3849.3755273520947	3849.3755273520947	3849.3755273520947	3849.3755273520947	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	sort	1	4424.083046615124	4424.083046615124	4424.083046615124	4424.083046615124	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	reduce	1	5569.166969507933	5569.166969507933	5569.166969507933	5569.166969507933	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	sum	1	15252.99996137619	15252.99996137619	15252.99996137619	15252.99996137619	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_cpu_loop_us	1	136.042	136.042	136.042	136.042	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_gpu_us	1	423.7913526594639	423.7913526594639	423.7913526594639	423.7913526594639	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_before_wall_us	1	897.666	897.666	897.666	897.666	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_cpu_loop_us	1	96.916	96.916	96.916	96.916	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_gpu_us	1	254.74978610873222	254.74978610873222	254.74978610873222	254.74978610873222	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 0 ms; spin	probe_after_wall_us	1	1118.791	1118.791	1118.791	1118.791	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	init	1	42.29182377457619	42.29182377457619	42.29182377457619	42.29182377457619	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	count	1	1171.791460365057	1171.791460365057	1171.791460365057	1171.791460365057	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	scan	1	114.70820754766464	114.70820754766464	114.70820754766464	114.70820754766464	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	emit	1	3842.5419479608536	3842.5419479608536	3842.5419479608536	3842.5419479608536	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	sort	1	4427.333828061819	4427.333828061819	4427.333828061819	4427.333828061819	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	reduce	1	5559.333134442568	5559.333134442568	5559.333134442568	5559.333134442568	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	sum	1	15200.750902295113	15200.750902295113	15200.750902295113	15200.750902295113	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_cpu_loop_us	1	96.958	96.958	96.958	96.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_gpu_us	1	254.50019165873528	254.50019165873528	254.50019165873528	254.50019165873528	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_before_wall_us	1	583.375	583.375	583.375	583.375	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_cpu_loop_us	1	97.083	97.083	97.083	97.083	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_gpu_us	1	254.8745833337307	254.8745833337307	254.8745833337307	254.8745833337307	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 5 ms; spin	probe_after_wall_us	1	1132.625	1132.625	1132.625	1132.625	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	init	1	43.124426156282425	43.124426156282425	43.124426156282425	43.124426156282425	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	count	1	1175.2918362617493	1175.2918362617493	1175.2918362617493	1175.2918362617493	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	scan	1	115.08353054523468	115.08353054523468	115.08353054523468	115.08353054523468	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	emit	1	3850.2500392496586	3850.2500392496586	3850.2500392496586	3850.2500392496586	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	sort	1	4432.249814271927	4432.249814271927	4432.249814271927	4432.249814271927	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	reduce	1	5611.58312484622	5611.58312484622	5611.58312484622	5611.58312484622	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	sum	1	15217.458363622427	15217.458363622427	15217.458363622427	15217.458363622427	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_cpu_loop_us	1	97.166	97.166	97.166	97.166	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_gpu_us	1	254.50019165873528	254.50019165873528	254.50019165873528	254.50019165873528	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_before_wall_us	1	573.083	573.083	573.083	573.083	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_cpu_loop_us	1	98.958	98.958	98.958	98.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_gpu_us	1	254.8331394791603	254.8331394791603	254.8331394791603	254.8331394791603	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 20 ms; spin	probe_after_wall_us	1	1146.291	1146.291	1146.291	1146.291	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	init	1	46.6667115688324	46.6667115688324	46.6667115688324	46.6667115688324	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	count	1	1909.0832211077213	1909.0832211077213	1909.0832211077213	1909.0832211077213	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	scan	1	149.79206025600433	149.79206025600433	149.79206025600433	149.79206025600433	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	emit	1	6249.916274100542	6249.916274100542	6249.916274100542	6249.916274100542	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	sort	1	5547.583568841219	5547.583568841219	5547.583568841219	5547.583568841219	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	reduce	1	6032.207980751991	6032.207980751991	6032.207980751991	6032.207980751991	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	sum	1	19799.95798319578	19799.95798319578	19799.95798319578	19799.95798319578	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_cpu_loop_us	1	99	99	99	99	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_gpu_us	1	254.50019165873528	254.50019165873528	254.50019165873528	254.50019165873528	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_before_wall_us	1	596.166	596.166	596.166	596.166	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_cpu_loop_us	1	96.916	96.916	96.916	96.916	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_gpu_us	1	254.75025177001953	254.75025177001953	254.75025177001953	254.75025177001953	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 50 ms; spin	probe_after_wall_us	1	1148.583	1148.583	1148.583	1148.583	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	init	1	49.62552338838577	49.62552338838577	49.62552338838577	49.62552338838577	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	count	1	2419.333439320326	2419.333439320326	2419.333439320326	2419.333439320326	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	scan	1	183.95809456706047	183.95809456706047	183.95809456706047	183.95809456706047	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	emit	1	7461.041212081909	7461.041212081909	7461.041212081909	7461.041212081909	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	sort	1	7303.374819457531	7303.374819457531	7303.374819457531	7303.374819457531	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	reduce	1	7096.833549439907	7096.833549439907	7096.833549439907	7096.833549439907	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	sum	1	24519.373197108507	24519.373197108507	24519.373197108507	24519.373197108507	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_cpu_loop_us	1	97	97	97	97	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_gpu_us	1	254.58307936787605	254.58307936787605	254.58307936787605	254.58307936787605	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_before_wall_us	1	581.333	581.333	581.333	581.333	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_cpu_loop_us	1	98.917	98.917	98.917	98.917	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_gpu_us	1	254.74978610873222	254.74978610873222	254.74978610873222	254.74978610873222	0	-	-
+flush-scenes/paris-2048x2048/zoom; staged; gap 100 ms; spin	probe_after_wall_us	1	1246.625	1246.625	1246.625	1246.625	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	frame_gpu	1	7902.499753981829	7902.499753981829	7902.499753981829	7902.499753981829	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_gpu	1	24128.250312060118	24128.250312060118	24128.250312060118	24128.250312060118	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_wall	1	34099.958	34099.958	34099.958	34099.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	frame_wall	1	179862.125	179862.125	179862.125	179862.125	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	compactions	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	entry_capacity	1	16777216	16777216	16777216	16777216	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	row_capacity	1	4194304	4194304	4194304	4194304	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_chains	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_dispatches	1	60	60	60	60	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_sorts	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_sort_passes	1	16	16	16	16	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_gpu_if_none	1	22969.08339485526	22969.08339485526	22969.08339485526	22969.08339485526	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	flush_gpu_if_compaction	1	24875.749833881855	24875.749833881855	24875.749833881855	24875.749833881855	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_cpu_loop_us	1	95.959	95.959	95.959	95.959	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_gpu_us	1	257.2918310761452	257.2918310761452	257.2918310761452	257.2918310761452	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_before_wall_us	1	1386.541	1386.541	1386.541	1386.541	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_cpu_loop_us	1	99	99	99	99	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_gpu_us	1	339.4582308828831	339.4582308828831	339.4582308828831	339.4582308828831	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush in its own command buffer	probe_after_wall_us	1	5835.875	5835.875	5835.875	5835.875	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	frame_gpu	1	7836.125325411558	7836.125325411558	7836.125325411558	7836.125325411558	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu	1	23201.750125735998	23201.750125735998	23201.750125735998	23201.750125735998	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_wall	1	38086.416	38086.416	38086.416	38086.416	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	frame_wall	1	211182.625	211182.625	211182.625	211182.625	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	compactions	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	entry_capacity	1	16777216	16777216	16777216	16777216	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	row_capacity	1	4194304	4194304	4194304	4194304	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_chains	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_dispatches	1	60	60	60	60	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_sorts	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_sort_passes	1	16	16	16	16	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu_if_compaction	1	22955.541498959064	22955.541498959064	22955.541498959064	22955.541498959064	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	warm_gpu	1	6426.791660487652	6426.791660487652	6426.791660487652	6426.791660487652	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	flush_gpu_if_none	1	25344.583205878735	25344.583205878735	25344.583205878735	25344.583205878735	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_before_cpu_loop_us	1	142.375	142.375	142.375	142.375	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_before_gpu_us	1	255.0003118813038	255.0003118813038	255.0003118813038	255.0003118813038	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_before_wall_us	1	3972.791	3972.791	3972.791	3972.791	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_after_cpu_loop_us	1	136.125	136.125	136.125	136.125	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_after_gpu_us	1	648.0002775788307	648.0002775788307	648.0002775788307	648.0002775788307	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 2 ms	probe_after_wall_us	1	1890.75	1890.75	1890.75	1890.75	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	frame_gpu	1	8655.791636556387	8655.791636556387	8655.791636556387	8655.791636556387	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu	1	22323.125042021275	22323.125042021275	22323.125042021275	22323.125042021275	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_wall	1	35954.375	35954.375	35954.375	35954.375	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	frame_wall	1	271287.792	271287.792	271287.792	271287.792	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	compactions	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	entry_capacity	1	16777216	16777216	16777216	16777216	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	row_capacity	1	4194304	4194304	4194304	4194304	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_chains	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_dispatches	1	60	60	60	60	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_sorts	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_sort_passes	1	16	16	16	16	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu_if_compaction	1	23507.083300501108	23507.083300501108	23507.083300501108	23507.083300501108	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	warm_gpu	1	24808.000307530165	24808.000307530165	24808.000307530165	24808.000307530165	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	flush_gpu_if_none	1	21294.04153674841	21294.04153674841	21294.04153674841	21294.04153674841	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_before_cpu_loop_us	1	136.083	136.083	136.083	136.083	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_before_gpu_us	1	254.62498888373375	254.62498888373375	254.62498888373375	254.62498888373375	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_before_wall_us	1	1893.291	1893.291	1893.291	1893.291	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_after_cpu_loop_us	1	108.041	108.041	108.041	108.041	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_after_gpu_us	1	338.58325332403183	338.58325332403183	338.58325332403183	338.58325332403183	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; warm 8 ms	probe_after_wall_us	1	1574.25	1574.25	1574.25	1574.25	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	frame_gpu	1	7675.500120967627	7675.500120967627	7675.500120967627	7675.500120967627	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_gpu	1	22460.500244051218	22460.500244051218	22460.500244051218	22460.500244051218	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_wall	1	29596.542	29596.542	29596.542	29596.542	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	frame_wall	1	131405.95799999998	131405.95799999998	131405.95799999998	131405.95799999998	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	compactions	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	growths	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	compactions_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	growths_in_render	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	entry_capacity	1	16777216	16777216	16777216	16777216	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	row_capacity	1	4194304	4194304	4194304	4194304	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_fills	1	50620	50620	50620	50620	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_chains	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_chunked_fills	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_command_buffers	1	1	1	1	1	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_dispatches	1	60	60	60	60	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_sorts	1	3	3	3	3	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_sort_passes	1	16	16	16	16	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_flat_chains	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_buffers_created	1	0	0	0	0	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_gpu_if_compaction	1	22620.91636657715	22620.91636657715	22620.91636657715	22620.91636657715	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.emit	1	9664.000000000002	9664.000000000002	9664.000000000002	9664.000000000002	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.sort	1	6732.0830000000005	6732.0830000000005	6732.0830000000005	6732.0830000000005	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.reduce	1	6358.1669999999995	6358.1669999999995	6358.1669999999995	6358.1669999999995	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.chain0	1	9039.75	9039.75	9039.75	9039.75	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.chain1	1	6984.042	6984.042	6984.042	6984.042	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	real.chain2	1	5824.334	5824.334	5824.334	5824.334	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	flush_gpu_if_none	1	22067.333571612835	22067.333571612835	22067.333571612835	22067.333571612835	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_before_cpu_loop_us	1	98.167	98.167	98.167	98.167	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_before_gpu_us	1	257.33327493071556	257.33327493071556	257.33327493071556	257.33327493071556	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_before_wall_us	1	1268.958	1268.958	1268.958	1268.958	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_after_cpu_loop_us	1	136.459	136.459	136.459	136.459	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_after_gpu_us	1	427.1250218153	427.1250218153	427.1250218153	427.1250218153	0	-	-
+flush-scenes/paris-2048x2048/zoom; the real flush; by stage	probe_after_wall_us	1	3070.875	3070.875	3070.875	3070.875	0	-	-

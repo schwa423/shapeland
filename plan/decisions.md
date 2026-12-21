@@ -1388,3 +1388,69 @@ models to pull in and search through relevant information." Charter:
 models; the synthesis runs on Fable; measuring uses a probe that is
 never merged; nothing is built on `spinext`; the findings feed a
 design that needs approval as any other (D-1).
+
+## D-93 — design/018's Q2 answered (a): the demo lends at most two threads for flattening
+
+2026-12-21. Josh: "Yes to threads". design/018's Q2 option (a) is
+approved: the demo, not the layer, runs a frame's flattening misses
+(256 or more) on at most two scoped threads plus the render thread
+(OQ-31), each at user-interactive QoS; the layer gains only
+`flat_held` and the checked request; `spinext-retain` and
+`spinext-core` gain no thread (D-40); the per-frame deadline of D-40
+is deferred until a frame passes one through. This amends D-57 ("no
+flattening threads") and design/012's "Threads for flattening" as
+design/018 section 2 (b) states. Step h3 is built on a branch off
+`spinext` and merged when checked and timed (D-66).
+
+## D-94 — Three application studies are started
+2026-12-21. Josh proposed three further research streams: the damage
+swapchain read again in the light of Spinext; whether a Rust UI
+framework that draws with Vello (Xilem, Masonry) could be sped up by
+retained rasters, how scrolling and text should be done, and what the
+harness's Glyph, Line and Paragraph cases mean for production UI; and
+whether Spinext could drive a cartoon side scroller with parallax.
+Charter: `research/spinext-applications.md`. They read and reason
+only: no code, no measurement, no download.
+
+## D-95 — design/019 approved: a frame's rasterize chains are committed early
+2026-12-21. Josh approved [design/019](../design/019-spinext-flush-overlap.md)
+with its five picks: early flushes at each chain's close and at the end
+of a batch call over a floor (Q1 (a)); four early staging sets, the k-th
+flush of a group writes set k, so a waiting caller's logs are fixed by
+its calls (Q2 (a)); only a group's first flush may start a compaction,
+amending design/014 Q2 (a) (Q3 (a)); overlap with preparation and a
+keep-alive load are not built here (Q4, Q5: OQ-44, OQ-45). Josh's
+proposal of a cap on flushes in flight is recorded there as the rule
+OQ-44 needs. Steps f0 to f4 are built on the branch `spinext-019`; each
+is merged when checked and timed (D-66). Resolves OQ-43.
+
+## D-96 — design/018 section 2 (b) amended: lent threads only where much is to be flattened
+2026-12-21. The h3 judged run (`h3-bench`) found the crossings faster
+(Paris `crossing-out` 0.94, `crossing-in` 0.96 to 0.97 of `frame_wall`)
+but every steady full pass on Paris 3.3 ms slower (zoom 1.10 and 1.07),
+against the design's "steady blocks unchanged": the two loops and a
+`flat_held` lookup per unclipped instance ran in every full pass. Josh
+agreed to amend, with the criterion being the amount of flattening a
+frame needs, not the level as such: **the embedder takes the two-loop,
+threaded path only in a frame where it expects at least 256 paths to
+be flattened, by an estimate that costs nothing per instance; every
+other frame runs the single loop as before h3.** The demo's estimate:
+the frame's level is fresh (neither the layer's current nor its kept
+level, so every requested path misses), or the previous frame itself
+flattened 256 paths or more. The 256 threshold on the collected count
+stays inside the threaded path. Built as step h3b on `spinext-h3`,
+tests first (D-19); merged when the steady blocks show no slower
+verdict and the crossings keep theirs.
+
+## D-97 — Four test-cycle changes approved
+2026-12-21. From `spinext/reports/test-cycle.md`, Josh approved: (1)
+the GPU test harness of `spinext-metal` runs up to four child cases at
+once inside one test run (still one test run at a time under the GPU
+lock; the watchdog stays per child), loosening D-21 to that extent;
+(2) a `--pause-s` option for `spinext-timing compare`, passed as 0 by
+`gpu_compare.rs`; (3a) `repeat/two_hundred` in `gpu_render.rs` drops
+its second run of the once and twenty cases; (4) the long loops of
+`model_items` (long segments) and `counters_clips_brute` run their same
+cases on several threads. No assertion changes. The main session also
+changes `check.sh` (the 200 repeats in the full tier only; GPU crates'
+CPU-only test files outside the lock) on its own authority.
