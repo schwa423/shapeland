@@ -1,5 +1,5 @@
 # 019 — Spinext: a frame's rasterize chains committed while its CPU work continues
-Status: Draft
+Status: Approved (2026-12-21)
 Answers: OQ-43. Amends design/007 (Summary item 1, goal 3, rule 1, "The
 frame", "Rasterize") and design/014 (I7, Q2 (a)); raises OQ-44, OQ-45.
 

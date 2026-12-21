@@ -776,4 +776,27 @@ section.
   option D1): the rasterize chains are 70% to 77% of a Paris zoom
   frame's GPU time, and the findings recommend that the design after
   them cover this first.
+  Status: **Resolved** (2026-12-21) by design/019 (D-95): rasterize
+  chains are committed early, at each chain's close and at the end of
+  a batch call; overlap with preparation itself is OQ-44.
+- **OQ-44 — Overlapping a Spinext frame's preparation with its GPU
+  work.** Raised by design/019. Handing misses to the renderer during
+  the retention layer's request loop would open the 10 to 30 ms before
+  the batch call as overlap window; it changes `spinext-retain`'s
+  commit contract and what an abandoned frame leaves. Fills would then
+  arrive several times slower than the GPU rasterizes them, so the
+  trigger there is a cap on flushes in flight with a minimum size (the
+  owner's proposal, design/019 "Alternatives considered"), and with it
+  logs that follow GPU timing for every caller. Taken up from design/019
+  step f4's report.
+- **OQ-45 — Whether Spinext should hold the GPU's performance state.**
+  Raised by design/019 and the GPU scaling probe
+  (`research/spinext-gpu-scaling-probe/data/flush-scenes-4`): after
+  under 5 ms of idle the same GPU work runs 2 to 2.8 times slower, and
+  about 10 ms of load restores it. After design/019 the slow start
+  still reaches frames with no chain ahead of their passes (move frames
+  at a paced cadence, any frame after a pause; the damage-driven
+  compositor of `research/app-damage-swapchain.md` idea D). A keep-alive
+  load, its power cost and who drives it are not designed; OQ-35 covers
+  how such figures are stated.
 

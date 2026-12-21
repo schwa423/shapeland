@@ -125,6 +125,18 @@ drawing instructions including transforms, but separately-composed pictures
 let the renderer reuse previously computed global matrices when the transform
 graph is unchanged — LayerStack exists to make that cheap.
 
+**Which unit of text becomes a fill** (a learning from the Spinext
+harness, [research/app-ui-framework-text.md](../research/app-ui-framework-text.md)
+section 3): one fill per (glyph, size, subpixel phase), reused for
+every occurrence, is the right default for UI text, because only
+distinct glyphs are ever rasterized. One fill per line is the right
+unit when positions leave the phase grid (rotated or skewed text,
+fractional baselines), when glyphs overlap under opacity (separate
+instances blend the overlap twice; one fill unions it), and for large
+text whose glyphs do not repeat. For pan-only frames the two cost about
+the same. Fewer subpixel phases are needed as text grows (the position
+error is fixed in pixels), and none at the sizes where caches stop.
+
 ## Rendering strategy: near-optimal damage rects
 
 This is the project's major efficiency goal. The renderer uses a
