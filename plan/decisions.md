@@ -1401,3 +1401,13 @@ is deferred until a frame passes one through. This amends D-57 ("no
 flattening threads") and design/012's "Threads for flattening" as
 design/018 section 2 (b) states. Step h3 is built on a branch off
 `spinext` and merged when checked and timed (D-66).
+
+## D-94 — Three application studies are started
+2026-12-21. Josh proposed three further research streams: the damage
+swapchain read again in the light of Spinext; whether a Rust UI
+framework that draws with Vello (Xilem, Masonry) could be sped up by
+retained rasters, how scrolling and text should be done, and what the
+harness's Glyph, Line and Paragraph cases mean for production UI; and
+whether Spinext could drive a cartoon side scroller with parallax.
+Charter: `research/spinext-applications.md`. They read and reason
+only: no code, no measurement, no download.
