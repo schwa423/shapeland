@@ -3,7 +3,7 @@
 Scope: pull statements from existing notes and from the web for the GPU scaling study. No builds, no cargo, no downloads, no tracked file changed.
 
 **Conventions.**
-- `R:path:line` means a note in the worktree `/Users/josh/code/shapeland/.claude/worktrees/spinext/`, so `R:research/spinel-like-renderer.md:36` is `research/spinel-like-renderer.md` line 36 of that worktree.
+- `R:path:line` means a note in this repository, so `R:research/spinel-like-renderer.md:36` is `research/spinel-like-renderer.md` line 36.
 - `W:URL` means a web page read by this agent.
 - Every quote is 15 words or fewer.
 - Tag per statement: **[measured]** the source reports a measurement; **[asserted]** the source states it without a shown measurement; **[inferred by note author]** a repo note's own inference, carried over and labelled as such; **[snippet]** seen only in search-result text, not in a fetched page.
@@ -99,7 +99,7 @@ Per-invocation work for each stage (what one thread, one workgroup or one subgro
 
 ### 2a. Metal Shading Language SIMD-group functions
 
-**Read in full:** not possible. The MSL Specification PDF and the Metal Feature Set Tables PDF were not read in text form. A WebFetch of `https://developer.apple.com/metal/feature-sets` returned a PDF, saved by the tool to `/Users/josh/.claude/projects/-Users-josh-code-shapeland/16ff184f-cdc2-4136-99f6-1137cfe0f68f/tool-results/webfetch-1797879160273-gbutcy.pdf`. The text was not extractable. Not read further.
+**Read in full:** not possible. The MSL Specification PDF and the Metal Feature Set Tables PDF were not read in text form. A WebFetch of `https://developer.apple.com/metal/feature-sets` returned a PDF, saved by the tool outside the repository. The text was not extractable. Not read further.
 
 Function names and availability, with sources:
 
