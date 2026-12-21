@@ -467,7 +467,7 @@ pub fn second_kinds_of(scene: &str) -> Vec<SecondKind>;
   `crossing_timed` gives. `Host::observe` times `frame` alone and calls
   `setup` before every warm-up and timed frame [R, `host.rs` 55-60,
   247-268, 495-512]. Rows as `bench_time`'s: `frame_wall`, `frame_cpu`,
-  `prepare_wall`, `gpu_cb_plain`. `bench_time` is unchanged.
+  `prepare_wall`, `gpu_cb_plain`. `bench_time`'s behaviour is unchanged.
 - **Items**: the `crossing` block's, plus `_T` items: in
   `second_check`, after the A, B, A pixel check, `crossing_rehearsal`
   on the check's `metal` stage records the timed frame's `SecondBuilt`
@@ -478,7 +478,10 @@ pub fn second_kinds_of(scene: &str) -> Vec<SecondKind>;
 - **Check before timing**: as today, both stages with the block's
   levels kept.
 - **Changed existing files**: `workloads/bench.rs` (`SecondKind`),
-  `workloads/bench_second.rs`, `workloads/mod.rs` (the new module). No
+  `workloads/bench_second.rs`, `workloads/mod.rs` (the new module),
+  `workloads/bench_blocks.rs` (`bench_time`'s frame body as a function
+  `SetupFrames` shares; `bench_time`'s behaviour unchanged),
+  `workloads/host.rs` (a constructor for unit tests only). No
   existing test is edited: `tests/bench_second.rs` names `Crossing` only
   and matches no kind [R, `tests/bench_second.rs` 27-50]. No protected
   file.
