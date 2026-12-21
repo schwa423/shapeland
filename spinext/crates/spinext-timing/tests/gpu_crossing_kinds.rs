@@ -289,7 +289,6 @@ fn values(s: &SecondBuilt) -> Vec<String> {
 /// Two runs of Tiger's `bench-second` unit at one sample a block: the
 /// blocks, rows, items and `_T` items as the module says.
 #[test]
-#[ignore = "h1"]
 fn gpu_crossing_blocks_run() {
     if !gate("gpu_crossing_blocks_run") {
         return;

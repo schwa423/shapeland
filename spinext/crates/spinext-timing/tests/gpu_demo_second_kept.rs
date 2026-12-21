@@ -101,7 +101,6 @@ fn metal_flats(stage: &mut Stage) -> (usize, u64, u64) {
 /// levels (frames 2 and 5) and the reversal (frame 4) among them; then
 /// `bound_overflows` 0.
 #[test]
-#[ignore = "h1"]
 fn gpu_kept_sequence_matches_cpu() {
     if !gate("gpu_kept_sequence_matches_cpu") {
         return;
@@ -155,7 +154,6 @@ fn gpu_kept_sequence_matches_cpu() {
 /// exactly `flats_held` flats (A's and B's) of `flat_bytes_held` bytes;
 /// `bound_overflows` 0 after a flush.
 #[test]
-#[ignore = "h1"]
 fn gpu_back_kinds_at_levels_kept_2() {
     if !gate("gpu_back_kinds_at_levels_kept_2") {
         return;

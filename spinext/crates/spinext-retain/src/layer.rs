@@ -47,7 +47,8 @@ type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
 /// design/017: the layer's flat map and the frame's pending uploads,
 /// lent to a miss closure of [`Layer::request_with`].
 pub struct Flats<'a> {
-    /// The flats the layer holds, all at the current level.
+    /// The flats the layer holds at the frame's level: the kept level's
+    /// map when the frame returns to it, else the current level's.
     held: &'a FlatMap,
     /// The frame's pending uploads in request order: the caller's path,
     /// the flattened path and its figures.
@@ -164,6 +165,12 @@ enum Source<V> {
 /// all at its current level; a frame's level is pending from
 /// [`Layer::begin_frame`] until a commit succeeds, which then retires
 /// the old level's flats, tagged as rasters are.
+///
+/// design/018 section 2 (a): at levels kept 2 ([`Layer::set_levels_kept`])
+/// the layer also holds the kept level, the one the last level change
+/// left, in a map of its own. A commit to the kept level swaps the two
+/// and retires nothing; a commit to a third level retires the kept
+/// level's flats and keeps the one it leaves.
 pub struct Layer<K, V = (), S = WordBuild> {
     /// The rasters held: those of the last frame committed.
     held: HashMap<K, (RasterId, V), S>,
@@ -188,13 +195,23 @@ pub struct Layer<K, V = (), S = WordBuild> {
     /// Rasters retired and not yet released or taken, each with its tag,
     /// in retirement order.
     retirees: Vec<(RasterId, TimelineValue)>,
-    /// The flats held, all at `level`, and each one's n by handle.
+    /// The flats held at `level`.
     flats: FlatMap,
+    /// The flats held at `kept_level`; empty when there is none.
+    kept_flats: FlatMap,
+    /// Each held flat's n by handle, over both levels.
     flat_segments: BTreeMap<FlatId, u32>,
     /// Σ `flat_bytes` over `flats`, each term the renderer's value when
     /// the flat became held (a held flat's `flat_bytes` does not change),
     /// or the first error one of those calls returned.
     flat_bytes: Result<u64, Error>,
+    /// The same over `kept_flats`.
+    kept_bytes: Result<u64, Error>,
+    /// The kept level: the level the last level change left, at levels
+    /// kept 2; always `None` at levels kept 1.
+    kept_level: Option<f64>,
+    /// Levels kept, 1 or 2.
+    levels_kept: u8,
     /// Flats retired and not yet released or taken, each with its tag,
     /// in retirement order.
     flat_retirees: Vec<(FlatId, TimelineValue)>,
@@ -224,8 +241,12 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             pending_level: None,
             retirees: Vec::new(),
             flats: BTreeMap::new(),
+            kept_flats: BTreeMap::new(),
             flat_segments: BTreeMap::new(),
             flat_bytes: Ok(0),
+            kept_bytes: Ok(0),
+            kept_level: None,
+            levels_kept: 1,
             flat_retirees: Vec::new(),
             level: None,
             issued: TimelineValue::default(),
@@ -312,7 +333,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// The end of a successful commit: the held map rebuilt from the
     /// wants (`ids` the prepared misses' rasters, `placed_ids` the placed
     /// misses'), the unrequested keys retired; the pending level made
-    /// current, retiring the old level's flats; the frame's uploads
+    /// current, the old level's flats retired at levels kept 1, swapped
+    /// with the kept level's or kept (retiring the kept level's) at 2;
+    /// the frame's uploads
     /// (`uploaded`, their handles) held; the frame's state dropped.
     /// Returns each want's raster and value.
     fn finish(
@@ -343,13 +366,27 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         if let Some(level) = self.pending_level
             && self.level != Some(level)
         {
-            self.flat_retirees.extend(
-                mem::take(&mut self.flats)
-                    .into_values()
-                    .map(|(id, _)| (id, tag)),
-            );
-            self.flat_segments.clear();
-            self.flat_bytes = Ok(0);
+            if self.kept_level == Some(level) {
+                // Back to the kept level: the two swap.
+                mem::swap(&mut self.flats, &mut self.kept_flats);
+                mem::swap(&mut self.flat_bytes, &mut self.kept_bytes);
+                self.kept_level = self.level;
+            } else if self.levels_kept == 2 {
+                // A third level: the kept level is retired and the level
+                // left becomes kept.
+                self.retire_kept();
+                self.kept_flats = mem::take(&mut self.flats);
+                self.kept_bytes = mem::replace(&mut self.flat_bytes, Ok(0));
+                self.kept_level = self.level;
+            } else {
+                self.flat_retirees.extend(
+                    mem::take(&mut self.flats)
+                        .into_values()
+                        .map(|(id, _)| (id, tag)),
+                );
+                self.flat_segments.clear();
+                self.flat_bytes = Ok(0);
+            }
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
@@ -362,19 +399,41 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         rasters
     }
 
-    /// design/018 section 2 (a): sets levels kept, 1 or 2, between
-    /// frames. Skeleton: 1 does nothing; any other value reaches
-    /// `todo!`.
-    pub fn set_levels_kept(&mut self, n: u8) {
-        if n == 1 {
-            return;
+    /// Retires the kept level's flats (in its map's order), tagged with
+    /// the last issued value, and leaves no kept level.
+    fn retire_kept(&mut self) {
+        let tag = self.issued;
+        for (id, _) in mem::take(&mut self.kept_flats).into_values() {
+            self.flat_segments.remove(&id);
+            self.flat_retirees.push((id, tag));
         }
-        todo!("h1: set_levels_kept({n})")
+        self.kept_bytes = Ok(0);
+        self.kept_level = None;
     }
 
-    /// design/018 section 2 (a): levels kept, 1 or 2. Skeleton: 1.
+    /// design/018 section 2 (a): sets levels kept, 1 or 2 (the default
+    /// 1), between frames. Going to 1 while a kept level is held retires
+    /// its flats, tagged with the last issued value, for
+    /// [`Layer::release_due_flat`]; going to 2 changes nothing held. A
+    /// setting, not held state: [`Layer::forget_all`] and
+    /// [`Layer::take_all_flats`] leave it. Panics on any other value, and
+    /// inside a frame (after [`Layer::begin_frame`], before its commit or
+    /// [`Layer::abandon`]).
+    pub fn set_levels_kept(&mut self, n: u8) {
+        assert!(n == 1 || n == 2, "set_levels_kept: {n} levels kept; 1 or 2");
+        assert!(
+            self.pending_level.is_none(),
+            "set_levels_kept inside a frame"
+        );
+        if n == 1 {
+            self.retire_kept();
+        }
+        self.levels_kept = n;
+    }
+
+    /// design/018 section 2 (a): levels kept, 1 or 2.
     pub fn levels_kept(&self) -> u8 {
-        1
+        self.levels_kept
     }
 
     /// design/017: the current level; `None` until a commit makes one
@@ -385,18 +444,29 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
 
     /// design/017 "Levels in the layer": the frame's level from the
     /// largest ‖M‖_F its requests will use, held as pending until the
-    /// frame's commit succeeds. With no current level ℓ, or when
-    /// `max_norm` exceeds ℓ or is at most ℓ/4, it is the smallest power
-    /// of two at least `max_norm`; otherwise ℓ. Call it before the
-    /// frame's first request. Panics on a `max_norm` not finite and
-    /// positive, or above the largest finite power of two.
+    /// frame's commit succeeds. A level l fits when `max_norm` is in
+    /// (l/4, l]; the fresh level f is the smallest power of two at least
+    /// `max_norm`. With current level ℓ: ℓ if it fits; else (design/018
+    /// section 2 (a)) the kept level ℓ' if it fits and is f, 2ℓ or ℓ/2;
+    /// else f. With no current level, f. Call it before the frame's first
+    /// request. Panics on a `max_norm` not finite and positive, or above
+    /// the largest finite power of two.
     pub fn begin_frame(&mut self, max_norm: f64) -> f64 {
         assert!(
             max_norm.is_finite() && max_norm > 0.0,
             "begin_frame: the largest norm {max_norm} is not finite and positive"
         );
-        let level = match self.level {
-            Some(l) if max_norm <= l && max_norm > l / 4.0 => l,
+        let fits = |l: f64| max_norm <= l && max_norm > l / 4.0;
+        let level = match (self.level, self.kept_level) {
+            (Some(l), _) if fits(l) => l,
+            (Some(l), Some(k)) if fits(k) => {
+                let f = pow2_at_least(max_norm);
+                if k == f || k == 2.0 * l || k == l / 2.0 {
+                    k
+                } else {
+                    f
+                }
+            }
             _ => pow2_at_least(max_norm),
         };
         self.pending_level = Some(level);
@@ -420,8 +490,12 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                 let source = match self.held.get(&key) {
                     Some(&(id, v)) => Source::Held(id, v),
                     None => {
+                        let held = match self.kept_level {
+                            Some(k) if self.pending_level == Some(k) => &self.kept_flats,
+                            _ => &self.flats,
+                        };
                         let mut flats = Flats {
-                            held: &self.flats,
+                            held,
                             uploads: &mut self.uploads,
                             upload_index: &mut self.upload_index,
                             level: self.pending_level,
@@ -553,7 +627,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             .iter()
             .try_fold(0u64, |sum, &id| Ok(sum + r.flat_bytes(id)?));
         let rasters = self.finish(&ids, &placed_ids, &uploaded);
-        // After `finish`, which zeroes the total when the level changes.
+        // After `finish`, which zeroes or swaps the total when the level
+        // changes.
         self.flat_bytes = self.flat_bytes.and_then(|held| added.map(|b| held + b));
         Ok((
             Committed {
@@ -599,32 +674,43 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         }
     }
 
-    /// design/017: empties the held flats (in the flat map's order) then
-    /// the retired ones (in retirement order), returning them for the
-    /// caller to release; the level becomes `None`.
+    /// design/017: empties the held flats, the current level's then the
+    /// kept level's (each in its map's order), then the retired ones (in
+    /// retirement order), returning them for the caller to release; the
+    /// level becomes `None` and there is no kept level. Levels kept stays
+    /// as set.
     pub fn take_all_flats(&mut self) -> Vec<FlatId> {
         let mut out: Vec<FlatId> = mem::take(&mut self.flats)
             .into_values()
             .map(|(id, _)| id)
             .collect();
+        out.extend(
+            mem::take(&mut self.kept_flats)
+                .into_values()
+                .map(|(id, _)| id),
+        );
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
+        self.kept_bytes = Ok(0);
+        self.kept_level = None;
         self.level = None;
         out
     }
 
-    /// design/017: the flats held (not counting retirees).
+    /// design/017: the flats held, at both levels (not counting
+    /// retirees).
     pub fn flats_held(&self) -> usize {
-        self.flats.len()
+        self.flats.len() + self.kept_flats.len()
     }
 
-    /// design/017: Σ `flat_bytes` over the held flats; retirees are not
-    /// counted. The layer keeps the sum as flats become held and leave,
-    /// from `r`'s values when each was uploaded, so this makes no
-    /// renderer call.
+    /// design/017: Σ `flat_bytes` over the held flats, at both levels;
+    /// retirees are not counted. The layer keeps the sum as flats become
+    /// held and leave, from `r`'s values when each was uploaded, so this
+    /// makes no renderer call.
     pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, _r: &R) -> Result<u64, Error> {
         self.flat_bytes
+            .and_then(|current| self.kept_bytes.map(|kept| current + kept))
     }
 
     /// The sum [`Layer::flat_bytes_held`] keeps, computed over the held
@@ -707,14 +793,18 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     }
 
     /// Empties the layer without releasing (its renderer was dropped):
-    /// rasters, flats, both kinds of retirees and the level. The frame's
-    /// requests are dropped; the last issued value is kept.
+    /// rasters, flats at both levels, both kinds of retirees and the
+    /// level. The frame's requests are dropped; the last issued value and
+    /// levels kept are kept.
     pub fn forget_all(&mut self) {
         self.held.clear();
         self.retirees.clear();
         self.flats.clear();
+        self.kept_flats.clear();
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
+        self.kept_bytes = Ok(0);
+        self.kept_level = None;
         self.flat_retirees.clear();
         self.level = None;
         self.abandon();
@@ -1204,5 +1294,253 @@ mod flat_total_tests {
                 "seed {seed}: flats were held at {checked} steps"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod kept_level_tests {
+    //! design/018 section 2 (a): the layer's private bookkeeping over a
+    //! current and a kept level, which the tests under `tests/` see only
+    //! through counts.
+    //!
+    //! Mutations, each run and restored (D-19), each caught by
+    //! `bookkeeping_over_both_levels`:
+    //! - `retire_kept` leaving the retired flats' n in `flat_segments`;
+    //! - the swap in `finish` not swapping the byte totals;
+    //! - `forget_all` not clearing the kept level's map;
+    //! - `retire_kept` not retiring (the kept map dropped unreleased).
+
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use spinext_core::flat_renderer::{FlatId, FlatRenderer};
+    use spinext_core::{
+        Error, FillRule, FlatPath, Frame, Intermediates, Path, Placed, Point, PreparedFill,
+        RasterBytes, RasterId, RasterValue, Renderer, Target, TileSize, TimelineValue, flatten,
+    };
+
+    use super::{Layer, Make};
+
+    /// A renderer that issues ids and holds flats with a `flat_bytes`
+    /// that depends on the handle.
+    #[derive(Default)]
+    struct Stub {
+        next_raster: u32,
+        next_flat: u32,
+        flats: BTreeMap<FlatId, u64>,
+    }
+
+    impl Renderer for Stub {
+        fn name(&self) -> &str {
+            "stub"
+        }
+
+        fn rasterize(&mut self, _: &PreparedFill) -> Result<RasterId, Error> {
+            self.next_raster += 1;
+            Ok(RasterId(self.next_raster))
+        }
+
+        fn release(&mut self, _: RasterId) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn raster_value(&mut self, _: RasterId) -> Result<RasterValue, Error> {
+            Ok(RasterValue::new())
+        }
+
+        fn render(&mut self, _: &Frame, _: TileSize, _: &mut Target) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    impl Intermediates for Stub {
+        fn completed(&self) -> TimelineValue {
+            TimelineValue::new(u64::MAX)
+        }
+
+        fn ready_at(&self, _: RasterId) -> Result<Option<TimelineValue>, Error> {
+            Ok(Some(TimelineValue::default()))
+        }
+
+        fn wait_until(&self, _: TimelineValue) {}
+
+        fn bytes(&self, _: RasterId) -> Result<RasterBytes, Error> {
+            Ok(RasterBytes {
+                bytes: 0,
+                exact: true,
+            })
+        }
+    }
+
+    impl FlatRenderer for Stub {
+        fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
+            let id = FlatId(self.next_flat);
+            self.next_flat += 1;
+            let bytes = 8 * flat.segment_count() as u64 + u64::from(id.0 % 7);
+            self.flats.insert(id, bytes);
+            Ok(id)
+        }
+
+        fn rasterize_placed(&mut self, _: FlatId, _: &Placed) -> Result<RasterId, Error> {
+            self.next_raster += 1;
+            Ok(RasterId(self.next_raster))
+        }
+
+        fn rasterize_placed_all(
+            &mut self,
+            fills: &[(FlatId, Placed)],
+        ) -> Result<Vec<RasterId>, Error> {
+            if let Some(&(f, _)) = fills.iter().find(|(f, _)| !self.flats.contains_key(f)) {
+                return Err(Error::UnknownFlat(f));
+            }
+            Ok(fills
+                .iter()
+                .map(|_| {
+                    self.next_raster += 1;
+                    RasterId(self.next_raster)
+                })
+                .collect())
+        }
+
+        fn release_flat(&mut self, flat: FlatId) -> Result<(), Error> {
+            self.flats
+                .remove(&flat)
+                .map(|_| ())
+                .ok_or(Error::UnknownFlat(flat))
+        }
+
+        fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error> {
+            self.flats
+                .get(&flat)
+                .copied()
+                .ok_or(Error::UnknownFlat(flat))
+        }
+    }
+
+    const UNIT: Placed = Placed {
+        a: [1 << 39, 0, 0, 1 << 39],
+        c: [0, 0],
+    };
+
+    fn path_of(k: u64) -> Path {
+        let s = 2.0 + 3.0 * k as f64;
+        let mut p = Path::new();
+        p.move_to(0.0, 0.0)
+            .line_to(s, 0.0)
+            .quad_to(Point::new(s, s), Point::new(0.0, s))
+            .close();
+        p
+    }
+
+    /// A small LCG.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    const NORMS: [f64; 9] = [0.6, 0.9, 1.065, 1.5, 1.9, 2.1, 3.0, 4.26, 12.0];
+
+    /// The layer's private state against what it holds: `flat_segments`
+    /// has exactly the ids of both maps, each map's keys carry its level,
+    /// the byte total is the renderer's Σ over both maps, at levels kept
+    /// 1 there is no kept level, the kept level is not the current one,
+    /// and the renderer holds exactly the held flats and the retirees.
+    fn check(layer: &Layer<u32>, r: &Stub, what: &str) {
+        let ids: BTreeSet<FlatId> = layer
+            .flats
+            .values()
+            .chain(layer.kept_flats.values())
+            .map(|&(id, _)| id)
+            .collect();
+        assert_eq!(
+            layer.flat_segments.keys().copied().collect::<BTreeSet<_>>(),
+            ids,
+            "{what}: flat_segments"
+        );
+        for (map, level) in [
+            (&layer.flats, layer.level),
+            (&layer.kept_flats, layer.kept_level),
+        ] {
+            for &(_, bits) in map.keys() {
+                assert_eq!(Some(bits), level.map(f64::to_bits), "{what}: a key's level");
+            }
+        }
+        let sum: u64 = ids.iter().map(|id| r.flats[id]).sum();
+        assert_eq!(layer.flat_bytes_held(r), Ok(sum), "{what}: bytes");
+        if layer.levels_kept() == 1 {
+            assert_eq!(layer.kept_level, None, "{what}: kept at 1");
+        }
+        if let (Some(k), Some(l)) = (layer.kept_level, layer.level) {
+            assert_ne!(k, l, "{what}: kept is not current");
+        }
+        let mut owned = ids;
+        owned.extend(layer.flat_retirees.iter().map(|&(id, _)| id));
+        assert_eq!(
+            r.flats.keys().copied().collect::<BTreeSet<_>>(),
+            owned,
+            "{what}: the renderer holds the held flats and the retirees"
+        );
+    }
+
+    /// Seeded frames over norms whose levels swap, cross cold and return,
+    /// with `set_levels_kept` toggled between frames, `release_due_flat`,
+    /// `take_all_flats` and `forget_all`; [`check`] after every step.
+    #[test]
+    fn bookkeeping_over_both_levels() {
+        let mut swaps = 0;
+        for seed in 0..40u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let mut r = Stub::default();
+            let mut layer: Layer<u32> = Layer::new();
+            layer.set_levels_kept(2);
+            let mut key = 0u32;
+            for step in 0..100 {
+                let what = format!("seed {seed} step {step}");
+                match rng.below(16) {
+                    0 => layer.set_levels_kept(1 + rng.below(2) as u8),
+                    1 => {
+                        for id in layer.take_all_flats() {
+                            r.release_flat(id).expect("a flat the stub holds");
+                        }
+                    }
+                    2 => {
+                        // The stub's flats stay; it is dropped with them.
+                        layer.forget_all();
+                        r = Stub::default();
+                    }
+                    _ => {
+                        let before = (layer.level, layer.kept_level);
+                        let level = layer.begin_frame(NORMS[rng.below(9) as usize]);
+                        if before.1 == Some(level) && before.0 != Some(level) {
+                            swaps += 1;
+                        }
+                        for _ in 0..1 + rng.below(4) {
+                            key += 1;
+                            let path = rng.below(6);
+                            layer
+                                .request_with(key, |_, flats| {
+                                    let (f, _) = flats.request_flat(path, |level| {
+                                        flatten(&path_of(path), FillRule::NonZero, level)
+                                    })?;
+                                    Ok::<_, Error>((Make::Placed(f, UNIT), ()))
+                                })
+                                .expect("the request succeeds");
+                        }
+                        layer.commit_flat(&mut r).expect("commits");
+                        layer
+                            .release_due_flat(&mut r)
+                            .expect("releases the due retirees");
+                    }
+                }
+                check(&layer, &r, &what);
+            }
+        }
+        assert!(swaps > 50, "{swaps} swaps");
     }
 }

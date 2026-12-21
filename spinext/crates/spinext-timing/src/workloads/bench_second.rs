@@ -19,7 +19,10 @@
 //! views A, B and A again, each frame equal byte for byte to the one a new
 //! reference stage under [`Preparation::Second`] draws in the same order
 //! (`cpu` for Tiger, `simd` for Paris, as the `bench` blocks), so that
-//! both replay one level sequence. Then a `flush()`, and the renderer's
+//! both replay one level sequence; both stages, and so the timed frames
+//! drawn on the `metal` one, are at the block's levels kept
+//! ([`levels_kept`]: 2 for the back kinds, 1 for every other). Then a
+//! `flush()`, and the renderer's
 //! `bound_overflows` is read (0, else the block is an error); for a
 //! crossing kind, the check's stage first rehearses the kind's timed
 //! frame ([`crossing_rehearsal`]) before that `flush()`. The timed frames
@@ -127,6 +130,19 @@ impl Frames for SetupFrames<'_> {
     }
 }
 
+/// A block's levels kept (design/018 section 5): 2 for the back kinds,
+/// whose timed frame returns to the level kept; 1 for every other kind.
+/// Both stages of the check and the timed stage use it.
+pub(super) fn levels_kept(kind: SecondKind) -> u8 {
+    match kind {
+        SecondKind::CrossingBackIn | SecondKind::CrossingBackOut => 2,
+        SecondKind::Bench(_)
+        | SecondKind::Crossing
+        | SecondKind::CrossingIn
+        | SecondKind::CrossingOut => 1,
+    }
+}
+
 /// The frame names of the check's three frames, as item suffixes.
 const FRAMES: [&str; 3] = ["A", "B", "A2"];
 
@@ -143,6 +159,9 @@ fn second_check(
     let mut reference = Stage::with_preparation(u.reference, Preparation::Second).map_err(fail)?;
     let mut stage =
         Stage::with_preparation(RendererKind::Metal, Preparation::Second).map_err(fail)?;
+    let n = levels_kept(kind);
+    reference.set_levels_kept(n);
+    stage.set_levels_kept(n);
     let DemoRenderer::Metal(r) = stage.renderer() else {
         return Err(fail("a bench stage is metal's".into()));
     };
@@ -285,7 +304,9 @@ mod tests {
     //! nothing: caught by the same test (`crossing-in`'s first frame
     //! releases no flat).
     //! `setup_runs_before_every_frame` needs a Metal device, so no
-    //! mutation was run against it.
+    //! mutation was run against it. `levels_kept` giving 1 for
+    //! `CrossingBackOut`: caught by
+    //! `levels_kept_two_for_the_back_kinds_only`.
 
     use super::*;
     use crate::demo::frame::load_scene;
@@ -486,5 +507,25 @@ mod tests {
         );
         let values: Vec<&str> = items.iter().map(|(_, v)| v.as_str()).collect();
         assert_eq!(values, ["8", "1", "2", "3", "4", "5", "6", "7"]);
+    }
+
+    /// design/018 section 5: levels kept 2 for the two back kinds only;
+    /// the `bench` kinds, `crossing` and the cold kinds stay at 1.
+    #[test]
+    fn levels_kept_two_for_the_back_kinds_only() {
+        use crate::workloads::bench::BenchKind;
+        let mut kinds: Vec<SecondKind> =
+            BenchKind::ALL.into_iter().map(SecondKind::Bench).collect();
+        kinds.extend([
+            SecondKind::Crossing,
+            SecondKind::CrossingIn,
+            SecondKind::CrossingOut,
+        ]);
+        for k in kinds {
+            assert_eq!(levels_kept(k), 1, "{}", k.name());
+        }
+        for k in [SecondKind::CrossingBackIn, SecondKind::CrossingBackOut] {
+            assert_eq!(levels_kept(k), 2, "{}", k.name());
+        }
     }
 }

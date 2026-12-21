@@ -221,7 +221,6 @@ type Held = Option<(f64, BTreeSet<FillId>)>;
 /// a reversal releasing the level it leaves, or re-uploading; the
 /// third level not releasing the kept one (renderer holding more).
 #[test]
-#[ignore = "h1"]
 fn kept_levels_and_counts_over_the_sequence() {
     let scene = snippet();
     let mut stage = kept2(RendererKind::Cpu);
@@ -287,7 +286,6 @@ fn kept_levels_and_counts_over_the_sequence() {
 /// Mutations caught: a reversal drawing a flat of the other level; the
 /// kept level's flats placed under the current level's key.
 #[test]
-#[ignore = "h1"]
 fn kept_frames_equal_across_renderers_and_a_fresh_stage() {
     let scene = snippet();
     let mut one = kept2(RendererKind::Simd);
@@ -342,7 +340,6 @@ fn kept_frames_equal_across_renderers_and_a_fresh_stage() {
 /// Mutations caught: the swap re-uploading or retiring; the kept level
 /// left out of the counts.
 #[test]
-#[ignore = "h1"]
 fn back_kinds_upload_nothing_at_levels_kept_2() {
     let scene = snippet();
     let views = cross_views(&scene);
@@ -427,7 +424,6 @@ fn crossing_and_cold_kinds_at_levels_kept_1() {
 ///
 /// Mutations caught: the switch's new layer back at 1.
 #[test]
-#[ignore = "h1"]
 fn stage_setting_survives_a_switch() {
     let scene = snippet();
     let [a, b] = cross_views(&scene);
@@ -452,7 +448,6 @@ fn stage_setting_survives_a_switch() {
 ///
 /// Mutations caught: `Stage::set_levels_kept` not reaching the layer.
 #[test]
-#[ignore = "h1"]
 fn stage_going_to_one_retires() {
     let scene = snippet();
     let [a, b] = cross_views(&scene);
@@ -475,7 +470,6 @@ fn stage_going_to_one_retires() {
 ///
 /// Mutations caught: the stage recording a value the layer refuses.
 #[test]
-#[ignore = "h1"]
 fn stage_set_levels_kept_panics() {
     let mut stage = second(RendererKind::Cpu);
     stage.set_levels_kept(2);
@@ -493,7 +487,6 @@ fn stage_set_levels_kept_panics() {
 ///
 /// Mutations caught: the setting reaching the first preparation's path.
 #[test]
-#[ignore = "h1"]
 fn first_preparation_unchanged() {
     let scene = snippet();
     let mut one = Stage::new(RendererKind::Cpu).unwrap();

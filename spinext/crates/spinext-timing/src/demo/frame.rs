@@ -1380,13 +1380,14 @@ impl Stage {
     }
 
     /// design/018 section 2 (a): sets levels kept, 1 or 2, on the
-    /// stage's layer. Skeleton: passes `n` to the layer.
+    /// stage's layer, which [`Stage::switch`] keeps for the renderer it
+    /// switches to. Panics as `Layer::set_levels_kept` does. Under
+    /// [`Preparation::First`] it changes nothing drawn.
     pub fn set_levels_kept(&mut self, n: u8) {
         self.cache.rasters.set_levels_kept(n);
     }
 
-    /// design/018 section 2 (a): the stage's levels kept. Skeleton: the
-    /// layer's.
+    /// design/018 section 2 (a): the stage's levels kept, its layer's.
     pub fn levels_kept(&self) -> u8 {
         self.cache.rasters.levels_kept()
     }

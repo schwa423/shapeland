@@ -388,7 +388,6 @@ type Case<'a> = (&'a str, &'a [f64], [f64; 2], &'a [(f64, f64)]);
 /// gives 1; the fit test of ℓ' dropped: (4, 2) at 0.5 gives 2); < for ≤
 /// or ≥ for > at either end of ℓ''s band.
 #[test]
-#[ignore = "h1"]
 fn rule_at_band_ends() {
     let cases: [Case<'_>; 4] = [
         (
@@ -477,7 +476,6 @@ fn rule_at_band_ends() {
 /// a cold crossing not keeping the level it leaves (held levels {2} after
 /// the second frame); the third level not retiring the kept one.
 #[test]
-#[ignore = "h1"]
 fn sequence_down_then_up() {
     let mut w = World::kept(2);
     let got = run(&mut w, &[6.0, 1.9, 2.1, 1.9, 2.1]);
@@ -495,7 +493,6 @@ fn sequence_down_then_up() {
 ///
 /// Mutations caught: as `sequence_down_then_up`, upward.
 #[test]
-#[ignore = "h1"]
 fn sequence_up_then_wobble() {
     let mut w = World::kept(2);
     let got = run(&mut w, &[0.6, 2.1, 1.9, 2.1]);
@@ -518,7 +515,6 @@ fn sequence_up_then_wobble() {
 /// searching the wrong level's map (`Pending`, or the other level's ids);
 /// the kept level's flats re-uploaded.
 #[test]
-#[ignore = "h1"]
 fn swap_two_apart_and_back() {
     let mut w = World::kept(2);
     run(&mut w, &[1.5, 3.0]);
@@ -559,7 +555,6 @@ fn swap_two_apart_and_back() {
 /// not caught, here or anywhere: when ℓ' = f the rule's last branch
 /// gives f, the same level, and the commit to it swaps.
 #[test]
-#[ignore = "h1"]
 fn bench_pair_four_apart_swaps() {
     let mut w = World::kept(2);
     let got = run(&mut w, &[1.065, 4.26, 1.065, 4.26]);
@@ -584,7 +579,6 @@ fn bench_pair_four_apart_swaps() {
 /// another value; level 4 retired instead of 2; the kept level's flats
 /// in id order rather than its map's.
 #[test]
-#[ignore = "h1"]
 fn third_level_retires_the_kept_one_by_its_tag() {
     let mut w = World::kept(2);
     let two = w.frame(1.5, &[8, 7]);
@@ -622,7 +616,6 @@ fn third_level_retires_the_kept_one_by_its_tag() {
 /// Mutations caught: `set_levels_kept(1)` keeping the level, or
 /// releasing it at once, or forgetting it without releasing (a leak).
 #[test]
-#[ignore = "h1"]
 fn going_to_one_retires_the_kept_level() {
     let mut w = World::kept(2);
     run(&mut w, &[1.5, 3.0]);
@@ -654,7 +647,6 @@ fn going_to_one_retires_the_kept_level() {
 /// Mutations caught: going to 2 inventing a kept level from the last
 /// one released.
 #[test]
-#[ignore = "h1"]
 fn going_to_two_with_none_kept() {
     let mut w = World::new();
     run(&mut w, &[1.5, 3.0]);
@@ -683,7 +675,6 @@ fn going_to_two_with_none_kept() {
 ///
 /// Mutations caught: the value check missing; the frame check missing.
 #[test]
-#[ignore = "h1"]
 fn set_levels_kept_panics() {
     let mut layer = L::new();
     assert_eq!(layer.levels_kept(), 1, "default");
@@ -722,7 +713,6 @@ fn set_levels_kept_panics() {
 /// level, or the retirees; `take_all_flats` leaving out the kept level,
 /// or taking it after the retirees, or resetting the setting.
 #[test]
-#[ignore = "h1"]
 fn counts_and_take_all_flats_order() {
     let mut w = World::kept(2);
     w.frame(1.5, &[8, 7]);
@@ -751,7 +741,6 @@ fn counts_and_take_all_flats_order() {
 /// Mutations caught: `forget_all` keeping the kept level's map, or
 /// resetting the setting.
 #[test]
-#[ignore = "h1"]
 fn forget_all_drops_both_levels() {
     let mut w = World::kept(2);
     run(&mut w, &[1.5, 3.0]);
@@ -776,7 +765,6 @@ fn forget_all_drops_both_levels() {
 /// Mutations caught: the swap or the retirement done before the calls
 /// succeed.
 #[test]
-#[ignore = "h1"]
 fn failed_commits_keep_both_levels() {
     for point in ["third level, upload", "reversal, rasterize_placed_all"] {
         let mut w = World::kept(2);
