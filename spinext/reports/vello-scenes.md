@@ -16,9 +16,8 @@ within 1.5% on every row quoted, and the first is given.
   views in alternation, frames back to back, offscreen.
 - `frame_wall`: from the start of the frame's CPU work to the
   GPU's completion (to the last pixel for `vello_cpu`).
-  `frame_cpu`: the measuring thread's wall time before it waits
-  for the GPU (for `vello_cpu` the whole frame; its worker
-  threads' time is not in it).
+  `frame_cpu`: the measuring thread's CPU time over the frame (for
+  `vello_cpu` its worker threads' time is not in it).
 - Vello `full`: the renderer's scene is built anew from a plain
   list of fills and layers and rendered. Compute Vello
   `retransform`: the scene is encoded once; each frame appends it

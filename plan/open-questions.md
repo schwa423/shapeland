@@ -771,6 +771,9 @@ section.
   about 12 ms of GPU). Committing rasterize chains while later fills
   are prepared, or pipelining frames, would amend design/007's rule
   1 (one command buffer a frame) and design/014's staging sets, so
-  it needs a design of its own. Not measured: the rasterize chains'
-  share of a frame's GPU time, which bounds the gain.
+  it needs a design of its own. Measured since
+  (`research/spinext-gpu-scaling-findings.md`, sections 1 and 7.2,
+  option D1): the rasterize chains are 70% to 77% of a Paris zoom
+  frame's GPU time, and the findings recommend that the design after
+  them cover this first.
 
