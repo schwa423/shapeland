@@ -100,11 +100,76 @@ Not measured, and what would reopen it: a walk without the division
 relaxed exactness rule for `metal`, which the spec does not allow and
 which is the owner's call.
 
-## 4. Where the ranking of section 7 stands
+## 4. A closed form per tile, byte equality relaxed (preliminary)
+
+Section 3's exact forms replay the spec's walk. Run `d2-float`
+(`data/d2-float`, one run, 31 samples a row, 17:08 to 17:13 PST on a
+machine other agents were using; the exact rows repeat the quiet run
+within 3%) adds variants that do not: each pixel thread loops over its
+key's records (one per run and tile: the run's part of its segment on
+the true line, clipped to the tile's rows) and takes the area in closed
+form, as the compute Vello's `fine` does. No threadgroup memory, no
+barriers, no walk. GPU ms for every edge key:
+
+| Form | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Best exact (eight fills a round) | 1.49 | 6.12 | 18.2 | 53.7 |
+| Float, Vello's formula, 4 pixels a thread | 0.09 | 0.12 | 1.12 | 1.43 |
+| Float, a better-conditioned formula, 4 pixels a thread | 0.10 | 0.13 | 1.25 | 1.59 |
+| Float, 1 pixel a thread (conditioned) | 0.11 | 0.17 | 1.64 | 2.27 |
+| 32-bit fixed point, 1 pixel a thread | 0.17 | 0.30 | 2.82 | 4.12 |
+
+- 3.4 to 4.0 ps a (pixel, record) evaluation in the fastest form; 309
+  and 420 million evaluations on Paris. 15 to 35 times faster than the
+  best exact form.
+- **The fixed-point form is order-independent**: each (record, pixel)
+  term is a pure integer function, summed with wrapping adds, so the
+  kernel equals itself whatever the order of records (its output hash
+  repeats). It is 2 to 3 times slower than float.
+- **Distance from the spec's exact value**, in levels of 1/2048 of a
+  pixel, per key and pixel before the winding rule: at most 89 to 97
+  (11 to 12 of 255); 92.3 to 94.6% of pixels equal; 3.3 to 5.3% differ
+  by 4 levels or more.
+- **That distance is the spec's own rounding, not the kernels'.** The
+  same closed form in f64 over the walk's own cut points equals the
+  exact value at every pixel; over the true line it has the kernels'
+  histogram. Against that f64 true-line value the float kernels are off
+  by at most 1 level (0.008 to 0.026% of pixels) and the fixed one by at
+  most 3. The walk rounds each cut to a whole subpixel; a closed form on
+  the true line cannot reproduce that without replaying the walk.
+- Vello's formula cancels badly for near-vertical edges off any grid;
+  on these scenes it loses nothing, because Spinext's points sit on the
+  1/32 grid (R2).
+
+**Not in those figures**, each needed before a comparison with today's
+9.7 and 19.9 ms (flush plus composite, Paris): building the records on
+the GPU (here on the CPU, untimed; scaled from the staged flush by
+records over pieces, about 2.5 and 3.6 ms [estimate]); the incoming
+cover of a tile from segments left of it (a prefix a fill and tile row,
+as Vello's `backdrop`); tiles wholly inside a fill; the winding rule,
+blending and output (today's composite alone is 2.0 and 4.5 ms); the
+kept raster pool and move frames. A rough total on those estimates is
+5.6 to 6.1 against 9.7 ms and 9.5 to 10.4 against 19.9 ms, before the
+backdrop and interior work. Records grow 1.36 times between the two
+sizes where pieces double.
+
+What it means for the options: the cost of the per-tile form was the
+walk, not the tiles and not byte equality as such. Two rules would
+admit it: `metal` within a bound of the CPU backends (the bound is
+about 12 of 255 a key, the spec's own rounding), or a different exact
+rule, a pure integer function of segment and pixel such as the
+fixed-point form, which every backend could compute alike. Either
+changes `SPEC.md` and is the owner's call. Next measured: the records
+and the backdrop built on the GPU and timed with the coverage in one
+command buffer, and the difference after the winding rule in output
+levels.
+
+## 5. Where the ranking of section 7 stands
 
 1. The unexplained flush: explained (section 1).
 2. Atomics: built, faster, merged.
 3. Early flush (OQ-43): design/019, approved; in build.
-4. D2: withdrawn as measured. The slope (time per piece × pieces per
+4. D2: withdrawn as an exact kernel (section 3); open again under a
+   changed rule (section 4). The slope (time per piece × pieces per
    pixel of scale) is unchanged by anything above; N2 is the next
    kernel item, and it lowers the constant, not the slope.

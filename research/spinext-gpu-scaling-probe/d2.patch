@@ -670,10 +670,10 @@ index f63344d..96e26f4 100644
  /// block without markers as [`bench_part`] runs it, on a renderer at that
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.metal b/spinext/crates/spinext-timing/src/workloads/d2.metal
 new file mode 100644
-index 0000000..d7f2add
+index 0000000..ca0d988
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.metal
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,898 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -1315,12 +1315,269 @@ index 0000000..d7f2add
 +        out[tile * D2_THREADS + lid] = acc;
 +    }
 +}
++
++// ------------------------------------------- relaxed (not byte-equal) forms
++// PROBE (D2-float, never merged): closed-form coverage per (pixel,
++// segment), as compute Vello's `fine` does it, over tile-local line
++// segments the CPU prepared, one a (key, run) pair: the run's part of its
++// segment on the true line, clipped to the key's tile's 16 pixel rows, in
++// pixels from the key's tile's top-left corner (fill grid). Each pixel's
++// value is 2048 times the integral over the pixel's row band of
++// clamp(c + 1 - x(y), 0, 1) dy (y down), the quantity the exact forms
++// write as 64 * sum - own_area; the exact forms give it after the
++// spec's integer walk, these after float or fixed-point arithmetic, so
++// they differ by a few levels. Check records hold (value, 0, 0, 0).
++//
++// Kernel safety: every loop is bounded by a constant or by a CPU-written
++// count (the record ranges are clamped to the record totals and to the
++// most records of a key, RelaxedCounts), and every index is clamped.
++
++// Totals and bounds of the relaxed records.
++struct RelaxedCounts {
++    // Float records in `frecs`.
++    uint frecs;
++    // Fixed records in `xrecs` (two int4 each).
++    uint xrecs;
++    // The most float records of one key: bounds the record loop.
++    uint max_frecs;
++    // The most fixed records of one key.
++    uint max_xrecs;
++};
++
++#define D2_RELAXED_ARGS                                                        \
++    D2_ARGS, device const float4* frecs [[buffer(8)]],                         \
++        device const uint2* franges [[buffer(9)]],                             \
++        device const int4* xrecs [[buffer(10)]],                               \
++        device const uint2* xranges [[buffer(11)]],                            \
++        constant RelaxedCounts& rc [[buffer(12)]]
++
++// Float closed form. PPT pixels a thread along x (1: 256 threads a
++// tile, 4: 64 threads, Vello's arrangement). VELLO: the per-pixel area of
++// compute Vello's fill_path (vello_shaders/shader/fine.wgsl at 9f56470,
++// lines 1013-1036: a reciprocal of the segment's dy, then for each pixel
++// a = (b + 0.5 (d^2 - c^2) - xmin) / (xmax - xmin), xmin less 1e-6);
++// otherwise the same integral in a form that does not cancel: the mean of
++// clamp(x, 0, 1) over [xmin, xmax] as (0.5 (c - d)(c + d) + max(xmax - 1,
++// 0) - max(xmin - 1, 0)) / (xmax - xmin), with one reciprocal of
++// (xmax - xmin) a segment (and the midpoint when it is below 2^-20).
++template <uint PPT, bool VELLO>
++kernel void d2_pf(D2_RELAXED_ARGS) {
++    uint tile = p.tile_base + group;
++    if (tile >= p.tiles || tile < p.tile_base) {
++        return;
++    }
++    D2Tile t = tiles[tile];
++    uint k0 = min(t.key_start, p.keys);
++    uint kn = min(min(t.key_count, p.keys - k0), p.keys_per_tile);
++    uint ly = (PPT == 1u) ? ((lid >> 4u) & 15u) : ((lid >> 2u) & 15u);
++    uint lx0 = (PPT == 1u) ? (lid & 15u) : ((lid & 3u) * 4u);
++    uint acc[PPT];
++    for (uint i = 0u; i < PPT; ++i) {
++        acc[i] = 0u;
++    }
++    for (uint kk = 0u; kk < kn; ++kk) {
++        uint key_index = k0 + kk;
++        uint2 rg = franges[key_index];
++        uint r0 = min(rg.x, rc.frecs);
++        uint rn = min(min(rg.y, rc.frecs - r0), rc.max_frecs);
++        float area[PPT];
++        for (uint i = 0u; i < PPT; ++i) {
++            area[i] = 0.0f;
++        }
++        for (uint r = 0u; r < rn; ++r) {
++            float4 s = frecs[r0 + r];
++            float y = s.y - float(ly);
++            float2 delta = float2(s.z - s.x, s.w - s.y);
++            float y0 = clamp(y, 0.0f, 1.0f);
++            float y1 = clamp(y + delta.y, 0.0f, 1.0f);
++            // Signed height in the row band, y down (Vello's dy negated).
++            float h = y1 - y0;
++            if (h == 0.0f) {
++                continue;
++            }
++            float vec_y_recip = 1.0f / delta.y;
++            float t0 = (y0 - y) * vec_y_recip;
++            float t1 = (y1 - y) * vec_y_recip;
++            float startx = s.x - float(lx0);
++            float x0 = startx + t0 * delta.x;
++            float x1 = startx + t1 * delta.x;
++            float xmin0 = min(x0, x1);
++            float xmax0 = max(x0, x1);
++            if (VELLO) {
++                for (uint i = 0u; i < PPT; ++i) {
++                    float i_f = float(i);
++                    float xmin = min(xmin0 - i_f, 1.0f) - 1.0e-6f;
++                    float xmax = xmax0 - i_f;
++                    float b = min(xmax, 1.0f);
++                    float c = max(b, 0.0f);
++                    float d = max(xmin, 0.0f);
++                    float a = (b + 0.5f * (d * d - c * c) - xmin) / (xmax - xmin);
++                    area[i] += a * h;
++                }
++            } else {
++                float w = xmax0 - xmin0;
++                bool thin = w < 9.5367431640625e-7f;
++                float inv_w = thin ? 0.0f : 1.0f / w;
++                for (uint i = 0u; i < PPT; ++i) {
++                    float i_f = float(i);
++                    float xmin = xmin0 - i_f;
++                    float xmax = xmax0 - i_f;
++                    float a;
++                    if (thin) {
++                        a = clamp(1.0f - 0.5f * (xmin + xmax), 0.0f, 1.0f);
++                    } else {
++                        float c = clamp(xmax, 0.0f, 1.0f);
++                        float d = clamp(xmin, 0.0f, 1.0f);
++                        float m = 0.5f * (c - d) * (c + d) + max(xmax - 1.0f, 0.0f) -
++                                  max(xmin - 1.0f, 0.0f);
++                        a = 1.0f - m * inv_w;
++                    }
++                    area[i] += a * h;
++                }
++            }
++        }
++        for (uint i = 0u; i < PPT; ++i) {
++            int v = int(rint(area[i] * 2048.0f));
++            acc[i] = acc[i] * 31u + uint(v);
++            uint px = ly * 16u + lx0 + i;
++            if (p.check != 0u && key_index >= p.check_key_base &&
++                key_index - p.check_key_base < p.check_cap) {
++                check[(key_index - p.check_key_base) * D2_THREADS + px] = int4(v, 0, 0, 0);
++            }
++        }
++    }
++    if (tile < p.out_tiles) {
++        for (uint i = 0u; i < PPT; ++i) {
++            out[tile * D2_THREADS + ly * 16u + lx0 + i] = acc[i];
++        }
++    }
++}
++
++template [[host_name("d2_pixel_float_vello")]] kernel void d2_pf<1u, true>(D2_RELAXED_ARGS);
++template [[host_name("d2_pixel_float")]] kernel void d2_pf<1u, false>(D2_RELAXED_ARGS);
++template [[host_name("d2_pixel_float4_vello")]] kernel void d2_pf<4u, true>(D2_RELAXED_ARGS);
++template [[host_name("d2_pixel_float4")]] kernel void d2_pf<4u, false>(D2_RELAXED_ARGS);
++
++// floor(a * m / 2^sh) for sh in [1, 62], from the 64-bit product's two
++// 32-bit halves (mulhi and the wrapping low product): 32-bit operations
++// only. The caller keeps the quotient within 32 bits.
++static inline int mul_shr(int a, int m, uint sh) {
++    uint lo = uint(a) * uint(m);
++    int hi = mulhi(a, m);
++    if (sh >= 32u) {
++        return hi >> (sh - 32u);
++    }
++    return int((lo >> sh) | (uint(hi) << (32u - sh)));
++}
++
++// Q12 bounds of a fixed record's coordinates (pixels from the tile's
++// corner): x in [-32, 48], y in [0, 16]. Products stay below 2^31.
++constant int D2_XQ_LO = -32 * 4096;
++constant int D2_XQ_HI = 48 * 4096;
++constant int D2_YQ_HI = 16 * 4096;
++
++// 2 H(X) in Q24 square pixels: twice the integral over the band of
++// max(X - x(y), 0) dy, signed by h, for the band's part (xa, ya) to
++// (xb, yb) of a line of |dy / dx| = k_m / 2^k_sh.
++static inline int two_h(int X, int xa, int xb, int lo, int hi, int h, int ah, int k_m,
++                        uint k_sh) {
++    if (X >= hi) {
++        return h * (2 * X - xa - xb);
++    }
++    if (X <= lo) {
++        return 0;
++    }
++    int d = X - lo;
++    int tt = clamp(mul_shr(d, k_m, k_sh), 0, ah);
++    return h > 0 ? d * tt : -(d * tt);
++}
++
++// Fixed-point closed form, 32-bit integers only, no division: records
++// (x0, y0, x1, y1) in Q12 pixels and (s_m, k_m, s_sh, k_sh), dx/dy =
++// s_m / 2^s_sh and |dy/dx| = k_m / 2^k_sh, made by the CPU (two divisions
++// a record). A (record, pixel)'s term is H(c + 1) - H(c) with H above, a
++// pure function of the two; terms are summed with wrapping integer adds,
++// so the value does not depend on their order. Value: the sum in units of
++// 2^-25 square pixels, rounded to 2^-11 (one level).
++template <uint PPT>
++kernel void d2_px(D2_RELAXED_ARGS) {
++    uint tile = p.tile_base + group;
++    if (tile >= p.tiles || tile < p.tile_base) {
++        return;
++    }
++    D2Tile t = tiles[tile];
++    uint k0 = min(t.key_start, p.keys);
++    uint kn = min(min(t.key_count, p.keys - k0), p.keys_per_tile);
++    uint ly = (PPT == 1u) ? ((lid >> 4u) & 15u) : ((lid >> 2u) & 15u);
++    uint lx0 = (PPT == 1u) ? (lid & 15u) : ((lid & 3u) * 4u);
++    int band0 = int(ly) * 4096;
++    int band1 = band0 + 4096;
++    uint acc[PPT];
++    for (uint i = 0u; i < PPT; ++i) {
++        acc[i] = 0u;
++    }
++    for (uint kk = 0u; kk < kn; ++kk) {
++        uint key_index = k0 + kk;
++        uint2 rg = xranges[key_index];
++        uint r0 = min(rg.x, rc.xrecs);
++        uint rn = min(min(rg.y, rc.xrecs - r0), rc.max_xrecs);
++        uint sum[PPT];
++        for (uint i = 0u; i < PPT; ++i) {
++            sum[i] = 0u;
++        }
++        for (uint r = 0u; r < rn; ++r) {
++            int4 g = xrecs[2u * (r0 + r)];
++            int4 m = xrecs[2u * (r0 + r) + 1u];
++            int x0 = clamp(g.x, D2_XQ_LO, D2_XQ_HI);
++            int y0 = clamp(g.y, 0, D2_YQ_HI);
++            int y1 = clamp(g.w, 0, D2_YQ_HI);
++            int ya = clamp(y0, band0, band1);
++            int yb = clamp(y1, band0, band1);
++            int h = yb - ya;
++            if (h == 0) {
++                continue;
++            }
++            uint s_sh = clamp(uint(m.z), 1u, 62u);
++            uint k_sh = clamp(uint(m.w), 1u, 62u);
++            int xa = clamp(x0 + mul_shr(ya - y0, m.x, s_sh), D2_XQ_LO, D2_XQ_HI);
++            int xb = clamp(x0 + mul_shr(yb - y0, m.x, s_sh), D2_XQ_LO, D2_XQ_HI);
++            int lo = min(xa, xb);
++            int hi = max(xa, xb);
++            int ah = abs(h);
++            int k_m = max(m.y, 0);
++            for (uint i = 0u; i < PPT; ++i) {
++                int X = int(lx0 + i) * 4096;
++                // Wrapping: each H is below 2^31 in magnitude, their
++                // difference below 2^26.
++                sum[i] += uint(two_h(X + 4096, xa, xb, lo, hi, h, ah, k_m, k_sh)) -
++                          uint(two_h(X, xa, xb, lo, hi, h, ah, k_m, k_sh));
++            }
++        }
++        for (uint i = 0u; i < PPT; ++i) {
++            int v = (int(sum[i]) + 8192) >> 14;
++            acc[i] = acc[i] * 31u + uint(v);
++            uint px = ly * 16u + lx0 + i;
++            if (p.check != 0u && key_index >= p.check_key_base &&
++                key_index - p.check_key_base < p.check_cap) {
++                check[(key_index - p.check_key_base) * D2_THREADS + px] = int4(v, 0, 0, 0);
++            }
++        }
++    }
++    if (tile < p.out_tiles) {
++        for (uint i = 0u; i < PPT; ++i) {
++            out[tile * D2_THREADS + ly * 16u + lx0 + i] = acc[i];
++        }
++    }
++}
++
++template [[host_name("d2_pixel_fixed")]] kernel void d2_px<1u>(D2_RELAXED_ARGS);
++template [[host_name("d2_pixel_fixed4")]] kernel void d2_px<4u>(D2_RELAXED_ARGS);
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.rs b/spinext/crates/spinext-timing/src/workloads/d2.rs
 new file mode 100644
-index 0000000..7a13ddb
+index 0000000..6a494f4
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.rs
-@@ -0,0 +1,1107 @@
+@@ -0,0 +1,1612 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -1363,7 +1620,7 @@ index 0000000..7a13ddb
 +    Buffer, Device, Pipeline, compute_encoder, dispatch_in, pipeline, read_shared, shared_buffer,
 +};
 +use spinext_metal::model::batch::batch_items;
-+use spinext_metal::model::rasterize::item_pieces;
++use spinext_metal::model::rasterize::{item_pieces, item_points};
 +use spinext_metal::renderer::testing::Hooks;
 +
 +use super::bench::{BenchKind, scripted_views};
@@ -1390,6 +1647,18 @@ index 0000000..7a13ddb
 +    ("pixel", "d2_pixel", 0, true),
 +    ("grouped4", "d2_grouped", 4, true),
 +    ("grouped8", "d2_grouped", 8, true),
++];
++
++/// The relaxed (not byte-equal) variants: row name, kernel function and
++/// threads a threadgroup (one tile a threadgroup). Timed after
++/// `VARIANTS`, so the earlier rows keep their order.
++const RELAXED: [(&str, &str, usize); 6] = [
++    ("pixel_float_vello", "d2_pixel_float_vello", 256),
++    ("pixel_float", "d2_pixel_float", 256),
++    ("pixel_float4_vello", "d2_pixel_float4_vello", 64),
++    ("pixel_float4", "d2_pixel_float4", 64),
++    ("pixel_fixed", "d2_pixel_fixed", 256),
++    ("pixel_fixed4", "d2_pixel_fixed4", 64),
 +];
 +
 +/// `D2_G_MAX` of `d2.metal`.
@@ -1922,6 +2191,263 @@ index 0000000..7a13ddb
 +    inp
 +}
 +
++/// The relaxed variants' input: one tile-local line segment a (key, run)
++/// pair, the run's part of its segment on the true line (the run's first
++/// and last points keep their major coordinate, which is exact; the
++/// minor one is recomputed on the segment's line in f64), clipped to the
++/// key's tile's 16 pixel rows, in pixels from the key's (x0, y0). Pairs
++/// with no height in the rows give no record.
++struct Relaxed {
++    /// Float records (x0, y0, x1, y1): 16 bytes each.
++    f: Vec<[f32; 4]>,
++    /// The same in f64, for the CPU reference.
++    r: Vec<[f64; 4]>,
++    /// (first record, records) a key, for `f` and `r`.
++    franges: Vec<[u32; 2]>,
++    /// Fixed records (x0, y0, x1, y1) in Q12 pixels and (s_m, k_m, s_sh,
++    /// k_sh): 32 bytes each.
++    x: Vec<[i32; 8]>,
++    xranges: Vec<[u32; 2]>,
++    max_f: u32,
++    max_x: u32,
++    /// Fixed coordinates clamped to the kernel's bounds (expected 0).
++    x_clamped: u64,
++    /// Fixed records whose Q12 rows are equal (dropped).
++    x_flat: u64,
++}
++
++/// The Q12 bounds of `d2.metal` (`D2_XQ_LO`, `D2_XQ_HI`, `D2_YQ_HI`).
++const XQ_LO: i64 = -32 * 4096;
++const XQ_HI: i64 = 48 * 4096;
++const YQ_HI: i64 = 16 * 4096;
++
++/// (m, sh) with m = round(num · 2^sh / den), sh the largest in 1..=62
++/// with |m| below 2^30. `den` is not 0.
++fn scaled_ratio(num: i64, den: i64) -> (i32, i32) {
++    let (n, d) = if den < 0 {
++        (-i128::from(num), -i128::from(den))
++    } else {
++        (i128::from(num), i128::from(den))
++    };
++    let mut sh = 62;
++    while sh > 1 && (n.abs() << sh) >= (d.abs() << 30) {
++        sh -= 1;
++    }
++    let q = (2 * (n << sh) + d).div_euclid(2 * d);
++    (q as i32, sh)
++}
++
++fn relaxed_of(inp: &Input) -> Relaxed {
++    let mut rl = Relaxed {
++        f: Vec::new(),
++        r: Vec::new(),
++        franges: Vec::new(),
++        x: Vec::new(),
++        xranges: Vec::new(),
++        max_f: 0,
++        max_x: 0,
++        x_clamped: 0,
++        x_flat: 0,
++    };
++    for &[rs, rn, kx0, ky0] in &inp.keys {
++        let (f0, x0n) = (rl.f.len() as u32, rl.x.len() as u32);
++        for &[seg, first] in &inp.runs[rs as usize..(rs + rn) as usize] {
++            let sg = &inp.segments[seg as usize];
++            let (sx0, sy0, sx1, sy1) = (
++                f64::from(sg.x0),
++                f64::from(sg.y0),
++                f64::from(sg.x1),
++                f64::from(sg.y1),
++            );
++            let (dx, dy) = (sx1 - sx0, sy1 - sy0);
++            if dy == 0.0 {
++                continue;
++            }
++            let major_y = dy.abs() >= dx.abs();
++            let on_line = |(px, py): (i64, i64)| {
++                if major_y {
++                    let y = py as f64;
++                    (sx0 + (y - sy0) * dx / dy, y)
++                } else {
++                    let x = px as f64;
++                    (x, sy0 + (x - sx0) * dy / dx)
++                }
++            };
++            let pts = item_points(sg, first, ITEM_CELLS);
++            let (xa, ya) = on_line(pts[0]);
++            let (xb, yb) = on_line(*pts.last().unwrap());
++            if ya == yb {
++                continue;
++            }
++            let (top, bottom) = (f64::from(ky0) * 32.0, f64::from(ky0 + 16) * 32.0);
++            let (ca, cb) = (ya.clamp(top, bottom), yb.clamp(top, bottom));
++            if ca == cb {
++                continue;
++            }
++            let x_at = |y: f64| xa + (y - ya) * (xb - xa) / (yb - ya);
++            let left = f64::from(kx0) * 32.0;
++            let rec = [
++                (x_at(ca) - left) / 32.0,
++                (ca - top) / 32.0,
++                (x_at(cb) - left) / 32.0,
++                (cb - top) / 32.0,
++            ];
++            rl.r.push(rec);
++            rl.f.push(rec.map(|v| v as f32));
++            let q = |v: f64| (v * 4096.0).round() as i64;
++            let mut clampx = |v: i64| {
++                if !(XQ_LO..=XQ_HI).contains(&v) {
++                    rl.x_clamped += 1;
++                }
++                v.clamp(XQ_LO, XQ_HI)
++            };
++            let (qx0, qx1) = (clampx(q(rec[0])), clampx(q(rec[2])));
++            let (qy0, qy1) = (q(rec[1]).clamp(0, YQ_HI), q(rec[3]).clamp(0, YQ_HI));
++            let (dxq, dyq) = (qx1 - qx0, qy1 - qy0);
++            if dyq == 0 {
++                rl.x_flat += 1;
++                continue;
++            }
++            let (s_m, s_sh) = if dxq == 0 { (0, 1) } else { scaled_ratio(dxq, dyq) };
++            let (k_m, k_sh) = if dxq == 0 {
++                (0, 1)
++            } else {
++                scaled_ratio(dyq.abs(), dxq.abs())
++            };
++            rl.x.push([
++                qx0 as i32, qy0 as i32, qx1 as i32, qy1 as i32, s_m, k_m, s_sh, k_sh,
++            ]);
++        }
++        let (fnum, xnum) = (rl.f.len() as u32 - f0, rl.x.len() as u32 - x0n);
++        rl.franges.push([f0, fnum]);
++        rl.xranges.push([x0n, xnum]);
++        rl.max_f = rl.max_f.max(fnum);
++        rl.max_x = rl.max_x.max(xnum);
++    }
++    rl
++}
++
++/// The CPU reference: the value of every pixel of key `key` from the f64
++/// records, exact integrals rounded once.
++fn reference_key(rl: &Relaxed, key: usize) -> [i32; THREADS] {
++    let [r0, rn] = rl.franges[key];
++    let g = |t: f64| {
++        if t <= 0.0 {
++            0.0
++        } else if t <= 1.0 {
++            0.5 * t * t
++        } else {
++            t - 0.5
++        }
++    };
++    let mut out = [0i32; THREADS];
++    for (lid, o) in out.iter_mut().enumerate() {
++        let (c, row) = ((lid % 16) as f64, (lid / 16) as f64);
++        let mut area = 0.0f64;
++        for rec in &rl.r[r0 as usize..(r0 + rn) as usize] {
++            let [x0, y0, x1, y1] = *rec;
++            let (ya, yb) = (y0.clamp(row, row + 1.0), y1.clamp(row, row + 1.0));
++            let h = yb - ya;
++            if h == 0.0 {
++                continue;
++            }
++            let x_at = |y: f64| x0 + (y - y0) * (x1 - x0) / (y1 - y0);
++            let (xa, xb) = (x_at(ya), x_at(yb));
++            let (lo, hi) = (xa.min(xb), xa.max(xb));
++            let a = if hi - lo < 1e-12 {
++                (c + 1.0 - 0.5 * (lo + hi)).clamp(0.0, 1.0)
++            } else {
++                (g(c + 1.0 - lo) - g(c + 1.0 - hi)) / (hi - lo)
++            };
++            area += a * h;
++        }
++        *o = (area * 2048.0).round() as i32;
++    }
++    out
++}
++
++/// The same closed form as [`reference_key`], over the exact walk's own
++/// points (each run's `item_points`, consecutive pairs as segments)
++/// instead of the true line: equal to the exact value up to f64
++/// rounding, which shows that the closed form is right and that what the
++/// relaxed forms differ by is the walk's rounding of its cuts.
++fn polyline_key(inp: &Input, key: usize) -> [i32; THREADS] {
++    let [rs, rn, kx0, ky0] = inp.keys[key];
++    let mut recs = Vec::new();
++    for &[seg, first] in &inp.runs[rs as usize..(rs + rn) as usize] {
++        let pts = item_points(&inp.segments[seg as usize], first, ITEM_CELLS);
++        for w in pts.windows(2) {
++            let f = |(x, y): (i64, i64)| {
++                (
++                    (x as f64 - f64::from(kx0) * 32.0) / 32.0,
++                    (y as f64 - f64::from(ky0) * 32.0) / 32.0,
++                )
++            };
++            let ((x0, y0), (x1, y1)) = (f(w[0]), f(w[1]));
++            if y0 != y1 {
++                recs.push([x0, y0, x1, y1]);
++            }
++        }
++    }
++    let rl = Relaxed {
++        f: Vec::new(),
++        franges: vec![[0, recs.len() as u32]],
++        r: recs,
++        x: Vec::new(),
++        xranges: Vec::new(),
++        max_f: 0,
++        max_x: 0,
++        x_clamped: 0,
++        x_flat: 0,
++    };
++    reference_key(&rl, 0)
++}
++
++/// |difference| from the exact value, in levels (1/2048 of a pixel).
++#[derive(Clone, Default)]
++struct Hist {
++    n: u64,
++    differ: u64,
++    max: u64,
++    bins: [u64; 5],
++    /// The (key, pixel) of the largest difference, and its two values.
++    worst: Option<(usize, usize, i32, i32)>,
++}
++
++impl Hist {
++    fn add(&mut self, key: usize, lid: usize, got: i32, exact: i32) {
++        let d = (i64::from(got) - i64::from(exact)).unsigned_abs();
++        self.n += 1;
++        if d != 0 {
++            self.differ += 1;
++        }
++        if d > self.max || self.worst.is_none() {
++            self.max = d;
++            self.worst = Some((key, lid, got, exact));
++        }
++        self.bins[(d as usize).min(4)] += 1;
++    }
++
++    fn text(&self) -> String {
++        let n = self.n.max(1) as f64;
++        format!(
++            "pixels {}; max |diff| {} levels ({:.3}/255); differ {} ({:.4}%); |diff| 0 {}, 1 {}, 2 \
++             {}, 3 {}, 4+ {}; worst (key, pixel, got, exact) {:?}",
++            self.n,
++            self.max,
++            self.max as f64 * 255.0 / 2048.0,
++            self.differ,
++            100.0 * self.differ as f64 / n,
++            self.bins[0],
++            self.bins[1],
++            self.bins[2],
++            self.bins[3],
++            self.bins[4],
++            self.worst
++        )
++    }
++}
++
 +/// `D2Params` of `d2.metal`.
 +#[derive(Clone, Copy, Default)]
 +struct Params {
@@ -2030,6 +2556,8 @@ index 0000000..7a13ddb
 +    out: Retained<Buffer>,
 +    no_check: Retained<Buffer>,
 +    run_rows: Retained<Buffer>,
++    /// The relaxed variants' buffers 8 to 12.
++    relaxed: [Retained<Buffer>; 5],
 +}
 +
 +impl Gpu {
@@ -2063,6 +2591,16 @@ index 0000000..7a13ddb
 +                }
 +                pipelines.push((function, pipeline));
 +            }
++            for (_, function, threads) in RELAXED {
++                let pipeline = pipeline(device, &library, function)?;
++                if pipeline.maxTotalThreadsPerThreadgroup() < threads {
++                    return Err(format!(
++                        "{function} runs at most {} threads a threadgroup",
++                        pipeline.maxTotalThreadsPerThreadgroup()
++                    ));
++                }
++                pipelines.push((function, pipeline));
++            }
 +            let max_tg_memory = device.maxThreadgroupMemoryLength();
 +            let queue = device.newCommandQueue().ok_or("d2's command queue")?;
 +            Ok(Gpu {
@@ -2073,7 +2611,7 @@ index 0000000..7a13ddb
 +        })
 +    }
 +
-+    fn load(&self, device: &Device, inp: &Input) -> Loaded {
++    fn load(&self, device: &Device, inp: &Input, rl: &Relaxed) -> Loaded {
 +        let base = Params {
 +            tiles: inp.tiles.len() as u32,
 +            keys: inp.keys.len() as u32,
@@ -2099,6 +2637,19 @@ index 0000000..7a13ddb
 +            out: shared_buffer(device, &vec![0u8; (inp.tiles.len().max(1)) * THREADS * 4]),
 +            no_check: shared_buffer(device, &[0u8; 16]),
 +            run_rows: shared_buffer(device, &words(&inp.run_rows, i32::to_le_bytes)),
++            relaxed: [
++                shared_buffer(device, &words(&rl.f, f32::to_le_bytes)),
++                shared_buffer(device, &words(&rl.franges, u32::to_le_bytes)),
++                shared_buffer(device, &words(&rl.x, i32::to_le_bytes)),
++                shared_buffer(device, &words(&rl.xranges, u32::to_le_bytes)),
++                shared_buffer(
++                    device,
++                    &words(
++                        &[[rl.f.len() as u32, rl.x.len() as u32, rl.max_f, rl.max_x]],
++                        u32::to_le_bytes,
++                    ),
++                ),
++            ],
 +        }
 +    }
 +
@@ -2112,26 +2663,33 @@ index 0000000..7a13ddb
 +        p: Params,
 +        check: &Buffer,
 +        groups: usize,
++        threads: usize,
++        relaxed: bool,
 +    ) -> Result<f64, String> {
 +        autoreleasepool(|_| {
 +            let params = shared_buffer(device, &p.bytes());
 +            let cb = self.queue.commandBuffer().ok_or("d2's command buffer")?;
 +            let encoder = compute_encoder(&cb);
++            let mut buffers: Vec<&Buffer> = vec![
++                &params,
++                &l.tiles,
++                &l.keys,
++                &l.runs,
++                &l.segments,
++                &l.out,
++                check,
++                &l.run_rows,
++            ];
++            // The earlier variants bind exactly the buffers they did.
++            if relaxed {
++                buffers.extend(l.relaxed.iter().map(|b| &**b));
++            }
 +            dispatch_in(
 +                &encoder,
 +                self.pipeline(function),
-+                &[
-+                    &params,
-+                    &l.tiles,
-+                    &l.keys,
-+                    &l.runs,
-+                    &l.segments,
-+                    &l.out,
-+                    check,
-+                    &l.run_rows,
-+                ],
++                &buffers,
 +                groups.max(1),
-+                THREADS,
++                threads,
 +            );
 +            encoder.endEncoding();
 +            spinext_metal::metal::commit_and_wait(&cb)?;
@@ -2146,7 +2704,36 @@ index 0000000..7a13ddb
 +            group_keys: g,
 +            ..l.base
 +        };
-+        self.run(device, function, l, p, &l.no_check, l.base.tiles as usize)
++        self.run(
++            device,
++            function,
++            l,
++            p,
++            &l.no_check,
++            l.base.tiles as usize,
++            THREADS,
++            false,
++        )
++    }
++
++    /// Every tile in one dispatch of relaxed `function`; its GPU seconds.
++    fn time_relaxed(
++        &self,
++        device: &Device,
++        function: &str,
++        threads: usize,
++        l: &Loaded,
++    ) -> Result<f64, String> {
++        self.run(
++            device,
++            function,
++            l,
++            l.base,
++            &l.no_check,
++            l.base.tiles as usize,
++            threads,
++            true,
++        )
 +    }
 +}
 +
@@ -2219,7 +2806,7 @@ index 0000000..7a13ddb
 +            group_keys: g,
 +            ..l.base
 +        };
-+        gpu.run(device, function, l, p, &check_buf, t1 - t0)?;
++        gpu.run(device, function, l, p, &check_buf, t1 - t0, THREADS, false)?;
 +        // SAFETY: shared storage; the command buffer that wrote it has
 +        // completed (`run` waits).
 +        let got = unsafe { read_shared(&check_buf) };
@@ -2259,6 +2846,143 @@ index 0000000..7a13ddb
 +    Ok(checked)
 +}
 +
++/// Runs every relaxed variant in check mode over every tile (in the
++/// chunks of [`check`]) and compares each (key, pixel)'s value with the
++/// exact one (64 · running cover sum − own area, from the CPU's walk);
++/// also the CPU reference from the f64 records. Returns a histogram a
++/// variant (in `RELAXED` order), the reference's, and a hash of each
++/// variant's values (for the comparison after timing).
++fn relaxed_check(
++    gpu: &Gpu,
++    device: &Device,
++    inp: &Input,
++    rl: &Relaxed,
++    l: &Loaded,
++    with_reference: bool,
++) -> Result<(Vec<Hist>, Vec<Hist>, Hist, Hist, Vec<u64>), String> {
++    let max_tile_keys = inp.keys_per_tile as usize;
++    let cap = CHECK_KEYS.max(max_tile_keys).max(1);
++    let check_buf = shared_buffer(device, &vec![0u8; cap * THREADS * 16]);
++    let mut hists = vec![Hist::default(); RELAXED.len()];
++    let mut reference = Hist::default();
++    let mut poly = Hist::default();
++    let mut vs_ref = vec![Hist::default(); RELAXED.len()];
++    let mut hashes = vec![0xcbf2_9ce4_8422_2325u64; RELAXED.len()];
++    let mut t0 = 0usize;
++    while t0 < inp.tiles.len() {
++        let key_base = inp.tiles[t0][0] as usize;
++        let mut t1 = t0;
++        while t1 < inp.tiles.len() {
++            let end = inp.tiles[t1][0] as usize + inp.tiles[t1][1] as usize;
++            if end - key_base > cap {
++                break;
++            }
++            t1 += 1;
++        }
++        let key_end = inp.tiles[t1 - 1][0] as usize + inp.tiles[t1 - 1][1] as usize;
++        let exact: Vec<[i32; THREADS]> = (key_base..key_end)
++            .map(|key| {
++                let mut v = [0i32; THREADS];
++                for (lid, w) in expected_key(inp, key).iter().enumerate() {
++                    v[lid] = 64 * w[2] - w[1];
++                }
++                v
++            })
++            .collect();
++        let mut refs: Vec<[i32; THREADS]> = Vec::new();
++        if with_reference {
++            for key in key_base..key_end {
++                let r = reference_key(rl, key);
++                let pl = polyline_key(inp, key);
++                for lid in 0..THREADS {
++                    reference.add(key, lid, r[lid], exact[key - key_base][lid]);
++                    poly.add(key, lid, pl[lid], exact[key - key_base][lid]);
++                }
++                refs.push(r);
++            }
++        }
++        for (n, (_, function, threads)) in RELAXED.iter().enumerate() {
++            let p = Params {
++                check: 1,
++                tile_base: t0 as u32,
++                check_key_base: key_base as u32,
++                check_cap: cap as u32,
++                ..l.base
++            };
++            gpu.run(device, function, l, p, &check_buf, t1 - t0, *threads, true)?;
++            // SAFETY: shared storage; the command buffer that wrote it has
++            // completed (`run` waits).
++            let got = unsafe { read_shared(&check_buf) };
++            for key in key_base..key_end {
++                for lid in 0..THREADS {
++                    let i = ((key - key_base) * THREADS + lid) * 16;
++                    let v = i32::from_le_bytes(got[i..i + 4].try_into().unwrap());
++                    hists[n].add(key, lid, v, exact[key - key_base][lid]);
++                    if with_reference {
++                        vs_ref[n].add(key, lid, v, refs[key - key_base][lid]);
++                    }
++                    hashes[n] = (hashes[n] ^ u64::from(v as u32)).wrapping_mul(0x100_0000_01b3);
++                }
++            }
++        }
++        t0 = t1;
++    }
++    Ok((hists, vs_ref, reference, poly, hashes))
++}
++
++/// The relaxed variants' items: records, evaluations and accuracy.
++fn relaxed_items(
++    prefix: &str,
++    rl: &Relaxed,
++    (hists, vs_ref, reference, poly): (&[Hist], &[Hist], &Hist, &Hist),
++) -> Vec<(String, String)> {
++    let evals = |ranges: &[[u32; 2]]| -> u64 { ranges.iter().map(|r| u64::from(r[1])).sum::<u64>() * THREADS as u64 };
++    let mut items = vec![
++        (
++            format!("{prefix}relaxed.records"),
++            format!(
++                "float {} of 16 bytes ({} bytes), most a key {}; fixed {} of 32 bytes ({} bytes), \
++                 most a key {}, dropped as flat in Q12 {}, coordinates clamped {}",
++                rl.f.len(),
++                rl.f.len() * 16,
++                rl.max_f,
++                rl.x.len(),
++                rl.x.len() * 32,
++                rl.max_x,
++                rl.x_flat,
++                rl.x_clamped
++            ),
++        ),
++        (
++            format!("{prefix}relaxed.evaluations"),
++            format!(
++                "(pixel, record) pairs: float {}, fixed {}",
++                evals(&rl.franges),
++                evals(&rl.xranges)
++            ),
++        ),
++    ];
++    if reference.n != 0 {
++        items.push((
++            format!("{prefix}accuracy.cpu_f64_reference"),
++            reference.text(),
++        ));
++        items.push((
++            format!("{prefix}accuracy.cpu_f64_exact_points"),
++            poly.text(),
++        ));
++    }
++    for ((name, _, _), h) in RELAXED.iter().zip(hists) {
++        items.push((format!("{prefix}accuracy.{name}"), h.text()));
++    }
++    for ((name, _, _), h) in RELAXED.iter().zip(vs_ref) {
++        if h.n != 0 {
++            items.push((format!("{prefix}against_cpu_f64.{name}"), h.text()));
++        }
++    }
++    items
++}
++
 +/// The `d2:<unit>` unit: one block, or the sweep for `sweep`.
 +pub(super) fn d2_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
 +    if unit == "sweep" {
@@ -2277,7 +3001,8 @@ index 0000000..7a13ddb
 +    let r = metal(&block)?;
 +    let device: Retained<Device> = objc2::Message::retain(r.device());
 +    let gpu = Gpu::new(&device)?;
-+    let l = gpu.load(&device, &inp);
++    let rl = relaxed_of(&inp);
++    let l = gpu.load(&device, &inp, &rl);
 +    let mut checked = Vec::new();
 +    for (name, function, g, sums) in VARIANTS {
 +        if sums {
@@ -2323,6 +3048,13 @@ index 0000000..7a13ddb
 +        ("rounds_max".to_string(), inp.rounds.to_string()),
 +        gpu.pipeline_item(),
 +    ];
++    let mut items = items;
++    let (hists, vs_ref, reference, poly, hashes) =
++        relaxed_check(&gpu, &device, &inp, &rl, &l, true)?;
++    for (k, v) in relaxed_items("", &rl, (&hists, &vs_ref, &reference, &poly)) {
++        eprintln!("{unit} {k}: {v}");
++        items.push((k, v));
++    }
 +    h.block(
 +        block.clone(),
 +        Pace::B2b,
@@ -2334,6 +3066,12 @@ index 0000000..7a13ddb
 +                rows.push((
 +                    name.to_string(),
 +                    gpu.time_all(&device, function, g, &l)? * 1e6,
++                ));
++            }
++            for (name, function, threads) in RELAXED {
++                rows.push((
++                    name.to_string(),
++                    gpu.time_relaxed(&device, function, threads, &l)? * 1e6,
 +                ));
 +            }
 +            Ok(FrameOut { rows, gpu: None })
@@ -2351,6 +3089,12 @@ index 0000000..7a13ddb
 +                &format!("{block} {name} (after timing)"),
 +            )?;
 +        }
++    }
++    let (_, _, _, _, after) = relaxed_check(&gpu, &device, &inp, &rl, &l, false)?;
++    if after != hashes {
++        return Err(format!(
++            "{block}: relaxed values changed across timing: before {hashes:x?}, after {after:x?}"
++        ));
 +    }
 +    Ok(())
 +}
@@ -2370,7 +3114,17 @@ index 0000000..7a13ddb
 +        for n in SWEEP_N {
 +            let name = format!("k{k}_n{n}");
 +            let inp = with_run_rows(sweep_input(k, n));
-+            let l = gpu.load(&device, &inp);
++            let rl = relaxed_of(&inp);
++            let l = gpu.load(&device, &inp, &rl);
++            let (hists, vs_ref, reference, poly, _) =
++                relaxed_check(&gpu, &device, &inp, &rl, &l, true)?;
++            for (key, v) in relaxed_items(
++                &format!("{name}."),
++                &rl,
++                (&hists, &vs_ref, &reference, &poly),
++            ) {
++                items.insert(key, v);
++            }
 +            for (variant, function, g, sums) in VARIANTS {
 +                if sums {
 +                    check(
@@ -2420,6 +3174,14 @@ index 0000000..7a13ddb
 +                    rows.push((
 +                        format!("{variant}.{name}"),
 +                        gpu.time_all(&device, function, g, l)? * 1e6,
++                    ));
++                }
++            }
++            for (variant, function, threads) in RELAXED {
++                for (name, l) in &configs {
++                    rows.push((
++                        format!("{variant}.{name}"),
++                        gpu.time_relaxed(&device, function, threads, l)? * 1e6,
 +                    ));
 +                }
 +            }
