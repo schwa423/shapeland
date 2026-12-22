@@ -11,7 +11,9 @@
 // - `raster_count()` writes each cell run's piece count: a cell run (a
 //   `BatchItem`, design/008) is at most ITEM_CELLS consecutive cells of
 //   one segment along its major axis, the CPU's table lists them in
-//   segment order, and a thread walks at most 2·ITEM_CELLS pieces;
+//   segment order, and a thread walks at most 2·ITEM_CELLS pieces, in
+//   32 bits (`walk_32()`) for a segment `walk_fits_32()` admits and in
+//   64 bits (`walk()`) otherwise, the count and the emit alike;
 // - the scan (`raster_scan_reduce()`, `raster_scan_sums()`,
 //   `raster_scan_blocks()`, a reduce-then-scan over blocks of SCAN_BLOCK
 //   words) turns the counts into each cell run's first position and
@@ -404,6 +406,236 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     return n;
 }
 
+// ------------------------------------------------------- narrow walk
+
+// The 32-bit twins of the helpers above, for segments `walk_fits_32()`
+// admits; each computes the same value as its 64-bit form there.
+
+// R7's largest prepared vertex coordinate in magnitude.
+constant uint NARROW_COORD = 1u << 20;
+
+// Whether every quantity `walk_32()` computes for `s` fits a signed 32-bit
+// integer: each coordinate at most 2^20 in magnitude and
+// |x1 − x0|·|y1 − y0| < 2^31 (`walk_fits_32()` in the model states the
+// proof). The range test is on uint(v) + 2^20, which wraps for every v
+// outside [−2^20, 2^20] to a value above 2^21; the differences are then at
+// most 2^21 and their product is taken in 64 bits.
+static inline bool walk_fits_32(Segment s) {
+    bool in_range = uint(s.x0) + NARROW_COORD <= 2u * NARROW_COORD &&
+                    uint(s.y0) + NARROW_COORD <= 2u * NARROW_COORD &&
+                    uint(s.x1) + NARROW_COORD <= 2u * NARROW_COORD &&
+                    uint(s.y1) + NARROW_COORD <= 2u * NARROW_COORD;
+    if (!in_range) {
+        return false;
+    }
+    ulong adx = ulong(abs(s.x1 - s.x0));
+    ulong ady = ulong(abs(s.y1 - s.y0));
+    return adx * ady < (1ul << 31);
+}
+
+constant int SUB32 = 32;
+
+static inline int floor_div_32(int a, int b) {
+    int q = a / b;
+    return (a % b != 0 && a < 0) ? q - 1 : q;
+}
+
+struct AnchoredCuts32 {
+    int base;
+    int n0;
+    int mul;
+    int from;
+    int den;
+};
+
+static inline int anchored_cut_32(thread const AnchoredCuts32& c, int line) {
+    return c.base + anchored_rhu(c.n0 + c.mul * (line - c.from), c.den);
+}
+
+struct Lines32 {
+    int first;
+    int step;
+    uint count;
+};
+
+static inline Lines32 grid_lines_32(int from, int to) {
+    Lines32 l;
+    if (to > from) {
+        l.first = SUB32 * (floor_div_32(from, SUB32) + 1);
+        l.step = SUB32;
+        l.count = to > l.first ? uint((to - l.first + SUB32 - 1) / SUB32) : 0u;
+    } else {
+        l.first = SUB32 * floor_div_32(from - 1, SUB32);
+        l.step = -SUB32;
+        l.count = l.first > to ? uint((l.first - to + SUB32 - 1) / SUB32) : 0u;
+    }
+    return l;
+}
+
+// `pack_piece()` with the fields computed in 32 bits. Every field is
+// masked to fewer than 32 bits, so a field's low 32 bits, which uint()
+// keeps, are all the key takes; the batch's relative row and column are
+// the same differences modulo 2^32.
+static inline ulong pack_piece_32(thread const KeyPack& k, int xa, int ya, int xb, int yb) {
+    int px = floor_div_32(xa + xb, 2 * SUB32);
+    int py = floor_div_32(ya + yb, 2 * SUB32);
+    int cover = yb - ya;
+    int area = cover * ((xa - SUB32 * px) + (xb - SUB32 * px));
+    ulong value = ((ulong(uint(cover + int(PIECE_COVER_BIAS))) & PIECE_KEY_COVER_MASK)
+                   << PIECE_KEY_COVER_SHIFT) |
+                  ((ulong(uint(area + int(PIECE_AREA_BIAS))) & PIECE_KEY_AREA_MASK)
+                   << PIECE_KEY_AREA_SHIFT);
+    if (!k.batch) {
+        return ((ulong(uint(py + int(PIECE_XY_BIAS))) & PIECE_KEY_PY_MASK) << PIECE_KEY_PY_SHIFT) |
+               ((ulong(uint(px + int(PIECE_XY_BIAS))) & PIECE_KEY_PX_MASK) << PIECE_KEY_PX_SHIFT) |
+               value;
+    }
+    return k.fill | batch_put(uint(py) - uint(k.row0), k.row_shift, k.row_bits) |
+           batch_put(uint(px) - uint(k.column0), k.column_shift, k.column_bits) | value;
+}
+
+// `walk()` in 32 bits, for a segment `walk_fits_32()` admits: the same
+// pieces in the same order, the same count, and the same writes under the
+// same `at + n < cap` test. The differences: the cell run's start is
+// q = v0 + ⌊s·dv·(U − u0) / d⌋ with remainder r, which equal R24's
+// ⌊N / d⌋ and its remainder since s·N = v0·d + s·dv·(U − u0), and whose
+// numerator is below |dv|·d = |dx|·|dy| < 2^31 because U lies strictly
+// between u0 and u1; the order test's products |Y − y0|·|dx| and
+// |X − x0|·|dy| are taken only for lines strictly between the end points,
+// so each is below |dx|·|dy|; the anchored cuts are `walk()`'s; and every
+// coordinate, sum of two coordinates, cover and area is below 2^22. The
+// loop bound is `walk()`'s constant 2·ITEM_CELLS, and no index depends on
+// anything but `at`, the counter n and `cap`.
+static inline uint walk_32(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
+                           thread const KeyPack& k, uint cap) {
+    int x0 = s.x0;
+    int y0 = s.y0;
+    int x1 = s.x1;
+    int y1 = s.y1;
+    int dx = x1 - x0;
+    int dy = y1 - y0;
+    if (dy == 0) {
+        return 0u;
+    }
+    Lines32 rows = grid_lines_32(y0, y1);
+    Lines32 cols = grid_lines_32(x0, x1);
+    int den_r = abs(dy);
+    int den_c = abs(dx);
+    bool major_y = den_r >= den_c;
+    Lines32 major = major_y ? rows : cols;
+    uint end = item.first + ITEM_CELLS;
+    bool last = end > major.count;
+    int u0 = major_y ? y0 : x0;
+    int v0 = major_y ? x0 : y0;
+    int du = major_y ? dy : dx;
+    int dv = major_y ? dx : dy;
+    int d = abs(du);
+    int s_u = du > 0 ? 1 : -1;
+    int s_v = dv < 0 ? -1 : 1;
+    // The start (`item_start()`): the point, the cuts consumed, the anchor.
+    int xa;
+    int ya;
+    uint a;
+    uint b;
+    int anchor_u;
+    int q;
+    int r;
+    if (item.first == 0u) {
+        xa = x0;
+        ya = y0;
+        a = 0u;
+        b = 0u;
+        anchor_u = u0;
+        q = v0;
+        r = 0;
+    } else {
+        int u = major.first + int(item.first - 1u) * major.step;
+        int t = s_u * dv * (u - u0);
+        int qq = floor_div_32(t, d);
+        r = t - qq * d;
+        q = v0 + qq;
+        int v = q + (2 * r >= d ? 1 : 0);
+        int minor = 0;
+        if (dv > 0) {
+            minor = floor_div_32(q, SUB32) - floor_div_32(v0, SUB32);
+        } else if (dv < 0) {
+            int ceil_n = q + (r != 0 ? 1 : 0);
+            minor = floor_div_32(v0 + SUB32 - 1, SUB32) - floor_div_32(ceil_n + SUB32 - 1, SUB32);
+        }
+        xa = major_y ? v : u;
+        ya = major_y ? u : v;
+        a = major_y ? item.first : uint(minor);
+        b = major_y ? uint(minor) : item.first;
+        anchor_u = u;
+    }
+    AnchoredCuts32 major_cuts = {q, r, s_u * dv, anchor_u, d};
+    AnchoredCuts32 minor_cuts = {anchor_u, -s_v * s_u * r, s_v * du, q, abs(dv)};
+    AnchoredCuts32 row_cuts = major_y ? major_cuts : minor_cuts;
+    AnchoredCuts32 col_cuts = major_y ? minor_cuts : major_cuts;
+    uint n = 0u;
+    for (uint step = 0u; step < 2u * ITEM_CELLS; ++step) {
+        if (!last && (major_y ? a : b) >= end) {
+            break;
+        }
+        if (a >= rows.count && b >= cols.count) {
+            break;
+        }
+        int yy = rows.first + int(a) * rows.step;
+        int xx = cols.first + int(b) * cols.step;
+        // -1: the row cut comes first, 1: the column cut, 0: both.
+        int order;
+        if (b >= cols.count) {
+            order = -1;
+        } else if (a >= rows.count) {
+            order = 1;
+        } else {
+            int row_t = abs(yy - y0) * den_c;
+            int col_t = abs(xx - x0) * den_r;
+            order = row_t < col_t ? -1 : (row_t > col_t ? 1 : 0);
+        }
+        int xb;
+        int yb;
+        if (order < 0) {
+            xb = anchored_cut_32(row_cuts, yy);
+            yb = yy;
+            a += 1u;
+        } else if (order > 0) {
+            xb = xx;
+            yb = anchored_cut_32(col_cuts, xx);
+            b += 1u;
+        } else {
+            // The same lattice point, exact in both coordinates.
+            xb = xx;
+            yb = yy;
+            a += 1u;
+            b += 1u;
+        }
+        if (emit && at + n < cap) {
+            keys[at + n] = pack_piece_32(k, xa, ya, xb, yb);
+        }
+        n += 1u;
+        xa = xb;
+        ya = yb;
+    }
+    if (last) {
+        if (emit && at + n < cap) {
+            keys[at + n] = pack_piece_32(k, xa, ya, x1, y1);
+        }
+        n += 1u;
+    }
+    return n;
+}
+
+// The walk of cell run `item` of `s`: `walk_32()` when `walk_fits_32()`
+// admits `s`, else `walk()`. Count and emit take the same one.
+static inline uint walk_any(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
+                            thread const KeyPack& k, uint cap) {
+    if (walk_fits_32(s)) {
+        return walk_32(s, item, emit, keys, at, k, cap);
+    }
+    return walk(s, item, emit, keys, at, k, cap);
+}
+
 // The packing of design/006's per-fill pieces.
 constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
 
@@ -422,7 +654,7 @@ kernel void raster_count(device const Segment* segments [[buffer(0)]],
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    counts[gid] = walk(segments[item.segment], item, false, nullptr, 0u, k, NO_CAP);
+    counts[gid] = walk_any(segments[item.segment], item, false, nullptr, 0u, k, NO_CAP);
 }
 
 // Emit: one thread per cell run writes its pieces from its position.
@@ -437,7 +669,7 @@ kernel void raster_emit(device const Segment* segments [[buffer(0)]],
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    walk(segments[item.segment], item, true, keys, positions[gid], k, NO_CAP);
+    walk_any(segments[item.segment], item, true, keys, positions[gid], k, NO_CAP);
 }
 
 // ---------------------------------------------------------------- scan
@@ -750,7 +982,7 @@ kernel void batch_emit(device const Segment* segments [[buffer(0)]],
     k.row_bits = p.row_bits;
     k.column_shift = p.column_shift;
     k.column_bits = p.column_bits;
-    walk(segments[item.segment], item, true, keys, positions[gid], k, p.pieces_cap);
+    walk_any(segments[item.segment], item, true, keys, positions[gid], k, p.pieces_cap);
 }
 
 // Heads: one thread per sorted key writes 1 if it starts a run of equal

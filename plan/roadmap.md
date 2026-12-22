@@ -65,6 +65,27 @@ implementations (CPU, SIMD, Metal), developed unattended on the
 `spinext/PROGRESS.md`, not here. Not on the path of M2 to M5; its S2
 measurements feed OQ-23.
 
+Work the side track has taken on beyond design/003's first build, each
+by its own decision (state as of 2026-12-22; the branch's log has the
+detail):
+
+- Retained transforms and level crossing on `metal`: design/017 (D-89)
+  and design/018 (D-91), merged. Flattening on lent threads (D-93,
+  D-96) is built on a side branch and not merged: its steady frames
+  timed slower.
+- Early commit of a frame's rasterize chains: design/019 (D-95), built
+  on a side branch, timed, not yet merged.
+- Application-shaped measurements (damage, text, first heavy frame, a
+  game-shaped frame): design/020 (D-98), its CPU-only steps built.
+- Kernel steps that change no behaviour (D-83 item 1): atomics in the
+  count and emit stages, a 32-bit segment walk.
+- Research: GPU scaling and a per-tile probe (D-92, D-100;
+  `research/spinext-gpu-scaling-findings.md`,
+  `research/spinext-gpu-scaling-followup.md`); three application
+  studies (D-94; `research/app-damage-swapchain.md`,
+  `research/app-ui-framework-text.md`, `research/app-side-scroller.md`);
+  timing against the Vello renderers (D-90).
+
 ## M2 — Toy platform
 
 Goal: the Fuchsia-shaped substrate, pure logic, heavily unit-tested, no

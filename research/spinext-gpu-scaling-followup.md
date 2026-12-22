@@ -390,8 +390,117 @@ scene; long near-horizontal edges (the 64-bit paths).
    under integer rule I 0.61 and 0.50, in float 0.40 and 0.37; its
    per-frame tables (10.8 and 14.3 ms of CPU as probed) have to be
    kept across frames or built on the GPU for any of that to count.
+   Against the present pipeline with n1 and n2 in it the exact form
+   no longer leads (section 9).
    **New item from section 7:** today's kernels carry 64-bit paths in
    their hot loops as the probe's did; splitting them out changes no
    behaviour (D-83 item 1) and is to be tried on `walk` first. The slope (time per piece × pieces per
    pixel of scale) is unchanged by anything above; N2 is the next
    kernel item, and it lowers the constant, not the slope.
+
+## 9. The per-tile path beside the present pipeline with n1 and n2
+
+Step n2 (D-100) gives the present rasterize kernel a 32-bit walk for
+segments that fit one; every segment of Tiger and Paris does. The probe
+was rebuilt on that commit (`8e71d33`, which also holds n1) and run
+twice, `run --blocks d2-relaxed3,flush-scenes,bench` in one command, on
+2026-12-21 between 22:10:36 and 22:14:54 PST. Each run records AC power
+and the high power mode at its start and its end; the load average was
+3 at the start. The two runs agree within 1% on every row below.
+Tables: `spinext-gpu-scaling-probe/data/d2-on-n2-{1,2}/`. These are two
+runs of one binary, not a judged before and after; n2's own comparison
+has not run yet.
+
+GPU ms to pixels, the two runs' values; "present" is the staged flush's
+sum plus a move frame's `gpu_cb_plain`, as in section 7.
+
+| | Paris 1280 × 800 | Paris 2048 × 2048 | Tiger 1280 × 800 | Tiger 2048 × 2048 |
+|---|---|---|---|---|
+| Present, with n1 and n2 | 7.20, 7.16 | 15.27, 15.21 | 1.10, 1.10 | 2.51, 2.51 |
+| Per-tile, exact (split) | 8.55, 8.55 | 15.20, 15.19 | 0.94, 0.95 | 2.82, 2.83 |
+| Per-tile, rule I | 6.25, 6.23 | 10.92, 10.91 | 0.77, 0.78 | 2.43, 2.43 |
+| Per-tile, float | 4.09, 4.08 | 8.07, 8.06 | 0.64, 0.65 | 2.21, 2.21 |
+
+- **The exact per-tile path no longer leads.** On Paris it takes 1.19
+  and 1.00 of the present pipeline's GPU time (0.84 and 0.70 before n1
+  and n2), on Tiger 0.86 and 1.12. With its per-frame tables still on
+  the CPU, there is no case left for it as an intermediate step on
+  speed alone.
+- **Rule I and float still lead on Paris:** 0.87 and 0.72, and 0.57 and
+  0.53. On Tiger rule I is 0.70 and 0.97.
+- **Growth with the surface is unchanged in kind:** the present
+  pipeline 2.12 times from the small size to the large on Paris, the
+  per-tile exact path 1.78 times.
+
+Where the present flush's time went, Paris, staged rows in ms, the run
+of section 7 (before n1 and n2) against these two:
+
+| Stage | 1280 × 800 | 2048 × 2048 |
+|---|---|---|
+| count | 0.61 to 0.16 | 1.17 to 0.23 |
+| emit | 2.06 to 0.45 | 3.87 to 0.81 |
+| sort | 2.37 to 2.32 | 4.61 to 4.55 |
+| reduce (n1) | 2.19 to 1.27 | 5.63 to 2.95 |
+| sum | 7.40 to 4.32 | 15.50 to 8.70 |
+
+What is left of the present path on Paris is the piece sort (over half
+of the flush) and the composite stage of the frame itself (2.02 and
+4.50 ms of a move frame's 3.05 and 6.72). The real flush inside a zoom
+frame still reads well above its staged sum (8.4 against 4.3 ms, and
+12.8 to 14.5 against 8.7), the performance state of section 1, which is
+design/019's subject.
+
+
+## 10. A marker for solid tiles, and what it hides (counts)
+
+The owner's question: an interior tile's 256 coverage bytes are all
+255, so could such tiles share one well-known ID and hold no bytes?
+Counted on the CPU from the probe's frame tables and the exact
+coverage of every slot pixel, on the zoom frame of sections 5 to 9
+(`data/d2-solid/d2-solid.tsv`). Nothing here is timed.
+
+| Slots | Tiger 1280 × 800 | Tiger 2048 × 2048 | Paris 1280 × 800 | Paris 2048 × 2048 |
+|---|---|---|---|---|
+| allocated (bounding boxes) | 23,372 | 140,061 | 183,510 | 636,353 |
+| edge (a segment record) | 5,750 | 16,167 | 106,493 | 209,673 |
+| interior solid | 3,430 | 28,647 | 7,089 | 46,777 |
+| no record, cover changes by row | 0 | 0 | 147 | 752 |
+| untouched | 14,192 | 95,247 | 69,781 | 379,151 |
+| bytes allocated, MB | 6.0 | 35.9 | 47.0 | 162.9 |
+| bytes written today, MB | 2.35 | 11.47 | 29.11 | 65.84 |
+| bytes with a marker, MB | 1.47 | 4.14 | 27.30 | 53.87 |
+| solid share of written slots | 37% | 64% | 6.2% | 18.2% |
+
+- **The marker is worth much on Tiger and little on Paris.** Paris at
+  this view is mostly edge: its shapes are small against a 16 px
+  tile. The larger saving in memory is not allocating the untouched
+  slots of each bounding box (163 to 66 MB on Paris at 2048 × 2048),
+  which a count and a prefix sum over "needs bytes" gives; the probe
+  already has the per-slot counts, the scan kernels and the list of
+  non-empty slots.
+- **A fifth kind.** 147 and 752 Paris slots have no record and are
+  neither empty nor solid: a horizontal edge, which makes no record,
+  crosses the tile, so the incoming cover changes part of the way
+  down, and every pixel row is uniform. A marker scheme keeps bytes
+  for these (or 16 values a slot).
+- **Occlusion.** Taking in each surface tile the topmost solid entry
+  whose instance is opaque (opacity 255, an opaque colour, every
+  enclosing group at opacity 255 with no clip) and starting the blend
+  there skips 31% and 48% of Tiger's list entries and 4.1% and 12.2%
+  of Paris's. The median list depth on Paris goes from 30 to 28 and
+  from 15 to 13: 2,437 of its 2,606 groups have an opacity below 255,
+  so few solid tiles can hide anything. Edge slots that then need no
+  coverage at all: 812 and 2,774 on Tiger (14% and 17% of its edge
+  slots), 69 and 547 on Paris.
+- **In time, as estimates from section 7's stage times:** at most
+  0.07 and 0.3 ms of Paris's 5.6 and 9.0 ms coverage stage, and 0.05
+  and 0.34 ms of its 1.14 and 2.76 ms blend; on Tiger about 0.1 and
+  0.7 ms of blend.
+- **Not counted:** even-odd fills (no placement here uses one), group
+  clips, gradients, other views, retained and move frames.
+
+So the marker belongs in any per-tile design as a matter of course
+(Vello's "solid" command is the same idea, as far as the author
+recalls, unchecked), but on the scene that sets the per-tile path's
+cost it moves the totals by a few percent, and the ranking of section
+9 stands.
