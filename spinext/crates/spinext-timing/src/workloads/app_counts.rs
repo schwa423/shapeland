@@ -34,7 +34,9 @@ use spinext_testkit::scene::{FillId, InstanceDesc, SceneDesc};
 use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
 use spinext_testkit::workload::union_area;
 
-use crate::tsv::SampleRecord;
+use crate::checksum::{Checksum, checksum_file};
+use crate::stats;
+use crate::tsv::{SampleRecord, SamplesFile, escape, write_table};
 
 use super::host::{FrameFn, FrameOut, Host, Pace};
 
@@ -320,7 +322,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         Some("damage") => {}
         Some(other) => {
             return Err(format!(
-                "no subcommand {other:?} (this build has damage and text; ratios is a later step)"
+                "no subcommand {other:?} (app-counts has damage, text and ratios)"
             ));
         }
         None => return Err("usage: app-counts damage --out DIR [--s2 FILE]".into()),
@@ -1565,7 +1567,7 @@ pub struct RatioPair {
 impl RatioPair {
     /// The pair's `pair` cell: `{num} over {den}`.
     pub fn name(&self) -> String {
-        todo!("a3: RatioPair::name")
+        format!("{} over {}", self.num, self.den)
     }
 }
 
@@ -1623,8 +1625,100 @@ pub fn ratio_rows(
     b: &[SampleRecord],
     pairs: &[RatioPair],
 ) -> Result<Vec<RatioRow>, String> {
-    let _ = (a, b, pairs);
-    todo!("a3: ratio_rows")
+    let sides = [("a", side_index(a)), ("b", side_index(b))];
+    let mut out = Vec::new();
+    for pair in pairs {
+        for row in &pair.rows {
+            let mut ratios = Vec::new();
+            let mut lacking = Vec::new();
+            for (side, index) in &sides {
+                let got = side_ratios(side, index, pair, row)?;
+                if got.is_empty() {
+                    lacking.push(*side);
+                }
+                ratios.extend(got);
+            }
+            match lacking.as_slice() {
+                [] => {}
+                [_, _] => continue,
+                [side] => {
+                    return Err(format!(
+                        "{side}/samples.tsv: no run holds {:?} and {:?}'s row {row:?}, which \
+                         the other side's runs hold",
+                        pair.num, pair.den
+                    ));
+                }
+                _ => unreachable!("two sides"),
+            }
+            let q = stats::quartiles(&ratios).expect("a run with a ratio");
+            let min = ratios.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            out.push(RatioRow {
+                pair: pair.name(),
+                row: row.clone(),
+                runs: ratios.len() as u32,
+                median: q.median,
+                q1: q.q1,
+                q3: q.q3,
+                min,
+                max,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// One side's present values by block, row and run.
+type SideIndex<'a> = BTreeMap<(&'a str, &'a str), BTreeMap<u32, Vec<f64>>>;
+
+/// `samples`' present values (an absent value is left out) by block, row
+/// and run.
+fn side_index(samples: &[SampleRecord]) -> SideIndex<'_> {
+    let mut index = SideIndex::new();
+    for s in samples {
+        if let Some(v) = s.value_us {
+            index
+                .entry((s.block.as_str(), s.row.as_str()))
+                .or_default()
+                .entry(s.run)
+                .or_default()
+                .push(v);
+        }
+    }
+    index
+}
+
+/// The per-run ratios of `pair`'s `row` on one side, in run order: each
+/// run that holds the row in both blocks gives m(num) over m(den); a run
+/// holding neither gives none; a run holding one only is an error naming
+/// `side`, the run and the block that lacks the row.
+fn side_ratios(
+    side: &str,
+    index: &SideIndex<'_>,
+    pair: &RatioPair,
+    row: &str,
+) -> Result<Vec<f64>, String> {
+    let empty = BTreeMap::new();
+    let num = index.get(&(pair.num.as_str(), row)).unwrap_or(&empty);
+    let den = index.get(&(pair.den.as_str(), row)).unwrap_or(&empty);
+    let runs: BTreeSet<u32> = num.keys().chain(den.keys()).copied().collect();
+    let mut ratios = Vec::with_capacity(runs.len());
+    for run in runs {
+        let (n, d) = match (num.get(&run), den.get(&run)) {
+            (Some(n), Some(d)) => (n, d),
+            (Some(_), None) => return Err(lacks(side, run, &pair.den, row)),
+            (None, Some(_)) => return Err(lacks(side, run, &pair.num, row)),
+            (None, None) => unreachable!("a run of either block"),
+        };
+        let n = stats::median(n).expect("a present value");
+        let d = stats::median(d).expect("a present value");
+        ratios.push(n / d);
+    }
+    Ok(ratios)
+}
+
+fn lacks(side: &str, run: u32, block: &str, row: &str) -> String {
+    format!("{side}/samples.tsv: run {run}: block {block:?} has no {row:?} value")
 }
 
 /// The arguments of `app-counts ratios`.
@@ -1640,8 +1734,22 @@ pub struct RatiosArgs {
 /// Parses `app-counts ratios`' arguments after `ratios`: `--data DIR
 /// --out DIR`, both required.
 pub fn parse_ratios_args(args: &[String]) -> Result<RatiosArgs, String> {
-    let _ = args;
-    todo!("a3: parse_ratios_args")
+    let usage = "usage: app-counts ratios --data DIR --out DIR";
+    let (mut data, mut out) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let slot = match a.as_str() {
+            "--data" => &mut data,
+            "--out" => &mut out,
+            other => return Err(format!("unknown argument {other:?} ({usage})")),
+        };
+        let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+        *slot = Some(PathBuf::from(v));
+    }
+    Ok(RatiosArgs {
+        data: data.ok_or_else(|| format!("--data DIR is required ({usage})"))?,
+        out: out.ok_or_else(|| format!("--out DIR is required ({usage})"))?,
+    })
 }
 
 /// Reads `data/a/samples.tsv` and `data/b/samples.tsv` (only those: never
@@ -1657,8 +1765,48 @@ pub fn write_ratios(
     out: &std::path::Path,
     pairs: &[RatioPair],
 ) -> Result<Vec<String>, (u8, String)> {
-    let _ = (data, out, pairs);
-    todo!("a3: write_ratios")
+    let read = |side: &str| -> Result<(Vec<SampleRecord>, Checksum), (u8, String)> {
+        let p = data.join(side).join("samples.tsv");
+        let f = std::fs::File::open(&p).map_err(|e| (1, format!("{}: {e}", p.display())))?;
+        let samples = SamplesFile::read(std::io::BufReader::new(f))
+            .map_err(|e| (1, format!("{}: {e}", p.display())))?
+            .samples;
+        let sum = checksum_file(&p).map_err(|e| (1, e))?;
+        Ok((samples, sum))
+    };
+    let (a, a_sum) = read("a")?;
+    let (b, b_sum) = read("b")?;
+    let rows = ratio_rows(&a, &b, pairs).map_err(|e| (1, format!("{}: {e}", data.display())))?;
+    let mut header = a_sum.header_pairs("a_samples");
+    header.extend(b_sum.header_pairs("b_samples"));
+    let fields: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            let f = |v: f64| format!("{v:.4}");
+            vec![
+                escape(&r.pair),
+                escape(&r.row),
+                r.runs.to_string(),
+                f(r.median),
+                f(r.q1),
+                f(r.q3),
+                f(r.min),
+                f(r.max),
+            ]
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    write_table(&mut bytes, &header, RATIOS_COLUMNS, &fields)
+        .map_err(|e| (1, format!("ratios.tsv: {e}")))?;
+    std::fs::create_dir_all(out).map_err(|e| (1, format!("{}: {e}", out.display())))?;
+    let p = out.join("ratios.tsv");
+    std::fs::write(&p, bytes).map_err(|e| (1, format!("{}: {e}", p.display())))?;
+    Ok(vec![format!(
+        "wrote {}: {} rows of {} pairs",
+        p.display(),
+        rows.len(),
+        pairs.len()
+    )])
 }
 
 /// `app-counts ratios`: [`write_ratios`] over [`ratio_pairs`].
@@ -3155,7 +3303,6 @@ mod ratios_tests {
     /// Catches: the two blocks swapped (the cell reads the inverse of the
     /// ratio written); one block only.
     #[test]
-    #[ignore = "a3"]
     fn a_pair_is_named_num_over_den() {
         assert_eq!(pair(&[]).name(), format!("{NUM} over {DEN}"));
     }
@@ -3174,7 +3321,6 @@ mod ratios_tests {
     /// samples taken in; `runs` not 5; the rows in another order;
     /// `runs.tsv` required.
     #[test]
-    #[ignore = "a3"]
     fn ratios_of_a_hand_made_samples_file() {
         let d = scratch("hand-made");
         hand_made(&d);
@@ -3239,7 +3385,6 @@ mod ratios_tests {
     /// collapsed before ranking (2 2 2 5 as 2 5: median 5; 1 1 1 1 9 as
     /// 1 9: median 9).
     #[test]
-    #[ignore = "a3"]
     fn the_quartile_rule_on_small_counts() {
         let cases: [(&[f64], usize, Stats); 6] = [
             (&[3.0, 1.0], 1, (2, 3.0, 1.0, 3.0, 1.0, 3.0)),
@@ -3277,7 +3422,6 @@ mod ratios_tests {
     /// so A's run 3 dropped: 2 runs); a run without the pair counted
     /// (4 runs) or refused; a side's missing run taken as an error.
     #[test]
-    #[ignore = "a3"]
     fn fewer_runs_on_a_side_are_counted() {
         let mut a = run_of(1, &[2.0], &[1.0]);
         a.extend(row(2, OTHER, "frame_wall", &some(&[9.0])));
@@ -3300,7 +3444,6 @@ mod ratios_tests {
     /// the comparison made); a missing median taken as 0 (a ratio of
     /// infinity or 0 written); the error naming the wrong side or block.
     #[test]
-    #[ignore = "a3"]
     fn a_run_lacking_a_row_is_status_1() {
         let d = scratch("lacking");
         let mut b = run_of(1, &[2.0], &[1.0]);
@@ -3343,7 +3486,6 @@ mod ratios_tests {
     /// Catches: a table computed from one side alone, presented as the
     /// comparison's (its `runs` half the design's).
     #[test]
-    #[ignore = "a3"]
     fn a_pair_on_one_side_only_is_status_1() {
         let d = scratch("one-side");
         write_side(&d, "a", run_of(1, &[2.0], &[1.0]));
@@ -3365,7 +3507,6 @@ mod ratios_tests {
     /// run of the command would fail); a row of zeros or `-` written for
     /// it; no file when no pair is present.
     #[test]
-    #[ignore = "a3"]
     fn a_pair_neither_side_holds_gives_no_row() {
         let d = scratch("absent");
         write_side(&d, "a", run_of(1, &[2.0], &[1.0]));
@@ -3399,7 +3540,6 @@ mod ratios_tests {
     /// the checksum of another file (`runs.tsv`, the output) or of the
     /// file's parsed records; keys other than `compare.tsv`'s.
     #[test]
-    #[ignore = "a3"]
     fn both_checksums_in_the_header() {
         let d = scratch("checksums");
         hand_made(&d);
@@ -3424,7 +3564,6 @@ mod ratios_tests {
     /// unknown argument ignored; a parse failure reported as status 1;
     /// `ratios` routed to `damage`'s parser.
     #[test]
-    #[ignore = "a3"]
     fn ratios_bad_arguments_are_status_2() {
         let d = scratch("args");
         hand_made(&d);
@@ -3460,7 +3599,6 @@ mod ratios_tests {
     /// or an empty one, written with status 0); a bad file reported as
     /// bad arguments (status 2); only one side's file opened.
     #[test]
-    #[ignore = "a3"]
     fn a_missing_or_unreadable_side_is_status_1() {
         let cases: [(&str, Make); 4] = [
             ("no-b", |d| write_side(d, "a", run_of(1, &[2.0], &[1.0]))),
@@ -3502,7 +3640,6 @@ mod ratios_tests {
     /// Catches: the names file read and carried into the header or the
     /// lines (a "machine state" header copied from beside the samples).
     #[test]
-    #[ignore = "a3"]
     fn no_process_name_reaches_ratios_tsv() {
         const MARKER: &str = "a3tMarkerProcessName";
         let d = scratch("names");

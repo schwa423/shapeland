@@ -741,8 +741,10 @@ pub fn params_item(p: &Params) -> String {
 ///
 /// READING: the design names the field and its value, not this helper.
 pub fn run_params(params: &Params, earlier_runs: usize) -> Params {
-    let _ = earlier_runs;
-    *params
+    Params {
+        rotation: earlier_runs,
+        ..*params
+    }
 }
 
 /// Runs one run as `args` says and writes its files. Stops at the first
@@ -1114,7 +1116,6 @@ mod rotation_tests {
     /// the bias section 7 removes kept); the run's own number (one
     /// more) given; another field changed with it.
     #[test]
-    #[ignore = "a3"]
     fn a_run_takes_the_earlier_runs_as_rotation() {
         let p = Params {
             width: 640,

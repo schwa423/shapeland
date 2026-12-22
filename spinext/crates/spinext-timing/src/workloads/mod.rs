@@ -968,8 +968,11 @@ pub fn rotated(units: &[Unit], rotation: usize) -> Vec<Unit> {
 /// READING: one helper for every such group; the design states the rule,
 /// not where it lives.
 pub fn ordered_blocks<T>(blocks: Vec<T>, rotation: usize) -> Vec<T> {
-    let _ = (blocks, rotation);
-    todo!("a3: ordered_blocks")
+    let mut blocks = blocks;
+    if rotation % 2 == 1 {
+        blocks.reverse();
+    }
+    blocks
 }
 
 /// The workloads' parameters (design/009's defaults).
@@ -1448,7 +1451,6 @@ mod ordered_blocks_tests {
     /// c b a); the parity inverted (run 0 reversed); the list reversed
     /// at every rotation.
     #[test]
-    #[ignore = "a3"]
     fn reversed_on_odd_rotations() {
         let listed = vec!["a", "b", "c"];
         for (rotation, want) in [
