@@ -252,7 +252,6 @@ fn the_units_frames() {
 /// `light_*` row, which `b2b` has not (an error in every comparison), or
 /// `warm_wall`; Glyph's 0 over 0; a pair left out of `ratio_pairs()`.
 #[test]
-#[ignore = "a7"]
 fn the_pairs() {
     let got: Vec<(String, String, Vec<String>)> = ratio_pairs()
         .into_iter()
@@ -302,7 +301,6 @@ fn the_pairs() {
 ///
 /// Catches: step 1 or 29, or an index taken for a step.
 #[test]
-#[ignore = "a7"]
 fn the_typing_step() {
     if noto_sans().is_none() {
         println!("SKIPPED: the_typing_step: the corpus has no Noto Sans");
@@ -324,7 +322,6 @@ fn the_typing_step() {
 /// the multiple below 30, or over it where 30 is one; 31 frames for 31
 /// cycles, or cycles of N.
 #[test]
-#[ignore = "a7"]
 fn the_warm_up_and_the_timed_frames() {
     for (light, want) in [
         (1, 30),
@@ -352,7 +349,6 @@ fn the_warm_up_and_the_timed_frames() {
 /// cycle of N frames; the heavy frame first; a cycle counted from the first
 /// timed frame alone or from 1.
 #[test]
-#[ignore = "a7"]
 fn one_heavy_slot_a_cycle_at_the_same_place() {
     for light in [1, 2, 10, 30] {
         let block = paced(light, 8_333_333, Load::None);
@@ -474,7 +470,6 @@ fn frames_as_the_table(
 /// Catches: the light frame over the whole surface or over the centre; the
 /// heavy one over the step's damage; rasters made each heavy frame.
 #[test]
-#[ignore = "a7"]
 fn typing_frames() {
     if !gpu("typing_frames") {
         return;
@@ -494,7 +489,6 @@ fn typing_frames() {
 /// view, or a frame of rasters since released; a heavy frame that keeps one
 /// view (no raster to make); a light frame over the whole surface.
 #[test]
-#[ignore = "a7"]
 fn bench_frames() {
     if !gpu("bench_frames") {
         return;
@@ -524,7 +518,6 @@ fn bench_frames() {
 /// chains; a flush or a render of the check or of the frame before counted
 /// in; `heavy_prepare` left at 0, or `heavy_wall` in its place.
 #[test]
-#[ignore = "a7"]
 fn gpu_rows_hold_the_early_flush() {
     if !gpu("gpu_rows_hold_the_early_flush") {
         return;
@@ -571,7 +564,6 @@ fn gpu_rows_hold_the_early_flush() {
 ///
 /// Catches: light frames, or a `warm_wall`, in `b2b`.
 #[test]
-#[ignore = "a7"]
 fn b2b_is_heavy_frames_only() {
     if !gpu("b2b_is_heavy_frames_only") {
         return;
@@ -613,7 +605,6 @@ fn b2b_is_heavy_frames_only() {
 /// `heavy_wall` or `heavy_cpu` with the load in it; `WorkFactor::One`; a
 /// load of the renderer's own work.
 #[test]
-#[ignore = "a7"]
 fn warm_loads_the_gpu_and_spin_the_thread() {
     if !gpu("warm_loads_the_gpu_and_spin_the_thread") {
         return;
@@ -692,7 +683,6 @@ fn warm_loads_the_gpu_and_spin_the_thread() {
 /// the block's own; rows of a light frame on a heavy one's sample; an item
 /// or a row lost on the way.
 #[test]
-#[ignore = "a7"]
 fn a_host_block_of_two_cycles() {
     if !gpu("a_host_block_of_two_cycles") {
         return;
