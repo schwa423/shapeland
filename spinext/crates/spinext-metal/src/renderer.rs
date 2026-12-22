@@ -3898,7 +3898,7 @@ impl Intermediates for MetalRenderer {
 pub mod testing {
     pub use crate::batch_hooks::{FlushLog, PoolLog};
     pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
-    pub use crate::raster::{LoopKernel, LoopOutput};
+    pub use crate::raster::{LoopKernel, LoopOutput, TAIL_FLOOR};
 
     use spinext_core::layout::{
         BATCH_PIECE_MAX_BITS, BatchItem, COUNT_ROWS, COUNT_TOTAL, FrameKey, KEY_SORT_LO,
@@ -4337,6 +4337,12 @@ pub mod testing {
         /// bytes, 0 for a set not made.
         fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS];
 
+        /// design/019 (sections 1 and 6, step f3): sets the tail floor,
+        /// in place of [`TAIL_FLOOR`]: the piece bound of the queue at
+        /// or above which the end of a batch call makes T2's early
+        /// flush; `u32::MAX`: no T2.
+        fn set_tail_floor(&mut self, pieces: u32);
+
         /// The target buffer `token` refers to: the renderer's target
         /// buffer when the render was issued (a later size change makes the
         /// renderer a new one; the token keeps its own), W × H `RGBA8`
@@ -4754,6 +4760,10 @@ pub mod testing {
             MetalRenderer::early_set_bytes(self)
         }
 
+        fn set_tail_floor(&mut self, pieces: u32) {
+            MetalRenderer::set_tail_floor(self, pieces)
+        }
+
         fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
             MetalRenderer::in_place_buffer(self, token)
         }
@@ -5026,6 +5036,12 @@ pub mod testing {
                     .sum::<u64>()
                     + self.flat.rows[set].length() as u64
             })
+        }
+
+        /// See [`crate::renderer::testing::Hooks::set_tail_floor`].
+        pub(crate) fn set_tail_floor(&mut self, pieces: u32) {
+            let _ = pieces;
+            todo!("design/019 step f3: the tail floor and T2")
         }
 
         /// The early flushes the open group has made (design/019).

@@ -91,7 +91,67 @@
 //!   none. Catches early flushes off by default (section 1, "On by
 //!   default"), which no other case here sees.
 //!
-//! Left to f3 (f3-t adds them): `set_tail_floor`, T2, `TAIL_FLOOR`.
+//! Step f3's cases (T2, `TAIL_FLOOR`, `set_tail_floor`: section 1's T2,
+//! section 6, and the testing plan's parts marked "At f3"), ignored `f3`
+//! until its builder removes the attribute; each fails at the
+//! `set_tail_floor` skeleton or, for `t2_on_by_default`, at its
+//! assertion. At a forced capacity the scene's tail (7,177 pieces for
+//! Glyph, 14,161 for Line) is far under `TAIL_FLOOR`, so the f2 cases
+//! above keep their counts with T2 built (`t2_group_log` asserts it):
+//!
+//! - `t2_equality_glyph`, `t2_equality_line` (Equality, "At f3"): the
+//!   tail floor at the last chain's bound: after the batch call nothing
+//!   is queued and every raster has a `ready_at`; `early` 4, every early
+//!   set written, four `FlushTimes` entries, each `early`; the group's
+//!   chains, fills and dispatches those of the frame with early flushes
+//!   off and four command buffers more; values and pixels `cpu`'s, a
+//!   raster of the tail read before the render included. Catches T2
+//!   missing from `rasterize_all`, T2 comparing with `>` where section 1
+//!   says "at least", T2 not taking early set k (`early_set_bytes`), and
+//!   T2's value not given to the pool (`ready_at`, I3).
+//! - `t2_group_log` (The group's log, "At f3"): under the floor (the
+//!   tail's bound plus one) the frame's `FlushLog`, `PoolLog` and
+//!   `FrameLog` are those of the same calls with `set_tail_floor(u32::MAX)`
+//!   (no T2); over it, one chain's fills less its last in one batch (one
+//!   T2 flush, nothing queued), then that last fill in a second batch
+//!   (under the floor: queued), then `flush()`: the group's log has every
+//!   fill, `early` 1, one chain and one command buffer more than the same
+//!   calls without T2 (section 1, D-84: a second batch after a T2).
+//!   Catches T2 ignoring the floor (the testing plan's mutation), and the
+//!   group's log giving the last flush only.
+//! - `t2_held_set_deferred`: `hold_early_set(0, true)` with the floor at
+//!   the tail: `early_deferred` 4, the three T1s and the T2 (section 6);
+//!   with the floor one above: 3. Catches a T2 that skips the guard, a T2
+//!   not counted in `early_deferred`, and one counted under the floor.
+//! - `t2_fifth_deferred`: the scene's frame (three T1s and a T2: early
+//!   sets 0 to 3), then a batch of one fill over the floor: that T2 is
+//!   the group's fifth trigger and is deferred (section 2, "Four sets";
+//!   Predictions, "the fifth chain's tail"): the fill stays queued, the
+//!   render carries it, `early` 4, `early_deferred` 1. Catches a T2 past
+//!   `EARLY_SETS` made, or not counted.
+//! - `t2_entry_points`: T2 at the end of `rasterize_placed_all` and
+//!   `rasterize_checked_all` as of `rasterize_all`; none after single
+//!   `rasterize` or `rasterize_placed` calls, whatever the queue's bound;
+//!   none after a refused batch. Catches T2 missing from a flat batch
+//!   call, and T2 in `queue_fill` or `place_flat` (per fill).
+//! - `t2_on_by_default`: at the default capacity, with no hook but
+//!   `set_early(false)` on one renderer, `TAIL_FLOOR` is 2^19: a batch
+//!   whose bound is just under it (by less than its smallest fill's
+//!   bound, 11 pieces) stays queued; with that fill added it is flushed
+//!   by one T2; with `set_early(false)` it stays queued. Catches T2 off
+//!   by default, a default floor other than 2^19, and T2 with early
+//!   flushes off.
+//!
+//! READING (the queue's bound, section 1's T2): the sum of the piece
+//! bounds of the fills queued at the batch call's end, in both queues,
+//! as `plan_flush` sums them, including fills queued by earlier calls
+//! (`t2_entry_points` relies on that only for the prepared queue). In
+//! every case here the queue at a T2 is one chain, so the open chain's
+//! pieces (the f2 builder's tracker) are the same number.
+//!
+//! READING (a refused batch): T2 "runs after a batch call's last fill is
+//! queued" (section 1); a refused batch queues none (section 5), so it
+//! makes no T2 even when earlier calls left the queue over the floor.
 //!
 //! The cases are ignored `f2`; the builder of f2 removes the attribute.
 //! Until then each fails at a skeleton: `set_early` and the other f2
@@ -229,6 +289,57 @@ fn on_by_default() {
     run_in_child("early/on_by_default", SCENE);
 }
 
+/// Equality at f3 on the Glyph scene: the tail floor at the last chain's
+/// bound, four early flushes, the render flushes nothing.
+#[test]
+#[ignore = "f3"]
+fn t2_equality_glyph() {
+    run_in_child("early/t2_equality_glyph", SCENE);
+}
+
+/// Equality at f3 on the Line scene.
+#[test]
+#[ignore = "f3"]
+fn t2_equality_line() {
+    run_in_child("early/t2_equality_line", LINE);
+}
+
+/// The group's log at f3: under the floor, a frame's logs as without T2;
+/// over it, one flush, a second batch, `flush()`.
+#[test]
+#[ignore = "f3"]
+fn t2_group_log() {
+    run_in_child("early/t2_group_log", SCENE);
+}
+
+/// A held early set: the T2 over the floor is deferred and counted.
+#[test]
+#[ignore = "f3"]
+fn t2_held_set_deferred() {
+    run_in_child("early/t2_held", SCENE);
+}
+
+/// A T2 after four early flushes is deferred.
+#[test]
+#[ignore = "f3"]
+fn t2_fifth_deferred() {
+    run_in_child("early/t2_fifth", SCENE);
+}
+
+/// T2 at the end of every batch call and of no single call.
+#[test]
+#[ignore = "f3"]
+fn t2_entry_points() {
+    run_in_child("early/t2_entry_points", SCENE);
+}
+
+/// T2 on by default at `TAIL_FLOOR` = 2^19.
+#[test]
+#[ignore = "f3"]
+fn t2_on_by_default() {
+    run_in_child("early/t2_on_by_default", SCENE);
+}
+
 #[cfg(target_os = "macos")]
 mod cases {
     use std::collections::BTreeMap;
@@ -278,6 +389,13 @@ mod cases {
             "group_log" => group_log(),
             "drop_rebuild" => drop_rebuild(),
             "on_by_default" => on_by_default(),
+            "t2_equality_glyph" => t2::equality("Glyph"),
+            "t2_equality_line" => t2::equality("Line"),
+            "t2_group_log" => t2::group_log(),
+            "t2_held" => t2::held_set(),
+            "t2_fifth" => t2::fifth(),
+            "t2_entry_points" => t2::entry_points(),
+            "t2_on_by_default" => t2::on_by_default(),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -1448,5 +1566,588 @@ mod cases {
             (1, 0, 2, n),
             "{what}: {log:?}"
         );
+    }
+
+    // ------------------------------------------------- f3: T2, the floor
+
+    /// Step f3's cases: T2 and the tail floor (see the file's comment).
+    pub(super) mod t2 {
+        use spinext_core::flat::{CheckedFlat, CheckedPlaced, validate_placed};
+        use spinext_core::flat_renderer::{FlatId, FlatRenderer};
+        use spinext_core::{FillRule, FlatPath, Placed, PreparedFill, RasterId, Renderer, Segment};
+        use spinext_cpu::CpuRenderer;
+        use spinext_metal::renderer::testing::{FlushLog, Hooks, TAIL_FLOOR};
+
+        use super::super::stage_check::fill;
+        use super::{
+            CHAINS, Plan, Scene, assert_split, assert_values_cpu, cpu_target, early, frame_of,
+            fresh, invalid_fill, off_frame, piece_bound, plan, render_equal,
+        };
+
+        /// The piece bound of the plan's chain `k`: the queue's bound
+        /// when that chain alone is queued.
+        fn chain_bound(s: &Scene, plan: &Plan, k: usize) -> u64 {
+            s.bounds[plan.chains[k].clone()].iter().sum()
+        }
+
+        /// The last chain's bound (the tail the render carries at f2).
+        fn tail(s: &Scene, plan: &Plan) -> u64 {
+            chain_bound(s, plan, CHAINS - 1)
+        }
+
+        /// `pieces` as `set_tail_floor`'s argument.
+        fn floor(pieces: u64) -> u32 {
+            u32::try_from(pieces).expect("a floor within u32")
+        }
+
+        /// The counts of a group's log that early flushes leave as the
+        /// frame's without them (section 7).
+        fn chain_counts(l: &FlushLog) -> [u32; 9] {
+            [
+                l.fills,
+                l.chains,
+                l.items,
+                l.dispatches,
+                l.sorts,
+                l.sort_passes,
+                l.chunked_fills,
+                l.flat_fills,
+                l.flat_chains,
+            ]
+        }
+
+        // --------------------------------------------------- equality
+
+        /// The testing plan's Equality, "At f3, `set_tail_floor` under
+        /// that chain: `early` = 4, the render flushes nothing", on the
+        /// scene `name`. The floor is the tail's bound itself: T2 fires
+        /// at a bound "at least `TAIL_FLOOR`" (section 1).
+        pub fn equality(name: &str) {
+            let s = Scene::load(name);
+            let plan = plan(&s);
+            let tail = tail(&s, &plan);
+            let what = format!("{}, early flushes on, tail floor {tail}", s.name);
+            let mut cpu = CpuRenderer::new();
+            let cpu_ids = cpu.rasterize_all(&s.fills).expect("cpu rasterize_all");
+            let want = cpu_target(&mut cpu, &s.frame(&cpu_ids));
+            let off = off_frame(&s, &plan, &want);
+
+            let mut r = early(plan.capacity);
+            r.set_tail_floor(floor(tail));
+            r.set_probe(false)
+                .unwrap_or_else(|e| panic!("{what}: probe: {e}"));
+            let ids = r
+                .rasterize_all(&s.fills)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            // Three T1s and the T2: nothing left for the render.
+            assert_split(&what, &r, &ids, &[]);
+            let bytes = r.early_set_bytes();
+            assert!(
+                bytes.iter().all(|&b| b > 0),
+                "{what}: the T2 did not write early set 3: {bytes:?}"
+            );
+            // A raster of each chain, the tail's included, read before the
+            // render: each early flush gave the pool its value (I3).
+            let firsts: Vec<usize> = plan.chains.iter().map(|c| c.start).collect();
+            assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, firsts);
+            assert_eq!(r.queued_fills(), 0, "{what}: the queue after raster_value");
+
+            render_equal(&what, &mut r, &s.frame(&ids), &want);
+            let log = r.flush_log();
+            assert_eq!(
+                chain_counts(&log),
+                chain_counts(&off),
+                "{what}: the group's log against the frame's with early flushes off\n\
+                 on  {log:?}\noff {off:?}"
+            );
+            assert_eq!(
+                (log.early, log.early_deferred),
+                (CHAINS as u32, 0),
+                "{what}: {log:?}"
+            );
+            // Section 7: a group of k flushes has k - 1 command buffers
+            // more; here four early flushes and a render that flushes
+            // nothing.
+            assert_eq!(
+                log.command_buffers,
+                off.command_buffers + CHAINS as u32,
+                "{what}: command buffers: {log:?}"
+            );
+            let times = r.take_flush_times();
+            assert_eq!(
+                times.len(),
+                CHAINS,
+                "{what}: one FlushTimes entry per early flush: {times:?}"
+            );
+            assert!(
+                times.iter().all(|t| t.early),
+                "{what}: an entry not early: {times:?}"
+            );
+            assert!(
+                times.windows(2).all(|w| w[0].value < w[1].value),
+                "{what}: entries not in commit order: {times:?}"
+            );
+            assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..ids.len());
+        }
+
+        // -------------------------------------------- the group's log
+
+        /// What [`under`] keeps of one renderer's frame.
+        #[derive(Debug, PartialEq)]
+        struct Logs {
+            flush: FlushLog,
+            pool: spinext_metal::renderer::testing::PoolLog,
+            frame: spinext_metal::renderer::testing::FrameLog,
+        }
+
+        /// The scene's frame on a fresh renderer at the plan's capacity,
+        /// early flushes on, tail floor `pieces`: the tail stays queued.
+        fn under(s: &Scene, plan: &Plan, pieces: u32, want: &spinext_core::Target) -> Logs {
+            let what = format!("{}, tail floor {pieces}", s.name);
+            let mut r = early(plan.capacity);
+            r.set_tail_floor(pieces);
+            let ids = r
+                .rasterize_all(&s.fills)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            let split = plan.early_fills();
+            assert_split(&what, &r, &ids[..split], &ids[split..]);
+            render_equal(&what, &mut r, &s.frame(&ids), want);
+            Logs {
+                flush: r.flush_log(),
+                pool: r.pool_log(),
+                frame: r.frame_log(),
+            }
+        }
+
+        /// One chain's fills less its last as one batch, then that last
+        /// fill as a second batch, then `flush()`, on a fresh renderer at
+        /// the plan's capacity with tail floor `pieces`: the group's log
+        /// and the ids. `t2` says whether the first batch's T2 is
+        /// expected (the second batch stays queued either way).
+        fn two_batches(s: &Scene, plan: &Plan, pieces: u32, t2: bool) -> (FlushLog, Vec<RasterId>) {
+            let what = format!("{}, two batches, tail floor {pieces}", s.name);
+            let c = plan.chains[0].clone();
+            let mut r = early(plan.capacity);
+            r.set_tail_floor(pieces);
+            let first = r
+                .rasterize_all(&s.fills[c.start..c.end - 1])
+                .unwrap_or_else(|e| panic!("{what}: first batch: {e}"));
+            if t2 {
+                assert_split(&format!("{what}, first batch"), &r, &first, &[]);
+            } else {
+                assert_split(&format!("{what}, first batch"), &r, &[], &first);
+            }
+            let second = r
+                .rasterize_all(&s.fills[c.end - 1..c.end])
+                .unwrap_or_else(|e| panic!("{what}: second batch: {e}"));
+            let mut ids = first.clone();
+            ids.extend(&second);
+            if t2 {
+                assert_split(&format!("{what}, second batch"), &r, &first, &second);
+            } else {
+                assert_split(&format!("{what}, second batch"), &r, &[], &ids);
+            }
+            r.flush();
+            let mut cpu = CpuRenderer::new();
+            let cpu_ids = cpu
+                .rasterize_all(&s.fills[c.clone()])
+                .expect("cpu rasterize_all");
+            assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..ids.len());
+            (r.flush_log(), ids)
+        }
+
+        /// The testing plan's The group's log, "At f3, T2 under the floor:
+        /// the logs of a frame without it; over: one flush; then a second
+        /// batch; then `flush()`: the group's log".
+        pub fn group_log() {
+            let s = Scene::load("Glyph");
+            let plan = plan(&s);
+            let tail = tail(&s, &plan);
+            assert!(
+                tail < u64::from(TAIL_FLOOR) && plan.capacity < u64::from(TAIL_FLOOR),
+                "{}: the tail {tail} or the capacity {} is not under TAIL_FLOOR: the f2 cases \
+                 would make a T2",
+                s.name,
+                plan.capacity
+            );
+            let mut cpu = CpuRenderer::new();
+            let cpu_ids = cpu.rasterize_all(&s.fills).expect("cpu rasterize_all");
+            let want = cpu_target(&mut cpu, &s.frame(&cpu_ids));
+
+            // Under the floor: the frame's logs are those without T2.
+            let got = under(&s, &plan, floor(tail + 1), &want);
+            let none = under(&s, &plan, u32::MAX, &want);
+            assert_eq!(
+                got, none,
+                "{}: the tail one piece under the floor against no T2",
+                s.name
+            );
+            assert_eq!(
+                (got.flush.early, got.flush.early_deferred),
+                (CHAINS as u32 - 1, 0),
+                "{}: {got:?}",
+                s.name
+            );
+
+            // Over the floor: one flush, a second batch, flush().
+            let c = plan.chains[0].clone();
+            assert!(c.len() >= 2, "{}: the first chain has one fill", s.name);
+            let first: u64 = s.bounds[c.start..c.end - 1].iter().sum();
+            let last = s.bounds[c.end - 1];
+            assert!(
+                last < first,
+                "{}: the second batch's bound {last} is not under the first's {first}",
+                s.name
+            );
+            let what = format!("{}, a T2 then a second batch, then flush()", s.name);
+            let (log, ids) = two_batches(&s, &plan, floor(first), true);
+            let (without, _) = two_batches(&s, &plan, u32::MAX, false);
+            assert_eq!(
+                (without.chains, without.early, without.early_deferred),
+                (1, 0, 0),
+                "{what}: without T2: {without:?}"
+            );
+            assert_eq!(
+                (
+                    log.fills as usize,
+                    log.chains,
+                    log.early,
+                    log.early_deferred
+                ),
+                (ids.len(), without.chains + 1, 1, 0),
+                "{what}: the group's log: {log:?}"
+            );
+            assert_eq!(
+                log.command_buffers,
+                without.command_buffers + 1,
+                "{what}: command buffers: {log:?}\nwithout T2 {without:?}"
+            );
+        }
+
+        // --------------------------------------------- deferred T2s
+
+        /// `hold_early_set(0, true)`: the T2 over the floor is deferred and
+        /// counted (section 6: `early_deferred` counts "the T1s and T2s"
+        /// at which none was made); under the floor there is no T2.
+        pub fn held_set() {
+            let s = Scene::load("Glyph");
+            let plan = plan(&s);
+            let tail = tail(&s, &plan);
+            let mut h = super::held(&s, &plan);
+            h.r.hold_early_set(0, true);
+            let mut all = Vec::new();
+            for (pieces, deferred) in [(tail, CHAINS as u32), (tail + 1, CHAINS as u32 - 1)] {
+                let what = format!("{}, early set 0 held, tail floor {pieces}", s.name);
+                h.r.set_tail_floor(floor(pieces));
+                let ids =
+                    h.r.rasterize_all(&s.fills)
+                        .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+                assert_split(&what, &h.r, &[], &ids);
+                render_equal(&what, &mut h.r, &s.frame(&ids), &h.want);
+                let log = h.r.flush_log();
+                assert_eq!(
+                    (
+                        log.early,
+                        log.early_deferred,
+                        log.chains as usize,
+                        log.command_buffers
+                    ),
+                    (0, deferred, CHAINS, 0),
+                    "{what}: {log:?}"
+                );
+                all.push(ids);
+            }
+            h.r.hold_early_set(0, false);
+            for ids in all {
+                let cpu_ids = h.cpu.rasterize_all(&s.fills).expect("cpu rasterize_all");
+                assert_values_cpu(&s.name, &mut h.r, &ids, &mut h.cpu, &cpu_ids, 0..ids.len());
+            }
+        }
+
+        /// The scene's frame with the floor at most the tail's bound and
+        /// the first fill's (three T1s and a T2: early sets 0 to 3), then
+        /// the first fill again as a batch of its own: its T2 is the
+        /// group's fifth trigger, deferred (k = 4 is not below
+        /// `EARLY_SETS`). The render carries that fill.
+        pub fn fifth() {
+            let s = Scene::load("Glyph");
+            let plan = plan(&s);
+            let pieces = tail(&s, &plan).min(s.bounds[0]);
+            let what = format!("{}, a T2 after four early flushes", s.name);
+            let mut r = early(plan.capacity);
+            r.set_tail_floor(floor(pieces));
+            let mut cpu = CpuRenderer::new();
+            let ids = r
+                .rasterize_all(&s.fills)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            assert_split(&format!("{what}, the scene"), &r, &ids, &[]);
+            let bytes = r.early_set_bytes();
+            assert!(bytes.iter().all(|&b| b > 0), "{what}: early sets {bytes:?}");
+            let extra = [s.fills[0].clone()];
+            let new = r
+                .rasterize_all(&extra)
+                .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+            assert_split(&format!("{what}, the fifth"), &r, &ids, &new);
+            let mut cpu_ids = cpu.rasterize_all(&s.fills).expect("cpu rasterize_all");
+            cpu_ids.extend(cpu.rasterize_all(&extra).expect("cpu rasterize_all"));
+            let mut held = ids;
+            held.extend(&new);
+            let want = cpu_target(&mut cpu, &frame_of(&cpu_ids, s.size));
+            render_equal(&what, &mut r, &frame_of(&held, s.size), &want);
+            let log = r.flush_log();
+            assert_eq!(
+                (log.early, log.early_deferred, log.chains as usize),
+                (CHAINS as u32, 1, CHAINS + 1),
+                "{what}: {log:?}"
+            );
+            assert_values_cpu(&what, &mut r, &held, &mut cpu, &cpu_ids, 0..held.len());
+        }
+
+        // ---------------------------------------------- entry points
+
+        /// k (R19b G5).
+        const K: u32 = 39;
+
+        /// A = 2^k·I, C = 0: each vertex is its stored point.
+        const UNIT: Placed = Placed {
+            a: [1 << K, 0, 0, 1 << K],
+            c: [0, 0],
+        };
+
+        /// `gpu_flat_checked.rs`'s rectangle: under [`UNIT`], X 0 to 400
+        /// and Y 0 to 300 subpixels.
+        fn rectangle() -> FlatPath {
+            FlatPath {
+                rule: FillRule::NonZero,
+                level: 1.0,
+                bbox: [-1.0, 1.0, -1.0, 1.0],
+                origin: [0.0, 0.0],
+                half_extent: 1.0,
+                exp: 0,
+                q_max: [400, 300],
+                points: vec![[0, 0], [400, 0], [400, 300], [0, 300]],
+                subpath_ends: vec![4],
+            }
+        }
+
+        /// Fills of each batch call and of single calls.
+        const N: usize = 4;
+
+        /// `r.raster_value(id)` equals `cpu`'s of `want`.
+        #[track_caller]
+        fn value_cpu(
+            what: &str,
+            r: &mut spinext_metal::renderer::MetalRenderer,
+            id: RasterId,
+            cpu: &mut CpuRenderer,
+            want: RasterId,
+        ) {
+            let got = r
+                .raster_value(id)
+                .unwrap_or_else(|e| panic!("{what}: raster_value: {e}"));
+            assert!(
+                got == cpu.raster_value(want).expect("cpu raster value"),
+                "{what}: value differs from cpu's"
+            );
+        }
+
+        /// `flush()`, then the group's `(fills, early, early_deferred)`.
+        fn flushed(r: &mut spinext_metal::renderer::MetalRenderer) -> (u32, u32, u32) {
+            r.flush();
+            let log = r.flush_log();
+            (log.fills, log.early, log.early_deferred)
+        }
+
+        /// T2 at the end of each batch call, `rasterize_placed_all` and
+        /// `rasterize_checked_all` as `rasterize_all`, and of no single
+        /// call: at the default capacity (early flushes on by default),
+        /// floors set from the rectangle's bound P and the triangle's.
+        pub fn entry_points() {
+            let flat = rectangle();
+            let checked = CheckedFlat::new(flat.clone()).expect("valid");
+            let fig = *checked.figures();
+            let p = validate_placed(&fig, &UNIT).expect("in range").pieces;
+            let sum = N as u64 * p;
+            let mut r = fresh();
+            let mut cpu = CpuRenderer::new();
+            let id = r.upload_flat(&flat).expect("uploads");
+            let cpu_flat = cpu.upload_flat(&flat).expect("uploads");
+            let cpu_want = cpu.rasterize_placed(cpu_flat, &UNIT).expect("cpu");
+            let pairs = vec![(id, UNIT); N];
+            let witness = CheckedPlaced::new(&fig, UNIT).expect("in range");
+            let checked_pairs = vec![(id, witness); N];
+
+            // Single calls: the queue's bound passes the floor, no T2.
+            let what = format!("{N} single rasterize_placed calls, tail floor P = {p}");
+            r.set_tail_floor(floor(p));
+            let singles: Vec<RasterId> = (0..N)
+                .map(|_| r.rasterize_placed(id, &UNIT).expect("valid"))
+                .collect();
+            assert_split(&what, &r, &[], &singles);
+            // Refused batches queue nothing and make no T2.
+            let unknown = FlatId(id.0 + 1000);
+            assert!(
+                r.rasterize_placed_all(&[(id, UNIT), (unknown, UNIT)])
+                    .is_err(),
+                "{what}: a pair of an unknown path was accepted"
+            );
+            assert!(
+                r.rasterize_all(&[invalid_fill(1 << 21, 0)]).is_err(),
+                "{what}: an invalid fill was accepted"
+            );
+            assert_split(&format!("{what}, after refused batches"), &r, &[], &singles);
+            assert_eq!(
+                flushed(&mut r),
+                (N as u32, 0, 0),
+                "{what}: {:?}",
+                r.flush_log()
+            );
+            value_cpu(&what, &mut r, singles[0], &mut cpu, cpu_want);
+
+            // rasterize_placed_all: one piece under the floor, then at it.
+            let what = format!("rasterize_placed_all of {N}, bound {sum}");
+            r.set_tail_floor(floor(sum + 1));
+            let ids = r.rasterize_placed_all(&pairs).expect("valid");
+            assert_split(&format!("{what}, under"), &r, &[], &ids);
+            assert_eq!(flushed(&mut r), (N as u32, 0, 0), "{what}, under");
+            r.set_tail_floor(floor(sum));
+            let ids = r.rasterize_placed_all(&pairs).expect("valid");
+            assert_split(&format!("{what}, at the floor"), &r, &ids, &[]);
+            assert_eq!(
+                flushed(&mut r),
+                (N as u32, 1, 0),
+                "{what}, at the floor: {:?}",
+                r.flush_log()
+            );
+            let log = r.flush_log();
+            assert_eq!(
+                (log.flat_fills as usize, log.flat_chains),
+                (N, 1),
+                "{what}: {log:?}"
+            );
+            value_cpu(&what, &mut r, ids[N - 1], &mut cpu, cpu_want);
+
+            // rasterize_checked_all, likewise.
+            let what = format!("rasterize_checked_all of {N}, bound {sum}");
+            r.set_tail_floor(floor(sum + 1));
+            let ids = r.rasterize_checked_all(&checked_pairs).expect("valid");
+            assert_split(&format!("{what}, under"), &r, &[], &ids);
+            assert_eq!(flushed(&mut r), (N as u32, 0, 0), "{what}, under");
+            r.set_tail_floor(floor(sum));
+            let ids = r.rasterize_checked_all(&checked_pairs).expect("valid");
+            assert_split(&format!("{what}, at the floor"), &r, &ids, &[]);
+            assert_eq!(
+                flushed(&mut r),
+                (N as u32, 1, 0),
+                "{what}, at the floor: {:?}",
+                r.flush_log()
+            );
+            value_cpu(&what, &mut r, ids[0], &mut cpu, cpu_want);
+
+            // Prepared fills: single `rasterize` calls make no T2; a batch
+            // call after them is judged on the whole queue (READING).
+            let f = super::super::stage_check::triangle();
+            let b = piece_bound(&f);
+            let cpu_f = cpu.rasterize(&f).expect("cpu");
+            let what = format!("single rasterize calls, tail floor {b}");
+            r.set_tail_floor(floor(b));
+            let singles: Vec<RasterId> = (0..N - 1)
+                .map(|_| r.rasterize(&f).expect("valid"))
+                .collect();
+            assert_split(&what, &r, &[], &singles);
+            let last = r.rasterize_all(std::slice::from_ref(&f)).expect("valid");
+            let mut ids = singles;
+            ids.extend(last);
+            assert_split(&format!("{what}, then a batch of one"), &r, &ids, &[]);
+            assert_eq!(
+                flushed(&mut r),
+                (N as u32, 1, 0),
+                "{what}: {:?}",
+                r.flush_log()
+            );
+            value_cpu(&what, &mut r, ids[0], &mut cpu, cpu_f);
+        }
+
+        // ------------------------------------------- on by default
+
+        /// A triangle over (-m, -m) to (m, m), as the huge one at m = 2^20.
+        fn triangle(m: i32) -> PreparedFill {
+            fill(
+                vec![
+                    Segment::new(-m, -m, m, m),
+                    Segment::new(m, m, -m, m),
+                    Segment::new(-m, m, -m, -m),
+                ],
+                FillRule::NonZero,
+            )
+        }
+
+        /// Section 1 and 6: T2 on by default at `TAIL_FLOOR` = 2^19. A
+        /// batch of triangles from 2^20 down to 2^6 subpixels, each as
+        /// many times as keeps the sum under the floor, is just under it
+        /// (by less than the smallest's bound): queued. With one smallest
+        /// more it is at or over the floor and under the capacity: one T2,
+        /// one chain. The same batch with `set_early(false)`: queued. No
+        /// value is compared (the largest rasters have 2^16 rows).
+        pub fn on_by_default() {
+            assert_eq!(TAIL_FLOOR, 1 << 19, "design/019 section 1's TAIL_FLOOR");
+            let floor = u64::from(TAIL_FLOOR);
+            let family: Vec<(PreparedFill, u64)> = (6..=20)
+                .rev()
+                .map(|k| {
+                    let f = triangle(1 << k);
+                    let b = piece_bound(&f);
+                    (f, b)
+                })
+                .collect();
+            let mut low = Vec::new();
+            let mut sum = 0;
+            for (f, b) in &family {
+                while sum + b < floor {
+                    low.push(f.clone());
+                    sum += b;
+                }
+            }
+            let (smallest, b) = family.last().expect("a triangle").clone();
+            assert!(
+                sum + b >= floor,
+                "the batch {sum} is not within {b} of the floor"
+            );
+            let mut high = low.clone();
+            high.push(smallest);
+            let what = format!(
+                "{} triangles of bound {sum}, then {} of bound {}, at the default capacity",
+                low.len(),
+                high.len(),
+                sum + b
+            );
+
+            let mut r = fresh();
+            let ids = r.rasterize_all(&low).expect("rasterize_all");
+            assert_split(&format!("{what}: under the floor"), &r, &[], &ids);
+            drop(r);
+
+            let mut off = fresh();
+            off.set_early(false);
+            let ids = off.rasterize_all(&high).expect("rasterize_all");
+            assert_split(&format!("{what}: set_early(false)"), &off, &[], &ids);
+            drop(off);
+
+            let mut r = fresh();
+            let ids = r.rasterize_all(&high).expect("rasterize_all");
+            assert_split(&format!("{what}: at the floor"), &r, &ids, &[]);
+            r.flush();
+            let log = r.flush_log();
+            assert_eq!(
+                (
+                    log.early,
+                    log.early_deferred,
+                    log.chains,
+                    log.fills as usize
+                ),
+                (1, 0, 1, high.len()),
+                "{what}: {log:?}"
+            );
+        }
     }
 }
