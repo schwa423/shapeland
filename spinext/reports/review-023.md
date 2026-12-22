@@ -265,3 +265,134 @@ what the frame waits for.
 
 Not checked: anything timed; how many goldens change; the claims about Mali and PowerVR beyond
 their match with VF; the sources of the kept-segment bytes.
+
+# Second pass
+
+Reviewed: the design at `874417d` (594 lines), against the items above. Same rules and marks.
+
+## Verdict
+
+**Ready for the owner after four must-fix items, all in "Steps" and "Predictions and stop
+figures".** The eight items of the first pass are fixed. The rule, its proofs and the first page
+now stand. What is left is new: the stop figures are the part the owner approves as a contract,
+and as written they can end the work by noise, or let a losing path go on. No pick changes.
+
+## The eight items
+
+| Item | State |
+|---|---|
+| M1 frame times, overlap | Fixed. The numbers match the tables and my estimates |
+| M2 path and rule apart | Fixed |
+| M3 the probe times whole frames | Fixed, but for how a row is judged: S2 |
+| M4 the pan | Fixed: one key, plain rows, the keys stage priced. 2.1 and 5.3, 0.55 and 2.05 ms are right as lower bounds. The offset tried is too kind: S4 |
+| M5 q in closed form, width tests, anchored cuts | Fixed |
+| M6 proof 4, R31, R34 | Fixed. Proof 4 is right, and so is the new R31 clause: a floor counts only where the piece crosses that column line |
+| M7 clips, even-odd, check 2, 10 passes | Fixed. Long lists stay unbuilt, and it says so |
+| M8 content and capacity | Fixed |
+
+**Proof 6 is right.** I followed each case and tested R26's text as written: every h, every
+xl mod 32 and every w below 2,600 (2,662,400 band pieces), and 60,000 more up to w = 2^21.
+T ≥ 1 from q on, 0 or 1 before it, 64h − T ≤ 2047, and q always exists [C]. One step needs a
+clause: "left of q that rise is under 1" is argued for pixels the piece spans. The last,
+partly covered pixel cannot lie left of q, because a failing condition means w > d + 32, so
+the piece reaches past the pixel.
+
+## Must fix
+
+### S1. The pan's stop figures contradict the pan's own prediction
+
+Prediction 1 in `frame_wall` terms (a move frame's wall time changes by its GPU time) [C]:
+
+| | Predicted GPU ms | As a ratio of `frame_wall` | Stop |
+|---|---|---|---|
+| Paris 1280 × 800 | 2.1 to 2.7 | 0.83 to 0.96 | above 0.90 at both |
+| Paris 2048 × 2048 | 5.3 to 6.2 | 0.85 to 0.96 | (GPU above 2.42 and 5.71) |
+| Tiger 1280 × 800 | 0.45 to 0.6 | 0.90 to 1.08 | above 1.10 |
+| Tiger 2048 × 2048 | 1.4 to 2.1 | 0.88 to 1.22 | above 1.10 (GPU above 1.85) |
+
+- Paris can land inside its predicted range, make prediction 1 false and end the work.
+- Tiger at 2048 × 2048 crosses 1.10 inside its range too. The Summary already allows a loss
+  there. It would end a path that saves 1.2 ms on Paris for 0.2 ms on a 2 ms frame.
+- A Paris pan at 0.93 is still a gain, yet it ends the work before pt0b, where the path with
+  rule I is expected at 0.84 on `bench-second` at 2048 × 2048, its best row.
+
+Fix. End at pt0a only if Paris's pan is not faster (interval not below 1.00) at both sizes. From
+there to 0.90, or if a Tiger row is above 1.10, stop and ask the owner, with the loss in ms. Make
+prediction 1's range and its "false if" agree.
+
+### S2. No row is said to be judged how, and some thresholds are under the noise
+
+The design gives thresholds but no number of runs, no interval and no rule for drift. "Hashes
+equal over three runs" could be read as three timed runs. The harness judges nothing under 16
+runs a side, alternated, and calls nothing inside 0.98 to 1.02 established (design/009). From the
+committed 16-run comparisons, the chance that *some* one of 12 zoom and `crossing-back-in`
+rows reads over the line when nothing changed [C, normal approximation, rows taken as independent]:
+
+| Line | 16 runs, three quiet gates | 16 runs, `019-bench` | 3 runs, quiet gates |
+|---|---|---|---|
+| any `frame_wall` row above 1.02 | 0 to 7% | 82% | 20 to 38% |
+| any `frame_wall` row above 1.03 | 0 to 1% | 64% | 5 to 20% |
+| any `frame_cpu` row above 1.05 | 0 to 2% | 38% | 5 to 38% |
+
+0.90 and 1.10 on a pan, and 0.95 for the rule, are well inside what 16 runs resolve: Paris move
+intervals are about ±0.5%, and those of Paris at 2048 × 2048 on `bench-second` about ±0.5 to 1.5%.
+
+The `frame_cpu` line is also too strict in kind. In `019-bench`, design/019 itself raised this
+line's rows by 5 to 7%, three of them established (Tiger's `crossing-back-in` at both sizes,
+about 7 to 9 µs; Paris's at 2048 × 2048), and the owner took it for the frame time (D-105).
+
+Fix. 16 runs a side, paths alternated in the order of `compare`. A stop needs the whole interval
+past its line, and a row under `drift` is run again, not read. Hold `frame_cpu` to Paris rows, or
+give it a floor in µs, and let `frame_wall` decide where both are read.
+
+### S3. The path can go on under a rule with which it loses
+
+pt0b ends the path "under the better rule". The rule may then be ended by its own line, and "the
+path may go on under today's rule". Example: on `bench-second` at 2048 × 2048 today's rule at
+1.02 of the present and rule I at 0.98. The path passes (0.98); the rule fails (0.96 is above
+0.95); what is left is the path at 1.02.
+
+Fix. After the rule is decided, read the path's lines again under the rule that remains.
+
+### S4. pt0a gives an honest pan only with two additions
+
+It has what the first pass asked: the keys stage a (instance, tile), the slot read, the mask, the
+opaque start, whole frames through the harness. By itself it can give an honest pan frame for
+this scene and this offset. Two things would flatter it:
+
+- **The offset.** `bench`'s move is ±3 px in x and 0 in y, so a tile meets two slots, never four.
+  An opaque tile counts as solid only if every slot under it is solid. Add a pan in both axes.
+- **The order.** pt0d, which first draws clips and even-odd fills, comes after both timed steps.
+  If it changes a kernel, their rows are of another kernel. Time the blend with its clip and
+  even-odd branches in, and run pt0d before pt0b; if it changes a kernel, pt0a is run again.
+
+Two notes. "Lists are as long as today's" is a lower bound: today's `place` tests the tile's own
+entries, the new stage whole slots, so some keys cover nothing. Report the key count beside
+today's. And pt0a is the cheapest in GPU minutes, not to build: it needs count to coverage to
+make the rasters it pans.
+
+## GPU time
+
+About 55 minutes is right, **if** the runs are 16 a side. `019-bench` took 100 minutes for 32
+runs of 80 blocks, about 3 minutes a run. By the blocks' own frame times, pt0a's 4 blocks take
+about 3 minutes for two sides, and pt0b's 12 about 15 to 24 for three [C]. The second pan and
+one repeated comparison under drift would make it about 80; say so.
+
+## The first page
+
+It now gives a true picture. Three small additions:
+- The last two columns are to be added for the path with rule I. Give the sum: about 1.5 to 2.8,
+  3.0 to 4.3, 1.1 to 2.0 and 5 ms. A reader who sees only "−2.8" and "4" cannot tell.
+- Name what ends the work, in a line. It is part of what is approved and stands only on the
+  last pages.
+- "One run on n2" should say that these are staged sums, not frames, beside "GPU ms".
+
+## Smaller
+
+1. "A segment's records are at most its pieces" is false: (500, 0) → (512, 10) has one piece and
+   two records (it ends on a tile's column line). design/017's bound still holds, since it
+   allows at least 3 a segment; give that reason. The CPU bound given beside it is right.
+2. h·(64·(32i − xl) + 1024) reaches 4,295,063,552 at w = 2^21 and h = 32, just past 2^32 [C]. Add
+   it to R8 and have a kernel compare 64·(32i − xl) + 1024 with ⌈w / h⌉, or the claim that 32
+   bits suffice fails at the far end of the widest pieces.
+3. A crowded slot, like a long list, should set the error bit in pt0d.
