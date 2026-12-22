@@ -7,18 +7,20 @@ and importer source. Read only: no cargo, no test, no GPU, nothing built.
 Marks: [R] read at the place cited; [I] inferred here; [W] fetched 2026-12-22, URL given;
 [mem] from memory.
 
-**State of this review: interrupted (the app restarts). Items 1 to 6 of the brief are
-done in substance; items 7 to 9 are partly done. See "Not yet checked" at the end.**
+All nine items of the brief are covered. What could not be verified, and why, is the last
+section.
 
 ## (a) Verdict
 
-**Ready after listed fixes (9 must-fix so far).** The structure holds: a recorder with no
-dependency, stage sites in the two crates that are neither core-portable nor pure logic,
-item sites by feature, traced runs flagged and never judged, no download. Nearly every
-code citation is right. The faults are in what the design claims for its own purpose (the
-motivating case lands in two paths, not one, and t1 alone cannot clear the renderer; no
-step tests that the tool finds a known difference; the design's own risk to code
-generation has no cheap detector) and in the flows, which as written would not bind.
+**Ready after listed fixes: 10 must-fix, 18 should-fix.** The structure holds: a recorder
+with no dependency, stage sites in the two crates that are neither core-portable nor pure
+logic, item sites by feature, traced runs flagged and never judged, no download. Nearly
+every code citation is right. The faults are in what the design claims for its own
+purpose (the motivating case lands in two paths, not one, and t1 alone cannot clear the
+renderer; no step tests that the tool finds a known difference; the design's own risk to
+code generation has no cheap detector; the method that named the function, a sampling
+profile, is not among the options for per-instance work) and in the flows, which as
+written would not bind. None changes the crate layout or the file format.
 
 ## (b) Must fix
 
@@ -89,9 +91,11 @@ Evidence.
   in either direction.
 - The check that found the cause, the symbols, is deferred to OQ-49.
 
-Fix. (1) t1 and t2 are built on a `spinext` that holds `ab24a2c`. (2) Must pass of t1 and
+Fix. (1) The design states that t1 is built on `spinext` after `ab24a2c` is merged (the
+main session has ruled this order; the document must carry it). (2) Must pass of t1 and
 t2 gains a symbol check, seconds and no GPU: the functions of the workspace's crates that
-are out of line in the before binary and not the after one, and the reverse (`nm` on the
+are out of line in the before binary and not the after one, and the reverse (`nm`, at
+`/usr/bin/nm` [R], on the
 two `build-rev.sh` binaries, names less their hashes); any difference other than the new
 tracing functions is listed in the step's report, and one on the frame path stops the
 step before the judged comparison is run. (3) Q3's text says "at every change of a site",
@@ -107,15 +111,18 @@ https://raw.githubusercontent.com/google/perfetto/main/src/trace_processor/impor
   not in the key. The design's `cat` "is the crate" (line 290): the `s` is recorded in
   `spinext-metal`, the `f` is written by the harness, so the two ends differ in `cat` and
   do not join.
-- A block is a `pid` and the id is the buffer's timeline value. Each block draws with a
-  renderer of its own ("the block's renderer", `bench_blocks.rs` 30) [I: not traced to
-  the constructor], whose timeline starts again, so the same id recurs in every block:
-  `flow_duplicate_id`, or an arrow from one block to another.
+- A block is a `pid` and the id is the buffer's timeline value. Each block makes a
+  renderer of its own (`bench_check`: `Stage::new(RendererKind::Metal)`,
+  `bench_blocks.rs` 313; `MetalRenderer::new()`, `demo/frame.rs` 1304) [R], whose
+  timeline starts again, so the same id recurs in every block: `flow_duplicate_id`, or
+  an arrow from one block to another.
 - `s` binds to the topmost open slice of its track at its time (none: the stat
-  `flow_no_enclosing_slice`, the flow dropped). `f` without `"bp":"e"` is deferred and
-  bound to a later slice of its track, not the enclosing one, as the design's [mem] has
+  `flow_no_enclosing_slice`, the flow dropped). `f` without `"bp":"e"` is deferred
+  (queued on its track) and not bound to the enclosing slice, as the design's [mem] has
   it; with `"bp":"e"` it binds to the open slice. An `f` "at the start of its GPU slice"
   (line 251) has the slice's own timestamp, so which it binds to depends on event order.
+  Which later slice takes a deferred `f` is not verified (last section); the fix below
+  does not depend on it.
 - `pub fn flow(id, end)` records "at the current time on this thread" (line 160): it
   cannot place the `f` on a GPU track at `gpu_start`.
 - `RenderTimes` has no value (`renderer.rs` 5030-5053: `gpu_seconds`, `gpu_start`,
@@ -212,9 +219,11 @@ the flush's own buffers), and section 5 already gives `flush` two parents ("unde
 or under `render_call`"), which is f0's shape. Built before f0 merges, t2's sites,
 `TRACE.md` and judged comparison are redone at the merge.
 
-Fix. Say: t1 is built on a `spinext` holding the inlining fix (M3); t2 and t3 on a
-`spinext` holding f0 (as design/020 says for its timed steps), or t2 is approved to be
-redone at f0's merge. t5 as written.
+Fix. The main session has ruled the order: t1 on `spinext` after `ab24a2c` is merged; t2
+and t3 after design/019's f0 is in `spinext`. The design must state it itself, in Steps
+and in "What approval covers" (as design/020 does for its timed steps), and drop "once
+`spinext` holds f0" from t3 as a condition, since t3 then always has `FlushTimes`. t5 as
+written.
 
 ### M9. `compare`: an existing test asserts the counts line, and design/009 is amended without saying so
 
@@ -229,10 +238,33 @@ Fix. `traced N` is printed in the counts line only when N is over 0; say where `
 stands in the order (first, before `probe`). The header and "What approval covers" say
 that 021 amends design/009's verdict list and `run`'s flags and options.
 
+### M10. Q4 lacks the method that named the function: a sampling profile of the two judged binaries
+
+Evidence. The cause was found "by bisection, a sampling profile and `nm`". The run
+already samples the harness with `/usr/bin/sample PID 10 1` on the standard release
+binary (`spinext/reports/paris-profile-2.md` 31-38) [R]. In the slow binary
+`<Key as Hash>::hash` is a function of its own with about 2 ms of a 22 ms frame; in the
+fast one it does not exist. A sample of each judged binary names it directly, with no
+site, no second build and no cost to the judged frame. The item level (t4) answers the
+same question with a feature in five crates, on a build that is not the judged one and
+whose own sites sit around the very lookup that flipped (so it may not reproduce, as
+"Not known" admits), and whose slices are of the order of the clock's tick and of their
+own recording cost (S1). Q4 offers counts, 1 in 64, or every instance; the Non-goals
+dismiss Instruments but not the sampler, and "Alternatives considered" does not mention
+it.
+
+Fix. Q4 gains an option, argued either way: per-instance questions go to a sample of
+each judged binary over the block the trace names (the stage slices say which block and
+which loop; the samples say which function), `trace-diff` printing that command when a
+difference lies in a loop with `items`; t4 is then built only if a case arises that a
+sample cannot split. Say what the item level gives that a sample does not (paired
+instances, arguments, no symbol needed for inlined code) so the owner can choose. If the
+pick stays (b), "Alternatives considered" says why the sampler lost.
+
 ## (c) Should fix
 
-- **S1. The clock's tick and the item level.** The machine is arm64 [R, `uname -m`]; the
-  Mach tick there is 125/3 ns, about 42 ns [mem; the read was interrupted]. Item slices
+- **S1. The clock's tick and the item level.** The machine is arm64 and its Mach
+  timebase is 125/3: a tick of 41.67 ns [R, `mach_timebase_info` read here]. Item slices
   (`box`, `clip`, `request`) are of that order, and a recorded slice costs 40 to 100 ns,
   so a sampled item of six slices takes two to three times its real time [I: 20.7 ms /
   50,620 = 409 ns an instance]. Differences between two traces survive (the cost is in
@@ -298,6 +330,35 @@ that 021 amends design/009's verdict list and `run`'s flags and options.
   site's arguments are evaluated only when recording.
 - **S14. "Code names equal `TRACE.md`'s".** Say how: paths observed in a traced block
   cover only what ran; a scan of the macro literals covers all.
+- **S15. Mutations.** "The epoch read before the first tick read" moves H by tens of
+  nanoseconds, under one tick (42 ns) and inside the bracket of the test meant to catch
+  it ("an event's time lies between two `now_ticks()` reads"): it may survive. Use a
+  mutation the test must kill (H taken as the later read plus the slack, or the sign of
+  `g · 10^9 − H`). None is listed for the flows (an id without the block), the stage
+  placement (stages laid end to end), the directory refusal or the dropped count.
+- **S16. Steps.** No step states what its report opens with. Give each its first result:
+  t1 `trace-cost`'s two figures against 100 and 3 ns and the slices a frame; t2 the
+  replay's top rows (M2); t3 the count of flows bound; t4 the item level's ratio. t5's
+  "equal pixels at 1, 2 and 3 threads" holds whether or not a slice is recorded: assert
+  a batch slice a range on each worker's track. t6 has no Must pass; say that a missed
+  budget there stops for the owner (section 6 says so, the table does not). In a crate
+  whose macros expand to nothing, an index kept only for `item!(i, ...)` is an unused
+  variable under `-D warnings`: the shim must use it.
+- **S17. Two arguments that do not hold as written.** Q2 (d) and section 4 reject FXT
+  for "no named tracks for GPU work" [W confirmed: the format has no track construct];
+  the pick has none either (GPU work is on invented `tid`s 101 to 111). The reason that
+  holds is OQ-20's: text that an LLM or `python3 -I` reads with nothing installed. Say
+  that. Section 8 cites the large-traces page for "the page runs its trace processor in
+  the browser"; the page speaks of "the built-in WebAssembly runtime" as the alternative
+  to a native server and neither it nor the UI page says the file stays on the machine
+  [W]. The trace holds no name, so nothing turns on it, but word it as the page does.
+- **S18. Form.** No sentence narrates the drafting, bar one: "The Trace Event Format
+  document itself could not be read" (line 592); say which sources the format facts
+  rest on instead. Code blocks hold no em-dash or Unicode ellipsis. Length is the
+  house's (602 lines; 019 has 609, 020 has 629). About 35 lines can go: "Later, for
+  Shapeland" (section 1) repeats Portability notes; section 4's option (d) row and
+  section 2's option (c) row can be one sentence each; "Testing plan" restates Steps;
+  the Summary table's rows for Budgets and Test cycle repeat sections 6 and 9.
 
 ## (d) Claims checked
 
@@ -327,11 +388,43 @@ Hold [R]:
   `gpu_end`.
 - `check.sh`'s `FEATURES` switch clippies and tests `spinext-timing` only (124-129);
   `build-rev.sh` takes no feature today.
+- `spinext-metal/src/batch_hooks.rs` 50-109: `FlushLog`, with `fills`, `chains` and
+  `items` as section 5 uses them; `FrameLog` (`renderer.rs` 3728) and `KeyLog`
+  (`frame_hooks.rs` 70) exist for t2's Must pass.
+- The prebuilt: one file, `trace_processor_shell-...`, 12,704,456 bytes, 12 September,
+  in the cache the Perfetto page names [W:
+  https://perfetto.dev/docs/analysis/trace-processor]. Listed, not run.
+- `plan/roadmap.md` 123-127: tracing under M5 and OQ-20. `demo/window.rs` exists (Q8).
+- Arithmetic: 50,620 / 64 = 791; 100 × 31 × 130 bytes = 0.4 MB; 2^18 × 64 bytes =
+  16.8 MB; 50,620 × 6 × 100 ns = 30 ms; 253,000 loads at 1 ns = 0.25 ms (0.76 ms at
+  the 3 ns budget, which the Alternatives entry should say); an `f64` of seconds holds
+  1 ns to 52 days.
+- No existing test lists `run`'s flags whole (`tests/gpu_compare.rs` 163-164 asks only
+  whether `busy-loop` is among them).
 - `.gitignore` has `*.local.tsv` and no trace pattern; OQ-48 and OQ-49 are free numbers.
 - D-41, D-44, D-46, D-47, D-66, D-83 item 3 as cited.
 - Perfetto [W]: other-formats page (X, B/E, I, C, M, s/t/f; nesting; overflow track;
   tables); FAQ ("legacy ... best-effort", TrackEvent recommended); converting page (the
-  Python package in its examples).
+  Python package in its examples); sql-tables (`slice`, `args`, `flow` with the columns
+  section 8 names; `counter` and `stats` are not on that page); perfetto-ui ("Open trace
+  file"); synthetic-track-event (named tracks, counter units; it names no time unit and
+  shows no flow code, so "nanoseconds" and "explicit flows" rest on the converting
+  page); rust-sdk (`perfetto-sdk` 1 wraps the C SDK, "A C++17 compiler";
+  `tracing-perfetto-sdk` 1 with `tracing-subscriber`); docs.rs (`tracing-chrome` 0.7.2
+  needs `tracing-subscriber` and `serde_json`); Fuchsia's trace-format page (binary,
+  8-byte words, typed arguments).
+
+Outside facts marked [mem], and whether the design depends on each:
+- JSON times in microseconds: depends (every slice). Now [W], twice (S9). Test: t1's
+  reader round trip, and with Q5 (a) `select ts, dur from slice` equal to the recorder's
+  nanoseconds for one slice.
+- `s` and `f` binding: depends (t3). Partly wrong (M4). Test: the `stats` and `flow`
+  rows of M4; without Q5 (a) only the owner's look can catch it, so say so.
+- Perfetto's importer keeping decimals, naming arguments: depends for SQL only. Decimals
+  verified; arguments are stored under the prefix `args` (`AddJsonValueToArgs(...,
+  "args", "args", ...)`), so `args.sample` [W, the key's exact form not seen]. Test: one
+  query in `TRACE.md` that reads an argument by key.
+- `sampleTimestamps`: no step depends on it (OQ-48 only). Unverified.
 
 Do not hold, or hold in part:
 - Section 8, the motivating case (M1).
@@ -362,33 +455,62 @@ exported tables is the main session's procedure, not code.
 - **The feature in the pre-merge full tier (S7).** (a) `trace-items` joins the main
   session's `FEATURES` before a merge (pick). (b) Only when a step touches an
   instrumented loop.
-- Q3 should say "at every change of a site", not "one-time". Q2 (c) is what the pick
-  grows into, not a separate choice; Q1 (c) is said to be unsuited and is not an option.
-  Q7 names its five figures, which is answerable; add how each is read (M7).
+- **Per-instance work (M10).** Q4 gains: (d) a sample of each judged binary, t4 built
+  only if a case needs it. This review's pick is (d): it is what named the function, and
+  it costs no code in the core crates. The draft's pick (b) is defensible if the owner
+  wants arguments and paired instances.
+- **`TRACE.md`'s standing.** A test holds the code to it, which is how `COUNTERS.md`
+  became protected (D-16). (a) Not protected: a renamed slice is a step's diff, reported
+  (pick while the names are young). (b) Protected once t2 is merged. The draft decides
+  (a) without asking.
+- **The macros' names.** OQ-20's ground for Perfetto is that "instrumentation habits
+  transfer to the port". (a) `scope!`, `span!`, `item!` as drafted. (b) Names and
+  argument form after Fuchsia's Rust tracing macros (`duration!`, `instant!`,
+  `counter!`, `flow_begin!`, `flow_end!` [mem; not read, the Fuchsia tree is barred to
+  this review]). The owner knows which he wants; the draft does not ask.
 
-For the main session to decide: the base of t1 (after `ab24a2c` reaches `spinext`) and
-of t2 and t3 (after f0), M8; whether D-83 item 3 ("designs that the profile's numbers
-directly support") covers building 021 on a branch before approval, not checked here.
+The ten questions as they stand:
+- **Q1** real between (a) and (b); the pick is argued; (c) is said to be unsuited and is
+  not an option. Add the naming choice above.
+- **Q2** (a), (b), (d) are real; (c) is what the pick grows into. The case against (d)
+  needs S17's correction before the owner, who knows FXT, reads it.
+- **Q3** real and argued, but the owner cannot weigh it without M1's corrected account
+  of what the stage level gives, and "one-time" must read "at every change of a site".
+- **Q4** (c) is not a live option (30 ms on a 20 ms frame); the live alternative is
+  missing (M10), and (b)'s cost in meaning is not told (S1).
+- **Q5** real; the pick is argued; add S11. **Q6** real; with S6's split, (b) is t1a's
+  behaviour and (a) arrives with t1b.
+- **Q7** answerable: five figures, named. Add how each is read (M7).
+- **Q8** real, lopsided, fine. **Q9** real; add the pre-merge `FEATURES` choice (S7).
+- **Q10** real. D-83 item 3 lets a reviewed draft be built on a side branch and never
+  merged before approval (the main session's ruling), so (b) costs little time; say so.
+- Decided without a question, and rightly left so: 1 in 64 (inside Q4's pick), the
+  buffer's default size, `Instant` as the clock (S12 asks only for the alternative to be
+  listed).
 
-## Not yet checked
+Nothing is left for the main session to decide. Its two rulings are used above: the
+bases (M3, M8) and D-83 item 3 (Q10).
 
-- The Mach timebase on this machine (S1's 125/3) and that `nm` is on the path: the read
-  was interrupted; both are [mem].
-- `spinext-metal/src/batch_hooks.rs` 50-109: `FlushLog`'s fields against section 5's
-  arguments (`fills`, `chains`, `items`); `FrameLog`, `KeyLog` in t2's Must pass.
-- That each block makes a renderer of its own (M4's collision rests on it; inferred from
-  the module's text only).
-- Which caller resolves a deferred `f` (`ClosePendingEventsOnTrack`'s caller, in
-  `slice_tracker`): [mem] that it is the next slice to begin on the track.
-- The [W] pages not fetched: large-traces, perfetto-ui, sql-tables,
-  synthetic-track-event, rust-sdk, docs.rs `tracing-chrome`, Fuchsia's FXT page. Apple's
-  page for `sampleTimestamps` did not load; the design depends on it only in OQ-48.
-- Item 7 in full: each question's options and argument one by one (Q4, Q6, Q8, Q9, Q10
-  read once, no fault found, not tested against the code).
-- Item 8 in full: the five mutations against their tests; t4's `cargo tree` test and the
-  12-line shim (unused-variable warnings with the macros empty); t5; whether any existing
-  test lists `run`'s flags or `runs.tsv`'s items.
-- Item 9: length (what can be cut), narration (none seen so far), the Predictions
-  table's arithmetic (791 items, 1 MB a block, 0.25 ms for always-compiled item sites).
-- `spinext/reports/paris-profile-2.md`, `plan/roadmap.md`'s M5 item, `demo/window.rs`
-  (Q8), the size and date of the prebuilt (Q5; not to be run).
+## Could not verify, and why
+
+- **Which slice takes a deferred `f`.** `flow_tracker.cc` queues it on the track;
+  `ClosePendingEventsOnTrack` is not called from `slice_tracker.cc`, and its caller was
+  not found in the files fetched. That it is the next slice to begin on the track stays
+  [mem]. M4's fix (`"bp":"e"` inside the slice) does not depend on it.
+- **`sampleTimestamps`' meaning.** Apple's page did not load (404 on the data URL). Only
+  OQ-48 rests on it.
+- **The exact key of a JSON argument in `args`** (`args.sample` or another form): the
+  helper that builds it (`json_args.h`) was not read. S9's query test settles it.
+- **The prebuilt's version and whether it has `query`.** The brief bars running it. Its
+  name carries a hash, not a version.
+- **Whether the planted replay (M2) splits evenly between `place_instances` and
+  `commit`.** Inferred from the four call sites; `bench`'s rise is twice
+  `bench-second`'s a key (71 against 35 ns an instance), which the call count alone
+  does not explain. Only the run tells.
+- **Whether adding t1's sites flips any inlining.** Nothing was built, by the brief.
+- **Fuchsia's macro names** (the question above): the Fuchsia tree is barred.
+- **The main session's "names check"** for exported tables: it reads
+  `names.local.tsv`, which is barred. The structural argument in (d) stands without it.
+- **The private understanding ledger's row** for `spinext-trace`, named in "What
+  approval covers": under `//private/`, barred.
+- **Whether the Perfetto UI uploads a file**: neither page says (S17).
