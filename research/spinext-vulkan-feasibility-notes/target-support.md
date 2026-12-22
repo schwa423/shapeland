@@ -85,6 +85,8 @@ Notes to the table:
 17. Two field reports of wrong compute output on PowerVR; see below.
 18. See "Floats" in section 1.
 
+Width pinning across the Android fleet, which bears on the Mali "?": see "Device database, read on the owner's behalf (2026-12-22)" at the end.
+
 ## 1. The Vulkan, SPIR-V and GLSL counterpart of each need
 
 **SIMD-group operations.** Subgroup operations, core since Vulkan 1.1 as
@@ -324,6 +326,7 @@ is rare on Android, about 29% are at 16, and about 5% are at 8 or below.
 `subgroupSupportedOperations`: every distribution row has basic, vote,
 arithmetic, ballot and both shuffles. The bits that vary are clustered,
 quad and partitioned.
+Corrected: not quite every row; see "Device database, read on the owner's behalf (2026-12-22)" at the end.
 
 #### Adreno (Qualcomm)
 
@@ -564,6 +567,7 @@ different shaders on each side, not the cost of the layer alone.
 - Per-vendor shares in gpuinfo.org. Its `robots.txt` disallows automated
   reading. Six summary pages had been fetched before that was seen; nothing
   was fetched after. Per-vendor numbers need a person with a browser.
+  Later: twelve more pages were loaded; see "Device database, read on the owner's behalf (2026-12-22)" at the end.
 - Two Phoronix articles on KosmicKrisp performance refused automated
   fetching (HTTP 403) and were not pursued.
 
@@ -693,3 +697,89 @@ Performance field reports:
 - B3: Broyojo/hadron pull 104 (2026-10-21)
 - B4: scarletnx/mesa issue 23 (2026-11-28)
 - B5: prjoni99/smo-recomp pull 9 (2026-10-26)
+
+## Device database, read on the owner's behalf (2026-12-22)
+
+The site's `robots.txt` disallows automated reading. The project owner asked
+that the relevant summary pages be read on his behalf, within a limit of 15
+page loads spaced at least 8 seconds apart. Twelve were made. Load 6 returned
+the site's own error page ("You may have passed a wrong device property
+name"), caused by a guessed property name; reading paused there, and resumed
+with names taken from the site's property list (load 7).
+
+Pages loaded (UTC, all on vulkan.gpuinfo.org):
+
+1. 17:10:55 `/displaycoreproperty.php?platform=android&name=subgroupSupportedStages&core=1.1`
+2. 17:11:06 `/displaycoreproperty.php?platform=android&name=minSubgroupSize&core=1.3`
+3. 17:11:16 `/displaycoreproperty.php?platform=android&name=maxSubgroupSize&core=1.3`
+4. 17:11:27 `/displaycoreproperty.php?platform=android&name=requiredSubgroupSizeStages&core=1.3`
+5. 17:11:38 `/listversions.php?platform=android`
+6. 17:11:56 `/displaycoreproperty.php?platform=android&name=timestampComputeAndGraphics&core=1.0` (error page, no figure)
+7. 17:13:20 `/listpropertiescore10.php?platform=android` (navigation, for exact names)
+8. 17:13:41 `/displaydevicelimit.php?name=timestampComputeAndGraphics&platform=android`
+9. 17:13:52 `/displaydevicelimit.php?name=timestampPeriod&platform=android`
+10. 17:14:03 `/listfeaturescore10.php?platform=android&age=recent&apiversion=1.3`
+11. 17:14:14 `/listfeaturescore10.php?platform=android&age=recent&apiversion=1.4`
+12. 17:14:25 `/displaycoreproperty.php?name=vendorid&platform=android`
+
+Rows marked "saved" were not loaded again: they come from the copies the
+earlier pass [G1] fetched the same day, at about 16:52 UTC.
+
+Every figure below was read on 2026-12-22 with the filters Android, "Recent
+(1y)" and, unless the row says otherwise, all Vulkan versions. **The database
+counts submitted reports, or distinct devices among them, not devices in
+use.** Percentages of distributions are computed here from the page's counts.
+
+| Item | Page | Figure | Based on |
+|---|---|---|---|
+| `shaderInt64` | `listfeaturescore10.php`, saved | 53.12% | not stated on the page |
+| `shaderInt64`, Vulkan 1.3 and up | load 10 | 79.16% | not stated on the page |
+| `shaderInt64`, Vulkan 1.4 and up | load 11 | 98.16% | not stated on the page |
+| `shaderBufferInt64Atomics` | `listfeaturescore12.php`, saved | 67.61% | not stated on the page |
+| `shaderSharedInt64Atomics` | `listfeaturescore12.php`, saved | 46.05% | not stated on the page |
+| `VK_KHR_shader_atomic_int64` listed | `listextensions.php`, saved | 42.19% | 1491 devices |
+| `VK_EXT_calibrated_timestamps` | `listextensions.php`, saved | 57.48% | 1491 devices |
+| `VK_KHR_calibrated_timestamps` | `listextensions.php`, saved | 23.74% | 1491 devices |
+| `timestampComputeAndGraphics` | load 8 | true 2085 (92.6%); false 167 (7.4%) | 2252 reports |
+| `timestampPeriod`, ns | load 9 | 52.0833: 1206 (53.6%); 76.9231: 447 (19.8%); 0: 169 (7.5%); 38.4615: 121 (5.4%); 39.0625: 50; 40.6901: 46; 1: 36; 156.25: 31; about 520.83: 33 in three spellings; 512: 22; the other 13 values: 91 together | 2252 reports |
+| `subgroupSize` | `displaycoreproperty.php`, saved | 64: 56.1%; 16: 29.3%; 128: 7.1%; 8: 3.3%; 32: 2.7%; 1: 1.2%; 4: 0.3% | 1527 reports |
+| `subgroupSupportedOperations` | `displaycoreproperty.php`, saved | vote, ballot, shuffle, relative shuffle 1526 (99.9%); arithmetic 1524 (99.8%); quad 93.5%; clustered 70.9%; rotate 66.8% | 1527 reports |
+| `subgroupSupportedStages` | load 1 | compute 1528 (100%); fragment 1428 (93.5%) | 1528 reports |
+| `minSubgroupSize` | load 2 | 64: 835 (55.5%); 16: 449 (29.9%); 32: 123 (8.2%); 8: 64 (4.3%); 1: 18 (1.2%); 4: 15 (1.0%) | 1504 reports |
+| `maxSubgroupSize` | load 3 | 64: 506 (33.6%); 16: 447 (29.7%); 128: 440 (29.3%); 8: 51 (3.4%); 32: 40 (2.7%); 1: 18 (1.2%); 4: 2 (0.1%) | 1504 reports |
+| `requiredSubgroupSizeStages` | load 4 | compute 1494 (99.3%); none 10 (0.7%) | 1504 reports |
+| GPU vendor of the reports | load 12 | Qualcomm 1206 (53.6%); Arm 767 (34.1%); Imagination 109 (4.8%); Huawei 51; Samsung 50 (2.2%); AMD 21; NVIDIA 18; Intel 18; Mesa 9; Google 3 | 2252 reports |
+| Vulkan version | load 5 | 1.4: 163 (10.1%); 1.3: 796 (49.3%); 1.2: 18 (1.1%); 1.1: 620 (38.4%); 1.0: 16 (1.0%) | 1613 devices, summed over versions |
+
+Reading notes:
+
+- **Operations, a correction.** The page prints every operation name in
+  every row and marks the missing ones only by style. Decoding the bit value
+  in each row's link shows two reports without arithmetic (187) and one with
+  only basic and the two rotate bits (1537). The practical conclusion stands.
+- **Pinning.** Of reports that give size-control properties, all but ten can
+  pin a width in compute. Those with a maximum of 16 number 447, so most of
+  them must be able to pin. That suggests Valhall Mali can, since 16 is its
+  width (inference; the page names no vendor).
+- **Default against range.** 128 is the default width in 109 reports but the
+  maximum in 440, so many devices that report 64 can also run at 128.
+- **Versions.** 59.5% of the entries are at 1.3 or later. The total of 1613
+  exceeds the 1491 devices of the extension page, probably because a device
+  reported under two versions counts twice (inference).
+- **`shaderInt64` follows the Vulkan version.** 53% overall, 79% at 1.3 and
+  up, 98% at 1.4. Requiring 1.4 nearly settles it, but 1.4 is a tenth of
+  the entries.
+- **Timestamp resolution.** Most reports give a period between 38 and 77 ns,
+  fine enough for stages that take microseconds. A period of 0 (7.5%) presumably
+  means no timestamp support (inference).
+- **Vendor mix.** Load 12 shows whose GPUs the reports come from, not which
+  of them have a feature. It includes GPUs not found in phones.
+- **Bases differ** between pages, so shares from different pages should not
+  be multiplied or subtracted.
+
+Still unknown:
+
+- `shaderInt64`, 64-bit atomics and `subgroupSize` by GPU vendor or family.
+  No summary page read here offers such a split or a vendor filter, and it
+  was not approximated from device lists.
+- 64-bit atomics by Vulkan version (the filter exists; not read).
