@@ -142,7 +142,6 @@ fn split_form_equals_coverage() {
 }
 
 #[test]
-#[ignore = "n3"]
 fn coverage_32_equals_coverage() {
     check("coverage_32", coverage_32);
 }
