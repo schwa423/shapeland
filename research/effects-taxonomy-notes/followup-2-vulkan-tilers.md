@@ -326,3 +326,26 @@ Chrome's swapchain path does the first even without the extension.
 - [M1] https://developers.meta.com/horizon/documentation/unreal/po-advanced-gpu-pipelines/
 - [H1] https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph_5F00_mmg_5F00_2024_5F00_HypeHype.pdf
 - [P1] https://github.com/mamcjr/TOTKDroid/pull/80
+
+## Arm GPU Best Practices guide: attempted on the owner's behalf, not read (2026-12-22)
+
+**No guidance was obtained; nothing in this file comes from the guide.** The
+owner asked for it to be read within fixed limits: plain page loads, and stop
+if it needed a script-running browser. It does, so the reading stopped after
+one load.
+
+- Document: Arm GPU Best Practices Developer Guide, 101897. "Latest" resolves
+  to version 0400, from the page's canonical link. Its date is not in the page.
+- What came back: status 200, a title, a one-line description and an empty page
+  that scripts fill in. No contents list, section text or PDF link.
+- The page's configuration names a separate document service. It was not
+  called, since that would go around the limit.
+
+URLs loaded (1 of at most 30):
+
+1. 09:16:24 PST, https://developer.arm.com/documentation/101897/latest/ (redirected
+   to https://support.arm.com/documentation/101897/latest/)
+
+All eight topics asked of the guide stay open: render passes, MSAA, destination
+reads, blur chains, compute, memory, damage, pipelines. Whether the guide covers
+each is unknown. The entry under "Looked for and not found" still stands.
