@@ -92,4 +92,9 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   (`stage2.cov_exact_tile*`, `cov_exact_acc`), the blit clear, the
   slot list and the `whole2.*` rows; `attr.*` splits the tile kernel
   into its fill and its pixel loop. Follow-up section 6.
+- `data/d2-relaxed3/` (2026-12-21, about 20:10 PST, preliminary):
+  `run --blocks d2-relaxed3,flush-scenes,bench` in one command: the
+  path to pixels (z list, blend; `pixels.*`), the split exact kernel,
+  integer rule I, the CPU's frame tables (`cpu.*`), with today's
+  staged flush and move frames from the same run. Follow-up section 7.
 
