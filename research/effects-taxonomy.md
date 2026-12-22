@@ -156,6 +156,12 @@ long quotations.
   agents); Vello as pinned in this workspace's cargo checkouts.
   Nothing in them is built or run.
 
+Two local, unpublished Fuchsia sources may be quoted here (the owner's
+permission, 2026-12-22): the GPU timings measured on a Pixel 9 (Mali-G715)
+and a Pixel 10 Pro (PowerVR DXT-48-1536) for a compositor renderer, and the
+Effects API planning notes. Notes name them by title, without local paths,
+and keep measured times apart from the planning notes' modelled ones.
+
 ## Deliverable
 
 `research/effects-taxonomy-findings.md`: the taxonomy as tables, the
