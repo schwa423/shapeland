@@ -840,3 +840,16 @@ which the Pixel 9 does not allow. The 128 MiB limit on one storage
 binding is new: any single buffer above it must be split or reached by
 device address. The defect reported on three PowerVR generations (section
 2, PowerVR) stays the main risk.
+
+**A caution on PowerVR's destination read.** The table above is what the
+driver advertises. Flutter's Impeller does not use it: it marks input
+attachments that read the pass's own target as broken on every PowerVR
+GPU, and turns its framebuffer fetch off there
+(`FLUTTER/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc`,
+the `powervr_gpu` branch; `capabilities_vk.cc:927`). It matches GPUs by
+"CXT" and "DXT" in the device name, so the Pixel 11's
+"CXTP-48-1536" falls under it as the Pixel 10 does. The source gives no
+reason and does not say whether `VK_EXT_shader_tile_image` or dynamic
+rendering local read has the same trouble. Impeller does run on Vulkan
+there; it refuses PowerVR series before CXT and Pixel 10 drivers before
+25.1 (`driver_info_vk.cc`, `IsKnownBadDriver`).
