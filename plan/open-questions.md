@@ -836,3 +836,10 @@ section.
   slices or functions differ between two builds, with no rule for when
   such a difference is established, as OQ-46 asks for two blocks of
   one build. Status: **Open**.
+
+- **OQ-50 — A Vector API for Flatland, gated like the Effects API.**
+  Raised by Josh (2026-12-22), who imagines vector content introduced as
+  a mix-in protocol behind a `TrustedFlatlandConfig` capability, as the
+  Effects API in review is (`research/effects-taxonomy-notes/fuchsia-ca-css.md`
+  section 1.5). What are its objects, what do clients retain, and how do
+  effects apply to vector content under a transform? Status: **Open**.

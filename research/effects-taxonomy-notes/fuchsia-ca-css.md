@@ -8,8 +8,8 @@ Thu Dec 3 2026 (`git log -1 --format=%cd`), so it is 19 days old.
 fuchsia.dev's `fuchsia.ui.composition` reference
 (https://fuchsia.dev/reference/fidl/fuchsia.ui.composition, read
 2026-12-22) lists the same methods as the checkout, including
-Flatland2, LayerStack and TrustedFlatland. No effect has been added
-since.
+Flatland2, LayerStack and TrustedFlatland. No effect has landed since,
+but an Effects API is implemented and under review (section 1.5).
 Path abbreviations: `FIDL/` = `sdk/fidl/fuchsia.ui.composition/`,
 `FL/` = `src/ui/scenic/lib/flatland/`, `ESC/` = `src/ui/lib/escher/`.
 Line numbers refer to the checkout.
@@ -204,6 +204,40 @@ stacks were implemented 2026-09-04, and `ResetLayerImage` was added
 - Which shadow technique shipped is not established. From memory: the
   shadow volumes were used in demos. Unverified.
 - No Gfx blur was found.
+
+### 1.5 The Effects API (implemented, not landed)
+
+Read 2026-12-22 from Fuchsia's public Gerrit: the change list, four
+commit messages and `effects.fidl` at change 2009662. The shaders and
+the engine code were not read. All of it may change in review.
+
+- A stack of 16 changes, from 2008960 (step 010) to 2025542 (step 130),
+  all open. The FIDL is https://fuchsia-review.googlesource.com/c/2009662.
+  An earlier single change, 1974094 (2026-11-12), covers the same ground
+  another way.
+- **Gate**: a mix-in protocol `Effects` composed into `Flatland`, enabled
+  by `TrustedFlatlandConfig.use_effects_api`; otherwise its calls close
+  the channel.
+- **Shape**: an effect is attached to a Transform, as clip and opacity
+  are, and applies to all descendants, including other sessions' content
+  through Viewports. One effect per Transform. The kind is fixed at
+  creation; its parameters are sticky.
+- **Kinds**: blur (sigma in local space; Gaussian or dual Kawase) and
+  swirl. A closed list, not a filter graph.
+- **Nesting**: allowed to depth 8; beyond it the input is drawn
+  unmodified. An effect may always fall back to its unmodified input.
+- **Opacity**: applied once to the output, so group opacity exists here.
+- **Clips** at or above the Transform bound both input and output.
+- **Content effect only**: it filters the subtree, not what is behind it.
+- **Retention**: outputs are cached across frames and invalidated by
+  image binding (step 060). Step 130 also keeps the flattened input and
+  the downsample pyramid when only parameters change (an animated radius).
+  Flatland1 content may show stale pixels, since it has no binding
+  contract.
+- **Display hardware**: change 1974094 also proposes offering effect
+  groups to the display engine, with a hybrid path that renders only the
+  effect's run on the GPU and scans out the rest.
+- **Costs**: no measured time was found in what was read.
 
 ---
 
@@ -431,8 +465,7 @@ First Public Working Draft, 18 Nov 2026.
   backdrop effects, per-node colour matrix (explicitly deferred),
   arbitrary rotation, partial overlay assignment (only a TODO), and any
   reader of the damage hints.
-- **Fuchsia history**: a follow-up to RFC-0162's plan for decoupled
-  expensive effects, and the Gfx shadow technique that actually
+- **Fuchsia history**: the Gfx shadow technique that actually
   shipped.
 - **Apple**: `shouldRasterize` invalidation rules, the number of passes
   per UIVisualEffectView, and the WWDC14 session 419 material (not

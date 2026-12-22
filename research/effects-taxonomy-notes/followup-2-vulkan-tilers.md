@@ -260,6 +260,7 @@ Chrome's swapchain path does the first even without the extension.
 - Arm's Mali Best Practices guide. The documentation host forbids automated
   reading and the other address returned only a title. Its rules are taken here
   from Arm's talks and blogs instead. A person should read it (document 101897).
+  **Since read (2026-12-22): see the last section of this file.**
 - Qualcomm's older page on tiling: redirects to a landing page.
 - A device or date for Ganesh's 50-60%.
 - A stated reason, specific to Vulkan, for Impeller's lack of partial repaint.
@@ -327,25 +328,222 @@ Chrome's swapchain path does the first even without the extension.
 - [H1] https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph_5F00_mmg_5F00_2024_5F00_HypeHype.pdf
 - [P1] https://github.com/mamcjr/TOTKDroid/pull/80
 
-## Arm GPU Best Practices guide: attempted on the owner's behalf, not read (2026-12-22)
+## Arm GPU Best Practices guide, read on the owner's behalf (2026-12-22)
 
-**No guidance was obtained; nothing in this file comes from the guide.** The
-owner asked for it to be read within fixed limits: plain page loads, and stop
-if it needed a script-running browser. It does, so the reading stopped after
-one load.
+**Version.** Arm GPU Best Practices Developer Guide, document 101897, revision
+4.0 (issue 0400-11), issued 2026-10-26.
 
-- Document: Arm GPU Best Practices Developer Guide, 101897. "Latest" resolves
-  to version 0400, from the page's canonical link. Its date is not in the page.
-- What came back: status 200, a title, a one-line description and an empty page
-  that scripts fill in. No contents list, section text or PDF link.
-- The page's configuration names a separate document service. It was not
-  called, since that would go around the limit.
+**How it was read.** In the app's built-in browser, because scripts load the
+text; an earlier plain page load returned only a shell. 29 page loads of at most
+30, about 10 seconds apart. Non-essential cookies were rejected; no sign-in, form
+or download. The landing page says use of the document requires having reviewed
+and accepted Arm's terms; they were neither opened nor accepted during this
+reading. No text addressed to automated readers was seen.
 
-URLs loaded (1 of at most 30):
+**Where I stopped.** After page 29, paused for a GPU timing run. Still to read, by
+value: "Staging buffers", "Lossy framebuffer compression", "HDR rendering", "Buffer
+types", "Buffer memory access", "Relaxed precision types", "Stencil updates",
+"Variable rate shading", and the three "Swapchains" subsections (image count,
+surface rotation, semaphores). One load is left of the 30.
 
-1. 09:16:24 PST, https://developer.arm.com/documentation/101897/latest/ (redirected
+**What kind of source this is.** Vendor guidance. **No number below is tied to a
+named GPU as a measurement**: the one bandwidth pair names no device, and the rest
+are limits or recommended sizes. "Not found" means not in the 29 pages. The
+chapters on draw calls, vertices, primitives, geometry, ray tracing and machine
+learning were not opened either.
+
+Section titles are in quotation marks. Everything is paraphrased.
+
+### 1. Render passes, load and store
+
+- LOAD copies system memory into tile memory. CLEAR, DONT_CARE and NONE have no
+  load cost. STORE copies out; DONT_CARE and NONE do not. NONE as a store
+  operation suits an attachment the pass only reads. "Attachment load and store
+  operations"
+- Clear with the load operation. `vkCmdClearAttachments` behaves like a draw and
+  adds shader work; clearing the image before the pass adds memory traffic. Same
+  section.
+- Keep related drawing in one pass and merge sequential passes where the algorithm
+  allows. A split that needs the earlier contents costs a store and a reload. No
+  time or bandwidth is given for it. "Render pass scope"
+- Do not blit an image only to feed the next pass: draw it, scaled if need be, at
+  the start of that pass. Arm's example is upscaling a 3D scene under a UI. Same
+  section.
+- Limit `renderArea` to what must be updated and align it to the reported
+  granularity. "Render area"
+- Subpasses merge only if all of these hold: at least one memory read or write is
+  saved; at most 8 unique colour or input attachments; same depth and stencil
+  attachment; same sample count; by-region dependencies; colour storage per
+  pixel within the GPU's limit. "Multipass rendering with subpasses"
+- Aim for 128 bits per pixel of colour or less, and never over 256; some older GPUs
+  stop at 128. Beyond the limit tiles shrink, which can be severe. Same section.
+- `VK_EXT_subpass_merge_feedback` reports whether and why subpasses merged. Same
+  section.
+
+### 2. MSAA
+
+- **The one bandwidth figure:** 4x at 1080p and 60 fps is about 3.9 GB/s with a
+  separate transfer resolve and about 0.5 GB/s resolved in the pass. No GPU or
+  format is given. It looks calculated, not measured: 32-bit samples written once
+  and read once give 3.98 GB/s, and one resolved write 0.50 (computed here).
+  "Multisampling"
+- 2x and 4x are recommended as having little overhead. Above 4x, profile, since
+  tile storage and processing rise. No cost by sample count. Same section.
+- Resolve in the pass (`pResolveAttachments`, or `resolveMode` with dynamic
+  rendering), DONT_CARE on the samples, transient usage and lazily allocated memory.
+  Same section.
+- Mixed sample counts stop subpasses merging, so samples are stored and reloaded.
+  Same section.
+- Blending runs for every covered sample, so blended overdraw costs more under
+  MSAA. "Blending"
+- Multisampled render to single sampled: not found.
+
+### 3. Reading the destination
+
+- For the same pixel, use subpasses or framebuffer-fetch extensions, not a pass
+  split or a copy. "Render pass scope". With dynamic rendering, use
+  `VK_KHR_dynamic_rendering_local_read`. "Multipass rendering with subpasses".
+  **No cost comparison between the methods.**
+- **A shader read of the tile counts as blending for Forward Pixel Kill**, so
+  such a draw cannot hide what is beneath it. Local read and rasterization-order
+  access are both named. This supports the mechanism behind [P1] in section 1c,
+  not its number. "Hidden surface removal"
+- On Immortalis-G925, Mali-G725 and later, the fragment prepass stops in a tile at
+  the first incompatible draw. Listed cases include a framebuffer read used in a
+  cross-lane subgroup operation, and blended draws that also write depth or
+  stencil. **This is narrower than [A2]**, which says any shader framebuffer read
+  ends it. Same section.
+- Before Mali-G710 there is one dependency tracker per pixel, so a fragment stalls
+  at its first tile access until it is the oldest there. From G710 there are
+  several, by attachment. Keep read-only and written data in separate
+  attachments, and access them in a consistent order. "Attachment access and
+  grouping"
+- Fixed-function blending covers normalized and floating-point formats, MSAA
+  included. 32-bit float attachments and logical operations use a blend shader,
+  at more cost. Other blend operations may cost extra; which is not said.
+  Advanced blend equations are not mentioned. "Blending"
+- Split a large panel into an opaque centre, unblended, and blended edges, so the
+  content behind the centre can be discarded. Same section.
+- The local-read layout, UNDEFINED and, by default, GENERAL are unsafe for
+  transaction elimination. Remedies: GENERAL only in the subpass that needs it,
+  with safe initial and final layouts (not possible with dynamic rendering), or
+  `VK_KHR_unified_image_layouts`, under which an eligible image may stay in
+  GENERAL. This qualifies the "GENERAL layout" contradiction above. "Transaction
+  elimination"
+
+### 4. Blur, post-processing and downsampling
+
+**No blur, bloom, post-processing or downsampling section was found.** What bears on it:
+
+- Nearest and bilinear filtering run at full rate; trilinear takes two passes
+  through the filter. "Texture sampling"
+- Formats up to 32 bits per pixel sample at full speed from Mali-G71, up to 64
+  from Mali-G620. Avoid RGBA16F by default; the 32-bit HDR formats use less
+  bandwidth. Same section.
+- An explicit constant level of detail is free at 0 from G71, at whole levels 0 to
+  15 from G77, and at any constant from G615. This matters to mip-chain blurs
+  (inference). Same section.
+- Write images in render passes, not compute, to keep compression. "Lossless
+  framebuffer compression"
+
+### 5. Compute
+
+- Where either would do, the graphics pipeline is often more efficient. Attachment
+  writes usually have higher throughput than `imageStore`, which competes for the
+  load/store unit, and they keep framebuffer compression and transaction
+  elimination. Compute wins when its features allow a better algorithm.
+  "Choosing to use compute shaders"
+- **Shared memory has no dedicated hardware.** It is system memory behind the
+  load/store cache, no faster than a storage buffer. Use little, prefer subgroup
+  operations, never copy read-only data into it. "Shared memory"
+- Start at 64 work items, in a multiple of the subgroup size, near-square for
+  images, no larger than the algorithm needs. Barriers idle threads, worse with
+  large groups or high register use. "Mali-G2" (as the guide names it) holds 512
+  to 2048 threads a core. "Workgroup sizes"
+- Atomics on one location run one invocation at a time within a subgroup, and
+  cache lines migrate between cores. Reduce by subgroup first, keep per-core
+  copies and sum them later (`VK_ARM_shader_core_builtins`), space cross-core
+  atomics 64 bytes apart. No cost given. "Atomics"
+- Compute can overlap fragment work, but not the vertex or binning queue. Work that
+  makes compute or vertex wait on fragment output can leave a bubble. "Pipeline
+  synchronization", "GPU workload pipelining"
+
+### 6. Bandwidth and buffer mapping
+
+- Lossless compression (AFBC) needs a 2D, single-sampled, optimally tiled image, at
+  most 16 bits a component, **without storage or host-transfer usage** and without
+  aliasing. It saves bandwidth, not memory. "Lossless framebuffer compression"
+- Uncached coherent memory: for data the CPU only writes, in sequence; CPU reads
+  are slow. Cached memory: for read-back, with manual flush and invalidate unless
+  the device also offers it coherent. Keep often-used buffers mapped. "Mapping
+  memory on the CPU"
+- Lazily allocated memory only for attachments never written out; backing it later
+  costs CPU time. Same section.
+- Copies between device-owned images should be render passes: a transfer barrier
+  can wait on unrelated work in another queue. Pipeline barriers are the cheapest
+  synchronization; split events are costly. "Pipeline synchronization"
+
+### 7. Partial updates and damage
+
+- Nothing found on buffer age, incremental present or damage regions. The
+  "Swapchains" chapter lists only image count, rotation and semaphores (its
+  subsections were not opened).
+- Nearest guidance: `renderArea` (heading 1) and transaction elimination, which
+  skips writing unchanged **16x16-pixel** regions. Arm names static UI and 2D
+  scenes as good cases. It saves the write, not the shading (inference).
+- Its conditions: first colour attachment, one sample, one mip level, not
+  transient, safe layouts between frames, memory not aliased. "Transaction
+  elimination"
+
+### 8. Pipelines
+
+This fills the Arm half of the "Nothing stated" row in section 2(iv).
+
+- Create pipelines outside the render loop, on several threads. The compiler uses
+  up to 4 threads a shader stage; beyond 4 the gain falls off. "Compiling shader
+  programs"
+- Use a pipeline cache, save it to disk and reload it. If a smaller cache is
+  requested, the entries with the most hits come first. Same section.
+- Use dynamic state to cut permutations, but not for state that never changes.
+  Derivative and disable-optimization flags are ignored. Same section.
+- `VK_EXT_graphics_pipeline_library`: fast link first, then full link-time
+  optimization in the background. **Yet Arm does not recommend it for new
+  projects**, as the API is moving to shader objects, **which Arm drivers do not
+  support.** Skia Graphite uses the library on ARM (section 3a). Same section.
+- No compile times given.
+
+### Pages loaded
+
+Times are PST. The first two are approximate; the rest are the browser's own
+navigation times. `B/` = https://support.arm.com/documentation/101897/0400/
+
+1. about 09:17:10, https://developer.arm.com/documentation/101897/latest/ (redirected
    to https://support.arm.com/documentation/101897/latest/)
-
-All eight topics asked of the guide stay open: render passes, MSAA, destination
-reads, blur chains, compute, memory, damage, pipelines. Whether the guide covers
-each is unknown. The entry under "Looked for and not found" still stands.
+2. about 09:17:38, `B/Fragment-processing`
+3. 09:17:56, `B/Fragment-processing/Render-passes`
+4. 09:18:06, `B/Fragment-processing/Multisampling`
+5. 09:18:16, `B/Fragment-processing/Multipass-rendering-with-subpasses`
+6. 09:18:26, `B/Fragment-processing/Attachment-access-and-grouping`
+7. 09:18:38, `B/Fragment-processing/Blending`
+8. 09:18:48, `B/Fragment-processing/Transaction-elimination`
+9. 09:18:58, `B/Compute-shading`
+10. 09:19:20, `B/Fragment-processing/Render-passes/Attachment-load-and-store-operations`
+11. 09:19:30, `B/Fragment-processing/Render-passes/Render-pass-scope`
+12. 09:19:39, `B/Fragment-processing/Render-passes/Render-area`
+13. 09:19:52, `B/Compute-shading/Choosing-to-use-compute-shaders`
+14. 09:20:02, `B/Compute-shading/Workgroup-sizes`
+15. 09:20:12, `B/Compute-shading/Shared-memory`
+16. 09:20:22, `B/Buffers`
+17. 09:20:31, `B/Swapchains`
+18. 09:20:41, `B/CPU-overhead`
+19. 09:20:51, `B/Shader-programs`
+20. 09:21:08, `B/CPU-overhead/Compiling-shader-programs`
+21. 09:21:19, `B/CPU-overhead/Mapping-memory-on-the-CPU`
+22. 09:21:29, `B/Shader-programs/Atomics`
+23. 09:21:38, `B/Textures`
+24. 09:21:48, `B/Application-logic`
+25. 09:22:06, `B/Textures/Texture-sampling`
+26. 09:22:16, `B/Textures/Lossless-framebuffer-compression`
+27. 09:22:25, `B/Application-logic/GPU-workload-pipelining`
+28. 09:22:35, `B/Application-logic/Pipeline-synchronization`
+29. 09:22:45, `B/Application-logic/Hidden-surface-removal`

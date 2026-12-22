@@ -104,6 +104,17 @@ Devices that fall back to GLES are out of scope (Josh, 2026-12-22):
 what a renderer does on its GLES fallback is recorded only where it
 explains a Vulkan or Metal number.
 
+## Precedent for the API's shape
+
+Fuchsia has an Effects API in review: a small closed set of effect kinds
+attached to a transform, behind a TrustedFlatland capability
+(`effects-taxonomy-notes/fuchsia-ca-css.md` section 1.5). The owner
+imagines a Vector API introduced under a similar gate (OQ-50). The
+synthesis treats this as the nearest precedent for the API question, and
+says for each effect whether it fits that shape: attached to a subtree,
+group opacity on the output, a fallback to the unmodified input, and
+retention keyed on inputs and parameters separately.
+
 ## Part 4: what it means for a vector scene graph (synthesis only)
 
 Per effect class: how it widens damage; whether damage comes to depend
