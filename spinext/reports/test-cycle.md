@@ -161,3 +161,23 @@ calls (estimated from rates, not measured); exact speedup of #1 across whole
 files (measured on cases, not with the harness changed); the effect of
 `incremental = true`; whether gpu.rs's self-tests of the harness tolerate
 concurrency.
+
+## 4. Outcome (2026-12-21)
+
+Changes 1, 3 (the repeated once and twenty only) and 4 are in, and of
+change 2 the tool's `--pause-s` option (D-97). `gpu_compare.rs` still
+runs with the default pause: its busy-loop case (2 runs a side) fails
+when something compiles beside it, pause or none, and every check that
+had the pause passed under load while the one check without it failed.
+Test seconds of the full tier, summed from the logs' `finished in`
+lines, the merged tree against the same day's full tier before: GPU
+crates 677 to 441, spinext-timing with `baselines` 195 to 192, the
+other crates 66 to 40; 938 to 673 in all. Totals 865, 1,029 and 451
+passed, 0 failed (one unit test added).
+
+`check.sh`, fast tier only: the 200-repeat soak is skipped
+(`gpu_render` 46 s where the full tier takes about 112), and with
+`FEATURES` set spinext-timing's tests run with the features only,
+`TESTS` narrowing that run too. The full tier is unchanged. Change 5's
+overlap of the non-GPU step with the locked step is not made: CPU load
+beside `gpu_compare` is what fails it.

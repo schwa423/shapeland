@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME) [--runs N]
-//!     [--timeout-s S] [--b-arg ARG]... [run's options]
+//!     [--timeout-s S] [--pause-s P] [--b-arg ARG]... [run's options]
 //! spinext-timing compare --summarize DIR
 //! spinext-timing compare --export DIR [--to DEST]
 //! ```
@@ -24,6 +24,8 @@
 //! - `--timeout-s S`: each child's timeout, 1 to 3600 s (default
 //!   [`CHILD_TIMEOUT_S`]); a child still running then is killed and the
 //!   comparison stops with an error naming the run.
+//! - `--pause-s P`: the pause before the first run when the load average
+//!   is not low, 0 to 3600 s (default 90, [`PAUSE`]); 0 disables it.
 //! - `--b-arg ARG`: one argument given to build B's runs only, after the
 //!   shared ones (repeat for several; for instance `--b-arg --busy-loop
 //!   --b-arg 0.05`).
@@ -32,7 +34,8 @@
 //!
 //! The runs go in the order of [`order`] (A B B A repeated), each a child
 //! process `BIN run --out DIR/a` (or `DIR/b`) with the options, 2 s apart;
-//! a 90 s pause comes first unless the 1-minute load average is under 2.
+//! a pause (`--pause-s`, 90 s by default) comes first unless it is 0 or
+//! the 1-minute load average is under 2.
 //! Each child gets `SPINEXT_CORPUS` and `SPINEXT_BENCH_SCENES` from
 //! [`child_env`]: when one is unset in `compare`'s environment and the
 //! directory exists in the checkout `compare` runs from, it is set to it
@@ -79,7 +82,8 @@ pub const MAX_RUNS: usize = 1000;
 pub const DEFAULT_RUNS: usize = 20;
 /// A child's timeout by default, seconds.
 pub const CHILD_TIMEOUT_S: u64 = 300;
-/// The pause before the first run unless the load average is low.
+/// The pause before the first run unless the load average is low, by
+/// default (`--pause-s`).
 pub const PAUSE: Duration = Duration::from_secs(90);
 /// The 1-minute load average under which there is no pause.
 pub const PAUSE_LOAD: f64 = 2.0;
@@ -140,6 +144,9 @@ pub struct CompareArgs {
     pub runs: usize,
     /// Each child's timeout.
     pub timeout: Duration,
+    /// The pause before the first run unless the load average is low;
+    /// zero for none.
+    pub pause: Duration,
     /// `run`'s options for both builds.
     pub run_args: Vec<String>,
     /// Further options for build B's runs only.
@@ -277,6 +284,7 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
     let mut name = None;
     let mut runs = DEFAULT_RUNS;
     let mut timeout = Duration::from_secs(CHILD_TIMEOUT_S);
+    let mut pause = PAUSE;
     let mut run_args = Vec::new();
     let mut b_args = Vec::new();
     let mut it = args.iter();
@@ -311,6 +319,15 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
                     .filter(|s| (1..=3600).contains(s))
                     .ok_or_else(|| format!("--timeout-s: {v:?} (1 to 3600)"))?;
                 timeout = Duration::from_secs(s);
+            }
+            "--pause-s" => {
+                let v = value()?;
+                let s: u64 = v
+                    .parse()
+                    .ok()
+                    .filter(|s| *s <= 3600)
+                    .ok_or_else(|| format!("--pause-s: {v:?} (0 to 3600)"))?;
+                pause = Duration::from_secs(s);
             }
             "--b-arg" => b_args.push(value()?),
             "--summarize" | "--export" => {
@@ -348,6 +365,7 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
         out,
         runs,
         timeout,
+        pause,
         run_args,
         b_args,
     }))
@@ -1592,10 +1610,11 @@ fn load_1min() -> Option<f64> {
 }
 
 /// Runs a comparison as `args` says ([`order`], each child with its
-/// timeout, a gap between children, the pause first unless the load is
-/// low), printing a line before each child, then [`summarize_dir`]. Stops
-/// at the first child that fails or passes its timeout (killed), with an
-/// error naming the run; the runs completed stay in `a/` and `b/`.
+/// timeout, a gap between children, the pause first unless it is zero
+/// or the load is low), printing a line before each child, then
+/// [`summarize_dir`]. Stops at the first child that fails or passes its
+/// timeout (killed), with an error naming the run; the runs completed
+/// stay in `a/` and `b/`.
 pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
     for bin in [&args.a, &args.b] {
         if !bin.is_file() {
@@ -1621,14 +1640,15 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
         return Err(format!("{} already holds compare.tsv", args.out.display()));
     }
     match load_1min() {
+        _ if args.pause.is_zero() => println!("compare: --pause-s 0, no pause"),
         Some(l) if l < PAUSE_LOAD => println!("compare: load average {l:.2}, no pause"),
         l => {
             println!(
                 "compare: load average {}, pausing {} s",
                 l.map_or_else(|| "unknown".into(), |l| format!("{l:.2}")),
-                PAUSE.as_secs()
+                args.pause.as_secs()
             );
-            std::thread::sleep(PAUSE);
+            std::thread::sleep(args.pause);
         }
     }
     for (k, side) in order(args.runs).into_iter().enumerate() {
@@ -1684,6 +1704,37 @@ pub fn execute(args: &CompareArgs) -> Result<CompareFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--pause-s`: 90 s when not given, 0 to disable, up to 3600; a value
+    /// that is not a whole number of seconds in that range, or none, is
+    /// refused.
+    #[test]
+    fn pause_s_sets_the_pause() {
+        let pause = |extra: &[&str]| {
+            let v: Vec<String> = ["a", "b", "--out", "d"]
+                .iter()
+                .chain(extra)
+                .map(|s| s.to_string())
+                .collect();
+            parse_compare_args(&v).map(|c| match c {
+                CompareCmd::Run(c) => c.pause,
+                other => panic!("{extra:?}: {other:?}"),
+            })
+        };
+        assert_eq!(pause(&[]), Ok(PAUSE));
+        assert_eq!(PAUSE, Duration::from_secs(90));
+        assert_eq!(pause(&["--pause-s", "0"]), Ok(Duration::ZERO));
+        assert_eq!(pause(&["--pause-s", "5"]), Ok(Duration::from_secs(5)));
+        assert_eq!(pause(&["--pause-s", "3600"]), Ok(Duration::from_secs(3600)));
+        for bad in ["3601", "-1", "1.5", "x", ""] {
+            assert!(pause(&["--pause-s", bad]).is_err(), "--pause-s {bad:?}");
+        }
+        assert!(pause(&["--pause-s"]).is_err());
+        assert_eq!(
+            pause(&["--pause-s", "0", "--runs", "4"]),
+            Ok(Duration::ZERO)
+        );
+    }
 
     /// dm4: `child_env` lists each variable not set whose directory
     /// exists under the root, and nothing outside a checkout or for a
