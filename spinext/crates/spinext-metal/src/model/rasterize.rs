@@ -678,8 +678,10 @@ pub fn anchored_item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i6
 /// [`anchored_item_points`]); and coordinates, sums of two coordinates,
 /// covers and areas stay below 2^22.
 pub fn walk_fits_32(s: &Segment) -> bool {
-    let _ = s;
-    todo!("step n2: the narrow walk's condition")
+    const M: i64 = 1 << 20;
+    let (x0, y0, x1, y1) = ends(s);
+    let in_range = [x0, y0, x1, y1].into_iter().all(|v| (-M..=M).contains(&v));
+    in_range && (x1 - x0).abs() * (y1 - y0).abs() < 1 << 31
 }
 
 /// Appends the items of `s`, the batch's segment number `segment`, to

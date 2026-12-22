@@ -19,7 +19,6 @@
 //! - `families_on_the_model_equal_cpu`: the model's raster of every family
 //!   fill has `cpu`'s value, pieces and entries.
 //!
-//! Ignored until step n2 fills in `walk_fits_32` (`#[ignore = "n2"]`; each
 //! fails today at the skeleton's `todo!`):
 //! - `walk_fits_32_rejects_what_the_stated_condition_rejects`: never true
 //!   where the audit's condition is false (the builder may narrow it).
@@ -189,7 +188,6 @@ fn families_on_the_model_equal_cpu() {
 }
 
 #[test]
-#[ignore = "n2"]
 fn walk_fits_32_rejects_what_the_stated_condition_rejects() {
     for (name, s, want) in boundary_table() {
         if !want {
@@ -204,7 +202,6 @@ fn walk_fits_32_rejects_what_the_stated_condition_rejects() {
 }
 
 #[test]
-#[ignore = "n2"]
 fn walk_fits_32_accepts_the_stated_condition() {
     for (name, s, want) in boundary_table() {
         if want {
@@ -219,7 +216,6 @@ fn walk_fits_32_accepts_the_stated_condition() {
 }
 
 #[test]
-#[ignore = "n2"]
 fn walk_fits_32_admits_only_walks_that_fit() {
     let mut extra = all_segments();
     // Spans just past the product bound and past the coordinate bound,
