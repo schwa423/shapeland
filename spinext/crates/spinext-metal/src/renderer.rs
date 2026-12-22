@@ -1296,6 +1296,11 @@ pub struct MetalRenderer {
     /// The open chain of the prepared queue and of the flat queue.
     open: OpenChain,
     open_flat: OpenChain,
+    /// The piece bounds of every fill in both queues, summed: T2's bound.
+    /// Added to where a fill is pushed (`queue_fill`, `place_flat`), 0
+    /// where the queues are cleared (`flush_queue_as`), recomputed with
+    /// the open chains (`rebuild_tracker`, after a drop).
+    queued_pieces: u64,
     /// The queued prepared fills over the piece capacity.
     chunked_queued: u32,
     /// At a T1 in `queue_fill`, the fill's segments, moved aside while
@@ -1398,6 +1403,7 @@ impl MetalRenderer {
                 group: Group::default(),
                 open: OpenChain::default(),
                 open_flat: OpenChain::default(),
+                queued_pieces: 0,
                 chunked_queued: 0,
                 moved_segments: Vec::new(),
             })
@@ -1672,6 +1678,7 @@ impl MetalRenderer {
             columns: b.columns,
         };
         self.queue.push(q);
+        self.queued_pieces = self.queued_pieces.saturating_add(b.pieces);
         self.new_id(header)
     }
 
@@ -1844,33 +1851,32 @@ impl MetalRenderer {
     /// `rasterize_placed_all`, `rasterize_checked_all`) once its last fill
     /// is queued, never on its error path: when the queue's bound is at
     /// least the tail floor and the guard holds, the queue is flushed
-    /// early. The bound is the open chains' pieces, of both queues: the
-    /// tail since the last early flush or the last T1, which an early
-    /// flush would carry as its last chain (when the group has not
-    /// deferred, the whole queue but for fills over the capacity, which
-    /// the guard refuses, and chains closed by key width alone). An empty
-    /// queue makes no T2, whatever the floor; a floor of `u32::MAX` none.
+    /// early. The bound is the whole queue's: the piece bounds of every
+    /// fill queued and not yet flushed, in both queues, earlier calls'
+    /// included (`queued_pieces`). An empty queue makes no T2,
+    /// whatever the floor; a floor of `u32::MAX` none.
     fn tail_trigger(&mut self) {
-        let fills = self.open.fills + self.open_flat.fills;
-        let bound = self.open.pieces.saturating_add(self.open_flat.pieces);
-        if fills > 0
+        let empty = self.queue.is_empty() && self.flat.queue.is_empty();
+        if !empty
             && self.tail_floor != u32::MAX
-            && bound >= u64::from(self.tail_floor)
+            && self.queued_pieces >= u64::from(self.tail_floor)
             && self.early_guard()
         {
             self.early_flush();
         }
     }
 
-    /// Rebuilds the open chains and the count of queued chunked fills from
-    /// the queues (after a drop, or a change of the capacity or key width).
+    /// Rebuilds the open chains, the count of queued chunked fills and
+    /// the queued pieces' sum from the queues (after a drop, or a change of the capacity or key width).
     fn rebuild_tracker(&mut self) {
         let capacity = u64::from(self.piece_capacity);
         let bits = self.piece_max_bits;
         self.open = OpenChain::default();
         self.open_flat = OpenChain::default();
         self.chunked_queued = 0;
+        self.queued_pieces = 0;
         for q in &self.queue {
+            self.queued_pieces = self.queued_pieces.saturating_add(q.pieces);
             if q.pieces > capacity {
                 self.chunked_queued += 1;
             } else {
@@ -1879,6 +1885,7 @@ impl MetalRenderer {
         }
         for f in &self.flat.queue {
             let b = &f.bounds;
+            self.queued_pieces = self.queued_pieces.saturating_add(b.pieces);
             self.open_flat
                 .add(b.pieces, b.rows, b.columns, capacity, bits);
         }
@@ -1988,6 +1995,7 @@ impl MetalRenderer {
         self.queue.clear();
         self.open = OpenChain::default();
         self.open_flat = OpenChain::default();
+        self.queued_pieces = 0;
         self.chunked_queued = 0;
         // The flushed flat fills no longer name their paths.
         for q in &self.flat.queued {
@@ -3837,6 +3845,7 @@ impl MetalRenderer {
             placed,
             bounds: b,
         });
+        self.queued_pieces = self.queued_pieces.saturating_add(b.pieces);
         self.flat.queued.push(QueuedFlat { header, id });
         self.flat
             .arena

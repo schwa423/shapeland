@@ -324,14 +324,12 @@ fn t2_group_log() {
 
 /// A held early set: the T2 over the floor is deferred and counted.
 #[test]
-#[ignore = "f3b"]
 fn t2_held_set_deferred() {
     run_in_child("early/t2_held", SCENE);
 }
 
 /// A chain closed by key width alone: T2 judges the whole queue.
 #[test]
-#[ignore = "f3b"]
 fn t2_key_width_queue() {
     run_in_child("early/t2_key_width", SCENE);
 }
