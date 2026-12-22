@@ -1605,9 +1605,12 @@ pub struct RatioRow {
 /// The fixed list of pairs `app-counts ratios` takes (design/020 section
 /// 7), in the table's order. Each group's step adds its pairs when its
 /// blocks are named (a4 to a9): so far, Glyph over Line of each kind and
-/// renderer of each `text` unit (`app_text`).
+/// renderer of each `text` unit, then the scrolling kinds over `scroll`
+/// (`app_text`).
 pub fn ratio_pairs() -> Vec<RatioPair> {
-    super::app_text::glyph_over_line()
+    let mut out = super::app_text::glyph_over_line();
+    out.extend(super::app_text::over_scroll());
+    out
 }
 
 /// The rows of `ratios.tsv` from side A's samples `a` and side B's `b`:

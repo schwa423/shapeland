@@ -1,10 +1,9 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The `text` blocks (design/020 section 3, step a4: the kinds `full`,
-//! `retained` and `typing`): a page of body text ([`TextPage`]) drawn at
-//! Glyph and at Line, on `metal` in place and on `simd`, back to back,
-//! offscreen. A unit ([`super::TEXT_UNITS`]) carries its page and its
+//! The `text` blocks (design/020 section 3): a page of body text
+//! ([`TextPage`]) drawn at Glyph and at Line, on `metal` and on `simd`,
+//! back to back, offscreen. A unit ([`super::TEXT_UNITS`]) carries its page and its
 //! surface size ([`unit_page`]); `--size` does not apply.
 //!
 //! Frame f of a kind, f counting from 0 at the block's first check frame:
@@ -14,10 +13,23 @@
 //! | `full` | scroll 0 | every fill prepared, rasterized, released after the frame |
 //! | `retained` | scroll 0 | made at set-up |
 //! | `typing` | `set_typed(f odd)`; damage `keyed_damage` of the frames f − 1 and f | a fill frame f − 1 lacked is prepared and rasterized; a raster frame f does not use is released |
+//! | `scroll` | scroll line_height · tri(f): one line enters a frame | as `typing` |
+//! | `scroll-kept` | scroll (line_height + 0.25) · tri(f), a y phase every 1/4 px | as `typing`, but a raster is released only when its line, or its (glyph, x phase), leaves the page: up to four y phases are held |
+//! | `scroll-blit` | `scroll`'s frames through `Renderer::render()` into the block's [`Target`]: the drawn lines' rows moved one line height ([`move_rows`]), then the frame rendered over two strips ([`strips`]) | as `scroll` |
 //!
-//! Frame 0 of every kind, and every frame of `full` and `retained`,
-//! damages the whole surface. `metal` runs all three kinds, `simd` `full`
-//! and `retained`.
+//! tri(f) is the triangle wave 0, 1, ..., n, n − 1, ..., 0, ... ([`tri`]),
+//! n the page's `extra_lines` (64 on the units' pages).
+//!
+//! Frame 0 of every kind, and every frame of `full`, `retained`, `scroll`
+//! and `scroll-kept`, damages the whole surface; `scroll-blit`'s from
+//! frame 1 on damage the two strips. `metal` runs all six kinds,
+//! `scroll-blit` with the copy back and the rest in place; `simd` runs
+//! `full`, `retained`, `scroll` and `scroll-blit`: 20 blocks a unit.
+//!
+//! `scroll-blit`'s frames equal `scroll`'s byte for byte where no ink of a
+//! drawn line leaves the drawn lines' rows other than off the surface: the
+//! strips do not reach past those rows but for the entering line's ink.
+//! [`text_checked`] refuses a page where they differ.
 //!
 //! **The timed span** holds no layout: a [`TextFrames`] is made from a
 //! page already laid out. Rows, microseconds: `frame_wall`; `frame_cpu`
@@ -26,7 +38,9 @@
 //! `SceneDesc::to_frame`); `prepare_wall`, the new fills prepared; on
 //! `metal` also `gpu_flush` (the GPU time of the frame's flushes in
 //! command buffers of their own, design/019 section 8) and `gpu_frame`
-//! (the render's command buffer and `gpu_flush`). Early flushes stay at
+//! (the render's command buffer and `gpu_flush`); on `scroll-blit` also
+//! `blit_wall` (the move) and `strips_wall` (the two strips' render), and
+//! the item `image_bytes`, 4 W H, the bytes the block's caller keeps. Early flushes stay at
 //! the renderer's default. `frame_wall` also holds what no other row
 //! names: the search for the fills not held, rasterizing, the render to
 //! completion and the releases. `typing`'s damage is not in the span: its
@@ -40,6 +54,7 @@
 //! fields by their names over the frames 2 and 3, joined by a comma.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -62,8 +77,7 @@ use super::host::{FrameOut, Frames, Host, Pace};
 use super::stages::{cpu_bytes, plain_measures, prepared};
 use super::{TEXT_UNITS, Unit, ordered_blocks};
 
-/// A frame kind of the `text` blocks. Step a5 adds `scroll`, `scroll-kept`
-/// and `scroll-blit` here.
+/// A frame kind of the `text` blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     /// Scroll 0, every fill prepared, rasterized and released each frame.
@@ -72,6 +86,15 @@ pub enum TextKind {
     Retained,
     /// The last drawn line's last glyph drawn on odd frames only.
     Typing,
+    /// One line further each frame, forth and back.
+    Scroll,
+    /// A line and a quarter pixel further each frame, forth and back; the
+    /// rasters of a line's, or a (glyph, x phase)'s, y phases kept while it
+    /// is on the page.
+    ScrollKept,
+    /// `Scroll`'s frames, the kept lines' pixels moved in the target and
+    /// two strips rendered.
+    ScrollBlit,
 }
 
 /// What draws a `text` block, as its name gives it.
@@ -79,6 +102,9 @@ pub enum TextKind {
 pub enum TextRenderer {
     /// `metal in place`.
     MetalInPlace,
+    /// `metal`: `Renderer::render()`, with the copy back into the block's
+    /// [`Target`].
+    Metal,
     /// `simd`.
     Simd,
 }
@@ -129,7 +155,7 @@ const GLYPH_PHASES: u8 = 4;
 
 impl TextBlock {
     /// The block's name in the unit `unit` (`2k-1280x800`, ...):
-    /// `text/{unit}/{glyph|line} {kind}; {metal in place|simd}; b2b warm`.
+    /// `text/{unit}/{glyph|line} {kind}; {metal in place|metal|simd}; b2b warm`.
     pub fn name(&self, unit: &str) -> String {
         let placement = match self.placement {
             Placement::Glyph { .. } => "glyph",
@@ -140,9 +166,13 @@ impl TextBlock {
             TextKind::Full => "full",
             TextKind::Retained => "retained",
             TextKind::Typing => "typing",
+            TextKind::Scroll => "scroll",
+            TextKind::ScrollKept => "scroll-kept",
+            TextKind::ScrollBlit => "scroll-blit",
         };
         let renderer = match self.renderer {
             TextRenderer::MetalInPlace => "metal in place",
+            TextRenderer::Metal => "metal",
             TextRenderer::Simd => "simd",
         };
         format!("text/{unit}/{placement} {kind}; {renderer}; b2b warm")
@@ -154,12 +184,17 @@ impl TextBlock {
 ///
 /// READING: the order is `metal`'s blocks, then `simd`'s, each by kind in
 /// section 3's order, Glyph before Line; the design fixes which blocks,
-/// not their order. Step a5's kinds follow `typing` within a renderer.
+/// not their order. `metal` with the copy back stands after `metal` in
+/// place, so that `metal`'s kinds are in the table's order.
 pub fn text_blocks() -> Vec<TextBlock> {
-    use TextKind::{Full, Retained, Typing};
-    let kinds: [(TextRenderer, &[TextKind]); 2] = [
-        (TextRenderer::MetalInPlace, &[Full, Retained, Typing]),
-        (TextRenderer::Simd, &[Full, Retained]),
+    use TextKind::{Full, Retained, Scroll, ScrollBlit, ScrollKept, Typing};
+    let kinds: [(TextRenderer, &[TextKind]); 3] = [
+        (
+            TextRenderer::MetalInPlace,
+            &[Full, Retained, Typing, Scroll, ScrollKept],
+        ),
+        (TextRenderer::Metal, &[ScrollBlit]),
+        (TextRenderer::Simd, &[Full, Retained, Scroll, ScrollBlit]),
     ];
     let mut out = Vec::new();
     for (renderer, kinds) in kinds {
@@ -205,6 +240,58 @@ pub(super) fn glyph_over_line() -> Vec<RatioPair> {
     out
 }
 
+/// Section 7's pairs over `scroll`: for each unit and placement,
+/// `scroll-kept` over `scroll` on `metal` in place, and `scroll-blit` over
+/// `scroll` on `simd` and on `metal` (there over the block in place), on
+/// `frame_wall`; and on `metal` `scroll-blit`'s `strips_wall` over
+/// `scroll`'s `frame_wall`.
+///
+/// READING: `scroll` has no `strips_wall`, so section 7's "on `metal` also
+/// `strips_wall`" is what the table of decisions says, "`strips_wall` over
+/// `scroll`": the strips' render over the whole frame.
+pub(super) fn over_scroll() -> Vec<RatioPair> {
+    // design/020 step a5; empty and not `todo!`, since `ratio_pairs()`
+    // holds the list and other tests read that.
+    Vec::new()
+}
+
+/// tri(f), the triangle wave 0, 1, ..., `n`, `n` − 1, ..., 0, 1, ...: the
+/// lines scrolled past at frame `f`. 0 for an `n` of 0.
+pub fn tri(f: u64, n: u64) -> u64 {
+    let _ = (f, n);
+    todo!("design/020 step a5: the triangle wave")
+}
+
+/// Moves the pixels of `target`'s rows `rows` by `by` rows (down when
+/// positive) within `rows`: row y then holds what row y − `by` held, where
+/// both are in `rows`. The rows of `rows` with no such source, and every
+/// row outside `rows`, keep their bytes.
+pub fn move_rows(target: &mut Target, rows: Range<i32>, by: i32) {
+    let _ = (target, rows, by);
+    todo!("design/020 step a5: the row move")
+}
+
+/// The two strips `scroll-blit` renders after its move, over the surface's
+/// width: first the slot the entering line takes, widened to `entering`,
+/// the bounds of its instances; then the first kept slot at the other end,
+/// which the move filled with ink of the leaving line that reached into
+/// it. `rows` are the drawn lines' rows; with `up` the lines moved up and
+/// the entering line is the last, else the first. Clipped to the surface.
+///
+/// READING: line j's slot is its line box, `line_height` rows from margin +
+/// j · `line_height`. A strip spans the surface's width, as the move does
+/// ("the drawn lines' rows"). The second strip is the slot, not widened.
+pub fn strips(
+    rows: Range<i32>,
+    line_height: i32,
+    up: bool,
+    entering: Rect,
+    size: SurfaceSize,
+) -> [Rect; 2] {
+    let _ = (rows, line_height, up, entering, size);
+    todo!("design/020 step a5: the two strips")
+}
+
 /// The page of the unit `unit`, its glyphs from `text`; `None` for a name
 /// that is no `text` unit's.
 pub fn unit_page(unit: &str, text: TextSource) -> Option<PageConfig> {
@@ -230,8 +317,12 @@ pub fn unit_page(unit: &str, text: TextSource) -> Option<PageConfig> {
 /// Sets `page` to what frame `f` of `kind` draws; after it, `page`'s scene
 /// at scroll 0 is the frame's.
 fn set_page(page: &mut TextPage, kind: TextKind, f: u64) {
-    if kind == TextKind::Typing {
-        page.set_typed(f % 2 == 1);
+    match kind {
+        TextKind::Full | TextKind::Retained => {}
+        TextKind::Typing => page.set_typed(f % 2 == 1),
+        TextKind::Scroll | TextKind::ScrollKept | TextKind::ScrollBlit => {
+            todo!("design/020 step a5: a scroll's frame f")
+        }
     }
 }
 
@@ -321,6 +412,9 @@ impl TextFrames {
                 r.set_probe(false)?;
                 Engine::Metal(Box::new(r))
             }
+            TextRenderer::Metal => {
+                todo!("design/020 step a5: `metal` with the copy back into the block's target")
+            }
             TextRenderer::Simd => Engine::Simd(SimdRenderer::new(), None),
         };
         let mut w = TextFrames {
@@ -392,6 +486,9 @@ impl TextFrames {
                 .filter(|id| !scene.fills.contains_key(id))
                 .copied()
                 .collect(),
+            TextKind::Scroll | TextKind::ScrollKept | TextKind::ScrollBlit => {
+                todo!("design/020 step a5: a scroll's releases")
+            }
         };
         for id in stale {
             if let Some(raster) = self.held.remove(&id) {
@@ -444,7 +541,14 @@ impl TextFrames {
         Ok(c)
     }
 
-    /// The renderer of a `metal` block.
+    /// The target the block renders into and the next frame starts from,
+    /// once a frame is drawn: of a `simd` block and of a `metal` one with
+    /// the copy back; `None` in place, where it is the renderer's.
+    pub fn target_mut(&mut self) -> Option<&mut Target> {
+        todo!("design/020 step a5: the block's target")
+    }
+
+    /// The renderer of a `metal` block, in place or not.
     pub fn metal(&mut self) -> Option<&mut MetalRenderer> {
         match &mut self.engine {
             Engine::Metal(r) => Some(r),
@@ -705,6 +809,7 @@ mod tests {
     use crate::workloads::app_counts::ratio_pairs;
     use crate::workloads::stages::cpu_bytes;
     use crate::workloads::{Params, Profile, TEXT_UNITS, Unit};
+    mod scroll;
 
     const TILE: TileSize = TileSize::T16;
     const GLYPH: Placement = Placement::Glyph { phases: 4 };
@@ -1137,6 +1242,7 @@ mod tests {
                     TextKind::Full => fills.len(),
                     TextKind::Retained => 0,
                     TextKind::Typing => fills.difference(&before).count(),
+                    _ => unreachable!("a step a5 block"),
                 };
                 if b.kind != TextKind::Typing || f > 0 {
                     assert_eq!(got.rasters_made, made as u64, "{what}");
@@ -1313,6 +1419,7 @@ mod tests {
             "{what}: {rows:?}"
         );
         match (renderer, out.gpu) {
+            (TextRenderer::Metal, _) => unreachable!("a step a5 block"),
             (TextRenderer::Simd, gpu) => assert_eq!(gpu, None, "{what}"),
             (TextRenderer::MetalInPlace, None) => panic!("{what}: no GPU span"),
             (TextRenderer::MetalInPlace, Some((start, end))) => {
@@ -1347,6 +1454,7 @@ mod tests {
                         );
                     }
                     TextKind::Typing => {}
+                    _ => unreachable!("a step a5 block"),
                 }
             }
         }
