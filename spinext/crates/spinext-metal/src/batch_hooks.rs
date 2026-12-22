@@ -6,8 +6,10 @@
 //! from [`crate::renderer::testing`]. Not a stable interface.
 //!
 //! `rasterize()` and `rasterize_all()` validate and queue; the queue is
-//! flushed by the next render, by `raster_value()` or `release()` of a
-//! queued fill, or by [`MetalRenderer::flush()`]. A flush cuts the queue,
+//! flushed by the next render, by `raster_value()` of a queued fill, or by
+//! [`MetalRenderer::flush()`], and (design/019) early, by a rasterize call
+//! at a fill that closes a chain by capacity; `release()` of a queued fill
+//! drops it and flushes nothing (D-71). A flush cuts the queue,
 //! in queue order, into chains whose summed piece bounds fit the piece
 //! capacity (`force_piece_capacity` forces it, as for design/006's
 //! chunks); a fill whose own bound exceeds the capacity is taken out of
@@ -42,10 +44,14 @@ use crate::msl::{
 use crate::raster::{PieceKeys, RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
 use crate::renderer::MetalRenderer;
 
-/// What the last flush did: an explicit [`MetalRenderer::flush()`], or the
-/// flush a render, `raster_value()` or `release()` makes of a non-empty
-/// queue. Counts only the queue's rasterizing (and a compaction encoded
-/// with it), not a render's stages.
+/// What the last group of flushes did (design/019, section 7): the early
+/// flushes since the last flush that was not early, and that flush (an
+/// explicit [`MetalRenderer::flush()`], or the flush a render or
+/// `raster_value()` makes of a non-empty queue; `release()` flushes
+/// nothing, D-71), summed field by field; with no early flush, that flush
+/// alone. A flush that finds nothing to do leaves the log of a group with
+/// an early flush as the group's sum. Counts only the queue's rasterizing
+/// (and a compaction encoded with it), not a render's stages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlushLog {
     /// Fills rasterized.
@@ -106,12 +112,36 @@ pub struct FlushLog {
     /// flush's one transform dispatch, then per flat chain the scan's
     /// three and `flat_expand` before its twenty) and sorts.
     pub flat_chains: u32,
-    /// design/019: the early flushes made in the group. 0 until step f2,
-    /// which makes the first early flush.
+    /// design/019: the early flushes made in the group.
     pub early: u32,
     /// design/019: the T1s and T2s of the group at which early flushes
-    /// were on and none was made. 0 until step f2.
+    /// were on and none was made.
     pub early_deferred: u32,
+}
+
+impl FlushLog {
+    /// The field-by-field sum of these two logs' counts, `early` and
+    /// `early_deferred` as `self`'s.
+    pub(crate) fn plus(&self, o: &Self) -> Self {
+        Self {
+            fills: self.fills + o.fills,
+            chains: self.chains + o.chains,
+            chunked_fills: self.chunked_fills + o.chunked_fills,
+            command_buffers: self.command_buffers + o.command_buffers,
+            dispatches: self.dispatches + o.dispatches,
+            compute_passes: self.compute_passes + o.compute_passes,
+            sorts: self.sorts + o.sorts,
+            sort_passes: self.sort_passes + o.sort_passes,
+            buffers_created: self.buffers_created + o.buffers_created,
+            bytes_read_back: self.bytes_read_back + o.bytes_read_back,
+            items: self.items + o.items,
+            largest_walk: self.largest_walk.max(o.largest_walk),
+            flat_fills: self.flat_fills + o.flat_fills,
+            flat_chains: self.flat_chains + o.flat_chains,
+            early: self.early,
+            early_deferred: self.early_deferred,
+        }
+    }
 }
 
 /// The pool's capacity and what it did since the renderer was made.
@@ -142,8 +172,10 @@ impl MetalRenderer {
     /// fill is chunked), and waits. A caller uses it to start the queued
     /// fills' rasterizing ahead of a frame, so that the frame's render
     /// does not flush them; the call returns only when that rasterizing
-    /// has completed. With an empty queue, runs only a
-    /// pending compaction, if any. After the wait the pool's bound is made
+    /// has completed, and so have the early flushes before it. With an
+    /// empty queue, runs only a pending compaction, if any, and none after
+    /// an early flush (design/019, section 2: the next group's first flush
+    /// runs it). After the wait the pool's bound is made
     /// exact (its state and the new rasters' headers are read, as a
     /// render does before it places); that read is not the flush's and
     /// is not in [`crate::renderer::testing::Hooks::flush_log`].
@@ -152,10 +184,11 @@ impl MetalRenderer {
     ///
     /// As a render does, on an internal error.
     pub fn flush(&mut self) {
-        self.flush_log = self.flush_queue(None).unwrap_or_else(|| {
+        let early = self.early_made();
+        if self.flush_queue(None).is_none() && early == 0 {
             self.forget_last_chains();
-            FlushLog::default()
-        });
+            self.flush_log = FlushLog::default();
+        }
         self.sync_pool();
     }
 
@@ -252,27 +285,10 @@ impl MetalRenderer {
 
     /// See [`crate::renderer::testing::Hooks::flush_no_wait`].
     pub(crate) fn flush_no_wait(&mut self) {
-        self.flush_log = self.flush_queue(None).unwrap_or_default();
-    }
-
-    /// See [`crate::renderer::testing::Hooks::set_early`]. Skeleton of
-    /// design/019 step f2: early flushes do not exist yet.
-    pub(crate) fn set_early(&mut self, on: bool) {
-        let _ = on;
-        todo!("design/019 step f2: set_early")
-    }
-
-    /// See [`crate::renderer::testing::Hooks::hold_early_set`]. Skeleton
-    /// of design/019 step f2.
-    pub(crate) fn hold_early_set(&mut self, k: usize, held: bool) {
-        let _ = (k, held);
-        todo!("design/019 step f2: hold_early_set")
-    }
-
-    /// See [`crate::renderer::testing::Hooks::early_set_bytes`]. Skeleton
-    /// of design/019 step f2.
-    pub(crate) fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS] {
-        todo!("design/019 step f2: early_set_bytes")
+        let early = self.early_made();
+        if self.flush_queue(None).is_none() && early == 0 {
+            self.flush_log = FlushLog::default();
+        }
     }
 
     /// See [`crate::renderer::testing::Hooks::time_queue_parts`].

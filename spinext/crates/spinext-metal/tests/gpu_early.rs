@@ -141,14 +141,12 @@ fn child() {
 /// Equality on the Glyph scene: values, pixels, the group's log as the
 /// frame's with early flushes off, three early flushes in sets 0 to 2.
 #[test]
-#[ignore = "f2"]
 fn equality_glyph() {
     run_in_child("early/equality_glyph", SCENE);
 }
 
 /// Equality on the Line scene.
 #[test]
-#[ignore = "f2"]
 fn equality_line() {
     run_in_child("early/equality_line", LINE);
 }
@@ -156,7 +154,6 @@ fn equality_line() {
 /// I9: after a frame not waited for, a T1 makes no `Tally` wait and one
 /// command buffer.
 #[test]
-#[ignore = "f2"]
 fn no_wait_after_an_unwaited_frame() {
     run_in_child("early/no_wait", SCENE);
 }
@@ -164,28 +161,24 @@ fn no_wait_after_an_unwaited_frame() {
 /// `hold_early_set(0, true)`: every T1 deferred, the render carries every
 /// chain.
 #[test]
-#[ignore = "f2"]
 fn held_set_defers_the_group() {
     run_in_child("early/held", SCENE);
 }
 
 /// A fill over the capacity queued: no early flush.
 #[test]
-#[ignore = "f2"]
 fn chunked_fill_queued_makes_no_early_flush() {
     run_in_child("early/chunked", SCENE);
 }
 
 /// design/014's reuse case with an early flush as the writer.
 #[test]
-#[ignore = "f2"]
 fn order_by_reuse() {
     run_in_child("early/reuse", SCENE);
 }
 
 /// A release inside a group leaves the compaction to the next group.
 #[test]
-#[ignore = "f2"]
 fn release_before_the_render() {
     run_in_child("early/release_before_render", SCENE);
 }
@@ -193,7 +186,6 @@ fn release_before_the_render() {
 /// A release between two T1s: the second early flush is made and
 /// compacts nothing.
 #[test]
-#[ignore = "f2"]
 fn release_between_two_t1s() {
     run_in_child("early/release_between", SCENE);
 }
@@ -201,7 +193,6 @@ fn release_between_two_t1s() {
 /// Early flushes grow the pool; the pool's contents are those with early
 /// flushes off.
 #[test]
-#[ignore = "f2"]
 fn growth_in_early_flushes() {
     run_in_child("early/growth", SCENE);
 }
@@ -209,14 +200,12 @@ fn growth_in_early_flushes() {
 /// A compaction due at a group's start is carried by its first early
 /// flush.
 #[test]
-#[ignore = "f2"]
 fn compaction_due_at_the_group_start() {
     run_in_child("early/compaction_at_start", SCENE);
 }
 
 /// A refused batch after an early flush queues and flushes nothing.
 #[test]
-#[ignore = "f2"]
 fn refused_batch_after_an_early_flush() {
     run_in_child("early/refused", SCENE);
 }
@@ -224,21 +213,18 @@ fn refused_batch_after_an_early_flush() {
 /// The group's log: the queued tail released, `flush()` keeps the sum
 /// of the early flushes.
 #[test]
-#[ignore = "f2"]
 fn group_log() {
     run_in_child("early/group_log", SCENE);
 }
 
 /// A drop rebuilds the tracker from the queue.
 #[test]
-#[ignore = "f2"]
 fn tracker_rebuilt_after_a_drop() {
     run_in_child("early/drop_rebuild", SCENE);
 }
 
 /// Early flushes are on by default at the default capacity.
 #[test]
-#[ignore = "f2"]
 fn on_by_default() {
     run_in_child("early/on_by_default", SCENE);
 }

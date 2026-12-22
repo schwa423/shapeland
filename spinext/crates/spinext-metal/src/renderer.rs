@@ -63,6 +63,20 @@
 //! older, one counted wait. Set 1's buffers are made or grown only when a
 //! flush takes it.
 //!
+//! Early flushes (design/019): while fills are queued, a rasterize call
+//! tracks each queue's open chain as the flush will cut it, and at a fill
+//! that does not fit it by capacity (T1) flushes the queue, without that
+//! fill, in a command buffer of its own, not waited for. The early
+//! flushes since the last flush that is not early, with that flush, are a
+//! group. The k-th early flush of a group writes early staging set k of
+//! [`EARLY_SETS`], set `STAGING_SETS + k` here, and is made only when
+//! that set is free, no fill over the piece capacity is queued, and, for
+//! the first, a due compaction would wait for nothing (I9, I10); once one
+//! is deferred the rest of the group goes to the closing flush. Only a
+//! group's first flush may compact (I11). On by default; off at a forced
+//! piece capacity or key width unless [`testing::Hooks::set_early`] turns
+//! them on.
+//!
 //! `release` never waits and never commits (step tl4): a queued fill is
 //! dropped from the queue; a held raster folds at once when its size is
 //! learned, else it is pending and folds at a later fold point (a
@@ -128,7 +142,7 @@ use crate::model::solid;
 /// A value on the renderer's timeline (design/014, "The public surface"):
 /// see [`MetalRenderer::completed`].
 pub use crate::model::timeline::TimelineValue;
-use crate::model::timeline::{STAGING_SETS, Timeline};
+use crate::model::timeline::{EARLY_SETS, STAGING_SETS, Timeline};
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
@@ -776,6 +790,61 @@ fn plan_flat(plan: &mut FlushPlan, fills: &[FlatFill], capacity: u64, max_bits: 
     }
 }
 
+/// The staging sets: [`STAGING_SETS`] that flushes which are not early
+/// take ([`choose_staging_set`]), then design/019's [`EARLY_SETS`], set
+/// `STAGING_SETS + k` written only by the k-th early flush of a group.
+pub(crate) const ALL_SETS: usize = STAGING_SETS + EARLY_SETS;
+
+/// A queue's open chain as the flush will cut it (design/019, section 1,
+/// "The tracker"): `plan_flush`'s rule for the prepared queue,
+/// `cut_flat_chains`' for the flat queue.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpenChain {
+    fills: u32,
+    pieces: u64,
+    rows: u32,
+    columns: u32,
+}
+
+impl OpenChain {
+    /// Adds the next fill, of `pieces` pieces' bound and a box of `rows`
+    /// and `columns`, as the plan does: it closes the open chain before
+    /// the fill when the pieces' sum would pass `capacity` or the key's
+    /// widths `max_bits`, and the fill opens the next. Returns whether the
+    /// chain was closed by capacity (T1); a chain closed by key width
+    /// alone triggers nothing.
+    fn add(&mut self, pieces: u64, rows: u32, columns: u32, capacity: u64, max_bits: u32) -> bool {
+        let open = self.fills > 0;
+        let t1 = open && self.pieces.saturating_add(pieces) > capacity;
+        let widths = bits_for(self.fills + 1)
+            + bits_for(self.rows.max(rows))
+            + bits_for(self.columns.max(columns));
+        if t1 || (open && widths > max_bits) {
+            *self = Self::default();
+        }
+        self.fills += 1;
+        self.pieces = self.pieces.saturating_add(pieces);
+        self.rows = self.rows.max(rows);
+        self.columns = self.columns.max(columns);
+        t1
+    }
+}
+
+/// design/019's open group: the early flushes since the last flush that
+/// was not early.
+#[derive(Clone, Copy, Debug, Default)]
+struct Group {
+    /// The early flushes made in it: k, the early set the next writes.
+    made: u32,
+    /// Whether one was deferred: the rest of the group goes to the
+    /// closing flush.
+    deferred: bool,
+    /// The T1s at which early flushes were on and none was made.
+    deferrals: u32,
+    /// The sum of its early flushes' logs.
+    log: FlushLog,
+}
+
 /// A flush's choice of staging set ([`choose_staging_set`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StagingChoice {
@@ -1190,14 +1259,17 @@ pub struct MetalRenderer {
     /// The waits that blocked in the last flush's choice of staging set
     /// (0 or 1), which a render adds to its frame log.
     flush_set_waits: u32,
-    /// The staging sets: the chains' tables as the CPU writes them, one
-    /// buffer per table in each set. A flush takes the first free set by
-    /// index ([`choose_staging_set`]); set 1's buffers are made only when
-    /// a flush takes it.
-    staging: [Tables<Grown>; STAGING_SETS],
+    /// The staging sets ([`ALL_SETS`]): the chains' tables as the CPU
+    /// writes them, one buffer per table in each set. A flush that is not
+    /// early takes the first free of sets 0 and 1 by index
+    /// ([`choose_staging_set`]); the k-th early flush of a group takes set
+    /// `STAGING_SETS + k`. A set's buffers are made only when a flush
+    /// takes it.
+    staging: [Tables<Grown>; ALL_SETS],
     /// Each staging set's busy-until: the value of the command buffer
-    /// whose chains last read it (I2: written only once it is complete).
-    staging_busy_until: [Option<TimelineValue>; STAGING_SETS],
+    /// whose chains last read it (I2, I10: written only once it is
+    /// complete).
+    staging_busy_until: [Option<TimelineValue>; ALL_SETS],
     /// The staging set whose chains were encoded into a command buffer
     /// not yet given a value, if any.
     staging_uncommitted: Option<usize>,
@@ -1211,6 +1283,21 @@ pub struct MetalRenderer {
     probe: Option<testing::Probe>,
     /// design/017's arena, flat ids and forced reserve.
     pub(crate) flat: crate::flat::FlatState,
+    /// design/019: whether early flushes are on, when a test hook set it
+    /// ([`testing::Hooks::set_early`]); `None` for the default.
+    early_set: Option<bool>,
+    /// The early sets a test hook holds busy.
+    early_held: [bool; EARLY_SETS],
+    /// The open group.
+    group: Group,
+    /// The open chain of the prepared queue and of the flat queue.
+    open: OpenChain,
+    open_flat: OpenChain,
+    /// The queued prepared fills over the piece capacity.
+    chunked_queued: u32,
+    /// At a T1 in `queue_fill`, the fill's segments, moved aside while
+    /// the early flush takes the queue's; kept for its capacity.
+    moved_segments: Vec<Segment>,
 }
 
 impl core::fmt::Debug for MetalRenderer {
@@ -1296,12 +1383,19 @@ impl MetalRenderer {
                     rc: Grown::shared(),
                     cell_runs: Grown::shared(),
                 }),
-                staging_busy_until: [None; STAGING_SETS],
+                staging_busy_until: [None; ALL_SETS],
                 staging_uncommitted: None,
                 chain: ChainScratch::new(),
                 target: None,
                 probe: None,
                 flat: crate::flat::FlatState::new(),
+                early_set: None,
+                early_held: [false; EARLY_SETS],
+                group: Group::default(),
+                open: OpenChain::default(),
+                open_flat: OpenChain::default(),
+                chunked_queued: 0,
+                moved_segments: Vec::new(),
             })
         })
     }
@@ -1325,7 +1419,9 @@ impl MetalRenderer {
     /// candidates and key capacity come from those bounds, so nothing the
     /// frame encodes waits for a value only the GPU knows, and the queued
     /// fills' rasterizing and the frame's passes go into one command
-    /// buffer, committed once.
+    /// buffer, committed once. The fills flushed early by the rasterize
+    /// calls before it (design/019) are in command buffers of their own,
+    /// committed before it.
     /// A fill over the piece capacity is rasterized in command buffers of
     /// its own, committed before the frame's.
     ///
@@ -1516,12 +1612,36 @@ impl MetalRenderer {
         out
     }
 
-    /// Queues `fill`, validated, under a new id and header slot.
+    /// Queues `fill`, validated, under a new id and header slot. When the
+    /// fill does not fit the queue's open chain by capacity (design/019's
+    /// T1) and the guard holds, the queue is first flushed early, without
+    /// the fill, which then opens the new queue.
     fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
         // The fill's segments are converted straight onto the queue's,
         // measured as they are, and walked there once more.
-        let first = self.queue_segments.len();
+        let mut first = self.queue_segments.len();
         let (b, cell_runs) = queue_walk_segments(fill, &mut self.queue_segments);
+        let capacity = u64::from(self.piece_capacity);
+        if b.pieces > capacity {
+            // The plan chunks it, out of every chain.
+            self.chunked_queued += 1;
+        } else if self
+            .open
+            .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits)
+            && self.early_guard()
+        {
+            // The fill's segments are moved aside, the queue flushed, and
+            // they become the new list's first.
+            let mut moved = core::mem::take(&mut self.moved_segments);
+            moved.clear();
+            moved.extend(self.queue_segments.drain(first..));
+            self.early_flush();
+            first = self.queue_segments.len();
+            self.queue_segments.extend_from_slice(&moved);
+            self.moved_segments = moved;
+            self.open
+                .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits);
+        }
         let segments = &self.queue_segments[first..];
         let header = self.pool.assign(b.rows + 1, b.pieces);
         let cell_runs_first = self.queue_cell_runs.len();
@@ -1623,9 +1743,16 @@ impl MetalRenderer {
     /// caller commits after. The compaction and the pool's growth go
     /// before all of it: into the first chunked fill's first command
     /// buffer, else into the chains' command buffer. So the sorts execute
-    /// in the order they are encoded, as the sorter requires. Records the
-    /// flush log (its command buffers being those it committed itself)
-    /// and returns it.
+    /// in the order they are encoded, as the sorter requires. Returns the
+    /// flush's own log (its command buffers being those it committed
+    /// itself).
+    ///
+    /// It is not early, so it closes design/019's group: it compacts only
+    /// when the group made no early flush (else a due compaction stays due
+    /// for the next group), and records the group's log, the sum of its
+    /// early flushes' and its own ([`Self::flush_log`]); with nothing to
+    /// flush it records the group's alone when the group made an early
+    /// flush, and nothing otherwise.
     ///
     /// The queue is cut, in order, into chains ([`plan_flush`]): a chain
     /// ends before the fill whose piece bound would take the chain's sum
@@ -1645,14 +1772,111 @@ impl MetalRenderer {
     /// At a selection without the sort on the GPU with fills queued, or
     /// if an earlier flush did not complete.
     pub(crate) fn flush_queue(&mut self, into: Option<&CommandBuffer>) -> Option<FlushLog> {
-        if self.queue.is_empty() && self.flat.queue.is_empty() && !self.pool.compact_pending {
+        let group = core::mem::take(&mut self.group);
+        let own = self.flush_queue_as(into, None, group.made == 0);
+        let closed = |log: FlushLog| FlushLog {
+            early: group.made,
+            early_deferred: group.deferrals,
+            ..group.log.plus(&log)
+        };
+        match own {
+            Some(log) => self.flush_log = closed(log),
+            None if group.made > 0 => self.flush_log = closed(FlushLog::default()),
+            None => {}
+        }
+        own
+    }
+
+    /// design/019's early flush at a T1 whose guard held
+    /// ([`Self::early_guard`]): the whole queue in a command buffer of its
+    /// own, not waited for, its chains' tables in early set k (k the early
+    /// flushes the group made before it), the due compaction encoded only
+    /// when k is 0. Adds its log to the group's.
+    fn early_flush(&mut self) {
+        let k = self.group.made as usize;
+        let log = self
+            .flush_queue_as(None, Some(k), k == 0)
+            .expect("internal error: an early flush with nothing queued");
+        self.group.made += 1;
+        self.group.log = self.group.log.plus(&log);
+    }
+
+    /// Whether a T1 makes an early flush: early flushes are on and the
+    /// guard of design/019 section 2 holds, after one poll and never a
+    /// wait. The group has not deferred, k (the early flushes it made) is
+    /// below [`EARLY_SETS`], early set k is neither held nor busy past
+    /// completed, no fill over the piece capacity is queued, and for k = 0
+    /// a due compaction would wait for nothing: neither for its settling
+    /// nor for its table. When early flushes are on and the guard fails,
+    /// the T1 is deferred and the group makes no further early flush.
+    fn early_guard(&mut self) -> bool {
+        let on = self.early_set.unwrap_or(
+            self.piece_capacity == PIECE_CAPACITY && self.piece_max_bits == BATCH_PIECE_MAX_BITS,
+        );
+        if !on {
+            return false;
+        }
+        let k = self.group.made as usize;
+        let made = !self.group.deferred
+            && k < EARLY_SETS
+            && !self.early_held[k]
+            && self.chunked_queued == 0
+            && {
+                let completed = self.poll_flushes();
+                let waits = |v: Option<TimelineValue>| v.is_some_and(|v| v > completed);
+                !waits(self.staging_busy_until[STAGING_SETS + k])
+                    && !(k == 0
+                        && self.pool.compact_pending
+                        && (waits(self.pool.settle_value()) || waits(self.pool.table_busy_until())))
+            };
+        if !made {
+            self.group.deferred = true;
+            self.group.deferrals += 1;
+        }
+        made
+    }
+
+    /// Rebuilds the open chains and the count of queued chunked fills from
+    /// the queues (after a drop, or a change of the capacity or key width).
+    fn rebuild_tracker(&mut self) {
+        let capacity = u64::from(self.piece_capacity);
+        let bits = self.piece_max_bits;
+        self.open = OpenChain::default();
+        self.open_flat = OpenChain::default();
+        self.chunked_queued = 0;
+        for q in &self.queue {
+            if q.pieces > capacity {
+                self.chunked_queued += 1;
+            } else {
+                self.open.add(q.pieces, q.rows, q.columns, capacity, bits);
+            }
+        }
+        for f in &self.flat.queue {
+            let b = &f.bounds;
+            self.open_flat
+                .add(b.pieces, b.rows, b.columns, capacity, bits);
+        }
+    }
+
+    /// [`Self::flush_queue`]'s work: with `early`, Some(k), an early
+    /// flush into early set k; else a flush that is not early, into a
+    /// staging set [`choose_staging_set`] takes. A due compaction is
+    /// settled and encoded only when `may_compact`; without it a flush
+    /// with nothing queued does nothing.
+    fn flush_queue_as(
+        &mut self,
+        into: Option<&CommandBuffer>,
+        early: Option<usize>,
+        may_compact: bool,
+    ) -> Option<FlushLog> {
+        let compaction_due = may_compact && self.pool.compact_pending;
+        if self.queue.is_empty() && self.flat.queue.is_empty() && !compaction_due {
             return None;
         }
         // design/019: under a probe, the call's wall time for the entry of
         // a flush committed in a command buffer of its own.
         let started = self.probe.is_some().then(std::time::Instant::now);
         let call = crate::metal::tally();
-        let compaction_due = self.pool.compact_pending;
         if compaction_due {
             let blocked = self.settle_for_compaction();
             if into.is_some() {
@@ -1692,10 +1916,12 @@ impl MetalRenderer {
         // chains writes nothing: it reserves set 0 (as every flush does,
         // so that the buffers made stay those of one set) and neither
         // waits nor writes, whether or not set 0 is busy.
-        let (set, blocked) = if chained {
-            self.take_staging_set()
-        } else {
-            (0, 0)
+        // An early flush writes its own early set, which the guard found
+        // free: no wait (I9, I10).
+        let (set, blocked) = match early {
+            Some(k) => (STAGING_SETS + k, 0),
+            None if chained => self.take_staging_set(),
+            None => (0, 0),
         };
         self.flush_set_waits = blocked;
         debug_assert!(
@@ -1734,6 +1960,9 @@ impl MetalRenderer {
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
         self.queue.clear();
+        self.open = OpenChain::default();
+        self.open_flat = OpenChain::default();
+        self.chunked_queued = 0;
         // The flushed flat fills no longer name their paths.
         for q in &self.flat.queued {
             if let Some(r) = self.flat.arena.book.record_mut(q.id) {
@@ -1749,13 +1978,13 @@ impl MetalRenderer {
         self.queue_segments.clear();
         self.queue_cell_runs.clear();
         log.bytes_read_back = crate::metal::tally().since(call).bytes_read;
-        self.flush_log = log;
         if let (Some(probe), Some(started), Some((command_buffer, value, committed))) =
             (&self.probe, started, own)
         {
             probe.record_flush(
                 command_buffer,
                 value,
+                early.is_some(),
                 started.elapsed().as_secs_f64(),
                 committed,
             );
@@ -1775,7 +2004,10 @@ impl MetalRenderer {
     /// complete.
     fn take_staging_set(&mut self) -> (usize, u32) {
         let completed = self.poll_flushes();
-        match choose_staging_set(&self.staging_busy_until, completed) {
+        let busy: &[Option<TimelineValue>; STAGING_SETS] = self.staging_busy_until[..STAGING_SETS]
+            .try_into()
+            .expect("the first sets are the flushes' that are not early");
+        match choose_staging_set(busy, completed) {
             StagingChoice::Free(set) => (set, 0),
             StagingChoice::WaitFor(set, value) => {
                 let blocked = u32::from(self.timeline.wait_until(value));
@@ -1973,7 +2205,7 @@ impl MetalRenderer {
             _ => &own,
         };
         let mut encoded = compaction_due;
-        if self.pool.compact_pending {
+        if compaction_due && self.pool.compact_pending {
             let completed = self.timeline.completed();
             self.pool
                 .encode_compact(&self.kernels, pre, created, completed);
@@ -2486,7 +2718,8 @@ impl MetalRenderer {
     /// Drops the queued fill of header slot `header` from the queue: its
     /// segments and cell runs stay in the queue's lists unreferenced until
     /// the next flush clears them, so nothing of it is flushed; its slot
-    /// goes on the free list.
+    /// goes on the free list. The open chains are rebuilt from the queues
+    /// (design/019, section 1).
     fn drop_queued(&mut self, header: u32) {
         if let Some(at) = self.queue.iter().position(|q| q.header == header) {
             self.queue.remove(at);
@@ -2504,6 +2737,7 @@ impl MetalRenderer {
             }
         }
         self.pool.drop_queued(header);
+        self.rebuild_tracker();
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -3283,8 +3517,10 @@ impl Renderer for MetalRenderer {
     /// Validates the fill as `validate_prepared_fill` does, then, at
     /// [`Stages::All`], queues it and returns its id: its raster exists on
     /// the GPU once the next flush (the next render, `raster_value()` of
-    /// it, or [`MetalRenderer::flush()`]) completes; a `release()` while
-    /// it is queued drops it. Below
+    /// it, [`MetalRenderer::flush()`], or an early flush of a later
+    /// rasterize call, design/019) completes; a `release()` while it is
+    /// queued drops it. When it does not fit the queue's open chain by
+    /// capacity, the queue may first be flushed early. Below
     /// [`Stages::All`], rasterizes it on the model and writes it into the
     /// pool at once.
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
@@ -3530,6 +3766,25 @@ impl MetalRenderer {
                 self.add_on_cpu(&fill)
             };
         }
+        // design/019's T1 for the flat queue: the bound is known before
+        // the fill is queued, so the early flush precedes it.
+        let capacity = u64::from(self.piece_capacity);
+        if self
+            .open_flat
+            .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits)
+            && self.early_guard()
+        {
+            self.early_flush();
+            self.open_flat
+                .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits);
+        }
+        // The early flush may have compacted the arena, moving the path.
+        let record = *self
+            .flat
+            .arena
+            .book
+            .get(id)
+            .expect("internal error: a validated flat path is held");
         let fig = &record.figures;
         let header = self.pool.assign(b.rows + 1, b.pieces);
         self.set_bound(
@@ -4208,7 +4463,9 @@ pub mod testing {
             tile: TileSize,
         ) -> Vec<TileRange>;
 
-        /// What the last flush did.
+        /// What the last group of flushes did (design/019, section 7): its
+        /// early flushes and the flush that closed it, summed; see
+        /// [`FlushLog`].
         fn flush_log(&self) -> FlushLog;
 
         /// One batch on the GPU, as the model's
@@ -4746,6 +5003,36 @@ pub mod testing {
             })
         }
 
+        /// See [`crate::renderer::testing::Hooks::set_early`].
+        pub(crate) fn set_early(&mut self, on: bool) {
+            self.early_set = Some(on);
+        }
+
+        /// See [`crate::renderer::testing::Hooks::hold_early_set`].
+        pub(crate) fn hold_early_set(&mut self, k: usize, held: bool) {
+            use crate::model::timeline::EARLY_SETS;
+            assert!(k < EARLY_SETS, "early set {k} of {EARLY_SETS}");
+            self.early_held[k] = held;
+        }
+
+        /// See [`crate::renderer::testing::Hooks::early_set_bytes`].
+        pub(crate) fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS] {
+            core::array::from_fn(|k| {
+                let set = crate::model::timeline::STAGING_SETS + k;
+                let t = &self.staging[set];
+                [&t.segments, &t.fill_of, &t.fills, &t.rc, &t.cell_runs]
+                    .iter()
+                    .map(|g| g.length() as u64)
+                    .sum::<u64>()
+                    + self.flat.rows[set].length() as u64
+            })
+        }
+
+        /// The early flushes the open group has made (design/019).
+        pub(crate) fn early_made(&self) -> u32 {
+            self.group.made
+        }
+
         /// See [`crate::renderer::testing::Hooks::force_piece_capacity`].
         pub(crate) fn force_piece_capacity(&mut self, pieces: u32) {
             assert!(
@@ -4753,6 +5040,7 @@ pub mod testing {
                 "a forced piece capacity of {pieces}"
             );
             self.piece_capacity = pieces;
+            self.rebuild_tracker();
         }
 
         /// See [`crate::renderer::testing::Hooks::force_piece_bits`].
@@ -4762,6 +5050,7 @@ pub mod testing {
                 "a forced piece key width limit of {bits} bits"
             );
             self.piece_max_bits = bits;
+            self.rebuild_tracker();
         }
 
         /// See [`crate::renderer::testing::Hooks::rasterize_chunks`].
@@ -5123,13 +5412,13 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 
     /// design/019 (section 6, step f0): what a [`Probe`] recorded of one
     /// flush committed in a command buffer of its own: `flush()`,
-    /// `flush_no_wait`, `raster_value()`'s, and from step f2 each early
-    /// flush; not a render's joined flush, not a chunked fill's buffers.
+    /// `flush_no_wait`, `raster_value()`'s, and each early flush; not a
+    /// render's joined flush, not a chunked fill's buffers.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct FlushTimes {
         /// Its command buffer's value.
         pub value: super::TimelineValue,
-        /// Whether it was an early flush: false until step f2.
+        /// Whether it was an early flush.
         pub early: bool,
         /// Wall time of the `flush_queue` call that made it, seconds.
         pub cpu_seconds: f64,
@@ -5265,19 +5554,21 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         }
 
         /// Records a flush just committed in `command_buffer`, its own,
-        /// with `value`, by a `flush_queue` call of `cpu_seconds` whose
-        /// commit returned at `committed`; nothing is read.
+        /// with `value`, early or not, by a `flush_queue` call of
+        /// `cpu_seconds` whose commit returned at `committed`; nothing is
+        /// read.
         pub(super) fn record_flush(
             &self,
             command_buffer: Retained<CommandBuffer>,
             value: super::TimelineValue,
+            early: bool,
             cpu_seconds: f64,
             committed: std::time::Instant,
         ) {
             self.flushes.borrow_mut().push(FlushEntry {
                 command_buffer,
                 value,
-                early: false,
+                early,
                 cpu_seconds,
                 committed,
             });
