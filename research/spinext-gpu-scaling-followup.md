@@ -164,12 +164,82 @@ and the backdrop built on the GPU and timed with the coverage in one
 command buffer, and the difference after the winding rule in output
 levels.
 
-## 5. Where the ranking of section 7 stands
+## 5. The spec's rule evaluated directly, and the whole per-tile path
+
+**The exact form needs no walk.** R24's cut points are closed forms, so
+a thread that owns a pixel can take the segment's cuts on that pixel's
+own grid lines and nothing else. Variant `pixel_exact_direct` (run
+`d2-direct`, 17:33 to 17:38 PST, preliminary) does that: at most 4 rhu
+divisions a (pixel, record), 1.75 a pixel with 4 pixels a thread, all in
+32 bits on 100% of these scenes' records (|dx|·|dy| < 2^30). It equals
+the exact walk at every (key, pixel) of all four scenes. GPU ms, the
+coverage of every edge key:
+
+| Form | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Exact, walk replayed (eight fills a round) | 1.49 | 6.13 | 18.1 | 53.0 |
+| Exact, direct, 4 pixels a thread | 0.59 | 0.97 | 8.13 | 12.39 |
+| Fixed point (not the spec's value) | 0.17 | 0.30 | 2.82 | 4.12 |
+| Float, Vello's formula | 0.09 | 0.12 | 1.13 | 1.43 |
+
+**The whole path on the GPU** (run `d2-relaxed`, 18:37 PST,
+preliminary, 31 samples): from the frame's segments and placements to
+8-bit coverage a (placement, pixel) after the fill rule, in one command
+buffer. Stages: clear; count (a thread an item, one count a column of
+each tile row band the segment crosses, and the band's integer cover
+added to the carry of the next column); scan; carry (a prefix along
+each box row, the part Vello's `backdrop` plays, exact); write (a
+16-byte record, the segment's end points, at an atomic rank); coverage
+(a threadgroup a slot, exact direct or float over the same records,
+plus the carry, then R32 and R33). Tiles wholly inside a fill are slots
+with a carry and no record. GPU ms:
+
+| | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Whole, exact coverage | 0.82 | 2.53 | 9.21 | 18.30 |
+| Whole, float coverage | 0.34 | 1.08 | 3.36 | 6.88 |
+| clear | 0.08 | 0.44 | 0.67 | 2.02 |
+| count + scan + carry + write | 0.16 | 0.30 | 1.42 | 2.42 |
+| coverage, exact | 0.56 | 1.72 | 7.09 | 13.87 |
+| coverage, float | 0.10 | 0.35 | 1.26 | 2.44 |
+| Today: rasterize flush + composite | | | 9.7 | 19.9 |
+
+- **Exact output is the spec's**: 0 of 47.0 and 162.9 million
+  (placement, pixel) values differ on Paris (edge, interior and empty
+  slots), and its coverage hash is the same over three runs and with
+  the items shuffled, although the records' order within a slot is not
+  repeatable: the sums are integers.
+- **Float output**: at most 8 of 255 after the fill rule (7 on Tiger
+  1280), 2.9 to 4.6% of edge-slot pixels differ, interior and empty
+  slots equal; its hash differs run to run (float sums follow the
+  atomic order).
+- Items grow 1.12 times and records 1.27 times between the two Paris
+  sizes; slots 3.5 times, 38% and 60% of them empty (the placement's
+  rectangular tile box), which is what clear pays for.
+
+**Not in those figures:** blending in z order with groups and clips,
+and the surface write (today's composite alone: 2.0 and 4.5 ms); the
+list of placements a surface tile in z order; the CPU's frame tables;
+a bound and a retry for the record buffer; and move frames, which today
+skip the flush and here would pay the path each frame. On those, the
+exact path is 11.2 and 22.8 ms against 9.7 and 19.9 [estimate]: no gain
+as built. The float path is 5.4 and 11.4 [estimate].
+
+**What decides it next:** the exact coverage kernel recomputes cuts for
+every pixel (25 to 39 ps an evaluation against 4.5 to 7 for float). A
+record's 16 row-band entries and 17 column cuts taken once a tile, in
+threadgroup memory, would leave each pixel only compares and adds:
+about 33 divisions a (record, tile) in place of up to 4 a (record,
+pixel). If that brings exact coverage near the float kernel's 1.3 and
+2.4 ms, the per-tile path is a gain with the spec unchanged.
+
+## 6. Where the ranking of section 7 stands
 
 1. The unexplained flush: explained (section 1).
 2. Atomics: built, faster, merged.
 3. Early flush (OQ-43): design/019, approved; in build.
-4. D2: withdrawn as an exact kernel (section 3); open again under a
-   changed rule (section 4). The slope (time per piece × pieces per
+4. D2: withdrawn in the form of section 3 (the walk replayed); open
+   again as section 5's path, exact with the spec unchanged, or faster
+   still under a changed rule (section 4). The slope (time per piece × pieces per
    pixel of scale) is unchanged by anything above; N2 is the next
    kernel item, and it lowers the constant, not the slope.

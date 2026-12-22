@@ -330,64 +330,139 @@ fn damage(g: &mut Rng, size: SurfaceSize) -> Vec<Rect> {
 /// clip counting or the per-pixel count this test compares against.
 const SEEDS: u64 = if cfg!(debug_assertions) { 40 } else { 160 };
 
+/// What one seed's cases add to the test's totals.
+#[derive(Default)]
+struct Seen {
+    cases: u64,
+    totals: Clips,
+    two_levels: u64,
+    outside: u64,
+    span: u64,
+    even_odd: u64,
+}
+
+impl Seen {
+    fn add(&mut self, o: &Seen) {
+        self.cases += o.cases;
+        self.two_levels += o.two_levels;
+        self.outside += o.outside;
+        self.span += o.span;
+        self.even_odd += o.even_odd;
+        let (t, w) = (&mut self.totals, &o.totals);
+        t.clip_keys_all += w.clip_keys_all;
+        t.clip_keys_damage += w.clip_keys_damage;
+        t.clip_edge_keys += w.clip_edge_keys;
+        t.clip_span_keys += w.clip_span_keys;
+        t.clip_entries_read += w.clip_entries_read;
+        t.group_tiles_skipped += w.group_tiles_skipped;
+        t.group_tiles_passed += w.group_tiles_passed;
+        t.group_tiles_isolated += w.group_tiles_isolated;
+        t.group_tiles_partial += w.group_tiles_partial;
+        t.keys_skipped += w.keys_skipped;
+        t.max_levels += w.max_levels;
+    }
+}
+
+/// The surface sizes, one per seed in turn.
+const SIZES: [SurfaceSize; 4] = [
+    SurfaceSize::new(40, 30),
+    SurfaceSize::new(37, 23),
+    SurfaceSize::new(48, 48),
+    SurfaceSize::new(17, 44),
+];
+
+/// One seed's cases: its scene, at every tile size, with the frame's
+/// damage and with `drawn[k]`, the list drawn for tile size k.
+fn seed_cases(seed: u64, drawn: &[Vec<Rect>]) -> Seen {
+    let size = SIZES[seed as usize % SIZES.len()];
+    let scene = generate::scene_with(seed, size, Options { clips: true });
+    let mut r = CpuRenderer::new();
+    let mut ids = BTreeMap::new();
+    let mut rasters = BTreeMap::new();
+    for (&f, fill) in &scene.fills {
+        let prepared = prepare(fill).unwrap();
+        let id = r.rasterize(&prepared).unwrap();
+        let value = r.raster_value(id).unwrap();
+        rasters.insert(id, PixelRaster::new(&value, prepared.rule));
+        ids.insert(f, id);
+    }
+    let frame = scene.to_frame(&ids).unwrap();
+    let mut seen = Seen {
+        even_odd: u64::from(frame.groups.iter().any(|gr| {
+            gr.clip
+                .is_some_and(|c| rasters[&c.raster].rule == FillRule::EvenOdd)
+        })),
+        ..Seen::default()
+    };
+    let factors = factors(&rasters, &frame);
+    for (k, tile) in TileSize::ALL.into_iter().enumerate() {
+        for d in [frame.damage.clone(), drawn[k].clone()] {
+            let got = Clips::of(&r.frame_counts(&frame, &d, tile).unwrap());
+            let want = clips_per_pixel(&rasters, &factors, &frame, &d, tile);
+            assert_eq!(got, want, "seed {seed}, {tile:?}, damage {d:?}");
+            seen.cases += 1;
+            seen.two_levels += u64::from(want.max_levels >= 2);
+            seen.outside += u64::from(want.clip_keys_damage < want.clip_keys_all);
+            seen.span += u64::from(want.clip_span_keys > 0);
+            seen.add(&Seen {
+                totals: want,
+                ..Seen::default()
+            });
+        }
+    }
+    seen
+}
+
+/// The seeds' cases are independent and run on several threads, at most
+/// the machine's parallelism. Every random damage list is drawn first,
+/// in the order of the seeds and tile sizes, from the one generator, so
+/// the cases are those of a loop over the seeds in turn. A failing case
+/// fails the test with its own message (seed, tile size, damage).
 #[test]
 fn group_clip_counters_match_a_per_pixel_count() {
-    let sizes = [
-        SurfaceSize::new(40, 30),
-        SurfaceSize::new(37, 23),
-        SurfaceSize::new(48, 48),
-        SurfaceSize::new(17, 44),
-    ];
     let mut g = Rng::new(0x00c1_1b5e);
+    let drawn: Vec<Vec<Vec<Rect>>> = (0..SEEDS)
+        .map(|seed| {
+            let size = SIZES[seed as usize % SIZES.len()];
+            TileSize::ALL.map(|_| damage(&mut g, size)).to_vec()
+        })
+        .collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(SEEDS as usize);
     // Totals over all cases, so that every counter is seen nonzero and an
     // isolated pair that is not partial is seen, and
     // the cases with two or more isolated levels on one key, with clip
     // keys outside D_T, with a clip span key, and with an even-odd clip.
-    let mut totals = Clips::default();
-    let (mut two_levels, mut outside, mut span, mut even_odd) = (0, 0, 0, 0);
-    let mut cases = 0;
-    for seed in 0..SEEDS {
-        let size = sizes[seed as usize % sizes.len()];
-        let scene = generate::scene_with(seed, size, Options { clips: true });
-        let mut r = CpuRenderer::new();
-        let mut ids = BTreeMap::new();
-        let mut rasters = BTreeMap::new();
-        for (&f, fill) in &scene.fills {
-            let prepared = prepare(fill).unwrap();
-            let id = r.rasterize(&prepared).unwrap();
-            let value = r.raster_value(id).unwrap();
-            rasters.insert(id, PixelRaster::new(&value, prepared.rule));
-            ids.insert(f, id);
-        }
-        let frame = scene.to_frame(&ids).unwrap();
-        even_odd += u64::from(frame.groups.iter().any(|gr| {
-            gr.clip
-                .is_some_and(|c| rasters[&c.raster].rule == FillRule::EvenOdd)
-        }));
-        let factors = factors(&rasters, &frame);
-        for tile in TileSize::ALL {
-            for d in [frame.damage.clone(), damage(&mut g, size)] {
-                let got = Clips::of(&r.frame_counts(&frame, &d, tile).unwrap());
-                let want = clips_per_pixel(&rasters, &factors, &frame, &d, tile);
-                assert_eq!(got, want, "seed {seed}, {tile:?}, damage {d:?}");
-                cases += 1;
-                two_levels += u64::from(want.max_levels >= 2);
-                outside += u64::from(want.clip_keys_damage < want.clip_keys_all);
-                span += u64::from(want.clip_span_keys > 0);
-                totals.clip_keys_all += want.clip_keys_all;
-                totals.clip_keys_damage += want.clip_keys_damage;
-                totals.clip_edge_keys += want.clip_edge_keys;
-                totals.clip_span_keys += want.clip_span_keys;
-                totals.clip_entries_read += want.clip_entries_read;
-                totals.group_tiles_skipped += want.group_tiles_skipped;
-                totals.group_tiles_passed += want.group_tiles_passed;
-                totals.group_tiles_isolated += want.group_tiles_isolated;
-                totals.group_tiles_partial += want.group_tiles_partial;
-                totals.keys_skipped += want.keys_skipped;
-                totals.max_levels += want.max_levels;
+    let mut seen = Seen::default();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let drawn = &drawn;
+                scope.spawn(move || {
+                    let mut seen = Seen::default();
+                    for seed in (t as u64..SEEDS).step_by(threads) {
+                        seen.add(&seed_cases(seed, &drawn[seed as usize]));
+                    }
+                    seen
+                })
+            })
+            .collect();
+        for h in handles {
+            match h.join() {
+                Ok(s) => seen.add(&s),
+                Err(panic) => std::panic::resume_unwind(panic),
             }
         }
-    }
+    });
+    let Seen {
+        cases,
+        totals,
+        two_levels,
+        outside,
+        span,
+        even_odd,
+    } = seen;
     assert_eq!(cases, SEEDS * 3 * 2);
     assert!(
         totals.clip_keys_all > 0

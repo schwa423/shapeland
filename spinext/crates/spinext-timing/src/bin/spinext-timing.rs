@@ -35,7 +35,8 @@
 //!   differ from `cpu`'s (naming the block) or another error stops it,
 //!   and with status 2 on bad arguments.
 //! - `spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME)
-//!   [--runs N] [--timeout-s S] [--b-arg ARG]... [run's options]`,
+//!   [--runs N] [--timeout-s S] [--pause-s P] [--b-arg ARG]... [run's
+//!   options]`,
 //!   `spinext-timing compare --summarize DIR` and `spinext-timing compare
 //!   --export DIR [--to DEST]` (`spinext_timing::compare` documents the
 //!   three): two builds' runs alternated as child processes, then
@@ -105,7 +106,8 @@ fn main() -> ExitCode {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
                  [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
-                 --name NAME) [--runs N] [--timeout-s S] [--b-arg ARG]... [options] | compare \
+                 --name NAME) [--runs N] [--timeout-s S] [--pause-s P] [--b-arg ARG]... \
+                 [options] | compare \
                  --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME] | \
                  flat-counts --out DIR [--scenes LIST]"
             );

@@ -411,9 +411,9 @@ mod repeated {
         run_in_child("repeat/twenty", REPEAT_TWENTY);
     }
 
-    /// One run and twenty runs under full validation, then 200 runs under
-    /// API validation only. Release only: in debug it refuses to run,
-    /// with the variable set.
+    /// 200 runs under API validation only. Release only: in debug it
+    /// refuses to run, with the variable set. The one run and the twenty
+    /// runs under full validation are the two tests above.
     #[test]
     fn two_hundred_under_api_validation_in_release() {
         if require_metal() && cfg!(debug_assertions) {
@@ -422,8 +422,6 @@ mod repeated {
                  cargo test --release -p spinext-metal --test gpu_render"
             );
         }
-        run_under("repeat/once", REPEAT_ONCE, Validation::Full);
-        run_under("repeat/twenty", REPEAT_TWENTY, Validation::Full);
         run_under(
             "repeat/two_hundred",
             REPEAT_TWO_HUNDRED,

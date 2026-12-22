@@ -429,12 +429,32 @@ fn long_segments() -> Vec<LayoutSegment> {
 }
 
 /// Generated long segments (see `long_segments`) at B = 1, 3 and
-/// `ITEM_CELLS`.
+/// `ITEM_CELLS`. The segments are independent and are checked on several
+/// threads, at most the machine's parallelism; a failing segment fails
+/// the test with its own message, which names it.
 #[test]
 fn items_of_long_segments_equal_the_segments_pieces() {
-    for s in long_segments() {
-        check_segment(s, &[1, 3, ITEM_CELLS]);
-    }
+    let segments = long_segments();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(segments.len());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let segments = &segments;
+                scope.spawn(move || {
+                    for &s in segments.iter().skip(t).step_by(threads) {
+                        check_segment(s, &[1, 3, ITEM_CELLS]);
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Err(panic) = h.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
 }
 
 // ----------------------------------------------------------- batches
