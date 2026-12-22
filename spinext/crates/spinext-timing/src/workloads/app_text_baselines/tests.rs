@@ -220,7 +220,6 @@ fn pair_names(unit: &str) -> impl Iterator<Item = (String, String)> {
 /// over `metal`); Spinext over Vello; an atlas block over itself; Line
 /// beside an atlas; a unit left out, or a pair across units.
 #[test]
-#[ignore = "a6"]
 fn the_pairs_are_section_4s() {
     let mut want = BTreeSet::new();
     let mut run = BTreeSet::new();
@@ -277,7 +276,6 @@ impl Drop for TempDir {
 /// Catches: the pairs named and never taken by the command; the `text`
 /// group's pairs lost; numerator and denominator swapped.
 #[test]
-#[ignore = "a6"]
 fn app_counts_ratios_takes_the_pairs() {
     let dir = TempDir::new("ratios");
     let mut value: BTreeMap<String, f64> = BTreeMap::new();
@@ -360,7 +358,6 @@ fn app_counts_ratios_takes_the_pairs() {
 /// Catches: `scroll`'s whole lines; a quarter pixel in all, not a step; a
 /// wave to n − 1, or one that never turns.
 #[test]
-#[ignore = "a6"]
 fn the_scroll_of_a_frame() {
     for extra in [EXTRA, 64] {
         let p = page(&PageConfig {
@@ -398,7 +395,6 @@ fn first_point(path: &spinext_core::Path) -> (f64, f64) {
 /// pixel; the lines of the page's top at every scroll; an x rounded to
 /// 1/4 px; the character for the glyph's id; one vector for the whole page.
 #[test]
-#[ignore = "a6"]
 fn the_glyphs_are_where_scroll_kept_draws_them() {
     let Some(font) = font("the_glyphs_are_where_scroll_kept_draws_them") else {
         return;
@@ -461,7 +457,6 @@ fn the_glyphs_are_where_scroll_kept_draws_them() {
 /// Catches: `scroll-frac` drawn as `full`; the fraction dropped for every
 /// renderer; the quarter's sign; the frames begun at 1, or advanced by two.
 #[test]
-#[ignore = "a6"]
 fn scroll_frac_frames_show_scroll_kepts_positions() {
     let test = "scroll_frac_frames_show_scroll_kepts_positions";
     let Some(font) = font(test) else { return };
@@ -504,7 +499,6 @@ fn grey(values: &[u8]) -> Vec<u8> {
 /// Catches: signed differences, which cancel; Σ over the pixels or the
 /// bytes, not the ink; NaN let through.
 #[test]
-#[ignore = "a6"]
 fn rel_by_hand() {
     let exact = grey(&[255, 0, 155, 255]);
     let of = |v: &[u8]| rel(&grey(v), &exact).expect("a number");
@@ -527,7 +521,6 @@ fn rel_by_hand() {
 /// Catches: the bound of Line or of one phase; the bound at another em, or
 /// not doubled; the Exact frame rounded to whole pixels.
 #[test]
-#[ignore = "a6"]
 fn the_bound_is_twice_glyph_at_four_phases() {
     let Some(font) = font("the_bound_is_twice_glyph_at_four_phases") else {
         return;
@@ -556,7 +549,6 @@ fn the_bound_is_twice_glyph_at_four_phases() {
 /// another place; the check of `share_over_32` that `baselines` has, whose
 /// bound a blank page of text may pass; `rel` of the frame against itself.
 #[test]
-#[ignore = "a6"]
 fn a_right_page_passes_and_a_wrong_one_fails() {
     let test = "a_right_page_passes_and_a_wrong_one_fails";
     let Some(font) = font(test) else { return };
@@ -602,7 +594,6 @@ fn a_right_page_passes_and_a_wrong_one_fails() {
 /// the bound at a fraction of a pixel, or its `rel` of frame 0 alone; the
 /// frames begun again at 0; the atlas items on a renderer without one.
 #[test]
-#[ignore = "a6"]
 fn the_check_gives_the_items_and_stops_a_wrong_page() {
     let test = "the_check_gives_the_items_and_stops_a_wrong_page";
     let Some(font) = font(test) else { return };
@@ -717,7 +708,6 @@ fn cells(lines: &[Vec<(u32, f32, f32)>]) -> BTreeSet<(u32, u8)> {
 /// every renderer; an atlas made anew each frame; the atlas filled by one
 /// run and the page drawn without it.
 #[test]
-#[ignore = "a6"]
 fn an_atlas_block_draws_from_the_atlas() {
     let test = "an_atlas_block_draws_from_the_atlas";
     let Some(font) = font(test) else { return };
@@ -760,7 +750,6 @@ fn an_atlas_block_draws_from_the_atlas() {
 /// Catches: a row missing, or of the `text` blocks (`prepare_wall`); the
 /// two rows swapped; `encode_wall` to the end of the render.
 #[test]
-#[ignore = "a6"]
 fn the_rows_of_every_renderer() {
     let test = "the_rows_of_every_renderer";
     let Some(font) = font(test) else { return };
@@ -811,7 +800,6 @@ fn the_rows_of_every_renderer() {
 /// Catches: a `vello_cpu` scene never reset, whose frames cost more and
 /// more.
 #[test]
-#[ignore = "a6"]
 fn a_frame_draws_no_earlier_frames_scene() {
     let test = "a_frame_draws_no_earlier_frames_scene";
     let Some(font) = font(test) else { return };
@@ -844,7 +832,6 @@ fn a_frame_draws_no_earlier_frames_scene() {
 ///
 /// Catches: `TextPage::new` or the font's bytes read in `setup` or `frame`.
 #[test]
-#[ignore = "a6"]
 fn no_frame_lays_out() {
     let test = "no_frame_lays_out";
     let Some(font) = font(test) else { return };

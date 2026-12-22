@@ -290,6 +290,39 @@ pub(super) fn over_scroll() -> Vec<RatioPair> {
     out
 }
 
+/// The pairs on which the rule for joining a line's glyph rasters is read
+/// (design/020 "What each result decides", D-108): for each unit, the pairs
+/// of [`glyph_over_line`] of `retained` and `scroll` on `metal` in place, on
+/// `frame_wall` less `build_wall`.
+///
+/// READING: the pair stands as section 7 has it, Glyph over Line, so Line is
+/// the faster by over 5% where the ratio is above 1.05.
+pub(super) fn concat_rule_pairs() -> Vec<RatioPair> {
+    let mut out = Vec::new();
+    for u in TEXT_UNITS {
+        let Unit::Text(unit) = u else { continue };
+        for kind in [TextKind::Retained, TextKind::Scroll] {
+            let [num, den] = [
+                Placement::Glyph {
+                    phases: GLYPH_PHASES,
+                },
+                Placement::Line,
+            ]
+            .map(|placement| TextBlock {
+                placement,
+                kind,
+                renderer: TextRenderer::MetalInPlace,
+            });
+            out.push(RatioPair {
+                num: num.name(unit),
+                den: den.name(unit),
+                rows: vec!["frame_wall-build_wall".to_string()],
+            });
+        }
+    }
+    out
+}
+
 /// tri(f), the triangle wave 0, 1, ..., `n`, `n` − 1, ..., 0, 1, ...: the
 /// lines scrolled past at frame `f`. 0 for an `n` of 0.
 pub fn tri(f: u64, n: u64) -> u64 {

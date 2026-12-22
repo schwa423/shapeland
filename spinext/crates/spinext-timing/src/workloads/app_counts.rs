@@ -1552,7 +1552,11 @@ pub const RATIOS_COLUMNS: &[&str] = &["pair", "row", "runs", "median", "q1", "q3
 /// One pair of [`ratio_pairs`]: the rows `rows` of block `num` over the
 /// same rows of block `den`, both blocks of one run. A row may name two,
 /// `strips_wall/frame_wall`: `num`'s `strips_wall` over `den`'s
-/// `frame_wall`.
+/// `frame_wall`. A side of a row may be a difference of rows of its block,
+/// `frame_wall-build_wall` or `frame_wall-build_wall-encode_wall`: the
+/// first row less each of the others, taken a sample at a time, before the
+/// median. The `/` separates the sides, then `-` a side's rows; no row's
+/// name holds either.
 ///
 /// READING: a pair names its two blocks in full and its rows; the design
 /// lists the pairs by kind and unit.
@@ -1562,8 +1566,8 @@ pub struct RatioPair {
     pub num: String,
     /// The denominator's block.
     pub den: String,
-    /// The rows taken, in the table's order: a name in both blocks, or
-    /// `{num's}/{den's}`.
+    /// The rows taken, in the table's order: a name, or a difference of
+    /// names, in both blocks, or `{num's}/{den's}`.
     pub rows: Vec<String>,
 }
 
@@ -1610,32 +1614,44 @@ pub struct RatioRow {
 /// Each group's step adds its pairs when its blocks are named (a4 to a9):
 /// so far, Glyph over Line of each kind and renderer of each `text` unit,
 /// then the scrolling kinds over `scroll` (`app_text`).
-/// [`every_ratio_pair`] adds the pairs that need `baselines` too.
+/// [`every_ratio_pair`] adds the pairs that need `baselines` too, and those
+/// two rules are read on.
 pub fn ratio_pairs() -> Vec<RatioPair> {
     let mut out = super::app_text::glyph_over_line();
     out.extend(super::app_text::over_scroll());
     out
 }
 
-/// The fixed list of pairs [`run_ratios`] takes: [`ratio_pairs`], then in a
-/// build with the feature `baselines` too the pairs of the
-/// `text-baselines` blocks (`app_text_baselines::baseline_pairs`).
+/// The fixed list of pairs [`run_ratios`] takes: [`ratio_pairs`]; in a
+/// build with the feature `baselines` too the pairs of the `text-baselines`
+/// blocks (`app_text_baselines::baseline_pairs`); then the pairs on which
+/// D-108 reads two rules, less page-building: joining a line's rasters
+/// (`app_text::concat_rule_pairs`) and, with `baselines`, the bitmap glyph
+/// cache (`app_text_baselines::cache_rule_pairs`).
 ///
-/// They are apart because those pairs name `text` blocks as their
-/// denominators: over samples of the `text` group alone they are the error
-/// of [`ratio_rows`] for a run that holds one block of a pair.
+/// The `text-baselines` pairs name `text` blocks as their denominators;
+/// over samples of the `text` group alone they give no row ([`ratio_rows`]).
 pub fn every_ratio_pair() -> Vec<RatioPair> {
-    #[cfg_attr(not(feature = "baselines"), expect(unused_mut))]
     let mut out = ratio_pairs();
     #[cfg(feature = "baselines")]
     out.extend(super::app_text_baselines::baseline_pairs());
+    out.extend(super::app_text::concat_rule_pairs());
+    #[cfg(feature = "baselines")]
+    out.extend(super::app_text_baselines::cache_rule_pairs());
     out
 }
+
+/// How the names of the `text-baselines` group's blocks begin.
+const TEXT_BASELINES_PREFIX: &str = "text-baselines/";
 
 /// The rows of `ratios.tsv` from side A's samples `a` and side B's `b`:
 /// for each pair of `pairs` and each of its rows, in order, a
 /// [`RatioRow`] over the runs (of either side) that hold both blocks'
-/// row. A pair whose blocks neither side holds gives no row.
+/// row. A pair whose blocks neither side holds gives no row, and nor does a
+/// pair of the `text-baselines` group whose numerator's block neither side
+/// holds in any row: its denominator may be a `text` block, and a comparison
+/// of `text` alone is whole. A difference of rows is held by a run that
+/// holds a sample with a value in each of them.
 ///
 /// Errors (READING: the design says nothing of a missing run or row):
 /// a run that holds one of a pair's two rows and not the other (the
@@ -1649,8 +1665,12 @@ pub fn ratio_rows(
     pairs: &[RatioPair],
 ) -> Result<Vec<RatioRow>, String> {
     let sides = [("a", side_index(a)), ("b", side_index(b))];
+    let blocks: BTreeSet<&str> = a.iter().chain(b).map(|s| s.block.as_str()).collect();
     let mut out = Vec::new();
     for pair in pairs {
+        if pair.num.starts_with(TEXT_BASELINES_PREFIX) && !blocks.contains(pair.num.as_str()) {
+            continue;
+        }
         for row in &pair.rows {
             let mut ratios = Vec::new();
             let mut lacking = Vec::new();
@@ -1691,8 +1711,9 @@ pub fn ratio_rows(
     Ok(out)
 }
 
-/// One side's present values by block, row and run.
-type SideIndex<'a> = BTreeMap<(&'a str, &'a str), BTreeMap<u32, Vec<f64>>>;
+/// One side's present values, each with its sample's index, by block, row
+/// and run.
+type SideIndex<'a> = BTreeMap<(&'a str, &'a str), BTreeMap<u32, Vec<(u32, f64)>>>;
 
 /// `samples`' present values (an absent value is left out) by block, row
 /// and run.
@@ -1705,27 +1726,55 @@ fn side_index(samples: &[SampleRecord]) -> SideIndex<'_> {
                 .or_default()
                 .entry(s.run)
                 .or_default()
-                .push(v);
+                .push((s.sample, v));
         }
     }
     index
+}
+
+/// The values of `block`'s `row`, a name or a difference of names, by run;
+/// a run without one is left out. A difference has a value for each sample
+/// that has one in every row named.
+fn side_values(index: &SideIndex<'_>, block: &str, row: &str) -> BTreeMap<u32, Vec<f64>> {
+    let mut names = row.split('-');
+    let first = names.next().and_then(|name| index.get(&(block, name)));
+    let less: Vec<_> = names.map(|name| index.get(&(block, name))).collect();
+    let mut out = BTreeMap::new();
+    for (run, samples) in first.into_iter().flatten() {
+        // Each row to take off, by sample; `None` where the run has none.
+        let less: Option<Vec<BTreeMap<u32, f64>>> = less
+            .iter()
+            .map(|runs| Some(runs.as_ref()?.get(run)?.iter().copied().collect()))
+            .collect();
+        let Some(less) = less else { continue };
+        let values: Vec<f64> = samples
+            .iter()
+            .filter_map(|&(sample, v)| {
+                less.iter()
+                    .try_fold(v, |v, row| Some(v - row.get(&sample)?))
+            })
+            .collect();
+        if !values.is_empty() {
+            out.insert(*run, values);
+        }
+    }
+    out
 }
 
 /// The per-run ratios of `pair`'s `row` on one side, in run order: each
 /// run that holds the row in both blocks gives m(num) over m(den); a run
 /// holding neither gives none; a run holding one only is an error naming
 /// `side`, the run and the block that lacks the row. A `row` of the form
-/// `{num's}/{den's}` names each block's own.
+/// `{num's}/{den's}` names each block's own; either may be a difference.
 fn side_ratios(
     side: &str,
     index: &SideIndex<'_>,
     pair: &RatioPair,
     row: &str,
 ) -> Result<Vec<f64>, String> {
-    let empty = BTreeMap::new();
     let (num_row, den_row) = row.split_once('/').unwrap_or((row, row));
-    let num = index.get(&(pair.num.as_str(), num_row)).unwrap_or(&empty);
-    let den = index.get(&(pair.den.as_str(), den_row)).unwrap_or(&empty);
+    let num = side_values(index, &pair.num, num_row);
+    let den = side_values(index, &pair.den, den_row);
     let runs: BTreeSet<u32> = num.keys().chain(den.keys()).copied().collect();
     let mut ratios = Vec::with_capacity(runs.len());
     for run in runs {
@@ -3695,5 +3744,182 @@ mod ratios_tests {
         for l in &lines {
             assert!(!l.contains(MARKER), "{l}");
         }
+    }
+}
+
+/// D-108's reading: a side of a row that is a difference of rows, the
+/// pairs its two rules take, and a comparison of `text` alone.
+#[cfg(test)]
+mod ratios_less_building_tests {
+    use super::{RatioPair, every_ratio_pair, ratio_pairs, ratio_rows};
+    use crate::tsv::SampleRecord;
+
+    const NUM: &str = "text-baselines/8k/vello_cpu-t8-atlas-full";
+    const DEN: &str = "text/8k/glyph retained; simd; b2b warm";
+
+    fn pair(row: &str) -> RatioPair {
+        RatioPair {
+            num: NUM.into(),
+            den: DEN.into(),
+            rows: vec![row.into()],
+        }
+    }
+
+    /// `block`'s `row` in run 1: a value a sample, in order.
+    fn row(block: &str, row: &str, values: &[Option<f64>]) -> Vec<SampleRecord> {
+        (0..)
+            .zip(values)
+            .map(|(sample, &value_us)| SampleRecord {
+                run: 1,
+                block: block.into(),
+                row: row.into(),
+                sample,
+                value_us,
+                ..SampleRecord::default()
+            })
+            .collect()
+    }
+
+    /// `ratio_rows` of one pair over `s` on both sides: the median, if any.
+    fn median(s: &[SampleRecord], row: &str) -> Result<Option<f64>, String> {
+        let rows = ratio_rows(s, s, &[pair(row)])?;
+        assert!(rows.iter().all(|r| r.row == row && r.runs == 2));
+        Ok(rows.first().map(|r| r.median))
+    }
+
+    /// A difference is taken a sample at a time, then the median: NUM's
+    /// `frame_wall` less `build_wall` is 9, 1, 5 (median 5; the medians'
+    /// difference is 21 - 2 = 19), less `encode_wall` too 6, 0, 4; DEN's 2,
+    /// 2, 2. NUM's first sample has no `build_wall`, so no difference. `/`
+    /// separates the sides, each its own difference or a plain row. A row
+    /// that neither block's run holds in all its parts gives none; one that
+    /// only NUM holds is an error naming DEN.
+    ///
+    /// Catches: medians subtracted; samples paired by their place in the
+    /// list, the absent one shifting the rest; only the first row taken off;
+    /// a difference split before the sides; a missing row taken as 0.
+    #[test]
+    fn a_side_is_a_difference_of_rows_by_sample() {
+        let v = |v: &[f64]| v.iter().copied().map(Some).collect::<Vec<_>>();
+        let mut s = row(NUM, "frame_wall", &v(&[900.0, 10.0, 21.0, 7.0]));
+        s.extend(row(
+            NUM,
+            "build_wall",
+            &[None, Some(1.0), Some(20.0), Some(2.0)],
+        ));
+        s.extend(row(NUM, "encode_wall", &v(&[0.0, 3.0, 1.0, 1.0])));
+        s.extend(row(DEN, "frame_wall", &v(&[4.0, 12.0, 3.0])));
+        s.extend(row(DEN, "build_wall", &v(&[2.0, 10.0, 1.0])));
+        assert_eq!(median(&s, "frame_wall-build_wall"), Ok(Some(5.0 / 2.0)));
+        assert_eq!(
+            median(
+                &s,
+                "frame_wall-build_wall-encode_wall/frame_wall-build_wall"
+            ),
+            Ok(Some(4.0 / 2.0))
+        );
+        assert_eq!(
+            median(&s, "frame_wall-build_wall/frame_wall"),
+            Ok(Some(5.0 / 4.0))
+        );
+        assert_eq!(median(&s, "frame_wall-prepare_wall"), Ok(None));
+        let e = median(&s, "frame_wall-encode_wall").unwrap_err();
+        assert!(
+            e.contains("run 1") && e.contains(DEN) && e.contains("frame_wall-encode_wall"),
+            "{e}"
+        );
+    }
+
+    /// The pairs of D-108's two rules follow the others in
+    /// [`every_ratio_pair`]: for each of the four units Glyph over Line of
+    /// `retained` and `scroll` in place, less page-building; and with the
+    /// feature `baselines` each atlas's `full` over Glyph `retained` on the
+    /// renderer beside it, in both readings.
+    ///
+    /// Catches: a rule's pair left out, or in `ratio_pairs()`; `simd`'s
+    /// block beside the hybrid's; one reading only; `encode_wall`, which no
+    /// `text` block has, asked of the denominator.
+    #[test]
+    fn the_rules_pairs_are_taken() {
+        const UNITS: [&str; 4] = [
+            "2k-1280x800",
+            "8k-1920x1080",
+            "32k-3840x2160",
+            "8k@28-3840x2160",
+        ];
+        let less = |p: &RatioPair| p.rows.iter().any(|r| r.contains('-'));
+        assert!(!ratio_pairs().iter().any(less));
+        let got: Vec<String> = every_ratio_pair()
+            .into_iter()
+            .filter(less)
+            .flat_map(|p| {
+                p.rows
+                    .clone()
+                    .into_iter()
+                    .map(move |r| format!("{}: {r}", p.name()))
+            })
+            .collect();
+        let mut want = Vec::new();
+        for u in UNITS {
+            for kind in ["retained", "scroll"] {
+                want.push(format!(
+                    "text/{u}/glyph {kind}; metal in place; b2b warm over \
+                     text/{u}/line {kind}; metal in place; b2b warm: frame_wall-build_wall"
+                ));
+            }
+        }
+        if cfg!(feature = "baselines") {
+            for u in UNITS {
+                for (num, den) in [
+                    ("vello_hybrid-atlas", "metal in place"),
+                    ("vello_cpu-t8-atlas", "simd"),
+                ] {
+                    for r in [
+                        "frame_wall-build_wall",
+                        "frame_wall-build_wall-encode_wall/frame_wall-build_wall",
+                    ] {
+                        want.push(format!(
+                            "text-baselines/{u}/{num}-full over \
+                             text/{u}/glyph retained; {den}; b2b warm: {r}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert_eq!(got, want);
+    }
+
+    /// A comparison of `text` alone: a `text-baselines` pair, whose
+    /// denominator it holds, gives no row. The skip is for a block neither
+    /// side holds: it stays an error when a run holds the numerator and not
+    /// the denominator, when one side alone holds the numerator, when the
+    /// numerator's block is held without the row, and for a pair of another
+    /// group whose numerator is missing.
+    ///
+    /// Catches: the error of a run that lacks a block given for `text`
+    /// alone; the skip taken for a missing row, a missing denominator, or
+    /// any group.
+    #[test]
+    fn a_comparison_of_text_alone_gives_no_baseline_row() {
+        let num = row(NUM, "frame_wall", &[Some(3.0)]);
+        let den = row(DEN, "frame_wall", &[Some(2.0)]);
+        let both = [num.clone(), den.clone()].concat();
+        let p = [pair("frame_wall")];
+        assert_eq!(ratio_rows(&den, &den, &p), Ok(Vec::new()));
+        assert_eq!(ratio_rows(&both, &both, &p).map(|r| r.len()), Ok(1));
+        let e = ratio_rows(&num, &num, &p).unwrap_err();
+        assert!(e.contains(DEN), "{e}");
+        for (a, b, side) in [(&both, &den, "b/"), (&den, &both, "a/")] {
+            let e = ratio_rows(a, b, &p).unwrap_err();
+            assert!(e.contains(NUM) && e.contains(side), "{e}");
+        }
+        let other = [row(NUM, "frame_cpu", &[Some(3.0)]), den.clone()].concat();
+        let e = ratio_rows(&other, &other, &p).unwrap_err();
+        assert!(e.contains(NUM), "{e}");
+        let line = RatioPair {
+            num: "text/8k/line retained; simd; b2b warm".into(),
+            ..pair("frame_wall")
+        };
+        assert!(ratio_rows(&den, &den, &[line]).is_err());
     }
 }
