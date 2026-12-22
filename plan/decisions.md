@@ -1502,3 +1502,13 @@ kernels get the improvement the probe found needs no spec change (the
 is compared with that improved pipeline, not with today's. No design
 is approved by this; the kernel change falls under D-83 item 1.
 Follows D-92.
+
+## D-101 — D-99 extends to `gpu_bench_second_rows` (2026-12-21)
+
+Step f3's end-of-batch trigger also fires on Tiger 1280 × 800's
+level-crossing blocks of `bench-second` (timed at 4 times the home
+view), which `gpu_bench_second_rows` in
+`spinext-timing/tests/gpu_flush_overlap_rows.rs` pinned at f0's
+zeros. Josh approved updating that test the same way as D-99's two.
+Blocks where no early flush happens keep their f0 assertions. Follows
+D-99.
