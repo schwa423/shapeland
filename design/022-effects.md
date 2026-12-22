@@ -1,5 +1,5 @@
 # 022 — Effects on scene-graph nodes
-Status: Draft
+Status: In review
 Answers: OQ-11 (the taxonomy becomes four sorts, each with its own
 mechanism). Answers in part OQ-8 (how a subtree is made into pixels for
 a node's effect; Vello's own filters are not relied on) and OQ-50 (which
@@ -146,7 +146,7 @@ item's arithmetic (OQ-51); phone measurements.
 - **Allowances.** A display has 16° effects, 4° backdrop regions and
   6° display areas of targets, held by the root session. A session's
   own effects are served first. What is left is split equally among
-  its children that have effects, slack passing on front-most child
+  its children that have effects or `ShapeShadow`s, slack passing on front-most child
   first, unless the embedder names shares on its viewports; named
   shares plus its own use never exceed what it holds. Backdrop
   regions pass only by name. One full-screen app in a shell that
@@ -376,11 +376,13 @@ there. Everything else is computed in the frame, as damage.
 |---|---|---|
 | Holds | the fragment as pixels, in tiles of effect space | the result, same grid |
 | Key | effect node; display or capture; the 2 × 2 part of its transform; its position's fraction on, and the scale of, the target drawn into; its own scale | level two's key; kind and parameters |
-| Accumulates | damage inside the subtree | the same damage, grown as section 5, itself |
+| Accumulates | damage inside the subtree | the same damage, grown as section 5 with the parameters and scale it was made with |
 | Needed in a frame | level one's region grown by ⌈reach / 2^m⌉ texels | the visible output grown by one texel |
 
-Four stale cases it excludes, each a test of e4:
+Five stale cases it excludes, each a test of e4:
 
+- **A parameter that returns.** Made at sigma 20, hidden, sigma 5, an
+  edit, sigma 20 again: the edit was grown for sigma 20.
 - **Hidden and changed.** Damage arrives at both levels every frame
   (hidden, scrolled off, at opacity 0, fallen back). A level whose
   pending damage passes half its region is dropped; dropping level
@@ -422,7 +424,7 @@ halvings (under a third of level two). A display's effects, scratch
 and coverage images share 6° display areas (62 MB at 1080 × 2400,
 185 MB at 3456 × 2234), divided as section 1 says. An effect that
 fits is drawn every frame, hit or miss; one that does not falls
-back. Levels of an effect that is not drawn are held only while
+back, decided from the outside in. Levels of an effect that is not drawn are held only while
 bytes are free, least recently drawn dropped first. The count bounds
 a frame at 16 × (m + 3) passes.
 
@@ -531,7 +533,7 @@ step waits for the one before; a failed must-pass stops for the owner.
 | e1 | `ShapeShadow` three ways (findings M3) at sigma 4, 8, 20: kept coverage image; closed form at every draw; nine-patch. The working-scale blur at m ≥ 1 uses sigma_t² = (sigma / 2^m)² − 1/4 texel², for the texel and the filter | the kept image, both closed-form and path casters, within 4/255° of a blur computed in f64; another way over that is reported as failing and is out | the form tier 0 ships. If a path caster's 400 × 300 image costs over 0.5 ms°, animated sigma or shape on a path caster is refused in tier 0. If the closed form at every draw is over 2×° faster than the kept image, OQ-52 goes to the owner |
 | e2 | Blur input two ways at sigma 5, 10, 20, 80 (M1), a one-glyph change beneath (M2), on text, thin strokes and a smooth ramp | at least one way within 4/255° of a Gaussian of the full-size render at every sigma, with no step on the ramp more than 1 level° above the reference's | Q7: (B) for m ≥ 2 if 1.5×° faster on a miss and passing; else (A). m is capped at the largest that passes the ramp. Section 5's rule is kept if 2×° faster than redoing the effect on the glyph change |
 | e3 | The image item: a design for the abstraction and Spinext (OQ-51) | approved under D-1 | exact in SPEC's sense, or to a tolerance |
-| e4 | `shapeland-effects` as pure logic, with 3b's and 3c's geometry | P5 to P7; section 5's rule against brute force at m = 0 to 5; section 4's four stale cases, each as a sequence that is stale without the rule; shares never summing past an allowance; no graphics dependency | nothing |
+| e4 | `shapeland-effects` as pure logic, with 3b's and 3c's geometry | P5 to P7; section 5's rule against brute force at m = 0 to 5; section 4's five stale cases, each as a sequence that is stale without the rule; shares never summing past an allowance; no graphics dependency | nothing |
 | e5 | `ShapeShadow` in the Spinext demo, on e3 | P3, P8 | |
 | e6 | `Blur` with two levels in the demo | P1, P2, P4, P8 | |
 | e7 | Kept output under scripted animation (M6): fade, whole-pixel slide, slide under a clip, fractional slide, radius change | hits and misses exactly as section 4 says | whether OQ-51 is asked for placement at a fraction: if a fractional slide's remake costs over 1 ms° a frame, and resampling instead changes no pixel between frames by over 2/255° more than the reference does |
@@ -589,7 +591,8 @@ step waits for the one before; a failed must-pass stops for the owner.
 
 **Q1. How an output enters the z-order.** (a) A narrow image item
 (pick): one render a frame; a SPEC addition; gives up what the
-Summary lists. (b) A wide item. (c) Cut the frame into runs.
+Summary lists. (b) A wide item. (c) Cut the frame into
+runs: a target a cut, and a list of shadowed cards cuts once a card.
 
 **Q2. Opacity groups and nested shaped clips on a renderer without
 them.** (a) Lowered to a target and an image, outside every limit
@@ -609,7 +612,7 @@ product error between planes; no cheaper to keep.
 **Q5. The limits.** Depth 4°; 16° effects, 4° backdrop regions, 6°
 display areas a display, held by the root session. (a) A session's
 own effects first; the rest split equally among its children that
-have effects, slack to the front-most; named shares override and,
+have effects or `ShapeShadow`s, slack to the front-most; named shares override and,
 with the embedder's use, never pass what it holds; backdrop regions
 only by name (pick): one full-screen app in a shell has all the
 shell does not use. (b) A fixed quarter° a child: a full-screen blur

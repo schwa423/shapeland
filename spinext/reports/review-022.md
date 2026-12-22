@@ -437,3 +437,75 @@ display areas" leave out margins and tile rounding: write "about".
 
 Q1, Q2, Q3, Q4, Q6 and Q7: as the design has them. Q5: the counts and the six areas are fine;
 the default share needs N5 and S1. Q8: as picked, with S6.
+
+---
+
+# Third look
+
+Reviewed: `design/022-effects.md` at `afd1bed` (650 lines), the six items of the second
+pass only. Same rules and marks.
+
+## Verdict
+
+**Ready for the owner. Nothing blocks.** All six are fixed. Three phrases below are worth
+adding on the way: each closes a wrong reading or helps a choice, and none changes a rule.
+
+## The six items
+
+| Item | State |
+|---|---|
+| N1 hidden change | **Fixed.** Both levels take damage as it arrives; dropping level two leaves level one's |
+| N2 regions | **Fixed.** One texel, then ⌈reach / 2^m⌉ more, as P4. A nested output is cut by the region its enclosing effect needs, not by outer clips or the display |
+| N3 fallback | **Fixed.** Its change is damage where the effect lands, the display included. Every effect is charged as if it missed |
+| N4 backdrop | **Fixed.** Root, grant, clip and order are recorded; a fade through full opacity is a miss; undrawn frames count |
+| N5 shares | **Fixed** (below) |
+| N6 e1 | **Fixed.** 4/255, and the correction only at m ≥ 1. My model's worst was 3.4, so the test can still fail |
+
+**Stale cases tried.** Those of the second pass (hidden change with level two dropped;
+scroll at a texel edge; nested and cut, then scrolled; a top-level fallback; the backdrop
+cases): all excluded. One more, which depends on how a phrase is read: level one is made at
+sigma 20; the node is hidden; sigma goes to 5; an item inside changes; sigma returns to 20;
+the node is shown. The key matches again. If the damage was grown with the sigma of the
+moment, 16 px, it is too small for the kept image, which needs 64 px, and the rest is
+stale. The same holds for a scale that changes and returns. See phrase 1.
+
+**Fallback.** Independent of what is kept: depth, charges, transform, capture and renderer
+all come from the scene, and undrawn levels only use free bytes. The order matters where an
+outer effect falls back, since that changes the inner one's target and so its charge: say
+"decided from the outside in".
+
+**Shares.** Own use first, then an equal split with slack to the front: the sum never passes
+what is held, at any depth. 20,000 random session trees, up to three levels under the root,
+never used more than the 16 given [C]. Named shares are bounded by the text. It does not say
+who gives way if an embedder's own use grows into shares it has named; either answer keeps
+the sum.
+
+**A full-screen app in a shell.** Yes. At sigma just under 4 px on 1080 × 2400, both levels
+and scratch with margins and tile rounding take about 3.1 display areas of 6 [C].
+
+## Phrases to add
+
+1. Section 4, level one's damage: grown "with the parameters and scale the level was made
+   with". Add the sequence above to e4's cases.
+2. Section 1, shares: split among children that have effects "or `ShapeShadow`s". The design
+   says a shadow is not an effect, so read literally a tier 0 app gets no bytes for shadows.
+3. Q1(c): "a target a cut; a list of shadowed cards cuts once a card". The reason against
+   cutting the frame is now nowhere in the document, and Q1 is the largest choice in it.
+
+## What was removed
+
+- **The Effects API comparison table:** not needed. The two sentences in its place carry it.
+- **The drop shadow of a subtree:** not needed. It is in the tables as a later kind, and
+  no question turns on it.
+- **Alternatives:** only the one in phrase 3 is missed. Q2(c) could regain "against the
+  standing rule".
+
+## Small wording
+
+- Section 5's row "Opacity on or above the node: nothing" needs "but see section 4 for a
+  backdrop".
+- P1 and P2 say "valid" region; section 4 now says "recorded".
+- "Visible output" is the bounds grown by the reach, while section 5's step 3 can go a texel
+  or so further. What lies there is under half a level [C], so nothing shows; "the draw is
+  cut to the visible output" would make it exact.
+- The scratch of a path shadow (its four-channel render and first blur) is not in the charge.
