@@ -672,10 +672,10 @@ index f63344d..96e26f4 100644
  /// block without markers as [`bench_part`] runs it, on a renderer at that
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.metal b/spinext/crates/spinext-timing/src/workloads/d2.metal
 new file mode 100644
-index 0000000..b1ebd02
+index 0000000..b74dd5e
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.metal
-@@ -0,0 +1,1558 @@
+@@ -0,0 +1,2162 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -1970,7 +1970,8 @@ index 0000000..b1ebd02
 +        device int4* recs [[buffer(8)]], device uint* block_sums [[buffer(9)]],        \
 +        device const uint2* prows [[buffer(10)]], device const int4* slot_info [[buffer(11)]], \
 +        device uchar* cov [[buffer(12)]], device const uint* counts_plain [[buffer(13)]],   \
-+        device int* carry_plain [[buffer(14)]],                                        \
++        device int* carry_plain [[buffer(14)]], device uint* list [[buffer(15)]],      \
++        device atomic_uint* list_count [[buffer(16)]], device uint* args [[buffer(17)]], \
 +        uint gid [[thread_position_in_grid]], uint group [[threadgroup_position_in_grid]], \
 +        uint lid [[thread_position_in_threadgroup]]
 +
@@ -2122,9 +2123,15 @@ index 0000000..b1ebd02
 +}
 +
 +// EXACT: the direct form of d2_pd over the slot's records.
-+template <uint PPT>
++template <uint PPT, bool LIST>
 +kernel void rx_cov_exact(RX_ARGS) {
 +    uint slot = group;
++    if (LIST) {
++        if (group >= min(args[3], p.slots)) {
++            return;
++        }
++        slot = list[group];
++    }
 +    if (slot >= p.slots) {
 +        return;
 +    }
@@ -2164,9 +2171,15 @@ index 0000000..b1ebd02
 +
 +// FLOAT: the conditioned closed form of d2_pf over the slot's records,
 +// plus the carry; V rounded to an integer, then the fill rule.
-+template <uint PPT>
++template <uint PPT, bool LIST>
 +kernel void rx_cov_float(RX_ARGS) {
 +    uint slot = group;
++    if (LIST) {
++        if (group >= min(args[3], p.slots)) {
++            return;
++        }
++        slot = list[group];
++    }
 +    if (slot >= p.slots) {
 +        return;
 +    }
@@ -2230,16 +2243,607 @@ index 0000000..b1ebd02
 +    }
 +}
 +
-+template [[host_name("rx_cov_exact1")]] kernel void rx_cov_exact<1u>(RX_ARGS);
-+template [[host_name("rx_cov_exact4")]] kernel void rx_cov_exact<4u>(RX_ARGS);
-+template [[host_name("rx_cov_float1")]] kernel void rx_cov_float<1u>(RX_ARGS);
-+template [[host_name("rx_cov_float4")]] kernel void rx_cov_float<4u>(RX_ARGS);
++template [[host_name("rx_cov_exact1")]] kernel void rx_cov_exact<1u, false>(RX_ARGS);
++template [[host_name("rx_cov_exact4")]] kernel void rx_cov_exact<4u, false>(RX_ARGS);
++template [[host_name("rx_cov_float1")]] kernel void rx_cov_float<1u, false>(RX_ARGS);
++template [[host_name("rx_cov_float4")]] kernel void rx_cov_float<4u, false>(RX_ARGS);
++template [[host_name("rx_cov_exact4_list")]] kernel void rx_cov_exact<4u, true>(RX_ARGS);
++template [[host_name("rx_cov_float4_list")]] kernel void rx_cov_float<4u, true>(RX_ARGS);
++
++// ---------------------------------------------- second round (relaxed2)
++// The list of non-empty slots (a record or a nonzero carry), appended by
++// an atomic counter (its order does not matter: each slot's coverage is
++// its own), and the indirect arguments of the coverage dispatch:
++// args[0..3] the threadgroup counts (at least 1), args[3] the count.
++kernel void rx_list(RX_ARGS) {
++    if (gid >= p.slots) {
++        return;
++    }
++    bool empty = counts_plain[gid] == 0u;
++    for (uint r = 0u; r < 16u; ++r) {
++        empty = empty && carry_plain[gid * 16u + r] == 0;
++    }
++    if (!empty) {
++        uint i = atomic_fetch_add_explicit(list_count, 1u, memory_order_relaxed);
++        if (i < p.slots) {
++            list[i] = gid;
++        }
++    }
++}
++
++kernel void rx_args(RX_ARGS) {
++    if (gid != 0u) {
++        return;
++    }
++    uint n = min(atomic_load_explicit(list_count, memory_order_relaxed), p.slots);
++    args[0] = max(n, 1u);
++    args[1] = 1u;
++    args[2] = 1u;
++    args[3] = n;
++}
++
++// Records a chunk of the tile-shared exact kernel, RX_CHUNK: each record
++// takes 156 bytes of threadgroup memory (the record, its wide flag and
++// its 17 row-line and 17 column-line cuts on the tile's grid lines): 32
++// records are 4,992 bytes, 64 are 9,984, 160 are 24,960 (one
++// threadgroup a core at 32 KB).
++
++// EXACT, cuts once a tile: per chunk of up to RX_CHUNK records of the
++// slot, the 256 threads first compute, for each record, the rhu cut on
++// each of the tile's 17 row lines and 17 column lines that the segment
++// crosses strictly inside (one division each, 32-bit; records with
++// |dx|·|dy| ≥ 2^30 are flagged and done per pixel by the 64-bit direct
++// form); barrier; then each thread (one pixel) builds its chain A, cuts
++// at its two column lines, B from the tables, with the same exact
++// parameter tests and classification as d2_direct, and no division;
++// barrier before the next chunk overwrites the tables.
++// ATTR (attribution only, output not exact): 0 the kernel; 1 no pixel
++// loop (load and fill only); 2 no fill (pixel loop over zeroed tables).
++template <uint RX_CHUNK, uint ATTR>
++kernel void rx_cov_tile(RX_ARGS) {
++    threadgroup int4 tg_rec[RX_CHUNK];
++    threadgroup int tg_wide[RX_CHUNK];
++    threadgroup int tg_rowx[RX_CHUNK * 17u];
++    threadgroup int tg_coly[RX_CHUNK * 17u];
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint cnt = counts_plain[slot];
++    uint off = min(offsets[slot], p.rec_cap);
++    uint rn = min(min(cnt, p.max_recs), p.rec_cap - off);
++    int4 si = slot_info[slot];
++    uint ly = (lid >> 4u) & 15u;
++    uint lx = lid & 15u;
++    int xt = 512 * si.x;
++    int ytile = 512 * si.y;
++    int xl = xt + 32 * int(lx);
++    int yt = ytile + 32 * int(ly);
++    int sum = carry_plain[slot * 16u + ly];
++    int area = 0;
++    bool any_wide = false;
++    uint chunks = (rn + RX_CHUNK - 1u) / RX_CHUNK;
++    for (uint ch = 0u; ch < chunks; ++ch) {
++        uint base = ch * RX_CHUNK;
++        uint n = min(RX_CHUNK, rn - base);
++        // Load: a thread a record, once.
++        for (uint i = lid; i < n; i += 256u) {
++            int4 sg = recs[off + base + i];
++            tg_rec[i] = sg;
++            tg_wide[i] = long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) >= (1l << 30) ? 1 : 0;
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        // Fill: n records x 34 lines.
++        for (uint u = lid; u < (ATTR == 2u ? 0u : n * 34u); u += 256u) {
++            uint i = u / 34u;
++            uint l = u - i * 34u;
++            if (tg_wide[i] != 0) {
++                continue;
++            }
++            int4 sg = tg_rec[i];
++            int dx = sg.z - sg.x;
++            int dy = sg.w - sg.y;
++            if (l < 17u) {
++                int Y = ytile + 32 * int(l);
++                int v = 0;
++                if (min(sg.y, sg.w) < Y && Y < max(sg.y, sg.w)) {
++                    v = sg.x + d2_rhu(dx * (Y - sg.y), dy);
++                }
++                tg_rowx[i * 17u + l] = v;
++            } else {
++                uint m = l - 17u;
++                int X = xt + 32 * int(m);
++                int v = 0;
++                if (dx != 0 && min(sg.x, sg.z) < X && X < max(sg.x, sg.z)) {
++                    v = sg.y + d2_rhu(dy * (X - sg.x), dx);
++                }
++                tg_coly[i * 17u + m] = v;
++            }
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        for (uint i = 0u; i < (ATTR == 1u ? 0u : n); ++i) {
++            int4 sg = tg_rec[i];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            if (tg_wide[i] != 0) {
++                any_wide = true;
++                continue;
++            }
++            int x0 = sg.x;
++            int y0 = sg.y;
++            int x1 = sg.z;
++            int y1 = sg.w;
++            int dx = x1 - x0;
++            int dy = y1 - y0;
++            int a = dx == 0 ? 1 : abs(dx);
++            int b = abs(dy);
++            int tend = b * a;
++            bool down = dy > 0;
++            int yin = down ? yt : yt + 32;
++            int yout = down ? yt + 32 : yt;
++            uint kin = down ? ly : ly + 1u;
++            uint kout = down ? ly + 1u : ly;
++            int tin = d2_row_t(yin, y0, down, b, a);
++            int tout = d2_row_t(yout, y0, down, b, a);
++            if (tin >= tout) {
++                continue;
++            }
++            int px[4];
++            int py[4];
++            uint np = 0u;
++            if (tin == 0) {
++                px[0] = x0;
++                py[0] = y0;
++            } else {
++                px[0] = tg_rowx[i * 17u + kin];
++                py[0] = yin;
++            }
++            np = 1u;
++            if (dx != 0) {
++                int xmin = min(x0, x1);
++                int xmax = max(x0, x1);
++                for (uint q = 0u; q < 2u; ++q) {
++                    uint m = dx > 0 ? lx + q : lx + 1u - q;
++                    int X = xt + 32 * int(m);
++                    if (xmin < X && X < xmax) {
++                        int tc = abs(X - x0) * b;
++                        if (tin < tc && tc < tout) {
++                            px[np] = X;
++                            py[np] = tg_coly[i * 17u + m];
++                            np += 1u;
++                        }
++                    }
++                }
++            }
++            if (tout == tend) {
++                px[np] = x1;
++                py[np] = y1;
++            } else {
++                px[np] = tg_rowx[i * 17u + kout];
++                py[np] = yout;
++            }
++            np += 1u;
++            for (uint k = 0u; k + 1u < np; ++k) {
++                int cv = py[k + 1u] - py[k];
++                if (cv == 0) {
++                    continue;
++                }
++                int l = min(px[k], px[k + 1u]);
++                int h = max(px[k], px[k + 1u]);
++                if (l >= xl + 32) {
++                    continue;
++                }
++                sum += cv;
++                if (h <= xl && l < xl) {
++                    continue;
++                }
++                area += cv * ((px[k] - xl) + (px[k + 1u] - xl));
++            }
++        }
++        // Records with |dx|·|dy| ≥ 2^30 (none on the four scenes): the
++        // 64-bit direct form, per pixel, out of the main loop.
++        if (any_wide) {
++            for (uint i = 0u; i < n; ++i) {
++                if (tg_wide[i] == 0) {
++                    continue;
++                }
++                int s1[1] = {0};
++                int a1[1] = {0};
++                d2_direct<long, 1u>(tg_rec[i], tg_rec[i], long(xl), long(yt), s1, a1);
++                sum += s1[0];
++                area += a1[0];
++            }
++        }
++        if (ch + 1u < chunks) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++    }
++    cov[slot * 256u + ly * 16u + lx] = rx_coverage(64 * sum - area, si.z);
++}
++
++template [[host_name("rx_cov_tile32")]] kernel void rx_cov_tile<32u, 0u>(RX_ARGS);
++template [[host_name("rx_cov_tile64")]] kernel void rx_cov_tile<64u, 0u>(RX_ARGS);
++template [[host_name("rx_cov_tile160")]] kernel void rx_cov_tile<160u, 0u>(RX_ARGS);
++template [[host_name("rx_cov_tile64_fill_only")]] kernel void rx_cov_tile<64u, 1u>(RX_ARGS);
++template [[host_name("rx_cov_tile64_pixel_only")]] kernel void rx_cov_tile<64u, 2u>(RX_ARGS);
++
++// EXACT, cuts once a tile, 4 pixels a thread (64 threads): the chunked
++// load and fill of rx_cov_tile, then each thread takes, per record, the
++// band entry and exit once for its row and the cuts on its 5 column
++// lines from the tables, and classifies the chain for its 4 pixels as
++// d2_direct does, with no division.
++// FAST: per (thread, record), the band part's x range [bl, bh] from A
++// and B first; a pixel with the whole part at or left of its left edge
++// (bh <= L, bl < L) adds the part's cover, one with the part at or right
++// of its right edge adds nothing, and only the others build the chain.
++template <uint RX_CHUNK, bool FAST>
++kernel void rx_cov_tile4(RX_ARGS) {
++    threadgroup int4 tg_rec[RX_CHUNK];
++    threadgroup int tg_wide[RX_CHUNK];
++    threadgroup int tg_rowx[RX_CHUNK * 17u];
++    threadgroup int tg_coly[RX_CHUNK * 17u];
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint cnt = counts_plain[slot];
++    uint off = min(offsets[slot], p.rec_cap);
++    uint rn = min(min(cnt, p.max_recs), p.rec_cap - off);
++    int4 si = slot_info[slot];
++    uint ly = (lid >> 2u) & 15u;
++    uint lx0 = (lid & 3u) * 4u;
++    int xt = 512 * si.x;
++    int ytile = 512 * si.y;
++    int xl = xt + 32 * int(lx0);
++    int yt = ytile + 32 * int(ly);
++    int c0 = carry_plain[slot * 16u + ly];
++    int sum[4] = {c0, c0, c0, c0};
++    int area[4] = {0, 0, 0, 0};
++    bool any_wide = false;
++    uint chunks = (rn + RX_CHUNK - 1u) / RX_CHUNK;
++    for (uint ch = 0u; ch < chunks; ++ch) {
++        uint base = ch * RX_CHUNK;
++        uint n = min(RX_CHUNK, rn - base);
++        for (uint i = lid; i < n; i += 64u) {
++            int4 sg = recs[off + base + i];
++            tg_rec[i] = sg;
++            tg_wide[i] = long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) >= (1l << 30) ? 1 : 0;
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        for (uint u = lid; u < n * 34u; u += 64u) {
++            uint i = u / 34u;
++            uint l = u - i * 34u;
++            if (tg_wide[i] != 0) {
++                continue;
++            }
++            int4 sg = tg_rec[i];
++            int dx = sg.z - sg.x;
++            int dy = sg.w - sg.y;
++            if (l < 17u) {
++                int Y = ytile + 32 * int(l);
++                int v = 0;
++                if (min(sg.y, sg.w) < Y && Y < max(sg.y, sg.w)) {
++                    v = sg.x + d2_rhu(dx * (Y - sg.y), dy);
++                }
++                tg_rowx[i * 17u + l] = v;
++            } else {
++                uint m = l - 17u;
++                int X = xt + 32 * int(m);
++                int v = 0;
++                if (dx != 0 && min(sg.x, sg.z) < X && X < max(sg.x, sg.z)) {
++                    v = sg.y + d2_rhu(dy * (X - sg.x), dx);
++                }
++                tg_coly[i * 17u + m] = v;
++            }
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        for (uint i = 0u; i < n; ++i) {
++            int4 sg = tg_rec[i];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            if (tg_wide[i] != 0) {
++                any_wide = true;
++                continue;
++            }
++            int x0 = sg.x;
++            int y0 = sg.y;
++            int x1 = sg.z;
++            int y1 = sg.w;
++            int dx = x1 - x0;
++            int dy = y1 - y0;
++            int a = dx == 0 ? 1 : abs(dx);
++            int b = abs(dy);
++            int tend = b * a;
++            bool down = dy > 0;
++            int yin = down ? yt : yt + 32;
++            int yout = down ? yt + 32 : yt;
++            uint kin = down ? ly : ly + 1u;
++            uint kout = down ? ly + 1u : ly;
++            int tin = d2_row_t(yin, y0, down, b, a);
++            int tout = d2_row_t(yout, y0, down, b, a);
++            if (tin >= tout) {
++                continue;
++            }
++            int px[7];
++            int py[7];
++            uint np = 1u;
++            uint credited = 0u;
++            if (tin == 0) {
++                px[0] = x0;
++                py[0] = y0;
++            } else {
++                px[0] = tg_rowx[i * 17u + kin];
++                py[0] = yin;
++            }
++            if (FAST) {
++                int ex;
++                int ey;
++                if (tout == tend) {
++                    ex = x1;
++                    ey = y1;
++                } else {
++                    ex = tg_rowx[i * 17u + kout];
++                    ey = yout;
++                }
++                int bl = min(px[0], ex);
++                int bh = max(px[0], ex);
++                int cvt = ey - py[0];
++                bool slow = false;
++                for (uint q = 0u; q < 4u; ++q) {
++                    int L = xl + 32 * int(q);
++                    if (bh <= L && bl < L) {
++                        sum[q] += cvt;
++                        credited |= 1u << q;
++                    } else if (bl < L + 32) {
++                        slow = true;
++                    }
++                }
++                if (!slow) {
++                    continue;
++                }
++            }
++            if (dx != 0) {
++                int xmin = min(x0, x1);
++                int xmax = max(x0, x1);
++                for (uint q = 0u; q <= 4u; ++q) {
++                    uint m = dx > 0 ? lx0 + q : lx0 + 4u - q;
++                    int X = xt + 32 * int(m);
++                    if (xmin < X && X < xmax) {
++                        int tc = abs(X - x0) * b;
++                        if (tin < tc && tc < tout) {
++                            px[np] = X;
++                            py[np] = tg_coly[i * 17u + m];
++                            np += 1u;
++                        }
++                    }
++                }
++            }
++            if (tout == tend) {
++                px[np] = x1;
++                py[np] = y1;
++            } else {
++                px[np] = tg_rowx[i * 17u + kout];
++                py[np] = yout;
++            }
++            np += 1u;
++            for (uint k = 0u; k + 1u < np; ++k) {
++                int cv = py[k + 1u] - py[k];
++                if (cv == 0) {
++                    continue;
++                }
++                int l = min(px[k], px[k + 1u]);
++                int h = max(px[k], px[k + 1u]);
++                for (uint q = 0u; q < 4u; ++q) {
++                    int L = xl + 32 * int(q);
++                    if (l >= L + 32) {
++                        continue;
++                    }
++                    if (FAST && ((credited >> q) & 1u) != 0u) {
++                        continue;
++                    }
++                    sum[q] += cv;
++                    if (h <= L && l < L) {
++                        continue;
++                    }
++                    area[q] += cv * ((px[k] - L) + (px[k + 1u] - L));
++                }
++            }
++        }
++        if (any_wide) {
++            for (uint i = 0u; i < n; ++i) {
++                if (tg_wide[i] == 0) {
++                    continue;
++                }
++                d2_direct<long, 4u>(tg_rec[i], tg_rec[i], long(xl), long(yt), sum, area);
++            }
++        }
++        if (ch + 1u < chunks) {
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++    }
++    for (uint q = 0u; q < 4u; ++q) {
++        cov[slot * 256u + ly * 16u + lx0 + q] = rx_coverage(64 * sum[q] - area[q], si.z);
++    }
++}
++
++template [[host_name("rx_cov_tile4_64")]] kernel void rx_cov_tile4<64u, false>(RX_ARGS);
++template [[host_name("rx_cov_tile4f_64")]] kernel void rx_cov_tile4<64u, true>(RX_ARGS);
++
++// EXACT, accumulated per tile: a threadgroup a non-empty slot, 256
++// threads. The items are (record, pixel row) pairs of the slot (rn × 16,
++// round-robin over the threads). An item whose segment crosses the row
++// takes the row's entry A and exit B (row cuts, or the end points) and
++// the column cuts at the tile's left edge, its 15 inner column lines and
++// its right edge that lie strictly between them (R24, rhu, 32-bit),
++// which are exactly the walk's points of that row inside the tile and at
++// its edges; the parts between consecutive points are the walk's pieces
++// (or, left of the tile, runs of pieces wholly left of it). Each piece in
++// the tile adds its cover and area (R26) to its cell of a 16 × 17 array
++// in threadgroup memory (column 0: left of the tile, cover only), with
++// threadgroup atomics; a part right of the tile adds nothing. Barrier;
++// each pixel sums its row's covers up to its column, adds the carry, and
++// reads its cell's area (R31), then the fill rule. Two barriers a slot
++// (clear, adds), no chunking: 2,176 bytes of threadgroup memory.
++kernel void rx_cov_acc(RX_ARGS) {
++    threadgroup atomic_int tcov[272];
++    threadgroup atomic_int tarea[272];
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint cnt = counts_plain[slot];
++    uint off = min(offsets[slot], p.rec_cap);
++    uint rn = min(min(cnt, p.max_recs), p.rec_cap - off);
++    int4 si = slot_info[slot];
++    int xt = 512 * si.x;
++    int ytile = 512 * si.y;
++    for (uint c = lid; c < 272u; c += 256u) {
++        atomic_store_explicit(&tcov[c], 0, memory_order_relaxed);
++        atomic_store_explicit(&tarea[c], 0, memory_order_relaxed);
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    for (uint u = lid; u < rn * 16u; u += 256u) {
++        uint i = u >> 4u;
++        uint r = u & 15u;
++        int4 sg = recs[off + i];
++        int yt = ytile + 32 * int(r);
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        bool wide = long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) >= (1l << 30);
++        if (wide) {
++            // The 64-bit direct form for each pixel of the row (none on
++            // the four scenes): cover and area into the row's cells.
++            for (uint q = 0u; q < 16u; ++q) {
++                int s1[1] = {0};
++                int a1[1] = {0};
++                d2_direct<long, 1u>(sg, sg, long(xt + 32 * int(q)), long(yt), s1, a1);
++                // Per-pixel totals go in as (running-sum difference, area):
++                // pixel q's running sum is s1, so its own cell gets s1 less
++                // pixel q-1's; done below by differencing.
++                atomic_fetch_add_explicit(&tarea[r * 17u + q + 1u], a1[0], memory_order_relaxed);
++                int prev[1] = {0};
++                int pa[1] = {0};
++                if (q == 0u) {
++                    atomic_fetch_add_explicit(&tcov[r * 17u + 1u], s1[0], memory_order_relaxed);
++                } else {
++                    d2_direct<long, 1u>(sg, sg, long(xt + 32 * int(q) - 32), long(yt), prev, pa);
++                    atomic_fetch_add_explicit(&tcov[r * 17u + q + 1u], s1[0] - prev[0],
++                                              memory_order_relaxed);
++                }
++            }
++            continue;
++        }
++        int x0 = sg.x;
++        int y0 = sg.y;
++        int x1 = sg.z;
++        int y1 = sg.w;
++        int dx = x1 - x0;
++        int dy = y1 - y0;
++        int a = dx == 0 ? 1 : abs(dx);
++        int b = abs(dy);
++        int tend = b * a;
++        bool down = dy > 0;
++        int yin = down ? yt : yt + 32;
++        int yout = down ? yt + 32 : yt;
++        int tin = d2_row_t(yin, y0, down, b, a);
++        int tout = d2_row_t(yout, y0, down, b, a);
++        if (tin >= tout) {
++            continue;
++        }
++        int pax;
++        int pay;
++        if (tin == 0) {
++            pax = x0;
++            pay = y0;
++        } else {
++            pax = x0 + d2_rhu(dx * (yin - y0), dy);
++            pay = yin;
++        }
++        int bx;
++        int by;
++        if (tout == tend) {
++            bx = x1;
++            by = y1;
++        } else {
++            bx = x0 + d2_rhu(dx * (yout - y0), dy);
++            by = yout;
++        }
++        int xmin = min(x0, x1);
++        int xmax = max(x0, x1);
++        // Walk the chain A, cuts at the tile's 17 column lines in the
++        // direction of x, B; each step closes one part.
++        for (uint q = 0u; q <= 17u; ++q) {
++            int qx;
++            int qy;
++            if (q == 17u) {
++                qx = bx;
++                qy = by;
++            } else {
++                if (dx == 0) {
++                    continue;
++                }
++                uint m = dx > 0 ? q : 16u - q;
++                int X = xt + 32 * int(m);
++                if (!(xmin < X && X < xmax)) {
++                    continue;
++                }
++                int tc = abs(X - x0) * b;
++                if (!(tin < tc && tc < tout)) {
++                    continue;
++                }
++                qx = X;
++                qy = y0 + d2_rhu(dy * (X - x0), dx);
++            }
++            int cv = qy - pay;
++            if (cv != 0) {
++                int l = min(pax, qx);
++                int h = max(pax, qx);
++                if (l < xt + 512) {
++                    if (h <= xt && l < xt) {
++                        atomic_fetch_add_explicit(&tcov[r * 17u], cv, memory_order_relaxed);
++                    } else {
++                        int pxl = (pax + qx) >> 6;
++                        uint col = uint(clamp(pxl - (xt >> 5), 0, 15));
++                        atomic_fetch_add_explicit(&tcov[r * 17u + col + 1u], cv,
++                                                  memory_order_relaxed);
++                        atomic_fetch_add_explicit(
++                            &tarea[r * 17u + col + 1u],
++                            cv * ((pax - 32 * pxl) + (qx - 32 * pxl)), memory_order_relaxed);
++                    }
++                }
++            }
++            pax = qx;
++            pay = qy;
++        }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    uint ly = (lid >> 4u) & 15u;
++    uint lx = lid & 15u;
++    int sum = carry_plain[slot * 16u + ly];
++    for (uint c = 0u; c <= lx + 1u; ++c) {
++        sum += atomic_load_explicit(&tcov[ly * 17u + c], memory_order_relaxed);
++    }
++    int ar = atomic_load_explicit(&tarea[ly * 17u + lx + 1u], memory_order_relaxed);
++    cov[slot * 256u + ly * 16u + lx] = rx_coverage(64 * sum - ar, si.z);
++}
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.rs b/spinext/crates/spinext-timing/src/workloads/d2.rs
 new file mode 100644
-index 0000000..6ca907f
+index 0000000..fb74a83
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.rs
-@@ -0,0 +1,2350 @@
+@@ -0,0 +1,2492 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -2275,7 +2879,8 @@ index 0000000..6ca907f
 +use objc2::runtime::ProtocolObject;
 +use objc2_foundation::NSString;
 +use objc2_metal::{
-+    MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputePipelineState, MTLDevice,
++    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
++    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLSize,
 +};
 +use spinext_core::layout::{ITEM_CELLS, Segment};
 +use spinext_metal::metal::{
@@ -4209,7 +4814,19 @@ index 0000000..6ca907f
 +    pipes: Vec<(&'static str, Retained<Pipeline>)>,
 +}
 +
-+const RX_FUNCTIONS: [&str; 11] = [
++const RX_FUNCTIONS: [&str; 23] = [
++    "rx_cov_tile4f_64",
++    "rx_cov_acc",
++    "rx_cov_tile4_64",
++    "rx_cov_tile64_fill_only",
++    "rx_cov_tile64_pixel_only",
++    "rx_cov_tile32",
++    "rx_cov_tile64",
++    "rx_list",
++    "rx_args",
++    "rx_cov_exact4_list",
++    "rx_cov_float4_list",
++    "rx_cov_tile160",
 +    "rx_clear",
 +    "rx_count",
 +    "rx_scan_local",
@@ -4232,6 +4849,13 @@ index 0000000..6ca907f
 +    One,
 +    Prows,
 +    SlotGroups(usize),
++    /// Threadgroups from `args` (the slot list), this many threads each.
++    Indirect(usize),
++    /// Not a dispatch: a blit fill of counts, cursors, carries and the
++    /// list counter with 0.
++    BlitClear,
++    /// Not a dispatch: a blit fill of the list counter alone.
++    BlitClearList,
 +}
 +
 +/// The buffers of one frame.
@@ -4250,6 +4874,9 @@ index 0000000..6ca907f
 +    prows: Retained<Buffer>,
 +    slot_info: Retained<Buffer>,
 +    cov: Retained<Buffer>,
++    list: Retained<Buffer>,
++    list_count: Retained<Buffer>,
++    args: Retained<Buffer>,
 +}
 +
 +impl Rx {
@@ -4284,7 +4911,7 @@ index 0000000..6ca907f
 +        autoreleasepool(|_| {
 +            let cb = self.queue.commandBuffer().ok_or("rx command buffer")?;
 +            let items = if shuffled { &b.items_shuffled } else { &b.items };
-+            let bufs: [&Buffer; 15] = [
++            let bufs: [&Buffer; 18] = [
 +                &b.params,
 +                items,
 +                &b.pls,
@@ -4300,9 +4927,51 @@ index 0000000..6ca907f
 +                cov,
 +                &b.counts,
 +                &b.carry,
++                &b.list,
++                &b.list_count,
++                &b.args,
 +            ];
 +            for &(f, grid) in dispatches {
++                let fills: &[&Buffer] = match grid {
++                    Grid::BlitClear => &[&b.counts, &b.cursor, &b.carry, &b.list_count],
++                    Grid::BlitClearList => &[&b.list_count],
++                    _ => &[],
++                };
++                if !fills.is_empty() {
++                    let blit = cb.blitCommandEncoder().ok_or("rx blit encoder")?;
++                    for buf in fills {
++                        blit.fillBuffer_range_value(
++                            buf,
++                            objc2_foundation::NSRange::new(0, buf.length()),
++                            0,
++                        );
++                    }
++                    blit.endEncoding();
++                    continue;
++                }
++                if let Grid::Indirect(t) = grid {
++                    let encoder = compute_encoder(&cb);
++                    encoder.setComputePipelineState(self.pipe(f));
++                    for (i, buf) in bufs.iter().enumerate() {
++                        // SAFETY: live buffers; the kernel's accesses are
++                        // its own bounds-checked contract.
++                        unsafe { encoder.setBuffer_offset_atIndex(Some(buf), 0, i) };
++                    }
++                    // SAFETY: `args` holds three threadgroup counts, each
++                    // at least 1 and at most the slots, written by rx_args
++                    // earlier in this command buffer.
++                    unsafe {
++                        encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
++                            &b.args,
++                            0,
++                            MTLSize { width: t, height: 1, depth: 1 },
++                        )
++                    };
++                    encoder.endEncoding();
++                    continue;
++                }
 +                let (groups, threads) = match grid {
++                    Grid::Indirect(_) | Grid::BlitClear | Grid::BlitClearList => unreachable!(),
 +                    Grid::Slots => ((p.slots as usize).div_ceil(256), 256),
 +                    Grid::Items => ((p.items as usize).div_ceil(256), 256),
 +                    Grid::Blocks => (p.blocks as usize, 256),
@@ -4328,6 +4997,47 @@ index 0000000..6ca907f
 +    ("rx_scan_add", Grid::Slots),
 +    ("rx_carry", Grid::Prows),
 +    ("rx_write", Grid::Items),
++];
++
++/// The second round's build: a blit clear, the same count, scan, carry
++/// and write, then the list of non-empty slots and the indirect
++/// arguments.
++const RX2_BUILD: [(&str, Grid); 9] = [
++    ("blit_clear", Grid::BlitClear),
++    ("rx_count", Grid::Items),
++    ("rx_scan_local", Grid::Blocks),
++    ("rx_scan_blocks", Grid::One),
++    ("rx_scan_add", Grid::Slots),
++    ("rx_carry", Grid::Prows),
++    ("rx_write", Grid::Items),
++    ("rx_list", Grid::Slots),
++    ("rx_args", Grid::One),
++];
++
++/// The second round's coverage over the slot list: name, function, grid.
++const RX2_COV: [(&str, &str, Grid); 8] = [
++    ("exact_tile4f_64", "rx_cov_tile4f_64", Grid::Indirect(64)),
++    ("exact_acc", "rx_cov_acc", Grid::Indirect(256)),
++    ("exact_tile4_64", "rx_cov_tile4_64", Grid::Indirect(64)),
++    ("exact_tile32", "rx_cov_tile32", Grid::Indirect(256)),
++    ("exact_tile64", "rx_cov_tile64", Grid::Indirect(256)),
++    ("exact_tile160", "rx_cov_tile160", Grid::Indirect(256)),
++    ("exact4_list", "rx_cov_exact4_list", Grid::Indirect(64)),
++    ("float4_list", "rx_cov_float4_list", Grid::Indirect(64)),
++];
++
++/// The second round's staged rows (the list's row clears its counter
++/// first, so it can run alone).
++const RX2_STAGES: [(&str, &[(&str, Grid)]); 2] = [
++    ("stage2.clear_blit", &[("blit_clear", Grid::BlitClear)]),
++    (
++        "stage2.list",
++        &[
++            ("blit_clear_list", Grid::BlitClearList),
++            ("rx_list", Grid::Slots),
++            ("rx_args", Grid::One),
++        ],
++    ),
 +];
 +
 +/// The coverage kernels: row name, function, threads.
@@ -4404,8 +5114,16 @@ index 0000000..6ca907f
 +        prows: shared_buffer(&device, &words(&f.prows, u32::to_le_bytes)),
 +        slot_info: shared_buffer(&device, &words(&f.slot_info, i32::to_le_bytes)),
 +        cov: shared_buffer(&device, &zeros(slots * 256)),
++        list: shared_buffer(&device, &zeros(slots * 4)),
++        list_count: shared_buffer(&device, &zeros(16)),
++        args: shared_buffer(&device, &u32s(&[1, 1, 1, 0])),
 +    };
-+    let _ = u32s;
++
++    let full2 = |func: &'static str, grid: Grid| -> Vec<(&'static str, Grid)> {
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push((func, grid));
++        d
++    };
 +    let full = |cov: (&str, &str, usize)| -> Vec<(&'static str, Grid)> {
 +        let mut d: Vec<(&'static str, Grid)> = RX_BUILD.to_vec();
 +        let name: &'static str = RX_FUNCTIONS.iter().find(|n| **n == cov.1).unwrap();
@@ -4437,9 +5155,15 @@ index 0000000..6ca907f
 +            }
 +        }
 +    }
++    let mut checks: Vec<(String, Vec<(&'static str, Grid)>)> =
++        RX_COV.iter().map(|c| (c.0.to_string(), full(*c))).collect();
++    for (name, func, grid) in RX2_COV {
++        checks.push((format!("v2.{name}"), full2(func, grid)));
++    }
 +    let mut hashes: Vec<(String, Vec<u64>)> = Vec::new();
-+    for cov in RX_COV {
-+        let d = full(cov);
++    for (cov_name, d) in &checks {
++        let d = d.clone();
++        let cov = (cov_name.as_str(), "", 0usize);
 +        let mut hs = Vec::new();
 +        for (run, shuf) in [(0, false), (1, false), (2, false), (3, true)] {
 +            let cov_buf = shared_buffer(&device, &zeros(slots * 256));
@@ -4563,8 +5287,11 @@ index 0000000..6ca907f
 +    for (k, v) in &items {
 +        eprintln!("{unit} {k}: {v}");
 +    }
-+    let fulls: Vec<(String, Vec<(&'static str, Grid)>)> =
++    let mut fulls: Vec<(String, Vec<(&'static str, Grid)>)> =
 +        RX_COV.iter().map(|c| (format!("whole.{}", c.0), full(*c))).collect();
++    for (name, func, grid) in RX2_COV {
++        fulls.push((format!("whole2.{name}"), full2(func, grid)));
++    }
 +    h.block(
 +        block.clone(),
 +        Pace::B2b,
@@ -4575,6 +5302,10 @@ index 0000000..6ca907f
 +            for (name, d) in &fulls {
 +                rows.push((name.clone(), rx.run(&bufs, &p, false, &bufs.cov, d)? * 1e6));
 +            }
++            // The blit clear first: it empties the buffers the later
++            // stages refill in order.
++            let (n0, d0) = RX2_STAGES[0];
++            rows.push((n0.to_string(), rx.run(&bufs, &p, false, &bufs.cov, d0)? * 1e6));
 +            for (name, d) in RX_STAGES {
 +                rows.push((name.to_string(), rx.run(&bufs, &p, false, &bufs.cov, d)? * 1e6));
 +            }
@@ -4583,6 +5314,21 @@ index 0000000..6ca907f
 +                rows.push((
 +                    format!("stage.cov_{name}"),
 +                    rx.run(&bufs, &p, false, &bufs.cov, &[(f, Grid::SlotGroups(t))])? * 1e6,
++                ));
++            }
++            for (name, d) in &RX2_STAGES[1..] {
++                rows.push((name.to_string(), rx.run(&bufs, &p, false, &bufs.cov, d)? * 1e6));
++            }
++            for func in ["rx_cov_tile64_fill_only", "rx_cov_tile64_pixel_only"] {
++                rows.push((
++                    format!("attr.{func}"),
++                    rx.run(&bufs, &p, false, &bufs.cov, &[(func, Grid::Indirect(256))])? * 1e6,
++                ));
++            }
++            for (name, func, grid) in RX2_COV {
++                rows.push((
++                    format!("stage2.cov_{name}"),
++                    rx.run(&bufs, &p, false, &bufs.cov, &[(func, grid)])? * 1e6,
 +                ));
 +            }
 +            Ok(FrameOut { rows, gpu: None })
