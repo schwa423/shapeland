@@ -109,10 +109,12 @@ enum FillKey {
         y_phases: u8,
         y: u8,
     },
-    /// Line `line` of the page, pens rounded (`Line`) or exact.
+    /// Line `line` of the page, pens rounded (`Line`) or exact, without its
+    /// last glyph when `cut`.
     Line {
         line: usize,
         exact: bool,
+        cut: bool,
         y_phases: u8,
         y: u8,
     },
@@ -151,6 +153,8 @@ pub struct TextPage {
     runs: Vec<RunLine>,
     /// Every laid-out line's glyphs, as its run's.
     laid: Vec<Vec<Laid>>,
+    /// Whether the last drawn line's last glyph is drawn.
+    typed: bool,
     /// Fills made so far, by content.
     fill_ids: HashMap<FillKey, FillId>,
     fills: BTreeMap<FillId, Arc<Fill>>,
@@ -224,6 +228,7 @@ impl TextPage {
             drawn,
             runs,
             laid,
+            typed: true,
             fill_ids: HashMap::new(),
             fills: BTreeMap::new(),
         })
@@ -276,6 +281,8 @@ impl TextPage {
 
     /// Lines floor(scroll / line_height) .. + L, black on a white rectangle;
     /// scroll's fraction rounded to 1/y_phases px (1 or 4), a fill per y phase.
+    /// The last of those lines is drawn without its last glyph after
+    /// [`TextPage::set_typed`]`(false)`.
     pub fn scene(
         &mut self,
         p: Placement,
@@ -318,7 +325,11 @@ impl TextPage {
 
         let black = Color::new(0, 0, 0, 255);
         let margin = self.config.margin;
-        for l in self.window(scroll) {
+        let window = self.window(scroll);
+        for l in window.clone() {
+            let glyphs = self.laid[l].len();
+            let cut = !self.typed && l + 1 == window.end && glyphs > 0;
+            let drawn = glyphs - usize::from(cut);
             // The baseline on the surface in yp-ths of a pixel: whole
             // pixels to the instance, the phase to the fill.
             let q = self.runs[l].baseline as i64 * i64::from(yp) - s;
@@ -327,7 +338,7 @@ impl TextPage {
             let fy = f64::from(y) / f64::from(yp);
             match p {
                 Placement::Glyph { phases } => {
-                    for k in 0..self.laid[l].len() {
+                    for k in 0..drawn {
                         let g = self.laid[l][k];
                         let (whole, phase) = quantized(g.pen, phases);
                         let fk = FillKey::Glyph {
@@ -353,12 +364,13 @@ impl TextPage {
                     let fk = FillKey::Line {
                         line: l,
                         exact,
+                        cut,
                         y_phases: yp,
                         y,
                     };
                     let (id, fill) = self.fill(fk, |page| {
                         let mut path = Path::new();
-                        for g in &page.laid[l] {
+                        for g in &page.laid[l][..drawn] {
                             let x = if exact {
                                 g.pen
                             } else {
@@ -377,10 +389,11 @@ impl TextPage {
         (SceneDesc { fills, frame }, keys)
     }
 
-    /// Whether the last drawn line's last glyph is drawn.
+    /// Whether [`TextPage::scene`] draws the last drawn line's last glyph,
+    /// as it does on a new page. [`TextPage::runs`] and
+    /// [`TextPage::pen_error`] hold it either way.
     pub fn set_typed(&mut self, on: bool) {
-        let _ = on;
-        todo!("a4: TextPage::set_typed")
+        self.typed = on;
     }
 
     /// The distance from each drawn glyph's exact pen to the pen `p`

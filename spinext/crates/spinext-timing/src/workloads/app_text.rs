@@ -27,19 +27,39 @@
 //! `metal` also `gpu_flush` (the GPU time of the frame's flushes in
 //! command buffers of their own, design/019 section 8) and `gpu_frame`
 //! (the render's command buffer and `gpu_flush`). Early flushes stay at
-//! the renderer's default.
+//! the renderer's default. `frame_wall` also holds what no other row
+//! names: the search for the fills not held, rasterizing, the render to
+//! completion and the releases. `typing`'s damage is not in the span: it is
+//! computed before the frame, in `setup`, as is the drop of what
+//! the frame before left.
 //!
 //! **Before timing** ([`text_checked`]), frame 0 must equal `cpu`'s byte
 //! for byte and frames 1 to 3 `simd`'s; the timed frames, warm-up
 //! included, go on from frame 4. Items: `pixels`, then [`TextCounts`]'
 //! fields by their names over the frames 2 and 3, joined by a comma.
 
-use spinext_core::{Rect, TileSize};
-use spinext_metal::renderer::MetalRenderer;
-use spinext_testkit::multiapp::{TextSource, noto_sans};
-use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
 
-use super::host::{FrameOut, Frames, Host};
+use objc2::Message;
+use spinext_core::{
+    Fill, Frame, Intermediates, PreparedFill, RasterId, Rect, Renderer, SurfaceSize, Target,
+    TileSize,
+};
+use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+use spinext_metal::renderer::testing::Hooks;
+use spinext_metal::renderer::{InPlace, MetalRenderer};
+use spinext_simd::SimdRenderer;
+use spinext_testkit::multiapp::{TextSource, noto_sans};
+use spinext_testkit::scene::{FillId, SceneDesc};
+use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
+use spinext_testkit::workload::{InstanceKey, keyed_damage};
+
+use super::app_counts::RatioPair;
+use super::host::{FrameOut, Frames, Host, Pace};
+use super::stages::{cpu_bytes, plain_measures, prepared};
+use super::{TEXT_UNITS, Unit, ordered_blocks};
 
 /// A frame kind of the `text` blocks. Step a5 adds `scroll`, `scroll-kept`
 /// and `scroll-blit` here.
@@ -103,12 +123,28 @@ pub struct TextCounts {
     pub keys_skipped: Option<u64>,
 }
 
+/// The number of phases of the blocks' Glyph placement: today's setting.
+const GLYPH_PHASES: u8 = 4;
+
 impl TextBlock {
     /// The block's name in the unit `unit` (`2k-1280x800`, ...):
     /// `text/{unit}/{glyph|line} {kind}; {metal in place|simd}; b2b warm`.
     pub fn name(&self, unit: &str) -> String {
-        let _ = unit;
-        todo!("design/020 step a4: a text block's name")
+        let placement = match self.placement {
+            Placement::Glyph { .. } => "glyph",
+            Placement::Line => "line",
+            Placement::Exact => "exact",
+        };
+        let kind = match self.kind {
+            TextKind::Full => "full",
+            TextKind::Retained => "retained",
+            TextKind::Typing => "typing",
+        };
+        let renderer = match self.renderer {
+            TextRenderer::MetalInPlace => "metal in place",
+            TextRenderer::Simd => "simd",
+        };
+        format!("text/{unit}/{placement} {kind}; {renderer}; b2b warm")
     }
 }
 
@@ -119,14 +155,129 @@ impl TextBlock {
 /// section 3's order, Glyph before Line; the design fixes which blocks,
 /// not their order. Step a5's kinds follow `typing` within a renderer.
 pub fn text_blocks() -> Vec<TextBlock> {
-    todo!("design/020 step a4: a text unit's blocks")
+    use TextKind::{Full, Retained, Typing};
+    let kinds: [(TextRenderer, &[TextKind]); 2] = [
+        (TextRenderer::MetalInPlace, &[Full, Retained, Typing]),
+        (TextRenderer::Simd, &[Full, Retained]),
+    ];
+    let mut out = Vec::new();
+    for (renderer, kinds) in kinds {
+        for &kind in kinds {
+            for placement in [
+                Placement::Glyph {
+                    phases: GLYPH_PHASES,
+                },
+                Placement::Line,
+            ] {
+                out.push(TextBlock {
+                    placement,
+                    kind,
+                    renderer,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Section 7's pairs within the `text` group: for each unit, Glyph over
+/// Line of every kind and renderer of [`text_blocks`], on `frame_wall`.
+pub(super) fn glyph_over_line() -> Vec<RatioPair> {
+    let mut out = Vec::new();
+    for u in TEXT_UNITS {
+        let Unit::Text(unit) = u else { continue };
+        for glyph in text_blocks() {
+            if glyph.placement == Placement::Line {
+                continue;
+            }
+            let line = TextBlock {
+                placement: Placement::Line,
+                ..glyph
+            };
+            out.push(RatioPair {
+                num: glyph.name(unit),
+                den: line.name(unit),
+                rows: vec!["frame_wall".to_string()],
+            });
+        }
+    }
+    out
 }
 
 /// The page of the unit `unit`, its glyphs from `text`; `None` for a name
 /// that is no `text` unit's.
 pub fn unit_page(unit: &str, text: TextSource) -> Option<PageConfig> {
-    let _ = (unit, text);
-    todo!("design/020 step a4: a text unit's page")
+    let (width, height, em_px, line_height, glyphs) = match unit {
+        "2k-1280x800" => (1280, 800, 14.0, 20, 2_000),
+        "8k-1920x1080" => (1920, 1080, 14.0, 20, 8_000),
+        "32k-3840x2160" => (3840, 2160, 14.0, 20, 32_000),
+        "8k@28-3840x2160" => (3840, 2160, 28.0, 40, 8_000),
+        _ => return None,
+    };
+    Some(PageConfig {
+        size: SurfaceSize::new(width, height),
+        em_px,
+        line_height,
+        margin: 20,
+        glyphs: Some(glyphs),
+        extra_lines: 64,
+        text,
+        seed: 1,
+    })
+}
+
+/// Sets `page` to what frame `f` of `kind` draws; after it, `page`'s scene
+/// at scroll 0 is the frame's.
+fn set_page(page: &mut TextPage, kind: TextKind, f: u64) {
+    if kind == TextKind::Typing {
+        page.set_typed(f % 2 == 1);
+    }
+}
+
+/// The scene of `page` as [`set_page`] left it.
+fn scene_of(page: &mut TextPage, placement: Placement) -> (SceneDesc, Vec<InstanceKey>) {
+    page.scene(placement, 0.0, 1)
+}
+
+/// A block's renderer and the target it renders into.
+enum Engine {
+    /// `metal`, whose target is its own.
+    Metal(Box<MetalRenderer>),
+    /// `simd` and the block's target, made at the first frame.
+    Simd(SimdRenderer, Option<Target>),
+}
+
+impl Engine {
+    fn renderer(&mut self) -> &mut dyn Renderer {
+        match self {
+            Engine::Metal(r) => r.as_mut(),
+            Engine::Simd(r, _) => r,
+        }
+    }
+
+    /// The exact bytes of a held raster (after a `flush()` on `metal`).
+    fn bytes(&self, id: RasterId) -> Result<u64, String> {
+        let b = match self {
+            Engine::Metal(r) => r.bytes(id),
+            Engine::Simd(r, _) => r.bytes(id),
+        }
+        .map_err(|e| format!("bytes: {e:?}"))?;
+        if !b.exact {
+            return Err(format!("raster {id:?}: a bound of its bytes, not the size"));
+        }
+        Ok(b.bytes)
+    }
+}
+
+/// What a frame leaves for its reads and its drop, both untimed.
+struct Drawn {
+    scene: SceneDesc,
+    /// The rasters it made.
+    made: u64,
+    /// `metal`'s render, complete.
+    token: Option<InPlace>,
+    _frame: Frame,
+    _prepared: Vec<PreparedFill>,
 }
 
 /// A block's renderer, page, rasters and frame number.
@@ -134,35 +285,160 @@ pub fn unit_page(unit: &str, text: TextSource) -> Option<PageConfig> {
 /// It is made from a page already laid out, and holds no [`PageConfig`],
 /// so that no frame can lay out.
 pub struct TextFrames {
-    _page: TextPage,
+    block: TextBlock,
+    page: TextPage,
+    tile: TileSize,
+    engine: Engine,
+    /// The rasters held between frames, by fill.
+    held: BTreeMap<FillId, RasterId>,
+    /// f, the next frame's number.
+    next: u64,
+    /// The damage of the frame set up last.
+    damage: Vec<Rect>,
+    /// `typing`: the scene and keys of the frame set up last, from which
+    /// the next frame's damage is taken.
+    keyed: Option<(SceneDesc, Vec<InstanceKey>)>,
+    /// The last frame, dropped in the next one's setup.
+    last: Option<Drawn>,
+}
+
+/// `fills` prepared by the crate's `prepare`, in order.
+fn prepare_fills(fills: &[(FillId, Arc<Fill>)]) -> Result<Vec<PreparedFill>, String> {
+    fills
+        .iter()
+        .map(|(id, fill)| spinext_core::prepare(fill).map_err(|e| format!("prepare {id}: {e:?}")))
+        .collect()
 }
 
 impl TextFrames {
     /// `block`'s frames of `page` at tile size `tile`, frame 0 next: the
     /// renderer made, `retained`'s rasters made, nothing drawn.
     pub fn new(block: TextBlock, page: TextPage, tile: TileSize) -> Result<TextFrames, String> {
-        let _ = (block, page, tile);
-        todo!("design/020 step a4: a text block's set-up")
+        let engine = match block.renderer {
+            TextRenderer::MetalInPlace => {
+                let mut r = MetalRenderer::new().ok_or("no Metal device")?;
+                r.set_probe(false)?;
+                Engine::Metal(Box::new(r))
+            }
+            TextRenderer::Simd => Engine::Simd(SimdRenderer::new(), None),
+        };
+        let mut w = TextFrames {
+            block,
+            page,
+            tile,
+            engine,
+            held: BTreeMap::new(),
+            next: 0,
+            damage: Vec::new(),
+            keyed: None,
+            last: None,
+        };
+        if block.kind == TextKind::Retained {
+            let (scene, _) = scene_of(&mut w.page, block.placement);
+            let fills = w.missing(&scene);
+            w.rasterize(&fills, &prepare_fills(&fills)?)?;
+            if let Engine::Metal(r) = &mut w.engine {
+                r.flush();
+            }
+        }
+        Ok(w)
     }
 
-    /// The last frame's pixels, `Target::as_bytes`' layout.
+    /// The fills of `scene` with no raster held.
+    fn missing(&self, scene: &SceneDesc) -> Vec<(FillId, Arc<Fill>)> {
+        scene
+            .fills
+            .iter()
+            .filter(|(id, _)| !self.held.contains_key(id))
+            .map(|(id, fill)| (*id, fill.clone()))
+            .collect()
+    }
+
+    /// Rasterizes `prepared`, the prepared `fills`, and holds the rasters.
+    fn rasterize(
+        &mut self,
+        fills: &[(FillId, Arc<Fill>)],
+        prepared: &[PreparedFill],
+    ) -> Result<(), String> {
+        let rasters = self
+            .engine
+            .renderer()
+            .rasterize_all(prepared)
+            .map_err(|e| format!("rasterize: {e:?}"))?;
+        self.held
+            .extend(fills.iter().map(|(id, _)| *id).zip(rasters));
+        Ok(())
+    }
+
+    /// The releases after a frame of `scene`, as the kind has them.
+    fn release(&mut self, scene: &SceneDesc) -> Result<(), String> {
+        let stale: Vec<FillId> = match self.block.kind {
+            TextKind::Full => self.held.keys().copied().collect(),
+            TextKind::Retained => Vec::new(),
+            TextKind::Typing => self
+                .held
+                .keys()
+                .filter(|id| !scene.fills.contains_key(id))
+                .copied()
+                .collect(),
+        };
+        for id in stale {
+            if let Some(raster) = self.held.remove(&id) {
+                self.engine
+                    .renderer()
+                    .release(raster)
+                    .map_err(|e| format!("release: {e:?}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The last frame's pixels, `Target::as_bytes`' layout; empty before
+    /// the first frame.
     pub fn pixels(&self) -> Vec<u8> {
-        todo!("design/020 step a4: the last frame's pixels")
+        match &self.engine {
+            Engine::Metal(_) => self
+                .last
+                .as_ref()
+                .and_then(|l| l.token.as_ref())
+                .map(InPlace::pixels),
+            Engine::Simd(_, target) => target.as_ref().map(|t| t.as_bytes().to_vec()),
+        }
+        .unwrap_or_default()
     }
 
     /// The damage the last frame was rendered with.
     pub fn damage(&self) -> &[Rect] {
-        todo!("design/020 step a4: the last frame's damage")
+        &self.damage
     }
 
     /// The last frame's counts.
     pub fn counts(&mut self) -> Result<TextCounts, String> {
-        todo!("design/020 step a4: the last frame's counts")
+        let last = self.last.as_ref().ok_or("no frame drawn")?;
+        let mut c = TextCounts {
+            instances: last.scene.frame.instances.len() as u64,
+            fills: last.scene.fills.len() as u64,
+            rasters_held: self.held.len() as u64,
+            rasters_made: last.made,
+            ..TextCounts::default()
+        };
+        if let Engine::Metal(r) = &mut self.engine {
+            c.candidates = Some(r.key_log().candidates);
+            c.keys_skipped = Some(r.keys_skipped());
+            r.flush();
+        }
+        for &raster in self.held.values() {
+            c.raster_bytes += self.engine.bytes(raster)?;
+        }
+        Ok(c)
     }
 
     /// The renderer of a `metal` block.
     pub fn metal(&mut self) -> Option<&mut MetalRenderer> {
-        todo!("design/020 step a4: a metal block's renderer")
+        match &mut self.engine {
+            Engine::Metal(r) => Some(r),
+            Engine::Simd(..) => None,
+        }
     }
 }
 
@@ -170,26 +446,193 @@ impl TextFrames {
 /// as the module says, timed, f one more each time.
 impl Frames for TextFrames {
     fn setup(&mut self) -> Result<(), String> {
-        todo!("design/020 step a4: before a text frame")
+        self.last = None;
+        set_page(&mut self.page, self.block.kind, self.next);
+        if self.block.kind == TextKind::Typing {
+            let now = scene_of(&mut self.page, self.block.placement);
+            self.damage = match &self.keyed {
+                Some(before) => keyed_damage(&before.0, &before.1, &now.0, &now.1),
+                None => vec![Rect::of_surface(now.0.frame.size)],
+            };
+            self.keyed = Some(now);
+        }
+        // Entries of the set-up's flushes and of the counts' are not the
+        // frame's.
+        if let Engine::Metal(r) = &mut self.engine {
+            r.take_flush_times();
+        }
+        Ok(())
     }
 
     fn frame(&mut self) -> Result<FrameOut, String> {
-        todo!("design/020 step a4: a text frame")
+        let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
+        let t0 = Instant::now();
+        let (mut scene, _) = scene_of(&mut self.page, self.block.placement);
+        let t1 = Instant::now();
+        if self.block.kind != TextKind::Typing {
+            self.damage = vec![Rect::of_surface(scene.frame.size)];
+        }
+        scene.frame.damage.clone_from(&self.damage);
+        let fills = self.missing(&scene);
+        let t2 = Instant::now();
+        let prepared = prepare_fills(&fills)?;
+        let t3 = Instant::now();
+        self.rasterize(&fills, &prepared)?;
+        let t4 = Instant::now();
+        let frame = scene
+            .to_frame(&self.held)
+            .map_err(|f| format!("no raster for {f:?}"))?;
+        let t5 = Instant::now();
+        let failed = |e| format!("render: {e:?}");
+        let token = match &mut self.engine {
+            Engine::Metal(r) => {
+                let token = r
+                    .render_in_place(&frame, self.tile, &frame.damage)
+                    .map_err(failed)?;
+                token.wait();
+                Some(token)
+            }
+            Engine::Simd(r, target) => {
+                let target = target.get_or_insert_with(|| Target::new(frame.size));
+                r.render(&frame, self.tile, target).map_err(failed)?;
+                None
+            }
+        };
+        self.release(&scene)?;
+        // The test aid's spin (`--busy-loop`), inside the timed region.
+        super::busy::spin("frame", t0);
+        let wall = t0.elapsed().as_secs_f64() * 1e6;
+        let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
+        self.next += 1;
+        self.last = Some(Drawn {
+            scene,
+            made: prepared.len() as u64,
+            token,
+            _frame: frame,
+            _prepared: prepared,
+        });
+        let us = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e6;
+        let mut out = FrameOut {
+            rows: vec![
+                ("frame_wall".to_string(), wall),
+                ("frame_cpu".to_string(), c1.saturating_sub(c0) as f64 / 1e3),
+                ("build_wall".to_string(), us(t0, t1) + us(t4, t5)),
+                ("prepare_wall".to_string(), us(t2, t3)),
+            ],
+            gpu: None,
+        };
+        if let Engine::Metal(r) = &mut self.engine {
+            let render = plain_measures(r);
+            let gpu_cb: f64 = render.rows.iter().map(|(_, v)| v).sum();
+            let gpu_flush = r
+                .take_flush_times()
+                .iter()
+                .fold(0.0, |s, e| s + (e.gpu_end - e.gpu_start))
+                * 1e6;
+            out.rows.push(("gpu_flush".to_string(), gpu_flush));
+            out.rows.push(("gpu_frame".to_string(), gpu_cb + gpu_flush));
+            out.gpu = render.gpu;
+        }
+        Ok(out)
     }
+}
+
+/// `desc`'s frame on a new `simd`, into a new target.
+fn simd_bytes(desc: &SceneDesc, tile: TileSize) -> Result<Vec<u8>, String> {
+    let (ids, list) = prepared(desc)?;
+    let mut simd = SimdRenderer::new();
+    let rasters = simd
+        .rasterize_all(&list)
+        .map_err(|e| format!("simd: {e:?}"))?;
+    let frame = desc
+        .to_frame(&ids.into_iter().zip(rasters).collect())
+        .map_err(|f| format!("no raster for {f:?}"))?;
+    let mut target = Target::new(frame.size);
+    simd.render(&frame, tile, &mut target)
+        .map_err(|e| format!("simd: {e:?}"))?;
+    Ok(target.into_bytes())
+}
+
+/// `counts` as items, by the fields' names, a frame's values joined by a
+/// comma; a hook the block's renderer has not gives none.
+fn count_items(counts: &[TextCounts]) -> Vec<(String, String)> {
+    type Field = (&'static str, fn(&TextCounts) -> Option<u64>);
+    let fields: [Field; 7] = [
+        ("instances", |c| Some(c.instances)),
+        ("fills", |c| Some(c.fills)),
+        ("rasters_held", |c| Some(c.rasters_held)),
+        ("raster_bytes", |c| Some(c.raster_bytes)),
+        ("rasters_made", |c| Some(c.rasters_made)),
+        ("candidates", |c| c.candidates),
+        ("keys_skipped", |c| c.keys_skipped),
+    ];
+    fields
+        .into_iter()
+        .filter_map(|(k, get)| {
+            let values: Option<Vec<String>> = counts
+                .iter()
+                .map(|c| get(c).map(|v| v.to_string()))
+                .collect();
+            Some((k.to_string(), values?.join(",")))
+        })
+        .collect()
 }
 
 /// `block` (named `name` in errors) on the page `config` after its check:
 /// frame 0 equal to `cpu`'s, frames 1 to 3 to `simd`'s, byte for byte;
 /// its frames, frame 4 next, and its items. An error when a frame
 /// differs.
+///
+/// The reference frames come from a page of their own, laid out from
+/// `config` too, and are whole frames on a new renderer.
 pub fn text_checked(
     block: TextBlock,
     name: &str,
     config: &PageConfig,
     tile: TileSize,
 ) -> Result<(TextFrames, Vec<(String, String)>), String> {
-    let _ = (block, name, config, tile);
-    todo!("design/020 step a4: a text block's check and items")
+    let fail = |e: String| format!("{name}: {e}");
+    let lay_out = || TextPage::new(config.clone()).map_err(|e| fail(format!("the page: {e:?}")));
+    let mut reference = lay_out()?;
+    let mut w = TextFrames::new(block, lay_out()?, tile).map_err(fail)?;
+    let mut counts = Vec::new();
+    for f in 0..4 {
+        w.setup().map_err(fail)?;
+        w.frame().map_err(fail)?;
+        set_page(&mut reference, block.kind, f);
+        let (scene, _) = scene_of(&mut reference, block.placement);
+        let (by, want) = if f == 0 {
+            ("cpu", cpu_bytes(&scene, tile))
+        } else {
+            ("simd", simd_bytes(&scene, tile))
+        };
+        let (got, want) = (w.pixels(), want.map_err(fail)?);
+        if got != want {
+            let at = got.iter().zip(&want).position(|(a, b)| a != b);
+            return Err(fail(format!(
+                "frame {f} differs from {by}'s at pixel {}",
+                at.unwrap_or(0) / 4
+            )));
+        }
+        if f >= 2 {
+            counts.push(w.counts().map_err(fail)?);
+        }
+    }
+    let mut items = vec![(
+        "pixels".to_string(),
+        "frame 0 equal to cpu's, frames 1 to 3 to simd's".to_string(),
+    )];
+    items.extend(count_items(&counts));
+    if let Engine::Simd(r, _) = &w.engine {
+        items.push((
+            "note".to_string(),
+            format!(
+                "simd at {} threads; frame_cpu is the measuring thread's",
+                r.threads()
+            ),
+        ));
+    }
+    Ok((w, items))
 }
 
 /// Runs `listed` on the page `config` under the unit name `unit`, in the
@@ -201,8 +644,19 @@ fn run_blocks(
     config: &PageConfig,
     listed: Vec<TextBlock>,
 ) -> Result<(), String> {
-    let _ = (h, unit, config, listed);
-    todo!("design/020 step a4: a text unit's blocks run")
+    let samples = h.params.b2b_samples;
+    for block in ordered_blocks(listed, h.params.rotation) {
+        let name = block.name(unit);
+        let (mut w, items) = text_checked(block, &name, config, h.tile())?;
+        let device = match w.metal() {
+            Some(r) => r.device().retain(),
+            None => {
+                MTLCreateSystemDefaultDevice().ok_or_else(|| format!("{name}: no Metal device"))?
+            }
+        };
+        h.block(name, Pace::B2b, samples, &device, &mut w, items)?;
+    }
+    Ok(())
 }
 
 /// The unit `text:{unit}`: its blocks on its page. An error without the
@@ -433,7 +887,6 @@ mod tests {
     /// frame is drawn in place; Glyph at another number of phases; a name
     /// without its unit.
     #[test]
-    #[ignore = "a4"]
     fn the_blocks_and_their_names() {
         for u in TEXT_UNITS {
             let Unit::Text(unit) = u else { panic!("{u:?}") };
@@ -461,7 +914,6 @@ mod tests {
     /// Catches: the `@28` unit at 14 px; `--size`'s surface for the
     /// unit's; K taken as 1,024; the lines as many as fit.
     #[test]
-    #[ignore = "a4"]
     fn the_units_pages() {
         let want = |w, h, em, lh, n| PageConfig {
             size: SurfaceSize::new(w, h),
@@ -500,7 +952,6 @@ mod tests {
     /// kind; a unit or `simd` left out; `typing` paired on `simd`, which
     /// no run holds.
     #[test]
-    #[ignore = "a4"]
     fn the_ratio_pairs_of_the_text_blocks() {
         let ours: BTreeSet<String> = TEXT_UNITS
             .iter()
@@ -548,7 +999,6 @@ mod tests {
     /// left out; the glyph drawn whatever the state; one fill id for the
     /// two contents of the last line; a new id on each change.
     #[test]
-    #[ignore = "a4"]
     fn set_typed_draws_or_leaves_out_the_last_glyph() {
         let mut p = page(&page_config());
         for placement in [GLYPH, Placement::Line] {
@@ -638,7 +1088,6 @@ mod tests {
     /// Catches: a raster released while a later frame names it; a blank
     /// frame; Line drawn at Glyph's block.
     #[test]
-    #[ignore = "a4"]
     fn simd_frames_equal_cpu() {
         frames_equal_cpu(TextRenderer::Simd);
     }
@@ -649,7 +1098,6 @@ mod tests {
     /// drawn with empty damage or with the damage of the wrong frame pair
     /// (the glyph stays, or never comes).
     #[test]
-    #[ignore = "a4"]
     fn metal_frames_equal_cpu() {
         if gpu("metal_frames_equal_cpu") {
             frames_equal_cpu(TextRenderer::MetalInPlace);
@@ -717,7 +1165,6 @@ mod tests {
     /// Catches: `retained` made in its first frame instead of at set-up;
     /// `full` keeping its rasters (nothing made from frame 1 on).
     #[test]
-    #[ignore = "a4"]
     fn simd_rasters_made() {
         let made = counts_as_the_table(TextRenderer::Simd, SHARED);
         assert_eq!(made.len(), 4);
@@ -736,7 +1183,6 @@ mod tests {
     /// never releases (Glyph 0 on the second page, Line's rasters held
     /// growing past the frame's); a raster made for Line's old content.
     #[test]
-    #[ignore = "a4"]
     fn metal_rasters_made() {
         assert!(last_glyph_shared(SHARED) && !last_glyph_shared(UNIQUE));
         if !gpu("metal_rasters_made") {
@@ -763,7 +1209,6 @@ mod tests {
     /// equal all the same); the damage reported and not given to the
     /// render; the damage of the frames f and f + 1.
     #[test]
-    #[ignore = "a4"]
     fn typing_damages_the_typed_glyph_alone() {
         if !gpu("typing_damages_the_typed_glyph_alone") {
             return;
@@ -909,7 +1354,6 @@ mod tests {
     ///
     /// Catches: `build_wall` and `prepare_wall` swapped; a row missing.
     #[test]
-    #[ignore = "a4"]
     fn simd_rows() {
         rows_of_every_kind(TextRenderer::Simd);
     }
@@ -926,7 +1370,6 @@ mod tests {
     /// (`set_early(false)`, as the `flat-frame` groups do); no probe set
     /// (no flush times).
     #[test]
-    #[ignore = "a4"]
     fn metal_rows() {
         if !gpu("metal_rows") {
             return;
@@ -976,7 +1419,6 @@ mod tests {
     ///
     /// Catches: `TextPage::new` in `setup` or `frame`.
     #[test]
-    #[ignore = "a4"]
     fn no_frame_lays_out() {
         let test = "no_frame_lays_out";
         let Some(font) = noto_sans() else {
@@ -1081,7 +1523,6 @@ mod tests {
     /// only (`typing`'s two differ); the frames after the check begun
     /// again at 0 with other rasters.
     #[test]
-    #[ignore = "a4"]
     fn the_check_gives_the_items() {
         let metal = gpu("the_check_gives_the_items");
         for (b, name) in A4 {
@@ -1144,7 +1585,7 @@ mod tests {
     /// units; `ordered_blocks` applied in the host, to every group; a row
     /// or item lost between the block and the files.
     #[test]
-    #[ignore = "a4"]
+    #[ignore = "about 10 s: run by name in the checks of a4 to a9"]
     fn runs_write_the_blocks_and_reverse_them_on_odd_rotations() {
         if !gpu("runs_write_the_blocks_and_reverse_them_on_odd_rotations") {
             return;

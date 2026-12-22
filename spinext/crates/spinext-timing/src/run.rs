@@ -212,7 +212,11 @@ fn tile_copy_units() -> Result<[Unit; 1], String> {
 /// The `text` units in a build with the feature `app-blocks`; in one
 /// without, [`workloads::TEXT_NEEDS_FEATURE`] (design/020 section 1).
 fn text_units() -> Result<[Unit; 4], String> {
-    todo!("design/020 step a4: the text group, refused without app-blocks")
+    if cfg!(feature = "app-blocks") {
+        Ok(TEXT_UNITS)
+    } else {
+        Err(workloads::TEXT_NEEDS_FEATURE.to_string())
+    }
 }
 
 fn count(v: &str, flag: &str) -> Result<usize, String> {
@@ -1123,7 +1127,6 @@ mod text_group_tests {
     /// name that selects the whole group.
     #[cfg(feature = "app-blocks")]
     #[test]
-    #[ignore = "a4"]
     fn the_text_group_selects_its_units() {
         let units =
             |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
@@ -1148,7 +1151,6 @@ mod text_group_tests {
     /// refused; an error that does not say which feature to build with.
     #[cfg(not(feature = "app-blocks"))]
     #[test]
-    #[ignore = "a4"]
     fn the_text_group_needs_the_feature() {
         for ask in ["text", "text:2k-1280x800", "flush,text"] {
             let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
