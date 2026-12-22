@@ -783,3 +783,31 @@ Still unknown:
   No summary page read here offers such a split or a vendor filter, and it
   was not approximated from device lists.
 - 64-bit atomics by Vulkan version (the filter exists; not read).
+
+## One device in detail: Pixel 9 (Mali-G715), report 51222
+
+Read on the owner's behalf, 2026-12-22 (one list request, one report):
+https://vulkan.gpuinfo.org/displayreport.php?id=51222, submitted
+2026-08-22. Arm driver r54p3 (54.3.0), Vulkan 1.4.343, Android 17. What a
+driver advertises, not a test that it works or how fast it is.
+
+| Need | Reported |
+|---|---|
+| `shaderInt64` | yes |
+| 64-bit atomics, buffer and shared | yes, both |
+| Subgroup width | 16 only (minimum and maximum 16) |
+| Width control in compute; full subgroups | yes; yes |
+| Subgroup operations | basic, vote, arithmetic, ballot, shuffle, relative shuffle, clustered, quad, rotate |
+| 64-, 16- and 8-bit types in subgroup operations | `shaderSubgroupExtendedTypes` yes |
+| Subgroup uniform control flow; maximal reconvergence | yes; yes |
+| Vulkan memory model, device scope | yes |
+| Shared memory | 32,768 bytes |
+| Work group | 1,024 invocations |
+| Storage buffer range | 2 GiB |
+| Compute timestamps | yes, 40.69 ns; calibrated timestamps yes |
+| Memory | one main device-local heap, host-visible types coherent or cached, and a lazily allocated type |
+| Destination read | rasterization-order attachment access and `VK_EXT_shader_tile_image`, both yes |
+
+For the kernels as they are: only the sort's assumed width of 32 fails on
+this device, and it cannot be pinned there. The 64-bit arithmetic is
+supported, at unknown speed.
