@@ -408,7 +408,7 @@ fn capitalized(w: &str) -> String {
 
 /// `words` words of sentences, capitalized and ending in full stops, with
 /// some commas.
-fn prose(rng: &mut Rng, words: usize) -> String {
+pub(crate) fn prose(rng: &mut Rng, words: usize) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_sentence = 0;
     let mut sentence_len = 4 + rng.below(10);

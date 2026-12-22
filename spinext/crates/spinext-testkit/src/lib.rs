@@ -47,6 +47,7 @@ pub mod play;
 pub mod prepare_reference;
 pub mod rng;
 pub mod scene;
+pub mod textpage;
 pub mod workload;
 
 pub use prepare_reference::prepare_reference;

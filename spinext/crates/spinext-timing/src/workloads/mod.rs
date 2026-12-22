@@ -748,9 +748,10 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
 
 /// The subcommand `spinext-timing app-counts <damage|text|ratios> --out
 /// DIR ...` (design/020 sections 1 and 2, CPU only), with the feature
-/// `app-blocks`. Step a1 builds `damage [--s2 FILE]`: `DIR/damage.tsv`,
+/// `app-blocks`. `damage [--s2 FILE]`: `DIR/damage.tsv`,
 /// `DIR/depth.tsv` and `DIR/damage-summary.tsv` over S2's nine
-/// recordings at Glyph, Line and Paragraph. Returns the lines to print;
+/// recordings at Glyph, Line and Paragraph. `text`: `DIR/quality.tsv` and
+/// `DIR/concat.tsv` on the text page at sixteen ems. Returns the lines to print;
 /// an error for bad arguments (`Err((2, ...))`) or a failed check
 /// (`Err((1, ...))`: with `--s2 FILE`, a frame's instances, damaged
 /// pixels or `own_tiles` not the file's).
@@ -760,6 +761,10 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
 /// not the function.
 #[cfg(all(target_os = "macos", feature = "app-blocks"))]
 pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
+    if args.first().map(String::as_str) == Some("text") {
+        let parsed = app_counts::parse_text_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_text(&parsed);
+    }
     let parsed = app_counts::parse_args(args).map_err(|e| (2, e))?;
     app_counts::run(&parsed)
 }
