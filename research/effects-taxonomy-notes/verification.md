@@ -247,3 +247,71 @@ All other items in section E stay inferences.
   not re-checked, source closed to automated reading.
 - **#122787's diff**, and the older Android snapshot behind AN's unlabelled
   statements: not read.
+
+## Second pass: follow-ups 5 to 7
+
+Status: complete for the 14 claims asked for (2026-12-22). Numbering here is
+its own. Same verdicts and sources as above. **PATCH NNN** = the Effects API
+patches by step number, which this pass could read (first pass: "not in the
+public tree"). They are under review and not in the `FUCHSIA` checkout. They
+were read as text; the review site was not loaded and nothing was run.
+
+**Counts**: confirmed 7 (1, 2, 3, 7, 8, 9, 12), confirmed with a correction 7
+(4, 5, 6, 10, 11, 13, 14), refuted 0, not settled 0. **No confirmed claim here
+rests on a run**: 7, 8, and 11 to 14 are readings of code.
+
+### What the synthesis must carry
+
+1. **Android's cached sets (7): the strong claim stands**, by reading. A
+   hand-kept field list misses shadow colour and rounded-to-rounded corners.
+2. **Snapshot identity (12)**: a session that owns both effect and content redoes
+   everything on a radius or opacity change. Stands, and a test fixes it as
+   the intended behaviour for radius.
+3. **The 4-entry, 120-frame limits (11) belong to the second level only.** The
+   finished outputs have no count cap: one display-sized image per live effect.
+4. **Impeller's Vulkan GPU times between 2025-01-06 and 2026-11-19 (1) are
+   unusable**, and none of the first pass's medians used them.
+5. **The two device reports (2) change two things at once**: Impeller on Vulkan
+   against Skia on GLES. They are not renderer comparisons on one API.
+6. **An embedded party's backdrop (6)** stopping at its own root is an inference
+   from a rule about root elements. The draft does not mention frames.
+
+### Verdicts
+
+| # | Claim | Verdict | Source and corrected wording |
+|---|---|---|---|
+| 7 | Android's cached sets miss changes of shadow colour and, with the public flags, of corner radius | **Confirmed by reading, not tested** | [17Q2] `CompositionEngine/include/.../planner/LayerState.h`, all 23 compared fields read: no corner radius, shadow, border or stretch. A set is dropped only when the hash or a compared field differs, or a buffer updates (`planner/Flattener.cpp:35-96`, `planner/Planner.cpp:145-190`). Shadow **length** is noticed, through the visible region (`Output.cpp`, about :645). A radius going **between zero and non-zero** on an opaque layer is noticed too, since it changes `isOpaque` and so what is visible below (`LayerSnapshot.cpp:240-243`, end of `merge`). Rounded to rounded is noticed only under `rounded_corner_opaque_optimization`, whose public value file is `trunk_staging` alone; the values on shipped phones are not public. Layer caching itself is a per-device setting, off by default (`SurfaceFlinger.cpp:566-571`) |
+| 12 | Invalidation by session snapshot | **Confirmed** | PATCH 060 `effect_output_cache.cc`, `Check()`: pointer comparison of each contributing session's snapshot, before stacks and parameters. PATCH 130 test `SameSessionStackAndEffectReturnsSessionMiss` changes only a radius and expects a full redo. For **opacity** it follows from the same code; no test of the same-session case was found. "Contributing" = owns a layer stack directly in the run; content in a nested effect counts through that effect's output revision |
+| 11 | Two retained levels, their keys, 4 entries, 120 idle frames | **Confirmed with a correction** | Level one, finished output: PATCH 060 `effect_output_cache.h`, one map a display, key = transform handle + occurrence; dropped in the first frame without the effect; **no count cap**. Level two, flattened input and pyramid: PATCH 130 `effect_input_cache.h`, key = display + the same key; `kMaxEntries` 4, `kMaxProtectedEntries` 1, `kIdleFrames` 120. The 4 and the 120 are level two's. A level-one hit deliberately does not refresh level two. Spare *targets* also go after 120 idle frames (PATCH 040), a separate rule |
+| 14 | Every target is display-sized; nesting to depth 8 | **Confirmed with an addition** | PATCH 040 `display_compositor.cc`: the pool is made with the display's `size`; `effect_target_pool.h`: each live effect, nested or not, holds one target. PATCH 020 `kMaxEffectNestingDepth = 8`. **Beyond 8 the effect is ignored** with a log line and its content drawn unfiltered (test with 10). So a chain of 8 holds 8 display-sized images |
+| 13 | Gaussian 3 to 13 passes, 2 to 7 on a radius-only change, dual Kawase 5 to 13 | **Confirmed with conditions**, recomputed from the pass sequence | PATCH 090, 110, 130 `blur_operator.cc`. Gaussian, L = log2 d: miss 3 (L = 0), then 4, 5, 7, 9, 11, 13 for L = 1 to 6; hit 2, 3, 3, 4, 5, 6, 7. Kawase, L = 3 to 7: miss 2L - 1 = 5 to 13; hit L - 1 = **2 to 6**. Conditions: both axes blurred (one axis at full size is 2 and 1); flatten allowed at half size, else one more on a miss; **sigma under 192 px**, as no cap was found in the plan and the next step is 15 and 8. The hit counts hold only if the cached area covers the new one and the needed levels exist. **A blur smaller than the screen that is growing usually misses** (a TODO in the code says so) |
+| 1 | Dashboards' Vulkan GPU times wrong from 2025-01-06 to 2026-11-19 because of a tracer bug | **Confirmed** | #161140 (merged 2025-01-06) moved the onscreen command buffer's submission into presentation, so the frame's end was marked before that buffer ended; #196096 reported it (2026-11-06); #196339 fixed it (merged 2026-11-19). Series queried again, `rrect_blur_perf`, average GPU frame time, Pixel 7 Pro, medians: 7.4 ms (2024-07), 6.7 (2024-12), **0.07 (2025-01-10), 0.04 (2025-07), 0.74 (2026-06), 0.62 (2026-11-10)**, 5.6 (2026-11-22), 5.6 (2026-12-10). So wrong values are **small, not always zero**, and could pass for good ones. An older gap: GPU probes off in April and May 2024 (#147723). Frames with several surfaces are still not timed right (#196834). **The first pass's medians for claims 1 to 8 are raster-thread times, first-frame times and memory; the one GPU time cited (claim 5) is an iPhone on Metal, 2023-24. None is affected** |
+| 2 | The two device reports: figures, device, Skia side on GLES | **Confirmed** (issue pages raw; tables are pictures, viewed) | **#156681**, Xiaomi 14, Snapdragon 8 Gen 3, whole-phone mean current, Skia on GLES against Impeller on Vulkan: list demo 251/266 mA release and 253/264 profile (3.22), 255/266 (3.16), 261/271 (3.24.3), 254/268 (3.26 pre); Wonderous 351/378. That is +3.8 to +7.7%. In 3.22 profile, Impeller on GLES also draws 264. **#164607**, Redmi Note 14 Pro+, Snapdragon 7s Gen 3: GPU clocks a second 79.2 M (Impeller on Vulkan) against 28.5 M (Flutter's Skia on GLES), 2.8 times, and 43.7 M for an Android app with Skia on Vulkan. The 79.2 M is the top of the plotted range, a **peak**; utilization peaks at 6.6%. 324 against 371 mA compares **two different apps**. Both open, one reporter, not reproduced by the team on the page |
+| 3 | No draw in the golden suite used a prebuilt pipeline variant until 2026-10-28; two builds of about 17 and 35 ms dropped frames on a Pixel 8 Pro | **Confirmed** | #194597 (merged 2026-10-28): 0 of 620,533 draws before, 610,441 (98.4%) after. The suite is a golden-image run, and the earlier report's labels (#193319) are **Metal**, so the share is not a Vulkan measurement. The stalls: one run by one author on juejin.cn, read raw; frames of 20 and 40 ms. In the same run Impeller was **faster** on average (2.81 against 4.05 ms) but had more frames over 16.67 ms (0.29 against 0.09%) |
+| 8 | HWUI repaints a backdrop filter on every drawn frame | **Confirmed** by reading | [17Q2] `libs/hwui/RenderNode.cpp:280-284`: a node with a backdrop filter always damages itself, with the reason in a comment. "Drawn frame" = a frame in which that window draws; an idle window pays nothing. No widening by the blur radius there |
+| 5 | Behind-sampling shaders need the framebuffer-read permission; the front-most 10 blur requests are honoured | **Confirmed with a correction** | [17Q2]. **Every** custom compositor shader needs it, not only those that sample behind: a shader must be registered, and `registerShader` checks `READ_FRAME_BUFFER` (`SurfaceFlinger.cpp:11353-11374`, `:11699-11708`); an unregistered one has no effect (end of `LayerSnapshot::merge`). The limit: `Output.cpp:787-822`, layers walked front to back (`:558`), counting **unprivileged owners only** and each blur region separately; later ones lose their blur. Behind-sampling shaders are not in that count |
+| 4 | Chrome stops SVG filter graphs on cross-origin frames | **Confirmed with a correction to its status** | blink-dev thread, raw: intent for M149 (2026-04-28), "pushed back to M150", on for all users; frames that are cross-origin or restricted (sandboxed), and plugins. **In the tree**: at CR (version 162) the removal is unconditional, with no flag left (`embedded_content_painter.cc:60-73, 154-215`; `paint_property_tree_builder.cc:205-245`). Skipping such frames inside an SVG resource has a kill switch, status `stable`. So: *planned for M150, and unconditional in the current code*; no release note was read. Filter Effects 1, 15.5 (editor's draft) says **should not**, a recommendation. The thread says WebKit does it for cross-origin frames and Gecko does not |
+| 6 | An embedded party's backdrop stops at its own root | **Confirmed as an inference** | **Filter Effects 2**, section 3, https://drafts.csswg.org/filter-effects-2/, raw; First Public Working Draft dated 2026-11-18. A Backdrop Root is formed by "The root element of the document (HTML)", because nothing is above it. The words iframe, embedded and cross-origin do not occur in it, so what an embedded page sees is **our deduction**. The draft notes that Backdrop Root lacks working-group consensus. Write "follows from", not "specifies" |
+| 9 | Core Animation 2014: 5 and 7 passes, 0.1 to 0.2 ms idle a switch | **Confirmed against the transcript** | nonstrict.eu, session 419, raw. Blur, dark style: content, downscale, horizontal, vertical, upscale and tint = 5; vibrancy adds 2. Idle 0.1 to 0.2 ms a gap: 0.4 to 0.8 ms for the blur, 0.6 to 1.2 with vibrancy. The transcript is automatic (it has "contact switch") and says "four passes" where it means four gaps. The dark style is the cheapest. iOS 8 mobile GPUs only |
+| 10 | Flutter sends Flatland frame-sized images; Gfx shadows off from February 2019 | **Confirmed with a correction** | `ENG/shell/platform/fuchsia/flutter/external_view_embedder.cc:94, 127, 159, 385-450`: one frame-sized image **for each run of drawing between embedded views**; embedded views do get translation, scale, rectangular clips and opacity (:283-360, :611-670). Shadows: `FUCHSIA` commit d3cfdb970c2 (2019-02-20) changes the **default** from `SCREEN_SPACE` to `UNSHADOWED`. A session could still ask for shadows, and a debug key still offered them after 2019-03-12 (914c28fc2bc), until the outside setting was removed on 2020-04-11 (bff0bd5e27b). Say "off by default from February 2019" |
+
+### Where this changes the notes
+
+- Section 2 row on follow-up 7 and the last list of section 4 call its sources not
+  re-checkable: superseded by claims 11 to 14 here. The rest of that note is
+  still not re-checked.
+- Follow-up 6, trust rule 7, "CSS draft ... drafted": drafted is the root-element
+  rule; the embedding is inferred (6).
+- Follow-up 6, "a custom shader over what is behind needs the permission": any
+  custom compositor shader does (5).
+- Follow-up 6, "the product drew no shadows": the default, as in 10. What each
+  product set was not traced.
+- Follow-up 7, summary rows "Gaussian 3 to 13" and "dual Kawase 5 to 13": add
+  "sigma under 192 px, both axes, half-size flatten" (13).
+
+### Not settled in this pass
+
+- Whether claim 7 shows on a screen: needs a device with layer caching on.
+- Whether M150 itself carried the filter change: no release note read.
+- Every cost in follow-up 7: the patches contain no measurement that was found
+  here, and pass counts say nothing about time.
