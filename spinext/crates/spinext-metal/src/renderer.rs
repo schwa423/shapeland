@@ -143,7 +143,7 @@ use crate::model::solid;
 /// see [`MetalRenderer::completed`].
 pub use crate::model::timeline::TimelineValue;
 use crate::model::timeline::{EARLY_SETS, STAGING_SETS, Timeline};
-use crate::raster::{self, PIECE_CAPACITY, PieceKeys};
+use crate::raster::{self, PIECE_CAPACITY, PieceKeys, TAIL_FLOOR};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
 
 use self::testing::{FlushLog, FrameLog, KeyLog, KeyPass, PassLog, Stages};
@@ -839,7 +839,7 @@ struct Group {
     /// Whether one was deferred: the rest of the group goes to the
     /// closing flush.
     deferred: bool,
-    /// The T1s at which early flushes were on and none was made.
+    /// The T1s and T2s at which early flushes were on and none was made.
     deferrals: u32,
     /// The sum of its early flushes' logs.
     log: FlushLog,
@@ -1288,6 +1288,9 @@ pub struct MetalRenderer {
     early_set: Option<bool>,
     /// The early sets a test hook holds busy.
     early_held: [bool; EARLY_SETS],
+    /// T2's floor ([`TAIL_FLOOR`], or as [`testing::Hooks::set_tail_floor`]
+    /// set it); `u32::MAX`: no T2.
+    tail_floor: u32,
     /// The open group.
     group: Group,
     /// The open chain of the prepared queue and of the flat queue.
@@ -1391,6 +1394,7 @@ impl MetalRenderer {
                 flat: crate::flat::FlatState::new(),
                 early_set: None,
                 early_held: [false; EARLY_SETS],
+                tail_floor: TAIL_FLOOR,
                 group: Group::default(),
                 open: OpenChain::default(),
                 open_flat: OpenChain::default(),
@@ -1787,7 +1791,7 @@ impl MetalRenderer {
         own
     }
 
-    /// design/019's early flush at a T1 whose guard held
+    /// design/019's early flush at a T1 or a T2 whose guard held
     /// ([`Self::early_guard`]): the whole queue in a command buffer of its
     /// own, not waited for, its chains' tables in early set k (k the early
     /// flushes the group made before it), the due compaction encoded only
@@ -1801,14 +1805,14 @@ impl MetalRenderer {
         self.group.log = self.group.log.plus(&log);
     }
 
-    /// Whether a T1 makes an early flush: early flushes are on and the
+    /// Whether a T1 or a T2 makes an early flush: early flushes are on and the
     /// guard of design/019 section 2 holds, after one poll and never a
     /// wait. The group has not deferred, k (the early flushes it made) is
     /// below [`EARLY_SETS`], early set k is neither held nor busy past
     /// completed, no fill over the piece capacity is queued, and for k = 0
     /// a due compaction would wait for nothing: neither for its settling
     /// nor for its table. When early flushes are on and the guard fails,
-    /// the T1 is deferred and the group makes no further early flush.
+    /// the trigger is deferred and the group makes no further early flush.
     fn early_guard(&mut self) -> bool {
         let on = self.early_set.unwrap_or(
             self.piece_capacity == PIECE_CAPACITY && self.piece_max_bits == BATCH_PIECE_MAX_BITS,
@@ -1834,6 +1838,28 @@ impl MetalRenderer {
             self.group.deferrals += 1;
         }
         made
+    }
+
+    /// design/019's T2, at the end of a batch call (`rasterize_all`,
+    /// `rasterize_placed_all`, `rasterize_checked_all`) once its last fill
+    /// is queued, never on its error path: when the queue's bound is at
+    /// least the tail floor and the guard holds, the queue is flushed
+    /// early. The bound is the open chains' pieces, of both queues: the
+    /// tail since the last early flush or the last T1, which an early
+    /// flush would carry as its last chain (when the group has not
+    /// deferred, the whole queue but for fills over the capacity, which
+    /// the guard refuses, and chains closed by key width alone). An empty
+    /// queue makes no T2, whatever the floor; a floor of `u32::MAX` none.
+    fn tail_trigger(&mut self) {
+        let fills = self.open.fills + self.open_flat.fills;
+        let bound = self.open.pieces.saturating_add(self.open_flat.pieces);
+        if fills > 0
+            && self.tail_floor != u32::MAX
+            && bound >= u64::from(self.tail_floor)
+            && self.early_guard()
+        {
+            self.early_flush();
+        }
     }
 
     /// Rebuilds the open chains and the count of queued chunked fills from
@@ -3539,7 +3565,7 @@ impl Renderer for MetalRenderer {
         for fill in fills {
             validate_prepared_fill(fill)?;
         }
-        Ok(fills
+        let ids = fills
             .iter()
             .map(|fill| {
                 if self.stages == Stages::All {
@@ -3548,7 +3574,9 @@ impl Renderer for MetalRenderer {
                     self.add_on_cpu(fill)
                 }
             })
-            .collect())
+            .collect();
+        self.tail_trigger();
+        Ok(ids)
     }
 
     /// Releases a raster; its id becomes unknown. Never waits and never
@@ -3671,11 +3699,13 @@ impl FlatRenderer for MetalRenderer {
             let record = self.flat.arena.book.get(flat.0)?;
             bounds.push(validate_placed(&record.figures, placed)?);
         }
-        Ok(fills
+        let ids = fills
             .iter()
             .zip(bounds)
             .map(|((flat, placed), b)| self.place_flat(flat.0, *placed, b))
-            .collect())
+            .collect();
+        self.tail_trigger();
+        Ok(ids)
     }
 
     /// design/018 section 3: as `upload_flat` with the witness's path and
@@ -3701,10 +3731,12 @@ impl FlatRenderer for MetalRenderer {
                 return Err(Error::PlacedOutOfRange);
             }
         }
-        Ok(fills
+        let ids = fills
             .iter()
             .map(|(flat, checked)| self.place_flat(flat.0, checked.placed(), checked.bounds()))
-            .collect())
+            .collect();
+        self.tail_trigger();
+        Ok(ids)
     }
 
     /// Marks the path released, its words holes of the arena; a queued
@@ -5040,8 +5072,7 @@ pub mod testing {
 
         /// See [`crate::renderer::testing::Hooks::set_tail_floor`].
         pub(crate) fn set_tail_floor(&mut self, pieces: u32) {
-            let _ = pieces;
-            todo!("design/019 step f3: the tail floor and T2")
+            self.tail_floor = pieces;
         }
 
         /// The early flushes the open group has made (design/019).

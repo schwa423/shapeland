@@ -292,14 +292,12 @@ fn on_by_default() {
 /// Equality at f3 on the Glyph scene: the tail floor at the last chain's
 /// bound, four early flushes, the render flushes nothing.
 #[test]
-#[ignore = "f3"]
 fn t2_equality_glyph() {
     run_in_child("early/t2_equality_glyph", SCENE);
 }
 
 /// Equality at f3 on the Line scene.
 #[test]
-#[ignore = "f3"]
 fn t2_equality_line() {
     run_in_child("early/t2_equality_line", LINE);
 }
@@ -307,35 +305,30 @@ fn t2_equality_line() {
 /// The group's log at f3: under the floor, a frame's logs as without T2;
 /// over it, one flush, a second batch, `flush()`.
 #[test]
-#[ignore = "f3"]
 fn t2_group_log() {
     run_in_child("early/t2_group_log", SCENE);
 }
 
 /// A held early set: the T2 over the floor is deferred and counted.
 #[test]
-#[ignore = "f3"]
 fn t2_held_set_deferred() {
     run_in_child("early/t2_held", SCENE);
 }
 
 /// A T2 after four early flushes is deferred.
 #[test]
-#[ignore = "f3"]
 fn t2_fifth_deferred() {
     run_in_child("early/t2_fifth", SCENE);
 }
 
 /// T2 at the end of every batch call and of no single call.
 #[test]
-#[ignore = "f3"]
 fn t2_entry_points() {
     run_in_child("early/t2_entry_points", SCENE);
 }
 
 /// T2 on by default at `TAIL_FLOOR` = 2^19.
 #[test]
-#[ignore = "f3"]
 fn t2_on_by_default() {
     run_in_child("early/t2_on_by_default", SCENE);
 }
