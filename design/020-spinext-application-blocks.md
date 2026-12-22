@@ -1,5 +1,5 @@
 # 020 — Spinext: application-shaped measurements (damage counts, dense text, a first heavy frame, a game-shaped frame)
-Status: In review
+Status: Approved (2026-12-21)
 Answers: study A proposals 1, 3 and 5; study B proposals 1 and 4 and the
 measurements of 3; study C proposal 1 less zoom, level crossings and new paths
 (D-94); measures for OQ-45. Raises OQ-46, OQ-47.
