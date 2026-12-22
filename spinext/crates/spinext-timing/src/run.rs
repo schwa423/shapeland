@@ -707,6 +707,44 @@ pub fn gap_lines(summary: &SummaryFile) -> Vec<String> {
     lines
 }
 
+/// The run's `params` item in `runs.tsv`: the surface, tile, period,
+/// sample counts and probe settings, then `busy_loop F` and
+/// `bench_only KIND` when set. [`Params::rotation`] is not in it
+/// (design/020 section 1), so no existing table's header changes.
+pub fn params_item(p: &Params) -> String {
+    let mut params = format!(
+        "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
+         probe_factor {}",
+        p.width,
+        p.height,
+        p.tile,
+        p.period_ns,
+        p.b2b_samples,
+        p.paced_frames,
+        p.paced_warmup,
+        p.probe_every,
+        p.probe_factor
+    );
+    if p.busy_fraction > 0.0 {
+        params.push_str(&format!(" busy_loop {}", p.busy_fraction));
+    }
+    if let Some(k) = p.bench_only {
+        params.push_str(&format!(" bench_only {}", k.name()));
+    }
+    params
+}
+
+/// The parameters a run's units are given: `params` with
+/// [`Params::rotation`] set to `earlier_runs`, the runs already in the
+/// output directory's `runs.tsv` (the value [`workloads::rotated`]
+/// takes; design/020 section 1). Every other field is `params`'.
+///
+/// READING: the design names the field and its value, not this helper.
+pub fn run_params(params: &Params, earlier_runs: usize) -> Params {
+    let _ = earlier_runs;
+    *params
+}
+
 /// Runs one run as `args` says and writes its files. Stops at the first
 /// error (a frame whose pixels differ from `cpu`'s names its block),
 /// writing nothing.
@@ -776,7 +814,12 @@ fn execute_on(
         Profile::V2 => Some(Activity::begin(ACTIVITY_USER_INTERACTIVE, &reason)),
         Profile::V1 => None,
     };
-    let measured = measure(units.clone(), args.params, args.profile, display_period_ns);
+    let measured = measure(
+        units.clone(),
+        run_params(&args.params, earlier_runs),
+        args.profile,
+        display_period_ns,
+    );
     let mut run_items: Vec<(String, String)> = Vec::new();
     if let Some(a) = activity {
         let found = profile::activity_assertions();
@@ -819,33 +862,13 @@ fn execute_on(
             .filter(|(k, _)| END_ITEMS.contains(&k.as_str()))
             .map(|(k, v)| (format!("end_{k}"), v)),
     );
-    let p = &args.params;
     items.push(("host".into(), host.into()));
     items.push(("profile".into(), args.profile.name().into()));
     items.push((
         "units".into(),
         units.iter().map(|u| u.name()).collect::<Vec<_>>().join(" "),
     ));
-    let mut params = format!(
-        "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
-         probe_factor {}",
-        p.width,
-        p.height,
-        p.tile,
-        p.period_ns,
-        p.b2b_samples,
-        p.paced_frames,
-        p.paced_warmup,
-        p.probe_every,
-        p.probe_factor
-    );
-    if p.busy_fraction > 0.0 {
-        params.push_str(&format!(" busy_loop {}", p.busy_fraction));
-    }
-    if let Some(k) = p.bench_only {
-        params.push_str(&format!(" bench_only {}", k.name()));
-    }
-    items.push(("params".into(), params));
+    items.push(("params".into(), params_item(&args.params)));
     items.push((
         "corpus".into(),
         spinext_testkit::corpus::corpus_root().1.name().into(),
@@ -1021,6 +1044,94 @@ mod tile_copy_tests {
             assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
             let e = parse_app_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
             assert!(e.contains("--features app-blocks"), "app {ask}: {e:?}");
+        }
+    }
+}
+
+/// `Params::rotation` (design/020 sections 1 and 7): the runs already in
+/// the output directory, given to the units and kept out of the run's
+/// `params` item.
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The Steps row's third test: `rotation` is absent from the
+    /// `params` item. The default parameters' item is today's string,
+    /// whatever the rotation (0, 1, 7), and with `busy_loop` and
+    /// `bench_only` set it still names no rotation.
+    ///
+    /// Catches: `rotation N` appended to the item (every existing
+    /// table's header would change between runs of one comparison).
+    #[test]
+    fn rotation_is_absent_from_the_params_item() {
+        let today = "size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup \
+                     120 probe_every 30 probe_factor 1";
+        for rotation in [0, 1, 7] {
+            let p = Params {
+                rotation,
+                ..Params::default()
+            };
+            assert_eq!(params_item(&p), today, "rotation {rotation}");
+            let q = Params {
+                rotation,
+                busy_fraction: 0.25,
+                bench_only: Some(workloads::bench::BenchKind::parse("move").unwrap()),
+                ..Params::default()
+            };
+            let item = params_item(&q);
+            assert_eq!(
+                item,
+                format!("{today} busy_loop 0.25 bench_only move"),
+                "rotation {rotation}"
+            );
+            assert!(!item.contains("rotation"), "{item}");
+        }
+    }
+
+    /// `rotation` is 0 by default and in every parsed `run` and `app`;
+    /// no argument sets it.
+    ///
+    /// Catches: a default other than 0 (the new groups' first run
+    /// reversed); a flag that sets it apart from the output directory.
+    #[test]
+    fn rotation_defaults_to_0() {
+        assert_eq!(Params::default().rotation, 0);
+        let r = parse_run_args(&args(&["--out", "d", "--samples", "3"])).unwrap();
+        assert_eq!(r.params.rotation, 0);
+        let a = parse_app_args(&args(&["--out", "d"])).unwrap();
+        assert_eq!(a.run.params.rotation, 0);
+        assert!(parse_run_args(&args(&["--out", "d", "--rotation", "1"])).is_err());
+    }
+
+    /// A run's units get `rotation` = the runs already in `runs.tsv`
+    /// (the value `rotated` takes), every other parameter unchanged.
+    ///
+    /// Catches: `rotation` left at 0 (every run's blocks in one order,
+    /// the bias section 7 removes kept); the run's own number (one
+    /// more) given; another field changed with it.
+    #[test]
+    #[ignore = "a3"]
+    fn a_run_takes_the_earlier_runs_as_rotation() {
+        let p = Params {
+            width: 640,
+            b2b_samples: 3,
+            busy_fraction: 0.1,
+            ..Params::default()
+        };
+        for earlier in [0, 1, 2, 15] {
+            let got = run_params(&p, earlier);
+            assert_eq!(got.rotation, earlier);
+            assert_eq!(
+                Params {
+                    rotation: p.rotation,
+                    ..got
+                },
+                p
+            );
         }
     }
 }

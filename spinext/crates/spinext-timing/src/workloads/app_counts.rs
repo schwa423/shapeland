@@ -4,8 +4,9 @@
 //! The counts of design/020 section 2 and the `tile-copy` group, macOS and
 //! the feature `app-blocks` only: `spinext-timing app-counts damage
 //! --out DIR [--s2 FILE]` and `app-counts text --out DIR`
-//! ([`super::app_counts`]), and the blocks `tile-copy/{T} tiles; cpu; b2b
-//! warm`.
+//! ([`super::app_counts`]), the per-run ratios of section 7, `app-counts
+//! ratios --data DIR --out DIR`, and the blocks `tile-copy/{T} tiles; cpu;
+//! b2b warm`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -32,6 +33,8 @@ use spinext_testkit::rng::Rng;
 use spinext_testkit::scene::{FillId, InstanceDesc, SceneDesc};
 use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
 use spinext_testkit::workload::union_area;
+
+use crate::tsv::SampleRecord;
 
 use super::host::{FrameFn, FrameOut, Host, Pace};
 
@@ -1533,6 +1536,136 @@ fn count_text(em: f64, font: &std::path::Path) -> Result<TextCounted, String> {
     Ok(TextCounted { quality, concat })
 }
 
+// ----------------------------------------------------------------- ratios
+
+/// The columns of `DIR/ratios.tsv` (design/020 section 7): the pair, the
+/// row, the runs, then the median, quartiles and range of the per-run
+/// ratios.
+///
+/// READING: `pair` holds [`RatioPair::name`]; the statistics are named
+/// as `compare.tsv`'s (`median`, `q1`, `q3`) and the range as its two
+/// ends, `min` and `max`.
+pub const RATIOS_COLUMNS: &[&str] = &["pair", "row", "runs", "median", "q1", "q3", "min", "max"];
+
+/// One pair of [`ratio_pairs`]: the rows `rows` of block `num` over the
+/// same rows of block `den`, both blocks of one run.
+///
+/// READING: a pair names its two blocks in full and its rows; the design
+/// lists the pairs by kind and unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatioPair {
+    /// The numerator's block.
+    pub num: String,
+    /// The denominator's block.
+    pub den: String,
+    /// The rows taken, each in both blocks, in the table's order.
+    pub rows: Vec<String>,
+}
+
+impl RatioPair {
+    /// The pair's `pair` cell: `{num} over {den}`.
+    pub fn name(&self) -> String {
+        todo!("a3: RatioPair::name")
+    }
+}
+
+/// One row of `DIR/ratios.tsv`, its fields named as the columns. With
+/// m(B, r) the median ([`crate::stats::median`], the upper median) of a
+/// row's samples of block B in one run, a run's ratio is m(num, r) over
+/// m(den, r); the statistics are over every run of both sides, a run of
+/// side A and a run of side B never taken together.
+///
+/// READING: medians and quartiles in the harness's upper convention
+/// ([`crate::stats::quartiles`]: the sorted ratios at 0-based ranks
+/// floor(n / 4), floor(n / 2), floor(3n / 4)), as `compare.tsv`'s; both
+/// sides' runs pooled (the binary against itself, design/020 section 7:
+/// "16 runs a row").
+#[derive(Clone, Debug, PartialEq)]
+pub struct RatioRow {
+    /// [`RatioPair::name`].
+    pub pair: String,
+    /// The row.
+    pub row: String,
+    /// The runs with a ratio, both sides.
+    pub runs: u32,
+    /// The median of the per-run ratios.
+    pub median: f64,
+    /// Their first quartile.
+    pub q1: f64,
+    /// Their third quartile.
+    pub q3: f64,
+    /// The smallest.
+    pub min: f64,
+    /// The largest.
+    pub max: f64,
+}
+
+/// The fixed list of pairs `app-counts ratios` takes (design/020 section
+/// 7), in the table's order. Each group's step adds its pairs when its
+/// blocks are named (a4 to a9); empty until then.
+pub fn ratio_pairs() -> Vec<RatioPair> {
+    Vec::new()
+}
+
+/// The rows of `ratios.tsv` from side A's samples `a` and side B's `b`:
+/// for each pair of `pairs` and each of its rows, in order, a
+/// [`RatioRow`] over the runs (of either side) that hold both blocks'
+/// row. A pair whose blocks neither side holds gives no row.
+///
+/// Errors (READING: the design says nothing of a missing run or row):
+/// a run that holds one of a pair's two rows and not the other (the
+/// message names the side's `samples.tsv`, the run and the block that
+/// lacks the row); a pair one side holds and the other does not (the
+/// message names the side that lacks it). A side with fewer runs than
+/// the other is not an error: `runs` counts the runs there are.
+pub fn ratio_rows(
+    a: &[SampleRecord],
+    b: &[SampleRecord],
+    pairs: &[RatioPair],
+) -> Result<Vec<RatioRow>, String> {
+    let _ = (a, b, pairs);
+    todo!("a3: ratio_rows")
+}
+
+/// The arguments of `app-counts ratios`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RatiosArgs {
+    /// `--data DIR`: a comparison's directory, holding `a/samples.tsv`
+    /// and `b/samples.tsv`.
+    pub data: PathBuf,
+    /// `--out DIR`: where `ratios.tsv` is written.
+    pub out: PathBuf,
+}
+
+/// Parses `app-counts ratios`' arguments after `ratios`: `--data DIR
+/// --out DIR`, both required.
+pub fn parse_ratios_args(args: &[String]) -> Result<RatiosArgs, String> {
+    let _ = args;
+    todo!("a3: parse_ratios_args")
+}
+
+/// Reads `data/a/samples.tsv` and `data/b/samples.tsv` (only those: never
+/// `runs.tsv` or `names.local.tsv`, D-41), writes `out/ratios.tsv` of
+/// [`ratio_rows`] over `pairs` with, in its header, each side's samples
+/// SHA-256 and size as `compare.tsv`'s (`a_samples_sha256`,
+/// `a_samples_bytes`, `b_samples_sha256`, `b_samples_bytes`;
+/// [`crate::checksum`], D-47), and returns the lines to print. Errors:
+/// `(1, ...)` for a side's samples file missing, unreadable or not a
+/// samples table, or a [`ratio_rows`] error, writing nothing.
+pub fn write_ratios(
+    data: &std::path::Path,
+    out: &std::path::Path,
+    pairs: &[RatioPair],
+) -> Result<Vec<String>, (u8, String)> {
+    let _ = (data, out, pairs);
+    todo!("a3: write_ratios")
+}
+
+/// `app-counts ratios`: [`write_ratios`] over [`ratio_pairs`].
+pub fn run_ratios(args: &RatiosArgs) -> Result<Vec<String>, (u8, String)> {
+    write_ratios(&args.data, &args.out, &ratio_pairs())
+}
+
 // --------------------------------------------------------------- tile-copy
 
 /// The tile counts T of the `tile-copy` blocks.
@@ -2830,6 +2963,575 @@ mod text_rulings_tests {
             });
             let k = found.unwrap_or_else(|| panic!("{x:?} in {lines:#?}"));
             used.push(lines[k].as_str());
+        }
+    }
+}
+
+/// `app-counts ratios` (design/020 section 7) on hand-made `samples.tsv`
+/// files in a temporary directory of the test's own.
+#[cfg(test)]
+mod ratios_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::super::app_counts;
+    use super::{RATIOS_COLUMNS, RatioPair, RatioRow, ratio_rows, write_ratios};
+    use crate::checksum::{Checksum, checksum_file};
+    use crate::tsv::{SampleRecord, SamplesFile, Table, read_table};
+
+    const NUM: &str = "text/8k; glyph; retained; metal";
+    const DEN: &str = "text/8k; line; retained; metal";
+    const OTHER: &str = "text/8k; glyph; typing; metal";
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn pair(rows: &[&str]) -> RatioPair {
+        RatioPair {
+            num: NUM.into(),
+            den: DEN.into(),
+            rows: rows.iter().map(|r| r.to_string()).collect(),
+        }
+    }
+
+    /// The samples of one block row in one run, values in order (an
+    /// absent value as `None`).
+    fn row(run: u32, block: &str, row: &str, values: &[Option<f64>]) -> Vec<SampleRecord> {
+        values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| SampleRecord {
+                run,
+                block: block.into(),
+                row: row.into(),
+                sample: i as u32,
+                value_us: v,
+                ..SampleRecord::default()
+            })
+            .collect()
+    }
+
+    fn some(v: &[f64]) -> Vec<Option<f64>> {
+        v.iter().copied().map(Some).collect()
+    }
+
+    /// One run's `frame_wall` of NUM and DEN, as values.
+    fn run_of(run: u32, num: &[f64], den: &[f64]) -> Vec<SampleRecord> {
+        let mut s = row(run, NUM, "frame_wall", &some(num));
+        s.extend(row(run, DEN, "frame_wall", &some(den)));
+        s
+    }
+
+    /// An empty directory of the system's temporary directory for one
+    /// test.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "spinext-timing-ratios-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Writes `dir/{side}/samples.tsv` of `samples` with the harness's
+    /// writer.
+    fn write_side(dir: &Path, side: &str, samples: Vec<SampleRecord>) {
+        let d = dir.join(side);
+        std::fs::create_dir_all(&d).unwrap();
+        let file = SamplesFile {
+            header: vec![("timebase".into(), "125/3".into())],
+            samples,
+        };
+        let mut bytes = Vec::new();
+        file.write(&mut bytes).unwrap();
+        std::fs::write(d.join("samples.tsv"), bytes).unwrap();
+    }
+
+    fn read_ratios(out: &Path) -> Table {
+        let f = std::fs::File::open(out.join("ratios.tsv")).unwrap();
+        read_table(std::io::BufReader::new(f)).unwrap()
+    }
+
+    /// A row's `(runs, median, q1, q3, min, max)`.
+    type Stats = (u32, f64, f64, f64, f64, f64);
+
+    /// Makes one case's comparison directory.
+    type Make = fn(&Path);
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-4 * b.abs().max(1.0)
+    }
+
+    /// `(runs, median, q1, q3, min, max)` of a row, compared within 1e-4.
+    fn assert_stats(r: &RatioRow, want: Stats) {
+        let got = (r.runs, r.median, r.q1, r.q3, r.min, r.max);
+        let (n, m, q1, q3, lo, hi) = want;
+        assert!(
+            got.0 == n
+                && close(got.1, m)
+                && close(got.2, q1)
+                && close(got.3, q3)
+                && close(got.4, lo)
+                && close(got.5, hi),
+            "{}: got {got:?}, want {want:?}",
+            r.row
+        );
+    }
+
+    /// The hand-made comparison: side A runs 1 to 3, side B runs 1 and 2;
+    /// `frame_wall` and `strips_wall` of NUM and DEN, beside rows the
+    /// pair does not take (another block with the same row names, a
+    /// probe row, an absent value). No `runs.tsv`: the tool reads
+    /// `samples.tsv` only.
+    ///
+    /// `frame_wall`, per run, as upper medians (an even count takes the
+    /// upper of the two middle values):
+    ///
+    /// | run | NUM samples | m | DEN samples | m | ratio |
+    /// |---|---|---|---|---|---|
+    /// | a1 | 20 30 40 | 30 | 10 15 (and one absent) | 15 | 2 |
+    /// | a2 | 8 | 8 | 16 | 16 | 0.5 |
+    /// | a3 | 50 50 | 50 | 10 25 | 25 | 2 |
+    /// | b1 | 100 120 80 | 100 | 25 | 25 | 4 |
+    /// | b2 | 7 7 | 7 | 7 3 9 | 7 | 1 |
+    ///
+    /// Sorted ratios 0.5 1 2 2 4 (n = 5): q1 at rank 1 = 1, median at
+    /// rank 2 = 2, q3 at rank 3 = 2, range 0.5 to 4.
+    ///
+    /// `strips_wall`: NUM 3, 3, 6, 3, 12 over DEN 2 in every run, ratios
+    /// 1.5 1.5 3 1.5 6, sorted 1.5 1.5 1.5 3 6: q1 1.5, median 1.5, q3
+    /// 3, range 1.5 to 6.
+    fn hand_made(dir: &Path) {
+        let extra = |run: u32| {
+            let mut s = row(run, OTHER, "frame_wall", &some(&[1000.0, 1000.0]));
+            s.extend(row(run, NUM, "probe_after_wall_us", &some(&[5.0])));
+            s.extend(row(run, DEN, "probe_after_wall_us", &some(&[500.0])));
+            s
+        };
+        let strips = |run: u32, num: f64| {
+            let mut s = row(run, NUM, "strips_wall", &some(&[num]));
+            s.extend(row(run, DEN, "strips_wall", &some(&[2.0])));
+            s
+        };
+        let mut a = run_of(1, &[20.0, 30.0, 40.0], &[10.0, 15.0]);
+        a.extend(row(1, DEN, "frame_wall", &[None]));
+        a.extend(strips(1, 3.0));
+        a.extend(extra(1));
+        a.extend(run_of(2, &[8.0], &[16.0]));
+        a.extend(strips(2, 3.0));
+        a.extend(extra(2));
+        a.extend(run_of(3, &[50.0, 50.0], &[10.0, 25.0]));
+        a.extend(strips(3, 6.0));
+        a.extend(extra(3));
+        let mut b = run_of(1, &[100.0, 120.0, 80.0], &[25.0]);
+        b.extend(strips(1, 3.0));
+        b.extend(extra(1));
+        b.extend(run_of(2, &[7.0, 7.0], &[7.0, 3.0, 9.0]));
+        b.extend(strips(2, 12.0));
+        b.extend(extra(2));
+        write_side(dir, "a", a);
+        write_side(dir, "b", b);
+    }
+
+    /// `ratios.tsv`'s columns, exactly and in order (design/020 section
+    /// 7: pair, row, runs, and the median, quartiles and range of the
+    /// per-run ratios).
+    ///
+    /// READING: the names as [`RATIOS_COLUMNS`] documents them.
+    ///
+    /// Catches: a column left out, renamed or moved (the range before the
+    /// quartiles, `runs` after the statistics).
+    #[test]
+    fn ratios_columns() {
+        assert_eq!(
+            RATIOS_COLUMNS,
+            ["pair", "row", "runs", "median", "q1", "q3", "min", "max"]
+        );
+    }
+
+    /// A pair's cell is `{num} over {den}`.
+    ///
+    /// Catches: the two blocks swapped (the cell reads the inverse of the
+    /// ratio written); one block only.
+    #[test]
+    #[ignore = "a3"]
+    fn a_pair_is_named_num_over_den() {
+        assert_eq!(pair(&[]).name(), format!("{NUM} over {DEN}"));
+    }
+
+    /// The Steps row's first test: the per-run ratios and quartiles of a
+    /// hand-made samples file ([`hand_made`] gives the figures), written
+    /// to `ratios.tsv` and read back, and as [`ratio_rows`] gives them.
+    ///
+    /// Catches: a ratio of the pooled medians (NUM's samples of all runs
+    /// over DEN's: 40 over 10 = 4) or of the medians of run medians (30
+    /// over 16 = 1.875) instead of the median of per-run ratios (2); a
+    /// mean for a median (a1's DEN 12.5, ratio 2.4; a3's 17.5, ratio
+    /// 2.86); runs keyed by number alone, A's run 1 merged with B's
+    /// (NUM's median 80 over DEN's 15); the ratio inverted (median 0.5);
+    /// an absent value read as 0 (a1's DEN 10, ratio 3); the other block's or a probe row's
+    /// samples taken in; `runs` not 5; the rows in another order;
+    /// `runs.tsv` required.
+    #[test]
+    #[ignore = "a3"]
+    fn ratios_of_a_hand_made_samples_file() {
+        let d = scratch("hand-made");
+        hand_made(&d);
+        let out = d.join("out");
+        let p = pair(&["frame_wall", "strips_wall"]);
+        write_ratios(&d, &out, std::slice::from_ref(&p)).unwrap();
+        let t = read_ratios(&out);
+        assert_eq!(t.columns, RATIOS_COLUMNS);
+        assert_eq!(t.rows.len(), 2, "{:?}", t.rows);
+        let want = [
+            ("frame_wall", (5, 2.0, 1.0, 2.0, 0.5, 4.0)),
+            ("strips_wall", (5, 1.5, 1.5, 3.0, 1.5, 6.0)),
+        ];
+        for (r, (name, w)) in t.rows.iter().zip(want) {
+            assert_eq!(r[0], p.name());
+            assert_eq!(r[1], name);
+            let f = |i: usize| r[i].parse::<f64>().unwrap_or_else(|e| panic!("{r:?}: {e}"));
+            let got = RatioRow {
+                pair: r[0].clone(),
+                row: r[1].clone(),
+                runs: r[2].parse().unwrap(),
+                median: f(3),
+                q1: f(4),
+                q3: f(5),
+                min: f(6),
+                max: f(7),
+            };
+            assert_stats(&got, w);
+        }
+        let read = |side: &str| {
+            let f = std::fs::File::open(d.join(side).join("samples.tsv")).unwrap();
+            SamplesFile::read(std::io::BufReader::new(f))
+                .unwrap()
+                .samples
+        };
+        let rows = ratio_rows(&read("a"), &read("b"), &[p]).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_stats(&rows[0], want[0].1);
+        assert_stats(&rows[1], want[1].1);
+        assert_eq!(rows[0].row, "frame_wall");
+    }
+
+    /// The quartile rule on small counts, odd and even, with ties
+    /// (READING: [`crate::stats::quartiles`]' upper convention, ranks
+    /// floor(n / 4), floor(n / 2), floor(3n / 4) of the sorted ratios):
+    ///
+    /// | ratios (sorted) | n | q1 | median | q3 | range |
+    /// |---|---|---|---|---|---|
+    /// | 1 3 | 2 | 1 | 3 | 3 | 1 to 3 |
+    /// | 1 2 4 | 3 | 1 | 2 | 4 | 1 to 4 |
+    /// | 1 2 3 4 | 4 | 2 | 3 | 4 | 1 to 4 |
+    /// | 2 2 2 5 | 4 | 2 | 2 | 5 | 2 to 5 |
+    /// | 1 1 1 1 9 | 5 | 1 | 1 | 1 | 1 to 9 |
+    /// | 1 1 2 2 2 3 | 6 | 1 | 2 | 2 | 1 to 3 |
+    ///
+    /// Each run's DEN is 1, so its ratio is its NUM; the runs are spread
+    /// over both sides (A's first, then B's: every side holds the pair).
+    ///
+    /// Catches: a median or quartile interpolated (1 3 giving 2; 1 2 3 4
+    /// giving 2.5, q1 1.5); the lower median of an even count; quartiles
+    /// by another rank rule (n = 6: q1 at rank 1, q3 at rank 4); ties
+    /// collapsed before ranking (2 2 2 5 as 2 5: median 5; 1 1 1 1 9 as
+    /// 1 9: median 9).
+    #[test]
+    #[ignore = "a3"]
+    fn the_quartile_rule_on_small_counts() {
+        let cases: [(&[f64], usize, Stats); 6] = [
+            (&[3.0, 1.0], 1, (2, 3.0, 1.0, 3.0, 1.0, 3.0)),
+            (&[4.0, 1.0, 2.0], 2, (3, 2.0, 1.0, 4.0, 1.0, 4.0)),
+            (&[4.0, 2.0, 1.0, 3.0], 2, (4, 3.0, 2.0, 4.0, 1.0, 4.0)),
+            (&[2.0, 5.0, 2.0, 2.0], 3, (4, 2.0, 2.0, 5.0, 2.0, 5.0)),
+            (&[1.0, 9.0, 1.0, 1.0, 1.0], 3, (5, 1.0, 1.0, 1.0, 1.0, 9.0)),
+            (
+                &[2.0, 1.0, 3.0, 2.0, 1.0, 2.0],
+                3,
+                (6, 2.0, 1.0, 2.0, 1.0, 3.0),
+            ),
+        ];
+        for (ratios, on_a, want) in cases {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            for (k, &r) in ratios.iter().enumerate() {
+                if k < on_a {
+                    a.extend(run_of(k as u32 + 1, &[r], &[1.0]));
+                } else {
+                    b.extend(run_of((k - on_a) as u32 + 1, &[r], &[1.0]));
+                }
+            }
+            let rows = ratio_rows(&a, &b, &[pair(&["frame_wall"])]).unwrap();
+            assert_eq!(rows.len(), 1, "{ratios:?}");
+            assert_stats(&rows[0], want);
+        }
+    }
+
+    /// A side with fewer runs than the other, and a run that holds
+    /// neither of the pair's blocks, are not errors: `runs` counts the
+    /// runs holding both (A's 1 and 3, B's 1: 3 runs). A's run 2 holds
+    /// only another block.
+    ///
+    /// Catches: runs paired across the sides by number (B has no run 3,
+    /// so A's run 3 dropped: 2 runs); a run without the pair counted
+    /// (4 runs) or refused; a side's missing run taken as an error.
+    #[test]
+    #[ignore = "a3"]
+    fn fewer_runs_on_a_side_are_counted() {
+        let mut a = run_of(1, &[2.0], &[1.0]);
+        a.extend(row(2, OTHER, "frame_wall", &some(&[9.0])));
+        a.extend(run_of(3, &[6.0], &[1.0]));
+        let b = run_of(1, &[4.0], &[1.0]);
+        let rows = ratio_rows(&a, &b, &[pair(&["frame_wall"])]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_stats(&rows[0], (3, 4.0, 2.0, 6.0, 2.0, 6.0));
+    }
+
+    /// A run that holds one of a pair's rows and not the other is
+    /// status 1, naming the side's `samples.tsv`, the run and the block
+    /// that lacks the row; nothing is written. Twice: B's run 2 without
+    /// DEN's `frame_wall`; A's run 1 without NUM's `frame_wall` (its
+    /// `strips_wall` there).
+    ///
+    /// READING: the message's parts as [`ratio_rows`] documents them.
+    ///
+    /// Catches: the run skipped quietly (a ratio over fewer runs than
+    /// the comparison made); a missing median taken as 0 (a ratio of
+    /// infinity or 0 written); the error naming the wrong side or block.
+    #[test]
+    #[ignore = "a3"]
+    fn a_run_lacking_a_row_is_status_1() {
+        let d = scratch("lacking");
+        let mut b = run_of(1, &[2.0], &[1.0]);
+        b.extend(row(2, NUM, "frame_wall", &some(&[2.0])));
+        write_side(&d, "a", run_of(1, &[2.0], &[1.0]));
+        write_side(&d, "b", b);
+        let out = d.join("out");
+        match write_ratios(&d, &out, &[pair(&["frame_wall"])]) {
+            Err((1, e)) => {
+                assert!(e.contains("b/samples.tsv"), "{e}");
+                assert!(e.contains("run 2"), "{e}");
+                assert!(e.contains(DEN), "{e}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!out.join("ratios.tsv").exists());
+
+        let d = scratch("lacking-num");
+        let mut a = row(1, NUM, "strips_wall", &some(&[2.0]));
+        a.extend(row(1, DEN, "frame_wall", &some(&[1.0])));
+        write_side(&d, "a", a);
+        write_side(&d, "b", run_of(1, &[2.0], &[1.0]));
+        let out = d.join("out");
+        match write_ratios(&d, &out, &[pair(&["frame_wall"])]) {
+            Err((1, e)) => {
+                assert!(e.contains("a/samples.tsv"), "{e}");
+                assert!(e.contains("run 1"), "{e}");
+                assert!(e.contains(NUM), "{e}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!out.join("ratios.tsv").exists());
+    }
+
+    /// A pair that one side holds and the other does not is status 1,
+    /// naming the side that lacks it; nothing is written.
+    ///
+    /// READING: as [`ratio_rows`] documents it.
+    ///
+    /// Catches: a table computed from one side alone, presented as the
+    /// comparison's (its `runs` half the design's).
+    #[test]
+    #[ignore = "a3"]
+    fn a_pair_on_one_side_only_is_status_1() {
+        let d = scratch("one-side");
+        write_side(&d, "a", run_of(1, &[2.0], &[1.0]));
+        write_side(&d, "b", row(1, OTHER, "frame_wall", &some(&[1.0])));
+        let out = d.join("out");
+        match write_ratios(&d, &out, &[pair(&["frame_wall"])]) {
+            Err((1, e)) => assert!(e.contains("b/samples.tsv"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(!out.join("ratios.tsv").exists());
+    }
+
+    /// A pair whose blocks neither side holds gives no row, the other
+    /// pairs theirs; with no pair present the table is written with its
+    /// header and columns and no row (a `tile-copy` comparison has no
+    /// pair, and its `ratios.tsv` is committed, design/020 section 7).
+    ///
+    /// Catches: an absent pair an error (one comparison a group, so every
+    /// run of the command would fail); a row of zeros or `-` written for
+    /// it; no file when no pair is present.
+    #[test]
+    #[ignore = "a3"]
+    fn a_pair_neither_side_holds_gives_no_row() {
+        let d = scratch("absent");
+        write_side(&d, "a", run_of(1, &[2.0], &[1.0]));
+        write_side(&d, "b", run_of(1, &[4.0], &[1.0]));
+        let absent = RatioPair {
+            num: "game/whole; metal".into(),
+            den: "game/remade; metal".into(),
+            rows: vec!["frame_wall".into()],
+        };
+        let out = d.join("out");
+        write_ratios(&d, &out, &[absent.clone(), pair(&["frame_wall"])]).unwrap();
+        let t = read_ratios(&out);
+        assert_eq!(t.rows.len(), 1, "{:?}", t.rows);
+        assert_eq!(t.rows[0][0], pair(&[]).name());
+        assert_eq!(t.rows[0][2], "2");
+
+        let out = d.join("none");
+        write_ratios(&d, &out, &[absent]).unwrap();
+        let t = read_ratios(&out);
+        assert_eq!(t.columns, RATIOS_COLUMNS);
+        assert!(t.rows.is_empty(), "{:?}", t.rows);
+    }
+
+    /// The Steps row's second test: `ratios.tsv`'s header carries each
+    /// side's `samples.tsv` SHA-256 and size as `compare.tsv`'s does
+    /// (`a_samples_*`, `b_samples_*`; D-47), equal to
+    /// [`checksum_file`]'s of each file; the two files differ, so do
+    /// their records.
+    ///
+    /// Catches: one side's checksum recorded for both; a side left out;
+    /// the checksum of another file (`runs.tsv`, the output) or of the
+    /// file's parsed records; keys other than `compare.tsv`'s.
+    #[test]
+    #[ignore = "a3"]
+    fn both_checksums_in_the_header() {
+        let d = scratch("checksums");
+        hand_made(&d);
+        let out = d.join("out");
+        write_ratios(&d, &out, &[pair(&["frame_wall"])]).unwrap();
+        let t = read_ratios(&out);
+        let mut seen = Vec::new();
+        for side in ["a", "b"] {
+            let want = checksum_file(&d.join(side).join("samples.tsv")).unwrap();
+            let got = Checksum::from_header(&t.header, &format!("{side}_samples"));
+            assert_eq!(got.as_ref(), Some(&want), "{side}: {:?}", t.header);
+            seen.push(want);
+        }
+        assert_ne!(seen[0], seen[1]);
+    }
+
+    /// Bad arguments to `app-counts ratios` are status 2 before anything
+    /// is read or written: no `--data`, no `--out`, a flag without its
+    /// value, an unknown flag, `damage`'s `--s2`, a stray word.
+    ///
+    /// Catches: a missing `--out` defaulted (to `--data`, say); an
+    /// unknown argument ignored; a parse failure reported as status 1;
+    /// `ratios` routed to `damage`'s parser.
+    #[test]
+    #[ignore = "a3"]
+    fn ratios_bad_arguments_are_status_2() {
+        let d = scratch("args");
+        hand_made(&d);
+        let data = d.to_str().expect("a UTF-8 temporary directory");
+        let out = d.join("out");
+        let o = out.to_str().unwrap();
+        for bad in [
+            &["ratios"][..],
+            &["ratios", "--data", data][..],
+            &["ratios", "--out", o][..],
+            &["ratios", "--data", data, "--out"][..],
+            &["ratios", "--data"][..],
+            &["ratios", "--data", data, "--out", o, "--bogus"][..],
+            &["ratios", "--data", data, "--out", o, "--s2", "frames.tsv"][..],
+            &["ratios", "extra", "--data", data, "--out", o][..],
+        ] {
+            match app_counts(&args(bad)) {
+                Err((2, _)) => {}
+                other => panic!("{bad:?}: {other:?}"),
+            }
+        }
+        assert!(!out.join("ratios.tsv").exists());
+        assert!(!d.join("ratios.tsv").exists());
+    }
+
+    /// A missing or unreadable side is status 1 and writes nothing:
+    /// through the command (the fixed list of pairs) and through
+    /// [`write_ratios`] with a pair. No `b/`; `b/samples.tsv` a
+    /// directory; `b/samples.tsv` with other columns; `a/samples.tsv`
+    /// missing beside a good B.
+    ///
+    /// Catches: a missing side read as empty (a table from one side,
+    /// or an empty one, written with status 0); a bad file reported as
+    /// bad arguments (status 2); only one side's file opened.
+    #[test]
+    #[ignore = "a3"]
+    fn a_missing_or_unreadable_side_is_status_1() {
+        let cases: [(&str, Make); 4] = [
+            ("no-b", |d| write_side(d, "a", run_of(1, &[2.0], &[1.0]))),
+            ("b-dir", |d| {
+                write_side(d, "a", run_of(1, &[2.0], &[1.0]));
+                std::fs::create_dir_all(d.join("b").join("samples.tsv")).unwrap();
+            }),
+            ("b-columns", |d| {
+                write_side(d, "a", run_of(1, &[2.0], &[1.0]));
+                std::fs::create_dir_all(d.join("b")).unwrap();
+                std::fs::write(d.join("b").join("samples.tsv"), "run\tblock\n1\tx\n").unwrap();
+            }),
+            ("no-a", |d| write_side(d, "b", run_of(1, &[2.0], &[1.0]))),
+        ];
+        for (name, make) in cases {
+            let d = scratch(name);
+            make(&d);
+            let out = d.join("out");
+            let o = out.to_str().unwrap();
+            let data = d.to_str().unwrap();
+            match app_counts(&args(&["ratios", "--data", data, "--out", o])) {
+                Err((1, _)) => {}
+                other => panic!("{name}: {other:?}"),
+            }
+            match write_ratios(&d, &out, &[pair(&["frame_wall"])]) {
+                Err((1, _)) => {}
+                other => panic!("{name} with a pair: {other:?}"),
+            }
+            assert!(!out.join("ratios.tsv").exists(), "{name}");
+        }
+    }
+
+    /// No process name can reach `ratios.tsv` (D-41): a comparison whose
+    /// sides and root each hold a `names.local.tsv` (this test's own,
+    /// written here) naming a process with a marker string gives a
+    /// `ratios.tsv`, and printed lines, without the marker; through
+    /// the command and through [`write_ratios`] with a pair.
+    ///
+    /// Catches: the names file read and carried into the header or the
+    /// lines (a "machine state" header copied from beside the samples).
+    #[test]
+    #[ignore = "a3"]
+    fn no_process_name_reaches_ratios_tsv() {
+        const MARKER: &str = "a3tMarkerProcessName";
+        let d = scratch("names");
+        hand_made(&d);
+        let names = format!("run\tphase\tkey\tvalue\n1\tstart\tfrontmost\t{MARKER}\n");
+        for dir in [d.join("a"), d.join("b"), d.clone()] {
+            std::fs::write(dir.join("names.local.tsv"), &names).unwrap();
+        }
+        let out = d.join("out");
+        let mut lines = write_ratios(&d, &out, &[pair(&["frame_wall", "strips_wall"])]).unwrap();
+        let text = std::fs::read_to_string(out.join("ratios.tsv")).unwrap();
+        assert!(!text.contains(MARKER), "{text}");
+        assert_eq!(read_ratios(&out).rows.len(), 2);
+        let cmd = d.join("cmd");
+        let data = d.to_str().unwrap();
+        lines.extend(
+            app_counts(&args(&[
+                "ratios",
+                "--data",
+                data,
+                "--out",
+                cmd.to_str().unwrap(),
+            ]))
+            .unwrap(),
+        );
+        let text = std::fs::read_to_string(cmd.join("ratios.tsv")).unwrap();
+        assert!(!text.contains(MARKER), "{text}");
+        for l in &lines {
+            assert!(!l.contains(MARKER), "{l}");
         }
     }
 }

@@ -751,7 +751,9 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
 /// `app-blocks`. `damage [--s2 FILE]`: `DIR/damage.tsv`,
 /// `DIR/depth.tsv` and `DIR/damage-summary.tsv` over S2's nine
 /// recordings at Glyph, Line and Paragraph. `text`: `DIR/quality.tsv` and
-/// `DIR/concat.tsv` on the text page at sixteen ems. Returns the lines to print;
+/// `DIR/concat.tsv` on the text page at sixteen ems. `ratios --data DIR`:
+/// `DIR/ratios.tsv` from a comparison's two `samples.tsv` (section 7).
+/// Returns the lines to print;
 /// an error for bad arguments (`Err((2, ...))`) or a failed check
 /// (`Err((1, ...))`: with `--s2 FILE`, a frame's instances, damaged
 /// pixels or `own_tiles` not the file's).
@@ -764,6 +766,10 @@ pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
     if args.first().map(String::as_str) == Some("text") {
         let parsed = app_counts::parse_text_args(&args[1..]).map_err(|e| (2, e))?;
         return app_counts::run_text(&parsed);
+    }
+    if args.first().map(String::as_str) == Some("ratios") {
+        let parsed = app_counts::parse_ratios_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_ratios(&parsed);
     }
     let parsed = app_counts::parse_args(args).map_err(|e| (2, e))?;
     app_counts::run(&parsed)
@@ -955,6 +961,17 @@ pub fn rotated(units: &[Unit], rotation: usize) -> Vec<Unit> {
     units[k..].iter().chain(&units[..k]).copied().collect()
 }
 
+/// `blocks` in the order a unit of design/020's groups runs them
+/// (section 7): as listed when `rotation` ([`Params::rotation`]) is
+/// even, reversed when it is odd.
+///
+/// READING: one helper for every such group; the design states the rule,
+/// not where it lives.
+pub fn ordered_blocks<T>(blocks: Vec<T>, rotation: usize) -> Vec<T> {
+    let _ = (blocks, rotation);
+    todo!("a3: ordered_blocks")
+}
+
 /// The workloads' parameters (design/009's defaults).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
@@ -987,6 +1004,11 @@ pub struct Params {
     /// `bench` units run only this kind's block without markers. `None`
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
+    /// The runs already in the output directory: the value [`rotated`]
+    /// takes for the run (design/020 sections 1 and 7). Read by the
+    /// groups of design/020 only, through [`ordered_blocks`]; not written
+    /// into the run's `params` item. Default 0.
+    pub rotation: usize,
 }
 
 impl Default for Params {
@@ -1003,6 +1025,7 @@ impl Default for Params {
             probe_factor: 1,
             busy_fraction: 0.0,
             bench_only: None,
+            rotation: 0,
         }
     }
 }
@@ -1410,4 +1433,33 @@ pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<Summary
         });
     }
     out
+}
+
+/// The block order of design/020's groups (section 7).
+#[cfg(test)]
+mod ordered_blocks_tests {
+    use super::ordered_blocks;
+
+    /// As listed for an even rotation, reversed for an odd one; one
+    /// block or none unchanged.
+    ///
+    /// Catches: a rotation left by `rotation` (as `rotated` does with
+    /// units) in place of a reversal (3 blocks at rotation 1: b c a, not
+    /// c b a); the parity inverted (run 0 reversed); the list reversed
+    /// at every rotation.
+    #[test]
+    #[ignore = "a3"]
+    fn reversed_on_odd_rotations() {
+        let listed = vec!["a", "b", "c"];
+        for (rotation, want) in [
+            (0, ["a", "b", "c"]),
+            (1, ["c", "b", "a"]),
+            (2, ["a", "b", "c"]),
+            (7, ["c", "b", "a"]),
+        ] {
+            assert_eq!(ordered_blocks(listed.clone(), rotation), want, "{rotation}");
+        }
+        assert_eq!(ordered_blocks(vec![1], 1), vec![1]);
+        assert_eq!(ordered_blocks(Vec::<u8>::new(), 3), Vec::<u8>::new());
+    }
 }
