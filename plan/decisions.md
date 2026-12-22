@@ -1672,3 +1672,22 @@ Josh approved both.
   (`spinext/reports/n4-hang/` on `spinext-n4`) may run again in the
   night of 2026-12-22, after the timing gate, in the runs needed to
   isolate the cause.
+
+## D-110 — design/021 amended: the renderer's trace markers (2026-12-22)
+
+Josh approved three changes for step t2 of design/021:
+
+- **The renderer's CPU leaf `commit` is named `submit`**, under `flush`
+  and under `render_call`, since a name may not repeat along a path and
+  the harness's `commit` stands above it. The flow from a commit to its
+  GPU slice starts at `submit`.
+- **Three tests of step t1 look at the harness's own slices only**
+  (category `timing`), as strictly as before, and let the renderer's
+  be: `a_traced_block_of_zooms` and `a_traced_block_of_moves` in
+  `spinext-timing`'s `workloads/trace_glyph.rs`, and
+  `a_traced_runs_files` in its `tests/gpu_trace.rs`.
+- **Markers are added for parts of the renderer the design does not
+  name** and that take time on a Paris zoom: settling before a
+  compaction, clearing the queues after a flush, placing items from
+  bounds, and validating the frame. `write_tables` also covers the flat
+  fills' tables.

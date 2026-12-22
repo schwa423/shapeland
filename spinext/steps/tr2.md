@@ -165,3 +165,6 @@ line.
   test step's).
 - The replay also reports `crossing-back-out`: which slice now holds
   the rise that tr1 saw in `wait`.
+
+- D-110 and the rulings at the end of `tr2-t.md` hold: the renderer's
+  leaf is `submit`; the new names; the rows directly under `frame`.
