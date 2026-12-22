@@ -26,6 +26,7 @@ use super::{
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
 };
+use crate::trace::session::Tracer;
 use crate::window::Display;
 use crate::{Item, Unavailable};
 
@@ -174,6 +175,8 @@ pub(super) struct Host<'w> {
     workgroup: Option<&'w Workgroup>,
     display: Option<&'w mut Display>,
     pub blocks: Vec<BlockResult>,
+    /// The run's trace, with `--trace` or `--trace-discard` (design/021).
+    pub tracer: Option<Tracer>,
 }
 
 impl Host<'_> {
@@ -191,6 +194,7 @@ impl Host<'_> {
             workgroup: None,
             display: None,
             blocks: Vec::new(),
+            tracer: Tracer::start(&params)?,
         })
     }
 
@@ -674,6 +678,9 @@ impl Host<'_> {
                 ),
             );
         }
+        if let Some(t) = &mut self.tracer {
+            t.end_block(&name);
+        }
         self.blocks.push(BlockResult {
             name,
             frames: obs,
@@ -760,6 +767,7 @@ pub(crate) fn run_units_in(
         workgroup: workgroup.as_ref(),
         display,
         blocks: Vec::new(),
+        tracer: Tracer::start(params)?,
     };
     for unit in units {
         match unit {

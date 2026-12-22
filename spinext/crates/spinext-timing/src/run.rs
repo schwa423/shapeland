@@ -13,6 +13,7 @@
 //!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
 //!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
 //!     [--busy-loop F] [--bench-only KIND]
+//!     [--trace | --trace-discard] [--trace-events N]
 //! ```
 //!
 //! - `--profile`: the thread profile, `v1` (default) or `v2`
@@ -115,6 +116,14 @@
 //!   `deep-zoom`) without markers, so that with `--samples N` one block
 //!   runs for as long as a sampler needs. The `params` item gains
 //!   `bench_only KIND`.
+//! - `--trace` (design/021): the timed frames' slices, recorded and
+//!   written to `DIR/run-N.trace.json`, `N` the run's number
+//!   ([`crate::trace`]); `--trace-discard`: recorded and drained the same
+//!   and nothing written; at most one of the two. The run's flags gain
+//!   `traced` and its items `trace`
+//!   ([`crate::trace::session::trace_item`]); a directory holds only
+//!   traced runs or none. `--trace-events N`: the events a thread's
+//!   buffer holds, 1 to [`MAX_TRACE_EVENTS`] (default [`TRACE_EVENTS`]).
 //!
 //! The run's `corpus` item says where the test kit found the corpus
 //! (`compiled` or `environment`, from `SPINEXT_CORPUS`), never the path.
@@ -130,6 +139,7 @@ use std::time::Duration;
 
 use crate::state::RunState;
 use crate::stats::{EstablishedRule, SlowThresholds};
+use crate::trace::{MAX_TRACE_EVENTS, TRACE_EVENTS, TraceMode};
 use crate::tsv::{
     self, RunRecord, RunsFile, SampleRecord, SamplesFile, SummaryFile, field, read_table,
     write_table,
@@ -345,6 +355,27 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         BenchKind::ALL.map(BenchKind::name).join(", ")
                     )
                 })?);
+            }
+            "--trace" | "--trace-discard" => {
+                if p.trace != TraceMode::Off {
+                    return Err("--trace and --trace-discard: at most one, once".into());
+                }
+                p.trace = match flag.as_str() {
+                    "--trace" => TraceMode::Write,
+                    _ => TraceMode::Discard,
+                };
+            }
+            "--trace-events" => {
+                let v = value()?;
+                p.trace_events = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MAX_TRACE_EVENTS).contains(n))
+                    .ok_or_else(|| {
+                        format!(
+                            "--trace-events: {v:?} (1 to {MAX_TRACE_EVENTS}, default {TRACE_EVENTS})"
+                        )
+                    })?;
             }
             f => return Err(format!("unknown argument {f:?}")),
         }

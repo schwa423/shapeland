@@ -375,15 +375,17 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
 /// of those only rows that pass the two guards (D-45). The verdicts are
 /// decided in this order, the first that applies winning:
 ///
-/// 1. [`Verdict::Probe`]: a calibration probe's row;
-/// 2. [`Verdict::Paced`]: a row of a paced block;
-/// 3. [`Verdict::NotEnoughRuns`]: a build has fewer runs than the rule's
+/// 1. [`Verdict::Traced`]: any row, when a run of either build is traced
+///    (design/021 section 7);
+/// 2. [`Verdict::Probe`]: a calibration probe's row;
+/// 3. [`Verdict::Paced`]: a row of a paced block;
+/// 4. [`Verdict::NotEnoughRuns`]: a build has fewer runs than the rule's
 ///    minimum;
-/// 4. [`Verdict::NearZero`]: the row's median is under the floor in
+/// 5. [`Verdict::NearZero`]: the row's median is under the floor in
 ///    either build ([`is_near_zero`]);
-/// 5. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
+/// 6. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
 ///    probe row of the block);
-/// 6. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
+/// 7. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
 ///    established rule says.
 ///
 /// Only the last two are judgements; a row with any other verdict keeps
@@ -411,11 +413,17 @@ pub enum Verdict {
     /// differed over the block, and the row is not judged (D-45). The
     /// remedy is more runs.
     Drift,
+    /// A row of a comparison one of whose runs, of either build, has the
+    /// flag `traced` ([`crate::trace::session::is_traced`]): reported with
+    /// its figures, ratio and interval, and not judged. Such a comparison's
+    /// header gains the item `traced`, and its counts line ends `, traced
+    /// N`; without a traced run both are as if there were no such verdict.
+    Traced,
 }
 
 impl Verdict {
     /// `established`, `not established`, `not enough runs`, `probe`,
-    /// `paced`, `near zero` or `drift`.
+    /// `paced`, `near zero`, `drift` or `traced`.
     pub fn name(self) -> &'static str {
         match self {
             Verdict::Established => "established",
@@ -425,6 +433,7 @@ impl Verdict {
             Verdict::Paced => "paced",
             Verdict::NearZero => "near zero",
             Verdict::Drift => "drift",
+            Verdict::Traced => "traced",
         }
     }
 }
@@ -446,6 +455,7 @@ impl std::str::FromStr for Verdict {
             "paced" => Ok(Verdict::Paced),
             "near zero" => Ok(Verdict::NearZero),
             "drift" => Ok(Verdict::Drift),
+            "traced" => Ok(Verdict::Traced),
             _ => Err(format!("not a verdict: {s:?}")),
         }
     }

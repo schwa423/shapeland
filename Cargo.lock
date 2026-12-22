@@ -2519,12 +2519,14 @@ dependencies = [
  "pollster",
  "raw-window-handle",
  "raw-window-metal",
+ "serde_json",
  "spinext-core",
  "spinext-cpu",
  "spinext-metal",
  "spinext-retain",
  "spinext-simd",
  "spinext-testkit",
+ "spinext-trace",
  "vello",
  "vello_common",
  "vello_cpu",
@@ -2532,6 +2534,10 @@ dependencies = [
  "wgpu",
  "winit",
 ]
+
+[[package]]
+name = "spinext-trace"
+version = "0.0.1"
 
 [[package]]
 name = "spirv"
