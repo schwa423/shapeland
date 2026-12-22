@@ -1527,3 +1527,23 @@ synthesis. For this research agents may read the Fuchsia checkout
 (not Spinel or its sort library), and Josh allowed a Skia checkout at
 `~/hacking/skia` and a fresh Flutter one beside his old
 `~/hacking/flutter` (left untouched: it holds uncommitted changes).
+
+## D-103 — Android on Vulkan will be an important target (2026-12-22)
+
+Josh (2026-12-22): "while we're doing our work on MacOS/Metal
+currently, Android/Vulkan will be an important target." Recorded as
+direction, not as a design: the port itself stays OQ-38's question.
+What it asks of work done meanwhile (my reading, to be corrected by
+Josh where wrong):
+
+- A design that changes the renderer's structure (the per-tile
+  direction, GPU flattening, a coverage-rule change, effects) states
+  which of its assumptions are Metal's or Apple GPUs' and what each
+  would cost on Vulkan and on a mobile tile-based GPU; a result
+  measured on one Apple GPU is said to be that.
+- Research separates desktop from mobile evidence and Metal from
+  Vulkan from GLES, and does not average across them
+  (`research/effects-taxonomy.md`, "Target platforms").
+- Portable crates stay free of Apple-only dependencies; the check
+  script's Android clippy stage already holds the Spinext crates to
+  building for `aarch64-linux-android`.

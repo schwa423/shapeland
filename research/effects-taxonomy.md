@@ -88,6 +88,19 @@ the work (opacity and transform, say, against blur radius). Any cache
 that was added and later removed or restricted because it cost more
 than it saved, and why.
 
+## Target platforms
+
+The work is on macOS and Metal today; Android on Vulkan will be an
+important target (D-103). So for every effect the notes and the
+synthesis separate what holds on a desktop-class GPU from what holds
+on a mobile tile-based GPU: the cost of an extra render pass and of
+reading the destination (framebuffer fetch, input attachments, a
+copy), MSAA resolve, memory bandwidth, pipeline compilation and its
+caches on Vulkan, and what the Android compositor and hardware
+composer take over (rounded corners, blur, hole punch, overlays).
+Measurements are kept apart by platform and backend, never averaged
+across them.
+
 ## Part 4: what it means for a vector scene graph (synthesis only)
 
 Per effect class: how it widens damage; whether damage comes to depend
