@@ -71,6 +71,8 @@ section.
   frame, with nothing retained across frames. Filters/blur status not
   re-researched; see [research/renderer-damage-findings.md](../research/renderer-damage-findings.md). Status: **Open — research
   task**.
+  The effects study is done: `research/effects-taxonomy-findings.md`
+  (what Vello offers in its section 3.1; options and picks in 1.3 and 6).
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
   scheme? Status: **Resolved** (2026-08-17) — own the A/B textures outright
@@ -843,3 +845,5 @@ section.
   Effects API in review is (`research/effects-taxonomy-notes/fuchsia-ca-css.md`
   section 1.5). What are its objects, what do clients retain, and how do
   effects apply to vector content under a transform? Status: **Open**.
+  The effects study's options for such an API, for the owner to pick:
+  `research/effects-taxonomy-findings.md` sections 1.3 and 6.

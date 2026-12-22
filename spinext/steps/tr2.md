@@ -155,3 +155,13 @@ or encoding order changed; the check's status lines and totals;
 block; each mutation, the test that caught it and the proof it is
 restored; each run's power state; every open point, with file and
 line.
+
+## Added 2026-12-22 (after tr1; D-106)
+
+- Both sets of rulings at the end of `tr1.md` hold. Base binary of the
+  symbol check: `target/timing-bin/34cb92d-c1` in the `spinext`
+  worktree; yours is built the same way (one codegen unit a crate).
+- `trace-diff --judged` refuses a traced comparison (its test is the
+  test step's).
+- The replay also reports `crossing-back-out`: which slice now holds
+  the rise that tr1 saw in `wait`.

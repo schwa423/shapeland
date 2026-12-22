@@ -231,8 +231,10 @@ Invariants a test checks (I1 to I8):
    since the last compaction and every held raster learned; a
    compaction is encoded only with no held raster unlearned and no
    release pending.
-7. A flush writes a staging set that is free, or the call has recorded
-   one blocking wait for the older set first.
+7. A flush writes one of staging sets 0 and 1 that is free, or the call
+   has recorded one blocking wait for the older of the two first; an
+   early flush (design/019) writes only its own early set, which is
+   free.
 8. `wait_until(v)` returns with completed ≥ v, counting one `Tally`
    wait.
 
@@ -291,6 +293,11 @@ otherwise it touches neither the timeline nor the command buffers
   steady churn, so holes grow without bound [I]; (c) a compaction
   kernel that also moves the unlearned tail. **Pick (a)** (Q2): it is
   rare (once per live size of churn) and counted; (c) changes a kernel.
+  Only the first flush of a group may compact (design/019, Q3 (a)): a
+  group is the early flushes since the last flush that was not early,
+  with the flush or render that follows them. A compaction that comes
+  due inside a group is left to the next group's first flush, and an
+  early flush is not made where a compaction would make it wait.
 - **Pending releases at a compaction** are settled before it is
   encoded. The compaction moves held rasters only, so a release still
   pending would later be folded from a header the compaction did not
@@ -591,7 +598,8 @@ item 1; pick, D-71): no command buffer and no wait; `gpu_batch`'s
 **Q2. A compaction due while held rasters are unlearned.** (a) The
 compacting flush waits for them and for the pending releases, folding
 those first, as today's compacting render waits for every flush (pick:
-rare, counted). (b) Postpone: unbounded holes
+rare, counted); only a group's first flush compacts (design/019,
+Q3 (a)). (b) Postpone: unbounded holes
 under churn. (c) A kernel that moves the unlearned tail: no wait, a
 kernel change.
 
