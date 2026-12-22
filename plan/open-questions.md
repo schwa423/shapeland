@@ -859,3 +859,7 @@ section.
 - **OQ-53 — A renderer's capabilities:** groups, clips, image item.
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
+- **OQ-55 — What a per-tile raster's conformance is:** its coverage
+  bytes, or a raster value recomputed for the test.
+- **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
+  size, how the blend selects a binding, what it costs.

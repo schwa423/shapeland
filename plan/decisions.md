@@ -1704,3 +1704,22 @@ What it covers is the design's section "What approval covers": the
 design as the contract, probes e1 and e2, and the writing of e3's
 design. No change to `SPEC.md`, a renderer or the `Renderer` traits.
 OQ-11 is answered; OQ-8 and OQ-50 in part; OQ-51 to OQ-54 are added.
+
+## D-112 — design/023: the per-tile probe and CPU study approved (2026-12-22)
+
+Josh approved the design's six picks as the basis of a probe, and
+steps pt0a to pt2 on branches that are never merged, with about 80
+minutes of GPU time at timing gates. Not approved: any change to
+`SPEC.md`, `COUNTERS.md`, a golden, a fixture, a protected test or a
+kernel on `spinext`. The design's stop figures hold: the work ends by
+itself only if Paris's pan is no faster at both sizes in two
+comparisons; every other bad figure stops for him. OQ-55 and OQ-56 are
+added.
+
+## D-113 — One line of an a6 test counts text pairs only (2026-12-22)
+
+Josh approved it on the `spinext-020` branch:
+`app_text_baselines::tests::app_counts_ratios_takes_the_pairs` counts
+the pairs of `ratio_pairs()` whose numerator starts with `text/`,
+since later groups of design/020 add their own pairs to that list. No
+other assertion changes.
