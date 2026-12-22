@@ -15,8 +15,12 @@
 #         fmt, clippy and android clippy of them, then their tests. The
 #         tests of a GPU crate (spinext-metal, spinext-retain,
 #         spinext-timing) run once, with Metal required, under the lock.
-#         Two things are left to the full tier: the 200-repeat soak
-#         (gpu_render's two_hundred_under_api_validation_in_release), and,
+#         Three things are left to the full tier: the 200-repeat soak
+#         (gpu_render's two_hundred_under_api_validation_in_release);
+#         gpu_compare's compare_against_itself_with_busy_loop, which
+#         compares two timings of 2 runs a side and fails when another
+#         job compiles beside it (when it is a full tier's only failure,
+#         rerun it alone on a quiet machine before deciding); and,
 #         when FEATURES is set, spinext-timing's tests in the default
 #         build (they run with the features only; TIMING_DEFAULT=1 runs
 #         both, for a step with tests that exist only without a feature).
@@ -92,6 +96,7 @@ pkgs() { for c in $@; do print -n -- "-p $c "; done; }
 step fmt cargo fmt --check
 
 if [[ $TIER == fast ]]; then
+    FAST_SKIP=(--skip two_hundred_under_api_validation_in_release --skip compare_against_itself_with_busy_loop)
     CPU=(); GPU=()
     for c in $NAMED; do
         if (( ${GPU_CRATES[(Ie)$c]} )); then GPU+=($c); else CPU+=($c); fi
@@ -105,7 +110,7 @@ if [[ $TIER == fast ]]; then
         GPU=(${GPU:#spinext-timing})
     fi
     if (( ${#GPU} )); then
-        locked step gpu metal cargo test --offline --release $(pkgs $GPU) ${=TESTS:-} --no-fail-fast -- --skip two_hundred_under_api_validation_in_release
+        locked step gpu metal cargo test --offline --release $(pkgs $GPU) ${=TESTS:-} --no-fail-fast -- $FAST_SKIP
     fi
 else
     ANDROID=(${NAMED:-$ANDROID_DEFAULT})
@@ -118,8 +123,9 @@ fi
 
 if [[ -n "${FEATURES:-}" ]]; then
     step clippy-features cargo clippy --offline -p spinext-timing --features $FEATURES --all-targets -- -D warnings
-    FTESTS=(); [[ $TIER == fast ]] && FTESTS=(${=TESTS:-})
-    locked step test-features metal cargo test --offline --release -p spinext-timing --features $FEATURES $FTESTS --no-fail-fast
+    FTESTS=(); FSKIP=()
+    if [[ $TIER == fast ]]; then FTESTS=(${=TESTS:-}); FSKIP=(-- --skip compare_against_itself_with_busy_loop); fi
+    locked step test-features metal cargo test --offline --release -p spinext-timing --features $FEATURES $FTESTS --no-fail-fast $FSKIP
 fi
 if [[ -n "${IGNORED:-}" ]]; then
     locked step ignored metal cargo test --offline --release ${=IGNORED} --no-fail-fast -- --ignored
