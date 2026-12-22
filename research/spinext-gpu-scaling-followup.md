@@ -504,3 +504,45 @@ So the marker belongs in any per-tile design as a matter of course
 recalls, unchecked), but on the scene that sets the per-tile path's
 cost it moves the totals by a few percent, and the ranking of section
 9 stands.
+
+## 11. Is a page of body text denser than Paris? (counts)
+
+The owner's question, after section 10: Paris is extreme, so a marker
+that breaks even on it is probably a gain in general, but could dense
+body text be denser still? Pages of black prose on a white rectangle
+(the corpus's Noto Sans; em 14 px, line height 20, margin 20, pens
+rounded to 1/4 px as `multiapp` does; and em 28 with line height 40),
+filled to the surface's edge, a fill per (glyph, phase) and a fill per
+line (`data/d2-solid/d2-solid-text.tsv`). Nothing is timed.
+
+| | em 14, glyphs, 1280 × 800 | em 14, lines, 1280 × 800 | em 14, glyphs, 2048 × 2048 | em 28, glyphs, 2048 × 2048 | Paris 1280 × 800 | Paris 2048 × 2048 |
+|---|---|---|---|---|---|---|
+| instances | 5,518 | 39 | 23,089 | 5,847 | 50,620 | 50,620 |
+| segment records per surface tile, mean | 42 | 42 | 43 | 15 | 271 | 84 |
+| list depth, median / 90th / max | 4 / 6 / 9 | 2 / 3 / 3 | 4 / 6 / 9 | 2 / 3 / 4 | 30 / 61 / 161 | 15 / 25 / 101 |
+| edge slots per megapixel | 11,087 | 4,403 | 11,107 | 4,974 | 103,997 | 49,990 |
+| records per edge slot, mean | 14.9 | 37.6 | 15.1 | 11.7 | 10.2 | 6.6 |
+| MB written today / with a marker | 3.92 / 2.91 | 2.17 / 1.15 | 16.1 / 11.9 | 9.50 / 5.34 | 29.1 / 27.3 | 65.8 / 53.9 |
+
+- **Text is several times sparser than Paris by every per-tile
+  measure**: a sixth of its records per tile at 1280 × 800 and half
+  at 2048 × 2048, lists a quarter to an eighth as deep. Only records
+  per edge slot are higher, most with a fill per line, where one
+  slot holds the records of several glyphs.
+- **The marker gains more on text than on Paris, from the
+  background alone.** Every solid slot on these pages is the white
+  rectangle's, one per surface tile: 26% of the bytes written with a
+  fill per glyph at em 14, 47% with a fill per line, 44% and 55% at
+  em 28. It hides nothing (it is at the bottom of every list).
+- **Not allocating untouched slots saves little here** (1% to 14%):
+  glyph and line boxes are nearly all edge or background. On Paris it
+  is the larger saving (38% and 60%).
+- The rectangle's right column is counted as edge though all its
+  bytes are 255 (its vertical edge on the surface's boundary makes
+  records in the last tile column): a marker decided after coverage
+  would catch it.
+- Not counted: shaping and kerning, window chrome, groups, clips,
+  translucency, paragraph fills, other views.
+
+So Paris stays the hard case for the per-tile path, and the marker
+costs nothing where it does not help.

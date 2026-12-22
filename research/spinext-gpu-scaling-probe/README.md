@@ -113,3 +113,8 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   bytes a "solid" marker would leave, and what an opaque solid entry
   hides beneath it in each surface tile's list. Follow-up section 10.
   `d2.patch` holds this round's code (against `8e71d33`).
+- `data/d2-solid/d2-solid-text.tsv` (2026-12-22; CPU counts): the
+  same counts with density columns (records and fills per surface
+  tile, list depth, edge slots per megapixel) on pages of body text, a
+  fill per glyph and a fill per line, beside Tiger and Paris.
+  Follow-up section 11.

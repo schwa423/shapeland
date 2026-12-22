@@ -1,0 +1,40 @@
+# d2-solid: per unit (scene at surface size; zoom view A, first preparation, tile 16 px), the
+# relaxed per-tile path's slots (one per placement and surface tile of the placement's bounding
+# box) by kind, from the probe's CPU frame tables and the exact (R24 to R35) coverage of every
+# slot pixel. CPU only.
+# Kinds of a slot: edge = at least one segment record; solid = no record and all 256 coverage
+# bytes 255 (the incoming cover is inside under the placement's fill rule); interior_zero = no
+# record, nonzero incoming cover, coverage 0 (even-odd with an even cover); untouched = no record
+# and zero incoming cover; other = no record and coverage neither all 0 nor all 255;
+# other_rows_uniform = of those, the slots whose every pixel row is uniform (rows differ only:
+# a horizontal edge, which has no record, crosses the tile). edge_all255 = edge slots whose 256
+# bytes are nevertheless all 255.
+# Bytes: 256 a slot. *_bytes_alloc = every allocated slot holds bytes (today's buffer);
+# listed = the slots the coverage kernel writes today (edge + solid + interior_zero + other);
+# marker = only edge and other slots hold bytes.
+# z list = per surface tile, the listed slots of that tile in z order (today's blend reads 256
+# bytes of each); blend_bytes_* = bytes the blend reads today, and if solid entries are not read.
+# Occlusion: per surface tile, T = the topmost solid entry whose instance is opaque (opacity 255,
+# colour alpha 255, every enclosing group with opacity 255 and no clip). beneath_* = entries
+# below T by kind (a blend starting at T skips them; beneath_edge includes other slots); share_entries = beneath / all entries;
+# share_bytes = bytes those skipped entries would be read for today / blend_bytes_today.
+# edge_no_cov = edge (and other) slots below T in their (only) surface tile: no coverage needed at all.
+# depth_* = entries per surface tile over all surface tiles (median, 90th percentile, max),
+# before (all entries) and after (from T up, T included; all entries when the tile has no T).
+# Density: instances, fills, segments = the frame's instances (with the queued fills they
+# place), queued fills, and their segments; records = segment records over all slots;
+# recs_per_edge_* = records per edge slot (mean, 90th percentile, max); recs_per_tile_* =
+# records per surface tile (over all surface tiles); depth_mean = mean list depth (listed
+# instances per surface tile); fills_per_tile_* = distinct fills among a surface tile's listed
+# entries (mean, 90th percentile, max); edge_per_mpx = edge slots per million surface pixels.
+unit	slots_alloc	edge	edge_all255	solid	interior_zero	untouched	other	other_rows_uniform	bytes_alloc	bytes_listed	bytes_marker	cov_pixels_today	cov_pixels_marker	surface_tiles	z_entries	z_edge	z_solid	z_interior_zero	blend_bytes_today	blend_bytes_no_solid	z_other	tiles_with_T	beneath_edge	beneath_solid	beneath_interior_zero	share_entries	share_bytes	edge_no_cov	depth_before_median	depth_before_p90	depth_before_max	depth_after_median	depth_after_p90	depth_after_max	instances	fills	segments	records	recs_per_edge_mean	recs_per_edge_p90	recs_per_edge_max	recs_per_tile_mean	recs_per_tile_p90	recs_per_tile_max	depth_mean	fills_per_tile_mean	fills_per_tile_p90	fills_per_tile_max	edge_per_mpx
+text14-glyph-1280x800	15450	11353	50	3950	0	147	0	0	3955200	3917568	2906368	3917568	2906368	4000	15303	11353	3950	0	3917568	2906368	0	3950	0	0	0	0.0000	0.0000	0	4	6	9	4	6	9	5518	864	24002	169476	14.93	36	57	42.4	71	105	3.83	3.80	6	9	11087
+text14-line-1280x800	9026	4509	50	3950	0	567	0	0	2310656	2165504	1154304	2165504	1154304	4000	8459	4509	3950	0	2165504	1154304	0	3950	0	0	0	0.0000	0.0000	0	2	3	3	2	3	3	39	39	171708	169502	37.59	68	105	42.4	71	105	2.11	2.11	3	3	4403
+text14-glyph-2048x2048	63403	46585	128	16256	0	562	0	0	16231168	16087296	11925760	16087296	11925760	16384	62841	46585	16256	0	16087296	11925760	0	16256	0	0	0	0.0000	0.0000	0	4	6	9	4	6	9	23089	1237	33253	704136	15.12	36	57	43.0	70	112	3.84	3.81	6	9	11107
+text14-line-2048x2048	36921	18283	128	16256	0	2382	0	0	9451776	8841984	4680448	8841984	4680448	16384	34539	18283	16256	0	8841984	4680448	0	16256	0	0	0	0.0000	0.0000	0	2	3	3	2	3	3	101	101	715086	704215	38.52	68	112	43.0	70	112	2.11	2.11	3	3	4359
+text28-glyph-2048x2048	38080	20863	128	16256	0	961	0	0	9748480	9502464	5340928	9502464	5340928	16384	37119	20863	16256	0	9502464	5340928	0	16256	0	0	0	0.0000	0.0000	0	2	3	4	2	3	4	5847	833	28359	244234	11.71	26	54	14.9	35	65	2.27	2.26	3	4	4974
+text28-line-2048x2048	34240	13262	128	16256	0	4722	0	0	8765440	7556608	3395072	7556608	3395072	16384	29518	13262	16256	0	7556608	3395072	0	16256	0	0	0	0.0000	0.0000	0	2	2	3	2	2	3	51	51	228019	244254	18.42	37	65	14.9	35	65	1.80	1.80	2	3	3162
+tiger-1280x800	23372	5750	6	3430	0	14192	0	0	5983232	2350080	1472000	2350080	1472000	4000	9180	5750	3430	0	2350080	1472000	0	1425	812	2005	0	0.3069	0.3069	812	0	8	28	0	4	22	182	182	46670	54411	9.46	20	91	13.6	43	344	2.29	2.29	8	28	5615
+tiger-2048x2048	140061	16167	20	28647	0	95247	0	0	35855616	11472384	4138752	11472384	4138752	16384	44814	16167	28647	0	11472384	4138752	0	9835	2774	18812	0	0.4817	0.4817	2774	2	8	26	1	3	20	182	182	73164	94216	5.83	12	111	5.8	18	299	2.74	2.74	8	26	3855
+paris-1280x800	183510	106493	4	7089	0	69781	147	147	46978560	29114624	27299840	29114624	27299840	4000	113729	106493	7089	0	29114624	27299840	147	2455	69	4573	0	0.0408	0.0408	69	30	61	161	28	59	160	50620	50620	1096346	1084143	10.18	20	315	271.0	600	1560	28.43	28.43	61	161	103997
+paris-2048x2048	636353	209673	383	46777	0	379151	752	752	162906368	65843712	53868800	65843712	53868800	16384	257202	209673	46777	0	65843712	53868800	752	15372	547	30725	0	0.1216	0.1216	547	15	25	101	13	23	99	50620	50620	1224006	1374238	6.55	14	158	83.9	163	917	15.70	15.70	25	101	49990
