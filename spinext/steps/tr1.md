@@ -184,3 +184,33 @@ totals; `symbol-diff`'s output; `Cargo.lock`'s diff; the refusal's
 code as built at the checkpoint; each mutation, the test that caught
 it and the proof it is restored; each smoke run's power state; every
 open point, with file and line.
+
+## Rulings at the t1a checkpoint (main session, 2026-12-22; D-106)
+
+1. **The symbol check** (approved by the owner): both binaries are
+   built as one codegen unit a crate
+   (`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, a target directory of its
+   own). The base is `target/timing-bin/efd05ef-c1` of the `spinext`
+   worktree, built by the changed `build-rev.sh`; it exists when the
+   main session says so. The diff need not be empty: every line outside
+   `spinext_timing::trace::` and the recorder crate is explained in the
+   report by what put it there (a site, the harness code, a constant).
+   `build_second` going out of line for the three renderers: say which
+   scope does it; keep it if the function is called once a frame. A
+   line in a renderer crate, or a function called for every instance,
+   that you cannot explain is a stop.
+2. **`TRACE_EVENTS` is 2^16** (approved). The main session changed the
+   assertion in `trace/tests/commands.rs` to match; you change the
+   constant and what the docs say. The design's 64 bytes an event is
+   not met and need not be: give the size (248 bytes) in `TRACE.md`.
+3. **`shift` and `full` both recorded** on a move whose offset leaves
+   its range: accepted, with your change to `TRACE.md`.
+4. **`flush_no_wait` without a slice** counts as `frame`'s own time:
+   accepted for t1; `TRACE.md` says so. t2 places the renderer's
+   slices.
+5. **Traced rows are left out of `compare`'s interval lines**: do it in
+   t1b, with no change to an untraced comparison's output.
+6. The refusal in `compare.rs` is accepted as built.
+7. The directory check's error names the directory again.
+8. The replay and every smoke binary of t1b are built as one codegen
+   unit too, both sides alike.

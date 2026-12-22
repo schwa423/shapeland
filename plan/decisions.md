@@ -1600,3 +1600,40 @@ on `bench` at 2048 × 2048 the zoom's `frame_cpu` also rises, by 1.7 ms
 1.0 ms (4 to 6%); and the design's prediction of at most 1.03 for
 `frame_cpu` failed on `bench-second` at 2048 × 2048 (1.060). The full
 list is in `spinext/reports/flush-overlap.md`.
+
+## D-106 — Timing binaries are built as one codegen unit a crate; the tracer's default buffer is 2^16 events (2026-12-22)
+
+Josh approved both, on two findings of design/021's step t1a.
+
+- **One codegen unit.** With cargo's default, code added anywhere in a
+  crate can change how the compiler splits it and so what is inlined
+  elsewhere: that is what made design/019's first step look slower than
+  it was. Built as one unit, the binary that misled then has the cache
+  key's hash inlined, and the tracer's unexplained symbol differences
+  fall from 80 to 11. `spinext/scripts/build-rev.sh` builds this way
+  into `target/timing-bin/REV-c1`, from the gate of 2026-12-22 on.
+  Figures of the two kinds of binary are not compared with each other.
+- **This amends design/021's symbol check** (its Predictions and Steps
+  ask for an empty `symbol-diff`): both binaries are built as one unit,
+  every line outside the tracer's own code is explained in the step's
+  report, and the judged comparison decides.
+- **`--trace-events` defaults to 2^16 a thread**, in place of the
+  design's 2^18: an event is 248 bytes, not 64, so this keeps the
+  design's 16 MB. The design expects at most 300 slices a frame over 31
+  frames, about 9,300.
+
+## D-107 — A design for effects on nodes is drafted from the study's five picks (2026-12-22)
+
+Josh approved drafting an effects design on the picks of
+`research/effects-taxonomy-findings.md` section 1.3: closed kinds, one
+a node, nested to a depth; groups with opacity and clip only across the
+renderer boundary; shape-based shadows first; backdrop blur specified
+early, gated and built late; an effect's input and output retained
+separately and never stale. Nothing is built before the design itself
+is approved (D-1).
+
+His correction on shadows: those of the 2.5D plan are sharp-edged
+"unless we have a smart idea how to do better", and are cast across an
+arbitrary distance that depends on height, possibly entirely apart from
+the caster on screen. The design treats the projected shadow and the
+soft drop shadow as two mechanisms.
