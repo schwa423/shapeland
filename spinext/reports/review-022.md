@@ -291,3 +291,149 @@ pixels?** (M7)
   at ⌈3 sigma⌉ texels; a build may choose another kernel. They show the bounds are not
   safe, not what a build would give.
 - Whether Vello behind the M1 seam can serve as B; it was not read for this review.
+
+---
+
+# Second pass
+
+Reviewed: `design/022-effects.md` at `3b40542` (650 lines), against the nine items above and
+for what the revision introduced. Same rules and marks. Sections are the design's.
+
+## Verdict
+
+**Not ready yet: 6 must-fix left, each a sentence or a table cell. No third full pass is
+needed.** Seven of the nine items are fixed in substance. M1 and M2 now have the right
+mechanism (valid region, pending damage), but frames can still be built that are stale by
+the rules as written, and sections 1, 4 and 5 are what approval makes the contract. No pick
+is overturned.
+
+## The nine items
+
+| Item | State |
+|---|---|
+| M1 valid region | Mechanism right; the regions are too small (N2) |
+| M2 pending damage, fallback, capture | Mechanism right; three holes (N1, N3, N4) |
+| M3 blur damage rule | **Fixed.** Checked by brute force over which pixels read a changed texel, m = 0 to 5, three sigmas a scale, every alignment: no miss [C]. The 8 and 15 px are right |
+| M4 image item | **Fixed**, by narrowing it and dropping the claims. Nested scale is in the key. A stays four-channel |
+| M5 Forma | **Fixed** but for S2 and S3 below |
+| M6 P1, P3, P4 | **Fixed**; each now follows from the design's own tables. P4 is right where section 4 is not (N2) |
+| M7 backdrop | Ruled on; its validity test is incomplete (N4), and the shares do not add up (N5) |
+| M8 steps | **Fixed** for e2, e7, e8, P5 to P7. e1's tolerance will probably not be met (N6) |
+| M9 first page | **Fixed**; see "The first page" |
+
+## Must fix
+
+**N1. Level one can be shown stale after a hidden change.** Section 4 gives level one's
+pending damage as "level two's changes". While a node is hidden, damage waits at level two
+and level two does not change, so level one records nothing. Then level two is dropped,
+because "pending damage passes half its region". The node returns: level one's key matches,
+its region covers, nothing is pending. It is a hit, with the old picture. *Fix:* subtree
+damage is recorded against both levels when it arrives, grown by section 5 for level one;
+dropping level two leaves level one's pending damage in place.
+
+**N2. The needed regions are too small, and wrong for a nested effect.**
+- *Margin.* Section 4 needs level one over "the visible output" and level two over that
+  "grown by the reach". The enlargement filter also reads half a texel beyond. At m = 3
+  with a clip at x = 104, pixel 103 reads the texel that starts at 104. After a whole-pixel
+  scroll the test says hit and the texel was never made. P4 has the right sizes (1 texel;
+  ⌈reach / 2^m⌉ + 1); section 1 "Bounds" and section 4 must use them.
+- *Nesting.* An output is cut by "every ancestor's" clip and the display. For an effect
+  inside an outer blur that is wrong: the outer one reads past those edges by its reach. The
+  inner output is missing there, yet the outer level two marks the area valid. A scroll then
+  shows it, with no pending damage: stale. *Fix:* a nested effect's output is cut by the
+  clips between it and the enclosing effect, and by the region that effect needs, not by
+  clips further out or by the display.
+
+**N3. A change of fallback is damage wherever the effect is drawn, and must not depend on
+what is kept.**
+- Section 4 covers only "its parent's level two". An outermost effect that falls back
+  because another took the allowance has no damage on the display, so blit-forward keeps the
+  blurred pixels. Section 5's table has no row for it, nor for a `ShapeShadow` left out.
+- Scratch counts against the allowance "while alive". It is alive on a miss and not on a
+  hit, so an effect can fit at rest and fall back in the frame its content changes. That
+  also makes P8 false under allowance pressure: the kept frame has the blur, the frame with
+  targets dropped first does not. *Fix:* decide fallback from the scene alone, charging every
+  effect as if it missed.
+
+**N4. A kept backdrop has a validity test that misses changes.** Section 6: valid while
+nothing beneath is damaged and the node has not moved. Not covered: an ancestor group's
+opacity leaving full (it becomes the backdrop root, so "beneath" shrinks from everything to
+the group's content); an effect added above; the embedder granting or withdrawing reach; the
+clip growing; a reorder that puts an item beneath without damaging it; frames in which the
+node was not drawn. The first is every fade of a window with a glass panel, and "opacity:
+free without condition" (section 4) says the opposite. *Fix:* the key holds the root and
+the region; a reorder is damage beneath; section 4's valid region and pending damage apply,
+with "beneath" for "inside the subtree"; except `BackdropBlur` from the opacity line.
+
+**N5. The shares can add up to more than the display has.** Each child gets "a quarter° of
+its own". Five children hold five quarters, and four leave the embedder nothing. Each is
+within its share, so by "never another's" no one may lose an effect, yet the display's limit
+is passed. *Fix:* the shares given out plus the embedder's own use never exceed what it
+holds; say what the fifth child gets (nothing, unless the embedder divides differently).
+
+**N6. e1's must-pass will probably fail with a correct build.** With the 1/4 texel²
+correction, but an 8-bit image and an 8-bit result, the kept image at sigma 8 misses the f64
+reference by 2.1 levels at a straight edge and 3.4 at a square corner; at sigma 4 and 20 a
+corner misses by 2.2 and 2.6 [C, a model, no intermediate rounding]. The limit is 2, and a
+miss stops the step. *Fix:* 4/255° as in e2, or say that the image keeps more than 8 bits or
+that m is one less. The 1/4 is for m ≥ 1 only; at m = 0 there is no enlargement.
+
+## Should fix
+
+- **S1. The default share hides two outcomes.** (i) An embedded session filling the screen
+  holds 1.5 display areas. A full-screen blur at sigma under 4 px needs 2 kept plus 1 of
+  scratch, and under (A) at m = 1 it needs 1.75: both fall back. That is any app in a window
+  manager. (ii) A quarter of 16 is 4, then 1, then 0. Say both beside Q5.
+- **S2. Opacity through Carnelian.** Section 1 says opacity and clip never fall back;
+  "Portability" says Carnelian has no image item, which the lowering needs. Such a port must
+  take Q2(b), and the "never" needs that exception.
+- **S3. Rectangles on Forma.** The one clip slot is used by rectangular clips too, so a
+  scroller inside a rounded window is already two clips. My M5 was loose here. The scene
+  layer can cut the shaped path by the rectangle; otherwise it is a target. Also,
+  `Func::Clip(n)` covers the next n *order numbers*, not the next n layers [R].
+- **S4. A shadow image's extent.** P3 (0 passes on a whole-pixel move) holds only if the
+  image is never cut to the view. Then a 1080 × 20,000 list card at sigma under 4 px needs
+  2.1 display areas and its shadow is left out. Say that it is whole, and what follows.
+- **S5. Fades pop.** With a group of opacity below full as a backdrop root, a glass panel
+  loses its backdrop in the first frame of its window's fade. Android's groups are not roots
+  for this reason or another; name the choice in Q8 or section 6.
+- **S6. An embedder can grant only what it has.** A grant should reach no further than the
+  embedder's own backdrop may, or an embedded session grants its embedder's pixels onward.
+- **S7. Damage under (B)** must be taken from the fragment as laid out at the working scale:
+  a glyph moved to a new phase there can cross out of its device-scale bounds.
+- **S8.** Q4(b) says "free for rounded-rect casters"; it is one closed-form pass, not free.
+
+## The three points
+
+**At most 4 passes for all shadows.** D-84 does not say it. D-84 fixes what the *renderer's
+dispatch count* may depend on (dispatches a batch fixed, batches set by pieces, not by fills,
+paths or segments). Shadow passes are neither named nor implied; my first review said "the
+spirit of". The rule belongs here all the same: tier 0's guarantee rests on it, and without
+it 100 zooming cards are 100 passes. Mark it as this design's own rule, by analogy with
+D-84, which the owner approves with the design. One condition is missing, and D-84 has its
+like: an atlas has a size, so it is 4 passes *an atlas page*, with pages bounded by the byte
+allowance. P3's "any number" is false without that. The count itself is right: one pass for
+closed forms; one render and two blurs for paths.
+
+**The Forma table.** Compared again with the painter's source: right in every row, S3's
+wording apart. It is a reading, not a run: say so, and that a port should confirm nearest
+sampling and the single clip slot with two small tests first.
+
+**Q8's pick.** Agreed. It is the findings' rule, the grant sits with the party that placed
+the siblings, and it can be widened later but not narrowed. Two things to tell the owner: by
+default an embedded session has **no** backdrop region at all (section 1), so the question
+arises only for one its embedder already trusts, and one setting on the viewport could carry
+both; and S6's limit on passing a grant on.
+
+## The first page
+
+It now gives a true picture: the projected shadow is said not to be built, tier 0 is said to
+cost targets, the scroller and the fractional move are named, and Forma's price is there.
+Two additions would complete it: that by default an embedded app gets a quarter of the
+limits and no backdrop blur; and, after N5, how shares are divided. "1/32 of one" and "two
+display areas" leave out margins and tile rounding: write "about".
+
+## Picks
+
+Q1, Q2, Q3, Q4, Q6 and Q7: as the design has them. Q5: the counts and the six areas are fine;
+the default share needs N5 and S1. Q8: as picked, with S6.
