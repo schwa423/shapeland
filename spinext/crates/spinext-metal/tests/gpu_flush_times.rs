@@ -79,7 +79,6 @@ fn flush_log_has_no_early_flush() {
 /// One entry per own-buffer flush, in commit order, drained, on the
 /// render's clock; none for a render's joined flush.
 #[test]
-#[ignore = "f0"]
 fn flush_times_one_entry_per_flush() {
     run_in_child("flush_times/per_flush", TIMEOUT);
 }
@@ -87,14 +86,12 @@ fn flush_times_one_entry_per_flush() {
 /// The take polls once and waits for nothing: an entry is returned once
 /// its command buffer has completed, exactly once.
 #[test]
-#[ignore = "f0"]
 fn flush_times_poll_without_waiting() {
     run_in_child("flush_times/poll", TIMEOUT);
 }
 
 /// Entries are recorded only while a probe is set.
 #[test]
-#[ignore = "f0"]
 fn flush_times_need_a_probe() {
     run_in_child("flush_times/probe", TIMEOUT);
 }

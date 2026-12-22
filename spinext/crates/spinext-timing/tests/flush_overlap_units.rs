@@ -30,7 +30,6 @@ fn units(args: &[&str]) -> Vec<Unit> {
 
 /// The `flush-apart` unit, its name and its group.
 #[test]
-#[ignore = "f0"]
 fn flush_apart_unit() {
     let u = Unit::FlushApart("tiger-2048x2048");
     assert_eq!(FLUSH_APART_UNITS, [u]);
@@ -44,7 +43,6 @@ fn flush_apart_unit() {
 
 /// The `bench-paced` unit, its name and its group.
 #[test]
-#[ignore = "f0"]
 fn bench_paced_unit() {
     let u = Unit::BenchPaced("paris-1280x800");
     assert_eq!(BENCH_PACED_UNITS, [u]);
@@ -58,7 +56,6 @@ fn bench_paced_unit() {
 
 /// Neither unit in a default set or in another group.
 #[test]
-#[ignore = "f0"]
 fn neither_unit_is_in_a_default_set() {
     let ours = [FLUSH_APART_UNITS[0], BENCH_PACED_UNITS[0]];
     for u in ours {

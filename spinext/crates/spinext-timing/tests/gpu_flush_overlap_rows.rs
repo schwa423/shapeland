@@ -294,7 +294,6 @@ fn assert_f0_items(ran: &Ran, block: &str) {
 
 /// Tiger's `bench` blocks: rows and items with the f0 values.
 #[test]
-#[ignore = "f0"]
 fn gpu_bench_rows() {
     if !gate("gpu_bench_rows", &TIGER) {
         return;
@@ -331,7 +330,6 @@ fn gpu_bench_rows() {
 
 /// Tiger's `bench-second` blocks: rows and items with the f0 values.
 #[test]
-#[ignore = "f0"]
 fn gpu_bench_second_rows() {
     if !gate("gpu_bench_second_rows", &TIGER) {
         return;
@@ -361,7 +359,6 @@ fn gpu_bench_second_rows() {
 /// The `flush-apart` blocks: `joined` as f0's frames, `apart` with its
 /// flush in E.
 #[test]
-#[ignore = "f0"]
 fn gpu_flush_apart_rows() {
     if !gate("gpu_flush_apart_rows", &TIGER) {
         return;
@@ -409,7 +406,6 @@ fn gpu_flush_apart_rows() {
 
 /// The `bench-paced` blocks: the f0 values, paced at 100 ms.
 #[test]
-#[ignore = "f0"]
 fn gpu_bench_paced_rows() {
     if !gate("gpu_bench_paced_rows", &PARIS) {
         return;

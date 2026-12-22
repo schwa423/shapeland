@@ -1648,6 +1648,9 @@ impl MetalRenderer {
         if self.queue.is_empty() && self.flat.queue.is_empty() && !self.pool.compact_pending {
             return None;
         }
+        // design/019: under a probe, the call's wall time for the entry of
+        // a flush committed in a command buffer of its own.
+        let started = self.probe.is_some().then(std::time::Instant::now);
         let call = crate::metal::tally();
         let compaction_due = self.pool.compact_pending;
         if compaction_due {
@@ -1719,7 +1722,7 @@ impl MetalRenderer {
             self.staging_uncommitted = Some(set);
         }
         let start = crate::metal::tally();
-        self.encode_and_commit(
+        let own = self.encode_and_commit(
             into,
             &plan,
             &tables,
@@ -1747,6 +1750,16 @@ impl MetalRenderer {
         self.queue_cell_runs.clear();
         log.bytes_read_back = crate::metal::tally().since(call).bytes_read;
         self.flush_log = log;
+        if let (Some(probe), Some(started), Some((command_buffer, value, committed))) =
+            (&self.probe, started, own)
+        {
+            probe.record_flush(
+                command_buffer,
+                value,
+                started.elapsed().as_secs_f64(),
+                committed,
+            );
+        }
         Some(log)
     }
 
@@ -1929,6 +1942,14 @@ impl MetalRenderer {
     /// when the flush began), its own command buffer is committed with a
     /// value even when the settling cancelled the compaction and nothing
     /// else was encoded (design/014, "A cancelled compaction").
+    ///
+    /// Under a probe, returns the command buffer of the flush's own that
+    /// holds its chains (or its compaction and growth alone), its value
+    /// and the instant its commit returned (design/019's [`FlushTimes`]);
+    /// `None` without a probe, with `into`, or when no such command
+    /// buffer was committed (a chunked fill's are not).
+    ///
+    /// [`FlushTimes`]: testing::FlushTimes
     #[expect(
         clippy::too_many_arguments,
         reason = "the flush's plan, tables, flat layout, log and counts"
@@ -1942,7 +1963,7 @@ impl MetalRenderer {
         log: &mut FlushLog,
         created: &mut u32,
         compaction_due: bool,
-    ) {
+    ) -> Option<(Retained<CommandBuffer>, TimelineValue, std::time::Instant)> {
         // `own` is the flush's own command buffer. The compaction and
         // growth go into it when a fill is chunked (it becomes that
         // fill's first command buffer), else where the chains go.
@@ -2084,10 +2105,14 @@ impl MetalRenderer {
             && (encoded || !plan.chains.is_empty() || !plan.flat.is_empty())
         {
             own.commit();
+            let committed = self.probe.is_some().then(std::time::Instant::now);
+            let kept = committed.map(|_| own.clone());
             log.command_buffers += 1;
             let value = self.committed(own);
             self.flushes.push(value);
+            return kept.zip(committed).map(|(cb, at)| (cb, value, at));
         }
+        None
     }
 
     /// Encodes the flush's flat chains into `command_buffer` (design/017,
@@ -5067,9 +5092,6 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
     /// flush committed in a command buffer of its own: `flush()`,
     /// `flush_no_wait`, `raster_value()`'s, and from step f2 each early
     /// flush; not a render's joined flush, not a chunked fill's buffers.
-    ///
-    /// SKELETON (f0-t): fields as design/019 section 6 gives them; the
-    /// builder of f0 records them.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct FlushTimes {
         /// Its command buffer's value.
@@ -5137,9 +5159,24 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
     ///   samples, beside the 4 bytes per pass of the error words it reads
     ///   without a probe. A caller that takes the times after each
     ///   [`super::InPlace::wait`] meets only the first case.
+    ///
+    /// It also records each flush committed in a command buffer of its
+    /// own ([`FlushTimes`]): its command buffer is kept, unread, until
+    /// [`Hooks::take_flush_times`] sees it completed.
     pub struct Probe {
         marker: Option<Marker>,
         log: RefCell<Vec<Entry>>,
+        flushes: RefCell<Vec<FlushEntry>>,
+    }
+
+    /// One recorded flush: its times but the GPU's, and its command
+    /// buffer, whose GPU times are read once it has completed.
+    struct FlushEntry {
+        command_buffer: Retained<CommandBuffer>,
+        value: super::TimelineValue,
+        early: bool,
+        cpu_seconds: f64,
+        committed: std::time::Instant,
     }
 
     impl core::fmt::Debug for Probe {
@@ -5147,6 +5184,7 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             f.debug_struct("Probe")
                 .field("stages", &self.marker.is_some())
                 .field("renders", &self.log.borrow().len())
+                .field("flushes", &self.flushes.borrow().len())
                 .finish()
         }
     }
@@ -5189,7 +5227,49 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
             Ok(Self {
                 marker,
                 log: RefCell::new(Vec::new()),
+                flushes: RefCell::new(Vec::new()),
             })
+        }
+
+        /// Records a flush just committed in `command_buffer`, its own,
+        /// with `value`, by a `flush_queue` call of `cpu_seconds` whose
+        /// commit returned at `committed`; nothing is read.
+        pub(super) fn record_flush(
+            &self,
+            command_buffer: Retained<CommandBuffer>,
+            value: super::TimelineValue,
+            cpu_seconds: f64,
+            committed: std::time::Instant,
+        ) {
+            self.flushes.borrow_mut().push(FlushEntry {
+                command_buffer,
+                value,
+                early: false,
+                cpu_seconds,
+                committed,
+            });
+        }
+
+        /// The flushes recorded and not yet taken, oldest first, up to the
+        /// first whose command buffer has not completed (checked once
+        /// each, without waiting); those returned are removed.
+        fn take_flushes(&self) -> Vec<FlushTimes> {
+            let mut flushes = self.flushes.borrow_mut();
+            let done = flushes
+                .iter()
+                .position(|e| e.command_buffer.status() != MTLCommandBufferStatus::Completed)
+                .unwrap_or(flushes.len());
+            flushes
+                .drain(..done)
+                .map(|e| FlushTimes {
+                    value: e.value,
+                    early: e.early,
+                    cpu_seconds: e.cpu_seconds,
+                    committed: e.committed,
+                    gpu_start: e.command_buffer.GPUStartTime(),
+                    gpu_end: e.command_buffer.GPUEndTime(),
+                })
+                .collect()
         }
 
         /// Whether the probe samples stages, encoding markers.
@@ -5403,10 +5483,11 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         }
 
         /// See [`crate::renderer::testing::Hooks::take_flush_times`].
-        ///
-        /// SKELETON (f0-t): the builder of f0 implements it.
         pub(crate) fn take_flush_times(&mut self) -> Vec<FlushTimes> {
-            todo!("f0: take_flush_times")
+            self.probe
+                .as_ref()
+                .map(Probe::take_flushes)
+                .unwrap_or_default()
         }
 
         /// See [`crate::renderer::testing::Hooks::in_place_buffer`].

@@ -34,7 +34,11 @@
 //! `frame-chains-base` and `frame-chains-plus1` blocks, design/017's
 //! experiment before the build, item 3), and the `bench` blocks' views
 //! and a level crossing drawn under the second preparation (the
-//! `bench-second` blocks, design/017 step g7); [`run_units`] runs them.
+//! `bench-second` blocks, design/017 step g7), and the `bench-second`
+//! zoom frame of Tiger at 2048 × 2048 with its flush joined to the render
+//! and apart from it, and the `bench` and `bench-second` zoom frame of
+//! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
+//! `bench-paced` blocks, design/019 section 8); [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -76,6 +80,8 @@ pub mod flat_bounds;
 mod flat_frame;
 #[cfg(target_os = "macos")]
 mod flat_metal;
+#[cfg(target_os = "macos")]
+mod flush_overlap;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -264,12 +270,12 @@ pub enum Unit {
     /// flush joined to the render (`joined`), and the flush apart
     /// (`apart`: `Hooks::flush_no_wait()` between the build and
     /// `render_in_place`). [`FLUSH_APART_UNITS`]; the group
-    /// `flush-apart`. SKELETON (f0-t).
+    /// `flush-apart`.
     FlushApart(&'static str),
     /// design/019 section 8 (step f0): `timed_frame`'s zoom frame of a
     /// bench unit (`paris-1280x800`), no markers, paced at 100 ms, in two
     /// blocks: `bench`'s builder and `bench-second`'s (`second`).
-    /// [`BENCH_PACED_UNITS`]; the group `bench-paced`. SKELETON (f0-t).
+    /// [`BENCH_PACED_UNITS`]; the group `bench-paced`.
     BenchPaced(&'static str),
 }
 
@@ -309,8 +315,8 @@ impl Unit {
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
-            Unit::FlushApart(_) => todo!("f0: flush-apart:{{unit}}"),
-            Unit::BenchPaced(_) => todo!("f0: bench-paced:{{unit}}"),
+            Unit::FlushApart(s) => format!("flush-apart:{s}"),
+            Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
     }
 }
