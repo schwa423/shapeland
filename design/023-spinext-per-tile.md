@@ -382,7 +382,7 @@ time, by one judged comparison.**
 | Overflow and retry of the record buffer | none: the CPU bound of section 3 | bound not checked for tightness |
 | Two frames in flight | z counts and lists a frame slot, two slots, as frame tables are; a raster's bytes carry design/014's values (ready-at, learned size, fold on release) | designed by analogy, nothing run |
 | A buffer over 128 MiB | by content the bytes fit (53.9 MB); by capacity they do not at 2048 × 2048, since the CPU can only bound slots by a box's tiles (636,353 slots, 163 MB). Q6 | counted |
-| A raster's value | bytes cannot answer `raster_value()`: a per-tile raster is checked by its coverage at every pixel. Conformance check 2 would gain that form (OQ-51) | |
+| A raster's value | bytes cannot answer `raster_value()`: a per-tile raster is checked by its coverage at every pixel. Conformance check 2 would gain that form (OQ-55) | |
 
 ### 7. Hardware (D-103)
 
