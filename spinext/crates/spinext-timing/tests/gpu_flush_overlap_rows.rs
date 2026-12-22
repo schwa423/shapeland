@@ -20,17 +20,32 @@
 //!   `0,0` and `chains` two counts (B after A, A after B, as the block's
 //!   other counts).
 //! - `gpu_bench_second_rows`: `bench-second:tiger-1280x800`, one sample
-//!   a block: the same on every block of `second_kinds_of("tiger")`.
+//!   a block, every block of `second_kinds_of("tiger")`: the `bench`
+//!   kinds with the f0 values; the crossing blocks as
+//!   [`assert_crossing_block`] says (D-101).
 //! - `gpu_flush_apart_rows`: `flush-apart:tiger-2048x2048`, two samples:
-//!   exactly its two blocks, `joined` and `apart`; `joined` has the f0
-//!   values; `apart`'s E is its `flush_no_wait`, so on every sample
-//!   `early_cpu`, `gpu_flush`, `early_bubble` and `early_window` are
-//!   positive and below `frame_wall`, `gpu_gap` at least 0, and
-//!   `gpu_frame` is `gpu_cb_plain + gpu_flush`.
+//!   exactly its two blocks, `joined` and `apart`; `joined`'s zoom frames
+//!   make a T2 flush (design/019 Predictions, Tiger at 2048 × 2048), so
+//!   it has [`assert_early_rows`] and [`assert_early_items`] (D-99);
+//!   `apart`'s E is its `flush_no_wait`, or with T2 the T2's flush, so on
+//!   every sample `early_cpu`, `gpu_flush`, `early_bubble` and
+//!   `early_window` are positive and below `frame_wall`, `gpu_gap` at
+//!   least 0, and `gpu_frame` is `gpu_cb_plain + gpu_flush`.
 //! - `gpu_bench_paced_rows`: `bench-paced:paris-1280x800`, two paced
 //!   frames after one of warm-up: exactly its two blocks (`bench`'s
-//!   builder and `bench-second`'s), each with the f0 values and the item
-//!   `period_ns` 100000000.
+//!   builder and `bench-second`'s), each a Paris zoom frame, which makes
+//!   early flushes (D-99): [`assert_early_rows`], [`assert_early_items`],
+//!   and the item `period_ns` 100000000.
+//!
+//! D-99 and D-101 (the owner's approvals): where a block's timed frames
+//! make early flushes, its f0 values give way to: the six rows and
+//! `frame_wall` present; `early_cpu`, `gpu_flush` and `early_window`
+//! above 0 on every sample; `gpu_frame` equal to `gpu_cb_plain +
+//! gpu_flush` on every sample, to the tolerance the `apart` block uses
+//! (|difference| at most 1e-9 × max(|gpu_frame|, 1)); `early_bubble` and
+//! `gpu_gap` present, no value pinned; and the items: an early flush on
+//! each check frame (or, for the crossing blocks, on the one that
+//! crosses into the zoomed level) and none deferred.
 //!
 //! READING: design/019 section 8 writes the second `bench-paced` block
 //! as "`...; second; ...`" after
@@ -57,7 +72,7 @@ use std::time::{Duration, Instant};
 use spinext_timing::demo::scenes::{BenchScene, PARIS, TIGER};
 use spinext_timing::tsv::{RunsFile, SamplesFile};
 use spinext_timing::workloads::bench::{
-    BENCH_SCENES_VAR, BenchKind, bench_block, bench_file, bench_second_block, kinds_of,
+    BENCH_SCENES_VAR, BenchKind, SecondKind, bench_block, bench_file, bench_second_block, kinds_of,
     second_kinds_of,
 };
 
@@ -292,6 +307,158 @@ fn assert_f0_items(ran: &Ran, block: &str) {
     }
 }
 
+/// The rows of a frame's early flushes (design/019 section 8).
+const POSITIVE_EARLY: [&str; 3] = ["early_cpu", "gpu_flush", "early_window"];
+
+/// On every sample of `block`, `gpu_frame` is `gpu_cb_plain + gpu_flush`
+/// to the `apart` block's tolerance (design/019 section 8: `gpu_frame` is
+/// the render's GPU row plus the early flushes').
+#[track_caller]
+fn assert_gpu_frame_sum(ran: &Ran, block: &str) {
+    let frame = ran.row(block, "gpu_frame");
+    let plain = ran.row(block, "gpu_cb_plain");
+    let flush = ran.row(block, "gpu_flush");
+    assert_eq!(frame.len(), plain.len(), "{block}: gpu_frame's samples");
+    assert_eq!(frame.len(), flush.len(), "{block}: gpu_flush's samples");
+    for (i, ((&f, &p), &x)) in frame.iter().zip(plain).zip(flush).enumerate() {
+        assert!(
+            (f - (p + x)).abs() <= 1e-9 * f.abs().max(1.0),
+            "{block}: gpu_frame {f} is not gpu_cb_plain {p} + gpu_flush {x} on sample {i}"
+        );
+    }
+}
+
+/// D-99: `block`'s timed frames each make an early flush. The six rows
+/// and `frame_wall` are present; on every sample `early_cpu`, `gpu_flush`
+/// and `early_window` are above 0 (E holds the early flushes, every one
+/// complete after the frame's wait); `gpu_frame` is the sum
+/// ([`assert_gpu_frame_sum`]); `early_bubble` and `gpu_gap` are not
+/// pinned.
+#[track_caller]
+fn assert_early_rows(ran: &Ran, block: &str) {
+    for r in SIX {
+        ran.row(block, r);
+    }
+    let wall = ran.row(block, "frame_wall");
+    for r in POSITIVE_EARLY {
+        let v = ran.row(block, r);
+        assert_eq!(v.len(), wall.len(), "{block}: {r}'s samples");
+        for (i, &x) in v.iter().enumerate() {
+            assert!(
+                x > 0.0 && x.is_finite(),
+                "{block}: {r} of sample {i} is {x}, not above 0"
+            );
+        }
+    }
+    assert_gpu_frame_sum(ran, block);
+}
+
+/// `block`'s `early_deferred` `0,0` and `chains` two counts.
+#[track_caller]
+fn assert_none_deferred(ran: &Ran, block: &str) {
+    assert_eq!(
+        ran.item(block, "early_deferred"),
+        "0,0",
+        "{block}: early_deferred"
+    );
+    let chains: Vec<&str> = ran.item(block, "chains").split(',').collect();
+    assert_eq!(chains.len(), 2, "{block}: chains {chains:?}");
+    for c in chains {
+        c.parse::<u32>()
+            .unwrap_or_else(|_| panic!("{block}: chains {c:?} is not a count"));
+    }
+}
+
+/// `block`'s `early` item's counts (its two steady check frames).
+#[track_caller]
+fn early_counts(ran: &Ran, block: &str) -> Vec<u32> {
+    let early: Vec<u32> = ran
+        .item(block, "early")
+        .split(',')
+        .map(|c| {
+            c.parse()
+                .unwrap_or_else(|_| panic!("{block}: early {c:?} is not a count"))
+        })
+        .collect();
+    assert_eq!(early.len(), 2, "{block}: early {early:?}");
+    early
+}
+
+/// D-99: at least one early flush on each of `block`'s two steady check
+/// frames, none deferred.
+#[track_caller]
+fn assert_early_items(ran: &Ran, block: &str) {
+    for (i, n) in early_counts(ran, block).into_iter().enumerate() {
+        assert!(n >= 1, "{block}: no early flush on check frame {i}");
+    }
+    assert_none_deferred(ran, block);
+}
+
+/// D-101: a crossing block of `bench-second:tiger-1280x800`.
+///
+/// What its counts cover (`bench_second.rs`, `crossing.rs`): the items
+/// `early`, `early_deferred` and `chains` are the check's steady frames,
+/// B after A (into home × `CROSS_ZOOM`, a level crossing) and A after B
+/// (back to home), for every crossing kind; they are not the timed
+/// frames. A sample is one timed frame. For `crossing` the timed frames
+/// alternate the two views after a warm-up whose length the host decides
+/// by timing, so which view a sample shows is not fixed by the block. For
+/// the four kinds with set-up the timed frame is always one view after
+/// the same set-up: B (4 × home) for `crossing-in` and
+/// `crossing-back-in`, A (home) for `crossing-out` and
+/// `crossing-back-out`. So the item can read `1,0` while an `-out`
+/// block's rows are 0: the item's 1 is the check's B frame, the rows are
+/// the timed A frames.
+///
+/// Which frames make an early flush: a frame at 4 × home passes the floor
+/// (the main session's ruling in `spinext/steps/f3.md`: "Tiger 1280 ×
+/// 800's crossing blocks, timed at 4 times the home view, pass the
+/// floor"); a frame at home does not (design/019 Predictions, "No early
+/// flush": 352,017 to 353,411 pieces at 1280 × 800 in `bench-second`).
+/// For a waiting caller the count is fixed by the calls (section 2).
+///
+/// Asserted: the item's first count at least 1 and none deferred; on
+/// every sample `gpu_frame` is the sum ([`assert_gpu_frame_sum`]); for
+/// the `-in` kinds [`assert_early_rows`]; for the `-out` kinds the f0
+/// rows. For `crossing`, each sample either has an early flush
+/// (`early_cpu`, `gpu_flush`, `early_window` above 0) or has the five f0
+/// zeros: which, is the view's, not pinned. Not pinned: the item's second
+/// count (the check's A after B, whose bound depends on the level kept
+/// and on the home figure above, not on the block's construction).
+#[track_caller]
+fn assert_crossing_block(ran: &Ran, block: &str, kind: SecondKind) {
+    assert!(
+        early_counts(ran, block)[0] >= 1,
+        "{block}: no early flush on the check frame that crosses into 4 × home"
+    );
+    assert_none_deferred(ran, block);
+    match kind {
+        SecondKind::CrossingIn | SecondKind::CrossingBackIn => assert_early_rows(ran, block),
+        SecondKind::CrossingOut | SecondKind::CrossingBackOut => {
+            assert_f0_rows(ran, block, "gpu_cb_plain");
+            assert_gpu_frame_sum(ran, block);
+        }
+        SecondKind::Crossing => {
+            for r in SIX {
+                ran.row(block, r);
+            }
+            let rows: Vec<&[f64]> = ZERO_IN_F0.iter().map(|r| ran.row(block, r)).collect();
+            let early: Vec<&[f64]> = POSITIVE_EARLY.iter().map(|r| ran.row(block, r)).collect();
+            for i in 0..ran.row(block, "frame_wall").len() {
+                let none = rows.iter().all(|v| v[i] == 0.0);
+                let made = early.iter().all(|v| v[i] > 0.0 && v[i].is_finite());
+                assert!(
+                    none || made,
+                    "{block}: sample {i} is neither a frame without an early flush (five rows \
+                     0) nor one with ({POSITIVE_EARLY:?} above 0)"
+                );
+            }
+            assert_gpu_frame_sum(ran, block);
+        }
+        SecondKind::Bench(_) => panic!("{block}: not a crossing block"),
+    }
+}
+
 /// Tiger's `bench` blocks: rows and items with the f0 values.
 #[test]
 fn gpu_bench_rows() {
@@ -328,7 +495,8 @@ fn gpu_bench_rows() {
     }
 }
 
-/// Tiger's `bench-second` blocks: rows and items with the f0 values.
+/// Tiger's `bench-second` blocks: the `bench` kinds with the f0 values,
+/// the crossing blocks as [`assert_crossing_block`] says.
 #[test]
 fn gpu_bench_second_rows() {
     if !gate("gpu_bench_second_rows", &TIGER) {
@@ -341,18 +509,25 @@ fn gpu_bench_second_rows() {
         &["--blocks", "bench-second:tiger-1280x800", "--samples", "1"],
     );
     let ran = Ran::read(&dir.0);
-    let want: BTreeSet<String> = second_kinds_of("tiger")
-        .into_iter()
-        .map(|k| bench_second_block("tiger", (1280, 800), k))
+    let kinds = second_kinds_of("tiger");
+    let want: BTreeSet<String> = kinds
+        .iter()
+        .map(|&k| bench_second_block("tiger", (1280, 800), k))
         .collect();
     assert_eq!(
         ran.blocks("bench-second/tiger-1280x800/"),
         want,
         "the blocks"
     );
-    for b in &want {
-        assert_f0_rows(&ran, b, "gpu_cb_plain");
-        assert_f0_items(&ran, b);
+    for k in kinds {
+        let b = bench_second_block("tiger", (1280, 800), k);
+        match k {
+            SecondKind::Bench(_) => {
+                assert_f0_rows(&ran, &b, "gpu_cb_plain");
+                assert_f0_items(&ran, &b);
+            }
+            _ => assert_crossing_block(&ran, &b, k),
+        }
     }
 }
 
@@ -374,7 +549,8 @@ fn gpu_flush_apart_rows() {
         BTreeSet::from([joined.to_string(), apart.to_string()]),
         "the blocks"
     );
-    assert_f0_rows(&ran, joined, "gpu_cb_plain");
+    assert_early_rows(&ran, joined);
+    assert_early_items(&ran, joined);
 
     for r in SIX {
         ran.row(apart, r);
@@ -404,7 +580,8 @@ fn gpu_flush_apart_rows() {
     }
 }
 
-/// The `bench-paced` blocks: the f0 values, paced at 100 ms.
+/// The `bench-paced` blocks: early flushes on every frame, paced at 100
+/// ms.
 #[test]
 fn gpu_bench_paced_rows() {
     if !gate("gpu_bench_paced_rows", &PARIS) {
@@ -433,8 +610,8 @@ fn gpu_bench_paced_rows() {
         "the blocks"
     );
     for b in [first, second] {
-        assert_f0_rows(&ran, b, "gpu_cb_plain");
-        ran.row(b, "frame_wall");
+        assert_early_rows(&ran, b);
+        assert_early_items(&ran, b);
         assert_eq!(ran.item(b, "period_ns"), "100000000", "{b}: period_ns");
     }
 }

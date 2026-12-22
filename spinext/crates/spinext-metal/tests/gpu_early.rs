@@ -119,10 +119,21 @@
 //!   calls without T2 (section 1, D-84: a second batch after a T2).
 //!   Catches T2 ignoring the floor (the testing plan's mutation), and the
 //!   group's log giving the last flush only.
-//! - `t2_held_set_deferred`: `hold_early_set(0, true)` with the floor at
-//!   the tail: `early_deferred` 4, the three T1s and the T2 (section 6);
-//!   with the floor one above: 3. Catches a T2 that skips the guard, a T2
-//!   not counted in `early_deferred`, and one counted under the floor.
+//! - `t2_held_set_deferred` (ignored `f3b`): `hold_early_set(0, true)`,
+//!   so the three T1s are deferred and the whole scene stays queued
+//!   (four chains). With the floor one above the whole queue's bound:
+//!   `early_deferred` 3, no T2; at the whole queue's bound, and at the
+//!   tail's (under it): 4, the three T1s and the T2 (section 6). Catches
+//!   a T2 that skips the guard, a T2 not counted in `early_deferred`, one
+//!   counted over the floor, and a T2 judging the open chain's bound
+//!   rather than the whole queue's (the main session's ruling in
+//!   `spinext/steps/f3.md`).
+//! - `t2_key_width_queue` (ignored `f3b`): at a key width forced so that
+//!   each of two copies of a small fill is a chain of its own (closed by
+//!   key width alone, no T1), early flushes on: with the floor at the
+//!   two fills' bound, one T2 flushes both (`early` 1, two chains); one
+//!   piece above it, none. Separates the whole queue's bound from the
+//!   open chain's (one fill's) without a held set.
 //! - `t2_fifth_deferred`: the scene's frame (three T1s and a T2: early
 //!   sets 0 to 3), then a batch of one fill over the floor: that T2 is
 //!   the group's fifth trigger and is deferred (section 2, "Four sets";
@@ -142,12 +153,14 @@
 //!   by default, a default floor other than 2^19, and T2 with early
 //!   flushes off.
 //!
-//! READING (the queue's bound, section 1's T2): the sum of the piece
+//! READING (the queue's bound, section 1's T2), confirmed by the main
+//! session's ruling in `spinext/steps/f3.md`: the sum of the piece
 //! bounds of the fills queued at the batch call's end, in both queues,
-//! as `plan_flush` sums them, including fills queued by earlier calls
-//! (`t2_entry_points` relies on that only for the prepared queue). In
-//! every case here the queue at a T2 is one chain, so the open chain's
-//! pieces (the f2 builder's tracker) are the same number.
+//! as `plan_flush` sums them, including fills queued by earlier calls.
+//! It differs from the open chain's pieces only where earlier chains are
+//! still queued: after a deferral (`t2_held_set_deferred`) and after a
+//! chain closed by key width alone (`t2_key_width_queue`). In the other
+//! cases the queue at a T2 is one chain and the two are the same number.
 //!
 //! READING (a refused batch): T2 "runs after a batch call's last fill is
 //! queued" (section 1); a refused batch queues none (section 5), so it
@@ -311,8 +324,16 @@ fn t2_group_log() {
 
 /// A held early set: the T2 over the floor is deferred and counted.
 #[test]
+#[ignore = "f3b"]
 fn t2_held_set_deferred() {
     run_in_child("early/t2_held", SCENE);
+}
+
+/// A chain closed by key width alone: T2 judges the whole queue.
+#[test]
+#[ignore = "f3b"]
+fn t2_key_width_queue() {
+    run_in_child("early/t2_key_width", SCENE);
 }
 
 /// A T2 after four early flushes is deferred.
@@ -387,6 +408,7 @@ mod cases {
             "t2_group_log" => t2::group_log(),
             "t2_held" => t2::held_set(),
             "t2_fifth" => t2::fifth(),
+            "t2_key_width" => t2::key_width(),
             "t2_entry_points" => t2::entry_points(),
             "t2_on_by_default" => t2::on_by_default(),
             _ => panic!("unknown GPU case {case}"),
@@ -1819,18 +1841,30 @@ mod cases {
 
         // --------------------------------------------- deferred T2s
 
-        /// `hold_early_set(0, true)`: the T2 over the floor is deferred and
-        /// counted (section 6: `early_deferred` counts "the T1s and T2s"
-        /// at which none was made); under the floor there is no T2.
+        /// `hold_early_set(0, true)`: every T1 is deferred, so the whole
+        /// scene (four chains) is queued at the batch call's end. The T2 is
+        /// judged on that whole queue's bound (the ruling in
+        /// `spinext/steps/f3.md`): one piece above it, no T2 and
+        /// `early_deferred` 3; at it, and at the tail's bound (under it), a
+        /// T2, refused by the guard and counted: 4 (section 6:
+        /// `early_deferred` counts "the T1s and T2s" at which none was
+        /// made). The floor at the whole queue's bound is the one point
+        /// where the open chain's bound (the tail's) would give 3.
         pub fn held_set() {
             let s = Scene::load("Glyph");
             let plan = plan(&s);
             let tail = tail(&s, &plan);
+            let whole: u64 = s.bounds.iter().sum();
+            assert!(tail < whole, "{}: one chain", s.name);
             let mut h = super::held(&s, &plan);
             h.r.hold_early_set(0, true);
             let mut all = Vec::new();
-            for (pieces, deferred) in [(tail, CHAINS as u32), (tail + 1, CHAINS as u32 - 1)] {
-                let what = format!("{}, early set 0 held, tail floor {pieces}", s.name);
+            let three = CHAINS as u32 - 1;
+            for (pieces, deferred) in [(whole + 1, three), (whole, three + 1), (tail, three + 1)] {
+                let what = format!(
+                    "{}, early set 0 held, tail floor {pieces} (whole queue {whole}, tail {tail})",
+                    s.name
+                );
                 h.r.set_tail_floor(floor(pieces));
                 let ids =
                     h.r.rasterize_all(&s.fills)
@@ -1855,6 +1889,75 @@ mod cases {
                 let cpu_ids = h.cpu.rasterize_all(&s.fills).expect("cpu rasterize_all");
                 assert_values_cpu(&s.name, &mut h.r, &ids, &mut h.cpu, &cpu_ids, 0..ids.len());
             }
+        }
+
+        /// A chain closed by key width alone (section 1: it "triggers
+        /// nothing"): two copies of a small triangle, the key width forced
+        /// to one fill's sorted bits, so each copy is a chain of its own
+        /// and the open chain at the batch call's end holds one copy while
+        /// the queue holds both. Early flushes on (a forced key width
+        /// turns them off by default), the default capacity. A renderer
+        /// with the floor at `u32::MAX` shows the cut: two chains, no early
+        /// flush. With the floor one piece above the two copies' bound: no
+        /// T2. At it: one T2 flushes both, `early` 1, two chains. The open
+        /// chain's bound (one copy) would make no T2 there.
+        pub fn key_width() {
+            let f = super::super::stage_check::triangle();
+            let one = spinext_metal::model::batch::batch_tables(&[
+                spinext_metal::model::batch::FillSegments {
+                    segments: &spinext_metal::model::rasterize::segments_of(&f),
+                    rule: spinext_metal::model::rasterize::rule_word(f.rule),
+                    header: 0,
+                },
+            ]);
+            let bits = one.key.sorted_bits();
+            assert!(bits > 0, "the triangle's key has no sorted bit");
+            let p = piece_bound(&f);
+            let both = [f.clone(), f.clone()];
+            let mut cpu = CpuRenderer::new();
+            let cpu_ids = cpu.rasterize_all(&both).expect("cpu rasterize_all");
+            let run = |pieces: u32| {
+                let what =
+                    format!("two copies of bound {p}, key width {bits}, tail floor {pieces}");
+                let mut r = fresh();
+                r.force_piece_bits(bits);
+                r.set_early(true);
+                r.set_tail_floor(pieces);
+                let ids = r
+                    .rasterize_all(&both)
+                    .unwrap_or_else(|e| panic!("{what}: rasterize_all: {e}"));
+                (what, r, ids)
+            };
+
+            let (what, mut r, ids) = run(u32::MAX);
+            assert_split(&what, &r, &[], &ids);
+            r.flush();
+            let log = r.flush_log();
+            assert_eq!(
+                (log.fills, log.chains, log.early, log.early_deferred),
+                (2, 2, 0, 0),
+                "{what}: the key width does not cut the two copies apart: {log:?}"
+            );
+
+            let (what, r, ids) = run(floor(2 * p + 1));
+            assert_split(&what, &r, &[], &ids);
+            drop(r);
+
+            let (what, mut r, ids) = run(floor(2 * p));
+            assert_split(
+                &format!("{what}: the whole queue's bound is at the floor"),
+                &r,
+                &ids,
+                &[],
+            );
+            r.flush();
+            let log = r.flush_log();
+            assert_eq!(
+                (log.fills, log.chains, log.early, log.early_deferred),
+                (2, 2, 1, 0),
+                "{what}: {log:?}"
+            );
+            assert_values_cpu(&what, &mut r, &ids, &mut cpu, &cpu_ids, 0..2);
         }
 
         /// The scene's frame with the floor at most the tail's bound and
