@@ -70,3 +70,12 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   gate): measurement B, `run --blocks d2`, one run; `runs.tsv`,
   `summary.tsv`, `samples.sha256`. Read with
   `../spinext-gpu-scaling-followup.md` section 3.
+- `data/d2-float/` (2026-12-21, 17:08 to 17:13 PST, preliminary: other
+  agents were building): `run --blocks d2` with the relaxed variants
+  `pixel_float_vello`, `pixel_float`, `pixel_float4_vello`,
+  `pixel_float4`, `pixel_fixed`, `pixel_fixed4`; accuracy against the
+  exact walk and against an f64 closed form is in `runs.tsv` (items
+  `accuracy.*`, `against_cpu_f64.*`, `relaxed.*`). `d2.patch` holds
+  these variants. Read with `../spinext-gpu-scaling-followup.md`
+  section 4.
+

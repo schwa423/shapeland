@@ -799,4 +799,13 @@ section.
   compositor of `research/app-damage-swapchain.md` idea D). A keep-alive
   load, its power cost and who drives it are not designed; OQ-35 covers
   how such figures are stated.
-
+- **OQ-46 — A judged comparison between two blocks of one build.**
+  Raised by design/020. `compare` judges one row across two builds;
+  design/020 reads Glyph against Line and Spinext against a baseline
+  from per-run paired ratios (`ratios.tsv`) with no rule for when a
+  difference is established.
+- **OQ-47 — What measures how placed text looks.** Raised by
+  design/020. Neither of its two criteria for subpixel phases (relative
+  to glyph size, absolute in levels), nor its snapping measure, says
+  what an eye accepts in spacing or in slow motion; a glyph pool's
+  phase policy and a scroll policy rest on that.
