@@ -1655,3 +1655,20 @@ Josh approved both.
   `rows_of_every_kind`) each gain one unreachable arm for the scrolling
   kinds of step a5, and their module gains the line `mod scroll;`. No
   assertion changes.
+
+## D-109 — A per-tile design is drafted on the integer rule; n4's kernels may run again to find a hang (2026-12-22)
+
+Josh approved both.
+
+- **The per-tile design.** After steps n1 and n2 the per-tile path
+  under today's coverage rule no longer leads the present pipeline
+  (`research/spinext-gpu-scaling-followup.md` section 9), so D-100's
+  intermediate step has lost its case on speed. A design is drafted on
+  the integer rule (rule I of section 7 there): one rule for every
+  backend, results equal byte for byte. It covers what is kept between
+  frames and whether the sort-based path stays. This approves a draft:
+  neither the rule's change in `SPEC.md` nor any build is approved.
+- **The hang of step n4.** The kernels that failed twice on 2026-12-22
+  (`spinext/reports/n4-hang/` on `spinext-n4`) may run again in the
+  night of 2026-12-22, after the timing gate, in the runs needed to
+  isolate the cause.
