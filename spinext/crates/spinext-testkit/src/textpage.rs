@@ -120,6 +120,18 @@ enum FillKey {
     },
 }
 
+/// What a fill of the page draws, whatever its y phase
+/// ([`TextPage::fill_kinds`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FillKind {
+    /// The white rectangle.
+    Page,
+    /// A glyph at an x phase: its place in the glyph set, and the phase.
+    Glyph(usize, u8),
+    /// A line of the page, from 0.
+    Line(usize),
+}
+
 /// Instance key parts: the first names the element's kind.
 const K_PAGE: u64 = 0;
 const K_GLYPH: u64 = 1;
@@ -237,6 +249,31 @@ impl TextPage {
     /// L, the drawn lines.
     pub fn lines(&self) -> usize {
         self.drawn
+    }
+
+    /// Pixels from baseline to baseline, as the page is laid out.
+    pub fn line_height(&self) -> i32 {
+        self.config.line_height.max(1)
+    }
+
+    /// The left, right and top margins, in pixels.
+    pub fn margin(&self) -> i32 {
+        self.config.margin
+    }
+
+    /// The lines of text beyond [`TextPage::lines`].
+    pub fn extra_lines(&self) -> usize {
+        self.config.extra_lines
+    }
+
+    /// What each fill made so far draws, by fill id.
+    pub fn fill_kinds(&self) -> BTreeMap<FillId, FillKind> {
+        let kind = |key: &FillKey| match *key {
+            FillKey::Page => FillKind::Page,
+            FillKey::Glyph { glyph, phase, .. } => FillKind::Glyph(glyph, phase),
+            FillKey::Line { line, .. } => FillKind::Line(line),
+        };
+        self.fill_ids.iter().map(|(k, &id)| (id, kind(k))).collect()
     }
 
     /// The first drawn line at `scroll` and the lines drawn from it.

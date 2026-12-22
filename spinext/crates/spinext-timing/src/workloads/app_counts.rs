@@ -1550,7 +1550,9 @@ fn count_text(em: f64, font: &std::path::Path) -> Result<TextCounted, String> {
 pub const RATIOS_COLUMNS: &[&str] = &["pair", "row", "runs", "median", "q1", "q3", "min", "max"];
 
 /// One pair of [`ratio_pairs`]: the rows `rows` of block `num` over the
-/// same rows of block `den`, both blocks of one run.
+/// same rows of block `den`, both blocks of one run. A row may name two,
+/// `strips_wall/frame_wall`: `num`'s `strips_wall` over `den`'s
+/// `frame_wall`.
 ///
 /// READING: a pair names its two blocks in full and its rows; the design
 /// lists the pairs by kind and unit.
@@ -1560,7 +1562,8 @@ pub struct RatioPair {
     pub num: String,
     /// The denominator's block.
     pub den: String,
-    /// The rows taken, each in both blocks, in the table's order.
+    /// The rows taken, in the table's order: a name in both blocks, or
+    /// `{num's}/{den's}`.
     pub rows: Vec<String>,
 }
 
@@ -1695,7 +1698,8 @@ fn side_index(samples: &[SampleRecord]) -> SideIndex<'_> {
 /// The per-run ratios of `pair`'s `row` on one side, in run order: each
 /// run that holds the row in both blocks gives m(num) over m(den); a run
 /// holding neither gives none; a run holding one only is an error naming
-/// `side`, the run and the block that lacks the row.
+/// `side`, the run and the block that lacks the row. A `row` of the form
+/// `{num's}/{den's}` names each block's own.
 fn side_ratios(
     side: &str,
     index: &SideIndex<'_>,
@@ -1703,15 +1707,16 @@ fn side_ratios(
     row: &str,
 ) -> Result<Vec<f64>, String> {
     let empty = BTreeMap::new();
-    let num = index.get(&(pair.num.as_str(), row)).unwrap_or(&empty);
-    let den = index.get(&(pair.den.as_str(), row)).unwrap_or(&empty);
+    let (num_row, den_row) = row.split_once('/').unwrap_or((row, row));
+    let num = index.get(&(pair.num.as_str(), num_row)).unwrap_or(&empty);
+    let den = index.get(&(pair.den.as_str(), den_row)).unwrap_or(&empty);
     let runs: BTreeSet<u32> = num.keys().chain(den.keys()).copied().collect();
     let mut ratios = Vec::with_capacity(runs.len());
     for run in runs {
         let (n, d) = match (num.get(&run), den.get(&run)) {
             (Some(n), Some(d)) => (n, d),
-            (Some(_), None) => return Err(lacks(side, run, &pair.den, row)),
-            (None, Some(_)) => return Err(lacks(side, run, &pair.num, row)),
+            (Some(_), None) => return Err(lacks(side, run, &pair.den, den_row)),
+            (None, Some(_)) => return Err(lacks(side, run, &pair.num, num_row)),
             (None, None) => unreachable!("a run of either block"),
         };
         let n = stats::median(n).expect("a present value");

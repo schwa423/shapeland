@@ -300,7 +300,6 @@ fn the_twenty_blocks_of_a_unit() {
 /// `scroll` over `scroll-kept`; Glyph over Line across kinds; a `simd`
 /// `strips_wall` pair; a unit or a placement left out.
 #[test]
-#[ignore = "a5"]
 fn the_ratio_pairs_of_the_scrolling_kinds() {
     let mut samples = Vec::new();
     let mut value: BTreeMap<(String, &str), f64> = BTreeMap::new();
@@ -379,7 +378,6 @@ fn the_ratio_pairs_of_the_scrolling_kinds() {
 /// Catches: a saw-tooth (n, then 0); an end taken twice (a frame in which
 /// no line enters); a wave to n − 1.
 #[test]
-#[ignore = "a5"]
 fn the_triangle_wave() {
     let of = |n, f: Range<u64>| f.map(|f| tri(f, n)).collect::<Vec<u64>>();
     assert_eq!(of(3, 0..14), [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1]);
@@ -398,7 +396,6 @@ fn the_triangle_wave() {
 /// copy in the wrong order (a row repeated); part of a row; a move by more
 /// than there are rows out of bounds.
 #[test]
-#[ignore = "a5"]
 fn a_move_of_rows() {
     let size = SurfaceSize::new(3, 9);
     let moved = |by: i32| {
@@ -438,7 +435,6 @@ fn a_move_of_rows() {
 /// (rows of the slot with old ink left); a slot counted from row 0; ink
 /// off the surface kept.
 #[test]
-#[ignore = "a5"]
 fn the_two_strips() {
     let size = SurfaceSize::new(208, 130);
     let of =
@@ -497,7 +493,6 @@ fn scrolls_equal_cpu(simd: bool) {
 /// comes back; `scroll-blit` moved the wrong way, by a line too many, or
 /// not at all.
 #[test]
-#[ignore = "a5"]
 fn simd_scrolls_equal_cpu() {
     scrolls_equal_cpu(true);
 }
@@ -508,7 +503,6 @@ fn simd_scrolls_equal_cpu() {
 /// phases of the wrong sign; `scroll-blit`'s copy back left out, or into a
 /// new target each frame.
 #[test]
-#[ignore = "a5"]
 fn metal_scrolls_equal_cpu() {
     if gpu("metal_scrolls_equal_cpu") {
         scrolls_equal_cpu(false);
@@ -660,7 +654,6 @@ fn blit_equals_scroll(simd: bool) {
 /// the same, a strip grown to tiles hiding it); the surface damaged each
 /// frame (equal frames too).
 #[test]
-#[ignore = "a5"]
 fn simd_blit_equals_scroll() {
     blit_equals_scroll(true);
 }
@@ -669,7 +662,6 @@ fn simd_blit_equals_scroll() {
 ///
 /// Catches: also strips rendered in place and never copied back.
 #[test]
-#[ignore = "a5"]
 fn metal_blit_equals_scroll() {
     if gpu("metal_blit_equals_scroll") {
         blit_equals_scroll(false);
@@ -719,14 +711,12 @@ fn blit_keeps_the_moved_rows(simd: bool) {
 
 /// [`blit_keeps_the_moved_rows`] on `simd`.
 #[test]
-#[ignore = "a5"]
 fn simd_blit_keeps_the_moved_rows() {
     blit_keeps_the_moved_rows(true);
 }
 
 /// [`blit_keeps_the_moved_rows`] on `metal`.
 #[test]
-#[ignore = "a5"]
 fn metal_blit_keeps_the_moved_rows() {
     if gpu("metal_blit_keeps_the_moved_rows") {
         blit_keeps_the_moved_rows(false);
@@ -785,7 +775,6 @@ fn scroll_counts(simd: bool) {
 /// page kept (Line then makes 0 on the way back); a raster made for a line
 /// before it enters.
 #[test]
-#[ignore = "a5"]
 fn simd_scroll_counts() {
     scroll_counts(true);
 }
@@ -800,7 +789,6 @@ fn simd_scroll_counts() {
 /// that holds three phases at most; one that keeps a glyph at every x
 /// phase while one of them is on the page.
 #[test]
-#[ignore = "a5"]
 fn metal_scroll_counts() {
     if gpu("metal_scroll_counts") {
         scroll_counts(false);
@@ -885,7 +873,6 @@ fn scroll_rows_of_every_block(simd: bool) {
 /// Catches: `blit_wall` or `strips_wall` missing, swapped, or on `scroll`
 /// too; a span that holds another (`strips_wall` as the whole frame).
 #[test]
-#[ignore = "a5"]
 fn simd_scroll_rows() {
     scroll_rows_of_every_block(true);
 }
@@ -899,7 +886,6 @@ fn simd_scroll_rows() {
 /// `gpu_cb_plain`; `strips_wall` that ends before the GPU does; no probe
 /// set, or early flushes off, on the renderer of the copy back.
 #[test]
-#[ignore = "a5"]
 fn metal_scroll_rows() {
     if !gpu("metal_scroll_rows") {
         return;
@@ -929,7 +915,6 @@ fn metal_scroll_rows() {
 /// start); `image_bytes` on `scroll`, as W H, or of the strips; the frames
 /// begun again at 0 on the check's target.
 #[test]
-#[ignore = "a5"]
 fn the_check_gives_the_scrolls_items() {
     let metal = gpu("the_check_gives_the_scrolls_items");
     for (b, name) in A5 {
@@ -992,7 +977,6 @@ fn the_check_gives_the_scrolls_items() {
 /// Catches: `TextPage::new` in `setup` or `frame`, as for the line that
 /// enters.
 #[test]
-#[ignore = "a5"]
 fn no_scroll_lays_out() {
     let test = "no_scroll_lays_out";
     let Some(font) = noto_sans() else {

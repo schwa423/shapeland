@@ -26,10 +26,15 @@
 //! `scroll-blit` with the copy back and the rest in place; `simd` runs
 //! `full`, `retained`, `scroll` and `scroll-blit`: 20 blocks a unit.
 //!
-//! `scroll-blit`'s frames equal `scroll`'s byte for byte where no ink of a
-//! drawn line leaves the drawn lines' rows other than off the surface: the
-//! strips do not reach past those rows but for the entering line's ink.
-//! [`text_checked`] refuses a page where they differ.
+//! `scroll-blit`'s strips are the slot of the entering line, widened to its
+//! instances' bounds, and the first kept slot at the other end, not
+//! widened. On the pages of the four units every line's ink stays in its
+//! slot, so there neither the widening nor the second strip repairs a
+//! pixel; the second is rendered all the same and is in `strips_wall`. A
+//! page whose ink leaves the drawn lines' rows at the outer edge, and not
+//! the surface with them, is not repaired, nor is one whose ink reaches
+//! past the neighbouring slot; [`text_checked`] refuses both
+//! ([`TextFrames::unrepaired`]).
 //!
 //! **The timed span** holds no layout: a [`TextFrames`] is made from a
 //! page already laid out. Rows, microseconds: `frame_wall`; `frame_cpu`
@@ -39,21 +44,25 @@
 //! `metal` also `gpu_flush` (the GPU time of the frame's flushes in
 //! command buffers of their own, design/019 section 8) and `gpu_frame`
 //! (the render's command buffer and `gpu_flush`); on `scroll-blit` also
-//! `blit_wall` (the move) and `strips_wall` (the two strips' render), and
-//! the item `image_bytes`, 4 W H, the bytes the block's caller keeps. Early flushes stay at
-//! the renderer's default. `frame_wall` also holds what no other row
+//! `blit_wall` (the move) and `strips_wall` (the two strips' `render()`,
+//! which on `metal` also flushes the entering line's fills where no early
+//! flush has, waits and copies back), and the item `image_bytes`, 4 W H,
+//! the bytes the block's caller keeps. Early flushes stay at the
+//! renderer's default. `frame_wall` also holds what no other row
 //! names: the search for the fills not held, rasterizing, the render to
 //! completion and the releases. `typing`'s damage is not in the span: its
 //! frames alternate between two scenes of the page, so the damages of
-//! an odd and of an even frame are computed once, at the block's set-up. The
-//! drop of what the frame before left is untimed too, in `setup`.
+//! an odd and of an even frame are computed once, at the block's set-up. Nor
+//! are a scroll's paths or `scroll-blit`'s strips: the `setup` before frame
+//! 0 walks tri's positions once (`walk`), so no frame after it makes a path.
+//! The drop of what the frame before left is untimed too, in `setup`.
 //!
 //! **Before timing** ([`text_checked`]), frame 0 must equal `cpu`'s byte
 //! for byte and frames 1 to 3 `simd`'s; the timed frames, warm-up
 //! included, go on from frame 4. Items: `pixels`, then [`TextCounts`]'
 //! fields by their names over the frames 2 and 3, joined by a comma.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -68,8 +77,8 @@ use spinext_metal::renderer::testing::Hooks;
 use spinext_metal::renderer::{InPlace, MetalRenderer};
 use spinext_simd::SimdRenderer;
 use spinext_testkit::multiapp::{TextSource, noto_sans};
-use spinext_testkit::scene::{FillId, SceneDesc};
-use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
+use spinext_testkit::scene::{FillId, SceneDesc, intersect};
+use spinext_testkit::textpage::{FillKind, PageConfig, Placement, RunLine, TextPage};
 use spinext_testkit::workload::{InstanceKey, keyed_damage};
 
 use super::app_counts::RatioPair;
@@ -250,16 +259,45 @@ pub(super) fn glyph_over_line() -> Vec<RatioPair> {
 /// `strips_wall`" is what the table of decisions says, "`strips_wall` over
 /// `scroll`": the strips' render over the whole frame.
 pub(super) fn over_scroll() -> Vec<RatioPair> {
-    // design/020 step a5; empty and not `todo!`, since `ratio_pairs()`
-    // holds the list and other tests read that.
-    Vec::new()
+    let mut out = Vec::new();
+    for u in TEXT_UNITS {
+        let Unit::Text(unit) = u else { continue };
+        for block in text_blocks() {
+            if !matches!(block.kind, TextKind::ScrollKept | TextKind::ScrollBlit) {
+                continue;
+            }
+            let copied = block.renderer == TextRenderer::Metal;
+            let scroll = TextBlock {
+                kind: TextKind::Scroll,
+                renderer: if copied {
+                    TextRenderer::MetalInPlace
+                } else {
+                    block.renderer
+                },
+                ..block
+            };
+            let mut rows = vec!["frame_wall".to_string()];
+            if copied {
+                rows.push("strips_wall/frame_wall".to_string());
+            }
+            out.push(RatioPair {
+                num: block.name(unit),
+                den: scroll.name(unit),
+                rows,
+            });
+        }
+    }
+    out
 }
 
 /// tri(f), the triangle wave 0, 1, ..., `n`, `n` − 1, ..., 0, 1, ...: the
 /// lines scrolled past at frame `f`. 0 for an `n` of 0.
 pub fn tri(f: u64, n: u64) -> u64 {
-    let _ = (f, n);
-    todo!("design/020 step a5: the triangle wave")
+    if n == 0 {
+        return 0;
+    }
+    let at = f % (2 * n);
+    at.min(2 * n - at)
 }
 
 /// Moves the pixels of `target`'s rows `rows` by `by` rows (down when
@@ -267,8 +305,22 @@ pub fn tri(f: u64, n: u64) -> u64 {
 /// both are in `rows`. The rows of `rows` with no such source, and every
 /// row outside `rows`, keep their bytes.
 pub fn move_rows(target: &mut Target, rows: Range<i32>, by: i32) {
-    let _ = (target, rows, by);
-    todo!("design/020 step a5: the row move")
+    let size = target.size();
+    let start = rows.start.max(0) as usize;
+    let end = rows.end.clamp(0, size.height as i32) as usize;
+    let shift = by.unsigned_abs() as usize;
+    if start + shift >= end {
+        return;
+    }
+    let (from, to) = if by > 0 {
+        (start..end - shift, start + shift)
+    } else {
+        (start + shift..end, start)
+    };
+    let row = 4 * size.width as usize;
+    target
+        .as_bytes_mut()
+        .copy_within(from.start * row..from.end * row, to * row);
 }
 
 /// The two strips `scroll-blit` renders after its move, over the surface's
@@ -288,8 +340,20 @@ pub fn strips(
     entering: Rect,
     size: SurfaceSize,
 ) -> [Rect; 2] {
-    let _ = (rows, line_height, up, entering, size);
-    todo!("design/020 step a5: the two strips")
+    let first = rows.start..rows.start + line_height;
+    let last = rows.end - line_height..rows.end;
+    let (slot, other) = if up { (last, first) } else { (first, last) };
+    let (mut y0, mut y1) = (slot.start, slot.end);
+    if !entering.is_empty() {
+        (y0, y1) = (y0.min(entering.y0), y1.max(entering.y1));
+    }
+    let strip = |y0, y1| {
+        intersect(
+            Rect::new(0, y0, size.width as i32, y1),
+            Rect::of_surface(size),
+        )
+    };
+    [strip(y0, y1), strip(other.start, other.end)]
 }
 
 /// The page of the unit `unit`, its glyphs from `text`; `None` for a name
@@ -314,27 +378,54 @@ pub fn unit_page(unit: &str, text: TextSource) -> Option<PageConfig> {
     })
 }
 
-/// Sets `page` to what frame `f` of `kind` draws; after it, `page`'s scene
-/// at scroll 0 is the frame's.
-fn set_page(page: &mut TextPage, kind: TextKind, f: u64) {
+/// The scroll of `kind`'s frame `f` and its y phases to a pixel.
+fn scroll_of(page: &TextPage, kind: TextKind, f: u64) -> (f64, u8) {
+    let lines = tri(f, page.extra_lines() as u64) as f64;
+    let line_height = f64::from(page.line_height());
     match kind {
-        TextKind::Full | TextKind::Retained => {}
-        TextKind::Typing => page.set_typed(f % 2 == 1),
-        TextKind::Scroll | TextKind::ScrollKept | TextKind::ScrollBlit => {
-            todo!("design/020 step a5: a scroll's frame f")
-        }
+        TextKind::Full | TextKind::Retained | TextKind::Typing => (0.0, 1),
+        TextKind::Scroll | TextKind::ScrollBlit => (line_height * lines, 1),
+        TextKind::ScrollKept => ((line_height + 0.25) * lines, 4),
     }
 }
 
-/// The scene of `page` as [`set_page`] left it.
-fn scene_of(page: &mut TextPage, placement: Placement) -> (SceneDesc, Vec<InstanceKey>) {
-    page.scene(placement, 0.0, 1)
+/// The scene of `block`'s frame `f` on `page`.
+fn scene_of(page: &mut TextPage, block: TextBlock, f: u64) -> (SceneDesc, Vec<InstanceKey>) {
+    if block.kind == TextKind::Typing {
+        page.set_typed(f % 2 == 1);
+    }
+    let (scroll, y_phases) = scroll_of(page, block.kind, f);
+    page.scene(block.placement, scroll, y_phases)
+}
+
+/// The rows of the drawn lines' slots.
+fn line_rows(page: &TextPage) -> Range<i32> {
+    let top = page.margin();
+    top..top + page.lines() as i32 * page.line_height()
+}
+
+/// The bounds of the instances `of` of `scene`, clipped to the surface.
+fn bounds_of(scene: &SceneDesc, of: Range<usize>) -> Rect {
+    of.map(|k| scene.instance_bounds(k))
+        .filter(|r| !r.is_empty())
+        .reduce(|a, b| {
+            Rect::new(
+                a.x0.min(b.x0),
+                a.y0.min(b.y0),
+                a.x1.max(b.x1),
+                a.y1.max(b.y1),
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// A block's renderer and the target it renders into.
 enum Engine {
-    /// `metal`, whose target is its own.
-    Metal(Box<MetalRenderer>),
+    /// `metal` in place, whose target is its own.
+    InPlace(Box<MetalRenderer>),
+    /// `metal` with the copy back into the block's target, made at the
+    /// first frame.
+    Metal(Box<MetalRenderer>, Option<Target>),
     /// `simd` and the block's target, made at the first frame.
     Simd(SimdRenderer, Option<Target>),
 }
@@ -342,15 +433,23 @@ enum Engine {
 impl Engine {
     fn renderer(&mut self) -> &mut dyn Renderer {
         match self {
-            Engine::Metal(r) => r.as_mut(),
+            Engine::InPlace(r) | Engine::Metal(r, _) => r.as_mut(),
             Engine::Simd(r, _) => r,
+        }
+    }
+
+    /// The renderer of a `metal` block, in place or not.
+    fn metal(&mut self) -> Option<&mut MetalRenderer> {
+        match self {
+            Engine::InPlace(r) | Engine::Metal(r, _) => Some(r),
+            Engine::Simd(..) => None,
         }
     }
 
     /// The exact bytes of a held raster (after a `flush()` on `metal`).
     fn bytes(&self, id: RasterId) -> Result<u64, String> {
         let b = match self {
-            Engine::Metal(r) => r.bytes(id),
+            Engine::InPlace(r) | Engine::Metal(r, _) => r.bytes(id),
             Engine::Simd(r, _) => r.bytes(id),
         }
         .map_err(|e| format!("bytes: {e:?}"))?;
@@ -390,6 +489,15 @@ pub struct TextFrames {
     /// `typing`: `keyed_damage` of the frames f − 1 and f for an even f and
     /// for an odd one, at f % 2; empty for the other kinds.
     typing: [Vec<Rect>; 2],
+    /// `scroll-blit`: the [`strips`] of a frame at the position tri(f), at
+    /// [tri(f)][whether the lines moved up]; empty for the other kinds and
+    /// before the walk.
+    strips: Vec<[[Rect; 2]; 2]>,
+    /// `scroll-kept`: what each fill draws; empty as `strips`.
+    kinds: BTreeMap<FillId, FillKind>,
+    /// `scroll-blit`: the first position at which the strips may leave a
+    /// wrong pixel, and why.
+    unrepaired: Option<String>,
     /// The last frame, dropped in the next one's setup.
     last: Option<Drawn>,
 }
@@ -406,15 +514,14 @@ impl TextFrames {
     /// `block`'s frames of `page` at tile size `tile`, frame 0 next: the
     /// renderer made, `retained`'s rasters made, nothing drawn.
     pub fn new(block: TextBlock, page: TextPage, tile: TileSize) -> Result<TextFrames, String> {
+        let metal = || -> Result<Box<MetalRenderer>, String> {
+            let mut r = MetalRenderer::new().ok_or("no Metal device")?;
+            r.set_probe(false)?;
+            Ok(Box::new(r))
+        };
         let engine = match block.renderer {
-            TextRenderer::MetalInPlace => {
-                let mut r = MetalRenderer::new().ok_or("no Metal device")?;
-                r.set_probe(false)?;
-                Engine::Metal(Box::new(r))
-            }
-            TextRenderer::Metal => {
-                todo!("design/020 step a5: `metal` with the copy back into the block's target")
-            }
+            TextRenderer::MetalInPlace => Engine::InPlace(metal()?),
+            TextRenderer::Metal => Engine::Metal(metal()?, None),
             TextRenderer::Simd => Engine::Simd(SimdRenderer::new(), None),
         };
         let mut w = TextFrames {
@@ -426,27 +533,93 @@ impl TextFrames {
             next: 0,
             damage: Vec::new(),
             typing: [Vec::new(), Vec::new()],
+            strips: Vec::new(),
+            kinds: BTreeMap::new(),
+            unrepaired: None,
             last: None,
         };
         if block.kind == TextKind::Retained {
-            let (scene, _) = scene_of(&mut w.page, block.placement);
+            let (scene, _) = scene_of(&mut w.page, block, 0);
             let fills = w.missing(&scene);
             w.rasterize(&fills, &prepare_fills(&fills)?)?;
-            if let Engine::Metal(r) = &mut w.engine {
+            if let Some(r) = w.engine.metal() {
                 r.flush();
             }
         }
         if block.kind == TextKind::Typing {
-            let [even, odd] = [0, 1].map(|f| {
-                set_page(&mut w.page, block.kind, f);
-                scene_of(&mut w.page, block.placement)
-            });
+            let [even, odd] = [0, 1].map(|f| scene_of(&mut w.page, block, f));
             w.typing = [
                 keyed_damage(&odd.0, &odd.1, &even.0, &even.1),
                 keyed_damage(&even.0, &even.1, &odd.0, &odd.1),
             ];
         }
         Ok(w)
+    }
+
+    /// Draws up the scene at each of tri's positions once, so that the page
+    /// has made every path the frames draw, and keeps what the kind reads
+    /// of them: `scroll-blit`'s strips, `scroll-kept`'s fill kinds. Untimed.
+    fn walk(&mut self) {
+        let blit = self.block.kind == TextKind::ScrollBlit;
+        self.strips.clear();
+        for at in 0..=self.page.extra_lines() as u64 {
+            // tri(f) = f up to its first turn.
+            let (scene, _) = scene_of(&mut self.page, self.block, at);
+            if blit {
+                let strips = self.strips_at(at, &scene);
+                self.strips.push(strips);
+            }
+        }
+        if self.block.kind == TextKind::ScrollKept {
+            self.kinds = self.page.fill_kinds();
+        }
+    }
+
+    /// The strips of a frame at position `at`, of scene `scene`, the lines
+    /// moved down and moved up; notes in `unrepaired` when they do not
+    /// repair every pixel.
+    fn strips_at(&mut self, at: u64, scene: &SceneDesc) -> [[Rect; 2]; 2] {
+        let page = &self.page;
+        let (rows, lh) = (line_rows(page), page.line_height());
+        let lines = page.runs(scroll_of(page, self.block.kind, at).0).0;
+        // The instances of a line: Line's one, or its glyphs. The white
+        // rectangle is instance 0.
+        let of_line = |l: Option<&RunLine>| match (self.block.placement, l) {
+            (_, None) => 0,
+            (Placement::Glyph { .. }, Some(l)) => l.glyphs.len(),
+            (Placement::Line | Placement::Exact, Some(_)) => 1,
+        };
+        let n = scene.frame.instances.len();
+        let first = bounds_of(scene, 1..1 + of_line(lines.first()));
+        let last = bounds_of(scene, n - of_line(lines.last())..n);
+        let all = bounds_of(scene, 1..n);
+        // An empty rectangle, (0, 0, 0, 0), is a blank line's.
+        let why = if !all.is_empty() && (all.y0 < rows.start || all.y1 > rows.end) {
+            Some("ink may leave the drawn lines' rows")
+        } else if (!first.is_empty() && first.y1 > rows.start + 2 * lh)
+            || (!last.is_empty() && last.y0 < rows.end - 2 * lh)
+        {
+            Some("ink may reach past the neighbouring line's slot")
+        } else {
+            None
+        };
+        if let (None, Some(why)) = (&self.unrepaired, why) {
+            self.unrepaired = Some(format!("{at} lines on, {why}"));
+        }
+        let size = scene.frame.size;
+        [
+            strips(rows.clone(), lh, false, first, size),
+            strips(rows, lh, true, last, size),
+        ]
+    }
+
+    /// Why `scroll-blit`'s move and two strips may not give `scroll`'s
+    /// frames on this page, by its instances' bounds at every position of
+    /// tri: ink on the surface outside the drawn lines' rows, or past the
+    /// slot beside its line's. `None` where they do, for another kind, and
+    /// before the first `setup`.
+    pub fn unrepaired(&self) -> Option<&str> {
+        self.unrepaired.as_deref()
     }
 
     /// The fills of `scene` with no raster held.
@@ -480,14 +653,20 @@ impl TextFrames {
         let stale: Vec<FillId> = match self.block.kind {
             TextKind::Full => self.held.keys().copied().collect(),
             TextKind::Retained => Vec::new(),
-            TextKind::Typing => self
+            TextKind::Typing | TextKind::Scroll | TextKind::ScrollBlit => self
                 .held
                 .keys()
                 .filter(|id| !scene.fills.contains_key(id))
                 .copied()
                 .collect(),
-            TextKind::Scroll | TextKind::ScrollKept | TextKind::ScrollBlit => {
-                todo!("design/020 step a5: a scroll's releases")
+            TextKind::ScrollKept => {
+                let present: BTreeSet<FillKind> =
+                    scene.fills.keys().map(|id| self.kinds[id]).collect();
+                self.held
+                    .keys()
+                    .filter(|id| !present.contains(&self.kinds[*id]))
+                    .copied()
+                    .collect()
             }
         };
         for id in stale {
@@ -505,12 +684,14 @@ impl TextFrames {
     /// the first frame.
     pub fn pixels(&self) -> Vec<u8> {
         match &self.engine {
-            Engine::Metal(_) => self
+            Engine::InPlace(_) => self
                 .last
                 .as_ref()
                 .and_then(|l| l.token.as_ref())
                 .map(InPlace::pixels),
-            Engine::Simd(_, target) => target.as_ref().map(|t| t.as_bytes().to_vec()),
+            Engine::Metal(_, target) | Engine::Simd(_, target) => {
+                target.as_ref().map(|t| t.as_bytes().to_vec())
+            }
         }
         .unwrap_or_default()
     }
@@ -530,7 +711,7 @@ impl TextFrames {
             rasters_made: last.made,
             ..TextCounts::default()
         };
-        if let Engine::Metal(r) = &mut self.engine {
+        if let Some(r) = self.engine.metal() {
             c.candidates = Some(r.key_log().candidates);
             c.keys_skipped = Some(r.keys_skipped());
             r.flush();
@@ -545,15 +726,15 @@ impl TextFrames {
     /// once a frame is drawn: of a `simd` block and of a `metal` one with
     /// the copy back; `None` in place, where it is the renderer's.
     pub fn target_mut(&mut self) -> Option<&mut Target> {
-        todo!("design/020 step a5: the block's target")
+        match &mut self.engine {
+            Engine::InPlace(_) => None,
+            Engine::Metal(_, target) | Engine::Simd(_, target) => target.as_mut(),
+        }
     }
 
     /// The renderer of a `metal` block, in place or not.
     pub fn metal(&mut self) -> Option<&mut MetalRenderer> {
-        match &mut self.engine {
-            Engine::Metal(r) => Some(r),
-            Engine::Simd(..) => None,
-        }
+        self.engine.metal()
     }
 }
 
@@ -562,10 +743,16 @@ impl TextFrames {
 impl Frames for TextFrames {
     fn setup(&mut self) -> Result<(), String> {
         self.last = None;
-        set_page(&mut self.page, self.block.kind, self.next);
+        let scrolls = matches!(
+            self.block.kind,
+            TextKind::Scroll | TextKind::ScrollKept | TextKind::ScrollBlit
+        );
+        if scrolls && self.next == 0 {
+            self.walk();
+        }
         // Entries of the set-up's flushes and of the counts' are not the
         // frame's.
-        if let Engine::Metal(r) = &mut self.engine {
+        if let Some(r) = self.engine.metal() {
             r.take_flush_times();
         }
         Ok(())
@@ -574,12 +761,20 @@ impl Frames for TextFrames {
     fn frame(&mut self) -> Result<FrameOut, String> {
         let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
         let t0 = Instant::now();
-        let (mut scene, _) = scene_of(&mut self.page, self.block.placement);
+        let (mut scene, _) = scene_of(&mut self.page, self.block, self.next);
         let t1 = Instant::now();
-        self.damage = if self.block.kind == TextKind::Typing && self.next > 0 {
-            self.typing[(self.next % 2) as usize].clone()
-        } else {
-            vec![Rect::of_surface(scene.frame.size)]
+        // The rows a `scroll-blit` frame moves, and by how many.
+        let mut moved = None;
+        self.damage = match self.block.kind {
+            TextKind::Typing if self.next > 0 => self.typing[(self.next % 2) as usize].clone(),
+            TextKind::ScrollBlit if self.next > 0 => {
+                let n = self.page.extra_lines() as u64;
+                let (from, to) = (tri(self.next - 1, n), tri(self.next, n));
+                let lines = from as i32 - to as i32;
+                moved = Some((line_rows(&self.page), lines * self.page.line_height()));
+                self.strips[to as usize][usize::from(to > from)].to_vec()
+            }
+            _ => vec![Rect::of_surface(scene.frame.size)],
         };
         scene.frame.damage.clone_from(&self.damage);
         let fills = self.missing(&scene);
@@ -593,20 +788,31 @@ impl Frames for TextFrames {
             .map_err(|f| format!("no raster for {f:?}"))?;
         let t5 = Instant::now();
         let failed = |e| format!("render: {e:?}");
-        let token = match &mut self.engine {
-            Engine::Metal(r) => {
-                let token = r
+        let mut token = None;
+        let into: Option<(&mut dyn Renderer, &mut Option<Target>)> = match &mut self.engine {
+            Engine::InPlace(r) => {
+                let t = r
                     .render_in_place(&frame, self.tile, &frame.damage)
                     .map_err(failed)?;
-                token.wait();
-                Some(token)
-            }
-            Engine::Simd(r, target) => {
-                let target = target.get_or_insert_with(|| Target::new(frame.size));
-                r.render(&frame, self.tile, target).map_err(failed)?;
+                t.wait();
+                token = Some(t);
                 None
             }
+            Engine::Metal(r, target) => Some((r.as_mut(), target)),
+            Engine::Simd(r, target) => Some((r, target)),
         };
+        let us = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e6;
+        let (mut blit_wall, mut strips_wall) = (0.0, 0.0);
+        if let Some((renderer, target)) = into {
+            let target = target.get_or_insert_with(|| Target::new(frame.size));
+            let b0 = Instant::now();
+            if let Some((rows, by)) = moved {
+                move_rows(target, rows, by);
+            }
+            let b1 = Instant::now();
+            renderer.render(&frame, self.tile, target).map_err(failed)?;
+            (blit_wall, strips_wall) = (us(b0, b1), us(b1, Instant::now()));
+        }
         self.release(&scene)?;
         // The test aid's spin (`--busy-loop`), inside the timed region.
         super::busy::spin("frame", t0);
@@ -620,7 +826,6 @@ impl Frames for TextFrames {
             _frame: frame,
             _prepared: prepared,
         });
-        let us = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e6;
         let mut out = FrameOut {
             rows: vec![
                 ("frame_wall".to_string(), wall),
@@ -630,7 +835,11 @@ impl Frames for TextFrames {
             ],
             gpu: None,
         };
-        if let Engine::Metal(r) = &mut self.engine {
+        if self.block.kind == TextKind::ScrollBlit {
+            out.rows.push(("blit_wall".to_string(), blit_wall));
+            out.rows.push(("strips_wall".to_string(), strips_wall));
+        }
+        if let Some(r) = self.engine.metal() {
             let render = plain_measures(r);
             let gpu_cb: f64 = render.rows.iter().map(|(_, v)| v).sum();
             let gpu_flush = r
@@ -690,7 +899,9 @@ fn count_items(counts: &[TextCounts]) -> Vec<(String, String)> {
 /// `block` (named `name` in errors) on the page `config` after its check:
 /// frame 0 equal to `cpu`'s, frames 1 to 3 to `simd`'s, byte for byte;
 /// its frames, frame 4 next, and its items. An error when a frame
-/// differs.
+/// differs, and when `scroll-blit` would not repair the page at some
+/// position of tri ([`TextFrames::unrepaired`]): the four frames only go
+/// on, and show no fault of a later line or of the way back.
 ///
 /// The reference frames come from a page of their own, laid out from
 /// `config` too, and are whole frames on a new renderer.
@@ -708,8 +919,7 @@ pub fn text_checked(
     for f in 0..4 {
         w.setup().map_err(fail)?;
         w.frame().map_err(fail)?;
-        set_page(&mut reference, block.kind, f);
-        let (scene, _) = scene_of(&mut reference, block.placement);
+        let (scene, _) = scene_of(&mut reference, block, f);
         let (by, want) = if f == 0 {
             ("cpu", cpu_bytes(&scene, tile))
         } else {
@@ -727,11 +937,18 @@ pub fn text_checked(
             counts.push(w.counts().map_err(fail)?);
         }
     }
+    if let Some(why) = w.unrepaired() {
+        return Err(fail(format!("the strips do not repair this page: {why}")));
+    }
     let mut items = vec![(
         "pixels".to_string(),
         "frame 0 equal to cpu's, frames 1 to 3 to simd's".to_string(),
     )];
     items.extend(count_items(&counts));
+    if block.kind == TextKind::ScrollBlit {
+        let (w, h) = (u64::from(config.size.width), u64::from(config.size.height));
+        items.push(("image_bytes".to_string(), (4 * w * h).to_string()));
+    }
     if let Engine::Simd(r, _) = &w.engine {
         items.push((
             "note".to_string(),
