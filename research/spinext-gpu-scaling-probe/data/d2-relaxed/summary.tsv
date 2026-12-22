@@ -1,0 +1,91 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 1
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: edad82d19eb04d5156f52d3fbe4b798256579cf2a60da7529fbba48b9509e4aa
+# samples_bytes: 354449
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact1	1	1015.7083161175251	1015.7083161175251	1015.7083161175251	1015.7083161175251	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact4	1	821.2081156671047	821.2081156671047	821.2081156671047	821.2081156671047	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float1	1	429.58324775099754	429.58324775099754	429.58324775099754	429.58324775099754	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float4	1	338.2083959877491	338.2083959877491	338.2083959877491	338.2083959877491	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.clear	1	82.7917829155922	82.7917829155922	82.7917829155922	82.7917829155922	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.count	1	65.12505933642387	65.12505933642387	65.12505933642387	65.12505933642387	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.scan	1	13.916753232479095	13.916753232479095	13.916753232479095	13.916753232479095	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.carry	1	22.333115339279175	22.333115339279175	22.333115339279175	22.333115339279175	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.write	1	58.83350968360901	58.83350968360901	58.83350968360901	58.83350968360901	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact1	1	741.6247390210629	741.6247390210629	741.6247390210629	741.6247390210629	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact4	1	562.8750659525394	562.8750659525394	562.8750659525394	562.8750659525394	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float1	1	194.12487745285034	194.12487745285034	194.12487745285034	194.12487745285034	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float4	1	104.00032624602318	104.00032624602318	104.00032624602318	104.00032624602318	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_cpu_loop_us	1	104.25	104.25	104.25	104.25	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_gpu_us	1	850.750133395195	850.750133395195	850.750133395195	850.750133395195	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_wall_us	1	2512.375	2512.375	2512.375	2512.375	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_cpu_loop_us	1	94.25	94.25	94.25	94.25	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_gpu_us	1	255.75002655386925	255.75002655386925	255.75002655386925	255.75002655386925	0	-	-
+d2r/tiger-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_wall_us	1	633.416	633.416	633.416	633.416	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact1	1	4134.000279009342	4134.000279009342	4134.000279009342	4134.000279009342	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact4	1	2529.333345592022	2529.333345592022	2529.333345592022	2529.333345592022	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float1	1	1719.3332314491272	1719.3332314491272	1719.3332314491272	1719.3332314491272	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float4	1	1079.8750445246696	1079.8750445246696	1079.8750445246696	1079.8750445246696	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.clear	1	435.833353549242	435.833353549242	435.833353549242	435.833353549242	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.count	1	121.50034308433533	121.50034308433533	121.50034308433533	121.50034308433533	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.scan	1	19.416678696870804	19.416678696870804	19.416678696870804	19.416678696870804	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.carry	1	47.87510260939598	47.87510260939598	47.87510260939598	47.87510260939598	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.write	1	112.62483894824982	112.62483894824982	112.62483894824982	112.62483894824982	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact1	1	3349.125385284424	3349.125385284424	3349.125385284424	3349.125385284424	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact4	1	1723.041757941246	1723.041757941246	1723.041757941246	1723.041757941246	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float1	1	897.9998528957367	897.9998528957367	897.9998528957367	897.9998528957367	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float4	1	350.75005143880844	350.75005143880844	350.75005143880844	350.75005143880844	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_cpu_loop_us	1	95.958	95.958	95.958	95.958	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_gpu_us	1	426.6249015927315	426.6249015927315	426.6249015927315	426.6249015927315	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_wall_us	1	1486.916	1486.916	1486.916	1486.916	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_cpu_loop_us	1	94.167	94.167	94.167	94.167	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_gpu_us	1	256.0000866651535	256.0000866651535	256.0000866651535	256.0000866651535	0	-	-
+d2r/tiger-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_wall_us	1	616.583	616.583	616.583	616.583	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact1	1	10768.000036478043	10768.000036478043	10768.000036478043	10768.000036478043	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact4	1	9209.7083106637	9209.7083106637	9209.7083106637	9209.7083106637	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float1	1	4146.916791796684	4146.916791796684	4146.916791796684	4146.916791796684	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float4	1	3360.8335070312023	3360.8335070312023	3360.8335070312023	3360.8335070312023	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.clear	1	673.1664761900902	673.1664761900902	673.1664761900902	673.1664761900902	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.count	1	688.707921653986	688.707921653986	688.707921653986	688.707921653986	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.scan	1	23.250002413988113	23.250002413988113	23.250002413988113	23.250002413988113	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.carry	1	62.04191595315933	62.04191595315933	62.04191595315933	62.04191595315933	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.write	1	648.2084281742573	648.2084281742573	648.2084281742573	648.2084281742573	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact1	1	8626.0000243783	8626.0000243783	8626.0000243783	8626.0000243783	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact4	1	7087.916601449251	7087.916601449251	7087.916601449251	7087.916601449251	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float1	1	2028.374932706356	2028.374932706356	2028.374932706356	2028.374932706356	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float4	1	1260.3751383721828	1260.3751383721828	1260.3751383721828	1260.3751383721828	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_cpu_loop_us	1	93.125	93.125	93.125	93.125	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_gpu_us	1	514.1664296388626	514.1664296388626	514.1664296388626	514.1664296388626	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_wall_us	1	1625.541	1625.541	1625.541	1625.541	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_cpu_loop_us	1	94.166	94.166	94.166	94.166	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_gpu_us	1	259.16658341884613	259.16658341884613	259.16658341884613	259.16658341884613	0	-	-
+d2r/paris-1280x800/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_wall_us	1	1053.5	1053.5	1053.5	1053.5	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact1	1	26209.54206213355	26209.54206213355	26209.54206213355	26209.54206213355	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.exact4	1	18304.666504263878	18304.666504263878	18304.666504263878	18304.666504263878	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float1	1	9623.249992728233	9623.249992728233	9623.249992728233	9623.249992728233	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	whole.float4	1	6877.7501583099365	6877.7501583099365	6877.7501583099365	6877.7501583099365	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.clear	1	2024.1248421370983	2024.1248421370983	2024.1248421370983	2024.1248421370983	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.count	1	1130.2083730697632	1130.2083730697632	1130.2083730697632	1130.2083730697632	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.scan	1	49.91656169295311	49.91656169295311	49.91656169295311	49.91656169295311	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.carry	1	190.58305770158768	190.58305770158768	190.58305770158768	190.58305770158768	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.write	1	1047.875266522169	1047.875266522169	1047.875266522169	1047.875266522169	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact1	1	21702.12520286441	21702.12520286441	21702.12520286441	21702.12520286441	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_exact4	1	13865.50022289157	13865.50022289157	13865.50022289157	13865.50022289157	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float1	1	5159.624852240086	5159.624852240086	5159.624852240086	5159.624852240086	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	stage.cov_float4	1	2439.3335916101933	2439.3335916101933	2439.3335916101933	2439.3335916101933	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_cpu_loop_us	1	93.5	93.5	93.5	93.5	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_gpu_us	1	847.0416069030762	847.0416069030762	847.0416069030762	847.0416069030762	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_before_wall_us	1	2292.125	2292.125	2292.125	2292.125	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_cpu_loop_us	1	94.208	94.208	94.208	94.208	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_gpu_us	1	258.62501934170723	258.62501934170723	258.62501934170723	258.62501934170723	0	-	-
+d2r/paris-2048x2048/relaxed per-tile path on the GPU; zoom view A, first preparation, tile 16; one command buffer a path	probe_after_wall_us	1	1019.833	1019.833	1019.833	1019.833	0	-	-
