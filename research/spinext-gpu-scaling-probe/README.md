@@ -102,3 +102,8 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   and end): the same command from the probe rebuilt on step n2's commit
   (`8e71d33`, with n1), so the per-tile rows and the present pipeline
   with both kernel steps come from one run. Follow-up section 9.
+- `data/d2-on-n2-3/` (2026-12-22, 06:35:57 to 06:38:04 PST; AC power
+  and the high power mode at its start and end): the same command a
+  third time, after five hours of comparisons with nothing else
+  running. The staged flush sums on Paris are 4.31 and 8.65 ms, against
+  4.33 and 8.73 in the first run.
