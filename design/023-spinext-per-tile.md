@@ -1,5 +1,5 @@
 # 023 — Spinext: a per-tile rendering path under an integer coverage rule
-Status: In review
+Status: Approved for steps pt0a to pt2 only (2026-12-22)
 Answers: none yet. Bears on OQ-38 (a Vulkan port), OQ-41 (tile size),
 OQ-42 (which intermediates to keep). Would amend, in later steps that
 this draft does not ask approval for: `spinext/SPEC.md` (R8, R24 to

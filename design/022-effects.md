@@ -1,5 +1,5 @@
 # 022 — Effects on scene-graph nodes
-Status: In review
+Status: Approved (2026-12-22)
 Answers: OQ-11 (the taxonomy becomes four sorts, each with its own
 mechanism). Answers in part OQ-8 (how a subtree is made into pixels for
 a node's effect; Vello's own filters are not relied on) and OQ-50 (which
@@ -591,7 +591,8 @@ step waits for the one before; a failed must-pass stops for the owner.
 
 **Q1. How an output enters the z-order.** (a) A narrow image item
 (pick): one render a frame; a SPEC addition; gives up what the
-Summary lists. (b) A wide item. (c) Cut the frame into
+Summary lists. (b) A wide item, into which (a)
+may grow later. (c) Cut the frame into
 runs: a target a cut, and a list of shadowed cards cuts once a card.
 
 **Q2. Opacity groups and nested shaped clips on a renderer without
