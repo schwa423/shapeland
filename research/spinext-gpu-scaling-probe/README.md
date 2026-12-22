@@ -78,4 +78,13 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   `accuracy.*`, `against_cpu_f64.*`, `relaxed.*`). `d2.patch` holds
   these variants. Read with `../spinext-gpu-scaling-followup.md`
   section 4.
+- `data/d2-direct/` (2026-12-21, 17:33 to 17:38 PST, preliminary): the
+  `d2` group again with `pixel_exact_direct` and `pixel_exact_direct4`
+  (R24's cuts for the pixel's own grid lines; equal to the walk at
+  every pixel).
+- `data/d2-relaxed/` (2026-12-21, 18:37 PST, preliminary):
+  `run --blocks d2-relaxed`, the whole per-tile path on the GPU with
+  exact and float coverage; items `accuracy.*`, `repeatable.*`,
+  `counts`, `buffers` in `runs.tsv`. Read with
+  `../spinext-gpu-scaling-followup.md` section 5.
 
