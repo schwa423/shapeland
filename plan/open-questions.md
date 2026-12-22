@@ -682,7 +682,10 @@ section.
   backends through Slang or another intermediate form. Josh
   (2026-12-22, D-103): Android on Vulkan will be an important
   target, so the port is expected, not hypothetical; what that
-  asks of work done meanwhile is in D-103. Status:
+  asks of work done meanwhile is in D-103. A feasibility study
+  (`research/spinext-vulkan-feasibility-findings.md`, 2026-12-22)
+  inventories what the kernels need against what the macOS layers
+  and Android GPUs provide, and lists staged options. Status:
   **Open** — after design/012's pieces; noted in design/012 where
   a choice bears on it.
 
