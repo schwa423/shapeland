@@ -1,5 +1,5 @@
 # 021 — Spinext: nested-slice tracing of the frame loop, with the GPU's times on the same timeline
-Status: In review
+Status: Approved (2026-12-22)
 Answers: OQ-20 (the part for the Spinext frame loop: the facade, CPU
 slices, the GPU's existing times on the same timeline, the trace file and
 a query path; the Shapeland crates, wgpu-profiler, Tracy, os_signpost and

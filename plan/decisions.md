@@ -1547,3 +1547,37 @@ Josh where wrong):
 - Portable crates stay free of Apple-only dependencies; the check
   script's Android clippy stage already holds the Spinext crates to
   building for `aarch64-linux-android`.
+
+## D-104 — design/021 approved: nested-slice tracing of the Spinext frame loop (2026-12-22)
+
+Josh approved design/021 with its picks (2026-12-22: "Approve
+design/021 with your picks"):
+
+1. The recorder is our own crate, `spinext-trace`, with no dependency
+   (not the `tracing` crate).
+2. The file is Chrome JSON written by hand; a Perfetto protobuf writer
+   may follow behind the same recorder.
+3. Stage and batch sites are always compiled, in `spinext-timing`,
+   `spinext-metal` and `spinext-simd`, so the binary a comparison
+   judged is the binary that is traced.
+4. Slices stop at the per-instance loop; the function inside it is
+   named by a sampling profile of the two judged binaries and by
+   `symbol-diff`. The item level (t4) is designed but not approved.
+5. Steps may run the Perfetto query tool already on this machine,
+   offline, on trace files they wrote. Nothing is fetched.
+6. The budgets as the design states them.
+7. All of t1a, t1b, t2, t3, t5 and t6 are approved, run in order; any
+   stop comes to Josh.
+8. `spinext/TRACE.md` is not a protected file.
+9. The macros are `scope!` and `span!`.
+
+Ruled by the main session and stated in the design: a traced side in
+`compare` gets the verdict `traced`; the check script's Android list
+gains the crate; `symbol-diff` is part of t1a; the first unit is t1a +
+t1b + t2 with the replay of the inlining case as its acceptance.
+Approval covers the amendment of design/009 that the design lists
+(the `traced` flag and verdict, the counts line, the new options and
+subcommands), `serde_json` as a direct dependency of `spinext-timing`,
+OQ-48 and OQ-49, and about five hours of quiet machine time, to be
+scheduled overnight (D-98). Bases: t1a and t1b on `spinext` after the
+inlining fix `ab24a2c`; t2 and t3 after design/019's steps.
