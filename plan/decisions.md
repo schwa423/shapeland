@@ -1600,3 +1600,75 @@ on `bench` at 2048 × 2048 the zoom's `frame_cpu` also rises, by 1.7 ms
 1.0 ms (4 to 6%); and the design's prediction of at most 1.03 for
 `frame_cpu` failed on `bench-second` at 2048 × 2048 (1.060). The full
 list is in `spinext/reports/flush-overlap.md`.
+
+## D-106 — Timing binaries are built as one codegen unit a crate; the tracer's default buffer is 2^16 events (2026-12-22)
+
+Josh approved both, on two findings of design/021's step t1a.
+
+- **One codegen unit.** With cargo's default, code added anywhere in a
+  crate can change how the compiler splits it and so what is inlined
+  elsewhere: that is what made design/019's first step look slower than
+  it was. Built as one unit, the binary that misled then has the cache
+  key's hash inlined, and the tracer's unexplained symbol differences
+  fall from 80 to 11. `spinext/scripts/build-rev.sh` builds this way
+  into `target/timing-bin/REV-c1`, from the gate of 2026-12-22 on.
+  Figures of the two kinds of binary are not compared with each other.
+- **This amends design/021's symbol check** (its Predictions and Steps
+  ask for an empty `symbol-diff`): both binaries are built as one unit,
+  every line outside the tracer's own code is explained in the step's
+  report, and the judged comparison decides.
+- **`--trace-events` defaults to 2^16 a thread**, in place of the
+  design's 2^18: an event is 248 bytes, not 64, so this keeps the
+  design's 16 MB. The design expects at most 300 slices a frame over 31
+  frames, about 9,300.
+
+## D-107 — A design for effects on nodes is drafted from the study's five picks (2026-12-22)
+
+Josh approved drafting an effects design on the picks of
+`research/effects-taxonomy-findings.md` section 1.3: closed kinds, one
+a node, nested to a depth; groups with opacity and clip only across the
+renderer boundary; shape-based shadows first; backdrop blur specified
+early, gated and built late; an effect's input and output retained
+separately and never stale. Nothing is built before the design itself
+is approved (D-1).
+
+His correction on shadows: those of the 2.5D plan are sharp-edged
+"unless we have a smart idea how to do better", and are cast across an
+arbitrary distance that depends on height, possibly entirely apart from
+the caster on screen. The design treats the projected shadow and the
+soft drop shadow as two mechanisms.
+
+## D-108 — design/020: two rules are read without page-building; three a4 tests gain an arm (2026-12-22)
+
+Josh approved both.
+
+- **Two decision rules of design/020** ("What the results decide":
+  joining glyph rasters into lines, and the bitmap glyph cache) are
+  read on `frame_wall` less `build_wall`, a sample at a time, in place
+  of `frame_wall`. The report gives the total beside it. Reason: at
+  32,000 glyphs about 1.0 of 1.8 ms of a frame's CPU time (smoke
+  figures) is the harness assembling its page. Most of it is
+  `SceneDesc::to_frame`, which a real client has a cheaper form of, so
+  neither figure alone is a client's. No row and no timed span changes.
+- **Three tests of step a4** in `spinext-timing`'s
+  `workloads/app_text.rs` (`counts_as_the_table`, `rows_of`,
+  `rows_of_every_kind`) each gain one unreachable arm for the scrolling
+  kinds of step a5, and their module gains the line `mod scroll;`. No
+  assertion changes.
+
+## D-109 — A per-tile design is drafted on the integer rule; n4's kernels may run again to find a hang (2026-12-22)
+
+Josh approved both.
+
+- **The per-tile design.** After steps n1 and n2 the per-tile path
+  under today's coverage rule no longer leads the present pipeline
+  (`research/spinext-gpu-scaling-followup.md` section 9), so D-100's
+  intermediate step has lost its case on speed. A design is drafted on
+  the integer rule (rule I of section 7 there): one rule for every
+  backend, results equal byte for byte. It covers what is kept between
+  frames and whether the sort-based path stays. This approves a draft:
+  neither the rule's change in `SPEC.md` nor any build is approved.
+- **The hang of step n4.** The kernels that failed twice on 2026-12-22
+  (`spinext/reports/n4-hang/` on `spinext-n4`) may run again in the
+  night of 2026-12-22, after the timing gate, in the runs needed to
+  isolate the cause.

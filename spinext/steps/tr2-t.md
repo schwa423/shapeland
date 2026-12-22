@@ -155,3 +155,12 @@ their sources); what the base lacks; every open point and question
 with file and line; files added; tests by name, what each pins,
 whether it passes today; the check's status lines and totals; seconds
 added to the fast tier; the line of the `#[inline(always)]`.
+
+## Added 2026-12-22 (after tr1; D-106)
+
+- The branch holds t1a and t1b at `34cb92d`. Read the rulings at the
+  end of `tr1.md` (both sets).
+- The symbol check is as D-106 has it: both binaries built as one
+  codegen unit a crate; lines are explained, not absent.
+- One more test: `trace-diff --judged` refuses a comparison whose
+  verdict is `traced`, with a message that says so.

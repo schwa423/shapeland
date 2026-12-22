@@ -91,7 +91,7 @@ node properties with special cases?
 |---|---|---|---|
 | 1 | Shape of effects on nodes | (a) fixed properties only; (b) closed kinds, one a node, nested to a depth; (c) closed-library graph; (d) open graph and shaders | **(b)**, as the Effects API. (d) only inside pictures, later |
 | 2 | What crosses the renderer boundary | (a) groups with opacity and clip only, everything else around the renderer; (b) also colour matrix and blend modes where a renderer offers them | **(a)**. Spinext has them (SPEC R13); the rest is rare (F1) and can always be done around |
-| 3 | Shadows | (a) a shape-based shadow (caster path, offset, sigma, colour) as a node or picture primitive; (b) only a drop-shadow effect over a subtree; (c) both | **(a) first**, (b) as a later kind. The caster is the "background shape" of the 2.5D plan (BG) |
+| 3 | Shadows | (a) a shape-based shadow (caster path, offset, sigma, colour) as a node or picture primitive; (b) only a drop-shadow effect over a subtree; (c) both | **(a) first**, (b) as a later kind. The 2.5D plan's projected, sharp-edged shadow is a third thing with its own mechanism (section 5.5) |
 | 4 | Backdrop blur | (a) leave out; (b) a region-shaped kind behind a stronger gate, clipped to its node, with a hard count and a stated fallback; (c) general backdrop filters | **(b), specified now, built late** |
 | 5 | Retention contract | (a) none (Impeller); (b) output and input kept, keyed on input revision and parameters separately, never stale; (c) as (b) and stale allowed on request (SurfaceFlinger) | **(b)**; (c) only with a measurement that asks for it |
 
@@ -576,11 +576,25 @@ text on what the owner may learn or on a count (F6 §1 †).
 
 All *(inference)* from BG and the tables above.
 
-- **The shape-based shadow is the 2D limit of the lighting plan.** BG
-  requires an opaque background shape a client, in the picture path
-  representation, as shadow caster and clip. That is the caster of
-  decision 3 and the outline of Android's elevation model (AN §2), with
-  offset and sigma derived from height and light instead of given.
+- **The lighting plan's shadow is not a drop shadow.** The two share a
+  caster, the opaque background shape in the picture path
+  representation, and nothing else. The plan's shadow (BG; OQ-26) is
+  the caster's outline projected from a point light onto each lower
+  plane: sharp-edged, scaled and translated by the heights, cut to the
+  plane it falls on, and possibly nowhere near the caster on screen.
+  It needs no blur and no image: it is a fill of a known path used as a
+  mask for that light, and where a light moves sideways it only
+  translates. Its damage is wherever it lands, so bounds "grown by the
+  offset and 3 sigma" (section 5.1) do not describe it.
+- **What the two could share is a soft edge.** For a light with an area,
+  a flat caster and a parallel receiver, the shadow is the projected
+  coverage convolved with the light's shape scaled by the height gap,
+  so one blur width serves a whole caster and receiver pair. That is
+  the "shadow of a path" of section 5.2 at another transform. It is
+  exact for any number of casters on one plane, blurred as one shape;
+  for casters on two planes the product of their shadows errs by at
+  most a quarter, and only where both soft edges overlap. *(derived in
+  `design/022-effects.md` section 3c; no source in the notes)*
 - **Lighting already forces the structure effects need.** It composes
   around the renderer, as passes over rendered output (BG), so each
   plane is an image by then. Subtree effects inside a plane run before
@@ -594,8 +608,9 @@ All *(inference)* from BG and the tables above.
   the scene's shadows. That is the trust rule "clip to the owner's
   shape" arrived at from the lighting side.
 - **Open:** whether a blurred plane casts the shadow of its shape or of
-  its blurred alpha; whether a shadow kept for the 2D case can be the
-  same object as a projected one (same coverage, different transform).
+  its blurred alpha; whether soft edges are wanted in the 2.5D scene at
+  all, and if so whether a one-channel blur kept for the 2D case serves
+  the projected one (same coverage, different transform and width).
 
 ---
 
