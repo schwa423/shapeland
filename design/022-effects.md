@@ -1,5 +1,5 @@
 # 022 — Effects on scene-graph nodes
-Status: Draft
+Status: In review
 Answers: OQ-11 (the taxonomy becomes four sorts, each with its own
 mechanism). Answers in part OQ-8 (how a subtree is made into pixels for
 a node's effect; Vello's own filters are not relied on) and OQ-50 (which
@@ -18,9 +18,11 @@ across sessions. A shadow of a known shape is not an effect but content,
 opacity and clip is computed around the renderer, which is asked for two
 generic things: render a fragment of the scene into a target, and draw
 an image as an item in z-order. An effect keeps its input and its output
-separately, in its own grid, each with a key, a valid region and its
-pending damage, and is never drawn stale. Backdrop blur is specified,
-sits behind a stronger gate, and is built last.**
+separately, in its own grid; each records what it read and the damage
+since, and is never drawn stale. Backdrop blur is specified, sits
+behind a stronger gate, and is built last. An embedded app has the
+effects and bytes its embedder leaves or names for it, and no
+backdrop blur unless granted.**
 
 **Not built by this design: the 2.5D plan's projected shadow,** a
 mask for one light made of the casters' outlines, sharp and possibly
@@ -39,21 +41,20 @@ What it costs [C]. No time is predicted: none is measured on any GPU.
   move runs none unless it brings new content into view (a scroller
   does); a fractional move remakes it. A miss runs 3 passes with the
   input at the working scale, m + 3 at full size (section 4).
-- A full-screen effect keeps two display areas at sigma under 4 px
-  (20.7 MB at 1080 × 2400), and 1/32 of one at sigma 20 with the input
-  at the working scale.
+- A full-screen effect keeps about two display areas at sigma under
+  4 px (20.7 MB at 1080 × 2400), about 1/32 of one at sigma 20 with
+  the input at the working scale.
 - **Tier 0 is not free of targets.** A `ShapeShadow` is a kept
   offscreen image, full size for a full-screen caster at sigma under
   4 px (2.6 MB). Animating its sigma, shape, scale or fractional
-  position remakes it; all remade in a frame share at most 4 passes.
+  position remakes it, in at most 4 passes a frame an atlas page.
 
 Given up, to keep the image item narrow (whole-pixel offset, enlarged
 by 2^m, never reduced): no kept image survives a fractional move or a
 change of scale; effects under rotation or uneven scale fall back; a
 soft projected shadow cannot be kept under a moving light. On Forma
 (in Fuchsia a CPU renderer, nearest sampling, no image opacity)
-outputs are enlarged and faded outside it, and nested shaped clips
-cost a target.
+outputs are enlarged and faded outside it; nested clips cost targets.
 
 | Question for the owner | Pick | Section |
 |---|---|---|
@@ -61,10 +62,10 @@ cost a target.
 | Q2 Group opacity and nested shaped clips where the renderer lacks them | lowered by the scene layer to a target and an image | 2 |
 | Q3 The shape shadow's form | content, drawn whole, placed by the client | 3a |
 | Q4 Projected shadows | sharp; soft specified; neither built here | 3b, 3c |
-| Q5 Limits | depth 4°; 16° effects, 4° backdrop regions and 6° display areas a display, shared out by embedders | 1, 4 |
+| Q5 Limits | depth 4°; 16° effects, 4° backdrop regions and 6° display areas a display; an embedder is served first, its children split the rest | 1, 4 |
 | Q6 Who learns of a fallback | nobody; a debug-only query | 1 |
 | Q7 Scale of an effect's kept input | decided by e2 | 4 |
-| Q8 May an embedded session's backdrop blur read its embedder's pixels | no, unless the embedder grants it on the viewport | 6 |
+| Q8 May an embedded session's backdrop blur read its embedder's pixels | no, unless the embedder grants it on the viewport, and never further than the embedder's own reach | 6 |
 
 ## Terms
 
@@ -92,10 +93,9 @@ cost a target.
 Every compositor on a trust line offers a closed set of effects or
 less [F 6], and the common ones need no pixels of a subtree [F 5.1].
 Spinext has two exactly: a group's opacity and clip, per pixel, with
-no intermediate image (SPEC R13, R40, R48). The nearest precedent, the
-Fuchsia Effects API in review, has one effect a transform, nesting to
-8, a fallback and two levels of retention in screen space [F 3.4,
-4.2]. Three facts shape this design and are not in the findings:
+no intermediate image (SPEC R13, R40, R48). The nearest precedent is
+the Fuchsia Effects API in review [F 3.4, 4.2]. Two facts shape
+this design and are not in the findings:
 
 1. **Spinext cannot draw an image.** An instance is a raster with one
    colour (SPEC R12), and a render writes each damaged pixel from the
@@ -103,18 +103,16 @@ Fuchsia Effects API in review, has one effect a transform, nesting to
    output reaches the screen through a new kind of item, or by
    cutting the frame.
 2. **Forma has no group and one clip** (section 2).
-3. **The projected shadow of BG is not a drop shadow** (D-107).
 
 ## Goals / Non-goals
 
 Goals: the model on a node; where each kind is computed and what that
 asks of the renderer abstraction; three shadows kept apart; retention
 that is never stale; damage; backdrop blur specified; tiers for a
-Vector API; steps whose first two settle a cost.
-
-Non-goals: any projected shadow or lighting (OQ-10, OQ-26); effects
-inside a picture [F 1]; blend modes, colour matrix, masks and inset
-shadows; the image item's arithmetic (OQ-51); phone measurements.
+Vector API; steps whose first two settle a cost. Non-goals: any
+projected shadow or lighting (OQ-10, OQ-26); effects inside a picture
+[F 1]; blend modes, colour matrix, masks, inset shadows; the image
+item's arithmetic (OQ-51); phone measurements.
 
 ## Design
 
@@ -136,7 +134,7 @@ shadows; the image item's arithmetic (OQ-51); phone measurements.
   the clip; the opacity; the transform (CSS's order [F 2] and the
   Effects API's [F 3.4]). The effect reads content past the clip's
   edge by the reach; its output is cut by the node's clip if it has
-  one, by every ancestor's, and by its session's viewport.
+  one, and by the clips above it as Bounds says.
 - **Sigma is in the node's own units**, an axis each. The first build
   honours effects under a translation and a uniform scale and falls
   back otherwise. A sigma under 0.3° texel of the target drawn into
@@ -146,21 +144,28 @@ shadows; the image item's arithmetic (OQ-51); phone measurements.
   sessions; deeper ones fall back, innermost first. The Effects API
   allows 8 [F 3.4]; no usage evidence shows more than 2 [I, F 3.6].
 - **Allowances.** A display has 16° effects, 4° backdrop regions and
-  6° display areas of targets, held by the root session. An embedder
-  passes each child a share on its viewport: by default a quarter° of
-  its own effects and bytes and no backdrop region. A session over
-  its share loses its own effects, front-most kept, never another's:
-  an embedder can cost a child an effect, never the reverse.
-- **The fallback is the server's**, decided a frame and a node, for:
-  depth; an allowance; a transform not honoured; a capture that omits
+  6° display areas of targets, held by the root session. A session's
+  own effects are served first. What is left is split equally among
+  its children that have effects or `ShapeShadow`s, slack passing on front-most child
+  first, unless the embedder names shares on its viewports; named
+  shares plus its own use never exceed what it holds. Backdrop
+  regions pass only by name. One full-screen app in a shell that
+  blurs nothing has it all; a session over its share loses only its
+  own effects, front-most kept.
+- **The fallback is the server's**, decided a frame and a node, from
+  the scene alone and never from what happens to be kept, for: depth;
+  an allowance; a transform not honoured; a capture that omits
   effects; a renderer with no image item. Opacity and clip never fall
-  back. The owner is not told (Q6).
-- **Bounds.** Blur: the output is the subtree's bounds grown by the
-  reach and by the margin of section 5, cut as above and at the
-  display: the *visible output*. The input needed is the visible
-  output grown by the reach. `ShapeShadow`: the caster's bounds moved
-  by the offset, grown the same way. `BackdropBlur`: section 6. Hit
-  testing ignores all of them.
+  back (but see Q2 (b)). The owner is not told (Q6).
+- **Bounds.** Blur: the *visible output* is the subtree's bounds
+  grown by the reach, cut by the clips up to the enclosing effect and
+  by the region that effect needs; with no enclosing effect, by every
+  clip above, the viewport and the display. Level one is needed over
+  it grown by one texel, for the enlargement's filter; level two over
+  that grown by ⌈reach / 2^m⌉ texels. `ShapeShadow`: the caster's
+  bounds moved by the offset, grown by the reach and a texel, whole,
+  never cut to the view. `BackdropBlur`: section 6. Hit testing
+  ignores all of them.
 - **At a session boundary** an effect applies to every descendant,
   whoever owns it; the child cannot tell; nothing is readable back.
 
@@ -206,13 +211,14 @@ capable, a pass outside it enlarges and fades the image first.
 `src/renderer/cpu.rs`, `src/buffer.rs` and Carnelian's
 `src/render/generic/forma/composition.rs` [R]; the rest from the
 reading of Forma's painter crate in `spinext/reports/review-022.md`,
-M5, not repeated here.
+M5: a reading, not a run. A port confirms nearest sampling and the
+single clip slot with two small tests first.
 
 | Need | Forma |
 |---|---|
 | A | `CpuRenderer::render` into the caller's bytes, four channels; one `crop` rectangle rounded out to 16 × 16 tiles; a per-buffer cache skips unchanged tiles. Its GPU renderer is not built in the Fuchsia tree: **there, Forma is a CPU renderer** |
 | Group opacity | **none**: no group or isolation; opacity is a fill's alpha |
-| Clip | `Func::Clip(n)` clips the next n layers marked `is_clipped`. **One clip slot: clips do not nest**, a second replaces the first |
+| Clip | `Func::Clip(n)` clips the layers at the next n order numbers marked `is_clipped`. **One clip slot: clips do not nest**, a second replaces the first, and a rectangular clip uses the slot too (the scene layer can cut a shaped path by a rectangle instead) |
 | B | `Fill::Texture` reads one texel, **nearest only**; no opacity, tint or one-channel form; straight alpha in linear light, so a render cannot be fed back unconverted; an `Image` is an immutable copy at 8 bytes a pixel, new at every change. Carnelian's own fill has no texture |
 
 So D-107's pick 2 (groups with opacity and clip cross the boundary)
@@ -224,10 +230,9 @@ inside another. These are meaning: outside the depth, the counts and
 the bytes, and unable to fail. There memory is bounded by the scene,
 and "animated opacity runs no pass" does not hold (Q2).
 
-**Crates.** A pure-logic crate, `shapeland-effects`, with the passes
-behind a trait it defines, implemented in a GPU crate; both
-prototype-only. The core scene graph learns one neutral thing: a node
-may be a *fragment boundary* with an outset.
+**Crates.** A pure-logic crate, `shapeland-effects`, and a GPU crate
+for the passes behind a trait it defines; both prototype-only. The
+core learns one thing: a node may be a *fragment boundary*.
 
 ### 3. Shadows
 
@@ -262,9 +267,12 @@ drawn by B.
   form, for a rect or a rounded rect with equal corners (the forms
   Skia, Impeller and Vello evaluate [F 3.1]); otherwise by rasterizing
   the caster at the working scale (A) and two blur passes.
-- **Passes do not grow with the number of shadows** (D-84's rule): the
-  closed-form images remade in a frame are written by one pass over
-  the atlas, the path casters by one render and two blur passes.
+- **Passes do not grow with the number of shadows**, a rule of this
+  design: the closed-form images remade in a frame are written by one
+  pass an atlas page, the path casters by one render and two blur
+  passes a page. Pages are bounded by the session's bytes. The image
+  is whole, so a caster far larger than the display may exceed them
+  and be left out.
 - **Size** [C]: a 400 × 300 caster at sigma 8 has m = 2 and an image
   of 112 × 87 texels, one more each way at a fraction: at most 9,944
   bytes.
@@ -338,11 +346,10 @@ same width along every edge.
 | One caster plane, any number of casters, one receiver height | exact for the fraction of the light seen |
 | n caster planes above one receiver | the product is wrong only where penumbrae of different planes overlap: by up to 1/4 for two, 0.38 for three, 0.47 for four. Too dark where the casters hide the same part of the light, too light where they hide different parts |
 | A caster that also receives | only adds pairs: P planes need P(P − 1)/2 blurs a light |
-| Brightness | the light's falloff across its own area is ignored [I] |
 | A disc light as a Gaussian of sigma R/2 | off by about 0.04 of full light along an edge |
 
 Published by Soler and Sillion (SIGGRAPH 1998); only the abstract was
-seen, in search summaries. The geometry above stands on its own.
+seen, in search summaries. The geometry stands on its own.
 
 **Shared with 3a:** all but the transform: the outline scaled by s,
 moved by (1 − s)·ℓ, blurred by k·sigma_L; a rounded rect takes the
@@ -350,49 +357,55 @@ closed form. **Cost:** one coverage image a pair of heights and a
 light, remade, B being narrow, whenever the light or a caster moves
 by a fraction of a pixel, as the sharp raster is: no cheaper to keep.
 
-**3d. The drop shadow of a subtree** is a later kind, `DropShadow`:
-`Blur`'s machinery on the subtree's alpha, tinted and offset.
-
 ### 4. Retention
 
-**Conclusion: two levels an effect, both in effect space. A level is
-used only where its key matches, its region covers what is needed and
-no damage is pending; the rest is computed in the same frame. Nothing
-is shown late.**
+**Conclusion: two levels an effect, both in effect space, under one
+rule. Nothing is shown late.**
+
+**The rule.** A kept level records everything it read: the content,
+as the scene revision it was made at; the region it covers, with the
+filter's texel margin; and for a backdrop its root, its grant, its
+clip and the order of what is beneath. From the moment it is made it
+accumulates damage against that content, whether or not the effect
+is drawn and whether or not the level below it is still held. It is
+used only where what it recorded is what this frame would read, the
+needed region lies inside the recorded one, and no damage is pending
+there. Everything else is computed in the frame, as damage.
 
 | | Level two: the input | Level one: the output |
 |---|---|---|
 | Holds | the fragment as pixels, in tiles of effect space | the result, same grid |
 | Key | effect node; display or capture; the 2 × 2 part of its transform; its position's fraction on, and the scale of, the target drawn into; its own scale | level two's key; kind and parameters |
-| Valid region | where it has been rendered | where it has been computed |
-| Pending damage | damage inside the subtree not yet applied | level two's changes, grown as section 5 |
-| Needed in a frame | the visible output grown by the reach | the visible output |
+| Accumulates | damage inside the subtree | the same damage, grown as section 5 with the parameters and scale it was made with |
+| Needed in a frame | level one's region grown by ⌈reach / 2^m⌉ texels | the visible output grown by one texel |
 
-- **A hit** is: key equal, needed region inside the valid one, no
-  pending damage inside it. Otherwise the missing region and the
-  pending damage are rendered, as damage, and the level is current.
-- **Damage is kept for a level in every frame**, drawn or not (hidden,
-  scrolled off, at opacity 0, fallen back), up to a scene revision the
-  level records. A level whose pending damage passes half its region
-  is dropped.
-- **A nested effect that starts or stops falling back** damages its
-  output's bounds in its parent's level two.
-- **Free without condition:** opacity, on the node and above. **Free
-  while the needed region stays inside the valid one:** a whole-pixel
-  move and a clip change; a blur scrolling under a fixed clip renders
-  the strip that comes into view. Not `BackdropBlur`.
+Five stale cases it excludes, each a test of e4:
+
+- **A parameter that returns.** Made at sigma 20, hidden, sigma 5, an
+  edit, sigma 20 again: the edit was grown for sigma 20.
+- **Hidden and changed.** Damage arrives at both levels every frame
+  (hidden, scrolled off, at opacity 0, fallen back). A level whose
+  pending damage passes half its region is dropped; dropping level
+  two leaves level one's damage, so its return is a miss.
+- **Nested, cut, then scrolled.** An inner output is recorded over
+  the region its enclosing effect needs, not over outer clips or the
+  display, so nothing scrolls into view unmade yet marked made.
+- **Fallback toggling** changes what the frame draws: the visible
+  output is damaged where the effect lands, on the display or in an
+  enclosing level two.
+- **A backdrop's root, grant, clip or order changing** is a change of
+  what it read: a miss. An ancestor's opacity leaving full makes a
+  new root, so for a backdrop it is not free.
+
+Free, by the same rule: opacity, but for that case; a whole-pixel
+move or clip change while the needed region stays inside the recorded
+one (a scrolling blur renders the strip that comes into view).
 
 Keys are derived from what a pass reads, never from a hand-kept list
-or a pointer [F 4.1]. Against the Effects API, which compares
-snapshots by pointer and keeps outputs in screen space [F 4.2]:
-
-| Change | Effects API † | This design |
-|---|---|---|
-| Opacity above the effect | nothing | nothing |
-| Radius, by the session that owns the content | everything | level one; and level two's new margin if the reach grew, or all of it if m changed |
-| Whole-pixel move of the effect | everything | what comes into view |
-| One item inside changes | everything | level two's damaged tiles; level one over the grown damage |
-| Fractional move, scale or rotation | everything | everything |
+or a pointer [F 4.1]. The Effects API compares snapshots by pointer
+and keeps outputs in screen space, so a move, or a radius changed by
+the session that owns the content, redoes everything [F 4.2]; here a
+move redoes what comes into view and a radius redoes level one.
 
 **The scale of level two (Q7) is left to e2.**
 
@@ -404,20 +417,16 @@ snapshots by pointer and keeps outputs in screen space [F 4.2]:
 | Kept, full screen at 1080 × 2400 [C] | 10.4 MB + 10.4 MB / 4^m | 2 × 10.4 MB / 4^m |
 | Risk | the pass count on a tiler | thin strokes and small text at 1/8 scale [F 5.1]; banding when 8 bits are enlarged 8 times or more |
 
-Scratch, not kept but inside the allowance while alive: the first
-blur direction (one level one), and under (A) the halvings (under a
-third of level two). The count bounds a frame at 16 × (m + 3) passes;
-effects of one depth and scale may share targets in an atlas (OQ-51).
-
-**Memory.** A display's targets, scratch and coverage images share 6°
-display areas (62 MB at 1080 × 2400, 185 MB at 3456 × 2234), shared
-out as section 1 says. Level one is dropped first, least recently
-drawn first, then level two. An effect that cannot have its targets
-falls back. A node without an effect for a frame releases both.
-
-**A channel, stated.** A hit is faster than a miss, so an owner who
-can time frames learns that something beneath changed [F 5.4]; for a
-backdrop it is why the gate is stronger (OQ-54).
+**Memory, counted as if everything missed.** An effect is charged,
+from the scene alone, both levels over their needed regions and its
+scratch: the first blur direction (one level one) and, under (A), the
+halvings (under a third of level two). A display's effects, scratch
+and coverage images share 6° display areas (62 MB at 1080 × 2400,
+185 MB at 3456 × 2234), divided as section 1 says. An effect that
+fits is drawn every frame, hit or miss; one that does not falls
+back, decided from the outside in. Levels of an effect that is not drawn are held only while
+bytes are free, least recently drawn dropped first. The count bounds
+a frame at 16 × (m + 3) passes.
 
 ### 5. Damage
 
@@ -428,15 +437,15 @@ scene layer, before the renderer sees a rectangle.**
 For damage d inside a blur kept at 2^-m:
 
 1. T(d): the texels of level two that d touches (under (A), of the
-   halved image).
+   halved image; under (B), d is taken from the fragment as laid out
+   at the working scale).
 2. Level one changes in T(d) grown by ⌈reach / 2^m⌉ texels.
 3. Screen damage: those texels' pixels, grown by half a texel for the
    filter of the enlargement (nothing at m = 0), rounded out to
    pixels, cut by the clips.
 
 "d grown by the reach" alone is too small: at sigma 20 a one-pixel
-change reaches 8 px further one way and 15 the other [C]. The half
-texel is the margin of every output's bounds.
+change reaches 8 px further one way and 15 the other [C].
 
 | Change | Recomputed | Damage on screen |
 |---|---|---|
@@ -444,6 +453,7 @@ texel is the margin of every output's bounds.
 | A blur's parameter | section 4's table | the visible output, old and new |
 | Opacity on or above the node | nothing | the visible output |
 | Clip change, whole-pixel move | what comes into view | the visible output, old and new |
+| An effect or a `ShapeShadow` starts or stops being drawn | section 4 | the visible output, or the shadow's bounds |
 | `ShapeShadow` colour, opacity, whole-pixel move | nothing | its bounds, old and new |
 | `ShapeShadow` sigma, caster, scale, fractional move | its coverage image | its bounds, old and new |
 | Beneath a backdrop region, or the region moves | section 6 | section 6 |
@@ -466,11 +476,15 @@ e8's measurement.**
 - **What "beneath" is.** Everything earlier in z-order, up to the
   nearest enclosing *backdrop root*: a node with an effect, a group
   with opacity below full, a lifted plane, or the session's own root.
-  A clip does not make one. **An embedded session's backdrop stops at
-  its own root unless its embedder grants more on the viewport** (Q8),
-  the findings' rule [F 5.4]: the embedder and the siblings it placed
-  agreed to nothing, and frame timing is a channel. Across planes a
-  backdrop reads lit output and belongs to lighting [F 5.5].
+  A clip does not make one. A group is one because a list cut inside
+  a half-opaque group has no other defined result; the price is that
+  a glass panel loses its wide backdrop while its window fades. **An
+  embedded session's backdrop stops at its own root unless its
+  embedder grants more on the viewport** (Q8), the findings' rule
+  [F 5.4]: the embedder and the siblings it placed agreed to nothing,
+  and frame timing is a channel (OQ-54). A grant reaches no further
+  than the embedder's own backdrop may. Across planes a backdrop
+  reads lit output and belongs to lighting [F 5.5].
 - **Gate:** its own, stronger than the effects gate. **Allowance:**
   section 1. Fixed-cost kernels only. **Fallback:** the node's
   content over the sharp backdrop; a client must stay legible so.
@@ -479,12 +493,13 @@ e8's measurement.**
   blurred, and drawn at the node's place (B). The frame itself is
   rendered once and may skip what the image hides only where the
   image and the clip are both fully opaque (SPEC R41).
-- **Retention and damage.** Valid while nothing *beneath* the node
-  within the region grown by the reach is damaged and the node has
-  not moved, even by whole pixels; the node's own content does not
-  count. Damage beneath grows by section 5's rule, within the region.
-  Under scrolling content it is never valid [F 5.2]. Stale reuse is
-  not offered (D-107, pick 5).
+- **Retention and damage.** Section 4's rule, with "beneath the node,
+  within the region grown by the reach" for "inside the subtree"; the
+  node's own content does not count. A reorder that puts an item
+  beneath is damage beneath. Damage grows by section 5's rule, within
+  the region. A move, even by whole pixels, is a miss. Under
+  scrolling content it is never a hit [F 5.2]. Stale reuse is not
+  offered (D-107, pick 5).
 
 ### 7. Fit with a Vector API behind a gate
 
@@ -493,14 +508,10 @@ them [F 3.4, 6].
 
 | Tier | Holds | A client in it can cause |
 |---|---|---|
-| 0, every vector session | pictures, group opacity, path clips, `ShapeShadow` | kept one-channel images, within its byte share, full size at small sigma; at most 4 passes a frame for all shadows remade; on a renderer without groups, targets for opacity and nested clips |
+| 0, every vector session | pictures, group opacity, path clips, `ShapeShadow` | kept one-channel images, within its byte share, full size at small sigma; at most 4 passes a frame an atlas page for shadows remade; on a renderer without groups, targets for opacity and nested clips |
 | 1, gated as the Effects API is | `Blur`; later `DropShadow`, `ColourMatrix` | targets and passes within depth, count and bytes; droppable |
 | 2, a stronger gate | `BackdropBlur` | a second render of what is beneath a region |
 | None | projected shadows | they follow from heights and lights |
-
-The findings' "a tier 0 session cannot cause an offscreen target"
-[F 6] does not hold here: keeping shadow formulas out of the renderer
-costs it (OQ-52).
 
 ### 8. What is assumed of Metal or of Apple GPUs (D-103)
 
@@ -508,7 +519,6 @@ costs it (OQ-52).
 |---|---|
 | A dependent pass is cheap enough that 3 on a miss is fine | not known: no source has the time of a second pass in a frame on a phone; a frame's fixed cost is about 50 µs on a Mali, 94 µs on a PowerVR, neither a bound [F 1.2 †]. Hence a constant count, and 0 on a hit |
 | A compute dispatch may sit between render passes at no cost | not known [F 7.2, A3]; Spinext's composite is compute |
-| Linear filtering of an image inside the composite | available in Vulkan compute; cost not known |
 
 Every time measured in the steps is of Metal on one Apple GPU. What
 e1 and e2 decide from times is provisional for any other platform.
@@ -520,16 +530,14 @@ step waits for the one before; a failed must-pass stops for the owner.
 
 | Step | What | Must pass | Decides, and the number that changes it |
 |---|---|---|---|
-| e1 | `ShapeShadow` three ways (findings M3) at sigma 4, 8, 20: kept coverage image; closed form at every draw; nine-patch. The working-scale blur uses sigma_t² = (sigma / 2^m)² − 1/4 texel², for the texel and the filter | the kept image, both closed-form and path casters, within 2/255° of a blur computed in f64; another way over that is reported as failing and is out | the form tier 0 ships. If a path caster's 400 × 300 image costs over 0.5 ms°, animated sigma or shape on a path caster is refused in tier 0. If the closed form at every draw is over 2×° faster than the kept image, OQ-52 goes to the owner |
+| e1 | `ShapeShadow` three ways (findings M3) at sigma 4, 8, 20: kept coverage image; closed form at every draw; nine-patch. The working-scale blur at m ≥ 1 uses sigma_t² = (sigma / 2^m)² − 1/4 texel², for the texel and the filter | the kept image, both closed-form and path casters, within 4/255° of a blur computed in f64; another way over that is reported as failing and is out | the form tier 0 ships. If a path caster's 400 × 300 image costs over 0.5 ms°, animated sigma or shape on a path caster is refused in tier 0. If the closed form at every draw is over 2×° faster than the kept image, OQ-52 goes to the owner |
 | e2 | Blur input two ways at sigma 5, 10, 20, 80 (M1), a one-glyph change beneath (M2), on text, thin strokes and a smooth ramp | at least one way within 4/255° of a Gaussian of the full-size render at every sigma, with no step on the ramp more than 1 level° above the reference's | Q7: (B) for m ≥ 2 if 1.5×° faster on a miss and passing; else (A). m is capped at the largest that passes the ramp. Section 5's rule is kept if 2×° faster than redoing the effect on the glyph change |
 | e3 | The image item: a design for the abstraction and Spinext (OQ-51) | approved under D-1 | exact in SPEC's sense, or to a tolerance |
-| e4 | `shapeland-effects` as pure logic, with 3b's and 3c's geometry | P5 to P7; section 5's rule against brute force at m = 0 to 5; no graphics dependency | nothing |
+| e4 | `shapeland-effects` as pure logic, with 3b's and 3c's geometry | P5 to P7; section 5's rule against brute force at m = 0 to 5; section 4's five stale cases, each as a sequence that is stale without the rule; shares never summing past an allowance; no graphics dependency | nothing |
 | e5 | `ShapeShadow` in the Spinext demo, on e3 | P3, P8 | |
 | e6 | `Blur` with two levels in the demo | P1, P2, P4, P8 | |
 | e7 | Kept output under scripted animation (M6): fade, whole-pixel slide, slide under a clip, fractional slide, radius change | hits and misses exactly as section 4 says | whether OQ-51 is asked for placement at a fraction: if a fractional slide's remake costs over 1 ms° a frame, and resampling instead changes no pixel between frames by over 2/255° more than the reference does |
 | e8 | Backdrop: one frame as two renders against one (M4), then the kind | the cost a region reported; P8 with the kind | the count: 1° in place of 4° if a region of a quarter of the display costs over 1 ms° |
-
-Not chosen: M5 (group opacity depth), which is Spinext's own timing.
 
 ## Predictions
 
@@ -537,23 +545,20 @@ Not chosen: M5 (group opacity depth), which is Spinext's own timing.
 |---|---|---|
 | P1 | A blur miss runs 3 passes under (B), m + 3 under (A). A change of sigma alone, with m unchanged and the needed region inside the valid one, runs 2 under (B), m + 2 under (A) | a counter shows more |
 | P2 | A blurred subtree at rest, under animated opacity, or moved by whole pixels with its needed region inside its valid one, runs 0 passes and renders 0 fragment tiles | any is counted |
-| P3 | A `ShapeShadow` runs 0 passes under animated colour, opacity or a whole-pixel move; any number remade in one frame run at most 4 passes together; the image of a 400 × 300 caster at sigma 8 is at most 9,944 bytes | a counter or a size shows more |
+| P3 | A `ShapeShadow` runs 0 passes under animated colour, opacity or a whole-pixel move; those remade in one frame run at most 4 passes an atlas page; the image of a 400 × 300 caster at sigma 8 is at most 9,944 bytes | a counter or a size shows more |
 | P4 | With V an effect's visible output in texels, level one keeps at most V grown by 1 texel, level two at most V grown by ⌈reach / 2^m⌉ + 1 (under (A), that region at full size), each rounded out to tiles of 16 texels, 4 bytes a texel; scratch is at most one more level one, plus under (A) a third of level two | a target is larger |
 | P5 | The projected outline equals the points where rays from the light through the caster's outline meet the receiver's plane; a sideways move Δ of the light moves it by (1 − s)·Δ | a property test finds a counterexample beyond f64 rounding |
 | P6 | For casters on one plane and a penumbra of at most 32 px, 3c's average differs from 32 × 32 point lights over the same light by under 2/255° at every pixel | a pixel differs by more |
 | P7 | For two caster planes, same penumbra limit, the product differs from that reference by at most 64/255 + 2/255°, and by under 2/255° where fewer than two penumbrae cover the pixel | either bound is passed |
-| P8 | A frame drawn from kept targets is byte-equal to the same frame with every kept target dropped first, on one renderer and one GPU, over random sequences that include: edits inside; hide and show; scroll under a clip; clip and sigma changes; allowance pressure that makes a nested effect fall back and return; a capture | any byte differs |
+| P8 | A frame drawn from kept targets is byte-equal to the same frame with every kept target dropped first, on one renderer and one GPU, over random sequences that include: edits inside; hide and show; scroll under a clip; clip and sigma changes; allowance pressure that makes a nested and a top-level effect fall back and return; a backdrop's root, grant, clip and order beneath; a capture | any byte differs |
 
 ## Testing plan
 
-- **Pure logic:** order, bounds, depth and allowances by example; keys
-  and regions by a property test that changes one input and checks
-  that exactly section 4's parts are redone; section 5's rule against
-  "which pixels read a changed texel"; P5 to P7.
-- **Never stale:** P8. **Pixels:** each kind against a CPU reference
-  in f64; the fallback byte-equal to no effect. **Counters** an
-  effect: passes, fragment tiles, target bytes. New tooling: the
-  reference blur; a ray-casting area-light sampler.
+- **Pure logic:** order, bounds, depth and shares by example; e4's
+  must-pass list. **Never stale:** P8. **Pixels:** each kind against
+  a CPU reference in f64; the fallback byte-equal to no effect.
+- **Counters** an effect: passes, fragment tiles, target bytes. New
+  tooling: the reference blur; a ray-casting area-light sampler.
 
 ## Portability notes
 
@@ -561,21 +566,16 @@ Not chosen: M5 (group opacity depth), which is Spinext's own timing.
   boundary and damage growth by an outset. The core names no kind.
   **Prototype-only:** everything else here.
 - **Forma unmodified,** at a price (section 2): outputs are enlarged,
-  faded and converted outside it, on the CPU, into a new image at each
-  change; group opacity and nested shaped clips cost targets. Through
-  Carnelian there is no image item, so every effect falls back.
+  faded and converted outside it, on the CPU, at each change; group
+  opacity and nested shaped clips cost targets. Carnelian has no
+  image item: every effect falls back and the port takes Q2 (b).
 
 ## Alternatives considered
 
 - **A graph or client shaders on nodes** (C, D): pass counts set by
   the client, no trust story [F 6]. In pictures, later.
-- **A wider image item** (any translation and scale): keeps soft
-  images under smooth motion; a larger SPEC change, resampling that
-  cannot be exact; nothing first built needs it. Revisited by e7.
-- **Screen-space, display-sized targets** [F 5.3]: a move redoes
-  everything; a display area an effect.
-- **Counts front-most over all sessions**, as Android: a child takes
-  its embedder's. **Stale reuse of a backdrop:** D-107 pick 5.
+- **A wider image item** (any translation and scale): a larger SPEC
+  change, inexact resampling; nothing first built needs it (e7).
 
 ## Open questions introduced
 
@@ -583,8 +583,7 @@ Not chosen: M5 (group opacity depth), which is Spinext's own timing.
   or to a tolerance; SPEC R12 and R40; atlases; whether e7 widens it.
 - **OQ-52 — May a closed-form coverage function be a paint,** like a
   gradient? It would give tier 0 back "no target".
-- **OQ-53 — A renderer's capabilities:** groups, nested clips, and an
-  image item of which strength.
+- **OQ-53 — A renderer's capabilities:** groups, clips, image item.
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
 
@@ -592,15 +591,14 @@ Not chosen: M5 (group opacity depth), which is Spinext's own timing.
 
 **Q1. How an output enters the z-order.** (a) A narrow image item
 (pick): one render a frame; a SPEC addition; gives up what the
-Summary lists. (b) A wide item: Alternatives. (c) Cut the frame into
-runs: no renderer change; a target a cut.
+Summary lists. (b) A wide item. (c) Cut the frame into
+runs: a target a cut, and a list of shadowed cards cuts once a card.
 
 **Q2. Opacity groups and nested shaped clips on a renderer without
 them.** (a) Lowered to a target and an image, outside every limit
 (pick): right pictures; full-size targets on a CPU renderer. (b)
 Per-child opacity and one clip there, as Flatland: no targets; wrong
-where children overlap; the cheaper first port. (c) Change Forma:
-against the standing rule.
+where children overlap; the cheaper first port. (c) Change Forma.
 
 **Q3. `ShapeShadow`.** (a) Content, drawn whole (pick): tier 0 can
 cause kept images and passes; it shows through a translucent caster.
@@ -608,26 +606,32 @@ cause kept images and passes; it shows through a translucent caster.
 
 **Q4. Projected shadows.** Neither is built here. (a) Sharp is what
 OQ-10 starts from; 3c is tested as geometry (pick). (b) Soft from the
-start: free for rounded-rect casters; adds the product error between
-planes; no cheaper to keep.
+start: one closed-form pass for rounded-rect casters; adds the
+product error between planes; no cheaper to keep.
 
 **Q5. The limits.** Depth 4°; 16° effects, 4° backdrop regions, 6°
-display areas a display, held by the root session and passed down, a
-quarter° by default, no backdrop region (pick). None is measured.
+display areas a display, held by the root session. (a) A session's
+own effects first; the rest split equally among its children that
+have effects or `ShapeShadow`s, slack to the front-most; named shares override and,
+with the embedder's use, never pass what it holds; backdrop regions
+only by name (pick): one full-screen app in a shell has all the
+shell does not use. (b) A fixed quarter° a child: a full-screen blur
+at a small sigma in the only app always falls back.
 
 **Q6. Reporting a fallback.** (a) Not reported; a debug-only query
 (pick). (b) An event to the owner: a channel about load.
 
 **Q7. The scale of level two.** (a) Left to e2 (pick). (b) (A) now:
-no new rasters; m more passes a miss. (c) (B) now: fewest passes and
-bytes; unmeasured error and banding.
+m more passes a miss. (c) (B) now: unmeasured error and banding.
 
 **Q8. An embedded session's backdrop.** (a) Stops at its own root
-unless the embedder grants more on the viewport (pick): no pixels
-feed another session's effect without the consent of whoever placed
-them; an ungranted panel blurs only its own content. (b) Reads
-everything beneath on the gate alone: what a system panel wants; the
-gate then vouches for every embedder. (c) Never past the root.
+unless the embedder grants more on the viewport, and never more than
+the embedder's own reach (pick): no pixels feed another session's
+effect without the consent of whoever placed them. An embedded
+session has no backdrop region by default either, so one viewport
+setting can carry both. (b) Reads everything beneath on the gate
+alone: the gate then vouches for every embedder. (c) Never past the
+root.
 
 ## What approval covers
 
@@ -640,9 +644,8 @@ or the `Renderer` traits; no lighting; no projected shadow.
 ## Not known
 
 - The time of any pass named here, on any GPU; the cost of a
-  dependent pass on a tiler [F 7.2].
-- Whether Spinext's image item can be byte-exact (OQ-51); whether
-  Vello behind the M1 seam can serve as B.
+  dependent pass on a tiler [F 7.2]; whether Spinext's image item can
+  be byte-exact (OQ-51); whether Vello can serve as B.
 - The error of the closed forms for a rounded rect; whether e1's
   kernel correction holds in two dimensions.
 - The cost of rasterizing a projected outline every frame of a move;
