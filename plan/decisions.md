@@ -1475,3 +1475,30 @@ a break in the gated code is seen there. **The committed timing runs
 (about 3 hours alone on the GPU) are made overnight or when no agent is
 active**, group by group; they do not hold up other work. Follows D-94.
 Adds OQ-46 and OQ-47.
+
+## D-99 — Design/019's first-step row tests may follow the later steps (2026-12-21)
+
+Josh approved having a test agent update the first-step assertions in
+`spinext-timing/tests/gpu_flush_overlap_rows.rs` on the design/019
+branch: `gpu_bench_paced_rows` (its Paris paced blocks pinned f0's
+zeros, which f2's early flushes end) and `gpu_flush_apart_rows` when
+f3's end-of-batch trigger changes its `joined` block's values. The new
+assertions: the blocks, the pacing item, `frame_wall` and the six rows
+present as before; early-flush CPU time, early-flush GPU time and the
+overlap window above 0 on every sample; total GPU time equal to the
+frame's own plus the early flushes'; at least one early flush and none
+deferred; no value pinned for the time before the first early flush
+and the idle gap. The approval covers that file's f0-value assertions
+and nothing else (D-16). Follows D-95.
+
+## D-100 — The per-tile path is judged against an improved present pipeline (2026-12-21)
+
+On the probe's fourth round (`research/spinext-gpu-scaling-followup.md`
+section 7) Josh's direction: a per-tile path under today's coverage
+rule, with pixels unchanged, is a good intermediate step, ahead of any
+change to the rule; and before a per-tile redesign is decided, today's
+kernels get the improvement the probe found needs no spec change (the
+64-bit paths moved out of their hot loops), and every per-tile figure
+is compared with that improved pipeline, not with today's. No design
+is approved by this; the kernel change falls under D-83 item 1.
+Follows D-92.
