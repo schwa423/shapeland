@@ -265,6 +265,52 @@ pub fn bench_second_block(scene: &str, size: (u32, u32), kind: SecondKind) -> St
     )
 }
 
+/// design/019 section 8: the period of the `bench-paced` blocks, 100 ms.
+pub const BENCH_PACED_PERIOD_NS: u64 = 100_000_000;
+
+/// The name of a `flush-apart` block (design/019 section 8) of `scene`
+/// at `size`: `bench-second`'s zoom frame with the flush joined to the
+/// render, or `apart` from it.
+///
+/// ```
+/// use spinext_timing::workloads::bench::flush_apart_block;
+/// assert_eq!(
+///     flush_apart_block("tiger", (2048, 2048), true),
+///     "flush-apart/tiger-2048x2048/zoom; apart; metal in place; b2b warm; no markers"
+/// );
+/// ```
+pub fn flush_apart_block(scene: &str, size: (u32, u32), apart: bool) -> String {
+    format!(
+        "flush-apart/{scene}-{}x{}/{}; {}; metal in place; b2b warm; no markers",
+        size.0,
+        size.1,
+        BenchKind::Zoom.name(),
+        if apart { "apart" } else { "joined" }
+    )
+}
+
+/// The name of a `bench-paced` block (design/019 section 8) of `scene`
+/// at `size`: the zoom frame of `bench`'s builder, or with `second` of
+/// `bench-second`'s, paced at [`BENCH_PACED_PERIOD_NS`].
+///
+/// ```
+/// use spinext_timing::workloads::bench::bench_paced_block;
+/// assert_eq!(
+///     bench_paced_block("paris", (1280, 800), true),
+///     "bench-paced/paris-1280x800/zoom; second; metal in place; paced 100 ms; no markers"
+/// );
+/// ```
+pub fn bench_paced_block(scene: &str, size: (u32, u32), second: bool) -> String {
+    format!(
+        "bench-paced/{scene}-{}x{}/{}; {}metal in place; paced {} ms; no markers",
+        size.0,
+        size.1,
+        BenchKind::Zoom.name(),
+        if second { "second; " } else { "" },
+        BENCH_PACED_PERIOD_NS / 1_000_000
+    )
+}
+
 /// The `bench-tiles` units (OQ-41, D-83 item 2): the `bench` units'
 /// scenes and sizes, each of [`tile_kinds_of`]'s kinds at every tile
 /// size of [`TILE_SIZES`]. The block group `bench-tiles`; not in the

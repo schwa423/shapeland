@@ -32,18 +32,21 @@
 //! ([`SetupFrames`], untimed).
 //!
 //! Items: the `bench` blocks' (over the two steady frames, B after A and
-//! A after B), then for each frame of the check, `_A`, `_B` and `_A2`,
+//! A after B, design/019's `early`, `early_deferred` and `chains`
+//! included), then for each frame of the check, `_A`, `_B` and `_A2`,
 //! its [`SecondBuilt`]'s counts, then `bound_overflows`; for a crossing
 //! kind, then the rehearsed timed frame's counts as `_T` items.
 
 use objc2::Message;
 use spinext_core::{SurfaceSize, Target, TileSize};
-use spinext_metal::renderer::testing::{Hooks, KeyLog};
+use spinext_metal::renderer::testing::{FlushLog, Hooks, KeyLog};
 
 use super::bench::{
     SecondKind, bench_second_block, crossing_views, scripted_views, second_kinds_of,
 };
-use super::bench_blocks::{BenchUnit, Checked, bench_time, draw, load_unit, timed_frame};
+use super::bench_blocks::{
+    BenchUnit, Checked, bench_time, draw, flush_items, load_unit, timed_frame,
+};
 use super::crossing::{crossing_rehearsal, crossing_setup, crossing_timed};
 use super::host::{FrameOut, Frames, Host, Pace};
 use crate::demo::frame::{Built, DemoRenderer, DemoScene, Preparation, SecondBuilt, Stage};
@@ -148,7 +151,7 @@ const FRAMES: [&str; 3] = ["A", "B", "A2"];
 
 /// A `bench-second` block's stage after its pixel check on views A, B,
 /// A, the device, and its items, as the module says.
-fn second_check(
+pub(super) fn second_check(
     block: &str,
     u: &BenchUnit,
     kind: SecondKind,
@@ -168,6 +171,7 @@ fn second_check(
     r.set_probe(false).map_err(fail)?;
     let device = r.device().retain();
     let mut frames: Vec<(Built, KeyLog, SecondBuilt)> = Vec::new();
+    let mut logs: Vec<FlushLog> = Vec::new();
     for i in 0..3 {
         let view = &views[i % 2];
         let mut target = Target::new(u.size);
@@ -192,6 +196,11 @@ fn second_check(
         let second = stage
             .second()
             .ok_or_else(|| fail("no second preparation counts".into()))?;
+        let DemoRenderer::Metal(r) = stage.renderer() else {
+            return Err(fail("a bench stage is metal's".into()));
+        };
+        // `draw`'s release flushes nothing: the log is the render's.
+        logs.push(r.flush_log());
         frames.push((built, keys, second));
     }
     let rehearsal = match crossing_timed(kind, views) {
@@ -212,6 +221,7 @@ fn second_check(
         )));
     }
     r.take_render_times();
+    r.take_flush_times();
     let steady = &frames[1..];
     let pair = |f: &dyn Fn(&Built, &KeyLog) -> String| -> String {
         steady
@@ -262,6 +272,7 @@ fn second_check(
         ),
         ("candidates".into(), pair(&|_, k| k.candidates.to_string())),
     ];
+    items.extend(flush_items(&logs[1..]));
     if steady.iter().any(|(b, _, _)| b.shortened > 0) {
         items.push((
             "segments_shortened".into(),

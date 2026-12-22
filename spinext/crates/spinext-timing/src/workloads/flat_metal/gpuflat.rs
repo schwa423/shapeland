@@ -315,6 +315,9 @@ fn build(
     size: SurfaceSize,
 ) -> Result<(GpuFrames, Items, [String; 2]), String> {
     let mut r = MetalRenderer::new().ok_or("no Metal device")?;
+    // design/019 section 7: no early flush in these groups' units, so that
+    // both sides of a chains pair rasterize as one flush in the frame.
+    r.set_early(false);
     r.set_probe(false)?;
     let flats = source.flats().ok_or("a source without flattened paths")?;
     let uploads: Vec<Upload> = flats
