@@ -51,7 +51,7 @@ mod harness;
 use std::env;
 use std::time::Duration;
 
-use harness::{CASE_VAR, run_in_child};
+use harness::{CASE_VAR, run_alone, run_in_child};
 
 /// A few dozen renders of the Glyph scene under shader validation.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -114,9 +114,12 @@ fn render_times_in_place_visibility() {
 /// recording no entry fails it (no entries in place); start and end
 /// swapped fails it; the entries of `render()` pushed newest first fails
 /// it (the steady entry taken as the flush's).
+///
+/// It runs alone (`harness::Share::Alone`): it compares two GPU spans,
+/// which another child's GPU work could lengthen.
 #[test]
 fn render_times_flush_is_longer() {
-    run_in_child("render_times/flush", TIMEOUT);
+    run_alone("render_times/flush", TIMEOUT);
 }
 
 /// A render in place whose command buffer completed before the take,

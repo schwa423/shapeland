@@ -3,8 +3,10 @@
 
 //! The GPU test harness, shared by the `gpu*.rs` test files (`gpu.rs`
 //! describes it and tests it): each case runs in a child process under
-//! Metal's validation layers, with a timeout, one at a time, and only
-//! when `SPINEXT_REQUIRE_METAL=1` is set (D-21).
+//! Metal's validation layers, with a timeout, up to [`CHILDREN`] at once
+//! within one test binary (or alone, for a case that must be: see
+//! [`Share`]), and only when `SPINEXT_REQUIRE_METAL=1` is set (D-21,
+//! D-97).
 
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]
@@ -13,7 +15,7 @@ use std::env;
 use std::fmt;
 use std::io::Read;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,8 +27,97 @@ pub const NO_DEVICE: &str = "SPINEXT-METAL GPU CASE FOUND NO METAL DEVICE";
 /// buffer does not complete.
 pub const COMMAND_BUFFER_ERROR: &str = "SPINEXT-METAL GPU CASE COMMAND BUFFER ERROR";
 
-/// Held while a child runs, so that GPU cases run one at a time.
-pub static GPU: Mutex<()> = Mutex::new(());
+/// The most children that run at once in one test binary. The cases are
+/// latency-bound: a child mostly waits for its command buffers, so a few
+/// at once use the GPU and the CPU that one leaves idle.
+pub const CHILDREN: usize = 4;
+
+/// How a case's child shares the GPU with the other children of its
+/// test binary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Share {
+    /// Beside up to [`CHILDREN`] - 1 others.
+    Shared,
+    /// Alone: no other child runs while it does. For a case whose result
+    /// another child's GPU work could change: one that compares GPU times,
+    /// or the harness's own self-tests, which provoke a timeout or a
+    /// fault and must see their own.
+    Alone,
+}
+
+/// The children running now, as a count of [`CHILDREN`] places: a shared
+/// child holds one, a child alone holds them all.
+struct GateState {
+    held: usize,
+    /// Children waiting to run alone. While one waits, no shared child
+    /// starts, so that it runs once those running end.
+    alone_waiting: usize,
+}
+
+/// The gate every child passes: a counting semaphore over [`CHILDREN`]
+/// places, std only.
+struct Gate {
+    state: Mutex<GateState>,
+    changed: Condvar,
+}
+
+static GATE: Gate = Gate {
+    state: Mutex::new(GateState {
+        held: 0,
+        alone_waiting: 0,
+    }),
+    changed: Condvar::new(),
+};
+
+/// The places a child holds; given back when dropped, also when the test
+/// panics.
+struct Pass {
+    places: usize,
+}
+
+impl Gate {
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, guard: MutexGuard<'a, GateState>) -> MutexGuard<'a, GateState> {
+        self.changed
+            .wait(guard)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for the places `share` needs and takes them.
+    fn enter(&self, share: Share) -> Pass {
+        let mut s = self.lock();
+        match share {
+            Share::Shared => {
+                while s.held >= CHILDREN || s.alone_waiting > 0 {
+                    s = self.wait(s);
+                }
+                s.held += 1;
+                Pass { places: 1 }
+            }
+            Share::Alone => {
+                s.alone_waiting += 1;
+                while s.held > 0 {
+                    s = self.wait(s);
+                }
+                s.alone_waiting -= 1;
+                s.held = CHILDREN;
+                Pass { places: CHILDREN }
+            }
+        }
+    }
+}
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        let mut s = GATE.lock();
+        s.held -= self.places;
+        drop(s);
+        GATE.changed.notify_all();
+    }
+}
 
 pub const SMALL: Duration = Duration::from_secs(60);
 /// The timeout of the case whose kernel outlasts it.
@@ -152,13 +243,26 @@ pub enum Ran {
     Skipped,
 }
 
-/// Runs `case` in a child under validation and returns every fault found.
+/// Runs `case` in a child under validation, beside other children, and
+/// returns every fault found.
 pub fn run_case(case: &str, timeout: Duration, validation: Validation) -> Result<Ran, Failure> {
+    run_case_shared(case, timeout, validation, Share::Shared)
+}
+
+/// Runs `case` in a child under validation, sharing the GPU as `share`
+/// says, and returns every fault found. The timeout counts from the
+/// child's start, after the wait for its turn.
+pub fn run_case_shared(
+    case: &str,
+    timeout: Duration,
+    validation: Validation,
+    share: Share,
+) -> Result<Ran, Failure> {
     if !require_metal() {
         eprintln!("GPU case {case} skipped: set {REQUIRE_VAR}=1 to run it");
         return Ok(Ran::Skipped);
     }
-    let _one_at_a_time = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = GATE.enter(share);
     if !cfg!(target_os = "macos") {
         no_metal(case, "not macOS");
         return Ok(Ran::Skipped);
@@ -251,17 +355,28 @@ pub fn run_case(case: &str, timeout: Duration, validation: Validation) -> Result
     }
 }
 
-/// Runs `case` and fails the test if it does not pass.
+/// Runs `case` beside other children and fails the test if it does not
+/// pass.
 pub fn run_in_child(case: &str, timeout: Duration) {
     if let Err(failure) = run_case(case, timeout, Validation::Full) {
         panic!("{failure}");
     }
 }
 
-/// Runs the faulty `case` and fails the test unless the harness reports a
-/// fault of `kind` with the case named.
+/// Runs `case` with no other child running and fails the test if it does
+/// not pass: for a case whose result another child's GPU work could
+/// change ([`Share::Alone`]).
+pub fn run_alone(case: &str, timeout: Duration) {
+    if let Err(failure) = run_case_shared(case, timeout, Validation::Full, Share::Alone) {
+        panic!("{failure}");
+    }
+}
+
+/// Runs the faulty `case`, alone ([`Share::Alone`]: a harness self-test
+/// must see the fault it provokes and no other child's), and fails the
+/// test unless the harness reports a fault of `kind` with the case named.
 pub fn expect_fault(case: &str, timeout: Duration, validation: Validation, kind: &str) {
-    match run_case(case, timeout, validation) {
+    match run_case_shared(case, timeout, validation, Share::Alone) {
         Ok(Ran::Skipped) => {}
         Ok(Ran::Passed) => panic!("GPU case {case} passed; the harness missed its {kind} fault"),
         Err(failure) => {

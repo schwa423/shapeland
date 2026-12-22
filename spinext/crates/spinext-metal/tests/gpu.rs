@@ -13,7 +13,10 @@
 //! environment; kills the child when the case's timeout expires; and fails
 //! the case on a timeout, a non-zero exit, a validation message in the
 //! child's output, a command-buffer error the child reports, or a missing
-//! pass marker. A lock runs the cases one at a time.
+//! pass marker. A counting gate runs up to four children at once within
+//! a test binary (D-97); a case that must run alone (one that compares
+//! GPU times, and the three self-tests below) waits until no other child
+//! runs, and no other starts until it ends.
 //!
 //! A case runs only when `SPINEXT_REQUIRE_METAL=1` is set (decision
 //! D-21). With it unset, each case prints one skip line naming the
@@ -26,6 +29,9 @@
 //! a third feeds a failed command-buffer status to the check every
 //! case uses (see `harness_reports_a_command_buffer_error`); each test
 //! passes only if the harness reports that fault with the case named.
+//! Each runs alone, so that what it provokes (a two-second timeout above
+//! all) is not another child's doing, and its long kernel slows no
+//! other case.
 
 mod harness;
 
