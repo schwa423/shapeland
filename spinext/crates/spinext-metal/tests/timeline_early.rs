@@ -726,7 +726,6 @@ fn runs(name: &str, base: u64, n: u64, mix: Mix) -> Stats {
 /// not ending the group's early flushes (`deferred_group_ended`); the cap
 /// missing; an early flush writing set 0 or 1.
 #[test]
-#[ignore = "f1"]
 fn seeded_runs_groups() {
     let st = runs("groups", 0x0f10_0000, 1_500, GROUPS);
     assert!(st.made.iter().all(|&n| n > 0), "{st:?}");
@@ -759,7 +758,6 @@ fn seeded_runs_groups() {
 /// compacting after an early flush (`carried`); a first flush's
 /// compaction that would wait not deferring (I9).
 #[test]
-#[ignore = "f1"]
 fn seeded_runs_settled() {
     let st = runs("settled", 0x0f20_0000, 1_500, SETTLED);
     assert!(
@@ -902,7 +900,6 @@ fn made(e: Early) -> u64 {
 /// Wrong model caught: an early flush on an empty queue committing an
 /// empty command buffer (or deferring).
 #[test]
-#[ignore = "f1"]
 fn early_flush_on_an_empty_queue_panics() {
     let mut m = Model::new();
     m.queue(1);
@@ -921,7 +918,6 @@ fn early_flush_on_an_empty_queue_panics() {
 /// for every flush, or sets 0 and 1 used; k not reset by the closing
 /// render.
 #[test]
-#[ignore = "f1"]
 fn four_early_sets_then_the_cap() {
     let mut m = Model::new();
     for k in 0..EARLY_SETS {
@@ -974,7 +970,6 @@ fn four_early_sets_then_the_cap() {
 /// Wrong model caught: k kept by a counter that a release resets (the
 /// second early flush would write set 0, busy: I10, or wait: I9).
 #[test]
-#[ignore = "f1"]
 fn a_release_inside_a_group_keeps_k() {
     let mut m = Model::new();
     let a = m.queue(3);
@@ -1008,7 +1003,6 @@ fn a_release_inside_a_group_keeps_k() {
 /// I9, or writes set 0 while busy: I10); the deferral not ending the
 /// group (the second call is made).
 #[test]
-#[ignore = "f1"]
 fn a_busy_early_set_defers_and_ends_the_group() {
     let mut m = Model::new();
     m.queue(1);
@@ -1045,7 +1039,6 @@ fn a_busy_early_set_defers_and_ends_the_group() {
 /// Wrong models caught: a held set ignored; the deferral not ending the
 /// group.
 #[test]
-#[ignore = "f1"]
 fn a_held_early_set_defers() {
     let mut m = Model::new();
     m.hold_early_set(0, true);
@@ -1078,7 +1071,6 @@ fn a_held_early_set_defers() {
 /// compaction moved to the render); an early flush deferred for a
 /// compaction that needs no wait.
 #[test]
-#[ignore = "f1"]
 fn a_compaction_due_at_the_start_rides_the_first_early_flush() {
     let mut m = Model::new();
     let a = m.queue(10);
@@ -1124,7 +1116,6 @@ fn a_compaction_due_at_the_start_rides_the_first_early_flush() {
 /// Wrong model caught: a first flush's compaction that would wait not
 /// deferring (I9: a wait for value 2).
 #[test]
-#[ignore = "f1"]
 fn a_compaction_that_would_wait_defers_the_first_early_flush() {
     let mut m = Model::new();
     let a = m.queue(10);
@@ -1166,7 +1157,6 @@ fn a_compaction_that_would_wait_defers_the_first_early_flush() {
 /// compacting after an early flush; a second early flush deferred for a
 /// compaction.
 #[test]
-#[ignore = "f1"]
 fn a_release_between_two_early_flushes_waits_for_the_next_group() {
     let mut m = Model::new();
     let a = m.queue(10);

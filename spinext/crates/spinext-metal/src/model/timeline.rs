@@ -25,6 +25,14 @@
 //! compaction) and tl5 (the second staging set); their checks are made
 //! against this model. The renderer keeps its own state on [`Timeline`].
 //!
+//! It also holds design/019's early flushes ([`Model::early_flush`]):
+//! a group is the early flushes since the last flush that was not early
+//! (a render, `flush()`, or `raster_value`'s flush of a queued fill,
+//! which close it); the k-th early flush of a group writes early set k;
+//! once one is deferred the group makes no more; and only the group's
+//! first flush made may encode a compaction, so the closing flush of a
+//! group with an early flush leaves a due compaction to the next group.
+//!
 //! The invariants I1 to I8 of design/014 ("Per-buffer state") are
 //! functions on [`Model`] ([`Model::check_i1`] to [`Model::check_i8`],
 //! all of them [`Model::check`]), for a test to call after every
@@ -549,6 +557,9 @@ fn violation(invariant: u8, what: String) -> Result<(), Violation> {
 struct Encoded {
     /// The staging set written, when fills were queued.
     set: Option<usize>,
+    /// The early set written, for an early flush (design/019): the fills
+    /// go there instead of a staging set.
+    early: Option<usize>,
     /// Whether it compacts.
     compacts: bool,
     /// Whether it grows the pool's buffers.
@@ -613,6 +624,19 @@ pub struct Model {
     events: Vec<Event>,
     /// Completed when the last operation began.
     start: TimelineValue,
+    /// Each early set's busy-until: the value of the last early flush
+    /// that wrote it (design/019, section 2).
+    early_sets: [Option<TimelineValue>; EARLY_SETS],
+    /// Early sets a test holds busy ([`Self::hold_early_set`]).
+    early_held: [bool; EARLY_SETS],
+    /// The open group: the early flushes made in it, which is also k,
+    /// the early set the next one writes.
+    group_made: usize,
+    /// Whether the open group has deferred: its later triggers go to the
+    /// closing flush.
+    group_deferred: bool,
+    early_records: Vec<EarlyRecord>,
+    compaction_records: Vec<CompactionRecord>,
 }
 
 impl Default for Model {
@@ -649,6 +673,12 @@ impl Model {
             grows: 0,
             events: Vec::new(),
             start: TimelineValue::ZERO,
+            early_sets: [None; EARLY_SETS],
+            early_held: [false; EARLY_SETS],
+            group_made: 0,
+            group_deferred: false,
+            early_records: Vec::new(),
+            compaction_records: Vec::new(),
         }
     }
 
@@ -858,6 +888,7 @@ impl Model {
         self.reclaim(i);
         let encoded = self.encode_flush(grow);
         let value = self.commit(encoded);
+        self.close_group();
         self.frames[i] = Some(value);
         self.target = value;
         if !in_place {
@@ -872,8 +903,9 @@ impl Model {
         value
     }
 
-    /// `flush()`: the queue (or a pending compaction alone) flushed in a
-    /// command buffer of its own, then a wait for every flush and the
+    /// `flush()`: the queue (or a pending compaction alone, when the
+    /// group has made no early flush) flushed in a command buffer of its
+    /// own, closing the group, then a wait for every flush and the
     /// pool learned, then pending releases folded. Returns the flush's
     /// value, if one was committed.
     ///
@@ -1041,9 +1073,18 @@ impl Model {
             self.table = Some(value);
             self.last_writer = value;
             self.exact = true;
+            self.compaction_records.push(CompactionRecord {
+                value,
+                flush_in_group: self.group_made as u32,
+            });
+        }
+        if let Some(k) = encoded.early {
+            self.early_sets[k] = Some(value);
         }
         if let Some(set) = encoded.set {
             self.staging[set] = Some(value);
+        }
+        if encoded.set.is_some() || encoded.early.is_some() {
             for slot in core::mem::take(&mut self.queue) {
                 let SlotState::Queued { size } = self.slots[slot as usize] else {
                     unreachable!("internal error: a queued slot is not queued");
@@ -1065,20 +1106,38 @@ impl Model {
     }
 
     /// A flush in a command buffer of its own, committed and not waited
-    /// for; its value, if anything was flushed.
+    /// for; its value, if anything was flushed. It closes the group, also
+    /// when it commits nothing (design/019, section 7).
     fn flush_apart(&mut self, grow: bool) -> Option<TimelineValue> {
-        if self.queue.is_empty() && !self.compact_pending {
-            return None;
-        }
-        let encoded = self.encode_flush(grow);
-        Some(self.commit(encoded))
+        let value = if self.queue.is_empty() && !self.may_compact() {
+            None
+        } else {
+            let encoded = self.encode_flush(grow);
+            Some(self.commit(encoded))
+        };
+        self.close_group();
+        value
     }
 
-    /// Encodes a flush: the compaction if one is due (Q2 (a)), then the
-    /// queued fills into a staging set (Q3 (a)).
+    /// Whether this flush, which is not early, is to compact: one is due
+    /// and the group has made no early flush (design/019, section 2: only
+    /// a group's first flush made may start one).
+    fn may_compact(&self) -> bool {
+        self.compact_pending && self.group_made == 0
+    }
+
+    /// Ends the open group: the next early flush is a new group's first.
+    fn close_group(&mut self) {
+        self.group_made = 0;
+        self.group_deferred = false;
+    }
+
+    /// Encodes a flush that is not early: the compaction if one is due
+    /// and the group has made no early flush (Q2 (a) as design/019
+    /// amends it), then the queued fills into a staging set (Q3 (a)).
     fn encode_flush(&mut self, grow: bool) -> Encoded {
         let mut encoded = Encoded::default();
-        if self.compact_pending {
+        if self.may_compact() {
             encoded.compacts = self.encode_compaction();
         }
         if !self.queue.is_empty() {
@@ -1518,28 +1577,99 @@ impl Model {
     /// of the group, if the guard of design/019 section 2 holds; else
     /// deferred, and the rest of the group goes to the closing flush.
     ///
+    /// The guard, after one poll (never a wait): the group has not
+    /// deferred, k < [`EARLY_SETS`], set k is neither held nor busy past
+    /// completed, and, for k = 0 only, a compaction due would wait for
+    /// nothing. "Would wait" covers both of `encode_compaction`'s waits:
+    /// the settling (the unlearned held rasters' and the pending
+    /// releases' values) and the compaction's table. When made, the
+    /// first flush of a group encodes the due compaction (settled or
+    /// cancelled as a flush that is not early would), and every early
+    /// flush writes early set k (logged as `Staging(STAGING_SETS + k)`),
+    /// takes the queue into one command buffer, and records its
+    /// [`EarlyRecord`].
+    ///
     /// # Panics
     ///
-    /// On an empty queue.
+    /// On an empty queue, or at a command buffer that finished in error.
     pub fn early_flush(&mut self) -> Early {
-        todo!("f1: Model::early_flush")
+        assert!(
+            !self.queue.is_empty(),
+            "internal error: an early flush with nothing queued"
+        );
+        self.begin();
+        let tally = self.timeline.waits();
+        let completed = self.poll_logged();
+        let k = self.group_made;
+        let set_free = k < EARLY_SETS
+            && !self.early_held[k]
+            && self.early_sets[k].is_none_or(|b| b <= completed);
+        if self.group_deferred || !set_free || (k == 0 && self.compaction_would_wait(completed)) {
+            self.group_deferred = true;
+            return Early::Deferred;
+        }
+        let mut encoded = Encoded {
+            early: Some(k),
+            ..Encoded::default()
+        };
+        if k == 0 && self.compact_pending {
+            encoded.compacts = self.encode_compaction();
+        }
+        self.events.push(Event::Write {
+            what: Guarded::Staging(STAGING_SETS + k),
+            busy_until: self.early_sets[k],
+            completed: self.timeline.completed(),
+        });
+        let value = self.commit(encoded);
+        self.group_made += 1;
+        self.early_records.push(EarlyRecord {
+            k,
+            value,
+            tally_waits: self.timeline.waits() - tally,
+        });
+        Early::Made(value)
+    }
+
+    /// Whether a compaction is due and encoding it now would wait, at
+    /// `completed`: for the settling (design/014 Q2 (a), as
+    /// `encode_compaction` computes it) or for the compaction's table.
+    fn compaction_would_wait(&self, completed: TimelineValue) -> bool {
+        if !self.compact_pending {
+            return false;
+        }
+        let layout_at = self.layout_at;
+        let held = self.slots.iter().filter_map(|s| match *s {
+            SlotState::Held {
+                ready_at,
+                learned: false,
+                ..
+            } => Some(ready_at.max(layout_at)),
+            _ => None,
+        });
+        let pending = self.pending.iter().map(|p| p.ready_at.max(layout_at));
+        let settle = held.chain(pending).max().is_some_and(|v| v > completed);
+        settle || self.table.is_some_and(|b| b > completed)
     }
 
     /// Holds early set `k` busy (or lets it go), for a test of the
     /// deferral without a race.
+    ///
+    /// # Panics
+    ///
+    /// If `k` is not below [`EARLY_SETS`].
     pub fn hold_early_set(&mut self, k: usize, held: bool) {
-        let _ = (k, held);
-        todo!("f1: Model::hold_early_set")
+        self.begin();
+        self.early_held[k] = held;
     }
 
     /// The early flushes made, oldest first.
     pub fn early_records(&self) -> &[EarlyRecord] {
-        todo!("f1: Model::early_records")
+        &self.early_records
     }
 
     /// The compactions encoded, oldest first.
     pub fn compaction_records(&self) -> &[CompactionRecord] {
-        todo!("f1: Model::compaction_records")
+        &self.compaction_records
     }
 }
 
