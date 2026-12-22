@@ -811,3 +811,45 @@ driver advertises, not a test that it works or how fast it is.
 For the kernels as they are: only the sort's assumed width of 32 fails on
 this device, and it cannot be pinned there. The 64-bit arithmetic is
 supported, at unknown speed.
+
+## Two more devices: Pixel 11 and Pixel 11 Pro (PowerVR CXTP-48-1536)
+
+Read on the owner's behalf, 2026-12-22 (two list requests, two reports):
+https://vulkan.gpuinfo.org/displayreport.php?id=51646 (Pixel 11, submitted
+2026-09-09, driver 25.3, Vulkan 1.4.317) and
+https://vulkan.gpuinfo.org/displayreport.php?id=54199 (Pixel 11 Pro,
+2026-12-14, driver 26.1, Vulkan 1.4.344). Advertised features, not tests.
+The two reports agree on every row below.
+
+| Need | Pixel 11 and 11 Pro | Pixel 9, for comparison |
+|---|---|---|
+| `shaderInt64` | yes | yes |
+| 64-bit atomics | buffer yes, **shared no** | both |
+| Subgroup width | 128 by default, **32 to 128** | 16 only |
+| Width can be pinned in compute | yes, so 32 can be asked for | yes, but only 16 |
+| Subgroup operations | basic, vote, arithmetic, ballot, shuffle, relative shuffle, clustered, quad | the same |
+| Subgroups in a work group, at most | 32 | 64 |
+| Shared memory; invocations | 32,768 bytes; 1,024 | the same |
+| Storage buffer range (one binding) | **128 MiB** | 2 GiB |
+| Compute timestamps; calibrated | yes, 26.04 ns; yes | yes, 40.69 ns; yes |
+| Vulkan memory model, device scope | yes | yes |
+| Destination read | `VK_EXT_shader_tile_image` and dynamic rendering local read | those, and rasterization-order access |
+
+For the kernels as they are: the sort's width of 32 can be pinned here,
+which the Pixel 9 does not allow. The 128 MiB limit on one storage
+binding is new: any single buffer above it must be split or reached by
+device address. The defect reported on three PowerVR generations (section
+2, PowerVR) stays the main risk.
+
+**A caution on PowerVR's destination read.** The table above is what the
+driver advertises. Flutter's Impeller does not use it: it marks input
+attachments that read the pass's own target as broken on every PowerVR
+GPU, and turns its framebuffer fetch off there
+(`FLUTTER/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc`,
+the `powervr_gpu` branch; `capabilities_vk.cc:927`). It matches GPUs by
+"CXT" and "DXT" in the device name, so the Pixel 11's
+"CXTP-48-1536" falls under it as the Pixel 10 does. The source gives no
+reason and does not say whether `VK_EXT_shader_tile_image` or dynamic
+rendering local read has the same trouble. Impeller does run on Vulkan
+there; it refuses PowerVR series before CXT and Pixel 10 drivers before
+25.1 (`driver_info_vk.cc`, `IsKnownBadDriver`).

@@ -259,3 +259,35 @@ its tag, and whether it passes today; the check's status lines and
 totals; seconds added to the fast tier; the stand-ins shown to fail;
 `Cargo.lock`'s diff; every point where the design was open or
 contradicted the code, with file and line.
+
+## Rulings (main session, 2026-12-22)
+
+The test agent stopped at section C: no timing block runs `timed_frame`
+on the Glyph scene. Rulings, for it and for tr1's builder:
+
+1. **Section C is two tests.** A test module inside `spinext-timing`
+   drives `timed_frame` on the Glyph scene (second preparation, two
+   samples, pixels against `cpu`) for the slices, paths, arguments and
+   counters. A child `run --blocks render:glyph --samples 2 --trace`
+   covers the files, `runs.tsv` and the directory refusal. No new timing
+   unit or scene file.
+2. **`items`.** None on `wait`, which has no loop; the count of stale
+   things released on `release`; instances on `shift`. Section 5's table
+   lists `items` for `wait` and `release` in one row; `wait` is the one
+   departure, to be told to the owner.
+3. **The traced runs' range** is smallest to largest of the run medians,
+   as the word says. The difference comes from `summary.tsv` (section 8);
+   the range comes from the run medians in the `samples.tsv` beside it.
+   Without that file the line says the range is not available. Quartiles
+   are not printed as a range.
+4. **Largest difference first** is by magnitude; the sign is printed.
+5. Accepted: `cat` is the crate's name less `spinext-`; `pid` is 1; a
+   path absent from a frame counts as 0 in medians; `placed`, `uploaded`
+   and the flat counters are 0 under the first preparation.
+6. Not pinned by a test: the size of an event in memory. The builder
+   reports it if 64 bytes do not hold the design's arguments.
+7. `--trace-discard` goes through `--b-arg`, as `compare` parses today.
+8. **The seconds of `gpu_trace`**: accepted at about 10 s. One child run
+   of `render:glyph` alone takes 8 to 11 s, nearly all of it the
+   harness's own set-up and probes, so the test's three runs side by
+   side cost no more than one. Design/021 section 9 estimated 2 s.

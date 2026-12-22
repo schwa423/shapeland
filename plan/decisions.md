@@ -1593,3 +1593,10 @@ Paris deep zooms and up to 10 µs on Tiger; the last two repeat step
 f3's own table, so D-66 would have allowed a revert. The cost is
 accepted for the frame time. The merge waits for the full check on the
 merged tree.
+
+*Correction, 2026-12-22, after the merge.* What Josh was told left out:
+on `bench` at 2048 × 2048 the zoom's `frame_cpu` also rises, by 1.7 ms
+(1.033, `drift`); the Paris level-crossing return frames rise by 0.5 to
+1.0 ms (4 to 6%); and the design's prediction of at most 1.03 for
+`frame_cpu` failed on `bench-second` at 2048 × 2048 (1.060). The full
+list is in `spinext/reports/flush-overlap.md`.

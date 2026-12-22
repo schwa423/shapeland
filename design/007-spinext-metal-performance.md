@@ -22,11 +22,14 @@ restructures the renderer to that bar and keeps everything design/006
 established about correctness: the stages, the staged CPU model, byte
 equality with `cpu`, the tests. The changes:
 
-1. **A frame is one command buffer** holding a fixed number of compute
-   passes per rasterize chain, with one chain per 2^21 pieces of the
-   frame's bound on pieces (D-84): the rasterizing of every fill that
-   is new this frame, then place, sort, segment and composite. A fill
-   whose own bound exceeds 2^21 pieces is rasterized in chunks, in
+1. **A frame is one command buffer for its passes and the rasterize
+   chains not committed early, and at most four early ones,** one per
+   closed chain or tail (design/019). They hold a fixed number of
+   compute passes per rasterize chain, with one chain per 2^21 pieces
+   of the frame's bound on pieces (D-84): the rasterizing of every fill
+   that is new this frame, then place, sort, segment and composite. How
+   many early ones there can be follows the bound on pieces only. A
+   fill whose own bound exceeds 2^21 pieces is rasterized in chunks, in
    command buffers of its own.
 2. **Rasterize is deferred and batched.** `rasterize()` validates,
    queues the fill's segments and returns its id. The next frame
@@ -99,13 +102,15 @@ Goals:
 2. **Retained frames** faster than the reference's frame for the same
    content: with whole-surface damage, and with a 640 × 400 damage,
    where the target is 1 ms.
-3. **Structure:** per frame, one command buffer (and more only for a
-   fill over the sort's capacity), no buffer allocation in the steady
-   state, and a fixed number of compute passes and dispatches per
-   batch. The number of batches is the frame's bound on pieces divided
-   by the sort's capacity (2^21 keys). Nothing else may make the
-   dispatch count depend on the number of fills, paths, segments,
-   instances, groups or keys (D-84). CPU work per frame is one pass
+3. **Structure:** per frame, one command buffer for the passes and the
+   chains not committed early, and at most four early ones, one per
+   closed chain or tail (design/019; and more only for a fill over the
+   sort's capacity), no buffer allocation in the steady state, and a
+   fixed number of compute passes and dispatches per batch. The number
+   of batches is the frame's bound on pieces divided by the sort's
+   capacity (2^21 keys). Nothing else may make the dispatch count
+   depend on the number of fills, paths, segments, instances, groups or
+   keys (D-84). CPU work per frame is one pass
    over the frame's tables.
 4. **Correctness unchanged:** every existing check passes; each
    changed stage equals the changed model byte for byte; pixels equal
@@ -155,7 +160,10 @@ Non-goals:
 frame's shape only through data and through the frame's bound on
 pieces, which sets the number of rasterize chains (D-84).**
 
-1. One command buffer per frame. No wait inside a frame.
+1. One command buffer per frame for the passes and the chains not
+   committed early, and at most four early ones, one per closed chain
+   or tail; how many there can be follows the bound on pieces only
+   (D-84, design/019). No wait inside a frame.
 2. Dispatches per batch are a fixed number. The number of batches is
    the frame's bound on pieces divided by the sort's capacity (2^21
    keys). Nothing else may make the dispatch count depend on the
@@ -179,7 +187,7 @@ pieces, which sets the number of rasterize chains (D-84).**
 
 | Order | Stage | Compute passes | Runs when |
 |---|---|---|---|
-| 1 | rasterize the batch | 1 (count, scan, emit) + sort + 1 (reduce) | fills are queued |
+| 1 | rasterize the batch: the chains not committed early; at most four early command buffers, one per closed chain or tail, go before the frame's (design/019) | 1 (count, scan, emit) + sort + 1 (reduce) | fills are queued |
 | 2 | place | 1 | always |
 | 3 | sort keys | 1 | always |
 | 4 | segment, with the opaque skip | 1 | always |
@@ -207,7 +215,8 @@ append the fill's segments and one word per segment naming the fill
 to persistent staging buffers, record a CPU bound for the fill
 (pieces: as design/006; rows: its y-range) and return the id. The
 fill's raster exists on the GPU after the next frame's command buffer
-completes. `raster_value()` of a queued fill first flushes the
+completes, or after the early flush that carries it (design/019).
+`raster_value()` of a queued fill first flushes the
 queue in a command buffer of its own; only tests do that. `release()`
 of a queued fill drops it from the queue (design/014, D-71).
 
