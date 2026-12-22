@@ -255,6 +255,26 @@ impl MetalRenderer {
         self.flush_log = self.flush_queue(None).unwrap_or_default();
     }
 
+    /// See [`crate::renderer::testing::Hooks::set_early`]. Skeleton of
+    /// design/019 step f2: early flushes do not exist yet.
+    pub(crate) fn set_early(&mut self, on: bool) {
+        let _ = on;
+        todo!("design/019 step f2: set_early")
+    }
+
+    /// See [`crate::renderer::testing::Hooks::hold_early_set`]. Skeleton
+    /// of design/019 step f2.
+    pub(crate) fn hold_early_set(&mut self, k: usize, held: bool) {
+        let _ = (k, held);
+        todo!("design/019 step f2: hold_early_set")
+    }
+
+    /// See [`crate::renderer::testing::Hooks::early_set_bytes`]. Skeleton
+    /// of design/019 step f2.
+    pub(crate) fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS] {
+        todo!("design/019 step f2: early_set_bytes")
+    }
+
     /// See [`crate::renderer::testing::Hooks::time_queue_parts`].
     pub(crate) fn time_queue_parts(
         fills: &[spinext_core::PreparedFill],

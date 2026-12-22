@@ -4061,6 +4061,27 @@ pub mod testing {
         /// probe.
         fn take_flush_times(&mut self) -> Vec<FlushTimes>;
 
+        /// design/019 (sections 1 and 6, step f2): turns early flushes on
+        /// or off, overriding the default: on, unless the piece capacity
+        /// or the key width limit has been forced
+        /// ([`Self::force_piece_capacity`], [`Self::force_piece_bits`]).
+        fn set_early(&mut self, on: bool);
+
+        /// design/019 (sections 2 and 6, step f2): holds early staging set
+        /// `k` busy (`held`) or releases it, so that an early flush that
+        /// would write it is deferred without a race.
+        ///
+        /// # Panics
+        ///
+        /// If `k` is not below [`EARLY_SETS`].
+        ///
+        /// [`EARLY_SETS`]: crate::model::timeline::EARLY_SETS
+        fn hold_early_set(&mut self, k: usize, held: bool);
+
+        /// design/019 (section 6, step f2): each early staging set's table
+        /// bytes, 0 for a set not made.
+        fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS];
+
         /// The target buffer `token` refers to: the renderer's target
         /// buffer when the render was issued (a later size change makes the
         /// renderer a new one; the token keeps its own), W × H `RGBA8`
@@ -4462,6 +4483,18 @@ pub mod testing {
 
         fn take_flush_times(&mut self) -> Vec<FlushTimes> {
             MetalRenderer::take_flush_times(self)
+        }
+
+        fn set_early(&mut self, on: bool) {
+            MetalRenderer::set_early(self, on)
+        }
+
+        fn hold_early_set(&mut self, k: usize, held: bool) {
+            MetalRenderer::hold_early_set(self, k, held)
+        }
+
+        fn early_set_bytes(&self) -> [u64; crate::model::timeline::EARLY_SETS] {
+            MetalRenderer::early_set_bytes(self)
         }
 
         fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
