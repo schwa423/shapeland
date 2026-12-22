@@ -20,7 +20,6 @@ fn trace_md() -> Vec<Row> {
 /// comments (nested ones too), strings, raw strings, or behind another
 /// name; a name that is not a literal is an error.
 #[test]
-#[ignore = "t1"]
 fn the_scan_finds_the_macros_literals() {
     let text = r##"
         // scope!("in_a_comment")
@@ -48,7 +47,6 @@ fn the_scan_finds_the_macros_literals() {
 
 /// The rows of `TRACE.md`'s tables, other tables and text apart.
 #[test]
-#[ignore = "t1"]
 fn the_rows_of_the_file() {
     let md = "# Title\n\n| Other | Table |\n|---|---|\n| `a` | b |\n\n        | Crate | Track | Path | Arguments |\n|---|---|---|---|\n        | `timing` | `measure` | `frame/build` | - |\n        | `timing` | `measure` | `frame` | `sample`, `host_wall_us` |\n\nText.\n";
     let got = rows(md).unwrap();
@@ -68,7 +66,6 @@ fn the_rows_of_the_file() {
 /// Section 5's rows that t1a builds, each once: its paths and arguments
 /// (`wait` without `items`: it has no loop).
 #[test]
-#[ignore = "t1"]
 fn trace_md_lists_t1as_rows() {
     let mut got: Vec<_> = trace_md()
         .into_iter()
@@ -115,7 +112,6 @@ fn trace_md_lists_t1as_rows() {
 /// Names are lower-case, unique along a path, each path's parent has a
 /// row, and no row is there twice.
 #[test]
-#[ignore = "t1"]
 fn trace_mds_names_are_lower_case_and_unique_along_a_path() {
     let rows = trace_md();
     let mut seen = BTreeSet::new();
@@ -153,7 +149,6 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 /// less `src/trace/cost.rs` (whose sites are measured, not traced). A
 /// crate with no site and no row passes.
 #[test]
-#[ignore = "t1"]
 fn the_sites_are_trace_mds() {
     let mut rows: Vec<Row> = trace_md();
     rows.retain(|r| r.track != COUNTER_TRACK);

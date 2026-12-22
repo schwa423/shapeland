@@ -36,7 +36,8 @@ slice is a diff of this file; a test holds the sites to it both ways
   `host_wall_us` and `host_cpu_us` are the host's reads, which span more
   than the rows `frame_wall` and `frame_cpu`.
 - A build is a `shift` (the frame moved the last one: `items` is its
-  instances) or a `full`, never both.
+  instances) or a `full`; both, only when a move's offset leaves its
+  range and the full pass runs after all.
 - `full`: `instances` is the instances the frame draws, `culled` those
   it left out, `clipped` its distinct clipped rasters.
 - `place_instances` counts the scene's instances, `place_groups` its
@@ -45,5 +46,11 @@ slice is a diff of this file; a test holds the sites to it both ways
 - `commit`: `prepared` and `segments` are the fills prepared for the
   frame and their segments; `placed` and `uploaded` are 0 under the first
   preparation, which has no `release_due` either.
+- `frame`'s self time holds what no slice covers: `flush_no_wait` of the
+  `apart` blocks, and the host's reads.
 - Counters are recorded once a frame. The two of flats are 0 under the
   first preparation.
+
+An event (a slice or a counter's value) takes 248 bytes in memory, so a
+thread's buffer of 65,536 events, the default of `--trace-events`, takes
+about 16 MB.

@@ -33,7 +33,6 @@ fn row<'a>(rows: &'a [DiffRow], block: &str, path: &str) -> &'a DiffRow {
 /// inclusive (`build`'s is unchanged though its child doubled), B less A,
 /// B over A, and the difference an item.
 #[test]
-#[ignore = "t1b"]
 fn the_rows_of_both_sides() {
     let a = trace(vec![("x", frame(150_000, 100_000, 500, 40_000))]);
     let b = trace(vec![("x", frame(250_000, 200_000, 500, 10_000))]);
@@ -61,7 +60,6 @@ fn the_rows_of_both_sides() {
 /// Largest difference first, by magnitude: a drop of 70 before a drop of
 /// 30 before 0.
 #[test]
-#[ignore = "t1b"]
 fn the_largest_difference_is_first() {
     let a = trace(vec![("x", frame(150_000, 100_000, 500, 40_000))]);
     let b = trace(vec![("x", frame(250_000, 200_000, 500, 10_000))]);
@@ -83,7 +81,6 @@ fn the_largest_difference_is_first() {
 
 /// A side's figure over several runs is the median of its runs' medians.
 #[test]
-#[ignore = "t1b"]
 fn several_runs_a_side() {
     let side = |waits: [u64; 3]| waits.map(|w| trace(vec![("x", frame(100_000, 50_000, 10, w))]));
     let rows = diff(
@@ -98,7 +95,6 @@ fn several_runs_a_side() {
 /// A path one side lacks counts 0 there, with no ratio when that side is
 /// A; a block one side lacks has no row.
 #[test]
-#[ignore = "t1b"]
 fn a_path_or_block_of_one_side() {
     let root = || slice("frame", 0, 100_000, &[]);
     let a = trace(vec![
@@ -124,7 +120,6 @@ fn a_path_or_block_of_one_side() {
 /// The leading difference in a slice with `items`: the block to sample
 /// and the `symbol-diff` command; in one without: neither.
 #[test]
-#[ignore = "t1b"]
 fn a_leading_loop_points_below_itself() {
     let a = trace(vec![("the/block", frame(150_000, 100_000, 500, 40_000))]);
     let mut slower = frame(250_000, 200_000, 500, 40_000);
@@ -234,7 +229,6 @@ fn judged(a: f64, b: f64) -> CompareFile {
 /// the table's; one line for the one block both have, whatever the root
 /// slice's `host_cpu_us` says.
 #[test]
-#[ignore = "t1b"]
 fn a_reproduction_of_three_runs_a_side() {
     let a = [dir(20_000.0, &[20_100.0, 19_900.0, 20_050.0])];
     let b = [dir(22_000.0, &[21_800.0, 22_400.0, 22_100.0])];
@@ -255,7 +249,6 @@ fn a_reproduction_of_three_runs_a_side() {
 /// `reproduced` from half the judged difference on, in its direction,
 /// for a drop too; never for a judged difference of 0.
 #[test]
-#[ignore = "t1b"]
 fn reproduced_from_half_the_judged_difference() {
     let runs = [1_000.0; 3];
     for (traced, judged_us, want) in [
@@ -281,7 +274,6 @@ fn reproduced_from_half_the_judged_difference() {
 /// directories of one run each are three runs: the side's figure is the
 /// median of their medians, its range over them all.
 #[test]
-#[ignore = "t1b"]
 fn three_runs_a_side_or_no_line() {
     let j = judged(1_000.0, 2_000.0);
     let two = || dir(1_000.0, &[1_000.0, 1_000.0]);
@@ -299,7 +291,6 @@ fn three_runs_a_side_or_no_line() {
 /// Without a side's samples file the difference still stands and that
 /// side's range is not available.
 #[test]
-#[ignore = "t1b"]
 fn a_missing_samples_file_leaves_no_range() {
     let mut a = dir(1_000.0, &[1_000.0; 3]);
     a.samples = None;
@@ -312,7 +303,6 @@ fn a_missing_samples_file_leaves_no_range() {
 
 /// The line, whole, with the signs.
 #[test]
-#[ignore = "t1b"]
 fn the_reproduction_line() {
     let mut r = Reproduction {
         block: "bench/x".into(),
@@ -338,7 +328,6 @@ fn the_reproduction_line() {
 /// The table: every row, the columns, and in the header the SHA-256 and
 /// size of each side's traces and of the judged table, and no path.
 #[test]
-#[ignore = "t1b"]
 fn the_table_and_its_header() {
     let a = trace(vec![("x", frame(150_000, 100_000, 500, 40_000))]);
     let b = trace(vec![("x", frame(250_000, 200_000, 500, 10_000))]);

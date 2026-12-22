@@ -303,7 +303,6 @@ const STAGES: [&str; 5] = [
 /// outside a frame (the warm-up's frames, the probes), each argument the
 /// build's own count.
 #[test]
-#[ignore = "t1"]
 fn a_traced_block_of_zooms() {
     if no_metal("a_traced_block_of_zooms")
         || !alone("workloads::trace_glyph::a_traced_block_of_zooms")
@@ -356,7 +355,6 @@ fn a_traced_block_of_zooms() {
 /// A traced block of two moves: the build is a `shift` with the count of
 /// the instances moved, and no `full`; the counters are the held ones.
 #[test]
-#[ignore = "t1"]
 fn a_traced_block_of_moves() {
     if no_metal("a_traced_block_of_moves")
         || !alone("workloads::trace_glyph::a_traced_block_of_moves")
@@ -421,7 +419,6 @@ fn builds(
 /// path give the same paths, each once, under both preparations, on the
 /// first frame, a zoom and a move; the loops' `items` do grow.
 #[test]
-#[ignore = "t1"]
 fn slices_do_not_grow_with_instances() {
     let lock = test_lock();
     let (small, large) = (scene_of(50), scene_of(200));
@@ -452,7 +449,6 @@ fn slices_do_not_grow_with_instances() {
 /// `placed` and `uploaded` 0, what was prepared as the build says; the
 /// loops' items under both, groups included.
 #[test]
-#[ignore = "t1"]
 fn the_first_preparations_build() {
     let lock = test_lock();
     let scene = scene_of(30);
@@ -482,7 +478,6 @@ fn the_first_preparations_build() {
 /// the loop's `items` still the whole scene's, and `assemble`'s those
 /// drawn.
 #[test]
-#[ignore = "t1"]
 fn culled_and_clipped_are_the_builds() {
     let lock = test_lock();
     let scene = scene_of(200);

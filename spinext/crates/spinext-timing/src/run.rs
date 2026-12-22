@@ -777,6 +777,7 @@ fn execute_on(
 ) -> Result<Report, String> {
     use crate::profile::{self, ACTIVITY_USER_INTERACTIVE, Activity};
     use crate::state::ReadOptions;
+    use crate::trace::session;
 
     std::fs::create_dir_all(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
     let earlier = read_file(&args.out.join("runs.tsv"), RunsFile::read)?;
@@ -786,6 +787,11 @@ fn execute_on(
         .and_then(|f| f.runs.iter().map(|r| r.run).max())
         .unwrap_or(0)
         + 1;
+    let traced = args.params.trace != TraceMode::Off;
+    if let Some(f) = &earlier {
+        session::check_directory(&f.runs, traced)
+            .map_err(|e| format!("{}: {e}", args.out.display()))?;
+    }
     let units = workloads::rotated(&args.units, earlier_runs);
 
     // The state before any GPU work of the harness's.
@@ -835,6 +841,10 @@ fn execute_on(
     if args.params.busy_fraction > 0.0 {
         flags.push_str(" busy-loop");
     }
+    if traced {
+        flags.push(' ');
+        flags.push_str(session::TRACED_FLAG);
+    }
     for f in &output.flags {
         flags.push(' ');
         flags.push_str(f);
@@ -873,7 +883,7 @@ fn execute_on(
     if let Some(k) = p.bench_only {
         params.push_str(&format!(" bench_only {}", k.name()));
     }
-    items.push(("params".into(), params));
+    items.push(("params".into(), params.clone()));
     items.push((
         "corpus".into(),
         spinext_testkit::corpus::corpus_root().1.name().into(),
@@ -934,6 +944,10 @@ fn execute_on(
         .build
         .as_ref()
         .map_or_else(|_| "unknown".to_string(), |b| b.commit.clone());
+    if let Some(t) = output.trace {
+        let item = t.finish(&args.out, run, &build, params, p.trace)?;
+        items.push((session::TRACE_ITEM.into(), item));
+    }
     let record = RunRecord {
         run,
         build,

@@ -16,7 +16,6 @@ const TB: Timebase = Timebase {
 /// its own clock read; H is its midpoint through the timebase, not its
 /// first or last read; the slack is its whole width.
 #[test]
-#[ignore = "t1"]
 fn the_tightest_bracket_is_kept() {
     let widths = [48, 30, 12, 36, 6, 24, 18, 60];
     let brackets: Vec<Bracket> = widths
@@ -48,7 +47,6 @@ fn the_tightest_bracket_is_kept() {
 /// A GPU time g, in host seconds, is at c + g x 10^9 - H; host time of a
 /// clock's read is the other way.
 #[test]
-#[ignore = "t1"]
 fn host_seconds_map_to_the_clock() {
     let m = Mapping {
         c_ns: 5_000_000,
@@ -67,7 +65,6 @@ fn host_seconds_map_to_the_clock() {
 /// lies between two `now_ticks()` reads taken around it, less the slack.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "t1"]
 fn an_events_host_time_lies_between_reads_around_it() {
     use crate::profile::{now_ticks, timebase};
     use spinext_trace::{Session, scope, test_lock};

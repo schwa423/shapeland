@@ -13,6 +13,7 @@ use objc2::rc::autoreleasepool;
 use spinext_metal::metal::Device;
 
 use spinext_metal::metal::Buffer;
+use spinext_trace::span;
 
 use super::busy::{self, plan_item};
 use super::display::{decide_update, missed_deadline, update_slot};
@@ -252,24 +253,39 @@ impl Host<'_> {
         })
     }
 
-    /// One timed frame with the per-sample reads around it.
+    /// One frame with the per-sample reads around it, and when it is
+    /// `timed` (no warm-up frame) and the run is traced, its root slice.
     fn observe(
         &self,
         frames: &mut dyn Frames,
         paced: bool,
         sample: u32,
+        timed: bool,
     ) -> Result<FrameObs, String> {
+        let tracer = self.tracer.as_ref().filter(|_| timed);
         let cpu_start = profile::cpu_number().ok();
         let process_start = if paced {
             profile::process_cpu_time().ok()
         } else {
             None
         };
+        if let Some(t) = tracer {
+            t.record(true);
+        }
+        let mut root = span!("frame", sample = sample);
         let c0 = profile::thread_cpu_ns().ok();
         let wall_start = now();
         let out = autoreleasepool(|_| frames.frame())?;
         let wall_end = now();
         let c1 = profile::thread_cpu_ns().ok();
+        let thread_cpu_ns = c0.zip(c1).map(|(a, b)| b.saturating_sub(a));
+        if let Some(t) = tracer {
+            let wall_ns = self.tb.ticks_to_ns(wall_end.saturating_sub(wall_start));
+            root.arg("host_wall_us", wall_ns as f64 / 1e3);
+            root.arg("host_cpu_us", thread_cpu_ns.unwrap_or(0) as f64 / 1e3);
+            drop(root);
+            t.record(false);
+        }
         let cpu_end = profile::cpu_number().ok();
         let process_end = if paced {
             profile::process_cpu_time().ok()
@@ -281,7 +297,7 @@ impl Host<'_> {
             rows: out.rows,
             wall_start,
             wall_end,
-            thread_cpu_ns: c0.zip(c1).map(|(a, b)| b.saturating_sub(a)),
+            thread_cpu_ns,
             cpu_start,
             cpu_end,
             process_start,
@@ -369,7 +385,7 @@ impl Host<'_> {
                     if done == warmup {
                         busy.start();
                     }
-                    let mut o = self.observe(frames, true, sample)?;
+                    let mut o = self.observe(frames, true, sample, done >= warmup)?;
                     let (target, cpu) = frames
                         .presentable()
                         .ok_or_else(|| format!("{name}: a frame with nothing to present"))?;
@@ -535,7 +551,7 @@ impl Host<'_> {
                 busy.start();
                 for i in 0..samples {
                     frames.setup()?;
-                    obs.push(self.observe(frames, false, i as u32)?);
+                    obs.push(self.observe(frames, false, i as u32, true)?);
                 }
             }
             Pace::Paced { warmup, .. } => {
@@ -575,7 +591,7 @@ impl Host<'_> {
                             if done == warmup {
                                 busy.start();
                             }
-                            let o = self.observe(frames, true, sample)?;
+                            let o = self.observe(frames, true, sample, done >= warmup)?;
                             if let (Some(m), Some(s)) = (&membership, &started) {
                                 let finished = if s.is_ok() {
                                     m.interval_finish()
@@ -707,6 +723,8 @@ pub struct RunOutput {
     /// With `--readback`, whether the presented frame equalled `cpu`'s
     /// with red and blue swapped.
     pub readback: Option<bool>,
+    /// With `--trace` or `--trace-discard`, what the blocks recorded.
+    pub trace: Option<Tracer>,
 }
 
 /// Runs `units` in order on the calling thread (the measuring thread)
@@ -822,5 +840,6 @@ pub(crate) fn run_units_in(
         flags: Vec::new(),
         names: Vec::new(),
         readback: None,
+        trace: host.tracer,
     })
 }

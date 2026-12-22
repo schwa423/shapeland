@@ -13,7 +13,7 @@ use crate::trace::{
 };
 
 /// `run`'s three options: neither by default; `--trace`, `--trace-discard`
-/// not both; the events a thread, 2^18 by default.
+/// not both; the events a thread, 2^16 by default (D-106).
 #[test]
 fn the_options_of_run() {
     let p = |more: &[&str]| {
@@ -22,7 +22,7 @@ fn the_options_of_run() {
         parse_run_args(&a).map(|a| (a.params.trace, a.params.trace_events))
     };
     assert_eq!(p(&[]), Ok((TraceMode::Off, TRACE_EVENTS)));
-    assert_eq!(TRACE_EVENTS, 262_144);
+    assert_eq!(TRACE_EVENTS, 65_536);
     assert_eq!(p(&["--trace"]), Ok((TraceMode::Write, TRACE_EVENTS)));
     assert_eq!(
         p(&["--trace-discard", "--trace-events", "8"]),
@@ -38,7 +38,6 @@ fn the_options_of_run() {
 
 /// `trace-summary`'s arguments.
 #[test]
-#[ignore = "t1"]
 fn the_arguments_of_trace_summary() {
     let p = |a: &[&str]| summary::parse_args(&strings(a));
     let a = p(&["dir", "--out", "t.tsv", "run-2.trace.json"]).unwrap();
@@ -52,7 +51,6 @@ fn the_arguments_of_trace_summary() {
 
 /// `trace-diff`'s arguments: several directories a side.
 #[test]
-#[ignore = "t1b"]
 fn the_arguments_of_trace_diff() {
     let p = |a: &[&str]| diff::parse_args(&strings(a));
     let a = p(&[
@@ -75,7 +73,6 @@ fn the_arguments_of_trace_diff() {
 /// after 9), nothing else of it; a file is itself; a directory without
 /// one is an error.
 #[test]
-#[ignore = "t1"]
 fn a_directorys_traces() {
     let d = scratch("paths");
     assert!(trace_paths(&d).is_err());
@@ -99,7 +96,6 @@ fn a_directorys_traces() {
 /// table with the file's own size in its header and no path in it; bad
 /// arguments are status 2, a directory without a trace status 1.
 #[test]
-#[ignore = "t1b"]
 fn trace_summary_on_files() {
     // The header's costs are measured in a session.
     let _lock = spinext_trace::test_lock();
@@ -123,7 +119,6 @@ fn trace_summary_on_files() {
 /// `trace-diff` on files: the rows printed are the first `--top`, the
 /// table's all; without `--judged` no reproduction line.
 #[test]
-#[ignore = "t1b"]
 fn trace_diff_on_files() {
     let d = scratch("diff");
     for (side, wait) in [("a", 10_000), ("b", 40_000)] {
@@ -168,7 +163,6 @@ fn trace_diff_on_files() {
 
 /// `symbol-diff` takes two binaries; one that cannot be read is status 1.
 #[test]
-#[ignore = "t1"]
 fn symbol_diff_needs_two_binaries() {
     assert_eq!(symbols::command(&strings(&["a"])).unwrap_err().0, 2);
     assert_eq!(
@@ -187,7 +181,6 @@ fn symbol_diff_needs_two_binaries() {
 /// A binary against itself (this test's own): nothing printed.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "t1"]
 fn a_binary_equals_itself() {
     let me = std::env::current_exe()
         .unwrap()

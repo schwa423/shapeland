@@ -49,6 +49,7 @@ use spinext_core::{Rect, SurfaceSize, Target, TileSize};
 use spinext_metal::metal::Device;
 use spinext_metal::renderer::MetalRenderer;
 use spinext_metal::renderer::testing::{FlushLog, FlushTimes, Hooks, KeyLog};
+use spinext_trace::scope;
 
 use super::bench::{
     BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
@@ -576,7 +577,10 @@ pub(super) fn timed_frame_as(
     }
     let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let t0 = Instant::now();
-    let built = stage.build(demo, view, size, demo.background)?;
+    let built = {
+        scope!("build");
+        stage.build(demo, view, size, demo.background)?
+    };
     let built_wall = t0.elapsed();
     let DemoRenderer::Metal(r) = stage.renderer() else {
         return Err("a bench stage is metal's".into());
@@ -584,14 +588,22 @@ pub(super) fn timed_frame_as(
     if apart {
         r.flush_no_wait();
     }
-    let token = r
-        .render_in_place(&built.frame, tile, &built.frame.damage)
-        .map_err(|e| format!("render: {e:?}"))?;
+    let token = {
+        scope!("render_call");
+        r.render_in_place(&built.frame, tile, &built.frame.damage)
+            .map_err(|e| format!("render: {e:?}"))?
+    };
     let rendered = Instant::now();
-    token.wait();
-    drop(token);
+    {
+        scope!("wait");
+        token.wait();
+        drop(token);
+    }
     let t1 = Instant::now();
-    stage.release(&built.stale)?;
+    {
+        scope!("release", items = built.stale.len());
+        stage.release(&built.stale)?;
+    }
     let release_wall = t1.elapsed();
     // The test aid's spin (`--busy-loop`), inside the timed region.
     super::busy::spin("frame", t0);

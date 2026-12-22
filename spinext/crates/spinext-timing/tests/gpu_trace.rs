@@ -112,7 +112,6 @@ fn item(r: &RunRecord) -> BTreeMap<String, String> {
 /// neither flag nor item nor file. Then a run that differs from its
 /// directory's in the flag is refused before it measures.
 #[test]
-#[ignore = "t1"]
 fn a_traced_runs_files() {
     if std::env::var("SPINEXT_REQUIRE_METAL").as_deref() != Ok("1") {
         eprintln!("a_traced_runs_files skipped: set SPINEXT_REQUIRE_METAL=1 to run it");

@@ -6,7 +6,7 @@
 //! `spinext_trace::clock::now` between two reads of Mach absolute time;
 //! the tightest is kept.
 
-use crate::profile::Timebase;
+use crate::profile::{Timebase, now_ticks, timebase};
 
 /// How many brackets [`Mapping::read`] takes.
 pub const BRACKETS: usize = 8;
@@ -39,14 +39,35 @@ impl Mapping {
     /// The mapping of the tightest of `brackets` (the first of equals);
     /// `None` without one.
     pub fn of(brackets: &[Bracket], tb: Timebase) -> Option<Mapping> {
-        let _ = (brackets, tb);
-        todo!()
+        let b = brackets
+            .iter()
+            .min_by_key(|b| b.after.saturating_sub(b.before))?;
+        // Twice the midpoint, so that half a tick is not lost.
+        let twice = u128::from(b.before) + u128::from(b.after);
+        let h = twice * u128::from(tb.numer) / (2 * u128::from(tb.denom));
+        Some(Mapping {
+            c_ns: b.clock_ns,
+            h_ns: u64::try_from(h).unwrap_or(u64::MAX),
+            slack_ns: tb.ticks_to_ns(b.after.saturating_sub(b.before)),
+        })
     }
 
     /// Reads [`BRACKETS`] brackets now; an error where Mach time cannot be
     /// read.
     pub fn read() -> Result<Mapping, String> {
-        todo!()
+        let tb = timebase().map_err(|e| format!("the timebase: {e}"))?;
+        let ticks = || now_ticks().map_err(|e| format!("Mach time: {e}"));
+        // The clock's zero is set before the first bracket.
+        spinext_trace::clock::now();
+        let mut brackets = Vec::with_capacity(BRACKETS);
+        for _ in 0..BRACKETS {
+            brackets.push(Bracket {
+                before: ticks()?,
+                clock_ns: spinext_trace::clock::now(),
+                after: ticks()?,
+            });
+        }
+        Mapping::of(&brackets, tb).ok_or_else(|| "no bracket".into())
     }
 
     /// The recorder's time of the host time `host_s` (host seconds, a
@@ -54,14 +75,12 @@ impl Mapping {
     /// nanoseconds, rounded to the nearest; negative before the clock's
     /// zero.
     pub fn at(&self, host_s: f64) -> i64 {
-        let _ = host_s;
-        todo!()
+        self.c_ns as i64 + ((host_s * 1e9).round() as i64 - self.h_ns as i64)
     }
 
     /// The host time, nanoseconds, of the recorder's time `clock_ns`:
     /// `H + clock_ns - c`.
     pub fn host_ns(&self, clock_ns: u64) -> i64 {
-        let _ = clock_ns;
-        todo!()
+        self.h_ns as i64 + (clock_ns as i64 - self.c_ns as i64)
     }
 }

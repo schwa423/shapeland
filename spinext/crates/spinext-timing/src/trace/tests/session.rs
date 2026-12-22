@@ -20,7 +20,6 @@ fn run(run: u32, flags: &str) -> RunRecord {
 
 /// `traced` is a word of the flags, not a part of one.
 #[test]
-#[ignore = "t1"]
 fn traced_is_a_word_of_the_flags() {
     assert!(is_traced(&run(1, "command-line busy-loop traced")));
     assert!(is_traced(&run(1, "traced")));
@@ -31,7 +30,6 @@ fn traced_is_a_word_of_the_flags() {
 /// A run and the directory's earlier runs agree in the flag, or the run
 /// is refused, both ways; an empty directory takes either.
 #[test]
-#[ignore = "t1"]
 fn a_directory_does_not_mix_traced_runs() {
     let plain = [run(1, "command-line"), run(2, "command-line busy-loop")];
     let traced = [run(1, "command-line traced")];
@@ -50,7 +48,6 @@ fn a_directory_does_not_mix_traced_runs() {
 
 /// The item with a file and, for `--trace-discard`, without.
 #[test]
-#[ignore = "t1"]
 fn the_trace_item() {
     let mut c = Checksum {
         sha256: Some("ab12".into()),
@@ -80,7 +77,6 @@ fn no_session_without_an_option() {
 /// counted over the run.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "t1"]
 fn a_tracer_drains_each_block() {
     if !super::alone("trace::tests::session::a_tracer_drains_each_block") {
         return;

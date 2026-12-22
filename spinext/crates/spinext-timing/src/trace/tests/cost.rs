@@ -9,7 +9,6 @@ use crate::trace::cost::{Cost, lines, measure};
 /// 1 µs (a loose bound: a loaded machine must not fail it); a second
 /// session can start after.
 #[test]
-#[ignore = "t1b"]
 fn the_costs_are_measured() {
     let _lock = spinext_trace::test_lock();
     let c = measure().unwrap();
@@ -23,7 +22,6 @@ fn the_costs_are_measured() {
 
 /// Two lines, a figure each.
 #[test]
-#[ignore = "t1b"]
 fn the_lines_name_both_figures() {
     let c = Cost {
         slice_ns: 61.504,

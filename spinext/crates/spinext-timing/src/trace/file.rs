@@ -30,6 +30,7 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value as Json;
 use spinext_trace::Drained;
 
 /// The file format's version (`metadata`'s `format`).
@@ -143,8 +144,44 @@ impl Block {
     /// `tid` 1 and first, also when it recorded nothing. The tracks that
     /// are not threads are left out (their step is t3).
     pub fn of(name: &str, drained: &Drained) -> Block {
-        let _ = (name, drained);
-        todo!()
+        let mut tracks = vec![Track {
+            tid: 1,
+            name: MEASURE.into(),
+            slices: Vec::new(),
+        }];
+        for t in drained.tracks.iter().filter(|t| t.thread) {
+            let slices = t.slices.iter().map(|s| Slice {
+                name: s.name.into(),
+                cat: if s.cat.is_empty() { CATEGORY } else { s.cat }.into(),
+                start_ns: s.start_ns,
+                dur_ns: s.dur_ns,
+                args: s
+                    .args
+                    .iter()
+                    .map(|&(k, v)| (k.to_string(), v.into()))
+                    .collect(),
+            });
+            if t.name == MEASURE {
+                tracks[0].slices.extend(slices);
+            } else {
+                let tid = tracks.len() as u32 + 1;
+                tracks.push(Track {
+                    tid,
+                    name: t.name.clone(),
+                    slices: slices.collect(),
+                });
+            }
+        }
+        let counters = drained.counters.iter().map(|c| Counter {
+            name: c.name.into(),
+            at_ns: c.at_ns,
+            value: c.value,
+        });
+        Block {
+            name: name.into(),
+            tracks,
+            counters: counters.collect(),
+        }
     }
 }
 
@@ -173,14 +210,209 @@ pub struct TraceFile {
 impl TraceFile {
     /// The file's text, as the module says.
     pub fn write(&self) -> String {
-        todo!()
+        let mut events: Vec<String> = Vec::new();
+        for (k, b) in self.blocks.iter().enumerate() {
+            let pid = k + 1;
+            events.push(format!(
+                r#"{{"ph":"M","pid":{pid},"name":"process_name","args":{{"name":{}}}}}"#,
+                quoted(&b.name)
+            ));
+            for t in &b.tracks {
+                let tid = t.tid;
+                events.push(format!(
+                    r#"{{"ph":"M","pid":{pid},"tid":{tid},"name":"thread_name","args":{{"name":{}}}}}"#,
+                    quoted(&t.name)
+                ));
+                for s in &t.slices {
+                    let args: Vec<String> = s
+                        .args
+                        .iter()
+                        .map(|(k, v)| format!("{}:{}", quoted(k), json(v)))
+                        .collect();
+                    events.push(format!(
+                        r#"{{"ph":"X","pid":{pid},"tid":{tid},"ts":{},"dur":{},"cat":{},"name":{},"args":{{{}}}}}"#,
+                        us(s.start_ns),
+                        us(s.dur_ns),
+                        quoted(&s.cat),
+                        quoted(&s.name),
+                        args.join(",")
+                    ));
+                }
+            }
+            for c in &b.counters {
+                events.push(format!(
+                    r#"{{"ph":"C","pid":{pid},"ts":{},"cat":"{CATEGORY}","name":{},"args":{{"value":{}}}}}"#,
+                    us(c.at_ns),
+                    quoted(&c.name),
+                    c.value
+                ));
+            }
+        }
+        let mut text = String::from("{\"traceEvents\":[\n");
+        if !events.is_empty() {
+            text.push_str(&events.join(",\n"));
+            text.push('\n');
+        }
+        let m = &self.meta;
+        text.push_str(&format!(
+            r#"],"metadata":{{"format":{FORMAT},"build":{},"level":"{LEVEL}","clock_slack_ns":{},"dropped":{},"params":{}}}}}"#,
+            quoted(&m.build),
+            m.clock_slack_ns,
+            m.dropped,
+            quoted(&m.params)
+        ));
+        text.push('\n');
+        text
     }
 
     /// Reads what [`write`](TraceFile::write) wrote, to the nanosecond.
     /// An error for text that is not strict JSON, another format's
     /// version, or an event the module does not name.
     pub fn read(text: &str) -> Result<TraceFile, String> {
-        let _ = text;
-        todo!()
+        let j: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let m = &j["metadata"];
+        let format = count(m, "format")?;
+        if format != FORMAT {
+            return Err(format!(
+                "format {format}: this harness reads format {FORMAT}"
+            ));
+        }
+        let mut file = TraceFile {
+            meta: Meta {
+                build: string(m, "build")?,
+                clock_slack_ns: count(m, "clock_slack_ns")?,
+                dropped: count(m, "dropped")?,
+                params: string(m, "params")?,
+            },
+            blocks: Vec::new(),
+        };
+        let events = j["traceEvents"].as_array().ok_or("no traceEvents")?;
+        for (i, e) in events.iter().enumerate() {
+            file.take(e).map_err(|m| format!("event {i}: {m}"))?;
+        }
+        Ok(file)
     }
+
+    /// Adds the event `e`: a new block, or to the last one.
+    fn take(&mut self, e: &Json) -> Result<(), String> {
+        let (ph, name) = (string(e, "ph")?, string(e, "name")?);
+        let (pid, last) = (count(e, "pid")?, self.blocks.len() as u64);
+        if (ph.as_str(), name.as_str()) == ("M", "process_name") {
+            if pid != last + 1 {
+                return Err(format!("process {pid} after {last}"));
+            }
+            self.blocks.push(Block {
+                name: string(&e["args"], "name")?,
+                ..Block::default()
+            });
+            return Ok(());
+        }
+        let block = self
+            .blocks
+            .last_mut()
+            .filter(|_| pid == last)
+            .ok_or_else(|| format!("an event of process {pid} after process {last}'s name"))?;
+        let tid = || u32::try_from(count(e, "tid")?).map_err(|_| "a tid past 32 bits".to_string());
+        match (ph.as_str(), name.as_str()) {
+            ("M", "thread_name") => block.tracks.push(Track {
+                tid: tid()?,
+                name: string(&e["args"], "name")?,
+                slices: Vec::new(),
+            }),
+            ("X", _) => {
+                let tid = tid()?;
+                let args = e["args"].as_object().ok_or("no args")?;
+                let slice = Slice {
+                    name,
+                    cat: string(e, "cat")?,
+                    start_ns: ns(e, "ts")?,
+                    dur_ns: ns(e, "dur")?,
+                    args: args
+                        .iter()
+                        .map(|(k, v)| Ok((k.clone(), arg(v).ok_or(format!("the argument {k}"))?)))
+                        .collect::<Result<_, String>>()?,
+                };
+                block
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.tid == tid)
+                    .ok_or_else(|| format!("no thread {tid}"))?
+                    .slices
+                    .push(slice);
+            }
+            ("C", _) => block.counters.push(Counter {
+                name,
+                at_ns: ns(e, "ts")?,
+                value: count(&e["args"], "value")?,
+            }),
+            _ => return Err(format!("{ph:?} {name:?} is not an event of this format")),
+        }
+        Ok(())
+    }
+}
+
+/// `s` as a JSON string.
+fn quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Nanoseconds as microseconds with three decimals.
+fn us(ns: u64) -> String {
+    format!("{}.{:03}", ns / 1000, ns % 1000)
+}
+
+/// An argument as JSON.
+fn json(a: &Arg) -> String {
+    match a {
+        Arg::U64(v) => v.to_string(),
+        Arg::I64(v) => v.to_string(),
+        // `Debug` keeps the point or the exponent; `Display` may not.
+        Arg::F64(v) if v.is_finite() => format!("{v:?}"),
+        Arg::F64(v) => quoted(&v.to_string()),
+        Arg::Str(s) => quoted(s),
+    }
+}
+
+/// An argument read back.
+fn arg(j: &Json) -> Option<Arg> {
+    match j {
+        Json::String(s) => Some(Arg::Str(s.clone())),
+        Json::Number(n) => n
+            .as_u64()
+            .map(Arg::U64)
+            .or_else(|| n.as_i64().map(Arg::I64))
+            .or_else(|| n.as_f64().map(Arg::F64)),
+        _ => None,
+    }
+}
+
+fn string(j: &Json, key: &str) -> Result<String, String> {
+    j[key]
+        .as_str()
+        .map(Into::into)
+        .ok_or_else(|| format!("no string {key}"))
+}
+
+fn count(j: &Json, key: &str) -> Result<u64, String> {
+    j[key].as_u64().ok_or_else(|| format!("no count {key}"))
+}
+
+/// The microseconds `key` in nanoseconds: exact for a time of up to 100
+/// days, whose three decimals a double holds.
+fn ns(j: &Json, key: &str) -> Result<u64, String> {
+    j[key]
+        .as_f64()
+        .filter(|us| *us >= 0.0)
+        .map(|us| (us * 1e3).round() as u64)
+        .ok_or_else(|| format!("no time {key}"))
 }

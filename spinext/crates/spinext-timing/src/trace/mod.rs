@@ -30,6 +30,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::checksum::{Checksum, checksum_reader};
+
 pub mod cost;
 pub mod diff;
 pub mod file;
@@ -55,8 +57,9 @@ pub enum TraceMode {
     Discard,
 }
 
-/// The events a thread's buffer holds by default (`--trace-events`).
-pub const TRACE_EVENTS: usize = 1 << 18;
+/// The events a thread's buffer holds by default (`--trace-events`): 2^16,
+/// about 16 MB at an event's 248 bytes (D-106).
+pub const TRACE_EVENTS: usize = 1 << 16;
 /// The most `--trace-events` takes.
 pub const MAX_TRACE_EVENTS: usize = 1 << 24;
 
@@ -73,10 +76,67 @@ pub fn trace_file_name(run: u32) -> String {
 /// message (2 for bad arguments, 1 for another error).
 pub type CmdResult = Result<Vec<String>, (u8, String)>;
 
+/// An error of a subcommand's arguments: status 2.
+fn bad_arguments(e: String) -> (u8, String) {
+    (2, e)
+}
+
+/// Another error of a subcommand: status 1.
+fn failed(e: String) -> (u8, String) {
+    (1, e)
+}
+
+/// The traces `inputs` name ([`trace_paths`]), in order, with each file's
+/// checksum.
+fn read_traces(inputs: &[PathBuf]) -> Result<(Vec<file::TraceFile>, Vec<Checksum>), String> {
+    let (mut traces, mut sums) = (Vec::new(), Vec::new());
+    for input in inputs {
+        for path in trace_paths(input)? {
+            let err = |e: String| format!("{}: {e}", path.display());
+            let bytes = std::fs::read(&path).map_err(|e| err(e.to_string()))?;
+            sums.push(checksum_reader(&bytes[..]).map_err(|e| err(e.to_string()))?);
+            let text = std::str::from_utf8(&bytes).map_err(|e| err(e.to_string()))?;
+            traces.push(file::TraceFile::read(text).map_err(err)?);
+        }
+    }
+    Ok((traces, sums))
+}
+
+/// Writes `text` to `out`.
+fn write_out(out: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+/// A table as text ([`crate::tsv::write_table`]).
+fn table_text(header: &[(String, String)], columns: &[&str], rows: &[Vec<String>]) -> String {
+    let mut bytes = Vec::new();
+    crate::tsv::write_table(&mut bytes, header, columns, rows).expect("a Vec takes every write");
+    String::from_utf8(bytes).expect("a table is UTF-8")
+}
+
 /// The trace files a `trace-summary` or `trace-diff` input names: a file
 /// itself; a directory's `run-N.trace.json` files by `N`. An error for a
 /// path that is neither, or a directory with none.
 pub fn trace_paths(input: &Path) -> Result<Vec<PathBuf>, String> {
-    let _ = input;
-    todo!()
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", input.display());
+    if !std::fs::metadata(input).map_err(|e| err(&e))?.is_dir() {
+        return Ok(vec![input.into()]);
+    }
+    let mut runs: Vec<(u32, PathBuf)> = Vec::new();
+    for e in std::fs::read_dir(input).map_err(|e| err(&e))? {
+        let path = e.map_err(|e| err(&e))?.path();
+        let run = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("run-")?.strip_suffix(".trace.json"))
+            .and_then(|n| n.parse().ok());
+        if let Some(run) = run {
+            runs.push((run, path));
+        }
+    }
+    if runs.is_empty() {
+        return Err(err(&"no run-N.trace.json"));
+    }
+    runs.sort();
+    Ok(runs.into_iter().map(|(_, p)| p).collect())
 }

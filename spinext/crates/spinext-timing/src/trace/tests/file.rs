@@ -84,7 +84,6 @@ fn events(text: &str) -> Vec<Json> {
 /// event a line, between the first line and the last; the metadata's six
 /// keys with the values given.
 #[test]
-#[ignore = "t1"]
 fn the_file_is_strict_json_one_event_a_line() {
     let text = sample().write();
     let j: Json = serde_json::from_str(&text).expect("strict JSON");
@@ -115,7 +114,6 @@ fn the_file_is_strict_json_one_event_a_line() {
 /// measuring thread `tid` 1; every slice an `X` event, a
 /// counter's value a `C` event, with their fields.
 #[test]
-#[ignore = "t1"]
 fn the_events_are_the_blocks() {
     let events = events(&sample().write());
     let count = |ph: &str| events.iter().filter(|e| e["ph"] == ph).count();
@@ -153,7 +151,6 @@ fn the_events_are_the_blocks() {
 /// `ts` and `dur` are written in microseconds with three decimals, zeros
 /// kept.
 #[test]
-#[ignore = "t1"]
 fn times_are_microseconds_with_three_decimals() {
     let text = sample().write();
     assert!(text.contains(r#""ts":1203.250,"dur":32351.792,"#), "{text}");
@@ -166,7 +163,6 @@ fn times_are_microseconds_with_three_decimals() {
 /// counts and each argument's kind included; so does an empty one; text
 /// that is not strict JSON and another format's version are errors.
 #[test]
-#[ignore = "t1"]
 fn a_written_trace_reads_back_equal() {
     let mut f = sample();
     // A time of over 100 days in nanoseconds: past what 1,000 x a double's
@@ -187,7 +183,6 @@ fn a_written_trace_reads_back_equal() {
 /// writer or one the format fixes; the keys are the format's and the
 /// arguments'.
 #[test]
-#[ignore = "t1"]
 fn every_string_is_one_given() {
     fn walk(j: &Json, keys: &mut Vec<String>, values: &mut Vec<String>) {
         match j {
@@ -264,7 +259,6 @@ fn every_string_is_one_given() {
 /// argument that is not negative is an unsigned one, a float that is not
 /// finite its text.
 #[test]
-#[ignore = "t1"]
 fn a_block_of_a_drained_session() {
     let slice = |name, cat, args: &[(&'static str, rec::Value)]| rec::Slice {
         name,

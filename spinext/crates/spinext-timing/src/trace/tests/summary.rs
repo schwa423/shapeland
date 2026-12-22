@@ -48,7 +48,6 @@ fn row<'a>(rows: &'a [SummaryRow], block: &str, path: &str) -> &'a SummaryRow {
 /// path absent from a frame counts 0 there; items a frame, and the
 /// inclusive time an item.
 #[test]
-#[ignore = "t1"]
 fn paths_and_medians_over_frames() {
     let rows = summarize(&[trace(vec![("b", three_frames())])]);
     let paths: Vec<_> = rows.iter().map(|r| r.path.as_str()).collect();
@@ -82,7 +81,6 @@ fn paths_and_medians_over_frames() {
 /// A path in one of three frames has the median 0, not that frame's time;
 /// 0 items give no time an item.
 #[test]
-#[ignore = "t1"]
 fn an_absent_path_counts_as_zero() {
     let rows = summarize(&[trace(vec![(
         "b",
@@ -104,7 +102,6 @@ fn an_absent_path_counts_as_zero() {
 /// belong to the frame they start in, and one outside every frame to no
 /// row.
 #[test]
-#[ignore = "t1"]
 fn a_row_a_block_and_track() {
     let frames = |scale: u64| {
         vec![
@@ -141,7 +138,6 @@ fn a_row_a_block_and_track() {
 /// Several runs: the median of the runs' medians, not of the pooled
 /// frames; frames and slices summed over the runs.
 #[test]
-#[ignore = "t1"]
 fn several_runs_are_medians_of_run_medians() {
     let run = |durations: &[u64]| {
         let v = durations.iter().enumerate();
@@ -170,7 +166,6 @@ fn sums() -> [Checksum; 2] {
 /// header records each trace's SHA-256 and size and nothing else but its
 /// first line: no path.
 #[test]
-#[ignore = "t1"]
 fn the_table_and_its_header() {
     let rows = summarize(&[trace(vec![("b", three_frames())])]);
     let text = table(&rows, &sums(), None);
@@ -195,7 +190,6 @@ fn the_table_and_its_header() {
 
 /// The header carries `trace-cost`'s two figures.
 #[test]
-#[ignore = "t1b"]
 fn the_header_carries_the_costs() {
     let cost = Cost {
         slice_ns: 61.5,
@@ -213,7 +207,6 @@ fn the_header_carries_the_costs() {
 /// What is printed names every block with its frames and its slices a
 /// frame, the figure the budget of section 6 is read from.
 #[test]
-#[ignore = "t1"]
 fn the_lines_give_slices_a_frame() {
     let t = trace(vec![
         ("b", three_frames()),

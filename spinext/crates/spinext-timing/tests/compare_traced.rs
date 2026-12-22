@@ -81,7 +81,6 @@ fn header<'a>(file: &'a CompareFile, key: &str) -> Option<&'a str> {
 /// ratio, interval, paced counts); the header has the item; the counts
 /// line ends `, traced N` with no other verdict counted.
 #[test]
-#[ignore = "t1b"]
 fn one_traced_run_leaves_no_row_judged() {
     let plain = compared(None, None);
     let verdicts: Vec<_> = plain.rows.iter().map(|r| r.verdict).collect();
@@ -119,7 +118,6 @@ fn one_traced_run_leaves_no_row_judged() {
 
 /// The verdict in the file: written `traced`, read back the same.
 #[test]
-#[ignore = "t1b"]
 fn a_traced_comparison_reads_back() {
     let file = compared(None, Some(3));
     let mut bytes = Vec::new();

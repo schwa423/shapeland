@@ -64,7 +64,6 @@ fn spelled(mangled: &str) -> String {
 
 /// Each production of the module's table, spelled as it says.
 #[test]
-#[ignore = "t1"]
 fn each_production_is_spelled() {
     let core = root("1a", "spinext_core");
     let find = value(&item(&core, "Frame"), "find");
@@ -108,7 +107,6 @@ fn each_production_is_spelled() {
 /// Closures keep their number, which is their disambiguator's: none is 0,
 /// `s_` 1, `s0_` 2; shims likewise.
 #[test]
-#[ignore = "t1"]
 fn closures_keep_their_numbers() {
     let f = value(&root("1a", "spinext_core"), "f");
     assert_eq!(spelled(&format!("NC{f}0")), "spinext_core::f::{closure#0}");
@@ -129,7 +127,6 @@ fn closures_keep_their_numbers() {
 /// An impl is its type and trait; the path it stands in, a crate and
 /// disambiguator, is dropped, and its crate is not one of the name's.
 #[test]
-#[ignore = "t1"]
 fn an_impls_own_path_is_dropped() {
     let own = root("1a", "spinext_core");
     let frame = item(&root("7", "other"), "Frame");
@@ -151,7 +148,6 @@ fn an_impls_own_path_is_dropped() {
 /// text would not do: two lists that differ in hashes, of different
 /// lengths, are equal.
 #[test]
-#[ignore = "t1"]
 fn hashes_and_back_references_do_not_differ() {
     // map::get::<Key, Key>, the second Key a reference to the first.
     let get = |map_hash: &str, own_hash: &str, whole: bool| {
@@ -181,7 +177,6 @@ fn hashes_and_back_references_do_not_differ() {
 /// follows a point are no part of the name; and that crate alone does not
 /// make a symbol count.
 #[test]
-#[ignore = "t1"]
 fn the_instantiating_crate_does_not_count() {
     let f = value(&root("9", "core"), "drop");
     let plain = format!("I{f}jE");
@@ -201,7 +196,6 @@ fn the_instantiating_crate_does_not_count() {
 /// (`d`, `S`, `U`), not a C name; a name that only contains a workspace
 /// crate's as a function's name does not either.
 #[test]
-#[ignore = "t1"]
 fn what_counts() {
     let own = value(&root("1", "spinext_core"), "place");
     let shapeland = value(&root("1", "shapeland_scene"), "walk");
@@ -243,7 +237,6 @@ fn what_counts() {
 /// A name that begins as v0 and does not parse is shown as it is when it
 /// names a workspace crate, not lost.
 #[test]
-#[ignore = "t1"]
 fn a_name_that_does_not_parse_is_kept() {
     let odd = format!("Nv{}99cut", root("1", "spinext_core"));
     assert_eq!(spell(&format!("__R{odd}")), None);
@@ -256,7 +249,6 @@ fn a_name_that_does_not_parse_is_kept() {
 /// The names of one list and not the other, each with its side, A's
 /// first, sorted, once each, and names only: no address.
 #[test]
-#[ignore = "t1"]
 fn the_difference_marks_its_sides() {
     let f = |hash: &str, name: &str| value(&root(hash, "spinext_core"), name);
     let a = text(&[

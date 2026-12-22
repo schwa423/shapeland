@@ -101,7 +101,6 @@ fn inside(child: &Slice, parent: &Slice) -> bool {
 /// parents first; the category is this package's; arguments in order, one
 /// given later and one of each kind among them.
 #[test]
-#[ignore = "t1"]
 fn slices_nest_by_guard_order() {
     let _lock = test_lock();
     let session = Session::start(64).unwrap();
@@ -151,7 +150,6 @@ fn slices_nest_by_guard_order() {
 /// `Span::arg` past the fourth argument is ignored, the first four kept
 /// (a macro call with five does not compile: `span!`'s doc test).
 #[test]
-#[ignore = "t1"]
 fn a_fifth_argument_is_ignored() {
     let _lock = test_lock();
     let session = Session::start(8).unwrap();
@@ -174,7 +172,6 @@ fn a_fifth_argument_is_ignored() {
 /// first event a slice `register` that ends before its first slice; the
 /// thread that started the session has a track without a `register`.
 #[test]
-#[ignore = "t1"]
 fn two_threads_two_tracks() {
     let _lock = test_lock();
     let session = Session::start(64).unwrap();
@@ -219,7 +216,6 @@ fn two_threads_two_tracks() {
 /// With no session, and with one whose recording is off: no event, no
 /// allocation, and no argument expression of a macro is evaluated.
 #[test]
-#[ignore = "t1"]
 fn not_recording_records_and_allocates_nothing() {
     let _lock = test_lock();
     let evaluated = Cell::new(0u32);
@@ -259,7 +255,6 @@ fn not_recording_records_and_allocates_nothing() {
 /// nothing on the measuring thread, are all kept, and take under 1 µs
 /// each (a loose bound: a loaded machine must not fail it).
 #[test]
-#[ignore = "t1"]
 fn a_recorded_slice_allocates_nothing() {
     let _lock = test_lock();
     let session = Session::start(10_000).unwrap();
@@ -288,7 +283,6 @@ fn a_recorded_slice_allocates_nothing() {
 /// first 8 drained, 12 dropped; the drain leaves the buffer empty and the
 /// count 0; the buffer is each thread's own.
 #[test]
-#[ignore = "t1"]
 fn a_full_buffer_drops_and_counts() {
     let _lock = test_lock();
     let session = Session::start(8).unwrap();
@@ -322,7 +316,6 @@ fn a_full_buffer_drops_and_counts() {
 /// too, and changes nothing; after the first drops, one starts again,
 /// with no event of the last.
 #[test]
-#[ignore = "t1"]
 fn one_session_a_process() {
     let _lock = test_lock();
     let first = Session::start(8).unwrap();
@@ -363,7 +356,6 @@ fn one_session_a_process() {
 /// The clock never goes back, and a slice's start and end, and a
 /// counter's time, lie between two reads of it taken around them.
 #[test]
-#[ignore = "t1"]
 fn times_are_the_clocks() {
     let _lock = test_lock();
     let mut last = clock::now();
@@ -403,7 +395,6 @@ fn times_are_the_clocks() {
 /// overlap, the times untouched; a fifth argument ignored; the counters
 /// in the order recorded.
 #[test]
-#[ignore = "t1"]
 fn tracks_and_counters_come_out_as_given() {
     let _lock = test_lock();
     let session = Session::start(16).unwrap();

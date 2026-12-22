@@ -36,7 +36,13 @@
 //!
 //! `std` only: no dependency, no Spinext type, no platform code.
 
-use std::sync::MutexGuard;
+// Clippy reports the cell below, which is `const`, when it checks for
+// Android (another expansion of the macro).
+#![allow(clippy::missing_const_for_thread_local)]
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The most arguments a slice carries.
 pub const MAX_ARGS: usize = 4;
@@ -150,12 +156,174 @@ pub struct Drained {
 
 /// The recorder's clock.
 pub mod clock {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static ZERO: OnceLock<Instant> = OnceLock::new();
+
     /// Nanoseconds since the recorder's first read in the process, by
     /// `std::time::Instant`; never goes back. The only place a platform
     /// would differ.
     pub fn now() -> u64 {
-        todo!()
+        let t = Instant::now();
+        // Of two threads' first reads, the one that set the zero may be
+        // the later: the other's is then 0 too.
+        let d = t.saturating_duration_since(*ZERO.get_or_init(|| t));
+        d.as_secs() * 1_000_000_000 + u64::from(d.subsec_nanos())
     }
+}
+
+/// Whether slices are recorded; read by every site.
+static RECORDING: AtomicBool = AtomicBool::new(false);
+/// The live session's number, from 1; 0 without one.
+static SESSION: AtomicU64 = AtomicU64::new(0);
+/// The live session's threads.
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+    sessions: 0,
+    capacity: 0,
+    threads: Vec::new(),
+});
+
+thread_local! {
+    /// The calling thread's buffer, with the number of the session it was
+    /// registered in.
+    static LOCAL: RefCell<Option<(u64, Arc<Mutex<Buffer>>)>> = const { RefCell::new(None) };
+}
+
+struct Registry {
+    /// The sessions started so far.
+    sessions: u64,
+    /// The events a thread's buffer holds.
+    capacity: usize,
+    /// The buffers of the threads registered, in order.
+    threads: Vec<Arc<Mutex<Buffer>>>,
+}
+
+/// A thread's events. Its lock is taken by its thread for each event and
+/// by [`Session::drain`], so it is free but at a drain.
+struct Buffer {
+    /// The threads registered before it.
+    index: usize,
+    name: Option<&'static str>,
+    /// Never grows past the capacity it is made with.
+    events: Vec<Event>,
+    dropped: u64,
+}
+
+/// What an [`Event`] is, beside its name, times and arguments.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    /// A slice of the buffer's thread.
+    Slice,
+    /// A slice of another track, and when it was recorded.
+    Track(Track, u64),
+    /// A counter's value, at the event's start.
+    Counter(u64),
+}
+
+type Args = [(&'static str, Value); MAX_ARGS];
+
+const NO_ARGS: Args = [("", Value::U64(0)); MAX_ARGS];
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    name: &'static str,
+    cat: &'static str,
+    start_ns: u64,
+    dur_ns: u64,
+    kind: Kind,
+    n_args: usize,
+    args: Args,
+}
+
+impl Event {
+    const EMPTY: Event = Event {
+        name: "",
+        cat: "",
+        start_ns: 0,
+        dur_ns: 0,
+        kind: Kind::Slice,
+        n_args: 0,
+        args: NO_ARGS,
+    };
+
+    fn slice(&self) -> Slice {
+        Slice {
+            name: self.name,
+            cat: self.cat,
+            start_ns: self.start_ns,
+            dur_ns: self.dur_ns,
+            args: self.args[..self.n_args].to_vec(),
+        }
+    }
+}
+
+impl Buffer {
+    fn push(&mut self, e: Event) {
+        if self.events.len() < self.events.capacity() {
+            self.events.push(e);
+        } else {
+            self.dropped += 1;
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Registers the calling thread, its buffer made and touched, in the
+/// session `REGISTRY` holds the lock of.
+fn register(r: &mut Registry, session: u64) -> Arc<Mutex<Buffer>> {
+    // Written whole, so that no page of it is touched first while
+    // recording.
+    let mut events = vec![Event::EMPTY; r.capacity];
+    events.clear();
+    let buffer = Arc::new(Mutex::new(Buffer {
+        index: r.threads.len(),
+        name: None,
+        events,
+        dropped: 0,
+    }));
+    // A mutex may allocate at its first lock.
+    drop(lock(&buffer));
+    r.threads.push(buffer.clone());
+    LOCAL.with_borrow_mut(|l| *l = Some((session, buffer.clone())));
+    buffer
+}
+
+/// `f` on the calling thread's buffer if it is registered in the live
+/// session.
+fn with_registered<T>(f: impl FnOnce(&mut Buffer) -> T) -> Option<T> {
+    LOCAL
+        .try_with(|l| match &*l.borrow() {
+            Some((of, b)) if *of == SESSION.load(Relaxed) => Some(f(&mut lock(b))),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+}
+
+/// Registers the calling thread in the live session, if there is one and
+/// it is not yet, with a slice `register` as its first event.
+fn register_recording() {
+    if with_registered(|_| ()).is_some() || LOCAL.try_with(|_| ()).is_err() {
+        return;
+    }
+    let start_ns = clock::now();
+    let mut r = lock(&REGISTRY);
+    let session = SESSION.load(Relaxed);
+    if session == 0 {
+        return;
+    }
+    let buffer = register(&mut r, session);
+    drop(r);
+    lock(&buffer).push(Event {
+        name: "register",
+        start_ns,
+        dur_ns: clock::now() - start_ns,
+        ..Event::EMPTY
+    });
 }
 
 /// The recorder's state for one run; at most one in a process. Dropping
@@ -171,32 +339,120 @@ impl Session {
     /// the calling thread and touches its whole buffer. [`Busy`] while
     /// another session lives.
     pub fn start(events_per_thread: usize) -> Result<Session, Busy> {
-        let _ = events_per_thread;
-        todo!()
+        // The clock's zero, before any event.
+        clock::now();
+        let mut r = lock(&REGISTRY);
+        if SESSION.load(Relaxed) != 0 {
+            return Err(Busy);
+        }
+        r.sessions += 1;
+        r.capacity = events_per_thread;
+        let session = r.sessions;
+        SESSION.store(session, Relaxed);
+        register(&mut r, session);
+        Ok(Session { _private: () })
     }
 
     /// Turns recording on or off, for the whole process.
     pub fn record(&self, on: bool) {
-        let _ = on;
-        todo!()
+        RECORDING.store(on, Relaxed);
     }
 
     /// Names the calling thread's track, registering the thread if it is
     /// not yet; without a session it does nothing.
     pub fn name_thread(name: &'static str) {
-        let _ = name;
-        todo!()
+        if with_registered(|b| b.name = Some(name)).is_some() {
+            return;
+        }
+        let mut r = lock(&REGISTRY);
+        let session = SESSION.load(Relaxed);
+        if session != 0 {
+            lock(&register(&mut r, session)).name = Some(name);
+        }
     }
 
     /// Takes every thread's events and the dropped count, leaving the
     /// buffers empty, the count 0 and the threads registered.
     pub fn drain(&self) -> Drained {
-        todo!()
+        let r = lock(&REGISTRY);
+        let mut d = Drained::default();
+        let mut others: Vec<(u64, Track, Slice)> = Vec::new();
+        for buffer in &r.threads {
+            let b = &mut *lock(buffer);
+            d.dropped += std::mem::take(&mut b.dropped);
+            let mut slices = Vec::new();
+            // Parents are written after the slices they hold.
+            for e in b.events.iter().rev() {
+                match e.kind {
+                    Kind::Slice => slices.push(e.slice()),
+                    Kind::Track(track, at) => others.push((at, track, e.slice())),
+                    Kind::Counter(value) => d.counters.push(Counter {
+                        name: e.name,
+                        at_ns: e.start_ns,
+                        value,
+                    }),
+                }
+            }
+            b.events.clear();
+            if !slices.is_empty() {
+                slices.sort_by_key(|s| (s.start_ns, std::cmp::Reverse(s.dur_ns)));
+                d.tracks.push(TrackSlices {
+                    name: b
+                        .name
+                        .map_or_else(|| format!("thread-{}", b.index), Into::into),
+                    thread: true,
+                    slices,
+                });
+            }
+        }
+        // Both were gathered last event first: back in the order recorded.
+        d.counters.reverse();
+        d.counters.sort_by_key(|c| c.at_ns);
+        others.reverse();
+        others.sort_by_key(|(at, ..)| *at);
+        let threads = d.tracks.len();
+        for (_, track, slice) in others {
+            match d.tracks[threads..].iter_mut().find(|t| t.name == track.0) {
+                Some(t) => t.slices.push(slice),
+                None => d.tracks.push(TrackSlices {
+                    name: track.0.into(),
+                    thread: false,
+                    slices: vec![slice],
+                }),
+            }
+        }
+        d
     }
 }
 
 impl Drop for Session {
-    fn drop(&mut self) {}
+    fn drop(&mut self) {
+        RECORDING.store(false, Relaxed);
+        let mut r = lock(&REGISTRY);
+        SESSION.store(0, Relaxed);
+        // Threads that outlive the session keep their buffer's handle:
+        // its memory goes now.
+        for buffer in r.threads.drain(..) {
+            lock(&buffer).events = Vec::new();
+        }
+    }
+}
+
+/// The first [`MAX_ARGS`] of `args`, and how many.
+fn first_args(args: &[(&'static str, Value)]) -> (usize, Args) {
+    let mut a = NO_ARGS;
+    let n = args.len().min(MAX_ARGS);
+    a[..n].copy_from_slice(&args[..n]);
+    (n, a)
+}
+
+/// Writes `e` to the calling thread's buffer, registering the thread
+/// first if it is not.
+fn write(e: Event) {
+    if with_registered(|b| b.push(e)).is_none() {
+        register_recording();
+        with_registered(|b| b.push(e));
+    }
 }
 
 /// Records a complete slice on `track`, at the times given, when
@@ -209,21 +465,46 @@ pub fn track_slice(
     dur_ns: u64,
     args: &[(&'static str, Value)],
 ) {
-    let _ = (track, name, start_ns, dur_ns, args);
-    todo!()
+    if recording() {
+        let (n_args, args) = first_args(args);
+        write(Event {
+            name,
+            cat: "",
+            start_ns,
+            dur_ns,
+            kind: Kind::Track(track, clock::now()),
+            n_args,
+            args,
+        });
+    }
 }
 
 /// Records `value` of the counter `name` now, when recording.
+#[inline]
 pub fn counter(name: &'static str, value: u64) {
-    let _ = (name, value);
-    todo!()
+    if recording() {
+        write_counter(name, value);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn write_counter(name: &'static str, value: u64) {
+    write(Event {
+        name,
+        start_ns: clock::now(),
+        kind: Kind::Counter(value),
+        ..Event::EMPTY
+    });
 }
 
 /// The guard [`span!`] returns: a slice from its making to its drop.
 #[derive(Debug)]
 #[must_use = "the slice ends when the guard drops"]
 pub struct Span {
-    _private: (),
+    /// The slice so far and the session it began in; `None` when it is
+    /// not recorded.
+    live: Option<(u64, Event)>,
 }
 
 impl Span {
@@ -231,34 +512,73 @@ impl Span {
     #[doc(hidden)]
     #[inline]
     pub fn off() -> Span {
-        Span { _private: () }
+        Span { live: None }
     }
 
     /// The macros' guard when recording.
     #[doc(hidden)]
+    #[cold]
+    #[inline(never)]
     pub fn on(name: &'static str, cat: &'static str, args: &[(&'static str, Value)]) -> Span {
-        let _ = (name, cat, args);
-        todo!()
+        // First, so that `register` ends before this slice starts.
+        register_recording();
+        let (n_args, args) = first_args(args);
+        let session = SESSION.load(Relaxed);
+        Span {
+            live: (session != 0).then(|| {
+                (
+                    session,
+                    Event {
+                        name,
+                        cat,
+                        start_ns: clock::now(),
+                        dur_ns: 0,
+                        kind: Kind::Slice,
+                        n_args,
+                        args,
+                    },
+                )
+            }),
+        }
     }
 
     /// Adds the argument `name`; ignored past [`MAX_ARGS`] and when the
     /// slice is not recorded.
     #[inline]
     pub fn arg(&mut self, name: &'static str, value: impl Into<Value>) {
-        let _ = (name, value.into());
+        if let Some((_, e)) = &mut self.live
+            && e.n_args < MAX_ARGS
+        {
+            e.args[e.n_args] = (name, value.into());
+            e.n_args += 1;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn end(session: u64, e: &mut Event) {
+        e.dur_ns = clock::now() - e.start_ns;
+        // A guard that outlives its session is no slice of the next.
+        if session == SESSION.load(Relaxed) {
+            write(*e);
+        }
     }
 }
 
 impl Drop for Span {
     #[inline]
-    fn drop(&mut self) {}
+    fn drop(&mut self) {
+        if let Some((session, e)) = &mut self.live {
+            Span::end(*session, e);
+        }
+    }
 }
 
 /// Whether slices are being recorded: one relaxed load.
 #[doc(hidden)]
 #[inline(always)]
 pub fn recording() -> bool {
-    false
+    RECORDING.load(Relaxed)
 }
 
 /// A site's category: its package's name less `spinext-`.
@@ -284,9 +604,8 @@ pub const fn category(package: &'static str) -> &'static str {
 /// poison it.
 #[doc(hidden)]
 pub fn test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    static LOCK: Mutex<()> = Mutex::new(());
+    lock(&LOCK)
 }
 
 /// A slice from here until the [`Span`] it returns drops:

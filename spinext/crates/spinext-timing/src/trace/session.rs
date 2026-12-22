@@ -6,9 +6,14 @@
 //! frame only, drained after each block's last probe; and what the run
 //! says of it in `runs.tsv`.
 
-use super::file::Block;
+use std::path::Path;
+
+use spinext_trace::Session;
+
+use super::file::{Block, Meta, TraceFile};
 use super::mapping::Mapping;
-use crate::checksum::Checksum;
+use super::{TraceMode, trace_file_name, write_out};
+use crate::checksum::{Checksum, checksum_file};
 use crate::tsv::RunRecord;
 use crate::workloads::Params;
 
@@ -20,7 +25,7 @@ pub const TRACE_ITEM: &str = "trace";
 /// A run's session and what its blocks recorded.
 #[derive(Debug)]
 pub struct Tracer {
-    session: spinext_trace::Session,
+    session: Session,
     /// The clock's mapping, read at the start.
     pub mapping: Mapping,
     /// The blocks drained, in the order run.
@@ -34,13 +39,21 @@ pub struct Tracer {
 impl Tracer {
     /// The tracer of a run with `params`, on the measuring thread, named
     /// [`super::file::MEASURE`]; `None`, and no session, with
-    /// [`super::TraceMode::Off`]. An error when another session lives or
+    /// [`TraceMode::Off`]. An error when another session lives or
     /// the clocks cannot be read.
     pub fn start(params: &Params) -> Result<Option<Tracer>, String> {
-        if params.trace == super::TraceMode::Off {
+        if params.trace == TraceMode::Off {
             return Ok(None);
         }
-        todo!()
+        let session = Session::start(params.trace_events).map_err(|e| e.to_string())?;
+        Session::name_thread(super::file::MEASURE);
+        Ok(Some(Tracer {
+            session,
+            mapping: Mapping::read()?,
+            blocks: Vec::new(),
+            events: 0,
+            dropped: 0,
+        }))
     }
 
     /// Turns recording on before a timed frame's root slice, off after it.
@@ -50,22 +63,60 @@ impl Tracer {
 
     /// Drains the session into the block `name`, after its last probe.
     pub fn end_block(&mut self, name: &str) {
-        let _ = name;
-        todo!()
+        let d = self.session.drain();
+        self.events +=
+            (d.counters.len() + d.tracks.iter().map(|t| t.slices.len()).sum::<usize>()) as u64;
+        self.dropped += d.dropped;
+        self.blocks.push(Block::of(name, &d));
+    }
+}
+
+impl Tracer {
+    /// Ends the session of the directory `out`'s run `run`: with
+    /// [`TraceMode::Write`], writes its trace file, whose metadata names
+    /// `build` and `params`, the run's items. Returns the run's `trace`
+    /// item.
+    pub fn finish(
+        self,
+        out: &Path,
+        run: u32,
+        build: &str,
+        params: String,
+        mode: TraceMode,
+    ) -> Result<String, String> {
+        let (events, dropped) = (self.events, self.dropped);
+        if mode != TraceMode::Write {
+            return Ok(trace_item(events, dropped, None));
+        }
+        let file = TraceFile {
+            meta: Meta {
+                build: build.into(),
+                clock_slack_ns: self.mapping.slack_ns,
+                dropped,
+                params,
+            },
+            blocks: self.blocks,
+        };
+        let path = out.join(trace_file_name(run));
+        write_out(&path, &file.write())?;
+        Ok(trace_item(events, dropped, Some(&checksum_file(&path)?)))
     }
 }
 
 /// The `trace` item: `events N dropped N`, and with a file its checksum,
 /// ` bytes N sha256 HEX` (`-` where there is no hash). Never a path.
 pub fn trace_item(events: u64, dropped: u64, file: Option<&Checksum>) -> String {
-    let _ = (events, dropped, file);
-    todo!()
+    let mut item = format!("events {events} dropped {dropped}");
+    if let Some(c) = file {
+        let sha = c.sha256.as_deref().unwrap_or("-");
+        item.push_str(&format!(" bytes {} sha256 {sha}", c.bytes));
+    }
+    item
 }
 
 /// Whether `run`'s flags hold [`TRACED_FLAG`], a word of them.
 pub fn is_traced(run: &RunRecord) -> bool {
-    let _ = run;
-    todo!()
+    run.flags.split(' ').any(|f| f == TRACED_FLAG)
 }
 
 /// Refuses a run that is `traced` or not into a directory with an
@@ -73,6 +124,14 @@ pub fn is_traced(run: &RunRecord) -> bool {
 /// "Directories"): an error that names the flag. A run is checked before
 /// its first block.
 pub fn check_directory(earlier: &[RunRecord], traced: bool) -> Result<(), String> {
-    let _ = (earlier, traced);
-    todo!()
+    match earlier.iter().find(|r| is_traced(r) != traced) {
+        None => Ok(()),
+        Some(r) => Err(format!(
+            "the directory's run {} is {}flagged {TRACED_FLAG} and this one would {}be: a \
+             directory holds only traced runs or none (--trace, --trace-discard)",
+            r.run,
+            if traced { "not " } else { "" },
+            if traced { "" } else { "not " },
+        )),
+    }
 }
