@@ -69,3 +69,38 @@ implementation it catches; the check's status lines and totals;
 seconds added (testkit, always compiled, and under the feature);
 every `READING`; what you stopped on, if anything; what the builder
 needs to know.
+
+## Rulings on what the design leaves open (main session, after part 1)
+
+- **`variant` strings** in `quality.tsv`: `glyph-1`, `glyph-2`,
+  `glyph-4`, `line`, in `QUALITY_VARIANTS`' order.
+- **`first_differing`** is (line, glyph, phase): the line's index on
+  the page from 0; the place in that line, from 0 in `layout`'s
+  order, of the first glyph instance whose translated value reaches a
+  differing pixel; that instance's phase. The cell reads `-` when
+  every line is equal, else `line,glyph,phase`. The first is by line,
+  then by place.
+- **`entries_differing`**: over the page, the pixels at which a
+  line's summed value is not its Line value (a pixel present on one
+  side only differs). **`instances_differing`**: the glyph instances
+  whose translated value reaches at least one such pixel; when a
+  differing pixel is reached by no instance (the Line value has it,
+  the sum does not), it counts in `entries_differing` only. Both 0
+  for an equal line.
+- **The two criteria** are a pure function over the quality rows and
+  are printed in `run_text`'s lines; no third file. `criteria(rows:
+  &[(u32, QualityRow)]) -> Vec<Criterion>` (the em beside each row, as
+  the writer keeps it), `Criterion { name: &'static str, phases: u8,
+  from_em: Option<u32>, rasters_saved: u64, raster_bytes_saved: u64,
+  cell_bytes_saved: u64 }`, four entries in the order (`relative`, 2),
+  (`relative`, 1), (`absolute`, 2), (`absolute`, 1).
+  - The reference is the `glyph-4` row at 14 px: `rel` for
+    `relative`; `over_32` over `instances` for `absolute`.
+  - `from_em` is the smallest listed em E such that the `glyph-P` row
+    at every listed em at or above E is at or under the reference
+    (`relative`: its `rel`; `absolute`: its `over_32` over its
+    `instances`); `None` when the row at the largest em is over it.
+  - The three saved figures are the `glyph-4` row's less the
+    `glyph-P` row's at `from_em`; 0 when `from_em` is `None`.
+  - A missing 14 px `glyph-4` row is an `Err`.
+- The readings pinned by part 1's tests stand as written.
