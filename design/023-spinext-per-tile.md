@@ -1,5 +1,5 @@
 # 023 — Spinext: a per-tile rendering path under an integer coverage rule
-Status: Draft
+Status: In review
 Answers: none yet. Bears on OQ-38 (a Vulkan port), OQ-41 (tile size),
 OQ-42 (which intermediates to keep). Would amend, in later steps that
 this draft does not ask approval for: `spinext/SPEC.md` (R8, R24 to
@@ -24,7 +24,7 @@ probe and a CPU study (pt0a to pt2), never merged, ordered so that the
 cheapest run that can end the work comes first, and for nothing in
 `SPEC.md`.**
 
-GPU ms, staged back to back, one run on n2 (FU 9); "present" is the
+GPU ms: staged sums, back to back, not frames; one run on n2 (FU 9); "present" is the
 sort-based pipeline. The raster part is segments to a kept raster; the
 frame part is what every frame pays.
 
@@ -52,6 +52,12 @@ and early commits assumed]:
 | `bench-second` 2048 × 2048 | 31.7 | 1.94 ms | 0.2 to 0.9 ms | 4 to 5 ms |
 | Pan by whole pixels, Paris | 4.39 and 8.14 | no raster made | at most 0.8 and 1.2 ms [I, section 3] | nothing |
 | Pan, Tiger | 0.82 and 2.00 | | none, or a loss at 2048 × 2048 without the opaque start | nothing |
+
+The last two columns add for the path with rule I: about 1.5 to 2.8,
+3.0 to 4.3, 1.1 to 2.0 and 5 ms on the four zoom rows. **What ends
+the work by itself:** a pan on Paris that is no faster at both sizes;
+every other bad figure stops for the owner ("Predictions and stop
+figures").
 
 Tiger's zoom frames are 2.32 and 4.49 ms, with staged gains of 0.33
 and 0.08 ms under rule I. Typing, scrolling and text pages have counts
@@ -116,7 +122,6 @@ rewritten.
   the frame's passes, 5.36 and 9.33 ms [M, side B].
 - A move frame's GPU time is 2.86 and 6.52 ms (Paris), 0.54 and 1.65
   (Tiger); `place` is 0.71 and 1.82, 0.15 and 0.39 of it [M, side B].
-- The GPU runs up to twice as slow after idling (FU 1).
 - Step n4 stopped on a GPU hang; nothing here rests on it. If its
   skipped rows return, the present move frame falls by up to 40% and
   30% (its own upper bound), and the pan's stop figures move with it.
@@ -154,7 +159,7 @@ this draft.**
 > **R26 (contribution).** T(i) = K(32i + 32) − K(32i). Let
 > p = ⌊xl / 32⌋ and r = ⌈xr / 32⌉. q = p if T(p) ≠ 0; otherwise q is
 > the least i with p < i ≤ r and either i = r or
-> h·(64·(32i − xl) + 1024) ≥ w. The band piece contributes cover s·h
+> 64·(32i − xl) + 1024 ≥ ⌈w / h⌉. The band piece contributes cover s·h
 > to pixel (q, j), area s·(64h − T(i)) to every pixel (i, j) with
 > i ≥ q, and area −s·T(i) to every pixel with i < q. |cover| ≤ 32 and
 > |area| ≤ 2047.
@@ -198,7 +203,10 @@ takes the same clause. R36's steps 2 to 4 rest on them.
    unrounded K rises by h·(64d + 1024)/w ≥ 1 over the pixel
    (d = 32i − xl), so its floor rises; where 32i < xr < 32i + 32,
    K(32i) < h·w ≤ K(32i + 32); at r and beyond T = 64h. Left of q,
-   past p, that rise is under 1, so T is 0 or 1. If T(p) ≠ 0 the
+   past p, that rise is under 1, so T is 0 or 1; such a pixel lies
+   wholly within the piece's span, since a failing condition means
+   w > d + 32. The condition is h·(64d + 1024) ≥ w, written so that
+   it stays under 2^32. If T(p) ≠ 0 the
    condition already holds at p + 1, so T ≥ 1 from p on. Hence 0 ≤ 64h − T ≤ 2047 from
    q on and |area| ≤ 1 before it. Any q gives the same V.
 7. *Accuracy (R36).* A band piece is within 1/64 pixel, horizontally,
@@ -314,7 +322,9 @@ of the Summary.**
 - **Slots belong to rasters**, in the raster's own grid, as `simd`'s
   tiles, so instances share them and a kept raster serves any
   whole-pixel offset (P2). A key stays (instance, surface tile), so
-  lists are as long as today's; at an offset that is no multiple of
+  lists are at least as long as today's (the keys stage tests whole
+  slots where `place` tests the tile's own entries, so some keys
+  cover nothing); at an offset that is no multiple of
   16 a tile's pixels fall in up to 4 slots of the raster.
 - **Early commit (design/019's form).** Count to coverage for a batch
   of fills is one unit, cut where the fills' record bound would pass
@@ -337,8 +347,9 @@ of the Summary.**
 - **Tables.** Count's items are the segments already staged for each
   new fill (design/007), so the probe's per-placement item list and
   slot table (2.8 and 3.3, 0.9 and 2.7 ms of CPU) are not built [I].
-- **Sizes.** Records are scratch. A segment's records are at most its
-  pieces, so design/017's piece bound serves every fill, GPU-prepared
+- **Sizes.** Records are scratch. design/017's piece bound allows at
+  least 3 a segment, and serves as the record bound of every fill,
+  GPU-prepared
   ones included. For a fill prepared on the CPU the tighter bound is
   |⌊x1/512⌋ − ⌊x0/512⌋| + |⌊y1/512⌋ − ⌊y0/512⌋| + 1 (tiles of the end
   points, not strict crossings: a band piece ending on a tile's
@@ -347,7 +358,8 @@ of the Summary.**
 - **A crowded slot.** One threadgroup loops over its slot's records
   (mean 10, at most 315 on Paris; a fill may have 2^20 segments). The
   loop takes at most a fixed count a dispatch; a slot over it needs a
-  second form that keeps V between dispatches. Not covered.
+  second form that keeps V between dispatches. Not covered; in the
+  probe such a slot sets the error bit.
 
 ### 4. What is kept between frames
 
@@ -449,26 +461,33 @@ On the CPU, in a scratch directory; pt1 commits their like.
 - A C program: every h in 1..32, w in 2..8191, d in 1..w − 1 for the
   corrected `mulhi`; 2·10^8 random inputs with ties and extremes for
   the 32-bit forms.
-- Not covered by these: evaluation by slot and carry, cell runs, the
-  record bound, vertices at tile corners.
 
 ## Steps
 
 The present path is the default throughout. All are probes under
 D-92's terms: a branch off `spinext` as it stands (n3 is not needed;
-"present" is whatever that commit holds, in the same command), never
-merged, GPU runs at a timing gate on AC power in the high power mode.
-A step whose stop figure is met ends the work it names; later steps
-are not run.
+"present" is that commit, in the same command), never merged. pt0a
+is the cheapest in GPU time, not to build: it needs count to coverage
+to make the rasters it pans.
+
+**How a row is judged.** As this project judges: 16 runs a side,
+alternated in `compare`'s order, at a quiet gate on AC power in the
+high power mode; the ratio's interval, not its median; a row under
+`drift` is run again, not read; a verdict that would end or revert
+anything must repeat in a second comparison (D-66). "Hashes equal
+over three runs" below are correctness runs, not timed ones.
 
 | Step | Does | Must pass | Gate time [I] |
 |---|---|---|---|
-| pt0a | Pan. Slots a raster, bytes by need, the mark, the keys stage with the opaque start, damage mask; today's-rule kernel only. `bench`'s move frame on Tiger and Paris at both sizes through the harness: `frame_wall`, `frame_cpu`, GPU by stage, bytes by content and capacity | 0 pixels differ from the present frame; hashes equal over three runs | 10 min |
+| pt0a | Pan. Slots a raster, bytes by need, the mark, the keys stage with the opaque start, the damage mask, the blend with its clip and even-odd branches in; today's-rule kernel. `bench`'s move frame (3 px in x) and a pan in both axes by amounts that are no multiple of 16, Tiger and Paris, both sizes: `frame_wall`, `frame_cpu`, GPU by stage, key count beside today's, bytes by content and capacity | 0 pixels differ from the present frame; hashes equal over three runs | 10 min |
+| pt0d | Untimed, before pt0b: the corpus, `frame.json`, `frame-clip.json` (clips), even-odd and open fills, whole frames against `cpu` under today's rule; a tile with over 2,048 keys and a crowded slot each set the error bit; the record bound holds on every fill. If it changes a kernel pt0a timed, pt0a is run again | 0 pixels differ | 10 min |
 | pt0b | Zoom with early commits, both kernels (today's rule; rule I, floor form, and the `mulhi` form for prediction 4): `bench` and `bench-second` zoom, `crossing-back-in`, Tiger and Paris, both sizes: `frame_wall`, `frame_cpu`, the window, raster GPU time inside and outside it | today's rule: 0 pixels differ; rule I: the whole surface equals a CPU frame under rule I; hashes repeat with items shuffled | 25 min |
 | pt0c | Typing and scrolling: the harness's `typing` group on `spinext`. A text page (full, retained, typing, scroll at 14 px): only once design/020's `text` group is on `spinext`; without it this row is reported as not run | as pt0b | 10 min |
-| pt0d | Untimed: the corpus, `frame.json`, `frame-clip.json` (clips), even-odd and open fills, whole frames against `cpu` under today's rule; a tile with over 2,048 keys sets the error bit; the record bound holds on every fill | 0 pixels differ | 10 min |
 | pt1 | CPU only: rule I in Rust beside `cpu`'s rasterizer; section 1's properties at R7's extremes, slot-and-carry evaluation, cell runs with R26's q, the record bound; `cpu`'s and `simd`'s rasterize time under each rule on the corpus; which goldens change; which tests pin piece values | every property holds; lists complete against a grep | none |
 | pt2 | The report: each prediction and stop figure against its row | fails if a prediction or stop figure has no row | none |
+
+With one comparison repeated under drift or D-66: about 80 minutes of
+GPU time in all.
 
 Later steps, each after the owner's decision and its tests (D-19):
 the rule in `SPEC.md`, prototype, fixtures and `cpu`; `simd`; the
@@ -477,29 +496,38 @@ timeline; long lists and crowded slots; section 5's comparison.
 
 ## Predictions and stop figures
 
-Ratios are per-tile over present, `frame_wall`, plain rows, same run.
+Ratios are per-tile over present, `frame_wall`, plain rows, judged as
+"Steps" says. "Above" and "below" mean the whole interval.
 
-**What ends the per-tile path:**
-- pt0a: Paris's pan above 0.90 at both sizes, or any of the four pan
-  rows above 1.10.
-- pt0b: under the better rule, `bench-second` Paris at 2048 × 2048
-  above 1.00, or any zoom row above 1.03, or `frame_cpu` above 1.05.
+**The work ends by itself** in one case: at pt0a, Paris's pan is not
+faster at both sizes (neither interval below 1.00), and that repeats.
 
-**What ends the rule (the path may go on under today's rule):** rule
-I over today's rule in the per-tile path above 0.95 on all three of
-`bench-second` Paris at 2048 × 2048 and `crossing-back-in` at both
-sizes; or any row above 1.02; or `cpu` under rule I above 1.25 of
-today's (pt1). The rule is requested only if none of these holds and
-predictions 5 and 6 hold. Pans, and typing or scrolling once the new
-glyphs are made, say nothing about the rule.
+**The work stops for the owner, with the figures in ms,** and goes on
+only at his word:
+- pt0a: Paris's pan is faster at one size only, or by less than 10%
+  (not below 0.90) at both; or a Tiger pan row is above 1.10. A loss
+  on Tiger at 2048 × 2048 is inside prediction 1's range.
+- pt0b: under the better rule, `bench-second` Paris at 2048 × 2048 is
+  not below 1.00, or any zoom row is above 1.03.
+- `frame_cpu`: every established rise is reported beside the frame's
+  gain in ms; it stops nothing by itself (D-105).
+
+**What ends the rule:** rule I over today's rule in the per-tile path
+is not below 0.95 on any of `bench-second` Paris at 2048 × 2048 and
+`crossing-back-in` at both sizes; or a row is above 1.02; or `cpu`
+under rule I is above 1.25 of today's (pt1). If the rule ends, the
+path's lines above are read again under today's rule before anything
+goes on. The rule is requested only if it does not end and prediction
+6 holds. Pans, and typing or scrolling once the new glyphs are made,
+say nothing about the rule.
 
 | | Figure | False if |
 |---|---|---|
-| 1. Pan, GPU ms | Paris 2.1 to 2.7 and 5.3 to 6.2; Tiger 0.45 to 0.6 and 1.4 to 2.1 [I] | Paris above 0.90 of the present at either size |
+| 1. Pan, GPU ms (`frame_wall` ratio) | Paris 2.1 to 2.7 (0.83 to 0.96) and 5.3 to 6.2 (0.85 to 0.96); Tiger 0.45 to 0.6 (0.90 to 1.08) and 1.4 to 2.1 (0.88 to 1.22) [I] | a Paris row not below 1.00, or a Tiger row above its range |
 | 2. Zoom, rule I, `frame_wall` | `bench` 0.95 to 0.97 and 0.93 to 0.95; `bench-second` 0.92 to 0.96 and about 0.84 [I, Summary] | `bench-second` at 2048 × 2048 above 0.92 |
 | 3. Rule I over today's rule, per-tile, staged GPU to pixels | 0.73 and 0.72 on Paris [M, FU 9] | above 0.85 |
 | 4. Floor form's coverage stage over the `mulhi` form's | within 1.10 | above 1.10 |
-| 5. `frame_cpu`, zoom | 0.97 to 1.03 [I] | above 1.05 |
+| 5. `frame_cpu`, zoom, Paris | 0.97 to 1.03 [I] | above 1.05; reported, not a stop |
 | 6. Capacity of kept bytes and slot words at a zoom frame's peak | under the pool's capacity on Paris and Tiger | above 1.25 of it |
 | 7. Typing one glyph | within 0.1 ms of the present frame [I: about 10 dispatches against a chain's 45] | slower by more than 0.1 ms |
 | 8. `cpu` rasterizing under rule I | 0.8 to 1.2 of today's [I] | above 1.25 |
@@ -515,23 +543,20 @@ where atomics decide it; mutations on the CPU model only.
 
 ## Portability notes
 
-All inside Spinext: nothing in Shapeland's scene graph or renderer
-boundary changes, no Vello or Forma type is involved, and the
-pure-logic crates stay free of Apple-only dependencies.
+All inside Spinext: Shapeland's scene graph and renderer boundary do
+not change, and the pure-logic crates stay free of Apple-only code.
 
 ## Alternatives considered
 
 - **Float coverage** (0.57 and 0.53 on Paris): bytes differ run to
   run; no exact oracle for a port. D-109.
-- **The per-tile path under today's rule:** no `SPEC.md` change; it is
-  pt0a's kernel and what remains if the rule's stop figure is met.
+- **The per-tile path under today's rule:** what remains if the rule ends.
 - **The probe's two roundings:** a machine operation and a width
   threshold in the rule. Q1 (b).
 - **Cutting wide band pieces** every 128 pixels: no long division,
   more text, today's error on those pieces. Q1 (c).
 - **q as "the least i from which T stays nonzero":** same V, but a
   cell run cannot evaluate it.
-- **V as the raster value:** rewrites the pool's format for no pixel.
 
 ## Open questions introduced
 
@@ -558,7 +583,7 @@ names (pick). (b) Retired with the rule: least code; the port loses
 its measured fallback. (c) Kept on today's rule: only if the per-tile
 path keeps today's rule too.
 
-**Q4. Order.** (a) pt0a first, then pt0b to pt2; the rule is
+**Q4. Order.** (a) pt0a first, then pt0d, pt0b, pt0c, pt1, pt2; the rule is
 requested with their figures (pick). (b) The rule approved now: the
 goldens change before any frame has been timed as a frame.
 
@@ -574,7 +599,7 @@ the start: a cost on Metal for no gain there.
 ## What approval covers
 
 The picks on Q1 to Q6 as the probe's basis; steps pt0a to pt2 on
-branches never merged, about 55 minutes of GPU time at timing gates;
+branches never merged, about 80 minutes of GPU time at timing gates;
 the stop figures above. Not covered: any change to `SPEC.md`,
 `COUNTERS.md`, a golden, a fixture, a protected test or a kernel on
 `spinext`; any later step.
