@@ -73,3 +73,18 @@ gives; test agent adds `IGNORED="-p spinext-timing"`.
 Paris blocks (zoom, rotate, fracpan, crossing-back-in, crossing-back-out)
 must show no established slower `frame_wall`; `crossing-in` and
 `crossing-out` keep an established faster one.
+
+## Rulings after the test step's first report (2026-12-21)
+
+1. **The kept level.** `spinext-retain` exposed no way to read it
+   (`kept_level` is a private field). The builder gets a read-only
+   accessor `Layer::kept_level(&self) -> Option<f64>` beside `level()`;
+   the demo does not track the layer's state itself. Its skeleton and
+   tests (`spinext-retain/tests/flat_layer_kept_level.rs`) come from
+   the test agent. A frame's level is fresh when `begin_frame`'s
+   result is neither `level()` nor `kept_level()` as read before it.
+2. **Move frames.** "The previous frame of this `Stage`" is whatever
+   frame came before, of any kind; a move frame flattened 0 paths.
+3. `held_lookups` is reset for each full pass, as `threads_started` is.
+   On a fresh frame the builder may skip the lookups altogether (every
+   requested path misses): no test pins lookups there.
