@@ -97,4 +97,8 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   path to pixels (z list, blend; `pixels.*`), the split exact kernel,
   integer rule I, the CPU's frame tables (`cpu.*`), with today's
   staged flush and move frames from the same run. Follow-up section 7.
-
+- `data/d2-on-n2-1/`, `data/d2-on-n2-2/` (2026-12-21, 22:10:36 to
+  22:14:54 PST; AC power and the high power mode at each run's start
+  and end): the same command from the probe rebuilt on step n2's commit
+  (`8e71d33`, with n1), so the per-tile rows and the present pipeline
+  with both kernel steps come from one run. Follow-up section 9.
