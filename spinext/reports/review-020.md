@@ -438,3 +438,193 @@ code (hills), which is what tests the opaque skip and full-width candidates; Par
   4 phases at 14 px, which gives 2 phases from 28 px and 1 from 56 px; (b) absolute, no
   edge pixel moved more than today, which keeps 4 phases at every size; (c) both
   reported and the pool's design chooses. The count cannot pick between them.
+
+## Second pass
+
+Reviewed: the revision at `6f454cb` (629 lines), by its diff from `9bc8684` and whole.
+Read only, as before.
+
+### Verdict
+
+**Ready after must-fix items: four, each one to three sentences (N1 to N4).** Every
+first-pass must-fix is settled in the text. None of the revision's additions needs a
+renderer change, alters an existing block's order or rows, or touches an existing test,
+golden or protected file. The four new items are in how two of the new rows are read
+(N1, N4), one owner decision the new table must follow (N2) and one unit without a
+prediction (N3). No third pass is needed if they are taken as written.
+
+### M1 to M9: settled or not
+
+- **M1 settled** (section 2 "The rule is in time", Predictions rows 1 and 2, decision
+  "Heal or copy"). Per-recording figures; the rule in µs from both measured columns; the
+  Summary says the copy is a CPU one. Residue: L1.
+- **M2 settled** (section 5; Predictions; decision "Keep-alive load"). Paris's move
+  frame replaces its zoom, with the reason; figures per unit; the rule is on `warm`
+  against the paced row with `spin` as control; the Summary's figure is the predictions'.
+- **M3 settled** (section 1 "The base, and the GPU row"). Timed steps wait for 019's f0;
+  every `metal` block reports `gpu_flush` and `gpu_frame`; one build for the committed
+  runs.
+- **M4 settled, less one thing** (section 4). Pairing table, timed span, `vello`'s scroll
+  dropped, the check against `Exact` with a bound a blank page fails. What is left is N1:
+  the pairs cannot be taken per run as section 7 runs them.
+- **M5 settled** (section 2 "Two criteria", Predictions quality rows, Q2). See L5 on
+  Q2's wording.
+- **M6 settled** (Predictions, `typing`). Residue: L2.
+- **M7 settled** (section 2 `concat.tsv`; Predictions). Every page of the quality run;
+  "exact" defined; the cost columns added.
+- **M8 settled** (section 3 `scroll-blit`, Q5, Non-goals). The API claim holds (below).
+  Residue: N4.
+- **M9 settled** (Summary, section 6, Q4). The claim is restated, layers span the view,
+  the hills unit is offered. Residue: N3.
+
+### New must-fix
+
+**N1. Section 4's pairs cannot be paired per run, and a `text` child run may be killed.**
+Section 7 runs each group by its own `compare ... --blocks <group>` and has `app-counts
+ratios` take ratios per run. A Vello row is in `text-baselines` and its pair in `text`:
+two invocations, so run k of one and run k of the other are different processes at
+different times, and the per-run ratio the bitmap-cache rule is read on is of unpaired
+runs. `--blocks` takes a list (`spinext-timing/src/run.rs:248-250`). Also a child still
+running at 300 s is killed and the comparison stops (`compare.rs:80`, 24-26); `text` is
+80 blocks with set-up frames at up to 3840 × 2160, about 4 minutes by the design's own
+figure. Correction: run `--blocks text,text-baselines` as one comparison on the feature
+build, so each pair is in one run; name `--timeout-s` (900, say) in the command.
+
+**N2. `ratios.tsv` is a committed table computed from samples: D-47 applies.** D-47
+(`plan/decisions.md:672`): the headers of committed tables computed from a samples file
+record its SHA-256 and size. Section 7 commits `ratios.tsv` and does not say so.
+Correction: one sentence; `ratios.tsv`'s header carries each side's samples checksum and
+size as `compare.tsv`'s does, and holds statistics only.
+
+**N3. `game:hills-1920x1080` has no prediction and no refuting figure.** It is Q4's
+pick and the unit said to test study C's largest uncertainties; the Predictions table
+has rows for the Tiger units only. Correction, from the unit's own geometry [I]: the sky
+and the five hills cover 1 + (0.65 + 0.55 + 0.45 + 0.35 + 0.25) = 3.25 surfaces of
+8,160 tiles, about 26,500 keys, of which one a tile survives the skip: `keys_skipped` at
+least 15,000 (about two thirds), false under a half; `whole` b2b at most the Tiger
+unit's `whole`, false over 1.25 times it. State what a false result decides: the skip
+does not carry large opaque layers, and study C's backdrop figure is then too low.
+
+**N4. On `metal`, `scroll-blit` prices a CPU move of the whole page, and the rule reads
+it as the cache's cost.** The move is 4 W H bytes through `Target::as_bytes_mut`: 33 MB
+at 3840 × 2160, 2 to 4 ms [I, at about 10 GB/s], against a `scroll` frame of the same
+order, and the `scroll` beside it renders in place while the blit also copies back. A
+cache kept by a GPU renderer would move on the GPU. The rule ("worth a design where
+`scroll-blit` is under 0.75 of `scroll`") would then say no on `metal` whatever such a
+cache costs. Correction: add row `strips_wall` (the render of the two strips, less the
+move); read the rule on `simd` with `frame_wall`, and on `metal` report `strips_wall`
+over `scroll` as the floor a GPU-side move approaches, in the ratio list; say so in Q5.
+One clause on why the second strip is rendered (ink of the leaving line that reaches the
+first kept slot), since "the slot at the other end" does not say.
+
+### Lesser items
+
+- **L1.** The heal's 62 to 67 ns a key is 0.26 to 0.28 µs a tile divided by 4.2 keys a
+  tile *before* the skip, then multiplied by keys *after* it. Use `left{K}` × 0.26 to
+  0.28 µs a tile (the unit study A measured) beside it; highlight at three images is the
+  one case near the 45 µs line.
+- **L2.** Line `typing` "flat in density, false over 1.25 times its 2k value": a line is
+  1.5 and 3 times longer at 8k and 32k (1,240, 1,880 and 3,800 px of text), and the step
+  re-makes one line, so the row can rise with width, not density. Read it on `frame_wall`
+  less `prepare_wall`, or state the allowance.
+- **L3.** Bitmap-cache rule: add the pair inside one renderer (`vello_hybrid-atlas-full`
+  over `vello_hybrid-full`, and the `vello_cpu` two), which shows what a bitmap cache
+  buys apart from what differs between renderers; say which of Glyph `retained` and
+  `scroll` the 1.25 is read on. The concatenation rule still names no kind or renderer:
+  `retained` and `scroll`, `metal in place`, `frame_wall`.
+- **L4.** `rotation` is safe as designed: both existing constructions of `Params` use
+  `..Params::default()` (`workloads/bench_blocks.rs:866-869`, `bench_second.rs:427-430`),
+  `rotated` is unchanged (`workloads/mod.rs:909`), and only the new groups read it. Say
+  that it is not written into the `params` item (`run.rs:815-834`), which `compare`
+  lists per side (`compare.rs:1129`): written there, every existing table's header would
+  change.
+- **L5.** Q2 (below).
+- **L6.** Q7 cannot be answered from a summary: about twenty figures carry °. Name in
+  the question the four a design turns on: 45 µs (heal or copy), 1.25 (bitmap cache),
+  0.75 (pixel cache), 0.8 (keep-alive).
+- **L7.** Steps: a3 still holds three things (three kinds on two renderers; `rotation`;
+  `app-counts ratios`). `ratios` is CPU only and needs nothing of 019: move it to a2 or
+  give it a step. a8 holds four (snap, phase, the paced blocks, the hills unit); the
+  hills scene belongs with a7's scene. a5's tests need `FEATURES=baselines` and so never
+  run in the check: call them a run the step's report records.
+- **L8.** The 3,000-line cap stayed while the scope grew (scroll-blit, ratios, hills,
+  spin, the byte counts). In the tree one count command is 1,229 lines
+  (`workloads/flat_bench/counts.rs`), one frame kind 738 (`flat_metal/gpuflat.rs`), one
+  paced-plus-check group 531 to 903. Five groups, three count commands and their tests
+  in 3,000 is not believable; 5,000 to 6,000 is [I], which is 4 to 6 s of build and 11
+  to 13 s in all. State that figure, or what is cut to hold 3,000.
+- **L9.** "About 2.7 hours" leaves out set-up frames (a `cpu` frame a kind at up to
+  3840 × 2160) and the hills unit; "about 3 hours" is safer. Q8: the timed steps wait
+  for 019's f0 under either option, so (b) costs little time; say so.
+
+### The additions, checked
+
+- **`scroll-blit` needs no renderer change, and the equality is one the API can meet.**
+  `Renderer::render` writes exactly the damaged tiles' pixels and leaves the rest
+  (`spinext-core/src/renderer.rs:72-76`); damage is the frame's (`frame.rs:169-170`);
+  Metal copies back only the damaged tiles (`spinext-metal/src/renderer.rs:3177-3200`);
+  `Target::as_bytes_mut` exists (`spinext-core/src/target.rs:62`); the damage group of
+  the conformance suite covers every renderer (`spinext-testkit/src/conformance.rs:97`).
+  A line moved by a whole line height is the same raster at a whole-pixel offset (P2), at
+  Glyph and at Line, so the moved rows equal the redrawn ones.
+- **The glyph `id` and `prose`.** `Glyph` is `pub(crate)`, built in two places, both
+  non-test (`multiapp/text.rs:124`, 323); no test or golden reads it. `prose` is a
+  private fn (`multiapp.rs:411`); `text` is already `pub(crate) mod` (`multiapp.rs:34`),
+  so `textpage` reaches `GlyphSet`, `layout` and `wrap` with no further change. No
+  existing output changes.
+- **`bench-second`'s move frame** exists (the `bench` kinds under the second
+  preparation, `workloads/bench_second.rs:4-16`; `bench.rs:57`, 162); study A's 4.4 and
+  2.9 ms are as quoted. `vello_cpu` keeps its glyph cache in a `Resources` outside the
+  context (`sparse_strips/vello_cpu/src/render.rs:86-88`, 842), so its atlas row can be
+  warm as the pairing table says.
+- **a0** changes only `spinext-timing`'s manifest; the lock already lists `glifo` under
+  `vello_cpu`, so `--locked` passes if nothing is fetched; the default check does not
+  build the feature.
+- **Budget arithmetic:** 0.7 + 1.3 + 1.3 + 1.0 + 0 + 1.0 + 1.0 + 0.7 = 7.0 s. Block
+  counts: 20 a `text` unit, 10 a `game` unit, 9 a `first-heavy` unit; about 10 minutes a
+  run is right for the timed frames alone.
+- No sentence narrates the drafting or refers to a review.
+
+### The eight questions
+
+- **Q1** real; pick defensible; consequences stated.
+- **Q2** is a real choice between (a) and (b); (c) builds the same and defers. The pick
+  is defensible, but the owner cannot yet choose from a summary, for three reasons.
+  (1) Both outcomes are fixed by geometry, as the design's own predictions say: (a)
+  gives 2 phases from 28 px and 1 from 56 px, (b) keeps 4 everywhere. The count confirms
+  the constants and adds the bytes saved; it does not arbitrate. So the pick is the
+  decision on the owner's idea, made now, and the question should say that. (2) What
+  each means on screen is missing: under either, a glyph is still exactly antialiased
+  where it is drawn; the error is position only. With (a), letters sit up to 1/4 px
+  (28 to 55 px text) or 1/2 px (56 px up) from their exact pens, against 1/8 px today,
+  and text moved slowly sideways steps by 1/2 or 1 px. (3) Criterion (b)'s baseline is
+  near 0 by construction (a 1/8 px shift moves a one-edge pixel by at most 32 levels),
+  so (b) is "no pixel more than 32 levels from exact": say it so. The ground for (a),
+  that a displacement matters in proportion to the glyph, is the argument and is not in
+  the text.
+- **Q3** real, lopsided; fine. **Q4** real; say that (b) and (c) can both be taken and
+  that (a) leaves the opaque skip untested. **Q5** real; add N4's caveat. **Q6** real.
+- **Q7** not answerable as written (L6). **Q8** real (L9).
+- No question is missing. The wait on 019's f0 is in "What approval covers".
+
+### What approval covers
+
+Names everything the steps touch, with these to add: `ratios.tsv` under D-47 (N2); that
+`rotation` is read by the new groups only and is not in the `params` item (L4); the
+comparison of `text` with `text-baselines` in one run (N1); `strips_wall` (N4). Nothing
+in it needs a separate say: no existing test, block, golden or protected file is
+touched. The fallback crate (section 8) is correctly left to the owner.
+
+### Length
+
+About 50 lines can go with no decision or prediction lost:
+
+- Section 4, "Enabling the atlas takes no download": 12 lines of citations to 3; a0
+  tests it and the citations are verified above.
+- "Testing plan": 16 lines that restate the Steps table's Must pass; keep the mutation
+  examples as a clause a step, or 5 lines.
+- The Summary table's fourth column repeats Predictions; one figure a row is enough.
+- Section 2's "The rule is in time" and the decision row "Heal or copy" say one thing
+  twice; keep the row and the two constants.
+- "Alternatives": the first and fourth bullets repeat sections 8 and 1.
+- Context's "The tree the figures are stated against": 6 lines to 2.
