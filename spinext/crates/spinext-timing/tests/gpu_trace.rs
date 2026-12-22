@@ -6,7 +6,8 @@
 //! (otherwise a skip line and a pass): runs of the harness's binary as
 //! children, each killed after a timeout, into a temporary directory. The
 //! slices inside a frame are `src/workloads/trace_glyph.rs`'s; here a
-//! frame of `render:glyph` has the root alone.
+//! frame of `render:glyph` has the root alone of the harness's slices
+//! (category `timing`; the renderer's, under it, are let be: D-110).
 //!
 //! The runs' files name processes of this machine (`names.local.tsv`):
 //! nothing here reads that file, and no message prints a file's text.
@@ -170,7 +171,11 @@ fn a_traced_runs_files() {
     for b in &file.blocks {
         assert_eq!((b.tracks.len(), b.tracks[0].tid), (1, 1));
         assert_eq!(b.tracks[0].name, MEASURE);
-        let s = &b.tracks[0].slices;
+        let s: Vec<_> = b.tracks[0]
+            .slices
+            .iter()
+            .filter(|s| s.cat == "timing")
+            .collect();
         assert_eq!(s.len(), 2, "{}", b.name);
         assert!(s.iter().all(|s| s.name == FRAME && s.cat == "timing"));
         assert!(s[0].end_ns() <= s[1].start_ns);
@@ -198,8 +203,9 @@ fn a_traced_runs_files() {
     // `trace-summary` on the directory: a line for each block's frames.
     let (status, out, err) = harness(&["trace-summary", traced.to_str().unwrap()]);
     assert_eq!(status, Some(0), "{err}");
-    for b in blocks {
-        let line = format!("{b}: 2 frames, 1.00 slices a frame");
+    for b in &file.blocks {
+        let slices = b.tracks[0].slices.len() as f64 / 2.0;
+        let line = format!("{}: 2 frames, {slices:.2} slices a frame", b.name);
         assert!(out.lines().any(|l| l == line), "{line}");
     }
 

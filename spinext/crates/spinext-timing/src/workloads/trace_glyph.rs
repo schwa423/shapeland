@@ -106,8 +106,9 @@ fn placed(t: &Track) -> Vec<Placed<'_>> {
     out
 }
 
-/// The slices of each frame by path; no slice lies outside a frame, and
-/// no path is twice in one.
+/// The harness's own slices (category `timing`) of each frame by path; no
+/// slice lies outside a frame, and no path of these is twice in one. The
+/// renderer's are `spinext-metal`'s tests' (D-110).
 fn frames(b: &Block) -> Vec<BTreeMap<String, Slice>> {
     assert_eq!(b.tracks.len(), 1, "only the measuring thread's track");
     let t = &b.tracks[0];
@@ -117,6 +118,9 @@ fn frames(b: &Block) -> Vec<BTreeMap<String, Slice>> {
         if p.parent.is_none() {
             assert_eq!(p.slice.name, FRAME, "a slice outside every frame");
             out.push(BTreeMap::new());
+        }
+        if p.slice.cat != "timing" {
+            continue;
         }
         let twice = out.last_mut().unwrap().insert(p.path, p.slice.clone());
         assert!(twice.is_none(), "{} twice in a frame", p.slice.name);

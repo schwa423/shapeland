@@ -2454,6 +2454,7 @@ dependencies = [
  "spinext-simd",
  "spinext-sort",
  "spinext-testkit",
+ "spinext-trace",
  "vello",
  "vello_common",
  "vello_hybrid",
