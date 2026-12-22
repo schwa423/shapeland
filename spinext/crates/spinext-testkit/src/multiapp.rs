@@ -1206,7 +1206,7 @@ impl MultiApp {
     /// title bar included (design/020 section 2, the `depth.tsv` regions
     /// `window0` to `window2`).
     pub fn window_rects(&self) -> Vec<Rect> {
-        todo!("design/020 step a1: MultiApp::window_rects")
+        self.model.windows.iter().map(Window::rect).collect()
     }
 
     /// The topmost window of `kind`.
@@ -1903,7 +1903,6 @@ mod window_rects_tests {
     /// kinds would not follow `windows()`); a size or position not the
     /// model's.
     #[test]
-    #[ignore = "a1"]
     fn three_whole_windows_bottom_to_top() {
         let app = s2_desktop();
         assert_eq!(
@@ -1950,7 +1949,6 @@ mod window_rects_tests {
     /// the dragged document; a position off by any amount not a multiple
     /// of 16 in both axes (the counts' frames move).
     #[test]
-    #[ignore = "a1"]
     fn window_0_follows_the_drag_recording() {
         // frames.tsv, drag, tile 16, d_tiles of frames 1 to 29.
         let want: Vec<usize> = (1..30)
@@ -2002,7 +2000,6 @@ mod window_rects_tests {
     /// content rectangle; a size from the configuration rather than the
     /// model).
     #[test]
-    #[ignore = "a1"]
     fn window_0_is_the_fade_recordings_damage() {
         let mut app = s2_desktop();
         let before = app.window_rects();

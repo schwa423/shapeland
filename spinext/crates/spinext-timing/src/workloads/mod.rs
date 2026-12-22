@@ -329,6 +329,11 @@ pub const BASELINES_NEEDS_FEATURE: &str =
 /// feature `app-blocks`.
 pub const TILE_COPY_UNITS: [Unit; 1] = [Unit::TileCopy];
 
+/// Why a `tile-copy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TILE_COPY_NEEDS_FEATURE: &str =
+    "the tile-copy blocks need spinext-timing built with --features app-blocks";
+
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.
 pub const BENCH_SECOND_UNITS: [Unit; 4] = [
@@ -755,8 +760,8 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
 /// not the function.
 #[cfg(all(target_os = "macos", feature = "app-blocks"))]
 pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
-    let _ = args;
-    todo!("design/020 step a1: app-counts damage")
+    let parsed = app_counts::parse_args(args).map_err(|e| (2, e))?;
+    app_counts::run(&parsed)
 }
 
 /// The name of the block of the unit `flatten:{scene}`.

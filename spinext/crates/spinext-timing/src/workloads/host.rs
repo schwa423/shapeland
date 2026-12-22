@@ -799,9 +799,10 @@ pub(crate) fn run_units_in(
                 flat_metal::chains::chains_part(&mut host, scene, true)?
             }
             Unit::FrameGpuFlatMetal(scene) => flat_metal::gpuflat::gpuflat_part(&mut host, scene)?,
-            Unit::TileCopy => {
-                todo!("design/020 step a1: the tile-copy blocks, or the refusal without app-blocks")
-            }
+            #[cfg(feature = "app-blocks")]
+            Unit::TileCopy => super::app_counts::tile_copy_part(&mut host)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::TileCopy => return Err(super::TILE_COPY_NEEDS_FEATURE.to_string()),
         }
     }
     let _ = profile::set_standard_policy();

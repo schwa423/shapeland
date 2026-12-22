@@ -6,25 +6,84 @@
 //! --out DIR [--s2 FILE]` ([`super::app_counts`]) and the blocks
 //! `tile-copy/{T} tiles; cpu; b2b warm`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-use spinext_core::{Rect, SurfaceSize, Target};
-use spinext_testkit::scene::SceneDesc;
+use spinext_core::{Fill, RasterId, Rect, SurfaceSize, Target, TileSize};
+use spinext_metal::metal::MTLCreateSystemDefaultDevice;
+use spinext_metal::model::packed::{frame_key, segment_packed, sort_packed};
+use spinext_metal::model::place::{Damage, frame_tables, place_items};
+use spinext_metal::model::pool::RasterPool;
+use spinext_metal::model::rasterize::{rasterize, rule_word, segments_of};
+use spinext_metal::model::solid::{place_solid, segment_solid};
+use spinext_testkit::corpus::FETCH_HINT;
+use spinext_testkit::multiapp::{
+    Config, Granularity, Interaction, MultiApp, Phase, TextSource, WindowKind, noto_sans,
+};
+use spinext_testkit::rng::Rng;
+use spinext_testkit::scene::{FillId, SceneDesc};
+use spinext_testkit::workload::union_area;
+
+use super::host::{FrameFn, FrameOut, Host, Pace};
 
 /// The columns of `DIR/damage.tsv`, in the design's order (design/020
 /// section 2).
-pub const DAMAGE_COLUMNS: &[&str] = &[];
+pub const DAMAGE_COLUMNS: &[&str] = &[
+    "recording",
+    "granularity",
+    "frame",
+    "startup",
+    "own_tiles",
+    "inh2",
+    "left2",
+    "inh3",
+    "left3",
+    "keys_own",
+    "keys_own_skip",
+    "keys_left2_skip",
+    "keys_left3_skip",
+];
 
 /// The columns of `DIR/depth.tsv` (design/020 section 2): the columns
 /// that say which recording, granularity and frame a row is, then
 /// `region`, `tiles`, `keys`, `keys_skip`, `max_skip`, `hist_skip`.
-pub const DEPTH_COLUMNS: &[&str] = &[];
+pub const DEPTH_COLUMNS: &[&str] = &[
+    "recording",
+    "granularity",
+    "frame",
+    "region",
+    "tiles",
+    "keys",
+    "keys_skip",
+    "max_skip",
+    "hist_skip",
+];
 
 /// The columns of `DIR/damage-summary.tsv` (design/020 section 2): a row
 /// a recording and granularity; the median and maximum of `own_tiles`,
 /// `left2`, `left3`, `keys_left2_skip`, `keys_left3_skip`; the share of
 /// steps with `left2` of 0, at most 7, over 50.
-pub const SUMMARY_COLUMNS: &[&str] = &[];
+pub const SUMMARY_COLUMNS: &[&str] = &[
+    "recording",
+    "granularity",
+    "own_tiles_med",
+    "own_tiles_max",
+    "left2_med",
+    "left2_max",
+    "left3_med",
+    "left3_max",
+    "keys_left2_skip_med",
+    "keys_left2_skip_max",
+    "keys_left3_skip_med",
+    "keys_left3_skip_max",
+    "left2_zero_share",
+    "left2_le7_share",
+    "left2_gt50_share",
+];
 
 /// One frame's row of `DIR/damage.tsv`, its fields named as the columns
 /// (the writer adds `recording` and `granularity`). With O_f the 16 × 16
@@ -64,43 +123,748 @@ pub struct DamageRow {
     pub keys_left3_skip: u64,
 }
 
+/// The tile size of every count: 16 × 16.
+const TILE: TileSize = TileSize::T16;
+
+/// Frames 0 to `STARTUP - 1` are `startup`.
+const STARTUP: u32 = 3;
+
 /// The 16 × 16 tiles (column, row) of a `size` surface that `damage`
 /// meets: R43's written set at T = 16, a tile cut by the surface's side
 /// counting once.
 pub fn tiles_of(damage: &[Rect], size: SurfaceSize) -> BTreeSet<(u32, u32)> {
-    let _ = (damage, size);
-    todo!("design/020 step a1: tiles_of")
+    let d = Damage::of(damage, TILE, size);
+    let mut out = BTreeSet::new();
+    for ty in d.ty0..d.ty1 {
+        for tx in d.tx0..d.tx1 {
+            if d.contains(tx, ty) {
+                out.insert((tx, ty));
+            }
+        }
+    }
+    out
+}
+
+/// The keys of each 16 × 16 tile of a scene placed with whole-surface
+/// damage, row-major over the surface's tiles: before the opaque skip
+/// (`segment_packed`'s ranges) and after it (`segment_solid`'s).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TileKeys {
+    /// Tile columns of the surface.
+    width: u32,
+    /// Keys a tile before the skip.
+    before: Vec<u32>,
+    /// Keys a tile after the skip.
+    after: Vec<u32>,
+}
+
+impl TileKeys {
+    fn at(&self, (tx, ty): (u32, u32)) -> usize {
+        (ty * self.width + tx) as usize
+    }
+
+    /// Σ before and Σ after over `tiles`.
+    fn sums<'a>(&self, tiles: impl IntoIterator<Item = &'a (u32, u32)>) -> (u64, u64) {
+        tiles.into_iter().fold((0, 0), |(b, a), &t| {
+            let i = self.at(t);
+            (b + u64::from(self.before[i]), a + u64::from(self.after[i]))
+        })
+    }
+}
+
+/// The staged model's raster pool over a recording: each fill
+/// rasterized once (fills are shared between a recording's scenes, so a
+/// fill is known by its allocation, held here so that it stays unique).
+#[derive(Default)]
+struct Staged {
+    pool: RasterPool,
+    known: BTreeMap<usize, (Arc<Fill>, u32)>,
+}
+
+impl Staged {
+    /// The scene's keys a tile ([`TileKeys`]): the staged model of
+    /// `stage_timing.rs`'s composite part (`place_items`, `frame_key`,
+    /// `place_solid`, `sort_packed`, then `segment_packed` and
+    /// `segment_solid`) over the whole surface.
+    fn tile_keys(&mut self, scene: &SceneDesc) -> Result<TileKeys, String> {
+        let mut rasters: BTreeMap<FillId, RasterId> = BTreeMap::new();
+        for (&id, fill) in &scene.fills {
+            let at = Arc::as_ptr(fill) as usize;
+            let header = match self.known.get(&at) {
+                Some(&(_, h)) => h,
+                None => {
+                    let f =
+                        spinext_core::prepare(fill).map_err(|e| format!("fill {}: {e:?}", id.0))?;
+                    let (raster, _) = rasterize(&segments_of(&f), rule_word(f.rule));
+                    let h = self.pool.add(raster);
+                    self.known.insert(at, (fill.clone(), h));
+                    h
+                }
+            };
+            rasters.insert(id, RasterId(header));
+        }
+        let size = scene.frame.size;
+        let mut whole = scene.clone();
+        whole.frame.damage = vec![Rect::of_surface(size)];
+        let frame = whole
+            .to_frame(&rasters)
+            .map_err(|id| format!("no fill {}", id.0))?;
+        let tables = frame_tables(&frame, |r| r.0);
+        let view = self.pool.view();
+        let damage = Damage::of(&frame.damage, TILE, size);
+        let items = place_items(&tables, view.headers, &damage, TILE, size);
+        let key = frame_key(&tables, &items, &damage);
+        let placed = place_solid(&items, &tables, &view, &damage, TILE, size, key);
+        let sorted = sort_packed(&placed.keys, key);
+        let packed = segment_packed(&sorted, &damage, key);
+        let solid = segment_solid(&sorted, &placed.records, &damage, key, TILE);
+        let (w, h) = (damage.width(), damage.height());
+        let t = TILE.pixels();
+        if (damage.tx0, damage.ty0, w, h) != (0, 0, size.width.div_ceil(t), size.height.div_ceil(t))
+        {
+            return Err(format!("the whole surface's damage box is {damage:?}"));
+        }
+        let mut out = TileKeys {
+            width: w,
+            ..TileKeys::default()
+        };
+        for ty in 0..h {
+            for tx in 0..w {
+                let i = damage.index(tx, ty);
+                out.before.push(packed[i].end - packed[i].start);
+                out.after.push(solid[i].end - solid[i].start);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The rows of a recording's frames, and the tile keys of the frames
+/// listed in `keep`.
+fn count_recording(
+    scenes: &[SceneDesc],
+    keep: &[u32],
+) -> Result<(Vec<DamageRow>, BTreeMap<u32, TileKeys>), String> {
+    let mut staged = Staged::default();
+    let mut own: Vec<BTreeSet<(u32, u32)>> = Vec::new();
+    let mut rows = Vec::new();
+    let mut kept = BTreeMap::new();
+    for (f, scene) in scenes.iter().enumerate() {
+        let frame = u32::try_from(f).map_err(|_| "over 2^32 frames")?;
+        let keys = staged
+            .tile_keys(scene)
+            .map_err(|e| format!("frame {f}: {e}"))?;
+        let o = tiles_of(&scene.frame.damage, scene.frame.size);
+        // I_f at K images: the K − 1 frames before f.
+        let inherited = |k: usize| -> BTreeSet<(u32, u32)> {
+            own[f.saturating_sub(k - 1)..f]
+                .iter()
+                .flatten()
+                .copied()
+                .collect()
+        };
+        let (i2, i3) = (inherited(2), inherited(3));
+        let left2: Vec<(u32, u32)> = i2.difference(&o).copied().collect();
+        let left3: Vec<(u32, u32)> = i3.difference(&o).copied().collect();
+        let (keys_own, keys_own_skip) = keys.sums(&o);
+        rows.push(DamageRow {
+            frame,
+            startup: frame < STARTUP,
+            own_tiles: o.len() as u64,
+            inh2: i2.len() as u64,
+            left2: left2.len() as u64,
+            inh3: i3.len() as u64,
+            left3: left3.len() as u64,
+            keys_own,
+            keys_own_skip,
+            // After the skip: what a heal composites (this frame's scene).
+            keys_left2_skip: keys.sums(&left2).1,
+            keys_left3_skip: keys.sums(&left3).1,
+        });
+        if keep.contains(&frame) {
+            kept.insert(frame, keys);
+        }
+        own.push(o);
+    }
+    Ok((rows, kept))
 }
 
 /// The rows of one recording's frames, in order, each scene's
 /// `frame.damage` its O_f.
 pub fn damage_rows(scenes: &[SceneDesc]) -> Result<Vec<DamageRow>, String> {
-    let _ = scenes;
-    todo!("design/020 step a1: damage_rows")
+    count_recording(scenes, &[]).map(|(rows, _)| rows)
 }
+
+// ------------------------------------------------------------- the command
+
+/// The arguments of `app-counts`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Args {
+    /// The output directory.
+    pub out: PathBuf,
+    /// `--s2 FILE`: S2's `frames.tsv` to check against.
+    pub s2: Option<PathBuf>,
+}
+
+/// Parses `app-counts`' arguments: `damage --out DIR [--s2 FILE]`.
+pub fn parse_args(args: &[String]) -> Result<Args, String> {
+    match args.first().map(String::as_str) {
+        Some("damage") => {}
+        Some(other) => {
+            return Err(format!(
+                "no subcommand {other:?} (this build has damage; text and ratios are later steps)"
+            ));
+        }
+        None => return Err("usage: app-counts damage --out DIR [--s2 FILE]".into()),
+    }
+    let (mut out, mut s2) = (None, None);
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--s2" => s2 = Some(PathBuf::from(value()?)),
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    Ok(Args {
+        out: out.ok_or("--out DIR is required")?,
+        s2,
+    })
+}
+
+/// S2's recordings (`spinext-cpu/examples/measure.rs`): 1280 × 800,
+/// seed 1, three windows, density 1, Noto Sans.
+const SIZE: SurfaceSize = SurfaceSize::new(1280, 800);
+/// Frames a recording, the first the state before any step.
+const FRAMES: usize = 30;
+/// The frames `depth.tsv` holds.
+const DEPTH_FRAMES: [u32; 3] = [0, 15, 29];
+/// The recordings, in `frames.tsv`'s order.
+const RECORDINGS: [&str; 9] = [
+    "idle",
+    "typing",
+    "scroll",
+    "scroll_eased",
+    "scroll_fractional",
+    "drag",
+    "fade",
+    "highlight",
+    "mixed",
+];
+
+/// The interactions of each step of recording `name` (steps 1 to 29),
+/// given the document's and the list's window: `measure.rs`'s
+/// `recordings`, restated.
+fn steps(name: &str, doc: usize, list: usize) -> Vec<Vec<Interaction>> {
+    use Interaction::*;
+    let every = |f: &dyn Fn(usize) -> Vec<Interaction>| (1..FRAMES).map(f).collect();
+    match name {
+        "idle" => every(&|i| match i {
+            15 => vec![Clock],
+            i if i % 8 == 0 => vec![BlinkCursor],
+            _ => vec![Idle],
+        }),
+        "typing" => every(&|_| {
+            vec![Type {
+                window: doc,
+                chars: 1,
+            }]
+        }),
+        "scroll" => every(&|_| {
+            vec![Scroll {
+                window: doc,
+                pixels: 5,
+            }]
+        }),
+        "scroll_eased" => vec![
+            vec![ScrollEased {
+                window: doc,
+                distance: 240,
+            }];
+            FRAMES - 1
+        ],
+        "scroll_fractional" => every(&|_| {
+            vec![ScrollFractional {
+                window: list,
+                pixels: 2.25,
+            }]
+        }),
+        "drag" => every(&|_| {
+            vec![Drag {
+                window: doc,
+                dx: 3,
+                dy: 2,
+            }]
+        }),
+        "fade" => vec![vec![Fade { window: doc, to: 0 }]; FRAMES - 1],
+        "highlight" => every(&|_| vec![Highlight { window: list }]),
+        "mixed" => every(&|i| {
+            let mut v = vec![
+                Type {
+                    window: doc,
+                    chars: 1,
+                },
+                Scroll {
+                    window: list,
+                    pixels: 4,
+                },
+            ];
+            if i % 8 == 0 {
+                v.push(BlinkCursor);
+            }
+            v
+        }),
+        _ => unreachable!("a recording of RECORDINGS"),
+    }
+}
+
+/// Consecutive steps of one interaction list merged into phases
+/// (`measure.rs`'s `phases`).
+fn phases(steps: &[Vec<Interaction>]) -> Vec<Phase> {
+    let mut out: Vec<Phase> = Vec::new();
+    for s in steps {
+        match out.last_mut() {
+            Some(p) if &p.interactions == s => p.frames += 1,
+            _ => out.push(Phase {
+                interactions: s.clone(),
+                frames: 1,
+            }),
+        }
+    }
+    out
+}
+
+fn granularity_name(g: Granularity) -> &'static str {
+    match g {
+        Granularity::Glyph => "glyph",
+        Granularity::Line => "line",
+        Granularity::Paragraph => "paragraph",
+    }
+}
+
+/// One recording at one granularity, counted.
+struct Counted {
+    rows: Vec<DamageRow>,
+    /// Per frame: instances and damaged pixels (`frames.tsv`'s columns).
+    s2: Vec<(u64, u64)>,
+    /// `depth.tsv`'s rows, without the recording and granularity.
+    depth: Vec<String>,
+}
+
+fn new_app(g: Granularity, font: &std::path::Path) -> Result<MultiApp, String> {
+    MultiApp::new(Config {
+        size: SIZE,
+        text: TextSource::Font(font.to_path_buf()),
+        granularity: g,
+        seed: 1,
+        ..Config::default()
+    })
+    .map_err(|e| format!("the desktop: {e:?}"))
+}
+
+/// Records and counts `name` at `g`.
+fn count_one(name: &str, g: Granularity, font: &std::path::Path) -> Result<Counted, String> {
+    let mut app = new_app(g, font)?;
+    let doc = app.window_of(WindowKind::Document).ok_or("no document")?;
+    let list = app.window_of(WindowKind::List).ok_or("no list")?;
+    let all = steps(name, doc, list);
+    let mut windows: BTreeMap<u32, Vec<Rect>> = BTreeMap::new();
+    windows.insert(0, app.window_rects());
+    let rec = app.record(&phases(&all));
+    windows.insert((FRAMES - 1) as u32, app.window_rects());
+    // READING: the windows at frame 15 from a second desktop played to
+    // step 15 only. A window's place and size change only by a drag, one
+    // step at a time, so this is frame 15's geometry even where a phase's
+    // easing (which reads the phase's length) differs from the full
+    // recording's.
+    let mut part = new_app(g, font)?;
+    part.record(&phases(&all[..15]));
+    windows.insert(15, part.window_rects());
+
+    let scenes: Vec<SceneDesc> = rec.sequence.scenes().cloned().collect();
+    if scenes.len() != FRAMES {
+        return Err(format!("{} frames, not {FRAMES}", scenes.len()));
+    }
+    let (rows, kept) = count_recording(&scenes, &DEPTH_FRAMES)?;
+    let s2 = scenes
+        .iter()
+        .map(|s| {
+            let surface = Rect::of_surface(s.frame.size);
+            (
+                s.frame.instances.len() as u64,
+                union_area(&s.frame.damage, surface),
+            )
+        })
+        .collect();
+    let mut depth = Vec::new();
+    for f in DEPTH_FRAMES {
+        let keys = &kept[&f];
+        let mut regions = vec![("surface".to_string(), Rect::of_surface(SIZE))];
+        for (i, &r) in windows[&f].iter().enumerate() {
+            regions.push((format!("window{i}"), r));
+        }
+        for (region, r) in regions {
+            let tiles = tiles_of(&[r], SIZE);
+            let (k, k_skip) = keys.sums(&tiles);
+            let mut hist: BTreeMap<u32, u64> = BTreeMap::new();
+            for &t in &tiles {
+                *hist.entry(keys.after[keys.at(t)]).or_default() += 1;
+            }
+            let max_skip = hist.keys().next_back().copied().unwrap_or(0);
+            let hist: Vec<String> = hist.iter().map(|(k, n)| format!("{k}:{n}")).collect();
+            // READING: `keys_skip`, `max_skip` and `hist_skip` are after
+            // the opaque skip; `keys` before it.
+            depth.push(format!(
+                "{f}\t{region}\t{}\t{k}\t{k_skip}\t{max_skip}\t{}",
+                tiles.len(),
+                hist.join(",")
+            ));
+        }
+    }
+    Ok(Counted { rows, s2, depth })
+}
+
+/// `frames.tsv`'s rows at tile 16: (recording, granularity, frame) to
+/// (instances, damaged_pixels, d_tiles).
+type S2Rows = BTreeMap<(String, String, u32), (u64, u64, u64)>;
+
+fn read_s2(path: &std::path::Path) -> Result<S2Rows, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("--s2: {e}"))?;
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines
+        .next()
+        .ok_or("--s2: an empty file")?
+        .split('\t')
+        .collect();
+    let col = |name: &str| {
+        header
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| format!("--s2: no column {name}"))
+    };
+    let c = [
+        col("recording")?,
+        col("granularity")?,
+        col("tile")?,
+        col("frame")?,
+        col("instances")?,
+        col("damaged_pixels")?,
+        col("d_tiles")?,
+    ];
+    let mut out = S2Rows::new();
+    for (n, line) in lines.enumerate() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let get = |i: usize| {
+            f.get(c[i])
+                .copied()
+                .ok_or_else(|| format!("--s2: line {} is short", n + 2))
+        };
+        if get(2)? != "16" {
+            continue;
+        }
+        let num = |i: usize| -> Result<u64, String> {
+            get(i)?
+                .parse()
+                .map_err(|_| format!("--s2: line {}: {:?}", n + 2, get(i)))
+        };
+        let frame = u32::try_from(num(3)?).map_err(|_| "--s2: a frame over 2^32")?;
+        out.insert(
+            (get(0)?.to_string(), get(1)?.to_string(), frame),
+            (num(4)?, num(5)?, num(6)?),
+        );
+    }
+    Ok(out)
+}
+
+/// The median of `v` (sorted here): the middle value, or the mean of the
+/// two middle values.
+fn median(v: &[u64]) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_unstable();
+    let n = s.len();
+    if n % 2 == 1 {
+        s[n / 2] as f64
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) as f64 / 2.0
+    }
+}
+
+fn number(x: f64) -> String {
+    if x.fract() == 0.0 {
+        format!("{x:.0}")
+    } else {
+        format!("{x:.1}")
+    }
+}
+
+/// A `damage-summary.tsv` row's statistics over the steps that are not
+/// `startup`; `-` for each when there are none.
+fn summary_stats(rows: &[DamageRow]) -> Vec<String> {
+    let steps: Vec<&DamageRow> = rows.iter().filter(|r| !r.startup).collect();
+    if steps.is_empty() {
+        return vec!["-".to_string(); SUMMARY_COLUMNS.len() - 2];
+    }
+    let mut out = Vec::new();
+    let columns: [fn(&DamageRow) -> u64; 5] = [
+        |r| r.own_tiles,
+        |r| r.left2,
+        |r| r.left3,
+        |r| r.keys_left2_skip,
+        |r| r.keys_left3_skip,
+    ];
+    for c in columns {
+        let v: Vec<u64> = steps.iter().map(|r| c(r)).collect();
+        out.push(number(median(&v)));
+        out.push(v.iter().max().copied().unwrap_or(0).to_string());
+    }
+    let n = steps.len() as f64;
+    let share = |p: fn(u64) -> bool| {
+        let k = steps.iter().filter(|r| p(r.left2)).count() as f64;
+        format!("{:.3}", k / n)
+    };
+    out.push(share(|l| l == 0));
+    out.push(share(|l| l <= 7));
+    out.push(share(|l| l > 50));
+    out
+}
+
+/// `app-counts damage`: every recording at every granularity counted on
+/// worker threads, checked against `--s2` if given, then the three tables
+/// written. Errors: `(2, ...)` for an unreadable `--s2` file, `(1, ...)`
+/// for a failed count or check.
+pub fn run(args: &Args) -> Result<Vec<String>, (u8, String)> {
+    let s2 = match &args.s2 {
+        Some(p) => Some(read_s2(p).map_err(|e| (2, e))?),
+        None => None,
+    };
+    let font =
+        noto_sans().ok_or_else(|| (1, format!("Noto Sans is not in the corpus; {FETCH_HINT}")))?;
+    let start = Instant::now();
+    let jobs: Vec<(&str, Granularity)> = RECORDINGS
+        .iter()
+        .flat_map(|&r| Granularity::ALL.map(|g| (r, g)))
+        .collect();
+    let results: Vec<Mutex<Option<Result<Counted, String>>>> =
+        jobs.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(jobs.len());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let j = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(name, g)) = jobs.get(j) else {
+                        break;
+                    };
+                    let r = count_one(name, g, &font);
+                    *results[j].lock().expect("a result slot") = Some(r);
+                }
+            });
+        }
+    });
+    let mut counted = Vec::new();
+    for ((name, g), r) in jobs.iter().zip(results) {
+        let r = r
+            .into_inner()
+            .expect("a result slot")
+            .expect("every job ran");
+        let c = r.map_err(|e| (1, format!("{name} {}: {e}", granularity_name(*g))))?;
+        counted.push(c);
+    }
+    let mut lines = Vec::new();
+    if let Some(s2) = &s2 {
+        let mut frames = 0;
+        for ((name, g), c) in jobs.iter().zip(&counted) {
+            let gn = granularity_name(*g);
+            let in_file = s2.keys().filter(|(r, h, _)| r == name && h == gn).count();
+            if in_file != c.rows.len() {
+                return Err((
+                    1,
+                    format!(
+                        "--s2: {name} {gn}: {in_file} frames in the file, {} here",
+                        c.rows.len()
+                    ),
+                ));
+            }
+            for (row, &(instances, pixels)) in c.rows.iter().zip(&c.s2) {
+                let want = s2.get(&(name.to_string(), gn.to_string(), row.frame));
+                let got = (instances, pixels, row.own_tiles);
+                if want != Some(&got) {
+                    return Err((
+                        1,
+                        format!(
+                            "--s2: {name} {gn} frame {}: (instances, damaged_pixels, own_tiles) \
+                             {got:?}, the file's (instances, damaged_pixels, d_tiles at tile 16) \
+                             {want:?}",
+                            row.frame
+                        ),
+                    ));
+                }
+                frames += 1;
+            }
+        }
+        lines.push(format!(
+            "--s2: {frames} frames of {} recordings and granularities equal the file's \
+             (instances, damaged_pixels, d_tiles at tile 16)",
+            jobs.len()
+        ));
+    }
+
+    let header = |c: &[&str]| format!("{}\n", c.join("\t"));
+    let (mut damage, mut depth, mut summary) = (
+        header(DAMAGE_COLUMNS),
+        header(DEPTH_COLUMNS),
+        header(SUMMARY_COLUMNS),
+    );
+    for ((name, g), c) in jobs.iter().zip(&counted) {
+        let gn = granularity_name(*g);
+        for r in &c.rows {
+            // READING: `keys_own` is before the opaque skip; every `_skip`
+            // column is after it (the main session's ruling).
+            let _ = writeln!(
+                damage,
+                "{name}\t{gn}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                r.frame,
+                u8::from(r.startup),
+                r.own_tiles,
+                r.inh2,
+                r.left2,
+                r.inh3,
+                r.left3,
+                r.keys_own,
+                r.keys_own_skip,
+                r.keys_left2_skip,
+                r.keys_left3_skip
+            );
+        }
+        for d in &c.depth {
+            let _ = writeln!(depth, "{name}\t{gn}\t{d}");
+        }
+        let _ = writeln!(
+            summary,
+            "{name}\t{gn}\t{}",
+            summary_stats(&c.rows).join("\t")
+        );
+    }
+    std::fs::create_dir_all(&args.out).map_err(|e| (1, format!("{}: {e}", args.out.display())))?;
+    for (file, text) in [
+        ("damage.tsv", damage),
+        ("depth.tsv", depth),
+        ("damage-summary.tsv", summary),
+    ] {
+        let p = args.out.join(file);
+        std::fs::write(&p, text).map_err(|e| (1, format!("{}: {e}", p.display())))?;
+        lines.push(format!("wrote {}", p.display()));
+    }
+    eprintln!(
+        "app-counts damage: {} recordings in {:.1} s",
+        jobs.len(),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(lines)
+}
+
+// --------------------------------------------------------------- tile-copy
 
 /// The tile counts T of the `tile-copy` blocks.
 pub const TILE_COPY_TILES: [usize; 4] = [8, 64, 512, 4000];
 
+/// The seed of the blocks' tile order.
+const TILE_COPY_SEED: u64 = 1;
+
+/// The surface of the `tile-copy` blocks.
+const COPY_SIZE: SurfaceSize = SurfaceSize::new(1280, 800);
+
 /// The name of the `tile-copy` block of `t` tiles:
 /// `tile-copy/{T} tiles; cpu; b2b warm`.
 pub fn tile_copy_block(t: usize) -> String {
-    let _ = t;
-    todo!("design/020 step a1: tile_copy_block")
+    format!("tile-copy/{t} tiles; cpu; b2b warm")
 }
 
 /// The first `tiles` tiles of a permutation, seeded by `seed`, of the
 /// 80 × 50 tiles of the 1280 × 800 surface.
 pub fn tile_order(seed: u64, tiles: usize) -> Vec<(u32, u32)> {
-    let _ = (seed, tiles);
-    todo!("design/020 step a1: tile_order")
+    let (w, h) = (COPY_SIZE.width / 16, COPY_SIZE.height / 16);
+    let mut all: Vec<(u32, u32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
+    Rng::new(seed).shuffle(&mut all);
+    all.truncate(tiles);
+    all
 }
 
 /// Copies the tiles of `order` from `src` to `dst`: 16 rows of 64 bytes
 /// a tile (the loop of `stages.rs`'s copy block).
 pub fn copy_tiles(src: &Target, dst: &mut Target, order: &[(u32, u32)]) {
-    let _ = (src, dst, order);
-    todo!("design/020 step a1: copy_tiles")
+    let w = src.size().width as usize;
+    let (s, d) = (src.as_bytes(), dst.as_bytes_mut());
+    for &(tx, ty) in order {
+        let (x, y0) = (tx as usize * 16, ty as usize * 16);
+        for y in y0..y0 + 16 {
+            let a = 4 * (y * w + x);
+            d[a..a + 64].copy_from_slice(&s[a..a + 64]);
+        }
+    }
+}
+
+/// The unit `tile-copy`: a block a T of [`TILE_COPY_TILES`], back to
+/// back, `b2b_samples` samples, the one row `copy_wall` (µs). Each block
+/// first checks one copy: the listed tiles equal the source's, every
+/// other byte still 0.
+pub(super) fn tile_copy_part(h: &mut Host<'_>) -> Result<(), String> {
+    let n = COPY_SIZE.width as usize * COPY_SIZE.height as usize * 4;
+    let src = Target::from_bytes(COPY_SIZE, (0..n).map(|i| (i % 251) as u8 | 1).collect());
+    let samples = h.params.b2b_samples;
+    for t in TILE_COPY_TILES {
+        let block = tile_copy_block(t);
+        let device =
+            MTLCreateSystemDefaultDevice().ok_or_else(|| format!("{block}: no Metal device"))?;
+        let order = tile_order(TILE_COPY_SEED, t);
+        let mut dst = Target::new(COPY_SIZE);
+        copy_tiles(&src, &mut dst, &order);
+        let listed: BTreeSet<(u32, u32)> = order.iter().copied().collect();
+        let w = COPY_SIZE.width as usize;
+        let (s, d) = (src.as_bytes(), dst.as_bytes());
+        let (s, d) = (s.as_chunks::<4>().0, d.as_chunks::<4>().0);
+        for (i, (a, b)) in s.iter().zip(d).enumerate() {
+            let tile = ((i % w / 16) as u32, (i / w / 16) as u32);
+            let want = if listed.contains(&tile) { a } else { &[0; 4] };
+            if b != want {
+                return Err(format!(
+                    "{block}: pixel {i} after one copy: {b:?}, not {want:?}"
+                ));
+            }
+        }
+        let items = vec![
+            ("pixels".to_string(), "no GPU frame".to_string()),
+            (
+                "note".to_string(),
+                format!(
+                    "{t} tiles of a permutation (seed {TILE_COPY_SEED}) of the 4,000 tiles of \
+                     1280x800, each 16 rows of 64 bytes copied from one Target to another"
+                ),
+            ),
+        ];
+        h.block(
+            block,
+            Pace::B2b,
+            samples,
+            &device,
+            &mut FrameFn(|| {
+                let t0 = Instant::now();
+                copy_tiles(&src, &mut dst, &order);
+                std::hint::black_box(&dst);
+                let wall = t0.elapsed().as_secs_f64() * 1e6;
+                Ok(FrameOut {
+                    rows: vec![("copy_wall".to_string(), wall)],
+                    gpu: None,
+                })
+            }),
+            items,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,7 +893,6 @@ mod tests {
     /// anyway, into a directory nobody asked for); a missing `--out`
     /// defaulted; a failed parse reported as a failed check (status 1).
     #[test]
-    #[ignore = "a1"]
     fn bad_arguments_are_status_2() {
         let dir = std::env::temp_dir().join("spinext-timing-app-counts-args");
         let out = dir.to_str().expect("a UTF-8 temporary directory");
@@ -155,7 +918,6 @@ mod tests {
     /// Catches: a column left out, renamed or moved; `_skip` columns
     /// written under another name.
     #[test]
-    #[ignore = "a1"]
     fn damage_columns() {
         assert_eq!(
             super::DAMAGE_COLUMNS,
@@ -187,7 +949,6 @@ mod tests {
     /// asks only that `recording`, `granularity` and `frame` come first,
     /// in that order, as in `damage.tsv`.
     #[test]
-    #[ignore = "a1"]
     fn depth_columns() {
         let c = super::DEPTH_COLUMNS;
         assert_eq!(
@@ -221,7 +982,6 @@ mod tests {
     /// Catches: a statistic left out or added; a recording-only key (the
     /// granularity missing).
     #[test]
-    #[ignore = "a1"]
     fn summary_columns() {
         let c = super::SUMMARY_COLUMNS;
         assert_eq!(c.get(..2), Some(&["recording", "granularity"][..]), "{c:?}");
@@ -247,7 +1007,6 @@ mod tests {
     /// in); tiles past the surface ((80, 50)); a count of tiles per
     /// rectangle instead of a set (tile (0, 0) twice).
     #[test]
-    #[ignore = "a1"]
     fn tiles_of_by_hand() {
         let size = SurfaceSize::new(1280, 800);
         let got = super::tiles_of(
@@ -378,7 +1137,6 @@ mod tests {
     /// for 2 and 3); K = 3 taken as K = 2 or the reverse (frames 2 to 4
     /// differ); inherited including O_f itself (frame 2 at K = 2: 3 for 2).
     #[test]
-    #[ignore = "a1"]
     fn hand_made_tile_sets() {
         let rows = super::damage_rows(&recording()).expect("the hand-made frames count");
         let got: Vec<(u32, bool, [u64; 5])> = rows
@@ -428,7 +1186,6 @@ mod tests {
     /// over the damage's box rather than its tiles (frame 2's own tiles
     /// (1, 0), (2, 1) have a box of 4 tiles).
     #[test]
-    #[ignore = "a1"]
     fn hand_made_keys() {
         let rows = super::damage_rows(&recording()).expect("the hand-made frames count");
         let got: Vec<[u64; 4]> = rows
@@ -462,7 +1219,6 @@ mod tests {
     /// Catches: a third segment or another wording; a T list not the
     /// design's.
     #[test]
-    #[ignore = "a1"]
     fn tile_copy_blocks() {
         assert_eq!(super::TILE_COPY_TILES, [8, 64, 512, 4000]);
         let names: Vec<String> = super::TILE_COPY_TILES
@@ -494,7 +1250,6 @@ mod tests {
     /// the seed ignored; row order (consecutive tiles in one cache line
     /// run); an order drawn afresh for each T.
     #[test]
-    #[ignore = "a1"]
     fn tile_order_is_a_seeded_permutation_prefix() {
         let all = super::tile_order(1, 4000);
         assert_eq!(all.len(), 4000);
@@ -521,7 +1276,6 @@ mod tests {
     /// Catches: x and y swapped; 15 rows or 15 pixels a row; a stride not
     /// the surface's; the whole row of tiles or the whole target copied.
     #[test]
-    #[ignore = "a1"]
     fn copy_tiles_writes_exactly_the_listed_tiles() {
         let size = SurfaceSize::new(1280, 800);
         let n = 1280 * 800 * 4;

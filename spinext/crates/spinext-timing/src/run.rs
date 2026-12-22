@@ -192,7 +192,11 @@ fn baselines_units() -> Result<[Unit; 4], String> {
 /// without, an error that says to build with `--features app-blocks`
 /// (design/020 section 1).
 fn tile_copy_units() -> Result<[Unit; 1], String> {
-    todo!("design/020 step a1: the tile-copy group, refused without app-blocks")
+    if cfg!(feature = "app-blocks") {
+        Ok(TILE_COPY_UNITS)
+    } else {
+        Err(workloads::TILE_COPY_NEEDS_FEATURE.to_string())
+    }
 }
 
 fn count(v: &str, flag: &str) -> Result<usize, String> {
@@ -990,7 +994,6 @@ mod tile_copy_tests {
     /// refused although the feature is on; a group of several units.
     #[cfg(feature = "app-blocks")]
     #[test]
-    #[ignore = "a1"]
     fn the_group_selects_its_unit() {
         let a = parse_run_args(&args(&["--out", "d", "--blocks", "tile-copy"])).unwrap();
         assert_eq!(a.units, TILE_COPY_UNITS.to_vec());
@@ -1012,7 +1015,6 @@ mod tile_copy_tests {
     /// that does not say which feature to build with.
     #[cfg(not(feature = "app-blocks"))]
     #[test]
-    #[ignore = "a1"]
     fn the_group_needs_the_feature() {
         for ask in ["tile-copy", "flush,tile-copy"] {
             let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
