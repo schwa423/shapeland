@@ -31,25 +31,25 @@ How to read this document:
 ## 1. Summary
 
 1. **Are some variations more amenable? Yes, though not where
-   guessed.** Subgroup operations are advertised on every target
-   examined. What the sort assumes and Android lacks is a width of 32
-   (Mali 16, Adreno 64 or 128, PowerVR 128). The wider gap is 64-bit
-   integers, absent on part of Adreno; every variation touches them,
-   today's keys most. The per-tile form needs neither subgroups nor
-   64-bit keys. On macOS both layers meet every need the notes checked,
-   so the difference does not show there. Confidence: high for the
-   kernels (code), medium for the layers (driver source), low for
-   Android (mostly single reports).
+   guessed.** Subgroup operations are nearly universal (99.8% of
+   recent Android database reports). What Android lacks is the sort's
+   width of 32: it lies inside a device's range in a tenth of reports,
+   so pinning rarely rescues it. The wider gap is 64-bit integers,
+   which every variation touches, today's keys most: 53% of reports,
+   79% at Vulkan 1.3 and up, 98% at 1.4. The per-tile form needs
+   neither subgroups nor 64-bit keys. On macOS both layers meet every
+   need checked, which hides the difference. Confidence: high for
+   kernels (code); medium for layers (driver source) and fleet shares
+   (reports, not devices); low per vendor.
 2. **Start while byte-identical? The evidence supports it.** Exact
    integer results are the only oracle that works stage by stage and
    tells a port's fault from a driver's; wrong compute output is
-   reported on some drivers. Confidence: medium (language rules, one
-   sort exact on two phone GPUs; no Metal-to-Vulkan byte-identity claim
-   was found).
+   reported on some drivers. Confidence: medium (language rules; one
+   sort exact on two phone GPUs).
 3. **Would matching GPU time mean something? Yes, about translation on
    one Apple GPU; nothing about Android.** No published figure exists;
    one field report has the layers at 55% to 95% of Metal. Confidence:
-   high for what it would not show.
+   high for the limits.
 
 ## 2. Requirement by variation by target
 
@@ -66,7 +66,7 @@ the vendor's own Android driver.
 | Need | Today | Per-tile, today's rule | Per-tile, integer rule | Per-tile, float | MoltenVK 1.4.2 | KosmicKrisp | Adreno | Mali | Xclipse | PowerVR | Fuchsia |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Subgroup ballot, broadcast, all in compute | E for the sort's scatter, O for its count (C) | none (C) | none (C) | none (C) | yes (P: D4) | yes (P: MK2) | yes (R: Q1, one driver on a 740) | yes (P: AR1) | yes (R: X2) | yes (R: P1); an earlier driver crashed on reductions (R: P2) | ? (N) |
-| Subgroups of exactly 32, full and in order | E for the sort's scatter (C) | none (C) | none (C) | none (C) | 32 reported, range 4 to 32, cannot be pinned (P: D4) | 32 only; a request to pin is invalid (P: MK2) | no: 64 or 128 (R: Q3, Q1) | no: 16 (P: AR1); pinning ? (N) | 64 by default; 32 can be pinned (R: X2) | no: 128 (R: P1); pinning ? (N) | ? (N) |
+| Subgroups of exactly 32, full and in order | E for the sort's scatter (C) | none (C) | none (C) | none (C) | 32 reported, range 4 to 32, cannot be pinned (P: D4) | 32 only; a request to pin is invalid (P: MK2) | no: 64 or 128 (R: Q3, Q1) | no: 16 (P: AR1); can probably pin 16, not 32 (gatherer's inference from G1) | 64 by default; 32 can be pinned (R: X2) | no: 128 (R: P1); pinning by vendor ? (N) | ? (N) |
 | 32-bit atomic add, load, store, on buffers and shared memory | O: the count's shared atomics; device loads and stores are atomic only by declared type (C) | E: record counts, signed row carries, ranks (C) | E, the same (C) | E, the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: F1) |
 | 32-bit atomic min, max, or on buffers | E in form: `batch_prefix` and the oversized-fill twins (C) | none on fills; or on an error word, I (C) | the same (C) | the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: F1) |
 | 64-bit integers as data (keys: shift, mask, compare) | E as data in every stage; two words would do (C) | none: the z keys are two words (C) | none (C) | none (C) | yes (P: D4) | yes (P: MK2) | absent on 720, 740 and a 2023 laptop driver (R: Q1 and Q2 independently, Q4, Q3); 8xx ? (N) | ? for Arm's driver (N) | yes (R: X1, one dump) | ? for the vendor's driver (N) | ? (N) |
@@ -93,13 +93,32 @@ Notes to the table:
   `shaderInt64` true for Mali [M3] and for Adreno hardware [M2, Q1],
   and false for PowerVR Rogue [M4]. None of that says what the vendor's
   driver does, which is why those cells are N.
-- **The public device database** (gpuinfo.org, Android, "Recent (1y)",
-  read 2026-12-22 [G1]) counts submitted entries, not phones in use,
-  and is not broken down by vendor here (section 9). `shaderInt64`:
-  53.12% of entries. `subgroupSize`, 1,527 reports: 64 in 856 (56%), 16
-  in 448 (29%), 128 in 109 (7%), 8 in 51, 32 in 41 (3%), 1 in 18, 4 in
-  4. Every distribution row of `subgroupSupportedOperations` has basic,
-  vote, arithmetic, ballot and both shuffles.
+- **The public device database** (vulkan.gpuinfo.org, Android, "Recent
+  (1y)", read 2026-12-22 [G1]) grades as P for what it is: counts of
+  submitted reports, or of distinct devices among them, not of phones
+  in use. Its summary pages offer no split by GPU vendor, so it grades
+  no vendor cell above except where an inference is marked. The site's
+  `robots.txt` disallows automated reading; the summary pages were
+  read on the owner's behalf, eighteen page loads in all, listed in the
+  notes. Bases differ between pages, so shares from different pages
+  are not multiplied or subtracted here. What it gives for the rows
+  above:
+  - *Subgroup operations:* compute is a supported stage in 1,528 of
+    1,528 reports; vote, ballot and both shuffles in 1,526 of 1,527
+    (99.9%); arithmetic in 1,524 (99.8%).
+  - *Width:* `subgroupSize` over 1,527 reports is 64 in 56.1%, 16 in
+    29.3%, 128 in 7.1%, 8 in 3.3%, 32 in 2.7%, 1 in 1.2%, 4 in 0.3%.
+    Minimum and maximum widths, and what pinning does with them, are in
+    section 3.2.
+  - *64-bit integers:* `shaderInt64` in 53.12% of entries of every
+    Vulkan version, 79.16% of those at 1.3 and up, 98.16% of those at
+    1.4 and up. The version mix (1,613 devices summed over versions):
+    1.4 in 10.1%, 1.3 in 49.3%, 1.2 in 1.1%, 1.1 in 38.4%, 1.0 in 1.0%.
+  - *Timestamps:* `timestampComputeAndGraphics` true in 2,085 of 2,252
+    reports (92.6%).
+  - *Whose GPUs the reports are from* (2,252 reports; this is not a
+    feature split, and it includes GPUs not found in phones): Qualcomm
+    53.6%, Arm 34.1%, Imagination 4.8%, Samsung 2.2%, others the rest.
 - **Android's requirements by release** (Khronos profile files, read
   raw): the Android 15 and 16 chipset profiles require the subgroup
   operations above and no 64-bit integers [A1, A2]; the Android 17
@@ -140,6 +159,25 @@ and on a 2023 laptop driver [Q3]; the driver rejects any module that
 declares the capability [Q1]. Nothing was found for the 8xx generation,
 for Arm's own driver or for Imagination's. It is required only of
 chipsets that launch with Android 17 [A3].
+
+**How much of Android, by Vulkan version** (the public database, recent
+Android entries [G1]; submitted reports, not devices in use, no split
+by vendor, and the feature pages do not state their base):
+
+| Floor | `shaderInt64` present | Share of entries at or above the floor |
+|---|---|---|
+| any version | 53.12% | 100% |
+| Vulkan 1.3 | 79.16% | 59.5% |
+| Vulkan 1.4 | 98.16% | 10.1% |
+
+So the gap follows the Vulkan version. With no floor, nearly half of
+the entries lack 64-bit integers. With a floor of 1.3 about a fifth of
+the entries above it still do; the Adreno 740 reports above are of a
+Vulkan 1.3 driver [Q2], so that fifth is where they sit, though the
+database does not say how much of it is Qualcomm's. With a floor of 1.4
+the gap nearly closes, on a tenth of today's entries. Which floor
+applies is the owner's decision (section 9.2), and it decides whether
+the rework below is needed at all.
 
 **What the code would change** (C, kernel-needs sections 1 and 5):
 
@@ -185,12 +223,37 @@ out in order; Rust refuses other widths (C). Widths found: 32 on both
 macOS layers [D4, MK2]; 16 on Mali Valhall (Arm's guide of 2025-01-31
 [AR1]; Mesa agrees [M5]); 64 or 128 on Adreno (one laptop dump [Q3]; a
 report pins 64 on a 740 [Q1]); 64 by default and 32 to 64 on an Xclipse
-940 [X2]; 128 on a Pixel 10's PowerVR [P1]. A width can be pinned only
-where the driver lists the compute stage for it: reported so on Adreno
-[Q3, Q1] and Xclipse [X2], not established for Mali and PowerVR, and
-not possible on either macOS layer [D4, MK2]. Skia's Vulkan code
-comments that the reported size alone is not a reliable width where it
-varies [G2].
+940 [X2]; 128 on a Pixel 10's PowerVR [P1]. Skia's Vulkan code comments
+that the reported size alone is not a reliable width where it varies
+[G2].
+
+**Across recent Android reports** (the public database [G1]; no split by
+vendor):
+
+| Width | Default (`subgroupSize`, 1,527 reports) | Minimum (1,504 reports) | Maximum (1,504 reports) |
+|---|---|---|---|
+| 128 | 7.1% | none | 440 (29.3%) |
+| 64 | 56.1% | 835 (55.5%) | 506 (33.6%) |
+| 32 | 2.7% | 123 (8.2%) | 40 (2.7%) |
+| 16 | 29.3% | 449 (29.9%) | 447 (29.7%) |
+| 8 or less | 4.8% | 97 (6.5%) | 71 (4.7%) |
+
+**Pinning, and what it does for a width of 32.** A width can be pinned
+only where the driver lists the compute stage for it. That is nearly
+universal on Android: 1,494 of the 1,504 reports that give
+size-control properties (99.3%), with the extension listed by 87.32%
+of devices [G1]. It is reported on Adreno [Q3, Q1] and Xclipse [X2],
+and 447 reports have a
+maximum of 16, Valhall Mali's width, so most of those must be able to
+pin (gatherer's inference; the page names no vendor). It is not
+possible on either macOS layer [D4, MK2]. But a pinned width has to lie
+between the device's minimum and maximum. For 32 that fails where the
+minimum is 64 (835 reports) and where the maximum is 16 or less (518),
+which leaves 151 of 1,504 reports, 10.0%, where 32 can be had at all
+(synthesis's arithmetic from the two pages' counts; it assumes they
+cover the same reports). So size control gives a kernel a known width
+and full groups on nearly every device; it does not give today's sort
+its 32.
 
 **Ways to do without, and what is known of each:**
 
@@ -222,10 +285,17 @@ varies [G2].
    (Xclipse 940) and on a desktop AMD part (2026-10-14 [X2]); it does
    not cover Adreno, PowerVR or 128. Against it: a public Vulkan radix
    sort that requires 32 or 64 has an open issue of wrong sorts on
-   three Mali phones [R1, R4].
-3. *Pin 32 where the driver allows.* Covers Xclipse on the evidence
-   [X2]; not Mali (16 is its width) and not Adreno or PowerVR as
-   reported.
+   three Mali phones [R1, R4]. How far three widths reach, by the
+   database's counts: 64 lies in range in 946 of 1,504 reports, 16 is
+   the maximum in 447 and 32 in 40, so a scatter built for 16, 32 and
+   64 and pinned to one of them has a usable width in 1,433 reports
+   (95.3%); the other 71 (4.7%) have a maximum of 8 or less and would
+   take the subgroup-free kernels. No report has a minimum above 64,
+   so a width of 128 never has to be run (synthesis's arithmetic, same
+   assumption as above).
+3. *Pin 32 where the driver allows.* A tenth of reports, as above.
+   Covers the Xclipse 940 on the evidence [X2]; not Mali (16 is its
+   width) and not Adreno or PowerVR as reported.
 4. *No such sort.* The per-tile form drops the piece sort and the
    frame's radix sort. What it keeps is a sort of each tile's z list in
    shared memory (bitonic, 16 KB, a barrier a step, at most 2,048
@@ -277,8 +347,13 @@ owner's third question.
   machine: the staged count stage on Paris at 1280 × 800 is 0.16 ms on
   the M1 Max (follow-up, section 9).
 - Android: `timestampComputeAndGraphics` is required by Vulkan 1.4 and
-  of Android 16 chipsets [V2, A2]; calibrated timestamps are on 57.48%
-  of database entries [G1].
+  of Android 16 chipsets [V2, A2], and is true in 2,085 of 2,252
+  recent database reports (92.6%) [G1]. Most reports give a timestamp
+  period between 38 and 77 ns (52.08 ns in 53.6%, 76.92 ns in 19.8%);
+  7.5% give 0, which presumably means no support (gatherer's
+  inference). Calibrated timestamps, which relate the GPU's clock to
+  the CPU's, are listed by 57.48% of devices in the EXT form and 23.74%
+  in the KHR form [G1].
 - wgpu notes that timestamps inside a pass are not available on Apple
   GPUs [R3].
 
@@ -367,13 +442,16 @@ target notes do not contradict):
    no subgroup operation but keeps 64-bit keys in every stage, device
    atomic min, max and or, and pays the sort's cost of section 3.2.
 4. **Today's pipeline as it runs** needs a width of 32 as well, which
-   the notes find only on Apple GPUs and, by pinning, on Xclipse.
+   the notes find on Apple GPUs and, by pinning, in a tenth of recent
+   Android reports (section 3.2), the Xclipse 940 among them.
 
 So the owner's guess holds in direction: the sort is the least portable
 part and tile-based coverage does not share its problem. Two
-corrections. The operations are everywhere; the width is not. And
-64-bit integers, not subgroups, are the gap that reaches every
-variation.
+corrections. The operations are nearly everywhere; the width is not,
+though a scatter written for 16, 32 and 64 would have a width to run
+at on 95% of reports. And 64-bit integers, not subgroups, are the gap
+that reaches every variation, unless a Vulkan version floor removes it
+(section 3.1).
 
 **If "portable" includes "checkable on another driver", the most
 portable variation is the per-tile form with an integer rule.** That is
@@ -704,10 +782,13 @@ any code (D-1), and every download (an SDK, a driver, a toolchain) needs
 his permission. A Vulkan binding for Rust and a SPIR-V compiler would be
 new dependencies; neither was surveyed here.
 
-**(0) No code: the checks of section 9.** Proves nothing; narrows the
-device set and removes the largest unknowns (per-vendor 64-bit support,
-which devices matter). Needs a person with a browser and the owner's
-answer on targets.
+**(0) No code: the decision and the checks of section 9.2.** Proves
+nothing; settles what the port must do without. The fleet figures are
+in hand (sections 3.1 and 3.2), so the first item is the owner's
+answer on which Android devices or which Vulkan version floor counts.
+Needs no download. A split of any figure by GPU vendor would still
+need a person reading device lists, since the database's summary pages
+offer none.
 
 **(1) Doing without, on Metal.** The replacements of section 3 that
 need no Vulkan (keys as two words in a stage, the sorter's width as a
@@ -766,10 +847,15 @@ About the targets:
 
 - `shaderInt64` on Adreno 8xx with Qualcomm's driver, on Arm's own
   driver and on Imagination's own driver.
-- Per-vendor shares of anything in the public device database, and
-  shares of devices in use as against entries submitted.
-- Whether a width can be pinned on Mali and on PowerVR; exactness of
-  any subgroup sort at 128.
+- `shaderInt64` and subgroup widths by GPU vendor or family. No summary
+  page of the public device database offers such a split or a vendor
+  filter, and it was not approximated from device lists. So how much
+  of the missing fifth at Vulkan 1.3 is Qualcomm's is not known.
+- Shares of devices in use, as against reports submitted.
+- Whether a width can be pinned on Mali and on PowerVR, vendor by
+  vendor (99.3% of reports can, of whatever vendor); exactness of any
+  subgroup sort at 128, which the database's minimums suggest never
+  has to be run.
 - Qualcomm's compute guidance (the page returned only its title) and
   any Samsung document on Xclipse compute.
 - Fuchsia: any required compute feature beyond a conformant Vulkan 1.1
@@ -808,17 +894,26 @@ About the code (kernel-needs, section 6):
 
 ### 9.2 What to check first, if the owner wants to go on
 
-1. **The device database, by a person.** The gatherer's disclosure:
-   gpuinfo.org's `robots.txt` disallows automated reading; six summary
-   pages had been fetched before that was seen, and nothing after. The
-   per-vendor numbers that decide section 3.1 and 3.2 (`shaderInt64`,
-   `subgroupSize` and the stages a width can be pinned for, by vendor
-   and driver generation) need a person with a browser.
-2. **Which Android devices count.** If only chipsets launching with
-   Android 17 matter, `shaderInt64` is required [A3] and section 3.1
-   closes; if the broad fleet matters, it does not [A4, A5]. This is
-   the owner's call, and it changes the answer more than any
-   measurement on macOS can.
+1. **Which Android devices, or which Vulkan version floor, count.** The
+   owner's decision, and it changes the answer more than any
+   measurement on macOS can. With a floor of Vulkan 1.4, or with only
+   chipsets launching on Android 17 [A3], 64-bit integers are there
+   (98.16% of entries at 1.4 and up) and section 3.1's rework is not
+   needed; that is a tenth of today's entries. With a floor of 1.3,
+   three fifths of the entries qualify and about a fifth of those lack
+   64-bit integers. With no floor, nearly half do [G1]. Whether the
+   subgroup picture moves with the floor is not known: widths by
+   Vulkan version were not read. Over all versions the operations and
+   size control are nearly universal and a width of 32 is available in
+   a tenth of reports.
+2. **A split by vendor, if the decision turns on one.** The fleet
+   figures above needed no person: the database's summary pages were
+   read on the owner's behalf (its `robots.txt` disallows automated
+   reading; eighteen page loads in all, each listed in the notes). What
+   those pages cannot give is `shaderInt64` or widths by GPU vendor or
+   driver generation: no summary page has a vendor filter. That needs a
+   person going through device lists, or dumps from the devices that
+   matter.
 3. **The Metal bugs against the native kernels.** Reading the driver's
    workaround page (entries 3 and 19) against the sorter's count and
    its indirectly dispatched kernels needs no download and concerns the
@@ -862,6 +957,9 @@ it has one. Files named `main` or `trunk` are that day's copy.
 - A6: Android developer guide to the Android Vulkan profile (updated
   2026-03-06)
 - G1: vulkan.gpuinfo.org summary pages, Android, recent entries
+  (2026-12-22): the six pages of the first pass and the twelve loads
+  listed in the notes' section "Device database, read on the owner's
+  behalf"
 - G2: Skia `VulkanCaps.cpp`, `main` (2026-12-09)
 - Q1: Link-248/asterwake pull 10 (2026-12-07). Q2: arkeyan-forge/forge
   issue 462 (2026-12-09). Q3: a device dump of an Adreno 8cx Gen 3
