@@ -100,6 +100,9 @@ caches on Vulkan, and what the Android compositor and hardware
 composer take over (rounded corners, blur, hole punch, overlays).
 Measurements are kept apart by platform and backend, never averaged
 across them.
+Devices that fall back to GLES are out of scope (Josh, 2026-12-22):
+what a renderer does on its GLES fallback is recorded only where it
+explains a Vulkan or Metal number.
 
 ## Part 4: what it means for a vector scene graph (synthesis only)
 
