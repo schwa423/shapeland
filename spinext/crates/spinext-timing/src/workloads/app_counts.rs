@@ -1605,14 +1605,30 @@ pub struct RatioRow {
     pub max: f64,
 }
 
-/// The fixed list of pairs `app-counts ratios` takes (design/020 section
-/// 7), in the table's order. Each group's step adds its pairs when its
-/// blocks are named (a4 to a9): so far, Glyph over Line of each kind and
-/// renderer of each `text` unit, then the scrolling kinds over `scroll`
-/// (`app_text`).
+/// The fixed list of pairs `app-counts ratios` takes in every build with
+/// the feature `app-blocks` (design/020 section 7), in the table's order.
+/// Each group's step adds its pairs when its blocks are named (a4 to a9):
+/// so far, Glyph over Line of each kind and renderer of each `text` unit,
+/// then the scrolling kinds over `scroll` (`app_text`).
+/// [`every_ratio_pair`] adds the pairs that need `baselines` too.
 pub fn ratio_pairs() -> Vec<RatioPair> {
     let mut out = super::app_text::glyph_over_line();
     out.extend(super::app_text::over_scroll());
+    out
+}
+
+/// The fixed list of pairs [`run_ratios`] takes: [`ratio_pairs`], then in a
+/// build with the feature `baselines` too the pairs of the
+/// `text-baselines` blocks (`app_text_baselines::baseline_pairs`).
+///
+/// They are apart because those pairs name `text` blocks as their
+/// denominators: over samples of the `text` group alone they are the error
+/// of [`ratio_rows`] for a run that holds one block of a pair.
+pub fn every_ratio_pair() -> Vec<RatioPair> {
+    #[cfg_attr(not(feature = "baselines"), expect(unused_mut))]
+    let mut out = ratio_pairs();
+    #[cfg(feature = "baselines")]
+    out.extend(super::app_text_baselines::baseline_pairs());
     out
 }
 
@@ -1818,9 +1834,9 @@ pub fn write_ratios(
     )])
 }
 
-/// `app-counts ratios`: [`write_ratios`] over [`ratio_pairs`].
+/// `app-counts ratios`: [`write_ratios`] over [`every_ratio_pair`].
 pub fn run_ratios(args: &RatiosArgs) -> Result<Vec<String>, (u8, String)> {
-    write_ratios(&args.data, &args.out, &ratio_pairs())
+    write_ratios(&args.data, &args.out, &every_ratio_pair())
 }
 
 // --------------------------------------------------------------- tile-copy

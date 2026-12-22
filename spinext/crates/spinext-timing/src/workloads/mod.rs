@@ -60,6 +60,8 @@ use crate::tsv::{SampleRecord, SummaryRecord};
 pub mod app_counts;
 #[cfg(all(target_os = "macos", feature = "app-blocks"))]
 pub mod app_text;
+#[cfg(all(target_os = "macos", feature = "app-blocks", feature = "baselines"))]
+pub mod app_text_baselines;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
@@ -281,6 +283,12 @@ pub enum Unit {
     /// parameters'. With the feature `app-blocks` only, else the run is
     /// refused.
     Text(&'static str),
+    /// The pages of [`Unit::Text`] drawn by Vello's renderers from their
+    /// glyph runs, back to back (the `text-baselines` group, design/020
+    /// sections 1 and 4): the page and surface its name gives, as
+    /// [`Unit::Text`]'s. With the features `app-blocks` and `baselines`
+    /// only, else the run is refused.
+    TextBaselines(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -333,6 +341,7 @@ impl Unit {
             Unit::Baselines(s) => format!("baselines:{s}"),
             Unit::TileCopy => "tile-copy".into(),
             Unit::Text(s) => format!("text:{s}"),
+            Unit::TextBaselines(s) => format!("text-baselines:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
@@ -377,6 +386,21 @@ pub const TEXT_UNITS: [Unit; 4] = [
 /// `app-blocks`.
 pub const TEXT_NEEDS_FEATURE: &str =
     "the text blocks need spinext-timing built with --features app-blocks";
+
+/// The `text-baselines` units (design/020 section 1), over [`TEXT_UNITS`]'
+/// four pages. Not in the default set; run only in a build with the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_UNITS: [Unit; 4] = [
+    Unit::TextBaselines("2k-1280x800"),
+    Unit::TextBaselines("8k-1920x1080"),
+    Unit::TextBaselines("32k-3840x2160"),
+    Unit::TextBaselines("8k@28-3840x2160"),
+];
+
+/// Why a `text-baselines` unit is refused in a build without both of the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_NEEDS_FEATURES: &str =
+    "the text-baselines blocks need spinext-timing built with --features baselines,app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.

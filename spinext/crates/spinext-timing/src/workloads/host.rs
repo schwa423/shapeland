@@ -809,6 +809,12 @@ pub(crate) fn run_units_in(
             Unit::Text(u) => super::app_text::text_part(&mut host, u)?,
             #[cfg(not(feature = "app-blocks"))]
             Unit::Text(_) => return Err(super::TEXT_NEEDS_FEATURE.to_string()),
+            #[cfg(all(feature = "app-blocks", feature = "baselines"))]
+            Unit::TextBaselines(u) => super::app_text_baselines::text_baselines_part(&mut host, u)?,
+            #[cfg(not(all(feature = "app-blocks", feature = "baselines")))]
+            Unit::TextBaselines(_) => {
+                return Err(super::TEXT_BASELINES_NEEDS_FEATURES.to_string());
+            }
         }
     }
     let _ = profile::set_standard_policy();
