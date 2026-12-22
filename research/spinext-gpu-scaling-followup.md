@@ -292,14 +292,106 @@ slot it falls in (today's composite indexes entries the same way).
 What it keeps is a byte a pixel of every slot: 47 and 163 MB for
 Paris's 50,620 placements.
 
-## 7. Where the ranking of section 7 stands
+## 7. The per-tile path to pixels: exact, an integer rule, float
+
+Run `d2-relaxed3` (2026-12-21, about 20:10 PST, preliminary: load
+average 6 at its start; 31 samples), one command with
+`--blocks d2-relaxed3,flush-scenes,bench`, so today's rows are from
+the same run. The path now ends in the surface's pixels: a list of
+non-empty slots a surface tile in z order (count, scan, write, a
+sort of each tile's run) and a blend kernel that is composite's group,
+clip and opacity handling (R37 to R40) reading one byte of coverage a
+key. Paris has 2,606 groups (2,437 with opacity) and no clip; the
+clip branch is ported and not exercised.
+
+**The exact path's pixels are today's**: 0 differing pixels on the
+four scenes (against the bench blocks' reference renderer, whose frame
+equals this one's in every field but raster ids), the image hash equal
+over three runs and with the items shuffled.
+
+**A 64-bit fallback inside the hot loop was costing the integer
+kernels much of their time.** No record of these scenes takes it, but
+with it in the loop the exact direct kernel takes 6.78 and 11.08 ms on
+Paris, and with the fallback moved to a second loop that runs only for
+records that need it, 5.64 and 8.96. (The integer rule below: 24.9 ms
+with it in the loop, 3.26 without.) Today's kernels have the same
+shape of code (`walk`'s 64-bit steps): see section 8.
+
+GPU ms, to pixels:
+
+| | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Exact (split) | 0.96 | 2.90 | 8.62 | 15.38 |
+| Integer rule I | 0.79 | 2.49 | 6.25 | 10.92 |
+| Float | 0.65 | 2.27 | 4.09 | 8.08 |
+| Exact, coverage inside the blend (no coverage buffer) | 1.03 | 3.02 | 11.52 | 21.09 |
+| of the exact path: records and list | 0.21 | 0.45 | 1.57 | 2.91 |
+| coverage | 0.38 | 0.80 | 5.64 | 8.96 |
+| z list | 0.08 | 0.27 | 0.25 | 0.75 |
+| blend | 0.32 | 1.39 | 1.14 | 2.76 |
+| **Today**: staged flush + a move frame's GPU (place, key sort, segment, composite) | 1.40 | 3.38 | 10.25 | 22.03 |
+
+So with the spec unchanged the per-tile path is 0.84 and 0.70 of
+today's GPU time on Paris, and its growth between the two sizes is
+1.78 times where today's is 2.15. Tiger is 0.68 and 0.86.
+
+**What those figures leave out: the frame's tables, built on the CPU
+here.** CPU ms a frame on Paris: the segments concatenated with fill
+boxes 6.5 and 7.8, the item list (one a placement and segment) 2.8 and
+3.3, the slot table 0.9 and 2.7, the rest under 0.6: 10.8 and 14.3 in
+all (a count for sizing, 16 and 21 ms, is the probe's own and not
+needed: the GPU counts). A retained frame keeps segments, items and
+boxes; GPU passes for the rest are estimated at under 0.5 ms from this
+path's own scan and count passes [estimate]. Today's zoom frame spends
+43 to 46 ms in `prepare_wall`, flattening included, so the two are not
+comparable as they stand: the tables' cost has to be designed away
+(kept across frames, or built by the GPU), not assumed away.
+
+**Integer rule I** (stated in the kernel's comment). For a segment
+with y0 < y1 (a reversed one is negated exactly) and a pixel with left
+edge c in the band [Y, Y+32): clip to the band, h its height; the band
+piece's ends by R24's row cut (rhu), xl and xr its least and greatest
+x, w = xr − xl; K(c) = 0 for c ≤ xl, h·w + 2h(c − xr) for c ≥ xr,
+else mulhi(h·d², floor((2^32 − 1)/w)) with d = c − xl, unsigned 32-bit;
+the pixel gets K(c+32) − K(c). That is R24's row cuts kept; no column
+cut, no R25, no R26: the exact area to the right of the straight band
+piece with one stated rounding where the piece crosses a pixel line.
+- Pure integer function of segment and pixel, summed by integer adds:
+  coverage and image hashes equal over three runs and shuffled items.
+- Coverage against the spec's after the fill rule: at most 8 of 255 (9
+  on Tiger 1280) on 1.3 to 2.3% of listed pixels; the frame's pixels
+  at most 6 to 9 from today's, 1.5 to 12.9% of pixels differing,
+  mostly by 1.
+- Against the true line in f64 it is slightly closer than the spec
+  (Paris 1280: both at most 7.5 of 255; 4.43% of pixels off by half a
+  unit or more against 4.63%).
+- No crack is argued, not proven: a piece wholly left of a pixel gives
+  exactly 64h and one wholly right 0, so a pixel no piece crosses gets
+  the exact area of the closed polygon through the shared row cuts;
+  rounding enters only crossed pixels.
+- Range: 32-bit while a band piece is narrower than 256 pixels
+  (w < 2^13) and |dx|·dy < 2^30; beyond, a 64-bit form with a
+  different rounding that a spec would have to state. No piece of the
+  four scenes takes it.
+- Cost: two rhu and one division a (segment, pixel row), none a pixel;
+  coverage 3.26 and 4.45 ms against the exact kernel's 5.64 and 8.96.
+
+**Not tested:** group clips (no scene has one); more than one frame a
+scene; long near-horizontal edges (the 64-bit paths).
+
+## 8. Where the ranking of section 7 stands
 
 1. The unexplained flush: explained (section 1).
 2. Atomics: built, faster, merged.
 3. Early flush (OQ-43): design/019, approved; in build.
 4. D2: withdrawn in the form of section 3 (the walk replayed); open
-   again as section 5's path: exact with the spec unchanged it ties
-   today's (section 6); under a changed rule (section 4) it is about
-   1.6 to 2.1 times faster [estimate]. The slope (time per piece × pieces per
+   again as section 5's path. Measured to pixels (section 7), with the
+   spec unchanged it takes 0.84 and 0.70 of today's GPU time on Paris,
+   under integer rule I 0.61 and 0.50, in float 0.40 and 0.37; its
+   per-frame tables (10.8 and 14.3 ms of CPU as probed) have to be
+   kept across frames or built on the GPU for any of that to count.
+   **New item from section 7:** today's kernels carry 64-bit paths in
+   their hot loops as the probe's did; splitting them out changes no
+   behaviour (D-83 item 1) and is to be tried on `walk` first. The slope (time per piece × pieces per
    pixel of scale) is unchanged by anything above; N2 is the next
    kernel item, and it lowers the constant, not the slope.

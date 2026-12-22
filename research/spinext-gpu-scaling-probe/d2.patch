@@ -523,7 +523,7 @@ index 1850e85..0c8ba48 100644
      if args.iter().any(|a| a == "--help" || a == "-h") {
          print!("{}", spinext_timing::demo::HELP);
 diff --git a/spinext/crates/spinext-timing/src/run.rs b/spinext/crates/spinext-timing/src/run.rs
-index dc1530a..8393f5c 100644
+index dc1530a..31ecc87 100644
 --- a/spinext/crates/spinext-timing/src/run.rs
 +++ b/spinext/crates/spinext-timing/src/run.rs
 @@ -130,9 +130,10 @@ use crate::tsv::{
@@ -533,30 +533,32 @@ index dc1530a..8393f5c 100644
 -    CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
 -    FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
 -    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
-+    CHURN_UNITS, D2_UNITS, D2R_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
++    CHURN_UNITS, D2_UNITS, D2R_UNITS, D2R3_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
 +    FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_SCENES_UNITS,
 +    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
 +    Unit, XFORM_UNITS,
      bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
  };
  
-@@ -172,6 +173,9 @@ fn unit_by_name(name: &str) -> Option<Unit> {
+@@ -172,6 +173,10 @@ fn unit_by_name(name: &str) -> Option<Unit> {
          .chain(&FLAT_FRAME_CHAINS_UNITS)
          .chain(&FLAT_FRAME_GPU_UNITS)
          .chain(&BENCH_SECOND_UNITS)
 +        .chain(&FLUSH_SCENES_UNITS)
 +        .chain(&D2_UNITS)
 +        .chain(&D2R_UNITS)
++        .chain(&D2R3_UNITS)
          .chain(&BASELINES_UNITS)
          .copied()
          .find(|u| u.name() == name)
-@@ -266,6 +270,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+@@ -266,6 +271,10 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                          "flat-frame-chains" => units.extend(FLAT_FRAME_CHAINS_UNITS),
                          "flat-frame-gpu" => units.extend(FLAT_FRAME_GPU_UNITS),
                          "bench-second" => units.extend(BENCH_SECOND_UNITS),
 +                        "flush-scenes" => units.extend(FLUSH_SCENES_UNITS),
 +                        "d2" => units.extend(D2_UNITS),
 +                        "d2-relaxed" => units.extend(D2R_UNITS),
++                        "d2-relaxed3" => units.extend(D2R3_UNITS),
                          "baselines" => units.extend(baselines_units()?),
                          n if n.starts_with("baselines:") => {
                              baselines_units()?;
@@ -672,10 +674,10 @@ index f63344d..96e26f4 100644
  /// block without markers as [`bench_part`] runs it, on a renderer at that
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.metal b/spinext/crates/spinext-timing/src/workloads/d2.metal
 new file mode 100644
-index 0000000..b74dd5e
+index 0000000..1e48b15
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.metal
-@@ -0,0 +1,2162 @@
+@@ -0,0 +1,2914 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -2838,12 +2840,764 @@ index 0000000..b74dd5e
 +    int ar = atomic_load_explicit(&tarea[ly * 17u + lx + 1u], memory_order_relaxed);
 +    cov[slot * 256u + ly * 16u + lx] = rx_coverage(64 * sum - ar, si.z);
 +}
++
++// ---------------------------------------------- third round (relaxed3)
++// The surface's pixels: a z-ordered list of the non-empty slots of each
++// surface tile, and a blend that walks it, as composite walks a tile's
++// keys (spinext-metal's composite.metal, exact mode, ported: the group
++// and clip stack, R38 to R40), reading each key's coverage from the
++// coverage buffer or computing it in place.
++
++struct Rx3Params {
++    uint tw;
++    uint th;
++    uint tiles;
++    uint background;
++    uint width;
++    uint height;
++    uint instances;
++    uint groups;
++};
++
++#define RX3_MAX_LEVELS 33u
++#define RX3_ZCAP 2048u
++
++#define RX3_ARGS                                                                \
++    constant RxParams& p [[buffer(0)]], device const uint2* items [[buffer(1)]], \
++        device const int4* pls [[buffer(2)]], device const int4* segs [[buffer(3)]], \
++        device atomic_uint* counts [[buffer(4)]], device atomic_int* carry [[buffer(5)]], \
++        device uint* offsets [[buffer(6)]], device atomic_uint* cursor [[buffer(7)]],  \
++        device int4* recs [[buffer(8)]], device uint* block_sums [[buffer(9)]],        \
++        device const uint2* prows [[buffer(10)]], device const int4* slot_info [[buffer(11)]], \
++        device uchar* cov [[buffer(12)]], device const uint* counts_plain [[buffer(13)]],   \
++        device int* carry_plain [[buffer(14)]], device uint* list [[buffer(15)]],      \
++        device atomic_uint* list_count [[buffer(16)]], device uint* args [[buffer(17)]], \
++        constant Rx3Params& q [[buffer(18)]], device const uint4* zi [[buffer(19)]],   \
++        device const int4* inst [[buffer(20)]], device const uint4* grp [[buffer(21)]], \
++        device atomic_uint* tcount [[buffer(22)]], device uint* tstart [[buffer(23)]], \
++        device atomic_uint* tcursor [[buffer(24)]], device uint2* zl [[buffer(25)]],  \
++        device uint* target [[buffer(26)]], device atomic_uint* err [[buffer(27)]],    \
++        device int* vout [[buffer(28)]],                                               \
++        uint gid [[thread_position_in_grid]], uint group [[threadgroup_position_in_grid]], \
++        uint lid [[thread_position_in_threadgroup]]
++
++// zi[placement]: (z key, kind, index, 0). The z key is 2k + 1 for
++// instance k and 2k for the clip of a group whose first instance is k
++// (a clip key sorts before the instance keys of its index, as in the
++// frame's key); kind 0 an instance (index: instance), 1 a group clip
++// (index: group, 1 to G), 2 a clip of a group with no instance (no key).
++
++// Thread per listed slot: its surface tile's count.
++kernel void rx_zcount(RX3_ARGS) {
++    if (gid >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[gid];
++    if (slot >= p.slots) {
++        return;
++    }
++    int4 si = slot_info[slot];
++    uint pl = min(uint(si.w), p.placements - 1u);
++    if (zi[pl].y == 2u) {
++        return;
++    }
++    uint t = uint(si.y) * q.tw + uint(si.x);
++    if (t < q.tiles) {
++        atomic_fetch_add_explicit(&tcount[t], 1u, memory_order_relaxed);
++    }
++}
++
++// One threadgroup of 1024: the exclusive scan of the tile counts into
++// tstart (tiles + 1 entries), and the cursors cleared. At most 16 tiles a
++// thread (16,384 tiles); more sets the error word.
++kernel void rx_zscan(RX3_ARGS) {
++    threadgroup uint part[1024];
++    uint per = (q.tiles + 1023u) / 1024u;
++    if (per > 16u) {
++        if (lid == 0u) {
++            atomic_fetch_or_explicit(err, 1u, memory_order_relaxed);
++        }
++        return;
++    }
++    uint t0 = lid * per;
++    uint s = 0u;
++    for (uint i = 0u; i < per; ++i) {
++        uint t = t0 + i;
++        if (t < q.tiles) {
++            s += atomic_load_explicit(&tcount[t], memory_order_relaxed);
++        }
++    }
++    part[lid] = s;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    for (uint d = 1u; d < 1024u; d <<= 1u) {
++        uint v = lid >= d ? part[lid - d] : 0u;
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        part[lid] += v;
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++    }
++    uint run = part[lid] - s;
++    for (uint i = 0u; i < per; ++i) {
++        uint t = t0 + i;
++        if (t < q.tiles) {
++            tstart[t] = run;
++            run += atomic_load_explicit(&tcount[t], memory_order_relaxed);
++            atomic_store_explicit(&tcursor[t], 0u, memory_order_relaxed);
++        }
++    }
++    if (lid == 1023u) {
++        tstart[q.tiles] = part[1023];
++    }
++}
++
++// Thread per listed slot: (z key, slot) into its tile's run.
++kernel void rx_zwrite(RX3_ARGS) {
++    if (gid >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[gid];
++    if (slot >= p.slots) {
++        return;
++    }
++    int4 si = slot_info[slot];
++    uint pl = min(uint(si.w), p.placements - 1u);
++    uint4 z = zi[pl];
++    if (z.y == 2u) {
++        return;
++    }
++    uint t = uint(si.y) * q.tw + uint(si.x);
++    if (t >= q.tiles) {
++        return;
++    }
++    uint pos = tstart[t] + atomic_fetch_add_explicit(&tcursor[t], 1u, memory_order_relaxed);
++    if (pos < p.slots) {
++        zl[pos] = uint2(z.x, slot);
++    }
++}
++
++static inline bool rx3_less(uint2 a, uint2 b) {
++    return a.x < b.x || (a.x == b.x && a.y < b.y);
++}
++
++// A threadgroup a surface tile: its run sorted by (z key, slot), a
++// bitonic sort in threadgroup memory of at most RX3_ZCAP entries; a
++// longer run sets the error word and stays unsorted.
++kernel void rx_zsort(RX3_ARGS) {
++    threadgroup uint2 a[RX3_ZCAP];
++    uint t = group;
++    if (t >= q.tiles) {
++        return;
++    }
++    uint s0 = min(tstart[t], p.slots);
++    uint s1 = min(tstart[t + 1u], p.slots);
++    uint n = s1 > s0 ? s1 - s0 : 0u;
++    if (n <= 1u) {
++        return;
++    }
++    if (n > RX3_ZCAP) {
++        if (lid == 0u) {
++            atomic_fetch_or_explicit(err, 2u, memory_order_relaxed);
++        }
++        return;
++    }
++    uint m = 2u;
++    while (m < n) {
++        m <<= 1u;
++    }
++    for (uint i = lid; i < m; i += 256u) {
++        a[i] = i < n ? zl[s0 + i] : uint2(0xffffffffu, 0xffffffffu);
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    for (uint k = 2u; k <= m; k <<= 1u) {
++        for (uint j = k >> 1u; j > 0u; j >>= 1u) {
++            for (uint i = lid; i < m; i += 256u) {
++                uint l = i ^ j;
++                if (l > i) {
++                    bool up = (i & k) == 0u;
++                    uint2 x = a[i];
++                    uint2 y = a[l];
++                    if (rx3_less(y, x) == up) {
++                        a[i] = y;
++                        a[l] = x;
++                    }
++                }
++            }
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++        }
++    }
++    for (uint i = lid; i < n; i += 256u) {
++        zl[s0 + i] = a[i];
++    }
++}
++
++// R4.
++static inline uint4 rx3_div255(uint4 v) {
++    return (v + 128u + ((v + 128u) >> 8)) >> 8;
++}
++
++static inline uint rx3_div255(uint v) {
++    return (v + 128u + ((v + 128u) >> 8)) >> 8;
++}
++
++// R38.
++static inline uchar4 rx3_source(uint cv, uint o, uint color) {
++    uint s = rx3_div255(cv * o);
++    return uchar4(rx3_div255(uint4(as_type<uchar4>(color)) * s));
++}
++
++// R39.
++static inline uchar4 rx3_over(uchar4 src, uchar4 dst) {
++    uint inv = 255u - uint(src.a);
++    return uchar4(uint4(src) + rx3_div255(uint4(dst) * inv));
++}
++
++// R40 step 4.
++static inline uchar4 rx3_scale(uchar4 t, uint f) {
++    return uchar4(rx3_div255(uint4(t) * f));
++}
++
++// The ancestor at depth d of group g (depth at least d). At most
++// RX3_MAX_LEVELS steps.
++static inline uint rx3_ancestor(device const uint4* grp, uint ng, uint g, uint d) {
++    for (uint s = 0u; s < RX3_MAX_LEVELS && grp[min(g, ng)].z > d; ++s) {
++        g = grp[min(g, ng)].x;
++    }
++    return g;
++}
++
++// The exact coverage of one pixel (x from xl, band from yt) of a slot,
++// from its records and carry: the direct form, 1 pixel.
++static inline uint rx3_cov_exact(uint slot, uint ly, int xl, int yt, int even_odd,
++                                 constant RxParams& p, device const uint* counts_plain,
++                                 device const uint* offsets, device const int* carry_plain,
++                                 device const int4* recs) {
++    uint cnt = counts_plain[slot];
++    uint off = min(offsets[slot], p.rec_cap);
++    uint rn = min(min(cnt, p.max_recs), p.rec_cap - off);
++    int sum[1] = {carry_plain[slot * 16u + ly]};
++    int area[1] = {0};
++    bool any64 = false;
++    for (uint r = 0u; r < rn; ++r) {
++        int4 sg = recs[off + r];
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        if (long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) < (1l << 30)) {
++            d2_direct<int, 1u>(sg, sg, xl, yt, sum, area);
++        } else {
++            any64 = true;
++        }
++    }
++    if (any64) {
++        for (uint r = 0u; r < rn; ++r) {
++            int4 sg = recs[off + r];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            if (long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) >= (1l << 30)) {
++                d2_direct<long, 1u>(sg, sg, long(xl), long(yt), sum, area);
++            }
++        }
++    }
++    return uint(rx_coverage(64 * sum[0] - area[0], even_odd));
++}
++
++static inline uint rx3_cov_int1(uint slot, uint ly, int xl, int yt, int even_odd,
++                                constant RxParams& p, device const uint* counts_plain,
++                                device const uint* offsets, device const int* carry_plain,
++                                device const int4* recs);
++
++// MODE 0: coverage read from the coverage buffer; 1: exact coverage
++// computed here per key (no coverage buffer); 2: RULE I's computed here.
++template <uint MODE>
++kernel void rx_blend(RX3_ARGS) {
++    uint t = group;
++    if (t >= q.tiles) {
++        return;
++    }
++    uint tx = t % q.tw;
++    uint ty = t / q.tw;
++    uint r = lid >> 4u;
++    uint c = lid & 15u;
++    uint x = tx * 16u + c;
++    uint y = ty * 16u + r;
++    if (x >= q.width || y >= q.height) {
++        return;
++    }
++    uint s0 = min(tstart[t], p.slots);
++    uint s1 = min(tstart[t + 1u], p.slots);
++    uint ng = q.groups;
++    uchar4 levels[RX3_MAX_LEVELS];
++    uint len = 1u;
++    levels[0] = as_type<uchar4>(q.background);
++    uchar factors[RX3_MAX_LEVELS];
++    uint clip_group[RX3_MAX_LEVELS];
++    uchar clip_cov[RX3_MAX_LEVELS];
++    // As composite: only the clip groups need a start value (factors[d]
++    // is written when depth d opens, clip_cov[d] with clip_group[d]).
++    for (uint d = 0u; d < RX3_MAX_LEVELS; ++d) {
++        clip_group[d] = 0u;
++    }
++    uint cur = 0u;
++    int xl = 32 * int(x);
++    int yt = 32 * int(y);
++    for (uint k = s0; k < s1; ++k) {
++        uint slot = min(zl[k].y, p.slots - 1u);
++        int4 si = slot_info[slot];
++        uint4 z = zi[min(uint(si.w), p.placements - 1u)];
++        uint cv;
++        if (MODE == 0u) {
++            cv = uint(cov[slot * 256u + lid]);
++        } else if (MODE == 1u) {
++            cv = rx3_cov_exact(slot, r, xl, yt, si.z, p, counts_plain, offsets, carry_plain, recs);
++        } else {
++            cv = rx3_cov_int1(slot, r, xl, yt, si.z, p, counts_plain, offsets, carry_plain, recs);
++        }
++        if (z.y == 1u) {
++            uint d = grp[min(z.z, ng)].z;
++            if (d >= RX3_MAX_LEVELS) {
++                atomic_fetch_or_explicit(err, 4u, memory_order_relaxed);
++                return;
++            }
++            clip_group[d] = z.z;
++            clip_cov[d] = uchar(cv);
++            continue;
++        }
++        if (z.y != 0u) {
++            continue;
++        }
++        uint i = min(z.z, max(q.instances, 1u) - 1u);
++        int4 a = inst[2u * i];
++        int4 cl = inst[2u * i + 1u];
++        uint g = min(uint(a.z), ng);
++        uint dg = grp[g].z;
++        // Step 2a: close the open groups not on g's chain.
++        for (uint s = 0u;
++             s < RX3_MAX_LEVELS && cur != rx3_ancestor(grp, ng, g, grp[cur].z); ++s) {
++            uint4 row = grp[cur];
++            uint f = factors[max(row.z, 1u) - 1u];
++            if (f != 255u && len >= 2u) {
++                len -= 1u;
++                levels[len - 1u] = rx3_over(rx3_scale(levels[len], f), levels[len - 1u]);
++            }
++            cur = min(row.x, ng);
++        }
++        // Step 2b: open the rest of g's chain, outermost first.
++        for (uint s = 0u; s < RX3_MAX_LEVELS && grp[cur].z < dg; ++s) {
++            uint d = grp[cur].z + 1u;
++            if (d > RX3_MAX_LEVELS) {
++                atomic_fetch_or_explicit(err, 4u, memory_order_relaxed);
++                return;
++            }
++            uint next = rx3_ancestor(grp, ng, g, d);
++            uint4 row = grp[next];
++            uint cg = 255u;
++            if (row.w != 0u) {
++                cg = (d < RX3_MAX_LEVELS && clip_group[d] == next) ? uint(clip_cov[d]) : 0u;
++            }
++            uint f = rx3_div255(cg * row.y);
++            if (f != 255u) {
++                if (len >= RX3_MAX_LEVELS) {
++                    atomic_fetch_or_explicit(err, 4u, memory_order_relaxed);
++                    return;
++                }
++                levels[len] = uchar4(0);
++                len += 1u;
++            }
++            factors[d - 1u] = uchar(f);
++            cur = next;
++        }
++        // Step 2c, R37 to R39.
++        if (int(y) < cl.y || int(y) >= cl.w || int(x) < cl.x || int(x) >= cl.z) {
++            continue;
++        }
++        if (cv == 0u) {
++            continue;
++        }
++        levels[len - 1u] = rx3_over(rx3_source(cv, uint(a.y), uint(a.x)), levels[len - 1u]);
++    }
++    // Step 3: close every open group.
++    for (uint s = 0u; s < RX3_MAX_LEVELS && cur != 0u; ++s) {
++        uint4 row = grp[cur];
++        uint f = factors[max(row.z, 1u) - 1u];
++        if (f != 255u && len >= 2u) {
++            len -= 1u;
++            levels[len - 1u] = rx3_over(rx3_scale(levels[len], f), levels[len - 1u]);
++        }
++        cur = min(row.x, ng);
++    }
++    target[y * q.width + x] = as_type<uint>(levels[0]);
++}
++
++template [[host_name("rx_blend")]] kernel void rx_blend<0u>(RX3_ARGS);
++template [[host_name("rx_blend_fused_exact")]] kernel void rx_blend<1u>(RX3_ARGS);
++
++// ------------------------------------------- an integer rule (relaxed3)
++//
++// RULE I (a candidate for a relaxed spec; not R24 to R26). For a
++// segment from (x0, y0) to (x1, y1) on the 1/32 grid, oriented so that
++// y0 < y1 (a segment given with y0 > y1 is taken reversed and its every
++// contribution negated; y0 = y1 contributes nothing), and a pixel (i, j)
++// with left edge c = 32i and band [Y, Y + 32), Y = 32j:
++//   1. ya = max(y0, Y), yb = min(y1, Y + 32), h = yb - ya; h <= 0: 0.
++//   2. The band piece's ends: xa = x0 if ya = y0, else
++//      x0 + rhu(dx·(ya - y0), dy); xb = x1 if yb = y1, else
++//      x0 + rhu(dx·(yb - y0), dy) (R3's rhu, dx = x1 - x0, dy = y1 - y0;
++//      R24's row cut). xl = min(xa, xb), xr = max(xa, xb), w = xr - xl.
++//   3. K(c) = 0 for c <= xl; h·w + 2h·(c - xr) for c >= xr; else, with
++//      d = c - xl, K(c) = mulhi(h·d², m) where m = floor((2^32 - 1) / w)
++//      and mulhi(a, b) = floor(a·b / 2^32) (unsigned 32-bit operands; the
++//      exact value is h·d²/w).
++//   4. The pixel's contribution is K(c + 32) - K(c); V of the pixel is
++//      64 × (carry: the covers of pieces wholly left of the tile, in this
++//      path) plus the sum of contributions of the other segments; then
++//      R32 or R33 and the 8-bit coverage as before.
++// In words: R24's row cuts only (no column cuts, no R25 merge, no R26
++// piece-to-pixel assignment); each band piece is the straight line
++// between its two cut points, and its contribution is the exact area
++// right of it within the pixel (twice the integral of
++// clamp(c + 32 - x(y), 0, 32) dy), with one rounding where the piece
++// crosses the pixel boundary c.
++// - Order: each contribution is a pure function of the segment and the
++//   pixel; contributions are summed with integer adds.
++// - No cracks: a piece wholly left of the pixel gives 64h exactly, one
++//   wholly right gives 0 exactly, so a pixel no piece crosses has exactly
++//   the area coverage of the polygon whose vertices are the path's
++//   vertices and the row cuts (consecutive bands share each cut, so that
++//   polygon is closed); a shared edge given reversed is negated exactly.
++//   Rounding only enters pixels a piece crosses, at most about 1.5 units
++//   (of 2048) a piece and boundary.
++// - Range (32-bit): the rhu as in the direct form (|dx|·|dy| < 2^30),
++//   and h·d² < 2^31 with h <= 32: w < 2^13 (a piece narrower than 256
++//   pixels in one pixel row). Else 64-bit: the rhu in 64 bits and
++//   K = floor(h·d² / w) exactly (a different rounding; recorded).
++// Divisions: two rhu and one (2^32 - 1) / w per (segment, pixel row),
++// none per pixel.
++
++static inline uint rx3_k(int h, int w, int d, uint m, bool wide) {
++    if (!wide) {
++        return mulhi(uint(h * d * d), m);
++    }
++    return uint((ulong(h) * ulong(d) * ulong(d)) / ulong(max(w, 1)));
++}
++
++// Adds RULE I's V contributions of segment sg to the PPT pixels from xl
++// in the band from yt.
++// ATTR (attribution only; 0 is RULE I): 1 the 64-bit paths left out
++// (wrong for |dx|·dy >= 2^30 or w >= 2^13, none on the four scenes); 2
++// stop after the division-free rejections; 3 stop after the two rhu.
++// 4 (RULE I's main pass): 32-bit only; returns true, having added
++// nothing, for a segment that needs a 64-bit path (|dx|·dy >= 2^30 or
++// w >= 2^13), which the kernel then does with ATTR 0 after its main
++// loop, so that the 64-bit code stays out of the hot loop.
++template <uint PPT, uint ATTR = 0u>
++static inline bool rx3_rule_i(int4 sg, int xl, int yt, thread int* v, thread uint* wide_n) {
++    int x0 = sg.x;
++    int y0 = sg.y;
++    int x1 = sg.z;
++    int y1 = sg.w;
++    int sgn = 1;
++    if (y0 > y1) {
++        x0 = sg.z;
++        y0 = sg.w;
++        x1 = sg.x;
++        y1 = sg.y;
++        sgn = -1;
++    }
++    int ya = max(y0, yt);
++    int yb = min(y1, yt + 32);
++    int h = yb - ya;
++    if (h <= 0) {
++        return false;
++    }
++    // Wholly left or right of the thread's pixels by the end points (the
++    // band piece lies between them): 64h each, or nothing; no division.
++    if (max(x0, x1) <= xl) {
++        for (uint q = 0u; q < PPT; ++q) {
++            v[q] += sgn * 64 * h;
++        }
++        return false;
++    }
++    if (min(x0, x1) >= xl + 32 * int(PPT)) {
++        return false;
++    }
++    int dx = x1 - x0;
++    int dy = y1 - y0;
++    // Wholly left or right by the true line at the band's ends (no
++    // division): x(ya) <= c0 and x(yb) <= c0 implies the rounded ends are
++    // too (c0 is an integer and rhu rounds to nearest), likewise >= c1.
++    {
++        long ea = long(dx) * long(ya - y0);
++        long eb = long(dx) * long(yb - y0);
++        long l0 = long(xl - x0) * long(dy);
++        long l1 = long(xl + 32 * int(PPT) - x0) * long(dy);
++        if (ea <= l0 && eb <= l0) {
++            for (uint q = 0u; q < PPT; ++q) {
++                v[q] += sgn * 64 * h;
++            }
++            return false;
++        }
++        if (ea >= l1 && eb >= l1) {
++            return false;
++        }
++    }
++    if (ATTR == 2u) {
++        v[0] += 1;
++        return false;
++    }
++    bool big = ATTR == 1u ? false : long(abs(dx)) * long(dy) >= (1l << 30);
++    if (ATTR == 4u && big) {
++        return true;
++    }
++    int xa;
++    int xb;
++    if (ATTR == 4u || !big) {
++        xa = ya == y0 ? x0 : x0 + d2_rhu(dx * (ya - y0), dy);
++        xb = yb == y1 ? x1 : x0 + d2_rhu(dx * (yb - y0), dy);
++    } else {
++        xa = ya == y0 ? x0 : x0 + int(d2_rhu(long(dx) * long(ya - y0), long(dy)));
++        xb = yb == y1 ? x1 : x0 + int(d2_rhu(long(dx) * long(yb - y0), long(dy)));
++    }
++    int xlo = min(xa, xb);
++    int xhi = max(xa, xb);
++    if (ATTR == 3u) {
++        v[0] += xlo + xhi;
++        return false;
++    }
++    int c0 = xl;
++    int c1 = xl + 32 * int(PPT);
++    if (xhi <= c0) {
++        for (uint q = 0u; q < PPT; ++q) {
++            v[q] += sgn * 64 * h;
++        }
++        return false;
++    }
++    if (xlo >= c1) {
++        return false;
++    }
++    int w = xhi - xlo;
++    bool wide = ATTR == 1u ? false : w >= (1 << 13);
++    if (ATTR == 4u && wide) {
++        return true;
++    }
++    if (wide) {
++        *wide_n += 1u;
++    }
++    uint m = (!wide && w > 0) ? 0xffffffffu / uint(w) : 0u;
++    int kk[PPT + 1u];
++#pragma unroll
++    for (uint q = 0u; q <= PPT; ++q) {
++        int c = xl + 32 * int(q);
++        int k;
++        if (c <= xlo) {
++            k = 0;
++        } else if (c >= xhi) {
++            k = h * w + 2 * h * (c - xhi);
++        } else {
++            k = (ATTR == 4u || ATTR == 1u) ? int(mulhi(uint(h * (c - xlo) * (c - xlo)), m))
++                                           : int(rx3_k(h, w, c - xlo, m, wide));
++        }
++        kk[q] = k;
++    }
++#pragma unroll
++    for (uint q = 0u; q < PPT; ++q) {
++        v[q] += sgn * (kk[q + 1u] - kk[q]);
++    }
++    return false;
++}
++
++// RULE I coverage over the slot list, 4 pixels a thread. VOUT: also V
++// of every pixel into vout (list position × 256).
++template <bool VOUT, uint ATTR = 0u>
++kernel void rx_cov_int(RX3_ARGS) {
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint off;
++    uint rn;
++    rx_slot(slot, p, counts_plain, offsets, carry_plain, off, rn);
++    int4 si = slot_info[slot];
++    uint ly = (lid >> 2u) & 15u;
++    uint lx0 = (lid & 3u) * 4u;
++    int xl = 512 * si.x + 32 * int(lx0);
++    int yt = 512 * si.y + 32 * int(ly);
++    int c = 64 * carry_plain[slot * 16u + ly];
++    int v[4] = {c, c, c, c};
++    uint wide_n = 0u;
++    bool any64 = false;
++    for (uint r = 0u; r < rn; ++r) {
++        int4 sg = recs[off + r];
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        if (ATTR == 0u) {
++            any64 |= rx3_rule_i<4u, 4u>(sg, xl, yt, v, &wide_n);
++        } else {
++            rx3_rule_i<4u, ATTR>(sg, xl, yt, v, &wide_n);
++        }
++    }
++    if (ATTR == 0u && any64) {
++        for (uint r = 0u; r < rn; ++r) {
++            int4 sg = recs[off + r];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            int dummy[4] = {0, 0, 0, 0};
++            if (rx3_rule_i<4u, 4u>(sg, xl, yt, dummy, &wide_n)) {
++                rx3_rule_i<4u, 0u>(sg, xl, yt, v, &wide_n);
++            }
++        }
++    }
++    if (wide_n != 0u) {
++        atomic_fetch_add_explicit(err + 1, wide_n, memory_order_relaxed);
++    }
++    for (uint i = 0u; i < 4u; ++i) {
++        cov[slot * 256u + ly * 16u + lx0 + i] = rx_coverage(v[i], si.z);
++        if (VOUT) {
++            vout[group * 256u + ly * 16u + lx0 + i] = v[i];
++        }
++    }
++}
++
++template [[host_name("rx_cov_int4")]] kernel void rx_cov_int<false>(RX3_ARGS);
++template [[host_name("rx_v_int4")]] kernel void rx_cov_int<true>(RX3_ARGS);
++
++// The exact direct form's V over the slot list (a copy of
++// rx_cov_exact<4, true> that writes V too), for the comparisons.
++kernel void rx_v_exact4(RX3_ARGS) {
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint off;
++    uint rn;
++    rx_slot(slot, p, counts_plain, offsets, carry_plain, off, rn);
++    int4 si = slot_info[slot];
++    uint ly = (lid >> 2u) & 15u;
++    uint lx0 = (lid & 3u) * 4u;
++    int xl = 512 * si.x + 32 * int(lx0);
++    int yt = 512 * si.y + 32 * int(ly);
++    int c = carry_plain[slot * 16u + ly];
++    int sum[4] = {c, c, c, c};
++    int area[4] = {0, 0, 0, 0};
++    for (uint r = 0u; r < rn; ++r) {
++        int4 sg = recs[off + r];
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        long wd = long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y));
++        if (wd < (1l << 30)) {
++            d2_direct<int, 4u>(sg, sg, xl, yt, sum, area);
++        } else {
++            d2_direct<long, 4u>(sg, sg, long(xl), long(yt), sum, area);
++        }
++    }
++    for (uint i = 0u; i < 4u; ++i) {
++        vout[group * 256u + ly * 16u + lx0 + i] = 64 * sum[i] - area[i];
++    }
++}
++
++// RULE I in the blend (no coverage buffer).
++static inline uint rx3_cov_int1(uint slot, uint ly, int xl, int yt, int even_odd,
++                                constant RxParams& p, device const uint* counts_plain,
++                                device const uint* offsets, device const int* carry_plain,
++                                device const int4* recs) {
++    uint cnt = counts_plain[slot];
++    uint off = min(offsets[slot], p.rec_cap);
++    uint rn = min(min(cnt, p.max_recs), p.rec_cap - off);
++    int v[1] = {64 * carry_plain[slot * 16u + ly]};
++    uint wide_n = 0u;
++    bool any64 = false;
++    for (uint r = 0u; r < rn; ++r) {
++        int4 sg = recs[off + r];
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        any64 |= rx3_rule_i<1u, 4u>(sg, xl, yt, v, &wide_n);
++    }
++    if (any64) {
++        for (uint r = 0u; r < rn; ++r) {
++            int4 sg = recs[off + r];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            int dummy[1] = {0};
++            if (rx3_rule_i<1u, 4u>(sg, xl, yt, dummy, &wide_n)) {
++                rx3_rule_i<1u, 0u>(sg, xl, yt, v, &wide_n);
++            }
++        }
++    }
++    return uint(rx_coverage(v[0], even_odd));
++}
++
++template [[host_name("rx_blend_fused_int")]] kernel void rx_blend<2u>(RX3_ARGS);
++
++template [[host_name("rx_cov_int4_attr1")]] kernel void rx_cov_int<false, 1u>(RX3_ARGS);
++template [[host_name("rx_cov_int4_attr2")]] kernel void rx_cov_int<false, 2u>(RX3_ARGS);
++template [[host_name("rx_cov_int4_attr3")]] kernel void rx_cov_int<false, 3u>(RX3_ARGS);
++
++// The exact direct form with its 64-bit path out of the hot loop (as
++// RULE I's): the main loop takes the records with |dx|·|dy| < 2^30 in
++// 32 bits and only flags the others, which a second loop takes in 64
++// bits. Same values as rx_cov_exact<4, true>.
++kernel void rx_cov_exact4_split(RX3_ARGS) {
++    if (group >= min(args[3], p.slots)) {
++        return;
++    }
++    uint slot = list[group];
++    if (slot >= p.slots) {
++        return;
++    }
++    uint off;
++    uint rn;
++    rx_slot(slot, p, counts_plain, offsets, carry_plain, off, rn);
++    int4 si = slot_info[slot];
++    uint ly = (lid >> 2u) & 15u;
++    uint lx0 = (lid & 3u) * 4u;
++    int xl = 512 * si.x + 32 * int(lx0);
++    int yt = 512 * si.y + 32 * int(ly);
++    int c = carry_plain[slot * 16u + ly];
++    int sum[4] = {c, c, c, c};
++    int area[4] = {0, 0, 0, 0};
++    bool any64 = false;
++    for (uint r = 0u; r < rn; ++r) {
++        int4 sg = recs[off + r];
++        if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++            continue;
++        }
++        if (long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) < (1l << 30)) {
++            d2_direct<int, 4u>(sg, sg, xl, yt, sum, area);
++        } else {
++            any64 = true;
++        }
++    }
++    if (any64) {
++        for (uint r = 0u; r < rn; ++r) {
++            int4 sg = recs[off + r];
++            if (max(sg.y, sg.w) <= yt || min(sg.y, sg.w) >= yt + 32) {
++                continue;
++            }
++            if (long(abs(sg.z - sg.x)) * long(abs(sg.w - sg.y)) >= (1l << 30)) {
++                d2_direct<long, 4u>(sg, sg, long(xl), long(yt), sum, area);
++            }
++        }
++    }
++    for (uint i = 0u; i < 4u; ++i) {
++        cov[slot * 256u + ly * 16u + lx0 + i] = rx_coverage(64 * sum[i] - area[i], si.z);
++    }
++}
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.rs b/spinext/crates/spinext-timing/src/workloads/d2.rs
 new file mode 100644
-index 0000000..fb74a83
+index 0000000..fb3ecad
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.rs
-@@ -0,0 +1,2492 @@
+@@ -0,0 +1,3254 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -2974,6 +3728,10 @@ index 0000000..fb74a83
 +    not_queued: usize,
 +    /// The surface, pixels.
 +    size: (i32, i32),
++    /// The frame, and per placement (0, instance index) or (1, group
++    /// 1..=G) (relaxed3's blend).
++    frame: spinext_core::frame::Frame,
++    who: Vec<(u8, u32)>,
 +}
 +
 +/// The fills of `unit`'s zoom view A, first preparation, as the flush
@@ -2998,16 +3756,33 @@ index 0000000..fb74a83
 +        .collect();
 +    let frame = &built.frame;
 +    let mut placements = Vec::new();
++    let mut who = Vec::new();
 +    let mut not_queued = 0;
 +    let clips: Vec<_> = frame.groups.iter().filter_map(|g| g.clip).collect();
-+    for (raster, dx, dy) in frame
++    let clip_groups: Vec<u32> = frame
++        .groups
++        .iter()
++        .enumerate()
++        .filter(|(_, g)| g.clip.is_some())
++        .map(|(n, _)| n as u32 + 1)
++        .collect();
++    for (w, (raster, dx, dy)) in frame
 +        .instances
 +        .iter()
-+        .map(|i| (i.raster, i.dx, i.dy))
-+        .chain(clips.iter().map(|c| (c.raster, c.dx, c.dy)))
++        .enumerate()
++        .map(|(n, i)| ((0u8, n as u32), (i.raster, i.dx, i.dy)))
++        .chain(
++            clips
++                .iter()
++                .zip(&clip_groups)
++                .map(|(c, &g)| ((1u8, g), (c.raster, c.dx, c.dy))),
++        )
 +    {
 +        match r.raster_header(raster).and_then(|h| by_header.get(&h)) {
-+            Some(&n) => placements.push((n, dx, dy)),
++            Some(&n) => {
++                placements.push((n, dx, dy));
++                who.push(w);
++            }
 +            None => not_queued += 1,
 +        }
 +    }
@@ -3036,6 +3811,8 @@ index 0000000..fb74a83
 +        clips: clips.len(),
 +        not_queued,
 +        size,
++        frame: frame.clone(),
++        who,
 +    })
 +}
 +
@@ -4291,6 +5068,13 @@ index 0000000..fb74a83
 +    if unit == "sweep" {
 +        return sweep_part(h);
 +    }
++    if let Some(rest) = unit.strip_prefix("relaxed3-") {
++        let rest = D2_BENCH_UNITS
++            .iter()
++            .find(|u| **u == rest)
++            .ok_or_else(|| format!("d2: no unit {rest:?}"))?;
++        return d2r3_part(h, rest);
++    }
 +    if let Some(rest) = unit.strip_prefix("relaxed-") {
 +        let rest = D2_BENCH_UNITS
 +            .iter()
@@ -4519,6 +5303,8 @@ index 0000000..fb74a83
 +    max_recs: u32,
 +    blocks: u32,
 +    prows: u32,
++    /// Surface tiles (relaxed3 only; 0 elsewhere).
++    tiles: u32,
 +}
 +
 +impl RxParams {
@@ -4534,6 +5320,7 @@ index 0000000..fb74a83
 +            self.max_recs,
 +            self.blocks,
 +            self.prows,
++            self.tiles,
 +        ];
 +        w.resize(16, 0);
 +        w.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -4673,6 +5460,7 @@ index 0000000..fb74a83
 +        max_recs: counts.iter().copied().max().unwrap_or(0).max(1),
 +        blocks: (slots as u32).div_ceil(1024).max(1),
 +        prows: f.prows.len() as u32,
++        tiles: 0,
 +    };
 +    f.counts = counts;
 +    f
@@ -4814,7 +5602,21 @@ index 0000000..fb74a83
 +    pipes: Vec<(&'static str, Retained<Pipeline>)>,
 +}
 +
-+const RX_FUNCTIONS: [&str; 23] = [
++const RX_FUNCTIONS: [&str; 37] = [
++    "rx_cov_exact4_split",
++    "rx_cov_int4_attr1",
++    "rx_cov_int4_attr2",
++    "rx_cov_int4_attr3",
++    "rx_zcount",
++    "rx_zscan",
++    "rx_zwrite",
++    "rx_zsort",
++    "rx_blend",
++    "rx_blend_fused_exact",
++    "rx_blend_fused_int",
++    "rx_cov_int4",
++    "rx_v_int4",
++    "rx_v_exact4",
 +    "rx_cov_tile4f_64",
 +    "rx_cov_acc",
 +    "rx_cov_tile4_64",
@@ -4856,6 +5658,13 @@ index 0000000..fb74a83
 +    BlitClear,
 +    /// Not a dispatch: a blit fill of the list counter alone.
 +    BlitClearList,
++    /// Not a dispatch: a blit fill of the tile counts and the error words
++    /// (relaxed3).
++    BlitClearZ,
++    /// One threadgroup of 1024.
++    One1024,
++    /// A threadgroup of 256 a surface tile.
++    Tiles,
 +}
 +
 +/// The buffers of one frame.
@@ -4877,6 +5686,8 @@ index 0000000..fb74a83
 +    list: Retained<Buffer>,
 +    list_count: Retained<Buffer>,
 +    args: Retained<Buffer>,
++    /// Bound from index 18 on (relaxed3; empty elsewhere).
++    ext: Vec<Retained<Buffer>>,
 +}
 +
 +impl Rx {
@@ -4911,7 +5722,7 @@ index 0000000..fb74a83
 +        autoreleasepool(|_| {
 +            let cb = self.queue.commandBuffer().ok_or("rx command buffer")?;
 +            let items = if shuffled { &b.items_shuffled } else { &b.items };
-+            let bufs: [&Buffer; 18] = [
++            let mut bufs: Vec<&Buffer> = vec![
 +                &b.params,
 +                items,
 +                &b.pls,
@@ -4931,10 +5742,16 @@ index 0000000..fb74a83
 +                &b.list_count,
 +                &b.args,
 +            ];
++            bufs.extend(b.ext.iter().map(|x| &**x));
 +            for &(f, grid) in dispatches {
++                let zfills: Vec<&Buffer>;
 +                let fills: &[&Buffer] = match grid {
 +                    Grid::BlitClear => &[&b.counts, &b.cursor, &b.carry, &b.list_count],
 +                    Grid::BlitClearList => &[&b.list_count],
++                    Grid::BlitClearZ => {
++                        zfills = vec![&*b.ext[4], &*b.ext[9]];
++                        &zfills
++                    }
 +                    _ => &[],
 +                };
 +                if !fills.is_empty() {
@@ -4971,7 +5788,12 @@ index 0000000..fb74a83
 +                    continue;
 +                }
 +                let (groups, threads) = match grid {
-+                    Grid::Indirect(_) | Grid::BlitClear | Grid::BlitClearList => unreachable!(),
++                    Grid::Indirect(_)
++                    | Grid::BlitClear
++                    | Grid::BlitClearList
++                    | Grid::BlitClearZ => unreachable!(),
++                    Grid::One1024 => (1, 1024),
++                    Grid::Tiles => (p.tiles as usize, 256),
 +                    Grid::Slots => ((p.slots as usize).div_ceil(256), 256),
 +                    Grid::Items => ((p.items as usize).div_ceil(256), 256),
 +                    Grid::Blocks => (p.blocks as usize, 256),
@@ -5117,6 +5939,7 @@ index 0000000..fb74a83
 +        list: shared_buffer(&device, &zeros(slots * 4)),
 +        list_count: shared_buffer(&device, &zeros(16)),
 +        args: shared_buffer(&device, &u32s(&[1, 1, 1, 0])),
++        ext: Vec::new(),
 +    };
 +
 +    let full2 = |func: &'static str, grid: Grid| -> Vec<(&'static str, Grid)> {
@@ -5331,6 +6154,699 @@ index 0000000..fb74a83
 +                    rx.run(&bufs, &p, false, &bufs.cov, &[(func, grid)])? * 1e6,
 +                ));
 +            }
++            Ok(FrameOut { rows, gpu: None })
++        }),
++        items,
++    )
++}
++
++// ------------------------------------------------- relaxed3: to pixels
++
++/// The z tables of the blend: per placement (z key, kind, index, 0); per
++/// frame instance (colour, opacity, group, 0, clip x0, y0, x1, y1); per
++/// group 0..=G (parent, opacity, depth, has clip).
++struct ZTables {
++    zi: Vec<[u32; 4]>,
++    inst: Vec<[i32; 8]>,
++    grp: Vec<[u32; 4]>,
++}
++
++fn rx_ztables(u: &UnitFills) -> ZTables {
++    let fr = &u.frame;
++    let ng = fr.groups.len();
++    let mut grp = vec![[0u32, 255, 0, 0]; ng + 1];
++    for (n, g) in fr.groups.iter().enumerate() {
++        let depth = grp[g.parent as usize][2] + 1;
++        grp[n + 1] = [g.parent, u32::from(g.opacity), depth, u32::from(g.clip.is_some())];
++    }
++    let mut first = vec![u32::MAX; ng + 1];
++    let mut inst = Vec::with_capacity(fr.instances.len());
++    for (i, ins) in fr.instances.iter().enumerate() {
++        let c = ins.color;
++        inst.push([
++            u32::from_le_bytes([c.r, c.g, c.b, c.a]) as i32,
++            i32::from(ins.opacity),
++            ins.group as i32,
++            0,
++            ins.clip.x0,
++            ins.clip.y0,
++            ins.clip.x1,
++            ins.clip.y1,
++        ]);
++        let mut g = ins.group as usize;
++        for _ in 0..=ng {
++            if g == 0 || first[g] != u32::MAX {
++                break;
++            }
++            first[g] = i as u32;
++            g = fr.groups[g - 1].parent as usize;
++        }
++    }
++    let zi = u
++        .who
++        .iter()
++        .map(|&(kind, idx)| {
++            if kind == 0 {
++                [2 * idx + 1, 0, idx, 0]
++            } else if first[idx as usize] != u32::MAX {
++                [2 * first[idx as usize], 1, idx, 0]
++            } else {
++                [u32::MAX, 2, idx, 0]
++            }
++        })
++        .collect();
++    ZTables { zi, inst, grp }
++}
++
++/// The CPU's per-frame tables of the path, each built again and timed
++/// (µs): fill boxes, placements with tile boxes, items, box rows, slot
++/// table, the CPU count (only for sizing the record buffer here), and the
++/// z tables.
++fn rx_cpu_tables(u: &UnitFills) -> Vec<(String, f64)> {
++    use std::time::Instant;
++    let mut rows = Vec::new();
++    let (w, h) = u.size;
++    let (tw, th) = ((w + 15) / 16, (h + 15) / 16);
++    let t = Instant::now();
++    let mut segs: Vec<[i32; 4]> = Vec::new();
++    let mut first = Vec::new();
++    let mut boxes = Vec::new();
++    for (fs, _) in &u.fills {
++        first.push(segs.len() as u32);
++        let mut b = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
++        for sg in fs {
++            segs.push([sg.x0, sg.y0, sg.x1, sg.y1]);
++            for (x, y) in [(sg.x0, sg.y0), (sg.x1, sg.y1)] {
++                b = (
++                    b.0.min(i64::from(x)),
++                    b.1.min(i64::from(y)),
++                    b.2.max(i64::from(x)),
++                    b.3.max(i64::from(y)),
++                );
++            }
++        }
++        boxes.push(b);
++    }
++    rows.push(("cpu.segments_and_fill_boxes".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let mut pls: Vec<[i32; 8]> = Vec::with_capacity(u.placements.len());
++    let mut base = 0i64;
++    for &(fill, dx, dy) in &u.placements {
++        let b = boxes[fill as usize];
++        let rule = u.rules[fill as usize];
++        let (mut bx0, mut by0, mut bx1, mut by1) = (0i64, 0i64, 0i64, 0i64);
++        if b.0 < b.2 || b.1 < b.3 {
++            let (ox, oy) = (32 * i64::from(dx), 32 * i64::from(dy));
++            bx0 = rx_floor_div(b.0 + ox, 512).clamp(0, i64::from(tw));
++            by0 = rx_floor_div(b.1 + oy, 512).clamp(0, i64::from(th));
++            bx1 = (rx_floor_div(b.2 + ox - 1, 512) + 1).clamp(0, i64::from(tw));
++            by1 = (rx_floor_div(b.3 + oy - 1, 512) + 1).clamp(0, i64::from(th));
++        }
++        if bx0 >= bx1 || by0 >= by1 {
++            (bx0, by0, bx1, by1) = (0, 0, 0, 0);
++        }
++        pls.push([dx, dy, rule as i32, base as i32, bx0 as i32, by0 as i32, bx1 as i32, by1 as i32]);
++        base += (bx1 - bx0) * (by1 - by0);
++    }
++    rows.push(("cpu.placements_and_tile_boxes".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let mut items: Vec<[u32; 2]> = Vec::new();
++    for (pl, &(fill, _, _)) in u.placements.iter().enumerate() {
++        if pls[pl][4] >= pls[pl][6] {
++            continue;
++        }
++        let s0 = first[fill as usize];
++        for n in 0..u.fills[fill as usize].0.len() as u32 {
++            items.push([pl as u32, s0 + n]);
++        }
++    }
++    rows.push(("cpu.items".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let mut prows: Vec<[u32; 2]> = Vec::new();
++    for (pl, q) in pls.iter().enumerate() {
++        for j in q[5]..q[7] {
++            prows.push([pl as u32, j as u32]);
++        }
++    }
++    rows.push(("cpu.box_rows".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let mut slot_info: Vec<[i32; 4]> = Vec::new();
++    for (pl, q) in pls.iter().enumerate() {
++        let eo = i32::from(q[2] as u32 == spinext_core::layout::RULE_EVEN_ODD);
++        for j in q[5]..q[7] {
++            for k in q[4]..q[6] {
++                slot_info.push([k, j, eo, pl as i32]);
++            }
++        }
++    }
++    rows.push(("cpu.slot_table".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let mut counts = vec![0u32; slot_info.len()];
++    for &[pl, si] in &items {
++        rx_enum_cpu(&pls[pl as usize], &segs[si as usize], |slot| counts[slot] += 1);
++    }
++    rows.push(("cpu.count_for_sizing".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    let t = Instant::now();
++    let z = rx_ztables(u);
++    rows.push(("cpu.z_tables".to_string(), t.elapsed().as_secs_f64() * 1e6));
++    std::hint::black_box((&prows, &counts, &z.zi, &z.inst, &z.grp, &items));
++    rows
++}
++
++/// |difference| histogram of V (units of 1/2048 of a pixel).
++#[derive(Clone, Default)]
++struct VHist {
++    n: u64,
++    differ: u64,
++    max: f64,
++    bins: [u64; 8],
++}
++
++impl VHist {
++    fn add(&mut self, d: f64) {
++        let d = d.abs();
++        self.n += 1;
++        if d >= 0.5 {
++            self.differ += 1;
++        }
++        self.max = self.max.max(d);
++        let r = d.round() as u64;
++        let b = match r {
++            0..=3 => r as usize,
++            4..=7 => 4,
++            8..=15 => 5,
++            16..=31 => 6,
++            _ => 7,
++        };
++        self.bins[b] += 1;
++    }
++
++    fn text(&self) -> String {
++        format!(
++            "pixels {}; max |diff| {:.2} (of 2048; {:.2}/255); differ (|d| ≥ 0.5) {} ({:.4}%); \
++             |diff| rounded 0 {}, 1 {}, 2 {}, 3 {}, 4-7 {}, 8-15 {}, 16-31 {}, 32+ {}",
++            self.n,
++            self.max,
++            self.max * 255.0 / 2048.0,
++            self.differ,
++            100.0 * self.differ as f64 / self.n.max(1) as f64,
++            self.bins[0],
++            self.bins[1],
++            self.bins[2],
++            self.bins[3],
++            self.bins[4],
++            self.bins[5],
++            self.bins[6],
++            self.bins[7]
++        )
++    }
++}
++
++/// RULE I's contribution with the true line (f64): the band piece's ends
++/// exact, K exact; added to the PPT = 16 pixels of a tile row.
++fn rx3_true_row(sg: [i32; 4], xt: i64, yt: i64, v: &mut [f64; 16]) {
++    let (mut x0, mut y0, mut x1, mut y1) =
++        (f64::from(sg[0]), f64::from(sg[1]), f64::from(sg[2]), f64::from(sg[3]));
++    let mut sgn = 1.0;
++    if y0 > y1 {
++        (x0, y0, x1, y1) = (x1, y1, x0, y0);
++        sgn = -1.0;
++    }
++    let (ya, yb) = (y0.max(yt as f64), y1.min(yt as f64 + 32.0));
++    let h = yb - ya;
++    if h <= 0.0 {
++        return;
++    }
++    let (dx, dy) = (x1 - x0, y1 - y0);
++    let xa = x0 + dx * (ya - y0) / dy;
++    let xb = x0 + dx * (yb - y0) / dy;
++    let (xlo, xhi) = (xa.min(xb), xa.max(xb));
++    let w = xhi - xlo;
++    let k = |c: f64| -> f64 {
++        if c <= xlo {
++            0.0
++        } else if c >= xhi {
++            h * w + 2.0 * h * (c - xhi)
++        } else {
++            h * (c - xlo) * (c - xlo) / w
++        }
++    };
++    let mut kp = k(xt as f64);
++    for (q, vq) in v.iter_mut().enumerate() {
++        let kn = k((xt + 32 * (q as i64 + 1)) as f64);
++        *vq += sgn * (kn - kp);
++        kp = kn;
++    }
++}
++
++const RX3_Z: [(&str, Grid); 5] = [
++    ("blit_clear_z", Grid::BlitClearZ),
++    ("rx_zcount", Grid::Slots),
++    ("rx_zscan", Grid::One1024),
++    ("rx_zwrite", Grid::Slots),
++    ("rx_zsort", Grid::Tiles),
++];
++
++/// The paths to pixels: name, coverage dispatch (none for the fused
++/// blends), blend.
++const RX3_PATHS: [(&str, Option<(&str, Grid)>, &str); 6] = [
++    ("exact", Some(("rx_cov_exact4_list", Grid::Indirect(64))), "rx_blend"),
++    ("exact_split", Some(("rx_cov_exact4_split", Grid::Indirect(64))), "rx_blend"),
++    ("float", Some(("rx_cov_float4_list", Grid::Indirect(64))), "rx_blend"),
++    ("rule_i", Some(("rx_cov_int4", Grid::Indirect(64))), "rx_blend"),
++    ("fused_exact", None, "rx_blend_fused_exact"),
++    ("fused_rule_i", None, "rx_blend_fused_int"),
++];
++
++fn rx3_path(c: Option<(&'static str, Grid)>, blend: &'static str) -> Vec<(&'static str, Grid)> {
++    let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++    if let Some(c) = c {
++        d.push(c);
++    }
++    d.extend(RX3_Z);
++    d.push((blend, Grid::Tiles));
++    d
++}
++
++/// |difference| per channel of two RGBA8 images: bins 0, 1, 2, 3, 4-7,
++/// 8+; and the pixels with any channel differing.
++fn rx3_image_diff(got: &[u8], want: &[u8]) -> String {
++    let mut bins = [0u64; 6];
++    let mut max = 0u8;
++    let mut px = 0u64;
++    for (g, w) in got.chunks_exact(4).zip(want.chunks_exact(4)) {
++        let mut any = false;
++        for c in 0..4 {
++            let d = g[c].abs_diff(w[c]);
++            max = max.max(d);
++            any |= d != 0;
++            let b = match d {
++                0..=3 => d as usize,
++                4..=7 => 4,
++                _ => 5,
++            };
++            bins[b] += 1;
++        }
++        px += u64::from(any);
++    }
++    let n = want.len() / 4;
++    format!(
++        "pixels {n}; differing pixels {px} ({:.4}%); channel max |diff| {max}; channel |diff| 0 \
++         {}, 1 {}, 2 {}, 3 {}, 4-7 {}, 8+ {}",
++        100.0 * px as f64 / n.max(1) as f64,
++        bins[0],
++        bins[1],
++        bins[2],
++        bins[3],
++        bins[4],
++        bins[5]
++    )
++}
++
++fn d2r3_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
++    let block = format!(
++        "d2r3/{unit}/relaxed per-tile path to the surface's pixels; zoom view A, first \
++         preparation, tile 16; one command buffer a path"
++    );
++    let samples = h.params.b2b_samples;
++    let u = unit_fills(unit)?;
++    let mut f = rx_frame(&u);
++    let (w, hgt) = u.size;
++    let (tw, th) = (((w + 15) / 16) as u32, ((hgt + 15) / 16) as u32);
++    f.p.tiles = tw * th;
++    let z = rx_ztables(&u);
++    let mut items: Vec<(String, String)> = Vec::new();
++
++    // The frame's content and today's pixels (the reference renderer).
++    let fr = &u.frame;
++    {
++        let g_clip = fr.groups.iter().filter(|g| g.clip.is_some()).count();
++        let g_op = fr.groups.iter().filter(|g| g.opacity != 255).count();
++        let i_op = fr.instances.iter().filter(|i| i.opacity != 255).count();
++        let i_grp = fr.instances.iter().filter(|i| i.group != 0).count();
++        let full = spinext_core::frame::Rect { x0: 0, y0: 0, x1: w, y1: hgt };
++        let i_clip = fr
++            .instances
++            .iter()
++            .filter(|i| {
++                i.clip.x0 > full.x0 || i.clip.y0 > full.y0 || i.clip.x1 < full.x1 || i.clip.y1 < full.y1
++            })
++            .count();
++        let depth = z.grp.iter().map(|g| g[2]).max().unwrap_or(0);
++        let noinst = z.zi.iter().filter(|q| q[1] == 2).count();
++        items.push((
++            "frame".to_string(),
++            format!(
++                "instances {}, groups {}, groups with a clip {g_clip}, groups with opacity < 255 \
++                 {g_op}, instances with opacity < 255 {i_op}, instances in a group {i_grp}, \
++                 instances whose clip rectangle is inside the surface {i_clip}, deepest group \
++                 {depth}, clips of groups with no instance {noinst}, placements not queued (no \
++                 coverage here) {}; all handled by the blend (composite's stack ported)",
++                fr.instances.len(),
++                fr.groups.len(),
++                u.not_queued
++            ),
++        ));
++    }
++    let bu = load_unit(unit)?;
++    let views = scripted_views(BenchKind::Zoom, bu.home, bu.dims)
++        .ok_or_else(|| format!("{block}: no zoom views"))?;
++    let reference: Vec<u8> = {
++        let mut refstage = Stage::new(bu.reference)?;
++        let mut target = spinext_core::Target::new(bu.size);
++        let built = refstage.draw_into(
++            &bu.demo,
++            &views[0],
++            bu.demo.background,
++            spinext_core::TileSize::T16,
++            &mut target,
++        )?;
++        let same = built.frame.instances.len() == fr.instances.len()
++            && built.frame.groups.len() == fr.groups.len()
++            && built.frame.background == fr.background
++            && built.frame.instances.iter().zip(&fr.instances).all(|(a, b)| {
++                (a.dx, a.dy, a.color, a.opacity, a.clip, a.group)
++                    == (b.dx, b.dy, b.color, b.opacity, b.clip, b.group)
++            })
++            && built.frame.groups.iter().zip(&fr.groups).all(|(a, b)| {
++                (a.parent, a.opacity, a.clip.map(|c| (c.dx, c.dy)))
++                    == (b.parent, b.opacity, b.clip.map(|c| (c.dx, c.dy)))
++            });
++        items.push((
++            "reference".to_string(),
++            format!(
++                "today's pixels: the {:?} renderer's frame of view A (byte-equal to metal's by \
++                 R46 and the bench blocks' check); its frame equals this one in every \
++                 instance and group field but raster ids: {same}",
++                bu.reference
++            ),
++        ));
++        target.into_bytes()
++    };
++
++    let r = metal(&block)?;
++    let device: Retained<Device> = objc2::Message::retain(r.device());
++    let rx = Rx::new(&device)?;
++    let p = f.p;
++    let slots = p.slots as usize;
++    let u32s = |v: &[u32]| -> Vec<u8> {
++        let mut o: Vec<u8> = v.iter().flat_map(|w| w.to_le_bytes()).collect();
++        if o.is_empty() {
++            o.resize(16, 0);
++        }
++        o
++    };
++    let zeros = |n: usize| vec![0u8; n.max(16)];
++    let mut shuffled = f.items.clone();
++    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
++    for i in (1..shuffled.len()).rev() {
++        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
++        let j = (seed >> 33) as usize % (i + 1);
++        shuffled.swap(i, j);
++    }
++    let bg = fr.background;
++    let q = [
++        tw,
++        th,
++        tw * th,
++        u32::from_le_bytes([bg.r, bg.g, bg.b, bg.a]),
++        w as u32,
++        hgt as u32,
++        fr.instances.len() as u32,
++        fr.groups.len() as u32,
++    ];
++    let tiles = (tw * th) as usize;
++    let mut bufs = RxBufs {
++        params: shared_buffer(&device, &p.bytes()),
++        items: shared_buffer(&device, &words(&f.items, u32::to_le_bytes)),
++        items_shuffled: shared_buffer(&device, &words(&shuffled, u32::to_le_bytes)),
++        pls: shared_buffer(&device, &words(&f.pls, i32::to_le_bytes)),
++        segs: shared_buffer(&device, &words(&f.segs, i32::to_le_bytes)),
++        counts: shared_buffer(&device, &zeros(slots * 4)),
++        carry: shared_buffer(&device, &zeros(slots * 64)),
++        offsets: shared_buffer(&device, &zeros(slots * 4)),
++        cursor: shared_buffer(&device, &zeros(slots * 4)),
++        recs: shared_buffer(&device, &zeros(p.rec_cap as usize * 16)),
++        block_sums: shared_buffer(&device, &zeros(p.blocks as usize * 4)),
++        prows: shared_buffer(&device, &words(&f.prows, u32::to_le_bytes)),
++        slot_info: shared_buffer(&device, &words(&f.slot_info, i32::to_le_bytes)),
++        cov: shared_buffer(&device, &zeros(slots * 256)),
++        list: shared_buffer(&device, &zeros(slots * 4)),
++        list_count: shared_buffer(&device, &zeros(16)),
++        args: shared_buffer(&device, &u32s(&[1, 1, 1, 0])),
++        ext: vec![
++            shared_buffer(&device, &u32s(&q)),
++            shared_buffer(&device, &words(&z.zi, u32::to_le_bytes)),
++            shared_buffer(&device, &words(&z.inst, i32::to_le_bytes)),
++            shared_buffer(&device, &words(&z.grp, u32::to_le_bytes)),
++            shared_buffer(&device, &zeros(tiles * 4)),
++            shared_buffer(&device, &zeros((tiles + 1) * 4)),
++            shared_buffer(&device, &zeros(tiles * 4)),
++            shared_buffer(&device, &zeros(slots * 8)),
++            shared_buffer(&device, &zeros(w as usize * hgt as usize * 4)),
++            shared_buffer(&device, &zeros(16)),
++            shared_buffer(&device, &zeros(16)),
++        ],
++    };
++    let word = |b: &[u8], i: usize| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
++
++    // The list's length, then V's buffer (list position × 256 words).
++    rx.run(&bufs, &p, false, &bufs.cov, &RX2_BUILD)?;
++    let n_list = (word(&unsafe { read_shared(&bufs.args) }, 3) as usize).min(slots);
++    bufs.ext[10] = shared_buffer(&device, &zeros(n_list * 1024));
++
++    // D2R3_TIMING_ONLY (probe smoke runs): no checks.
++    let checks = std::env::var_os("D2R3_TIMING_ONLY").is_none();
++    // 1. Pixels against today's, hashes, the z list.
++    for (name, c, blend) in RX3_PATHS.iter().copied().filter(|_| checks) {
++        let d = rx3_path(c, blend);
++        let mut hs = Vec::new();
++        for (run, shuf) in [(0, false), (1, false), (2, false), (3, true)] {
++            rx.run(&bufs, &p, shuf, &bufs.cov, &d)?;
++            // SAFETY: shared storage; `run` waited.
++            let got = unsafe { read_shared(&bufs.ext[8]) };
++            let got = &got[..reference.len()];
++            hs.push(fnv(got));
++            if run != 0 {
++                continue;
++            }
++            let err = unsafe { read_shared(&bufs.ext[9]) };
++            items.push((
++                format!("pixels.{name}"),
++                format!(
++                    "against today's: {}; error word {}, RULE I 64-bit pieces {}",
++                    rx3_image_diff(got, &reference),
++                    word(&err, 0),
++                    word(&err, 1)
++                ),
++            ));
++            if name == "exact" {
++                let ts = unsafe { read_shared(&bufs.ext[5]) };
++                let mut most = 0u32;
++                for t in 0..tiles {
++                    most = most.max(word(&ts, t + 1) - word(&ts, t));
++                }
++                items.push((
++                    "z_list".to_string(),
++                    format!(
++                        "entries {} over {tiles} surface tiles; most in a tile {most} (sort \
++                         capacity 2048); non-empty slots {n_list}",
++                        word(&ts, tiles)
++                    ),
++                ));
++            }
++        }
++        items.push((
++            format!("repeatable.pixels.{name}"),
++            format!(
++                "image hash, runs 1 to 3 then shuffled items: {hs:x?}; {}",
++                if hs.iter().all(|x| *x == hs[0]) { "all equal" } else { "NOT all equal" }
++            ),
++        ));
++    }
++
++    // 3. RULE I: coverage against the exact walk; V against the exact
++    // direct form and the true line.
++    if checks {
++        let mut want = vec![0u8; slots * 256];
++        let mut cur: Option<(usize, (i64, i64, usize, Vec<i32>))> = None;
++        for (s, info) in f.slot_info.iter().enumerate() {
++            let pl = info[3] as usize;
++            if cur.as_ref().map(|c| c.0) != Some(pl) {
++                cur = Some((pl, rx_exact_box(&f, &u, pl)));
++            }
++            let (bx, by, bw, v) = &cur.as_ref().unwrap().1;
++            let rule = f.pls[pl][2] as u32;
++            for lid in 0..256usize {
++                let (lx, ly) = ((lid % 16) as i64, (lid / 16) as i64);
++                let (x, y) = (16 * i64::from(info[0]) + lx, 16 * i64::from(info[1]) + ly);
++                want[s * 256 + lid] = spinext_metal::model::composite::coverage(
++                    i64::from(v[((y - by) as usize) * bw + (x - bx) as usize]),
++                    rule,
++                );
++            }
++        }
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push(("blit_clear_z", Grid::BlitClearZ));
++        d.push(("rx_cov_int4", Grid::Indirect(64)));
++        let mut hs = Vec::new();
++        for (run, shuf) in [(0, false), (1, false), (2, false), (3, true)] {
++            let cov_buf = shared_buffer(&device, &zeros(slots * 256));
++            rx.run(&bufs, &p, shuf, &cov_buf, &d)?;
++            let got = unsafe { read_shared(&cov_buf) };
++            hs.push(fnv(&got[..slots * 256]));
++            if run != 0 {
++                continue;
++            }
++            let list = unsafe { read_shared(&bufs.list) };
++            let mut listed = vec![false; slots];
++            for g in 0..n_list {
++                listed[word(&list, g) as usize] = true;
++            }
++            let (mut on, mut off) = (CovHist::default(), CovHist::default());
++            for s in 0..slots {
++                let hist = if listed[s] { &mut on } else { &mut off };
++                for lid in 0..256 {
++                    hist.add(got[s * 256 + lid], want[s * 256 + lid]);
++                }
++            }
++            items.push((
++                "rule_i.coverage_vs_exact.listed_slots".to_string(),
++                format!("slots {n_list}; {}", on.text()),
++            ));
++            items.push((
++                "rule_i.coverage_vs_exact.empty_slots".to_string(),
++                format!("(not written; compared as 0) {}", off.text()),
++            ));
++        }
++        items.push((
++            "repeatable.rule_i".to_string(),
++            format!(
++                "coverage hash, runs 1 to 3 then shuffled items: {hs:x?}; {}",
++                if hs.iter().all(|x| *x == hs[0]) { "all equal" } else { "NOT all equal" }
++            ),
++        ));
++        drop(want);
++        // V: exact direct form, RULE I, the true line (RULE I's formula in
++        // f64 on the exact line).
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push(("rx_v_exact4", Grid::Indirect(64)));
++        rx.run(&bufs, &p, false, &bufs.cov, &d)?;
++        let v_exact = unsafe { read_shared(&bufs.ext[10]) };
++        // The list's order differs from run to run (atomic appends): V
++        // of the exact run by slot.
++        let list_e = unsafe { read_shared(&bufs.list) };
++        let mut pos_e = vec![usize::MAX; slots];
++        for g in 0..n_list {
++            pos_e[word(&list_e, g) as usize] = g;
++        }
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push(("blit_clear_z", Grid::BlitClearZ));
++        d.push(("rx_v_int4", Grid::Indirect(64)));
++        rx.run(&bufs, &p, false, &bufs.cov, &d)?;
++        let v_int = unsafe { read_shared(&bufs.ext[10]) };
++        let wide = word(&unsafe { read_shared(&bufs.ext[9]) }, 1);
++        let list = unsafe { read_shared(&bufs.list) };
++        let offs = unsafe { read_shared(&bufs.offsets) };
++        let cnts = unsafe { read_shared(&bufs.counts) };
++        let carry = unsafe { read_shared(&bufs.carry) };
++        let recs = unsafe { read_shared(&bufs.recs) };
++        let rec = |i: usize| -> [i32; 4] {
++            [0, 1, 2, 3].map(|k| word(&recs, 4 * i + k) as i32)
++        };
++        // V's sign: R31's V and RULE I's may differ in sign (coverage takes
++        // |V|); each comparison is made both ways and the closer kept.
++        let (mut ie, mut it, mut et) = (VHist::default(), VHist::default(), VHist::default());
++        let (mut ie2, mut it2, mut et2) = (VHist::default(), VHist::default(), VHist::default());
++        for g in 0..n_list {
++            let s = word(&list, g) as usize;
++            let info = f.slot_info[s];
++            let (off, n) = (word(&offs, s) as usize, word(&cnts, s) as usize);
++            for ly in 0..16usize {
++                let yt = 512 * i64::from(info[1]) + 32 * ly as i64;
++                let xt = 512 * i64::from(info[0]);
++                let mut v = [64.0 * f64::from(word(&carry, s * 16 + ly) as i32); 16];
++                for r in off..off + n {
++                    rx3_true_row(rec(r), xt, yt, &mut v);
++                }
++                for lx in 0..16usize {
++                    let i = g * 256 + ly * 16 + lx;
++                    let ie_ = pos_e[s] * 256 + ly * 16 + lx;
++                    let (a, b) =
++                        (f64::from(word(&v_int, i) as i32), f64::from(word(&v_exact, ie_) as i32));
++                    ie.add(a - b);
++                    it.add(a - v[lx]);
++                    et.add(b - v[lx]);
++                    ie2.add(a + b);
++                    it2.add(a + v[lx]);
++                    et2.add(b + v[lx]);
++                }
++            }
++        }
++        for (name, a, b) in [
++            ("v.rule_i_vs_exact", ie, ie2),
++            ("v.rule_i_vs_true_line", it, it2),
++            ("v.exact_vs_true_line", et, et2),
++        ] {
++            let (h, sign) = if a.differ <= b.differ { (a, "same sign") } else { (b, "opposite sign") };
++            items.push((name.to_string(), format!("({sign}) {}", h.text())));
++        }
++        items.push((
++            "rule_i.range".to_string(),
++            format!("pieces on the 64-bit path (w ≥ 2^13), one run: {wide}"),
++        ));
++        bufs.ext[10] = shared_buffer(&device, &zeros(16));
++    }
++    for (k, v) in &items {
++        eprintln!("{unit} {k}: {v}");
++    }
++
++    let mut fulls: Vec<(String, Vec<(&'static str, Grid)>)> = RX3_PATHS
++        .iter()
++        .map(|(n, c, b)| (format!("pixels.{n}"), rx3_path(*c, b)))
++        .collect();
++    {
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push(("rx_cov_int4", Grid::Indirect(64)));
++        fulls.push(("whole.rule_i_coverage".to_string(), d));
++        let mut d: Vec<(&'static str, Grid)> = RX2_BUILD.to_vec();
++        d.push(("rx_cov_exact4_list", Grid::Indirect(64)));
++        fulls.push(("whole.exact_coverage".to_string(), d));
++    }
++    let stages: Vec<(String, Vec<(&'static str, Grid)>)> = vec![
++        ("stage.build".to_string(), RX2_BUILD.to_vec()),
++        ("stage.cov_exact4_list".to_string(), vec![("rx_cov_exact4_list", Grid::Indirect(64))]),
++        ("stage.cov_exact4_split".to_string(), vec![("rx_cov_exact4_split", Grid::Indirect(64))]),
++        ("stage.cov_float4_list".to_string(), vec![("rx_cov_float4_list", Grid::Indirect(64))]),
++        ("stage.cov_rule_i4".to_string(), vec![("rx_cov_int4", Grid::Indirect(64))]),
++        ("attr.rule_i4_no_64bit".to_string(), vec![("rx_cov_int4_attr1", Grid::Indirect(64))]),
++        ("attr.rule_i4_rejects_only".to_string(), vec![("rx_cov_int4_attr2", Grid::Indirect(64))]),
++        ("attr.rule_i4_to_rhu".to_string(), vec![("rx_cov_int4_attr3", Grid::Indirect(64))]),
++        ("stage.z_all".to_string(), RX3_Z.to_vec()),
++        ("stage.z_clear_count".to_string(), RX3_Z[..2].to_vec()),
++        ("stage.z_scan".to_string(), RX3_Z[2..3].to_vec()),
++        ("stage.z_scan_write".to_string(), RX3_Z[2..4].to_vec()),
++        ("stage.z_sort".to_string(), RX3_Z[4..5].to_vec()),
++        ("stage.blend".to_string(), vec![("rx_blend", Grid::Tiles)]),
++        ("stage.blend_fused_exact".to_string(), vec![("rx_blend_fused_exact", Grid::Tiles)]),
++        ("stage.blend_fused_rule_i".to_string(), vec![("rx_blend_fused_int", Grid::Tiles)]),
++    ];
++    h.block(
++        block.clone(),
++        Pace::B2b,
++        samples,
++        &device,
++        &mut FrameFn(|| {
++            let mut rows = Vec::new();
++            for (name, d) in &fulls {
++                rows.push((name.clone(), rx.run(&bufs, &p, false, &bufs.cov, d)? * 1e6));
++            }
++            // Stages after a whole exact path (the buffers in its state).
++            rx.run(&bufs, &p, false, &bufs.cov, &fulls[0].1)?;
++            for (name, d) in &stages {
++                rows.push((name.clone(), rx.run(&bufs, &p, false, &bufs.cov, d)? * 1e6));
++            }
++            rows.extend(rx_cpu_tables(&u));
 +            Ok(FrameOut { rows, gpu: None })
 +        }),
 +        items,
@@ -5596,7 +7112,7 @@ index 1741649..7824f09 100644
              #[cfg(feature = "baselines")]
              Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
 diff --git a/spinext/crates/spinext-timing/src/workloads/mod.rs b/spinext/crates/spinext-timing/src/workloads/mod.rs
-index 56492cf..6a6f699 100644
+index 56492cf..d913ee0 100644
 --- a/spinext/crates/spinext-timing/src/workloads/mod.rs
 +++ b/spinext/crates/spinext-timing/src/workloads/mod.rs
 @@ -65,6 +65,8 @@ mod churn;
@@ -5630,7 +7146,7 @@ index 56492cf..6a6f699 100644
  }
  
  impl Unit {
-@@ -297,10 +307,40 @@ impl Unit {
+@@ -297,10 +307,48 @@ impl Unit {
              Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
              Unit::BenchSecond(s) => format!("bench-second:{s}"),
              Unit::Baselines(s) => format!("baselines:{s}"),
@@ -5659,6 +7175,14 @@ index 56492cf..6a6f699 100644
 +    Unit::D2("relaxed-paris-2048x2048"),
 +];
 +
++/// PROBE: the `d2-relaxed3` units (relaxed path to pixels; RULE I).
++pub const D2R3_UNITS: [Unit; 4] = [
++    Unit::D2("relaxed3-tiger-1280x800"),
++    Unit::D2("relaxed3-tiger-2048x2048"),
++    Unit::D2("relaxed3-paris-1280x800"),
++    Unit::D2("relaxed3-paris-2048x2048"),
++];
++
 +/// PROBE (gscale): the `flush-scenes` units, over
 +/// [`bench::BENCH_UNITS`]' four units. Not in the default set.
 +pub const FLUSH_SCENES_UNITS: [Unit; 4] = [
@@ -5671,7 +7195,7 @@ index 56492cf..6a6f699 100644
  /// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
  /// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
  /// a build with the feature `baselines`.
-@@ -713,6 +753,14 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
+@@ -713,6 +761,14 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
      format!("{unit}{rest}; {capacity}")
  }
  
