@@ -152,6 +152,8 @@ Goal: make "near-optimal" quantitative.
   (OQ-10). Must compose around the renderer, not inside it (Forma
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
+  Design: design/022 (approved, D-111); first its probes e1 and e2 and
+  the image item's own design (e3).
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).
 - Self-documenting shapeland: active-essay-style interactive docs rendered

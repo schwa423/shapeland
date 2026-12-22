@@ -1691,3 +1691,16 @@ Josh approved three changes for step t2 of design/021:
   compaction, clearing the queues after a flush, placing items from
   bounds, and validating the frame. `write_tables` also covers the flat
   fills' tables.
+
+## D-111 — design/022 (effects on scene nodes) approved (2026-12-22)
+
+Josh approved the design with its eight picks. On Q1, how an effect's
+output enters the z-order, he took the narrow image item (whole-pixel
+offset, enlarged by a power of two), **with the possibility of growing
+into the wide one** (any position, scale and rotation) later: the
+separate design for the image item (step e3) keeps that way open.
+
+What it covers is the design's section "What approval covers": the
+design as the contract, probes e1 and e2, and the writing of e3's
+design. No change to `SPEC.md`, a renderer or the `Renderer` traits.
+OQ-11 is answered; OQ-8 and OQ-50 in part; OQ-51 to OQ-54 are added.
