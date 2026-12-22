@@ -591,9 +591,10 @@ All *(inference)* from BG and the tables above.
   coverage convolved with the light's shape scaled by the height gap,
   so one blur width serves a whole caster and receiver pair. That is
   the "shadow of a path" of section 5.2 at another transform. It is
-  exact for one caster only: shadows of several casters under one light
-  do not simply multiply. *(inference from the geometry; no source in
-  the notes)*
+  exact for any number of casters on one plane, blurred as one shape;
+  for casters on two planes the product of their shadows errs by at
+  most a quarter, and only where both soft edges overlap. *(derived in
+  `design/022-effects.md` section 3c; no source in the notes)*
 - **Lighting already forces the structure effects need.** It composes
   around the renderer, as passes over rendered output (BG), so each
   plane is an image by then. Subtree effects inside a plane run before
