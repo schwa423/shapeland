@@ -187,3 +187,13 @@ added to the fast tier; the line of the `#[inline(always)]`.
    fill has no `submit` slice.
 6. `trace-diff --judged` refuses a traced comparison: its test is still
    yours.
+
+## Rulings on Part 2 (main session, 2026-12-22)
+
+1. `validate` also covers `validate_render` in `render()`: confirmed.
+2. `place_items` is one slice a render, the per-band calls inside it:
+   confirmed.
+3. `frame/rasterize_checked_all` gets no row: confirmed; no block
+   makes that call outside the layer.
+4. `render_call/flush/submit` keeps its row, and `TRACE.md` says that
+   no block of the harness reaches it.
