@@ -658,6 +658,30 @@ pub fn anchored_item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i6
     out
 }
 
+// --------------------------------------------------------- narrow walk
+
+/// Whether every quantity the walk of `s`'s items computes fits a signed
+/// 32-bit integer, so that the kernels may walk it in 32 bits
+/// (`walk()` in `rasterize.metal`; research/spinext-gpu-scaling-followup.md,
+/// section 7): each coordinate of `s` is at most 2^20 in magnitude (R7's
+/// prepared vertex limit) and |x1 − x0|·|y1 − y0| < 2^31, whichever item
+/// of `s` is walked. A segment for which this is false keeps the 64-bit
+/// walk.
+///
+/// Why it suffices, with dx = x1 − x0, dy = y1 − y0, u the major
+/// coordinate, v the other, d = |u1 − u0| and s the sign of u1 − u0:
+/// every grid line a walk visits lies strictly between the end points,
+/// so the order test's products |Y − y0|·|dx| and |X − x0|·|dy| are below
+/// |dx|·|dy|; a cell's start, written q = v0 + ⌊s·dv·(U − u0) / d⌋ with
+/// the same remainder as R24's ⌊N / d⌋ (N = v0·du + dv·(U − u0)), divides
+/// |dv·(U − u0)| < |dv|·d; the anchored cuts are 32-bit already (see
+/// [`anchored_item_points`]); and coordinates, sums of two coordinates,
+/// covers and areas stay below 2^22.
+pub fn walk_fits_32(s: &Segment) -> bool {
+    let _ = s;
+    todo!("step n2: the narrow walk's condition")
+}
+
 /// Appends the items of `s`, the batch's segment number `segment`, to
 /// `out`: as [`segment_items`].
 pub(crate) fn push_segment_items(s: &Segment, segment: u32, out: &mut Vec<BatchItem>) {
