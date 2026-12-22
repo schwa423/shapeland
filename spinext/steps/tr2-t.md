@@ -164,3 +164,26 @@ added to the fast tier; the line of the `#[inline(always)]`.
   codegen unit a crate; lines are explained, not absent.
 - One more test: `trace-diff --judged` refuses a comparison whose
   verdict is `traced`, with a message that says so.
+
+## Rulings on the audit (main session, 2026-12-22; D-110)
+
+1. The renderer's leaf is **`submit`**, under `flush` and `render_call`.
+   `TRACE.md` and design/021's flows read `submit` for it.
+2. You edit the three tests D-110 names, and nothing else in them:
+   what they assert today, they assert of slices whose category is
+   `timing`. In `a_traced_runs_files` the summary's line for a block is
+   compared with the count of slices in its own file.
+3. **New names**, all children of the function that runs them:
+   `settle` (`settle_for_compaction`), `clear` (the queues' clearing
+   after `encode_and_commit`), `place_items` (`place_items_from_bounds`
+   and its candidates), `validate` (`validate_frame`). `write_tables`
+   covers `write_flat_tables` too, `bytes` summed.
+4. **Renderer slices directly under `frame`** (`render:glyph`,
+   `churn:glyph`, `flush_no_wait`) get rows in `TRACE.md` under that
+   parent; no `render_call` is added to those blocks.
+5. Your readings are confirmed: `passes` on `render_call/encode`;
+   `early` 0 or 1 a flush; `plan` covers `plan_flush` and `plan_flat`.
+   `TRACE.md` says that `items` is 0 on a flat flush and that a chunked
+   fill has no `submit` slice.
+6. `trace-diff --judged` refuses a traced comparison: its test is still
+   yours.
