@@ -125,6 +125,14 @@ Goal: make "near-optimal" quantitative.
   feature-gated), GPU timestamp spans via wgpu-profiler; document the macOS
   Instruments (os_signpost, Metal System Trace) and Xcode Metal GPU capture
   workflow (OQ-20).
+  - Brought forward for the Spinext frame loop: design/021 (approved
+    2026-12-22, D-104): nested slices, GPU times on the same timeline,
+    `trace-diff` between two builds. Steps t1a to t6 (t4 not approved).
+    - [ ] t1a + t1b (recorder, harness slices, `trace-diff`)
+    - [ ] t2 (renderer's CPU-side slices; the replay as acceptance)
+    - [ ] t3 (GPU tracks and flows)
+    - [ ] t5 (`spinext-simd` slices, lent threads)
+    - [ ] t6 (overhead comparisons, report)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.
