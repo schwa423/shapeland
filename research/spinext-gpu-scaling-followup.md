@@ -450,3 +450,57 @@ frame still reads well above its staged sum (8.4 against 4.3 ms, and
 12.8 to 14.5 against 8.7), the performance state of section 1, which is
 design/019's subject.
 
+
+## 10. A marker for solid tiles, and what it hides (counts)
+
+The owner's question: an interior tile's 256 coverage bytes are all
+255, so could such tiles share one well-known ID and hold no bytes?
+Counted on the CPU from the probe's frame tables and the exact
+coverage of every slot pixel, on the zoom frame of sections 5 to 9
+(`data/d2-solid/d2-solid.tsv`). Nothing here is timed.
+
+| Slots | Tiger 1280 × 800 | Tiger 2048 × 2048 | Paris 1280 × 800 | Paris 2048 × 2048 |
+|---|---|---|---|---|
+| allocated (bounding boxes) | 23,372 | 140,061 | 183,510 | 636,353 |
+| edge (a segment record) | 5,750 | 16,167 | 106,493 | 209,673 |
+| interior solid | 3,430 | 28,647 | 7,089 | 46,777 |
+| no record, cover changes by row | 0 | 0 | 147 | 752 |
+| untouched | 14,192 | 95,247 | 69,781 | 379,151 |
+| bytes allocated, MB | 6.0 | 35.9 | 47.0 | 162.9 |
+| bytes written today, MB | 2.35 | 11.47 | 29.11 | 65.84 |
+| bytes with a marker, MB | 1.47 | 4.14 | 27.30 | 53.87 |
+| solid share of written slots | 37% | 64% | 6.2% | 18.2% |
+
+- **The marker is worth much on Tiger and little on Paris.** Paris at
+  this view is mostly edge: its shapes are small against a 16 px
+  tile. The larger saving in memory is not allocating the untouched
+  slots of each bounding box (163 to 66 MB on Paris at 2048 × 2048),
+  which a count and a prefix sum over "needs bytes" gives; the probe
+  already has the per-slot counts, the scan kernels and the list of
+  non-empty slots.
+- **A fifth kind.** 147 and 752 Paris slots have no record and are
+  neither empty nor solid: a horizontal edge, which makes no record,
+  crosses the tile, so the incoming cover changes part of the way
+  down, and every pixel row is uniform. A marker scheme keeps bytes
+  for these (or 16 values a slot).
+- **Occlusion.** Taking in each surface tile the topmost solid entry
+  whose instance is opaque (opacity 255, an opaque colour, every
+  enclosing group at opacity 255 with no clip) and starting the blend
+  there skips 31% and 48% of Tiger's list entries and 4.1% and 12.2%
+  of Paris's. The median list depth on Paris goes from 30 to 28 and
+  from 15 to 13: 2,437 of its 2,606 groups have an opacity below 255,
+  so few solid tiles can hide anything. Edge slots that then need no
+  coverage at all: 812 and 2,774 on Tiger (14% and 17% of its edge
+  slots), 69 and 547 on Paris.
+- **In time, as estimates from section 7's stage times:** at most
+  0.07 and 0.3 ms of Paris's 5.6 and 9.0 ms coverage stage, and 0.05
+  and 0.34 ms of its 1.14 and 2.76 ms blend; on Tiger about 0.1 and
+  0.7 ms of blend.
+- **Not counted:** even-odd fills (no placement here uses one), group
+  clips, gradients, other views, retained and move frames.
+
+So the marker belongs in any per-tile design as a matter of course
+(Vello's "solid" command is the same idea, as far as the author
+recalls, unchecked), but on the scene that sets the per-tile path's
+cost it moves the totals by a few percent, and the ranking of section
+9 stands.

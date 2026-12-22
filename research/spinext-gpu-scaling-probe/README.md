@@ -107,3 +107,9 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   third time, after five hours of comparisons with nothing else
   running. The staged flush sums on Paris are 4.31 and 8.65 ms, against
   4.33 and 8.73 in the first run.
+- `data/d2-solid/d2-solid.tsv` (2026-12-22; CPU counts, `d2-counts
+  --solid`): the per-tile path's slots by kind (edge, interior solid,
+  untouched, and slots with no record whose cover changes by row), the
+  bytes a "solid" marker would leave, and what an opaque solid entry
+  hides beneath it in each surface tile's list. Follow-up section 10.
+  `d2.patch` holds this round's code (against `8e71d33`).
