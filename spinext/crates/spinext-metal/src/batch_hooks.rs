@@ -645,7 +645,6 @@ impl MetalRenderer {
                     Arg::Buf(&s.entries),
                     Arg::Buf(&s.entry_fill),
                     Arg::Buf(&s.entry_row),
-                    Arg::Buf(&s.fill_scratch),
                 ],
                 bound,
             );
