@@ -136,10 +136,11 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
-    BlockResult, CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
-    FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_APART_UNITS,
-    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS,
-    TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+    BlockResult, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
+    FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
+    FLAT_UNITS, FLUSH_APART_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile,
+    STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS, TYPING_UNITS, Unit,
+    XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
@@ -183,6 +184,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&TILE_COPY_UNITS)
         .chain(&TEXT_UNITS)
         .chain(&TEXT_BASELINES_UNITS)
+        .chain(&FIRST_HEAVY_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
         .copied()
@@ -228,6 +230,17 @@ fn text_baselines_units() -> Result<[Unit; 4], String> {
         Ok(TEXT_BASELINES_UNITS)
     } else {
         Err(workloads::TEXT_BASELINES_NEEDS_FEATURES.to_string())
+    }
+}
+
+/// The `first-heavy` units in a build with the feature `app-blocks`; in
+/// one without, [`workloads::FIRST_HEAVY_NEEDS_FEATURE`] (design/020
+/// section 1).
+fn first_heavy_units() -> Result<[Unit; 3], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(FIRST_HEAVY_UNITS)
+    } else {
+        Err(workloads::FIRST_HEAVY_NEEDS_FEATURE.to_string())
     }
 }
 
@@ -317,6 +330,11 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "tile-copy" => units.extend(tile_copy_units()?),
                         "text" => units.extend(text_units()?),
                         "text-baselines" => units.extend(text_baselines_units()?),
+                        "first-heavy" => units.extend(first_heavy_units()?),
+                        n if n.starts_with("first-heavy:") => {
+                            first_heavy_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
                         n if n.starts_with("text-baselines:") => {
                             text_baselines_units()?;
                             units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
@@ -1285,6 +1303,103 @@ mod text_baselines_group_tests {
                     "{ask}: {e:?}"
                 );
             }
+        }
+    }
+}
+
+/// The `first-heavy` group's selection (design/020 section 1): its three
+/// units are in no default set, are selected by `--blocks first-heavy` or by
+/// name only in a build with the feature `app-blocks`, and are refused
+/// without it.
+#[cfg(test)]
+mod first_heavy_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The three units are section 1's, in its order and by its names, and
+    /// neither the default `--blocks` nor any default set (`PACED_UNITS`
+    /// included) names one. Compiled with and without the feature.
+    ///
+    /// Catches: a unit added to a default set, `PACED_UNITS` first of all;
+    /// a unit left out, or named other than the design's.
+    #[test]
+    fn first_heavy_units_are_in_no_default_set() {
+        assert_eq!(
+            FIRST_HEAVY_UNITS.map(Unit::name),
+            [
+                "first-heavy:glyph-1280x800",
+                "first-heavy:tiger-2048x2048",
+                "first-heavy:paris-move-1280x800",
+            ]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(
+                !set.iter().any(|u| matches!(u, Unit::FirstHeavy(_))),
+                "{set:?}"
+            );
+        }
+    }
+
+    /// With the feature: `--blocks first-heavy` gives the three units in
+    /// order, each is also selected by its name, a name of no unit is
+    /// refused, `paced` gives none of them, and next to another group they
+    /// keep the order asked.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; a unit's name
+    /// that selects the whole group.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_first_heavy_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(units("first-heavy").unwrap(), FIRST_HEAVY_UNITS.to_vec());
+        for u in FIRST_HEAVY_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        for no in [
+            "first-heavy:",
+            "first-heavy:glyph",
+            "first-heavy:paris-1280x800",
+        ] {
+            assert!(units(no).is_err(), "{no}");
+        }
+        assert_eq!(units("paced").unwrap(), PACED_UNITS.to_vec());
+        assert_eq!(
+            units("flush,first-heavy:tiger-2048x2048").unwrap(),
+            vec![Unit::Flush, FIRST_HEAVY_UNITS[1]]
+        );
+    }
+
+    /// Without the feature: the group and each unit's name are refused with
+    /// an error naming the feature.
+    ///
+    /// READING: refused at the arguments, as `text` is, besides the host's
+    /// arm.
+    ///
+    /// Catches: a unit's name let through where the group is refused; an
+    /// error that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_first_heavy_group_needs_the_feature() {
+        for ask in [
+            "first-heavy",
+            "first-heavy:glyph-1280x800",
+            "flush,first-heavy",
+        ] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
         }
     }
 }

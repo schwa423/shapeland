@@ -77,6 +77,8 @@ pub mod crossing;
 #[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod first_heavy;
 #[cfg(target_os = "macos")]
 mod flat;
 #[cfg(target_os = "macos")]
@@ -289,6 +291,12 @@ pub enum Unit {
     /// [`Unit::Text`]'s. With the features `app-blocks` and `baselines`
     /// only, else the run is refused.
     TextBaselines(&'static str),
+    /// A heavy frame after a run of light ones, `metal` in place (the
+    /// `first-heavy` group, design/020 sections 1 and 5): the heavy frame
+    /// back to back, and paced in cycles after 1, 10 and 30 light ones. The
+    /// scene and the surface size its name gives, not the parameters'. With
+    /// the feature `app-blocks` only, else the run is refused.
+    FirstHeavy(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -342,6 +350,7 @@ impl Unit {
             Unit::TileCopy => "tile-copy".into(),
             Unit::Text(s) => format!("text:{s}"),
             Unit::TextBaselines(s) => format!("text-baselines:{s}"),
+            Unit::FirstHeavy(s) => format!("first-heavy:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
@@ -401,6 +410,20 @@ pub const TEXT_BASELINES_UNITS: [Unit; 4] = [
 /// features `app-blocks` and `baselines`.
 pub const TEXT_BASELINES_NEEDS_FEATURES: &str =
     "the text-baselines blocks need spinext-timing built with --features baselines,app-blocks";
+
+/// The `first-heavy` units (design/020 section 1). Not in the default set,
+/// not in [`PACED_UNITS`]; run only in a build with the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_UNITS: [Unit; 3] = [
+    Unit::FirstHeavy("glyph-1280x800"),
+    Unit::FirstHeavy("tiger-2048x2048"),
+    Unit::FirstHeavy("paris-move-1280x800"),
+];
+
+/// Why a `first-heavy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_NEEDS_FEATURE: &str =
+    "the first-heavy blocks need spinext-timing built with --features app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.

@@ -99,6 +99,20 @@ impl GpuTimes {
     }
 }
 
+#[cfg(all(test, feature = "app-blocks"))]
+thread_local! {
+    /// The factor of every [`GpuProbe::run`] of the thread since
+    /// [`take_runs`].
+    static RUNS: std::cell::RefCell<Vec<WorkFactor>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests: the factors of the dispatches [`GpuProbe::run`] was asked for on
+/// this thread since the last call, in order.
+#[cfg(all(test, feature = "app-blocks"))]
+pub(super) fn take_runs() -> Vec<WorkFactor> {
+    RUNS.take()
+}
+
 type Queue = ProtocolObject<dyn MTLCommandQueue>;
 
 /// The probe on one device: its queue, pipeline and output buffer.
@@ -163,6 +177,8 @@ impl GpuProbe {
     /// on the harness's queue, waits for it, and returns its GPU start and
     /// end. Fails if the command buffer does not complete.
     pub fn run(&self, factor: WorkFactor) -> Result<GpuTimes, String> {
+        #[cfg(all(test, feature = "app-blocks"))]
+        RUNS.with_borrow_mut(|r| r.push(factor));
         let threads = factor.threads();
         if threads > PROBE_THREADS || !threads.is_multiple_of(THREADS_PER_GROUP) {
             return Err(format!("a probe dispatch of {threads} threads"));
