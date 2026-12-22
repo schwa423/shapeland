@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use spinext_core::{Fill, RasterId, RasterValue, Rect, SurfaceSize, Target, TileSize};
+use spinext_core::{
+    Color, Fill, RasterBytes, RasterId, RasterValue, Rect, Renderer, SurfaceSize, Target, TileSize,
+};
+use spinext_cpu::CpuRenderer;
 use spinext_metal::metal::MTLCreateSystemDefaultDevice;
 use spinext_metal::model::packed::{frame_key, segment_packed, sort_packed};
 use spinext_metal::model::place::{Damage, frame_tables, place_items};
@@ -26,7 +29,7 @@ use spinext_testkit::multiapp::{
     Config, Granularity, Interaction, MultiApp, Phase, TextSource, WindowKind, noto_sans,
 };
 use spinext_testkit::rng::Rng;
-use spinext_testkit::scene::{FillId, SceneDesc};
+use spinext_testkit::scene::{FillId, InstanceDesc, SceneDesc};
 use spinext_testkit::textpage::{PageConfig, Placement, TextPage};
 use spinext_testkit::workload::union_area;
 
@@ -788,27 +791,136 @@ pub const QUALITY_VARIANTS: [Placement; 4] = [
 
 /// The columns of `DIR/quality.tsv`, in the design's order (design/020
 /// section 2).
-pub const QUALITY_COLUMNS: &[&str] = &[];
+pub const QUALITY_COLUMNS: &[&str] = &[
+    "em",
+    "variant",
+    "instances",
+    "ink_px",
+    "diff_px",
+    "over_8",
+    "over_32",
+    "max_diff",
+    "sum_abs",
+    "rel",
+    "pen_max",
+    "pen_mean",
+    "pen_mean_em",
+    "rasters",
+    "raster_bytes",
+    "cell_bytes",
+];
 
 /// The columns of `DIR/concat.tsv`, in the design's order (design/020
 /// section 2): `em`, then the counts.
 ///
 /// READING: "a row an em": the design lists the counted columns; `em`
 /// comes first, as `quality.tsv`'s does.
-pub const CONCAT_COLUMNS: &[&str] = &[];
+pub const CONCAT_COLUMNS: &[&str] = &[
+    "em",
+    "lines",
+    "lines_equal",
+    "instances",
+    "instances_differing",
+    "entries_differing",
+    "first_differing",
+    "line_entries",
+    "instance_entries",
+    "shared_px",
+];
 
 /// The line height of `app-counts text`'s page at `em` px: ⌈1.43 em⌉.
 pub fn text_line_height(em: f64) -> i32 {
-    let _ = em;
-    todo!("a2: text_line_height")
+    (1.43 * em).ceil() as i32
 }
 
 /// `app-counts text`'s page at `em` px (design/020 section 2): 4096 ×
 /// 2048, line height [`text_line_height`], as many lines as fit, glyphs
-/// from `font`. Margin, seed and extra lines are the builder's.
+/// from `font`. Margin 20 and seed 1, as the `text` units' pages; no
+/// extra lines (the count does not scroll).
 pub fn text_page(em: f64, font: PathBuf) -> PageConfig {
-    let _ = (em, font);
-    todo!("a2: text_page")
+    PageConfig {
+        size: TEXT_SIZE,
+        em_px: em,
+        line_height: text_line_height(em),
+        margin: 20,
+        glyphs: None,
+        extra_lines: 0,
+        text: TextSource::Font(font),
+        seed: 1,
+    }
+}
+
+/// The surface of `app-counts text`'s page.
+const TEXT_SIZE: SurfaceSize = SurfaceSize::new(4096, 2048);
+
+/// A scene rendered on `cpu` over the whole surface: the frame, the
+/// renderer that holds the scene's rasters and each fill's raster.
+struct Rendered {
+    scene: SceneDesc,
+    target: Target,
+    renderer: CpuRenderer,
+    rasters: BTreeMap<FillId, RasterId>,
+}
+
+/// `page`'s scene at `p`, scroll 0, rendered on `cpu` with damage over
+/// the whole surface; with `render` false, only rasterized.
+fn rendered(page: &mut TextPage, p: Placement, render: bool) -> Result<Rendered, String> {
+    let (mut scene, _) = page.scene(p, 0.0, 1);
+    let size = scene.frame.size;
+    scene.frame.damage = vec![Rect::of_surface(size)];
+    let mut renderer = CpuRenderer::new();
+    let fills: Vec<FillId> = scene.fills.keys().copied().collect();
+    let prepared = fills
+        .iter()
+        .map(|f| spinext_core::prepare(&scene.fills[f]).map_err(|e| format!("fill {}: {e:?}", f.0)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids = renderer
+        .rasterize_all(&prepared)
+        .map_err(|e| format!("rasterize: {e:?}"))?;
+    let rasters: BTreeMap<FillId, RasterId> = fills.into_iter().zip(ids).collect();
+    let mut target = Target::new(if render { size } else { SurfaceSize::new(1, 1) });
+    if render {
+        let frame = scene
+            .to_frame(&rasters)
+            .map_err(|id| format!("no fill {}", id.0))?;
+        renderer
+            .render(&frame, TileSize::T16, &mut target)
+            .map_err(|e| format!("render: {e:?}"))?;
+    }
+    Ok(Rendered {
+        scene,
+        target,
+        renderer,
+        rasters,
+    })
+}
+
+/// Each pixel's value: its red channel, which must equal its green and
+/// blue (black text on white).
+fn pixel_values(t: &Target) -> Result<Vec<u8>, String> {
+    t.as_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, &[r, g, b, _])| {
+            if r == g && g == b {
+                Ok(r)
+            } else {
+                Err(format!("pixel {i}: not grey ({r}, {g}, {b})"))
+            }
+        })
+        .collect()
+}
+
+/// The text instances of a page's scene: every instance but the white
+/// rectangle, in the scene's order.
+fn text_instances(scene: &SceneDesc) -> impl Iterator<Item = &InstanceDesc> {
+    scene
+        .frame
+        .instances
+        .iter()
+        .filter(|i| i.color != Color::WHITE)
 }
 
 /// One row of `DIR/quality.tsv` but `em` (the writer adds it): a
@@ -864,8 +976,78 @@ pub fn quality_row(
     em_px: f64,
     variant: Placement,
 ) -> Result<QualityRow, String> {
-    let _ = (page, em_px, variant);
-    todo!("a2: quality_row")
+    let exact = rendered(page, Placement::Exact, true)?;
+    let exact = pixel_values(&exact.target)?;
+    quality_against(page, em_px, variant, &exact)
+}
+
+/// [`quality_row`] against the Exact frame's pixel values `exact`.
+fn quality_against(
+    page: &mut TextPage,
+    em_px: f64,
+    variant: Placement,
+    exact: &[u8],
+) -> Result<QualityRow, String> {
+    let mut r = rendered(page, variant, true)?;
+    let values = pixel_values(&r.target)?;
+    if values.len() != exact.len() {
+        return Err(format!(
+            "{} pixels against the Exact frame's {}",
+            values.len(),
+            exact.len()
+        ));
+    }
+    let (mut ink_px, mut ink, mut diff_px, mut over_8, mut over_32, mut max_diff, mut sum_abs) =
+        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    for (&e, &v) in exact.iter().zip(&values) {
+        ink_px += u64::from(e < 255);
+        ink += u64::from(255 - e);
+        let d = u64::from(e.abs_diff(v));
+        diff_px += u64::from(d > 0);
+        over_8 += u64::from(d > 8);
+        over_32 += u64::from(d > 32);
+        max_diff = max_diff.max(d);
+        sum_abs += d;
+    }
+    let text: Vec<InstanceDesc> = text_instances(&r.scene).copied().collect();
+    let fills: BTreeSet<FillId> = text.iter().map(|i| i.fill).collect();
+    let (mut raster_bytes, mut cell_bytes) = (0u64, 0u64);
+    for f in &fills {
+        let value = r
+            .renderer
+            .raster_value(r.rasters[f])
+            .map_err(|e| format!("raster of fill {}: {e:?}", f.0))?;
+        let mut pixels = value.iter();
+        let Some((i, j, _, _)) = pixels.next() else {
+            raster_bytes += RasterBytes::size(0, 0);
+            continue;
+        };
+        let (mut i0, mut i1, mut j0, mut j1) = (i, i, j, j);
+        for (i, j, _, _) in pixels {
+            (i0, i1, j0, j1) = (i0.min(i), i1.max(i), j0.min(j), j1.max(j));
+        }
+        let rows = (j1 - j0 + 1) as u64;
+        raster_bytes += RasterBytes::size(value.len() as u64, rows + 1);
+        cell_bytes += (i1 - i0 + 1) as u64 * rows;
+    }
+    let (pen_max, pen_mean) = page.pen_error(variant);
+    Ok(QualityRow {
+        variant,
+        instances: text.len() as u64,
+        ink_px,
+        diff_px,
+        over_8,
+        over_32,
+        max_diff,
+        sum_abs,
+        rel: sum_abs as f64 / ink as f64,
+        pen_max,
+        pen_mean,
+        pen_mean_em: pen_mean / em_px,
+        rasters: fills.len() as u64,
+        raster_bytes,
+        cell_bytes,
+    })
 }
 
 /// One row of `DIR/concat.tsv` but `em` (the writer adds it):
@@ -910,8 +1092,97 @@ pub struct ConcatRow {
 /// [`line_differences`]' over the page's lines, top to bottom, each with
 /// its glyph instances in `layout`'s order.
 pub fn concat_row(page: &mut TextPage) -> Result<ConcatRow, String> {
-    let _ = page;
-    todo!("a2: concat_row")
+    let mut g = rendered(page, Placement::Glyph { phases: 4 }, false)?;
+    let mut l = rendered(page, Placement::Line, false)?;
+    let (runs, _) = page.runs(0.0);
+    let size = g.scene.frame.size;
+    let lines: Vec<InstanceDesc> = text_instances(&l.scene).copied().collect();
+    let glyphs: Vec<InstanceDesc> = text_instances(&g.scene).copied().collect();
+    if lines.len() != runs.len() {
+        return Err(format!(
+            "{} line instances, {} runs",
+            lines.len(),
+            runs.len()
+        ));
+    }
+    let mut row = ConcatRow {
+        lines: lines.len() as u64,
+        instances: glyphs.len() as u64,
+        ..ConcatRow::default()
+    };
+    // How many glyph instances reach each pixel, up to 2: on the surface
+    // in an array, off it in a map.
+    let mut reach = vec![0u8; size.width as usize * size.height as usize];
+    let mut reach_off: BTreeMap<(i32, i32), u8> = BTreeMap::new();
+    let mut by_line: BTreeMap<i32, Vec<&InstanceDesc>> = BTreeMap::new();
+    for inst in &glyphs {
+        by_line.entry(inst.dy).or_default().push(inst);
+    }
+    for (n, (line, run)) in lines.iter().zip(runs).enumerate() {
+        let value = |r: &mut Rendered, inst: &InstanceDesc| {
+            r.renderer
+                .raster_value(r.rasters[&inst.fill])
+                .map(|v| v.translated(inst.dx, inst.dy))
+                .map_err(|e| format!("raster of fill {}: {e:?}", inst.fill.0))
+        };
+        let want = value(&mut l, line)?;
+        row.line_entries += want.len() as u64;
+        let insts = by_line.remove(&line.dy).unwrap_or_default();
+        let pens: Vec<f64> = run
+            .glyphs
+            .iter()
+            .filter(|r| r.ch != ' ')
+            .map(|r| r.x)
+            .collect();
+        if insts.len() != pens.len() {
+            return Err(format!(
+                "line {n}: {} glyph instances, {} glyphs in its run",
+                insts.len(),
+                pens.len()
+            ));
+        }
+        let mut lv = LineValues {
+            line: want,
+            glyphs: Vec::with_capacity(insts.len()),
+        };
+        for (inst, x) in insts.into_iter().zip(pens) {
+            let v = value(&mut g, inst)?;
+            row.instance_entries += v.len() as u64;
+            for (i, j, _, _) in v.iter() {
+                let on =
+                    (0..size.width as i32).contains(&i) && (0..size.height as i32).contains(&j);
+                let c = if on {
+                    &mut reach[j as usize * size.width as usize + i as usize]
+                } else {
+                    reach_off.entry((i, j)).or_default()
+                };
+                *c = (*c + 1).min(2);
+            }
+            // The instance sits at the whole pixel below its pen rounded
+            // to 1/4 px; the phase is that rounding's quarters past it.
+            let phase = (((x - f64::from(inst.dx)) * 4.0 + 0.5).floor() as i64).rem_euclid(4) as u8;
+            lv.glyphs.push((v, phase));
+        }
+        let d = line_differences(std::slice::from_ref(&lv));
+        row.lines_equal += d.lines_equal;
+        row.entries_differing += d.entries_differing;
+        row.instances_differing += d.instances_differing;
+        if row.first_differing.is_none() {
+            row.first_differing = d.first_differing.map(|(_, k, ph)| (n, k, ph));
+        }
+    }
+    if !by_line.is_empty() {
+        return Err(format!(
+            "{} glyph instances off every line",
+            by_line.values().map(Vec::len).sum::<usize>()
+        ));
+    }
+    row.shared_px = reach
+        .iter()
+        .chain(reach_off.values())
+        .filter(|&&c| c >= 2)
+        .count() as u64;
+    Ok(row)
 }
 
 /// One line of a page for [`line_differences`]: its Line raster's value
@@ -947,22 +1218,58 @@ pub struct Differences {
 /// A differing pixel no instance reaches (the Line value has it, the sum
 /// does not) counts in `entries_differing` only.
 pub fn line_differences(lines: &[LineValues]) -> Differences {
-    let _ = lines;
-    todo!("a2: line_differences")
+    let mut out = Differences::default();
+    for (n, lv) in lines.iter().enumerate() {
+        let mut sum = RasterValue::new();
+        for (v, _) in &lv.glyphs {
+            sum += v;
+        }
+        let pixels: BTreeSet<(i32, i32)> = sum
+            .iter()
+            .chain(lv.line.iter())
+            .map(|(i, j, _, _)| (i, j))
+            .collect();
+        let differing: BTreeSet<(i32, i32)> = pixels
+            .into_iter()
+            .filter(|&(i, j)| sum.get(i, j) != lv.line.get(i, j))
+            .collect();
+        if differing.is_empty() {
+            out.lines_equal += 1;
+            continue;
+        }
+        out.entries_differing += differing.len() as u64;
+        for (k, (v, phase)) in lv.glyphs.iter().enumerate() {
+            if v.iter().any(|(i, j, _, _)| differing.contains(&(i, j))) {
+                out.instances_differing += 1;
+                if out.first_differing.is_none() {
+                    out.first_differing = Some((n, k, *phase));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `concat.tsv`'s `first_differing` cell: `-` for `None`, else
 /// `line,glyph,phase`.
 pub fn first_differing_cell(first: Option<(usize, usize, u8)>) -> String {
-    let _ = first;
-    todo!("a2: first_differing_cell")
+    match first {
+        None => "-".to_string(),
+        Some((line, glyph, phase)) => format!("{line},{glyph},{phase}"),
+    }
 }
 
 /// `quality.tsv`'s `variant` cell: `glyph-1`, `glyph-2`, `glyph-4`,
 /// `line` for [`QUALITY_VARIANTS`].
 pub fn variant_name(p: Placement) -> &'static str {
-    let _ = p;
-    todo!("a2: variant_name")
+    match p {
+        Placement::Glyph { phases: 1 } => "glyph-1",
+        Placement::Glyph { phases: 2 } => "glyph-2",
+        Placement::Glyph { phases: 4 } => "glyph-4",
+        Placement::Glyph { .. } => "glyph-other",
+        Placement::Line => "line",
+        Placement::Exact => "exact",
+    }
 }
 
 /// One of the two criteria of design/020 section 2 at P phases: the
@@ -996,15 +1303,76 @@ pub struct Criterion {
 /// READING: the ruling writes the result as `Vec<Criterion>` and the
 /// missing row as an error; the result is a `Result` to carry both.
 pub fn criteria(rows: &[(u32, QualityRow)]) -> Result<Vec<Criterion>, String> {
-    let _ = rows;
-    todo!("a2: criteria")
+    let glyph = |p: u8, em: u32| {
+        rows.iter()
+            .find(|(e, r)| *e == em && r.variant == Placement::Glyph { phases: p })
+            .map(|(_, r)| r)
+    };
+    let reference = glyph(4, 14).ok_or("no glyph-4 row at 14 px, the criteria's reference")?;
+    let mut out = Vec::new();
+    for name in ["relative", "absolute"] {
+        for phases in [2u8, 1] {
+            // At or under the reference: `rel`, or `over_32` a glyph
+            // instance (cross-multiplied, so that equal ratios are equal).
+            let within = |r: &QualityRow| match name {
+                "relative" => r.rel <= reference.rel,
+                _ => {
+                    u128::from(r.over_32) * u128::from(reference.instances)
+                        <= u128::from(reference.over_32) * u128::from(r.instances)
+                }
+            };
+            let mut ems: Vec<u32> = rows
+                .iter()
+                .filter(|(_, r)| r.variant == Placement::Glyph { phases })
+                .map(|&(e, _)| e)
+                .collect();
+            ems.sort_unstable();
+            ems.dedup();
+            let mut from_em = None;
+            for &em in ems.iter().rev() {
+                if glyph(phases, em).is_some_and(within) {
+                    from_em = Some(em);
+                } else {
+                    break;
+                }
+            }
+            let (mut rasters_saved, mut raster_bytes_saved, mut cell_bytes_saved) = (0, 0, 0);
+            if let Some(em) = from_em {
+                let four = glyph(4, em).ok_or_else(|| format!("no glyph-4 row at {em} px"))?;
+                let p = glyph(phases, em).expect("a row at each listed em");
+                rasters_saved = four.rasters.saturating_sub(p.rasters);
+                raster_bytes_saved = four.raster_bytes.saturating_sub(p.raster_bytes);
+                cell_bytes_saved = four.cell_bytes.saturating_sub(p.cell_bytes);
+            }
+            out.push(Criterion {
+                name,
+                phases,
+                from_em,
+                rasters_saved,
+                raster_bytes_saved,
+                cell_bytes_saved,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// The lines [`run_text`] prints for the criteria: each entry's name,
 /// phases, `from_em` and saved figures.
 pub fn criteria_lines(criteria: &[Criterion]) -> Vec<String> {
-    let _ = criteria;
-    todo!("a2: criteria_lines")
+    criteria
+        .iter()
+        .map(|c| {
+            let from = c
+                .from_em
+                .map_or("at no listed em".to_string(), |em| format!("from {em} px"));
+            format!(
+                "criterion {}: {} phases suffice {from}; against 4 phases there they save {} \
+                 rasters, {} raster bytes, {} cell bytes",
+                c.name, c.phases, c.rasters_saved, c.raster_bytes_saved, c.cell_bytes_saved
+            )
+        })
+        .collect()
 }
 
 /// The arguments of `app-counts text`.
@@ -1016,8 +1384,24 @@ pub struct TextArgs {
 
 /// Parses `app-counts text`'s arguments after `text`: `--out DIR`.
 pub fn parse_text_args(args: &[String]) -> Result<TextArgs, String> {
-    let _ = args;
-    todo!("a2: parse_text_args")
+    let mut out = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => {
+                let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+                out = Some(PathBuf::from(v));
+            }
+            other => {
+                return Err(format!(
+                    "unknown argument {other:?} (usage: app-counts text --out DIR)"
+                ));
+            }
+        }
+    }
+    Ok(TextArgs {
+        out: out.ok_or("--out DIR is required")?,
+    })
 }
 
 /// `app-counts text`: for each em of [`TEXT_EMS`], [`text_page`] with
@@ -1026,8 +1410,127 @@ pub fn parse_text_args(args: &[String]) -> Result<TextArgs, String> {
 /// [`criteria_lines`] of [`criteria`] over the quality rows. Errors:
 /// `(1, ...)` for a missing font or a failed count.
 pub fn run_text(args: &TextArgs) -> Result<Vec<String>, (u8, String)> {
-    let _ = args;
-    todo!("a2: run_text")
+    let font =
+        noto_sans().ok_or_else(|| (1, format!("Noto Sans is not in the corpus; {FETCH_HINT}")))?;
+    let start = Instant::now();
+    let results: Vec<Mutex<Option<Result<TextCounted, String>>>> =
+        TEXT_EMS.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(TEXT_EMS.len());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let j = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&em) = TEXT_EMS.get(j) else {
+                        break;
+                    };
+                    let r = count_text(em, &font);
+                    *results[j].lock().expect("a result slot") = Some(r);
+                }
+            });
+        }
+    });
+    let mut counted = Vec::new();
+    for (&em, r) in TEXT_EMS.iter().zip(results) {
+        let r = r
+            .into_inner()
+            .expect("a result slot")
+            .expect("every em ran");
+        counted.push(r.map_err(|e| (1, format!("em {em}: {e}")))?);
+    }
+
+    let header = |c: &[&str]| format!("{}\n", c.join("\t"));
+    let (mut quality, mut concat) = (header(QUALITY_COLUMNS), header(CONCAT_COLUMNS));
+    let mut rows = Vec::new();
+    let mut unequal = Vec::new();
+    for (&em, c) in TEXT_EMS.iter().zip(&counted) {
+        let em = em as u32;
+        for r in &c.quality {
+            let _ = writeln!(
+                quality,
+                "{em}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                variant_name(r.variant),
+                r.instances,
+                r.ink_px,
+                r.diff_px,
+                r.over_8,
+                r.over_32,
+                r.max_diff,
+                r.sum_abs,
+                r.rel,
+                r.pen_max,
+                r.pen_mean,
+                r.pen_mean_em,
+                r.rasters,
+                r.raster_bytes,
+                r.cell_bytes
+            );
+            rows.push((em, *r));
+        }
+        let r = &c.concat;
+        let _ = writeln!(
+            concat,
+            "{em}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            r.lines,
+            r.lines_equal,
+            r.instances,
+            r.instances_differing,
+            r.entries_differing,
+            first_differing_cell(r.first_differing),
+            r.line_entries,
+            r.instance_entries,
+            r.shared_px
+        );
+        if r.lines_equal != r.lines {
+            unequal.push(format!("{em} ({} of {} lines)", r.lines_equal, r.lines));
+        }
+    }
+    std::fs::create_dir_all(&args.out).map_err(|e| (1, format!("{}: {e}", args.out.display())))?;
+    let mut lines = Vec::new();
+    for (file, text) in [("quality.tsv", quality), ("concat.tsv", concat)] {
+        let p = args.out.join(file);
+        std::fs::write(&p, text).map_err(|e| (1, format!("{}: {e}", p.display())))?;
+        lines.push(format!("wrote {}", p.display()));
+    }
+    lines.extend(criteria_lines(&criteria(&rows).map_err(|e| (1, e))?));
+    lines.push(if unequal.is_empty() {
+        "concat: exact, lines_equal = lines at every em".to_string()
+    } else {
+        format!(
+            "concat: not exact, lines_equal < lines at em {}",
+            unequal.join(", ")
+        )
+    });
+    eprintln!(
+        "app-counts text: {} ems in {:.1} s",
+        TEXT_EMS.len(),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(lines)
+}
+
+/// One em's rows.
+struct TextCounted {
+    quality: Vec<QualityRow>,
+    concat: ConcatRow,
+}
+
+/// [`text_page`] at `em` counted: a [`quality_row`] a variant of
+/// [`QUALITY_VARIANTS`] (the Exact frame rendered once) and the
+/// [`concat_row`].
+fn count_text(em: f64, font: &std::path::Path) -> Result<TextCounted, String> {
+    let mut page = TextPage::new(text_page(em, font.to_path_buf())).map_err(|e| e.to_string())?;
+    let exact = rendered(&mut page, Placement::Exact, true)?;
+    let exact = pixel_values(&exact.target)?;
+    let quality = QUALITY_VARIANTS
+        .iter()
+        .map(|&v| quality_against(&mut page, em, v, &exact))
+        .collect::<Result<Vec<_>, _>>()?;
+    let concat = concat_row(&mut page)?;
+    Ok(TextCounted { quality, concat })
 }
 
 // --------------------------------------------------------------- tile-copy
@@ -1714,7 +2217,6 @@ mod text_tests {
     /// for); a missing `--out` defaulted; a parse failure reported as
     /// status 1.
     #[test]
-    #[ignore = "a2"]
     fn text_bad_arguments_are_status_2() {
         let dir = std::env::temp_dir().join("spinext-timing-app-counts-text-args");
         let out = dir.to_str().expect("a UTF-8 temporary directory");
@@ -1740,7 +2242,6 @@ mod text_tests {
     /// Catches: a column left out, renamed or moved (`rel` before
     /// `sum_abs`, the held columns before the pen columns).
     #[test]
-    #[ignore = "a2"]
     fn quality_columns() {
         assert_eq!(
             super::QUALITY_COLUMNS,
@@ -1771,7 +2272,6 @@ mod text_tests {
     /// Catches: a column left out, renamed or moved; the cost columns
     /// before the equality columns.
     #[test]
-    #[ignore = "a2"]
     fn concat_columns() {
         assert_eq!(
             super::CONCAT_COLUMNS,
@@ -1799,7 +2299,6 @@ mod text_tests {
     /// units' body style); a page with a glyph count; synthetic glyphs
     /// (no ids); an em missing.
     #[test]
-    #[ignore = "a2"]
     fn the_ems_and_the_page() {
         assert_eq!(
             super::TEXT_EMS,
@@ -1837,7 +2336,6 @@ mod text_tests {
     /// (Line's, or Glyph 4's), or the Exact frame drawn with rounded pens
     /// on one side; `rel` not 0 (a NaN from a blank page included).
     #[test]
-    #[ignore = "a2"]
     fn exact_against_itself_differs_nowhere() {
         let config = small_page(14.0);
         let mut page = TextPage::new(config.clone()).expect("page");
@@ -1877,7 +2375,6 @@ mod text_tests {
     /// pixels; row starts not rows + 1; `pen_mean_em` as `pen_mean` × em;
     /// a phase off by one (P = 4's pens then up to 1/4 px off, over 1/8).
     #[test]
-    #[ignore = "a2"]
     fn quality_rows_equal_the_reference() {
         for em in [10.0, 14.0] {
             let config = small_page(em);
@@ -1964,7 +2461,6 @@ mod text_tests {
     /// into the wrong line; `shared_px` counting pixel boxes, or one
     /// line's pixels only.
     #[test]
-    #[ignore = "a2"]
     fn a_joined_fill_is_its_parts_translated_sum() {
         for em in [6.0, 12.0] {
             let config = small_page(em);
@@ -2013,7 +2509,6 @@ mod text_rulings_tests {
     /// Catches: `Debug` text (`Glyph { phases: 1 }`) or another spelling
     /// (`glyph1`, `Line`); the cells in another order.
     #[test]
-    #[ignore = "a2"]
     fn variant_cells() {
         assert_eq!(
             super::QUALITY_VARIANTS.map(super::variant_name),
@@ -2027,7 +2522,6 @@ mod text_rulings_tests {
     /// Catches: an empty cell or `None`; the tuple's `Debug` text; the
     /// fields in another order.
     #[test]
-    #[ignore = "a2"]
     fn first_differing_cells() {
         assert_eq!(super::first_differing_cell(None), "-");
         assert_eq!(super::first_differing_cell(Some((3, 17, 2))), "3,17,2");
@@ -2041,7 +2535,6 @@ mod text_rulings_tests {
     /// Catches: an equal line counted as differing (a comparison of
     /// pixel counts or of the sum against each glyph alone).
     #[test]
-    #[ignore = "a2"]
     fn an_equal_line_differs_nowhere() {
         let lines = [line(
             &[(0, 0, 1, 2), (1, 0, 3, 4)],
@@ -2064,7 +2557,6 @@ mod text_rulings_tests {
     /// differing instances rather than its place; the phase of another
     /// instance.
     #[test]
-    #[ignore = "a2"]
     fn a_pixel_under_one_instance() {
         let lines = [line(
             &[(0, 0, 1, 2), (1, 0, 3, 4)],
@@ -2092,7 +2584,6 @@ mod text_rulings_tests {
     /// added); instances counted once a pixel rather than once; a pixel
     /// the sum has and the line lacks not counted.
     #[test]
-    #[ignore = "a2"]
     fn a_pixel_two_instances_reach() {
         let lines = [line(
             &[(0, 0, 2, 2)],
@@ -2121,7 +2612,6 @@ mod text_rulings_tests {
     /// side), which misses a pixel only the line has; the glyph counted
     /// because its line differs.
     #[test]
-    #[ignore = "a2"]
     fn a_pixel_no_instance_reaches() {
         let lines = [line(&[(0, 0, 1, 1), (5, 0, 1, 1)], &[(&[(0, 0, 1, 1)], 0)])];
         let d = super::line_differences(&lines);
@@ -2146,7 +2636,6 @@ mod text_rulings_tests {
     /// the last difference rather than the first; counts of the last line
     /// only.
     #[test]
-    #[ignore = "a2"]
     fn the_first_by_line_then_place() {
         let lines = [
             line(&[(0, 0, 1, 1)], &[(&[(0, 0, 1, 1)], 0)]),
@@ -2288,7 +2777,6 @@ mod text_rulings_tests {
     /// the smallest em or from `line`; saved figures from another em, or
     /// not 0 at `None`; the entries in another order.
     #[test]
-    #[ignore = "a2"]
     fn criteria_of_hand_made_rows() {
         assert_eq!(
             super::criteria(&rows()).expect("the 14 px glyph-4 row is there"),
@@ -2307,7 +2795,6 @@ mod text_rulings_tests {
     /// Catches: a reference taken from another em, or a default (0) that
     /// makes every `from_em` `None` without saying why.
     #[test]
-    #[ignore = "a2"]
     fn criteria_need_the_14_px_glyph_4_row() {
         let rows: Vec<_> = rows()
             .into_iter()
@@ -2324,7 +2811,6 @@ mod text_rulings_tests {
     /// Catches: a criterion left out of the lines; the entries of one name
     /// merged; `from_em` or the saving not printed.
     #[test]
-    #[ignore = "a2"]
     fn criteria_lines_carry_each_criterion() {
         let c = [
             criterion("relative", 2, Some(40)),

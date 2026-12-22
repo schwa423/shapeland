@@ -10,11 +10,21 @@
 //! placed by advance width with no shaping or kerning, as
 //! [`crate::multiapp`] places them; a glyph's exact pen is the running sum
 //! of the advances before it on its line, from the left margin.
+//!
+//! Line l of the page (from 0) has its baseline at margin + ascent + l ×
+//! line_height, the ascent 0.75 × line_height rounded (`multiapp`'s). Without a glyph
+//! count, L is the number of whole line boxes below the top margin.
 
-use spinext_core::SurfaceSize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
-use crate::multiapp::{FontError, TextSource};
-use crate::scene::SceneDesc;
+use spinext_core::{Color, Fill, FillRule, Path, Point, Rect, SurfaceSize, Transform};
+
+use crate::hash::Fnv1a64;
+use crate::multiapp::text::{GLYPH_PHASES, GlyphSet, wrap};
+use crate::multiapp::{FontError, TextSource, prose};
+use crate::rng::Rng;
+use crate::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc, map_points};
 use crate::workload::InstanceKey;
 
 /// What a page holds and how it is laid out.
@@ -76,29 +86,192 @@ pub struct RunLine {
     pub glyphs: Vec<RunGlyph>,
 }
 
+/// A glyph of a laid-out line: its index in the glyph set, the index of
+/// its character in the line's text and its exact pen from the margin.
+#[derive(Clone, Copy, Debug)]
+struct Laid {
+    glyph: usize,
+    char_index: usize,
+    pen: f64,
+}
+
+/// What a fill of the page is, so that a fill id always names the same
+/// content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FillKey {
+    /// The white rectangle.
+    Page,
+    /// Glyph `glyph` at x phase `phase` of `phases`, y phase `y` of `y_phases`.
+    Glyph {
+        glyph: usize,
+        phases: u8,
+        phase: u8,
+        y_phases: u8,
+        y: u8,
+    },
+    /// Line `line` of the page, pens rounded (`Line`) or exact.
+    Line {
+        line: usize,
+        exact: bool,
+        y_phases: u8,
+        y: u8,
+    },
+}
+
+/// Instance key parts: the first names the element's kind.
+const K_PAGE: u64 = 0;
+const K_GLYPH: u64 = 1;
+const K_LINE: u64 = 2;
+
+fn key(parts: &[u64]) -> InstanceKey {
+    let mut h = Fnv1a64::new();
+    for p in parts {
+        h.write(&p.to_le_bytes());
+    }
+    InstanceKey(h.finish())
+}
+
+/// `pen` rounded to the nearest 1/`phases` px: whole pixels and the phase.
+fn quantized(pen: f64, phases: u8) -> (i32, u8) {
+    let q = (pen * f64::from(phases)).round() as i64;
+    (
+        q.div_euclid(i64::from(phases)) as i32,
+        q.rem_euclid(i64::from(phases)) as u8,
+    )
+}
+
 /// A laid-out page.
 #[derive(Debug)]
 pub struct TextPage {
-    _todo: (),
+    config: PageConfig,
+    set: GlyphSet,
+    /// L.
+    drawn: usize,
+    /// Every laid-out line (L and the extra ones): its run.
+    runs: Vec<RunLine>,
+    /// Every laid-out line's glyphs, as its run's.
+    laid: Vec<Vec<Laid>>,
+    /// Fills made so far, by content.
+    fill_ids: HashMap<FillKey, FillId>,
+    fills: BTreeMap<FillId, Arc<Fill>>,
 }
 
 impl TextPage {
     /// Loads the glyphs and lays the page out: L drawn lines and
     /// `extra_lines` more. Fails if the font cannot be loaded.
     pub fn new(config: PageConfig) -> Result<TextPage, FontError> {
-        let _ = config;
-        todo!("a2: TextPage::new")
+        let set = GlyphSet::load(&config.text)?;
+        let em = config.em_px;
+        let lh = config.line_height.max(1);
+        let width = f64::from(config.size.width as i32 - 2 * config.margin);
+        let fit = usize::try_from((config.size.height as i32 - config.margin) / lh).unwrap_or(0);
+        let glyph_count = |text: &str| text.chars().filter(|&c| c != ' ').count();
+        // More prose until the text runs past the lines the page needs, so
+        // that every needed line is wrapped as in a longer text. A longer
+        // prose of one seed starts with a shorter one's words.
+        let mut words = 256usize;
+        let (lines, drawn) = loop {
+            let text = prose(&mut Rng::new(config.seed), words);
+            let lines = wrap(&set, &text, em, width);
+            let drawn = match config.glyphs {
+                None => Some(fit),
+                Some(n) => {
+                    let mut total = 0;
+                    lines.iter().position(|(_, l)| {
+                        total += glyph_count(l);
+                        total >= n
+                    })
+                }
+                .map(|k| k + 1),
+            };
+            match drawn {
+                Some(d) if lines.len() > d + config.extra_lines => {
+                    break (lines, d);
+                }
+                _ => words *= 2,
+            }
+        };
+        let ascent = (f64::from(lh) * 0.75).round() as i32;
+        let mut runs = Vec::new();
+        let mut laid = Vec::new();
+        for (l, (_, text)) in lines.iter().take(drawn + config.extra_lines).enumerate() {
+            let baseline = f64::from(config.margin + ascent + l as i32 * lh);
+            let mut pen = 0.0;
+            let mut glyphs = Vec::new();
+            let mut placed = Vec::new();
+            // The pen summed as `multiapp::text::layout` sums it.
+            for (char_index, c) in text.chars().enumerate() {
+                if let Some(glyph) = set.glyph_of(c) {
+                    glyphs.push(RunGlyph {
+                        id: set.glyph(glyph).id,
+                        ch: c,
+                        x: f64::from(config.margin) + pen,
+                    });
+                    placed.push(Laid {
+                        glyph,
+                        char_index,
+                        pen,
+                    });
+                }
+                pen += set.advance(c) * em;
+            }
+            runs.push(RunLine { baseline, glyphs });
+            laid.push(placed);
+        }
+        Ok(TextPage {
+            config,
+            set,
+            drawn,
+            runs,
+            laid,
+            fill_ids: HashMap::new(),
+            fills: BTreeMap::new(),
+        })
     }
 
     /// L, the drawn lines.
     pub fn lines(&self) -> usize {
-        todo!("a2: TextPage::lines")
+        self.drawn
+    }
+
+    /// The first drawn line at `scroll` and the lines drawn from it.
+    fn window(&self, scroll: f64) -> std::ops::Range<usize> {
+        let lh = f64::from(self.config.line_height.max(1));
+        let first = ((scroll / lh).floor().max(0.0) as usize).min(self.runs.len());
+        first..(first + self.drawn).min(self.runs.len())
     }
 
     /// The L drawn lines and the y to subtract from their baselines.
     pub fn runs(&self, scroll: f64) -> (&[RunLine], f64) {
-        let _ = scroll;
-        todo!("a2: TextPage::runs")
+        (&self.runs[self.window(scroll)], scroll)
+    }
+
+    /// The fill of `key`, made from `path` the first time.
+    fn fill(&mut self, key: FillKey, path: impl FnOnce(&Self) -> Path) -> (FillId, Arc<Fill>) {
+        let id = match self.fill_ids.get(&key) {
+            Some(&id) => id,
+            None => {
+                let id = FillId(self.fills.len() as u32);
+                let fill = Fill {
+                    path: path(self),
+                    rule: FillRule::NonZero,
+                    transform: Transform::IDENTITY,
+                };
+                self.fills.insert(id, Arc::new(fill));
+                self.fill_ids.insert(key, id);
+                id
+            }
+        };
+        (id, self.fills[&id].clone())
+    }
+
+    /// Glyph `glyph`'s outline at em scale, its pen at (dx, dy).
+    fn glyph_path(&self, out: &mut Path, glyph: usize, dx: f64, dy: f64) {
+        let em = self.config.em_px;
+        let placed = map_points(&self.set.glyph(glyph).path, |p| {
+            Point::new(p.x * em + dx, p.y * em + dy)
+        });
+        out.commands.extend(placed.commands);
     }
 
     /// Lines floor(scroll / line_height) .. + L, black on a white rectangle;
@@ -109,8 +282,99 @@ impl TextPage {
         scroll: f64,
         y_phases: u8,
     ) -> (SceneDesc, Vec<InstanceKey>) {
-        let _ = (p, scroll, y_phases);
-        todo!("a2: TextPage::scene")
+        let size = self.config.size;
+        let clip = Rect::of_surface(size);
+        let yp = y_phases.max(1);
+        // Scroll rounded to 1/yp px, in yp-ths of a pixel.
+        let s = (scroll * f64::from(yp)).round() as i64;
+        let mut fills = BTreeMap::new();
+        let mut frame = FrameDesc::new(size, Color::WHITE);
+        let mut keys = Vec::new();
+        let mut push = |frame: &mut FrameDesc, k: InstanceKey, fill: FillId, dx, dy, color| {
+            frame.instances.push(InstanceDesc {
+                fill,
+                dx,
+                dy,
+                color,
+                opacity: 255,
+                clip,
+                group: 0,
+            });
+            keys.push(k);
+        };
+
+        let (w, h) = (f64::from(size.width), f64::from(size.height));
+        let (id, fill) = self.fill(FillKey::Page, |_| {
+            let mut path = Path::new();
+            path.move_to(0.0, 0.0)
+                .line_to(w, 0.0)
+                .line_to(w, h)
+                .line_to(0.0, h)
+                .close();
+            path
+        });
+        fills.insert(id, fill);
+        push(&mut frame, key(&[K_PAGE]), id, 0, 0, Color::WHITE);
+
+        let black = Color::new(0, 0, 0, 255);
+        let margin = self.config.margin;
+        for l in self.window(scroll) {
+            // The baseline on the surface in yp-ths of a pixel: whole
+            // pixels to the instance, the phase to the fill.
+            let q = self.runs[l].baseline as i64 * i64::from(yp) - s;
+            let dy = q.div_euclid(i64::from(yp)) as i32;
+            let y = q.rem_euclid(i64::from(yp)) as u8;
+            let fy = f64::from(y) / f64::from(yp);
+            match p {
+                Placement::Glyph { phases } => {
+                    for k in 0..self.laid[l].len() {
+                        let g = self.laid[l][k];
+                        let (whole, phase) = quantized(g.pen, phases);
+                        let fk = FillKey::Glyph {
+                            glyph: g.glyph,
+                            phases,
+                            phase,
+                            y_phases: yp,
+                            y,
+                        };
+                        let fx = f64::from(phase) / f64::from(phases);
+                        let (id, fill) = self.fill(fk, |page| {
+                            let mut path = Path::new();
+                            page.glyph_path(&mut path, g.glyph, fx, fy);
+                            path
+                        });
+                        fills.insert(id, fill);
+                        let k = key(&[K_GLYPH, l as u64, g.char_index as u64]);
+                        push(&mut frame, k, id, margin + whole, dy, black);
+                    }
+                }
+                Placement::Line | Placement::Exact => {
+                    let exact = p == Placement::Exact;
+                    let fk = FillKey::Line {
+                        line: l,
+                        exact,
+                        y_phases: yp,
+                        y,
+                    };
+                    let (id, fill) = self.fill(fk, |page| {
+                        let mut path = Path::new();
+                        for g in &page.laid[l] {
+                            let x = if exact {
+                                g.pen
+                            } else {
+                                let (whole, phase) = quantized(g.pen, GLYPH_PHASES);
+                                f64::from(whole) + f64::from(phase) / f64::from(GLYPH_PHASES)
+                            };
+                            page.glyph_path(&mut path, g.glyph, x, fy);
+                        }
+                        path
+                    });
+                    fills.insert(id, fill);
+                    push(&mut frame, key(&[K_LINE, l as u64]), id, margin, dy, black);
+                }
+            }
+        }
+        (SceneDesc { fills, frame }, keys)
     }
 
     /// Whether the last drawn line's last glyph is drawn.
@@ -123,8 +387,25 @@ impl TextPage {
     /// places it at: the maximum and the mean over the glyphs of the L
     /// drawn lines, in pixels.
     pub fn pen_error(&self, p: Placement) -> (f64, f64) {
-        let _ = p;
-        todo!("a2: TextPage::pen_error")
+        let phases = match p {
+            Placement::Glyph { phases } => phases,
+            Placement::Line => GLYPH_PHASES,
+            Placement::Exact => return (0.0, 0.0),
+        };
+        let (mut max, mut sum, mut n) = (0.0f64, 0.0, 0usize);
+        for g in self.laid[..self.drawn].iter().flatten() {
+            let (whole, phase) = quantized(g.pen, phases);
+            let at = f64::from(whole) + f64::from(phase) / f64::from(phases);
+            let e = (g.pen - at).abs();
+            max = max.max(e);
+            sum += e;
+            n += 1;
+        }
+        if n == 0 {
+            (0.0, 0.0)
+        } else {
+            (max, sum / n as f64)
+        }
     }
 }
 
@@ -319,7 +600,6 @@ mod tests {
     /// margin, or not restarted at each line; a glyph scaled by another
     /// em; P ignored (always 4).
     #[test]
-    #[ignore = "a2"]
     fn glyph_pens_equal_multiapp_layout() {
         for source in sources("glyph_pens_equal_multiapp_layout") {
             let set = GlyphSet::load(&source).expect("glyphs");
@@ -385,7 +665,6 @@ mod tests {
     /// Catches: exact pens in the Line fill (Exact's); pens rounded to
     /// 1/P with P not 4; a line's glyphs from x = 0; a fill per glyph.
     #[test]
-    #[ignore = "a2"]
     fn line_pens_equal_multiapp_layout() {
         for source in sources("line_pens_equal_multiapp_layout") {
             let set = GlyphSet::load(&source).expect("glyphs");
@@ -423,7 +702,6 @@ mod tests {
     /// Catches: Exact's pens rounded (to 1/4 px, as Line's); Exact drawn
     /// per glyph.
     #[test]
-    #[ignore = "a2"]
     fn exact_pens_are_the_runs() {
         for source in sources("exact_pens_are_the_runs") {
             let set = GlyphSet::load(&source).expect("glyphs");
@@ -463,7 +741,6 @@ mod tests {
     /// instead of pixels; a mean over lines instead of glyphs; Line's
     /// error computed at another P; a constant 0.
     #[test]
-    #[ignore = "a2"]
     fn pen_error_is_at_most_half_a_phase() {
         for source in sources("pen_error_is_at_most_half_a_phase") {
             for em in [10.0, 14.0, 28.0] {
@@ -515,7 +792,6 @@ mod tests {
     /// holding at most n glyphs; `runs` starting at line 0 whatever the
     /// scroll; extra lines not laid out.
     #[test]
-    #[ignore = "a2"]
     fn glyphs_give_the_fewest_lines() {
         for source in sources("glyphs_give_the_fewest_lines") {
             for n in [1usize, 60, 130] {
@@ -554,7 +830,6 @@ mod tests {
     /// missing or repeated (`keyed_damage` would follow the wrong
     /// instance).
     #[test]
-    #[ignore = "a2"]
     fn scene_is_black_text_on_a_white_rectangle() {
         let mut page = TextPage::new(config(TextSource::Synthetic, 14.0, None, 0)).expect("page");
         for p in [
@@ -594,7 +869,6 @@ mod tests {
     /// position in `CHARSET` (the set's own index); the runs' ids not the
     /// set's.
     #[test]
-    #[ignore = "a2"]
     fn glyph_ids_are_the_faces() {
         let synthetic = GlyphSet::synthetic();
         for c in CHARSET.chars() {

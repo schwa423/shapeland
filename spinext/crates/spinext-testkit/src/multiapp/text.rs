@@ -126,7 +126,7 @@ impl GlyphSet {
                 Glyph {
                     path: b.path,
                     advance: advance(id),
-                    id: 0,
+                    id: id.0,
                 }
             })
             .collect();
