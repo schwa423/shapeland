@@ -214,3 +214,17 @@ open point, with file and line.
 7. The directory check's error names the directory again.
 8. The replay and every smoke binary of t1b are built as one codegen
    unit too, both sides alike.
+
+## Rulings at the end of tr1 (main session, 2026-12-22)
+
+1. **The replay's prediction binds the block the design names**, the
+   zoom of `bench-second:paris-1280x800`; it holds there. On
+   `crossing-back-out` `wait` rose by 36% of the `frame_cpu`
+   difference. That is reported, not explained, and t2's replay looks
+   at that block again. No site was moved.
+2. Where the two sides' ranges overlap, three runs a side place
+   nothing; the report says so.
+3. `trace-diff --judged` refuses a comparison that is itself traced:
+   built in tr2, with its test.
+4. `trace-cost`'s own buffer of 10^6 events (about 248 MB for a moment)
+   is accepted.
