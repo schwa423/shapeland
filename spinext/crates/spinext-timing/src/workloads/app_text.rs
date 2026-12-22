@@ -29,9 +29,10 @@
 //! (the render's command buffer and `gpu_flush`). Early flushes stay at
 //! the renderer's default. `frame_wall` also holds what no other row
 //! names: the search for the fills not held, rasterizing, the render to
-//! completion and the releases. `typing`'s damage is not in the span: it is
-//! computed before the frame, in `setup`, as is the drop of what
-//! the frame before left.
+//! completion and the releases. `typing`'s damage is not in the span: its
+//! frames alternate between two scenes of the page, so the damages of
+//! an odd and of an even frame are computed once, at the block's set-up. The
+//! drop of what the frame before left is untimed too, in `setup`.
 //!
 //! **Before timing** ([`text_checked`]), frame 0 must equal `cpu`'s byte
 //! for byte and frames 1 to 3 `simd`'s; the timed frames, warm-up
@@ -293,11 +294,11 @@ pub struct TextFrames {
     held: BTreeMap<FillId, RasterId>,
     /// f, the next frame's number.
     next: u64,
-    /// The damage of the frame set up last.
+    /// The last frame's damage.
     damage: Vec<Rect>,
-    /// `typing`: the scene and keys of the frame set up last, from which
-    /// the next frame's damage is taken.
-    keyed: Option<(SceneDesc, Vec<InstanceKey>)>,
+    /// `typing`: `keyed_damage` of the frames f − 1 and f for an even f and
+    /// for an odd one, at f % 2; empty for the other kinds.
+    typing: [Vec<Rect>; 2],
     /// The last frame, dropped in the next one's setup.
     last: Option<Drawn>,
 }
@@ -330,7 +331,7 @@ impl TextFrames {
             held: BTreeMap::new(),
             next: 0,
             damage: Vec::new(),
-            keyed: None,
+            typing: [Vec::new(), Vec::new()],
             last: None,
         };
         if block.kind == TextKind::Retained {
@@ -340,6 +341,16 @@ impl TextFrames {
             if let Engine::Metal(r) = &mut w.engine {
                 r.flush();
             }
+        }
+        if block.kind == TextKind::Typing {
+            let [even, odd] = [0, 1].map(|f| {
+                set_page(&mut w.page, block.kind, f);
+                scene_of(&mut w.page, block.placement)
+            });
+            w.typing = [
+                keyed_damage(&odd.0, &odd.1, &even.0, &even.1),
+                keyed_damage(&even.0, &even.1, &odd.0, &odd.1),
+            ];
         }
         Ok(w)
     }
@@ -448,14 +459,6 @@ impl Frames for TextFrames {
     fn setup(&mut self) -> Result<(), String> {
         self.last = None;
         set_page(&mut self.page, self.block.kind, self.next);
-        if self.block.kind == TextKind::Typing {
-            let now = scene_of(&mut self.page, self.block.placement);
-            self.damage = match &self.keyed {
-                Some(before) => keyed_damage(&before.0, &before.1, &now.0, &now.1),
-                None => vec![Rect::of_surface(now.0.frame.size)],
-            };
-            self.keyed = Some(now);
-        }
         // Entries of the set-up's flushes and of the counts' are not the
         // frame's.
         if let Engine::Metal(r) = &mut self.engine {
@@ -469,9 +472,11 @@ impl Frames for TextFrames {
         let t0 = Instant::now();
         let (mut scene, _) = scene_of(&mut self.page, self.block.placement);
         let t1 = Instant::now();
-        if self.block.kind != TextKind::Typing {
-            self.damage = vec![Rect::of_surface(scene.frame.size)];
-        }
+        self.damage = if self.block.kind == TextKind::Typing && self.next > 0 {
+            self.typing[(self.next % 2) as usize].clone()
+        } else {
+            vec![Rect::of_surface(scene.frame.size)]
+        };
         scene.frame.damage.clone_from(&self.damage);
         let fills = self.missing(&scene);
         let t2 = Instant::now();

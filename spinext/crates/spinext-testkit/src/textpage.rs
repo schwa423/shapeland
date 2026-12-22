@@ -22,7 +22,7 @@ use spinext_core::{Color, Fill, FillRule, Path, Point, Rect, SurfaceSize, Transf
 
 use crate::hash::Fnv1a64;
 use crate::multiapp::text::{GLYPH_PHASES, GlyphSet, wrap};
-use crate::multiapp::{FontError, TextSource, prose};
+use crate::multiapp::{CHARSET, FontError, TextSource, prose};
 use crate::rng::Rng;
 use crate::scene::{FillId, FrameDesc, InstanceDesc, SceneDesc, map_points};
 use crate::workload::InstanceKey;
@@ -86,12 +86,12 @@ pub struct RunLine {
     pub glyphs: Vec<RunGlyph>,
 }
 
-/// A glyph of a laid-out line: its index in the glyph set, the index of
-/// its character in the line's text and its exact pen from the margin.
+/// A glyph of a laid-out line: its index in the glyph set (its place in
+/// [`CHARSET`]), its instance's key and its exact pen from the margin.
 #[derive(Clone, Copy, Debug)]
 struct Laid {
     glyph: usize,
-    char_index: usize,
+    key: InstanceKey,
     pen: f64,
 }
 
@@ -213,7 +213,7 @@ impl TextPage {
                     });
                     placed.push(Laid {
                         glyph,
-                        char_index,
+                        key: key(&[K_GLYPH, l as u64, char_index as u64]),
                         pen,
                     });
                 }
@@ -296,7 +296,13 @@ impl TextPage {
         let s = (scroll * f64::from(yp)).round() as i64;
         let mut fills = BTreeMap::new();
         let mut frame = FrameDesc::new(size, Color::WHITE);
-        let mut keys = Vec::new();
+        let window = self.window(scroll);
+        let instances = 1 + match p {
+            Placement::Glyph { .. } => self.laid[window.clone()].iter().map(Vec::len).sum(),
+            Placement::Line | Placement::Exact => window.len(),
+        };
+        frame.instances.reserve_exact(instances);
+        let mut keys = Vec::with_capacity(instances);
         let mut push = |frame: &mut FrameDesc, k: InstanceKey, fill: FillId, dx, dy, color| {
             frame.instances.push(InstanceDesc {
                 fill,
@@ -325,7 +331,15 @@ impl TextPage {
 
         let black = Color::new(0, 0, 0, 255);
         let margin = self.config.margin;
-        let window = self.window(scroll);
+        // Glyph: the fill of each (glyph, x phase) this scene has met, at
+        // glyph index × phases + phase. The y phase needs no index: baselines
+        // are whole pixels, so every line of a scene has the same one.
+        let mut met: Vec<Option<FillId>> = match p {
+            Placement::Glyph { phases } => {
+                vec![None; CHARSET.chars().count() * usize::from(phases)]
+            }
+            Placement::Line | Placement::Exact => Vec::new(),
+        };
         for l in window.clone() {
             let glyphs = self.laid[l].len();
             let cut = !self.typed && l + 1 == window.end && glyphs > 0;
@@ -341,22 +355,29 @@ impl TextPage {
                     for k in 0..drawn {
                         let g = self.laid[l][k];
                         let (whole, phase) = quantized(g.pen, phases);
-                        let fk = FillKey::Glyph {
-                            glyph: g.glyph,
-                            phases,
-                            phase,
-                            y_phases: yp,
-                            y,
+                        let at = g.glyph * usize::from(phases) + usize::from(phase);
+                        let id = match met[at] {
+                            Some(id) => id,
+                            None => {
+                                let fk = FillKey::Glyph {
+                                    glyph: g.glyph,
+                                    phases,
+                                    phase,
+                                    y_phases: yp,
+                                    y,
+                                };
+                                let fx = f64::from(phase) / f64::from(phases);
+                                let (id, fill) = self.fill(fk, |page| {
+                                    let mut path = Path::new();
+                                    page.glyph_path(&mut path, g.glyph, fx, fy);
+                                    path
+                                });
+                                fills.insert(id, fill);
+                                met[at] = Some(id);
+                                id
+                            }
                         };
-                        let fx = f64::from(phase) / f64::from(phases);
-                        let (id, fill) = self.fill(fk, |page| {
-                            let mut path = Path::new();
-                            page.glyph_path(&mut path, g.glyph, fx, fy);
-                            path
-                        });
-                        fills.insert(id, fill);
-                        let k = key(&[K_GLYPH, l as u64, g.char_index as u64]);
-                        push(&mut frame, k, id, margin + whole, dy, black);
+                        push(&mut frame, g.key, id, margin + whole, dy, black);
                     }
                 }
                 Placement::Line | Placement::Exact => {
@@ -427,14 +448,16 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::Write as _;
 
-    use spinext_core::{Color, Path, PathCommand, Point, SurfaceSize};
+    use spinext_core::{Color, FillRule, Path, PathCommand, Point, SurfaceSize, Transform};
 
     use super::{PageConfig, Placement, RunLine, TextPage};
     use crate::conformance::{REQUIRE_CORPUS_VAR, corpus_required};
     use crate::corpus::FETCH_HINT;
+    use crate::hash::Fnv1a64;
     use crate::multiapp::text::{GlyphSet, layout};
     use crate::multiapp::{CHARSET, TextSource, noto_sans};
     use crate::scene::{FillId, InstanceDesc, SceneDesc};
+    use crate::workload::InstanceKey;
 
     const BLACK: Color = Color::new(0, 0, 0, 255);
     /// Agreement of two pen or outline coordinates computed in different
@@ -919,5 +942,106 @@ mod tests {
             }
             assert!(n > 0);
         }
+    }
+
+    /// Every value of a scene and its keys as one number: the surface, the
+    /// background and the damage; each fill's id, outline (exact `f64`
+    /// bits) and rule in id order; each instance and its key in order.
+    fn digest(scene: &SceneDesc, keys: &[InstanceKey]) -> u64 {
+        let mut h = Fnv1a64::new();
+        let mut put = |v: i64| h.write(&v.to_le_bytes());
+        let f = &scene.frame;
+        let color = |c: Color| i64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a]));
+        put(i64::from(f.size.width));
+        put(i64::from(f.size.height));
+        put(color(f.background));
+        put(f.groups.len() as i64);
+        for r in &f.damage {
+            for v in [r.x0, r.y0, r.x1, r.y1] {
+                put(i64::from(v));
+            }
+        }
+        for (id, fill) in &scene.fills {
+            put(i64::from(id.0));
+            put(i64::from(fill.rule == FillRule::NonZero));
+            assert_eq!(fill.transform, Transform::IDENTITY);
+            for (kind, x, y) in points(&fill.path, 0.0, 0.0) {
+                put(i64::from(kind));
+                put(x.to_bits() as i64);
+                put(y.to_bits() as i64);
+            }
+        }
+        for (i, k) in f.instances.iter().zip(keys) {
+            put(i64::from(i.fill.0));
+            let c = i.clip;
+            for v in [i.dx, i.dy, c.x0, c.y0, c.x1, c.y1] {
+                put(i64::from(v));
+            }
+            put(color(i.color));
+            put(i64::from(i.opacity));
+            put(i64::from(i.group));
+            put(k.0 as i64);
+        }
+        h.finish()
+    }
+
+    /// a4b: the scenes of one small page (synthetic glyphs, 360 × 104 at
+    /// 14 px), one after another, are the values recorded from the first
+    /// implementation of [`TextPage::scene`], which looked every glyph's
+    /// fill up in ordered maps: at Glyph with 4 and 2 phases, Line and
+    /// Exact; typed on and off; at scroll 0 and at a scroll of one line and
+    /// 0.25 px with 4 y phases; then the first scene again. Each is given
+    /// as its instances, its fills and [`digest`], ids included, so the
+    /// order fills are first seen in is pinned too.
+    ///
+    /// Catches: a table that mixes two phases of a glyph, or two glyphs; a
+    /// table kept from a scene of another y phase or another P; a key, an
+    /// id or the order of instances changed.
+    #[test]
+    fn scenes_are_the_recorded_values() {
+        let mut page =
+            TextPage::new(config(TextSource::Synthetic, 14.0, Some(120), 2)).expect("page");
+        let mut got = Vec::new();
+        let placements = [
+            Placement::Glyph { phases: 4 },
+            Placement::Glyph { phases: 2 },
+            Placement::Line,
+            Placement::Exact,
+        ];
+        let mut record = |page: &mut TextPage, p, scroll, y_phases| {
+            let (scene, keys) = page.scene(p, scroll, y_phases);
+            assert_eq!(scene.frame.instances.len(), keys.len());
+            got.push((keys.len(), scene.fills.len(), digest(&scene, &keys)));
+        };
+        for p in placements {
+            for (scroll, y_phases) in [(0.0, 1), (21.25, 4)] {
+                for typed in [true, false] {
+                    page.set_typed(typed);
+                    record(&mut page, p, scroll, y_phases);
+                }
+            }
+        }
+        page.set_typed(true);
+        record(&mut page, placements[0], 0.0, 1);
+        let want: [(usize, usize, u64); 17] = [
+            (129, 65, 0x283e_9326_e78e_d91a),
+            (128, 65, 0xc3dd_f2dc_a274_606c),
+            (127, 68, 0x2ab4_6180_be00_ac96),
+            (126, 68, 0xcdc6_ad81_3d0a_4e47),
+            (129, 43, 0x28c6_0ea3_6f8b_b107),
+            (128, 43, 0x94df_31cc_78ca_863e),
+            (127, 45, 0x4159_230b_654b_e0ec),
+            (126, 45, 0x604b_5627_1feb_f25b),
+            (4, 4, 0x9e68_03cc_2ce4_1f89),
+            (4, 4, 0x74d2_fca4_cd27_7be7),
+            (4, 4, 0x8082_0440_38bc_4dbe),
+            (4, 4, 0x76b7_44c6_43dd_8790),
+            (4, 4, 0xf929_fd55_f6e6_4f8a),
+            (4, 4, 0x3984_751a_ee22_344a),
+            (4, 4, 0x6ccd_a30e_dcbe_5056),
+            (4, 4, 0x709a_283a_2c84_3639),
+            (129, 65, 0x283e_9326_e78e_d91a),
+        ];
+        assert_eq!(got, want);
     }
 }
