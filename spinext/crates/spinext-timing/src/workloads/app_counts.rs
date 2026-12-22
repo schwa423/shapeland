@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use spinext_core::{Fill, RasterId, Rect, SurfaceSize, Target, TileSize};
+use spinext_core::{Fill, RasterId, RasterValue, Rect, SurfaceSize, Target, TileSize};
 use spinext_metal::metal::MTLCreateSystemDefaultDevice;
 use spinext_metal::model::packed::{frame_key, segment_packed, sort_packed};
 use spinext_metal::model::place::{Damage, frame_tables, place_items};
@@ -891,9 +891,11 @@ pub struct ConcatRow {
     pub instances_differing: u64,
     /// Pixels where a line's sum differs from its value.
     pub entries_differing: u64,
-    /// The first difference as (line, glyph, phase), `None` when exact.
-    /// What `glyph` numbers (the glyph's place in its line, or its id) is
-    /// open; no test reads more than `None`.
+    /// The first difference as (line, glyph, phase): the line's index
+    /// from 0, the place in that line (from 0, in `layout`'s order) of the
+    /// first glyph instance whose translated value reaches a differing
+    /// pixel, and its phase; by line, then by place. `None` when every
+    /// line is equal. See [`line_differences`].
     pub first_differing: Option<(usize, usize, u8)>,
     /// Σ pixels of the lines' raster values.
     pub line_entries: u64,
@@ -903,10 +905,106 @@ pub struct ConcatRow {
     pub shared_px: u64,
 }
 
-/// The `concat.tsv` row of `page`.
+/// The `concat.tsv` row of `page`. Its `lines_equal`,
+/// `entries_differing`, `instances_differing` and `first_differing` are
+/// [`line_differences`]' over the page's lines, top to bottom, each with
+/// its glyph instances in `layout`'s order.
 pub fn concat_row(page: &mut TextPage) -> Result<ConcatRow, String> {
     let _ = page;
     todo!("a2: concat_row")
+}
+
+/// One line of a page for [`line_differences`]: its Line raster's value
+/// and its glyph instances' values with their x phases, in `layout`'s
+/// order, every value already translated to the surface by its
+/// instance's offset.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineValues {
+    /// The line instance's raster value, translated.
+    pub line: RasterValue,
+    /// Each glyph instance's raster value, translated, and its x phase.
+    pub glyphs: Vec<(RasterValue, u8)>,
+}
+
+/// What [`line_differences`] finds over a page's lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Differences {
+    /// Lines whose glyph values' sum equals their Line value.
+    pub lines_equal: u64,
+    /// Pixels, over the page, at which a line's sum is not its Line value
+    /// (a pixel present on one side only differs).
+    pub entries_differing: u64,
+    /// Glyph instances whose value reaches at least one such pixel of its
+    /// line.
+    pub instances_differing: u64,
+    /// (line, place, phase) of the first such instance, by line then by
+    /// place; `None` when no instance reaches a differing pixel.
+    pub first_differing: Option<(usize, usize, u8)>,
+}
+
+/// For each line, its glyph values summed (`+=`) against its Line value
+/// (design/020 section 2, `concat.tsv`, and the main session's rulings).
+/// A differing pixel no instance reaches (the Line value has it, the sum
+/// does not) counts in `entries_differing` only.
+pub fn line_differences(lines: &[LineValues]) -> Differences {
+    let _ = lines;
+    todo!("a2: line_differences")
+}
+
+/// `concat.tsv`'s `first_differing` cell: `-` for `None`, else
+/// `line,glyph,phase`.
+pub fn first_differing_cell(first: Option<(usize, usize, u8)>) -> String {
+    let _ = first;
+    todo!("a2: first_differing_cell")
+}
+
+/// `quality.tsv`'s `variant` cell: `glyph-1`, `glyph-2`, `glyph-4`,
+/// `line` for [`QUALITY_VARIANTS`].
+pub fn variant_name(p: Placement) -> &'static str {
+    let _ = p;
+    todo!("a2: variant_name")
+}
+
+/// One of the two criteria of design/020 section 2 at P phases: the
+/// smallest listed em from which the `glyph-P` row stays at or under the
+/// reference, and what P phases save there against 4.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Criterion {
+    /// `relative` or `absolute`.
+    pub name: &'static str,
+    /// P: 2 or 1.
+    pub phases: u8,
+    /// The smallest listed em E such that the `glyph-P` row at every
+    /// listed em at or above E is at or under the reference; `None` when
+    /// the row at the largest em is over it.
+    pub from_em: Option<u32>,
+    /// The `glyph-4` row's `rasters` less the `glyph-P` row's at
+    /// `from_em`; 0 when `from_em` is `None`.
+    pub rasters_saved: u64,
+    /// The same for `raster_bytes`.
+    pub raster_bytes_saved: u64,
+    /// The same for `cell_bytes`.
+    pub cell_bytes_saved: u64,
+}
+
+/// The two criteria over `quality.tsv`'s rows, each with the em it was
+/// counted at: four entries, (`relative`, 2), (`relative`, 1),
+/// (`absolute`, 2), (`absolute`, 1). The reference is the `glyph-4` row
+/// at 14 px: its `rel` for `relative`, its `over_32` over its
+/// `instances` for `absolute`. An error when that row is missing.
+///
+/// READING: the ruling writes the result as `Vec<Criterion>` and the
+/// missing row as an error; the result is a `Result` to carry both.
+pub fn criteria(rows: &[(u32, QualityRow)]) -> Result<Vec<Criterion>, String> {
+    let _ = rows;
+    todo!("a2: criteria")
+}
+
+/// The lines [`run_text`] prints for the criteria: each entry's name,
+/// phases, `from_em` and saved figures.
+pub fn criteria_lines(criteria: &[Criterion]) -> Vec<String> {
+    let _ = criteria;
+    todo!("a2: criteria_lines")
 }
 
 /// The arguments of `app-counts text`.
@@ -924,8 +1022,9 @@ pub fn parse_text_args(args: &[String]) -> Result<TextArgs, String> {
 
 /// `app-counts text`: for each em of [`TEXT_EMS`], [`text_page`] with
 /// Noto Sans from the corpus; `DIR/quality.tsv` (a row each of
-/// [`QUALITY_VARIANTS`]) and `DIR/concat.tsv` (a row). Errors: `(1, ...)`
-/// for a missing font or a failed count.
+/// [`QUALITY_VARIANTS`]) and `DIR/concat.tsv` (a row); its lines hold
+/// [`criteria_lines`] of [`criteria`] over the quality rows. Errors:
+/// `(1, ...)` for a missing font or a failed count.
 pub fn run_text(args: &TextArgs) -> Result<Vec<String>, (u8, String)> {
     let _ = args;
     todo!("a2: run_text")
@@ -1882,6 +1981,369 @@ mod text_tests {
             let row = super::concat_row(&mut page).expect("a row");
             assert_eq!(row, want, "em {em}");
             assert_eq!(row.first_differing, None, "em {em}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod text_rulings_tests {
+    use spinext_core::RasterValue;
+    use spinext_testkit::textpage::Placement;
+
+    use super::{Criterion, Differences, LineValues, QualityRow};
+
+    /// A pixel (i, j, cover, area).
+    type Px = (i32, i32, i64, i64);
+
+    /// A raster value from (i, j, cover, area) pixels.
+    fn value(px: &[Px]) -> RasterValue {
+        px.iter().copied().collect()
+    }
+
+    fn line(line: &[Px], glyphs: &[(&[Px], u8)]) -> LineValues {
+        LineValues {
+            line: value(line),
+            glyphs: glyphs.iter().map(|&(g, ph)| (value(g), ph)).collect(),
+        }
+    }
+
+    /// The `variant` cells: `glyph-1`, `glyph-2`, `glyph-4`, `line`, in
+    /// `QUALITY_VARIANTS`' order (the main session's ruling).
+    ///
+    /// Catches: `Debug` text (`Glyph { phases: 1 }`) or another spelling
+    /// (`glyph1`, `Line`); the cells in another order.
+    #[test]
+    #[ignore = "a2"]
+    fn variant_cells() {
+        assert_eq!(
+            super::QUALITY_VARIANTS.map(super::variant_name),
+            ["glyph-1", "glyph-2", "glyph-4", "line"]
+        );
+    }
+
+    /// The `first_differing` cell: `-` when every line is equal, else
+    /// `line,glyph,phase`.
+    ///
+    /// Catches: an empty cell or `None`; the tuple's `Debug` text; the
+    /// fields in another order.
+    #[test]
+    #[ignore = "a2"]
+    fn first_differing_cells() {
+        assert_eq!(super::first_differing_cell(None), "-");
+        assert_eq!(super::first_differing_cell(Some((3, 17, 2))), "3,17,2");
+    }
+
+    /// An equal line, by hand: the Line value is (0, 0) = (1, 2) and
+    /// (1, 0) = (3, 4); glyph 0 has (0, 0) = (1, 2), glyph 1 has (1, 0) =
+    /// (3, 4). Their sum is the line's: one line equal, nothing differing,
+    /// no first.
+    ///
+    /// Catches: an equal line counted as differing (a comparison of
+    /// pixel counts or of the sum against each glyph alone).
+    #[test]
+    #[ignore = "a2"]
+    fn an_equal_line_differs_nowhere() {
+        let lines = [line(
+            &[(0, 0, 1, 2), (1, 0, 3, 4)],
+            &[(&[(0, 0, 1, 2)], 0), (&[(1, 0, 3, 4)], 3)],
+        )];
+        assert_eq!(
+            super::line_differences(&lines),
+            Differences {
+                lines_equal: 1,
+                ..Differences::default()
+            }
+        );
+    }
+
+    /// One pixel differs under one instance: the line has (1, 0) = (3, 4),
+    /// glyph 1 (phase 2) has (1, 0) = (3, 5). One entry, one instance,
+    /// first (0, 1, 2): line 0, place 1, phase 2.
+    ///
+    /// Catches: the instance numbered by glyph id or by its order among
+    /// differing instances rather than its place; the phase of another
+    /// instance.
+    #[test]
+    #[ignore = "a2"]
+    fn a_pixel_under_one_instance() {
+        let lines = [line(
+            &[(0, 0, 1, 2), (1, 0, 3, 4)],
+            &[(&[(0, 0, 1, 2)], 1), (&[(1, 0, 3, 5)], 2)],
+        )];
+        assert_eq!(
+            super::line_differences(&lines),
+            Differences {
+                lines_equal: 0,
+                entries_differing: 1,
+                instances_differing: 1,
+                first_differing: Some((0, 1, 2)),
+            }
+        );
+    }
+
+    /// One pixel two instances reach: the line has (0, 0) = (2, 2); glyph
+    /// 0 (phase 3) has (1, 1) there and glyph 1 (phase 0) (1, 2), summing
+    /// to (2, 3). One entry, both instances, first (0, 0, 3). Glyph 1 also
+    /// reaches a second differing pixel, (4, 0) = (0, 1), which the line
+    /// lacks (a pixel on one side only): two entries, and glyph 1 still
+    /// counts once.
+    ///
+    /// Catches: a shared pixel blamed on one instance only (the last
+    /// added); instances counted once a pixel rather than once; a pixel
+    /// the sum has and the line lacks not counted.
+    #[test]
+    #[ignore = "a2"]
+    fn a_pixel_two_instances_reach() {
+        let lines = [line(
+            &[(0, 0, 2, 2)],
+            &[(&[(0, 0, 1, 1)], 3), (&[(0, 0, 1, 2), (4, 0, 0, 1)], 0)],
+        )];
+        assert_eq!(
+            super::line_differences(&lines),
+            Differences {
+                lines_equal: 0,
+                entries_differing: 2,
+                instances_differing: 2,
+                first_differing: Some((0, 0, 3)),
+            }
+        );
+    }
+
+    /// A pixel the Line value has and no instance reaches: the line has
+    /// (0, 0) = (1, 1) and (5, 0) = (1, 1), its one glyph only (0, 0) =
+    /// (1, 1). One entry, no instance.
+    ///
+    /// READING: `first_differing` of a page whose only difference no
+    /// instance reaches is not ruled (no instance to name); this test
+    /// does not read it.
+    ///
+    /// Catches: entries counted from the instances' pixels alone (the sum
+    /// side), which misses a pixel only the line has; the glyph counted
+    /// because its line differs.
+    #[test]
+    #[ignore = "a2"]
+    fn a_pixel_no_instance_reaches() {
+        let lines = [line(&[(0, 0, 1, 1), (5, 0, 1, 1)], &[(&[(0, 0, 1, 1)], 0)])];
+        let d = super::line_differences(&lines);
+        assert_eq!(
+            (d.lines_equal, d.entries_differing, d.instances_differing),
+            (0, 1, 0),
+            "{d:?}"
+        );
+    }
+
+    /// The first is by line, then by place, and the counts are over the
+    /// page:
+    /// - line 0 equal;
+    /// - line 1: places 0 and 1 equal to the line where they are, place 2
+    ///   (phase 3) off by one area at (9, 1), place 3 (phase 1) off at
+    ///   (12, 1);
+    /// - line 2: place 0 (phase 2) off at (0, 2).
+    ///
+    /// First (1, 2, 3); entries 3; instances 3; one line equal.
+    ///
+    /// Catches: the first taken over the page by place alone ((2, 0, 2));
+    /// the last difference rather than the first; counts of the last line
+    /// only.
+    #[test]
+    #[ignore = "a2"]
+    fn the_first_by_line_then_place() {
+        let lines = [
+            line(&[(0, 0, 1, 1)], &[(&[(0, 0, 1, 1)], 0)]),
+            line(
+                &[(0, 1, 1, 1), (3, 1, 1, 1), (9, 1, 1, 1), (12, 1, 1, 1)],
+                &[
+                    (&[(0, 1, 1, 1)], 0),
+                    (&[(3, 1, 1, 1)], 1),
+                    (&[(9, 1, 1, 2)], 3),
+                    (&[(12, 1, 1, 2)], 1),
+                ],
+            ),
+            line(&[(0, 2, 1, 1)], &[(&[(0, 2, 1, 2)], 2)]),
+        ];
+        assert_eq!(
+            super::line_differences(&lines),
+            Differences {
+                lines_equal: 1,
+                entries_differing: 3,
+                instances_differing: 3,
+                first_differing: Some((1, 2, 3)),
+            }
+        );
+    }
+
+    // ------------------------------------------------------------ criteria
+
+    const EMS: [u32; 6] = [10, 14, 20, 28, 40, 56];
+
+    /// A quality row with the columns the criteria read; the others 0.
+    fn qrow(
+        variant: Placement,
+        rel: f64,
+        over_32: u64,
+        instances: u64,
+        held: (u64, u64, u64),
+    ) -> QualityRow {
+        QualityRow {
+            variant,
+            instances,
+            ink_px: 0,
+            diff_px: 0,
+            over_8: 0,
+            over_32,
+            max_diff: 0,
+            sum_abs: 0,
+            rel,
+            pen_max: 0.0,
+            pen_mean: 0.0,
+            pen_mean_em: 0.0,
+            rasters: held.0,
+            raster_bytes: held.1,
+            cell_bytes: held.2,
+        }
+    }
+
+    /// What P phases hold at `em`: (rasters, raster_bytes, cell_bytes).
+    fn held(p: u8, em: u32) -> (u64, u64, u64) {
+        let (p, em) = (u64::from(p), u64::from(em));
+        (100 * p + em, 10_000 * p + em, 1_000 * p + em)
+    }
+
+    /// Hand-made rows at six ems. The reference, `glyph-4` at 14 px: `rel`
+    /// 0.10; `over_32` 2 of 100 instances, 0.02.
+    ///
+    /// - `glyph-2` `rel`: 0.30, 0.25, 0.09, 0.12, 0.08, 0.10: under at 20,
+    ///   over at 28, under (0.10 equal) from 40: from 40.
+    /// - `glyph-1` `rel`: 0.6 to 0.11, over at 56: none.
+    /// - `glyph-2` `over_32`/`instances`: 50/100, 40/100, 30/100, 10/100,
+    ///   2/50 (0.04, over; 2 alone is not over 2), 4/400 (0.01, under; 4
+    ///   alone is over 2): from 56 by the ratio, none by `over_32` alone.
+    /// - `glyph-1`: 90, 80, 70 of 100, then 1/100, 2/100 (equal), 1/100:
+    ///   from 28.
+    ///
+    /// The `glyph-4` row at 10 px has `rel` 0.5 and 0/100, and `line` rows
+    /// have `rel` 0 and 0/100: a reference taken from either moves every
+    /// `from_em`.
+    fn rows() -> Vec<(u32, QualityRow)> {
+        let g = |phases| Placement::Glyph { phases };
+        let rel2 = [0.30, 0.25, 0.09, 0.12, 0.08, 0.10];
+        let rel1 = [0.60, 0.50, 0.40, 0.30, 0.20, 0.11];
+        let abs2 = [
+            (50, 100),
+            (40, 100),
+            (30, 100),
+            (10, 100),
+            (2, 50),
+            (4, 400),
+        ];
+        let abs1 = [
+            (90, 100),
+            (80, 100),
+            (70, 100),
+            (1, 100),
+            (2, 100),
+            (1, 100),
+        ];
+        let mut out = Vec::new();
+        for (k, &em) in EMS.iter().enumerate() {
+            let (rel4, abs4) = match em {
+                10 => (0.5, (0, 100)),
+                14 => (0.10, (2, 100)),
+                _ => (0.05, (0, 100)),
+            };
+            out.push((em, qrow(g(1), rel1[k], abs1[k].0, abs1[k].1, held(1, em))));
+            out.push((em, qrow(g(2), rel2[k], abs2[k].0, abs2[k].1, held(2, em))));
+            out.push((em, qrow(g(4), rel4, abs4.0, abs4.1, held(4, em))));
+            out.push((em, qrow(Placement::Line, 0.0, 0, 100, (1, 1, 1))));
+        }
+        out
+    }
+
+    /// The saved figures of P at `em`: `glyph-4`'s less `glyph-P`'s.
+    fn saved(p: u8, em: u32) -> (u64, u64, u64) {
+        let (a, b) = (held(4, em), held(p, em));
+        (a.0 - b.0, a.1 - b.1, a.2 - b.2)
+    }
+
+    fn criterion(name: &'static str, phases: u8, from_em: Option<u32>) -> Criterion {
+        let s = from_em.map_or((0, 0, 0), |em| saved(phases, em));
+        Criterion {
+            name,
+            phases,
+            from_em,
+            rasters_saved: s.0,
+            raster_bytes_saved: s.1,
+            cell_bytes_saved: s.2,
+        }
+    }
+
+    /// The four criteria of the hand-made rows (see `rows`), in the ruled
+    /// order, with their saved figures at `from_em` and 0 at `None`.
+    ///
+    /// Catches: the first em under the reference (20 for relative 2)
+    /// rather than the smallest from which every larger em stays under;
+    /// "under" strict (relative 2 then from none: 0.10 at 56 equals the
+    /// reference; absolute 1 from 56 rather than 28); `over_32` alone for
+    /// absolute (absolute 2 then none); the reference from `glyph-4` at
+    /// the smallest em or from `line`; saved figures from another em, or
+    /// not 0 at `None`; the entries in another order.
+    #[test]
+    #[ignore = "a2"]
+    fn criteria_of_hand_made_rows() {
+        assert_eq!(
+            super::criteria(&rows()).expect("the 14 px glyph-4 row is there"),
+            vec![
+                criterion("relative", 2, Some(40)),
+                criterion("relative", 1, None),
+                criterion("absolute", 2, Some(56)),
+                criterion("absolute", 1, Some(28)),
+            ]
+        );
+    }
+
+    /// Without the `glyph-4` row at 14 px the criteria are an error, even
+    /// with `glyph-4` rows at other ems.
+    ///
+    /// Catches: a reference taken from another em, or a default (0) that
+    /// makes every `from_em` `None` without saying why.
+    #[test]
+    #[ignore = "a2"]
+    fn criteria_need_the_14_px_glyph_4_row() {
+        let rows: Vec<_> = rows()
+            .into_iter()
+            .filter(|(em, r)| !(*em == 14 && r.variant == Placement::Glyph { phases: 4 }))
+            .collect();
+        assert!(super::criteria(&rows).is_err());
+    }
+
+    /// `run_text`'s criteria lines, read loosely: for each criterion a
+    /// line holds its name, its phases, its `from_em` when there is one
+    /// and its saved rasters; the two entries of a name are different
+    /// lines. The wording is free.
+    ///
+    /// Catches: a criterion left out of the lines; the entries of one name
+    /// merged; `from_em` or the saving not printed.
+    #[test]
+    #[ignore = "a2"]
+    fn criteria_lines_carry_each_criterion() {
+        let c = [
+            criterion("relative", 2, Some(40)),
+            criterion("relative", 1, None),
+            criterion("absolute", 2, Some(56)),
+            criterion("absolute", 1, Some(28)),
+        ];
+        let lines = super::criteria_lines(&c);
+        let mut used = Vec::new();
+        for x in &c {
+            let found = lines.iter().position(|l| {
+                l.contains(x.name)
+                    && l.contains(&x.phases.to_string())
+                    && x.from_em.is_none_or(|em| l.contains(&em.to_string()))
+                    && l.contains(&x.rasters_saved.to_string())
+                    && !used.contains(&l.as_str())
+            });
+            let k = found.unwrap_or_else(|| panic!("{x:?} in {lines:#?}"));
+            used.push(lines[k].as_str());
         }
     }
 }
