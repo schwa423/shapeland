@@ -53,7 +53,7 @@ use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_s
 use crate::tsv::{SampleRecord, SummaryRecord};
 
 #[cfg(all(target_os = "macos", feature = "app-blocks"))]
-mod app_counts;
+pub mod app_counts;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
