@@ -73,8 +73,8 @@ detail):
   and design/018 (D-91), merged. Flattening on lent threads (D-93,
   D-96) is built on a side branch and not merged: its steady frames
   timed slower.
-- Early commit of a frame's rasterize chains: design/019 (D-95), built
-  on a side branch, timed, not yet merged.
+- Early commit of a frame's rasterize chains: design/019 (D-95), merged
+  (D-105); its report and doc amendments (step f4) remain.
 - Application-shaped measurements (damage, text, first heavy frame, a
   game-shaped frame): design/020 (D-98), its CPU-only steps built.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
