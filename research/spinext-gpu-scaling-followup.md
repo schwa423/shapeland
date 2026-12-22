@@ -233,13 +233,73 @@ about 33 divisions a (record, tile) in place of up to 4 a (record,
 pixel). If that brings exact coverage near the float kernel's 1.3 and
 2.4 ms, the per-tile path is a gain with the spec unchanged.
 
-## 6. Where the ranking of section 7 stands
+## 6. Cuts taken once a tile, a cheaper clear, a list of slots
+
+Run `d2-relaxed2` (2026-12-21, about 19:15 PST, preliminary, 31
+samples; the rows of section 5 repeat within 1%, Paris 2048's exact
+whole within 3%).
+
+**Sharing the cuts loses.** A record's cuts on the tile's 17 row lines
+and 17 column lines, taken once into threadgroup memory (34 rhu a
+record, chunks of 32 to 160 records, three barriers a chunk), then a
+pixel loop with no division: equal to the spec everywhere, and slower.
+Coverage stage, GPU ms:
+
+| Coverage kernel | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Direct, 4 pixels a thread, over the slot list | 0.47 | 1.03 | 6.81 | 10.98 |
+| Cuts once a tile, 4 pixels a thread | 0.57 | 1.17 | 8.82 | 13.97 |
+| Cuts once a tile, 1 pixel a thread | 1.14 | 2.33 | 22.55 | 32.55 |
+| Row chains accumulated in threadgroup atomics | 0.94 | 3.02 | 14.96 | 28.87 |
+| Float, over the slot list | 0.08 | 0.17 | 1.13 | 1.67 |
+
+The divisions were not the cost: the fill of the cut tables alone is
+0.35 ms on Paris 1280 and the pixel loop alone 8.3. What an exact
+pixel pays for is R25's and R26's comparisons and classification of
+the chain's parts, 25 to 39 ps an evaluation against 4.5 to 7 for the
+float form's four operations.
+
+**Clear and empty slots.** A blit fill in place of atomic stores:
+0.03 and 0.13 ms on Paris in place of 0.64 and 2.02. A list of the
+slots that have a record or a carry (one thread a slot, an atomic
+append, then an indirect dispatch): 0.10 and 0.39 ms, skipping 38% and
+60% of Paris's slots.
+
+**The whole path to 8-bit coverage, GPU ms:**
+
+| | Tiger 1280 | Tiger 2048 | Paris 1280 | Paris 2048 |
+|---|---|---|---|---|
+| Exact, section 5's | 0.82 | 2.52 | 9.21 | 17.75 |
+| Exact, blit clear and slot list | 0.69 | 1.49 | 8.41 | 13.89 |
+| Float, blit clear and slot list | 0.30 | 0.61 | 2.73 | 4.60 |
+| Today: rasterize flush + composite | | | 9.7 | 19.9 |
+
+With blending (read from today's composite: its key walk, stacks,
+blend and store kept, its entry walk replaced by a byte read; 1.5 to
+2.0 and 3.5 to 4.5 ms [estimate]) and a per-tile list of slots in z
+order (0.2 to 0.3 ms [estimate, from today's key sort]): exact about
+10.7 and 18.7 ms against 9.7 and 19.9, float about 5.0 and 9.4. **The
+exact per-tile path ties today's; a gain needs a cheaper coverage
+value than R24 to R26 define.** From section 4's ratio (fixed point at
+0.35 to 0.33 of the exact direct kernel's time), an integer rule of
+that kind would put the whole path near 6.2 and 11.4 ms [estimate].
+
+**Move frames** (by reasoning): coverage under R24 to R26 does not
+change under a pan by whole pixels, so a placement's coverage bytes,
+kept in its own tile grid, serve a pan with no count, write or
+coverage; only blending runs, each pixel reading the placement-local
+slot it falls in (today's composite indexes entries the same way).
+What it keeps is a byte a pixel of every slot: 47 and 163 MB for
+Paris's 50,620 placements.
+
+## 7. Where the ranking of section 7 stands
 
 1. The unexplained flush: explained (section 1).
 2. Atomics: built, faster, merged.
 3. Early flush (OQ-43): design/019, approved; in build.
 4. D2: withdrawn in the form of section 3 (the walk replayed); open
-   again as section 5's path, exact with the spec unchanged, or faster
-   still under a changed rule (section 4). The slope (time per piece × pieces per
+   again as section 5's path: exact with the spec unchanged it ties
+   today's (section 6); under a changed rule (section 4) it is about
+   1.6 to 2.1 times faster [estimate]. The slope (time per piece × pieces per
    pixel of scale) is unchanged by anything above; N2 is the next
    kernel item, and it lowers the constant, not the slope.
