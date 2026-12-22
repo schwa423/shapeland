@@ -70,6 +70,14 @@ pub const RASTER_SOURCE: &str = include_str!("rasterize.metal");
 /// chunks.
 pub const PIECE_CAPACITY: u32 = 1 << 21;
 
+/// design/019's tail floor (section 1, T2; section 6): at the end of a
+/// batch call (`rasterize_all`, `rasterize_placed_all`,
+/// `rasterize_checked_all`) with early flushes on, the queue is flushed
+/// early when its piece bound is at least this: 2^19 pieces, a quarter
+/// chain. [`crate::renderer::testing::Hooks::set_tail_floor`] overrides
+/// it.
+pub const TAIL_FLOOR: u32 = 1 << 19;
+
 /// The most merge keys of a chunked rasterize: the sorter's maximum.
 const MERGE_CAPACITY: usize = MAX_KEY_CAPACITY as usize;
 

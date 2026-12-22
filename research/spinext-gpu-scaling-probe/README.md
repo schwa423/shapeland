@@ -97,4 +97,24 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   path to pixels (z list, blend; `pixels.*`), the split exact kernel,
   integer rule I, the CPU's frame tables (`cpu.*`), with today's
   staged flush and move frames from the same run. Follow-up section 7.
-
+- `data/d2-on-n2-1/`, `data/d2-on-n2-2/` (2026-12-21, 22:10:36 to
+  22:14:54 PST; AC power and the high power mode at each run's start
+  and end): the same command from the probe rebuilt on step n2's commit
+  (`8e71d33`, with n1), so the per-tile rows and the present pipeline
+  with both kernel steps come from one run. Follow-up section 9.
+- `data/d2-on-n2-3/` (2026-12-22, 06:35:57 to 06:38:04 PST; AC power
+  and the high power mode at its start and end): the same command a
+  third time, after five hours of comparisons with nothing else
+  running. The staged flush sums on Paris are 4.31 and 8.65 ms, against
+  4.33 and 8.73 in the first run.
+- `data/d2-solid/d2-solid.tsv` (2026-12-22; CPU counts, `d2-counts
+  --solid`): the per-tile path's slots by kind (edge, interior solid,
+  untouched, and slots with no record whose cover changes by row), the
+  bytes a "solid" marker would leave, and what an opaque solid entry
+  hides beneath it in each surface tile's list. Follow-up section 10.
+  `d2.patch` holds this round's code (against `8e71d33`).
+- `data/d2-solid/d2-solid-text.tsv` (2026-12-22; CPU counts): the
+  same counts with density columns (records and fills per surface
+  tile, list depth, edge slots per megapixel) on pages of body text, a
+  fill per glyph and a fill per line, beside Tiger and Paris.
+  Follow-up section 11.

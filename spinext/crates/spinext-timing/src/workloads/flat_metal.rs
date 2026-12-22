@@ -388,6 +388,9 @@ fn frame_metal_setup(
     );
     items.push(("timed_frames".to_string(), frames.to_string()));
     let mut r = MetalRenderer::new().ok_or("no Metal device")?;
+    // design/019 section 7: no early flush in these groups' units, so that
+    // both sides of a chains pair rasterize as one flush in the frame.
+    r.set_early(false);
     r.set_probe(false)?;
     let mut w = MetalFrames {
         r,

@@ -571,6 +571,13 @@ section.
   Research item: evaluate what the Perfetto UI's built-in LLM assistant is
   actually good at, and shape our trace vocabulary to play to it. Status:
   **Open** — facade timing flexible; generation scheduled in M5.
+  Partly answered by design/021 (approved 2026-12-22, D-104) for the
+  Spinext frame loop: an in-house recorder crate with no dependency
+  (not `tracing`), Chrome JSON read by the Perfetto UI with a Perfetto
+  protobuf writer able to follow, stage and batch slices always
+  compiled, the GPU's existing times on the same timeline. Still open
+  here: the Shapeland crates, wgpu-profiler, Tracy, os_signpost and
+  Instruments, and the trace format on Android and Fuchsia (D-103).
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
@@ -672,7 +679,13 @@ section.
   platform. Whether to keep the path to WebGPU open before
   porting, and how to stage that, is undecided; not an immediate
   concern. Also to look at: sharing kernel source between
-  backends through Slang or another intermediate form. Status:
+  backends through Slang or another intermediate form. Josh
+  (2026-12-22, D-103): Android on Vulkan will be an important
+  target, so the port is expected, not hypothetical; what that
+  asks of work done meanwhile is in D-103. A feasibility study
+  (`research/spinext-vulkan-feasibility-findings.md`, 2026-12-22)
+  inventories what the kernels need against what the macOS layers
+  and Android GPUs provide, and lists staged options. Status:
   **Open** — after design/012's pieces; noted in design/012 where
   a choice bears on it.
 
@@ -809,3 +822,24 @@ section.
   to glyph size, absolute in levels), nor its snapping measure, says
   what an eye accepts in spacing or in slow motion; a glyph pool's
   phase policy and a scroll policy rest on that.
+
+- **OQ-48 — Where a GPU stage's ticks sit in host time.** Raised by
+  design/021. `MTLDevice` has `sampleTimestamps:gpuTimestamp:` (bound
+  in `objc2-metal`; that it returns a matched pair of host and GPU
+  times is from memory). One more `testing` hook would place GPU stage
+  slices exactly on the host timeline and test the reading of one tick
+  a nanosecond. On Vulkan the counterpart would be calibrated
+  timestamps (from memory). Status: **Open**.
+
+- **OQ-49 — When a located difference is established.** Raised by
+  design/021. `trace-diff` and two sampling profiles report which
+  slices or functions differ between two builds, with no rule for when
+  such a difference is established, as OQ-46 asks for two blocks of
+  one build. Status: **Open**.
+
+- **OQ-50 — A Vector API for Flatland, gated like the Effects API.**
+  Raised by Josh (2026-12-22), who imagines vector content introduced as
+  a mix-in protocol behind a `TrustedFlatlandConfig` capability, as the
+  Effects API in review is (`research/effects-taxonomy-notes/fuchsia-ca-css.md`
+  section 1.5). What are its objects, what do clients retain, and how do
+  effects apply to vector content under a transform? Status: **Open**.

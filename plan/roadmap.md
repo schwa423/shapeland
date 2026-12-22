@@ -65,6 +65,27 @@ implementations (CPU, SIMD, Metal), developed unattended on the
 `spinext/PROGRESS.md`, not here. Not on the path of M2 to M5; its S2
 measurements feed OQ-23.
 
+Work the side track has taken on beyond design/003's first build, each
+by its own decision (state as of 2026-12-22; the branch's log has the
+detail):
+
+- Retained transforms and level crossing on `metal`: design/017 (D-89)
+  and design/018 (D-91), merged. Flattening on lent threads (D-93,
+  D-96) is built on a side branch and not merged: its steady frames
+  timed slower.
+- Early commit of a frame's rasterize chains: design/019 (D-95), merged
+  (D-105); its report and doc amendments (step f4) remain.
+- Application-shaped measurements (damage, text, first heavy frame, a
+  game-shaped frame): design/020 (D-98), its CPU-only steps built.
+- Kernel steps that change no behaviour (D-83 item 1): atomics in the
+  count and emit stages, a 32-bit segment walk.
+- Research: GPU scaling and a per-tile probe (D-92, D-100;
+  `research/spinext-gpu-scaling-findings.md`,
+  `research/spinext-gpu-scaling-followup.md`); three application
+  studies (D-94; `research/app-damage-swapchain.md`,
+  `research/app-ui-framework-text.md`, `research/app-side-scroller.md`);
+  timing against the Vello renderers (D-90).
+
 ## M2 — Toy platform
 
 Goal: the Fuchsia-shaped substrate, pure logic, heavily unit-tested, no
@@ -104,6 +125,14 @@ Goal: make "near-optimal" quantitative.
   feature-gated), GPU timestamp spans via wgpu-profiler; document the macOS
   Instruments (os_signpost, Metal System Trace) and Xcode Metal GPU capture
   workflow (OQ-20).
+  - Brought forward for the Spinext frame loop: design/021 (approved
+    2026-12-22, D-104): nested slices, GPU times on the same timeline,
+    `trace-diff` between two builds. Steps t1a to t6 (t4 not approved).
+    - [ ] t1a + t1b (recorder, harness slices, `trace-diff`)
+    - [ ] t2 (renderer's CPU-side slices; the replay as acceptance)
+    - [ ] t3 (GPU tracks and flows)
+    - [ ] t5 (`spinext-simd` slices, lent threads)
+    - [ ] t6 (overhead comparisons, report)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.

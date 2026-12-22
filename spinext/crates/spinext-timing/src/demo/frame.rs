@@ -268,6 +268,12 @@ struct Key {
 }
 
 impl Hash for Key {
+    // Inlined into the retention layer's map lookups, a few per instance
+    // a frame: left to the compiler, an unrelated change in this crate
+    // can make it an out-of-line call, about 35 ns more per instance on
+    // Paris (a function of its own costs the call and the probe loop's
+    // overlap of the hash with its table loads).
+    #[inline(always)]
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.fill.hash(state);
         self.l.hash(state);

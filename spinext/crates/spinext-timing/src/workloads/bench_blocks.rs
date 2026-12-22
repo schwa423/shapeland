@@ -25,23 +25,30 @@
 //! releasing; not the render call or the wait), and the render's GPU
 //! rows as the `damage` blocks give them (with markers `gpu_cb` and the
 //! stages, without `gpu_cb_plain`; the command buffer also holds the
-//! flush of the fills queued for the frame).
+//! flush of the fills queued for the frame). design/019 section 8's six
+//! rows follow ([`overlap_rows`]), from E, the flushes committed in
+//! command buffers of their own that `take_flush_times()` returns after
+//! the frame's wait: `early_cpu`, `gpu_flush`, `gpu_frame`,
+//! `early_bubble`, `early_window` and `gpu_gap`. With no early flush E is
+//! empty: `gpu_frame` is the render's GPU row and the other five are 0.
 //!
 //! Before timing, the block's renderer draws view A, view B and view A
 //! again, each frame equal byte for byte to a reference drawn by the
 //! same builder: `cpu` for Tiger; `simd` for Paris, since `cpu` takes
 //! about 10 s a Paris frame and `simd` equals `cpu` by R46 and its own
 //! suites. The second and third frames are the steady alternation (B
-//! after A, A after B); their counts are the block's items.
+//! after A, A after B); their counts are the block's items, among them
+//! the render's flush log's `early`, `early_deferred` and `chains`
+//! (design/019 section 8; [`flush_items`]).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use objc2::Message;
 use objc2::rc::Retained;
 use spinext_core::{Rect, SurfaceSize, Target, TileSize};
 use spinext_metal::metal::Device;
 use spinext_metal::renderer::MetalRenderer;
-use spinext_metal::renderer::testing::{Hooks, KeyLog};
+use spinext_metal::renderer::testing::{FlushLog, FlushTimes, Hooks, KeyLog};
 
 use super::bench::{
     BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
@@ -149,7 +156,7 @@ pub(super) fn load_unit(unit: &str) -> Result<BenchUnit, String> {
 }
 
 /// The pixels of each of `views` drawn on `refstage` at `tile`.
-fn reference_frames(
+pub(super) fn reference_frames(
     refstage: &mut Stage,
     u: &BenchUnit,
     views: &[View; 2],
@@ -302,7 +309,7 @@ pub(super) type Checked = (Stage, Retained<Device>, Vec<(String, String)>);
 /// A `bench` block's renderer and its pixel check on views A, B, A, and
 /// its items; with `tiles`, also the tile size and the key counters
 /// ([`tile_items`]).
-fn bench_check(
+pub(super) fn bench_check(
     block: &str,
     (demo, size, tile): (&DemoScene, SurfaceSize, TileSize),
     (kind, views, want): (BenchKind, &[View; 2], &[Vec<u8>]),
@@ -316,9 +323,12 @@ fn bench_check(
         .map_err(|e| format!("{block}: {e}"))?;
     let device = metal_of(&mut stage).device().retain();
     let mut steady: Vec<(Built, KeyLog)> = Vec::new();
+    let mut logs: Vec<FlushLog> = Vec::new();
     for i in 0..3 {
         let (built, pixels, keys) = draw(&mut stage, demo, &views[i % 2], size, tile, true)
             .map_err(|e| format!("{block}: {e}"))?;
+        // `draw`'s release flushes nothing: the log is the render's.
+        let log = metal_of(&mut stage).flush_log();
         let got = pixels.expect("read");
         if got != want[i % 2] {
             let n = got
@@ -333,9 +343,11 @@ fn bench_check(
         }
         if i > 0 {
             steady.push((built, keys));
+            logs.push(log);
         }
     }
     metal_of(&mut stage).take_render_times();
+    metal_of(&mut stage).take_flush_times();
     let pair = |f: &dyn Fn(&Built, &KeyLog) -> String| -> String {
         steady
             .iter()
@@ -369,6 +381,7 @@ fn bench_check(
         ),
         ("candidates".into(), pair(&|_, k| k.candidates.to_string())),
     ];
+    items.extend(flush_items(&logs));
     if steady.iter().any(|(b, _)| b.shortened > 0) {
         items.push((
             "segments_shortened".into(),
@@ -471,26 +484,58 @@ fn tile_items(keys: &[(&KeyLog, Option<u32>)]) -> Vec<(String, String)> {
     ]
 }
 
-/// The timed frames of a checked `bench` block.
+/// The `early`, `early_deferred` and `chains` items (design/019 section
+/// 8) of the flush logs `logs` read after the renders of a block's steady
+/// check frames, as its other counts: one value per frame, joined by
+/// commas.
+pub(super) fn flush_items(logs: &[FlushLog]) -> Vec<(String, String)> {
+    let each = |f: &dyn Fn(&FlushLog) -> u32| -> String {
+        logs.iter()
+            .map(|l| f(l).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    vec![
+        ("early".into(), each(&|l| l.early)),
+        ("early_deferred".into(), each(&|l| l.early_deferred)),
+        ("chains".into(), each(&|l| l.chains)),
+    ]
+}
+
+/// The timed frames of a checked `bench` block, back to back.
 pub(super) fn bench_time(
+    h: &mut Host<'_>,
+    block: &str,
+    checked: Checked,
+    scene: (&DemoScene, SurfaceSize, TileSize, usize),
+    views: &[View; 2],
+    sampled: bool,
+) -> Result<(), String> {
+    bench_time_as(h, block, checked, scene, views, (sampled, Pace::B2b, false))
+}
+
+/// The timed frames of a checked `bench` block at `pace`: with markers
+/// when `sampled`, and with `apart`, each frame's flush made apart from
+/// its render ([`timed_frame_as`]).
+pub(super) fn bench_time_as(
     h: &mut Host<'_>,
     block: &str,
     (mut stage, device, items): Checked,
     (demo, size, tile, samples): (&DemoScene, SurfaceSize, TileSize, usize),
     views: &[View; 2],
-    sampled: bool,
+    (sampled, pace, apart): (bool, Pace, bool),
 ) -> Result<(), String> {
     // The timed frames continue the alternation: view B next.
     let mut next = 1usize;
     h.block(
         block.to_string(),
-        Pace::B2b,
+        pace,
         samples,
         &device,
         &mut FrameFn(|| {
             let view = views[next];
             next ^= 1;
-            timed_frame(&mut stage, demo, &view, size, tile, sampled)
+            timed_frame_as(&mut stage, demo, &view, size, tile, (sampled, apart))
         }),
         items,
     )
@@ -509,6 +554,26 @@ pub(super) fn timed_frame(
     tile: TileSize,
     sampled: bool,
 ) -> Result<FrameOut, String> {
+    timed_frame_as(stage, demo, view, size, tile, (sampled, false))
+}
+
+/// [`timed_frame`], and with `apart` the queued fills flushed by
+/// `Hooks::flush_no_wait()` between the build and `render_in_place`
+/// (design/019 section 8, the `flush-apart` blocks): that flush is then
+/// E's one entry. `prepare_wall` is the build and the release either way.
+/// Entries left by untimed work before the frame (a check, a set-up
+/// frame) are taken and dropped before it starts.
+pub(super) fn timed_frame_as(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    (sampled, apart): (bool, bool),
+) -> Result<FrameOut, String> {
+    if let DemoRenderer::Metal(r) = stage.renderer() {
+        r.take_flush_times();
+    }
     let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let t0 = Instant::now();
     let built = stage.build(demo, view, size, demo.background)?;
@@ -516,9 +581,13 @@ pub(super) fn timed_frame(
     let DemoRenderer::Metal(r) = stage.renderer() else {
         return Err("a bench stage is metal's".into());
     };
+    if apart {
+        r.flush_no_wait();
+    }
     let token = r
         .render_in_place(&built.frame, tile, &built.frame.damage)
         .map_err(|e| format!("render: {e:?}"))?;
+    let rendered = Instant::now();
     token.wait();
     drop(token);
     let t1 = Instant::now();
@@ -534,6 +603,20 @@ pub(super) fn timed_frame(
     } else {
         plain_measures(r)
     };
+    let flushes = r.take_flush_times();
+    let gpu_row = if sampled { "gpu_cb" } else { "gpu_cb_plain" };
+    let gpu_cb = out
+        .rows
+        .iter()
+        .find(|(k, _)| k == gpu_row)
+        .map(|&(_, v)| v)
+        .ok_or_else(|| format!("no {gpu_row} row"))?;
+    let overlap = overlap_rows(
+        gpu_cb,
+        out.gpu.map(|(start, _)| start),
+        &flushes,
+        (t0, rendered),
+    );
     out.rows.push(("frame_wall".to_string(), wall));
     out.rows
         .push(("frame_cpu".to_string(), c1.saturating_sub(c0) as f64 / 1e3));
@@ -541,7 +624,53 @@ pub(super) fn timed_frame(
         "prepare_wall".to_string(),
         (built_wall + release_wall).as_secs_f64() * 1e6,
     ));
+    out.rows.extend(overlap);
     Ok(out)
+}
+
+/// design/019 section 8's six rows of a frame, microseconds, from E
+/// (`flushes`, oldest first), the render's GPU row `gpu_cb` (µs; `gpu_cb`
+/// with markers, else `gpu_cb_plain`), the render's command buffer's GPU
+/// start `render_start` (host seconds), the frame's start and the instant
+/// `render_in_place` returned:
+///
+/// - `early_cpu`: Σ `cpu_seconds` over E;
+/// - `gpu_flush`: Σ (`gpu_end` − `gpu_start`) over E;
+/// - `gpu_frame`: `gpu_cb` + `gpu_flush`;
+/// - `early_bubble`: the frame's start to the first of E's `committed`;
+/// - `early_window`: that instant to the return of `render_in_place`;
+/// - `gpu_gap`: max(0, `render_start` − the last of E's `gpu_end`).
+///
+/// With E empty every row but `gpu_frame` is 0, and `gpu_frame` is
+/// `gpu_cb` exactly; `gpu_gap` is also 0 without a render start.
+pub(super) fn overlap_rows(
+    gpu_cb: f64,
+    render_start: Option<f64>,
+    flushes: &[FlushTimes],
+    (start, rendered): (Instant, Instant),
+) -> Vec<(String, f64)> {
+    let us = |d: Duration| d.as_secs_f64() * 1e6;
+    let early_cpu = flushes.iter().fold(0.0, |s, e| s + e.cpu_seconds) * 1e6;
+    let gpu_flush = flushes
+        .iter()
+        .fold(0.0, |s, e| s + (e.gpu_end - e.gpu_start))
+        * 1e6;
+    let (bubble, window, gap) = match (flushes.first(), flushes.last()) {
+        (Some(first), Some(last)) => (
+            us(first.committed.saturating_duration_since(start)),
+            us(rendered.saturating_duration_since(first.committed)),
+            render_start.map_or(0.0, |s| ((s - last.gpu_end) * 1e6).max(0.0)),
+        ),
+        _ => (0.0, 0.0, 0.0),
+    };
+    vec![
+        ("early_cpu".to_string(), early_cpu),
+        ("gpu_flush".to_string(), gpu_flush),
+        ("gpu_frame".to_string(), gpu_cb + gpu_flush),
+        ("early_bubble".to_string(), bubble),
+        ("early_window".to_string(), window),
+        ("gpu_gap".to_string(), gap),
+    ]
 }
 
 #[cfg(test)]

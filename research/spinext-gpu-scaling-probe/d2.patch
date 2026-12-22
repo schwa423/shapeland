@@ -1,5 +1,5 @@
 diff --git a/spinext/crates/spinext-metal/src/batch_hooks.rs b/spinext/crates/spinext-metal/src/batch_hooks.rs
-index 86492d3..73d5458 100644
+index 4a132d5..0e3a399 100644
 --- a/spinext/crates/spinext-metal/src/batch_hooks.rs
 +++ b/spinext/crates/spinext-metal/src/batch_hooks.rs
 @@ -340,6 +340,54 @@ impl BatchStages {
@@ -57,7 +57,7 @@ index 86492d3..73d5458 100644
  impl core::fmt::Debug for BatchStages {
      fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
          f.debug_struct("BatchStages")
-@@ -696,6 +744,217 @@ impl MetalRenderer {
+@@ -695,6 +743,217 @@ impl MetalRenderer {
          t
      }
  
@@ -480,11 +480,115 @@ index 7cd8169..328d308 100644
          /// See [`crate::renderer::testing::Hooks::force_piece_bits`].
          pub(crate) fn force_piece_bits(&mut self, bits: u32) {
              assert!(
+diff --git a/spinext/crates/spinext-testkit/src/multiapp.rs b/spinext/crates/spinext-testkit/src/multiapp.rs
+index c928d44..8a566b1 100644
+--- a/spinext/crates/spinext-testkit/src/multiapp.rs
++++ b/spinext/crates/spinext-testkit/src/multiapp.rs
+@@ -1831,3 +1831,99 @@ mod tests {
+         assert_eq!(super::SIN_60, 3f64.sqrt() / 2.0);
+     }
+ }
++
++/// PROBE (d2 solid-tile counts, never merged): a page of body text on a
++/// surface of `size`: a white rectangle over the whole surface, then
++/// lines of [`prose`] (repeated from the seed as needed), wrapped at
++/// `margin` on both sides, at `em` pixels per em and `line_height`, black,
++/// the first baseline at `margin` plus the style's ascent, as many lines
++/// as fit above the bottom margin. Glyph granularity: one fill per
++/// (glyph, phase), each glyph placed at its pen rounded as [`layout`]
++/// does; line granularity: one fill per line. Every instance clips to the
++/// surface; no groups.
++pub fn probe_text_page(
++    size: SurfaceSize,
++    em: u32,
++    line_height: i32,
++    margin: i32,
++    granularity: Granularity,
++    source: &TextSource,
++    seed: u64,
++) -> Result<SceneDesc, FontError> {
++    let glyphs = GlyphSet::load(source)?;
++    let mut table = FillTable::default();
++    let (w, h) = (size.width as i32, size.height as i32);
++    let full = Rect::new(0, 0, w, h);
++    let mut frame = FrameDesc::new(size, Color::WHITE);
++    let mut bg = Path::new();
++    rect_path(&mut bg, 0.0, 0.0, f64::from(w), f64::from(h));
++    let bg = table.intern(bg, FillRole::Shape);
++    let inst = |fill: FillId, dx: i32, dy: i32, color: Color| InstanceDesc {
++        fill,
++        dx,
++        dy,
++        color,
++        opacity: 255,
++        clip: full,
++        group: 0,
++    };
++    frame.instances.push(inst(bg, 0, 0, Color::WHITE));
++    let style = TextStyle {
++        size: em,
++        line_height,
++    };
++    let sz = f64::from(em);
++    let width = f64::from(w - 2 * margin);
++    let mut rng = Rng::new(seed);
++    let mut lines: Vec<String> = Vec::new();
++    let mut y = margin + style.ascent();
++    let black = Color::new(0, 0, 0, 255);
++    let mut glyph_ids: HashMap<(usize, u8), FillId> = HashMap::new();
++    for _ in 0..100_000 {
++        if y - style.ascent() + line_height > h - margin {
++            break;
++        }
++        if lines.is_empty() {
++            let text = prose(&mut rng, 400);
++            lines = wrap(&glyphs, &text, sz, width)
++                .into_iter()
++                .map(|(_, l)| l)
++                .rev()
++                .collect();
++        }
++        let line = lines.pop().unwrap_or_default();
++        let (placed, _) = layout(&glyphs, &line, sz, 0);
++        match granularity {
++            Granularity::Line => {
++                let mut p = Path::new();
++                for g in &placed {
++                    let dx = f64::from(g.x) + f64::from(g.phase) / f64::from(GLYPH_PHASES);
++                    push_glyph(&mut p, &glyphs.glyph(g.glyph).path, sz, dx, 0.0);
++                }
++                let id = table.intern(p, FillRole::Line);
++                frame.instances.push(inst(id, margin, y, black));
++            }
++            _ => {
++                for g in &placed {
++                    let id = *glyph_ids.entry((g.glyph, g.phase)).or_insert_with(|| {
++                        let mut p = Path::new();
++                        push_glyph(
++                            &mut p,
++                            &glyphs.glyph(g.glyph).path,
++                            sz,
++                            f64::from(g.phase) / f64::from(GLYPH_PHASES),
++                            0.0,
++                        );
++                        table.intern(p, FillRole::Glyph)
++                    });
++                    frame.instances.push(inst(id, margin + g.x, y, black));
++                }
++            }
++        }
++        y += line_height;
++    }
++    Ok(SceneDesc {
++        fills: table.fills,
++        frame,
++    })
++}
 diff --git a/spinext/crates/spinext-timing/src/bin/spinext-timing.rs b/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
-index 1850e85..0c8ba48 100644
+index 29b8740..3aa02f0 100644
 --- a/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
 +++ b/spinext/crates/spinext-timing/src/bin/spinext-timing.rs
-@@ -99,6 +99,7 @@ fn main() -> ExitCode {
+@@ -100,6 +100,7 @@ fn main() -> ExitCode {
          Some("compare") => compare_cmd(&args[1..]),
          Some("demo") => demo_cmd(&args[1..]),
          Some("flat-counts") => flat_counts_cmd(&args[1..]),
@@ -492,7 +596,7 @@ index 1850e85..0c8ba48 100644
          _ => {
              eprintln!(
                  "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
-@@ -221,6 +222,29 @@ fn flat_counts_cmd(args: &[String]) -> ExitCode {
+@@ -223,6 +224,29 @@ fn flat_counts_cmd(args: &[String]) -> ExitCode {
      }
  }
  
@@ -522,6 +626,40 @@ index 1850e85..0c8ba48 100644
  fn demo_cmd(args: &[String]) -> ExitCode {
      if args.iter().any(|a| a == "--help" || a == "-h") {
          print!("{}", spinext_timing::demo::HELP);
+diff --git a/spinext/crates/spinext-timing/src/demo/frame.rs b/spinext/crates/spinext-timing/src/demo/frame.rs
+index 8b6ddac..0fb02a5 100644
+--- a/spinext/crates/spinext-timing/src/demo/frame.rs
++++ b/spinext/crates/spinext-timing/src/demo/frame.rs
+@@ -161,6 +161,29 @@ pub fn multiapp_scene(
+     })
+ }
+ 
++/// PROBE (d2 solid-tile counts, never merged): `desc` (a page from
++/// `spinext_testkit::multiapp::probe_text_page`) as a demo scene: every
++/// fill anchored, home rectangle the surface (so its home view is the
++/// identity), instances clipped to the surface.
++pub fn text_page_scene(name: &str, mut desc: SceneDesc, size: SurfaceSize) -> DemoScene {
++    let anchors = anchor_fills(&mut desc)
++        .into_iter()
++        .map(|(id, a)| (id, [a.x, a.y]))
++        .collect();
++    let background = desc.frame.background;
++    let control_boxes = control_boxes(&desc);
++    DemoScene {
++        name: name.to_string(),
++        desc,
++        anchors,
++        home: [0.0, 0.0, f64::from(size.width), f64::from(size.height)],
++        level: 0,
++        clips: Clips::Surface,
++        background,
++        control_boxes,
++    }
++}
++
+ /// F3's box (x0, y0, x1, y1) of every fill of `desc` with a point: over
+ /// every point of every command, as `flatten` takes it (the first point,
+ /// then each later one widening it where strictly beyond).
 diff --git a/spinext/crates/spinext-timing/src/run.rs b/spinext/crates/spinext-timing/src/run.rs
 index dc1530a..31ecc87 100644
 --- a/spinext/crates/spinext-timing/src/run.rs
@@ -672,6 +810,129 @@ index f63344d..96e26f4 100644
  /// The `bench-tiles` unit `unit` (`{scene}-{W}x{H}`): for each kind of
  /// [`tile_kinds_of`] and each tile size of [`TILE_SIZES`], the kind's
  /// block without markers as [`bench_part`] runs it, on a renderer at that
+diff --git a/spinext/crates/spinext-timing/src/workloads/host.rs b/spinext/crates/spinext-timing/src/workloads/host.rs
+index 1741649..7824f09 100644
+--- a/spinext/crates/spinext-timing/src/workloads/host.rs
++++ b/spinext/crates/spinext-timing/src/workloads/host.rs
+@@ -20,8 +20,8 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
+ use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
+ use super::{
+     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
+-    churn, damage, flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
+-    ticks_to_seconds, xform,
++    churn, d2, damage, flat, flat_bench, flat_frame, flat_metal, flush_scenes, is_flat_bench,
++    paced, prepare, stages, ticks_to_seconds, xform,
+ };
+ use crate::profile::{
+     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
+@@ -783,6 +783,8 @@ pub(crate) fn run_units_in(
+             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
+             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
+             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
++            Unit::FlushScenes(u) => flush_scenes::flush_scenes_part(&mut host, u)?,
++            Unit::D2(u) => d2::d2_part(&mut host, u)?,
+             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
+             #[cfg(feature = "baselines")]
+             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
+diff --git a/spinext/crates/spinext-timing/src/workloads/mod.rs b/spinext/crates/spinext-timing/src/workloads/mod.rs
+index 56492cf..d913ee0 100644
+--- a/spinext/crates/spinext-timing/src/workloads/mod.rs
++++ b/spinext/crates/spinext-timing/src/workloads/mod.rs
+@@ -65,6 +65,8 @@ mod churn;
+ #[cfg(target_os = "macos")]
+ pub mod crossing;
+ #[cfg(target_os = "macos")]
++mod d2;
++#[cfg(target_os = "macos")]
+ mod damage;
+ pub mod display;
+ #[cfg(target_os = "macos")]
+@@ -77,6 +79,8 @@ mod flat_frame;
+ #[cfg(target_os = "macos")]
+ mod flat_metal;
+ #[cfg(target_os = "macos")]
++mod flush_scenes;
++#[cfg(target_os = "macos")]
+ pub mod gpu_probe;
+ pub mod grid;
+ #[cfg(target_os = "macos")]
+@@ -259,6 +263,12 @@ pub enum Unit {
+     /// `baselines` only, else the run is refused
+     /// ([`BASELINES_NEEDS_FEATURE`]).
+     Baselines(&'static str),
++    /// PROBE (gscale): the stage-timed rasterize flush of a bench unit's
++    /// zoom frame ([`flush_scenes`]).
++    FlushScenes(&'static str),
++    /// PROBE (D2): the accumulate kernel on a bench unit, or `sweep`
++    /// ([`d2`]).
++    D2(&'static str),
+ }
+ 
+ impl Unit {
+@@ -297,10 +307,48 @@ impl Unit {
+             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
+             Unit::BenchSecond(s) => format!("bench-second:{s}"),
+             Unit::Baselines(s) => format!("baselines:{s}"),
++            Unit::FlushScenes(s) => format!("flush-scenes:{s}"),
++            Unit::D2(s) => format!("d2:{s}"),
+         }
+     }
+ }
+ 
++/// PROBE (D2): the `d2` units: the four bench units and the sweep. Not
++/// in the default set.
++pub const D2_UNITS: [Unit; 5] = [
++    Unit::D2("tiger-1280x800"),
++    Unit::D2("tiger-2048x2048"),
++    Unit::D2("paris-1280x800"),
++    Unit::D2("paris-2048x2048"),
++    Unit::D2("sweep"),
++];
++
++/// PROBE (D2-relaxed-path): the `d2-relaxed` units, the relaxed
++/// per-tile path of the four bench units. Not in the default set.
++pub const D2R_UNITS: [Unit; 4] = [
++    Unit::D2("relaxed-tiger-1280x800"),
++    Unit::D2("relaxed-tiger-2048x2048"),
++    Unit::D2("relaxed-paris-1280x800"),
++    Unit::D2("relaxed-paris-2048x2048"),
++];
++
++/// PROBE: the `d2-relaxed3` units (relaxed path to pixels; RULE I).
++pub const D2R3_UNITS: [Unit; 4] = [
++    Unit::D2("relaxed3-tiger-1280x800"),
++    Unit::D2("relaxed3-tiger-2048x2048"),
++    Unit::D2("relaxed3-paris-1280x800"),
++    Unit::D2("relaxed3-paris-2048x2048"),
++];
++
++/// PROBE (gscale): the `flush-scenes` units, over
++/// [`bench::BENCH_UNITS`]' four units. Not in the default set.
++pub const FLUSH_SCENES_UNITS: [Unit; 4] = [
++    Unit::FlushScenes("tiger-1280x800"),
++    Unit::FlushScenes("tiger-2048x2048"),
++    Unit::FlushScenes("paris-1280x800"),
++    Unit::FlushScenes("paris-2048x2048"),
++];
++
+ /// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
+ /// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
+ /// a build with the feature `baselines`.
+@@ -713,6 +761,14 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
+     format!("{unit}{rest}; {capacity}")
+ }
+ 
++/// PROBE (D2): the subcommand `spinext-timing d2-counts --out DIR
++/// [--units LIST]` (CPU only): Measurement A of the D2 probe into
++/// `DIR/d2-counts.tsv`. Returns the lines to print.
++#[cfg(target_os = "macos")]
++pub fn d2_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
++    d2::d2_counts(args)
++}
++
+ /// The subcommand `spinext-timing flat-counts --out DIR [--scenes
+ /// LIST]` (design/017's experiment before the build, item 2, CPU only):
+ /// R by brute force against the sweep on every path, then per scene and
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.metal b/spinext/crates/spinext-timing/src/workloads/d2.metal
 new file mode 100644
 index 0000000..1e48b15
@@ -3594,10 +3855,10 @@ index 0000000..1e48b15
 +}
 diff --git a/spinext/crates/spinext-timing/src/workloads/d2.rs b/spinext/crates/spinext-timing/src/workloads/d2.rs
 new file mode 100644
-index 0000000..fb3ecad
+index 0000000..246ee6a
 --- /dev/null
 +++ b/spinext/crates/spinext-timing/src/workloads/d2.rs
-@@ -0,0 +1,3254 @@
+@@ -0,0 +1,3564 @@
 +// Copyright 2026 the Shapeland Authors
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +
@@ -3734,15 +3995,61 @@ index 0000000..fb3ecad
 +    who: Vec<(u8, u32)>,
 +}
 +
++/// PROBE: a body-text page unit, `text{em}-{glyph|line}-{W}x{H}` (line
++/// height em + 6 at em 14 as multiapp's body, 20; and 40 at em 28),
++/// margin 20, Noto Sans from the corpus (an error when it is missing: no
++/// synthetic substitute), seed 1; its home view (the identity).
++fn text_unit(
++    unit: &str,
++) -> Result<(crate::demo::frame::DemoScene, crate::demo::view::View, spinext_core::SurfaceSize), String>
++{
++    use spinext_testkit::multiapp::{Granularity, TextSource, noto_sans, probe_text_page};
++    let parts: Vec<&str> = unit.split('-').collect();
++    let bad = || format!("{unit}: not text{{em}}-{{glyph|line}}-{{W}}x{{H}}");
++    if parts.len() != 3 {
++        return Err(bad());
++    }
++    let em: u32 = parts[0].strip_prefix("text").and_then(|e| e.parse().ok()).ok_or_else(bad)?;
++    let line_height = match em {
++        14 => 20,
++        28 => 40,
++        _ => return Err(bad()),
++    };
++    let granularity = match parts[1] {
++        "glyph" => Granularity::Glyph,
++        "line" => Granularity::Line,
++        _ => return Err(bad()),
++    };
++    let (w, h) = parts[2].split_once('x').ok_or_else(bad)?;
++    let size = spinext_core::SurfaceSize::new(
++        w.parse().map_err(|_| bad())?,
++        h.parse().map_err(|_| bad())?,
++    );
++    let font = noto_sans().ok_or_else(|| {
++        format!("{unit}: NotoSans-Regular.ttf is not in the corpus; stopping (no synthetic substitute)")
++    })?;
++    let desc = probe_text_page(size, em, line_height, 20, granularity, &TextSource::Font(font), 1)
++        .map_err(|e| format!("{unit}: {e}"))?;
++    let demo = crate::demo::frame::text_page_scene(unit, desc, size);
++    let view = crate::demo::view::View::home(demo.home, (size.width, size.height))
++        .ok_or_else(|| format!("{unit}: no home view"))?;
++    Ok((demo, view, size))
++}
++
 +/// The fills of `unit`'s zoom view A, first preparation, as the flush
 +/// would take them (no flush runs).
 +fn unit_fills(unit: &str) -> Result<UnitFills, String> {
-+    let u = load_unit(unit)?;
-+    let views = scripted_views(BenchKind::Zoom, u.home, u.dims)
-+        .ok_or_else(|| format!("{unit}: no zoom views"))?;
++    let (demo, view, size) = if unit.starts_with("text") {
++        text_unit(unit)?
++    } else {
++        let u = load_unit(unit)?;
++        let views = scripted_views(BenchKind::Zoom, u.home, u.dims)
++            .ok_or_else(|| format!("{unit}: no zoom views"))?;
++        (u.demo, views[0], u.size)
++    };
 +    let mut stage = Stage::new(RendererKind::Metal).map_err(|e| format!("{unit}: {e}"))?;
 +    let built = stage
-+        .build(&u.demo, &views[0], u.size, u.demo.background)
++        .build(&demo, &view, size, demo.background)
 +        .map_err(|e| format!("{unit}: build: {e}"))?;
 +    let DemoRenderer::Metal(r) = stage.renderer() else {
 +        return Err(format!("{unit}: the stage is not metal's"));
@@ -4067,11 +4374,15 @@ index 0000000..fb3ecad
 +/// into `DIR/d2-counts.tsv`. Returns the lines to print.
 +pub fn d2_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
 +    let mut out: Option<PathBuf> = None;
++    let mut solid = false;
++    let mut file: Option<String> = None;
 +    let mut units: Vec<String> = D2_BENCH_UNITS.iter().map(|s| s.to_string()).collect();
 +    let mut it = args.iter();
 +    while let Some(a) = it.next() {
 +        match a.as_str() {
 +            "--out" => out = it.next().map(PathBuf::from),
++            "--solid" => solid = true,
++            "--file" => file = it.next().cloned(),
 +            "--units" => {
 +                units = it
 +                    .next()
@@ -4085,6 +4396,9 @@ index 0000000..fb3ecad
 +    }
 +    let out = out.ok_or((2, "--out DIR is required".to_string()))?;
 +    std::fs::create_dir_all(&out).map_err(|e| (1, format!("{}: {e}", out.display())))?;
++    if solid {
++        return d2_solid(&out, &units, file.as_deref().unwrap_or("d2-solid.tsv"));
++    }
 +    let mut text = String::new();
 +    writeln!(text, "{COUNTS_HEADER}").unwrap();
 +    for unit in &units {
@@ -6852,6 +7166,263 @@ index 0000000..fb3ecad
 +        items,
 +    )
 +}
++
++// ------------------------------------------- solid-tile marker counts
++
++/// The header of `d2-solid.tsv`.
++const SOLID_HEADER: &str = "\
++# d2-solid: per unit (scene at surface size; zoom view A, first preparation, tile 16 px), the
++# relaxed per-tile path's slots (one per placement and surface tile of the placement's bounding
++# box) by kind, from the probe's CPU frame tables and the exact (R24 to R35) coverage of every
++# slot pixel. CPU only.
++# Kinds of a slot: edge = at least one segment record; solid = no record and all 256 coverage
++# bytes 255 (the incoming cover is inside under the placement's fill rule); interior_zero = no
++# record, nonzero incoming cover, coverage 0 (even-odd with an even cover); untouched = no record
++# and zero incoming cover; other = no record and coverage neither all 0 nor all 255;
++# other_rows_uniform = of those, the slots whose every pixel row is uniform (rows differ only:
++# a horizontal edge, which has no record, crosses the tile). edge_all255 = edge slots whose 256
++# bytes are nevertheless all 255.
++# Bytes: 256 a slot. *_bytes_alloc = every allocated slot holds bytes (today's buffer);
++# listed = the slots the coverage kernel writes today (edge + solid + interior_zero + other);
++# marker = only edge and other slots hold bytes.
++# z list = per surface tile, the listed slots of that tile in z order (today's blend reads 256
++# bytes of each); blend_bytes_* = bytes the blend reads today, and if solid entries are not read.
++# Occlusion: per surface tile, T = the topmost solid entry whose instance is opaque (opacity 255,
++# colour alpha 255, every enclosing group with opacity 255 and no clip). beneath_* = entries
++# below T by kind (a blend starting at T skips them; beneath_edge includes other slots); share_entries = beneath / all entries;
++# share_bytes = bytes those skipped entries would be read for today / blend_bytes_today.
++# edge_no_cov = edge (and other) slots below T in their (only) surface tile: no coverage needed at all.
++# depth_* = entries per surface tile over all surface tiles (median, 90th percentile, max),
++# before (all entries) and after (from T up, T included; all entries when the tile has no T).
++# Density: instances, fills, segments = the frame's instances (with the queued fills they
++# place), queued fills, and their segments; records = segment records over all slots;
++# recs_per_edge_* = records per edge slot (mean, 90th percentile, max); recs_per_tile_* =
++# records per surface tile (over all surface tiles); depth_mean = mean list depth (listed
++# instances per surface tile); fills_per_tile_* = distinct fills among a surface tile's listed
++# entries (mean, 90th percentile, max); edge_per_mpx = edge slots per million surface pixels.";
++
++const SOLID_COLUMNS: &str = "unit\tslots_alloc\tedge\tedge_all255\tsolid\tinterior_zero\tuntouched\tother\tother_rows_uniform\t\
++bytes_alloc\tbytes_listed\tbytes_marker\tcov_pixels_today\tcov_pixels_marker\tsurface_tiles\t\
++z_entries\tz_edge\tz_solid\tz_interior_zero\tblend_bytes_today\tblend_bytes_no_solid\t\
++z_other\ttiles_with_T\tbeneath_edge\tbeneath_solid\tbeneath_interior_zero\tshare_entries\tshare_bytes\t\
++edge_no_cov\tdepth_before_median\tdepth_before_p90\tdepth_before_max\tdepth_after_median\t\
++depth_after_p90\tdepth_after_max\tinstances\tfills\tsegments\trecords\t\
++recs_per_edge_mean\trecs_per_edge_p90\trecs_per_edge_max\trecs_per_tile_mean\trecs_per_tile_p90\t\
++recs_per_tile_max\tdepth_mean\tfills_per_tile_mean\tfills_per_tile_p90\tfills_per_tile_max\t\
++edge_per_mpx";
++
++fn solid_row(unit: &str) -> Result<String, String> {
++    let u = unit_fills(unit)?;
++    let f = rx_frame(&u);
++    let z = rx_ztables(&u);
++    let fr = &u.frame;
++    let slots = f.slot_info.len();
++    // Kind per slot: 0 edge, 1 solid, 2 interior zero, 3 untouched, 4 other.
++    let mut kind = vec![0u8; slots];
++    let mut edge255 = 0u64;
++    let mut other_rows = 0u64;
++    let mut cur: Option<(usize, (i64, i64, usize, Vec<i32>))> = None;
++    for (s, info) in f.slot_info.iter().enumerate() {
++        let pl = info[3] as usize;
++        if cur.as_ref().map(|c| c.0) != Some(pl) {
++            cur = Some((pl, rx_exact_box(&f, &u, pl)));
++        }
++        let (bx, by, bw, v) = &cur.as_ref().unwrap().1;
++        let rule = f.pls[pl][2] as u32;
++        let (mut all255, mut all0, mut v_nonzero, mut rows_uniform) = (true, true, false, true);
++        let mut row_first = 0u8;
++        for lid in 0..256usize {
++            let (lx, ly) = ((lid % 16) as i64, (lid / 16) as i64);
++            let (x, y) = (16 * i64::from(info[0]) + lx, 16 * i64::from(info[1]) + ly);
++            let vv = v[((y - by) as usize) * bw + (x - bx) as usize];
++            let c = spinext_metal::model::composite::coverage(i64::from(vv), rule);
++            if lx == 0 {
++                row_first = c;
++            }
++            rows_uniform &= c == row_first;
++            all255 &= c == 255;
++            all0 &= c == 0;
++            v_nonzero |= vv != 0;
++        }
++        kind[s] = if f.counts[s] > 0 {
++            if all255 {
++                edge255 += 1;
++            }
++            0
++        } else if all255 {
++            1
++        } else if all0 && v_nonzero {
++            2
++        } else if all0 {
++            3
++        } else {
++            if rows_uniform {
++                other_rows += 1;
++            }
++            4
++        };
++    }
++    drop(cur);
++    let n = |k: u8| kind.iter().filter(|&&x| x == k).count() as u64;
++    let (edge, solid, iz, untouched, other) = (n(0), n(1), n(2), n(3), n(4));
++    // Opaque instances: opacity 255, alpha 255, every enclosing group
++    // opacity 255 and no clip.
++    let group_ok = |mut g: usize| -> bool {
++        for _ in 0..=fr.groups.len() {
++            if g == 0 {
++                return true;
++            }
++            let gr = &fr.groups[g - 1];
++            if gr.opacity != 255 || gr.clip.is_some() {
++                return false;
++            }
++            g = gr.parent as usize;
++        }
++        false
++    };
++    let (w, h) = u.size;
++    let (tw, th) = (((w + 15) / 16) as usize, ((h + 15) / 16) as usize);
++    let tiles = tw * th;
++    // Per surface tile: (z key, slot, opaque) of its listed slots.
++    let mut per: Vec<Vec<(u32, usize, bool)>> = vec![Vec::new(); tiles];
++    for (s, info) in f.slot_info.iter().enumerate() {
++        if kind[s] == 3 {
++            continue;
++        }
++        let pl = info[3] as usize;
++        let zz = z.zi[pl];
++        if zz[1] == 2 {
++            continue;
++        }
++        let opaque = zz[1] == 0 && {
++            let ins = &fr.instances[zz[2] as usize];
++            ins.opacity == 255 && ins.color.a == 255 && group_ok(ins.group as usize)
++        };
++        per[info[1] as usize * tw + info[0] as usize].push((zz[0], s, opaque));
++    }
++    let (mut ze, mut zs, mut zi0, mut zo) = (0u64, 0u64, 0u64, 0u64);
++    let (mut be, mut bs, mut bi, mut with_t, mut edge_no_cov) = (0u64, 0u64, 0u64, 0u64, 0u64);
++    let (mut before, mut after) = (Vec::with_capacity(tiles), Vec::with_capacity(tiles));
++    for list in &mut per {
++        list.sort_unstable();
++        for &(_, s, _) in list.iter() {
++            match kind[s] {
++                0 => ze += 1,
++                1 => zs += 1,
++                2 => zi0 += 1,
++                _ => zo += 1,
++            }
++        }
++        before.push(list.len() as u64);
++        let t = list.iter().rposition(|&(_, s, op)| op && kind[s] == 1);
++        match t {
++            Some(t) => {
++                with_t += 1;
++                for &(_, s, _) in &list[..t] {
++                    match kind[s] {
++                        0 | 4 => {
++                            be += 1;
++                            edge_no_cov += 1;
++                        }
++                        1 => bs += 1,
++                        _ => bi += 1,
++                    }
++                }
++                after.push((list.len() - t) as u64);
++            }
++            None => after.push(list.len() as u64),
++        }
++    }
++    let q = |v: &mut Vec<u64>, p: f64| -> u64 {
++        v.sort_unstable();
++        if v.is_empty() {
++            0
++        } else {
++            v[((v.len() - 1) as f64 * p).round() as usize]
++        }
++    };
++    // Density.
++    let mut rec_edge: Vec<u64> = f
++        .counts
++        .iter()
++        .zip(&kind)
++        .filter(|(_, k)| **k == 0)
++        .map(|(c, _)| u64::from(*c))
++        .collect();
++    let records: u64 = f.counts.iter().map(|&c| u64::from(c)).sum();
++    let mut rec_tile = vec![0u64; tiles];
++    for (sl, info) in f.slot_info.iter().enumerate() {
++        rec_tile[info[1] as usize * tw + info[0] as usize] += u64::from(f.counts[sl]);
++    }
++    let mut fills_tile: Vec<u64> = per
++        .iter()
++        .map(|list| {
++            let mut fs: Vec<u32> =
++                list.iter().map(|&(_, sl, _)| f.fill_of[f.slot_info[sl][3] as usize]).collect();
++            fs.sort_unstable();
++            fs.dedup();
++            fs.len() as u64
++        })
++        .collect();
++    let mean = |v: &[u64]| v.iter().sum::<u64>() as f64 / v.len().max(1) as f64;
++    let (re_mean, rt_mean, ft_mean) = (mean(&rec_edge), mean(&rec_tile), mean(&fills_tile));
++    let depth_mean = mean(&before);
++    let entries = ze + zs + zi0 + zo;
++    let beneath = be + bs + bi;
++    let listed = edge + solid + iz + other;
++    let marker = edge + other;
++    Ok(format!(
++        "{unit}\t{slots}\t{edge}\t{edge255}\t{solid}\t{iz}\t{untouched}\t{other}\t{other_rows}\t{}\t{}\t{}\t{}\t{}\t\
++         {tiles}\t{entries}\t{ze}\t{zs}\t{zi0}\t{}\t{}\t{zo}\t{with_t}\t{be}\t{bs}\t{bi}\t{:.4}\t{:.4}\t\
++         {edge_no_cov}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{records}\t{re_mean:.2}\t{}\t{}\t\
++         {rt_mean:.1}\t{}\t{}\t{depth_mean:.2}\t{ft_mean:.2}\t{}\t{}\t{:.0}",
++        slots as u64 * 256,
++        listed * 256,
++        marker * 256,
++        listed * 256,
++        marker * 256,
++        entries * 256,
++        (ze + zi0 + zo) * 256,
++        beneath as f64 / entries.max(1) as f64,
++        (beneath * 256) as f64 / (entries * 256).max(1) as f64,
++        q(&mut before, 0.5),
++        q(&mut before, 0.9),
++        q(&mut before, 1.0),
++        q(&mut after, 0.5),
++        q(&mut after, 0.9),
++        q(&mut after, 1.0),
++        fr.instances.len(),
++        u.fills.len(),
++        f.segs.len(),
++        q(&mut rec_edge, 0.9),
++        q(&mut rec_edge, 1.0),
++        q(&mut rec_tile, 0.9),
++        q(&mut rec_tile, 1.0),
++        q(&mut fills_tile, 0.9),
++        q(&mut fills_tile, 1.0),
++        edge as f64 / (f64::from(w) * f64::from(h) / 1e6),
++    ))
++}
++
++/// `d2-counts --solid --out DIR [--units LIST]`: the solid-tile marker
++/// counts into `DIR/d2-solid.tsv`.
++fn d2_solid(
++    out: &std::path::Path,
++    units: &[String],
++    file: &str,
++) -> Result<Vec<String>, (u8, String)> {
++    let mut text = String::new();
++    writeln!(text, "{SOLID_HEADER}").unwrap();
++    writeln!(text, "{SOLID_COLUMNS}").unwrap();
++    for unit in units {
++        writeln!(text, "{}", solid_row(unit).map_err(|e| (1, e))?).unwrap();
++    }
++    let path = out.join(file);
++    std::fs::write(&path, &text).map_err(|e| (1, format!("{}: {e}", path.display())))?;
++    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
++    lines.push(format!("wrote {}", path.display()));
++    Ok(lines)
++}
 diff --git a/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs b/spinext/crates/spinext-timing/src/workloads/flush_scenes.rs
 new file mode 100644
 index 0000000..a84dbe0
@@ -7087,126 +7658,3 @@ index 0000000..a84dbe0
 +    }
 +    super::bench_blocks::flush_early_part(h, unit)
 +}
-diff --git a/spinext/crates/spinext-timing/src/workloads/host.rs b/spinext/crates/spinext-timing/src/workloads/host.rs
-index 1741649..7824f09 100644
---- a/spinext/crates/spinext-timing/src/workloads/host.rs
-+++ b/spinext/crates/spinext-timing/src/workloads/host.rs
-@@ -20,8 +20,8 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
- use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
- use super::{
-     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
--    churn, damage, flat, flat_bench, flat_frame, flat_metal, is_flat_bench, paced, prepare, stages,
--    ticks_to_seconds, xform,
-+    churn, d2, damage, flat, flat_bench, flat_frame, flat_metal, flush_scenes, is_flat_bench,
-+    paced, prepare, stages, ticks_to_seconds, xform,
- };
- use crate::profile::{
-     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
-@@ -783,6 +783,8 @@ pub(crate) fn run_units_in(
-             Unit::FrameFlat(scene) => flat_frame::frame_part(&mut host, scene, true)?,
-             Unit::FramePrepare(scene) => flat_frame::frame_part(&mut host, scene, false)?,
-             Unit::BenchTiles(u) => bench_blocks::bench_tiles_part(&mut host, u)?,
-+            Unit::FlushScenes(u) => flush_scenes::flush_scenes_part(&mut host, u)?,
-+            Unit::D2(u) => d2::d2_part(&mut host, u)?,
-             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
-             #[cfg(feature = "baselines")]
-             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
-diff --git a/spinext/crates/spinext-timing/src/workloads/mod.rs b/spinext/crates/spinext-timing/src/workloads/mod.rs
-index 56492cf..d913ee0 100644
---- a/spinext/crates/spinext-timing/src/workloads/mod.rs
-+++ b/spinext/crates/spinext-timing/src/workloads/mod.rs
-@@ -65,6 +65,8 @@ mod churn;
- #[cfg(target_os = "macos")]
- pub mod crossing;
- #[cfg(target_os = "macos")]
-+mod d2;
-+#[cfg(target_os = "macos")]
- mod damage;
- pub mod display;
- #[cfg(target_os = "macos")]
-@@ -77,6 +79,8 @@ mod flat_frame;
- #[cfg(target_os = "macos")]
- mod flat_metal;
- #[cfg(target_os = "macos")]
-+mod flush_scenes;
-+#[cfg(target_os = "macos")]
- pub mod gpu_probe;
- pub mod grid;
- #[cfg(target_os = "macos")]
-@@ -259,6 +263,12 @@ pub enum Unit {
-     /// `baselines` only, else the run is refused
-     /// ([`BASELINES_NEEDS_FEATURE`]).
-     Baselines(&'static str),
-+    /// PROBE (gscale): the stage-timed rasterize flush of a bench unit's
-+    /// zoom frame ([`flush_scenes`]).
-+    FlushScenes(&'static str),
-+    /// PROBE (D2): the accumulate kernel on a bench unit, or `sweep`
-+    /// ([`d2`]).
-+    D2(&'static str),
- }
- 
- impl Unit {
-@@ -297,10 +307,48 @@ impl Unit {
-             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
-             Unit::BenchSecond(s) => format!("bench-second:{s}"),
-             Unit::Baselines(s) => format!("baselines:{s}"),
-+            Unit::FlushScenes(s) => format!("flush-scenes:{s}"),
-+            Unit::D2(s) => format!("d2:{s}"),
-         }
-     }
- }
- 
-+/// PROBE (D2): the `d2` units: the four bench units and the sweep. Not
-+/// in the default set.
-+pub const D2_UNITS: [Unit; 5] = [
-+    Unit::D2("tiger-1280x800"),
-+    Unit::D2("tiger-2048x2048"),
-+    Unit::D2("paris-1280x800"),
-+    Unit::D2("paris-2048x2048"),
-+    Unit::D2("sweep"),
-+];
-+
-+/// PROBE (D2-relaxed-path): the `d2-relaxed` units, the relaxed
-+/// per-tile path of the four bench units. Not in the default set.
-+pub const D2R_UNITS: [Unit; 4] = [
-+    Unit::D2("relaxed-tiger-1280x800"),
-+    Unit::D2("relaxed-tiger-2048x2048"),
-+    Unit::D2("relaxed-paris-1280x800"),
-+    Unit::D2("relaxed-paris-2048x2048"),
-+];
-+
-+/// PROBE: the `d2-relaxed3` units (relaxed path to pixels; RULE I).
-+pub const D2R3_UNITS: [Unit; 4] = [
-+    Unit::D2("relaxed3-tiger-1280x800"),
-+    Unit::D2("relaxed3-tiger-2048x2048"),
-+    Unit::D2("relaxed3-paris-1280x800"),
-+    Unit::D2("relaxed3-paris-2048x2048"),
-+];
-+
-+/// PROBE (gscale): the `flush-scenes` units, over
-+/// [`bench::BENCH_UNITS`]' four units. Not in the default set.
-+pub const FLUSH_SCENES_UNITS: [Unit; 4] = [
-+    Unit::FlushScenes("tiger-1280x800"),
-+    Unit::FlushScenes("tiger-2048x2048"),
-+    Unit::FlushScenes("paris-1280x800"),
-+    Unit::FlushScenes("paris-2048x2048"),
-+];
-+
- /// The `baselines` units, over [`bench::BENCH_UNITS`]' four units
- /// (`baselines:tiger-1280x800`, ...). Not in the default set; run only in
- /// a build with the feature `baselines`.
-@@ -713,6 +761,14 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
-     format!("{unit}{rest}; {capacity}")
- }
- 
-+/// PROBE (D2): the subcommand `spinext-timing d2-counts --out DIR
-+/// [--units LIST]` (CPU only): Measurement A of the D2 probe into
-+/// `DIR/d2-counts.tsv`. Returns the lines to print.
-+#[cfg(target_os = "macos")]
-+pub fn d2_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
-+    d2::d2_counts(args)
-+}
-+
- /// The subcommand `spinext-timing flat-counts --out DIR [--scenes
- /// LIST]` (design/017's experiment before the build, item 2, CPU only):
- /// R by brute force against the sweep on every path, then per scene and
