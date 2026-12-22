@@ -138,8 +138,8 @@ use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
     BlockResult, CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
     FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_APART_UNITS,
-    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TILE_COPY_UNITS,
-    TYPING_UNITS, Unit, XFORM_UNITS,
+    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TEXT_UNITS,
+    TILE_COPY_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
@@ -181,6 +181,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&BENCH_SECOND_UNITS)
         .chain(&BASELINES_UNITS)
         .chain(&TILE_COPY_UNITS)
+        .chain(&TEXT_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
         .copied()
@@ -206,6 +207,12 @@ fn tile_copy_units() -> Result<[Unit; 1], String> {
     } else {
         Err(workloads::TILE_COPY_NEEDS_FEATURE.to_string())
     }
+}
+
+/// The `text` units in a build with the feature `app-blocks`; in one
+/// without, [`workloads::TEXT_NEEDS_FEATURE`] (design/020 section 1).
+fn text_units() -> Result<[Unit; 4], String> {
+    todo!("design/020 step a4: the text group, refused without app-blocks")
 }
 
 fn count(v: &str, flag: &str) -> Result<usize, String> {
@@ -292,6 +299,11 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "baselines" => units.extend(baselines_units()?),
                         // The group's name is its one unit's name too.
                         "tile-copy" => units.extend(tile_copy_units()?),
+                        "text" => units.extend(text_units()?),
+                        n if n.starts_with("text:") => {
+                            text_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
                         n if n.starts_with("baselines:") => {
                             baselines_units()?;
                             units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
@@ -1057,6 +1069,90 @@ mod tile_copy_tests {
             assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
             let e = parse_app_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
             assert!(e.contains("--features app-blocks"), "app {ask}: {e:?}");
+        }
+    }
+}
+
+/// The `text` group's selection (design/020 section 1): its four units are
+/// in no default set, are selected by `--blocks text` or by name only in a
+/// build with the feature `app-blocks`, and are refused without it.
+#[cfg(test)]
+mod text_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The four units are section 1's, in its order and by its names, and
+    /// neither the default `--blocks` nor any default set (`PACED_UNITS`
+    /// included) names one. Compiled with and without the feature.
+    ///
+    /// Catches: a `text` unit added to a default set or to the default
+    /// selection; a unit left out, or named other than the design's.
+    #[test]
+    fn text_units_are_in_no_default_set() {
+        assert_eq!(
+            TEXT_UNITS.map(Unit::name),
+            [
+                "text:2k-1280x800",
+                "text:8k-1920x1080",
+                "text:32k-3840x2160",
+                "text:8k@28-3840x2160",
+            ]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(!set.iter().any(|u| matches!(u, Unit::Text(_))), "{set:?}");
+        }
+    }
+
+    /// With the feature: `--blocks text` gives the four units in order,
+    /// each is also selected by its name, a name of no unit is refused,
+    /// and next to another group they keep the order asked.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; a `text:`
+    /// name that selects the whole group.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    #[ignore = "a4"]
+    fn the_text_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(units("text").unwrap(), TEXT_UNITS.to_vec());
+        for u in TEXT_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        assert!(units("text:2k").is_err());
+        assert_eq!(
+            units("flush,text:8k@28-3840x2160").unwrap(),
+            vec![Unit::Flush, TEXT_UNITS[3]]
+        );
+    }
+
+    /// Without the feature: the group and each unit's name are refused
+    /// with an error naming the feature.
+    ///
+    /// READING: refused at the arguments, as `tile-copy` and `baselines`
+    /// are, besides the host's arm.
+    ///
+    /// Catches: `--blocks text:2k-1280x800` let through where `text` is
+    /// refused; an error that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    #[ignore = "a4"]
+    fn the_text_group_needs_the_feature() {
+        for ask in ["text", "text:2k-1280x800", "flush,text"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
         }
     }
 }

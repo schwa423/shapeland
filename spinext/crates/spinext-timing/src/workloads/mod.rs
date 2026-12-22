@@ -58,6 +58,8 @@ use crate::tsv::{SampleRecord, SummaryRecord};
 
 #[cfg(all(target_os = "macos", feature = "app-blocks"))]
 pub mod app_counts;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod app_text;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
@@ -272,6 +274,13 @@ pub enum Unit {
     /// design/020 sections 1 and 2): with the feature `app-blocks` only,
     /// else the run is refused.
     TileCopy,
+    /// Frames of a page of body text on `metal` in place and `simd`, back
+    /// to back (the `text` group, design/020 sections 1 and 3): the page
+    /// and surface its name gives (`2k-1280x800`: 2,000 glyphs at 14 px;
+    /// `8k@28-3840x2160`: 8,000 at 28 px). Its own surface size, not the
+    /// parameters'. With the feature `app-blocks` only, else the run is
+    /// refused.
+    Text(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -323,6 +332,7 @@ impl Unit {
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
             Unit::TileCopy => "tile-copy".into(),
+            Unit::Text(s) => format!("text:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
@@ -353,6 +363,20 @@ pub const TILE_COPY_UNITS: [Unit; 1] = [Unit::TileCopy];
 /// `app-blocks`.
 pub const TILE_COPY_NEEDS_FEATURE: &str =
     "the tile-copy blocks need spinext-timing built with --features app-blocks";
+
+/// The `text` units (design/020 section 1). Not in the default set; run
+/// only in a build with the feature `app-blocks`.
+pub const TEXT_UNITS: [Unit; 4] = [
+    Unit::Text("2k-1280x800"),
+    Unit::Text("8k-1920x1080"),
+    Unit::Text("32k-3840x2160"),
+    Unit::Text("8k@28-3840x2160"),
+];
+
+/// Why a `text` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TEXT_NEEDS_FEATURE: &str =
+    "the text blocks need spinext-timing built with --features app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.

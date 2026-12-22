@@ -805,6 +805,10 @@ pub(crate) fn run_units_in(
             Unit::TileCopy => super::app_counts::tile_copy_part(&mut host)?,
             #[cfg(not(feature = "app-blocks"))]
             Unit::TileCopy => return Err(super::TILE_COPY_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::Text(u) => super::app_text::text_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::Text(_) => return Err(super::TEXT_NEEDS_FEATURE.to_string()),
         }
     }
     let _ = profile::set_standard_policy();
