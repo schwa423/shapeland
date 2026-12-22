@@ -52,6 +52,8 @@ use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+mod app_counts;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
@@ -259,6 +261,11 @@ pub enum Unit {
     /// `baselines` only, else the run is refused
     /// ([`BASELINES_NEEDS_FEATURE`]).
     Baselines(&'static str),
+    /// T tiles of a seeded order copied between two 1280 × 800 targets on
+    /// the CPU, for each T of 8, 64, 512 and 4,000 (the `tile-copy` group,
+    /// design/020 sections 1 and 2): with the feature `app-blocks` only,
+    /// else the run is refused.
+    TileCopy,
 }
 
 impl Unit {
@@ -297,6 +304,7 @@ impl Unit {
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
+            Unit::TileCopy => "tile-copy".into(),
         }
     }
 }
@@ -315,6 +323,11 @@ pub const BASELINES_UNITS: [Unit; 4] = [
 /// without the feature `baselines`.
 pub const BASELINES_NEEDS_FEATURE: &str =
     "the baselines blocks need spinext-timing built with --features baselines";
+
+/// The `tile-copy` units (design/020 section 1): the one unit
+/// `tile-copy`. Not in the default set; run only in a build with the
+/// feature `app-blocks`.
+pub const TILE_COPY_UNITS: [Unit; 1] = [Unit::TileCopy];
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.
@@ -726,6 +739,24 @@ pub fn frame_chains_block(scene: &str, plus: bool) -> String {
 pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
     let parsed = flat_bench::counts::parse_counts_args(args).map_err(|e| (2, e))?;
     flat_bench::counts::run_counts(&parsed).map_err(|e| (1, e))
+}
+
+/// The subcommand `spinext-timing app-counts <damage|text|ratios> --out
+/// DIR ...` (design/020 sections 1 and 2, CPU only), with the feature
+/// `app-blocks`. Step a1 builds `damage [--s2 FILE]`: `DIR/damage.tsv`,
+/// `DIR/depth.tsv` and `DIR/damage-summary.tsv` over S2's nine
+/// recordings at Glyph, Line and Paragraph. Returns the lines to print;
+/// an error for bad arguments (`Err((2, ...))`) or a failed check
+/// (`Err((1, ...))`: with `--s2 FILE`, a frame's instances, damaged
+/// pixels or `own_tiles` not the file's).
+///
+/// READING: the entry point and its result as [`flat_counts`]'s (design/020
+/// section 1: "CPU only as `flat-counts`"); the design names the command,
+/// not the function.
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
+    let _ = args;
+    todo!("design/020 step a1: app-counts damage")
 }
 
 /// The name of the block of the unit `flatten:{scene}`.

@@ -1201,6 +1201,14 @@ impl MultiApp {
         self.model.windows.iter().map(|w| w.kind).collect()
     }
 
+    /// Each window's rectangle on the surface in the current state, bottom
+    /// to top (the order of [`MultiApp::windows`]): its position and size,
+    /// title bar included (design/020 section 2, the `depth.tsv` regions
+    /// `window0` to `window2`).
+    pub fn window_rects(&self) -> Vec<Rect> {
+        todo!("design/020 step a1: MultiApp::window_rects")
+    }
+
     /// The topmost window of `kind`.
     pub fn window_of(&self, kind: WindowKind) -> Option<usize> {
         self.model.windows.iter().rposition(|w| w.kind == kind)
@@ -1829,5 +1837,184 @@ mod tests {
     #[test]
     fn sin_60_is_the_correctly_rounded_root() {
         assert_eq!(super::SIN_60, 3f64.sqrt() / 2.0);
+    }
+}
+
+/// `MultiApp::window_rects` (design/020 section 2, step a1) against the
+/// window geometry of S2's recordings (`spinext/reports/s2-data`).
+#[cfg(test)]
+mod window_rects_tests {
+    use std::collections::BTreeSet;
+
+    use spinext_core::Rect;
+
+    use super::{Config, Interaction, MultiApp, WindowKind};
+
+    /// The 16 × 16 tiles of a 1280 × 800 surface that meet any of
+    /// `rects` (half-open), as `frames.tsv`'s `d_tiles` counts them at
+    /// tile 16: a tile cut by the surface's side counts once.
+    fn tiles(rects: &[Rect]) -> BTreeSet<(i32, i32)> {
+        let (w, h) = (1280, 800);
+        let mut out = BTreeSet::new();
+        for r in rects {
+            let (x0, y0) = (r.x0.max(0), r.y0.max(0));
+            let (x1, y1) = (r.x1.min(w), r.y1.min(h));
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            for ty in y0 / 16..=(y1 - 1) / 16 {
+                for tx in x0 / 16..=(x1 - 1) / 16 {
+                    out.insert((tx, ty));
+                }
+            }
+        }
+        out
+    }
+
+    fn moved(r: Rect, dx: i32, dy: i32) -> Rect {
+        Rect::new(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy)
+    }
+
+    /// S2's desktop: seed 1, three windows (document 0, list 1, form 2),
+    /// density 1, 1280 × 800. The glyphs are the synthetic ones: the
+    /// windows' places and sizes do not depend on the font (the model's
+    /// random choices never read a glyph), so they are the recordings'.
+    fn s2_desktop() -> MultiApp {
+        MultiApp::new(Config::default()).expect("synthetic glyphs")
+    }
+
+    /// Three rectangles, bottom to top, each the whole window: 576 × 576
+    /// (0.45 × 1280 by 0.72 × 800, `build_model`), title bar included, on
+    /// the surface. Against `frames.tsv` at tile 16:
+    ///
+    /// - `fade` fades window 0 alone and damages 1,369 tiles on every
+    ///   step: 37 × 37, so window 0 is 576 × 576 placed off the tile grid
+    ///   in both axes (aligned it would be 36 × 36 = 1,296);
+    /// - `highlight` (the list, window 1) damages 296 = 37 × 8 tiles a
+    ///   step and `scroll_fractional` (the list's content) 1,332 = 37 ×
+    ///   36: window 1 spans 37 tile columns.
+    ///
+    /// READING: a window's rectangle is the whole window, title bar
+    /// included (`Window::rect`), not its content (`Window::content`, 28
+    /// pixels shorter), since `depth.tsv`'s regions are windows.
+    ///
+    /// Catches: the content rectangle (548 high: at most 36 tile rows, not
+    /// 37); a top-to-bottom order (window 0 would be the form, and the
+    /// kinds would not follow `windows()`); a size or position not the
+    /// model's.
+    #[test]
+    #[ignore = "a1"]
+    fn three_whole_windows_bottom_to_top() {
+        let app = s2_desktop();
+        assert_eq!(
+            app.windows(),
+            [WindowKind::Document, WindowKind::List, WindowKind::Form]
+        );
+        let r = app.window_rects();
+        assert_eq!(r.len(), 3, "{r:?}");
+        for (i, w) in r.iter().enumerate() {
+            assert_eq!((w.x1 - w.x0, w.y1 - w.y0), (576, 576), "window {i}: {w:?}");
+            assert!(
+                w.x0 >= 0 && w.y0 >= 0 && w.x1 <= 1280 && w.y1 <= 800,
+                "window {i} off the surface: {w:?}"
+            );
+        }
+        // fade: window 0 is the step's whole damage, 1,369 tiles.
+        assert_eq!(tiles(&r[..1]).len(), 1369, "window 0: {:?}", r[0]);
+        // highlight and scroll_fractional: window 1 spans 37 columns.
+        let cols: BTreeSet<i32> = tiles(&r[1..2]).iter().map(|t| t.0).collect();
+        assert_eq!(cols.len(), 37, "window 1: {:?}", r[1]);
+    }
+
+    /// The `drag` recording moves window 0 by (3, 2) pixels a step; step
+    /// f's damage is the window at step f − 1 and at step f, so its tiles
+    /// are those of the two rectangles. `frames.tsv` (drag, any
+    /// granularity, tile 16) gives them for frames 1 to 29: 1,369 (37 ×
+    /// 37) except 1,406 at frames 11 and 27 (the two rectangles together
+    /// span 38 tile columns by 37 rows) and 1,405 at frame 16 (38 columns
+    /// by 37 rows, less the one corner tile neither rectangle meets: the
+    /// later one reaches a new row and column while the earlier one still
+    /// holds its first column). Worked from the window's place (1, 50),
+    /// 576 × 576: at frame 11 the earlier rectangle starts at x = 31
+    /// (column 1) and the later one ends at x = 609 (column 38), rows 4 to
+    /// 40 for both; at frame 16 the earlier is columns 2 to 38, rows 5 to
+    /// 40, the later columns 3 to 39, rows 5 to 41: 1,332 + 1,369 − 1,296.
+    /// The counts follow from window 0's position modulo 16 alone, so the
+    /// test pins `window_rects()[0]` against the recording.
+    /// Then the recording itself, made here: each step's damage meets
+    /// exactly the tiles of `window_rects` before and after it, window 0
+    /// moves by (3, 2) and the others stay.
+    ///
+    /// Catches: a stale rectangle (the model's position at creation, not
+    /// the current one: the second half fails from step 1); window 0 not
+    /// the dragged document; a position off by any amount not a multiple
+    /// of 16 in both axes (the counts' frames move).
+    #[test]
+    #[ignore = "a1"]
+    fn window_0_follows_the_drag_recording() {
+        // frames.tsv, drag, tile 16, d_tiles of frames 1 to 29.
+        let want: Vec<usize> = (1..30)
+            .map(|f| match f {
+                11 | 27 => 1406,
+                16 => 1405,
+                _ => 1369,
+            })
+            .collect();
+        let mut app = s2_desktop();
+        let start = app.window_rects();
+        let got: Vec<usize> = (1..30)
+            .map(|f| {
+                let before = moved(start[0], 3 * (f - 1), 2 * (f - 1));
+                let after = moved(start[0], 3 * f, 2 * f);
+                tiles(&[before, after]).len()
+            })
+            .collect();
+        assert_eq!(got, want, "window 0 at the start: {:?}", start[0]);
+
+        let doc = app.window_of(WindowKind::Document).expect("a document");
+        assert_eq!(doc, 0);
+        for step in 1..=4 {
+            let before = app.window_rects();
+            let rec = app.interact(
+                Interaction::Drag {
+                    window: doc,
+                    dx: 3,
+                    dy: 2,
+                },
+                2,
+            );
+            let after = app.window_rects();
+            assert_eq!(after[0], moved(before[0], 3, 2), "step {step}");
+            assert_eq!(after[1..], before[1..], "step {step}");
+            let damage = &rec.sequence.steps[0].scene.frame.damage;
+            assert_eq!(
+                tiles(damage),
+                tiles(&[before[0], after[0]]),
+                "step {step}: damage {damage:?}"
+            );
+        }
+    }
+
+    /// The `fade` recording's step damages window 0 whole: its tiles are
+    /// those of `window_rects()[0]`, which does not move.
+    ///
+    /// Catches: a rectangle that is not the window's drawn extent (the
+    /// content rectangle; a size from the configuration rather than the
+    /// model).
+    #[test]
+    #[ignore = "a1"]
+    fn window_0_is_the_fade_recordings_damage() {
+        let mut app = s2_desktop();
+        let before = app.window_rects();
+        let rec = app.interact(Interaction::Fade { window: 0, to: 0 }, 3);
+        assert_eq!(app.window_rects(), before);
+        for (i, s) in rec.sequence.steps.iter().enumerate() {
+            assert_eq!(
+                tiles(&s.scene.frame.damage),
+                tiles(&before[..1]),
+                "step {}",
+                i + 1
+            );
+        }
     }
 }

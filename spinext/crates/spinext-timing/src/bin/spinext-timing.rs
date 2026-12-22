@@ -99,6 +99,8 @@ fn main() -> ExitCode {
         Some("compare") => compare_cmd(&args[1..]),
         Some("demo") => demo_cmd(&args[1..]),
         Some("flat-counts") => flat_counts_cmd(&args[1..]),
+        #[cfg(feature = "app-blocks")]
+        Some("app-counts") => app_counts_cmd(&args[1..]),
         _ => {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
@@ -216,6 +218,30 @@ fn flat_counts_cmd(args: &[String]) -> ExitCode {
         }
         Err((code, e)) => {
             eprintln!("spinext-timing flat-counts: {e}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// `app-counts`, with the feature `app-blocks`: as `flat-counts`.
+#[cfg(feature = "app-blocks")]
+fn app_counts_cmd(args: &[String]) -> ExitCode {
+    #[cfg(target_os = "macos")]
+    let result = spinext_timing::workloads::app_counts(args);
+    #[cfg(not(target_os = "macos"))]
+    let result: Result<Vec<String>, (u8, String)> = {
+        let _ = args;
+        Err((1, "app-counts runs on macOS only".into()))
+    };
+    match result {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err((code, e)) => {
+            eprintln!("spinext-timing app-counts: {e}");
             ExitCode::from(code)
         }
     }

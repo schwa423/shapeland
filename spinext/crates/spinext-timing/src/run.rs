@@ -132,7 +132,7 @@ use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_SECOND_UNITS, BlockResult,
     CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS,
     FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
-    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
+    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TILE_COPY_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
@@ -173,6 +173,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLAT_FRAME_GPU_UNITS)
         .chain(&BENCH_SECOND_UNITS)
         .chain(&BASELINES_UNITS)
+        .chain(&TILE_COPY_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -185,6 +186,13 @@ fn baselines_units() -> Result<[Unit; 4], String> {
     } else {
         Err(workloads::BASELINES_NEEDS_FEATURE.to_string())
     }
+}
+
+/// The `tile-copy` units in a build with the feature `app-blocks`; in one
+/// without, an error that says to build with `--features app-blocks`
+/// (design/020 section 1).
+fn tile_copy_units() -> Result<[Unit; 1], String> {
+    todo!("design/020 step a1: the tile-copy group, refused without app-blocks")
 }
 
 fn count(v: &str, flag: &str) -> Result<usize, String> {
@@ -267,6 +275,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flat-frame-gpu" => units.extend(FLAT_FRAME_GPU_UNITS),
                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
                         "baselines" => units.extend(baselines_units()?),
+                        // The group's name is its one unit's name too.
+                        "tile-copy" => units.extend(tile_copy_units()?),
                         n if n.starts_with("baselines:") => {
                             baselines_units()?;
                             units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
@@ -934,4 +944,81 @@ pub fn execute(_args: &RunArgs) -> Result<Report, String> {
 #[cfg(not(target_os = "macos"))]
 pub fn execute_app(_args: &AppArgs) -> Result<Report, String> {
     Err("spinext-timing app needs macOS and a Metal device".into())
+}
+
+/// The `tile-copy` group's selection (design/020 section 1): its unit is
+/// in no default set, is selected by `--blocks tile-copy` only in a build
+/// with the feature `app-blocks`, and is refused without it.
+#[cfg(test)]
+mod tile_copy_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The unit's name is `tile-copy`, its constant holds it alone, and
+    /// neither the default `--blocks` nor any default set
+    /// (`PACED_UNITS` included) names it. Compiled with and without the
+    /// feature (design/020 section 8: the test that no default set names
+    /// a new unit).
+    ///
+    /// Catches: `Unit::TileCopy` added to a default set or to the default
+    /// selection; a unit named other than the design's.
+    #[test]
+    fn tile_copy_is_in_no_default_set() {
+        assert_eq!(TILE_COPY_UNITS, [Unit::TileCopy]);
+        assert_eq!(Unit::TileCopy.name(), "tile-copy");
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        assert!(!d.units.contains(&Unit::TileCopy), "{:?}", d.units);
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        assert!(!app.run.units.contains(&Unit::TileCopy));
+        for set in [
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(!set.contains(&Unit::TileCopy), "{set:?}");
+        }
+    }
+
+    /// With the feature: `--blocks tile-copy` gives the one unit, for
+    /// `run` and `app`; next to another group it keeps the order asked.
+    ///
+    /// Catches: the arm left out (`no block "tile-copy"`); the unit
+    /// refused although the feature is on; a group of several units.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    #[ignore = "a1"]
+    fn the_group_selects_its_unit() {
+        let a = parse_run_args(&args(&["--out", "d", "--blocks", "tile-copy"])).unwrap();
+        assert_eq!(a.units, TILE_COPY_UNITS.to_vec());
+        let app = parse_app_args(&args(&["--out", "d", "--blocks", "tile-copy"])).unwrap();
+        assert_eq!(app.run.units, TILE_COPY_UNITS.to_vec());
+        let both = parse_run_args(&args(&["--out", "d", "--blocks", "flush,tile-copy"])).unwrap();
+        assert_eq!(both.units, vec![Unit::Flush, Unit::TileCopy]);
+    }
+
+    /// Without the feature: `--blocks tile-copy`, alone or after another
+    /// group, is refused for `run` and `app` with an error naming the
+    /// feature, as a `baselines` unit is without `baselines`.
+    ///
+    /// READING: refused at the arguments, as `baselines` is
+    /// (`baselines_units`), besides the host's arm (design/020 section 1
+    /// cites `workloads/host.rs` 787-790, the host's refusal).
+    ///
+    /// Catches: the unit selected in a build that cannot run it; an error
+    /// that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    #[ignore = "a1"]
+    fn the_group_needs_the_feature() {
+        for ask in ["tile-copy", "flush,tile-copy"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+            let e = parse_app_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "app {ask}: {e:?}");
+        }
+    }
 }
