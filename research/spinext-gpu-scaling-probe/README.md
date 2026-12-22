@@ -66,3 +66,25 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
 - `data/flush-scenes-4/` (2026-12-21, 13:55:23 to 14:00:40 PST, a quiet
   machine: nothing building, no other GPU job): the same third-round
   blocks as `flush-scenes-3`, and the run to cite for S1 to S3.
+- `data/d2-variants/` (2026-12-21, ended 15:53:02 PST, the same quiet
+  gate): measurement B, `run --blocks d2`, one run; `runs.tsv`,
+  `summary.tsv`, `samples.sha256`. Read with
+  `../spinext-gpu-scaling-followup.md` section 3.
+- `data/d2-float/` (2026-12-21, 17:08 to 17:13 PST, preliminary: other
+  agents were building): `run --blocks d2` with the relaxed variants
+  `pixel_float_vello`, `pixel_float`, `pixel_float4_vello`,
+  `pixel_float4`, `pixel_fixed`, `pixel_fixed4`; accuracy against the
+  exact walk and against an f64 closed form is in `runs.tsv` (items
+  `accuracy.*`, `against_cpu_f64.*`, `relaxed.*`). `d2.patch` holds
+  these variants. Read with `../spinext-gpu-scaling-followup.md`
+  section 4.
+- `data/d2-direct/` (2026-12-21, 17:33 to 17:38 PST, preliminary): the
+  `d2` group again with `pixel_exact_direct` and `pixel_exact_direct4`
+  (R24's cuts for the pixel's own grid lines; equal to the walk at
+  every pixel).
+- `data/d2-relaxed/` (2026-12-21, 18:37 PST, preliminary):
+  `run --blocks d2-relaxed`, the whole per-tile path on the GPU with
+  exact and float coverage; items `accuracy.*`, `repeatable.*`,
+  `counts`, `buffers` in `runs.tsv`. Read with
+  `../spinext-gpu-scaling-followup.md` section 5.
+

@@ -1454,3 +1454,24 @@ its second run of the once and twenty cases; (4) the long loops of
 cases on several threads. No assertion changes. The main session also
 changes `check.sh` (the 200 repeats in the full tier only; GPU crates'
 CPU-only test files outside the lock) on its own authority.
+
+## D-98 — design/020 approved: application-shaped measurements
+2026-12-21. Josh approved
+[design/020](../design/020-spinext-application-blocks.md) with its nine
+picks: Vello's atlas rows through the `text` feature of the optional
+`vello_cpu` dependency, checked offline first (Q1 (a)); the phases a
+glyph pool keeps are judged relative to glyph size, 2 phases for 28 to
+55 px text and 1 from 56 px expected, both criteria reported (Q2 (a));
+the `warm` and `spin` rows of `first-heavy` (Q3 (a)); the
+code-generated hills scene beside Tiger's in `game` (Q4 (c));
+`scroll-blit`, its verdict read on `simd` (Q5 (a)); 8 runs a side
+(Q6 (a)); the four thresholds as stated: 45 µs a step for a tile copy,
+1.25 for a bitmap glyph cache, 0.75 for a renderer-side pixel cache,
+0.8 for a keep-alive load (Q7 (a)); all steps approved, a0 to a10
+(Q8 (a)); the new code behind the cargo feature `app-blocks`, about 2 s
+on the default check (Q9 (c)). The main session's full tier before a
+merge sets `FEATURES=baselines,app-blocks` once the feature exists, so
+a break in the gated code is seen there. **The committed timing runs
+(about 3 hours alone on the GPU) are made overnight or when no agent is
+active**, group by group; they do not hold up other work. Follows D-94.
+Adds OQ-46 and OQ-47.

@@ -836,7 +836,6 @@ pub(crate) fn encode_sort_reduce_into(
             Arg::Buf(pool.entries),
             Arg::Buf(&s.entry_fill),
             Arg::Buf(&s.entry_row),
-            Arg::Buf(&s.fills),
         ],
         bound,
     );
