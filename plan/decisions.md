@@ -1581,3 +1581,15 @@ subcommands), `serde_json` as a direct dependency of `spinext-timing`,
 OQ-48 and OQ-49, and about five hours of quiet machine time, to be
 scheduled overnight (D-98). Bases: t1a and t1b on `spinext` after the
 inlining fix `ab24a2c`; t2 and t3 after design/019's steps.
+
+## D-105 — design/019 is merged with its small CPU cost (2026-12-22)
+
+Josh approved merging design/019 (early flushes, steps f0 to f3) into
+`spinext`. Over the whole design (`spinext/reports/data/019-bench/`),
+Paris zoom frames are 10 to 16% faster in `frame_wall` and no
+`frame_wall` row is established slower. `frame_cpu` rises by 0.6 to
+1.3 ms (3 to 6%) on Paris zooms of `bench-second`, about 0.2 ms on
+Paris deep zooms and up to 10 µs on Tiger; the last two repeat step
+f3's own table, so D-66 would have allowed a revert. The cost is
+accepted for the frame time. The merge waits for the full check on the
+merged tree.
