@@ -913,16 +913,19 @@ mod cases {
             let token_f =
                 h.r.render_in_place(&f, T16, &f.damage.clone())
                     .unwrap_or_else(|e| panic!("{what}: F: {e}"));
+            // Nothing slow between F's commit and the in-flight read: the
+            // release, the batch's queueing and its early flush only. Every
+            // CPU render comes after the read.
             h.r.release(raster)
                 .unwrap_or_else(|e| panic!("{what}: release of R: {e}"));
-            let want_f = cpu_target(&mut h.cpu, &with_extra(&cpu_base, cpu_raster, s.size));
-            h.cpu.release(cpu_raster).expect("cpu release");
             let new: Vec<RasterId> = batch
                 .iter()
                 .map(|f| h.r.rasterize(f).expect("rasterize"))
                 .collect();
             let in_flight = !token_f.is_complete();
             running += usize::from(in_flight);
+            let want_f = cpu_target(&mut h.cpu, &with_extra(&cpu_base, cpu_raster, s.size));
+            h.cpu.release(cpu_raster).expect("cpu release");
             let m = new.len();
             assert_split(&what, &h.r, &new[..m - 1], &new[m - 1..]);
             let cpu_new: Vec<RasterId> = batch
