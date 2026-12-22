@@ -1637,3 +1637,21 @@ His correction on shadows: those of the 2.5D plan are sharp-edged
 arbitrary distance that depends on height, possibly entirely apart from
 the caster on screen. The design treats the projected shadow and the
 soft drop shadow as two mechanisms.
+
+## D-108 — design/020: two rules are read without page-building; three a4 tests gain an arm (2026-12-22)
+
+Josh approved both.
+
+- **Two decision rules of design/020** ("What the results decide":
+  joining glyph rasters into lines, and the bitmap glyph cache) are
+  read on `frame_wall` less `build_wall`, a sample at a time, in place
+  of `frame_wall`. The report gives the total beside it. Reason: at
+  32,000 glyphs about 1.0 of 1.8 ms of a frame's CPU time (smoke
+  figures) is the harness assembling its page. Most of it is
+  `SceneDesc::to_frame`, which a real client has a cheaper form of, so
+  neither figure alone is a client's. No row and no timed span changes.
+- **Three tests of step a4** in `spinext-timing`'s
+  `workloads/app_text.rs` (`counts_as_the_table`, `rows_of`,
+  `rows_of_every_kind`) each gain one unreachable arm for the scrolling
+  kinds of step a5, and their module gains the line `mod scroll;`. No
+  assertion changes.
