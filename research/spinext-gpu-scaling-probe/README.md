@@ -87,4 +87,9 @@ Charter: [../spinext-gpu-scaling.md](../spinext-gpu-scaling.md).
   exact and float coverage; items `accuracy.*`, `repeatable.*`,
   `counts`, `buffers` in `runs.tsv`. Read with
   `../spinext-gpu-scaling-followup.md` section 5.
+- `data/d2-relaxed2/` (2026-12-21, about 19:15 PST, preliminary):
+  `run --blocks d2-relaxed` again with the cuts-once-a-tile kernels
+  (`stage2.cov_exact_tile*`, `cov_exact_acc`), the blit clear, the
+  slot list and the `whole2.*` rows; `attr.*` splits the tile kernel
+  into its fill and its pixel loop. Follow-up section 6.
 
