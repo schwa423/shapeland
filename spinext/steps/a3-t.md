@@ -67,3 +67,28 @@ fail at a skeleton or their assertion, none from a compile error.
 Files; skeletons with lines; each test, what it asserts and what it
 catches; the check's status lines and totals; seconds added; every
 `READING`; where you stopped; what the builder needs to know.
+
+## Rulings on what the design leaves open (main session)
+
+1. **Pooling.** A ratio is taken within one run of one side; both
+   sides' runs are pooled (the binary against itself: 16 runs a row);
+   a run of A is never taken with a run of B. As the tests have it.
+2. **Missing data.** As the tests have it: a side with fewer runs is
+   counted as it is; a run with one of a pair's rows and not the other
+   is status 1 naming side, run and block; a pair one side holds and
+   the other does not is status 1; a pair neither holds gives no row;
+   no pair present writes the table with no rows.
+3. **Names.** Columns `pair row runs median q1 q3 min max`; `pair`
+   reads `{num} over {den}`; medians and quartiles by the crate's
+   upper convention (`stats::median`, `stats::quartiles`), as
+   `compare.tsv`; header keys as `compare.tsv`'s.
+4. **The pair list** is empty in a3; each of a4 to a9 adds the pairs
+   of its own blocks (its test agent pins them against section 7's
+   list).
+5. **`tile-copy` does not reverse on odd rotations**: it has no pair,
+   and a1's unit stays as built. "These groups" in section 7 are the
+   groups whose blocks are paired: `text`, `text-baselines`,
+   `first-heavy`, `game`.
+6. **Existing groups' order** is pinned by construction (only
+   `ordered_blocks` reads the field; only the new groups call it); a4's
+   test agent adds the GPU-side check when the first group calls it.
