@@ -143,6 +143,11 @@ impl Grown {
         }
     }
 
+    /// The buffer's length in bytes; 0 before it is made.
+    pub(crate) fn length(&self) -> usize {
+        self.buffer.as_ref().map_or(0, |b| b.length())
+    }
+
     /// The buffer, at least `bytes` (and 256) long; a shorter one is
     /// replaced by one of its length doubled until it holds `bytes`,
     /// whose contents are unspecified.
@@ -1444,6 +1449,12 @@ impl GpuPool {
             .chain(&self.pending)
             .map(|&slot| self.info[slot as usize].ready_at.max(self.layout_at))
             .max()
+    }
+
+    /// The compaction's table's busy-until (`None` before any compaction
+    /// with a value).
+    pub(crate) fn table_busy_until(&self) -> Option<TimelineValue> {
+        self.table_busy_until
     }
 
     /// After the pending releases are settled, whether a compaction is

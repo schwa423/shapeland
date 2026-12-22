@@ -1512,3 +1512,84 @@ view), which `gpu_bench_second_rows` in
 zeros. Josh approved updating that test the same way as D-99's two.
 Blocks where no early flush happens keep their f0 assertions. Follows
 D-99.
+
+## D-102 — The effects taxonomy research is started (2026-12-22)
+
+Josh asked for research into how to match Skia's effects, and worked
+the prompt out in chat: framed around the effects, with Skia and
+Impeller as exemplars on equal footing and Vello as a third; consumers
+(Flutter's framework, Android, Chrome, Fuchsia, Core Animation, CSS);
+a standing question on what is retained from frame to frame; the
+2.5D lighting and shadows met in the synthesis only; options with
+evidence, a recommendation only where the evidence is strong. Charter:
+`research/effects-taxonomy.md`. Opus gatherers, a Fable gap pass and
+synthesis. For this research agents may read the Fuchsia checkout
+(not Spinel or its sort library), and Josh allowed a Skia checkout at
+`~/hacking/skia` and a fresh Flutter one beside his old
+`~/hacking/flutter` (left untouched: it holds uncommitted changes).
+
+## D-103 — Android on Vulkan will be an important target (2026-12-22)
+
+Josh (2026-12-22): "while we're doing our work on MacOS/Metal
+currently, Android/Vulkan will be an important target." Recorded as
+direction, not as a design: the port itself stays OQ-38's question.
+What it asks of work done meanwhile (my reading, to be corrected by
+Josh where wrong):
+
+- A design that changes the renderer's structure (the per-tile
+  direction, GPU flattening, a coverage-rule change, effects) states
+  which of its assumptions are Metal's or Apple GPUs' and what each
+  would cost on Vulkan and on a mobile tile-based GPU; a result
+  measured on one Apple GPU is said to be that.
+- Research separates desktop from mobile evidence and Metal from
+  Vulkan from GLES, and does not average across them
+  (`research/effects-taxonomy.md`, "Target platforms").
+- Portable crates stay free of Apple-only dependencies; the check
+  script's Android clippy stage already holds the Spinext crates to
+  building for `aarch64-linux-android`.
+
+## D-104 — design/021 approved: nested-slice tracing of the Spinext frame loop (2026-12-22)
+
+Josh approved design/021 with its picks (2026-12-22: "Approve
+design/021 with your picks"):
+
+1. The recorder is our own crate, `spinext-trace`, with no dependency
+   (not the `tracing` crate).
+2. The file is Chrome JSON written by hand; a Perfetto protobuf writer
+   may follow behind the same recorder.
+3. Stage and batch sites are always compiled, in `spinext-timing`,
+   `spinext-metal` and `spinext-simd`, so the binary a comparison
+   judged is the binary that is traced.
+4. Slices stop at the per-instance loop; the function inside it is
+   named by a sampling profile of the two judged binaries and by
+   `symbol-diff`. The item level (t4) is designed but not approved.
+5. Steps may run the Perfetto query tool already on this machine,
+   offline, on trace files they wrote. Nothing is fetched.
+6. The budgets as the design states them.
+7. All of t1a, t1b, t2, t3, t5 and t6 are approved, run in order; any
+   stop comes to Josh.
+8. `spinext/TRACE.md` is not a protected file.
+9. The macros are `scope!` and `span!`.
+
+Ruled by the main session and stated in the design: a traced side in
+`compare` gets the verdict `traced`; the check script's Android list
+gains the crate; `symbol-diff` is part of t1a; the first unit is t1a +
+t1b + t2 with the replay of the inlining case as its acceptance.
+Approval covers the amendment of design/009 that the design lists
+(the `traced` flag and verdict, the counts line, the new options and
+subcommands), `serde_json` as a direct dependency of `spinext-timing`,
+OQ-48 and OQ-49, and about five hours of quiet machine time, to be
+scheduled overnight (D-98). Bases: t1a and t1b on `spinext` after the
+inlining fix `ab24a2c`; t2 and t3 after design/019's steps.
+
+## D-105 — design/019 is merged with its small CPU cost (2026-12-22)
+
+Josh approved merging design/019 (early flushes, steps f0 to f3) into
+`spinext`. Over the whole design (`spinext/reports/data/019-bench/`),
+Paris zoom frames are 10 to 16% faster in `frame_wall` and no
+`frame_wall` row is established slower. `frame_cpu` rises by 0.6 to
+1.3 ms (3 to 6%) on Paris zooms of `bench-second`, about 0.2 ms on
+Paris deep zooms and up to 10 µs on Tiger; the last two repeat step
+f3's own table, so D-66 would have allowed a revert. The cost is
+accepted for the frame time. The merge waits for the full check on the
+merged tree.
