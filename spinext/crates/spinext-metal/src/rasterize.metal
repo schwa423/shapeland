@@ -55,7 +55,8 @@
 // `raster_run_starts()`, `raster_run_sums()` and the scan number the runs
 // and the kept runs; `batch_compact()` writes each kept run as an entry
 // at the pool's end with its fill and row; `batch_prefix()` writes the
-// running cover sums; `batch_header()` writes each fill's header at its
+// running cover sums and folds each row's first and last column into its
+// fill's column bounds; `batch_header()` writes each fill's header at its
 // slot; `batch_row_words()` writes every row word of the batch's fills;
 // `batch_advance()` moves the pool's state past the batch. The pool
 // kernels copy a grown buffer (`pool_copy()`), move the held rasters to
@@ -768,8 +769,10 @@ kernel void batch_heads(device const ulong* keys [[buffer(0)]],
 
 // Compact: one thread per kept run writes it as an entry (prefix 0 until
 // `batch_prefix()`) at the pool's end plus its number among the kept runs,
-// with its fill and row (relative to the fill's bound), and folds its
-// column into its fill's least and greatest.
+// with its fill and row (relative to the fill's bound). The runs come in
+// the sort's order of (fill, row, column) and the scan numbers the kept
+// ones in that order, so a row's entries are consecutive and in ascending
+// column order.
 kernel void batch_compact(device const ulong* keys [[buffer(0)]],
                           device const uint* run_start [[buffer(1)]],
                           device const int2* run_sums [[buffer(2)]],
@@ -782,7 +785,6 @@ kernel void batch_compact(device const ulong* keys [[buffer(0)]],
                           device Entry* entries [[buffer(9)]],
                           device uint* entry_fill [[buffer(10)]],
                           device uint* entry_row [[buffer(11)]],
-                          device atomic_int* scratch [[buffer(12)]],
                           uint gid [[thread_position_in_grid]]) {
     if (gid >= rc[RC_RUNS] || keep[gid] == 0u) {
         return;
@@ -801,16 +803,18 @@ kernel void batch_compact(device const ulong* keys [[buffer(0)]],
     entries[state->entry_end + at] = e;
     entry_fill[at] = f;
     entry_row[at] = row;
-    atomic_fetch_min_explicit(&scratch[FILL_WORDS * f], e.i, memory_order_relaxed);
-    atomic_fetch_max_explicit(&scratch[FILL_WORDS * f + 1u], e.i, memory_order_relaxed);
 }
 
 // Prefix: one thread per entry that starts its fill's row walks the row,
-// writing each entry's running cover sum, and marks the fill open if the
-// row's covers do not sum to zero. The entry count is clamped to
-// `pieces_cap`, the length of `entry_fill` and `entry_row`. `entries` is
-// indexed from the pool's `entry_end` and `scratch` from the entry's fill,
-// neither clamped.
+// writing each entry's running cover sum, folds the row's first entry's
+// column into its fill's least (scratch word 0) and its last entry's into
+// its fill's greatest (word 1), the row's least and greatest columns since
+// `batch_compact()` numbers a row's entries in ascending column order, and
+// marks the fill open if the row's covers do not sum to zero. Several
+// rows of one fill fold into the same words, so the folds are atomic. The
+// entry count is clamped to `pieces_cap`, the length of `entry_fill` and
+// `entry_row`. `entries` is indexed from the pool's `entry_end` and
+// `scratch` from the entry's fill, neither clamped.
 kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
                          device const uint* entry_row [[buffer(1)]],
                          device const uint* rc [[buffer(2)]],
@@ -831,6 +835,7 @@ kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
     uint base = state->entry_end;
     int prefix = 0;
     uint left = n - gid;
+    uint last = gid;
     for (uint q = 0u; q < left; ++q) {
         uint e = gid + q;
         if (entry_fill[e] != f || entry_row[e] != row) {
@@ -838,7 +843,13 @@ kernel void batch_prefix(device const uint* entry_fill [[buffer(0)]],
         }
         prefix += entries[base + e].cover;
         entries[base + e].prefix = prefix;
+        last = e;
     }
+    // `gid` and `last` are entries the walk visited, below `n`.
+    atomic_fetch_min_explicit(&scratch[FILL_WORDS * f], entries[base + gid].i,
+                              memory_order_relaxed);
+    atomic_fetch_max_explicit(&scratch[FILL_WORDS * f + 1u], entries[base + last].i,
+                              memory_order_relaxed);
     if (prefix != 0) {
         atomic_fetch_or_explicit(&scratch[FILL_WORDS * f + 2u], 1, memory_order_relaxed);
     }
