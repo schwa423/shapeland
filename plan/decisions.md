@@ -1512,3 +1512,18 @@ view), which `gpu_bench_second_rows` in
 zeros. Josh approved updating that test the same way as D-99's two.
 Blocks where no early flush happens keep their f0 assertions. Follows
 D-99.
+
+## D-102 — The effects taxonomy research is started (2026-12-22)
+
+Josh asked for research into how to match Skia's effects, and worked
+the prompt out in chat: framed around the effects, with Skia and
+Impeller as exemplars on equal footing and Vello as a third; consumers
+(Flutter's framework, Android, Chrome, Fuchsia, Core Animation, CSS);
+a standing question on what is retained from frame to frame; the
+2.5D lighting and shadows met in the synthesis only; options with
+evidence, a recommendation only where the evidence is strong. Charter:
+`research/effects-taxonomy.md`. Opus gatherers, a Fable gap pass and
+synthesis. For this research agents may read the Fuchsia checkout
+(not Spinel or its sort library), and Josh allowed a Skia checkout at
+`~/hacking/skia` and a fresh Flutter one beside his old
+`~/hacking/flutter` (left untouched: it holds uncommitted changes).
