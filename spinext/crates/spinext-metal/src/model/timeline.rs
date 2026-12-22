@@ -40,6 +40,42 @@ use spinext_core::{Error, RasterId};
 /// The number of staging sets (design/014, "The second staging set").
 pub const STAGING_SETS: usize = 2;
 
+/// The number of early staging sets (design/019, section 2): the k-th
+/// early flush of a group writes early set k, logged as
+/// `Event::Write { what: Guarded::Staging(STAGING_SETS + k), .. }`.
+pub const EARLY_SETS: usize = 4;
+
+/// What [`Model::early_flush`] did (design/019, section 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Early {
+    /// The queue was flushed in a command buffer of its own, with this
+    /// value.
+    Made(TimelineValue),
+    /// The guard did not hold; the fills stay queued, and the group makes
+    /// no further early flush.
+    Deferred,
+}
+
+/// An early flush made (design/019, section 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EarlyRecord {
+    /// Its place in its group, from 0: the early set it wrote.
+    pub k: usize,
+    /// Its command buffer's value.
+    pub value: TimelineValue,
+    /// `Tally` waits it counted (I9: 0).
+    pub tally_waits: u64,
+}
+
+/// A compaction encoded (design/019, section 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompactionRecord {
+    /// The value of the command buffer it was encoded into.
+    pub value: TimelineValue,
+    /// The flush's place in its group, 0 for the first (I11: 0).
+    pub flush_in_group: u32,
+}
+
 /// The number of frame slots (`SLOTS` in `renderer.rs`).
 pub const FRAME_SLOTS: usize = 2;
 
@@ -1471,6 +1507,39 @@ impl Model {
             }
         }
         Ok(())
+    }
+}
+
+// ---- Early flushes (design/019, step f1) ----
+
+impl Model {
+    /// One trigger (T1 or T2): the queue flushed in a command buffer of
+    /// its own, not waited for, into early set k for the k-th early flush
+    /// of the group, if the guard of design/019 section 2 holds; else
+    /// deferred, and the rest of the group goes to the closing flush.
+    ///
+    /// # Panics
+    ///
+    /// On an empty queue.
+    pub fn early_flush(&mut self) -> Early {
+        todo!("f1: Model::early_flush")
+    }
+
+    /// Holds early set `k` busy (or lets it go), for a test of the
+    /// deferral without a race.
+    pub fn hold_early_set(&mut self, k: usize, held: bool) {
+        let _ = (k, held);
+        todo!("f1: Model::hold_early_set")
+    }
+
+    /// The early flushes made, oldest first.
+    pub fn early_records(&self) -> &[EarlyRecord] {
+        todo!("f1: Model::early_records")
+    }
+
+    /// The compactions encoded, oldest first.
+    pub fn compaction_records(&self) -> &[CompactionRecord] {
+        todo!("f1: Model::compaction_records")
     }
 }
 
