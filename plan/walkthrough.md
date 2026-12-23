@@ -1,0 +1,31 @@
+# To walk through with Josh
+
+What Josh approved without going through it, and what was decided for him
+under D-119. One item at a time, in plain words, smallest first; tick an
+item when he has gone over it. He may undo any of them.
+
+## Approved by Josh, to be gone over
+
+- [ ] **D-118**: a tracer test looks at the measuring thread's track only.
+- [ ] **D-117**: helpers of the side scroller's tests gain a field and
+      match arms; no check changes.
+- [ ] **D-115**: five compiled functions differ in the tracer build, none
+      because of a marker.
+- [ ] **D-114**: blurs shrink less (design/022); four times the texels at
+      some sizes; the blur's input is drawn full size (drawing it small
+      is pinned as OQ-59).
+- [ ] **D-116**: design/024, the image item: ten picks, new `SPEC.md`
+      text (Appendix A), protected files (Appendix C). The largest.
+
+## Decided for him (D-119)
+
+- [ ] **A GPU stage that seems to start before its command buffer is cut**
+      in the trace, the cut time kept in `clamped` (2026-12-22;
+      `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
+      contradicts its own must-pass there.
+
+## Waiting for him
+
+- [ ] **design/025**, frames that draw several images first: seven
+      questions; the pick is to approve, build only the CPU model now,
+      and wait for blur to show the need. In its second review.

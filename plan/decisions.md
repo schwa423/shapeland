@@ -1778,3 +1778,19 @@ Josh approved it on the `spinext-trace` branch: `frames` in
 track is the measuring thread's, in place of asserting that it is the
 only one, since step t3 of design/021 adds GPU tracks. Every other check
 stays.
+
+## D-119 — Small exceptions may be made without asking, and are gone over later (2026-12-22)
+
+Josh, after approving D-118: "Please make any other such exceptions to
+keep yourself unblocked, and walk me through them with everything else".
+Read narrowly, as exceptions of D-118's kind:
+
+- **Covered:** on a side branch, the smallest edit of an existing,
+  unprotected test that an approved step makes necessary, with no check
+  loosened beyond what the step changes; and a ruling where an approved
+  design contradicts itself or leaves a small detail open.
+- **Not covered, still asked:** protected files beyond what a design
+  names, goldens, fixtures, corpus exceptions, the meaning of a rule in
+  `SPEC.md` or `COUNTERS.md`, approval of a design, merging work whose
+  design he has not approved, downloads, installs.
+- Each one is entered in `plan/walkthrough.md` when it is made.
