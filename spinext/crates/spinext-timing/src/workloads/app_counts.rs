@@ -1615,7 +1615,8 @@ pub struct RatioRow {
 /// so far, Glyph over Line of each kind and renderer of each `text` unit,
 /// then the scrolling kinds over `scroll` (`app_text`), then the
 /// `first-heavy` units' paced blocks (`first_heavy::heavy_pairs`), then the
-/// `game` group's hills over its Tigers (`game::hills_over_tigers`).
+/// `game` group's hills over its Tigers (`game::hills_over_tigers`) and its
+/// `phase` over `snap` (`game::phase_over_snap`).
 /// [`every_ratio_pair`] adds the pairs that need `baselines` too, and those
 /// two rules are read on.
 pub fn ratio_pairs() -> Vec<RatioPair> {
@@ -1623,6 +1624,7 @@ pub fn ratio_pairs() -> Vec<RatioPair> {
     out.extend(super::app_text::over_scroll());
     out.extend(super::first_heavy::heavy_pairs());
     out.extend(super::game::hills_over_tigers());
+    out.extend(super::game::phase_over_snap());
     out
 }
 

@@ -116,7 +116,10 @@ fn scene(hills: bool) -> Scene {
 }
 
 fn block(policy: Policy) -> GameBlock {
-    GameBlock { policy }
+    GameBlock {
+        policy,
+        pace: GamePace::B2b,
+    }
 }
 
 /// The frames `f` for which the camera of 64 steps forth and back is at
@@ -140,6 +143,7 @@ fn expected(scene: &Scene, policy: Policy, f: u64) -> Vec<u8> {
     let quarters = match policy {
         Policy::Whole => 40.0,
         Policy::Remade => 10.0,
+        _ => unreachable!("a8's tests hold whole and remade only"),
     } * wave(f);
     let mut simd = SimdRenderer::new();
     let mut frame = Frame::new(size, Color::WHITE);
@@ -691,6 +695,7 @@ fn made(policy: Policy, hills: bool) -> u64 {
     match policy {
         Policy::Whole => 728,
         Policy::Remade => 728 + 20 + layers,
+        _ => unreachable!("a8's tests hold whole and remade only"),
     }
 }
 
@@ -729,6 +734,7 @@ fn frames_equal_simds() {
             let last = match policy {
                 Policy::Whole => 8,
                 Policy::Remade => 30,
+                _ => unreachable!("a8's tests hold whole and remade only"),
             };
             for k in 1..=LAYERS {
                 let pitch = f64::from(layer_pitch(k, SMALL));
@@ -762,6 +768,7 @@ fn frames_equal_simds() {
                     _ if f == 0 => {}
                     Policy::Whole => assert_eq!(same, now.len(), "{what}: kept"),
                     Policy::Remade => assert_eq!(same, 1, "{what}: the sky's alone"),
+                    _ => unreachable!("a8's tests hold whole and remade only"),
                 }
                 before = now;
             }

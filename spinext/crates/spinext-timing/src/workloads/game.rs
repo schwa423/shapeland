@@ -27,7 +27,14 @@
 //! | Policy | Camera's step | Layers and playfield | Rasters a frame makes |
 //! |---|---|---|---|
 //! | `whole` | 10 px | their rasters made at set-up; instances move | the characters' 728 |
+//! | `snap` | 2.5 px | their rasters made at set-up; instances move to the nearest whole pixel ([`snapped`]) | the characters' 728 |
+//! | `phase` | 2.5 px | a raster set for each fraction of a pixel they come to ([`layer_phases`], [`playfield_phases`]), made at set-up; instances name the frame's | the characters' 728 |
 //! | `remade` | 2.5 px | placed at their offset | every fill but the sky |
+//!
+//! Every offset of the last three is an exact quarter of a pixel: 2.5 px
+//! times the layers' shares is 0.25, 0.5, 0.75, 1.25 and 1.75. `phase`
+//! holds 18 sets of the layers' and two of the playfield's. Each policy but
+//! `snap` also runs paced, a frame every 16.7 ms and every 8.33.
 //!
 //! A scrolled raster is placed at its offset's fraction of a pixel, and its
 //! instances carry the whole pixels (`split`): of a camera on whole pixels
@@ -81,7 +88,10 @@
 //! `simd`'s of the same fills byte for byte; the timed frames, warm-up
 //! included, go on from frame 2. Items: `pixels`, then [`GameCounts`]'
 //! fields by their names over the two frames, joined by a comma; then the
-//! host's, then `compactions`.
+//! host's, then `compactions`. `phase`'s two frames must equal `remade`'s
+//! too; `snap` has the item `snap_diff_px`, the pixels in which each of its
+//! two frames differs from `remade`'s (none in frame 0, whose offsets are
+//! whole).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -105,8 +115,8 @@ use super::app_counts::RatioPair;
 use super::app_text::tri;
 use super::bench_blocks::load_unit;
 use super::host::{FrameOut, Frames, Host, Pace};
-use super::ordered_blocks;
 use super::stages::{metal, pixels_item, plain_measures};
+use super::{Params, ordered_blocks};
 use crate::demo::frame::DemoScene;
 use crate::profile;
 
@@ -139,36 +149,97 @@ pub const GREENS: [Color; LAYERS] = [
 pub enum Policy {
     /// Whole-pixel offsets: instances move, nothing of them rasterized.
     Whole,
+    /// `Remade`'s offsets, each rounded to a whole pixel ([`snapped`]):
+    /// instances move, nothing of them rasterized.
+    Snap,
+    /// `Remade`'s offsets: a raster set for each fraction of a pixel a
+    /// layer, or the playfield, comes to ([`layer_phases`],
+    /// [`playfield_phases`]), made at set-up; instances name the frame's.
+    Phase,
     /// Every layer and the playfield placed at its offset and rasterized
     /// each frame.
     Remade,
 }
+
+/// When a block's frames start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GamePace {
+    /// Back to back: `b2b_samples` frames after the host's warm-up.
+    B2b,
+    /// At 60 Hz, a frame every [`SLOW`] ns.
+    Paced16,
+    /// At 120 Hz, a frame every [`FAST`] ns.
+    Paced8,
+}
+
+/// The period of `paced 16.7 ms`, nanoseconds.
+pub const SLOW: u64 = 16_666_667;
+
+/// The period of `paced 8.33 ms`, nanoseconds.
+pub const FAST: u64 = 8_333_333;
 
 /// One block of a `game` unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GameBlock {
     /// The layers' policy.
     pub policy: Policy,
+    /// Its frames' pace.
+    pub pace: GamePace,
 }
 
 impl GameBlock {
     /// The block's name in the unit `unit` (`1920x1080`, ...):
-    /// `game/{unit}/{policy}; metal in place; b2b warm`.
+    /// `game/{unit}/{policy}; metal in place; {b2b warm|paced 16.7 ms|paced
+    /// 8.33 ms}`.
     pub fn name(&self, unit: &str) -> String {
         let policy = match self.policy {
             Policy::Whole => "whole",
+            Policy::Snap => "snap",
+            Policy::Phase => "phase",
             Policy::Remade => "remade",
         };
-        format!("game/{unit}/{policy}; metal in place; b2b warm")
+        let pace = match self.pace {
+            GamePace::B2b => "b2b warm",
+            GamePace::Paced16 => "paced 16.7 ms",
+            GamePace::Paced8 => "paced 8.33 ms",
+        };
+        format!("game/{unit}/{policy}; metal in place; {pace}")
+    }
+
+    /// The host's pace for the block, and its timed frames: `b2b_samples`
+    /// back to back; paced, `paced_frames` after `paced_warmup` at the
+    /// block's own period.
+    ///
+    /// READING: `Params::period_ns` does not apply, as in `first-heavy`: a
+    /// block's name gives its period.
+    pub(super) fn plan(&self, p: &Params) -> (Pace, usize) {
+        match self.pace {
+            GamePace::B2b => (Pace::B2b, p.b2b_samples),
+            GamePace::Paced16 | GamePace::Paced8 => todo!("a9: a paced block's plan"),
+        }
     }
 }
 
 /// The blocks of a `game` unit in the listed order (design/020 section 7; a
-/// run with an odd rotation reverses it): section 6's order.
+/// run with an odd rotation reverses it): `whole`, `remade`, `snap` and
+/// `phase` back to back, then `whole`, `remade` and `phase` paced at 16.7
+/// ms, then at 8.33.
+///
+/// READING: section 6 gives the names and their number, 10, not their
+/// order. `phase` is next to `snap`, which it is read over.
 pub fn game_blocks() -> Vec<GameBlock> {
-    [Policy::Whole, Policy::Remade]
-        .map(|policy| GameBlock { policy })
-        .into()
+    use {GamePace::*, Policy::*};
+    let of = |pace, policies: &[Policy]| -> Vec<GameBlock> {
+        let block = |&policy| GameBlock { policy, pace };
+        policies.iter().map(block).collect()
+    };
+    let paced = [Whole, Remade, Phase];
+    [
+        of(B2b, &[Whole, Remade, Snap, Phase]),
+        of(Paced16, &paced),
+        of(Paced8, &paced),
+    ]
+    .concat()
 }
 
 /// The surface of the unit `unit` (a name of [`super::GAME_UNITS`] after
@@ -190,6 +261,7 @@ pub fn game_unit(unit: &str) -> Option<(SurfaceSize, bool)> {
 pub(super) fn hills_over_tigers() -> Vec<RatioPair> {
     let whole = GameBlock {
         policy: Policy::Whole,
+        pace: GamePace::B2b,
     };
     vec![RatioPair {
         num: whole.name("hills-1920x1080"),
@@ -198,6 +270,16 @@ pub(super) fn hills_over_tigers() -> Vec<RatioPair> {
             .map(String::from)
             .into(),
     }]
+}
+
+/// Section 7's pair of each unit: `phase` over `snap`, back to back, on
+/// `frame_wall`, `frame_cpu` and `gpu_frame`.
+///
+/// READING: every unit's; the rows are [`hills_over_tigers`]' and for its
+/// reason. `snap` has no paced block.
+pub(super) fn phase_over_snap() -> Vec<RatioPair> {
+    // Not `todo!`: tests walk `ratio_pairs()`.
+    Vec::new()
 }
 
 // ---------------------------------------------------------------- the scene
@@ -235,8 +317,33 @@ pub fn camera(policy: Policy, f: u64) -> f64 {
     let step = match policy {
         Policy::Whole => 10.0,
         Policy::Remade => 2.5,
+        Policy::Snap | Policy::Phase => todo!("a9: the camera"),
     };
     step * tri(f, STEPS) as f64
+}
+
+/// The whole pixel `snap` draws at for an offset `x`: the nearest, a half
+/// up (to the right), so ⌊x + 0.5⌋, on either side of 0.
+///
+/// READING: section 6 says "rounded to whole pixels". What is rounded is
+/// each x of [`layer_copies`], [`playfield_at`] and [`hill_x`], after the
+/// playfield's modulo: an instance at W - 0.5 goes to W, off the surface.
+#[expect(unused_variables, reason = "a9: a skeleton")]
+pub fn snapped(x: f64) -> i32 {
+    todo!("a9: the nearest whole pixel")
+}
+
+/// The fractions of a pixel layer `k`, or the hill in its place, comes to
+/// with the camera on 2.5 px a step, ascending: the sets `phase` holds.
+/// Layer 2 moves by half pixels, so by two; the others by odd quarters.
+#[expect(unused_variables, reason = "a9: a skeleton")]
+pub fn layer_phases(k: usize) -> Vec<f64> {
+    todo!("a9: a layer's fractions")
+}
+
+/// [`layer_phases`] of the playfield, which moves by the camera's 2.5 px.
+pub fn playfield_phases() -> Vec<f64> {
+    todo!("a9: the playfield's fractions")
 }
 
 /// The level a fill of the picture at `scale` px a unit is flattened at:
@@ -719,6 +826,7 @@ impl GameFrames {
         let parts = Parts::new(&mut r, &mut paths, scene).map_err(|e| format!("a path: {e:?}"))?;
         let kept = match policy {
             Policy::Whole => 0,
+            Policy::Snap | Policy::Phase => todo!("a9: the set-up"),
             Policy::Remade => parts.scrolled(),
         };
         let mut w = GameFrames {
@@ -908,7 +1016,8 @@ impl GameFrames {
             chains,
             rasters_held: self.held().count() as u64,
             raster_bytes,
-            // Neither policy holds a layer at two fractions of a pixel.
+            // Neither `whole` nor `remade` holds a layer at two fractions of a
+            // pixel.
             phases_held: 1,
         })
     }
@@ -1074,23 +1183,37 @@ pub fn game_checked(
     Ok((w, items))
 }
 
+/// Runs `block` of the unit `unit` on `scene` after its check, by its
+/// [`GameBlock::plan`], and adds the item `compactions` to it.
+pub(super) fn game_block(
+    h: &mut Host<'_>,
+    unit: &str,
+    scene: &Scene,
+    block: GameBlock,
+) -> Result<(), String> {
+    let name = block.name(unit);
+    let (pace, samples) = block.plan(&h.params);
+    let (mut w, items) = game_checked(block, &name, scene, h.tile())?;
+    let device = w.metal().device().retain();
+    h.block(name, pace, samples, &device, &mut w, items)?;
+    let done = h.blocks.last_mut().ok_or("no block after its run")?;
+    let compactions = w.compactions_in_last(samples);
+    done.items
+        .push(("compactions".to_string(), compactions.to_string()));
+    Ok(())
+}
+
 /// The unit `game:{unit}`: its blocks in the order [`ordered_blocks`] gives
-/// for the run's rotation, back to back, `b2b_samples` samples each.
+/// for the run's rotation.
 pub(super) fn game_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
     let scene = game_scene(unit)?;
-    let samples = h.params.b2b_samples;
     for block in ordered_blocks(game_blocks(), h.params.rotation) {
-        let name = block.name(unit);
-        let (mut w, items) = game_checked(block, &name, &scene, h.tile())?;
-        let device = w.metal().device().retain();
-        h.block(name, Pace::B2b, samples, &device, &mut w, items)?;
-        let done = h.blocks.last_mut().ok_or("no block after its run")?;
-        let compactions = w.compactions_in_last(samples);
-        done.items
-            .push(("compactions".to_string(), compactions.to_string()));
+        game_block(h, unit, &scene, block)?;
     }
     Ok(())
 }
 
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;
