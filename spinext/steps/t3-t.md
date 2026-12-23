@@ -40,3 +40,5 @@ Binding: `spinext/steps/night-rules.md`, and `tr2-t.md`'s protected list
    names and reuse, the rounded difference for durations, no flow for a
    `submit` no GPU slice carries, the separate table in `TRACE.md`
    (the builder adds it).
+6. A stage that lies wholly before `gpu_start` is written at `gpu_start`
+   with no duration, `clamped` its whole duration. Pin it in phase 2.
