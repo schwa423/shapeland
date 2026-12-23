@@ -94,6 +94,17 @@ item when he has gone over it. He may undo any of them.
       tests were done, a trace now states its own error, and other
       machines need not have one clock for both.
 
+- [ ] **A third test of the demo's title** (2026-12-23, `spinext-demo`):
+      Josh approved the new wording and "the one test that checks it";
+      two do. `the_title_counts_clipped_fills` looked for `| cpu` after
+      the counts and now looks for `| frame`. Nothing loosened.
+- [ ] **Images in Shapeland's renderer interface: what the design left
+      open** (i6, 2026-12-23): a colour on a colour image is refused;
+      "plain" support includes shapes; an empty source is accepted and
+      draws nothing (Spinext's own renderer calls it an error); images are
+      written whole, no partial writes; an image a caller wrongly calls
+      opaque shows whatever that renderer shows.
+
 ## Waiting for him
 
 - [ ] **Fewer GPU dispatches a frame** (`research/spinext-fewer-dispatches.md`).
