@@ -122,6 +122,11 @@ item when he has gone over it. He may undo any of them.
       the screen; many tiny images made and released without a frame hold
       their memory until 4 MB of updates wait.
 
+- [ ] **Blur's memory budget counts a little more** (e6, 2026-12-23):
+      design/022 took the first of the two blur passes to be as large as
+      the result; it must also cover the rows above and below. The budget
+      now counts what is really used. Prediction P4 was wrong there.
+
 - [ ] **The test `sizes_per_d61` follows the larger demo window**
       (2026-12-23): it held the old limit of 2048 a side; it now checks
       4096, which he asked for. The main session missed it at first.
