@@ -1770,3 +1770,11 @@ with him later**: in `game/tests.rs`, `GameBlock { policy }` gains
 `pace: GamePace::B2b`, and four matches gain an arm for the policies
 that step a9 adds, unreachable in step a8's tests. No assertion
 changes.
+
+## D-118 — One assertion of a tracer test looks at the measuring thread only (2026-12-22)
+
+Josh approved it on the `spinext-trace` branch: `frames` in
+`spinext-timing`'s `tests/gpu_trace_renderer.rs` asserts that the first
+track is the measuring thread's, in place of asserting that it is the
+only one, since step t3 of design/021 adds GPU tracks. Every other check
+stays.
