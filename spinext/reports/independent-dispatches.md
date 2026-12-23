@@ -22,8 +22,29 @@ Microseconds a repeat, first run:
 - **Placing the barriers ourselves costs up to 9%** when one follows every
   dispatch (b/a 1.01 to 1.09): Metal's own ordering is at least as good
   for work that cannot overlap.
-- The gain falls with length, as if a short dispatch leaves most of the
-  GPU idle and a long one fills it. That reading is not measured.
+- The gain falls with length because a short dispatch leaves most of the
+  GPU idle and a long one fills it, as the next section shows.
+
+## How full the GPU was
+
+A fourth run (09:40) was recorded with Apple's `xctrace` from the command
+line (template Metal System Trace, instrument Metal GPU Counters) and its
+counter "Compute Occupancy" exported: the SIMD groups running, as a share
+of the most the GPU can run at once, sampled every 2.3 us. Medians over 16
+command buffers an order, from GPU start to GPU end:
+
+| Elements a chain | a: serial | b: a barrier after every dispatch | c: overlapped | c/a, GPU time |
+|---|---|---|---|---|
+| 16,384 | 1.8% | 1.8% | 6.1% | 0.29 |
+| 66,230 | 6.5% | 6.3% | 23.3% | 0.40 |
+| 198,835 | 24.7% | 24.4% | 59.3% | 0.52 |
+| 439,393 | 49.1% | 48.8% | 76.3% | 0.63 |
+| 2,017,796 | 76.7% | 76.9% | 90.5% | 0.83 |
+
+A trace that shows only when the GPU is busy would not have shown this:
+in every order the command buffer is one unbroken interval. Recording a
+3.4 s program made 201 MB of trace and 1.6 GB of exported counters, so a
+regular use needs short recordings.
 
 **What this does not show.** A frame. The scan is a small part of a
 rasterize chain; chains share scratch today, so two cannot overlap as they
