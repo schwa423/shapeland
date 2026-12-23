@@ -6,21 +6,20 @@ kernel-reported faults move to OQ-75. Basis:
 (the study); design/014 (timeline), design/025 (frame slots), design/028
 (lent images, in review), design/026 (Vulkan).
 
-Marks: [R] read in the source named; [I] inferred here; [N] not known;
-(memory) recalled, not looked up; ° a threshold set here. Nothing was
-built or run for this draft.
+Marks: [R] read in the source; [I] inferred; [N] not known; (memory)
+recalled; ° a threshold set here. Nothing was built or run.
 
 ## Summary
 
 A *command buffer* is one batch of GPU work handed to the queue; it
 completes or ends in error. Today an error makes `spinext-metal` panic
-at the next look at its status [R, `metal.rs` `keep_flush`;
-`model/timeline.rs` `poll`, `wait_until`]. Proposed: the renderer
-*latches* the failure, every call reports it as an error, and one call,
-`recover()`, makes the renderer as new while keeping device, compiled
-kernels, buffer capacities, ids and the timeline. The app then redraws
-everything once. A second failure soon after is final. A frame that
-does not fail pays one branch a call.
+at the next look at its status [R, `model/timeline.rs` `poll`,
+`wait_until`]. Proposed: the renderer
+*latches* the failure; the call that meets it, and every call after,
+returns an error without reading a byte the GPU wrote; and one call,
+`recover()`, makes the renderer as new, keeping device, compiled
+kernels, capacities, ids and the timeline. The app then redraws
+everything.
 
 ## Terms
 
@@ -29,154 +28,154 @@ does not fail pays one branch a call.
   rises only over a prefix of values all seen finished (design/014,
   I1) [R].
 - **Ready-at, busy-until**: the value of the last command buffer that
-  wrote, or read, a kept thing. The CPU reads GPU-written memory only
-  when completed ≥ ready-at (I3) and writes GPU-read memory only when
-  completed ≥ busy-until (I2); both asserted [R, `batch.rs`
-  `check_read`; `renderer.rs` module text].
-- **Raster pool**: the buffers holding every kept shape's coverage.
-  **Flat arena**: uploaded paths, written by the CPU only [R,
-  `flat.rs`]. **Image pool**: uploaded texels. **Target**: the one
-  buffer renders draw into, in place, damaged tiles only.
-- **F**: the value of the first failed command buffer.
-- **Token**: the handle of a render not waited for (`InPlace`).
+  wrote, or used, a kept thing. The CPU reads pool memory only when
+  completed ≥ ready-at (I3) and writes a frame slot or staging set
+  (its tables for the GPU) only when completed ≥ busy-until (I2).
+- **Raster pool**: the buffers of every kept shape's coverage. **Flat
+  arena**: uploaded paths. **Image pool**: uploaded texels.
+  **Target**: the one buffer renders draw into, damaged tiles only.
+- **Token**: the handle of a render not waited for: `InPlace`, and
+  `ImageRender` for a render into an image.
+- **Lost**: a value above completed at a failure; a token whose
+  render, or a writer of whose target, has such a value.
 
 ## Context
 
-Four failures in tests in two days, three of them macOS stopping slow
-work, each a panic [R, the study, from `spinext/PROGRESS.md`]. Checked
-in the source for this draft:
+Five failures in tests in two days, four of them macOS stopping slow
+work and one a hang, each a panic [R, `spinext/PROGRESS.md`]. From the
+source:
 
-| Kept thing | Validity rests on [R] | After a failure at F |
+| Kept thing | Validity rests on [R] | After a failure |
 |---|---|---|
-| Pool slot | its ready-at, and the pool's layout value (last growth or compaction) | written at ≥ F: lost |
-| Pool as a whole | `encode_compact` moves the CPU's bases and swaps to spare buffers when it *encodes*; `encode_grow` swaps its handle then too | a growth or compaction at ≥ F: all slots lost; the CPU already points at the half-written copy |
-| Pool state | advanced by kernels; the CPU holds a bound | unknown |
+| Pool slot | its ready-at, and the pool's layout value (last growth or compaction) | written by a lost value: gone |
+| Pool as a whole | `encode_compact` and `encode_grow` move the CPU's bases and handles when they *encode* | a lost growth or compaction: all slots gone; the CPU already points at the half-written copy |
 | Flat arena | CPU writes only | intact unless a kernel wrote out of bounds [N] |
-| Frame slots, staging sets | busy-until; rewritten before each use | contents do not matter |
-| Image texels | a busy-until an image; a growth copy writes all (`images.rs`) | written at ≥ F: lost |
-| Target | its writers' values | written at ≥ F: not a frame |
+| Image texels | the last command buffer that *named* the image, reads included (`images.rs`) | written by a lost value: gone |
+| Target | its writers' values | written by a lost value: not a frame |
 
 Also [R]:
 
+- Several reads follow a wait with no assert, safe today only because
+  the wait panics: the target into the caller's `Target`
+  (`copy_damaged`) and through a token (`InPlace::pixels`),
+  composite's error word, a chunked fill's merged count (`raster.rs`).
 - The failed buffer stays at the head of the timeline's list, so every
-  later poll panics again. `MetalRenderer::drop` polls and waits when
-  flat rows are unread, with no `thread::panicking()` guard (only
-  `read_flat_words`, after it, has one): a failure with flat fills in
-  flight panics while unwinding and aborts the process.
-- `Renderer::render` copies damaged tiles into the caller's `Target`
-  only after its wait returns: a failed frame leaves it untouched.
-  `render_in_place` has no such copy.
+  later poll panics again; `MetalRenderer::drop` polls when flat rows
+  are unread, so such a failure panics while unwinding and aborts.
 - Raster, flat and image ids come from counters that only rise.
-
-design/014 Q4 picked the panic because no test could make a command
-buffer fail. design/028 section 1 leaves to this doc that the public
-event pass every outstanding done value "before it goes on".
 
 ## Goals / Non-goals
 
-Goals: no panic or abort on a failed command buffer; nothing read from
-GPU memory at or after F; one retry; lent images come back; tests with
-no slow kernel; nothing measurable on a good frame; a contract Vulkan
-can keep.
+Goals: no panic or abort on a failed command buffer; no GPU-written
+byte read once the failure is seen; a retry; tests with no slow
+kernel; nothing measurable on a good frame; a contract Vulkan can keep.
 
-Non-goals: kernel-reported faults (error word, flat overflow word,
-per-tile probe), which repeat on a retry and stay panics (OQ-75);
-allocation failures; a limit on ordinary waits (OQ-76); a CPU fallback
-(the app's choice); keeping rasters older than F.
+Non-goals: faults a kernel reports (error word, flat overflow word,
+per-tile probe): they repeat on a retry and stay panics (OQ-75);
+allocation failures; a limit on ordinary waits (OQ-76); when to give
+up.
 
 ## Design
 
-Crates: `spinext-metal` (`model/timeline.rs`, `metal.rs`,
-`renderer.rs`, `batch.rs`, `images.rs`, `flat.rs`), one variant in
-`spinext-core`, no change in `spinext-retain`.
+### 1. The latch, and errors passed up
 
-### 1. The latch
+`Timeline` (in `spinext-metal`) gains `failed: Option<Failure>` (the
+value, the error's text). `poll` and `wait_until` test it first, set
+it where they panic today, and return `Result`. **While failed,
+completed is frozen, and every value above it is lost.** The failed
+value is only for the report. Tokens share the timeline.
+`commit_and_wait`, for command buffers that get no value, returns its
+error to the same latch.
 
-`Timeline` gains `failed: Option<Failure>` (F, the error's text).
-`poll` and `wait_until` set it where they panic today, leave the failed
-buffer in flight, and stop: **completed stays below F**. The Metal
-completion source returns `Status::Failed`, which today it never does
-(it panics first) [R]. Tokens share the timeline and so see the latch.
-A command buffer committed and waited for in one call
-(`commit_and_wait`, a dozen or more sites [R]) has no value; its
-failure latches with F = issued + 1.
+Inside the crate every caller of those three passes the error up with
+`?`: `reclaim`, `take_staging_set`, `settle_for_compaction`,
+`flush_queue_as`, `issue`, `render_stages`, `queue_fill`, `place_flat`,
+`add_on_cpu`, `rasterize_into_pool`, most of which return no `Result`
+today. **No GPU-written byte is read on the error path**: no error
+word, no copy into a `Target`, no header.
 
-Why nothing stale can be shown before the reset: every public call
-tests the latch first; behind that, every CPU read of GPU-written
-memory already asserts completed ≥ ready-at, and completed cannot
-reach F.
+A call left half way may hold a queue cleared with its commit never
+made, the early-flush group and open chains, chunked fills queued,
+staging and pool marks with no value, flat rows unread, an encoded
+command buffer never committed. None is repaired: the reset drops
+them all; until then the renderer only reports.
 
-### 2. What the app sees, call by call
+### 2. What the app sees
 
-| Call | While failed |
-|---|---|
-| `rasterize*`, `upload_flat`, `rasterize_placed*`, `create_image`, `write_image`, `raster_value`, `render`, `render_in_place` | `Err(Error::GpuFailed)`; nothing committed; `render` leaves the caller's `Target` as it was |
-| `release`, `release_flat`, `release_image` | `Ok` for a held id; bookkeeping only |
-| `completed`, `ready_at`, `bytes` | the CPU's record; completed < F |
-| `Intermediates::wait_until(v)` | returns at once (no error in its signature); the next call reports |
-| `InPlace::is_complete` | false for a lost token |
-| `InPlace::wait`, `pixels` | panic with today's text; new `try_wait`, `try_pixels` give `Err(GpuFailed)` |
-| `failure()` (new) | `Some(&Failure)`: F, text, whether final |
-| `recover()` (new) | section 3 |
-| `publish()` (design/028) | publishes completed, still below F |
-| drop | no panic; no wait without a limit |
+(a) the failure was latched before the call; (b) it is first seen
+inside it; (c) after `recover()`.
 
-`Error` is `Copy`, `Eq`, `Hash` [R, `spinext-core/src/error.rs`], so
-the variant carries nothing; the text is in `failure()`. A token is
-*lost* if its value, or any writer of its target up to the read, is at
-or after F, or a reset happened since it was made (an epoch number in
-the timeline).
+| Call | (a) | (b) | (c) |
+|---|---|---|---|
+| `rasterize*`, `upload_flat`, `rasterize_placed*`, `create_image`, `write_image` | `Err(GpuFailed)`; nothing committed | `Err`; command buffers of the call may be committed already (a chunked fill, an early flush); no id returned | as on a new renderer |
+| `raster_value` | `Err` | `Err`; no pool byte read | `UnknownRaster` for an old id |
+| `release`, `release_flat`, `release_image` | `Ok` for a held id; bookkeeping only | `Ok`; nothing learned or read | unknown-id error for an old id |
+| `render` | `Err`; caller's `Target` untouched | `Err`; `Target` untouched | draws; wants full damage |
+| `render_in_place`, `render_to_image`, `image_pass` | `Err`; no token | `Err`; no token | old image ids unknown; the target is new and zero |
+| `ImagePass::commit` | commits; its value is lost | never polls | |
+| `begin_frame`, `abandon_frame` (design/025) | `Err` | make no wait | the reset closed any open frame |
+| `flush`, `wait_until`, `InPlace::wait` and `pixels`, `ImageRender::wait`, `in_place_buffer` | panic, today's text | panic, today's text | panic for a lost token; `wait_until(v)` returns |
+| their new `try_` twins | `Err` | `Err` | `Err` for a lost token |
+| `is_complete`, both tokens | true only if complete before the failure | the same | false if lost, for good |
+| `completed`, `ready_at`, `bytes`, `failure`, `is_lost(v)` | the CPU's record; completed frozen | `completed` latches and returns the frozen value | completed = issued |
+| `recover` | section 3 | | `Ok`, nothing to do |
+| drop | returns at once: no poll, wait or read | returns; no panic | as today |
 
-The app, on `GpuFailed`: does not present; calls `recover()`; calls
-the layer's `forget_all()`; creates and writes its images again; draws
-with full damage. The display keeps its last image meanwhile.
+Calls with no `Result` keep their signatures, so an ignored failure
+is a panic, never a half-drawn frame: `wait_until` then
+`in_place_buffer` cannot hand out a lost render's target. `Error` is `Copy`, `Eq`, `Hash` [R], so the variant
+carries nothing; the text is in `failure()`.
 
-### 3. `recover()`: the state after a failure
+After a reset, completed ≥ v says only that v's work has ended. A
+token knows the rest; a caller comparing values asks `is_lost(v)`. The
+timeline keeps the lost ranges, one a reset.
 
-1. If fewer than 60° renders completed since the last reset, or the
-   failure is final already: `Err(GpuFailed)`, failed for good.
-2. Wait for every command buffer in flight to *finish*, completed or
+The app, on `GpuFailed`: does not present; calls `recover()`, then the
+layer's `forget_all()`; makes its images again; draws with full
+damage. The display keeps its last image meanwhile. When to
+stop trying is the app's policy; advice: give up at a second failure
+within a second or so.
+
+### 3. `recover()`
+
+1. Wait for every command buffer in flight to *finish*, completed or
    not: poll its status with 1 ms° sleeps, 2 s° in all
-   (`waitUntilCompleted` takes no limit (memory)). Past the limit the
-   failure is final: a buffer still running may write what is reused.
+   (`waitUntilCompleted` has no limit [R, `objc2-metal` 0.3.2]). Past
+   that, `Err(GpuFailed)`, nothing changed; it may be called again.
+2. `Timeline::reset`: refuses if any status is still running; records
+   (completed, issued] as lost; completed := issued; in-flight list
+   emptied; latch cleared.
 3. Release every raster, flat and image id. Raster pool, flat arena
    and image pool become a new renderer's at the kept capacities. The
    target is dropped; the next render makes it zeroed, as after a size
-   change [R, `target_buffer`]. Queued fills, pending releases and
-   unread words are dropped; loans (design/028) marked given back.
-4. Completed := issued; in-flight list emptied; latch cleared; epoch
-   raised; publish.
+   change [R, `target_buffer`]. Everything section 1 lists as left
+   half way is dropped; an open frame is closed.
 
 Why it is sound:
 
 - **Nothing stale.** No id repeats, so a frame naming an old one is
-  refused as unknown, an error the spec has. No id refers to anything
-  the GPU wrote before. The target is zero, not half a frame.
+  refused as unknown before anything is encoded. A caller that forgets
+  full damage gets zeros from `render_in_place` and its own last good
+  pixels from `render`, never the failed frame's.
 - **I1 holds as written**: every value up to issued was seen finished,
-  and "finished" covers ended in error [I, from I1's and `Status`'s
-  texts]. I2 and I3 then hold with no busy-until touched.
+  ended in error included [I]. Every busy-until is at most issued, so
+  I2 and I3 hold with none touched.
 - **Growth and compaction** need no record: every slot goes.
-- **design/025** (a replaced buffer lives until the last value that
-  read it completes) and **design/028** (a release is never seen
-  before every reader of the content has finished) hold because step
-  2 comes first; step 4 passes every done value. If step 2 times out
-  nothing is published, and the producer's own limit ends its wait, as
-  design/028 requires.
 
-`forget_all` empties the layer without releasing (rasters, flats at
-both levels, retirees), written for "its renderer was dropped" [R,
-`spinext-retain/src/layer.rs`]; a reset is that to the layer. The
-layer holds no images [I].
+`forget_all` empties the layer without releasing, written for "its
+renderer was dropped" [R, `spinext-retain/src/layer.rs`]; a reset is
+that to the layer, which holds no images.
 
-While failed, drop does step 2's bounded wait, publishes if all
-finished, and reads no words.
+**design/028** must add to itself: its calls report while failed,
+`publish` after a reset publishes issued, and a loan open at a reset
+is given back with that value.
 
 ### 4. Cost on a frame that does not fail
 
-One test of the latch at each public and token call: a call, never an
-item. Polls and waits are unchanged; the failed arm is where the panic
-is. No buffer, table, dispatch or wait is added [I]. Checked twice:
-the counters tests pin (`spinext/COUNTERS.md`) do not change; and
+A test of the latch at each public and token call, one in `poll`, a
+branch on each wait's `Result`: never one an item. No buffer,
+dispatch or wait is added [I]. Checked twice: the
+counters tests pin (`spinext/COUNTERS.md`) do not change; and
 `frame_wall`, changed over unchanged, is not established above 1.00,
 a slower verdict counting only if it repeats (D-66).
 
@@ -184,27 +183,37 @@ a slower verdict counting only if it repeats (D-66).
 
 No test runs a kernel that hangs or runs long.
 
-- **Model.** `ScriptedQueue::fail` exists [R]; a buffer that never
-  finishes is one the script never finishes; the limit's clock is a
-  parameter. New invariants in `model/timeline.rs`, on every host:
-  (F1) while failed, completed < F and no event reads GPU-written
-  memory; (F2) a reset only with every in-flight buffer seen finished,
-  leaving completed = issued; (F3) after a reset no earlier id is
-  held, and no id is ever issued twice; (F4) the published value never
-  exceeds completed.
-- **Hook 1** (real renderer): report the command buffer with value v
-  as failed, once it has really finished. The GPU does all its work.
-  The hook's list is read only where a finished status is classified,
-  and is empty outside tests.
-- **Hook 2**, making the loss real: once all in flight has finished,
-  overwrite pool, pool state, arena, image pool and target with a
-  pattern. A recovery that reads old data then differs from `cpu`.
+- **Model.** `ScriptedQueue::fail` exists [R]; the limit's clock is
+  a parameter. Invariants added to `model/timeline.rs`, on every host:
+  (F1) while failed, completed does not move and no event reads
+  GPU-written memory; (F2) a reset only with every in-flight buffer
+  seen finished, leaving completed = issued; (F3) after a reset no
+  earlier id is held, and no id is ever issued twice; (F4) a lost
+  value is lost for good.
+- **Hook 1** (real renderer): report the n-th command buffer committed
+  from now as failed, once it has really finished. It counts those
+  with no value too, so a chunked fill's inner ones are reached. The
+  GPU does all its work.
+- **Hook 2**, making the loss real: when armed, `recover()` after its
+  step 2 overwrites pool, pool state, arena, image pool and target
+  with a pattern, and the error words and flat overflow rows with
+  non-zero. It waits for nothing itself; step 2's refusal is the same
+  code on the model and on `metal`.
 
-Cases: a failure in a flush alone; a render that joined a flush; an
-early flush with a render in flight; a compaction; a growth; a render
-into an image; a token unread; a release pending; flat rows unread at
-drop; twice within 60 renders; never finishing (model only). Not
-testable: what a truly stopped kernel leaves behind.
+Each case checks: (1) the call that first meets the failure returns
+`GpuFailed`, does not panic, and leaves the caller's `Target` byte for
+byte; (2) pixels after the redraw equal `cpu`'s with hook 2 armed,
+and an old id is refused.
+
+Cases, by where the failure is met: a waited `render()`'s own command
+buffer; a frame slot's wait; a staging set's wait; the settling before
+a compaction; `raster_value`; the early flush's guard in
+`rasterize_all`; a chunked fill's inner command buffer. By what
+failed: a flush; a growth; a compaction; a render into an image. By
+what was outstanding: an `InPlace` unread; an `ImageRender`; a release
+pending; an open frame; flat rows unread at drop (in a child process:
+its fault is an abort); work still running at `recover()` (model
+only). Not testable: what a truly stopped kernel leaves behind.
 
 ## Steps
 
@@ -212,85 +221,66 @@ Tests first; each waits for the one before; a failed must-pass stops.
 
 | Step | What | Must pass |
 |---|---|---|
-| g0 | Drop: no poll or wait that can panic while unwinding | a scripted failure with flat rows unread: one panic, no abort |
-| g1 | Model: latch, lost tokens, reset, limit, F1 to F4, the cases | every host, no GPU; I1 to I11 still pass |
-| g2 | Hooks 1 and 2; the latch; `GpuFailed`; `failure()`; `try_` calls | existing tests pass except those named below; counters unchanged |
-| g3 | `recover()`; the cases on `metal` against `cpu` | pixels equal after every case with hook 2 on; a stale id refused in each |
+| g1 | Model: latch, lost values, reset, limit, F1 to F4 | every host, no GPU; I1 to I11 still pass |
+| g2 | Hooks; `Result`s passed up (section 1); `GpuFailed`; `failure()`, `is_lost`, the `try_` calls; drop | every case's check 1; existing tests pass except the two named below; counters unchanged |
+| g3 | `recover()` | every case's check 2 |
 | g4 | The demo redraws through a hooked failure; timing; report | `frame_wall` not established above 1.00 |
 
 ## Portability notes
 
-The contract names no Metal type; the core-portable subset gains one
-`Error` variant; Forma is not involved.
-
-Vulkan (D-103) has no failed command buffer, only a lost device, after
-which everything made from it is dead (memory). A port keeps: the
-variant and `failure()`; `recover()`'s contract (every id released,
-none repeated, values keep rising, completed = issued); the layer's
-part; the model with F1 to F4; hook 1, at the `Completion` seam
-design/026 section 5 puts on a timeline semaphore [R]. It changes
-step 3, which also remakes device, buffers and pipelines, and step 4,
-which publishes to an object of the new device, since the semaphore
-dies with the old [I]. This design keeps nothing the GPU wrote, so a
-port gives nothing up.
+The core-portable subset gains one `Error` variant; Forma is not
+involved. Vulkan (D-103) has only a lost
+device (memory): a port keeps the contract, the model and hook 1, and
+its `recover()` also remakes the device and what hangs from it. This
+design keeps nothing the GPU wrote, so a port gives nothing up.
 
 ## Alternatives considered
 
 | Course | For | Against |
 |---|---|---|
-| A. Error only; all later calls refused | least code | every app writes the recovery |
-| B1. Keep rasters older than F | a cheaper retry | old buffers and bases kept at each growth and compaction; pool state rebuilt from the CPU's mirror; unsound if a kernel wrote out of bounds [N]; impossible on Vulkan |
-| **B2. Reset in place (this doc)** | no good-frame cost; ids and values go on | the retry is a whole first frame: 2.36 ms back to back on Glyph, an older build [the study]; larger scenes not looked up |
-| C. Rebuild the renderer | the only course when the device is gone | kernels compiled again [N]; ids and values restart at 0: a stale id names another raster, a done value is never reached |
-| Keep the arena and image ids over a reset | nothing uploaded again | rests on kernels never writing out of bounds [N]; untrue on Vulkan |
-| The renderer widens the retry's damage itself | an app cannot forget | changes what damage means in `Renderer::render`; the zeroed target already keeps old pixels out |
+| A. Error only; later calls refused | least code | every app rebuilds the renderer |
+| B1. Keep rasters older than the failure | a cheaper retry | old buffers and bases kept at each growth and compaction; images have no last-writer value; unsound if a kernel wrote out of bounds [N]; impossible on Vulkan |
+| **B2. Reset in place (this doc)** | ids and values go on; kernels kept | the retry is a whole first frame: 2.36 ms back to back on Glyph, an older build [the study]; larger scenes not looked up |
+| C. Rebuild the renderer | the only course when the device is gone | kernels compiled again; ids and values restart at 0, so a stale id names another raster |
+| A retry limit in the renderer | protects a careless app | the app has better grounds: time, what failed |
 
 ## Protected files and approved texts touched
 
 - `spinext-core/src/renderer.rs`: the trait's sentence that such
   failures panic and `Error` has no variant.
 - `spinext-core/src/error.rs`: "Every error the specification
-  defines", and the variant. An exhaustive `match` on `Error` in a
-  protected test would need an arm; not searched for [N].
-- `spinext-metal/tests/timeline_model.rs`,
-  `a_failed_command_buffer_panics_where_first_seen`, restated as the
-  latch. Unit tests: `keep_flush_panics_on_an_error` (`metal.rs`),
-  `wait_each_panics_with_the_first_error`,
-  `wait_each_stops_at_the_first_of_two_errors` (`renderer.rs`).
+  defines"; the variant; `Display`, the one exhaustive `match`
+  [review-030].
+- `MetalRenderer::completed`'s text and design/014's public surface:
+  "has completed" becomes "has finished".
+- Tests restated: `tests/timeline_model.rs`
+  `a_failed_command_buffer_panics_where_first_seen`;
+  `keep_flush_panics_on_an_error` (`metal.rs`).
 - Amended by this doc, not edited: design/014 "Failure" and Q4 (a);
-  design/019 section 5 "Errors"; design/012 Topic 4. In design/028 (in
-  review): section 1's bullets on a failed command buffer and a closed
-  renderer.
+  design/019 section 5 "Errors"; design/012 Topic 4.
 - Not touched: `SPEC.md`, `COUNTERS.md`, the goldens, `cpu`, `simd`.
 
 ## Open questions introduced
 
-- **OQ-75 — Kernel-reported faults as errors:** whether the batch is
-  dropped and the fill named, in place of a panic.
-- **OQ-76 — A command buffer that never finishes in an ordinary
-  wait:** `wait_until` has no limit; one there is on every frame's
-  path.
+- **OQ-75 — Kernel-reported faults as errors**, in place of a panic.
+- **OQ-76 — A limit on ordinary waits:** `wait_until` has none; one
+  there is on every frame's path.
 - **OQ-77 — Loss below this layer on Fuchsia:** whether a session
-  survives a lost device, or dies while the system compositor holds
-  the last frame.
+  survives a lost device.
 
 ## Questions for the owner
 
 | # | Question | Options | Pick |
 |---|---|---|---|
 | Q1 | Which course | A; B1; B2; C | B2 |
-| Q2 | How a failure reaches the caller | (a) `Error::GpuFailed` on calls returning `Result`, `failure()` beside it, `try_` twins on the token; (b) `failure()` only, calls panic if it is ignored; (c) `try_` twins of every call, the trait untouched | (a) |
-| Q3 | What a reset releases | (a) every raster, flat and image id; (b) rasters only: arena and image ids kept, texels zero | (a) |
-| Q4 | Retries and limits | (a) one retry, final within 60° renders, 2 s° for work in flight; (b) no rule in the renderer: it reports renders since the reset, the app decides | (a) |
+| Q2 | How a failure reaches the caller | (a) `Error::GpuFailed` from calls returning `Result`; the others keep their panic and gain `try_` twins; `failure()` beside; (b) `failure()` only, every call panics if it is ignored; (c) `try_` twins of every call, the trait untouched | (a) |
+| Q3 | What a reset releases | (a) every raster, flat and image id; (b) rasters only: arena and image ids kept, texels zero, which rests on kernels never writing out of bounds [N] and is untrue on Vulkan | (a) |
 
-Approval covers the picks, sections 1 to 5, steps g0 to g4, and the
-changes under "Protected files", as listed and no further.
+Approval covers the picks, sections 1 to 5, the steps, and the
+changes under "Protected files" as listed.
 
 ## Not known
 
-- What Metal does with command buffers committed after a failed one;
-  the design waits for them and trusts none.
-- Whether a stopped or faulting kernel can write outside its buffers;
-  the design keeps nothing the GPU wrote.
-- Whether macOS refuses a process's work for a time after a stop
-  (memory); if so the retry fails and is final.
+What Metal does with command buffers committed after a failed one;
+whether a stopped kernel can write outside its buffers. The design
+rests on neither.

@@ -14,17 +14,18 @@ A *command buffer* is one batch of GPU work the renderer hands over; it
 either completes or ends in error. Today an error makes `spinext-metal`
 panic at the next look at that command buffer's status [R, `metal.rs`
 `keep_flush`; `model/timeline.rs` `poll`, `wait_until`]. This happened
-in tests four times in two days: three times macOS stopped work it
+in tests five times in two days: four times macOS stopped work it
 judged too slow ("Impacting Interactivity"), and once the GPU hung,
 with the test beside it failing as an "innocent victim" [R,
-`spinext/PROGRESS.md`, entries of 2026-12-22 12:57, 2026-12-23 08:36
-and 10:06].
+`spinext/PROGRESS.md`, entries of 2026-12-22 12:57 (the hang and a
+stop), 2026-12-23 07:05, 08:36 and 10:06].
 
 What reading the code shows:
 
-- **The renderer already knows what a failure spoils.** Every kept
-  thing carries the *value* (a counter, one a command buffer) of its
-  last writer. If the buffer with value F fails, everything written at
+- **The renderer already knows most of what a failure spoils.** A
+  kept thing carries the *value* (a counter, one a command buffer) of
+  its last writer; an image carries that of the last command buffer
+  that named it, reads included [R, `images.rs` `Held`]. If the buffer with value F fails, everything written at
   F or later is suspect, and everything older is as it was. One
   exception is large: the raster pool (the one buffer all kept shapes'
   coverage lives in). When F holds a growth or a compaction of the
@@ -71,7 +72,7 @@ the error's text. The kinds below are Apple's error codes as recalled
 
 | # | Kind | Seen here | What it means for the work |
 |---|---|---|---|
-| 1 | Stopped for running long ("Impacting Interactivity", or a GPU timeout) | 3 times, and 1 hang [R] | the culprit wrote part of its output; the device lives |
+| 1 | Stopped for running long ("Impacting Interactivity", or a GPU timeout) | 4 times, and 1 hang [R] | the culprit wrote part of its output; the device lives |
 | 2 | Innocent victim: another's work hung the GPU, and work in flight was thrown away | once [R] | none or part of it ran; a retry should succeed |
 | 3 | Refused because the process caused errors before (memory) | no | nothing ran; a retry at once is refused too |
 | 4 | Out of memory, page fault, invalid resource (memory) | no | a kernel reached memory it could not have; part ran |
@@ -112,8 +113,11 @@ Let F be the value of the first failed command buffer, and "later"
 any value above F. The queue is serial, so every later command buffer
 ran, if it ran, on what F left behind. **The rule: a thing is trusted
 if its last writer's value is below F and nothing at F or later
-writes it.** The values are already kept; no new bookkeeping is
-needed to apply the rule, except at the pool's growth and compaction.
+writes it.** For the raster pool the values are already kept, and no
+new bookkeeping is needed to apply the rule except at its growth and
+compaction. For images they are not: an image's value is its last
+user's, a reader included, so the rule as kept would drop images that
+were only read (course B1 would need a writer's value; B2 does not).
 
 | Kept thing | Written by | Value the CPU holds [R] | After a failure at F |
 |---|---|---|---|
@@ -331,7 +335,9 @@ What happens, in order:
 1. A poll or wait finds value F failed. No panic. The timeline
    records F, the text and the kind; the renderer is *failed*.
 2. While failed, calls that would commit or read GPU data return an
-   error. Tokens of renders at F or later report "lost", not pixels.
+   error. Tokens of renders at F or later report "lost", not pixels, and
+   go on doing so after the reset, when completed has passed their
+   values: the renderer must remember which values were lost.
    The caller does not present the target.
 3. The caller calls `recover()`. It waits, with a limit°, for every
    command buffer in flight to finish; marks every raster id released
@@ -351,9 +357,8 @@ Design steps it would need (a design doc first, D-1):
 
 | Step | What | Must pass |
 |---|---|---|
-| g0 | The `Drop` fault of section 1 fixed: no poll that can panic while unwinding | a test that fails a command buffer with flat rows unread and sees one panic, not an abort |
 | g1 | Model: failed values, the lost rule, reset, wait with a limit, as invariants; scripted cases of section 4 | every host, no GPU |
-| g2 | The two hooks; the timeline returns the failure where it panics; the renderer's failed state and errors | existing tests unchanged; the frame counters unchanged |
+| g2 | The two hooks; the timeline returns the failure where it panics; the renderer's failed state and errors; the `Drop` fault of section 1 fixed (its test needs the first hook) | a command buffer failed with flat rows unread gives an error, not an abort; existing tests unchanged but those that assert the panic; the frame counters unchanged |
 | g3 | `recover()`; the layer's forgetting; the cases of section 4 against `cpu` | pixels equal after every case |
 | g4 | The demo and the timing harness keep running through a hooked failure; report | a good frame's time not established above 1.00 |
 
