@@ -1972,3 +1972,13 @@ powers of two only, for now. 10: a frame with images uses the larger form
 of the drawing kernel throughout, and its tiles are split if measurement
 shows that costs more than 5% of the drawing step. All ten choices of
 D-116 have now been gone over with Josh.
+
+## D-135 — Vulkan 1.3 is the floor of a future port (2026-12-23)
+
+Josh agreed, on condition that the case is not overstated. Of recent
+Android report entries, 59.5% are Vulkan 1.3 or later and 10.1% are 1.4 or
+later. 64-bit integers in shaders are in 79.16% and 98.16% of those. So
+devices with both are about 47% and 10% of entries: 4.8 times as many, not
+6, while the coverage rule needs 64-bit integers; 6 times if per-tile with
+the new integer rule, which needs none, is what is ported. These count
+submitted reports, not devices in use. No port is started by this (D-128).

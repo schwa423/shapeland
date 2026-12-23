@@ -1182,3 +1182,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 09:54 PST: Josh kept design/024's choices 3 to 5 (D-131), approved the occupancy script (D-132, brief `steps/occ.md`, after the per-tile timing) and raised HDR (OQ-70).
 - 2026-12-23 10:06 PST: op1 written on `spinext-opaque` (`cca3a37`); one GPU case without images was killed once ("Impacting Interactivity") and then passed when its file was rerun (see STATE).
 - 2026-12-23 10:09 PST: **The meadow scene is drawn** (`spinext-cute`): demo scene and two `game` units, 1080p and 4K. Full check and merge after the per-tile timing.
+- 2026-12-23 10:17 PST: D-135 (Vulkan 1.3 floor). Josh likes the meadow; proposed to him: time the Tigers' side scroller once more tonight for design/020's questions, then only the meadow as routine.
