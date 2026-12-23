@@ -73,6 +73,7 @@ section.
   task**.
   The effects study is done: `research/effects-taxonomy-findings.md`
   (what Vello offers in its section 3.1; options and picks in 1.3 and 6).
+  Answered in part by design/022 (D-111), section 2.
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
   scheme? Status: **Resolved** (2026-08-17) — own the A/B textures outright
@@ -476,6 +477,8 @@ section.
 - **OQ-11 — Effects taxonomy.** Classify candidate effects (blur, group
   opacity, ...) by locality and sub-composition requirements to find the
   minimal general mechanism. Status: **Open**.
+  **Resolved** by design/022 (D-111): four sorts of effect, each with
+  its own mechanism.
 - **OQ-21 — Self-documenting shapeland.** Track Josh's per-crate
   understanding in a ledger, `private/understanding.md` (private repo,
   per OQ-22/D-7; context vs.
@@ -847,3 +850,16 @@ section.
   effects apply to vector content under a transform? Status: **Open**.
   The effects study's options for such an API, for the owner to pick:
   `research/effects-taxonomy-findings.md` sections 1.3 and 6.
+  Answered in part by design/022 (D-111), section 7: which tier each
+  effect falls in.
+- **OQ-51 — An image item in the abstraction and in Spinext:** exact
+  or to a tolerance; SPEC R12 and R40; atlases; whether e7 widens it.
+- **OQ-52 — May a closed-form coverage function be a paint,** like a
+  gradient? It would give tier 0 back "no target".
+- **OQ-53 — A renderer's capabilities:** groups, clips, image item.
+- **OQ-54 — What an effect's owner may learn:** frame timing against
+  kept targets; whether a fallback is reported.
+- **OQ-55 — What a per-tile raster's conformance is:** its coverage
+  bytes, or a raster value recomputed for the test.
+- **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
+  size, how the blend selects a binding, what it costs.

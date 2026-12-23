@@ -165,3 +165,12 @@ line.
   test step's).
 - The replay also reports `crossing-back-out`: which slice now holds
   the rise that tr1 saw in `wait`.
+
+- D-110 and the rulings at the end of `tr2-t.md` hold: the renderer's
+  leaf is `submit`; the new names; the rows directly under `frame`.
+- The site list is `spinext/steps/tr2-sites.md`; the rulings on it are
+  at the end of `tr2-t.md` (both parts). The step's commit of tests is
+  `df7ceea`; it changes no source, so the base binary stays
+  `34cb92d-c1`.
+- The timing tests that this step un-ignores add about 17 s to the
+  fast tier: report the measured figure.
