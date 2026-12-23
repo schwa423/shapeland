@@ -143,3 +143,6 @@ item when he has gone over it. He may undo any of them.
       lists them): the order of errors for a render into an image, when a
       growth's copy runs, alignment, and what happens to words and reads
       outside the pool.
+- [ ] **Three timing-tool tests edited for Linux** (2026-12-23): they
+      expected a checksum, which design/009 has on macOS only. What they
+      check on macOS is unchanged.
