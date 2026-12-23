@@ -28,7 +28,8 @@ item when he has gone over it. He may undo any of them.
 
 - [ ] **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
-      and wait for blur to show the need. In its second review.
+      and wait for blur to show the need. Reviewed twice; ready for
+      him. Its CPU model is built ahead on a side branch (D-83 item 3).
 - [ ] **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
