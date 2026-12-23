@@ -1214,3 +1214,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:41 PST: e5's skeleton and 32 tests written (not compiled); rulings in `steps/e5.md`; the builder writes beside the timing run.
 - 2026-12-23 12:45 PST: **i7's report drafted** (`reports/images.md`): six predictions held, 7 wrong, 4, 9 and the speed half of 3 never timed. **My oversight: i5's must-pass asked for those timings and I merged without them**; `i5-plain` (e066ee6 against 1b94dbe) is queued. **Overlap dropped by the rule**: 99.5 us at 4 chains against 100 (`reports/dispatch-cost.md`); a dispatch costs 2.2 us direct, 5.9 indirect.
 - 2026-12-23 12:47 PST: design/030 (GPU failure) drafted; review starts.
+- 2026-12-23 12:52 PST: design/030 reviewed (three call sequences could show a half frame or panic); its writer revises.
