@@ -84,6 +84,33 @@ trimming's gain survives is not known.**
 **One step** (section 4): about 65 lines, none in a kernel, and about 65
 minutes of GPU time, most of it three judged comparisons.
 
+## Outcome of the clock recordings (2026-12-23, 12:50 to 12:53): not confirmed
+
+Three pairs of recordings of Paris 2048 `bench` under the two rules, with
+Apple's recorder, which reports three coarse states. The rule, written
+before: the reading "the GPU lowers its clock under rule I" stands if rule
+I's closing buffers spend clearly more time below "Maximum" in all three
+pairs. Share of time below "Maximum":
+
+| Pair | Buffers of 5.8 to 8 ms: today's rule | rule I | All recorded time: today's rule | rule I | GPU rows of other programs, today's / rule I |
+|---|---|---|---|---|---|
+| 1 | 30% | 48% | 24% | 52% | 606 / 654 |
+| 2 | 32% | 47% | 26% | 54% | 608 / 621 |
+| 3 | 15% | 0% | 21% | 20% | 1,695 / 2,462 |
+
+Two pairs fit and the third does not, so **by the rule it is not
+confirmed**. In the third pair other programs used the GPU about three to
+four times as much, and work from others would hold the clock up [I]; that
+is a reason to repeat, not to discard. The size classes are also a rough
+stand-in for "closing buffer".
+
+**The repeat, fixed now, before it is run:** three more pairs, sides
+alternated. A recording with more than 1,000 rows of other programs is
+void and made again, at most twice. The reading stands if in all three
+valid pairs rule I spends at least 10 points more of its buffers' time (5.8
+to 8 ms) below "Maximum" than today's rule. If it fails, the 4% counts
+against rule I as measured, and the owner is told so.
+
 ## 1. Rule I on Paris 2048 `bench`: where the 4% is
 
 The frame: the CPU prepares for 49 ms; chains are committed early, in
