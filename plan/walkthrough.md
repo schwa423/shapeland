@@ -126,6 +126,16 @@ item when he has gone over it. He may undo any of them.
       a position's fraction is kept to 1/256 pixel; a blur under 0.3 pixel
       counts as 0.3; only rounded rectangles cast them so far.
 
+- [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
+      `spinext/reports/dispatch-cost.md`): the test saved 99.5
+      microseconds a round where the line, set before, was 100. A real
+      saving of about 8% on that test, just under the line. He may still
+      want the next test, with the renderer's own work.
+- [ ] **My mistake: images on the GPU were merged without a timing the
+      step asked for** (2026-12-23): that frames without images did not
+      get slower. The comparison is queued (`i5-plain`, about 50
+      minutes); two more, for images themselves, need small additions.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,

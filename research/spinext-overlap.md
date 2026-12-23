@@ -170,6 +170,13 @@ Present path, ms [M, `data/pt0b-present/a`, 16 runs; pans from
   driver may run dispatches one at a time whatever the barriers allow.
 
 ## 5. The pick
+
+**Outcome (2026-12-23): dropped at step 1.** At 8 million elements and 4
+chains the saving is 99.5 us a repeat, under the line of 100, in three
+runs that agree within 1.6 us
+([dispatch-cost.md](../spinext/reports/dispatch-cost.md)). What follows is
+the pick as it was written before.
+
 **The frame's rasterize chains side by side, on the present path**, the
 only candidate over 1 ms on a measured frame. Two steps, the first free:
 

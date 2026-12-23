@@ -1,0 +1,225 @@
+
+running 1 test
+Apple M1 Max: 24 runs an order; median [first quartile, third quartile]
+before: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 2.40 3.54 5.10 }
+small dispatches: [1, 20, 80, 320] a command buffer, 150 rounds
+  1 words a dispatch, 1 threadgroups of 1
+    wall F, serial encoder       : 2.18 [2.10, 2.27] us a dispatch; us a command buffer 195.17 [186.21, 205.54], 260.50 [249.46, 277.71], 390.92 [373.38, 414.58], 898.83 [873.33, 940.29]
+    wall F, a barrier after each : 2.28 [2.17, 2.39] us a dispatch; us a command buffer 200.04 [190.08, 214.04], 272.00 [258.08, 290.75], 405.25 [390.96, 432.71], 939.58 [914.58, 977.33]
+    wall an encoder each         : 2.17 [2.08, 2.26] us a dispatch; us a command buffer 197.04 [186.25, 206.46], 261.00 [253.17, 277.75], 392.00 [379.21, 405.54], 897.42 [871.67, 941.17]
+    wall indirect                : 5.86 [5.75, 6.14] us a dispatch; us a command buffer 230.25 [219.29, 243.42], 356.79 [340.71, 374.79], 701.46 [683.58, 742.17], 2103.17 [2068.50, 2182.54]
+    wall barriers over serial: 0.10 [-0.05, 0.30] us
+    wall E, an encoder boundary: -0.01 [-0.13, 0.13] us
+    wall I, indirect over direct: 3.72 [3.57, 4.05] us
+    GPU  F, serial encoder       : 2.14 [2.08, 2.19] us a dispatch; us a command buffer 4.21 [4.08, 4.50], 44.04 [42.79, 46.50], 174.29 [164.13, 178.87], 687.62 [666.67, 701.79]
+    GPU  F, a barrier after each : 2.20 [2.14, 2.26] us a dispatch; us a command buffer 4.46 [4.25, 4.83], 45.62 [44.50, 46.13], 178.88 [174.50, 183.00], 707.79 [687.63, 722.58]
+    GPU  an encoder each         : 2.15 [2.06, 2.19] us a dispatch; us a command buffer 4.29 [4.12, 4.62], 44.00 [42.67, 45.08], 174.75 [169.96, 178.87], 689.54 [659.50, 701.25]
+    GPU  indirect                : 5.84 [5.72, 5.95] us a dispatch; us a command buffer 10.00 [9.67, 10.79], 121.62 [118.75, 127.38], 473.58 [462.67, 481.33], 1873.17 [1832.67, 1904.67]
+    GPU  barriers over serial: 0.07 [-0.02, 0.19] us
+    GPU  E, an encoder boundary: 0.00 [-0.08, 0.10] us
+    GPU  I, indirect over direct: 3.72 [3.62, 4.11] us
+  256 words a dispatch, 1 threadgroups of 256
+    wall F, serial encoder       : 2.21 [2.11, 2.29] us a dispatch; us a command buffer 192.88 [183.75, 208.92], 262.08 [249.83, 279.29], 391.38 [375.79, 420.17], 908.21 [882.75, 935.17]
+    wall F, a barrier after each : 2.42 [2.26, 2.49] us a dispatch; us a command buffer 207.50 [196.71, 225.38], 278.54 [265.83, 297.12], 421.46 [409.50, 444.62], 991.75 [953.46, 1013.79]
+    wall an encoder each         : 2.18 [2.09, 2.27] us a dispatch; us a command buffer 194.79 [185.92, 207.58], 265.29 [252.83, 277.12], 396.00 [381.33, 413.67], 902.38 [874.50, 926.62]
+    wall indirect                : 5.81 [5.68, 5.98] us a dispatch; us a command buffer 229.00 [218.79, 242.00], 354.83 [340.42, 376.54], 693.21 [677.58, 713.42], 2084.25 [2048.04, 2128.08]
+    wall barriers over serial: 0.21 [0.06, 0.33] us
+    wall E, an encoder boundary: -0.03 [-0.12, 0.11] us
+    wall I, indirect over direct: 3.67 [3.50, 3.94] us
+    GPU  F, serial encoder       : 2.17 [2.10, 2.22] us a dispatch; us a command buffer 4.37 [4.17, 4.62], 44.88 [43.71, 46.42], 175.25 [168.37, 181.25], 696.71 [671.75, 711.25]
+    GPU  F, a barrier after each : 2.37 [2.25, 2.41] us a dispatch; us a command buffer 4.54 [4.38, 4.88], 48.63 [43.00, 51.12], 188.37 [182.87, 195.25], 759.04 [727.00, 770.50]
+    GPU  an encoder each         : 2.16 [2.08, 2.20] us a dispatch; us a command buffer 4.33 [4.17, 4.75], 44.87 [43.42, 46.04], 177.37 [171.92, 181.38], 691.63 [670.46, 703.08]
+    GPU  indirect                : 5.79 [5.68, 5.86] us a dispatch; us a command buffer 9.63 [9.25, 10.29], 119.38 [115.54, 124.13], 466.63 [457.04, 474.00], 1852.25 [1823.75, 1879.33]
+    GPU  barriers over serial: 0.19 [0.08, 0.27] us
+    GPU  E, an encoder boundary: -0.01 [-0.09, 0.08] us
+    GPU  I, indirect over direct: 3.65 [3.54, 3.90] us
+  16384 words a dispatch, 64 threadgroups of 256
+    wall F, serial encoder       : 2.89 [2.73, 2.98] us a dispatch; us a command buffer 195.17 [187.71, 209.71], 276.42 [263.12, 290.71], 445.62 [431.58, 469.17], 1132.25 [1074.58, 1161.33]
+    wall F, a barrier after each : 3.04 [2.86, 3.13] us a dispatch; us a command buffer 207.08 [195.92, 222.12], 291.33 [276.42, 308.62], 463.96 [447.50, 486.42], 1186.21 [1135.25, 1218.25]
+    wall an encoder each         : 2.91 [2.77, 3.00] us a dispatch; us a command buffer 199.75 [188.79, 215.33], 275.62 [265.58, 294.12], 446.38 [429.92, 467.79], 1137.67 [1096.75, 1167.08]
+    wall indirect                : 6.58 [6.26, 6.76] us a dispatch; us a command buffer 233.42 [221.54, 248.46], 370.92 [353.71, 397.08], 761.88 [737.29, 782.42], 2336.79 [2260.17, 2384.42]
+    wall barriers over serial: 0.14 [-0.02, 0.34] us
+    wall E, an encoder boundary: 0.01 [-0.12, 0.19] us
+    wall I, indirect over direct: 3.70 [3.40, 4.04] us
+    GPU  F, serial encoder       : 2.86 [2.72, 2.90] us a dispatch; us a command buffer 5.08 [4.88, 5.38], 59.71 [56.25, 60.54], 232.38 [221.71, 236.25], 916.38 [864.75, 928.88]
+    GPU  F, a barrier after each : 2.91 [2.80, 2.97] us a dispatch; us a command buffer 5.33 [5.17, 5.63], 60.08 [56.87, 61.08], 235.71 [225.96, 238.87], 934.33 [899.42, 948.92]
+    GPU  an encoder each         : 2.87 [2.77, 2.92] us a dispatch; us a command buffer 5.13 [4.92, 5.50], 59.75 [55.00, 60.50], 233.04 [218.62, 236.42], 917.58 [888.50, 933.29]
+    GPU  indirect                : 6.54 [6.28, 6.69] us a dispatch; us a command buffer 10.46 [10.25, 11.13], 135.04 [124.38, 140.04], 532.96 [507.33, 544.63], 2096.50 [2011.33, 2142.71]
+    GPU  barriers over serial: 0.07 [-0.02, 0.26] us
+    GPU  E, an encoder boundary: 0.01 [-0.06, 0.17] us
+    GPU  I, indirect over direct: 3.72 [3.49, 4.00] us
+between: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 2.38 3.48 5.05 }
+length 16384 (not a frame's: design/026 section 7's short length)
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.09 ms
+  2 chains, 100 repeats a command buffer, 0 MB of buffers
+    wall us a repeat: a serial 29.61 [26.48, 30.51], b barrier a dispatch 31.15 [28.94, 31.74], c barrier a group 17.04 [15.22, 17.35]
+    wall us saved a repeat: a-c 12.04 [11.52, 13.45], b-c 14.11 [12.52, 15.45]
+    GPU  us a repeat: a serial 26.93 [24.30, 28.05], b barrier a dispatch 28.11 [25.33, 28.74], c barrier a group 14.23 [12.66, 14.55]
+    GPU  us saved a repeat: a-c 12.20 [11.63, 13.71], b-c 13.89 [12.23, 14.72]
+    wall b/a 1.052 [1.012, 1.155], established
+    wall c/b 0.547 [0.499, 0.564], established
+    wall c/a 0.575 [0.523, 0.628], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 0.07 ms
+  4 chains, 100 repeats a command buffer, 1 MB of buffers
+    wall us a repeat: a serial 51.81 [50.56, 55.91], b barrier a dispatch 56.19 [51.89, 58.57], c barrier a group 17.45 [17.27, 19.04]
+    wall us saved a repeat: a-c 33.58 [32.89, 36.95], b-c 37.28 [34.62, 39.97]
+    GPU  us a repeat: a serial 48.53 [47.52, 52.06], b barrier a dispatch 52.89 [48.66, 55.43], c barrier a group 14.57 [14.46, 16.40]
+    GPU  us saved a repeat: a-c 33.72 [32.90, 36.91], b-c 37.04 [34.04, 40.86]
+    wall b/a 1.084 [0.980, 1.131], not established
+    wall c/b 0.311 [0.302, 0.343], established
+    wall c/a 0.337 [0.319, 0.362], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 0.16 ms
+  8 chains, 100 repeats a command buffer, 1 MB of buffers
+    wall us a repeat: a serial 108.48 [106.49, 114.31], b barrier a dispatch 118.19 [114.52, 120.58], c barrier a group 23.10 [22.51, 23.75]
+    wall us saved a repeat: a-c 85.97 [83.24, 91.29], b-c 94.74 [92.01, 97.01]
+    GPU  us a repeat: a serial 105.47 [103.33, 109.72], b barrier a dispatch 113.72 [109.23, 116.84], c barrier a group 20.15 [19.18, 20.56]
+    GPU  us saved a repeat: a-c 86.71 [83.20, 89.80], b-c 93.40 [89.66, 96.36]
+    wall b/a 1.089 [1.040, 1.124], established
+    wall c/b 0.195 [0.191, 0.202], established
+    wall c/a 0.213 [0.205, 0.220], established
+length 66230 (Tiger 1280x800, cell runs)
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.05 ms
+  2 chains, 100 repeats a command buffer, 1 MB of buffers
+    wall us a repeat: a serial 34.04 [33.88, 34.47], b barrier a dispatch 37.10 [36.52, 37.55], c barrier a group 23.10 [22.74, 23.34]
+    wall us saved a repeat: a-c 11.11 [10.72, 11.52], b-c 14.22 [13.48, 14.81]
+    GPU  us a repeat: a serial 31.69 [31.52, 31.94], b barrier a dispatch 34.25 [33.67, 34.78], c barrier a group 20.41 [20.17, 20.57]
+    GPU  us saved a repeat: a-c 11.35 [11.12, 11.84], b-c 13.97 [13.34, 14.67]
+    wall b/a 1.090 [1.076, 1.102], established
+    wall c/b 0.623 [0.614, 0.629], established
+    wall c/a 0.679 [0.669, 0.684], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 0.09 ms
+  4 chains, 100 repeats a command buffer, 2 MB of buffers
+    wall us a repeat: a serial 64.67 [64.06, 66.17], b barrier a dispatch 70.55 [68.37, 71.72], c barrier a group 27.41 [27.07, 27.55]
+    wall us saved a repeat: a-c 37.57 [37.01, 38.80], b-c 43.22 [40.82, 44.34]
+    GPU  us a repeat: a serial 61.98 [61.47, 63.52], b barrier a dispatch 67.49 [65.31, 68.45], c barrier a group 24.76 [24.36, 24.91]
+    GPU  us saved a repeat: a-c 37.53 [36.93, 38.80], b-c 42.67 [40.46, 43.81]
+    wall b/a 1.091 [1.067, 1.106], established
+    wall c/b 0.388 [0.383, 0.393], established
+    wall c/a 0.424 [0.416, 0.427], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 0.17 ms
+  8 chains, 100 repeats a command buffer, 4 MB of buffers
+    wall us a repeat: a serial 130.24 [127.09, 130.76], b barrier a dispatch 137.94 [135.28, 139.47], c barrier a group 39.35 [38.37, 39.80]
+    wall us saved a repeat: a-c 90.71 [87.46, 91.40], b-c 98.89 [95.95, 101.06]
+    GPU  us a repeat: a serial 126.85 [124.32, 127.75], b barrier a dispatch 133.82 [130.99, 135.81], c barrier a group 36.67 [35.74, 36.91]
+    GPU  us saved a repeat: a-c 90.77 [87.65, 91.29], b-c 98.35 [94.24, 99.76]
+    wall b/a 1.059 [1.041, 1.081], established
+    wall c/b 0.285 [0.282, 0.291], established
+    wall c/a 0.302 [0.301, 0.309], established
+length 198835 (Tiger 1280x800, pieces)
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.07 ms
+  2 chains, 100 repeats a command buffer, 3 MB of buffers
+    wall us a repeat: a serial 45.83 [45.32, 46.23], b barrier a dispatch 48.69 [47.95, 49.06], c barrier a group 34.64 [33.83, 34.86]
+    wall us saved a repeat: a-c 11.47 [10.63, 12.20], b-c 14.14 [13.84, 15.04]
+    GPU  us a repeat: a serial 43.49 [42.86, 43.76], b barrier a dispatch 46.03 [45.35, 46.30], c barrier a group 32.10 [31.11, 32.55]
+    GPU  us saved a repeat: a-c 11.59 [10.93, 12.14], b-c 13.85 [13.50, 14.67]
+    wall b/a 1.062 [1.050, 1.072], established
+    wall c/b 0.712 [0.700, 0.719], established
+    wall c/a 0.756 [0.744, 0.762], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 0.10 ms
+  4 chains, 100 repeats a command buffer, 6 MB of buffers
+    wall us a repeat: a serial 92.16 [87.04, 93.45], b barrier a dispatch 94.72 [91.16, 95.41], c barrier a group 47.10 [45.70, 48.02]
+    wall us saved a repeat: a-c 44.18 [41.40, 45.71], b-c 46.74 [45.48, 47.76]
+    GPU  us a repeat: a serial 89.78 [84.55, 90.78], b barrier a dispatch 91.26 [86.40, 92.68], c barrier a group 44.23 [41.55, 45.51]
+    GPU  us saved a repeat: a-c 44.38 [42.15, 45.83], b-c 46.84 [44.75, 47.38]
+    wall b/a 1.028 [0.992, 1.062], not established
+    wall c/b 0.497 [0.490, 0.516], established
+    wall c/a 0.511 [0.502, 0.533], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 0.20 ms
+  8 chains, 100 repeats a command buffer, 13 MB of buffers
+    wall us a repeat: a serial 183.77 [180.35, 184.75], b barrier a dispatch 187.55 [183.30, 188.41], c barrier a group 74.00 [73.13, 74.36]
+    wall us saved a repeat: a-c 109.46 [106.69, 111.02], b-c 113.21 [108.66, 114.26]
+    GPU  us a repeat: a serial 181.02 [176.53, 182.10], b barrier a dispatch 183.98 [179.47, 184.80], c barrier a group 71.30 [69.98, 71.66]
+    GPU  us saved a repeat: a-c 109.68 [106.55, 110.86], b-c 112.62 [107.95, 113.19]
+    wall b/a 1.021 [1.011, 1.028], established
+    wall c/b 0.395 [0.391, 0.398], established
+    wall c/a 0.403 [0.398, 0.406], established
+length 439393 (Tiger 2048x2048, pieces)
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.09 ms
+  2 chains, 100 repeats a command buffer, 7 MB of buffers
+    wall us a repeat: a serial 64.03 [61.08, 65.21], b barrier a dispatch 64.58 [63.09, 66.53], c barrier a group 49.69 [48.56, 50.56]
+    wall us saved a repeat: a-c 14.56 [11.53, 16.04], b-c 15.29 [13.15, 17.24]
+    GPU  us a repeat: a serial 61.06 [58.25, 62.44], b barrier a dispatch 61.73 [59.50, 63.86], c barrier a group 46.67 [44.79, 47.66]
+    GPU  us saved a repeat: a-c 14.91 [11.34, 15.96], b-c 15.33 [13.02, 16.82]
+    wall b/a 1.009 [0.976, 1.059], not established
+    wall c/b 0.769 [0.743, 0.794], established
+    wall c/a 0.776 [0.754, 0.808], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 0.17 ms
+  4 chains, 100 repeats a command buffer, 14 MB of buffers
+    wall us a repeat: a serial 117.93 [114.72, 123.38], b barrier a dispatch 119.58 [117.06, 129.24], c barrier a group 76.28 [73.94, 79.31]
+    wall us saved a repeat: a-c 42.97 [40.48, 44.91], b-c 45.52 [42.26, 51.62]
+    GPU  us a repeat: a serial 114.92 [111.67, 120.13], b barrier a dispatch 116.08 [113.08, 126.40], c barrier a group 73.30 [70.85, 76.42]
+    GPU  us saved a repeat: a-c 42.10 [40.54, 44.70], b-c 45.22 [41.94, 51.28]
+    wall b/a 1.014 [0.971, 1.087], not established
+    wall c/b 0.638 [0.594, 0.663], established
+    wall c/a 0.647 [0.616, 0.675], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 0.30 ms
+  8 chains, 86 repeats a command buffer, 28 MB of buffers
+    wall us a repeat: a serial 250.41 [243.35, 252.92], b barrier a dispatch 257.23 [245.39, 262.19], c barrier a group 137.21 [136.84, 137.53]
+    wall us saved a repeat: a-c 112.85 [106.33, 115.81], b-c 118.55 [108.10, 124.79]
+    GPU  us a repeat: a serial 247.17 [240.11, 249.51], b barrier a dispatch 253.43 [240.94, 258.28], c barrier a group 133.46 [132.95, 133.75]
+    GPU  us saved a repeat: a-c 113.40 [106.79, 115.74], b-c 119.76 [107.20, 124.57]
+    wall b/a 1.027 [0.995, 1.057], not established
+    wall c/b 0.533 [0.524, 0.549], established
+    wall c/a 0.548 [0.543, 0.563], established
+length 2017796 (Paris 2048x2048, pieces of one of its three chains (their mean))
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.24 ms
+  2 chains, 100 repeats a command buffer, 32 MB of buffers
+    wall us a repeat: a serial 169.40 [168.74, 169.75], b barrier a dispatch 173.66 [171.30, 174.14], c barrier a group 152.53 [151.89, 152.92]
+    wall us saved a repeat: a-c 17.07 [16.39, 17.44], b-c 20.93 [17.82, 21.95]
+    GPU  us a repeat: a serial 166.71 [165.94, 166.95], b barrier a dispatch 170.59 [168.36, 171.00], c barrier a group 149.26 [148.61, 149.48]
+    GPU  us saved a repeat: a-c 17.45 [17.04, 17.90], b-c 21.47 [18.01, 21.82]
+    wall b/a 1.025 [1.014, 1.027], established
+    wall c/b 0.878 [0.875, 0.886], established
+    wall c/a 0.900 [0.897, 0.902], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 0.43 ms
+  4 chains, 58 repeats a command buffer, 65 MB of buffers
+    wall us a repeat: a serial 343.76 [342.07, 344.54], b barrier a dispatch 352.47 [350.94, 355.00], c barrier a group 284.53 [282.93, 285.21]
+    wall us saved a repeat: a-c 59.23 [58.32, 60.00], b-c 69.10 [66.11, 70.64]
+    GPU  us a repeat: a serial 338.78 [337.33, 339.57], b barrier a dispatch 346.66 [344.99, 348.85], c barrier a group 279.35 [278.28, 280.03]
+    GPU  us saved a repeat: a-c 59.19 [58.62, 60.84], b-c 67.61 [65.70, 69.82]
+    wall b/a 1.025 [1.021, 1.033], established
+    wall c/b 0.807 [0.802, 0.810], established
+    wall c/a 0.828 [0.825, 0.831], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 0.84 ms
+  8 chains, 29 repeats a command buffer, 129 MB of buffers
+    wall us a repeat: a serial 732.92 [729.51, 733.98], b barrier a dispatch 749.40 [744.59, 750.91], c barrier a group 586.87 [585.69, 587.52]
+    wall us saved a repeat: a-c 146.40 [143.11, 147.90], b-c 162.59 [159.58, 164.77]
+    GPU  us a repeat: a serial 722.31 [718.80, 722.71], b barrier a dispatch 737.87 [732.63, 739.15], c barrier a group 575.76 [574.92, 576.52]
+    GPU  us saved a repeat: a-c 146.80 [142.97, 147.85], b-c 162.47 [156.57, 163.38]
+    wall b/a 1.022 [1.017, 1.027], established
+    wall c/b 0.783 [0.781, 0.787], established
+    wall c/a 0.801 [0.799, 0.804], established
+length 8000000 (not a frame's: long enough that a chain's work outweighs its dispatches)
+    bytes: 2 chains, three orders twice, equal to the CPU's scan; longest 0.72 ms
+  2 chains, 33 repeats a command buffer, 128 MB of buffers
+    wall us a repeat: a serial 623.52 [623.25, 624.30], b barrier a dispatch 630.28 [629.21, 631.72], c barrier a group 592.87 [592.05, 594.44]
+    wall us saved a repeat: a-c 30.58 [29.25, 32.02], b-c 37.36 [35.64, 39.44]
+    GPU  us a repeat: a serial 613.96 [613.62, 614.38], b barrier a dispatch 620.65 [620.04, 621.86], c barrier a group 583.34 [583.08, 583.58]
+    GPU  us saved a repeat: a-c 30.70 [30.18, 31.46], b-c 37.89 [36.03, 38.59]
+    wall b/a 1.011 [1.009, 1.013], not established
+    wall c/b 0.941 [0.939, 0.943], established
+    wall c/a 0.951 [0.949, 0.952], established
+    bytes: 4 chains, three orders twice, equal to the CPU's scan; longest 3.79 ms
+  4 chains, 16 repeats a command buffer, 256 MB of buffers
+    wall us a repeat: a serial 1268.53 [1267.77, 1269.72], b barrier a dispatch 1281.60 [1278.55, 1283.59], c barrier a group 1169.75 [1169.01, 1170.71]
+    wall us saved a repeat: a-c 99.53 [97.78, 100.71], b-c 111.03 [108.26, 114.74]
+    GPU  us a repeat: a serial 1250.16 [1249.18, 1251.03], b barrier a dispatch 1262.03 [1259.80, 1263.30], c barrier a group 1150.96 [1150.14, 1151.55]
+    GPU  us saved a repeat: a-c 99.43 [98.89, 100.39], b-c 110.87 [108.52, 113.32]
+    wall b/a 1.010 [1.008, 1.012], not established
+    wall c/b 0.913 [0.911, 0.914], established
+    wall c/a 0.922 [0.921, 0.923], established
+    bytes: 8 chains, three orders twice, equal to the CPU's scan; longest 6.78 ms
+  8 chains, 8 repeats a command buffer, 512 MB of buffers
+    wall us a repeat: a serial 2549.38 [2547.80, 2552.85], b barrier a dispatch 2573.64 [2572.23, 2578.82], c barrier a group 2312.36 [2308.22, 2316.36]
+    wall us saved a repeat: a-c 238.24 [233.22, 243.60], b-c 263.21 [256.38, 271.96]
+    GPU  us a repeat: a serial 2510.53 [2508.45, 2512.31], b barrier a dispatch 2534.35 [2532.17, 2536.99], c barrier a group 2271.73 [2270.02, 2273.76]
+    GPU  us saved a repeat: a-c 239.53 [234.91, 241.15], b-c 262.78 [258.24, 265.80]
+    wall b/a 1.010 [1.009, 1.011], not established
+    wall c/b 0.898 [0.897, 0.900], established
+    wall c/a 0.907 [0.905, 0.908], established
+after: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 2.32 3.41 5.00 }
+longest command buffer 33.3 ms; 31.5 s
+test timing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 31.52s
+
