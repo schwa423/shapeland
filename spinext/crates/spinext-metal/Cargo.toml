@@ -15,6 +15,8 @@ spinext-core.workspace = true
 # The model's sort stage and piece sort: `sort_reference`, plain Rust on
 # every host.
 spinext-sort.workspace = true
+# The trace recorder its CPU-side sites write to (design/021).
+spinext-trace.workspace = true
 
 # The Metal part, macOS only: the same crates, versions and features as
 # spinext-sort's.

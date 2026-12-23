@@ -13,6 +13,7 @@
 //!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
 //!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
 //!     [--busy-loop F] [--bench-only KIND]
+//!     [--trace | --trace-discard] [--trace-events N]
 //! ```
 //!
 //! - `--profile`: the thread profile, `v1` (default) or `v2`
@@ -115,6 +116,14 @@
 //!   `deep-zoom`) without markers, so that with `--samples N` one block
 //!   runs for as long as a sampler needs. The `params` item gains
 //!   `bench_only KIND`.
+//! - `--trace` (design/021): the timed frames' slices, recorded and
+//!   written to `DIR/run-N.trace.json`, `N` the run's number
+//!   ([`crate::trace`]); `--trace-discard`: recorded and drained the same
+//!   and nothing written; at most one of the two. The run's flags gain
+//!   `traced` and its items `trace`
+//!   ([`crate::trace::session::trace_item`]); a directory holds only
+//!   traced runs or none. `--trace-events N`: the events a thread's
+//!   buffer holds, 1 to [`MAX_TRACE_EVENTS`] (default [`TRACE_EVENTS`]).
 //!
 //! The run's `corpus` item says where the test kit found the corpus
 //! (`compiled` or `environment`, from `SPINEXT_CORPUS`), never the path.
@@ -130,6 +139,7 @@ use std::time::Duration;
 
 use crate::state::RunState;
 use crate::stats::{EstablishedRule, SlowThresholds};
+use crate::trace::{MAX_TRACE_EVENTS, TRACE_EVENTS, TraceMode};
 use crate::tsv::{
     self, RunRecord, RunsFile, SampleRecord, SamplesFile, SummaryFile, field, read_table,
     write_table,
@@ -345,6 +355,27 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         BenchKind::ALL.map(BenchKind::name).join(", ")
                     )
                 })?);
+            }
+            "--trace" | "--trace-discard" => {
+                if p.trace != TraceMode::Off {
+                    return Err("--trace and --trace-discard: at most one, once".into());
+                }
+                p.trace = match flag.as_str() {
+                    "--trace" => TraceMode::Write,
+                    _ => TraceMode::Discard,
+                };
+            }
+            "--trace-events" => {
+                let v = value()?;
+                p.trace_events = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MAX_TRACE_EVENTS).contains(n))
+                    .ok_or_else(|| {
+                        format!(
+                            "--trace-events: {v:?} (1 to {MAX_TRACE_EVENTS}, default {TRACE_EVENTS})"
+                        )
+                    })?;
             }
             f => return Err(format!("unknown argument {f:?}")),
         }
@@ -746,6 +777,7 @@ fn execute_on(
 ) -> Result<Report, String> {
     use crate::profile::{self, ACTIVITY_USER_INTERACTIVE, Activity};
     use crate::state::ReadOptions;
+    use crate::trace::session;
 
     std::fs::create_dir_all(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
     let earlier = read_file(&args.out.join("runs.tsv"), RunsFile::read)?;
@@ -755,6 +787,11 @@ fn execute_on(
         .and_then(|f| f.runs.iter().map(|r| r.run).max())
         .unwrap_or(0)
         + 1;
+    let traced = args.params.trace != TraceMode::Off;
+    if let Some(f) = &earlier {
+        session::check_directory(&f.runs, traced)
+            .map_err(|e| format!("{}: {e}", args.out.display()))?;
+    }
     let units = workloads::rotated(&args.units, earlier_runs);
 
     // The state before any GPU work of the harness's.
@@ -804,6 +841,10 @@ fn execute_on(
     if args.params.busy_fraction > 0.0 {
         flags.push_str(" busy-loop");
     }
+    if traced {
+        flags.push(' ');
+        flags.push_str(session::TRACED_FLAG);
+    }
     for f in &output.flags {
         flags.push(' ');
         flags.push_str(f);
@@ -842,7 +883,7 @@ fn execute_on(
     if let Some(k) = p.bench_only {
         params.push_str(&format!(" bench_only {}", k.name()));
     }
-    items.push(("params".into(), params));
+    items.push(("params".into(), params.clone()));
     items.push((
         "corpus".into(),
         spinext_testkit::corpus::corpus_root().1.name().into(),
@@ -903,6 +944,10 @@ fn execute_on(
         .build
         .as_ref()
         .map_or_else(|_| "unknown".to_string(), |b| b.commit.clone());
+    if let Some(t) = output.trace {
+        let item = t.finish(&args.out, run, &build, params, p.trace)?;
+        items.push((session::TRACE_ITEM.into(), item));
+    }
     let record = RunRecord {
         run,
         build,

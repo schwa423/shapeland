@@ -87,6 +87,7 @@ impl Frames for FullRedraw {
                 ("gpu_cb".to_string(), gpu * 1e6),
             ],
             gpu: gpu_span(&times),
+            traced: None,
         })
     }
 

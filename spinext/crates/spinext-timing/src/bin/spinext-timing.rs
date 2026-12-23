@@ -69,6 +69,14 @@
 //!   `DIR/counts.tsv` and `DIR/r.tsv`. Exits with status 1 when a bound
 //!   is below an actual count, R's brute force and sweep disagree, or
 //!   another error stops it, and 2 on bad arguments.
+//! - `spinext-timing trace-summary DIR|FILE... [--out TSV]`,
+//!   `spinext-timing trace-diff --a DIR... --b DIR... [--judged
+//!   COMPARE.TSV] [--top N] [--out TSV]`, `spinext-timing symbol-diff
+//!   BIN_A BIN_B` and `spinext-timing trace-cost`
+//!   (`spinext_timing::trace`, design/021): what a traced `run` recorded,
+//!   two builds' traces side by side, the function symbols one binary has
+//!   and the other has not (nothing printed when none), and what a slice
+//!   costs. Each exits with status 1 on an error and 2 on bad arguments.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -78,6 +86,7 @@ use spinext_timing::profile::{
     TimeConstraint, Workgroup,
 };
 use spinext_timing::state::{ReadOptions, RunState};
+use spinext_timing::trace;
 use spinext_timing::{Item, Unavailable};
 
 /// The frame period the profile is set for: 120 Hz.
@@ -100,6 +109,10 @@ fn main() -> ExitCode {
         Some("compare") => compare_cmd(&args[1..]),
         Some("demo") => demo_cmd(&args[1..]),
         Some("flat-counts") => flat_counts_cmd(&args[1..]),
+        Some("trace-summary") => trace_cmd("trace-summary", trace::summary::command(&args[1..])),
+        Some("trace-diff") => trace_cmd("trace-diff", trace::diff::command(&args[1..])),
+        Some("symbol-diff") => trace_cmd("symbol-diff", trace::symbols::command(&args[1..])),
+        Some("trace-cost") => trace_cmd("trace-cost", trace::cost::command(&args[1..])),
         _ => {
             eprintln!(
                 "usage: spinext-timing state | profile | run --out DIR [options] | app --out DIR \
@@ -107,7 +120,9 @@ fn main() -> ExitCode {
                  --name NAME) [--runs N] [--timeout-s S] [--pause-s P] [--b-arg ARG]... \
                  [options] | compare \
                  --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME] | \
-                 flat-counts --out DIR [--scenes LIST]"
+                 flat-counts --out DIR [--scenes LIST] | trace-summary DIR|FILE... [--out TSV] | \
+                 trace-diff --a DIR... --b DIR... [--judged COMPARE.TSV] [--top N] [--out TSV] | \
+                 symbol-diff BIN_A BIN_B | trace-cost"
             );
             ExitCode::from(2)
         }
@@ -218,6 +233,22 @@ fn flat_counts_cmd(args: &[String]) -> ExitCode {
         }
         Err((code, e)) => {
             eprintln!("spinext-timing flat-counts: {e}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// Prints what a subcommand of `spinext_timing::trace` gave.
+fn trace_cmd(name: &str, result: trace::CmdResult) -> ExitCode {
+    match result {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err((code, e)) => {
+            eprintln!("spinext-timing {name}: {e}");
             ExitCode::from(code)
         }
     }

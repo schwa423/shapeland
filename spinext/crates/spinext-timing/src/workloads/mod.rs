@@ -54,6 +54,7 @@ use std::collections::BTreeMap;
 
 use crate::profile::{CoreMap, CoreType, ProcessCpuTime, Timebase};
 use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_share};
+use crate::trace::{TRACE_EVENTS, TraceMode};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
 #[cfg(all(target_os = "macos", feature = "baselines"))]
@@ -93,6 +94,10 @@ mod paced;
 mod prepare;
 #[cfg(target_os = "macos")]
 mod stages;
+#[cfg(all(test, target_os = "macos"))]
+mod trace_glyph;
+#[cfg(all(test, target_os = "macos"))]
+mod trace_gpu;
 #[cfg(target_os = "macos")]
 mod xform;
 
@@ -974,6 +979,12 @@ pub struct Params {
     /// `bench` units run only this kind's block without markers. `None`
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
+    /// What the run does with a trace (`run --trace`, `--trace-discard`;
+    /// design/021). Default [`TraceMode::Off`].
+    pub trace: TraceMode,
+    /// The events a thread's trace buffer holds (`--trace-events`).
+    /// Default [`TRACE_EVENTS`].
+    pub trace_events: usize,
 }
 
 impl Default for Params {
@@ -990,6 +1001,8 @@ impl Default for Params {
             probe_factor: 1,
             busy_fraction: 0.0,
             bench_only: None,
+            trace: TraceMode::Off,
+            trace_events: TRACE_EVENTS,
         }
     }
 }

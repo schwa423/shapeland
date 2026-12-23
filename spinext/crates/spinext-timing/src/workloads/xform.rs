@@ -96,6 +96,7 @@ pub(super) fn xform_part(h: &mut Host<'_>, points: u32) -> Result<(), String> {
                 ("int_minus_float_gpu".to_string(), int_gpu - float_gpu),
             ],
             gpu: Some((int.start, float.end)),
+            traced: None,
         })
     });
     h.block(block, Pace::B2b, XFORM_FRAMES, &device, &mut out, items)

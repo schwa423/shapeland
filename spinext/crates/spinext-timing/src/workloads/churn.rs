@@ -447,6 +447,7 @@ pub(super) fn churn_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
                     ),
                 ],
                 gpu: None,
+                traced: None,
             })
         }),
         items,

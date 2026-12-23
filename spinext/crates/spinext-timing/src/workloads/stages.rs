@@ -225,6 +225,7 @@ pub(super) fn flush_part(h: &mut Host<'_>) -> Result<(), String> {
                         row("sum", v.iter().sum()),
                     ],
                     gpu: None,
+                    traced: None,
                 })
             }),
             block_items,
@@ -255,6 +256,7 @@ pub(super) fn flush_part(h: &mut Host<'_>) -> Result<(), String> {
             Ok(FrameOut {
                 rows: vec![row("compaction", r.time_compaction() * 1e6)],
                 gpu: None,
+                traced: None,
             })
         }),
         pixels_item("no frame"),
@@ -281,7 +283,11 @@ fn stage_times(marks: &[[Option<u64>; 2]; MARKS]) -> Result<([f64; 4], f64), Str
 /// The sampled render's rows: its command buffer, each stage, the
 /// markers' span and the tick ratio; with its GPU start and end.
 pub(super) fn render_measures(r: &mut MetalRenderer) -> Result<FrameOut, String> {
-    let passes = r.take_render_times();
+    measures_of(&r.take_render_times())
+}
+
+/// [`render_measures`] of the render times `passes`, taken already.
+pub(super) fn measures_of(passes: &[RenderTimes]) -> Result<FrameOut, String> {
     if passes.len() != 1 {
         return Err(format!("{} renders recorded, not 1", passes.len()));
     }
@@ -300,18 +306,24 @@ pub(super) fn render_measures(r: &mut MetalRenderer) -> Result<FrameOut, String>
             row("tick_ratio", span / cb),
         ],
         gpu: Some((p.gpu_start, p.gpu_end)),
+        traced: None,
     })
 }
 
 /// The plain renderer's row: the command buffers' GPU time summed.
 pub(super) fn plain_measures(r: &mut MetalRenderer) -> FrameOut {
-    let p = r.take_render_times();
+    plain_measures_of(&r.take_render_times())
+}
+
+/// [`plain_measures`] of the render times `p`, taken already.
+pub(super) fn plain_measures_of(p: &[RenderTimes]) -> FrameOut {
     FrameOut {
         rows: vec![row(
             "gpu_cb_plain",
             p.iter().map(|p| p.gpu_seconds).sum::<f64>() * 1e6,
         )],
-        gpu: gpu_span(&p),
+        gpu: gpu_span(p),
+        traced: None,
     }
 }
 
@@ -648,6 +660,7 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
             Ok(FrameOut {
                 rows,
                 gpu: gpu_span(&t),
+                traced: None,
             })
         }),
         pixels_item("equal to cpu"),
@@ -684,6 +697,7 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
             Ok(FrameOut {
                 rows,
                 gpu: gpu_span(&t),
+                traced: None,
             })
         }),
         pixels_item("equal to cpu"),
@@ -715,7 +729,11 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
                 }
                 std::hint::black_box(&dst);
             });
-            Ok(FrameOut { rows, gpu: None })
+            Ok(FrameOut {
+                rows,
+                gpu: None,
+                traced: None,
+            })
         }),
         pixels_item("no GPU frame"),
     )
