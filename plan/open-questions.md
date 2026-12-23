@@ -982,5 +982,10 @@ section.
   for one placed in screen coordinates, which may be how paints should be
   given anyway, a higher layer tying them to the shape if wanted. (An
   image paint's origin is already in surface coordinates, independent of
-  the instance's offset: R50.) Being counted first:
+  the instance's offset: R50.) What a paint shows can also change in
+  place (Josh): an image drawn into again, or a gradient whose stops
+  move, keeps its origin and still damages every tile it reaches. So a
+  paint's part of the comparison is its content's version as well as its
+  place, and the API must say when, and where, an image's content
+  changed; that belongs with OQ-65. Being counted first:
   [charter](../research/spinext-same-pixels-damage.md). Status: **Open**.
