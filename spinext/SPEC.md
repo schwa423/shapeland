@@ -132,9 +132,7 @@ Placing it in a frame never changes it.
 
 **R49 (image).** An image is a grid of W_I × H_I texels (limits in R7)
 of one kind: *colour*, a texel being four bytes r, g, b, a read as a
-colour of R5, or *coverage*, a texel being one byte 0..255. An image may
-be marked *opaque*: a colour image is then drawn with alpha 255
-everywhere (R50); on a coverage image the mark has no effect. Texel
+colour of R5, or *coverage*, a texel being one byte 0..255. Texel
 (u, v) has 0 ≤ u < W_I and 0 ≤ v < H_I. Every texel of a new image is
 zero. A texel's bytes need not satisfy R5; R50 says what is drawn.
 
@@ -676,7 +674,11 @@ coverage is 0 or 255 everywhere has no such pixel (P5).
 **R50 (paint).** A paint is: an instance of the frame; an image; a
 source rectangle [u0, u1) × [v0, v1) of its texels, not empty and inside
 the image; an origin (ax, ay) of whole pixels in surface coordinates;
-and an enlargement m, with S = 2^m. This rule defines the paint of an
+an enlargement m, with S = 2^m; and whether the paint is *opaque*, that
+is, whether it reads every texel of a colour image as having alpha 255.
+Opaque belongs to the paint and not to the image: of two paints of one
+image, in one frame too, one may be opaque and the other not. On a
+coverage image it has no effect. This rule defines the paint of an
 enlargement by 2^m at a whole-pixel origin. Its *footprint* is the
 surface pixels [ax, ax + S·(u1 − u0)) × [ay, ay + S·(v1 − v0)); the cut
 of R37 belongs to this kind of paint. At surface pixel (x, y):
@@ -690,8 +692,8 @@ paint's value is
     p_c = ⌊((2S − wx)·(2S − wy)·t_c(U0, V0) + wx·(2S − wy)·t_c(U1, V0)
           + (2S − wx)·wy·t_c(U0, V1) + wx·wy·t_c(U1, V1) + 2S²) / 4S²⌋
 
-computed exactly. For a colour image marked opaque, p_a is then set to
-255. For a colour image, p_r, p_g and p_b are then each replaced by
+computed exactly. For an opaque paint of a colour image, p_a is then set
+to 255. For a colour image, p_r, p_g and p_b are then each replaced by
 min(p_c, p_a). At m = 0, wx = wy = 0 and p is t(U0, V0) before those two
 steps.
 
@@ -755,8 +757,8 @@ way that gives the same bytes. Examples that do (each is exact):
   src_a is 255, within the same stack level: R39 gives out = src
   regardless of dst.
 - Stopping the search downward, within the same stack level, below an
-  instance whose paint's image is marked opaque, where cov = 255 and
-  o = 255: src_a is 255 by the mark, with no texel read.
+  instance with an opaque paint of a colour image, where cov = 255 and
+  o = 255: src_a is 255 by R50, with no texel read.
 - Skipping a group that no instance covers at that pixel: if it is
   opened its buffer stays (0, 0, 0, 0) and closing it changes nothing,
   and if it is passed through nothing is composited.
@@ -803,10 +805,10 @@ value is the texel's bytes after R50's last two steps. Reason:
 wx = wy = 0, so p_c = ⌊(4·t_c + 2) / 4⌋ = t_c.
 
 **P8 (an image is a group's buffer).** Let group g hold instances k..l,
-its subgroups' included, and nothing else. Let a colour image I, not
-marked opaque, hold at each texel the colour R40 has on top of the stack
-when it closes g at the pixel that texel lands on, under a paint at
-m = 0 whose footprint contains every surface pixel where f_g ≠ 0; its
+its subgroups' included, and nothing else. Let a colour image I hold at
+each texel the colour R40 has on top of the stack when it closes g at
+the pixel that texel lands on, under a paint at m = 0 that is not opaque
+and whose footprint contains every surface pixel where f_g ≠ 0; its
 texels at pixels where f_g = 255, where R40 gives g no buffer, may be
 anything. Replace g, its subgroups and those instances by one instance
 in p(g) with that paint, opacity o_g, a clip rectangle that holds the
@@ -868,7 +870,7 @@ within a fill; how an image's texels were written (an upload, several
 uploads, a render, any other means) and when; where and how an image is
 stored; whether two paints name one image or two that draw alike (equal
 texels in their source rectangles, both colour or both coverage, and for
-colour both marked opaque or neither, R49); whether an image was kept
+colour both paints opaque or neither, R50); whether an image was kept
 from an earlier frame or made again; or the implementation (`cpu`,
 `simd`, `metal`). Across tile sizes they may differ only as R45 allows.
 
@@ -906,9 +908,9 @@ from an earlier frame or made again; or the implementation (`cpu`,
     group of opacity 255 without a clip against the frame P6 names,
     nested inside an isolated group and around one; and items 9 and 10
     on such frames.
-12. R49, R50, R38, P7 to P9: frames with paints
-    byte-identical to `cpu`, at every m, both kinds, marked and
-    unmarked, with texels that break R5, source rectangles inside an
+12. R49, R50, R38, P7 to P9: frames with paints of colour and of
+    coverage images, opaque paints and others, byte-identical to `cpu`,
+    at every m, with texels that break R5, source rectangles inside an
     atlas and footprints partly off the surface; a new image reads zero;
     every error of R7's image rows and text; and items 9 and 10 on such
     frames.

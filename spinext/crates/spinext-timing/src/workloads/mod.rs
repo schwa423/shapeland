@@ -105,6 +105,8 @@ mod prepare;
 #[cfg(target_os = "macos")]
 mod stages;
 #[cfg(all(test, target_os = "macos"))]
+mod trace_clock;
+#[cfg(all(test, target_os = "macos"))]
 mod trace_glyph;
 #[cfg(all(test, target_os = "macos"))]
 mod trace_gpu;

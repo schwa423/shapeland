@@ -24,7 +24,7 @@ use crate::scene::{FillId, SceneDesc, intersect};
 /// [`ImageKind::texel_bytes`] a texel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageContent {
-    /// The image's size, kind and mark.
+    /// The image's size and kind.
     pub desc: ImageDesc,
     /// Every texel's bytes.
     pub texels: Arc<Vec<u8>>,
@@ -185,7 +185,6 @@ mod tests {
             width,
             height,
             kind,
-            opaque: false,
         };
         let n = width as usize * height as usize * kind.texel_bytes();
         ImageContent::new(desc, (0..n).map(|i| i as u8).collect())
@@ -255,6 +254,7 @@ mod tests {
             ax: 10,
             ay: -20,
             m,
+            opaque: false,
         };
         assert_eq!(footprint(&paint(1)), Rect::new(10, -20, 20, -12));
         assert_eq!(

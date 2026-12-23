@@ -401,7 +401,7 @@ struct Scratch {
     open: Vec<(u32, Open)>,
     cov: Vec<u8>,
     receivers: Receivers,
-    /// The instances of a region that no opaque image hides.
+    /// The instances of a region that no opaque paint hides.
     visible: Vec<u32>,
     /// One row of a colour image's values, and of a coverage image's.
     colors: Vec<[u8; 4]>,
@@ -854,10 +854,10 @@ fn composite_painted(
     }
 }
 
-/// R41's stop below an opaque image: writes to `visible` the instances of
+/// R41's stop below an opaque paint: writes to `visible` the instances of
 /// `list` but those that an instance above them hides at every pixel of
-/// the region, being composited onto the same stack level, painted by an
-/// image marked opaque, and with coverage and opacity 255 throughout the
+/// the region, being composited onto the same stack level, with an opaque
+/// paint of a colour image, and with coverage and opacity 255 throughout the
 /// region. No texel is read. `cov` is scratch space.
 fn find_visible(
     tables: &Tables,
@@ -901,7 +901,7 @@ fn find_visible(
 }
 
 /// Whether instance `k`'s src has alpha 255 at every pixel of the region
-/// by its image's mark (R41). `cov` is scratch space for one row.
+/// because its paint is opaque (R41). `cov` is scratch space for one row.
 fn hides(tables: &Tables, k: u32, region: Region, cov: &mut [u8]) -> bool {
     let inst = &tables.frame.instances[k as usize];
     let opaque = matches!(&tables.paints[k as usize], Some(p) if p.opaque());

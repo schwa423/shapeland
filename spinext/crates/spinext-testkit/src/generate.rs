@@ -1520,9 +1520,9 @@ fn image_texels(rng: &mut Rng, desc: ImageDesc) -> ImageContent {
     ImageContent::new(desc, texels)
 }
 
-/// A random image: 1 to 12 texels a side, colour (marked opaque or not)
-/// or coverage.
-fn image(rng: &mut Rng) -> ImageContent {
+/// A random image, 1 to 12 texels a side, colour or coverage, and whether
+/// its paints are to be opaque, as those of some colour images are.
+fn image(rng: &mut Rng) -> (ImageContent, bool) {
     let mut side = || match rng.below(6) {
         0 => 1,
         _ => rng.range(2, 12) as u32,
@@ -1534,15 +1534,12 @@ fn image(rng: &mut Rng) -> ImageContent {
         ImageKind::Color
     };
     let opaque = kind == ImageKind::Color && one_in(rng, 3);
-    image_texels(
-        rng,
-        ImageDesc {
-            width,
-            height,
-            kind,
-            opaque,
-        },
-    )
+    let desc = ImageDesc {
+        width,
+        height,
+        kind,
+    };
+    (image_texels(rng, desc), opaque)
 }
 
 /// A random source rectangle of an image: often the whole of it, else a
@@ -1573,8 +1570,15 @@ fn paint_origin(rng: &mut Rng, extent: u32, length: i64) -> i32 {
     }) as i32
 }
 
-/// A random paint of instance `k` with one of `images`.
-fn image_paint(rng: &mut Rng, size: SurfaceSize, k: usize, images: &[ImageContent]) -> Paint {
+/// A random paint of instance `k` with one of `images`, opaque if
+/// `opaque` says so of that image.
+fn image_paint(
+    rng: &mut Rng,
+    size: SurfaceSize,
+    k: usize,
+    images: &[ImageContent],
+    opaque: &[bool],
+) -> Paint {
     let image = rng.below(images.len());
     let source = image_source(rng, images[image].desc);
     let m = rng.range(0, MAX_M);
@@ -1586,18 +1590,26 @@ fn image_paint(rng: &mut Rng, size: SurfaceSize, k: usize, images: &[ImageConten
         ax: paint_origin(rng, size.width, length(source.u0, source.u1)),
         ay: paint_origin(rng, size.height, length(source.v0, source.v1)),
         m: m as u8,
+        opaque: opaque[image],
     }
 }
 
 /// A random valid scene with images: [`scene_with`], with group clips in
 /// half of the scenes, to which two to five instances of a rectangle over
 /// the whole surface are added, each beside another instance and in its
-/// group; one to four images, of both kinds, marked and unmarked, with
+/// group; one to four images, of both kinds, painted opaque or not, with
 /// texels that break R5; and paints, on most of the added instances and
 /// some of the others, with any m, sources that are part of an image,
 /// and footprints past every edge of the surface. There is at least one
-/// paint. Damage is the whole surface.
+/// paint. The paints of one image are all opaque or none is. Damage is the
+/// whole surface.
 pub fn image_scene(seed: u64, size: SurfaceSize) -> ImageSceneDesc {
+    image_scene_and_opaque(seed, size).0
+}
+
+/// [`image_scene`], and for each of its images, painted or not, whether
+/// its paints are opaque.
+fn image_scene_and_opaque(seed: u64, size: SurfaceSize) -> (ImageSceneDesc, Vec<bool>) {
     let mut rng = Rng::new(seed ^ 0x1AA_6E00);
     let options = Options {
         clips: one_in(&mut rng, 2),
@@ -1631,7 +1643,8 @@ pub fn image_scene(seed: u64, size: SurfaceSize) -> ImageSceneDesc {
             .instances
             .insert(k + usize::from(one_in(&mut rng, 2)), inst);
     }
-    let images: Vec<ImageContent> = (0..rng.range(1, 4)).map(|_| image(&mut rng)).collect();
+    let (images, opaque): (Vec<ImageContent>, Vec<bool>) =
+        (0..rng.range(1, 4)).map(|_| image(&mut rng)).unzip();
     let mut paints = Vec::new();
     for (k, inst) in scene.frame.instances.iter().enumerate() {
         let painted = if inst.fill == cover {
@@ -1640,17 +1653,18 @@ pub fn image_scene(seed: u64, size: SurfaceSize) -> ImageSceneDesc {
             one_in(&mut rng, 3)
         };
         if painted {
-            paints.push(image_paint(&mut rng, size, k, &images));
+            paints.push(image_paint(&mut rng, size, k, &images, &opaque));
         }
     }
     if paints.is_empty() {
-        paints.push(image_paint(&mut rng, size, 0, &images));
+        paints.push(image_paint(&mut rng, size, 0, &images, &opaque));
     }
-    ImageSceneDesc {
+    let scene = ImageSceneDesc {
         scene,
         images,
         paints,
-    }
+    };
+    (scene, opaque)
 }
 
 /// What an [`ImageStep`] changes.
@@ -1667,8 +1681,8 @@ pub enum ImageStepKind {
     Toggle,
     /// A rectangle of an image's texels is written.
     WriteTexels,
-    /// An image is made again with other texels and, a colour image, the
-    /// other mark.
+    /// An image is made again with other texels, and the paints of a colour
+    /// image become opaque if they were not, or the reverse.
     Remake,
     /// An image is made again as it was; nothing on the surface changes.
     MakeAgain,
@@ -1723,12 +1737,12 @@ pub struct ImageSequence {
 /// drawn from [`ImageStepKind::ALL`].
 pub fn image_sequence(seed: u64, size: SurfaceSize, steps: usize) -> ImageSequence {
     let mut rng = Rng::new(seed ^ 0x1AA_6E5E);
-    let initial = image_scene(seed, size);
+    let (initial, mut opaque) = image_scene_and_opaque(seed, size);
     let mut scene = initial.clone();
     let steps = (0..steps)
         .map(|_| {
             let kind = pick(&mut rng, &ImageStepKind::ALL);
-            image_step(&mut rng, &mut scene, kind)
+            image_step(&mut rng, &mut scene, &mut opaque, kind)
         })
         .collect();
     ImageSequence {
@@ -1738,8 +1752,14 @@ pub fn image_sequence(seed: u64, size: SurfaceSize, steps: usize) -> ImageSequen
     }
 }
 
-/// Applies a step of `kind` to `desc`, damage included.
-fn image_step(rng: &mut Rng, desc: &mut ImageSceneDesc, kind: ImageStepKind) -> ImageStep {
+/// Applies a step of `kind` to `desc`, damage included. `opaque` is whether
+/// each image's paints are.
+fn image_step(
+    rng: &mut Rng,
+    desc: &mut ImageSceneDesc,
+    opaque: &mut [bool],
+    kind: ImageStepKind,
+) -> ImageStep {
     let size = desc.scene.frame.size;
     let mut damage: Vec<Rect> = Vec::new();
     let mut made = Vec::new();
@@ -1768,8 +1788,8 @@ fn image_step(rng: &mut Rng, desc: &mut ImageSceneDesc, kind: ImageStepKind) -> 
                     }
                 }
                 _ => {
-                    let other = image_paint(rng, size, old.instance as usize, &desc.images);
-                    (p.image, p.source) = (other.image, other.source);
+                    let other = image_paint(rng, size, old.instance as usize, &desc.images, opaque);
+                    (p.image, p.source, p.opaque) = (other.image, other.source, other.opaque);
                 }
             }
             damage.push(desc.paint_bounds(k));
@@ -1786,7 +1806,7 @@ fn image_step(rng: &mut Rng, desc: &mut ImageSceneDesc, kind: ImageStepKind) -> 
                 Ok(_) => {}
                 Err(at) => desc
                     .paints
-                    .insert(at, image_paint(rng, size, i, &desc.images)),
+                    .insert(at, image_paint(rng, size, i, &desc.images, opaque)),
             }
             damage.push(desc.scene.instance_bounds(i));
         }
@@ -1807,11 +1827,12 @@ fn image_step(rng: &mut Rng, desc: &mut ImageSceneDesc, kind: ImageStepKind) -> 
             let image = desc.paints[k].image;
             let i = image.0 as usize;
             if kind == ImageStepKind::Remake {
-                let mut d = desc.images[i].desc;
-                d.opaque = d.kind == ImageKind::Color && !d.opaque;
+                let d = desc.images[i].desc;
+                opaque[i] = d.kind == ImageKind::Color && !opaque[i];
                 desc.images[i] = image_texels(rng, d);
-                for (j, p) in desc.paints.iter().enumerate() {
-                    if p.image == image {
+                for j in 0..desc.paints.len() {
+                    if desc.paints[j].image == image {
+                        desc.paints[j].opaque = opaque[i];
                         damage.push(desc.paint_bounds(j));
                     }
                 }

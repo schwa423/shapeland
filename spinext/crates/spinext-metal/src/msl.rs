@@ -655,7 +655,7 @@ pub struct PaintRow {
     /// The origin's y, an `i32`'s bits.
     pub ay: u32,
     /// m, plus [`PAINT_COVERAGE`] for a coverage image and
-    /// [`PAINT_OPAQUE`] for a colour image marked opaque.
+    /// [`PAINT_OPAQUE`] for an opaque paint of a colour image.
     pub form: u32,
     /// The instance's colour, `RGBA8`, which a coverage image is drawn in;
     /// the instance row's own colour word is the opaque skip's.
@@ -668,7 +668,7 @@ kernel_layout!(PaintRow, [image, first, end, ax, ay, form, color, pad]);
 
 /// [`PaintRow::form`]'s bit of a coverage image.
 pub const PAINT_COVERAGE: u32 = 1 << 8;
-/// [`PaintRow::form`]'s bit of a colour image marked opaque.
+/// [`PaintRow::form`]'s bit of an opaque paint of a colour image.
 pub const PAINT_OPAQUE: u32 = 1 << 9;
 
 /// What the rows' buffer of the image form of composite starts with:

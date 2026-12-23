@@ -71,7 +71,7 @@ fn c_composite_small() {
 /// some moved by parts of a tile so that their pixels' coordinates before
 /// the clip are negative.
 ///
-/// Mutations: the test of the opaque mark dropped; a coverage image's
+/// Mutations: the test of `PAINT_OPAQUE` dropped; a coverage image's
 /// colour read from the instance's row; the opacity applied twice.
 #[test]
 fn d_composite_scenes() {
@@ -246,7 +246,7 @@ mod cases {
     /// its origin left of and above the surface.
     fn small(kind: ImageKind, m: u8) -> ImageGoldenScene {
         let mut rng = Rng::new(0x1AA_0082 + u64::from(m));
-        let image = random_image(&mut rng, desc(7, 6, kind, false));
+        let image = random_image(&mut rng, desc(7, 6, kind));
         let mut frame = Frame::new(SurfaceSize::new(40, 24), Color::new(20, 30, 40, 255));
         let color = Color::new(90, 20, 130, 200);
         frame.instances = vec![whole(spinext_core::RasterId(0), color, 230)];
@@ -257,6 +257,7 @@ mod cases {
             ax: -2 * (1 << m) - 1,
             ay: -(1 << m) - 1,
             m,
+            opaque: false,
         }];
         ImageGoldenScene {
             name: format!("{kind:?} at m = {m}"),

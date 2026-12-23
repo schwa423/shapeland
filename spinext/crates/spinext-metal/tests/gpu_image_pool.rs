@@ -59,7 +59,7 @@ cases! {
     /// Mutations: a staged coverage row's destination without its stride;
     /// a render into an image that starts at the pool's first word.
     write_paths;
-    /// An image at each m, both kinds, marked and not, from an inner
+    /// An image at each m, both kinds, painted opaque and not, from an inner
     /// source rectangle, at negative origins, over a background and under
     /// part damage.
     enlargements;
@@ -229,11 +229,16 @@ mod cases {
 
     // ------------------------------------------------------------- World
 
-    /// An image held by both renderers, and what it holds.
+    /// What an image is, and whether the paints of it are opaque.
+    type Drawn = (ImageDesc, bool);
+
+    /// An image held by both renderers, what it holds, and whether the
+    /// paints of it are opaque.
     struct Held {
         metal: ImageId,
         cpu: ImageId,
         content: ImageContent,
+        opaque: bool,
     }
 
     /// `metal` and `cpu` after the same calls.
@@ -271,11 +276,12 @@ mod cases {
             }
         }
 
-        fn create(&mut self, desc: ImageDesc) -> Held {
+        fn create(&mut self, (desc, opaque): Drawn) -> Held {
             Held {
                 metal: self.r.create_image(desc).expect("metal makes an image"),
                 cpu: self.cpu.create_image(desc).expect("cpu makes an image"),
                 content: zero_image(desc),
+                opaque,
             }
         }
 
@@ -305,9 +311,9 @@ mod cases {
             self.scribble(h, TexelRect::of_image(h.content.desc));
         }
 
-        /// A new image of `desc` with seeded bytes.
-        fn filled(&mut self, desc: ImageDesc) -> Held {
-            let mut h = self.create(desc);
+        /// A new image with seeded bytes.
+        fn filled(&mut self, drawn: Drawn) -> Held {
+            let mut h = self.create(drawn);
             self.fill(&mut h);
             h
         }
@@ -320,9 +326,16 @@ mod cases {
         /// `h` drawn alone by both renderers holds `h.content`.
         #[track_caller]
         fn show(&mut self, what: &str, h: &Held) {
-            expect_image(what, &mut self.r, self.cover, h.metal, &h.content);
+            expect_image(what, &mut self.r, self.cover, h.metal, h.opaque, &h.content);
             let what = format!("{what} (cpu)");
-            expect_image(&what, &mut self.cpu, self.cpu_cover, h.cpu, &h.content);
+            expect_image(
+                &what,
+                &mut self.cpu,
+                self.cpu_cover,
+                h.cpu,
+                h.opaque,
+                &h.content,
+            );
         }
 
         /// A frame of `size` that draws `images` one after another along
@@ -343,6 +356,7 @@ mod cases {
                         ax: 11 * k as i32 - 3,
                         ay: 7 * k as i32 - 2,
                         m: (k % 3) as u8,
+                        opaque: h.opaque,
                     });
                 }
                 f
@@ -361,7 +375,8 @@ mod cases {
         }
 
         /// F: [`BIG`] under the raster X in 576 places, `images` drawn over
-        /// it a pixel a texel at [`corner`]s. Not waited for.
+        /// it a pixel a texel at [`corner`]s by opaque paints. Not waited
+        /// for.
         fn long(&mut self, size: SurfaceSize, images: &[&Held]) -> InPlace {
             let mut f = Frame::new(size, BACKGROUND);
             for layer in 0..4 {
@@ -372,6 +387,7 @@ mod cases {
                 }
             }
             for (k, h) in images.iter().enumerate() {
+                assert!(h.opaque, "F's images hide what they cover");
                 f.instances.push(whole(self.cover, Color::WHITE, 255));
                 let (ax, ay) = corner(k);
                 f.paints.push(Paint {
@@ -381,6 +397,7 @@ mod cases {
                     ax,
                     ay,
                     m: 0,
+                    opaque: h.opaque,
                 });
             }
             self.r
@@ -421,13 +438,9 @@ mod cases {
         (100 + 300 * k as i32, 1500)
     }
 
-    /// F's pixels of its image `k`, which is marked opaque, are `content`.
+    /// F's pixels of its image `k`, which it paints opaque, are `content`.
     #[track_caller]
     fn assert_drawn(what: &str, token: &InPlace, k: usize, content: &ImageContent) {
-        assert!(
-            content.desc.opaque,
-            "{what}: F's images hide what they cover"
-        );
         let pixels = token.pixels();
         let ((ax, ay), w) = (corner(k), token.size().width as usize);
         for v in 0..content.desc.height {
@@ -451,16 +464,16 @@ mod cases {
         assert!(cmp.equal(), "{what}: differs from cpu: {cmp}");
     }
 
-    fn color(w: u32, h: u32) -> ImageDesc {
-        desc(w, h, ImageKind::Color, false)
+    fn color(w: u32, h: u32) -> Drawn {
+        (desc(w, h, ImageKind::Color), false)
     }
 
-    fn marked(w: u32, h: u32) -> ImageDesc {
-        desc(w, h, ImageKind::Color, true)
+    fn opaque(w: u32, h: u32) -> Drawn {
+        (desc(w, h, ImageKind::Color), true)
     }
 
-    fn coverage(w: u32, h: u32) -> ImageDesc {
-        desc(w, h, ImageKind::Coverage, false)
+    fn coverage(w: u32, h: u32) -> Drawn {
+        (desc(w, h, ImageKind::Coverage), false)
     }
 
     fn all(h: &Held) -> TexelRect {
@@ -501,14 +514,15 @@ mod cases {
 
     fn write_paths() {
         let mut w = World::new(0x1AA_0090);
-        for d in [
+        for drawn in [
             color(21, 13),
-            marked(64, 64),
+            opaque(64, 64),
             coverage(23, 9),
             coverage(4, 1),
         ] {
-            let what = format!("{d:?}");
-            let mut h = w.create(d);
+            let (d, _) = drawn;
+            let what = format!("{drawn:?}");
+            let mut h = w.create(drawn);
             w.show(&format!("{what}, new"), &h);
             // In place: nothing is in flight.
             let before = w.r.image_log();
@@ -616,9 +630,10 @@ mod cases {
         let mut w = World::new(0x1AA_0091);
         let size = SurfaceSize::new(90, 70);
         for m in 0..=8u8 {
-            for d in [color(13, 11), marked(9, 14), coverage(17, 6)] {
-                let what = format!("m = {m}, {d:?}");
-                let h = w.filled(d);
+            for drawn in [color(13, 11), opaque(9, 14), coverage(17, 6)] {
+                let (d, _) = drawn;
+                let what = format!("m = {m}, {drawn:?}");
+                let h = w.filled(drawn);
                 let s = 1i32 << m;
                 for (source, ax, ay) in [
                     (TexelRect::of_image(d), -3 * s - 1, -2 * s + 1),
@@ -632,6 +647,7 @@ mod cases {
                         ax,
                         ay,
                         m,
+                        opaque: h.opaque,
                     };
                     let how = (Color::new(120, 60, 200, 210), 190);
                     let want = painted_target(size, BACKGROUND, how, &paint, &h.content);
@@ -730,7 +746,7 @@ mod cases {
         for rep in 0..REPS {
             let what = format!("repetition {rep}");
             let mut w = World::new(0x1AA_0093 + rep as u64);
-            let mut a = w.filled(marked(40, 30));
+            let mut a = w.filled(opaque(40, 30));
             let old = a.content.clone();
             let f = w.long(BIG, &[&a]);
             let before = w.r.image_log();
@@ -756,7 +772,7 @@ mod cases {
         for rep in 0..REPS {
             let what = format!("repetition {rep}");
             let mut w = World::new(0x1AA_0094 + rep as u64);
-            let a = w.filled(marked(16, 16));
+            let a = w.filled(opaque(16, 16));
             let mut b = w.filled(color(16, 16));
             let f = w.long(BIG, &[&a]);
             let before = w.r.image_log();
@@ -784,7 +800,7 @@ mod cases {
             let what = format!("repetition {rep}");
             let mut w = World::with_pool(4096, 0x1AA_0095 + rep as u64);
             assert_eq!(w.r.image_log().pool_words, 4096, "{what}");
-            let mut a = w.filled(marked(40, 30));
+            let mut a = w.filled(opaque(40, 30));
             let mut b = w.filled(coverage(50, 20));
             let freed = w.filled(color(32, 32));
             let old = a.content.clone();
@@ -872,7 +888,7 @@ mod cases {
         for rep in 0..REPS {
             let what = format!("repetition {rep}");
             let mut w = World::with_pool(4096, 0x1AA_00B8 + rep as u64);
-            let a = w.filled(marked(24, 24));
+            let a = w.filled(opaque(24, 24));
             let mut b = w.filled(color(30, 30));
             let c = w.filled(color(32, 32));
             let freed = words(&w, &c);
@@ -911,7 +927,7 @@ mod cases {
         // Under a frame, a render into the image, and a pass, held so that
         // the test decides when they count as complete.
         let mut w = World::with_pool(1 << 14, 0x1AA_0097);
-        let d = marked(24, 24);
+        let d = opaque(24, 24);
         for user in ["a frame", "a render into it", "a pass"] {
             let h = &mut w.filled(d);
             w.r.hold_images(true);
@@ -1015,7 +1031,7 @@ mod cases {
         let mut w = World::new(0x1AA_0099);
         for (width, height) in [(8193, 1), (1, 8193), (0, 4), (4, 0), (8192, 4097)] {
             for kind in [ImageKind::Color, ImageKind::Coverage] {
-                let d = desc(width, height, kind, false);
+                let d = desc(width, height, kind);
                 let want = d.validate().expect_err("beyond R7");
                 let before = w.r.image_log();
                 assert_eq!(w.r.create_image(d), Err(want), "{d:?}");
@@ -1023,7 +1039,7 @@ mod cases {
             }
         }
         let size = SurfaceSize::new(48, 40);
-        for (d, stride) in [
+        for ((d, opaque), stride) in [
             (color(8192, 4096), 8192),
             (coverage(4096, 8192), 1024),
             (coverage(8191, 5), 2048),
@@ -1040,7 +1056,7 @@ mod cases {
             w.r.write_image(h, part, &bytes).expect("a write");
             let source = TexelRect::new(part.u0 - 8, v.saturating_sub(4), d.width, d.height);
             // The drawn part as an image of its own.
-            let own = desc(source.u1 - source.u0, source.v1 - source.v0, d.kind, false);
+            let own = desc(source.u1 - source.u0, source.v1 - source.v0, d.kind);
             let mut content = zero_image(own);
             let (du, dv) = (part.u0 - source.u0, part.v0 - source.v0);
             content.write(TexelRect::new(du, dv, own.width, own.height), &bytes);
@@ -1052,6 +1068,7 @@ mod cases {
                     ax: 1,
                     ay: 2,
                     m,
+                    opaque,
                 };
                 let how = (Color::WHITE, 255);
                 let f = painted_frame(size, BACKGROUND, w.cover, how, paint);
@@ -1076,7 +1093,7 @@ mod cases {
         // An odd word before the colour images.
         let c = w.filled(coverage(13, 3));
         let mut a = w.filled(color(31, 17));
-        let mut b = w.filled(marked(31, 17));
+        let mut b = w.filled(opaque(31, 17));
 
         let value = {
             let pass = w.r.image_pass(&[a.metal], &[b.metal]).expect("held");
@@ -1198,7 +1215,7 @@ mod cases {
         for rep in 0..REPS {
             let what = format!("repetition {rep}");
             let mut w = World::new(0x1AA_00BC + rep as u64);
-            let a = w.filled(marked(20, 20));
+            let a = w.filled(opaque(20, 20));
             let mut b = w.filled(color(20, 20));
             let c = w.filled(color(20, 20));
             let freed = words(&w, &c);
@@ -1239,7 +1256,7 @@ mod cases {
     fn rewrites() {
         let mut running = 0;
         let mut w = World::new(0x1AA_009B);
-        let mut a = w.filled(marked(24, 20));
+        let mut a = w.filled(opaque(24, 20));
         let part = w.filled(coverage(30, 30));
         let mut frames: Vec<(InPlace, ImageContent)> = Vec::new();
         for n in 0..8u32 {
@@ -1272,7 +1289,7 @@ mod cases {
                 match w.rng.below(12) {
                     0 | 1 if held.len() < 7 => {
                         let (x, y) = (1 + w.rng.below(40) as u32, 1 + w.rng.below(30) as u32);
-                        let d = [color(x, y), marked(x, y), coverage(x, y)][w.rng.below(3)];
+                        let d = [color(x, y), opaque(x, y), coverage(x, y)][w.rng.below(3)];
                         let h = w.create(d);
                         held.push(h);
                     }
@@ -1428,6 +1445,7 @@ mod cases {
                         ax: (k * 13 % 100) as i32,
                         ay: (k * 5 % 80) as i32,
                         m: (k % 4) as u8,
+                        opaque: held[k % images].opaque,
                     });
                 }
             }
@@ -1482,7 +1500,7 @@ mod cases {
     /// 4 bytes (`FrameLog::bytes_read_back`), as it did before images.
     fn no_wait() {
         let mut w = World::new(0x1AA_00B2);
-        let into = [w.create(marked(64, 64))];
+        let into = [w.create(opaque(64, 64))];
         for n in 0..5 {
             let (waits, read, token) = frame_of_renders(&mut w, &into, BIG);
             println!("frame {n}: {waits} waits, {read} bytes read back");
@@ -1502,7 +1520,7 @@ mod cases {
         const FRAMES: u32 = 40;
         for (k, paced) in [(1u32, true), (1, false), (2, true), (2, false)] {
             let mut w = World::new(0x1AA_00B3);
-            let into: Vec<Held> = (0..k).map(|_| w.create(marked(64, 64))).collect();
+            let into: Vec<Held> = (0..k).map(|_| w.create(opaque(64, 64))).collect();
             let mut waits = Vec::new();
             let mut last = None;
             for _ in 0..FRAMES {

@@ -50,9 +50,6 @@ pub struct ImageDesc {
     pub height: u32,
     /// Colour or coverage.
     pub kind: ImageKind,
-    /// R49: a colour image's opaque mark. R50 then draws every texel with
-    /// alpha 255.
-    pub opaque: bool,
 }
 
 impl ImageDesc {
@@ -159,6 +156,11 @@ pub struct Paint {
     pub ay: i32,
     /// The enlargement's exponent m, 0..=8 (R7).
     pub m: u8,
+    /// Whether the texels are read as opaque: every value of a colour
+    /// image has alpha 255 (R50), whatever alpha its texels hold. It has
+    /// no effect on a coverage image. Another paint of the same image, in
+    /// the same frame too, may say otherwise.
+    pub opaque: bool,
 }
 
 /// R7: checks a frame's paints in list order, each in this order, and

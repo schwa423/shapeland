@@ -138,7 +138,7 @@ fn generated_scenes_cover_the_cases() {
             let group = f.instances[p.instance as usize].group;
             nested += usize::from(group != 0);
             if at.x0 < on.x1 && at.x1 > 0 && at.y0 < on.y1 && at.y1 > 0 {
-                shown.insert((p.m, image.desc.kind == ImageKind::Color, image.desc.opaque));
+                shown.insert((p.m, image.desc.kind == ImageKind::Color, p.opaque));
                 past[0] |= at.x0 < 0;
                 past[1] |= at.y0 < 0;
                 past[2] |= at.x1 > on.x1;

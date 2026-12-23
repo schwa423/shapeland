@@ -59,8 +59,8 @@ static inline uint4 paint_texel(device const uint* pool,
     return coverage ? uint4((word >> (8u * (u & 3u))) & 0xffu) : uint4(as_type<uchar4>(word));
 }
 
-// R50: the value of paint `p` at surface pixel (x, y), after the opaque mark
-// and the clamp to alpha; a coverage image's in each channel.
+// R50: the value of paint `p` at surface pixel (x, y), after alpha 255 for an
+// opaque paint and the clamp to alpha; a coverage image's in each channel.
 static inline uint4 paint_value(device const ImageHead* head,
                                 device const uint* pool,
                                 PaintRow p,
@@ -87,7 +87,7 @@ static inline uint4 paint_value(device const ImageHead* head,
         value = (value + (2u << (2u * m))) >> (2u * m + 2u);
     }
     if (!coverage) {
-        // The mark first, then the clamp to alpha.
+        // An opaque paint's alpha first, then the clamp to it.
         if ((p.form & PAINT_OPAQUE) != 0u) {
             value.a = 255u;
         }

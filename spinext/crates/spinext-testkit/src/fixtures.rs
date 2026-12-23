@@ -502,7 +502,8 @@ struct RawPaint {
 }
 
 /// A case of `frame-image.json`: the fields of `frame-clip.json`'s, and
-/// images and paints.
+/// images and paints. The file says at each image whether it is opaque;
+/// here every paint of it is.
 #[derive(Deserialize)]
 struct RawFrameImageCase {
     #[serde(flatten)]
@@ -524,6 +525,7 @@ impl RawFrameImageCase {
                 ax: p.origin[0],
                 ay: p.origin[1],
                 m: p.m,
+                opaque: self.images[p.image as usize].opaque,
             })
             .collect();
         let images = self
@@ -538,7 +540,6 @@ impl RawFrameImageCase {
                         "coverage" => ImageKind::Coverage,
                         other => panic!("{}: unknown image kind {other:?}", case.name),
                     },
-                    opaque: i.opaque,
                 };
                 ImageContent::new(desc, bytes_from_hex(&i.texels))
             })
@@ -654,6 +655,7 @@ mod tests {
                 ax: 0,
                 ay: 0,
                 m: 1,
+                opaque: false,
             }]
         );
         // The substitution replaces raster and image ids.

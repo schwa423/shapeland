@@ -126,7 +126,7 @@ fn image_rows_have_the_strides_of_their_kinds() {
     ] {
         for (kind, stride) in [(ImageKind::Color, color), (ImageKind::Coverage, coverage)] {
             assert_eq!(
-                image::image_row(desc(w, h, kind, false), 77),
+                image::image_row(desc(w, h, kind), 77),
                 ImageRow {
                     base: 77,
                     stride,
@@ -144,13 +144,13 @@ fn image_rows_have_the_strides_of_their_kinds() {
 /// `frame_tables`'.
 ///
 /// Mutations: the paint's index without the plus one; the clip not cut;
-/// the footprint without the enlargement; a coverage image or an unmarked
-/// one given alpha 255; the coverage image's own colour left out of the
-/// paint row; an image row's index taken for its id.
+/// the footprint without the enlargement; a coverage image or a paint
+/// that is not opaque given alpha 255; the coverage image's own colour
+/// left out of the paint row; an image row's index taken for its id.
 #[test]
 fn painted_instances_get_their_rows() {
     let size = SurfaceSize::new(90, 70);
-    let (mut marked, mut coverage, mut cut) = (0, 0, 0);
+    let (mut opaques, mut coverage, mut cut) = (0, 0, 0);
     for seed in 0..80 {
         let d = generate::image_scene(seed, size);
         let rasters: BTreeMap<_, _> = d.scene.fills.keys().map(|&f| (f, RasterId(f.0))).collect();
@@ -181,7 +181,7 @@ fn painted_instances_get_their_rows() {
             let form = u32::from(p.m)
                 + match image.desc.kind {
                     ImageKind::Coverage => msl::PAINT_COVERAGE,
-                    ImageKind::Color if image.desc.opaque => msl::PAINT_OPAQUE,
+                    ImageKind::Color if p.opaque => msl::PAINT_OPAQUE,
                     ImageKind::Color => 0,
                 };
             let want = PaintRow {
@@ -206,16 +206,16 @@ fn painted_instances_get_their_rows() {
             e.reserved0 = k as u32 + 1;
             (e.clip_x0, e.clip_y0) = (t.clip_x0, t.clip_y0);
             (e.clip_x1, e.clip_y1) = (t.clip_x1, t.clip_y1);
-            let opaque = image.desc.kind == ImageKind::Color && image.desc.opaque;
+            let opaque = image.desc.kind == ImageKind::Color && p.opaque;
             assert_eq!(t.color >> 24, if opaque { 255 } else { 0 }, "{what}");
             e.color = t.color;
-            marked += usize::from(opaque);
+            opaques += usize::from(opaque);
         }
         assert_eq!(tables, expected, "seed {seed}");
     }
     assert!(
-        marked > 10 && coverage > 10 && cut > 50,
-        "{marked} {coverage} {cut}"
+        opaques > 10 && coverage > 10 && cut > 50,
+        "{opaques} {coverage} {cut}"
     );
 }
 
@@ -241,7 +241,7 @@ fn one_paint(row: ImageRow, d: ImageDesc, p: &Paint) -> ImageTables {
     image::image_tables(&frame, &mut tables, |_| (row, d))
 }
 
-/// A paint of an inner source rectangle of `d` at `m`.
+/// A paint of an inner source rectangle of `d` at `m`, not opaque.
 fn random_paint(rng: &mut Rng, d: ImageDesc, m: u8) -> Paint {
     let (u0, v0) = (rng.below(d.width as usize), rng.below(d.height as usize));
     let u1 = u0 + 1 + rng.below(d.width as usize - u0);
@@ -258,17 +258,19 @@ fn random_paint(rng: &mut Rng, d: ImageDesc, m: u8) -> Paint {
         ax: origin(rng),
         ay: origin(rng),
         m,
+        opaque: false,
     }
 }
 
-/// R50 at every m, both kinds, marked and unmarked, inner source
+/// R50 at every m, both kinds, by opaque paints and others, inner source
 /// rectangles, origins at R7's limits and negative, with the words around
 /// each image holding other bytes.
 ///
 /// Mutations: a truncated division in place of the floor; the rounding
 /// term left out; a weight of the wrong side; the clamp of a texel index
 /// taken at the image's edge and not the source's; the clamp to alpha
-/// before the mark; the coverage texel's byte taken from the wrong end.
+/// before an opaque paint's alpha is set; the coverage texel's byte taken
+/// from the wrong end.
 #[test]
 fn paint_values_are_r50() {
     let mut rng = Rng::new(0x1AA_0051);
@@ -276,10 +278,13 @@ fn paint_values_are_r50() {
         for case in 0..60 {
             let kind = KINDS[case % 2];
             let (w, h) = (1 + rng.below(9) as u32, 1 + rng.below(6) as u32);
-            let image = random_image(&mut rng, desc(w, h, kind, case % 4 == 0));
+            let image = random_image(&mut rng, desc(w, h, kind));
             let rows = bases(std::slice::from_ref(&image));
             let pool = pool_of(std::slice::from_ref(&image), &rows);
-            let p = random_paint(&mut rng, image.desc, m);
+            let p = Paint {
+                opaque: case % 4 == 0,
+                ..random_paint(&mut rng, image.desc, m)
+            };
             let tables = one_paint(rows[0], image.desc, &p);
             let inputs = ImageInputs {
                 tables: &tables,
@@ -316,7 +321,7 @@ fn paint_values_are_r50() {
 /// Mutation: the weights multiplied in 16 bits.
 #[test]
 fn the_largest_weights_do_not_wrap() {
-    let image = ImageContent::new(desc(3, 3, ImageKind::Color, false), vec![255; 36]);
+    let image = ImageContent::new(desc(3, 3, ImageKind::Color), vec![255; 36]);
     let rows = bases(std::slice::from_ref(&image));
     let pool = pool_of(std::slice::from_ref(&image), &rows);
     let p = Paint {
@@ -326,6 +331,7 @@ fn the_largest_weights_do_not_wrap() {
         ax: 0,
         ay: 0,
         m: 8,
+        opaque: false,
     };
     let tables = one_paint(rows[0], image.desc, &p);
     let inputs = ImageInputs {
@@ -341,8 +347,8 @@ fn the_largest_weights_do_not_wrap() {
 
 // -------------------------------------------------------------- clamps
 
-/// Two images, their rows and pool, and a paint row of all of each at
-/// m = 0 and origin (0, 0).
+/// Two images, their rows and pool, and an opaque paint's row of all of
+/// each at m = 0 and origin (0, 0).
 struct Clamps {
     images: [ImageContent; 2],
     tables: ImageTables,
@@ -353,8 +359,8 @@ impl Clamps {
     fn new() -> Self {
         let mut rng = Rng::new(0x1AA_0052);
         let images = [
-            random_image(&mut rng, desc(6, 5, ImageKind::Color, true)),
-            random_image(&mut rng, desc(7, 4, ImageKind::Color, true)),
+            random_image(&mut rng, desc(6, 5, ImageKind::Color)),
+            random_image(&mut rng, desc(7, 4, ImageKind::Color)),
         ];
         let rows = bases(&images);
         let pool = pool_of(&images, &rows);
@@ -387,7 +393,7 @@ impl Clamps {
         image::paint_value(&inputs, paint, x, y)
     }
 
-    /// The pool's word `at` as a marked image draws it.
+    /// The pool's word `at` as an opaque paint draws it.
     fn word(&self, at: usize) -> u32 {
         self.pool[at] | 0xFF00_0000
     }
@@ -786,7 +792,7 @@ fn staged_writes_keep_call_order_and_no_word_twice() {
         let mut images: Vec<ImageContent> = (0..3)
             .map(|k| {
                 let (w, h) = (1 + rng.below(21) as u32, 1 + rng.below(12) as u32);
-                random_image(&mut rng, desc(w, h, KINDS[k % 2], false))
+                random_image(&mut rng, desc(w, h, KINDS[k % 2]))
             })
             .collect();
         let rows = bases(&images);
@@ -837,7 +843,7 @@ fn staged_writes_keep_call_order_and_no_word_twice() {
 /// first, the third a part of both.
 #[test]
 fn three_overlapping_writes_by_hand() {
-    let d = desc(4, 1, ImageKind::Color, false);
+    let d = desc(4, 1, ImageKind::Color);
     let row = image::image_row(d, 10);
     let mut uploads = Uploads::new();
     let mut write = |u0, u1, c: u8| {
@@ -863,7 +869,7 @@ fn three_overlapping_writes_by_hand() {
 /// Mutations: `take` of every image; `forget` of nothing.
 #[test]
 fn uploads_are_taken_and_dropped_by_image() {
-    let d = desc(2, 2, ImageKind::Coverage, false);
+    let d = desc(2, 2, ImageKind::Coverage);
     let ids = [ImageId(0), ImageId(1), ImageId(2)];
     let mut uploads = Uploads::new();
     for (k, &id) in ids.iter().enumerate() {
@@ -885,7 +891,7 @@ fn uploads_are_taken_and_dropped_by_image() {
 /// The last word of a coverage row holds 0 past the image's edge.
 #[test]
 fn a_coverage_row_is_padded_with_zero() {
-    let d = desc(6, 2, ImageKind::Coverage, false);
+    let d = desc(6, 2, ImageKind::Coverage);
     let row = image::image_row(d, 0);
     let mut uploads = Uploads::new();
     let bytes: Vec<u8> = (1..=12).collect();
@@ -909,7 +915,7 @@ fn a_refused_render_into_an_image_reports_the_first_error() {
 /// m = 1 the values by hand from the formula.
 #[test]
 fn the_tests_r50_by_hand() {
-    let image = ImageContent::new(desc(2, 1, ImageKind::Coverage, false), vec![0, 255]);
+    let image = ImageContent::new(desc(2, 1, ImageKind::Coverage), vec![0, 255]);
     let mut p = Paint {
         instance: 0,
         image: ImageId(0),
@@ -917,6 +923,7 @@ fn the_tests_r50_by_hand() {
         ax: -1,
         ay: 0,
         m: 0,
+        opaque: false,
     };
     assert_eq!([-1, 0].map(|x| r50(&image, &p, x, 0)[0]), [0, 255]);
     // S = 2: pixels at 1/4, 3/4, 5/4 and 7/4 of a texel from the edge;
