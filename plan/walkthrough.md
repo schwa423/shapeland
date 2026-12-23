@@ -193,7 +193,13 @@ item when he has gone over it. He may undo any of them.
 - [ ] (saved as OQ-71) **What should a product show when a batch of shapes fails on the
       GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
       probe makes every later frame an error while anything of that
-      batch is still in use.
+      batch is still in use. **Now studied**
+      (`research/spinext-gpu-failure.md`): today's renderer panics, and
+      may panic again while shutting down, which ends the program (read
+      in the code, not seen). Pick: keep the picture on screen, drop and
+      remake what the GPU held, once, then an error. Seven questions; the
+      main ones are the course itself, and whether a Fuchsia product must
+      survive a lost GPU at this layer.
 - [x] (gone over 2026-12-23: D-121, timed as built, then an automatic
       form drafted) **design/027**, paths without curves kept across zoom levels: four
       questions; reviewed twice (the reviewer would build it). Softens

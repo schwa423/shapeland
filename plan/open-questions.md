@@ -1031,4 +1031,9 @@ section.
   an error while a failed batch's shapes are in use. A product needs
   neither. Proposed to Josh, not decided: show the last good frame, make
   the failed work again once, then give the app an error. To design
-  before any real use; blocks nothing now. Status: **Open**.
+  before any real use; blocks nothing now. Studied in
+  [spinext-gpu-failure.md](../research/spinext-gpu-failure.md)
+  (2026-12-23), which proposes: no panic; the display keeps its image;
+  everything the GPU wrote is dropped and remade once by a full frame; a
+  second failure soon after is the app's error. Status: **Open**, seven
+  questions for Josh.
