@@ -38,6 +38,12 @@ item when he has gone over it. He may undo any of them.
       the next line still checks that the first is the measuring
       thread's.
 
+- [ ] **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
+      `spinext/steps/t3-t.md`, ruling 7): design/021 says the middle of
+      the `submit` slice, but when the GPU starts before that middle the
+      viewer drops the arrow (7 of 604 in smoke runs). It now starts at
+      the earlier of that middle and the GPU slice's start.
+
 ## Waiting for him
 
 - [ ] **design/025**, frames that draw several images first: seven
