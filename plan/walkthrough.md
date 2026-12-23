@@ -96,6 +96,12 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- [ ] **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
+      OQ-62). Four questions: keep path coverage exact (pick: yes); the
+      first budget on distance-field coverage (pick: yes); accept that a
+      fault under one level on a few values goes unseen; approve a
+      histogram count on the CPU as the next step. Blocks nothing.
+
 - (Gone over 2026-12-23: D-124, drafted for him to submit.)
   **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
   Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).

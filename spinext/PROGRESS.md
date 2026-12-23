@@ -1194,3 +1194,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:04 PST: Josh: idling while timing ran was a waste. From now on reading and writing agents run during every timing run. Six parts start (`steps/day-1223.md`).
 - 2026-12-23 12:07 PST: **`gpu-occupancy.sh`** (D-132) built: occupancy per command buffer and encoder from the command line, other processes only counted; 12 reader tests pass. A recording costs 45 to 60 s; samples sometimes stop early, and the script says how many buffers were missed.
 - 2026-12-23 12:08 PST: Josh asked for a larger demo window: `--size` up to 4096 a side (`spinext-demo`), merged with the next full check.
+- 2026-12-23 12:12 PST: Parts D (design/029, draft, in review) and E (graded pixel identity: exact except where no common rule exists; a budget only judges a new pinned result) are in.
