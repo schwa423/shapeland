@@ -141,6 +141,28 @@ fn blend_row_neon(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
     scalar::blend_row(d_tail, c_tail, o, color);
 }
 
+/// [`scalar::blend_colors_row`]. Pixels of coverage 0 are computed too,
+/// as in [`blend_row`].
+pub(crate) fn blend_colors_row(dst: &mut [[u8; 4]], colors: &[[u8; 4]], cov: &[u8], o: u8) {
+    // SAFETY: NEON is enabled at build time (module cfg).
+    unsafe { blend_colors_row_neon(dst, colors, cov, o) }
+}
+
+#[target_feature(enable = "neon")]
+fn blend_colors_row_neon(dst: &mut [[u8; 4]], colors: &[[u8; 4]], cov: &[u8], o: u8) {
+    debug_assert!(dst.len() == colors.len() && colors.len() == cov.len());
+    let ov = vdupq_n_u8(o);
+    let (d, d_tail) = dst.as_chunks_mut::<N>();
+    let (p, p_tail) = colors.as_chunks::<N>();
+    let (c, c_tail) = cov.as_chunks::<N>();
+    for ((d, p), c) in d.iter_mut().zip(p).zip(c) {
+        // R38: s = div255(cov·o), src_c = div255(p_c·s).
+        let s = mul_div255(load(c), ov);
+        store4(d, over(scale(load4(p), s), load4(d)));
+    }
+    scalar::blend_colors_row(d_tail, p_tail, c_tail, o);
+}
+
 /// [`scalar::close_row`]. Pixels of factor 0 are computed too (the scaled
 /// colour is (0, 0, 0, 0), which leaves dst unchanged); pixels of factor
 /// 255 keep dst.

@@ -156,6 +156,7 @@ impl FrameDesc {
             instances,
             groups,
             damage: self.damage.clone(),
+            paints: Vec::new(),
         })
     }
 

@@ -9,7 +9,8 @@
 //! the rule it tests, the case, and expected versus actual. A check never
 //! panics on a wrong answer. [`run_all`] runs the conformance checks
 //! ([`Check::ALL`]: checks 1 to 12 and 14), not the goldens check (13),
-//! which [`crate::goldens::check_goldens`] runs;
+//! which [`crate::goldens::check_goldens`] runs, nor the images check (15),
+//! which [`check_images`] and [`check_images_against`] run;
 //! [`assert_conforms`] panics with a readable summary if a report has
 //! failures, for implementation crates to call from their tests:
 //!
@@ -45,6 +46,7 @@ mod clips;
 mod corpus;
 mod frames;
 mod geometry;
+mod images;
 mod preparation;
 mod rasters;
 mod sequences;
@@ -60,6 +62,9 @@ pub use clips::check_clipped_frames;
 pub use corpus::check_corpus;
 pub(crate) use corpus::corpus_absent;
 pub use frames::{check_damage, check_frames, check_reuse, check_reuse_seeded};
+pub use images::{
+    RendersIntoImages, check_images, check_images_against, check_renders_into_images,
+};
 pub use preparation::check_preparation;
 pub use rasters::{
     check_p1_order, check_p2_translation, check_p3_r35_coverage, check_p4_shared_edges,
@@ -110,6 +115,12 @@ pub enum Check {
     /// 14. Frames with group clips (R47 item 11): clip fixtures, damage,
     ///     P5, P6 and the clip errors.
     ClippedFrames,
+    /// 15. Frames with images (R47 item 12): image fixtures, damage, P7 to
+    ///     P9, images made, written and released, and R7's image errors.
+    ///     Not in [`Check::ALL`] or [`run_all`]; run it with
+    ///     [`check_images`] or [`check_images_against`], and
+    ///     [`check_renders_into_images`] where a renderer can.
+    Images,
 }
 
 impl Check {
@@ -133,11 +144,12 @@ impl Check {
     ];
 
     /// The check's number: its place in R47's list, or 11 and 12, or 13
-    /// for the goldens, or 14 for clipped frames.
+    /// for the goldens, or 14 for clipped frames, or 15 for images.
     pub fn number(self) -> usize {
         match self {
             Self::Goldens => 13,
             Self::ClippedFrames => 14,
+            Self::Images => 15,
             _ => Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1,
         }
     }
@@ -159,6 +171,7 @@ impl Check {
             Self::Corpus => "corpus",
             Self::ClippedFrames => "clipped frames",
             Self::Goldens => "goldens",
+            Self::Images => "images",
         }
     }
 }

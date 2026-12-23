@@ -5,11 +5,13 @@
 # Regenerates the conformance fixtures of spinext-testkit from the Python
 # prototype (spinext/spec-check/gen_fixtures.py), in place, and fails if
 # the result is not byte-identical to the committed files, printing which
-# files differ. Both fixture directories are checked: `fixtures/` and
-# `fixtures-clip/` (the frames with group clips). It refuses to run when
-# either directory has uncommitted changes, so it never overwrites a hand
-# edit. It deletes the directories' JSON files before regenerating, so a
-# committed file the generator no longer writes shows as a deletion. If
+# files differ. Three fixture directories are checked: `fixtures/`,
+# `fixtures-clip/` (the frames with group clips) and `fixtures-image/` (the
+# frames with images). It refuses to run when one of them has uncommitted
+# changes, so it never overwrites a hand edit. It deletes the directories'
+# JSON files before regenerating, so a committed file the generator no
+# longer writes shows as a deletion. `fixtures/flatten.json` is left alone:
+# spinext-testkit's tests/flat_reference.rs writes and checks it. If
 # the generator itself fails, the fixtures are restored from HEAD and the
 # script exits 1. On a
 # difference the regenerated files are left in the working tree for
@@ -21,6 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURES=(
     spinext/crates/spinext-testkit/fixtures
     spinext/crates/spinext-testkit/fixtures-clip
+    spinext/crates/spinext-testkit/fixtures-image
 )
 
 if [ -n "$(git -C "$ROOT" status --porcelain -- "${FIXTURES[@]}")" ]; then
@@ -31,7 +34,7 @@ fi
 
 remove_json() {
     for dir in "${FIXTURES[@]}"; do
-        rm -f "$ROOT/$dir"/*.json
+        find "$ROOT/$dir" -maxdepth 1 -name '*.json' ! -name flatten.json -delete
     done
 }
 

@@ -1262,6 +1262,7 @@ fn full(
             })
             .collect(),
         damage: vec![surface],
+        paints: Vec::new(),
     };
     Ok((
         Built {

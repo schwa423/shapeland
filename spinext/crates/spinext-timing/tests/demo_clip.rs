@@ -198,6 +198,7 @@ fn draw(fill: &PreparedFill, at: [i64; 2], t: [i64; 4]) -> Vec<u8> {
         }],
         groups: vec![],
         damage: vec![Rect::of_surface(size)],
+        paints: Vec::new(),
     };
     let mut target = Target::new(size);
     r.render(&frame, TileSize::T16, &mut target).unwrap();

@@ -177,6 +177,18 @@ macro_rules! conformance_at {
                 assert_clean(&report, &[Check::ClippedFrames]);
             }
 
+            /// Check 15: frames with images (R47 item 12), and generated
+            /// ones byte-equal to `cpu`'s. Outside `run_all()`.
+            #[test]
+            fn check_15_images() {
+                let report = conformance::check_images_against(
+                    spinext_core::prepare,
+                    &mut renderer(),
+                    &mut spinext_cpu::CpuRenderer::new(),
+                );
+                assert_clean(&report, &[Check::Images]);
+            }
+
             /// The whole suite through `run_all()`: all conformance checks
             /// (1 to 12 and 14) pass, and none is skipped except check 12
             /// when the corpus is absent and `SPINEXT_REQUIRE_CORPUS` is

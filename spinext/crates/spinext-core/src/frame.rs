@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Instances, groups and frames (R12 to R16, R48), and frame validation.
+//! Images and paints are in [`crate::image`].
 
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::color::{Color, validate_color};
 use crate::error::{ColorSite, Error};
+use crate::image::{ImageDesc, ImageId, Paint, validate_paints};
 use crate::limits::{
     MAX_DAMAGE_RECTS, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_INSTANCE_OFFSET, MAX_INSTANCES,
     MAX_RECT_COORDINATE, MAX_SURFACE_DIMENSION, MIN_SURFACE_DIMENSION,
@@ -168,10 +170,13 @@ pub struct Frame {
     pub groups: Vec<Group>,
     /// Damage rectangles in surface coordinates (R43).
     pub damage: Vec<Rect>,
+    /// Paints (R50), each naming one instance, in increasing instance
+    /// order, at most one an instance.
+    pub paints: Vec<Paint>,
 }
 
 impl Frame {
-    /// A frame with no instances or groups and one damage rectangle
+    /// A frame with no instances, groups or paints and one damage rectangle
     /// covering the surface, which makes a render a full-frame render
     /// (R44).
     pub fn new(size: SurfaceSize, background: Color) -> Self {
@@ -181,6 +186,7 @@ impl Frame {
             instances: Vec::new(),
             groups: Vec::new(),
             damage: vec![Rect::of_surface(size)],
+            paints: Vec::new(),
         }
     }
 
@@ -238,10 +244,24 @@ impl Frame {
 /// 6. contiguity (R15), scanning instances in z-order; the error names
 ///    the first instance that reopens a group and the outermost such
 ///    group;
-/// 7. damage rectangles in order, range (R7).
-pub fn validate_frame(
+/// 7. damage rectangles in order, range (R7);
+/// 8. paints (R7), as [`validate_frame_with_images`] checks them with no
+///    image held: a frame with a paint fails with [`Error::UnknownImage`]
+///    unless its first paint's instance is in error.
+pub fn validate_frame(frame: &Frame, is_known: impl FnMut(RasterId) -> bool) -> Result<(), Error> {
+    validate_frame_with_images(frame, is_known, |_| None)
+}
+
+/// [`validate_frame`] for a renderer that holds images: `image_of` gives
+/// what a held image is, and `None` for an id that is not held. The
+/// checks are [`validate_frame`]'s, in its order; the paints come last, in
+/// list order, each in this order: its instance exists and is above the
+/// previous paint's; its image is held; its source rectangle is not empty
+/// and lies inside the image; m; the origin (R7).
+pub fn validate_frame_with_images(
     frame: &Frame,
     mut is_known: impl FnMut(RasterId) -> bool,
+    image_of: impl FnMut(ImageId) -> Option<ImageDesc>,
 ) -> Result<(), Error> {
     frame.size.validate()?;
     validate_color(frame.background, ColorSite::Background)?;
@@ -334,7 +354,7 @@ pub fn validate_frame(
             return Err(Error::DamageOutOfRange { index, rect: *rect });
         }
     }
-    Ok(())
+    validate_paints(frame, image_of)
 }
 
 /// R15: walks the instances in z-order keeping the chain of open groups,
