@@ -1673,6 +1673,157 @@ impl Model {
     }
 }
 
+// ---- A slot a frame (design/025, step f1) ----
+
+/// The most sets of tables in a frame slot (design/025, section 3): a
+/// render of a begun frame beyond them reuses the frame's own oldest.
+pub const FRAME_SETS: usize = 64;
+
+/// The kinds of render call (design/025, "Terms").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderKind {
+    /// `render_to_image`: not waited for, leaves a begun frame open, and
+    /// does not write the target.
+    Image,
+    /// `render_in_place`: not waited for; a closing render.
+    InPlace,
+    /// `render`: waited for, with every frame slot; a closing render.
+    Waited,
+}
+
+/// What a render call returned: its token's values, as the renderer's
+/// `InPlace` holds them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    /// The render's value; `None` with no damaged tile.
+    pub value: Option<TimelineValue>,
+    /// The busy-until of each frame slot not complete (as last seen, with
+    /// no further poll) when the call returned, but for the slot this
+    /// render wrote, oldest first. Empty after [`RenderKind::Waited`]
+    /// with a damaged tile.
+    pub earlier: Vec<TimelineValue>,
+}
+
+/// A CPU write of one set of a frame slot: one for each render with a
+/// damaged tile, in a begun frame or not. The same write is logged as
+/// `Event::Write { what: Guarded::Frame(slot), .. }`, whose busy-until is
+/// what the set was reclaimed for: the slot's for the first render of a
+/// frame, the set's own for a reuse inside the frame, and `None` for any
+/// other set, which the slot's reclaim freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetWrite {
+    /// The frame slot.
+    pub slot: usize,
+    /// The set in it: the render's place in its frame, modulo
+    /// [`FRAME_SETS`].
+    pub set: usize,
+    /// The value of the render that wrote it.
+    pub value: TimelineValue,
+    /// The value of the render that wrote the set last before, kept
+    /// across reclaims; `None` for a set never written.
+    pub before: Option<TimelineValue>,
+    /// Completed when written (I2: at least `before`).
+    pub completed: TimelineValue,
+}
+
+/// A set reused inside a begun frame, past [`FRAME_SETS`] renders: one
+/// wait made, blocked or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetReuse {
+    /// The frame slot.
+    pub slot: usize,
+    /// The set reused: the frame's own oldest.
+    pub set: usize,
+    /// The value waited for: the frame's render that had written it.
+    pub held: TimelineValue,
+    /// The value of the render that reuses it.
+    pub value: TimelineValue,
+    /// Whether the wait blocked.
+    pub blocked: bool,
+}
+
+/// The log of the begun frame (design/025, section 2, "Counters"), over
+/// its render calls only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameWaits {
+    /// The waits that blocked, of any cause.
+    pub waits: u32,
+    /// Of those, the ones to take the frame's slot: at most 1.
+    pub slot_waits: u32,
+    /// Of those, the ones for a staging set.
+    pub set_waits: u32,
+    /// The sets reused inside the frame ([`SetReuse`]).
+    pub set_reuses: u32,
+}
+
+impl Model {
+    /// Opens a frame, abandoning one still open; never waits, commits
+    /// nothing and takes no slot. Zeroes [`Self::frame_waits`].
+    pub fn begin_frame(&mut self) {
+        todo!("fs1: Model::begin_frame")
+    }
+
+    /// Closes the open frame without a closing render: its slot stays
+    /// busy until its last render, and is untouched if it committed none.
+    /// With no frame open it does nothing. Never waits.
+    pub fn abandon_frame(&mut self) {
+        todo!("fs1: Model::abandon_frame")
+    }
+
+    /// Whether a frame is open.
+    pub fn frame_open(&self) -> bool {
+        todo!("fs1: Model::frame_open")
+    }
+
+    /// A render call of `kind`, with a damaged tile or without. It polls
+    /// once, takes its set, flushes the queue into its command buffer and
+    /// commits, in [`Self::render`]'s order; `render(in_place, grow)` is
+    /// this with a damaged tile and [`RenderKind::InPlace`] or
+    /// [`RenderKind::Waited`].
+    ///
+    /// In a begun frame the first render with a damaged tile takes the
+    /// slot; each later one takes the slot's next set and reclaims no
+    /// slot; each sets the slot's busy-until at commit; a kind that is
+    /// not `Image` closes the frame. Outside one it is a frame of one
+    /// render. Without a damaged tile it takes no slot and no set, and
+    /// its flush, if any, is a command buffer of its own.
+    ///
+    /// # Panics
+    ///
+    /// At a command buffer that finished in error.
+    pub fn render_as(&mut self, kind: RenderKind, damaged: bool, grow: bool) -> Rendered {
+        let _ = (kind, damaged, grow);
+        todo!("fs1: Model::render_as")
+    }
+
+    /// The renderer's `wait_all`: every frame slot waited for (one wait
+    /// each, on its busy-until, oldest first) and freed. A frame that is
+    /// open stays open, its next render taking the next set.
+    ///
+    /// # Panics
+    ///
+    /// At a command buffer that finished in error.
+    pub fn wait_all(&mut self) {
+        todo!("fs1: Model::wait_all")
+    }
+
+    /// The log of the last frame begun: readable after its close, until
+    /// the next [`Self::begin_frame`].
+    pub fn frame_waits(&self) -> FrameWaits {
+        todo!("fs1: Model::frame_waits")
+    }
+
+    /// The writes of a frame slot's sets, oldest first.
+    pub fn set_writes(&self) -> &[SetWrite] {
+        todo!("fs1: Model::set_writes")
+    }
+
+    /// The sets reused inside a begun frame, oldest first.
+    pub fn set_reuses(&self) -> &[SetReuse] {
+        todo!("fs1: Model::set_reuses")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
