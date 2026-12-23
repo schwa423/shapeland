@@ -272,3 +272,78 @@ section and asked again at the end. It can be about 330:
 
 Not checked: the angle against GF's own text; D-130's branch line by line; any kernel or timing;
 Vello's and Forma's capability claims.
+
+---
+
+# Second reading (2026-12-23)
+
+Read: the revised design/029 (401 lines, `ea08ade`) against (b)'s six items only, and design/028
+as its writer has it in the tree now (472 lines). Python only.
+
+**Verdict: ready for the owner after one fix, N1, a sentence or two. N2 to N4 are small.** All six
+must-fix items are met.
+
+| Item | State |
+|---|---|
+| M1, 32-bit form | **Met.** Checked afresh, below |
+| M2, small and flat maps | **Met.** The layer's function returns a constant map where none exists; K is bounded by the drawn length, so a ramp cannot pass the limit; p2 tests a scale through zero |
+| M3, the rules amended | **Met.** R37 and R50's opening are in the header and in section 1. One error is missing: N3 |
+| M4, design/028 | **Met on this side**; the two documents disagree in two places: N2 |
+| M5, sweep | **Met.** No step, prediction, capability or approval names it; a kind value and a list of what it needs remain |
+| M6, predictions 4 and 9 | **Met.** "Not measured either, so no bar here rests on them"; p0's bars are against a fill, the same image at m = 0, and the plain form |
+
+**The 32-bit form at the limits** [C]. A new program, with the clamp as section 1 now words it: the
+true least and greatest P over the surface's four corners; Ch is moved only where all of them lie
+outside the source on one side. Two versions were tried: moved to just outside, and moved only as
+far as |P| < 2^31 asks. 840,000 values over 120,000 maps: coefficients at ±(2^31 − 1), 0, ±1, 2^30
+and beside 2^16; origins at ±2^20; C at its limits, and chosen so that a corner falls within 3 units
+of an edge of the source or of ±2^31; sources of 1, 2, 257 and 8,192 texels. 75,129 maps were moved.
+The low sum, the high sum and |P| < 2^31 held everywhere, and what the colour step and radial's
+clamp see never differed. Ch itself may pass 32 bits before the sum does, so the kernel's additions
+must wrap (`uint`), as `composite` does elsewhere. One clause in section 1 would say so.
+
+## Must fix
+
+**N1. The new rule for K breaks hard stops, and worsens close ones** (section 3, "K."). "The
+smallest K whose grid holds the stops":
+- A hard stop at one half (offsets 0, 1/2, 1/2, 1) lies on the grid of K = 3. One texel cannot hold
+  two colours, so the sharp edge becomes a smooth ramp: over 2,000 px, 996 pixels lie between the
+  two colours [C]. At the cap of 257 it is 8 pixels, a visibly soft edge; at K = 2,049 it is 1.
+- The cap of 257 also applies to close uneven stops, for which GF gives 33 levels at K = 256, 11 at
+  1,024 and 2.1 at 4,096 (nine stops, smallest gap 0.0012). The design quotes only the mild case,
+  2.0. Q1 (c) cannot be judged without the other figure.
+
+Proposed: "Where two stops share an offset, or no grid up to 257 holds them, K − 1 is the least
+power of two not below the drawn length, at most 4,096 (16 KB)." It still moves only at octaves of
+a zoom and stays far inside the 8 × bound. Quote GF's 33, 11 and 2.1. The Summary's "longer ramps
+about one" level holds for stops on a grid only.
+
+## Smaller
+
+**N2. Where 029 and 028 disagree** (029 section 4; 028 section 5, "Forms, with design/029", and its
+calls):
+
+| | 029 | 028 |
+|---|---|---|
+| Forms | two independent sets of blocks, up to five forms | a ladder of four: plain, image, paints, outside; the outside form holds every block |
+| Compiled | "the others at first use" | the outside form by `enable_outside_images`, "never inside a frame" |
+
+Either split works; one text must win. The ladder is one compile fewer and makes a frame with an
+outside image carry the map code too. On the second row 028 is right: first use inside a frame is
+the hitch design/024 avoided by compiling at start. 029 should say when, outside a frame, its form
+is compiled. The name differs as well ("map form", "paints form"). 028's bound is 1.05 of the form
+below it, 029's 1.05 of the plain form; the later step should use the stricter.
+
+**Damage helpers agree**: `pixels_reading` is 028's and is not defined for a mapped paint; the
+mapped paint's helper is 029's and answers with the instance's box; versions that say where are in
+028's section 4, as 029's section 5 asks.
+
+**N3. Errors of `Frame::maps`.** Section 1 orders the errors of a map's numbers, not of the list: an
+entry that names an instance with no paint, one out of order, or two for one instance. State them
+beside R14's, since p2 builds them.
+
+**N4. "Keeps the origin on the surface, putting the difference in C and F"** (section 5). Rounding C
+afresh as a shape slides off the left or top edge can change a byte of a gradient that only moved by
+whole pixels: 6 of 40,000 pixels in a trial, each by the rounding alone [C]. Harmless, since such a
+shape is redrawn; but say that whole-pixel moves are exact only while the origin itself moves. And
+"K − 1 halved" needs "rounded up": 25 has no half.
