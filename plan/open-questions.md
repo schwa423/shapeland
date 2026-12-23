@@ -990,5 +990,10 @@ section.
   move, keeps its origin and still damages every tile it reaches. So a
   paint's part of the comparison is its content's version as well as its
   place, and the API must say when, and where, an image's content
-  changed; that belongs with OQ-65. Being counted first:
-  [charter](../research/spinext-same-pixels-damage.md). Status: **Open**.
+  changed; that belongs with OQ-65. Counted 2026-12-23
+  ([findings](../research/spinext-same-pixels-damage-findings.md)): 38 to
+  51% of the damaged tiles of the scroll, drag and fade recordings keep
+  their pixels, and comparing what is drawn into a tile finds nearly all;
+  89% for a one-colour circle. Worth an estimated 0.1 to 0.2 ms of GPU
+  time a frame here, more to a compositor or display that redraws less.
+  Status: **Open**.
