@@ -20,6 +20,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
+| `spinext-demo` | The demo's window up to 4096 pixels a side | merging | One constant and its test; goes in with the next full check |
 | `spinext-i6` | Images in Shapeland's own renderer interface (design/024, i6) | being built | Its tests, then its builder, then a full check |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
