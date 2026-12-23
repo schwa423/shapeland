@@ -107,6 +107,16 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
+      The new rule's 4% on Paris 2048 looks like the GPU lowering its own
+      clock because the rule gives it less to do; to be checked with
+      Apple's recorder, no root needed. Then: whether the line that ends
+      the rule is judged at an equal clock; growth 1.25 for the pool
+      (eleven rows of twelve under the line) with an exception for Tiger
+      2048 crossing back in; trimming only shapes larger than the guard
+      rectangle. About 65 lines on the side branch, asked with the
+      timing's result.
+
 - [ ] **Fewer GPU dispatches a frame** (`research/spinext-fewer-dispatches.md`).
       Over half of Tiger's 71 dispatches are the two sorts. Three
       questions, to be put with the padding measurement's result: take up
