@@ -883,3 +883,15 @@ section.
   scale and halving the rest; (B) only for content without crossing or
   abutting edges; a bound judged by eye in place of 4/255. Status:
   **Open**; revisit once `Blur` works in the demo (design/022 step e6).
+- **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
+  The per-tile path (design/023) turns every instance into coverage
+  bytes, tile by tile, before a blend that does not ask where they came
+  from. Could other generators write them: signed distance fields
+  (rounded rects, soft shadows, glows, smooth unions), noise or other
+  animated procedural shapes such as an aurora? To settle: evaluated
+  into bytes, or in the blend with nothing kept; whether 8 bits are
+  enough for wide soft ramps; exactness across backends (square roots,
+  floats) or a tolerance; one dispatch a kind, never one an item; a
+  distance bound that finds a tile's empty and solid cases cheaply; what
+  a raster on the present path would be. Near OQ-26 and OQ-52. Status:
+  **Open**.
