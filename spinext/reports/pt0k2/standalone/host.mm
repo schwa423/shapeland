@@ -77,6 +77,31 @@ int main(int argc, char **argv) {
       uint32_t g = i / 64;
       want[i] = expected(((const Shape *)shapes.contents)[g], (const int4 *)lines.contents + ((uint32_t *)offsets.contents)[g], ((uint32_t *)counts.contents)[g], i % 64);
     }
+    // ONE=963: that group alone, 100 dispatches of one threadgroup.
+    if (const char *one = getenv("ONE")) {
+      const uint32_t g = std::min<uint32_t>(uint32_t(atoi(one)), groups - 1);
+      uint32_t wrong[64] = {0}, value[64] = {0};
+      for (int run = 0; run < 100; ++run) {
+        uint32_t params[12] = {0, 1, 1, 1, total, 1, 1, 0, 0, 1, 0, 0};
+        memset(out.contents, 0xa5, 256);
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+        [c setComputePipelineState:p];
+        [c setBuffer:shapes offset:32 * g atIndex:0]; [c setBytes:params length:48 atIndex:1]; [c setBuffer:counts offset:4 * g atIndex:2];
+        [c setBuffer:offsets offset:4 * g atIndex:3]; [c setBuffer:lines offset:0 atIndex:5];
+        [c setBuffer:out offset:0 atIndex:7];
+        [c dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [c endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.error) { NSLog(@"%@", cb.error); return 2; }
+        const uint32_t *x = (const uint32_t *)out.contents;
+        for (uint32_t t = 0; t < 64; ++t) if (x[t] != want[64 * g + t]) { ++wrong[t]; value[t] = x[t]; }
+      }
+      printf("group %u alone, 100 dispatches:", g);
+      bool any = false;
+      for (uint32_t t = 0; t < 64; ++t) if (wrong[t]) { any = true; printf(" thread %u wrong %u times, %08x for %08x;", t, wrong[t], value[t], want[64 * g + t]); }
+      printf(any ? "\n" : " all right\n");
+      return any;
+    }
     printf("words of %u that differ between two equal dispatches/from the CPU:", 64 * groups);
     for (int run = 0; run < 8; ++run) {
       memset(out.contents, 0xa5, out.length);

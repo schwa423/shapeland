@@ -21,7 +21,12 @@ the CPU.
    differ from the CPU. The kernel holds a
    function marked `noinline`, `wide_divide`, which no input of the test
    reaches. With the function inlined instead (`./repeat INLINED`) every
-   result is right.
+   result is right. **It does not need load:** one of the failing groups
+   dispatched alone, a single threadgroup, is wrong at the same thread
+   with the same value in 100 dispatches of 100 (`ONE=963 ./repeat`). Of
+   12 failing groups tried so, 11 were. The variation shows up when many
+   groups run at once: of 2,000 copies of one group in a dispatch, 0 to 4%
+   come out right.
 2. `quotient_call.metal`: 3,712 of 384,000 words differ from the CPU, the
    same in every run. The same unreached `noinline` function is present;
    inlined, every result is right.
@@ -48,19 +53,24 @@ Unpack the attached archive and, in its folder:
     done
     ./repeat
     ./repeat INLINED
+    ONE=963 ./repeat
+    ONE=963 ./repeat INLINED
     ./quotient_call
     ./quotient_call INLINED
     NEGATIVE=1 ./inlined
     ./inlined
 
-Each program prints eight pairs, one a run: words that differ between the
+Each program prints eight pairs, one a run (with `ONE=963`, one line on
+that group alone): words that differ between the
 two dispatches, then words that differ from the CPU.
 
-**Expected:** `0/0` eight times from all six commands.
+**Expected:** `0/0` eight times from the six commands without `ONE`, and
+`all right` from the two with it.
 
 **Actual:** `./repeat` prints pairs that change from run to run, for
 example `0/67 2/65 2/66 1/66`; `./quotient_call` prints `0/3712`; `NEGATIVE=1 ./inlined` prints
-`0/182`. The other three print `0/0`.
+`0/182`; `ONE=963 ./repeat` prints that thread 32 is wrong 100 times. The
+others print what is expected.
 
 **Configuration:** Apple M1 Max, macOS 26.6.2 (25G83). Not tried on another
 GPU or another version of macOS.
