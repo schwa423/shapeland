@@ -60,8 +60,8 @@ pub trait RendersIntoImages: Renderer {
 ///   byte, with its own damage.
 /// - R44: every image fixture whose damage covers the surface, rendered
 ///   again with seeded damage: F on D_T and the previous bytes elsewhere.
-/// - P7 ([`p7_cases`]): at m = 0 the texel's bytes, after the mark and the
-///   clamp, over an opaque instance: both kinds, marked and unmarked,
+/// - P7 ([`p7_cases`]): at m = 0 the texel's bytes, after R50's last two
+///   steps, over an opaque instance: both kinds, painted opaque and not,
 ///   texels that break R5, a source inside an atlas, footprints past each
 ///   edge of the surface.
 /// - P8 ([`p8_cases`]): a group against an image that holds its buffer, at
@@ -434,7 +434,8 @@ fn compare_frames(
     }
 }
 
-/// R50's last two steps, for a colour texel: the mark, then the clamp.
+/// R50's last two steps, for a colour texel: alpha 255 for an opaque
+/// paint, then the clamp.
 fn drawn_texel(opaque: bool, t: &[u8]) -> [u8; 4] {
     let a = if opaque { 255 } else { t[3] };
     [t[0].min(a), t[1].min(a), t[2].min(a), a]
@@ -446,12 +447,11 @@ fn over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
     std::array::from_fn(|c| (u32::from(src[c]) + div255(u32::from(dst[c]) * inv)) as u8)
 }
 
-fn desc(width: u32, height: u32, kind: ImageKind, opaque: bool) -> ImageDesc {
+fn desc(width: u32, height: u32, kind: ImageKind) -> ImageDesc {
     ImageDesc {
         width,
         height,
         kind,
-        opaque,
     }
 }
 
@@ -462,18 +462,20 @@ fn random_image(rng: &mut Rng, desc: ImageDesc) -> ImageContent {
     ImageContent::new(desc, bytes)
 }
 
-/// The kinds of image: colour, colour marked opaque, coverage.
+/// What an image is and whether its paints are opaque: colour, colour
+/// painted opaque, coverage.
 const KINDS: [(&str, ImageKind, bool); 3] = [
     ("colour", ImageKind::Color, false),
-    ("marked colour", ImageKind::Color, true),
+    ("opaque colour", ImageKind::Color, true),
     ("coverage", ImageKind::Coverage, false),
 ];
 
 /// Shows every texel of an image of up to 96 × 96 texels through one
-/// render, at m = 0 over (0, 0, 0, 0) with colour (255, 255, 255, 255),
-/// and compares with `content` as P7 gives it. `cover` is a raster of
-/// [`cover_fill`]. The surface has two pixels more than the image each
-/// way, which stay (0, 0, 0, 0).
+/// render, by a paint that is `opaque` or not, at m = 0 over (0, 0, 0, 0)
+/// with colour (255, 255, 255, 255), and compares with `content` as P7
+/// gives it. `cover` is a raster of [`cover_fill`]. The surface has two
+/// pixels more than the image each way, which stay (0, 0, 0, 0).
+#[allow(clippy::too_many_arguments)]
 fn expect_texels(
     rec: &mut Recorder,
     r: &mut dyn Renderer,
@@ -481,6 +483,7 @@ fn expect_texels(
     case: &str,
     cover: RasterId,
     id: ImageId,
+    opaque: bool,
     content: &ImageContent,
 ) {
     rec.case();
@@ -495,13 +498,14 @@ fn expect_texels(
         ax: 1,
         ay: 1,
         m: 0,
+        opaque,
     }];
     let mut expected = Target::new(size);
     for v in 0..d.height {
         for u in 0..d.width {
             let t = content.texel(u, v);
             let p = match d.kind {
-                ImageKind::Color => drawn_texel(d.opaque, t),
+                ImageKind::Color => drawn_texel(opaque, t),
                 ImageKind::Coverage => [t[0]; 4],
             };
             expected.set_pixel(u + 1, v + 1, Color::from_bytes(p));
@@ -617,8 +621,8 @@ fn covers_surface(fixture: &FrameImageCase) -> bool {
 /// opaque instance over the surface, then an instance of a larger
 /// rectangle, placed off its own grid's origin, with a paint: the source is
 /// a part of a random image, whose other texels are unlike it. Opacity
-/// 255. Inside the footprint the pixel is the texel's bytes, after the
-/// mark and the clamp, over the instance below (R39); outside it is that
+/// 255. Inside the footprint the pixel is the texel's bytes, after
+/// R50's last two steps, over the instance below (R39); outside it is that
 /// instance. For a coverage image the instance's colour scaled by the
 /// texel stands for the texel's bytes (R38).
 fn p7_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
@@ -634,7 +638,7 @@ fn p7_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
             ("past the right and bottom edges", 17, 11),
         ] {
             let case = format!("P7, {kind_name} image, footprint {place}");
-            let content = random_image(&mut rng, desc(53, 37, kind, opaque));
+            let content = random_image(&mut rng, desc(53, 37, kind));
             // 36 × 20 inside the surface, or 46 × 30, which spans it.
             let source = match place {
                 "over the whole surface" => TexelRect::new(5, 4, 51, 34),
@@ -662,6 +666,7 @@ fn p7_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                 ax,
                 ay,
                 m: 0,
+                opaque,
             };
             frame.paints = vec![paint];
             let at = footprint(&paint);
@@ -766,6 +771,7 @@ fn p8_contents(made: &Made) -> (Vec<Instance>, Vec<Group>, Paint) {
         ax: 2,
         ay: 1,
         m: 1,
+        opaque: false,
     };
     (instances, vec![sub], paint)
 }
@@ -821,7 +827,7 @@ fn p8_around(
 fn p8_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     let size = P8_SIZE;
     let mut rng = Rng::new(0x1AA_0009);
-    let inner = random_image(&mut rng, desc(8, 6, ImageKind::Color, false));
+    let inner = random_image(&mut rng, desc(8, 6, ImageKind::Color));
     let name = "P8 frames";
     let images = [inner];
     let Some(mut made) = Made::new(rec, r, "P8", name, &p8_fills(), &images, Upload::Whole) else {
@@ -857,7 +863,7 @@ fn p8_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                 div255(u32::from(c) * u32::from(opacity))
             };
             // The buffer in an atlas, at texel (3, 2).
-            let mut atlas = random_image(&mut rng, desc(27, 16, ImageKind::Color, false));
+            let mut atlas = random_image(&mut rng, desc(27, 16, ImageKind::Color));
             for y in 0..size.height {
                 for x in 0..size.width {
                     if factor(x, y) != 255 {
@@ -909,6 +915,7 @@ fn p8_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                     ax: 0,
                     ay: 0,
                     m: 0,
+                    opaque: false,
                 };
                 (vec![inst], vec![], vec![paint])
             });
@@ -961,7 +968,7 @@ fn p9_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
         for (kind_name, kind, opaque) in KINDS {
             rec.case();
             let case = format!("P9, m {m}, {kind_name} image");
-            let content = random_image(&mut rng, desc(6, 5, kind, opaque));
+            let content = random_image(&mut rng, desc(6, 5, kind));
             let whole = Upload::Whole;
             let fills = [cover_fill()];
             let Some(made) = Made::new(rec, r, "P9", &case, &fills, &[content], whole) else {
@@ -983,6 +990,7 @@ fn p9_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                     ax,
                     ay,
                     m,
+                    opaque,
                 }];
                 f
             };
@@ -1039,9 +1047,9 @@ fn atlas_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     for m in 0..=MAX_PAINT_ENLARGEMENT {
         for (kind_name, kind, opaque) in KINDS {
             let case = format!("atlas, m {m}, {kind_name} image");
-            let atlas = random_image(&mut rng, desc(11, 9, kind, opaque));
+            let atlas = random_image(&mut rng, desc(11, 9, kind));
             let source = TexelRect::new(3, 2, 7, 5);
-            let alone = ImageContent::new(desc(4, 3, kind, opaque), atlas.rows(source));
+            let alone = ImageContent::new(desc(4, 3, kind), atlas.rows(source));
             let images = [atlas.clone(), alone.clone(), alone, atlas];
             let whole = Upload::Whole;
             let Some(made) = Made::new(rec, r, "R46", &case, &[cover_fill()], &images, whole)
@@ -1068,6 +1076,7 @@ fn atlas_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                         ax: origins[k].0,
                         ay: origins[k].1,
                         m,
+                        opaque,
                     })
                     .collect();
                 f
@@ -1097,15 +1106,16 @@ fn atlas_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
 
 /// R46: frames that differ from the one before in one part of a paint,
 /// with everything kept, give the bytes they give with the image and the
-/// raster just made: the origin, m, the source and the image, each alone.
+/// raster just made: the origin, m, the source and the image (with whether
+/// the paint is opaque), each alone.
 fn changed_alone(rec: &mut Recorder, r: &mut dyn Renderer) {
     let name = "one part of a paint changed";
     let size = SurfaceSize::new(29, 23);
     let mut rng = Rng::new(0x1AA_0014);
     let images = [
-        random_image(&mut rng, desc(9, 8, ImageKind::Color, false)),
-        random_image(&mut rng, desc(9, 8, ImageKind::Color, true)),
-        random_image(&mut rng, desc(9, 8, ImageKind::Coverage, false)),
+        random_image(&mut rng, desc(9, 8, ImageKind::Color)),
+        random_image(&mut rng, desc(9, 8, ImageKind::Color)),
+        random_image(&mut rng, desc(9, 8, ImageKind::Coverage)),
     ];
     let first = Paint {
         instance: 0,
@@ -1114,6 +1124,7 @@ fn changed_alone(rec: &mut Recorder, r: &mut dyn Renderer) {
         ax: 2,
         ay: 1,
         m: 2,
+        opaque: false,
     };
     let mut paints = vec![first];
     let mut then = |change: fn(&mut Paint)| {
@@ -1130,9 +1141,9 @@ fn changed_alone(rec: &mut Recorder, r: &mut dyn Renderer) {
     then(|p| p.source.v0 = 3);
     then(|p| p.source.u1 = 9);
     then(|p| p.source.v1 = 5);
-    then(|p| p.image = ImageId(1));
+    then(|p| (p.image, p.opaque) = (ImageId(1), true));
     then(|p| p.m = 3);
-    then(|p| p.image = ImageId(2));
+    then(|p| (p.image, p.opaque) = (ImageId(2), false));
     then(|p| p.source = TexelRect::new(4, 0, 9, 8));
     then(|p| p.image = ImageId(0));
     let previous = noise(size, 0x1AA_0015);
@@ -1195,19 +1206,19 @@ fn far_origin_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
             let case = format!("far origin in {axis}, {kind_name} image");
             let (d, near, part) = if wide {
                 (
-                    desc(long, 1, kind, opaque),
+                    desc(long, 1, kind),
                     TexelRect::new(4093, 0, 4099, 1),
                     (6, 1),
                 )
             } else {
                 (
-                    desc(1, long, kind, opaque),
+                    desc(1, long, kind),
                     TexelRect::new(0, 4093, 1, 4099),
                     (1, 6),
                 )
             };
             let full = random_image(&mut rng, d);
-            let part = ImageContent::new(desc(part.0, part.1, kind, opaque), full.rows(near));
+            let part = ImageContent::new(desc(part.0, part.1, kind), full.rows(near));
             let images = [full, part];
             let whole = Upload::Whole;
             let Some(made) = Made::new(rec, r, "R50", &case, &[cover_fill()], &images, whole)
@@ -1233,6 +1244,7 @@ fn far_origin_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                     ax,
                     ay,
                     m: 8,
+                    opaque,
                 }];
                 f
             };
@@ -1265,7 +1277,7 @@ fn texel_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     for (kind_name, kind, opaque) in KINDS {
         // Widths that are and are not multiples of four.
         for (w, h) in [(8, 5), (7, 6), (1, 1), (33, 40)] {
-            let d = desc(w, h, kind, opaque);
+            let d = desc(w, h, kind);
             let case = format!("{kind_name} image {w} × {h}");
             let zero = ImageContent::new(d, vec![0; d.kind.texel_bytes() * (w * h) as usize]);
 
@@ -1281,12 +1293,12 @@ fn texel_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                 };
                 ids.push(id);
                 let case = format!("{case}, {what}");
-                expect_texels(rec, r, "R49", &case, cover, id, &zero);
+                expect_texels(rec, r, "R49", &case, cover, id, opaque, &zero);
                 if again == 0 {
                     let full = ImageContent::new(d, vec![255; zero.texels.len()]);
                     let whole = TexelRect::of_image(d);
                     if write(rec, r, "R49", &case, id, whole, &full.texels) {
-                        expect_texels(rec, r, "R49", &case, cover, id, &full);
+                        expect_texels(rec, r, "R49", &case, cover, id, opaque, &full);
                     }
                 }
                 release_image(rec, r, "R49", &case, id);
@@ -1308,10 +1320,10 @@ fn texel_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                     content.write(rect, &bytes);
                 }
                 if k == 0 || rng.below(2) == 0 {
-                    expect_texels(rec, r, "R46", &case, cover, id, &content);
+                    expect_texels(rec, r, "R46", &case, cover, id, opaque, &content);
                 }
             }
-            expect_texels(rec, r, "R46", &case, cover, id, &content);
+            expect_texels(rec, r, "R46", &case, cover, id, opaque, &content);
             release_image(rec, r, "R49", &case, id);
         }
     }
@@ -1328,7 +1340,7 @@ fn texel_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     .into_iter()
     .enumerate()
     {
-        let content = random_image(&mut rng, desc(w, h, kind, false));
+        let content = random_image(&mut rng, desc(w, h, kind));
         let case = format!("image {k} of several");
         if let Some(id) = make_image(rec, r, "R49", &case, &content, Upload::Whole) {
             ids.push(id);
@@ -1346,7 +1358,7 @@ fn texel_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
         }
         for (id, content) in &held {
             let case = format!("several images, round {round}, {id:?}");
-            expect_texels(rec, r, "R49", &case, cover, *id, content);
+            expect_texels(rec, r, "R49", &case, cover, *id, false, content);
         }
         let (id, _) = held.remove(rng.below(held.len()));
         release_image(rec, r, "R49", "several images", id);
@@ -1392,9 +1404,9 @@ fn write_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
     let name = "image errors";
     let mut rng = Rng::new(0x1AA_000E);
     let contents = [
-        random_image(&mut rng, desc(10, 6, ImageKind::Color, false)),
-        random_image(&mut rng, desc(10, 6, ImageKind::Coverage, false)),
-        random_image(&mut rng, desc(3, 3, ImageKind::Color, false)),
+        random_image(&mut rng, desc(10, 6, ImageKind::Color)),
+        random_image(&mut rng, desc(10, 6, ImageKind::Coverage)),
+        random_image(&mut rng, desc(3, 3, ImageKind::Color)),
     ];
     let whole = Upload::Whole;
     let Some(mut made) = Made::new(rec, r, "R49", name, &[cover_fill()], &contents, whole) else {
@@ -1408,8 +1420,8 @@ fn write_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
     let unknown = unknown_image(&made.images);
     let unchanged = |rec: &mut Recorder, r: &mut dyn Renderer, case: &str| {
         let case = format!("{case}: the images after it");
-        expect_texels(rec, r, "R7", &case, cover, color, &contents[0]);
-        expect_texels(rec, r, "R7", &case, cover, coverage, &contents[1]);
+        expect_texels(rec, r, "R7", &case, cover, color, false, &contents[0]);
+        expect_texels(rec, r, "R7", &case, cover, coverage, false, &contents[1]);
     };
 
     let side = MAX_IMAGE_DIMENSION;
@@ -1425,7 +1437,7 @@ fn write_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
     ] {
         for kind in [ImageKind::Color, ImageKind::Coverage] {
             let case = format!("making a {kind:?} image {width} × {height}");
-            let got = r.create_image(desc(width, height, kind, false));
+            let got = r.create_image(desc(width, height, kind));
             if let Ok(id) = got {
                 release_image(rec, r, "R7", &case, id);
             }
@@ -1520,9 +1532,9 @@ fn paint_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
     let size = SurfaceSize::new(12, 10);
     let mut rng = Rng::new(0x1AA_000F);
     let contents = [
-        random_image(&mut rng, desc(10, 6, ImageKind::Color, false)),
-        random_image(&mut rng, desc(5, 9, ImageKind::Coverage, false)),
-        random_image(&mut rng, desc(10, 6, ImageKind::Color, false)),
+        random_image(&mut rng, desc(10, 6, ImageKind::Color)),
+        random_image(&mut rng, desc(5, 9, ImageKind::Coverage)),
+        random_image(&mut rng, desc(10, 6, ImageKind::Color)),
     ];
     let whole = Upload::Whole;
     let Some(mut made) = Made::new(rec, r, "R49", name, &[cover_fill()], &contents, whole) else {
@@ -1542,6 +1554,7 @@ fn paint_errors(rec: &mut Recorder, r: &mut dyn Renderer) {
         ax: 1,
         ay: -2,
         m: 1,
+        opaque: false,
     };
     let frame = |paints: Vec<Paint>| {
         let mut f = Frame::new(size, Color::new(10, 20, 30, 255));
@@ -1777,7 +1790,7 @@ fn limit_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
     ] {
         rec.case();
         let case = format!("a {kind:?} image {width} × {height}");
-        let Some(id) = create(rec, r, &case, desc(width, height, kind, false)) else {
+        let Some(id) = create(rec, r, &case, desc(width, height, kind)) else {
             continue;
         };
         let corner = TexelRect::new(width - 4, height - 1, width, height);
@@ -1798,6 +1811,7 @@ fn limit_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                 ax: 2,
                 ay: 3,
                 m: 0,
+                opaque: false,
             }];
             let mut expected = Target::filled(size, below);
             for (k, t) in bytes.chunks_exact(kind.texel_bytes()).enumerate() {
@@ -1817,7 +1831,7 @@ fn limit_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
 
     // Origins at the limit: from +2^20 no footprint reaches the surface,
     // and from -2^20 one of 4096 texels at m = 8 ends at pixel 0.
-    let d = desc(4097, 1, ImageKind::Coverage, false);
+    let d = desc(4097, 1, ImageKind::Coverage);
     let content = ImageContent::new(d, vec![255; 4097]);
     let l = MAX_PAINT_ORIGIN;
     let case = "origins at ±2^20";
@@ -1840,6 +1854,7 @@ fn limit_cases(rec: &mut Recorder, r: &mut dyn Renderer) {
                 ax,
                 ay,
                 m: 8,
+                opaque: false,
             }];
             let expected = Target::filled(size, if covered { color } else { below });
             let previous = noise(size, 0x1AA_0012);
@@ -2220,8 +2235,8 @@ const INTO_SEEDS: std::ops::Range<u64> = 0x1AA_1300..0x1AA_1306;
 ///   rendered into an image;
 /// - a write before and a write after a render, with no other call
 ///   between, in call order;
-/// - a marked image: the render writes the frame's bytes and the mark
-///   changes only how they are drawn;
+/// - an image whose paints are opaque: the render writes the frame's bytes,
+///   and opaque changes only how they are drawn;
 /// - R7's errors: an image not held, a size that is not the surface's, a
 ///   coverage image, a paint that names the image; each leaves the image
 ///   unchanged.
@@ -2268,7 +2283,8 @@ fn renders_of_a_scene(
         rec.case();
         return;
     };
-    let d = desc(size.width, size.height, ImageKind::Color, seed % 2 == 1);
+    let opaque = seed % 2 == 1;
+    let d = desc(size.width, size.height, ImageKind::Color);
     let start = ImageContent::new(d, noise(size, seed).into_bytes());
     let images = [start.clone(), start.clone(), start.clone()];
     let Some(own) = Made::new(rec, r, "R46", &name, &[cover_fill()], &images, whole) else {
@@ -2300,14 +2316,14 @@ fn renders_of_a_scene(
             damaged.damage = damage;
             render(rec, r, "R46", &case, &damaged, tile, &mut target);
             content = ImageContent::new(d, target.as_bytes().to_vec());
-            expect_texels(rec, r, "R46", &case, cover, into, &content);
+            expect_texels(rec, r, "R46", &case, cover, into, opaque, &content);
 
             let after = random_write_rect(&mut rng, d);
             let bytes = random_rows(&mut rng, d, after);
             render_into(rec, r, &case, &damaged, tile, &damaged.damage, into);
             write(rec, r, "R46", &case, into, after, &bytes);
             content.write(after, &bytes);
-            expect_texels(rec, r, "R46", &case, cover, into, &content);
+            expect_texels(rec, r, "R46", &case, cover, into, opaque, &content);
             let all = TexelRect::of_image(d);
             write(rec, r, "R46", &case, twin, all, &content.texels);
         }
@@ -2325,6 +2341,7 @@ fn renders_of_a_scene(
                 ax: -3,
                 ay: 2,
                 m: 1,
+                opaque,
             }];
             f
         };
@@ -2349,7 +2366,7 @@ fn renders_of_a_scene(
         let mut chained = Target::new(size);
         render(rec, r, "R46", &case, &show(twin), tile, &mut chained);
         let chained = ImageContent::new(d, chained.into_bytes());
-        expect_texels(rec, r, "R46", &case, cover, second, &chained);
+        expect_texels(rec, r, "R46", &case, cover, second, opaque, &chained);
         content = ImageContent::new(d, first.into_bytes());
     }
     own.release(rec, r, "R46", &name);
@@ -2361,9 +2378,9 @@ fn into_errors(rec: &mut Recorder, r: &mut dyn RendersIntoImages) {
     let name = "render into an image, errors";
     let mut rng = Rng::new(0x1AA_0013);
     let contents = [
-        random_image(&mut rng, desc(12, 7, ImageKind::Color, false)),
-        random_image(&mut rng, desc(12, 7, ImageKind::Coverage, false)),
-        random_image(&mut rng, desc(5, 5, ImageKind::Color, false)),
+        random_image(&mut rng, desc(12, 7, ImageKind::Color)),
+        random_image(&mut rng, desc(12, 7, ImageKind::Coverage)),
+        random_image(&mut rng, desc(5, 5, ImageKind::Color)),
     ];
     let whole = Upload::Whole;
     let Some(made) = Made::new(rec, r, "R7", name, &[cover_fill()], &contents, whole) else {
@@ -2382,6 +2399,7 @@ fn into_errors(rec: &mut Recorder, r: &mut dyn RendersIntoImages) {
         ax: 0,
         ay: 0,
         m: 0,
+        opaque: false,
     };
     let frame = |width, height, paints: Vec<Paint>| {
         let mut f = Frame::new(SurfaceSize::new(width, height), Color::WHITE);
@@ -2460,7 +2478,7 @@ fn into_errors(rec: &mut Recorder, r: &mut dyn RendersIntoImages) {
         expect_error(rec, &case, error, got);
         for (id, content) in made.images.iter().zip(&contents) {
             let case = format!("{case}: the images after it");
-            expect_texels(rec, r, "R7", &case, cover, *id, content);
+            expect_texels(rec, r, "R7", &case, cover, *id, false, content);
         }
     }
     made.release(rec, r, "R7", name);

@@ -73,10 +73,10 @@ impl<'a> Painted<'a> {
         self.image.desc.kind
     }
 
-    /// Whether the image is a colour image marked opaque: every value has
+    /// Whether this is an opaque paint of a colour image: every value has
     /// alpha 255 (R50).
     pub fn opaque(&self) -> bool {
-        self.image.desc.opaque && self.kind() == ImageKind::Color
+        self.paint.opaque && self.kind() == ImageKind::Color
     }
 
     /// R50: the footprint, as (x0, y0, x1, y1).
@@ -104,8 +104,8 @@ impl<'a> Painted<'a> {
     }
 
     /// For m ≥ 1: R50's values at surface pixels (x, y), (x + 1, y), ...
-    /// into `out`, all in the footprint, before the opaque mark and the
-    /// minimum with alpha.
+    /// into `out`, all in the footprint, before R50's last two steps:
+    /// alpha 255 for an opaque paint and the minimum with alpha.
     fn filter<const N: usize>(&self, x: i64, y: i64, out: &mut [[u8; N]]) {
         let p = &self.paint;
         let r = p.source;
@@ -167,7 +167,7 @@ impl<'a> Painted<'a> {
         } else {
             self.filter(x, y, out);
         }
-        if self.image.desc.opaque {
+        if self.paint.opaque {
             // Each colour byte is then at most its alpha.
             for p in out {
                 p[3] = 255;

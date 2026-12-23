@@ -1,7 +1,7 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! R41's stop below an image marked opaque, which no output shows: the
+//! R41's stop below an opaque paint of an image, which no output shows: the
 //! instances it leaves out, and that leaving them out gives `cpu`'s bytes
 //! in nested groups. Check 15 compares frames with images in general.
 
@@ -18,9 +18,9 @@ use crate::SimdRenderer;
 const SIZE: SurfaceSize = SurfaceSize::new(37, 21);
 
 /// Raster ids: a rectangle over the whole surface, and one over part of
-/// it with partly covered edges. Image ids: colour images of 24 × 16
-/// texels, marked opaque and not, and a coverage image marked opaque,
-/// which R49 gives no meaning.
+/// it with partly covered edges. Image ids: images of 24 × 16 texels, two
+/// colour images, of which [`paint`] paints one opaque and one not, and a
+/// coverage image, which it paints opaque: R50 gives that no effect.
 const COVER: RasterId = RasterId(0);
 const PART: RasterId = RasterId(1);
 const OPAQUE: ImageId = ImageId(0);
@@ -40,16 +40,15 @@ fn setup(r: &mut dyn Renderer) {
     let fills = [rect(-320, -320, 1920, 1920), rect(150, 90, 900, 500)];
     assert_eq!(r.rasterize_all(&fills).unwrap(), [COVER, PART]);
     let mut rng = Rng::new(0x1AA_1501);
-    for (id, kind, opaque) in [
-        (OPAQUE, ImageKind::Color, true),
-        (PLAIN, ImageKind::Color, false),
-        (COVERAGE, ImageKind::Coverage, true),
+    for (id, kind) in [
+        (OPAQUE, ImageKind::Color),
+        (PLAIN, ImageKind::Color),
+        (COVERAGE, ImageKind::Coverage),
     ] {
         let desc = ImageDesc {
             width: 24,
             height: 16,
             kind,
-            opaque,
         };
         assert_eq!(r.create_image(desc), Ok(id));
         let bytes: Vec<u8> = (0..24 * 16 * kind.texel_bytes())
@@ -72,7 +71,8 @@ fn instance(raster: RasterId, group: u32) -> Instance {
     }
 }
 
-/// A paint of the whole image over [ax, ax + 48) × [ay, ay + 32).
+/// A paint of the whole image over [ax, ax + 48) × [ay, ay + 32), opaque
+/// but for [`PLAIN`].
 fn paint(instance: u32, image: ImageId, ax: i32, ay: i32) -> Paint {
     Paint {
         instance,
@@ -81,6 +81,7 @@ fn paint(instance: u32, image: ImageId, ax: i32, ay: i32) -> Paint {
         ax,
         ay,
         m: 1,
+        opaque: image != PLAIN,
     }
 }
 
@@ -100,14 +101,15 @@ fn visible(simd: &SimdRenderer, frame: &Frame, x0: i64, w: usize) -> Vec<u32> {
     out
 }
 
-/// An opaque image hides what is below it on its own stack level: within
-/// a group that may be isolated the instances of that group, elsewhere
-/// all. It hides nothing where its mark is missing or means nothing, its
-/// opacity or coverage is below 255, or the region passes its box.
+/// An image painted opaque hides what is below it on its own stack level:
+/// within a group that may be isolated the instances of that group,
+/// elsewhere all. It hides nothing where its paint is not opaque or is so
+/// without effect, its opacity or coverage is below 255, or the region
+/// passes its box.
 ///
-/// Mutations checked: the mark ignored, the opacity ignored, the coverage
-/// ignored, the box ignored, and the isolated group taken for the root
-/// each fail this test.
+/// Mutations checked: `Paint::opaque` ignored, the opacity ignored, the
+/// coverage ignored, the box ignored, and the isolated group taken for the
+/// root each fail this test.
 #[test]
 fn an_opaque_image_hides_its_level_only() {
     let mut simd = SimdRenderer::with_threads(1);
@@ -196,7 +198,7 @@ fn fill_group(frame: &mut Frame, g: u32, depth: u32, rng: &mut Rng) {
     }
 }
 
-/// Frames of nested groups with opaque images at every level equal
+/// Frames of nested groups with images painted opaque at every level equal
 /// `cpu`'s, whole and in narrow damage, at every tile size, with both
 /// forms of the kernels.
 ///

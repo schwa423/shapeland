@@ -32,12 +32,11 @@ use super::stage_check::{Staged, fill, rect, target_pattern};
 pub const EVERYWHERE: Rect = Rect::new(-1 << 20, -1 << 20, 1 << 20, 1 << 20);
 
 /// A colour or coverage image's description.
-pub fn desc(width: u32, height: u32, kind: ImageKind, opaque: bool) -> ImageDesc {
+pub fn desc(width: u32, height: u32, kind: ImageKind) -> ImageDesc {
     ImageDesc {
         width,
         height,
         kind,
-        opaque,
     }
 }
 
@@ -59,9 +58,9 @@ pub fn div255(v: u32) -> u32 {
 }
 
 /// R50's value at surface pixel (`x`, `y`) of `paint`, whose image is
-/// `image`, after the mark and the clamp: four channels, or the one of a
-/// coverage image four times. Every quantity a signed 64-bit integer and
-/// every division a division, as the text has it.
+/// `image`, after alpha 255 for an opaque paint and the clamp: four
+/// channels, or the one of a coverage image four times. Every quantity a
+/// signed 64-bit integer and every division a division, as the text has it.
 pub fn r50(image: &ImageContent, paint: &Paint, x: i32, y: i32) -> [u8; 4] {
     let s = 1i64 << paint.m;
     let r = paint.source;
@@ -85,7 +84,7 @@ pub fn r50(image: &ImageContent, paint: &Paint, x: i32, y: i32) -> [u8; 4] {
     };
     let mut p = [value(0), value(1), value(2), value(3)];
     if image.desc.kind == ImageKind::Color {
-        if image.desc.opaque {
+        if paint.opaque {
             p[3] = 255;
         }
         p = p.map(|c| c.min(p[3]));
@@ -144,7 +143,7 @@ pub fn whole(raster: RasterId, color: Color, opacity: u8) -> Instance {
 
 /// A paint of instance 0 with all of an image of `desc` at m = 0 from the
 /// surface's first pixel.
-pub fn plain_paint(image: ImageId, desc: ImageDesc) -> Paint {
+pub fn plain_paint(image: ImageId, desc: ImageDesc, opaque: bool) -> Paint {
     Paint {
         instance: 0,
         image,
@@ -152,6 +151,7 @@ pub fn plain_paint(image: ImageId, desc: ImageDesc) -> Paint {
         ax: 0,
         ay: 0,
         m: 0,
+        opaque,
     }
 }
 
@@ -196,22 +196,23 @@ pub fn painted_target(
     Target::from_bytes(size, bytes)
 }
 
-/// Draws `image` alone, a pixel a texel, and requires it to hold
-/// `content`. A colour image is drawn onto (0, 0, 0, 0), which shows each
-/// texel after the clamp; a coverage image in opaque white, which shows
-/// each byte.
+/// Draws `image` alone, a pixel a texel, by a paint that is `opaque` or
+/// not, and requires it to hold `content`. A colour image is drawn onto
+/// (0, 0, 0, 0), which shows each texel after the clamp; a coverage image
+/// in opaque white, which shows each byte.
 #[track_caller]
 pub fn expect_image(
     what: &str,
     r: &mut dyn Renderer,
     cover: RasterId,
     image: ImageId,
+    opaque: bool,
     content: &ImageContent,
 ) {
     let d = content.desc;
     let size = SurfaceSize::new(d.width, d.height);
     let how = (Color::WHITE, 255);
-    let paint = plain_paint(image, d);
+    let paint = plain_paint(image, d, opaque);
     let frame = painted_frame(size, Color::TRANSPARENT, cover, how, paint);
     let mut got = Target::new(size);
     r.render(&frame, TileSize::T16, &mut got)
@@ -321,9 +322,9 @@ pub fn into_error_order<R: IntoImage>(r: &mut R) {
     let size = SurfaceSize::new(12, 7);
     let contents = [
         // Neither the surface's size nor a colour image.
-        random_image(&mut rng, desc(9, 7, ImageKind::Coverage, false)),
-        random_image(&mut rng, desc(12, 7, ImageKind::Coverage, false)),
-        random_image(&mut rng, desc(12, 7, ImageKind::Color, false)),
+        random_image(&mut rng, desc(9, 7, ImageKind::Coverage)),
+        random_image(&mut rng, desc(12, 7, ImageKind::Coverage)),
+        random_image(&mut rng, desc(12, 7, ImageKind::Color)),
     ];
     let ids = contents.each_ref().map(|c| make(r, c));
     let unknown = ImageId(ids.iter().map(|i| i.0).max().unwrap() + 100);
@@ -335,6 +336,7 @@ pub fn into_error_order<R: IntoImage>(r: &mut R) {
         ax: 0,
         ay: 0,
         m: 0,
+        opaque: false,
     };
     let mut frame = Frame::new(size, Color::WHITE);
     frame.instances = vec![whole(raster, Color::new(9, 9, 9, 99), 255); 3];
@@ -426,7 +428,7 @@ pub fn into_error_order<R: IntoImage>(r: &mut R) {
         let got = r.draw_into(frame, TileSize::T8, damage, image);
         assert_eq!(got, Err(error), "{what}");
         for (id, content) in ids.iter().zip(&contents) {
-            expect_image(what, r, raster, *id, content);
+            expect_image(what, r, raster, *id, false, content);
         }
     }
     for id in ids {

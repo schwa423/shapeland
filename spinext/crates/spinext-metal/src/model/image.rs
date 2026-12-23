@@ -83,9 +83,9 @@ pub fn image_row(desc: ImageDesc, base: u32) -> ImageRow {
 ///
 /// - `reserved0` is the paint's index plus one;
 /// - the clip rectangle is cut to the paint's footprint (R37);
-/// - the colour word is alpha 255 for an image marked opaque, else 0: the
-///   opaque skip reads only its alpha. A coverage image's colour is in its
-///   paint row.
+/// - the colour word is alpha 255 for an opaque paint of a colour image,
+///   else 0: the opaque skip reads only its alpha. A coverage image's
+///   colour is in its paint row.
 ///
 /// The rows of instances without a paint, the groups and the background
 /// are left as they are. Checks nothing: the caller validates the frame.
@@ -113,7 +113,7 @@ pub fn image_tables(
             form: u32::from(p.m)
                 | match desc.kind {
                     ImageKind::Coverage => PAINT_COVERAGE,
-                    ImageKind::Color if desc.opaque => PAINT_OPAQUE,
+                    ImageKind::Color if p.opaque => PAINT_OPAQUE,
                     ImageKind::Color => 0,
                 },
             color: rgba8(frame.instances[p.instance as usize].color),
@@ -126,7 +126,7 @@ pub fn image_tables(
         row.clip_y0 = row.clip_y0.max(y0);
         row.clip_x1 = row.clip_x1.min(x1);
         row.clip_y1 = row.clip_y1.min(y1);
-        row.color = if desc.kind == ImageKind::Color && desc.opaque {
+        row.color = if desc.kind == ImageKind::Color && p.opaque {
             0xFF00_0000
         } else {
             0
@@ -249,8 +249,8 @@ fn texel(row: &ImageRow, coverage: bool, u: u32, v: u32, pool: &[u32]) -> [u32; 
 }
 
 /// R50: the value of paint row `paint` at surface pixel (`x`, `y`), after
-/// the opaque mark and the clamp to alpha, as an `RGBA8` word; for a
-/// coverage image, the value p in each of the four bytes.
+/// alpha 255 for an opaque paint and the clamp to alpha, as an `RGBA8`
+/// word; for a coverage image, the value p in each of the four bytes.
 ///
 /// The pixel is one of the paint's footprint; for any other, and for rows
 /// no valid frame gives, the value is unspecified but the pool is read
@@ -293,7 +293,7 @@ pub fn paint_value(images: &ImageInputs<'_>, paint: u32, x: i32, y: i32) -> u32 
         });
     }
     if !coverage {
-        // The mark first, then the clamp to alpha.
+        // An opaque paint's alpha first, then the clamp to it.
         if p.form & PAINT_OPAQUE != 0 {
             value[3] = 255;
         }

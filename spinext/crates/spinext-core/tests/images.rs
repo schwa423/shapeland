@@ -26,7 +26,6 @@ fn desc(width: u32, height: u32, kind: ImageKind) -> ImageDesc {
         width,
         height,
         kind,
-        opaque: false,
     }
 }
 
@@ -61,6 +60,7 @@ fn paint(k: u32) -> Paint {
         ax: -3,
         ay: 5,
         m: 2,
+        opaque: false,
     }
 }
 

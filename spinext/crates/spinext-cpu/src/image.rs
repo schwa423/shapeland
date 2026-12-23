@@ -82,8 +82,8 @@ fn axis(d: i64, s: i64, t0: u32, n: u32) -> (i64, i64, i64) {
 }
 
 /// R50: byte `c` of the value of `paint`, whose image is `image`, at
-/// surface pixel (x, y), before the opaque mark and the minimum with
-/// alpha.
+/// surface pixel (x, y), before R50's last two steps: alpha 255 for an
+/// opaque paint and the minimum with alpha.
 fn filtered(paint: &Paint, image: &Image, x: i64, y: i64, c: usize) -> u8 {
     let s = 1i64 << paint.m;
     let r = paint.source;
@@ -110,8 +110,8 @@ pub(crate) fn painted(
     match image.desc.kind {
         ImageKind::Color => {
             let mut p: [u8; 4] = std::array::from_fn(|c| filtered(paint, image, x, y, c));
-            // R50: the mark first, then the minimum with alpha.
-            if image.desc.opaque {
+            // R50: an opaque paint's alpha first, then the minimum with it.
+            if paint.opaque {
                 p[3] = 255;
             }
             let a = p[3];
@@ -140,7 +140,6 @@ mod tests {
             width: 2,
             height: 1,
             kind: ImageKind::Color,
-            opaque: false,
         };
         let paint = Paint {
             instance: 0,
@@ -149,6 +148,7 @@ mod tests {
             ax: 0,
             ay: 0,
             m: 1,
+            opaque: false,
         };
         let mut image = Image::new(desc);
         assert_eq!(painted(&paint, &image, 1, 0, 9, [7; 4]), (9, [0; 4]));

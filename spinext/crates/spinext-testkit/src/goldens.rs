@@ -1159,16 +1159,11 @@ fn subpixel_rect(x0: i32, y0: i32, x1: i32, y1: i32) -> PreparedFill {
 }
 
 /// An image whose texel (u, v) is `texel(u, v)`.
-fn image_of(
-    (width, height): (u32, u32),
-    opaque: bool,
-    texel: impl Fn(u32, u32) -> [u8; 4],
-) -> ImageContent {
+fn image_of((width, height): (u32, u32), texel: impl Fn(u32, u32) -> [u8; 4]) -> ImageContent {
     let desc = spinext_core::ImageDesc {
         width,
         height,
         kind: spinext_core::ImageKind::Color,
-        opaque,
     };
     let texels = (0..height).flat_map(|v| (0..width).map(move |u| (u, v)));
     ImageContent::new(desc, texels.flat_map(|(u, v)| texel(u, v)).collect())
@@ -1191,7 +1186,7 @@ fn picture(least: u32) -> impl Fn(u32, u32) -> [u8; 4] {
 
 /// `image/windows`: an opaque picture as the wallpaper, a translucent one
 /// enlarged 8 times in a clipped group, a third inside a group of opacity
-/// below 255, an opaque image over fills it hides, footprints past every
+/// below 255, an image painted opaque over fills it hides, footprints past every
 /// edge, and plain fills between them.
 fn windows_scene() -> ImageGoldenScene {
     use spinext_core::{Group, GroupClip, ImageId, Paint, TexelRect};
@@ -1240,6 +1235,7 @@ fn windows_scene() -> ImageGoldenScene {
     add(2, (44, 34), Color::new(90, 80, 0, 128), 255, clip, 2);
     let cut = Rect::new(60, -5, 96, 40);
     let over = add(0, (0, 0), Color::WHITE, 220, cut, 0);
+    // The wallpaper's picture is image 0.
     let paint = |instance, image, source, (ax, ay), m| Paint {
         instance,
         image: ImageId(image),
@@ -1247,6 +1243,7 @@ fn windows_scene() -> ImageGoldenScene {
         ax,
         ay,
         m,
+        opaque: image == 0,
     };
     frame.paints = vec![
         paint(under, 1, TexelRect::new(0, 0, 12, 9), (48, 36), 2),
@@ -1256,8 +1253,8 @@ fn windows_scene() -> ImageGoldenScene {
         paint(over, 0, TexelRect::new(10, 5, 50, 45), (56, 0), 0),
     ];
     let images = vec![
-        image_of((55, 47), true, picture(256 - 1)),
-        image_of((12, 9), false, picture(60)),
+        image_of((55, 47), picture(256 - 1)),
+        image_of((12, 9), picture(60)),
     ];
     ImageGoldenScene {
         name: "image/windows".to_owned(),
@@ -1279,7 +1276,6 @@ fn page_scene() -> ImageGoldenScene {
         width: CELL.0 * CELLS,
         height: CELL.1,
         kind: ImageKind::Coverage,
-        opaque: false,
     };
     // Cell c: a ring whose centre and width change with c, with soft edges.
     let atlas = (0..desc.height)
@@ -1293,7 +1289,7 @@ fn page_scene() -> ImageGoldenScene {
         .collect();
     let images = vec![
         ImageContent::new(desc, atlas),
-        image_of((32, 15), false, picture(90)),
+        image_of((32, 15), picture(90)),
     ];
     let clip = Rect::of_surface(size);
     let mut frame = Frame::new(size, Color::WHITE);
@@ -1319,6 +1315,7 @@ fn page_scene() -> ImageGoldenScene {
         ax,
         ay,
         m,
+        opaque: false,
     };
     let back = paint(1, TexelRect::new(0, 0, 32, 15), (0, 0), 2);
     add(back, Color::WHITE, 180);
