@@ -1,5 +1,5 @@
 # 024 — An image item for the renderer abstraction and for Spinext
-Status: Draft
+Status: In review
 Answers: OQ-51. Answers in part OQ-25 (images; gradients stay open)
 and OQ-53 (the image word of a renderer's capabilities). Basis: D-111,
 design/022 section 2 (call B), step e3. Would amend, in steps this
@@ -39,9 +39,11 @@ What a user sees, in plain words:
 - An image drawn with an opacity gives the bytes of the group it
   replaces wherever the group's factor is below 255. At 255 a byte
   may differ by one level, so a fade can step once as it lands.
-- **Speed is not known.** Probe i0 times three ways of holding
-  texels before anything is built on Q3, with the figure that sends
-  Q3 back to the owner.
+- **Speed is not known.** Probe i0 ranks three ways of holding
+  texels on one Apple GPU, with the figure that sends Q3 back to the
+  owner; it does not say whether images are fast enough. Prediction
+  9, in step i5, does: an image pixel at most 1.5 times a fill's.
+- A photograph is held at 4 bytes a texel, never compressed.
 
 What changes: `SPEC.md` as the header lists; `spinext-core` gains
 three trait methods and a field on `Frame`; `cpu` and `simd` a
@@ -185,14 +187,15 @@ the rectangle's rows: four bytes a colour texel as R6, one a coverage
 texel. Ids are never reused. Errors are R7's (Appendix A). The
 defaults refuse: `create_image` returns `Error::NoImages`, the other
 two `Error::UnknownImage`, and a frame with a paint fails validation
-with `UnknownImage`. `validate_frame` keeps its signature and treats
-every image as unknown; `validate_frame_with_images` takes a second
-closure from an id to the image's size, kind and mark.
+with `UnknownImage`. `validate_frame` and `validate_render` keep
+their signatures and treat every image as unknown; a sibling of
+each, `..._with_images`, takes a second closure from an id to the
+image's size, kind and mark.
 
 On `MetalRenderer` only:
 
     pub fn render_to_image(&mut self, frame: &Frame, tile: TileSize,
-        damage: &[Rect], image: ImageId) -> Result<InPlace, Error>;
+        damage: &[Rect], image: ImageId) -> Result<ImageRender, Error>;
     pub fn image_pass(&mut self, reads: &[ImageId],
         writes: &[ImageId]) -> Result<ImagePass<'_>, Error>;
     impl ImagePass<'_> {
@@ -201,13 +204,22 @@ On `MetalRenderer` only:
         pub fn commit(self) -> TimelineValue;
     }
 
-`ImageRegion` is the buffer, a byte offset, the row's bytes and the
-size, valid until `commit`. The pass borrows the renderer, so no
-render is issued while it is open.
+`ImageRender` has `value`, `is_complete` and `wait` and no `pixels`:
+`InPlace` reads the renderer's one target from byte 0 [R], which an
+image is not. `ImageRegion` is the buffer, a byte offset, the row's
+bytes and the size, valid until `commit`. The pass borrows the
+renderer, so no render is issued while it is open. `image_pass`
+fails with `UnknownImage` for an id not held; an image may be under
+both `reads` and `writes`, as a blur in place wants. A pass dropped
+without `commit` commits nothing, and the uploads it would have
+copied stay pending. The caller must not commit the command buffer
+itself, leave an encoder open, or write outside the regions under
+`writes`; the type prevents none of the three.
 
 - **A new image is zero** on all three. Its bytes are idle when
-  given out, so `metal` zeroes them on the CPU; a released image's
-  texels never show in another.
+  given out, so `metal` zeroes them on the CPU; while a growth copy
+  is pending the zeroing is staged as an upload, so it is ordered
+  after the copy. A released image's texels never show in another.
 - **O1, order.** Every writer of an image is a command buffer the
   renderer commits, on its one queue, with a timeline value: a
   render into it, an upload's copy, or a pass that named it under
@@ -225,22 +237,29 @@ render is issued while it is open.
 - **One dispatch for a command buffer's uploads**, whatever the
   number of rectangles: a thread a staged word, each word carrying
   its destination. A coverage rectangle begins on a multiple of four
-  texels and ends on one or at the image's edge, so no two uploads
-  share a word; a glyph atlas pads its cells.
+  texels and ends on one or at the image's edge, so neighbouring
+  uploads share no word; a glyph atlas pads its cells. When an
+  upload is staged, the CPU drops the parts of earlier pending
+  uploads to that image that it covers, so a destination word
+  appears once and the dispatch never writes a texel twice. The
+  kernel's parameters are declared in the image blocks (section 5).
 - **A refused render** (R7) leaves its image as it was: the old
   picture, with no mark on it. The caller sees the error and must
   not record the image as made; design/022 section 4's rule, which
   records what a level read, is where that lives.
 - **Growth.** The pool grows by replacement and a GPU copy, as the
-  raster pool does [R, `batch.rs`, `GpuPool`]. The copy is a writer
-  of every image under O1; while it is pending every upload is
-  staged. A region is good for one pass, which is why `region` is
-  asked each time. Freed ranges are reused first fit; the pool is
+  raster pool does [R, `batch.rs`, `GpuPool`], but the copy covers
+  only the ranges live images held when growth was decided, from a
+  table, in one dispatch. It is a writer of every image under O1:
+  while it is pending every upload is staged, and a range freed
+  meanwhile is not given out until it completes. A region is good
+  for one pass, which is why `region` is asked each time. Freed ranges are reused first fit; the pool is
   not compacted here.
 - **Release.** The id is unknown at once. The bytes are reused when
   every command buffer that named the image has completed, by the
   timeline's values (design/014). A pass's value counts, so its
-  reads and writes cannot land in another image.
+  reads and writes cannot land in another image. Uploads pending to
+  a released image are dropped.
 - **Early chains (design/019)** touch no image, so an early flush
   may land on either side of an image's writer. T1, T2 and the early
   sets are per render call [I, from design/019's Terms; not run].
@@ -356,9 +375,10 @@ comparison. A frame with one image is another matter (Q10).**
 
 - **Two forms from one source.** The image form's source is the
   plain form's plus blocks between markers: the paint and image
-  rows, declared in a block of their own as the rasterize structs
+  rows and the upload kernel's parameters, declared in a block of their own as the rasterize structs
   are [R, `msl.rs`, `batch_declarations`], and the paint's code.
-  `layout::STRUCTS` and every field name stay, so the header every
+  `layout::STRUCTS`, `KERNEL_STRUCTS`, `KERNEL_CONSTANTS` and every
+  field name stay, so the header every
   kernel starts with [R, `msl.rs`, `header`] is unchanged.
 - **Shown by** a test that hashes the generated source of every
   kernel file, with the marked blocks stripped, against a hash
@@ -465,21 +485,25 @@ failed must-pass stops for the owner. i0 is a probe on a branch off
 
 | Step | Does | Must pass |
 |---|---|---|
-| i0 | Probe: R50 in a copy of `composite` reading texels three ways: the plain buffer, a texture over the buffer's bytes, a private texture. Three frames at 1280 × 800 and 2048 × 2048: a full-screen opaque image at m = 0; one at m = 3; a page of 32,000 glyph cells from one coverage atlas. Composite GPU time, 16 runs a form, alternated | the three forms give equal bytes, equal to a Python reference of R50; each figure reported with its interval |
+| i0 | Probe: R50 in a copy of `composite` reading texels three ways: the plain buffer; a texture over the buffer's bytes; a private texture with the driver's lossless compression left on. Textures are `RGBA8Uint` for colour and `R8Uint` for coverage; four texels may be fetched by one gather a channel where that gives the same bytes. Three frames at 1280 × 800 and 2048 × 2048: a full-screen opaque image at m = 0; one at m = 3; a page of 32,000 glyph cells from one coverage atlas. The colour image is a photograph-like picture from a seeded program (smooth gradients under fine detail; neither one colour nor noise); the cells hold real glyph coverage. Composite GPU time, 16 runs a form, alternated; beside it, the private form's copy of an image a render made | the three forms give equal bytes, equal to a Python reference of R50; each ratio reported with its interval |
 | i1 | Appendix A in `SPEC.md`; the prototype; a fixture of frames with images | the prototype gives example 9.11 and Appendix B's counts; every existing fixture byte-identical |
-| i2 | `spinext-core`: ids, paints, `Frame::paints`, both validators, errors, the three methods with refusing defaults. The test kit's check 15 (images) with its own entry point, outside `Check::ALL` and `run_all`, as check 13 is | every existing test passes unchanged but for the six `Frame` literals; check 15 fails on every renderer at `NoImages` only |
-| i3 | `cpu` | check 15 clean; P7 to P9 on generated frames; P8 against real groups; every existing golden unchanged |
+| i2 | `spinext-core`: ids, paints, `Frame::paints`, both validators, errors, the three methods with refusing defaults. The test kit's check 15 (images) with its own entry point, outside `Check::ALL` and `run_all`, as check 13 is. Its fixture and scenes are a type and a list of their own, not in `fixtures::frame_cases()`, which check 8 and the goldens walk | every existing test passes unchanged but for the six `Frame` literals; check 15 fails on every renderer at `NoImages` only |
+| i3 | `cpu`, and its counters' clip (`counters.rs`, `visible_clip`) after `COUNTERS.md`'s sentence | check 15 clean; P7 to P9 on generated frames; P8 against real groups; every existing golden unchanged |
 | i4 | `simd` | check 15 clean and byte-equal to `cpu` on generated frames, tile sizes 4, 8, 16 |
-| i5 | `metal` and its staged model (`spinext-metal/src/model/`): the pool, rows, the image form, the upload kernel, `render_to_image`, `image_pass`. Check 15 joins `Check::ALL` and `run_all` | check 15 clean on `metal` and the model; the source hash of section 5; its comparison; an upload staged behind a held slot keeps call order; predictions 4 to 7 and 9 |
+| i5 | `metal` and its staged model (`spinext-metal/src/model/`): the pool, rows, the image form, the upload kernel, `render_to_image`, `image_pass`. Check 15 joins `Check::ALL` and `run_all`; goldens of image scenes are recorded, in a file and list of their own, for all four | check 15 and the image goldens clean on `cpu`, `simd`, `metal` and the model; the source hash of section 5; its comparison; uploads staged behind a held slot, two of them overlapping, give `cpu`'s bytes; predictions 4 to 7 and 9 |
 | i6 | `crates/render`: the item and the capability; Vello as plain | inside the damage equal to a full render, with images |
 | i7 | The report: each prediction against its row | fails if a prediction has no row |
 
 GPU time at a timing gate [I]: i0 about 15 minutes, i5 about 15.
 
-**What i0 decides.** If either texture form is at least 1.25 times
-faster than the plain buffer in composite on two of the three frames
-at either size, Q3 returns to the owner before i5 with the figures.
-Otherwise i5 builds the pick. The figures are one Apple GPU's.
+**What i0 decides.** Q3 returns to the owner before i5, with the
+figures, if either texture form is at least 1.25 times faster than
+the plain buffer in composite (the near end of the ratio's interval)
+on the full-screen image at m = 0 or on the glyph page, at either
+size. The m = 3 frame is reported and decides nothing: a tile reads
+a handful of texels there and the forms should tie. Otherwise i5
+builds the pick. i0 ranks storage on one Apple GPU; whether an image
+pixel is fast enough is prediction 9's, in i5.
 
 **Protected files and existing tests that change, each with why:**
 Appendix C. No other protected file changes.
@@ -492,11 +516,11 @@ Appendix C. No other protected file changes.
 | 2 | No existing golden or fixture changes; no counter changes on a frame without images | one does |
 | 3 | A frame without images: the stripped source hash is the base's, and no `frame_wall` or composite row is established slower | the hash differs, or a row is slower in two comparisons (D-66) |
 | 4 | The image form on frames without images: composite within 1.05 of the plain form [I] | above 1.05: tiles are split (section 5) |
-| 5 | A frame's dispatch count does not depend on how many images, image items or uploaded rectangles it has | a counter shows a dispatch more |
-| 6 | A frame that makes one image by a render, the frame before it complete: 0 waits, 0 reads back | a wait is counted |
-| 7 | A steady stream of frames that each make k = 1 or 2 images by renders: 1 wait a frame on two slots [I]; `frame_wall` reported beside the same stream with images made by a pass | 0 waits (the reasoning of section 2 is wrong), or more than 1 |
+| 5 | Beyond one dispatch for a command buffer's uploads and one for a growth copy, a frame's dispatch count does not depend on how many images, image items or uploaded rectangles it has | a counter shows a dispatch more |
+| 6 | A frame that makes one image by a render, the frame before it complete: `FrameLog::waits` (waits that blocked) is 0, and 0 reads back | a wait is counted |
+| 7 | A steady stream of frames that each make k images by renders, on two slots: `FrameLog::waits` a frame is 1 at k = 1, and 1 or 2 at k = 2 (2 when issuing an image's render takes the CPU less time than the GPU needs to run it) [I; C, RV, a model]; `waits_made` and `frame_wall` reported beside the same stream with images made by a pass | 0 waits (section 2's reasoning is wrong), more than 1 at k = 1, or more than 2 at k = 2 |
 | 8 | A group of opacity below 255 without a clip, replaced as P8 says, gives the frame's bytes everywhere | a byte differs |
-| 9 | A full-screen opaque image at m = 0 costs at most 1.5 times the composite time of a full-screen fill at opacity 254, both over Paris [I, no measurement behind it] | above 1.5: stops for the owner with i0's figures |
+| 9 | Over Paris, a full-screen image marked opaque, at m = 0 and opacity 255, costs at most 1.5 times the composite time of a full-screen opaque fill at opacity 255. Both are solid in every tile and hide the same keys, so the difference is the paint's alone [I, no measurement behind the 1.5] | above 1.5: stops for the owner with i0's figures |
 | 10 | Widening by a rule of section 6's form changes no byte of a narrow item | the wide item's design finds one |
 
 ## Testing plan
@@ -508,8 +532,10 @@ Appendix C. No other protected file changes.
 - **`metal`:** each write path (upload in place, staged upload,
   render into an image, a pass) against `cpu`; the order of uploads
   with a slot held, as design/019's `hold_early_set` tests a
-  deferral; growth between two uploads; release under a running
-  pass; two frames in flight rewriting one image.
+  deferral, two of them overlapping; growth between two uploads and
+  before a new image; release under a running pass and with uploads
+  pending; a pass dropped uncommitted; two frames in flight
+  rewriting one image.
 
 ## Portability notes
 
@@ -631,9 +657,11 @@ images; making one is then an error. Writing to or releasing an
 image that is not held, writing a rectangle that is empty or not
 inside the image, or bytes that are not the rectangle's size, or a
 rectangle of a coverage image whose u0 is not a multiple of 4 or
-whose u1 is neither a multiple of 4 nor W_I, is an error and changes
-nothing. A frame's paints are checked after its instances and
-groups, in list order, each in this order: its instance exists and
+whose u1 is neither a multiple of 4 nor W_I (chosen so that every
+implementation may store four coverage texels a word), is an error
+and changes nothing. A frame's paints are checked last, after its
+instances, groups, R15's contiguity and its damage rectangles, in
+list order, each in this order: its instance exists and
 is above the previous paint's; its image is held; its source
 rectangle is not empty and lies inside the image; m; the origin. A
 render into an image must have that image's size as its surface, the
@@ -663,9 +691,10 @@ pixel (R50). Colour image: s = div255(cov·o) and src =
 Coverage image, p its one byte: s = div255(div255(cov·p)·o), and src
 as above from the instance's colour."
 
-**R41, example added.** "Stopping below an instance whose paint's
-image is marked opaque, where cov = 255 and o = 255: src_a is 255 by
-the mark, with no texel read."
+**R41, example added.** "Stopping the search downward, within the
+same stack level, below an instance whose paint's image is marked
+opaque, where cov = 255 and o = 255: src_a is 255 by the mark, with
+no texel read."
 
 **The note after R45, first sentence replaced.** "Group clips (R48)
 and paints (R50) need no rule here: a pixel's value depends on the
@@ -727,7 +756,9 @@ k..l, its subgroups' included, and nothing else. Let a colour image
 I, not marked opaque, hold at each texel the colour R40 has on top
 of the stack when it closes g at the pixel that texel lands on,
 under a paint at m = 0 whose footprint contains every surface pixel
-where f_g ≠ 0. Replace g, its subgroups and those instances by one
+where f_g ≠ 0; its texels at pixels where f_g = 255, where R40
+gives g no buffer, may be anything. Replace g, its subgroups and
+those instances by one
 instance in p(g) with that paint, opacity o_g, a clip rectangle that
 holds the surface, and as its raster g's clip raster at the clip's
 offset, or with no clip a raster of coverage 255 on the footprint.
@@ -784,12 +815,13 @@ Not checked: any frame, any kernel, any timing.
 | i1 | `spinext/SPEC.md`; the prototype and fixtures under `spinext/spec-check/` | Appendix A; a new fixture, none altered |
 | i2 | `spinext-testkit/src/conformance.rs` | `Check::Images`, numbered 15, and its entry point; `ALL` untouched |
 | i2 | `spinext-testkit/src/fixtures.rs`, `generate.rs` | load the image fixture; generate frames with paints |
-| i2 | `spinext-testkit/src/scene.rs`, `spinext-timing/tests/demo_clip.rs` | one line each: a `Frame` literal gains `paints` (four more literals are in `spinext-timing`'s sources; the two in `gpu_solid.rs` end in `..clone()` and need none) |
+| i2 | `spinext-testkit/src/scene.rs`, `spinext-timing/tests/demo_clip.rs` | one line each: a `Frame` literal gains `paints` (four more literals are in `spinext-timing`'s sources; the two in `gpu_solid.rs` end in `..clone()` and need none). `FrameDesc` and `SceneDesc` do not change: scenes with images are a type of their own in a new module, so `tests/measure.rs`, `tests/workload.rs` and `tests/play.rs` are untouched |
 | i3 | `spinext-cpu/tests/conformance.rs`, `spinext-testkit/tests/conformance.rs` | a test that runs check 15 |
-| i3 | `spinext-testkit/src/goldens.rs`, `goldens/goldens.txt` | image scenes; lines added, none changed |
 | i3 | `spinext/COUNTERS.md` | placed tiles: "for an instance with a paint, C is its clip rectangle cut to the paint's footprint" |
 | i4 | `spinext-simd/tests/conformance.rs` | a test that runs check 15 |
 | i5 | `spinext-metal/tests/gpu_render.rs`, `tests/model_conformance.rs` | check 15 on `metal` and on the model |
+| i5 | `spinext-testkit/src/goldens.rs`; a new `goldens/goldens-images.txt` | a second list, of image scenes, and its entry point, recorded once all four can draw them. `goldens.txt` and `goldens-flat.txt` are not touched: `check_goldens` and `check_goldens_flat` walk the builtin scenes, which gain none |
+| i5 | `tests/goldens.rs` in `spinext-cpu` and `spinext-simd`; `spinext-metal/tests/gpu_render.rs`, `tests/model_goldens.rs` | a test that runs the image goldens |
 | i5 | `spinext-testkit/src/conformance.rs` | `ALL` gains check 15 (14 entries), so the whole-suite tests of all four run it |
 
 No test names `InstanceRow`'s reserved word; none changes for it.
