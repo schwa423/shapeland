@@ -91,6 +91,10 @@
 //! model makes one wait per call. A flush without chains reserves set 0
 //! without waiting for it, writing nothing into it; the model chooses no
 //! set for it.
+//!
+//! The batch calls, a flush, a render and their parts are trace slices on
+//! the calling thread (design/021; `spinext/TRACE.md` lists them), one a
+//! call, a chain or a pass, never one a fill.
 
 use core::ops::Range;
 use std::cell::RefCell;
@@ -145,6 +149,7 @@ pub use crate::model::timeline::TimelineValue;
 use crate::model::timeline::{EARLY_SETS, STAGING_SETS, Timeline};
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys, TAIL_FLOOR};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
+use spinext_trace::{scope, span};
 
 use self::testing::{FlushLog, FrameLog, KeyLog, KeyPass, PassLog, Stages};
 
@@ -1460,7 +1465,10 @@ impl MetalRenderer {
         tile: TileSize,
         damage: &[Rect],
     ) -> Result<InPlace, Error> {
-        validate_frame(frame, |id| self.header_of(id).is_some())?;
+        {
+            scope!("validate");
+            validate_frame(frame, |id| self.header_of(id).is_some())?;
+        }
         if damage.len() > MAX_DAMAGE_RECTS {
             return Err(Error::TooManyDamageRects {
                 count: damage.len(),
@@ -1906,12 +1914,16 @@ impl MetalRenderer {
         if self.queue.is_empty() && self.flat.queue.is_empty() && !compaction_due {
             return None;
         }
+        let mut flush_slice = span!("flush");
         // design/019: under a probe, the call's wall time for the entry of
         // a flush committed in a command buffer of its own.
         let started = self.probe.is_some().then(std::time::Instant::now);
         let call = crate::metal::tally();
         if compaction_due {
-            let blocked = self.settle_for_compaction();
+            let blocked = {
+                scope!("settle");
+                self.settle_for_compaction()
+            };
             if into.is_some() {
                 self.frame_log.waits += blocked;
             }
@@ -1932,6 +1944,7 @@ impl MetalRenderer {
                     .base;
             }
         }
+        let plan_slice = span!("plan");
         let mut plan = plan_flush(
             &self.queue,
             u64::from(self.piece_capacity),
@@ -1943,6 +1956,7 @@ impl MetalRenderer {
             u64::from(self.piece_capacity),
             self.piece_max_bits,
         );
+        drop(plan_slice);
         let chained = !plan.chains.is_empty() || !plan.flat.is_empty();
         // The chains' tables are written below into the set taken here,
         // which no uncompleted command buffer reads. A flush without
@@ -1970,10 +1984,13 @@ impl MetalRenderer {
         };
         let mut created = 0u32;
         let tables = self.staging[set].reserve(&self.kernels.device, &plan.ends, &mut created);
+        let mut tables_slice = span!("write_tables");
         self.flush_uploaded = self.write_tables(&plan, &tables);
         let (flat, flat_rows_table, flat_bytes) =
             self.write_flat_tables(&plan, &tables, set, &mut created);
         self.flush_uploaded += flat_bytes;
+        tables_slice.arg("bytes", self.flush_uploaded);
+        drop(tables_slice);
         // The chains are encoded below into the command buffer whose value
         // becomes the set's busy-until (`on_commit`); the chunked fills'
         // command buffers, committed before it, do not read the set.
@@ -1992,6 +2009,7 @@ impl MetalRenderer {
         );
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
+        let clear_slice = span!("clear");
         self.queue.clear();
         self.open = OpenChain::default();
         self.open_flat = OpenChain::default();
@@ -2011,6 +2029,7 @@ impl MetalRenderer {
         core::mem::swap(&mut self.queue_cell_runs, &mut self.last_cell_runs);
         self.queue_segments.clear();
         self.queue_cell_runs.clear();
+        drop(clear_slice);
         log.bytes_read_back = crate::metal::tally().since(call).bytes_read;
         if let (Some(probe), Some(started), Some((command_buffer, value, committed))) =
             (&self.probe, started, own)
@@ -2023,6 +2042,10 @@ impl MetalRenderer {
                 committed,
             );
         }
+        flush_slice.arg("fills", log.fills);
+        flush_slice.arg("chains", log.chains);
+        flush_slice.arg("early", u32::from(early.is_some()));
+        flush_slice.arg("items", log.items);
         Some(log)
     }
 
@@ -2230,6 +2253,7 @@ impl MetalRenderer {
         created: &mut u32,
         compaction_due: bool,
     ) -> Option<(Retained<CommandBuffer>, TimelineValue, std::time::Instant)> {
+        let encode_slice = span!("encode");
         // `own` is the flush's own command buffer. The compaction and
         // growth go into it when a fill is chunked (it becomes that
         // fill's first command buffer), else where the chains go.
@@ -2315,6 +2339,7 @@ impl MetalRenderer {
         };
         let chain_cb: Option<&CommandBuffer> = into.or(chain_own.as_deref());
         for chain in &plan.chains {
+            scope!("chain", fills = chain.fill_count());
             let chain_cb = chain_cb.expect("a command buffer for the chains");
             let at = chain.at;
             let input = ChainInput {
@@ -2367,14 +2392,18 @@ impl MetalRenderer {
             let chain_cb = chain_cb.expect("a command buffer for the chains");
             self.encode_flat_chains(chain_cb, plan, tables, (layout, rows), log, created);
         }
+        drop(encode_slice);
         if let Some(own) = chain_own
             && (encoded || !plan.chains.is_empty() || !plan.flat.is_empty())
         {
+            let mut submit_slice = span!("submit");
             own.commit();
             let committed = self.probe.is_some().then(std::time::Instant::now);
             let kept = committed.map(|_| own.clone());
             log.command_buffers += 1;
             let value = self.committed(own);
+            submit_slice.arg("value", value.get());
+            drop(submit_slice);
             self.flushes.push(value);
             return kept.zip(committed).map(|(cb, at)| (cb, value, at));
         }
@@ -2486,6 +2515,7 @@ impl MetalRenderer {
         );
         let mut headers = Vec::with_capacity(self.flat.queued.len());
         for (c, ((chain, at), laid)) in plan.flat.iter().zip(&flat.chains).enumerate() {
+            scope!("chain", fills = chain.fill_count());
             let n = laid.segments as usize;
             let base = laid.segment_base as usize;
             let bound = laid.piece_bound as usize;
@@ -2915,9 +2945,12 @@ impl MetalRenderer {
         if damage.tiles.is_empty() {
             if let Some(cb) = frame_cb.filter(|_| joined) {
                 // The flush alone.
+                let mut submit_slice = span!("submit");
                 cb.commit();
                 self.frame_log.command_buffers += 1;
                 let value = self.committed(cb);
+                submit_slice.arg("value", value.get());
+                drop(submit_slice);
                 self.flushes.push(value);
             }
             return (0, None);
@@ -2926,11 +2959,14 @@ impl MetalRenderer {
         // promises it); the assert keeps a released one from reaching the
         // GPU as a header slot.
         let rasters = &self.rasters;
+        let tables_slice = span!("frame_tables");
         let tables = place::frame_tables(frame, |id| {
             let header = rasters[id.0 as usize];
             assert_ne!(header, RELEASED, "a frame names released raster {}", id.0);
             header
         });
+        drop(tables_slice);
+        let items_slice = span!("place_items");
         let items = packed::place_items_from_bounds(&tables, &self.bounds, &damage, tile, size);
         let candidates = packed::candidates(&items);
         self.key_log.candidates = candidates;
@@ -2960,6 +2996,7 @@ impl MetalRenderer {
                 })
                 .collect(),
         };
+        drop(items_slice);
         let issued = self.issue(&tables, &plans, tile, size, &target_buffer, frame_cb);
         self.on_commit(issued.value);
         {
@@ -3086,6 +3123,7 @@ impl MetalRenderer {
         if marks.is_some() {
             log.compute_passes += testing::MARKS as u32;
         }
+        let encode_slice = span!("encode", passes = plans.len());
         let mut command_buffer = command_buffer.unwrap_or_else(|| k.command_buffer());
         log.command_buffers += 1;
         let instances = frame_slot.instances.write(device, log, &tables.instances);
@@ -3095,6 +3133,7 @@ impl MetalRenderer {
         let row_starts = &pool.rows;
         let mut counts_out = Vec::with_capacity(plans.len());
         for (n, plan) in plans.iter().enumerate() {
+            scope!("pass");
             // Probe markers sample the first pass only.
             let mark = |command_buffer: &CommandBuffer, i: usize, buffers: &[&Buffer]| {
                 if n == 0 {
@@ -3291,10 +3330,14 @@ impl MetalRenderer {
                 sort_passes: (64 - frame_sort_lo(key)).div_ceil(8),
             });
         }
+        drop(encode_slice);
+        let mut submit_slice = span!("submit");
         command_buffer.commit();
         // The caller gives the value to what the frame's flush encoded
         // (`Self::on_commit`) before anything else commits.
         let value = timeline.commit(command_buffer.clone());
+        submit_slice.arg("value", value.get());
+        drop(submit_slice);
         frame_slot.busy_until = Some(value);
         frame_slot.used = plans.len();
         frame_slot.issued = *issued;
@@ -3570,6 +3613,7 @@ impl Renderer for MetalRenderer {
     /// error and queueing nothing, then does what one
     /// [`Renderer::rasterize()`] call per fill would, in slice order.
     fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
+        scope!("rasterize_all");
         for fill in fills {
             validate_prepared_fill(fill)?;
         }
@@ -3662,7 +3706,10 @@ impl Renderer for MetalRenderer {
     /// On an internal error: a command buffer that does not complete, or
     /// a set error word.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render(frame, target, |id| self.header_of(id).is_some())?;
+        {
+            scope!("validate");
+            validate_render(frame, target, |id| self.header_of(id).is_some())?;
+        }
         self.count_reads_and_waits(|r| {
             let (error, _) = r.render_stages(frame, tile, &frame.damage, Some(target));
             assert_eq!(error, 0, "internal error: composite set the error word");
@@ -3702,6 +3749,7 @@ impl FlatRenderer for MetalRenderer {
     /// is queued, so a failure retains nothing; then one
     /// `rasterize_placed` per pair in order.
     fn rasterize_placed_all(&mut self, fills: &[(FlatId, Placed)]) -> Result<Vec<RasterId>, Error> {
+        scope!("rasterize_placed_all");
         let mut bounds = Vec::with_capacity(fills.len());
         for (flat, placed) in fills {
             let record = self.flat.arena.book.get(flat.0)?;
@@ -3733,6 +3781,7 @@ impl FlatRenderer for MetalRenderer {
         &mut self,
         fills: &[(FlatId, CheckedPlaced)],
     ) -> Result<Vec<RasterId>, Error> {
+        scope!("rasterize_checked_all");
         for (flat, checked) in fills {
             let record = self.flat.arena.book.get(flat.0)?;
             if !checked.fits(&record.figures) {

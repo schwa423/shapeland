@@ -1,5 +1,5 @@
 # 022 — Effects on scene-graph nodes
-Status: Approved (2026-12-22)
+Status: Approved (2026-12-22); amended 2026-12-22 (blur scale, coverage shares, 16-bit scratch, D-114)
 Answers: OQ-11 (the taxonomy becomes four sorts, each with its own
 mechanism). Answers in part OQ-8 (how a subtree is made into pixels for
 a node's effect; Vello's own filters are not relied on) and OQ-50 (which
@@ -42,11 +42,11 @@ What it costs [C]. No time is predicted: none is measured on any GPU.
   does); a fractional move remakes it. A miss runs 3 passes with the
   input at the working scale, m + 3 at full size (section 4).
 - A full-screen effect keeps about two display areas at sigma under
-  4 px (20.7 MB at 1080 × 2400), about 1/32 of one at sigma 20 with
+  5 px (20.7 MB at 1080 × 2400), about 1/32 of one at sigma 20 with
   the input at the working scale.
 - **Tier 0 is not free of targets.** A `ShapeShadow` is a kept
   offscreen image, full size for a full-screen caster at sigma under
-  4 px (2.6 MB). Animating its sigma, shape, scale or fractional
+  5 px (2.6 MB). Animating its sigma, shape, scale or fractional
   position remakes it, in at most 4 passes a frame an atlas page.
 
 Given up, to keep the image item narrow (whole-pixel offset, enlarged
@@ -74,8 +74,10 @@ outputs are enlarged and faded outside it; nested clips cost targets.
 - **Effect space**: the grid an effect is computed in: the node's own
   axes, its origin on a whole pixel of the target it is drawn into, a
   unit (**texel**) of 2^m device pixels. **Working scale**: 2^-m, m =
-  max(0, ⌊log2(sigma_device / 2)⌋): from sigma 2 px up, sigma is 2
-  to 4 texels (Skia halves until sigma ≤ 4; findings 3.1).
+  max(0, ⌊log2(sigma_device / 2.5)⌋): from sigma 2.5 px up, sigma is
+  2.5 to 5 texels (e1 and e2: with 2 texels as the least, errors pass
+  4/255 near sigma 8, 16, 32 and 64). One exception: a path caster of
+  a `ShapeShadow` at sigma under 2.5 px uses half-pixel texels.
 - **Reach**: ⌈3 sigma⌉, where a Gaussian is cut (findings 2.2).
   **Level two**: an effect's kept input. **Level one**: its output.
 - **Image item**: an image drawn at a place in z-order. **Coverage
@@ -266,15 +268,20 @@ drawn by B.
 - **Made by** one pass that evaluates the blurred coverage in closed
   form, for a rect or a rounded rect with equal corners (the forms
   Skia, Impeller and Vello evaluate [F 3.1]); otherwise by rasterizing
-  the caster at the working scale (A) and two blur passes.
+  the caster at the working scale (A) and two blur passes, 16-bit
+  floats between them. At sigma under 2.5 px the render is in
+  half-pixel texels, and each blur pass writes whole pixels along its
+  own axis, the mean of two texels, so the kept image is never finer
+  than a pixel (B never reduces) [I: e1 took the mean of four at the
+  draw].
 - **Passes do not grow with the number of shadows**, a rule of this
   design: the closed-form images remade in a frame are written by one
   pass an atlas page, the path casters by one render and two blur
   passes a page. Pages are bounded by the session's bytes. The image
   is whole, so a caster far larger than the display may exceed them
   and be left out.
-- **Size** [C]: a 400 × 300 caster at sigma 8 has m = 2 and an image
-  of 112 × 87 texels, one more each way at a fraction: at most 9,944
+- **Size** [C]: a 400 × 300 caster at sigma 8 has m = 1 and an image
+  of 224 × 174 texels, one more each way at a fraction: at most 39,375
   bytes.
 
 #### 3b. The projected shadow of the 2.5D plan
@@ -420,7 +427,8 @@ move redoes what comes into view and a radius redoes level one.
 **Memory, counted as if everything missed.** An effect is charged,
 from the scene alone, both levels over their needed regions and its
 scratch: the first blur direction (one level one) and, under (A), the
-halvings (under a third of level two). A display's effects, scratch
+halvings (under a third of level two's texels), both in 16-bit
+floats, so twice the bytes a texel. A display's effects, scratch
 and coverage images share 6° display areas (62 MB at 1080 × 2400,
 185 MB at 3456 × 2234), divided as section 1 says. An effect that
 fits is drawn every frame, hit or miss; one that does not falls
@@ -530,7 +538,7 @@ step waits for the one before; a failed must-pass stops for the owner.
 
 | Step | What | Must pass | Decides, and the number that changes it |
 |---|---|---|---|
-| e1 | `ShapeShadow` three ways (findings M3) at sigma 4, 8, 20: kept coverage image; closed form at every draw; nine-patch. The working-scale blur at m ≥ 1 uses sigma_t² = (sigma / 2^m)² − 1/4 texel², for the texel and the filter | the kept image, both closed-form and path casters, within 4/255° of a blur computed in f64; another way over that is reported as failing and is out | the form tier 0 ships. If a path caster's 400 × 300 image costs over 0.5 ms°, animated sigma or shape on a path caster is refused in tier 0. If the closed form at every draw is over 2×° faster than the kept image, OQ-52 goes to the owner |
+| e1 | `ShapeShadow` three ways (findings M3) at sigma 4, 8, 20: kept coverage image; closed form at every draw; nine-patch. The working-scale blur at m ≥ 1 uses sigma_t² = (sigma / 2^m)² − s, with s = 1/6 + 1/(12·4^m) texel² for the filter and, for a path caster only, 1/12 more for the texel's area | the kept image, both closed-form and path casters, within 4/255° of a blur computed in f64; another way over that is reported as failing and is out | the form tier 0 ships. If a path caster's 400 × 300 image costs over 0.5 ms°, animated sigma or shape on a path caster is refused in tier 0. If the closed form at every draw is over 2×° faster than the kept image, OQ-52 goes to the owner |
 | e2 | Blur input two ways at sigma 5, 10, 20, 80 (M1), a one-glyph change beneath (M2), on text, thin strokes and a smooth ramp | at least one way within 4/255° of a Gaussian of the full-size render at every sigma, with no step on the ramp more than 1 level° above the reference's | Q7: (B) for m ≥ 2 if 1.5×° faster on a miss and passing; else (A). m is capped at the largest that passes the ramp. Section 5's rule is kept if 2×° faster than redoing the effect on the glyph change |
 | e3 | The image item: a design for the abstraction and Spinext (OQ-51) | approved under D-1 | exact in SPEC's sense, or to a tolerance |
 | e4 | `shapeland-effects` as pure logic, with 3b's and 3c's geometry | P5 to P7; section 5's rule against brute force at m = 0 to 5; section 4's five stale cases, each as a sequence that is stale without the rule; shares never summing past an allowance; no graphics dependency | nothing |
@@ -545,8 +553,8 @@ step waits for the one before; a failed must-pass stops for the owner.
 |---|---|---|
 | P1 | A blur miss runs 3 passes under (B), m + 3 under (A). A change of sigma alone, with m unchanged and the needed region inside the valid one, runs 2 under (B), m + 2 under (A) | a counter shows more |
 | P2 | A blurred subtree at rest, under animated opacity, or moved by whole pixels with its needed region inside its valid one, runs 0 passes and renders 0 fragment tiles | any is counted |
-| P3 | A `ShapeShadow` runs 0 passes under animated colour, opacity or a whole-pixel move; those remade in one frame run at most 4 passes an atlas page; the image of a 400 × 300 caster at sigma 8 is at most 9,944 bytes | a counter or a size shows more |
-| P4 | With V an effect's visible output in texels, level one keeps at most V grown by 1 texel, level two at most V grown by ⌈reach / 2^m⌉ + 1 (under (A), that region at full size), each rounded out to tiles of 16 texels, 4 bytes a texel; scratch is at most one more level one, plus under (A) a third of level two | a target is larger |
+| P3 | A `ShapeShadow` runs 0 passes under animated colour, opacity or a whole-pixel move; those remade in one frame run at most 4 passes an atlas page; the image of a 400 × 300 caster at sigma 8 is at most 39,375 bytes | a counter or a size shows more |
+| P4 | With V an effect's visible output in texels, level one keeps at most V grown by 1 texel, level two at most V grown by ⌈reach / 2^m⌉ + 1 (under (A), that region at full size), each rounded out to tiles of 16 texels, 4 bytes a texel; scratch is at most one more level one, plus under (A) a third of level two, in texels of 8 bytes | a target is larger |
 | P5 | The projected outline equals the points where rays from the light through the caster's outline meet the receiver's plane; a sideways move Δ of the light moves it by (1 − s)·Δ | a property test finds a counterexample beyond f64 rounding |
 | P6 | For casters on one plane and a penumbra of at most 32 px, 3c's average differs from 32 × 32 point lights over the same light by under 2/255° at every pixel | a pixel differs by more |
 | P7 | For two caster planes, same penumbra limit, the product differs from that reference by at most 64/255 + 2/255°, and by under 2/255° where fewer than two penumbrae cover the pixel | either bound is passed |

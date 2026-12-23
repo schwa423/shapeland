@@ -11,6 +11,11 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
+[dependencies]
+# The trace recorder, and the reader of the trace files (design/021).
+spinext-trace.workspace = true
+serde_json.workspace = true
+
 # The machine state, thread profile and workloads, macOS only: on other
 # hosts the state and profile record every item as unavailable and the
 # workloads do not run.

@@ -867,6 +867,7 @@ impl Frames for TextFrames {
                 ("prepare_wall".to_string(), us(t2, t3)),
             ],
             gpu: None,
+            traced: None,
         };
         if self.block.kind == TextKind::ScrollBlit {
             out.rows.push(("blit_wall".to_string(), blit_wall));

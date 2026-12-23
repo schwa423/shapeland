@@ -1215,6 +1215,7 @@ impl Frames for GameFrames {
             .map(|(k, v)| (k.to_string(), v))
             .into(),
             gpu: render.gpu,
+            traced: None,
         })
     }
 }

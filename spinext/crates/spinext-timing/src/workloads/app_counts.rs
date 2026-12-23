@@ -2004,6 +2004,7 @@ pub(super) fn tile_copy_part(h: &mut Host<'_>) -> Result<(), String> {
                 Ok(FrameOut {
                     rows: vec![("copy_wall".to_string(), wall)],
                     gpu: None,
+                    traced: None,
                 })
             }),
             items,

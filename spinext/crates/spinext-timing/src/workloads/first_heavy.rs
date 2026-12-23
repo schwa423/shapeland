@@ -502,6 +502,7 @@ impl HeavyFrames<'_> {
         Ok(FrameOut {
             rows: rows([("light_wall", d.wall), ("light_gpu", d.gpu_frame)]),
             gpu: d.gpu,
+            traced: None,
         })
     }
 
@@ -555,6 +556,7 @@ impl HeavyFrames<'_> {
                 ("heavy_gpu", gpu_frame),
             ]),
             gpu,
+            traced: None,
         })
     }
 

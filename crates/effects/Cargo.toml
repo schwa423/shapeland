@@ -1,0 +1,19 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "shapeland-effects"
+description = "Which node effects are drawn, what of them is kept and what damage they cause (design/022), as pure logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Pure logic: no graphics crate may appear here (design/022, step e4;
+# tests/no_graphics.rs checks it).
+shapeland-damage.workspace = true
+
+[lints]
+workspace = true

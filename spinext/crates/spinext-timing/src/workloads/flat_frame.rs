@@ -216,6 +216,7 @@ impl Frames for WholeFrames {
                 ("release_wall".to_string(), us(t3, t4)),
             ],
             gpu: None,
+            traced: None,
         })
     }
 }
