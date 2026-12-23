@@ -3,11 +3,14 @@
 
 //! Metal helpers: the device's limits, compiling a kernel source that
 //! starts with the generated header, shared buffers, one dispatch,
-//! committing a command buffer and checking how it ended, and the
-//! thread's [`Tally`] of encoders made, bytes read back and waits.
+//! committing a command buffer and checking how it ended, the thread's
+//! [`Tally`] of encoders made, bytes read back and waits, and, for tests,
+//! a recording of what it compiles and encodes ([`record`]).
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::fmt;
+use std::collections::BTreeMap;
+
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
@@ -110,6 +113,136 @@ pub(crate) fn count_wait() {
     add(|t| t.waits += 1);
 }
 
+/// One dispatch, as [`record`] keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Encoded {
+    /// The kernel function's name, or `sort` and its first sorted bit for
+    /// the sorter's passes, whose own dispatches are not listed.
+    pub kernel: String,
+    /// What is bound at indices 0, 1, and so on.
+    pub args: Vec<EncodedArg>,
+    /// The threadgroups; 0 for a sort.
+    pub groups: usize,
+    /// The threads of a threadgroup; 0 for a sort.
+    pub threads: usize,
+}
+
+/// A binding of an [`Encoded`] dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodedArg {
+    /// A buffer, numbered from 0 in the order the recording meets them.
+    Buffer {
+        /// Its number.
+        buffer: usize,
+        /// The bound byte offset.
+        offset: usize,
+    },
+    /// Bytes copied at encoding: how many.
+    Bytes(usize),
+}
+
+impl fmt::Display for Encoded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.kernel)?;
+        for a in &self.args {
+            match a {
+                EncodedArg::Buffer { buffer, offset: 0 } => write!(f, " b{buffer}")?,
+                EncodedArg::Buffer { buffer, offset } => write!(f, " b{buffer}+{offset}")?,
+                EncodedArg::Bytes(n) => write!(f, " ={n}")?,
+            }
+        }
+        write!(f, " {}x{}", self.groups, self.threads)
+    }
+}
+
+/// What the thread compiled and encoded while [`record`] was on.
+#[derive(Clone, Debug, Default)]
+pub struct Recording {
+    /// The sources given to the compiler, header included.
+    pub sources: Vec<String>,
+    /// The dispatches, in the order encoded.
+    pub encoded: Vec<Encoded>,
+    /// The buffers met, by address.
+    buffers: Vec<usize>,
+}
+
+/// A binding as an encoder is given it.
+pub(crate) enum Bound<'a> {
+    /// A buffer and an offset into it.
+    Buffer(&'a Buffer, usize),
+    /// This many bytes.
+    Bytes(usize),
+}
+
+impl Recording {
+    fn arg(&mut self, bound: Bound<'_>) -> EncodedArg {
+        match bound {
+            Bound::Buffer(b, offset) => {
+                let at = core::ptr::from_ref::<Buffer>(b).addr();
+                let known = self.buffers.iter().position(|&x| x == at);
+                let buffer = known.unwrap_or_else(|| {
+                    self.buffers.push(at);
+                    self.buffers.len() - 1
+                });
+                EncodedArg::Buffer { buffer, offset }
+            }
+            Bound::Bytes(n) => EncodedArg::Bytes(n),
+        }
+    }
+}
+
+thread_local! {
+    static RECORDER: RefCell<Option<Recording>> = const { RefCell::new(None) };
+    /// The names of the pipelines made while recording, by address.
+    static PIPELINES: RefCell<BTreeMap<usize, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Starts (`on`, from empty) or ends the thread's recording of what this
+/// crate compiles and encodes. A renderer to be recorded is made while it
+/// is on, which is when its kernels' names are learned.
+pub fn record(on: bool) {
+    RECORDER.set(on.then(Recording::default));
+}
+
+/// What was recorded since [`record`] or the last call; the recording
+/// goes on from empty.
+///
+/// # Panics
+///
+/// If the thread is not recording.
+pub fn take_recording() -> Recording {
+    RECORDER.with_borrow_mut(|r| core::mem::take(r.as_mut().expect("the thread is recording")))
+}
+
+/// Runs `f` on the thread's recording, if it is on.
+fn recording(f: impl FnOnce(&mut Recording)) {
+    RECORDER.with_borrow_mut(|r| {
+        if let Some(r) = r {
+            f(r);
+        }
+    });
+}
+
+/// Records one dispatch, if the thread is recording.
+pub(crate) fn record_dispatch<'a>(
+    pipeline: &Pipeline,
+    bound: impl Iterator<Item = Bound<'a>>,
+    groups: usize,
+    threads: usize,
+) {
+    recording(|r| {
+        let at = core::ptr::from_ref::<Pipeline>(pipeline).addr();
+        let kernel = PIPELINES.with_borrow(|p| p.get(&at).cloned());
+        let args = bound.map(|b| r.arg(b)).collect();
+        r.encoded.push(Encoded {
+            kernel: kernel.unwrap_or_else(|| "a kernel made before the recording".to_owned()),
+            args,
+            groups,
+            threads,
+        });
+    });
+}
+
 /// What a device reports about itself that the kernels' sizes depend on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceReport {
@@ -190,6 +323,7 @@ impl fmt::Display for DeviceReport {
 /// Compiles `body` after the generated header ([`msl::kernel_source`]).
 pub fn compile(device: &Device, body: &str) -> Result<Retained<Library>, String> {
     let source = msl::kernel_source(body);
+    recording(|r| r.sources.push(source.clone()));
     device
         .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
         .map_err(|e| e.localizedDescription().to_string())
@@ -204,9 +338,14 @@ pub fn pipeline(
     let function = library
         .newFunctionWithName(&NSString::from_str(name))
         .ok_or_else(|| format!("no function {name}"))?;
-    device
+    let made = device
         .newComputePipelineStateWithFunction_error(&function)
-        .map_err(|e| e.localizedDescription().to_string())
+        .map_err(|e| e.localizedDescription().to_string())?;
+    if RECORDER.with_borrow(Option::is_some) {
+        let at = core::ptr::from_ref::<Pipeline>(&made).addr();
+        PIPELINES.with_borrow_mut(|p| p.insert(at, name.to_owned()));
+    }
+    Ok(made)
 }
 
 /// A buffer of shared storage holding a copy of `bytes`, which must not
@@ -260,6 +399,19 @@ pub fn dispatch(
     encoder.endEncoding();
 }
 
+/// [`dispatch`] with each buffer bound at a byte offset.
+pub(crate) fn dispatch_at(
+    command_buffer: &CommandBuffer,
+    pipeline: &Pipeline,
+    buffers: &[(&Buffer, usize)],
+    groups: usize,
+    threads: usize,
+) {
+    let encoder = compute_encoder(command_buffer);
+    dispatch_at_in(&encoder, pipeline, buffers.iter().copied(), groups, threads);
+    encoder.endEncoding();
+}
+
 /// Encodes one dispatch, as [`dispatch`] does, into an open compute
 /// encoder. The encoder is serial, so a dispatch after it in the same
 /// encoder sees its writes.
@@ -270,12 +422,27 @@ pub fn dispatch_in(
     groups: usize,
     threads: usize,
 ) {
+    let buffers = buffers.iter().map(|&b| (b, 0));
+    dispatch_at_in(encoder, pipeline, buffers, groups, threads);
+}
+
+/// [`dispatch_in`] with each buffer bound at a byte offset.
+fn dispatch_at_in<'a>(
+    encoder: &ComputeEncoder,
+    pipeline: &Pipeline,
+    buffers: impl Iterator<Item = (&'a Buffer, usize)> + Clone,
+    groups: usize,
+    threads: usize,
+) {
     encoder.setComputePipelineState(pipeline);
-    for (index, buffer) in buffers.iter().enumerate() {
-        // SAFETY: the buffer is a live Metal buffer; the kernel's accesses
-        // are the kernel's contract, checked by shader validation in tests.
-        unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), 0, index) };
+    for (index, (buffer, offset)) in buffers.clone().enumerate() {
+        // SAFETY: the buffer is a live Metal buffer, and the offset is 0 or
+        // that of an image inside it; the kernel's accesses are the
+        // kernel's contract, checked by shader validation in tests.
+        unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), offset, index) };
     }
+    let bound = buffers.map(|(b, offset)| Bound::Buffer(b, offset));
+    record_dispatch(pipeline, bound, groups, threads);
     let size = |n| MTLSize {
         width: n,
         height: 1,
@@ -449,6 +616,15 @@ pub fn sort_indirect(
     let result = sorter.sort_indirect(command_buffer, a, b, count, lo)?;
     if encodes {
         count_encoder();
+        recording(|r| {
+            let args = [a, b].map(|b| r.arg(Bound::Buffer(b, 0))).to_vec();
+            r.encoded.push(Encoded {
+                kernel: format!("sort {lo}"),
+                args,
+                groups: 0,
+                threads: 0,
+            });
+        });
     }
     Ok(result)
 }

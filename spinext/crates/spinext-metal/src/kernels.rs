@@ -16,8 +16,8 @@ use spinext_core::layout::{
 use spinext_core::{SurfaceSize, TileSize};
 
 use crate::metal::{
-    Buffer, CommandBuffer, Device, Pipeline, compile, compute_encoder, dispatch, dispatch_in,
-    pipeline,
+    Buffer, CommandBuffer, Device, Pipeline, compile, compute_encoder, dispatch, dispatch_at,
+    dispatch_in, pipeline,
 };
 use crate::model::place::Damage;
 use crate::msl::{
@@ -27,19 +27,39 @@ use crate::msl::{
 use crate::raster::RasterPipelines;
 use crate::renderer::testing::LevelType;
 
-/// The segment and composite kernels' source, after the generated header.
+/// The segment and composite kernels' source, after the generated header:
+/// the plain form of composite with its image blocks in it.
 pub const COMPOSITE_SOURCE: &str = include_str!("composite.metal");
 
+/// The functions and kernels of images, one image block.
+const IMAGES_SOURCE: &str = include_str!("images.metal");
+
+/// The macro that selects the composite kernel's level type `level`:
+/// nothing for the exact mode.
+fn level_macro(level: LevelType) -> &'static str {
+    match level {
+        LevelType::Exact => "",
+        LevelType::Int16 => "#define SPINEXT_LEVEL_INT16 1\n",
+        LevelType::Float16 => "#define SPINEXT_LEVEL_FLOAT16 1\n",
+    }
+}
+
 /// The segment and composite kernels' source with the composite kernel's
-/// level type `level`: [`COMPOSITE_SOURCE`] itself for the exact mode,
-/// else [`COMPOSITE_SOURCE`] after a `#define` of the macro that selects
-/// the variant.
+/// level type `level`: [`COMPOSITE_SOURCE`] without its image blocks,
+/// after the macro that selects the variant.
 pub fn composite_source(level: LevelType) -> String {
-    let mut source = match level {
-        LevelType::Exact => String::new(),
-        LevelType::Int16 => "#define SPINEXT_LEVEL_INT16 1\n".to_owned(),
-        LevelType::Float16 => "#define SPINEXT_LEVEL_FLOAT16 1\n".to_owned(),
-    };
+    let mut source = level_macro(level).to_owned();
+    source.push_str(&msl::without_images(COMPOSITE_SOURCE));
+    source
+}
+
+/// The source of composite's image form and of the upload and the growth
+/// copy: [`composite_source`] with the image blocks in it, so that a text
+/// outside them is one text for both forms (design/024, section 5).
+fn image_source(level: LevelType) -> String {
+    let mut source = level_macro(level).to_owned();
+    source.push_str(&msl::image_declarations());
+    source.push_str(IMAGES_SOURCE);
     source.push_str(COMPOSITE_SOURCE);
     source
 }
@@ -99,6 +119,8 @@ const MAX_THREADGROUP_MEMORY: usize = 16 * 1024;
 pub unsafe trait Plain: Copy + Default {}
 
 // SAFETY: primitive integers.
+unsafe impl Plain for u8 {}
+// SAFETY: primitive integers.
 unsafe impl Plain for u32 {}
 // SAFETY: primitive integers.
 unsafe impl Plain for u64 {}
@@ -144,6 +166,20 @@ unsafe impl Plain for CompactParams {}
 unsafe impl Plain for IntoPool {}
 // SAFETY: as for `PlaceParams`.
 unsafe impl Plain for LinkParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::ImageRow {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::PaintRow {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::ImageHead {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::UploadWord {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::UploadParams {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::CopyRow {}
+// SAFETY: as for `PlaceParams`.
+unsafe impl Plain for crate::msl::CopyParams {}
 // SAFETY: as for `PlaceParams`.
 unsafe impl Plain for crate::msl::FlatTransformParams {}
 // SAFETY: as for `PlaceParams`.
@@ -446,8 +482,23 @@ pub struct CompositeBindings<'a> {
     pub params: &'a Buffer,
     /// The counts buffer: the total read, the error word written.
     pub counts: &'a Buffer,
-    /// The target buffer, W × H `RGBA8` words.
+    /// The buffer the pixels are written to, W × H `RGBA8` words from byte
+    /// `target_offset`.
     pub target: &'a Buffer,
+    /// See `target`: 0, or a colour image's first byte in the image pool.
+    pub target_offset: usize,
+    /// What the image form binds besides; `None` for the plain form.
+    pub images: Option<ImageBindings<'a>>,
+}
+
+/// The buffers only composite's image form binds, after the plain form's.
+#[derive(Clone, Copy, Debug)]
+pub struct ImageBindings<'a> {
+    /// The rows: an `ImageHead`, the image rows, the paint rows, at least
+    /// one of each.
+    pub rows: &'a Buffer,
+    /// The image pool.
+    pub pool: &'a Buffer,
 }
 
 /// The pipeline of kernel `name` in `library`.
@@ -493,6 +544,12 @@ pub struct Kernels {
     queue: Retained<objc2::runtime::ProtocolObject<dyn MTLCommandQueue>>,
     segment: Retained<Pipeline>,
     composite: Retained<Pipeline>,
+    /// Composite's image form.
+    composite_images: Retained<Pipeline>,
+    /// The upload of staged words into the image pool.
+    pub(crate) image_upload: Retained<Pipeline>,
+    /// The copy of a grown image pool's live ranges.
+    pub(crate) image_copy: Retained<Pipeline>,
     place: PlacePipelines,
     /// The rasterize stage's pipelines.
     pub(crate) raster: RasterPipelines,
@@ -517,8 +574,10 @@ impl Kernels {
     /// per threadgroup or needs more than 16 KB of threadgroup memory:
     /// the renderer targets Apple GPU family 7 and has no fallback.
     pub fn new(device: Retained<Device>) -> Self {
-        let library =
-            compile(&device, COMPOSITE_SOURCE).unwrap_or_else(|e| panic!("composite.metal: {e}"));
+        let library = compile(&device, &composite_source(LevelType::Exact))
+            .unwrap_or_else(|e| panic!("composite.metal: {e}"));
+        let image_library = compile(&device, &image_source(LevelType::Exact))
+            .unwrap_or_else(|e| panic!("images.metal: {e}"));
         let place_library = compile(&device, &msl::with_scan("PLACE_THREADS", PLACE_SOURCE))
             .unwrap_or_else(|e| panic!("place.metal: {e}"));
         let make_in = |library: &crate::metal::Library, name: &str, threads: usize| {
@@ -536,6 +595,10 @@ impl Kernels {
         };
         let segment = make("segment", SEGMENT_THREADS);
         let composite = make("composite", composite_threads());
+        let make_image = |name: &str| make_in(&image_library, name, composite_threads());
+        let composite_images = make_image("composite");
+        let image_upload = make_image("image_upload");
+        let image_copy = make_image("image_copy");
         let raster = RasterPipelines::new(&device);
         let flat = crate::flat::FlatPipelines::new(&device);
         let queue = device.newCommandQueue().expect("a command queue");
@@ -544,23 +607,30 @@ impl Kernels {
             queue,
             segment,
             composite,
+            composite_images,
+            image_upload,
+            image_copy,
             place,
             raster,
             flat,
         }
     }
 
-    /// Replaces the composite pipeline with one compiled with level type
-    /// `level` ([`composite_source`]); the exact mode's is the one
+    /// Replaces both forms of the composite pipeline with ones compiled with
+    /// level type `level` ([`composite_source`]); the exact mode's are those
     /// [`Self::new`] makes.
     ///
     /// # Panics
     ///
     /// As [`Self::new`] does, for the composite kernel.
     pub(crate) fn set_composite_level(&mut self, level: LevelType) {
-        let library = compile(&self.device, &composite_source(level))
-            .unwrap_or_else(|e| panic!("composite.metal ({level:?}): {e}"));
-        self.composite = make_pipeline(&self.device, &library, "composite", composite_threads());
+        let make = |source: &str| {
+            let library = compile(&self.device, source)
+                .unwrap_or_else(|e| panic!("composite.metal ({level:?}): {e}"));
+            make_pipeline(&self.device, &library, "composite", composite_threads())
+        };
+        let forms = [composite_source(level), image_source(level)].map(|s| make(&s));
+        [self.composite, self.composite_images] = forms;
     }
 
     /// A weak reference to the queue, which is freed once nothing holds
@@ -683,8 +753,8 @@ impl Kernels {
         );
     }
 
-    /// Encodes the composite kernel: one threadgroup of T² threads per
-    /// damaged tile (`tiles` of them).
+    /// Encodes the composite kernel, its image form when `b` has images:
+    /// one threadgroup of T² threads per damaged tile (`tiles` of them).
     pub fn encode_composite(
         &self,
         command_buffer: &CommandBuffer,
@@ -693,24 +763,26 @@ impl Kernels {
         tiles: usize,
     ) {
         let t = tile.pixels() as usize;
-        dispatch(
-            command_buffer,
-            &self.composite,
-            &[
-                b.keys,
-                b.ranges,
-                b.records,
-                b.entries,
-                b.headers,
-                b.instances,
-                b.groups,
-                b.damaged,
-                b.params,
-                b.counts,
-                b.target,
-            ],
-            tiles,
-            t * t,
-        );
+        let mut buffers = vec![
+            (b.keys, 0),
+            (b.ranges, 0),
+            (b.records, 0),
+            (b.entries, 0),
+            (b.headers, 0),
+            (b.instances, 0),
+            (b.groups, 0),
+            (b.damaged, 0),
+            (b.params, 0),
+            (b.counts, 0),
+            (b.target, b.target_offset),
+        ];
+        let pipeline = match b.images {
+            None => &self.composite,
+            Some(images) => {
+                buffers.extend([(images.rows, 0), (images.pool, 0)]);
+                &self.composite_images
+            }
+        };
+        dispatch_at(command_buffer, pipeline, &buffers, tiles, t * t);
     }
 }

@@ -22,6 +22,7 @@ pub mod band;
 pub mod batch;
 pub mod composite;
 pub mod flat;
+pub mod image;
 pub mod packed;
 pub mod place;
 pub mod pool;
@@ -36,12 +37,14 @@ use spinext_core::layout::{
     COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, TILE, TileRange,
 };
 use spinext_core::{
-    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
-    validate_prepared_fill, validate_render,
+    Error, Frame, ImageDesc, ImageId, PreparedFill, RasterId, RasterValue, Rect, Renderer, Target,
+    TexelRect, TileSize, TimelineValue, validate_frame_with_images, validate_prepared_fill,
+    validate_render_with_images,
 };
 
 use self::band::Band;
 use self::composite::{CompositeInputs, Rgba8};
+use self::image::{ImageInputs, ImageRow, ImageTables, Ranges, Uploads};
 use self::place::{Damage, FrameTables, Placed};
 use self::pool::RasterPool;
 
@@ -90,6 +93,86 @@ pub struct ModelRenderer {
     /// A forced key capacity of one pass, in place of
     /// [`MAX_KEY_CAPACITY`].
     forced_capacity: Option<u32>,
+    images: Images,
+}
+
+/// The model's images: `metal`'s image pool, uploads and growth copy, run
+/// at once by the functions of [`image`]. A write is staged, and uploaded
+/// by the next render that names the image.
+#[derive(Debug, Default)]
+struct Images {
+    /// The id the next image gets; ids are never reused.
+    next_id: u32,
+    held: BTreeMap<ImageId, (ImageDesc, ImageRow)>,
+    /// The image pool.
+    pool: Vec<u32>,
+    ranges: Ranges,
+    uploads: Uploads,
+}
+
+/// The value every range of the model's image pool waits for: nothing the
+/// model starts is ever unfinished.
+const DONE: TimelineValue = TimelineValue::new(0);
+
+impl Images {
+    fn desc(&self, image: ImageId) -> Option<ImageDesc> {
+        self.held.get(&image).map(|&(desc, _)| desc)
+    }
+
+    fn create(&mut self, desc: ImageDesc) -> ImageId {
+        let id = ImageId(self.next_id);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("image ids exhausted: ids are never reused");
+        let mut row = image::image_row(desc, 0);
+        let align = image::align_of(desc.kind);
+        row.base = match self.ranges.take(row.words, align, DONE) {
+            Some(base) => base,
+            None => {
+                self.grow(row.words, align);
+                self.ranges
+                    .take(row.words, align, DONE)
+                    .expect("the pool was grown for these words")
+            }
+        };
+        self.uploads.stage_zeros(id, &row);
+        self.held.insert(id, (desc, row));
+        id
+    }
+
+    /// Replaces the pool by a larger one that holds the live ranges.
+    fn grow(&mut self, words: u32, align: u32) {
+        let n = image::grown_words(self.ranges.words(), words, align);
+        let (rows, copied) = image::copy_table(&self.ranges.live());
+        let mut new = vec![0; n as usize];
+        image::copy_live(&rows, copied, &self.pool, &mut new);
+        self.pool = new;
+        self.ranges.grow(n);
+    }
+
+    fn write(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
+        let &(desc, row) = self.held.get(&image).ok_or(Self::unknown(image))?;
+        desc.validate_write(rect, bytes.len())?;
+        self.uploads.stage(image, &row, desc, rect, bytes);
+        Ok(())
+    }
+
+    fn release(&mut self, image: ImageId) -> Result<(), Error> {
+        let (_, row) = self.held.remove(&image).ok_or(Self::unknown(image))?;
+        self.uploads.forget(image);
+        self.ranges.give(row.base, Some(DONE));
+        Ok(())
+    }
+
+    /// Runs the pending uploads of `images`.
+    fn upload(&mut self, images: &[ImageId]) {
+        image::upload(&self.uploads.take(images), &mut self.pool);
+    }
+
+    fn unknown(image: ImageId) -> Error {
+        Error::UnknownImage { image, paint: None }
+    }
 }
 
 impl ModelRenderer {
@@ -118,10 +201,17 @@ impl ModelRenderer {
     /// last pass; after bands, their error word is set if any band's was.
     pub fn run_stages(&mut self, frame: &Frame, tile: TileSize) -> RenderBuffers {
         let rasters = &self.rasters;
-        let tables = place::frame_tables(frame, |id| rasters[&id].header);
+        let mut tables = place::frame_tables(frame, |id| rasters[&id].header);
+        let held = &self.images.held;
+        let images = image::image_tables(frame, &mut tables, |id| {
+            let (desc, row) = held[&id];
+            (row, desc)
+        });
+        let named: Vec<ImageId> = frame.paints.iter().map(|p| p.image).collect();
+        self.images.upload(&named);
         let damage = Damage::of(&frame.damage, tile, frame.size);
         let capacity = self.capacity();
-        let first = self.run_pass(frame, &tables, damage.clone(), tile, capacity);
+        let first = self.run_pass(frame, &tables, &images, damage.clone(), tile, capacity);
         let total = first.placed.counts[COUNT_TOTAL as usize];
         if total <= capacity {
             return first;
@@ -130,7 +220,7 @@ impl ModelRenderer {
         let mut last = first;
         let mut error = 0;
         band::bands(Band::of(&damage), &rows, capacity, |b| {
-            let buffers = self.run_pass(frame, &tables, damage.band(b), tile, capacity);
+            let buffers = self.run_pass(frame, &tables, &images, damage.band(b), tile, capacity);
             error |= buffers.placed.counts[COUNT_ERROR as usize];
             let total = buffers.placed.counts[COUNT_TOTAL as usize];
             last = buffers;
@@ -152,6 +242,7 @@ impl ModelRenderer {
         &mut self,
         frame: &Frame,
         tables: &FrameTables,
+        images: &ImageTables,
         damage: Damage,
         tile: TileSize,
         capacity: u32,
@@ -167,22 +258,32 @@ impl ModelRenderer {
         if self.target.len() != pixels {
             self.target = vec![0; pixels];
         }
-        composite::composite::<Rgba8>(
-            &CompositeInputs {
-                tile,
-                size,
-                background: tables.background,
-                sorted_keys: &sorted,
-                tile_ranges: &ranges,
-                records: &placed.records,
-                pool,
-                instances: &tables.instances,
-                groups: &tables.groups,
-                damage: &damage,
-            },
-            &mut self.target,
-            &mut placed.counts,
-        );
+        let inputs = CompositeInputs {
+            tile,
+            size,
+            background: tables.background,
+            sorted_keys: &sorted,
+            tile_ranges: &ranges,
+            records: &placed.records,
+            pool,
+            instances: &tables.instances,
+            groups: &tables.groups,
+            damage: &damage,
+        };
+        if images.paints.is_empty() {
+            composite::composite::<Rgba8>(&inputs, &mut self.target, &mut placed.counts);
+        } else {
+            let images = ImageInputs {
+                tables: images,
+                pool: &self.images.pool,
+            };
+            image::composite_images::<Rgba8>(
+                &inputs,
+                &images,
+                &mut self.target,
+                &mut placed.counts,
+            );
+        }
         RenderBuffers {
             tables: tables.clone(),
             damage,
@@ -190,6 +291,68 @@ impl ModelRenderer {
             placed,
             sorted,
             ranges,
+        }
+    }
+}
+
+impl ModelRenderer {
+    /// Renders `frame` into the colour image `image` as
+    /// `MetalRenderer::render_to_image` does, with `damage` in place of
+    /// the frame's own: the pixels of D_T become the image's texels
+    /// (R6's four bytes a pixel), and every other texel is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// The first of: the frame's (`validate_frame_with_images`); more than
+    /// `MAX_DAMAGE_RECTS` rectangles in `damage`, then the first out of
+    /// range; [`Error::UnknownImage`] for an image not held;
+    /// [`Error::ImageSizeMismatch`]; [`Error::RenderIntoCoverage`];
+    /// [`Error::PaintReadsTarget`]. The image is then unchanged.
+    pub fn render_into_image(
+        &mut self,
+        frame: &Frame,
+        tile: TileSize,
+        damage: &[Rect],
+        image: ImageId,
+    ) -> Result<(), Error> {
+        validate_frame_with_images(
+            frame,
+            |id| self.rasters.contains_key(&id),
+            |id| self.images.desc(id),
+        )?;
+        image::validate_render_into(frame, damage, image, self.images.desc(image))?;
+        let frame = Frame {
+            damage: damage.to_vec(),
+            ..frame.clone()
+        };
+        self.images.upload(&[image]);
+        let buffers = self.run_stages(&frame, tile);
+        assert_eq!(
+            buffers.placed.counts[COUNT_ERROR as usize], 0,
+            "internal error: composite set the error word"
+        );
+        let (_, row) = self.images.held[&image];
+        let (target, pool) = (&self.target, &mut self.images.pool);
+        for_each_pixel(&frame, tile, |x, y| {
+            let w = frame.size.width;
+            pool[(row.base + y * row.stride + x) as usize] = target[(y * w + x) as usize];
+        });
+        self.last = buffers;
+        Ok(())
+    }
+}
+
+/// Calls `f` with each pixel of D_T of `frame` at tile size `tile`. The
+/// whole D_T: after bands, the last pass's damage is one band.
+fn for_each_pixel(frame: &Frame, tile: TileSize, mut f: impl FnMut(u32, u32)) {
+    let t = tile.pixels();
+    for &word in &Damage::of(&frame.damage, tile, frame.size).tiles {
+        let tx = TILE.field("tx").get(word.into()) as u32;
+        let ty = TILE.field("ty").get(word.into()) as u32;
+        for y in ty * t..((ty + 1) * t).min(frame.size.height) {
+            for x in tx * t..((tx + 1) * t).min(frame.size.width) {
+                f(x, y);
+            }
         }
     }
 }
@@ -241,7 +404,7 @@ impl Renderer for ModelRenderer {
         Ok(value)
     }
 
-    /// Validates as `validate_render` does, then runs place, sort,
+    /// Validates as `validate_render_with_images` does, then runs place, sort,
     /// segment and composite at tile size `tile` and copies the pixels of
     /// D_T from the target buffer into `target`. The stage outputs stay
     /// readable through [`testing`] until the next render.
@@ -252,29 +415,43 @@ impl Renderer for ModelRenderer {
     /// valid frame causes (R7 bounds the stack); or, at a forced
     /// capacity, if one tile has more keys than the capacity.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        validate_render_with_images(
+            frame,
+            target,
+            |id| self.rasters.contains_key(&id),
+            |id| self.images.desc(id),
+        )?;
         let buffers = self.run_stages(frame, tile);
         assert_eq!(
             buffers.placed.counts[COUNT_ERROR as usize], 0,
             "internal error: composite set the error word"
         );
-        let t = tile.pixels();
         let w = frame.size.width;
         let bytes = target.as_bytes_mut();
-        // The whole D_T: after bands, the last pass's damage is one band.
-        let damage = Damage::of(&frame.damage, tile, frame.size);
-        for &word in &damage.tiles {
-            let tx = TILE.field("tx").get(word.into()) as u32;
-            let ty = TILE.field("ty").get(word.into()) as u32;
-            for y in ty * t..((ty + 1) * t).min(frame.size.height) {
-                for x in tx * t..((tx + 1) * t).min(w) {
-                    let q = (y * w + x) as usize;
-                    bytes[4 * q..4 * q + 4].copy_from_slice(&self.target[q].to_le_bytes());
-                }
-            }
-        }
+        for_each_pixel(frame, tile, |x, y| {
+            let q = (y * w + x) as usize;
+            bytes[4 * q..4 * q + 4].copy_from_slice(&self.target[q].to_le_bytes());
+        });
         self.last = buffers;
         Ok(())
+    }
+
+    /// An image in the image pool, which grows by the growth copy; every
+    /// texel zero.
+    fn create_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
+        desc.validate()?;
+        Ok(self.images.create(desc))
+    }
+
+    /// Stages the write, which the next render that names the image
+    /// uploads.
+    fn write_image(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
+        self.images.write(image, rect, bytes)
+    }
+
+    /// Releases a held image; its id becomes unknown.
+    fn release_image(&mut self, image: ImageId) -> Result<(), Error> {
+        self.images.release(image)
     }
 }
 
