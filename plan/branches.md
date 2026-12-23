@@ -15,13 +15,12 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-opaque` | "Opaque" said at each use of an image (D-130) | merge when done | Built; its tests are being written, then a full check |
+| `spinext-opaque` | "Opaque" said at each use of an image (D-130) | merging | Built and tested; in its full check together with `spinext-clock` |
 | `spinext-clock` | One paired reading of the CPU and GPU clocks for traces (design/021, t7) | merging | Built; checked together with `spinext-opaque` |
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `spinext-i6` | Images in Shapeland's own renderer interface (design/024, i6) | being built | Its tests, then its builder, then a full check |
-| `spinext-cute` | A side-scroller scene with drawn art: clouds, hills, a hero | merging | In its full check |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
