@@ -57,3 +57,7 @@ item when he has gone over it. He may undo any of them.
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
+- [ ] **What should a product show when a batch of shapes fails on the
+      GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
+      probe makes every later frame an error while anything of that
+      batch is still in use.
