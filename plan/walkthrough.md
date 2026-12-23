@@ -64,6 +64,11 @@ item when he has gone over it. He may undo any of them.
       wait for the GPU rose by more than a tenth of the difference. Both
       were read as noise of three runs a side, and the tracer was merged.
 
+- [ ] **Images, small readings** (2026-12-23): when a drawing goes into an
+      image and several things are wrong with the call, which error is
+      reported first (the specification does not say; ruled: the frame's
+      own errors, then the image's).
+
 ## Waiting for him
 
 - **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
