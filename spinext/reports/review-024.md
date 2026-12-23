@@ -301,3 +301,200 @@ Fix. Both sentences on the first page, and in section 6 why OQ-25's split was no
 
 On the picks: **Q1, Q2, Q5, Q6, Q7: yes.** Q3: yes, with M6's probe and number. Q4: yes, with M1
 to M3. **Q8: not yet;** (a) once M7 is done.
+
+# Second pass, on the revised draft (`5695628`)
+
+Marks as above. Line numbers are of `design/024-image-item.md` at that commit. Everything run was a
+CPU program of my own; nothing was timed on a GPU and nothing was built.
+
+## Verdict
+
+**Not ready for approval, but close.** Eight of the ten items are fixed and two partly. The rule, the
+seam and Appendix A's arithmetic hold. The new text brings four faults that would break a step or
+show wrong pixels (N1 to N4), two holes in the new seam (N5, N6), and one line in Appendix A that
+reads wrongly (N7). Each needs one to three sentences; none changes a pick.
+
+## 1. The ten items
+
+| Item | State | Where | Note |
+|---|---|---|---|
+| M1 the frame's wait | fixed | 30-33, 249-263, 497, 557-561 | prediction 7's k = 2 is wrong: N8 |
+| M2 upload order | partly | 218-224 | the sequence of M2 now passes; "one dispatch" brings the fault back: N1 |
+| M3 passes outside | fixed | 196-206, 211-217, 240-243, 526-528 | holes in the new seam: N6 |
+| M4 contents, refusal, growth | partly | 208-209, 230-239, Appendix A R7 and R49 | growth can overwrite a new image's zeros: N2 |
+| M5 no cost without images | fixed | 354-381 | see S14 |
+| M6 a number for Q3 | fixed | 272-297, 468, 477-482 | see section 3 |
+| M7 the `SPEC.md` text | fixed | 615-752 | N7 and small gaps |
+| M8 steps and files | fixed as I listed it | 470-475, 780-795 | the goldens in i3 collide in the same way: N3 |
+| M9 the cut and the wide item | fixed | 403-410, 703-705 | |
+| M10 the first page | fixed | 24-44, 64-65 | |
+
+## 2. Must fix
+
+### N1. Two pending uploads to the same texels race (218-229)
+
+O3 says uploads keep call order. The next bullet copies all of a command buffer's uploads in one
+dispatch, a thread a staged word. Upload A, then upload B, to one rectangle while a frame holds the
+image: both are pending, both name the same destination words, and nothing orders two threads of a
+dispatch. Either may remain. "No two uploads share a word" (228) is true of neighbours only, not of
+the same place written twice, which is what a client does that uploads each decoded frame of a
+picture while the GPU is behind. `cpu` shows B.
+
+In a model of the whole life of images (create, upload, render, pass, release, no growth), with a
+dispatch's threads in random order, 11,874 of 20,000 random runs gave wrong texels [C]. With overlaps
+resolved before the copy: 0 of 20,000, growth included when N2 is fixed too.
+
+Fix. "When an upload is staged, the parts of earlier pending uploads to that image that it covers are
+dropped, on the CPU, so a destination word appears once." Test it: two overlapping uploads behind a
+held slot, compared with `cpu`.
+
+### N2. Growth can put an old image's texels into a new one (208-209, 234-239)
+
+A new image is zeroed by the CPU. A pool that grows is copied by the GPU, later, "as the raster pool
+does", and `GpuPool`'s copy moves the whole old buffer [R, `batch.rs`, `encode_grow`]. The image whose
+making caused the growth begins, by first fit, in the free tail of the old length. The CPU zeroes it
+in the new buffer, then the copy writes the old tail over it: a released image's texels, which 209
+says never show. `cpu` shows zeros. In the model: 5,194 of 20,000 random runs; 0 when the copy moves
+only the ranges held when growth was decided [C].
+
+Fix. Say that: the copy covers the held ranges alone, from a table, in one dispatch, and a range
+freed while the copy runs is not given out until it completes. The last is what "a writer of every
+image" implies; write it.
+
+### N3. i3's golden scenes break `simd`, `metal` and the model until i5 (471, 789)
+
+i3 adds image scenes to `goldens.rs` and `goldens.txt`. `check_goldens` renders every builtin scene
+on whatever renderer it is given, and records a failure when one does not render. It is called in
+`spinext-simd/tests/goldens.rs`, `spinext-metal/tests/gpu_render.rs` and `tests/model_goldens.rs`
+[R]. So `simd` fails from i3 to i4, `metal` and the model from i3 to i5, against "each step waits for
+the one before". `check_goldens_flat` takes the same builtin scenes and requires a line for each in
+`goldens-flat.txt`, a file Appendix C does not name; so `spinext-cpu/tests/flat.rs` fails in i3
+itself. My first pass listed these files for i3 and missed this.
+
+Fix. Move the golden scenes to i5, with `goldens-flat.txt` named, or give them their own list and
+entry point as check 15 has. Say too that i2's image fixture is not in `fixtures::frame_cases()`:
+check 8 and the goldens both walk that list.
+
+### N4. Prediction 9 cannot fail (499)
+
+A full-screen image marked opaque, at opacity 255, is solid in every tile, so `composite` skips all of
+Paris below it [R, `place.metal`, `solid_mark`]. The fill at opacity 254 is not solid, so its
+composite draws all of Paris. The image is compared with a much larger job and passes at almost any
+cost a texel. This is the only prediction with a bar on an image pixel's time.
+
+Fix. Give both the same opacity: 254 and 254 over Paris, or 255 and 255 with the image marked. The
+second isolates the pixel's cost, so 1.5 there is the number worth having.
+
+### N5. `render_to_image` returns a token that would read the wrong bytes (194-195)
+
+`InPlace::pixels()` reads its buffer from byte 0 and waits for the writers recorded for the
+renderer's one target [R, `renderer.rs`]. An image starts at an offset in the pool; its later writers
+are uploads and passes as well as renders; after growth the token holds the old buffer.
+
+Fix. Return a type with `value`, `is_complete` and `wait` and no `pixels`; or say that the token
+carries the offset, that every writer of the image joins its list, and what it reads after growth.
+
+### N6. What a pass may do, and what happens if it is not committed (196-206)
+
+The seam can be built: `CommandBuffer` is a public type, the timeline is shared by handle, and a
+borrow of the renderer keeps renders out while a pass is open [R]. It is on `MetalRenderer` alone, so
+neither the core trait nor `crates/render` changes for it and **Forma stays an unmodified drop-in**.
+Not said:
+- **Dropped without `commit`.** Pending uploads are encoded at its head, so dropping it loses them
+  unless they are still counted as pending until `commit`. An early `?` in a caller does this. Say
+  that they stay pending and that the drop commits nothing.
+- **Errors:** an id not held; one image in both `reads` and `writes` (an in-place blur wants it; allow
+  it or refuse it).
+- **The caller must not** commit the command buffer itself, leave an encoder open, or write outside
+  the regions under `writes`. The type does not prevent any of these.
+- **An upload pending to an image that is then released** is dropped. Its copy would otherwise name an
+  id no longer held.
+
+### N7. R41's new example leaves out "within the same stack level" (666-668)
+
+The present example has it; the new one says only "Stopping below an instance ...". Read as written
+it allows stopping the whole search. A marked image (10, 20, 30, 255) alone in a group of opacity 128
+over white must give (132, 137, 142, 255); stopping there gives (5, 10, 15, 128) [C]. Add the words.
+
+### N8. Prediction 7 is wrong at k = 2 (497)
+
+"1 wait a frame ... false if more than 1". When issuing an image's render takes the CPU less time than
+the GPU needs to run it, a frame waits twice at k = 2: its second image for the frame before, then its
+own render for its first image. The slot model of the first pass gives 2 waits a frame at 0.1 ms of CPU
+and 0.3 or 1 ms of GPU an image render, and 1 at 0.5 and 0.3 [C, a model]. As written a sound build
+stops for the owner. Predict 1 at k = 1, and 1 or 2 at k = 2. Name the counter in 6 and 7:
+`FrameLog::waits` counts waits that blocked, `waits_made` also those that did not.
+
+## 3. Probe i0
+
+**It answers the question put,** in the right place, before anything is built. Equal bytes can fail.
+The threshold can fail. Time: 3 forms × 3 frames × 2 sizes × 16 = 288 runs, about 3 s each in the 15
+minutes stated: enough. What weakens it:
+- **"Two of the three frames" was my suggestion and is too weak.** At m = 3 a texel covers 64 pixels, so
+  a tile reads a handful of texels and the time is arithmetic; the storage forms should tie there.
+  The rule then needs the full-screen image *and* the glyph page. A plain buffer twice as slow on
+  photographs alone would pass in silence. Better: any one frame at 1.25 at both sizes, or m = 1 in
+  place of m = 3: four pixels a texel, and the level an effect uses most.
+- **Fairness to the texture forms is not fixed.** Say the pixel format (an 8-bit integer or
+  normalized form, one byte for coverage), that four texels may be fetched with one gather a channel
+  if it gives the same bytes, and that the private one keeps the driver's lossless compression on.
+- **The image's content is not stated.** Lossless compression does nothing on noise and much on flat
+  colour. Use one photograph-like picture and say so.
+- **The private form's own cost,** a copy for each image a render makes, is not in composite time.
+  Report it beside: it is the reason the table gives against the form.
+- **What decides:** say the median ratio, or the interval's near end.
+
+It is one Apple GPU and says so (453-458, 482).
+
+## 4. Appendix A as a contract, and Appendix C
+
+**Appendix A's arithmetic is complete and right.** Transcribed word for word and compared with a separate
+rational definition: 20,000 pixels, m = 0 to 8, inner source rectangles, origins to ±2^20, invalid
+texels, with P7 and P9; every number of example 9.11; the read set of the note after R45 at m = 1 to 8
+[C]. R16, R37, R38, R46 and P8 agree with the rules they touch; `SPEC.md` has no R49, R50, P7, item 12
+or 9.11 yet. Beyond N7:
+- **S12. The order of errors.** "After its instances and groups" does not say whether before or after
+  R15's contiguity, or the damage rectangles; `validate_frame` checks both after the instances [R].
+  Check 15 tests "R7's new errors in their order", so say it.
+- **S13.** P8 needs one clause: texels at pixels where f_g = 255 are not defined by R40 (a group passed
+  through has no buffer) and may be anything. Also the multiple-of-four rule on coverage rectangles is
+  `metal`'s storage, made law for every implementation. Acceptable; say it is chosen.
+- **S14.** The upload kernel's parameters must stay out of `KERNEL_STRUCTS` and `KERNEL_CONSTANTS`, which
+  every kernel's source starts with [R, `msl.rs`], or the source hash of 363-365 fails. Section 5
+  promises this for the paint and image rows only.
+
+**Appendix C, by grep.** The six `Frame` literals, `gpu_solid.rs`, the conformance files and "no test names
+the reserved word" are right. Missing:
+- `goldens/goldens-flat.txt` (N3).
+- `scene.rs` is more than one line: `FrameDesc` and `SceneDesc` must carry paints and images if
+  `generate.rs` is to make them. Their literals include test files not listed: `tests/measure.rs` in
+  `spinext-cpu`, `tests/workload.rs` and `tests/play.rs` in `spinext-testkit`. Or image scenes get a
+  type of their own, and none of these changes. Choose.
+- `spinext-cpu/src/counters.rs` (`visible_clip`) must follow the new sentence of `COUNTERS.md`. It is not
+  a protected file, but i3 should name the work.
+- `validate_render`, which every renderer calls, needs the closure for images as `validate_frame` does.
+
+## 5. OQ-57, and the first page
+
+**design/025 is the right home**: the number is free on every branch, only its writing is approved here
+(598-599), and e5 does not wait for it (261-263).
+
+**The first page** now gives a reader who stops there the right picture: sizes, the wait, the cost of one
+image, speed unknown, storage changeable. What such a reader could still get wrong:
+1. That i0 settles speed. It ranks three storage forms on one Apple GPU; it does not say whether an image
+   pixel is fast enough. That bar is prediction 9, which cannot fail (N4). One clause: "i0 compares
+   storage; step i5 judges the cost, at 1.5 times a fill".
+2. That photographs are cheap to hold: 4 bytes a texel, never compressed, is in section 3 and section 7
+   only.
+3. "No dispatch that grows with images" is right, but prediction 5 (495) as worded fails on the first
+   staged upload: none without, one with. Say "beyond one for uploads and one for growth".
+
+**Picks:** all ten stand. Q8 (a) once N7 and S12 are in.
+
+## 6. Tested
+
+Upload order, release, growth and zeroing: a model against call order, 20,000 random runs a rule, four
+rules. The two-slot model at five loads, k = 0 to 2. Appendix A transcribed. R41's example. Greps for every
+caller of `check_goldens`, `frame_cases`, `validate_frame`, `run_all`, and every literal of `Frame`,
+`FrameDesc` and `SceneDesc`. Not tested: any kernel, any timing, whether a texture over a buffer keeps
+the usages i0 needs.
