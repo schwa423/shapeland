@@ -24,6 +24,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-i7` | Timing tools for images (design/024, i7) | merging | Built and reviewed; its timings run from its own build; goes in with the full check after `spinext-next`'s |
 | `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | waiting | Built and reviewed; the judged timing, then a full check |
 | `spinext-next` | The candidate: `spinext-i6`, `spinext-demo` and `spinext-e5` merged on `spinext` | merging | Full check running since 14:18 on 2026-12-23 |
+| `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | being built | Tests, then the builder, then a full check |
 | `spinext-i6` | Images in Shapeland's own renderer interface (design/024, i6) | merging | Built, 42 tests pass; under review, then the next full check |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
