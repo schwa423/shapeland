@@ -84,6 +84,11 @@ item when he has gone over it. He may undo any of them.
       the units, so it names the new scene's two as well. No check is
       loosened.
 
+- [ ] **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
+      `sample()` in `src/trace/tests/file.rs` builds the trace's header
+      record, which gains a field for the clock reading's error, so the
+      helper names it. No check changes.
+
 ## Waiting for him
 
 - (Gone over 2026-12-23: D-124, drafted for him to submit.)

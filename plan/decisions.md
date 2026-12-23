@@ -1989,3 +1989,14 @@ Both side scrollers get one judged timing. After it only the drawn one
 (`meadow`) is part of regular timing runs. The old units and their code
 stay, to be run by hand for questions about how scrolling is done, which
 the new scene does not ask (it scrolls by whole pixels only).
+
+## D-137 — Decisions that keep the work going are made without asking, and gone over later (2026-12-23)
+
+Josh: "same policy as before: make decisions to keep yourself unblocked,
+and we'll go through everything later." D-119 again, with its limits: the
+picks and rulings inside steps already approved are made and entered in
+`plan/walkthrough.md`. Still asked: approval of a design, merging work
+whose design he has not approved, the per-tile and coverage-rule decision,
+protected files beyond what a design names, goldens and fixtures, the
+meaning of a rule in `SPEC.md` or `COUNTERS.md`, downloads, installs, and
+anything sent outside this repository.
