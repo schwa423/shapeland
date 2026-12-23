@@ -76,7 +76,7 @@ for d in $SPINEXT_CORPUS $SPINEXT_BENCH_SCENES; do
 done
 
 GPU_CRATES=(spinext-metal spinext-retain spinext-timing)
-ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing)
+ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing spinext-trace)
 NAMED=($@)
 if [[ $TIER == fast && ${#NAMED} -eq 0 ]]; then
     echo "check: the fast tier needs at least one crate" >&2

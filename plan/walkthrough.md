@@ -29,8 +29,9 @@ item when he has gone over it. He may undo any of them.
       with two different widths takes its scale from the smaller; slack
       goes to the front-most child first; when one effect does not fit,
       smaller ones are still tried; a share an app is given by name is a
-      most, not a reserve, so what it does not use goes to the others
-      (`spinext/steps/e4.md`, "Rulings").
+      most, not a reserve, so what it does not use goes to the others,
+      and when the named shares together are too much, the front-most app
+      is served first (`spinext/steps/e4.md`, "Rulings").
 
 - [ ] **The same edit as `frames` in a second helper** (2026-12-22,
       tracer branch, `src/workloads/trace_glyph.rs`): the line that a
@@ -38,7 +39,48 @@ item when he has gone over it. He may undo any of them.
       the next line still checks that the first is the measuring
       thread's.
 
+- [ ] **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
+      `spinext/steps/t3-t.md`, ruling 7): design/021 says the middle of
+      the `submit` slice, but when the GPU starts before that middle the
+      viewer drops the arrow (7 of 604 in smoke runs). It now starts at
+      the earlier of that middle and the GPU slice's start.
+
+- [ ] **Small readings for the side scroller's timing blocks**
+      (2026-12-23; `spinext/steps/a9.md`): for example half a pixel
+      rounds to the right everywhere, and the order of the blocks. No
+      check is loosened.
+
+- [ ] **Small readings for the shared-paths timing group** (2026-12-23;
+      `spinext/steps/sl2-t.md`, "Rulings"): for example 16 MB means
+      16,000,000 bytes, and each check frame gets a hash so that two
+      builds can be compared. Side branch only; design/027 itself still
+      waits for him.
+
+- [ ] **The tracer's acceptance, read with two small deviations**
+      (2026-12-23): the replay found the known slowdown, 97% of it in the
+      two steps the design names, and led to the function by name. But the
+      design wants "none" of it in the renderer's slices, and one zoom row
+      shows 8% there (0.18 ms, on no other row); and on one crossing the
+      wait for the GPU rose by more than a tenth of the difference. Both
+      were read as noise of three runs a side, and the tracer was merged.
+
 ## Waiting for him
+
+- **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
+  study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
+  with a stop between. First half a day of measuring that changes no
+  kernel (split one stage's time; count slots). If slots cause under 80%
+  of the worst frame's records stage, per-tile stays for pans and
+  one-shot content only. Otherwise rebuild that one stage (about 480
+  lines) and judge again. Even then the zoom gain rests on the new
+  coverage rule: under today's rule two frame kinds stay 4 to 21% slower
+  (inferred).
+
+- [ ] **Two unclear sentences in design/024's approved spec text**
+      (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
+      equal texels" should say "of one kind and mark"; and nothing says
+      what an opaque mark on a coverage image means (proposal: it cannot
+      be written). Left as approved until he answers; blocks nothing.
 
 - [ ] **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,

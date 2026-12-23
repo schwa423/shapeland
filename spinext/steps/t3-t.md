@@ -42,3 +42,9 @@ Binding: `spinext/steps/night-rules.md`, and `tr2-t.md`'s protected list
    (the builder adds it).
 6. A stage that lies wholly before `gpu_start` is written at `gpu_start`
    with no duration, `clamped` its whole duration. Pin it in phase 2.
+7. (2026-12-23, D-119) **A flow starts at the earlier of the `submit`
+   slice's midpoint and the GPU slice's start, never before the `submit`
+   slice's own start**; it ends at the GPU slice's midpoint, as the
+   design says. With both ends at midpoints Perfetto dropped 7 of 604
+   arrows, and the must-pass wants the external check clean. Pin it in
+   phase 2, with ruling 6.

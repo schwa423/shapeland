@@ -1,0 +1,17 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-trace"
+description = "Spinext's trace recorder (design/021): nested slices per thread, counters, two macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# No dependency, `std` only, no platform code (design/021 section 1).
+
+[lints]
+workspace = true

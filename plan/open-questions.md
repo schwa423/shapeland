@@ -588,6 +588,8 @@ section.
   compiled, the GPU's existing times on the same timeline. Still open
   here: the Shapeland crates, wgpu-profiler, Tracy, os_signpost and
   Instruments, and the trace format on Android and Fuchsia (D-103).
+  Update 2026-12-23: the tracer is on `spinext` and passed its replay
+  (design/021); its overhead report (t6) is still to run.
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
@@ -885,7 +887,11 @@ section.
   it saves the full-size render, the halving passes and most of the kept
   memory. To try: rendering one or two levels finer than the working
   scale and halving the rest; (B) only for content without crossing or
-  abutting edges; a bound judged by eye in place of 4/255. Status:
+  abutting edges; a bound judged by eye in place of 4/255.
+  Measured 2026-12-23 (`spinext/reports/effects-probe.md`, one Apple
+  GPU): (B) is 13% faster on a blur's first frame and 27% on a full
+  redraw at sigma 10, slower when only a part changes, and nearly 6
+  times slower at sigma 80, so its case is memory more than time. Status:
   **Open**; revisit once `Blur` works in the demo (design/022 step e6).
 - **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
   The per-tile path (design/023) turns every instance into coverage

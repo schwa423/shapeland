@@ -637,6 +637,7 @@ fn rows(wall: f64, c0: u64, c1: u64) -> FrameOut {
             ),
         ],
         gpu: None,
+        traced: None,
     }
 }
 
