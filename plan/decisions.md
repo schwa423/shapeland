@@ -1955,3 +1955,10 @@ Josh approved a script built on Apple's `xctrace` that records a short run
 and prints how full the GPU was. It is built after the per-tile timing
 run. The counter as a track in our own traces is not part of this
 approval; it is raised again once the script has been used.
+
+## D-133 — The damage idea is parked; the image design's choices 6 and 8 stand (2026-12-23)
+
+OQ-69 waits until something downstream can redraw part of the screen; a
+visible region given by a compositor is noted with it. Of D-116's last
+choices Josh kept 6 (limits) and 8 (the text now in `SPEC.md`); 7, 9 and
+10 are being explained.

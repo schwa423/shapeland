@@ -14,7 +14,7 @@ item when he has gone over it. He may undo any of them.
 - [x] (kept, 2026-12-23, D-129) **D-114**: blurs shrink less (design/022); four times the texels at
       some sizes; the blur's input is drawn full size (drawing it small
       is pinned as OQ-59).
-- [ ] (picks 1 to 5 kept, 2026-12-23, D-131) **D-116**: design/024, the image item: ten picks, new `SPEC.md`
+- [ ] (picks 1 to 6 and 8 kept, 2026-12-23, D-131, D-133) **D-116**: design/024, the image item: ten picks, new `SPEC.md`
       text (Appendix A), protected files (Appendix C). The largest.
 
 ## Decided for him (D-119)

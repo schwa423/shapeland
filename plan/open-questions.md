@@ -1001,12 +1001,17 @@ section.
   their pixels, and comparing what is drawn into a tile finds nearly all;
   89% for a one-colour circle. Worth an estimated 0.1 to 0.2 ms of GPU
   time a frame here, more to a compositor or display that redraws less.
-  Recommended to Josh the same day, his answer pending: parked until
-  something downstream takes damage (the damage swapchain, or a compositor
-  such as Flatland). The part to try first then is the scene layer cutting
+  Parked by Josh the same day (D-133) until something downstream can
+  redraw part of the screen (the damage swapchain, or a compositor such as
+  Flatland). The part to try first then is the scene layer cutting
   damage by the opaque windows above it, which needs no coverage and
   addresses most of what those recordings could save (inferred, not
-  counted). Status: **Open**.
+  counted). Josh's note for that time: the API may want a *visible region*
+  as well, so that a compositor that will clip or cover our output can say
+  so. It is not damage: damage says what changed, the region what will be
+  seen. A caller can already pass less damage (`Frame::damage`), but what
+  is skipped is then stale, and somebody must remember to draw it when it
+  is uncovered, for each swapchain image. Status: **Parked**.
 - **OQ-70 — HDR and wide colour (Josh, 2026-12-23).** Raised on design/024's
   clamping rule. Three things in the spec assume ordinary range: texels
   and the target hold 8 bits a channel; blending is done on sRGB-encoded
