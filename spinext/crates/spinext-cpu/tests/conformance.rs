@@ -133,6 +133,15 @@ fn check_14_clipped_frames() {
     assert_clean(&report, &[Check::ClippedFrames]);
 }
 
+/// Check 15: frames with images (R47 item 12). Outside `run_all()`.
+#[test]
+#[ignore = "i3"]
+fn check_15_images() {
+    let mut r = CpuRenderer::new();
+    let report = conformance::check_images(spinext_core::prepare, &mut r);
+    assert_clean(&report, &[Check::Images]);
+}
+
 /// The whole suite through `run_all()`, as every implementation runs it:
 /// all conformance checks (1 to 12 and 14) pass, and none is skipped
 /// except check 12 when the corpus is absent and `SPINEXT_REQUIRE_CORPUS`
