@@ -1111,3 +1111,4 @@ them are in the log below (search for "S2").
 - 2026-12-22 21:03 PST: **design/026 is In review with Josh**; its own pick is to wait for the per-tile decision. Nothing is started on it.
 - 2026-12-22 21:03 PST: **fs1 written, ready to build.** Its builder found that my ruling 5 contradicted the design and two tests (`set_waits` is the staging set's); the ruling is corrected, the tests stand.
 - 2026-12-22 21:04 PST: **tr3 and fs1 written, ready to build.** One more test helper on the tracer branch loses its one-track line (D-119, in `plan/walkthrough.md`).
+- 2026-12-22 21:06 PST: **e4 written, ready to build**, after four small corrections (rulings in `spinext/steps/e4.md`). All of tonight's builds but pt0b wait only for the gate.
