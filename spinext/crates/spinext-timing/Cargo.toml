@@ -28,6 +28,9 @@ spinext-metal = { path = "../spinext-metal" }
 spinext-testkit.workspace = true
 # The demo's raster cache (design/015, "Migration").
 spinext-retain = { path = "../spinext-retain" }
+# The rules of the scene `cards`' shadows (design/022, step e5): pure logic
+# of this workspace.
+shapeland-effects = { path = "../../../crates/effects" }
 libc = "0.2"
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [

@@ -10,7 +10,7 @@
 //!   frame kinds, the guard rectangle, the title's readout. Pure, every
 //!   host.
 //! - [`scenes`]: the scene table (the multi-app scenes, Tiger, Paris, the
-//!   meadow),
+//!   meadow, the cards),
 //!   the file check, the stroke outlines' levels. Every host.
 //! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
 //!   to R20. Pure: no window, no GPU.
@@ -38,11 +38,11 @@ use scenes::KeyedScene;
 
 /// `demo --help`'s text.
 pub const HELP: &str = "\
-usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow]
+usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow|cards]
                           [--size WxH] [--preparation first|second]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
-pixels (default 1280x800; each side 256 to 2048; not resizable) drawn by
+pixels (default 1280x800; each side 256 to 4096; not resizable) drawn by
 metal, T16. --preparation picks how fills not clipped are prepared: first
 (R19, every fill from its path) or second (R19b, flattened paths kept per
 level and placed; design/017); default second. Tiger's and Paris's files
@@ -71,6 +71,9 @@ The scene meadow is a side scroller that plays by itself; it has no key, and
 only --scene shows it. In it space stops and starts time, and the keys and
 gestures that move the view do nothing. --size 1920x1080 shows it best.
 
+The scene cards is cards with soft shadows (design/022), each moving or
+changing in one way. It plays by itself as the meadow does, with no key.
+
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
 
@@ -86,7 +89,7 @@ pub const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 pub const MIN_SIDE: u32 = 256;
 /// The largest width or height `--size` takes: design/013's Limits table
 /// covers every scene up to 2048 × 2048; above that is not checked.
-pub const MAX_SIDE: u32 = 2048;
+pub const MAX_SIDE: u32 = 4096;
 
 /// How the demo's frames prepare a fill not clipped (design/017, "The
 /// demo under the second preparation"): `First` by R19 from the path,
@@ -204,7 +207,9 @@ pub fn run(args: &DemoArgs) -> Result<(), String> {
                 }
             }
         }
-        scenes::Source::MultiApp(_) | scenes::Source::Meadow => (args.scene, None, None),
+        scenes::Source::MultiApp(_) | scenes::Source::Meadow | scenes::Source::Cards => {
+            (args.scene, None, None)
+        }
     };
     window::run(scene, bytes, error, args.size, args.preparation)
 }
@@ -234,7 +239,7 @@ mod tests {
         }
     }
 
-    /// `--size`: accepted from 256 to 2048 a side, the default
+    /// `--size`: accepted from 256 to 4096 a side, the default
     /// 1280 × 800; anything else, a malformed value or the argument twice
     /// refused with one line.
     #[test]
@@ -244,6 +249,8 @@ mod tests {
             ("2048x1280", (2048, 1280)),
             ("256x256", (256, 256)),
             ("2048x2048", (2048, 2048)),
+            ("3456x1944", (3456, 1944)),
+            ("4096x4096", (4096, 4096)),
             ("1280x800", (1280, 800)),
         ] {
             assert_eq!(args(&["--size", v]).unwrap().size, want, "{v}");
@@ -255,8 +262,8 @@ mod tests {
             "1x1",
             "255x800",
             "1280x255",
-            "2049x800",
-            "1280x2049",
+            "4097x800",
+            "1280x4097",
             "1280",
             "1280x",
             "x800",

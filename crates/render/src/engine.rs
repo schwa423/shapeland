@@ -4,6 +4,8 @@
 //! The engine: owns the GPU, the A/B images, and a renderer, and executes
 //! the frameloop's pixel operations (design/002 loop steps 3-6).
 
+use std::collections::HashMap;
+
 use shapeland_damage::{Damage, PixelRect};
 use shapeland_frameloop::{FrameLoop, FrameOps, FrameReport, ImageId};
 
@@ -11,7 +13,10 @@ use crate::gpu::{Gpu, PresentSurface};
 use crate::images::FrameImages;
 use crate::pixels::{Pixels, pixels_match, read_texture};
 use crate::renderer::{RenderTarget, Renderer, VelloRenderer};
-use crate::scene::SceneSpec;
+use crate::scene::{Scene, SceneSpec};
+use crate::scene_image::{
+    ImageDesc, ImageError, ImageSupport, MAX_IMAGE_SIDE, MAX_IMAGE_TEXELS, SceneError, SceneImageId,
+};
 
 /// Cumulative frame-work counters (skeleton for the M5 measurements; the
 /// design's "pixels blitted / rendered / copied per frame").
@@ -37,6 +42,10 @@ pub struct Engine {
     gpu: Gpu,
     images: FrameImages,
     renderer: Box<dyn Renderer>,
+    /// The images the renderer has, for use in scenes.
+    scene_images: HashMap<SceneImageId, ImageDesc>,
+    /// The number of the next image; only ever counted up.
+    next_scene_image: u64,
     counters: Counters,
     check_blits: bool,
 }
@@ -52,12 +61,26 @@ impl Engine {
         width: u32,
         height: u32,
     ) -> Self {
-        let images = FrameImages::new(&gpu.device, format, width, height);
         let renderer = Box::new(VelloRenderer::new(&gpu, format, width, height));
+        Self::with_renderer(gpu, renderer, format, width, height)
+    }
+
+    /// An engine as [`with_format`](Self::with_format)'s with any renderer,
+    /// itself made for `format` and the size.
+    pub(crate) fn with_renderer(
+        gpu: Gpu,
+        renderer: Box<dyn Renderer>,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let images = FrameImages::new(&gpu.device, format, width, height);
         Self {
             gpu,
             images,
             renderer,
+            scene_images: HashMap::new(),
+            next_scene_image: 0,
             counters: Counters::default(),
             check_blits: false,
         }
@@ -107,7 +130,8 @@ impl Engine {
     }
 
     /// Recreates images and renderer at a new size. The loop is reset: the
-    /// new textures hold garbage, so the next frame renders in full.
+    /// new textures hold garbage, so the next frame renders in full. Scene
+    /// images are kept.
     pub fn resize<const K: usize>(&mut self, fl: &mut FrameLoop<K>, width: u32, height: u32) {
         let (width, height) = (width.max(1), height.max(1));
         self.images = FrameImages::new(&self.gpu.device, self.images.format, width, height);
@@ -124,6 +148,96 @@ impl Engine {
         scene: &SceneSpec,
         frame_damage: Damage,
     ) -> FrameReport {
+        // Solid fills only, which every renderer draws. They are not
+        // checked: a shape that is not finite is handed on.
+        self.draw(fl, &scene.into(), frame_damage)
+    }
+
+    /// Executes one frame as [`run_frame`](Self::run_frame) does, of a scene
+    /// that may have images among its items.
+    ///
+    /// A scene the renderer cannot draw ([`Scene::check`]) is an error, and
+    /// then nothing happened: the renderer was not called, `fl` did not
+    /// advance and no counter changed. The caller's next damage must still
+    /// cover what this frame would have changed.
+    pub fn run_scene(
+        &mut self,
+        fl: &mut FrameLoop<2>,
+        scene: &Scene,
+        frame_damage: Damage,
+    ) -> Result<FrameReport, SceneError> {
+        scene.check(self.renderer.image_support(), |id| {
+            self.scene_images.get(&id).copied()
+        })?;
+        Ok(self.draw(fl, scene, frame_damage))
+    }
+
+    /// What the renderer can do with an image.
+    pub fn image_support(&self) -> ImageSupport {
+        self.renderer.image_support()
+    }
+
+    /// Makes an image for this engine's scenes from its texels, tightly
+    /// packed rows. The caller owns its lifetime: it is held, across a
+    /// [`resize`](Self::resize) too, until
+    /// [`release_image`](Self::release_image).
+    ///
+    /// Checked in this order, before the renderer sees anything: the size
+    /// against the limits, the kind against
+    /// [`image_support`](Self::image_support) (a coverage image needs
+    /// [`ImageSupport::Scaled`]), the bytes' length. The renderer may then
+    /// refuse the size too.
+    pub fn create_image(
+        &mut self,
+        desc: ImageDesc,
+        bytes: &[u8],
+    ) -> Result<SceneImageId, ImageError> {
+        let ImageDesc {
+            width,
+            height,
+            kind,
+        } = desc;
+        let sides = 1..=MAX_IMAGE_SIDE;
+        // The product cannot overflow once the sides are within bounds.
+        if !sides.contains(&width) || !sides.contains(&height) || width * height > MAX_IMAGE_TEXELS
+        {
+            return Err(ImageError::Size { width, height });
+        }
+        let support = self.renderer.image_support();
+        if kind.needs() > support {
+            return Err(ImageError::Unsupported { kind, support });
+        }
+        check_length(desc, bytes)?;
+        let id = SceneImageId(self.next_scene_image);
+        self.renderer.put_image(&self.gpu, id, desc, bytes)?;
+        self.next_scene_image += 1;
+        self.scene_images.insert(id, desc);
+        Ok(id)
+    }
+
+    /// Gives a held image new texels, all of them, for every later frame;
+    /// frames already run keep their pixels. The caller damages every place
+    /// the image is drawn ([`ImageItem::damage`](crate::ImageItem::damage)).
+    pub fn write_image(&mut self, image: SceneImageId, bytes: &[u8]) -> Result<(), ImageError> {
+        let desc = *self
+            .scene_images
+            .get(&image)
+            .ok_or(ImageError::Unknown(image))?;
+        check_length(desc, bytes)?;
+        self.renderer.put_image(&self.gpu, image, desc, bytes)
+    }
+
+    /// Releases an image: a later scene that names it is refused. Frames
+    /// already run keep their pixels.
+    pub fn release_image(&mut self, image: SceneImageId) -> Result<(), ImageError> {
+        self.scene_images
+            .remove(&image)
+            .ok_or(ImageError::Unknown(image))?;
+        self.renderer.drop_image(&self.gpu, image);
+        Ok(())
+    }
+
+    fn draw(&mut self, fl: &mut FrameLoop<2>, scene: &Scene, frame_damage: Damage) -> FrameReport {
         let mut ops = EngineOps {
             gpu: &self.gpu,
             images: &self.images,
@@ -169,7 +283,7 @@ impl Engine {
                 depth_or_array_layers: 1,
             },
         );
-        self.gpu.queue.submit([encoder.finish()]);
+        self.gpu.submit([encoder.finish()]);
         surface_texture.present();
         self.counters.pixels_copied_out +=
             u64::from(self.images.width) * u64::from(self.images.height);
@@ -182,6 +296,17 @@ impl Engine {
     }
 }
 
+/// Whether `bytes` is as long as the texels of an image of `desc`.
+fn check_length(desc: ImageDesc, bytes: &[u8]) -> Result<(), ImageError> {
+    let expected = desc.width as usize * desc.height as usize * desc.kind.texel_bytes();
+    let got = bytes.len();
+    if got == expected {
+        Ok(())
+    } else {
+        Err(ImageError::Bytes { expected, got })
+    }
+}
+
 /// The per-frame [`FrameOps`] implementation over one command encoder.
 struct EngineOps<'a> {
     gpu: &'a Gpu,
@@ -189,7 +314,7 @@ struct EngineOps<'a> {
     renderer: &'a mut dyn Renderer,
     counters: &'a mut Counters,
     check_blits: bool,
-    scene: &'a SceneSpec,
+    scene: &'a Scene,
     encoder: Option<wgpu::CommandEncoder>,
 }
 
@@ -211,7 +336,7 @@ impl EngineOps<'_> {
     /// Submits any pending work; the encoder restarts lazily on next use.
     fn submit(&mut self) {
         if let Some(encoder) = self.encoder.take() {
-            self.gpu.queue.submit([encoder.finish()]);
+            self.gpu.submit([encoder.finish()]);
         }
     }
 }
