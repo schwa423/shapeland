@@ -179,7 +179,6 @@ fn generated_frames_without_paints_are_valid() {
 
 /// The frames are valid, also after each step of a sequence.
 #[test]
-#[ignore = "i2"]
 fn generated_frames_are_valid() {
     let check = |scene: &ImageSceneDesc| {
         let of = |id: ImageId| scene.images.get(id.0 as usize).map(|i| i.desc);

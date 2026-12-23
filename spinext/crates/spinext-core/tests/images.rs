@@ -5,9 +5,7 @@
 //! errors (R7), both validators and the defaults of the trait's three
 //! image methods.
 //!
-//! A test that needs a validator's body is ignored until step i2 writes
-//! it (`#[ignore = "i2"]`); the others pass without it. Each test's
-//! comment names the mutation it is meant to catch.
+//! Each test's comment names the mutation it is meant to catch.
 
 use std::collections::BTreeMap;
 
@@ -115,7 +113,6 @@ fn a_frame_without_paints_asks_for_no_image() {
 /// it. Mutations: < for ≤ at any limit; the product taken in 32 bits;
 /// only one side checked.
 #[test]
-#[ignore = "i2"]
 fn r7_image_size() {
     for kind in [ImageKind::Color, ImageKind::Coverage] {
         for (w, h, ok) in [
@@ -157,7 +154,6 @@ fn r7_image_size() {
 /// side not checked; a reversed rectangle let through; the size taken as
 /// u1 − u0 before the check.
 #[test]
-#[ignore = "i2"]
 fn r7_write_rectangle() {
     let d = desc(10, 6, ImageKind::Color);
     for (r, len) in [
@@ -193,7 +189,6 @@ fn r7_write_rectangle() {
 /// R7: the bytes must be exactly the rectangle's. Mutations: ≥ for =;
 /// one byte a texel for a colour image, or four for a coverage one.
 #[test]
-#[ignore = "i2"]
 fn r7_write_bytes() {
     let r = TexelRect::new(4, 1, 8, 3);
     for (kind, expected) in [(ImageKind::Color, 32), (ImageKind::Coverage, 8)] {
@@ -216,7 +211,6 @@ fn r7_write_bytes() {
 /// of u; u0 allowed at any place when u1 = W_I; the rule applied to
 /// colour images; the byte count checked after the alignment.
 #[test]
-#[ignore = "i2"]
 fn r7_coverage_write_alignment() {
     let coverage = desc(10, 6, ImageKind::Coverage);
     let color = desc(10, 6, ImageKind::Color);
@@ -271,7 +265,6 @@ fn r7_coverage_write_alignment() {
 /// origins at R7's limit, one-texel sources at each corner. Mutation: any
 /// limit off by one towards refusing.
 #[test]
-#[ignore = "i2"]
 fn r7_valid_paints() {
     assert_eq!(check(&frame(vec![paint(3)])), Ok(()));
     assert_eq!(check(&frame(vec![paint(0), paint(4)])), Ok(()));
@@ -305,7 +298,6 @@ fn r7_valid_paints() {
 /// Mutations: ≥ for >; the paint compared with the first and not the
 /// previous one; > for ≥ at the instance count.
 #[test]
-#[ignore = "i2"]
 fn r7_paint_instance() {
     for (instances, paint_index, instance, exists) in [
         (vec![5], 0, 5, false),
@@ -335,7 +327,6 @@ fn r7_paint_instance() {
 /// R7: the paint's image is held. Mutation: the paint's index left out
 /// of the error, or the first paint's given.
 #[test]
-#[ignore = "i2"]
 fn r7_paint_image() {
     let bad = Paint {
         image: ImageId(5),
@@ -353,7 +344,6 @@ fn r7_paint_image() {
 /// R7: the source rectangle, against the image the paint names.
 /// Mutations: a side not checked; the other image's size used.
 #[test]
-#[ignore = "i2"]
 fn r7_paint_source() {
     for (image, source) in [
         (4, TexelRect::new(2, 2, 2, 5)),
@@ -383,7 +373,6 @@ fn r7_paint_source() {
 /// R7: m ≤ 8 and |ax|, |ay| ≤ 2^20. Mutations: either limit off by one;
 /// one sign or one axis not checked; `abs` of i32::MIN.
 #[test]
-#[ignore = "i2"]
 fn r7_paint_enlargement_and_origin() {
     for m in [9, 10, 31, 32, 255] {
         let bad = Paint { m, ..paint(3) };
@@ -465,7 +454,6 @@ fn faulty_from(from: usize) -> (Paint, Error) {
 /// paint's checks swapped; one check run over all paints before the
 /// next.
 #[test]
-#[ignore = "i2"]
 fn r7_paint_order() {
     for from in 0..6 {
         let (bad, error) = faulty_from(from);
@@ -486,7 +474,6 @@ fn r7_paint_order() {
 /// size after them. Mutation: the paints checked before any of the
 /// others.
 #[test]
-#[ignore = "i2"]
 fn r7_paints_are_checked_last() {
     let bad = Paint {
         instance: 9,
@@ -531,7 +518,6 @@ fn r7_paints_are_checked_last() {
 
 /// The validators without images treat every image as unknown.
 #[test]
-#[ignore = "i2"]
 fn validators_without_images_know_none() {
     let f = frame(vec![paint(2)]);
     let expected = Err(Error::UnknownImage {
@@ -602,7 +588,6 @@ fn trait_defaults_refuse() {
 /// A frame with a paint is refused by a renderer that holds no images,
 /// with `UnknownImage`; without a paint it renders.
 #[test]
-#[ignore = "i2"]
 fn a_renderer_without_images_refuses_a_paint() {
     let mut r = Plain::default();
     r.rasterize(&PreparedFill::default()).unwrap();

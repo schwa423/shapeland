@@ -10,6 +10,10 @@
 
 use crate::error::Error;
 use crate::frame::Frame;
+use crate::limits::{
+    MAX_IMAGE_DIMENSION, MAX_IMAGE_TEXELS, MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN,
+    MIN_IMAGE_DIMENSION,
+};
 
 /// R16, R49: a handle to an image that a renderer holds. A plain id, as
 /// [`crate::RasterId`]: only the renderer that returned it can resolve
@@ -55,7 +59,19 @@ impl ImageDesc {
     /// R7: checks 1 ≤ W_I, H_I ≤ 8192 and W_I·H_I ≤ 2^25; the error is
     /// [`Error::ImageSize`].
     pub fn validate(self) -> Result<(), Error> {
-        todo!("i2")
+        let side = MIN_IMAGE_DIMENSION..=MAX_IMAGE_DIMENSION;
+        // Sides within range, so the product is at most 2^26.
+        if side.contains(&self.width)
+            && side.contains(&self.height)
+            && self.width * self.height <= MAX_IMAGE_TEXELS
+        {
+            Ok(())
+        } else {
+            Err(Error::ImageSize {
+                width: self.width,
+                height: self.height,
+            })
+        }
     }
 
     /// R7: checks a write of `len` bytes to `rect` of this image, in this
@@ -65,8 +81,28 @@ impl ImageDesc {
     /// coverage image, u0 is a multiple of 4, and u1 is a multiple of 4
     /// or W_I ([`Error::TexelRectUnaligned`]).
     pub fn validate_write(self, rect: TexelRect, len: usize) -> Result<(), Error> {
-        let _ = (rect, len);
-        todo!("i2")
+        if !rect.is_inside(self) {
+            return Err(Error::TexelRectOutOfImage {
+                rect,
+                width: self.width,
+                height: self.height,
+            });
+        }
+        let texels = (rect.u1 - rect.u0) as usize * (rect.v1 - rect.v0) as usize;
+        let expected = texels * self.kind.texel_bytes();
+        if len != expected {
+            return Err(Error::TexelBytes {
+                expected,
+                actual: len,
+            });
+        }
+        let aligned = |u: u32| u.is_multiple_of(4);
+        if self.kind == ImageKind::Coverage
+            && !(aligned(rect.u0) && (aligned(rect.u1) || rect.u1 == self.width))
+        {
+            return Err(Error::TexelRectUnaligned { rect });
+        }
+        Ok(())
     }
 }
 
@@ -94,6 +130,12 @@ impl TexelRect {
     /// Every texel of an image.
     pub const fn of_image(desc: ImageDesc) -> Self {
         Self::new(0, 0, desc.width, desc.height)
+    }
+
+    /// Whether the rectangle is not empty and lies inside an image of
+    /// `desc`.
+    fn is_inside(self, desc: ImageDesc) -> bool {
+        self.u0 < self.u1 && self.u1 <= desc.width && self.v0 < self.v1 && self.v1 <= desc.height
     }
 }
 
@@ -132,11 +174,44 @@ pub struct Paint {
 /// 5. the origin ([`Error::PaintOriginOutOfRange`]).
 pub(crate) fn validate_paints(
     frame: &Frame,
-    image_of: impl FnMut(ImageId) -> Option<ImageDesc>,
+    mut image_of: impl FnMut(ImageId) -> Option<ImageDesc>,
 ) -> Result<(), Error> {
-    if frame.paints.is_empty() {
-        return Ok(());
+    let mut previous: Option<u32> = None;
+    for (k, p) in frame.paints.iter().enumerate() {
+        if p.instance as usize >= frame.instances.len() {
+            return Err(Error::PaintUnknownInstance {
+                paint: k,
+                instance: p.instance,
+            });
+        }
+        if previous.is_some_and(|i| p.instance <= i) {
+            return Err(Error::PaintsOutOfOrder {
+                paint: k,
+                instance: p.instance,
+            });
+        }
+        previous = Some(p.instance);
+        let desc = image_of(p.image).ok_or(Error::UnknownImage {
+            image: p.image,
+            paint: Some(k),
+        })?;
+        if !p.source.is_inside(desc) {
+            return Err(Error::PaintSourceOutOfImage {
+                paint: k,
+                source: p.source,
+            });
+        }
+        if p.m > MAX_PAINT_ENLARGEMENT {
+            return Err(Error::PaintEnlargement { paint: k, m: p.m });
+        }
+        let limit = MAX_PAINT_ORIGIN as u32;
+        if p.ax.unsigned_abs() > limit || p.ay.unsigned_abs() > limit {
+            return Err(Error::PaintOriginOutOfRange {
+                paint: k,
+                ax: p.ax,
+                ay: p.ay,
+            });
+        }
     }
-    let _ = image_of;
-    todo!("i2")
+    Ok(())
 }
