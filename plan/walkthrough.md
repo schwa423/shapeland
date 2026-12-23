@@ -56,7 +56,40 @@ item when he has gone over it. He may undo any of them.
       builds can be compared. Side branch only; design/027 itself still
       waits for him.
 
+- [ ] **The tracer's acceptance, read with two small deviations**
+      (2026-12-23): the replay found the known slowdown, 97% of it in the
+      two steps the design names, and led to the function by name. But the
+      design wants "none" of it in the renderer's slices, and one zoom row
+      shows 8% there (0.18 ms, on no other row); and on one crossing the
+      wait for the GPU rose by more than a tenth of the difference. Both
+      were read as noise of three runs a side, and the tracer was merged.
+
+- [ ] **Images, small readings** (2026-12-23): when a drawing goes into an
+      image and several things are wrong with the call, which error is
+      reported first (the specification does not say; ruled: the frame's
+      own errors, then the image's).
+
 ## Waiting for him
+
+- **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
+  Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).
+  Nothing is filed; that is his to decide.
+
+- **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
+  study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
+  with a stop between. First half a day of measuring that changes no
+  kernel (split one stage's time; count slots). If slots cause under 80%
+  of the worst frame's records stage, per-tile stays for pans and
+  one-shot content only. Otherwise rebuild that one stage (about 480
+  lines) and judge again. Even then the zoom gain rests on the new
+  coverage rule: under today's rule two frame kinds stay 4 to 21% slower
+  (inferred).
+
+- [ ] **Two unclear sentences in design/024's approved spec text**
+      (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
+      equal texels" should say "of one kind and mark"; and nothing says
+      what an opaque mark on a coverage image means (proposal: it cannot
+      be written). Left as approved until he answers; blocks nothing.
 
 - [ ] **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,

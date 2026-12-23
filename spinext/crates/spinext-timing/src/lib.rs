@@ -25,6 +25,8 @@
 //!   guards (drift, near zero).
 //! - [`checksum`]: the SHA-256 and size of a samples file, recorded in
 //!   the tables computed from it (D-47).
+//! - [`trace`]: a traced run's file and the subcommands that read it
+//!   (design/021).
 //! - `window` (macOS): the `app` subcommand's window, display link and
 //!   present.
 //! - [`demo`]: the `demo` subcommand (design/013), an interactive viewer
@@ -44,6 +46,7 @@ pub mod profile;
 pub mod run;
 pub mod state;
 pub mod stats;
+pub mod trace;
 pub mod tsv;
 #[cfg(target_os = "macos")]
 pub mod window;

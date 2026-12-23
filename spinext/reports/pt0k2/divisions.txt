@@ -1,0 +1,20 @@
+Item 3: divisions, remainders and mulhi in the kernels of 620076f.
+mulhi: none. (Its crates equal those of 12103b5.)
+
+Operands that can pass 2^24, tested in place against `cpu` (walk test):
+ rasterize.metal floor_div (long)   n < 2^43, d <= 2^21; also by 32, 64
+ rasterize.metal anchored_rhu (int) |2n + d| < 2^31, by 2d
+ rasterize.metal floor_div_32 (int) |t| < 2^31, by d; also by 32
+ 3,040 made-up triangles, each raster made twice: |dx|*|dy| just under and
+ above 2^31, many ties, exact multiples. 8,508,273 cell runs start from a
+ numerator of 2^24 or more. 0 differ from cpu, 0 between the two.
+Operands below 2^24:
+ sort.metal div_ceil(n, block)      n <= 2^21 (MAX_KEY_CAPACITY), block 1,024
+ sort.metal id / RADIX, id % RADIX, / RANK_SIMD
+ place.metal c / width, c % width, c % 64, n / 32
+ composite.metal / 2048 (< 2^20), (cov*o*257 + 127) / 255 (<= 16,711,552),
+   (l + 128) / 257, gid % p.width, pixel / t; float divisions by 255 and
+   16581375
+ flat.metal by 32 (|x| <= 2^21) and by ITEM_CELLS
+ rasterize.metal counts by SCAN_BLOCK and SUB
+ xform.metal shifts only

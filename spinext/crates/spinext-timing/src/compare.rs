@@ -71,6 +71,7 @@ use crate::profile::CoreType;
 use crate::stats::{
     EstablishedRule, SlowThresholds, established, fisher_exact_greater, median, quartiles,
 };
+use crate::trace::session::{TRACED_FLAG, is_traced};
 use crate::tsv::{
     self, RunRecord, RunsFile, SampleRecord, SamplesFile, TsvError, escape, field, opt_field,
     parse_field, parse_opt, read_table, write_table,
@@ -375,15 +376,17 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
 /// of those only rows that pass the two guards (D-45). The verdicts are
 /// decided in this order, the first that applies winning:
 ///
-/// 1. [`Verdict::Probe`]: a calibration probe's row;
-/// 2. [`Verdict::Paced`]: a row of a paced block;
-/// 3. [`Verdict::NotEnoughRuns`]: a build has fewer runs than the rule's
+/// 1. [`Verdict::Traced`]: any row, when a run of either build is traced
+///    (design/021 section 7);
+/// 2. [`Verdict::Probe`]: a calibration probe's row;
+/// 3. [`Verdict::Paced`]: a row of a paced block;
+/// 4. [`Verdict::NotEnoughRuns`]: a build has fewer runs than the rule's
 ///    minimum;
-/// 4. [`Verdict::NearZero`]: the row's median is under the floor in
+/// 5. [`Verdict::NearZero`]: the row's median is under the floor in
 ///    either build ([`is_near_zero`]);
-/// 5. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
+/// 6. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
 ///    probe row of the block);
-/// 6. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
+/// 7. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
 ///    established rule says.
 ///
 /// Only the last two are judgements; a row with any other verdict keeps
@@ -411,11 +414,17 @@ pub enum Verdict {
     /// differed over the block, and the row is not judged (D-45). The
     /// remedy is more runs.
     Drift,
+    /// A row of a comparison one of whose runs, of either build, has the
+    /// flag `traced` ([`crate::trace::session::is_traced`]): reported with
+    /// its figures, ratio and interval, and not judged. Such a comparison's
+    /// header gains the item `traced`, and its counts line ends `, traced
+    /// N`; without a traced run both are as if there were no such verdict.
+    Traced,
 }
 
 impl Verdict {
     /// `established`, `not established`, `not enough runs`, `probe`,
-    /// `paced`, `near zero` or `drift`.
+    /// `paced`, `near zero`, `drift` or `traced`.
     pub fn name(self) -> &'static str {
         match self {
             Verdict::Established => "established",
@@ -425,6 +434,7 @@ impl Verdict {
             Verdict::Paced => "paced",
             Verdict::NearZero => "near zero",
             Verdict::Drift => "drift",
+            Verdict::Traced => "traced",
         }
     }
 }
@@ -446,6 +456,7 @@ impl std::str::FromStr for Verdict {
             "paced" => Ok(Verdict::Paced),
             "near zero" => Ok(Verdict::NearZero),
             "drift" => Ok(Verdict::Drift),
+            "traced" => Ok(Verdict::Traced),
             _ => Err(format!("not a verdict: {s:?}")),
         }
     }
@@ -832,7 +843,9 @@ pub fn drifting_blocks<'a>(
 ///   builds' run medians (A first) with `rule`: `ratio` and the interval
 ///   from its bootstrap (all three `None` when it gives none, that is
 ///   when A's median is 0); `verdict`, the first that applies of (the
-///   order [`Verdict`] documents): `probe` on a calibration probe's row
+///   order [`Verdict`] documents): `traced` on every row when a run of
+///   either build is traced ([`is_traced`]); `probe` on a calibration
+///   probe's row
 ///   ([`is_probe_row`]: probes measure the machine, not the build);
 ///   `paced` on a row of a paced block (one [`paced_blocks`] gives for
 ///   either build: the `runs.tsv` item `{block}::period_ns`, which paced
@@ -887,6 +900,7 @@ pub fn compare_rows(
 ) -> Vec<CompareRecord> {
     let (order, rows_a) = rows_of(a.samples);
     let (_, rows_b) = rows_of(b.samples);
+    let traced = traced(a, b);
     let mut paced_set = paced_blocks(a.runs);
     paced_set.extend(paced_blocks(b.runs));
     let mut out = Vec::new();
@@ -903,7 +917,9 @@ pub fn compare_rows(
         let paced = paced_set.contains(key.0.as_str());
         // The guards' verdicts; drift is decided below, once every probe
         // row is known, and only on rows still to be judged.
-        let verdict = if is_probe_row(&key.1) {
+        let verdict = if traced {
+            Verdict::Traced
+        } else if is_probe_row(&key.1) {
             Verdict::Probe
         } else if paced {
             Verdict::Paced
@@ -1062,6 +1078,11 @@ impl CompareFile {
 
 /// The distinct values of `runs`' item `key` (or `build` and `flags`),
 /// sorted, joined by ` | `; `-` when no run has it.
+/// Whether a run of either build is traced ([`is_traced`]).
+fn traced(a: BuildData<'_>, b: BuildData<'_>) -> bool {
+    a.runs.iter().chain(b.runs).any(is_traced)
+}
+
 fn distinct(runs: &[RunRecord], key: &str) -> String {
     let set: BTreeSet<&str> = runs
         .iter()
@@ -1081,7 +1102,8 @@ fn distinct(runs: &[RunRecord], key: &str) -> String {
 /// The comparison file of builds `a` and `b`: [`compare_rows`] with the
 /// default thresholds and rule, and a header naming the method, each
 /// build's runs and their distinct `build`, `binary_sha256`, `profile`,
-/// `params` and `flags`, then [`tsv::method_params`]. A pure function of
+/// `params` and `flags`, then [`tsv::method_params`], and only when a run
+/// is traced the item `traced`. A pure function of
 /// the data, so that `--summarize` reproduces it byte for byte.
 pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
     let slow = SlowThresholds::default();
@@ -1161,6 +1183,14 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
                 .into(),
         ));
         header.extend(outputs.iter().map(OutputsCheck::header_pair));
+    }
+    if traced(a, b) {
+        header.push((
+            TRACED_FLAG.into(),
+            "a run of a build has the flag traced (design/021): every row's verdict is traced, \
+             before every other, and no row is judged"
+                .into(),
+        ));
     }
     CompareFile {
         header,
@@ -1358,11 +1388,12 @@ pub fn is_wall_or_gpu_row(row: &str) -> bool {
 /// - `counts: rows compared N, established faster N, established slower
 ///   N, not established N, not enough runs N, near zero N, drift N, probe
 ///   N, paced N` (faster: ratio below 1; rows compared counts every row,
-///   whatever its verdict);
+///   whatever its verdict), then `, traced N` when `N` is over 0;
 /// - two lines on the interval's width, `interval hi/lo, b2b rows: N
 ///   rows, median M, under 1.05 S` and the same for `paced rows`, over
-///   the rows with an `interval_hi_over_lo` whose verdict is neither
-///   `probe` nor `near zero` (paced: verdict `paced`; b2b: the others);
+///   the rows with an `interval_hi_over_lo` whose verdict is none of
+///   `probe`, `near zero` and `traced` (paced: verdict `paced`; b2b: the
+///   others);
 ///   `M` the [`median`] of that column, `S` the share of those rows whose
 ///   value is below [`NARROW_HI_OVER_LO`], both four decimals, `-` for
 ///   both with no rows. The column is roughly the smallest ratio the
@@ -1427,7 +1458,7 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
         .filter(|r| r.ratio.is_some_and(|x| x < 1.0))
         .count();
     let count = |v: Verdict| file.rows.iter().filter(|r| r.verdict == v).count();
-    lines.push(format!(
+    let mut counts = format!(
         "counts: rows compared {}, established faster {}, established slower {}, not \
          established {}, not enough runs {}, near zero {}, drift {}, probe {}, paced {}",
         file.rows.len(),
@@ -1439,12 +1470,22 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
         count(Verdict::Drift),
         count(Verdict::Probe),
         count(Verdict::Paced)
-    ));
+    );
+    let traced = count(Verdict::Traced);
+    if traced > 0 {
+        counts.push_str(&format!(", traced {traced}"));
+    }
+    lines.push(counts);
     for (kind, paced) in [("b2b rows", false), ("paced rows", true)] {
         let w: Vec<f64> = file
             .rows
             .iter()
-            .filter(|r| !matches!(r.verdict, Verdict::Probe | Verdict::NearZero))
+            .filter(|r| {
+                !matches!(
+                    r.verdict,
+                    Verdict::Probe | Verdict::NearZero | Verdict::Traced
+                )
+            })
             .filter(|r| (r.verdict == Verdict::Paced) == paced)
             .filter_map(|r| r.interval_hi_over_lo)
             .collect();
