@@ -97,7 +97,7 @@ item when he has gone over it. He may undo any of them.
   coverage rule: under today's rule two frame kinds stay 4 to 21% slower
   (inferred).
 
-- [ ] **Two unclear sentences in design/024's approved spec text**
+- [x] (gone over 2026-12-23, D-126) **Two unclear sentences in design/024's approved spec text**
       (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
       equal texels" should say "of one kind and mark"; and nothing says
       what an opaque mark on a coverage image means (proposal: it cannot
@@ -109,7 +109,7 @@ item when he has gone over it. He may undo any of them.
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
       him. Its CPU model is built ahead on a side branch (D-83 item 3).
-- [ ] **Three small openings for gradients in design/024** (approved):
+- [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
       values, the kernel form as an index. The first changes approved
@@ -118,7 +118,7 @@ item when he has gone over it. He may undo any of them.
       pick is to **wait for the per-tile decision**, then measure
       explicit ordering on Metal, then two steps without a download. The
       SDK (393 MB, a licence only he can accept) is a later request.
-- [ ] **design/022's prediction P6 as worded can fail** for a reason that
+- [x] (gone over 2026-12-23, D-126) **design/022's prediction P6 as worded can fail** for a reason that
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".

@@ -132,10 +132,11 @@ Placing it in a frame never changes it.
 
 **R49 (image).** An image is a grid of W_I × H_I texels (limits in R7)
 of one kind: *colour*, a texel being four bytes r, g, b, a read as a
-colour of R5, or *coverage*, a texel being one byte 0..255. A colour
-image may be marked *opaque*. Texel (u, v) has 0 ≤ u < W_I and
-0 ≤ v < H_I. Every texel of a new image is zero. A texel's bytes need
-not satisfy R5; R50 says what is drawn.
+colour of R5, or *coverage*, a texel being one byte 0..255. An image may
+be marked *opaque*: a colour image is then drawn with alpha 255
+everywhere (R50); on a coverage image the mark has no effect. Texel
+(u, v) has 0 ≤ u < W_I and 0 ≤ v < H_I. Every texel of a new image is
+zero. A texel's bytes need not satisfy R5; R50 says what is drawn.
 
 **R12 (instance).** An instance has: a raster; an offset (dx, dy) of
 whole pixels; a colour (R5); an opacity 0..255; a clip rectangle
@@ -645,8 +646,8 @@ otherwise. It depends on the raster's covers anywhere to the left in
 that raster row, including pixels outside the surface, the clip or the
 damage.
 
-For an instance with a paint, the coverage is also 0 at every pixel
-outside the paint's footprint (R50).
+For an instance painted with an image (R50), the coverage is also 0 at
+every pixel outside the paint's footprint.
 
 **R48 (group clip coverage and factor).** For a group g with a clip, the
 clip coverage c_g at surface pixel (x, y) is the coverage (section 5,
@@ -865,10 +866,11 @@ rebuilt; whether instances refer to the same or to equal rasters;
 whether a clip raster is also used by an instance; the order of segments
 within a fill; how an image's texels were written (an upload, several
 uploads, a render, any other means) and when; where and how an image is
-stored; whether two paints name one image or images with equal texels in
-their source rectangles; whether an image was kept from an earlier frame
-or made again; or the implementation (`cpu`, `simd`, `metal`). Across
-tile sizes they may differ only as R45 allows.
+stored; whether two paints name one image or two that draw alike (equal
+texels in their source rectangles, both colour or both coverage, and for
+colour both marked opaque or neither, R49); whether an image was kept
+from an earlier frame or made again; or the implementation (`cpu`,
+`simd`, `metal`). Across tile sizes they may differ only as R45 allows.
 
 **R47 (conformance properties).** Implementations will be tested for:
 

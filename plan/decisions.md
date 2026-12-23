@@ -1872,3 +1872,20 @@ until the timing of design/027 is in.
 `plan/branches.md` lists every unmerged branch with its status, as he
 asked in the same message; it is kept current with each branch made,
 merged, parked or dropped.
+
+## D-126 — Three sentences on images in SPEC.md, and design/022's P6, say what they mean (2026-12-23)
+
+No pixel changes. Josh approved the changes and asked that the first not
+lean on words a reader has to look up ("kind", "marking").
+
+- **R46**: two paints draw alike when their images have equal texels, are
+  both colour or both coverage, and, if colour, are both marked opaque or
+  neither. The old text was false for the other cases.
+- **R49**: an opaque mark on a coverage image has no effect. That is what
+  every renderer does; one new test pins it.
+- **R37**: the cut to the footprint is said of an instance painted with
+  an image, so that it will not cut a gradient, which has no footprint.
+- **design/022, P6**: both sides are averaged over the pixel's area; at a
+  single point the 32 × 32 reference is itself off by about 4/255.
+
+design/024's Appendix A keeps the first wording; SPEC.md is what holds.
