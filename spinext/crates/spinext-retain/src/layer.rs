@@ -56,6 +56,13 @@ pub const SHARED_LEVEL: f64 = f64::MAX;
 /// design/027: the shared flats a layer holds, keyed by the path alone.
 type SharedMap = BTreeMap<u64, (FlatId, FlatFigures)>;
 
+/// Whether `figures` are of a flat at [`SHARED_LEVEL`]. No frame's level
+/// is, so with the setting on this tells a pending upload of
+/// [`Flats::request_flat_shared`] from one made at the frame's level.
+fn at_shared_level(figures: &FlatFigures) -> bool {
+    figures.level.to_bits() == SHARED_LEVEL.to_bits()
+}
+
 /// design/017: the layer's flat map and the frame's pending uploads,
 /// lent to a miss closure of [`Layer::request_with`].
 pub struct Flats<'a> {
@@ -135,7 +142,9 @@ impl Flats<'_> {
     /// The figures' level is [`SHARED_LEVEL`], so `place_figures` on them
     /// does not refuse a norm above the frame's level (R19b G2): once it
     /// succeeds, the caller refuses a fill that is not `empty` and whose
-    /// norm exceeds [`Flats::level`].
+    /// norm exceeds [`Flats::level`]. A fill that fails G2 and a later
+    /// check is refused either way, but under that later check's name,
+    /// where a flat at the frame's level gives G2's.
     ///
     /// A pending upload is a hit only for the entry that made it: a path
     /// pending from [`Flats::request_flat`] or
@@ -148,8 +157,29 @@ impl Flats<'_> {
         path: u64,
         make: impl FnOnce() -> Result<CheckedFlat, E>,
     ) -> Result<(FlatRef, FlatFigures), E> {
-        let _ = (path, make, self.shared);
-        todo!("sl0")
+        let shared = self
+            .shared
+            .expect("request_flat_shared with the setting off; see set_shared_levels");
+        assert!(
+            self.level.is_some(),
+            "a flat path requested in a frame without begin_frame"
+        );
+        if let Some(&(id, figures)) = shared.get(&path) {
+            return Ok(self.give(FlatRef::Held(id), figures));
+        }
+        if let Some(&i) = self.upload_index.get(&path) {
+            let figures = *self.uploads[i as usize].1.figures();
+            assert!(
+                at_shared_level(&figures),
+                "path {path} is pending at the frame's level and requested as shared"
+            );
+            return Ok(self.give(FlatRef::Pending(i), figures));
+        }
+        let checked = make()?;
+        if !at_shared_level(checked.figures()) {
+            return Err(Error::InvalidFlatPath.into());
+        }
+        Ok(self.push(path, checked))
     }
 
     /// A hit on `path` at the frame's level, held or pending, given.
@@ -161,6 +191,10 @@ impl Flats<'_> {
         }
         if let Some(&i) = self.upload_index.get(&path) {
             let figures = *self.uploads[i as usize].1.figures();
+            assert!(
+                self.shared.is_none() || !at_shared_level(&figures),
+                "path {path} is pending as shared and requested at the frame's level"
+            );
             return Some(self.give(FlatRef::Pending(i), figures));
         }
         None
@@ -269,6 +303,12 @@ enum Source<V> {
 /// left, in a map of its own. A commit to the kept level swaps the two
 /// and retires nothing; a commit to a third level retires the kept
 /// level's flats and keeps the one it leaves.
+///
+/// design/027 section 2: with the setting on ([`Layer::set_shared_levels`])
+/// the layer also holds shared flats, of paths without curves, in a map
+/// keyed by the path alone. No level owns them: a level change retires
+/// one only when they are over the setting's cap and the commit's placed
+/// misses do not name it.
 pub struct Layer<K, V = (), S = WordBuild> {
     /// The rasters held: those of the last frame committed.
     held: HashMap<K, (RasterId, V), S>,
@@ -327,7 +367,8 @@ pub struct Layer<K, V = (), S = WordBuild> {
     /// Each shared flat's n and its `flat_bytes`, the renderer's value
     /// when it became held, by handle.
     shared_segments: BTreeMap<FlatId, (u32, u64)>,
-    /// Σ `flat_bytes` over `shared_flats`, as `flat_bytes` over `flats`.
+    /// Σ `flat_bytes` over `shared_flats`, as `flat_bytes` over `flats`;
+    /// an error stays until the shared flats are all dropped at once.
     shared_bytes: Result<u64, Error>,
     /// Lent to every miss closure.
     preparer: Preparer,
@@ -502,11 +543,20 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                 self.flat_segments.clear();
                 self.flat_bytes = Ok(0);
             }
+            // After the frame's own shared uploads are held.
+            if self.shared_over_cap() {
+                self.thin_shared(uploaded);
+            }
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
+            let sharing = self.shared_cap.is_some();
             for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
                 let (path, figures) = (*path, *checked.figures());
+                if sharing && at_shared_level(&figures) {
+                    // Held by `hold_shared`.
+                    continue;
+                }
                 self.flats.insert((path, level.to_bits()), (id, figures));
                 self.flat_segments.insert(id, figures.segments);
             }
@@ -525,6 +575,64 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         }
         self.kept_bytes = Ok(0);
         self.kept_level = None;
+    }
+
+    /// design/027: holds the frame's shared uploads (`uploaded`, the
+    /// handles of all its uploads), each with its n and the renderer's
+    /// `flat_bytes`. Called once every call of the commit has succeeded.
+    fn hold_shared<R: FlatRenderer + ?Sized>(&mut self, r: &R, uploaded: &[FlatId]) {
+        for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
+            let figures = *checked.figures();
+            if !at_shared_level(&figures) {
+                continue;
+            }
+            let bytes = r.flat_bytes(id);
+            self.shared_flats.insert(*path, (id, figures));
+            self.shared_segments
+                .insert(id, (figures.segments, bytes.unwrap_or(0)));
+            self.shared_bytes = self.shared_bytes.and_then(|sum| bytes.map(|b| sum + b));
+        }
+    }
+
+    /// design/027: whether the setting is on and the shared flats held
+    /// exceed its cap; a sum that is an error counts as over it.
+    fn shared_over_cap(&self) -> bool {
+        match (self.shared_cap, self.shared_bytes) {
+            (Some(cap), Ok(bytes)) => bytes > cap,
+            (Some(_), Err(_)) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// design/027: retires the shared flats that none of the frame's
+    /// placed misses names (in the shared map's order), tagged with the
+    /// last issued value. `uploaded` are the handles of the frame's
+    /// uploads.
+    fn thin_shared(&mut self, uploaded: &[FlatId]) {
+        let mut named: Vec<FlatId> = self
+            .placed
+            .iter()
+            .map(|&(flat, _)| match flat {
+                FlatRef::Held(id) => id,
+                FlatRef::Pending(i) => uploaded[i as usize],
+            })
+            .collect();
+        named.sort_unstable();
+        let tag = self.issued;
+        let mut gone = 0;
+        self.shared_flats.retain(|_, &mut (id, _)| {
+            let keep = named.binary_search(&id).is_ok();
+            if !keep {
+                let (_, bytes) = self
+                    .shared_segments
+                    .remove(&id)
+                    .expect("each shared flat has its n and bytes");
+                gone += bytes;
+                self.flat_retirees.push((id, tag));
+            }
+            keep
+        });
+        self.shared_bytes = self.shared_bytes.map(|sum| sum - gone);
     }
 
     /// design/018 section 2 (a): sets levels kept, 1 or 2 (the default
@@ -568,25 +676,32 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// Panics inside a frame (after [`Layer::begin_frame`], before its
     /// commit or [`Layer::abandon`]).
     pub fn set_shared_levels(&mut self, cap: Option<u64>) {
-        let _ = cap;
-        todo!("sl0")
+        assert!(
+            self.pending_level.is_none(),
+            "set_shared_levels inside a frame"
+        );
+        if cap.is_none() {
+            let tag = self.issued;
+            self.flat_retirees.extend(
+                mem::take(&mut self.shared_flats)
+                    .into_values()
+                    .map(|(id, _)| (id, tag)),
+            );
+            self.shared_segments.clear();
+            self.shared_bytes = Ok(0);
+        }
+        self.shared_cap = cap;
     }
 
     /// design/027: the cap in bytes when the setting is on, else `None`.
     pub fn shared_levels(&self) -> Option<u64> {
-        let _ = self.shared_cap;
-        todo!("sl0")
+        self.shared_cap
     }
 
     /// design/027: the shared flats held (not counting retirees), which
     /// [`Layer::flats_held`] includes.
     pub fn flats_shared(&self) -> usize {
-        let _ = (
-            &self.shared_flats,
-            &self.shared_segments,
-            &self.shared_bytes,
-        );
-        todo!("sl0")
+        self.shared_flats.len()
     }
 
     /// design/017: the current level; `None` until a commit makes one
@@ -681,6 +796,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                                 (FlatRef::Held(id), _) => *self
                                     .flat_segments
                                     .get(&id)
+                                    .or_else(|| self.shared_segments.get(&id).map(|(n, _)| n))
                                     .expect("a FlatRef::Held of a flat the layer holds"),
                                 (FlatRef::Pending(i), _) => {
                                     self.uploads
@@ -718,6 +834,10 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// before the frame's first request and the frame's requests dropped.
     /// A release failing during that unwinding panics, naming both
     /// errors.
+    ///
+    /// design/027: the uploads made by [`Flats::request_flat_shared`] are
+    /// held as shared flats, at no level; then, if the commit changes the
+    /// level, the cap of [`Layer::set_shared_levels`] acts.
     pub fn commit_flat<R: FlatRenderer + ?Sized>(
         &mut self,
         r: &mut R,
@@ -800,8 +920,16 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             placed_segments: self.placed_segments,
             uploaded: uploaded.len(),
         };
+        // The shared uploads' bytes are in a sum of their own.
+        let sharing = self.shared_cap.is_some();
+        if sharing {
+            self.hold_shared(r, &uploaded);
+        }
         let added = uploaded
             .iter()
+            .zip(&self.uploads)
+            .filter(|(_, (_, checked))| !(sharing && at_shared_level(checked.figures())))
+            .map(|(id, _)| id)
             .try_fold(0u64, |sum, &id| Ok(sum + r.flat_bytes(id)?));
         let rasters = self.finish(&ids, &placed_ids, &uploaded);
         // After `finish`, which zeroes or swaps the total when the level
@@ -856,6 +984,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// retirement order), returning them for the caller to release; the
     /// level becomes `None` and there is no kept level. Levels kept stays
     /// as set.
+    ///
+    /// design/027: the shared flats come after the kept level's and before
+    /// the retired ones, in their map's order; the setting stays.
     pub fn take_all_flats(&mut self) -> Vec<FlatId> {
         let mut out: Vec<FlatId> = mem::take(&mut self.flats)
             .into_values()
@@ -866,28 +997,36 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                 .into_values()
                 .map(|(id, _)| id),
         );
+        out.extend(
+            mem::take(&mut self.shared_flats)
+                .into_values()
+                .map(|(id, _)| id),
+        );
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
         self.kept_bytes = Ok(0);
+        self.shared_segments.clear();
+        self.shared_bytes = Ok(0);
         self.kept_level = None;
         self.level = None;
         out
     }
 
     /// design/017: the flats held, at both levels (not counting
-    /// retirees).
+    /// retirees). design/027: and the shared flats.
     pub fn flats_held(&self) -> usize {
-        self.flats.len() + self.kept_flats.len()
+        self.flats.len() + self.kept_flats.len() + self.shared_flats.len()
     }
 
     /// design/017: Σ `flat_bytes` over the held flats, at both levels;
     /// retirees are not counted. The layer keeps the sum as flats become
     /// held and leave, from `r`'s values when each was uploaded, so this
-    /// makes no renderer call.
+    /// makes no renderer call. design/027: the shared flats are counted.
     pub fn flat_bytes_held<R: FlatRenderer + ?Sized>(&self, _r: &R) -> Result<u64, Error> {
         self.flat_bytes
             .and_then(|current| self.kept_bytes.map(|kept| current + kept))
+            .and_then(|levels| self.shared_bytes.map(|shared| levels + shared))
     }
 
     /// The sum [`Layer::flat_bytes_held`] keeps, computed over the held
@@ -973,7 +1112,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// Empties the layer without releasing (its renderer was dropped):
     /// rasters, flats at both levels, both kinds of retirees and the
     /// level. The frame's requests are dropped; the last issued value and
-    /// levels kept are kept.
+    /// levels kept are kept. design/027: the shared flats are forgotten and
+    /// their setting is kept.
     pub fn forget_all(&mut self) {
         self.held.clear();
         self.retirees.clear();
@@ -982,6 +1122,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
         self.kept_bytes = Ok(0);
+        self.shared_flats.clear();
+        self.shared_segments.clear();
+        self.shared_bytes = Ok(0);
         self.kept_level = None;
         self.flat_retirees.clear();
         self.level = None;

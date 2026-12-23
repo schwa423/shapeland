@@ -22,8 +22,7 @@
 //! **The layer** (section 2), against [`Stub`], a `FlatRenderer` that
 //! logs its calls, keeps what each raster holds, fails on demand, and
 //! panics when a flat is released while a frame can still use it or is
-//! released twice. All but `default_layer_is_today` are ignored until
-//! step sl0 is built (`#[ignore = "sl0"]`).
+//! released twice.
 //!
 //! - The request: `one_upload_serves_three_levels`,
 //!   `witness_not_at_s_is_refused`, `two_entries_in_one_frame`,
@@ -1171,7 +1170,6 @@ const NO_CAP: u64 = u64::MAX;
 /// Catches: the map keyed by the level; a hit calling `make`; the
 /// frame's uploads not searched; shared flats retired with a level.
 #[test]
-#[ignore = "sl0"]
 fn one_upload_serves_three_levels() {
     for kept in [1, 2] {
         let mut w = World::on(NO_CAP, kept);
@@ -1213,7 +1211,6 @@ fn one_upload_serves_three_levels() {
 /// Catches: the check left out; the check against the frame's level; the
 /// upload pushed before the check.
 #[test]
-#[ignore = "sl0"]
 fn witness_not_at_s_is_refused() {
     for (id, level) in [
         (7, 2.0),
@@ -1252,7 +1249,6 @@ fn witness_not_at_s_is_refused() {
 /// level as a shared one); the check in one direction only, or in
 /// `request_flat_checked` but not in `request_flat`.
 #[test]
-#[ignore = "sl0"]
 fn two_entries_in_one_frame() {
     for other in [Via::Checked, Via::Plain] {
         for (first, second) in [(Via::Shared, other), (other, Via::Shared)] {
@@ -1301,7 +1297,6 @@ fn two_entries_in_one_frame() {
 /// reverse); the panic made for held flats; the uploads searched before
 /// the held map.
 #[test]
-#[ignore = "sl0"]
 fn held_both_ways_is_no_conflict() {
     for (first, second) in [(Via::Shared, Via::Checked), (Via::Checked, Via::Shared)] {
         let mut w = World::on(NO_CAP, 1);
@@ -1339,7 +1334,6 @@ fn held_both_ways_is_no_conflict() {
 ///
 /// Catches: the entry falling back to today's path when off.
 #[test]
-#[ignore = "sl0"]
 fn panics_with_the_setting_off() {
     type Set = fn(&mut L);
     let ways: [(&str, Set); 3] = [
@@ -1375,7 +1369,6 @@ fn panics_with_the_setting_off() {
 /// READING: as its two siblings, the entry panics in a frame without
 /// `begin_frame` (such a frame's uploads would be held by nothing).
 #[test]
-#[ignore = "sl0"]
 fn panics_without_begin_frame() {
     let mut w = World::on(NO_CAP, 1);
     // Held, so that only the missing level can be the reason.
@@ -1404,7 +1397,6 @@ fn panics_without_begin_frame() {
 /// what it holds, and `commit_flat`'s witness would be of another flat);
 /// the layer refusing.
 #[test]
-#[ignore = "sl0"]
 fn refusal_is_the_callers() {
     let mut w = World::on(NO_CAP, 1);
     w.frame(1.5, &shared(&[7]));
@@ -1461,7 +1453,6 @@ fn prepared(id: u64, m: Transform) -> PreparedFill {
 /// (a panic) or never kept; a held ref looked up in one map only; the
 /// last given n taken for any ref.
 #[test]
-#[ignore = "sl0"]
 fn first_of_two_shared_paths_is_placed() {
     // n = 3 + id mod 17, and 3 more when id mod 3 is 1.
     let (a, b) = (2, 11);
@@ -1515,7 +1506,6 @@ fn first_of_two_shared_paths_is_placed() {
 /// the shared sum, or a swap moving it; `flats_held` or
 /// `flat_bytes_held` leaving them out, or counting them twice.
 #[test]
-#[ignore = "sl0"]
 fn level_change_leaves_shared_flats() {
     let c = CURVED;
     let asks = [
@@ -1558,7 +1548,6 @@ fn level_change_leaves_shared_flats() {
 ///
 /// Catches: a level change taken from the level's map being empty or not.
 #[test]
-#[ignore = "sl0"]
 fn scene_of_lines_only() {
     for kept in [1, 2] {
         let mut w = World::on(NO_CAP, kept);
@@ -1591,7 +1580,6 @@ fn scene_of_lines_only() {
 /// Catches: the shared flats left out (a leak), or after the retirees;
 /// the sum or a count kept; the setting reset.
 #[test]
-#[ignore = "sl0"]
 fn take_all_flats_order() {
     let c = CURVED;
     let mut w = World::on(NO_CAP, 2);
@@ -1623,7 +1611,6 @@ fn take_all_flats_order() {
 ///
 /// Catches: `forget_all` keeping the shared map, its counts or its sum.
 #[test]
-#[ignore = "sl0"]
 fn forget_all_forgets_shared_flats() {
     let mut w = World::on(NO_CAP, 1);
     w.frame(1.5, &shared(&[1, 2]));
@@ -1653,7 +1640,6 @@ fn forget_all_forgets_shared_flats() {
 /// before the calls succeed; an unwinding that releases a held shared
 /// flat, or leaves out an uploaded one.
 #[test]
-#[ignore = "sl0"]
 fn failed_commits_change_nothing() {
     let c = CURVED;
     for swap in [false, true] {
@@ -1715,7 +1701,6 @@ fn failed_commits_change_nothing() {
 /// or by a closure's error; the next frame calls `make` again for upload
 /// 0, and may ask through the other entry.
 #[test]
-#[ignore = "sl0"]
 fn abandon_drops_pending_shared_uploads() {
     let mut w = World::on(NO_CAP, 1);
     w.build(1.5, &shared(&[1, 2]));
@@ -1742,7 +1727,6 @@ fn abandon_drops_pending_shared_uploads() {
 /// and does not change levels kept. Changing the cap retires nothing by
 /// itself.
 #[test]
-#[ignore = "sl0"]
 fn setting_reads_back_and_survives() {
     let mut layer = L::new();
     assert_eq!(layer.shared_levels(), None, "off by default");
@@ -1770,7 +1754,6 @@ fn setting_reads_back_and_survives() {
 /// READING: "between frames" is `set_levels_kept`'s: a call after
 /// `begin_frame` panics, before its commit or `abandon`.
 #[test]
-#[ignore = "sl0"]
 fn set_shared_levels_panics_inside_a_frame() {
     for cap in [None, Some(0), Some(NO_CAP)] {
         let mut layer = L::new();
@@ -1787,7 +1770,6 @@ fn set_shared_levels_panics_inside_a_frame() {
 ///
 /// Catches: going on moving or retiring the level's flats.
 #[test]
-#[ignore = "sl0"]
 fn going_on_leaves_the_levels_flats() {
     let mut w = World::new();
     w.frame(1.5, &via(Via::Checked, &[1, 2]));
@@ -1812,7 +1794,6 @@ fn going_on_leaves_the_levels_flats() {
 /// releasing at once, or with an older tag; the sum kept; the level's
 /// flats retired too; going on finding a retired flat.
 #[test]
-#[ignore = "sl0"]
 fn going_off_retires_every_shared_flat() {
     let mut w = World::on(NO_CAP, 1);
     let asks = [(1, Via::Shared), (CURVED, Via::Checked), (2, Via::Shared)];
@@ -1879,8 +1860,7 @@ fn calls_of(kept: u8, set: impl Fn(&mut L)) -> (Vec<Call>, Vec<(usize, u64)>) {
 /// Every call a layer that knows no setting makes over [`FRAMES`], by
 /// hand, at levels kept 1: the uploads, the two batches, one `flat_bytes`
 /// per upload, then the releases of the level left, in its map's order.
-/// Not ignored: it is what the layer does today, and what it must do
-/// with the setting off after sl0.
+/// It is what the layer must do with the setting off.
 ///
 /// Catches: any renderer call added to the off path; a level change
 /// that releases one by one in another order.
@@ -1932,7 +1912,6 @@ fn default_layer_is_today() {
 /// Catches: the off path sharing, or thinning a level's flats; the cap
 /// compared with the sum of all flats.
 #[test]
-#[ignore = "sl0"]
 fn off_is_today() {
     for kept in [1, 2] {
         let today = calls_of(kept, |_| {});
@@ -1969,7 +1948,6 @@ fn off_is_today() {
 /// Catches: `>=` for `>`; the sum before the uploads; the new flats
 /// retired with the old; figures' bytes in place of the renderer's.
 #[test]
-#[ignore = "sl0"]
 fn cap_counts_the_commits_uploads() {
     let all: u64 = (0..5).map(|i| shared_bytes_of(i, i as u32)).sum();
     for (cap, gone) in [(all, vec![]), (all - 1, flat_ids(&[0, 2, 3]))] {
@@ -1992,7 +1970,6 @@ fn cap_counts_the_commits_uploads() {
 /// Catches: the cap at every commit, or at the request; the retirees
 /// tagged with a value already complete.
 #[test]
-#[ignore = "sl0"]
 fn cap_acts_only_at_a_level_change() {
     let mut w = World::on(0, 1);
     for ids in [[0, 1], [2, 3], [4, 5]] {
@@ -2020,7 +1997,6 @@ fn cap_acts_only_at_a_level_change() {
 /// Catches: the cap at new levels only; the cap retiring a level's
 /// flats.
 #[test]
-#[ignore = "sl0"]
 fn cap_acts_at_a_swap() {
     let mut w = World::on(NO_CAP, 2);
     let asks = [(0, Via::Shared), (1, Via::Shared), (CURVED, Via::Checked)];
@@ -2044,7 +2020,6 @@ fn cap_acts_at_a_swap() {
 /// Catches: a request taken for a name; the new uploads exempt; a placed
 /// miss's own flat retired.
 #[test]
-#[ignore = "sl0"]
 fn cap_keeps_what_placed_misses_name() {
     let mut w = World::on(NO_CAP, 1);
     w.frame(1.5, &shared(&[0, 1, 2, 3]));
@@ -2105,7 +2080,6 @@ fn cap_keeps_what_placed_misses_name() {
 /// shared flats, over it all go. Without `begin_frame` it changes no
 /// level, and none goes.
 #[test]
-#[ignore = "sl0"]
 fn cap_at_a_plain_commit() {
     for (cap, norm, left) in [
         (NO_CAP, Some(3.0), 2),
@@ -2139,7 +2113,6 @@ fn cap_at_a_plain_commit() {
 /// Catches: the sum not reduced, or reduced by the figures' bytes, or by
 /// all that was held.
 #[test]
-#[ignore = "sl0"]
 fn thinned_bytes_leave_the_sum() {
     for short in [0, 1] {
         let mut w = World::on(0, 1);
@@ -2169,7 +2142,6 @@ fn thinned_bytes_leave_the_sum() {
 /// Catches: a cap that never acts, or acts on the count and not the
 /// bytes; a sum that drifts; a thinned flat leaked or released early.
 #[test]
-#[ignore = "sl0"]
 fn client_that_mints_paths() {
     // Levels 2, 4, 1 (2 at levels kept 2, a swap), 16, 2 (then too),
     // 64, 8, 1/2: each frame of the list changes the level.
@@ -2461,7 +2433,6 @@ fn build_seeded(w: &mut World, norm: f64, asks: &[Ask], entry: impl Fn(u64) -> V
 ///
 /// Catches: every mutation named in this file but those of a panic.
 #[test]
-#[ignore = "sl0"]
 fn model_and_twin() {
     let seeds = if cfg!(debug_assertions) { 40 } else { 400 };
     let mut seen = Seen::default();
