@@ -24,7 +24,7 @@ item when he has gone over it. He may undo any of them.
       `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
       contradicts its own must-pass there.
 
-- [ ] **Small gaps in design/022 filled for the effects crate**
+- [x] (kept, 2026-12-23) **Small gaps in design/022 filled for the effects crate**
       (2026-12-22; `spinext/steps/e4-t.md`, "Rulings"): for example a blur
       with two different widths takes its scale from the smaller; slack
       goes to the front-most child first; when one effect does not fit,
@@ -64,7 +64,7 @@ item when he has gone over it. He may undo any of them.
       wait for the GPU rose by more than a tenth of the difference. Both
       were read as noise of three runs a side, and the tracer was merged.
 
-- [ ] **Images, small readings** (2026-12-23): when a drawing goes into an
+- [x] (kept, 2026-12-23) **Images, small readings** (2026-12-23): when a drawing goes into an
       image and several things are wrong with the call, which error is
       reported first (the specification does not say; ruled: the frame's
       own errors, then the image's).
@@ -151,7 +151,7 @@ item when he has gone over it. He may undo any of them.
       that would have told us runs only in debug builds, and the full
       check runs in release: that check is now always on. To discuss:
       whether part of the GPU suite should also run in debug.
-- [ ] **GPU images' small readings** (step i5's tests; `steps/i5.md`
+- [x] (kept, 2026-12-23) **GPU images' small readings** (step i5's tests; `steps/i5.md`
       lists them): the order of errors for a render into an image, when a
       growth's copy runs, alignment, and what happens to words and reads
       outside the pool.
