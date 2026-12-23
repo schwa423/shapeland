@@ -38,7 +38,7 @@ standard says.
 
 **Probe it now, later or not: later.** Three reasons. (1) The threads
 for flattening are being timed now (h3c) and decide how much is left.
-(2) On Paris at least 83% of the stored points are the end points of
+(2) On Paris 75% of the stored points are the end points of
 commands (lines, or curves flat enough for one segment), so the GPU
 must also take over the counting and the bookkeeping per command, not
 only the curve arithmetic, for the saving to appear; that is the large form
@@ -116,10 +116,9 @@ marked]:
   `validate_flat` 3.2 (the pass h2 left); the layer's inserts 9.7.
 - **Per unit** [C]: Paris holds 1,060,964 commands in 50,620 paths [R,
   `vello-scenes.md`] and 1,277,120 stored segments at level 2 [M, 019]:
-  1.20 segments a command, 25 a path. So at least 83% of its stored
-  points are ends of lines or of curves, and at most 17% to 21% are
-  interior points of curves [C; the count of `Close` commands is in no
-  table]. `flatten` is 16 ns a segment, 19 ns a command, 405 ns a path.
+  1.20 segments a command, 25 a path. 75% of its stored points are
+  ends of lines or of curves and 25% are interior points of curves
+  [C, from the command counts of section 9]. `flatten` is 16 ns a segment, 19 ns a command, 405 ns a path.
   It already counts, reserves, then writes, in four passes over the
   commands [R, `spinext-core/src/flat.rs` 238-400]. Tiger: 8,180
   commands, 69,751 and 127,930 segments at levels 8 and 32: 8.5 and
@@ -400,12 +399,9 @@ measured; a decision to flatten ahead of crossings (the O(paths) form
 makes that cheap); strokes in `SPEC.md`.
 
 **Worth doing regardless, on the CPU, with no rule change** [I]: on
-line-heavy content at least 83% of a new level's stored points equal
-the old level's (same box, origin and exponent; only curve interiors
-move). Keeping a path's rounded end points across levels, or copying
-them from the kept level, would cut the float work of a crossing to
-the curve interiors. Not costed; `flatten`'s 405 ns a path suggests
-per-path overhead matters as much as arithmetic.
+Paris 75% of a new level's stored points equal the old level's (same
+box, origin and exponent; only curve interiors move), and 71% of its
+paths have no curve at all. Costed in section 9.
 
 ## 8. What depends on h3c
 
@@ -422,8 +418,8 @@ per-path overhead matters as much as arithmetic.
 
 ## Not known
 
-- How many of Paris's commands are curves or `Close` (only totals are
-  committed): the 17% to 21% of interior points is a bracket.
+- Which of Paris's paths are in view B, and the command mix of
+  Tiger's scene after its strokes are outlined (section 9).
 - How much of `upload_flat`'s 10.8 ms is the copy: q5's direct write
   gained nothing on that row [M, `second-loop-speedups.md`]. The
   ceiling block would tell.
@@ -434,3 +430,110 @@ per-path overhead matters as much as arithmetic.
   findings and from memory, not re-read in the specifications.
 - Whether any renderer flattens on the GPU in integers: none found;
   the search was not exhaustive. Spinel's source was not read, by rule.
+
+## 9. A CPU-only alternative: reuse a held level's end points
+
+Added 2026-12-22 at the coordinator's request. No rule changes.
+
+**Conclusion: the form worth building is the third: a path with no
+curve is flattened once and shared by every level, with no copy. On
+Paris 71% of the paths are such. It would take about 26 to 31 ms off
+the dearer cold crossing (73 to about 42 to 47 ms) and about 14 to
+17 ms off the cheaper one, which is most of what GPU flattening
+promised, with no change to `SPEC.md`, to any kernel or to any pixel.
+Copying end points or patching the arena gain 1 to 2 ms and are not
+worth their change.**
+
+**Counts** [M here: the Paris scene file's path data, counted by a
+script; its total equals the committed 1,060,964 commands]:
+
+| | Paths | Commands | Points at level 2 |
+|---|---|---|---|
+| No curve | 35,876 (70.9%) | 779,570 (73.5%) | 700,462 (54.8%) |
+| With curves | 14,744 | 281,394 | 576,658 [C] |
+| All | 50,620 | 1,060,964 | 1,277,120 [M, 019] |
+
+- Commands: 812,159 move and line points, 146,725 cubics, 102,080
+  closes, no quadratic, no arc. A curve averages 3.2 segments at level
+  2, so interior points are 318,236, 24.9% of the stored points [C].
+  (Sections 1 and 7 said 17% to 21% before this count; corrected.)
+- Of the 14,744 paths with curves, 14,437 have five or more.
+- Tiger's source file has no path without a curve (138 paths, 1,879
+  curves in 2,506 commands) [M here]. Its scene has 182 fills, strokes
+  outlined by the loader; that mix was not counted.
+
+**Why a path without a curve is the same at every level** [R,
+`SPEC.md` R19b]: F2's count and points involve the level only through
+a curve's r; F3 to F6 (box, origin, exponent, stored points) do not
+involve it; placing uses it only in G2 (‖M‖_F ≤ s). So `flatten(path,
+rule, s)` gives the same points for every s, and the prepared fill is
+the same wherever G2 passes.
+
+**What such a path costs today at a new level** [R,
+`spinext-retain/src/layer.rs` 47-120, 223-232, 428-460;
+`spinext-core/src/flat.rs` 238-440]: the layer keys flats by (path,
+level's bits) and `request_flat_checked` refuses a witness whose level
+is not the frame's, so the path misses: `flatten` (four passes, two
+allocations), `validate_flat`, `upload_flat` (a word vector, the copy,
+a record), the layer's inserts, and later the release of the old
+level's copy. About 0.9 µs a path on average [C: 44.2 ms of PF3's
+miss rows over 50,620 paths]; all of it reproduces bytes already held.
+
+**The three forms:**
+
+| Form | Removes, Paris 1280 × 800 `crossing-out` [I] | Touches |
+|---|---|---|
+| (1) Copy end points from the held level; recompute interiors (all of them: a level change of 2 or 4 changes most counts) | the float rounding of 258,422 end points in curve paths: under 1 to 2 ms (rounding and range check are 4% of `prepare` [M, `flattener-profile.md`]) | `flatten`'s interface (a held `FlatPath` as input); the layer or the renderer must keep the old points for the CPU: design/017 "The API" |
+| (2) Patch the old arena range on the GPU; upload only new points | part of `upload_flat`'s copy, at most 75% of 10.2 MB; q5's direct arena write gained nothing on that row [M, `second-loop-speedups.md`], so little | design/017 (the arena is "a buffer the GPU only reads"), design/014's timeline, a new kernel and its tests |
+| (3) Share paths without curves across levels, no copy (pick) | their whole miss: `flatten` 11.2 to 15.1 (by points, by commands); `upload_flat` 5.9 to 7.7; `validate_flat` 1.8; inserts 6.9 of 9.7: **25.8 to 31.5 ms of 48.9** | the layer only: design/017 "Levels in the layer", design/018 section 2 (a) and section 3's witness check |
+
+- **Frames, form (3)** [I, PF3's shares split by the counts above;
+  the split of each row between per-path and per-point cost is not
+  measured]: Paris `crossing-out` 73.2 to about 42 to 47 ms;
+  `crossing-in` 41.7 to about 25 to 28 ms, if view B (20,592 paths)
+  has the scene's mix, which no table says. At 2048 × 2048 about the
+  same milliseconds. Tiger: nothing expected. Steady, returning and
+  pan frames: unchanged. The first frame: unchanged.
+- **Memory** [C]: with two levels held, 700,462 points are held once,
+  not twice: 5.6 MB less arena on Paris.
+- **How (3) is done** [I]: the layer flattens a path without a curve at
+  one fixed large level (any finite s passes F1, and G2 then never
+  refuses), holds it in a map of its own that no level change retires,
+  and accepts its witness in any frame. The raster key keeps the
+  frame's level, so rasters are as today. `cpu`, `simd` and `metal`
+  receive the same `FlatPath` they would have, but for its `level`
+  field, which no kernel reads [I; `place` reads it for G2 only, R,
+  `flat.rs` 476, 773].
+- **Designs and tests.** design/012: nothing (which levels exist is
+  the layer's, topic 2). design/015: nothing (flats and levels are its
+  non-goals). design/017 and design/018 (both Approved): an
+  amendment each, the owner's. Protected tests that pin today's
+  behaviour and would need edits: `flat_layer_checked.rs` (a witness
+  at another level is refused), `flat_layer_kept.rs` (what a third
+  level retires), `gpu_crossing_kinds.rs` (`paths_uploaded_T` equals
+  the fills in view at a cold crossing; `flats_released`), and any
+  demo test whose scene has a rectangle. Not counted further.
+- **With lent threads (h3c).** They add: threads then flatten the
+  14,744 paths with curves, still far over h3b's floor of 256. Their
+  gain shrinks with the work left, to roughly half of h3's 4.7 ms
+  [I]. One conflict: h3b's estimate assumes that on a fresh level
+  every requested path misses [R, `spinext/steps/h3b.md`]; with (3)
+  the collection must ask the shared map first. If h3c is not merged,
+  (3) stands alone and needs no second loop.
+- **Against GPU flattening.** (3) takes most of the same frame for a
+  layer change; what would be left for the GPU on Paris is the 14,744
+  curve paths: 17 to 23 ms of miss, of which 10 to 16 is `flatten`,
+  upload and check [C from I], less what threads take. That
+  strengthens section 7's "later".
+
+**The smallest step worth building: form (3) in `spinext-retain`
+only**, after a design/018 amendment is approved (D-1).
+
+- *Must pass:* every frame hash and pixel test unchanged, `metal`
+  equal to `simd` on the crossing blocks' check frames; on Paris
+  `crossing-out` at 1280 × 800 `paths_uploaded_T` is 14,744 [C]; no
+  kernel and no `spinext-core` rule edited.
+- *Predicted:* Paris `crossing-out` and `crossing-in` established
+  faster by 26 to 31 and 14 to 17 ms at 1280 × 800.
+- *False if:* `crossing-out` gains under 15 ms; or any steady,
+  returning or pan block is established slower; or any hash changes.
