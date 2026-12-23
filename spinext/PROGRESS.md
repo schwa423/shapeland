@@ -1174,3 +1174,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 09:12 PST: **D-129**: tracer items 3 and 4 and the blur rule kept; step t7 (paired clock reading) waits for the image merge; OQ-67. m1 smoke: side by side saves 16 to 67% on four scans; judged runs wait for quiet.
 - 2026-12-23 09:18 PST: **D-130**: opaque moves to each use of an image, after the image merge, before i6. OQ-68 (a REPLACE mode).
 - 2026-12-23 09:29 PST: two agents start: `cute` (a drawn side scroller beside the Tiger one) and `dmg` (OQ-69, Josh's idea on damage inside a panning shape). D-117 gone over and kept.
+- 2026-12-23 09:32 PST: **images on the GPU are merged into `spinext`** (1b94dbe; design/024 steps i3 to i5). Full check: 1,002 + 1,285 + 687 passed; its one failure, the self-comparison timing test, passes alone; 688 GPU tests pass with debug checks on. Step op1 (D-130) starts.

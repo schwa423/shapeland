@@ -15,7 +15,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-img5` | Images on the GPU renderer (design/024, step i5) | merging | Its full check is running; then into `spinext` |
+| `spinext-opaque` | "Opaque" said at each use of an image (D-130) | merge when done | Being built |
 | `spinext-fs` | The CPU model of one slot a frame (design/025, f1) | merging | Its full check, after images. The renderer part is not built (D-122) |
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimming off-screen tiles is being tried (D-127); then a judged comparison, then Josh decides |
