@@ -1919,3 +1919,23 @@ stages by it instead of counting back from the command buffer's end. The
 cut stays for what the reading's own error leaves. If the call does not
 return a usable pair, the present placing stays and he is told. All of
 the blur's design is looked at again before a product (OQ-67).
+
+## D-130 — "Opaque" is said at each use of an image, not at its creation (2026-12-23)
+
+Josh, on OQ-65 (1): Flatland1 set the blend mode on the image and it was
+a mistake; today it is set, and stays set, on the layer, while the image
+attached to the layer can change every frame. "For us, moving to 'draw
+this image' command seems right."
+
+- `opaque` moves from `ImageDesc` to `Paint`, in the spec (R46, R49, R50
+  and the reasons that name the mark), design/024, all renderers and the
+  tests that set it. Expected: every golden image stays as it is; if one
+  changes, the step stops. Done after the GPU image merge and before
+  images are exposed outside Spinext (step i6).
+- **What the word means here, and does not.** It is not a blend mode. A
+  blend mode says how a pixel is combined with what is below; REPLACE
+  writes even translucent pixels as they are. Opaque is a statement about
+  the texels. Spinext does not trust it: it *reads* alpha as 255 (R50),
+  so a wrong statement gives a defined picture on every renderer, and
+  coverage and opacity still blend. A REPLACE mode does not exist in
+  Spinext and is not added by this; OQ-68.

@@ -954,7 +954,7 @@ section.
   safe to render into again, as Flatland's release fence. OQ-64 is the
   mechanism of (2) and (3). Blocks nothing now; needed for a product.
   Before a public API is settled, (1) is the cheap one to change.
-  Status: **Open**.
+  Status: (1) **decided** (D-130: on the paint); (2) and (3) **Open**.
 - **OQ-66 — What design/026 leaves open on Vulkan:** storage buffers a
   stage above core's 4, or joined tables; one build or two for devices
   without 64-bit integers in shaders; the sort at widths 16 and 64;
@@ -969,3 +969,9 @@ section.
   (the working scale m changes in steps, so a jump is possible there),
   the 4/255 bound and who judges it, the memory kept, and drawing the
   input small (OQ-59). Status: **Open**; blocks nothing.
+- **OQ-68 — A blend mode that replaces.** Raised by Josh's distinction in
+  D-130: REPLACE writes translucent pixels over what is below, which
+  "opaque" does not. Uses: a hole punched for a video plane, a layer
+  whose alpha a compositor reads. Undecided: what it does at a partly
+  covered pixel and under an opacity. Spinext has source-over only (R39).
+  Status: **Open**; blocks nothing.
