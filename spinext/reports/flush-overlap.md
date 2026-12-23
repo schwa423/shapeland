@@ -12,9 +12,10 @@ row is established slower.** Of the four predictions of `frame_wall`:
   0.850 to 0.874, all of it above the 0.84 that makes the prediction
   false. The frame is 10.6 ms shorter; 15 to 16.4 were predicted.
 - **One held:** `bench-second` at 2048 × 2048 (0.838).
-- **Two straddle their threshold and decide nothing:** `bench` and
-  `bench-second` at 1280 × 800. The design asks for one more run of
-  such blocks; it has not been made.
+- **Two straddled their threshold and were run once more**, as the
+  design asks ("The second run", below). `bench-second` at 1280 × 800
+  failed there (0.884, all of the interval above 0.85); `bench` at
+  1280 × 800 straddled again and stays undecided.
 - **Three of the four rows carry the tool's verdict `drift`,** the
   failed and the held one among them: the machine's probes differed
   between the builds, so the tool does not judge those rows. Only
@@ -23,7 +24,8 @@ row is established slower.** Of the four predictions of `frame_wall`:
 **The CPU pays for it:** `frame_cpu` rises by 0.6 to 1.7 ms on Paris
 zoom frames, and the design's bound on it (at most 1.03) is passed on
 `bench-second` at 2048 × 2048 (1.060). The owner accepted the CPU cost
-in D-105. The paced measurement has not been run ("`bench-paced`").
+in D-105. On the paced zoom frame the gain is 8.1 and 7.6 ms, and
+`frame_cpu` rises by 0.6 and 0.1 ms ("`bench-paced`").
 
 ## What was compared
 
@@ -33,6 +35,8 @@ in D-105. The paced measurement has not been run ("`bench-paced`").
 | `f0-bench` | `990004b` | `ba1dbe9` | f0 |
 | `f2-bench` | `33e1d7d` | `98c7dfa` | f2 (T1) |
 | `f3-bench` | `98c7dfa` | `788b93f` | f3 (T2) |
+| `f4-straddle` | `ab24a2c` | `cd5aab8` | the whole design, two blocks again |
+| `f4-bench-paced` | `33e1d7d` | `788b93f` | f2 and f3, paced |
 
 - Each is `spinext-timing compare A B --runs 16 --blocks
   bench,bench-second`: 16 runs a side, alternated. Every figure below is
@@ -257,28 +261,44 @@ The design's Q4 and Q5 put these to this report.
   `bench-second`. This is the CPU time an overlap with preparation
   could use.
 
-## `bench-paced`: not run
+## The second run of the two straddling blocks
 
-The paced zoom frame before f2 against after f3 is the design's only
-measurement at a paced cadence. No table, committed or not, holds it.
-It will be reported and not judged (D-44).
+`f4-straddle`: the same two builds, rebuilt with one codegen unit a
+crate (D-106), `bench` and `bench-second` on Paris 1280 × 800 only, 16
+runs a side, 2026-12-22 23:50 to 2026-12-23 00:32 PST. `frame_wall`, ms,
+`no markers`.
 
-> **To be filled in.** `33e1d7d` (f0 and f1, before f2) against
-> `788b93f` (f3). `ab24a2c` cannot be the A side: it has no
-> `bench-paced` unit.
->
->     target/timing-bin/788b93f compare target/timing-bin/33e1d7d \
->       target/timing-bin/788b93f --name f4-bench-paced --runs 16 \
->       --blocks bench-paced
->
-> | Block, Paris 1280 × 800, paced at 100 ms | `frame_wall` A → B | Ratio (interval) | `gpu_flush` | `early_window` |
-> |---|---|---|---|---|
-> | zoom (`bench`'s builder) | | | | |
-> | zoom, second (`bench-second`'s) | | | | |
+| Block | A → B | Ratio (interval) | False above | Reading | Tool's verdict |
+|---|---|---|---|---|---|
+| `bench` zoom | 63.79 → 57.02 | 0.894 (0.878 to 0.906) | 0.90 | straddles again: undecided | `drift` |
+| `bench-second` zoom | 29.74 → 26.29 | 0.884 (0.873 to 0.902) | 0.85 | **failed** | `drift` |
+
+- The gain itself repeats: 6.8 and 3.4 ms, against 6.1 and 3.5 ms in
+  the first run. What fails is the predicted size.
+- `frame_cpu` rises on `bench-second`'s Paris frames that make rasters
+  again: by 1.036 on zoom (`drift`) and 1.039 on rotate (`established`,
+  0.8 ms).
+- Of these rows only `bench-second` rotate is `established` (0.882,
+  faster); the probes differed between the builds on the others.
+
+## `bench-paced`
+
+`f4-bench-paced`: `33e1d7d` (f0 and f1, before f2) against `788b93f`
+(f3), one codegen unit a crate, 16 runs a side, 2026-12-22 23:05 to
+23:49 PST. Paced blocks are reported and not judged (D-44).
+
+| Block, Paris 1280 × 800, paced at 100 ms | `frame_wall` A → B, ms | Ratio (interval) | `frame_cpu` A → B, ms | `gpu_flush`, ms | `early_window`, ms |
+|---|---|---|---|---|---|
+| zoom (`bench`'s builder) | 70.55 → 62.50 | 0.886 (0.881 to 0.888) | 53.00 → 53.65 | 0 → 12.19 | 0 → 8.90 |
+| zoom, second (`bench-second`'s) | 47.06 → 39.47 | 0.839 (0.835 to 0.846) | 28.16 → 28.31 | 0 → 14.27 | 0 → 7.80 |
+
+- The gain holds when the machine idles between frames, about as large
+  as back to back.
+- Every time is longer than back to back: the machine clocks down
+  between paced frames (inference).
 
 ## Not measured
 
-- The second run of the two straddling blocks that the design asks for.
 - `flush-apart` (Tiger at 2048 × 2048, the flush joined against apart).
 - Any other machine or GPU, and any caller with frames in flight, for
   whom the number of early flushes depends on GPU timing.

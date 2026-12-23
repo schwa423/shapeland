@@ -18,3 +18,20 @@ No GPU, no kernel, nothing in `renderer.rs`.
 
 Binding: `spinext/steps/night-rules.md`. Where the design is open, list
 it with a proposal. Report under 350 words.
+
+## Rulings (2026-12-22 21:01 PST; design/025 is in review, so its text follows 1 and 5)
+
+1. Only the frame's first render call may compact, whether or not it
+   flushes; pin this.
+2. `flush()` and `raster_value` in a begun frame: as today, without
+   using up the frame's turn.
+3. The model keeps its order (slot before flush); that it cannot show
+   where a first render's wait is counted is written in its doc comment
+   and left to f2.
+4. A closing render with no damage closes without waiting for its images
+   and returns no token.
+5. `set_waits` counts waits for a staging set only. A blocked reuse of
+   a table set counts in `waits` and in `set_reuses`, not in
+   `set_waits`; a waited render's own wait counts in `waits`. The tests
+   as written hold.
+6. As tested. 7. `abandon_frame` with no frame open does nothing.

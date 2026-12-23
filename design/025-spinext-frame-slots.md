@@ -182,9 +182,9 @@ busy-until; each set carries its own error-word state.**
 - **Compaction.** A due compaction makes a flush with no fill
   queued and first waits for every raster not yet complete, the
   frame's own first render's included [R, `flush_queue_as`,
-  `settle_for_compaction`]. In a begun frame only the first group
-  closed by a render call that flushes may compact, whether or not
-  that render has a damaged tile; a render refused by validation
+  `settle_for_compaction`]. In a begun frame only the group
+  closed by its first render call may compact, whether or not that
+  call flushes or has a damaged tile; a render refused by validation
   closes none. In a later group neither an early flush nor the
   render compacts, and the early guard ignores a due compaction.
   One that falls due later stays due for the next frame's first
@@ -195,7 +195,8 @@ busy-until; each set carries its own error-word state.**
 - **Counters.** `FrameLog` is reset by every render call and keeps
   its meaning. A log of the begun frame holds `waits` (all that
   blocked), `slot_waits`, `set_waits` and `set_reuses`; the rest of
-  `waits` is a compaction's or a chunked fill's. It is zeroed by
+  `waits` is a compaction's, a chunked fill's, a blocked set reuse's
+  or a waited render's own. It is zeroed by
   `begin_frame`, readable after the close until the next one, and
   covers render calls only. A slot's reclaim makes one wait, on its
   busy-until, then checks each set.
