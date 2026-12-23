@@ -2762,7 +2762,10 @@ impl MetalRenderer {
     /// max(ready-at, layout value) over the unlearned rasters and the
     /// pending releases, and learns again; folds the pending releases,
     /// oldest first; then re-checks the threshold, which may cancel the
-    /// compaction. Returns the waits that blocked (0 or 1).
+    /// compaction. If it does not, waits until the last compaction, which
+    /// reads the table the CPU writes next, is complete (I2): it may still
+    /// run when every raster is learned and no release is pending. Returns
+    /// the waits that blocked (0 to 2).
     fn settle_for_compaction(&mut self) -> u32 {
         let mut completed = self.poll_flushes();
         self.learn_complete(completed);
@@ -2775,7 +2778,12 @@ impl MetalRenderer {
             self.learn_complete(completed);
         }
         self.pool.fold_pending(completed);
-        self.pool.recheck_compaction();
+        if self.pool.recheck_compaction()
+            && let Some(busy) = self.pool.table_busy_until()
+            && busy > completed
+        {
+            blocked += u32::from(self.timeline.wait_until(busy));
+        }
         blocked
     }
 

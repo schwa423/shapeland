@@ -1546,7 +1546,7 @@ impl GpuPool {
     /// swaps the sets. Every held raster must be learned and no release
     /// pending, and the table's
     /// last reader complete at `completed`, the timeline's completed value
-    /// (I2, checked in debug builds).
+    /// (I2, checked: a table written too early misplaces rasters).
     pub(crate) fn encode_compact(
         &mut self,
         k: &Kernels,
@@ -1586,7 +1586,7 @@ impl GpuPool {
             size_of_val(table.as_slice()).max(size_of::<CompactRow>()),
             created,
         );
-        debug_assert!(
+        assert!(
             self.table_busy_until.is_none_or(|b| b <= completed),
             "internal error: I2: the compaction's table written at completed {}, busy until {:?}",
             completed.get(),
