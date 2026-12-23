@@ -280,6 +280,10 @@ pub struct Meta {
     pub build: String,
     /// [`crate::trace::mapping::Mapping::slack_ns`].
     pub clock_slack_ns: u64,
+    /// The largest [`crate::trace::clocks::GpuClock::error_ns`] a block's
+    /// stages were placed with; `None`, and no key in the file, when a
+    /// block's were placed without a clock.
+    pub gpu_clock_error_ns: Option<u64>,
     /// Events dropped over the run.
     pub dropped: u64,
     /// The run's `params` item.
@@ -379,6 +383,7 @@ impl TraceFile {
             meta: Meta {
                 build: string(m, "build")?,
                 clock_slack_ns: count(m, "clock_slack_ns")?,
+                gpu_clock_error_ns: None,
                 dropped: count(m, "dropped")?,
                 params: string(m, "params")?,
             },

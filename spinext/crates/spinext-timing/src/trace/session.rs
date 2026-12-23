@@ -10,8 +10,9 @@ use std::path::Path;
 
 use spinext_trace::Session;
 
+use super::clocks::{GpuClock, Pair};
 use super::file::{Block, Meta, TraceFile, Track};
-use super::gpu::{FLUSH_TID, FLUSH_TRACK, STAGE_TID};
+use super::gpu::{self, FLUSH_TID, FLUSH_TRACK, STAGE_TID};
 use super::mapping::Mapping;
 use super::{TraceMode, trace_file_name, write_out};
 use crate::checksum::{Checksum, checksum_file};
@@ -62,6 +63,29 @@ impl Tracer {
         self.session.record(on);
     }
 
+    /// Takes a reading of the CPU's and the GPU's clocks, `None` when it
+    /// was of no use: the session's first before its first block's first
+    /// frame, then one after each block's last frame, before
+    /// [`end_block`](Tracer::end_block).
+    pub fn clocks(&mut self, pair: Option<Pair>) {
+        let _ = pair;
+        todo!("t7")
+    }
+
+    /// Keeps the GPU work of a traced frame, whose slices the block's end
+    /// places ([`gpu::slices_by`]) by the clock through the session's first
+    /// reading and the one taken last ([`GpuClock::between`]), or without a
+    /// clock when either was of no use.
+    pub fn gpu_work(&self, work: gpu::Work) {
+        let _ = work;
+        todo!("t7")
+    }
+
+    /// The clock the last block ended was placed by.
+    pub fn clock(&self) -> Option<GpuClock> {
+        todo!("t7")
+    }
+
     /// Drains the session into the block `name`, after its last probe.
     pub fn end_block(&mut self, name: &str) {
         let d = self.session.drain();
@@ -105,6 +129,7 @@ impl Tracer {
             meta: Meta {
                 build: build.into(),
                 clock_slack_ns: self.mapping.slack_ns,
+                gpu_clock_error_ns: None,
                 dropped,
                 params,
             },

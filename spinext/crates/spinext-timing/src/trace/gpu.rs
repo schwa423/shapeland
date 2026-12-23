@@ -21,6 +21,7 @@
 
 use spinext_trace::{Track, Value};
 
+use super::clocks::GpuClock;
 use super::mapping::Mapping;
 
 #[cfg(test)]
@@ -145,6 +146,24 @@ pub fn slices(render: Option<&Render>, flushes: &[Flush], m: &Mapping) -> Vec<Gp
         )
     }));
     out
+}
+
+/// [`slices`], with the stages where `clock` puts their markers, when there
+/// is one: stage `i` from marker `i`'s end to marker `i + 1`'s start, each
+/// mapped by [`GpuClock::host_ns`]. What of a stage lies before its command
+/// buffer's slice or after it is cut off, `clamped` the time cut at both
+/// ends together; a stage wholly before it is at the slice's start and one
+/// wholly after it at its end, with no duration. `cb_outside_span_us` is
+/// the command buffer's time less the markers' span, both on host time.
+/// Without a clock, [`slices`].
+pub fn slices_by(
+    render: Option<&Render>,
+    flushes: &[Flush],
+    m: &Mapping,
+    clock: Option<&GpuClock>,
+) -> Vec<GpuSlice> {
+    let _ = (render, flushes, m, clock);
+    todo!("t7")
 }
 
 /// The slice of a command buffer that ran from `start` to `end`, host

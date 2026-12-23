@@ -6081,6 +6081,24 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         }
     }
 
+    /// The CPU's and the GPU's clocks as Metal reads them together.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ClockPair {
+        /// The CPU half: host nanoseconds, Mach absolute time through the
+        /// timebase.
+        pub cpu: u64,
+        /// The GPU half: GPU ticks, on the clock of [`RenderTimes::marks`].
+        pub gpu: u64,
+    }
+
+    /// Reads both clocks of `device` (OQ-48, D-129): one call of
+    /// `MTLDevice`'s `sampleTimestamps:gpuTimestamp:`, which touches no
+    /// renderer, encodes nothing and waits for nothing.
+    pub fn sample_clocks(device: &Device) -> ClockPair {
+        let _ = device;
+        todo!("t7")
+    }
+
     /// The name of the device's timestamp counter set.
     fn timestamp_set_name() -> String {
         // SAFETY: a constant `NSString` Metal exports, read only.
