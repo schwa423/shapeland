@@ -6,10 +6,10 @@ item when he has gone over it. He may undo any of them.
 
 ## Approved by Josh, to be gone over
 
-- [ ] **D-118**: a tracer test looks at the measuring thread's track only.
+- [x] (kept, 2026-12-23) **D-118**: a tracer test looks at the measuring thread's track only.
 - [ ] **D-117**: helpers of the side scroller's tests gain a field and
       match arms; no check changes.
-- [ ] **D-115**: five compiled functions differ in the tracer build, none
+- [x] (kept, 2026-12-23) **D-115**: five compiled functions differ in the tracer build, none
       because of a marker.
 - [ ] **D-114**: blurs shrink less (design/022); four times the texels at
       some sizes; the blur's input is drawn full size (drawing it small
@@ -33,7 +33,7 @@ item when he has gone over it. He may undo any of them.
       and when the named shares together are too much, the front-most app
       is served first (`spinext/steps/e4.md`, "Rulings").
 
-- [ ] **The same edit as `frames` in a second helper** (2026-12-22,
+- [x] (kept, 2026-12-23) **The same edit as `frames` in a second helper** (2026-12-22,
       tracer branch, `src/workloads/trace_glyph.rs`): the line that a
       block has exactly one track is gone, since GPU tracks now join it;
       the next line still checks that the first is the measuring
@@ -56,7 +56,7 @@ item when he has gone over it. He may undo any of them.
       builds can be compared. Side branch only; design/027 itself still
       waits for him.
 
-- [ ] **The tracer's acceptance, read with two small deviations**
+- [x] (kept, 2026-12-23) **The tracer's acceptance, read with two small deviations**
       (2026-12-23): the replay found the known slowdown, 97% of it in the
       two steps the design names, and led to the function by name. But the
       design wants "none" of it in the renderer's slices, and one zoom row
