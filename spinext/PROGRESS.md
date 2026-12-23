@@ -1197,3 +1197,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:12 PST: Parts D (design/029, draft, in review) and E (graded pixel identity: exact except where no common rule exists; a budget only judges a new pinned result) are in.
 - 2026-12-23 12:14 PST: Part B in: over half of a frame's dispatches are the two sorts. Its deciding measurement is being built on `probe-pad` (`steps/pad.md`); design/010's sp2 stays unbuilt until Josh approves it.
 - 2026-12-23 12:14 PST: Part C in: design/028 (images from outside) drafted, in review (`steps/r028.md`).
+- 2026-12-23 12:17 PST: Josh: demo title relabelled `frame X ms (gpu Y ms)` on `spinext-demo` (it was `cpu`, though it held the GPU's time). He reads under about 7.6 ms at 3456 x 1944 with checks running.
