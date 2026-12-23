@@ -10,7 +10,7 @@
 //!   frame kinds, the guard rectangle, the title's readout. Pure, every
 //!   host.
 //! - [`scenes`]: the scene table (the multi-app scenes, Tiger, Paris, the
-//!   meadow),
+//!   meadow, the cards),
 //!   the file check, the stroke outlines' levels. Every host.
 //! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
 //!   to R20. Pure: no window, no GPU.
@@ -38,7 +38,7 @@ use scenes::KeyedScene;
 
 /// `demo --help`'s text.
 pub const HELP: &str = "\
-usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow]
+usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow|cards]
                           [--size WxH] [--preparation first|second]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
@@ -70,6 +70,9 @@ spinext/scripts/make-app.sh makes starts it as a foreground app:
 The scene meadow is a side scroller that plays by itself; it has no key, and
 only --scene shows it. In it space stops and starts time, and the keys and
 gestures that move the view do nothing. --size 1920x1080 shows it best.
+
+The scene cards is cards with soft shadows (design/022), each moving or
+changing in one way. It plays by itself as the meadow does, with no key.
 
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
@@ -204,7 +207,9 @@ pub fn run(args: &DemoArgs) -> Result<(), String> {
                 }
             }
         }
-        scenes::Source::MultiApp(_) | scenes::Source::Meadow => (args.scene, None, None),
+        scenes::Source::MultiApp(_) | scenes::Source::Meadow | scenes::Source::Cards => {
+            (args.scene, None, None)
+        }
     };
     window::run(scene, bytes, error, args.size, args.preparation)
 }

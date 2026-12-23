@@ -2528,6 +2528,7 @@ dependencies = [
  "raw-window-handle",
  "raw-window-metal",
  "serde_json",
+ "shapeland-effects",
  "spinext-core",
  "spinext-cpu",
  "spinext-metal",
