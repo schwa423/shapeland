@@ -198,3 +198,50 @@ level change, and places the first.
   `demo_second_checked.rs`, and the two `gpu_demo_second_*` files make their own layers or stages at
   the default. True, if `SecondBuilt` gains no field they build; none builds one.
 - Q3, Q4, Q5 and Q6 stand. A setting that is off by default is right.
+
+## Second pass (the rewrite at `249c767`)
+
+Line numbers are the rewrite's. **M1 to M3 and S1 to S7 are answered. Two things are wrong, both small
+to fix, one claim needs its condition, and the cap is cheap enough to include.**
+
+**P1 (must). A level change would get slower with the setting off (158-161, 297-300).** Today
+`flat_segments.clear()` drops the whole map at once [R, `layer.rs` 449]. Removing "only the retired
+level's entries" is up to 50,620 removals from a tree, on the cold frames of `bench-second`, which run
+with the setting off and must not get slower (274). Inserting the same entries is 6.6 ms [M, PF3].
+Text: "Shared flats' counts live in a map of their own, `shared_segments`; `flat_segments` and its
+clear at a level change stay as they are. A held ref not last given is looked up in both." Then no old
+line changes, and 297-300 can say so.
+
+**P2 (should). Include a cap; it needs no stamp per request (44, 169-171, 327-329, 335-337).** Every
+raster misses at a level change, so that commit's placed misses already name every path in view. Text:
+"`set_shared_levels(Option<u64>)` takes a cap in bytes. At a commit that changes the level, a swap
+included, if the shared sum exceeds the cap, the shared flats that no placed miss of that commit names
+are retired." A client that mints paths is then bounded as today, within one level, plus the cap.
+16 MB leaves Paris (5.92) whole. s0 tests it with a small cap. Without it the opt-in is defensible for
+the demo only: its bench scenes are fixed, `multiapp` interns fills by content, and `clear` runs on a
+scene change; but edited text, animated outlines and pages of an application mint paths. The open
+question then closes. Say also: "a path's id must name one content until `clear`"; today a level change
+hides a stale one.
+
+**P3 (should). When the third row happens (25, 29-35).** The window keeps two levels, so by
+`begin_frame`'s rule a zoom in from Paris's home (norm 1.065, level 2) and back meets no cold crossing
+until it passes norm 8, 7.5 times home: from level 8 the kept level 4 serves home [C]. Past that, both
+`0` (or a double tap) and a smooth zoom out can cross cold; how many paths are then in view depends on
+the levels passed. Text for 33-34: "it needs a zoom in past about 7.5 times home; a shallower return is
+already served by the kept level." Drop "the common case".
+
+**Notes.**
+- 25: 73.2 less 23.6 is 49.6, so "42 to 50".
+- `in-cold`: today's timed B frame also compacts the arena (10.6 MB of holes, 6.0 live); with sharing
+  it does not (4.7 against 9.0) [C]. The gain may pass 17 ms for that reason; report `arena_log`.
+- Findings 9, "With lent threads", still says threads flatten 14,744 paths: only where the view was
+  shown before; about 35,860 on `crossing-out`.
+
+**Checked and right.** `out-seen` is honest: after clear and A, B at levels kept 1 retires all of level
+2's flats, so with the setting off the timed A uploads all 50,620, as `crossing-out` does; A's rasters
+went at B; the arena compacts in neither side's timed frame [C]. All sums of section 3, 13.69 MB, 8.98 MB
+and the three `paths_uploaded` figures. No existing test changes: the new group is opt-in like
+`flush-apart`, and `SecondBuilt`, `SecondKind` and the items of `bench-second` stay as they are.
+
+**Would I build it?** Yes, with P1 and P2, after h3c's verdict: it is small and exact, though no
+crossing becomes a short frame.
