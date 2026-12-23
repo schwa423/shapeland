@@ -139,7 +139,7 @@ The full text is Appendix A; its core is R50:**
 - **A channel above its alpha (Q5)** cannot be refused without
   reading texels only the GPU has seen. The clamp makes every image
   valid input; R39 stays within 255 [C].
-- **Limits (Q6).** m ≤ 8 covers sigma up to 1,023 px (design/022's
+- **Limits (Q6).** m ≤ 8 covers sigma up to 1,279 px (design/022's
   m = ⌊log2(sigma / 2.5)⌋). 2^25 texels is 128 MiB at four bytes, the
   least a Vulkan driver may allow one binding (VF 3.8). A surface may
   have 2^26 pixels, so not every render fits in an image.
