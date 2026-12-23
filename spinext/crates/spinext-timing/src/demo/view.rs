@@ -1564,7 +1564,7 @@ mod tests {
         r.shortened = 2;
         assert!(
             r.title()
-                .contains("| transform change, 412 prepared, 7 clipped (2 shortened) | cpu"),
+                .contains("| transform change, 412 prepared, 7 clipped (2 shortened) | frame"),
             "{}",
             r.title()
         );
