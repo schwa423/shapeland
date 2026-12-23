@@ -24,7 +24,7 @@ mod tests;
 
 /// The setting of every stage of the group: the cap in bytes given to
 /// `Stage::set_shared_levels`, or `None`, off.
-pub const SHARED_LEVELS_CAP: Option<u64> = None;
+pub const SHARED_LEVELS_CAP: Option<u64> = Some(16_000_000);
 
 /// A `shared-levels` block's kind. A is home and B home times
 /// [`super::bench::CROSS_ZOOM`] ([`super::bench::crossing_views`]), so

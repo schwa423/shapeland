@@ -8,8 +8,8 @@
 //!   what `--blocks` selects.
 //! - `opt_in`: neither unit in the default set, nor under any other
 //!   group's name; `bench-second`'s units unchanged.
-//! - `the_setting_is_off`: the group's constant, `None` in step s2. Step
-//!   s3 changes the constant and this case, and nothing else here.
+//! - `the_setting_is_on`: the group's constant, 16 MB since step s3 (`None`
+//!   in s2).
 //! - `blocks`: the four kinds in order, the blocks' names.
 //! - `plans`, `views`: each kind's definition.
 
@@ -90,11 +90,11 @@ fn opt_in() {
     assert_eq!(units_of(&second), BENCH_SECOND_UNITS);
 }
 
-/// Mutations caught: the setting on in s2, so that `compare s2 s3` would
+/// Mutations caught: the setting off in s3, so that `compare s2 s3` would
 /// compare two equal builds.
 #[test]
-fn the_setting_is_off() {
-    assert_eq!(SHARED_LEVELS_CAP, None);
+fn the_setting_is_on() {
+    assert_eq!(SHARED_LEVELS_CAP, Some(16_000_000));
 }
 
 /// Mutations caught: another order, a kind left out, a name that is
