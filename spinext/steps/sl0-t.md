@@ -26,3 +26,11 @@ all:
 No existing test is edited. Binding: `spinext/steps/night-rules.md`.
 Where the design is open, list it with a proposal. Mutations for the
 builder as a list. Report under 350 words.
+
+## Rulings (2026-12-22 21:41 PST; design/027 is in review)
+
+Open points 1 to 6 as proposed. The changed name of a refusal where
+several checks fail is accepted: no caller tells them apart; the doc of
+`request_flat_shared` says so. Point 2 costs at most a flattening again
+at a later level change and never pixels; the report of s3 counts how
+often it happens on Paris (expected never, under the 16 MB cap).
