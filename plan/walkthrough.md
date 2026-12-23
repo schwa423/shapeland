@@ -85,7 +85,8 @@ item when he has gone over it. He may undo any of them.
   Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).
   Nothing is filed; that is his to decide.
 
-- **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
+- (Gone over 2026-12-23: D-120, the measurement is approved and runs.)
+  **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
   study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
   with a stop between. First half a day of measuring that changes no
   kernel (split one stage's time; count slots). If slots cause under 80%
@@ -122,7 +123,8 @@ item when he has gone over it. He may undo any of them.
       GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
       probe makes every later frame an error while anything of that
       batch is still in use.
-- [ ] **design/027**, paths without curves kept across zoom levels: four
+- [x] (gone over 2026-12-23: D-121, timed as built, then an automatic
+      form drafted) **design/027**, paths without curves kept across zoom levels: four
       questions; reviewed twice (the reviewer would build it). Softens
       Paris's zoom hitches by 11 to 17 ms, and by about 23 to 31 ms when
       zooming back out from past 7.5 times; no pixel changes; off by
