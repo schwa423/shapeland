@@ -122,6 +122,10 @@ item when he has gone over it. He may undo any of them.
       the screen; many tiny images made and released without a frame hold
       their memory until 4 MB of updates wait.
 
+- [ ] **The test `sizes_per_d61` follows the larger demo window**
+      (2026-12-23): it held the old limit of 2048 a side; it now checks
+      4096, which he asked for. The main session missed it at first.
+
 - [ ] **Soft shadows in the demo are computed on the CPU** (e5,
       2026-12-23), where design/022 has a GPU pass. **The reason given at
       first was wrong:** the main session said that nothing outside a
