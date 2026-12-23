@@ -975,3 +975,12 @@ section.
   whose alpha a compositor reads. Undecided: what it does at a partly
   covered pixel and under an opacity. Spinext has source-over only (R39).
   Status: **Open**; blocks nothing.
+- **OQ-69 — Damage where no pixel changes (Josh, 2026-12-23).** A large
+  shape of one colour pans; its interior tiles look the same in both
+  frames but count as damage. The fill style decides whether it can be
+  avoided: not for a gradient or image that moves with the shape, but yes
+  for one placed in screen coordinates, which may be how paints should be
+  given anyway, a higher layer tying them to the shape if wanted. (An
+  image paint's origin is already in surface coordinates, independent of
+  the instance's offset: R50.) Being counted first:
+  [charter](../research/spinext-same-pixels-damage.md). Status: **Open**.

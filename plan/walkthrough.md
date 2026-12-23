@@ -7,7 +7,7 @@ item when he has gone over it. He may undo any of them.
 ## Approved by Josh, to be gone over
 
 - [x] (kept, 2026-12-23) **D-118**: a tracer test looks at the measuring thread's track only.
-- [ ] **D-117**: helpers of the side scroller's tests gain a field and
+- [x] (kept, 2026-12-23) **D-117**: helpers of the side scroller's tests gain a field and
       match arms; no check changes.
 - [x] (kept, 2026-12-23) **D-115**: five compiled functions differ in the tracer build, none
       because of a marker.

@@ -20,6 +20,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimming off-screen tiles is being tried (D-127); then a judged comparison, then Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | A short judged run; the rest of the port waits for the per-tile decision (D-128) |
+| `spinext-cute` | A side-scroller scene with drawn art: clouds, hills, a hero | merge when done | Being drawn |
+| `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Being counted; only its findings are merged |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
