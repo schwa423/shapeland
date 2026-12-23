@@ -892,8 +892,8 @@ pub struct Readout {
     pub kind: Option<FrameKind>,
     /// Fills prepared for the last frame.
     pub prepared: usize,
-    /// Wall time on the CPU from the frame's start to `wait()` returning,
-    /// ms.
+    /// Wall time from the frame's start to `wait()` returning, ms: the CPU's
+    /// work and the GPU's. The title calls it `frame`.
     pub cpu_ms: f64,
     /// The render's GPU time (seam H1), ms; `None` when not reported.
     pub gpu_ms: Option<f64>,
@@ -920,7 +920,7 @@ impl Readout {
     }
 
     /// The title: `spinext-timing demo: SCENE | RENDERER T16 | KIND, N
-    /// prepared | cpu X ms, gpu Y ms | zoom Zx, rotation R deg`, then `|
+    /// prepared | frame X ms (gpu Y ms) | zoom Zx, rotation R deg`, then `|
     /// error: E` when there is one. When the last frame drew clipped
     /// fills, `N prepared` is followed by `, C clipped (S shortened)`.
     pub fn title(&self) -> String {
@@ -934,8 +934,8 @@ impl Readout {
             String::new()
         };
         let mut t = format!(
-            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared{clipped} | cpu {:.2} ms, gpu \
-             {gpu} | zoom {}x, rotation {:.1} deg",
+            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared{clipped} | frame {:.2} ms \
+             (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
             self.scene,
             self.renderer,
             self.tile,
@@ -1289,8 +1289,8 @@ mod tests {
         r.set_view(&v, &home());
         assert_eq!(
             r.title(),
-            "spinext-timing demo: tiger | metal T16 | move, 0 prepared | cpu 1.23 ms, gpu 0.50 \
-             ms | zoom 2.00x, rotation -90.0 deg"
+            "spinext-timing demo: tiger | metal T16 | move, 0 prepared | frame 1.23 ms (gpu \
+             0.50 ms) | zoom 2.00x, rotation -90.0 deg"
         );
         r.error = Some("R17".into());
         r.zoom = 123_456.0;
