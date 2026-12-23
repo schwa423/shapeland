@@ -1939,3 +1939,19 @@ this image' command seems right."
   so a wrong statement gives a defined picture on every renderer, and
   coverage and opacity still blend. A REPLACE mode does not exist in
   Spinext and is not added by this; OQ-68.
+
+## D-131 — The image design's choices 3 to 5 stand; HDR to be thought about (2026-12-23)
+
+Going through D-116 with Josh. Kept: images live in a plain buffer (3),
+with a second form of the drawing kernel that reads textures to be added
+later for images from outside (OQ-65); an image Spinext draws is ready by
+queue order (4); a texel whose colour exceeds its alpha is clamped after
+filtering, and opaque reads alpha as 255 (5, as changed by D-130). Josh on
+5: HDR should be thought about at some point; OQ-70.
+
+## D-132 — A script that measures how full the GPU is (2026-12-23)
+
+Josh approved a script built on Apple's `xctrace` that records a short run
+and prints how full the GPU was. It is built after the per-tile timing
+run. The counter as a track in our own traces is not part of this
+approval; it is raised again once the script has been used.
