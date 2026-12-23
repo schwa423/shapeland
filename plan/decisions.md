@@ -1982,3 +1982,10 @@ devices with both are about 47% and 10% of entries: 4.8 times as many, not
 6, while the coverage rule needs 64-bit integers; 6 times if per-tile with
 the new integer rule, which needs none, is what is ported. These count
 submitted reports, not devices in use. No port is started by this (D-128).
+
+## D-136 — The side scroller of Tigers is timed once more, then retired (2026-12-23)
+
+Both side scrollers get one judged timing. After it only the drawn one
+(`meadow`) is part of regular timing runs. The old units and their code
+stay, to be run by hand for questions about how scrolling is done, which
+the new scene does not ask (it scrolls by whole pixels only).

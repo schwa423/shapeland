@@ -1184,3 +1184,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 10:09 PST: **The meadow scene is drawn** (`spinext-cute`): demo scene and two `game` units, 1080p and 4K. Full check and merge after the per-tile timing.
 - 2026-12-23 10:17 PST: D-135 (Vulkan 1.3 floor). Josh likes the meadow; proposed to him: time the Tigers' side scroller once more tonight for design/020's questions, then only the meadow as routine.
 - 2026-12-23 10:18 PST: **design/025's CPU model (f1) merged** into `spinext` (`f149616`; full tier 09:41 to 10:18, 3,699 passed, 0 failed; crates equal to the checked tree). The renderer part f2 is not built (D-122).
+- 2026-12-23 10:19 PST: D-136 (both side scrollers timed once, then only the meadow). t7's tests paused, nearly done: on this Mac the two clocks already agree to about 42 ns. The judged per-tile run (`quiet4`) is launched.
