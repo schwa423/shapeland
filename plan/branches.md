@@ -28,10 +28,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-gscale` | GPU scaling probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
 
-## Merged, and still lying about
+## Folders without a branch
 
-Everything on these is in `spinext`; the branch and its folder can be
-removed: `spinext-019`, `spinext-020`, `spinext-fx`, `spinext-img`,
-`spinext-inl`, `spinext-n1`, `spinext-n2`, `spinext-n3`, `spinext-tc`,
-`spinext-trace`. Three more folders under `.claude/worktrees` hold no
-branch: `inv-f0`, `inv-h3`, `probe-n2`.
+`inv-f0`, `inv-h3` and `probe-n2` under `.claude/worktrees` hold no
+branch; they served investigations that are over. The ten branches that
+were fully merged were removed with their folders on 2026-12-23.
