@@ -257,7 +257,7 @@ fn first_heavy_units() -> Result<[Unit; 3], String> {
 
 /// The `game` units in a build with the feature `app-blocks`; in one
 /// without, [`workloads::GAME_NEEDS_FEATURE`] (design/020 section 1).
-fn game_units() -> Result<[Unit; 3], String> {
+fn game_units() -> Result<[Unit; 5], String> {
     if cfg!(feature = "app-blocks") {
         Ok(GAME_UNITS)
     } else {
@@ -1487,7 +1487,13 @@ mod game_group_tests {
     fn game_units_are_in_no_default_set() {
         assert_eq!(
             GAME_UNITS.map(Unit::name),
-            ["game:1920x1080", "game:3840x2160", "game:hills-1920x1080",]
+            [
+                "game:1920x1080",
+                "game:3840x2160",
+                "game:hills-1920x1080",
+                "game:meadow-1920x1080",
+                "game:meadow-3840x2160",
+            ]
         );
         let d = parse_run_args(&args(&["--out", "d"])).unwrap();
         let app = parse_app_args(&args(&["--out", "d"])).unwrap();

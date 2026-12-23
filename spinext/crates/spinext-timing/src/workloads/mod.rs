@@ -309,8 +309,9 @@ pub enum Unit {
     /// scroll at fractions of the camera's speed, 500 shared instances and
     /// eight turning characters, a block a layer policy. The surface size
     /// its name gives, not the parameters'; `hills-` before it draws five
-    /// opaque hills for the layers. With the feature `app-blocks` only, else
-    /// the run is refused.
+    /// opaque hills for the layers, and `meadow-` is the drawn side scroller
+    /// with its own blocks. With the feature `app-blocks` only, else the run
+    /// is refused.
     Game(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
@@ -443,10 +444,15 @@ pub const FIRST_HEAVY_NEEDS_FEATURE: &str =
 
 /// The `game` units (design/020 section 1). Not in the default set, not in
 /// [`PACED_UNITS`]; run only in a build with the feature `app-blocks`.
-pub const GAME_UNITS: [Unit; 3] = [
+///
+/// The units `meadow-...` are the drawn side scroller (`game::meadow`), not
+/// a scene of the design's.
+pub const GAME_UNITS: [Unit; 5] = [
     Unit::Game("1920x1080"),
     Unit::Game("3840x2160"),
     Unit::Game("hills-1920x1080"),
+    Unit::Game("meadow-1920x1080"),
+    Unit::Game("meadow-3840x2160"),
 ];
 
 /// Why a `game` unit is refused in a build without the feature

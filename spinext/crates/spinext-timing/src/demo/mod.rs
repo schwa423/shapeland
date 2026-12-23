@@ -9,7 +9,8 @@
 //! - [`view`]: the view, the input mapping, the zoom clamp, placement and
 //!   frame kinds, the guard rectangle, the title's readout. Pure, every
 //!   host.
-//! - [`scenes`]: the scene table (the multi-app scenes, Tiger and Paris),
+//! - [`scenes`]: the scene table (the multi-app scenes, Tiger, Paris, the
+//!   meadow),
 //!   the file check, the stroke outlines' levels. Every host.
 //! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
 //!   to R20. Pure: no window, no GPU.
@@ -37,8 +38,8 @@ use scenes::KeyedScene;
 
 /// `demo --help`'s text.
 pub const HELP: &str = "\
-usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris] [--size WxH]
-                          [--preparation first|second]
+usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow]
+                          [--size WxH] [--preparation first|second]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
 pixels (default 1280x800; each side 256 to 2048; not resizable) drawn by
@@ -65,6 +66,10 @@ spinext/scripts/make-app.sh makes starts it as a foreground app:
   c s m                          renderer: cpu, simd, metal
   t                              tile size 16, 8, 4
   escape                         quit
+
+The scene meadow is a side scroller that plays by itself; it has no key, and
+only --scene shows it. In it space stops and starts time, and the keys and
+gestures that move the view do nothing. --size 1920x1080 shows it best.
 
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
@@ -199,7 +204,7 @@ pub fn run(args: &DemoArgs) -> Result<(), String> {
                 }
             }
         }
-        scenes::Source::MultiApp(_) => (args.scene, None, None),
+        scenes::Source::MultiApp(_) | scenes::Source::Meadow => (args.scene, None, None),
     };
     window::run(scene, bytes, error, args.size, args.preparation)
 }
@@ -269,6 +274,15 @@ mod tests {
         }
         assert!(args(&["--size", "640x480", "--size", "640x480"]).is_err());
         assert!(args(&["--size"]).is_err());
+    }
+
+    /// `--scene meadow` is accepted; it needs no file and has no key.
+    #[test]
+    fn the_meadow_is_a_scene() {
+        let scene = args(&["--scene", "meadow", "--size", "1920x1080"]).unwrap();
+        assert_eq!(scene.scene.source, scenes::Source::Meadow);
+        assert!((1..=9).all(|k| scenes::by_key(k) != Some(scene.scene)));
+        assert!(HELP.contains("meadow"));
     }
 
     /// dm3: `--scene paris` is accepted; the scene a missing file falls

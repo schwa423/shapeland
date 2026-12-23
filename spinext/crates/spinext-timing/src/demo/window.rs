@@ -26,6 +26,11 @@
 //! display link and waits for the next event. The window title carries
 //! the readout, at most four times a second.
 //!
+//! The scene `meadow` ([`crate::meadow`]) plays by itself: every display
+//! update draws the frame of the time it is shown at, on whichever
+//! renderer, from rasters of its own rather than the stage's. Space
+//! stops and starts its time; it has no view to move.
+//!
 //! The demo reads no other process's state and writes no file (D-41).
 
 use std::collections::HashMap;
@@ -55,6 +60,7 @@ use super::view::{
     Command, Controller, FrameKind, Freedom, Input, Key, Readout, RendererKind, View, frame_kind,
     next_tile,
 };
+use crate::meadow::{RATE, play::Player};
 use crate::window::PREFERRED_HZ;
 use crate::window::link::DisplayLink;
 use crate::window::present::{PIXEL_FORMAT, Presenter};
@@ -354,10 +360,59 @@ impl Shared {
     }
 }
 
+/// The meadow while it is shown.
+struct Playing {
+    /// The meadow with its rasters on the stage's renderer; `None` before
+    /// the first frame on it.
+    player: Option<Player>,
+    /// The last frame's number.
+    frame: u64,
+    /// The time frame 0 would have been shown at, host seconds; `None`
+    /// while time stands still, or before the first frame after it.
+    origin: Option<f64>,
+    /// Whether time stands still.
+    paused: bool,
+}
+
+impl Playing {
+    fn new() -> Playing {
+        Playing {
+            player: None,
+            frame: 0,
+            origin: None,
+            paused: false,
+        }
+    }
+
+    /// Stops time, or lets it go on from the last frame.
+    fn toggle(&mut self) {
+        self.paused = !self.paused;
+        self.origin = None;
+    }
+
+    /// The number of the frame shown at `time`, host seconds.
+    fn at(&mut self, time: f64) -> u64 {
+        if !self.paused {
+            let from = time - self.frame as f64 / RATE;
+            let origin = *self.origin.get_or_insert(from);
+            self.frame = ((time - origin) * RATE).round().max(0.0) as u64;
+        }
+        self.frame
+    }
+}
+
+/// What is shown.
+enum Content {
+    /// A scene the stage draws under the controller's view.
+    Scene(Box<DemoScene>),
+    /// The meadow.
+    Meadow(Box<Playing>),
+}
+
 /// The scene shown and where it came from.
 struct Shown {
     keyed: &'static KeyedScene,
-    scene: DemoScene,
+    content: Content,
 }
 
 /// The render thread's state.
@@ -388,19 +443,24 @@ struct Render {
 }
 
 /// The scene of `keyed` on a surface of `size`, with its home view: a
-/// multi-app scene, or a bench scene from `text` with its strokes at the
-/// home view's level.
+/// multi-app scene, a bench scene from `text` with its strokes at the
+/// home view's level, or the meadow from its start.
 fn load_keyed(
     keyed: &'static KeyedScene,
     text: Option<&str>,
     size: (u32, u32),
-) -> Result<(DemoScene, View), String> {
+) -> Result<(Content, View), String> {
     let surface = SurfaceSize::new(size.0, size.1);
     match keyed.source {
         Source::MultiApp(kind) => {
             let scene = multiapp_scene(keyed.name, kind, surface)?;
             let home = View::home(scene.home, size).ok_or("the scene's home rectangle is empty")?;
-            Ok((scene, home))
+            Ok((Content::Scene(Box::new(scene)), home))
+        }
+        Source::Meadow => {
+            let whole = [0.0, 0.0, f64::from(size.0), f64::from(size.1)];
+            let home = View::home(whole, size).ok_or("the window is empty")?;
+            Ok((Content::Meadow(Box::new(Playing::new())), home))
         }
         Source::Bench(b) => {
             let text = text.ok_or_else(|| format!("scene {}: no text", b.name))?;
@@ -410,7 +470,7 @@ fn load_keyed(
                 level if level != 0 && b.strokes => load_scene(b.name, text, b.home, level)?,
                 _ => first,
             };
-            Ok((scene, home))
+            Ok((Content::Scene(Box::new(scene)), home))
         }
     }
 }
@@ -418,7 +478,7 @@ fn load_keyed(
 /// What a keyed scene lets the view do.
 fn freedom_of(keyed: &KeyedScene) -> Freedom {
     match keyed.source {
-        Source::MultiApp(_) => Freedom::PanZoom,
+        Source::MultiApp(_) | Source::Meadow => Freedom::PanZoom,
         Source::Bench(_) => Freedom::Full,
     }
 }
@@ -443,9 +503,11 @@ impl Render {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Input(i) => {
-                self.controller.apply(i);
-            }
+            Event::Input(i) => match &mut self.shown_scene.content {
+                Content::Scene(_) => _ = self.controller.apply(i),
+                Content::Meadow(p) if i == Input::Key(Key::Spin) => p.toggle(),
+                Content::Meadow(_) => {}
+            },
             Event::Command(c) => self.command(c),
         }
     }
@@ -482,6 +544,10 @@ impl Render {
         if let Err(e) = self.stage.switch(kind) {
             self.error(format!("renderer {}: {e}", kind.name()));
             return;
+        }
+        // Its rasters went with the renderer.
+        if let Content::Meadow(p) = &mut self.shown_scene.content {
+            p.player = None;
         }
         if let DemoRenderer::Metal(r) = self.stage.renderer()
             && !self.presenter.is_on(r.device())
@@ -528,9 +594,9 @@ impl Render {
                     }
                 }
             },
-            Source::MultiApp(_) => None,
+            Source::MultiApp(_) | Source::Meadow => None,
         };
-        let (scene, home) = match load_keyed(keyed, text, self.size) {
+        let (content, home) = match load_keyed(keyed, text, self.size) {
             Ok(s) => s,
             Err(e) => {
                 self.error(e);
@@ -540,7 +606,13 @@ impl Render {
         if let Err(e) = self.stage.clear() {
             self.error(e);
         }
-        self.shown_scene = Shown { keyed, scene };
+        if let Content::Meadow(p) = &mut self.shown_scene.content
+            && let Some(player) = p.player.take()
+            && let Err(e) = player.close(self.stage.renderer().flat())
+        {
+            self.error(e);
+        }
+        self.shown_scene = Shown { keyed, content };
         self.notice = None;
         let fractional = self.controller.fractional();
         self.controller = Controller::with_freedom(home, self.size, freedom_of(keyed));
@@ -559,7 +631,10 @@ impl Render {
             return;
         }
         let level = stroke_level(self.controller.view.scale);
-        if level == self.shown_scene.scene.level {
+        let Content::Scene(scene) = &mut self.shown_scene.content else {
+            return;
+        };
+        if level == scene.level {
             return;
         }
         let Some(text) = self.texts.get(b.name).map(String::as_str) else {
@@ -567,7 +642,7 @@ impl Render {
         };
         match load_scene(b.name, text, b.home, level) {
             Ok(s) => {
-                self.shown_scene.scene = s;
+                **scene = s;
                 if let Err(e) = self.stage.clear() {
                     self.error(e);
                 }
@@ -577,9 +652,77 @@ impl Render {
         }
     }
 
+    /// Whether every display update draws another frame.
+    fn moving(&self) -> bool {
+        match &self.shown_scene.content {
+            Content::Scene(_) => self.controller.spinning(),
+            Content::Meadow(p) => !p.paused,
+        }
+    }
+
+    /// Draws the meadow's frame of `update`'s time to its drawable.
+    fn meadow_frame(&mut self, update: &crate::window::link::Update) {
+        let Content::Meadow(playing) = &mut self.shown_scene.content else {
+            return;
+        };
+        let t0 = Instant::now();
+        let first = self.shown.replace(self.controller.view).is_none();
+        self.readout.kind = Some(match (first, playing.paused) {
+            (true, _) => FrameKind::FullRedraw,
+            (false, true) => FrameKind::TileChange,
+            (false, false) => FrameKind::TransformChange,
+        });
+        self.retile = false;
+        let f = playing.at(update.presentation_s);
+        let size = SurfaceSize::new(self.size.0, self.size.1);
+        let tile = self.tile;
+        let mut gpu_ms = None;
+        let presented = (|| {
+            let stage = self.stage.renderer();
+            let player = match &mut playing.player {
+                Some(p) => p,
+                none => none.insert(Player::new(stage.flat(), size)?),
+            };
+            let DemoRenderer::Metal(r) = stage else {
+                player.draw(stage.flat(), f, tile, &mut self.target)?;
+                self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+                self.readout.prepared = player.made();
+                self.shared.write(self.target.as_bytes())?;
+                let buffer = &self.shared.buffer;
+                return self
+                    .presenter
+                    .present(&update.drawable, buffer, false)
+                    .map(|_| ());
+            };
+            let r = r.as_mut();
+            let frame = player.build(r, f)?;
+            let token = r.render_in_place(frame, tile, &frame.damage);
+            let shown = token
+                .map_err(|e| format!("render: {e:?}"))
+                .and_then(|token| {
+                    token.wait();
+                    self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+                    let times = r.take_render_times();
+                    gpu_ms = (!times.is_empty())
+                        .then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
+                    self.presenter
+                        .present(&update.drawable, r.in_place_buffer(&token), false)
+                        .map(|_| ())
+                });
+            self.readout.prepared = player.made();
+            shown.and(player.release(r))
+        })();
+        (self.readout.clipped, self.readout.shortened) = (0, 0);
+        self.readout.gpu_ms = gpu_ms;
+        self.readout.error = presented.err().or_else(|| self.notice.clone());
+    }
+
     /// Draws the controller's view to `update`'s drawable, if it or the
     /// tile size differs from the last frame's.
     fn frame(&mut self, update: &crate::window::link::Update) {
+        if matches!(self.shown_scene.content, Content::Meadow(_)) {
+            return self.meadow_frame(update);
+        }
         self.stroke_level();
         let view = self.controller.view;
         let kind = match (frame_kind(self.shown.as_ref(), &view), self.retile) {
@@ -595,7 +738,9 @@ impl Render {
         // The view is shown (or failed) either way: a failed frame is not
         // retried until the view changes; the previous frame stays.
         self.shown = Some(view);
-        let scene = &self.shown_scene.scene;
+        let Content::Scene(scene) = &self.shown_scene.content else {
+            return;
+        };
         let background = scene.background;
         let (presented, gpu_ms, built) = if self.stage.kind() == RendererKind::Metal {
             let built = match self.stage.build(scene, &view, size, background) {
@@ -678,7 +823,7 @@ fn render_main(
     }
     let shared = Shared::new(&layer_device, size)?;
     let link = DisplayLink::new(&layer, PREFERRED_HZ);
-    let (scene, home) = load_keyed(job.scene, job.text.as_deref(), size)?;
+    let (content, home) = load_keyed(job.scene, job.text.as_deref(), size)?;
     let mut s = Render {
         stage,
         presenter,
@@ -690,7 +835,7 @@ fn render_main(
         tile: TILE,
         shown_scene: Shown {
             keyed: job.scene,
-            scene,
+            content,
         },
         texts: match (job.scene.source, job.text) {
             (Source::Bench(b), Some(t)) => HashMap::from([(b.name, t)]),
@@ -715,7 +860,7 @@ fn render_main(
     };
     s.title();
     loop {
-        let dirty = s.shown != Some(s.controller.view) || s.retile || s.controller.spinning();
+        let dirty = s.shown != Some(s.controller.view) || s.retile || s.moving();
         if !dirty {
             // Idle: no display updates; wait for an event (or the title).
             s.pause(true);
@@ -802,4 +947,27 @@ pub fn run(
         return Err(e);
     }
     rendered.ok_or("the window did not open")??
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The meadow's frame is the time's: 120 a second from the first
+    /// update, two at a time on a display of 60 Hz; it stands still while
+    /// time is stopped and goes on from there.
+    ///
+    /// Catches: frames counted by updates; time that ran on while stopped.
+    #[test]
+    fn the_meadow_keeps_time() {
+        let mut p = Playing::new();
+        let at = |p: &mut Playing, updates: std::ops::Range<u32>| -> Vec<u64> {
+            updates.map(|u| p.at(50.0 + f64::from(u) / 60.0)).collect()
+        };
+        assert_eq!(at(&mut p, 0..4), [0, 2, 4, 6]);
+        p.toggle();
+        assert_eq!(at(&mut p, 4..6), [6, 6]);
+        p.toggle();
+        assert_eq!(at(&mut p, 600..603), [6, 8, 10]);
+    }
 }

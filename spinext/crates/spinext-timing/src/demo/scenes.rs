@@ -9,7 +9,8 @@
 //!
 //! The scenes the keys `1` to `5` show ([`KEYED`]): the three multi-app
 //! scenes, built as the stage blocks build them (synthetic glyphs, no
-//! file), Tiger and Paris-30k. The bench scenes' files are untrusted
+//! file), Tiger and Paris-30k. `--scene` also takes `meadow`, the side
+//! scroller drawn by code. The bench scenes' files are untrusted
 //! data: each is read here, checked, and given to the corpus loader,
 //! nothing else.
 
@@ -102,12 +103,15 @@ pub enum Source {
     MultiApp(MultiAppKind),
     /// A bench scene's file.
     Bench(&'static BenchScene),
+    /// The side scroller drawn by code (`crate::meadow`), which plays by
+    /// itself and has no view to move.
+    Meadow,
 }
 
-/// A scene a key shows (design/013's table: `1` to `5`).
+/// A scene the demo shows (design/013's table: the keys `1` to `5`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeyedScene {
-    /// Its key, `1` to `5`.
+    /// Its key, `1` to `5`; 0 for a scene that only `--scene` shows.
     pub key: u8,
     /// The name `--scene` takes and the title shows.
     pub name: &'static str,
@@ -115,7 +119,8 @@ pub struct KeyedScene {
     pub source: Source,
 }
 
-/// The scenes of keys `1` to `5`: Glyph, Line, Paragraph, Tiger, Paris.
+/// The scenes of keys `1` to `5`: Glyph, Line, Paragraph, Tiger, Paris;
+/// then the meadow, which has no key.
 pub const KEYED: &[KeyedScene] = &[
     KeyedScene {
         key: 1,
@@ -141,6 +146,11 @@ pub const KEYED: &[KeyedScene] = &[
         key: 5,
         name: "paris",
         source: Source::Bench(&PARIS),
+    },
+    KeyedScene {
+        key: 0,
+        name: "meadow",
+        source: Source::Meadow,
     },
 ];
 
