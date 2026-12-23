@@ -1827,3 +1827,84 @@ accepting it."
   (D-66).
 - design/027 is not approved for merging as written; the form in which
   the caller sorts does not enter `spinext`.
+
+## D-122 — design/025, one slot a frame, is approved with its seven picks (2026-12-23)
+
+"For now, approved with 7 picks, building only CPU model first."
+
+- Built now: f1, the CPU model, which already stands on a side branch;
+  it is merged when the full check passes.
+- f2 to f4, the renderer's part, wait until a trace or `Blur` shows the
+  wait (design/025, Q7), **and Josh is asked again before f2**.
+- The alternatives carry fuller reasons for and against, as he asked,
+  with a note on which parts callers will come to lean on.
+- He wants to understand this one better some day: it is a design that
+  could be accepted, never looked at again, and still shape later ones.
+  It is therefore gone over with him before f2, and before a Vulkan port
+  (design/026) or an effects API builds on `begin_frame` or on the rule
+  that fills come first.
+
+## D-123 — The full check runs the renderer's GPU tests with debug checks on (2026-12-23)
+
+When `spinext-metal` differs from what is pushed on `spinext`, the full
+tier of `spinext/scripts/check.sh` runs that crate's tests a second time:
+optimized, with debug assertions and overflow checks on. Reason: the check
+that would have named the compaction fault of 12-18 was there, but only in
+debug builds, and the full tier runs release builds. The checks of rules
+I2 and I3 are now on in every build; this run covers the others.
+
+## D-124 — The two compiler faults are reported to Apple, by Josh (2026-12-23)
+
+The report's text and the example programs are prepared
+(`spinext/reports/pt0k2/standalone/REPORT.md`); Josh reviews and submits
+them under his own account. Nothing in them names this project. The
+examples are run again after each macOS update, since Apple may not say
+when it is fixed.
+
+## D-125 — Flattening on extra CPU threads is dropped (2026-12-23)
+
+"Yes, drop the multithreaded flattening." design/018's step h3 and its
+amendment (D-96) are not merged: Paris's crossings to a new level come
+out about 10% shorter, but steady zooming on Paris 3 to 5% slower, twice
+(`h3c-bench`), against D-96's condition. The branch `spinext-h3` stays
+until the timing of design/027 is in.
+
+`plan/branches.md` lists every unmerged branch with its status, as he
+asked in the same message; it is kept current with each branch made,
+merged, parked or dropped.
+
+## D-126 — Three sentences on images in SPEC.md, and design/022's P6, say what they mean (2026-12-23)
+
+No pixel changes. Josh approved the changes and asked that the first not
+lean on words a reader has to look up ("kind", "marking").
+
+- **R46**: two paints draw alike when their images have equal texels, are
+  both colour or both coverage, and, if colour, are both marked opaque or
+  neither. The old text was false for the other cases.
+- **R49**: an opaque mark on a coverage image has no effect. That is what
+  every renderer does; one new test pins it.
+- **R37**: the cut to the footprint is said of an instance painted with
+  an image, so that it will not cut a gradient, which has no footprint.
+- **design/022, P6**: both sides are averaged over the pixel's area; at a
+  single point the 32 × 32 reference is itself off by about 4/255.
+
+design/024's Appendix A keeps the first wording; SPEC.md is what holds.
+
+## D-127 — Per-tile: boxes trimmed to the guard are tried; the rebuild is dropped (2026-12-23)
+
+pt0m's repeat on mains power puts 76.8% of the worst frame's records
+stage on slots, under the 80% agreed in D-120: form F1 (about 480 lines)
+is not built. "Approve trying that trimming experiment on the per-tile
+side branch, with nothing merged": form (d) of the study, step pt0t. If
+the crossing is still not level with the present renderer, per-tile stays
+an option for pans and shapes drawn once.
+
+## D-128 — design/026, a Vulkan backend: only m1 starts now (2026-12-23)
+
+"design/026 with only the side-by-side experiment on Metal started now
+and everything else waiting for the per-tile decision." m1 asks whether
+independent dispatches run side by side beat a barrier after each, on
+Metal; it needs no download and changes nothing in `spinext-metal`, and
+its answer serves today's renderer too. v0 and v1 wait for the per-tile
+decision. The SDK (393 MB, its licence for Josh to accept) and v2 to v5
+are asked for again. The other picks (Q2 to Q7) stand as written.

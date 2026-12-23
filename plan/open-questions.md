@@ -876,6 +876,8 @@ section.
   size, how the blend selects a binding, what it costs.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
   section 2 proposes one slot a frame, as design/025.
+  Status: **Resolved** by design/025 (approved, D-122); the renderer's
+  part is built only when a trace or `Blur` shows the wait.
 - **OQ-58 — How a pass outside the renderer works on pool images:**
   compute over the buffer, or textures with a copy each way; decided
   with i0's figures, design/022's e1 and e2, and the first tiler run.
@@ -928,3 +930,32 @@ section.
   (the source path, the flattened path, or both), and whether a claim
   from a file is trusted or checked. Status: **Open**; belongs to the
   amendment of design/027 that D-121 asks for.
+- **OQ-60 — More staging sets, or a flush shared by a frame's
+  renders:** design/025 asks callers to queue all of a frame's fills
+  before its first render. Asked only if that rule proves hard to
+  keep. Status: **Open**.
+- **OQ-64 — Should a frame be able to wait for, or signal, work outside
+  the renderer?** Josh, 2026-12-23, on how timelines show in the public
+  API. Today a value of the renderer's timeline can be read and waited
+  for on the CPU; renders on its one queue need no barrier. Nothing lets
+  a frame name an outside value to wait for (a video decoder, another
+  process), or hands one out for others' GPU work. Flatland-like
+  composition would need both. Status: **Open**; bears on design/026.
+- **OQ-65 — Images whose texels somebody else writes.** Josh, 2026-12-23,
+  on design/024: an image should not be assumed static; a client may
+  render into it again, with another renderer. Three parts. (1) Whether
+  an image is opaque can change with what is drawn into it, so the mark
+  may belong to each frame's use of it (the paint) rather than to its
+  creation (R49 has it at creation today). (2) A frame needs a fence to
+  wait for before it reads the image, as Flatland's acquire fence. (3)
+  The client needs to know when Spinext is done reading, so that it is
+  safe to render into again, as Flatland's release fence. OQ-64 is the
+  mechanism of (2) and (3). Blocks nothing now; needed for a product.
+  Before a public API is settled, (1) is the cheap one to change.
+  Status: **Open**.
+- **OQ-66 — What design/026 leaves open on Vulkan:** storage buffers a
+  stage above core's 4, or joined tables; one build or two for devices
+  without 64-bit integers in shaders; the sort at widths 16 and 64;
+  when the crate shared with `metal` is cut; which Fuchsia drivers a 1.3
+  floor excludes; slots and early chains for the path chosen. Status:
+  **Open**; taken up with the port.

@@ -81,7 +81,8 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
-- **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
+- (Gone over 2026-12-23: D-124, drafted for him to submit.)
+  **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
   Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).
   Nothing is filed; that is his to decide.
 
@@ -96,26 +97,28 @@ item when he has gone over it. He may undo any of them.
   coverage rule: under today's rule two frame kinds stay 4 to 21% slower
   (inferred).
 
-- [ ] **Two unclear sentences in design/024's approved spec text**
+- [x] (gone over 2026-12-23, D-126) **Two unclear sentences in design/024's approved spec text**
       (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
       equal texels" should say "of one kind and mark"; and nothing says
       what an opaque mark on a coverage image means (proposal: it cannot
       be written). Left as approved until he answers; blocks nothing.
 
-- [ ] **design/025**, frames that draw several images first: seven
+- [ ] (approved 2026-12-23, D-122; **to be understood better with him**
+      before the renderer part f2, a Vulkan port or an effects API leans
+      on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
       him. Its CPU model is built ahead on a side branch (D-83 item 3).
-- [ ] **Three small openings for gradients in design/024** (approved):
+- [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
       values, the kernel form as an index. The first changes approved
       spec text, so it waits for him; needed before step i1.
-- [ ] **design/026**, a Vulkan port: seven questions; reviewed twice. The
+- [x] (gone over 2026-12-23, D-128) **design/026**, a Vulkan port: seven questions; reviewed twice. The
       pick is to **wait for the per-tile decision**, then measure
       explicit ordering on Metal, then two steps without a download. The
       SDK (393 MB, a licence only he can accept) is a later request.
-- [ ] **design/022's prediction P6 as worded can fail** for a reason that
+- [x] (gone over 2026-12-23, D-126) **design/022's prediction P6 as worded can fail** for a reason that
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
@@ -129,11 +132,13 @@ item when he has gone over it. He may undo any of them.
       Paris's zoom hitches by 11 to 17 ms, and by about 23 to 31 ms when
       zooming back out from past 7.5 times; no pixel changes; off by
       default; at most 16 MB kept. A close call.
-- [ ] **CPU threads for flattening are not merged** (h3c, 2026-12-22):
+- [x] (gone over 2026-12-23: dropped, D-125)
+      **CPU threads for flattening are not merged** (h3c, 2026-12-22):
       Paris's zoom hitches 10 to 11% shorter, but every steady Paris
       zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
       otherwise. The pick: leave it, and try design/027 for the hitches.
-- [ ] **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
+- [x] (gone over 2026-12-23; D-123 answers its question)
+      **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
       when memory was compacted twice in quick succession, a stored shape
       could come out wrong, because the second pass overwrote a table the
       first had yet to read. design/014 asked for the wait; the code left

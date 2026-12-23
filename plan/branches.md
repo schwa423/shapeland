@@ -1,0 +1,36 @@
+# Branches that are not merged
+
+What every branch outside `spinext` is for and what will become of it.
+Updated whenever a branch is made, merged, parked or dropped. Last
+updated 2026-12-23. Only `spinext` and `master` are on GitHub; every
+other branch is on Josh's machine alone.
+
+`spinext` is where checked work lands. `master` has not had it merged
+(D-8: Spinext is built on a branch).
+
+Status, one of: **merging** (done, in its last checks); **waiting** (done,
+needs a result or a decision first); **experiment** (being worked on or
+measured, may never merge); **parked** (stopped, may be taken up again);
+**kept as a record** (a finished probe, never to be merged).
+
+| Branch | What it is | Status | What happens next |
+|---|---|---|---|
+| `spinext-img5` | Images on the GPU renderer (design/024, step i5) | merging | Its full check is running; then into `spinext` |
+| `spinext-fs` | The CPU model of one slot a frame (design/025, f1) | merging | Its full check, after images. The renderer part is not built (D-122) |
+| `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
+| `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimming off-screen tiles is being tried (D-127); then a judged comparison, then Josh decides |
+| `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | A short judged run; the rest of the port waits for the per-tile decision (D-128) |
+| `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
+| `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
+| `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
+| `spinext-e1` | Probes for blur and soft shadows (design/022, e1 and e2) | kept as a record | Nothing; results are in the design and its notes |
+| `spinext-i0` | Probe for reading images on the GPU (design/024, i0) | kept as a record | Nothing; results are in the design's notes |
+| `probe-d2` | Per-tile coverage probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
+| `probe-gscale` | GPU scaling probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
+| `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
+
+## Folders without a branch
+
+`inv-f0`, `inv-h3` and `probe-n2` under `.claude/worktrees` hold no
+branch; they served investigations that are over. The ten branches that
+were fully merged were removed with their folders on 2026-12-23.
