@@ -25,3 +25,13 @@ Constants marked ° in the design are parameters, in one place.
 
 Binding: `spinext/steps/night-rules.md`. Report under 400 words: files,
 the test list against the must-pass, open points with a proposal each.
+
+## Rulings (2026-12-22 20:59 PST; under D-119, listed in `plan/walkthrough.md`)
+
+- The five choices in the skeleton are confirmed. Choice 4 (level two has
+  no scale in its key) rests on D-114's (A).
+- Open points, as proposed: 1 (m from the smaller sigma; what the wider
+  axis then costs is step e6's to report), 2, 3, 4, 5, 6, 7, 8, 9.
+- P6 is judged on pixel averages with at most two casters a plane; its
+  wording is put to the owner. A change of order beneath a backdrop is a
+  miss (section 4), the safe reading of the two.

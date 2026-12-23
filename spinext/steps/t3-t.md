@@ -19,3 +19,26 @@ the design gives no name or no figure.
 
 Binding: `spinext/steps/night-rules.md`, and `tr2-t.md`'s protected list
 (no kernel is edited or run in a changed form). Report under 400 words.
+
+## Rulings on the test agent's points (2026-12-22 20:45 PST)
+
+1. `frames` in `tests/gpu_trace_renderer.rs` ("the measuring thread
+   alone"): asked of the owner; until he answers, not edited, and t3's
+   work goes on without it.
+2. GPU tracks come from `timed_frame` only, as the design says.
+3. **A clamped stage is cut, not moved:** its end stays where section 3
+   places it and its start is `gpu_start`, so stages never overlap (the
+   row on overlapping slices forbids it). `clamped` is the time cut off,
+   in microseconds, so slice plus `clamped` is the row's duration;
+   absent when nothing is cut. Section 3's "the duration its row has"
+   and the must-pass contradict each other only here; reported to the
+   owner.
+4. Lanes are `tid` 102 to 110. A tenth flush at once ends the write of
+   the trace with an error that says so.
+5. Confirmed as pinned: the flow's name `commit`, the id from the
+   block's `pid`, `early` as 0 or 1, category `timing`, equal lane
+   names and reuse, the rounded difference for durations, no flow for a
+   `submit` no GPU slice carries, the separate table in `TRACE.md`
+   (the builder adds it).
+6. A stage that lies wholly before `gpu_start` is written at `gpu_start`
+   with no duration, `clamped` its whole duration. Pin it in phase 2.

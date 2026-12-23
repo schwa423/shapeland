@@ -1,6 +1,6 @@
 # Gradients in Spinext: study charter
 
-Status: Charter (2026-12-22). Findings go to
+Status: Run (2026-12-22). Findings:
 `spinext-gradients-findings.md`. Basis: OQ-25, OQ-26, OQ-52, D-103,
 design/023, design/024.
 
