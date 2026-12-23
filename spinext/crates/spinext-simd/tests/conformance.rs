@@ -180,7 +180,6 @@ macro_rules! conformance_at {
             /// Check 15: frames with images (R47 item 12), and generated
             /// ones byte-equal to `cpu`'s. Outside `run_all()`.
             #[test]
-            #[ignore = "i4"]
             fn check_15_images() {
                 let report = conformance::check_images_against(
                     spinext_core::prepare,

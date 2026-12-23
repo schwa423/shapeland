@@ -165,6 +165,34 @@ fn blend_row_sse2(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) {
     scalar::blend_row(d_tail, c_tail, o, color);
 }
 
+/// [`scalar::blend_colors_row`]. Pixels of coverage 0 are computed too,
+/// as in [`blend_row`].
+pub(crate) fn blend_colors_row(dst: &mut [[u8; 4]], colors: &[[u8; 4]], cov: &[u8], o: u8) {
+    // SAFETY: SSE2 is enabled at build time (module cfg).
+    unsafe { blend_colors_row_sse2(dst, colors, cov, o) }
+}
+
+#[target_feature(enable = "sse2")]
+fn blend_colors_row_sse2(dst: &mut [[u8; 4]], colors: &[[u8; 4]], cov: &[u8], o: u8) {
+    debug_assert!(dst.len() == colors.len() && colors.len() == cov.len());
+    let ov = _mm_set1_epi16(o.into());
+    let (d, d_tail) = dst.as_chunks_mut::<P>();
+    let (p, p_tail) = colors.as_chunks::<P>();
+    let (c, c_tail) = cov.as_chunks::<P>();
+    for ((d, p), c) in d.iter_mut().zip(p).zip(c) {
+        let (c01, c23) = per_pixel(c);
+        let p = load4(p);
+        // R38: s = div255(cov·o), src_c = div255(p_c·s).
+        let src01 = mul_div255(widen_lo(p), mul_div255(c01, ov));
+        let src23 = mul_div255(widen_hi(p), mul_div255(c23, ov));
+        let old = load4(d);
+        let out01 = over(src01, widen_lo(old));
+        let out23 = over(src23, widen_hi(old));
+        store4(d, _mm_packus_epi16(out01, out23));
+    }
+    scalar::blend_colors_row(d_tail, p_tail, c_tail, o);
+}
+
 /// [`scalar::close_row`]. Pixels of factor 0 are computed too (the scaled
 /// colour is (0, 0, 0, 0), which leaves dst unchanged); pixels of factor
 /// 255 keep dst.

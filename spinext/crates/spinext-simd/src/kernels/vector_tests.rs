@@ -135,6 +135,31 @@ fn blend_row_vector_equals_scalar() {
     }
 }
 
+/// [`blend_row_vector_equals_scalar`] with a colour a pixel: every length
+/// at every offset, 20 random cases each.
+///
+/// Mutation checked: the NEON `blend_colors_row` starting its scalar tail
+/// one pixel late fails this test. The SSE2 form is checked by the same
+/// test on x86-64 (CI).
+#[test]
+fn blend_colors_row_vector_equals_scalar() {
+    let mut rng = Rng::new(0x51D_3306);
+    for len in LENGTHS {
+        for off in OFFSETS {
+            for _ in 0..20 {
+                let rows = Rows::random(&mut rng, off, len);
+                let o = byte(&mut rng);
+                let (p, cov) = (&rows.t[off..off + len], &rows.bytes[off..off + len]);
+                let mut want = rows.dst.clone();
+                let mut got = rows.dst.clone();
+                scalar::blend_colors_row(&mut want[off..off + len], p, cov, o);
+                Kernels::Vector.blend_colors_row(&mut got[off..off + len], p, cov, o);
+                assert_eq!(got, want, "length {len}, offset {off}, o {o}");
+            }
+        }
+    }
+}
+
 /// R40 step 4 with a factor per pixel: every length at every offset, 20
 /// random cases each; factors 0 and 255 occur often.
 ///

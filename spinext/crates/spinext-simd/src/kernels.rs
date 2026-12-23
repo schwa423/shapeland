@@ -148,6 +148,22 @@ impl Kernels {
         }
     }
 
+    /// [`Kernels::blend_row`] with a colour a pixel, `colors`: an instance
+    /// painted by a colour image (R38, R50).
+    #[inline]
+    pub(crate) fn blend_colors_row(
+        self,
+        dst: &mut [[u8; 4]],
+        colors: &[[u8; 4]],
+        cov: &[u8],
+        o: u8,
+    ) {
+        match self {
+            Kernels::Scalar => scalar::blend_colors_row(dst, colors, cov, o),
+            Kernels::Vector => vector::blend_colors_row(dst, colors, cov, o),
+        }
+    }
+
     /// R40 step 4 over a row slice with one factor per pixel: where the
     /// group is isolated (f < 255), composites t scaled by f onto dst;
     /// where f = 255 dst is unchanged.
