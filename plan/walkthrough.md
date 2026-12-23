@@ -103,7 +103,9 @@ item when he has gone over it. He may undo any of them.
       "plain" support includes shapes; an empty source is accepted and
       draws nothing (Spinext's own renderer calls it an error); images are
       written whole, no partial writes; an image a caller wrongly calls
-      opaque shows whatever that renderer shows.
+      opaque shows whatever that renderer shows. **To ask:** D-130 says a
+      wrong claim gives a defined picture on every renderer. That holds
+      for Spinext's; Vello ignores the word. Is that enough?
 
 - [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
       design/024's text says "uploaded into an atlas": Vello's atlas is
@@ -138,7 +140,8 @@ item when he has gone over it. He may undo any of them.
       questions, to be put with the padding measurement's result: take up
       design/010's step sp2, never approved (pick: yes, if the
       measurement confirms a fixed cost); keep look-back excluded (pick:
-      yes); drop the theme below 2 microseconds a dispatch (pick: yes).
+      yes); below 2 microseconds a dispatch, no new sort (pick: yes). Three
+      small merges are worth making even at 1.5.
 
 - [ ] **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
       OQ-62). Four questions: keep path coverage exact (pick: yes); the
