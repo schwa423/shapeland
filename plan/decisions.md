@@ -1962,3 +1962,13 @@ OQ-69 waits until something downstream can redraw part of the screen; a
 visible region given by a compositor is noted with it. Of D-116's last
 choices Josh kept 6 (limits) and 8 (the text now in `SPEC.md`); 7, 9 and
 10 are being explained.
+
+## D-134 — The image design's last choices stand (2026-12-23)
+
+7: a frame's image draws are a list of their own on `Frame`; a field on
+every shape is ruled out because plain text would pay for it. It can be
+revisited, and a public API may present it differently. 9: enlargement by
+powers of two only, for now. 10: a frame with images uses the larger form
+of the drawing kernel throughout, and its tiles are split if measurement
+shows that costs more than 5% of the drawing step. All ten choices of
+D-116 have now been gone over with Josh.
