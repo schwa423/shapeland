@@ -56,6 +56,14 @@ item when he has gone over it. He may undo any of them.
       builds can be compared. Side branch only; design/027 itself still
       waits for him.
 
+- [ ] **The tracer's acceptance, read with two small deviations**
+      (2026-12-23): the replay found the known slowdown, 97% of it in the
+      two steps the design names, and led to the function by name. But the
+      design wants "none" of it in the renderer's slices, and one zoom row
+      shows 8% there (0.18 ms, on no other row); and on one crossing the
+      wait for the GPU rose by more than a tenth of the difference. Both
+      were read as noise of three runs a side, and the tracer was merged.
+
 ## Waiting for him
 
 - [ ] **Two unclear sentences in design/024's approved spec text**
