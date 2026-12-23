@@ -45,12 +45,12 @@ item when he has gone over it. He may undo any of them.
       viewer drops the arrow (7 of 604 in smoke runs). It now starts at
       the earlier of that middle and the GPU slice's start.
 
-- [ ] **Small readings for the side scroller's timing blocks**
+- [x] (kept, 2026-12-23) **Small readings for the side scroller's timing blocks**
       (2026-12-23; `spinext/steps/a9.md`): for example half a pixel
       rounds to the right everywhere, and the order of the blocks. No
       check is loosened.
 
-- [ ] **Small readings for the shared-paths timing group** (2026-12-23;
+- [x] (kept, 2026-12-23) **Small readings for the shared-paths timing group** (2026-12-23;
       `spinext/steps/sl2-t.md`, "Rulings"): for example 16 MB means
       16,000,000 bytes, and each check frame gets a hash so that two
       builds can be compared. Side branch only; design/027 itself still
@@ -69,14 +69,14 @@ item when he has gone over it. He may undo any of them.
       reported first (the specification does not say; ruled: the frame's
       own errors, then the image's).
 
-- [ ] **CI was red for four days unnoticed** (12-19 to 12-23). One test
+- [x] (kept, 2026-12-23) **CI was red for four days unnoticed** (12-19 to 12-23). One test
       demanded that seeded inputs come out bit for bit alike on every
       machine; their sine, cosine and `exp2` come from the system. The
       test (`flatten_fixture_is_reproducible`) now recomputes the results
       from the stored inputs, exactly, and allows the generator's inputs
       their last bits. The stored file is unchanged. CI also names a
       failed test publicly on the run, and runs all tests after a failure.
-- [ ] **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
+- [x] (kept, 2026-12-23) **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
       repaired to know that file.
 
 ## Waiting for him
@@ -122,7 +122,7 @@ item when he has gone over it. He may undo any of them.
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
-- [ ] **What should a product show when a batch of shapes fails on the
+- [ ] (saved as OQ-71) **What should a product show when a batch of shapes fails on the
       GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
       probe makes every later frame an error while anything of that
       batch is still in use.
@@ -150,6 +150,6 @@ item when he has gone over it. He may undo any of them.
       lists them): the order of errors for a render into an image, when a
       growth's copy runs, alignment, and what happens to words and reads
       outside the pool.
-- [ ] **Three timing-tool tests edited for Linux** (2026-12-23): they
+- [x] (kept, 2026-12-23) **Three timing-tool tests edited for Linux** (2026-12-23): they
       expected a checksum, which design/009 has on macOS only. What they
       check on macOS is unchanged.

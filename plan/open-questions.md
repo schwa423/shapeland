@@ -1020,3 +1020,11 @@ section.
   the ordinary white. To settle before a public image API: the formats
   accepted, the space blending happens in, and who maps to the display's
   range. Blocks nothing now. Status: **Open**.
+- **OQ-71 — When the GPU fails in the middle of a frame.** A command
+  buffer that does not complete makes today's renderer panic
+  (`spinext-metal`; macOS stopped a test's that way on 2026-12-23,
+  "Impacting Interactivity"); the per-tile probe makes every later frame
+  an error while a failed batch's shapes are in use. A product needs
+  neither. Proposed to Josh, not decided: show the last good frame, make
+  the failed work again once, then give the app an error. To design
+  before any real use; blocks nothing now. Status: **Open**.
