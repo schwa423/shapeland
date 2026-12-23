@@ -981,6 +981,7 @@ fn rows(t0: Instant, c0: u64) -> FrameOut {
             ("frame_cpu".to_string(), c1.saturating_sub(c0) as f64 / 1e3),
         ],
         gpu: None,
+        traced: None,
     }
 }
 

@@ -110,7 +110,6 @@ fn placed(t: &Track) -> Vec<Placed<'_>> {
 /// slice lies outside a frame, and no path of these is twice in one. The
 /// renderer's are `spinext-metal`'s tests' (D-110).
 fn frames(b: &Block) -> Vec<BTreeMap<String, Slice>> {
-    assert_eq!(b.tracks.len(), 1, "only the measuring thread's track");
     let t = &b.tracks[0];
     assert_eq!((t.tid, t.name.as_str()), (1, MEASURE));
     let mut out: Vec<BTreeMap<String, Slice>> = Vec::new();

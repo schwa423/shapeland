@@ -11,6 +11,8 @@
 //! {"ph":"M","pid":1,"tid":1,"name":"thread_name","args":{"name":"measure"}},
 //! {"ph":"X","pid":1,"tid":1,"ts":1203.250,"dur":32351.792,"cat":"timing","name":"frame","args":{"sample":0}},
 //! {"ph":"C","pid":1,"ts":33555.042,"cat":"timing","name":"rasters_held","args":{"value":12}}
+//! {"ph":"s","pid":1,"tid":1,"ts":1500.000,"cat":"flow","name":"commit","id":4294967303}
+//! {"ph":"f","pid":1,"tid":101,"ts":9000.000,"cat":"flow","name":"commit","id":4294967303,"bp":"e"}
 //! ],"metadata":{"format":1,"build":"cd5aab8","level":"stage","clock_slack_ns":42,"dropped":0,"params":"size 1280x800"}}
 //! ```
 //!
@@ -20,7 +22,15 @@
 //! - Block `k` (from 0) is the process `pid` `k + 1`, its events after
 //!   those of the block before: `process_name`, then for each track its
 //!   `thread_name` and its slices (`X`) in the track's order, then the
-//!   counters' values (`C`) in the order given.
+//!   counters' values (`C`) in the order given, then its flows.
+//! - A flow is a commit: from a [`SUBMIT`] slice (`s`) to the middle of
+//!   the GPU slice with the same `value` in the same block (`f`), its `id`
+//!   the block's `pid` in the upper 32 bits plus the value. The `s` is at
+//!   the earlier of the `submit`'s middle and the GPU slice's start, since
+//!   a reader drops a flow that ends before it starts, but never before the
+//!   `submit`'s own start, so that it stays in that slice.
+//!   A value with one of the two alone has none. The writer makes them
+//!   from the slices, and the reader drops them.
 //! - `ts` and `dur` are microseconds with three decimals: nanoseconds
 //!   exactly.
 //! - An argument that is a float is written with a point or an exponent;
@@ -32,6 +42,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 use spinext_trace::Drained;
+
+use super::gpu::{
+    FLOW_CAT, FLOW_NAME, FLUSH_CB, FLUSH_TID, FLUSH_TRACK, FRAME_CB, FRAME_TID, FRAME_TRACK,
+    STAGE_TID, STAGE_TRACK, SUBMIT,
+};
 
 /// The file format's version (`metadata`'s `format`).
 pub const FORMAT: u64 = 1;
@@ -105,10 +120,27 @@ impl Slice {
     }
 }
 
+impl From<&spinext_trace::Slice> for Slice {
+    fn from(s: &spinext_trace::Slice) -> Slice {
+        Slice {
+            name: s.name.into(),
+            cat: if s.cat.is_empty() { CATEGORY } else { s.cat }.into(),
+            start_ns: s.start_ns,
+            dur_ns: s.dur_ns,
+            args: s
+                .args
+                .iter()
+                .map(|&(k, v)| (k.to_string(), v.into()))
+                .collect(),
+        }
+    }
+}
+
 /// A track of a block's trace.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
-    /// Its thread's id in the file.
+    /// Its thread's id in the file; a GPU track's is one of
+    /// [`super::gpu`]'s.
     pub tid: u32,
     /// Its name.
     pub name: String,
@@ -141,8 +173,11 @@ pub struct Block {
 impl Block {
     /// The block `name` as `drained` after it: the threads `tid` 1 upward
     /// in the recorder's order but the one named [`MEASURE`], which is
-    /// `tid` 1 and first, also when it recorded nothing. The tracks that
-    /// are not threads are left out (their step is t3).
+    /// `tid` 1 and first, also when it recorded nothing; then the GPU
+    /// tracks of [`super::gpu`] that have slices, by `tid`: the renders'
+    /// command buffers, the flushes' in as many lanes as overlap, and the
+    /// stages. A track that is neither a thread nor one of these is left
+    /// out.
     pub fn of(name: &str, drained: &Drained) -> Block {
         let mut tracks = vec![Track {
             tid: 1,
@@ -150,17 +185,7 @@ impl Block {
             slices: Vec::new(),
         }];
         for t in drained.tracks.iter().filter(|t| t.thread) {
-            let slices = t.slices.iter().map(|s| Slice {
-                name: s.name.into(),
-                cat: if s.cat.is_empty() { CATEGORY } else { s.cat }.into(),
-                start_ns: s.start_ns,
-                dur_ns: s.dur_ns,
-                args: s
-                    .args
-                    .iter()
-                    .map(|&(k, v)| (k.to_string(), v.into()))
-                    .collect(),
-            });
+            let slices = t.slices.iter().map(Slice::from);
             if t.name == MEASURE {
                 tracks[0].slices.extend(slices);
             } else {
@@ -172,6 +197,26 @@ impl Block {
                 });
             }
         }
+        let gpu = |track: spinext_trace::Track| -> Vec<Slice> {
+            let of = drained.tracks.iter();
+            of.filter(|t| !t.thread && t.name == track.0)
+                .flat_map(|t| t.slices.iter().map(Slice::from))
+                .collect()
+        };
+        let mut add = |tid, track: spinext_trace::Track, slices: Vec<Slice>| {
+            if !slices.is_empty() {
+                tracks.push(Track {
+                    tid,
+                    name: track.0.into(),
+                    slices,
+                });
+            }
+        };
+        add(FRAME_TID, FRAME_TRACK, gpu(FRAME_TRACK));
+        for (tid, lane) in (FLUSH_TID..).zip(lanes(gpu(FLUSH_TRACK))) {
+            add(tid, FLUSH_TRACK, lane);
+        }
+        add(STAGE_TID, STAGE_TRACK, gpu(STAGE_TRACK));
         let counters = drained.counters.iter().map(|c| Counter {
             name: c.name.into(),
             at_ns: c.at_ns,
@@ -183,6 +228,49 @@ impl Block {
             counters: counters.collect(),
         }
     }
+
+    /// The commits of the block whose process is `pid`, each as its flow's
+    /// `id` and the ends `(tid, nanoseconds)` it joins, in the order of the
+    /// GPU slices.
+    fn flows(&self, pid: usize) -> Vec<(u64, [(u32, u64); 2])> {
+        let of = |names: &[&str]| -> Vec<(u64, (u32, &Slice))> {
+            let mut out = Vec::new();
+            for t in &self.tracks {
+                for s in t.slices.iter().filter(|s| names.contains(&s.name.as_str())) {
+                    if let Some(Arg::U64(value)) = s.args.get("value") {
+                        out.push((*value, (t.tid, s)));
+                    }
+                }
+            }
+            out
+        };
+        let middle = |s: &Slice| s.start_ns + s.dur_ns / 2;
+        let submits: BTreeMap<u64, (u32, &Slice)> = of(&[SUBMIT]).into_iter().collect();
+        of(&[FRAME_CB, FLUSH_CB])
+            .into_iter()
+            .filter_map(|(value, (gpu_tid, gpu))| {
+                let &(tid, submit) = submits.get(&value)?;
+                let from = middle(submit).min(gpu.start_ns).max(submit.start_ns);
+                let ends = [(tid, from), (gpu_tid, middle(gpu))];
+                Some((((pid as u64) << 32) + value, ends))
+            })
+            .collect()
+    }
+}
+
+/// `slices` in lanes without overlap: each, in the order of their starts,
+/// in the first lane whose last slice has ended by then.
+fn lanes(mut slices: Vec<Slice>) -> Vec<Vec<Slice>> {
+    slices.sort_by_key(|s| s.start_ns);
+    let mut lanes: Vec<Vec<Slice>> = Vec::new();
+    for s in slices {
+        let free = |lane: &&mut Vec<Slice>| lane.last().is_none_or(|l| l.end_ns() <= s.start_ns);
+        match lanes.iter_mut().find(free) {
+            Some(lane) => lane.push(s),
+            None => lanes.push(vec![s]),
+        }
+    }
+    lanes
 }
 
 /// A trace file's `metadata`, but for [`FORMAT`] and [`LEVEL`].
@@ -245,6 +333,16 @@ impl TraceFile {
                     us(c.at_ns),
                     quoted(&c.name),
                     c.value
+                ));
+            }
+            for (id, [(tid, at), (gpu_tid, gpu_at)]) in b.flows(pid) {
+                events.push(format!(
+                    r#"{{"ph":"s","pid":{pid},"tid":{tid},"ts":{},"cat":"{FLOW_CAT}","name":"{FLOW_NAME}","id":{id}}}"#,
+                    us(at)
+                ));
+                events.push(format!(
+                    r#"{{"ph":"f","pid":{pid},"tid":{gpu_tid},"ts":{},"cat":"{FLOW_CAT}","name":"{FLOW_NAME}","id":{id},"bp":"e"}}"#,
+                    us(gpu_at)
                 ));
             }
         }
@@ -345,6 +443,8 @@ impl TraceFile {
                 at_ns: ns(e, "ts")?,
                 value: count(&e["args"], "value")?,
             }),
+            // Made again from the slices when written.
+            ("s" | "f", FLOW_NAME) => {}
             _ => return Err(format!("{ph:?} {name:?} is not an event of this format")),
         }
         Ok(())

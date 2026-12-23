@@ -27,6 +27,7 @@ use super::{
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
 };
+use crate::trace::gpu;
 use crate::trace::session::Tracer;
 use crate::window::Display;
 use crate::{Item, Unavailable};
@@ -51,6 +52,9 @@ const WARM_TOLERANCE: f64 = 0.03;
 pub(super) struct FrameOut {
     pub rows: Vec<(String, f64)>,
     pub gpu: Option<(f64, f64)>,
+    /// The GPU work its trace shows: `timed_frame_as`'s alone, and only
+    /// while the tracer records.
+    pub traced: Option<gpu::Work>,
 }
 
 /// A block's frames: untimed setup before each frame, and the frame.
@@ -284,6 +288,12 @@ impl Host<'_> {
             root.arg("host_wall_us", wall_ns as f64 / 1e3);
             root.arg("host_cpu_us", thread_cpu_ns.unwrap_or(0) as f64 / 1e3);
             drop(root);
+            // After the frame's slice and its reads.
+            if let Some(w) = &out.traced {
+                for s in gpu::slices(w.render.as_ref(), &w.flushes, &t.mapping) {
+                    spinext_trace::track_slice(s.track, s.name, s.start_ns, s.dur_ns, &s.args);
+                }
+            }
             t.record(false);
         }
         let cpu_end = profile::cpu_number().ok();

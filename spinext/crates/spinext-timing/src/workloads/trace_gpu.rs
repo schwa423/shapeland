@@ -220,7 +220,6 @@ fn command_buffers(ran: &Ran, i: usize) -> Vec<(u64, Vec<u64>)> {
 /// order inside the command buffer, each with the duration its row has,
 /// less what `clamped` says was cut, and the row `cb_outside_span`; no `flush_cb`.
 #[test]
-#[ignore = "t3"]
 fn a_sampled_blocks_gpu_tracks() {
     if skip("a_sampled_blocks_gpu_tracks") {
         return;
@@ -271,7 +270,6 @@ fn a_sampled_blocks_gpu_tracks() {
 /// `s` and an `f` a GPU slice, their ids distinct though the values are
 /// not.
 #[test]
-#[ignore = "t3"]
 fn flushes_and_flows_of_two_blocks() {
     if skip("flushes_and_flows_of_two_blocks") {
         return;
@@ -333,7 +331,6 @@ fn flushes_and_flows_of_two_blocks() {
 /// A sampled block whose renders take several passes: `passes` on their
 /// `frame_cb`s and no stage slice.
 #[test]
-#[ignore = "t3"]
 fn renders_of_several_passes_have_no_stage() {
     if skip("renders_of_several_passes_have_no_stage") {
         return;

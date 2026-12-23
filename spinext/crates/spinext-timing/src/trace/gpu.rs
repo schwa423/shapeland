@@ -13,7 +13,9 @@
 //!   (`e` less marker `i`'s end). The markers are the first pass's, so a
 //!   render of several passes has no stage slice. A stage that would start
 //!   before its command buffer is cut at the buffer's start, its end
-//!   kept, and carries the time cut off, microseconds, as `clamped`.
+//!   kept, and carries the time cut off, microseconds, as `clamped`; one
+//!   that lies wholly before it is written at the buffer's start with no
+//!   duration, all of it cut off.
 //!
 //! Every host: the times come as plain numbers.
 
@@ -99,12 +101,95 @@ pub struct GpuSlice {
     pub args: Vec<(&'static str, Value)>,
 }
 
+/// A frame's GPU work, as a traced frame hands it to the host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Work {
+    /// Its render's command buffer, when one was recorded.
+    pub render: Option<Render>,
+    /// Its flushes' own command buffers, oldest first.
+    pub flushes: Vec<Flush>,
+}
+
 /// The slices of a frame's GPU work: the `render`'s command buffer and,
 /// where the module says so, its stages, and a slice a flush of `flushes`,
 /// in their order.
-///
-/// A skeleton: step t3 builds it, and it gives no slice until then.
 pub fn slices(render: Option<&Render>, flushes: &[Flush], m: &Mapping) -> Vec<GpuSlice> {
-    let _ = (render, flushes, m);
-    Vec::new()
+    let mut out = Vec::with_capacity(flushes.len() + 1 + STAGES.len());
+    if let Some(r) = render {
+        let cb = command_buffer(
+            (FRAME_TRACK, FRAME_CB),
+            (r.gpu_start, r.gpu_end),
+            vec![
+                ("value", Value::U64(r.value)),
+                ("keys", Value::U64(r.keys.into())),
+                ("passes", Value::U64(r.passes.into())),
+            ],
+            m,
+        );
+        let (start, end) = (cb.start_ns, cb.start_ns + cb.dur_ns);
+        out.push(cb);
+        if let Some(marks) = r.marks.as_ref().filter(|_| r.passes == 1) {
+            let cb_us = (r.gpu_end - r.gpu_start) * 1e6;
+            out.extend(stages(marks, (start, end), cb_us).into_iter().flatten());
+        }
+    }
+    out.extend(flushes.iter().map(|f| {
+        command_buffer(
+            (FLUSH_TRACK, FLUSH_CB),
+            (f.gpu_start, f.gpu_end),
+            vec![
+                ("value", Value::U64(f.value)),
+                ("early", Value::U64(f.early.into())),
+            ],
+            m,
+        )
+    }));
+    out
+}
+
+/// The slice of a command buffer that ran from `start` to `end`, host
+/// seconds. Its duration is their difference, rounded once.
+fn command_buffer(
+    (track, name): (Track, &'static str),
+    (start, end): (f64, f64),
+    args: Vec<(&'static str, Value)>,
+    m: &Mapping,
+) -> GpuSlice {
+    GpuSlice {
+        track,
+        name,
+        start_ns: m.at(start).max(0) as u64,
+        dur_ns: ((end - start) * 1e9).round().max(0.0) as u64,
+        args,
+    }
+}
+
+/// The four stages of `marks`, placed from the end of their command
+/// buffer's slice (`start` to `end`, nanoseconds; `cb_us` its GPU time in
+/// microseconds) as the module says; `None` with a sample that failed.
+fn stages(marks: &Marks, (start, end): (u64, u64), cb_us: f64) -> Option<[GpuSlice; 4]> {
+    let mut ticks = [[0; 2]; 5];
+    for (t, m) in ticks.iter_mut().zip(marks) {
+        *t = [m[0]?, m[1]?];
+    }
+    let last = ticks[4][1];
+    let outside = cb_us - last.saturating_sub(ticks[0][0]) as f64 / 1e3;
+    Some(std::array::from_fn(|i| {
+        let from = ticks[i][1];
+        let dur = ticks[i + 1][0].saturating_sub(from);
+        // How far before the command buffer's start it would start.
+        let before = (start + last.saturating_sub(from)).saturating_sub(end);
+        let cut = before.min(dur);
+        let mut args = vec![("cb_outside_span_us", Value::F64(outside))];
+        if cut > 0 {
+            args.push(("clamped", Value::F64(cut as f64 / 1e3)));
+        }
+        GpuSlice {
+            track: STAGE_TRACK,
+            name: STAGES[i],
+            start_ns: (end + before).saturating_sub(last.saturating_sub(from)),
+            dur_ns: dur - cut,
+            args,
+        }
+    }))
 }

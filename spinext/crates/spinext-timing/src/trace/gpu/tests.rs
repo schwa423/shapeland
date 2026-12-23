@@ -77,7 +77,6 @@ fn float(s: &GpuSlice, name: &str) -> f64 {
 /// to 1 ns, also at host times whose nanoseconds a double does not hold;
 /// its three arguments; without markers nothing else.
 #[test]
-#[ignore = "t3"]
 fn a_frame_cb_is_the_renders_command_buffer() {
     // Held exactly: a quarter of a second past H, for 1/64 s.
     let exact = slices(Some(&render(9_600_000.25, 9_600_000.265_625)), &[], &M);
@@ -109,7 +108,6 @@ fn a_frame_cb_is_the_renders_command_buffer() {
 /// as the renderer's `flush` slices give it, 0 or 1; with a render or
 /// without.
 #[test]
-#[ignore = "t3"]
 fn a_flush_cb_is_an_entry_of_the_flush_times() {
     let flush = |value, early, gpu_start, gpu_end| Flush {
         value,
@@ -145,7 +143,6 @@ fn a_flush_cb_is_an_entry_of_the_flush_times() {
 /// buffer's time outside the markers' span and, inside the buffer, no
 /// `clamped`.
 #[test]
-#[ignore = "t3"]
 fn the_stages_are_placed_from_the_command_buffers_end() {
     // 31,250 ns; H is its start.
     let r = Render {
@@ -175,7 +172,6 @@ fn the_stages_are_placed_from_the_command_buffers_end() {
 /// its end stays, and `clamped` is the time cut off in microseconds, so
 /// that the slice and it make the row's duration; the others stand.
 #[test]
-#[ignore = "t3"]
 fn a_stage_before_its_command_buffer_is_cut() {
     // 20,000 ns, less than the markers' 21,400: the first stage would
     // start 21,300 before the end, 1,300 before the command buffer.
@@ -207,10 +203,66 @@ fn a_stage_before_its_command_buffer_is_cut() {
     }
 }
 
+/// A stage that lies wholly before its command buffer, or ends as it
+/// starts, is written at the buffer's start with no duration, `clamped`
+/// its whole duration; one that reaches into it is cut as before.
+#[test]
+fn a_stage_wholly_before_its_command_buffer_has_no_duration() {
+    // By the command buffer's length, nanoseconds: each stage's start from
+    // the buffer's, its duration and the time cut off.
+    let cases = [
+        // The first three end 7,300, 1,200 and 150 before it.
+        (
+            10_000,
+            [(0, 0, 4_000), (0, 0, 6_000), (0, 0, 1_000), (0, 9_900, 100)],
+        ),
+        // The first ends as the command buffer starts.
+        (
+            17_300,
+            [
+                (0, 0, 4_000),
+                (100, 6_000, 0),
+                (6_150, 1_000, 0),
+                (7_200, 10_000, 0),
+            ],
+        ),
+        // The first ends 1 after it starts.
+        (
+            17_301,
+            [
+                (0, 1, 3_999),
+                (101, 6_000, 0),
+                (6_151, 1_000, 0),
+                (7_201, 10_000, 0),
+            ],
+        ),
+    ];
+    for (length, want) in cases {
+        let r = Render {
+            marks: Some(marks()),
+            ..render(2.0, 2.0 + f64::from(length) * 1e-9)
+        };
+        let all = slices(Some(&r), &[], &EARLY);
+        let got: Vec<_> = on(&all, STAGE_TRACK)
+            .into_iter()
+            .map(|s| {
+                let cut = arg(s, "clamped").map(|_| (float(s, "clamped") * 1e3).round() as u64);
+                assert_ne!(cut, Some(0), "{length}: nothing cut");
+                (s.name, s.start_ns - 5_000_000, s.dur_ns, cut.unwrap_or(0))
+            })
+            .collect();
+        let want: Vec<_> = STAGES
+            .into_iter()
+            .zip(want)
+            .map(|(name, (start, dur, cut))| (name, start, dur, cut))
+            .collect();
+        assert_eq!(got, want, "a command buffer of {length} ns");
+    }
+}
+
 /// The markers are the first pass's: a render of two passes has its
 /// `frame_cb`, with the count, and no stage.
 #[test]
-#[ignore = "t3"]
 fn a_render_of_two_passes_has_no_stage() {
     let r = Render {
         passes: 2,
@@ -227,7 +279,6 @@ fn a_render_of_two_passes_has_no_stage() {
 /// own; a flush that overlaps the one before it is on the next `tid`, so
 /// that no two slices of a track overlap; the category is the harness's.
 #[test]
-#[ignore = "t3"]
 fn a_blocks_gpu_tracks_have_their_tids() {
     let slice = |name, start_ns, dur_ns| rec::Slice {
         name,
@@ -289,7 +340,6 @@ fn a_blocks_gpu_tracks_have_their_tids() {
 /// no file written.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "t3"]
 fn a_tenth_flush_at_once_ends_the_write() {
     use crate::trace::session::Tracer;
     use crate::trace::{TraceMode, tests::alone, trace_file_name};
@@ -422,11 +472,11 @@ fn ends(events: &[Json]) -> Vec<(u64, u64, u64, u64)> {
 }
 
 /// An `s` and an `f` a commit: a `submit` and a GPU slice of one block
-/// with one value, from the middle of the one to the middle of the other,
+/// with one value, from the middle of the one to the middle of the other
+/// (which starts after it: [`a_flow_starts_no_later_than_its_gpu_slice`]),
 /// the ids distinct across two blocks whose values are the same. A value
 /// with one end alone has no flow.
 #[test]
-#[ignore = "t3"]
 fn a_flow_a_commit_with_ids_of_the_block() {
     let text = two_blocks().write();
     let (s, f) = (events(&text, "s"), events(&text, "f"));
@@ -461,11 +511,58 @@ fn a_flow_a_commit_with_ids_of_the_block() {
     same(ends(&f), want([(flush, 850), (frame, 4_000)]));
 }
 
+/// A flow starts at the earlier of the middle of its `submit` and the GPU
+/// slice's start, but not before the `submit` starts; it ends at the GPU
+/// slice's middle in every case.
+#[test]
+fn a_flow_starts_no_later_than_its_gpu_slice() {
+    // The submit runs from 2,500 to 2,700, its middle 2,600. By the GPU
+    // slice's start and duration, where the flow starts.
+    let cases = [
+        (3_000, 2_000, 2_600), // after the submit
+        (2_650, 2_000, 2_600), // in it, after its middle
+        (2_601, 2_000, 2_600),
+        (2_600, 2_000, 2_600), // at its middle
+        (2_599, 2_000, 2_599),
+        (2_550, 2_000, 2_550), // between its start and its middle
+        (2_501, 2_000, 2_501),
+        (2_500, 2_000, 2_500), // at its start
+        (2_499, 2_000, 2_500),
+        (2_000, 2_000, 2_500), // before it: a fault of the clocks
+        (2_000, 100, 2_500),   // over before it: the flow's end stays too
+    ];
+    for (start, dur, from) in cases {
+        let track = |tid, name: &str, slice| Track {
+            tid,
+            name: name.into(),
+            slices: vec![slice],
+        };
+        let submit = file_slice(SUBMIT, "metal", 2_500, 200, Some(7));
+        let cb = file_slice(FRAME_CB, CATEGORY, start, dur, Some(7));
+        let text = TraceFile {
+            meta: Meta::default(),
+            blocks: vec![Block {
+                name: "one".into(),
+                tracks: vec![
+                    track(1, MEASURE, submit),
+                    track(FRAME_TID, FRAME_TRACK.0, cb),
+                ],
+                counters: vec![],
+            }],
+        }
+        .write();
+        let id = (1 << 32) + 7;
+        let what = format!("a GPU slice of {dur} from {start}");
+        assert_eq!(ends(&events(&text, "s")), [(1, 1, from, id)], "{what}");
+        let f = [(1, u64::from(FRAME_TID), start + dur / 2, id)];
+        assert_eq!(ends(&events(&text, "f")), f, "{what}");
+    }
+}
+
 /// The flows are the writer's: a file with them is one event a line still,
 /// reads back as the blocks it was written from, and is written again the
 /// same.
 #[test]
-#[ignore = "t3"]
 fn a_trace_with_flows_reads_back_equal() {
     let file = two_blocks();
     let text = file.write();
@@ -495,7 +592,6 @@ fn no_flow_without_a_gpu_slice() {
 /// `TRACE.md`'s table of the GPU slices, under the header `| Track |
 /// Slice | Arguments |`: the tracks, names and arguments of section 5.
 #[test]
-#[ignore = "t3"]
 fn trace_md_lists_the_gpu_slices() {
     let md = concat!(env!("CARGO_MANIFEST_DIR"), "/../../TRACE.md");
     let text = std::fs::read_to_string(md).unwrap();

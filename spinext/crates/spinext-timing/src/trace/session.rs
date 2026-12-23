@@ -10,7 +10,8 @@ use std::path::Path;
 
 use spinext_trace::Session;
 
-use super::file::{Block, Meta, TraceFile};
+use super::file::{Block, Meta, TraceFile, Track};
+use super::gpu::{FLUSH_TID, FLUSH_TRACK, STAGE_TID};
 use super::mapping::Mapping;
 use super::{TraceMode, trace_file_name, write_out};
 use crate::checksum::{Checksum, checksum_file};
@@ -75,7 +76,8 @@ impl Tracer {
     /// Ends the session of the directory `out`'s run `run`: with
     /// [`TraceMode::Write`], writes its trace file, whose metadata names
     /// `build` and `params`, the run's items. Returns the run's `trace`
-    /// item.
+    /// item. An error, and no file, when more flushes ran at once than
+    /// their tracks have `tid`s ([`FLUSH_TID`]).
     pub fn finish(
         self,
         out: &Path,
@@ -87,6 +89,17 @@ impl Tracer {
         let (events, dropped) = (self.events, self.dropped);
         if mode != TraceMode::Write {
             return Ok(trace_item(events, dropped, None));
+        }
+        for b in &self.blocks {
+            let past = |t: &Track| t.name == FLUSH_TRACK.0 && t.tid >= STAGE_TID;
+            if b.tracks.iter().any(past) {
+                return Err(format!(
+                    "the trace of the block {} has more than {} flushes on the GPU at once, \
+                     and no track for the next",
+                    b.name,
+                    STAGE_TID - FLUSH_TID
+                ));
+            }
         }
         let file = TraceFile {
             meta: Meta {
