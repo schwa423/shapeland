@@ -588,6 +588,8 @@ section.
   compiled, the GPU's existing times on the same timeline. Still open
   here: the Shapeland crates, wgpu-profiler, Tracy, os_signpost and
   Instruments, and the trace format on Android and Fuchsia (D-103).
+  Update 2026-12-23: the tracer is on `spinext` and passed its replay
+  (design/021); its overhead report (t6) is still to run.
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to

@@ -47,18 +47,20 @@ use objc2::Message;
 use objc2::rc::Retained;
 use spinext_core::{Rect, SurfaceSize, Target, TileSize};
 use spinext_metal::metal::Device;
-use spinext_metal::renderer::MetalRenderer;
-use spinext_metal::renderer::testing::{FlushLog, FlushTimes, Hooks, KeyLog};
+use spinext_metal::renderer::testing::{FlushLog, FlushTimes, Hooks, KeyLog, RenderTimes};
+use spinext_metal::renderer::{MetalRenderer, TimelineValue};
+use spinext_trace::scope;
 
 use super::bench::{
     BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
     scripted_views, tile_kinds_of, unit_parts,
 };
 use super::host::{FrameFn, FrameOut, Host, Pace};
-use super::stages::{plain_measures, render_measures};
+use super::stages::{measures_of, plain_measures_of};
 use crate::demo::frame::{Built, DemoRenderer, DemoScene, Stage, load_scene};
 use crate::demo::scenes::{self, stroke_level};
 use crate::demo::view::{RendererKind, View};
+use crate::trace::gpu;
 
 /// The bench scene of `scene` as the demo shows it on a surface of
 /// `size`, from its file's `text`: loaded, its strokes outlined at the
@@ -571,12 +573,28 @@ pub(super) fn timed_frame_as(
     tile: TileSize,
     (sampled, apart): (bool, bool),
 ) -> Result<FrameOut, String> {
+    timed_frame_built(stage, demo, view, size, tile, (sampled, apart)).map(|(out, _)| out)
+}
+
+/// [`timed_frame_as`], also returning what it built: the rasters of its
+/// frame are held until the stage's next build and release.
+pub(super) fn timed_frame_built(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    (sampled, apart): (bool, bool),
+) -> Result<(FrameOut, Built), String> {
     if let DemoRenderer::Metal(r) = stage.renderer() {
         r.take_flush_times();
     }
     let c0 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let t0 = Instant::now();
-    let built = stage.build(demo, view, size, demo.background)?;
+    let built = {
+        scope!("build");
+        stage.build(demo, view, size, demo.background)?
+    };
     let built_wall = t0.elapsed();
     let DemoRenderer::Metal(r) = stage.renderer() else {
         return Err("a bench stage is metal's".into());
@@ -584,26 +602,39 @@ pub(super) fn timed_frame_as(
     if apart {
         r.flush_no_wait();
     }
-    let token = r
-        .render_in_place(&built.frame, tile, &built.frame.damage)
-        .map_err(|e| format!("render: {e:?}"))?;
+    let token = {
+        scope!("render_call");
+        r.render_in_place(&built.frame, tile, &built.frame.damage)
+            .map_err(|e| format!("render: {e:?}"))?
+    };
     let rendered = Instant::now();
-    token.wait();
-    drop(token);
+    let value = token.value();
+    {
+        scope!("wait");
+        token.wait();
+        drop(token);
+    }
     let t1 = Instant::now();
-    stage.release(&built.stale)?;
+    {
+        scope!("release", items = built.stale.len());
+        stage.release(&built.stale)?;
+    }
     let release_wall = t1.elapsed();
     // The test aid's spin (`--busy-loop`), inside the timed region.
     super::busy::spin("frame", t0);
     let wall = t0.elapsed().as_secs_f64() * 1e6;
     let c1 = crate::profile::thread_cpu_ns().unwrap_or(0);
     let r = metal_of(stage);
+    let renders = r.take_render_times();
     let mut out: FrameOut = if sampled {
-        render_measures(r)?
+        measures_of(&renders)?
     } else {
-        plain_measures(r)
+        plain_measures_of(&renders)
     };
     let flushes = r.take_flush_times();
+    if spinext_trace::recording() {
+        out.traced = Some(gpu_work(r, value, &renders, &flushes));
+    }
     let gpu_row = if sampled { "gpu_cb" } else { "gpu_cb_plain" };
     let gpu_cb = out
         .rows
@@ -625,7 +656,38 @@ pub(super) fn timed_frame_as(
         (built_wall + release_wall).as_secs_f64() * 1e6,
     ));
     out.rows.extend(overlap);
-    Ok(out)
+    Ok((out, built))
+}
+
+/// The GPU work of a traced frame: its render of timeline value `value`
+/// from `renders`, the one entry it left, and its `flushes`.
+fn gpu_work(
+    r: &MetalRenderer,
+    value: TimelineValue,
+    renders: &[RenderTimes],
+    flushes: &[FlushTimes],
+) -> gpu::Work {
+    let render = match renders {
+        [t] => Some(gpu::Render {
+            value: value.get(),
+            keys: t.keys,
+            passes: r.key_log().passes.len() as u32,
+            gpu_start: t.gpu_start,
+            gpu_end: t.gpu_end,
+            marks: t.marks,
+        }),
+        _ => None,
+    };
+    let flushes = flushes.iter().map(|f| gpu::Flush {
+        value: f.value.get(),
+        early: f.early,
+        gpu_start: f.gpu_start,
+        gpu_end: f.gpu_end,
+    });
+    gpu::Work {
+        render,
+        flushes: flushes.collect(),
+    }
 }
 
 /// design/019 section 8's six rows of a frame, microseconds, from E

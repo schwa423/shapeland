@@ -10,3 +10,6 @@
 
 # Timing data that names processes on the machine that made it (D-41).
 *.local.tsv
+
+# Trace files of `spinext-timing run --trace` (design/021, D-46).
+*.trace.json

@@ -1,0 +1,43 @@
+diff -ru a/spinext-metal/src/lib.rs tree/spinext/crates/spinext-metal/src/lib.rs
+--- a/spinext-metal/src/lib.rs	2026-12-23 02:41:19
++++ tree/spinext/crates/spinext-metal/src/lib.rs	2026-12-23 02:41:19
+@@ -86,6 +86,8 @@
+ #[cfg(target_os = "macos")]
+ pub mod metal;
+ #[cfg(target_os = "macos")]
++pub mod pt0k;
++#[cfg(target_os = "macos")]
+ mod raster;
+ #[cfg(target_os = "macos")]
+ pub mod renderer;
+diff -ru a/spinext-metal/src/renderer/per_tile/chains.rs tree/spinext/crates/spinext-metal/src/renderer/per_tile/chains.rs
+--- a/spinext-metal/src/renderer/per_tile/chains.rs	2026-12-23 02:41:19
++++ tree/spinext/crates/spinext-metal/src/renderer/per_tile/chains.rs	2026-12-23 02:41:19
+@@ -67,14 +67,7 @@
+ impl Rule {
+     /// `pt_cover` under this rule.
+     fn cover(self, device: &Device) -> Retained<Pipeline> {
+-        let source = format!(
+-            "#define PT_RULE {}\n{}",
+-            self as u32,
+-            msl::with_scan("PLACE_THREADS", SOURCE)
+-        );
+-        let library = compile(device, &source)
+-            .unwrap_or_else(|e| panic!("internal error: per_tile.metal does not compile: {e}"));
+-        crate::kernels::make_pipeline(device, &library, "pt_cover", THREADS)
++        crate::pt0k::cover(device, self as u32, crate::pt0k::of_environment())
+     }
+ }
+ 
+diff -ru a/spinext-timing/src/workloads/mod.rs tree/spinext/crates/spinext-timing/src/workloads/mod.rs
+--- a/spinext-timing/src/workloads/mod.rs	2026-12-23 02:41:19
++++ tree/spinext/crates/spinext-timing/src/workloads/mod.rs	2026-12-23 02:41:19
+@@ -100,6 +100,8 @@
+ #[cfg(target_os = "macos")]
+ mod prepare;
+ #[cfg(target_os = "macos")]
++pub mod pt0k_fills;
++#[cfg(target_os = "macos")]
+ mod stages;
+ #[cfg(target_os = "macos")]
+ mod xform;
