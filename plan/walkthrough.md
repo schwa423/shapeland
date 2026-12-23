@@ -66,6 +66,10 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
+  Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).
+  Nothing is filed; that is his to decide.
+
 - **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
   study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
   with a stop between. First half a day of measuring that changes no

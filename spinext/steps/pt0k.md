@@ -153,3 +153,29 @@ properly:
 Outside the tree, nothing committed. GPU under the lock, smallest first.
 Stop at once if the present pipeline is wrong anywhere, and report it.
 Report under 350 words.
+
+## pt0k-2's result (2026-12-23)
+
+**The present pipeline: nothing wrong found** (commit `620076f`; the same
+code as `12103b5`).
+- 2,800 seeded views of Tiger and Paris at both sizes, two preparations,
+  each frame drawn twice: 5,594 pairs equal each other and `simd`, 0
+  differ (6 refused by both renderers). 1,152 of them are frames of one
+  colour, which prove little. 21,712 raster values equal too.
+- None of the renderer's 42 kernels holds a called function (symbols of
+  the compiled archives; a control shows one).
+- No `mulhi`. Only the walk's divisions in `rasterize.metal` pass 2^24;
+  3,040 made-up fills, each made twice, equal `cpu`.
+- `tests/gpu_twice.rs` is added: three scenes, 24 views each, drawn twice
+  and compared with `simd` (20 s). A fault of one level in `div255` fails
+  it. It covers the renderer as a whole, not each kernel alone.
+
+**The faults, standalone** (`spinext/reports/pt0k2/standalone/`; nothing
+filed): `repeat` (equal dispatches differ, with a function that is never
+called), `quotient_call` (3,712 wrong words, every run alike), `inlined`
+(182 wrong words, no `noinline`, negative coordinates only).
+
+**The kernel rule, corrected:** forcing functions inline does not prevent
+the second fault. So: no real calls; **no reciprocal by `mulhi`**; and
+each kernel's test dispatches twice on realistic input, negative
+coordinates included, and compares with the CPU.
