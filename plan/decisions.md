@@ -1852,3 +1852,11 @@ optimized, with debug assertions and overflow checks on. Reason: the check
 that would have named the compaction fault of 12-18 was there, but only in
 debug builds, and the full tier runs release builds. The checks of rules
 I2 and I3 are now on in every build; this run covers the others.
+
+## D-124 — The two compiler faults are reported to Apple, by Josh (2026-12-23)
+
+The report's text and the example programs are prepared
+(`spinext/reports/pt0k2/standalone/REPORT.md`); Josh reviews and submits
+them under his own account. Nothing in them names this project. The
+examples are run again after each macOS update, since Apple may not say
+when it is fixed.
