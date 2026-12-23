@@ -64,6 +64,21 @@ item when he has gone over it. He may undo any of them.
       wait for the GPU rose by more than a tenth of the difference. Both
       were read as noise of three runs a side, and the tracer was merged.
 
+- [ ] **Images, small readings** (2026-12-23): when a drawing goes into an
+      image and several things are wrong with the call, which error is
+      reported first (the specification does not say; ruled: the frame's
+      own errors, then the image's).
+
+- [ ] **CI was red for four days unnoticed** (12-19 to 12-23). One test
+      demanded that seeded inputs come out bit for bit alike on every
+      machine; their sine, cosine and `exp2` come from the system. The
+      test (`flatten_fixture_is_reproducible`) now recomputes the results
+      from the stored inputs, exactly, and allows the generator's inputs
+      their last bits. The stored file is unchanged. CI also names a
+      failed test publicly on the run, and runs all tests after a failure.
+- [ ] **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
+      repaired to know that file.
+
 ## Waiting for him
 
 - **Two compiler or driver faults on this Mac's GPU, a report to Apple?**

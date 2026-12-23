@@ -11,9 +11,9 @@ use std::time::Instant;
 
 use spinext_core::{FillRule, Path, PathCommand, Point, Segment};
 use spinext_testkit::flat::{
-    ExpectedPlace, FlatInput, by_hand_inputs, clamp_cases, clamp_inputs, down, expected_case,
-    fixture_path, fixture_text, flatten_cases, k_decides_n, level_for, random_path,
-    reference_fixture_text, up,
+    ExpectedPlace, FlatCase, FlatInput, by_hand_inputs, clamp_cases, clamp_inputs, down,
+    expected_case, fixture_file_text, fixture_inputs, fixture_path, fixture_text, flatten_cases,
+    k_decides_n, level_for, random_path, reference_fixture_text, up,
 };
 use spinext_testkit::flat_reference::{
     FlatError, PlaceError, RefFlat, Refusal, budget_ratio, checks, flatten_ref, frobenius, p2,
@@ -477,11 +477,73 @@ fn count_at_2_20() {
     );
 }
 
-/// The fixture file equals what the reference writes now.
+/// The input a fixture case holds.
+fn input_of(c: &FlatCase) -> FlatInput {
+    FlatInput {
+        name: c.name.clone(),
+        path: c.path.clone(),
+        rule: c.rule,
+        level: c.level,
+        placements: c.placements.iter().map(|p| (p.m, p.t)).collect(),
+    }
+}
+
+/// Whether two inputs are the same but for the last bits of their numbers.
+fn near(a: &FlatInput, b: &FlatInput) -> bool {
+    let close = |x: f64, y: f64| (x - y).abs() <= p2(-30) * x.abs().max(1.0);
+    let numbers = |i: &FlatInput| {
+        let mut v = vec![i.level];
+        for c in &i.path.commands {
+            let points = match *c {
+                PathCommand::MoveTo(a) | PathCommand::LineTo(a) => vec![a],
+                PathCommand::QuadTo(a, b) => vec![a, b],
+                PathCommand::CubicTo(a, b, c) => vec![a, b, c],
+                PathCommand::Close => vec![],
+            };
+            v.extend(points.iter().flat_map(|p| [p.x, p.y]));
+        }
+        v.extend(i.placements.iter().flat_map(|(m, t)| [&m[..], t].concat()));
+        v
+    };
+    let kinds = |i: &FlatInput| -> Vec<_> {
+        let of = std::mem::discriminant::<PathCommand>;
+        i.path.commands.iter().map(of).collect()
+    };
+    let (u, v) = (numbers(a), numbers(b));
+    (&a.name, a.rule, kinds(a)) == (&b.name, b.rule, kinds(b))
+        && u.len() == v.len()
+        && u.iter().zip(&v).all(|(&x, &y)| close(x, y))
+}
+
+/// The fixture file equals what the reference writes now for the file's
+/// inputs, and those are the inputs the kit lists: the ones by hand bit
+/// for bit, the generated ones but for their last bits, because the
+/// generator calls the host's sine, cosine and `exp2`, which differ
+/// there between systems.
 #[test]
 fn flatten_fixture_is_reproducible() {
-    let now = reference_fixture_text();
+    let again = |cases: &[FlatCase]| -> Vec<FlatCase> {
+        cases.iter().map(|c| expected_case(&input_of(c))).collect()
+    };
+    let now = fixture_file_text(&again(flatten_cases()), &again(clamp_cases()));
     let file = std::fs::read_to_string(fixture_path()).expect("fixtures/flatten.json");
+    // As text, since a case may hold a NaN.
+    let same = |c: &FlatCase, l: &FlatInput| {
+        let of = |c: &FlatCase| fixture_text(std::slice::from_ref(c));
+        assert_eq!(of(c), of(&expected_case(l)), "{}", l.name);
+    };
+    let listed = fixture_inputs();
+    assert_eq!(flatten_cases().len(), listed.len());
+    for (i, (c, l)) in flatten_cases().iter().zip(&listed).enumerate() {
+        if i < by_hand_inputs().len() {
+            same(c, l);
+        } else if c.flat.is_ok() {
+            assert!(near(&input_of(c), l), "{}: {c:?}\n{l:?}", l.name);
+        }
+    }
+    for (c, l) in clamp_cases().iter().zip(&clamp_inputs()) {
+        same(c, l);
+    }
     assert!(
         now == file,
         "fixtures/flatten.json differs from the reference's output; regenerate it with \

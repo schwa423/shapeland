@@ -45,6 +45,20 @@ jobs:
       - run: spinext/scripts/fetch-corpus.sh
       # With the corpus fetched, a corpus check that cannot find it fails
       # instead of skipping.
-      - run: scripts/presubmit.sh
+      - run: scripts/presubmit.sh 2>&1 | tee "$RUNNER_TEMP/presubmit.log"
+        shell: bash # with pipefail, so presubmit's failure is the step's
         env:
           SPINEXT_REQUIRE_CORPUS: "1"
+      # Reading a job's log takes a sign-in; its annotations do not. So a
+      # failure also names what failed there, in one annotation.
+      - if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/presubmit.log"
+          test -f "$log" || exit 0
+          rustc --version >> "$log"
+          { grep -E "^test .*FAILED|^error|^failures:|could not compile" "$log"
+            grep -A 4 "panicked at" "$log"
+            tail -n 5 "$log"; } | cut -c1-300 | head -n 80 > "$log.short" || true
+          text=$(sed -e 's/%/%25/g' "$log.short" | awk '{printf "%s%%0A", $0}')
+          echo "::error title=presubmit::$text"

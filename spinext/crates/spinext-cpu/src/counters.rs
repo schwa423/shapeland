@@ -18,11 +18,12 @@
 
 use std::collections::{BTreeMap, HashMap, hash_map};
 
-use spinext_core::{Frame, Instance, RasterId, Rect, TileSize, grow_damage};
+use spinext_core::{Frame, Instance, Paint, RasterId, Rect, TileSize, grow_damage};
 
 use crate::Raster;
 use crate::arith::{floor_div, group_factor_at};
 use crate::coverage::{self, Row};
+use crate::image::painted_clip;
 
 /// `COUNTERS.md` "Per raster": the counts of a raster that do not depend
 /// on tiling.
@@ -265,15 +266,12 @@ pub(crate) fn tiles_meeting(lo: i64, hi: i64, t: i64) -> Option<(i64, i64)> {
     (lo < hi).then(|| (floor_div(lo, t), floor_div(hi - 1, t)))
 }
 
-/// The instance's clip intersected with the surface [0, w) × [0, h), as
-/// (x0, y0, x1, y1); possibly empty.
-fn visible_clip(k: &Instance, w: i64, h: i64) -> (i64, i64, i64, i64) {
-    (
-        i64::from(k.clip.x0).max(0),
-        i64::from(k.clip.y0).max(0),
-        i64::from(k.clip.x1).min(w),
-        i64::from(k.clip.y1).min(h),
-    )
+/// The instance's clip, cut to the footprint of its paint if it has one,
+/// intersected with the surface [0, w) × [0, h), as (x0, y0, x1, y1);
+/// possibly empty.
+fn visible_clip(k: &Instance, paint: Option<&Paint>, w: i64, h: i64) -> (i64, i64, i64, i64) {
+    let (x0, y0, x1, y1) = painted_clip(k, paint);
+    (x0.max(0), y0.max(0), x1.min(w), y1.min(h))
 }
 
 /// A raster's tiles under shift (0, 0), as render-time translation reads
@@ -371,11 +369,16 @@ pub(crate) fn frame_counts(
     // with its case. A pair is counted when it is first met.
     let mut group_tiles: HashMap<(u32, usize), GroupTile> = HashMap::new();
 
-    for k in &frame.instances {
+    // R14: the paints are in increasing instance order.
+    let mut paints = frame.paints.iter().peekable();
+
+    for (index, k) in frame.instances.iter().enumerate() {
         let raster = &rasters[&k.raster];
         let (qx, sx) = split_offset(k.dx, t);
         let (qy, sy) = split_offset(k.dy, t);
-        let (cx0, cy0, cx1, cy1) = visible_clip(k, w, h);
+        let paint = paints.next_if(|p| p.instance as usize == index);
+        let clip = visible_clip(k, paint, w, h);
+        let (cx0, cy0, cx1, cy1) = clip;
         let clip_tiles = tiles_meeting(cx0, cx1, t).zip(tiles_meeting(cy0, cy1, t));
         // R40 step 2: when instance k is composited the open groups are
         // its chain.
@@ -449,7 +452,7 @@ pub(crate) fn frame_counts(
             c.max_depth = c.max_depth.max(chain.len() as u64);
         }
 
-        c.blends += blends(raster, k, t, (w, h), &grid, &in_damage, &mut values);
+        c.blends += blends(raster, k, clip, t, &grid, &in_damage, &mut values);
 
         if let Some(((ctx0, ctx1), (cty0, cty1))) = clip_tiles {
             let src = sources
@@ -650,22 +653,22 @@ fn translation(
     }
 }
 
-/// `COUNTERS.md` `blends` for instance `k`: the pixels of D_T where the
-/// instance's coverage (R37) is not 0. D_T is a union of tiles cut to the
-/// surface, so a surface pixel is in it iff its tile is (`in_damage`).
-/// `values` is scratch space for one row of R31's values.
+/// `COUNTERS.md` `blends` for instance `k`, whose [`visible_clip`] is
+/// (x0, y0, x1, y1): the pixels of D_T where the instance's coverage (R37)
+/// is not 0. D_T is a union of tiles cut to the surface, so a surface
+/// pixel is in it iff its tile is (`in_damage`). `values` is scratch space
+/// for one row of R31's values.
 fn blends(
     raster: &Raster,
     k: &Instance,
+    (x0, y0, x1, y1): (i64, i64, i64, i64),
     t: i64,
-    (w, h): (i64, i64),
     grid: &Grid,
     in_damage: &[bool],
     values: &mut Vec<i64>,
 ) -> u64 {
     let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
     // R37: coverage is 0 outside the clip; D_T lies inside the surface.
-    let (x0, y0, x1, y1) = visible_clip(k, w, h);
     if x0 >= x1 || y0 >= y1 {
         return 0;
     }

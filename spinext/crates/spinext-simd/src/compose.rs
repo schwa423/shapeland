@@ -12,13 +12,20 @@
 //! a tile row, each stretch of consecutive damaged tiles is a region that
 //! runs R40 over its pixels, with buffers of the region's size; pixels
 //! outside the damaged tiles are neither computed nor written.
+//!
+//! The parallel part is compiled twice, by a constant `PAINTED`: once for
+//! frames without paints (R50), which then hold no test for one, and once
+//! for frames with.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use rayon::prelude::*;
-use spinext_core::{Frame, Instance, RasterId, Rect, Target, TileSize, grow_damage};
+use spinext_core::{
+    Frame, ImageId, ImageKind, Instance, RasterId, Rect, Target, TileSize, grow_damage,
+};
 
+use crate::image::{Image, Painted};
 use crate::kernels::Kernels;
 use crate::raster::Raster;
 
@@ -29,6 +36,15 @@ struct Box2 {
     y0: i64,
     x1: i64,
     y1: i64,
+}
+
+impl Box2 {
+    /// The part of the box inside [x0, x1) × [y0, y1), if any.
+    fn cut(self, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> Option<Self> {
+        let (x0, y0) = (self.x0.max(x0), self.y0.max(y0));
+        let (x1, y1) = (self.x1.min(x1), self.y1.min(y1));
+        (x0 < x1 && y0 < y1).then_some(Self { x0, y0, x1, y1 })
+    }
 }
 
 /// What a damaged tile row holds: its tile row, its regions as spans of
@@ -93,8 +109,11 @@ struct Tables<'a> {
     /// The forms of the row kernels to run.
     kernels: Kernels,
     /// Each instance's raster and its surface box: where its coverage can
-    /// be nonzero inside its clip rectangle and the surface (R37).
+    /// be nonzero inside its clip rectangle, its paint's footprint if it
+    /// has one, and the surface (R37).
     instances: Vec<(&'a Raster, Option<Box2>)>,
+    /// Each instance's paint, or empty for a frame without paints.
+    paints: Vec<Option<Painted<'a>>>,
     /// Indexed by group number; entry 0 is the root, with an empty chain.
     groups: Vec<GroupInfo<'a>>,
     /// Every group's chain, one after another.
@@ -104,6 +123,7 @@ struct Tables<'a> {
 impl<'a> Tables<'a> {
     fn new(
         rasters: &'a BTreeMap<RasterId, Raster>,
+        images: &'a BTreeMap<ImageId, Image>,
         frame: &'a Frame,
         t: u32,
         kernels: Kernels,
@@ -114,7 +134,7 @@ impl<'a> Tables<'a> {
             x1: frame.size.width.into(),
             y1: frame.size.height.into(),
         };
-        let instances = frame
+        let mut instances: Vec<_> = frame
             .instances
             .iter()
             .map(|inst| {
@@ -122,6 +142,17 @@ impl<'a> Tables<'a> {
                 (raster, instance_box(raster, inst, surface))
             })
             .collect();
+        let mut paints = Vec::new();
+        if !frame.paints.is_empty() {
+            paints.resize_with(instances.len(), || None);
+            for p in &frame.paints {
+                let k = p.instance as usize;
+                let painted = Painted::new(*p, &images[&p.image]);
+                let bx = &mut instances[k].1;
+                *bx = bx.and_then(|b: Box2| b.cut(painted.footprint()));
+                paints[k] = Some(painted);
+            }
+        }
         let mut chains: Vec<u32> = Vec::new();
         let mut groups = vec![GroupInfo {
             opacity: 255,
@@ -147,6 +178,7 @@ impl<'a> Tables<'a> {
             t,
             kernels,
             instances,
+            paints,
             groups,
             chains,
         }
@@ -194,6 +226,7 @@ fn bin_instances(tables: &Tables, rows: &mut [RowWork]) {
 /// they run in order on the calling thread.
 pub(crate) fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
+    images: &BTreeMap<ImageId, Image>,
     frame: &Frame,
     tile: TileSize,
     target: &mut Target,
@@ -206,12 +239,12 @@ pub(crate) fn render_frame(
     if rows.is_empty() {
         return;
     }
-    let tables = Tables::new(rasters, frame, t, kernels);
+    let tables = Tables::new(rasters, images, frame, t, kernels);
     bin_instances(&tables, &mut rows);
 
     // Each damaged tile row's bytes: a disjoint slice of the target.
     let row_bytes = 4 * frame.size.width as usize * t as usize;
-    let mut jobs: Vec<(&mut [u8], &RowWork)> = Vec::with_capacity(rows.len());
+    let mut jobs: Vec<Job> = Vec::with_capacity(rows.len());
     let mut rest = target.as_bytes_mut();
     let mut consumed = 0;
     for row in &rows {
@@ -224,14 +257,31 @@ pub(crate) fn render_frame(
         consumed = start + len;
     }
 
+    if frame.paints.is_empty() {
+        render_rows::<false>(&tables, jobs, pool);
+    } else {
+        render_rows::<true>(&tables, jobs, pool);
+    }
+}
+
+/// A damaged tile row and the target's bytes for it.
+type Job<'a> = (&'a mut [u8], &'a RowWork);
+
+/// Renders `jobs`, among `pool`'s threads if there is one. `PAINTED` is
+/// whether the frame has a paint.
+fn render_rows<const PAINTED: bool>(
+    tables: &Tables,
+    jobs: Vec<Job>,
+    pool: Option<&rayon::ThreadPool>,
+) {
     match pool {
         Some(pool) => pool.install(|| {
             jobs.into_par_iter()
-                .for_each(|(chunk, row)| render_row(&tables, row, chunk));
+                .for_each(|(chunk, row)| render_row::<PAINTED>(tables, row, chunk));
         }),
         None => {
             for (chunk, row) in jobs {
-                render_row(&tables, row, chunk);
+                render_row::<PAINTED>(tables, row, chunk);
             }
         }
     }
@@ -256,6 +306,11 @@ impl Region {
         self.y0 + self.h as i64
     }
 
+    /// Whether the region lies inside `b`.
+    fn is_inside(&self, b: Box2) -> bool {
+        b.x0 <= self.x0 && self.x1() <= b.x1 && b.y0 <= self.y0 && self.y1() <= b.y1
+    }
+
     fn meets(&self, b: Box2) -> bool {
         b.x0 < self.x1() && self.x0 < b.x1 && b.y0 < self.y1() && self.y0 < b.y1
     }
@@ -263,7 +318,7 @@ impl Region {
 
 /// Renders the damaged tiles of one tile row into `chunk`, the target's
 /// bytes for that tile row.
-fn render_row(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
+fn render_row<const PAINTED: bool>(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
     let t = tables.t;
     let size = tables.frame.size;
     let w_surface = size.width as usize;
@@ -293,7 +348,7 @@ fn render_row(tables: &Tables, row: &RowWork, chunk: &mut [u8]) {
             w,
             h,
         };
-        let out = render_region(tables, region, list, &mut scratch);
+        let out = render_region::<PAINTED>(tables, region, list, &mut scratch);
         // R44: write the region's pixels; nothing else in the row changes.
         for (r, src) in out.chunks_exact(w).enumerate() {
             let at = 4 * (r * w_surface + x0 as usize);
@@ -346,6 +401,11 @@ struct Scratch {
     open: Vec<(u32, Open)>,
     cov: Vec<u8>,
     receivers: Receivers,
+    /// The instances of a region that no opaque image hides.
+    visible: Vec<u32>,
+    /// One row of a colour image's values, and of a coverage image's.
+    colors: Vec<[u8; 4]>,
+    values: Vec<[u8; 1]>,
 }
 
 impl Scratch {
@@ -495,7 +555,20 @@ impl Receivers {
 /// them: opening a group pushes (0, 0, 0, 0), they would leave it so, and
 /// closing a group whose buffer is (0, 0, 0, 0) changes nothing. Returns
 /// the region's colours, row major.
-fn render_region(tables: &Tables, region: Region, list: &[u32], s: &mut Scratch) -> Vec<[u8; 4]> {
+fn render_region<const PAINTED: bool>(
+    tables: &Tables,
+    region: Region,
+    list: &[u32],
+    s: &mut Scratch,
+) -> Vec<[u8; 4]> {
+    let mut visible = Vec::new();
+    let list = if PAINTED {
+        visible = std::mem::take(&mut s.visible);
+        find_visible(tables, region, list, &mut s.cov, &mut visible);
+        &visible
+    } else {
+        list
+    };
     let n = region.w * region.h;
     // R40 step 1: the stack holds the background colour.
     let root = s.buffer(n, tables.frame.background.to_bytes());
@@ -535,14 +608,15 @@ fn render_region(tables: &Tables, region: Region, list: &[u32], s: &mut Scratch)
         }
         // R40 step 2c.
         let (raster, bx) = tables.instances[k as usize];
-        composite_instance(
-            tables.kernels,
-            raster,
-            inst,
-            bx.expect("listed instances have a box"),
-            region,
-            s,
-        );
+        let bx = bx.expect("listed instances have a box");
+        if PAINTED && let Some(paint) = &tables.paints[k as usize] {
+            composite_painted(tables.kernels, raster, inst, paint, bx, region, s);
+        } else {
+            composite_instance(tables.kernels, raster, inst, bx, region, s);
+        }
+    }
+    if PAINTED {
+        s.visible = visible;
     }
     // R40 step 3: close every open group, innermost first.
     while let Some((_, kind)) = s.open.pop() {
@@ -712,8 +786,141 @@ fn composite_instance(
     }
 }
 
+/// [`composite_instance`] for an instance with a paint (R38, R50). `bx`
+/// lies inside the paint's footprint.
+fn composite_painted(
+    kernels: Kernels,
+    raster: &Raster,
+    inst: &Instance,
+    paint: &Painted,
+    bx: Box2,
+    region: Region,
+    s: &mut Scratch,
+) {
+    let Some(bx) = bx.cut((region.x0, region.y0, region.x1(), region.y1())) else {
+        return;
+    };
+    let (dx, dy) = (i64::from(inst.dx), i64::from(inst.dy));
+    let color = inst.color.to_bytes();
+    let len = (bx.x1 - bx.x0) as usize;
+    let q0 = (bx.x0 - region.x0) as u32;
+    let base = uniform_base(&s.levels);
+    let uniform = base + 1 == s.levels.len();
+    if !uniform && !s.receivers.valid {
+        s.receivers.build(&s.levels, base, region.w, region.h);
+    }
+    let whole = Run {
+        x0: q0,
+        x1: q0 + len as u32,
+        level: level_index(base),
+    };
+    s.cov.resize(s.cov.len().max(len), 0);
+    s.colors.resize(s.colors.len().max(len), [0; 4]);
+    for y in bx.y0..bx.y1 {
+        let cov = &mut s.cov[..len];
+        // R37: surface pixel (x, y) shows raster pixel (x − dx, y − dy).
+        raster.coverage_into((y - dy) as i32, (bx.x0 - dx) as i32, cov);
+        // Where src_a is 255, R39 gives src, which at s = 255 is the
+        // paint's value: it is written straight into the level.
+        let copy = paint.opaque() && inst.opacity == 255 && cov.iter().all(|&c| c == 255);
+        let colors = &mut s.colors[..len];
+        match paint.kind() {
+            ImageKind::Coverage => paint.scale_coverage(bx.x0, y, cov, &mut s.values),
+            ImageKind::Color if copy => {}
+            ImageKind::Color => paint.colors(bx.x0, y, colors),
+        }
+        let r = (y - region.y0) as usize;
+        let at = r * region.w;
+        let (one, several) = if uniform {
+            (Some(whole), None)
+        } else {
+            (None, Some(s.receivers.spans(r, whole.x0, whole.x1)))
+        };
+        for run in one.into_iter().chain(several.into_iter().flatten()) {
+            if run.level == SKIP {
+                continue;
+            }
+            let dst = &mut s.levels[usize::from(run.level)].buf
+                [at + run.x0 as usize..at + run.x1 as usize];
+            let part = (run.x0 - q0) as usize..(run.x1 - q0) as usize;
+            match paint.kind() {
+                ImageKind::Coverage => kernels.blend_row(dst, &cov[part], inst.opacity, color),
+                ImageKind::Color if copy => paint.colors(bx.x0 + part.start as i64, y, dst),
+                ImageKind::Color => {
+                    kernels.blend_colors_row(dst, &colors[part.clone()], &cov[part], inst.opacity);
+                }
+            }
+        }
+    }
+}
+
+/// R41's stop below an opaque image: writes to `visible` the instances of
+/// `list` but those that an instance above them hides at every pixel of
+/// the region, being composited onto the same stack level, painted by an
+/// image marked opaque, and with coverage and opacity 255 throughout the
+/// region. No texel is read. `cov` is scratch space.
+fn find_visible(
+    tables: &Tables,
+    region: Region,
+    list: &[u32],
+    cov: &mut Vec<u8>,
+    visible: &mut Vec<u32>,
+) {
+    visible.clear();
+    cov.resize(cov.len().max(region.w), 0);
+    let mut below = list;
+    while let Some((&k, rest)) = below.split_last() {
+        visible.push(k);
+        below = rest;
+        if !hides(tables, k, region, &mut cov[..region.w]) {
+            continue;
+        }
+        // The innermost group g of k's chain that may be isolated; the
+        // groups inside it are passed through (R48), so k is composited
+        // onto what g's instances are composited onto, directly or when a
+        // group below k closes. By R15 the instances below k in g come
+        // next. With no such group that is the root, which holds all.
+        let chain = tables.chain(tables.frame.instances[k as usize].group);
+        let isolated = chain.iter().rposition(|&g| {
+            let g = &tables.groups[g as usize];
+            g.opacity < 255 || g.clip.is_some()
+        });
+        below = match isolated {
+            None => &[],
+            Some(depth) => {
+                let in_g = |&k: &u32| {
+                    let group = tables.frame.instances[k as usize].group;
+                    tables.chain(group).get(depth) == Some(&chain[depth])
+                };
+                let n = below.iter().rev().take_while(|k| in_g(k)).count();
+                &below[..below.len() - n]
+            }
+        };
+    }
+    visible.reverse();
+}
+
+/// Whether instance `k`'s src has alpha 255 at every pixel of the region
+/// by its image's mark (R41). `cov` is scratch space for one row.
+fn hides(tables: &Tables, k: u32, region: Region, cov: &mut [u8]) -> bool {
+    let inst = &tables.frame.instances[k as usize];
+    let opaque = matches!(&tables.paints[k as usize], Some(p) if p.opaque());
+    let (raster, bx) = tables.instances[k as usize];
+    opaque
+        && inst.opacity == 255
+        && bx.is_some_and(|b| region.is_inside(b))
+        && (region.y0..region.y1()).all(|y| {
+            let (i0, j) = (region.x0 - i64::from(inst.dx), y - i64::from(inst.dy));
+            raster.coverage_into(j as i32, i0 as i32, cov);
+            cov.iter().all(|&c| c == 255)
+        })
+}
+
 #[cfg(test)]
 mod clip_tests;
+
+#[cfg(test)]
+mod image_tests;
 
 #[cfg(test)]
 mod tests {

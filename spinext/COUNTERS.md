@@ -70,6 +70,9 @@ the surface tiles (tx, ty) such that
   non-negative remainder, the raster tile that lands on (tx, ty) is an
   edge tile or a span tile.
 
+For an instance with a paint, C is its clip rectangle cut to the paint's
+footprint.
+
 Each placed tile is one *key*. Its kind (edge or span) is the raster
 tile's kind. The clip is not applied to the raster's pixels when
 deciding the kind: a clipped edge tile is still an edge tile.
