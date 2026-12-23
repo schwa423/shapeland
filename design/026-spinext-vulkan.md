@@ -1,5 +1,5 @@
 # 026 — Spinext: a Vulkan backend, started on the parts every path shares
-Status: Draft
+Status: In review
 Answers: none yet. Bears on OQ-38 (a Vulkan port), OQ-56 (a pool in
 pages under a 128 MiB binding), OQ-62 (relaxing pixel identity). Basis:
 D-103; `research/spinext-vulkan-feasibility-findings.md` (VF) and its
@@ -12,33 +12,36 @@ installed or downloaded.**
 **A new crate, `spinext-vulkan`, implements `Renderer` on Vulkan 1.3
 through the `ash` binding, runs on this Mac on KosmicKrisp, and is
 held to `cpu`'s bytes by the suites `metal` passes. Its kernels are
-hand-written GLSL beside the MSL, which is not touched. This draft
-asks approval only for steps that are kept whether the per-tile
-decision goes to the present path, the per-tile path or both: the
-integer rules proved on a kernel, ordering planned from a table of
-what each dispatch reads and writes, completion on a timeline
-semaphore, the scan kernels, and a harness. Two of them (v0, v1) and
-a measurement of explicit ordering on Metal (m1) need no download.**
+hand-written GLSL beside the MSL, which is not touched. Its steps
+are those kept whether the per-tile decision goes to the present
+path, the per-tile path or both. The pick is to wait for that
+decision, then start. An approval covers v0, m1 and v1 only, which
+need no download; v2 to v5 are asked for again with the SDK.**
 
 What is kept under each outcome [I, `spinext/reports/review-026.md`
 M1]:
 
 | Step | Present or both | Per-tile only | Port dropped |
 |---|---|---|---|
-| v0 rules and scan access table; v1 generator and planner | kept | kept | lost |
+| v0 rules and scan access table | kept | kept | lost |
 | m1 explicit ordering on Metal | kept | kept | kept as a figure |
+| v1 generator and planner | kept | kept; its shared-scratch case is a test only | lost |
 | v2 the SDK, device, harness | kept | kept | lost |
-| v3 scan kernels and the rules kernel | kept | kept (the probe uses the scan [VF 4.3]) | lost |
+| v3 scan kernels and the rules kernel | kept | the rules kernel and the scan's functions kept; the wrappers' bindings lost | lost |
 | v4 completion, deferred release, read-back | kept | kept | lost |
 | v5 scan timing | kept | kept | lost |
 | Not asked for: slots and early chains, keys, sort, place, rasterize, the drawing stage | after the decision | after the decision | |
 
-**Waiting loses nothing but time.** The decision is close: pt0a has
-been judged and pt0b is next (`spinext/PROGRESS.md`). What starting
-now buys is the first byte comparison of these kernels across Metal
-and Vulkan source (VF 5.1 found no such claim by any project), a
-table of which integer rules a port may rest on, and the cost of this
-layer's barriers. **Nothing here says anything about Android**: the
+**Waiting loses nothing but time**, and the decision is close: pt0a
+has been judged and pt0b is next (`spinext/PROGRESS.md`). v0, m1 and
+v1 give a small access table, on Metal the gain from overlapping
+independent work, a tested ordering plan and uncompiled GLSL. **They
+say nothing about Vulkan.** The first byte comparison of these
+kernels across Metal and Vulkan source (VF 5.1 found no such claim by
+any project), the table of rules a driver keeps and the layer's
+barrier cost come from v2 to v5. So little is gained by starting
+before the decision, and a builder's night is better spent elsewhere.
+**Nothing here says anything about Android**: the
 layer has subgroups of 32 and 64-bit integers, which part of Android
 lacks (VF 6.4), and no phone can be measured.
 
@@ -50,7 +53,7 @@ tests.
 
 | Question for the owner | Pick | Section |
 |---|---|---|
-| Q1 Start the kept steps now, or wait for the per-tile decision | start v0, v1 and m1 now (no download); the SDK is asked for again once m1 is read. If builders are short, this is the work to put off | 1, 9 |
+| Q1 Start the kept steps now, or wait for the per-tile decision | **wait.** After the decision: m1 first, then v0 and v1; an approval covers these three. v2 to v5 and download 1 are a second request, once m1 is read | 1, 9 |
 | Q2 Kernel source | MSL stays; GLSL 4.60 beside it for v0 to v5, compiled offline and checked in; one source is compared again when a path's kernels are written anew | 2 |
 | Q3 Floor | Vulkan 1.3; `shaderInt64` a checked feature; a device without it is refused until a two-word design | 3 |
 | Q4 Layer on macOS | KosmicKrisp only; MoltenVK not installed | 6 |
@@ -88,14 +91,12 @@ tests.
   drift); pt0d holds 0 differing pixels; pt1 finds rule I workable on
   the CPU with 292 of 729 golden scenes changed. **Neither the path
   nor the rule is decided**, and this design assumes neither.
-- design/025 (draft) states what a slot a frame asks of Vulkan.
 
 ## Goals / Non-goals
 
 Goals: steps that lose nothing to the per-tile decision; a kernel
-language; the kernel differences; where shared code lives; the host
-side; what can be tested with no phone; a stop figure; every download
-named.
+language; the kernel differences; the host side; what can be tested
+with no phone; a stop figure; every download named.
 
 Non-goals: any measurement on a phone, or a way to obtain one; GLES;
 WebGPU; presentation; frame slots and early chains on Vulkan (they
@@ -113,7 +114,7 @@ scene graph's renderer abstraction, which this crate does not touch.
 |---|---|---|---|
 | Device, memory, ordering, completion, deferred release, read-back, harness, SPIR-V build | needed | needed | now |
 | The integer rules (section 3) | needed | needed | now |
-| `scan.metal`'s block scan: 6 of the pipeline's 42 kernels [RV] | place, rasterize | used by the probe [VF 4.3] | now |
+| `scan.metal`'s block scan: 6 of the pipeline's 42 kernels [RV] | place, rasterize | its functions carry over; the probe has wrappers of its own with other bindings [R, `d2.patch`] | now: the three `raster_scan_*` wrappers |
 | The integer blend inside composite | needed | reused by the probe [VF 4.3] | with the drawing stage |
 | Slots, staging sets, early chains (design/019, 025) | needed | open | after the decision |
 | Segment, composite's lookup, both sorts, place, rasterize, reduce, the pool | needed | deleted or replaced | after the decision |
@@ -141,8 +142,8 @@ compared with the model's output [R, `tests/stage_check`].
 | Tooling | `slangc` for both backends | glslang, SPIRV-Cross | glslang, for Vulkan only |
 
 For v0 to v5 the kernels are the scan (120 lines [R]) and test
-kernels, so two sources cost little and risk nothing measured. The
-comparison is made again when a path's kernels are written anew: the
+kernels, so two sources cost little. The comparison is made again
+when a path's kernels are written anew: the
 per-tile kernels would be new on both sides, so "rewriting measured
 MSL" does not count against one source there, and a common subset of
 integer functions (walk, coverage, blend) included by both languages
@@ -272,15 +273,18 @@ script's Android list].
   the omission. The GLSL declarations take `readonly` from the table,
   so a kernel that writes a buffer the table calls read-only does not
   compile: a dependency cannot be left out for a buffer the table
-  names. The planner is plain Rust, tested with no GPU.
+  names. The planner is plain Rust, tested with no GPU. If m1 finds
+  no gain from overlap, the port puts a barrier after every dispatch,
+  which is correct with no table, and the planner stays a checker in
+  tests.
 - **Completion.** One timeline semaphore whose counter is design/014's
   value. It implements `model::timeline::Completion`, the seam
   `Timeline` is generic over [R], so `Timeline` is used unchanged. A
   replaced buffer is kept until the last value that read it completes.
   `Intermediates` has `Renderer` as a supertrait [R] and comes with
   the renderer.
-- **Timing.** Section 7. No timestamp queries in v0 to v5: on
-  KosmicKrisp each costs a dispatch and a resolve [VF 3.4].
+- **Timing.** Section 7; no timestamp queries, which on KosmicKrisp
+  each cost a dispatch and a resolve [VF 3.4].
 
 ### 6. Testing without a phone
 
@@ -306,10 +310,9 @@ script's Android list].
    64-bit module, so it is asked for when a two-word build exists.
 
 MoltenVK is not used: deprecated, not conformant, no GPU-assisted
-validation, timestamps at encoder ends [VF 6.1, 3.4]. A caution: this
-machine (M1 Max, macOS 26.6) is outside KosmicKrisp's conformance
-submission, and two of its listed troubles touch ballots and indirect
-dispatch [VF 6.2]. v0 to v5 use neither.
+validation [VF 6.1]. A caution: this machine (M1 Max, macOS 26.6) is
+outside KosmicKrisp's conformance submission, and two of its listed
+troubles touch ballots and indirect dispatch [VF 6.2], unused here.
 
 **What no test here can tell:** anything on Android; widths 16, 64
 and 128 on hardware; the cost of shared memory, atomics or barriers
@@ -343,18 +346,17 @@ seam commits and waits each run [RV]. It needs no GPU clock and holds
 pacing equal, which this GPU's idle penalty requires [VF 6.4].
 
 It shows translated MSL and this layer's barriers against
-hand-written MSL and Metal's own ordering. It does not show a phone's
-cost, the layer's CPU cost, or pipeline build time.
+hand-written MSL and Metal's own ordering; not a phone's cost, the
+layer's CPU cost, or pipeline build time.
 
 - **Stops for the owner:** a chain over **2.0 times** `metal`'s time
-  in two comparisons (D-66's rule). The one field report has the
-  layer at 55% to 95% of Metal's throughput, 1.05 to 1.8 times its
-  time [VF 6.3]. The figure is applied again to every later stage:
-  passing it on the scan says nothing about composite.
-- **Also stops:** a rules-kernel row or a scan byte that differs and
-  is traced to the layer or to Metal; a GPU hang twice on one kernel.
-- KosmicKrisp's speed is not a product figure: `metal` is the Mac's
-  backend.
+  at either length in two comparisons (D-66's rule). The one field
+  report has the layer at 55% to 95% of Metal's throughput, 1.05 to
+  1.8 times its time [VF 6.3]. For a later stage its own design names
+  the scene, the size and the chain, and the figure is read on that
+  stage alone and on the whole chain ported so far.
+- **Also stops:** a byte traced to the layer or to Metal; a GPU hang
+  twice on one kernel.
 
 ### 8. Downloads and installs, each for the owner to approve
 
@@ -378,16 +380,17 @@ Android NDK, any change to CI.
 
 ### 9. Steps
 
-Tests first; each waits for the one before unless said; a failed
-must-pass stops for the owner. All on a branch; none merges into
-`spinext` before v5's report is read.
+Tests first; a failed must-pass stops for the owner. All on a
+branch; none merges into `spinext` before v5's report is read. **An
+approval of this design covers v0, m1 and v1, started after the
+per-tile decision; v2 to v5 need a second word, with download 1.**
 
 | Step | Does | Waits for | Must pass |
 |---|---|---|---|
-| v0 | No code. The access table of the kernels v1 to v5 run (the six scan wrappers and the test kernels); other kernels get rows with the step that ports them. The clauses behind section 3's [RV] and (memory) marks, each read. The SDK's licence texts listed for the owner | approval | every buffer argument of the six wrappers is in the table, checked by a second reader against `const`; each mark confirmed or corrected with its clause |
+| v0 | No code. The access table of the kernels v1 to v5 run (the three `raster_scan_*` wrappers and the test kernels); other kernels get rows with the step that ports them. The clauses behind section 3's [RV] and (memory) marks, each read. The SDK's licence texts listed for the owner | approval | every buffer argument of the three wrappers is in the table, checked by a second reader against `const`; each mark confirmed or corrected with its clause |
+| m1 | On Metal, no download: four independent scan chains in one command buffer, ordered as the four reduces, the four sums, the four blocks: (a) in a serial encoder, (b) in a concurrent encoder with a barrier after every dispatch, (c) with a barrier after each of the three groups. Metal has both the dispatch type and the barrier [RV, its headers]. A new test file in `spinext-vulkan/tests/`, which calls the concurrent encoder itself (`spinext-metal`'s public helper is serial [R]) through a macOS-only dev-dependency on `objc2-metal` at the lock file's version; no source of `metal` changes | approval; a quiet machine | bytes equal in all three; a report of b/a (explicit ordering against Metal's) and c/b (the gain from overlap), by section 7's measure. Neither is a cost on Vulkan. **Decides:** if c is not established faster than b, the port puts a barrier after every dispatch and the planner is a checker only; v5 asks the same of the layer |
 | v1 | `spinext-vulkan` on every host: `glsl`, `access`, `plan`, `manifest`; the GLSL of the scan and the rules kernel written, not compiled | v0 | declarations match core's layouts field for field; over hand-written chains, among them two rasterize chains of one flush on shared scratch, the planner covers all three hazards within a command buffer and across two, and adds nothing between independent dispatches; one missing barrier of each kind, planted, fails by name; Android clippy 0 |
-| m1 | On Metal, no download: four independent scan chains interleaved in one command buffer, (a) in a serial encoder, (b) in a concurrent encoder with a barrier after every dispatch, (c) with v1's planned barriers. A new test file on the branch, built on `spinext-metal`'s public helpers and `msl::SCAN_SOURCE`; no source of `metal` changes | v1; a quiet machine | bytes equal in all three; a report with section 7's measure. If Metal offers no such encoder as believed (memory), the step reports that and ends |
-| v2 | The SDK (download 1). A device on KosmicKrisp; a report test: version, width, `shaderInt64`, group, binding and storage-buffer limits, which validation runs; the SPIR-V script; one trivial kernel | m1 read; download 1 and Q7 | Vulkan 1.3 or later with timeline semaphores; the kernel's bytes right; the planted wrong binding is reported; with the require variable set and the loader path wrong, the tests fail; a stale manifest fails |
+| v2 | The SDK (download 1). A device on KosmicKrisp, required by its reported driver name so that no other installed driver stands in; a report test: version, width, `shaderInt64`, group, binding and storage-buffer limits, which validation runs; the SPIR-V script; one trivial kernel | v1; the second request, download 1 and Q7 | Vulkan 1.3 or later with timeline semaphores; the kernel's bytes right; the planted wrong binding is reported; with the require variable set and the loader path wrong, the tests fail; a stale manifest fails |
 | v3 | The scan and the rules kernel | v2 | scan: lengths 0, 1, 255 to 257, 1023 to 1025, 2^20 and 2^20 + 1, a length word above the capacity, sums that wrap, outputs filled with a pattern first; group sizes 64, 128, 256; positions and total equal `flat_scan`'s and block sums a scan written in the test. Rules: every row equals Rust's, or is listed as a rule the port may not use. A planted off-by-one fails by element |
 | v4 | `Completion` on the semaphore under `Timeline` unchanged; deferred release; read-back with the host barrier; a set a dispatch; the planner on chains of scans | v3 | new cases: issue, poll, wait, two in flight, a buffer replaced while read stays alive until its value completes; each planted missing barrier is reported by synchronization validation, or the owner has ruled on its absence; 200 repeats under validation |
 | v5 | Timing by section 7: the scan chain on both backends, and P3's two forms. A report | v4; a quiet machine | the report exists with its tables and the machine's state; the stop figures applied |
@@ -398,16 +401,18 @@ must-pass stops for the owner. All on a branch; none merges into
 |---|---|
 | P1 The scan and the rules kernel give Rust's bytes through KosmicKrisp | a row or a v3 case still differs once the GLSL is corrected |
 | P2 The scan chain on Vulkan takes at most 1.3 times `metal`'s time [I] | over 1.3 in two comparisons; over 2.0 stops |
-| P3 Four independent scan chains interleaved: planned barriers take no longer than a barrier after every dispatch, on Metal (m1) and on the layer (v5) [I] | longer in two comparisons |
+| P3 Four independent scan chains interleaved: barriers only where needed are faster than a barrier after every dispatch, on Metal (m1) and on the layer (v5) [I] | not established faster: a barrier after every dispatch is used |
 | P4 Plain signed `/` agrees with the magnitude form on this layer | a rules-kernel row differs: the rule stands, and the driver is recorded |
-| P5 Synchronization validation runs on KosmicKrisp | v2 reports it does not: the planner's tests are then the only check of ordering, and the owner is asked |
+| P5 Synchronization validation runs on KosmicKrisp | v2 reports it does not: the planner's tests are then the only check of ordering, the host barrier has no check at all (this Mac's memory hides its omission), and the owner is asked |
 | P6 No step edits an existing test, a protected file or a source of `metal` | any is needed: stop and ask. D-119 covers small edits of unprotected tests, and neither downloads nor installs |
 
 **Protected files and existing tests.** None changes. Changed beside
 the new crate: the workspace manifest (a member), the lock file (the
 new crate's entry only), and the check script, which gains the crate
 in its Android list and a `vulkan` test stage under the GPU lock with
-the require variable set; v2's brief must name that edit.
+the require variable set; v2's brief must name that edit. From then
+on the full tier needs the SDK on this Mac; the fast tier runs the
+stage only when the crate is named.
 
 ## Portability notes
 
@@ -415,7 +420,8 @@ the require variable set; v2's brief must name that edit.
   Core-portable: the crate, the first Spinext backend meant for
   Android and Fuchsia. It uses no Vello or Forma type; the scene
   graph's renderer abstraction is not involved, and Forma stays
-  unmodified. Its own code names no Apple API; on macOS the `objc2`
+  unmodified. Its own code names no Apple API outside macOS-only
+  tests; on macOS the `objc2`
   crates come through `spinext-metal`, elsewhere none do (section 4).
 - Assumptions that are this Mac's, per D-103: width 32; `shaderInt64`;
   one coherent memory type; fast shared memory; no binding limit met.
@@ -428,28 +434,23 @@ the require variable set; v2's brief must name that edit.
 ## Testing plan
 
 Section 6 and the must-pass column of section 9. New tooling: the
-GLSL generator and its layout test; the manifest check; the planner's
-tests; the rules kernel and its Rust twin; a Vulkan harness (child
-processes, validation required, loud failure when required parts are
-missing). Reused unchanged: `model::flat`, `Timeline`, the test kit.
+GLSL generator, the manifest check, the planner's tests, the rules
+kernel and its Rust twin, a Vulkan harness. Reused unchanged:
+`model::flat`, `Timeline`, the test kit.
 
 ## Alternatives considered
 
-- **Wait for the per-tile decision before anything.** Loses nothing
-  but time (Q1). It lost to starting because v0, v1 and m1 cost no
-  download and answer questions both paths ask; it is the right call
-  if builders are short.
-- **The sort crate first** (VF 8, option a): the best suite and the
-  most Vulkan-specific code, but what the per-tile path deletes, and
-  on this machine it meets two open Metal bugs.
-- **Present-path kernels now** (keys in two words, the full access
-  table, slots and early chains). Lost under a per-tile decision.
-- **One source for both backends now**; **WGSL through naga** (64-bit
-  integers an extension, Metal side generated [VF 7]). Section 2.
-- **A floor of Vulkan 1.4.** Brings 64-bit integers in practice on a
-  tenth of recent entries against three fifths at 1.3 [VF 4.4]; it
-  removes neither the width, the binding limit nor driver faults.
-- **A shared crate first.** Section 4. **MoltenVK.** Section 6.
+- **Start v0, m1 and v1 before the per-tile decision.** They cost no
+  download and are kept either way, but say nothing about Vulkan, and
+  the decision is close (Q1).
+- **A barrier after every dispatch**, with no table and no planner.
+  Correct; what it costs is m1's and v5's question.
+- **The sort crate first** (VF 8, option a): the best suite, but
+  what the per-tile path deletes, and it meets two open Metal bugs.
+- **One source now**; **WGSL through naga** (64-bit integers an
+  extension [VF 7]): section 2. **A shared crate first**: section 4.
+- **A floor of Vulkan 1.4.** 64-bit integers in practice, on a tenth
+  of recent entries against three fifths at 1.3 [VF 4.4].
 
 ## Open questions introduced
 
@@ -466,8 +467,7 @@ To be numbered in `plan/open-questions.md` at approval:
 
 Not settled, and why: KosmicKrisp's licence and the SDK's installed
 size (not on the pages read); whether validation runs on the layer
-(needs the install); whether Metal's concurrent encoder gives m1 its
-three forms (memory; m1 finds out first); every Android cost.
+(needs the install); every Android cost.
 
 ## Sources read on the web (2026-12-22)
 

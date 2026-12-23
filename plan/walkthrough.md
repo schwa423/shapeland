@@ -41,7 +41,10 @@ item when he has gone over it. He may undo any of them.
       paint of R50's kind"), the paint kind as a switch with spare
       values, the kernel form as an index. The first changes approved
       spec text, so it waits for him; needed before step i1.
-- [ ] **design/026**, a Vulkan port: nine questions; in review.
+- [ ] **design/026**, a Vulkan port: seven questions; reviewed twice. The
+      pick is to **wait for the per-tile decision**, then measure
+      explicit ordering on Metal, then two steps without a download. The
+      SDK (393 MB, a licence only he can accept) is a later request.
 - [ ] **design/022's prediction P6 as worded can fail** for a reason that
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
