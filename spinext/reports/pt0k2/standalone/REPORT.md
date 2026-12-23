@@ -17,7 +17,7 @@ the two outputs with each other and with the same functions compiled for
 the CPU.
 
 1. `repeat.metal`: **two identical dispatches give different results** (0
-   to 4 of 384,000 words, varying from run to run), and 65 to 67 words
+   to 4 of 384,000 words, varying from run to run), and 63 to 67 words
    differ from the CPU. The kernel holds a
    function marked `noinline`, `wide_divide`, which no input of the test
    reaches. With the function inlined instead (`./repeat INLINED`) every
