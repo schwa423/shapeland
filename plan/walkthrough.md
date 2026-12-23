@@ -24,6 +24,12 @@ item when he has gone over it. He may undo any of them.
       `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
       contradicts its own must-pass there.
 
+- [ ] **Small gaps in design/022 filled for the effects crate**
+      (2026-12-22; `spinext/steps/e4-t.md`, "Rulings"): for example a blur
+      with two different widths takes its scale from the smaller; slack
+      goes to the front-most child first; when one effect does not fit,
+      smaller ones are still tried.
+
 ## Waiting for him
 
 - [ ] **design/025**, frames that draw several images first: seven
@@ -36,3 +42,7 @@ item when he has gone over it. He may undo any of them.
       values, the kernel form as an index. The first changes approved
       spec text, so it waits for him; needed before step i1.
 - [ ] **design/026**, a Vulkan port: nine questions; in review.
+- [ ] **design/022's prediction P6 as worded can fail** for a reason that
+      is not a fault: 32 sample lights in a row show steps of about 4/255
+      at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
+      a pixel".
