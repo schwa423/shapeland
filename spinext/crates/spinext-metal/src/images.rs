@@ -3,7 +3,7 @@
 
 //! Images on the GPU (design/024, section 2): a render into an image, and
 //! a pass of the caller's own work on images, on the renderer's one queue;
-//! and the image pool that holds them ([`ImagePool`]).
+//! and the image pool that holds them (`ImagePool`).
 //!
 //! **Who writes what, and when** (design/014's I2: the CPU writes a buffer
 //! only once the GPU is done with it):
@@ -17,7 +17,7 @@
 //! | a frame's image and paint rows | whole | its frame slot is reclaimed, as the frame's other tables |
 //!
 //! Each busy-until is given where the command buffer is committed
-//! ([`ImagePool::committed`]), to every image when the growth copy is in
+//! (`ImagePool::committed`), to every image when the growth copy is in
 //! it, since the copy writes them all.
 
 use core::ops::Range;
@@ -177,8 +177,9 @@ impl ImagePool {
         row.base = match self.ranges.take(row.words, align, completed) {
             Some(base) => base,
             None => {
+                let first = self.buffer.is_none();
                 let words = grown_words(self.ranges.words(), row.words, align);
-                self.grow(device, words.max(POOL_WORDS));
+                self.grow(device, if first { words.max(POOL_WORDS) } else { words });
                 self.ranges
                     .take(row.words, align, completed)
                     .expect("internal error: the pool was grown for these words")

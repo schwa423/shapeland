@@ -3162,7 +3162,7 @@ impl MetalRenderer {
     /// and commits them: per pass, place (on the GPU at [`Stages::Place`],
     /// else on the model), the sort on the pass key's sorted bits (on the
     /// GPU at [`Stages::Sort`] and later, else on the model), segment and
-    /// composite into `target_buffer`. Every buffer is grown first to the
+    /// composite into `pixels`. Every buffer is grown first to the
     /// most candidates a pass has, which no pass's keys exceed. The passes
     /// are encoded into `command_buffer` when given (after what it already
     /// holds: the frame's flush), else into a new one. The growth copy and

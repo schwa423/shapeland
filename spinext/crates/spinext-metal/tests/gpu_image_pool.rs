@@ -145,7 +145,10 @@ cases! {
     /// in flight, blocks on nothing and reads no pixel back.
     prediction_6_no_wait;
     /// Prediction 7: in a stream of frames that each make k images by
-    /// renders, the median frame waits, and at most k times.
+    /// renders, the median frame waits, and at most k times when the CPU
+    /// issues a frame only once the GPU has run the images of the last
+    /// one. Issued back to back, each of the frame's k + 1 renders may
+    /// wait once: the prediction does not hold there at k = 1.
     prediction_7_streams;
 }
 
@@ -1490,11 +1493,14 @@ mod cases {
     }
 
     /// READING: "`FrameLog::waits` a frame is 1" in a steady stream is
-    /// the median frame's. A single frame may wait twice at k = 1: once
-    /// for each slot, when the GPU has fallen a whole frame behind.
+    /// the median frame's. At k = 1 the image's render takes the slot of
+    /// the last frame's image, which is free if the GPU has run it, and
+    /// the frame takes the slot of the last frame. Issued back to back the
+    /// first slot is a race: without validation the CPU wins it, and the
+    /// median frame waits twice (5 runs of 5, 2026-12-23).
     fn streams() {
         const FRAMES: u32 = 40;
-        for k in [1u32, 2] {
+        for (k, paced) in [(1u32, true), (1, false), (2, true), (2, false)] {
             let mut w = World::new(0x1AA_00B3);
             let into: Vec<Held> = (0..k).map(|_| w.create(marked(64, 64))).collect();
             let mut waits = Vec::new();
@@ -1502,13 +1508,22 @@ mod cases {
             for _ in 0..FRAMES {
                 let (n, _, token) = frame_of_renders(&mut w, &into, BIG);
                 waits.push(n);
+                assert!(n <= k + 1, "k = {k}: {n} waits in one frame");
+                // The images' renders are committed just before the frame.
+                while paced && w.r.completed().get() + 1 < token.value().get() {
+                    std::thread::sleep(std::time::Duration::from_micros(100));
+                }
                 last = Some(token);
             }
             last.expect("a frame").wait();
-            println!("k = {k}: waits {waits:?}");
+            println!("k = {k}, paced {paced}: waits {waits:?}");
             waits.sort_unstable();
             let median = waits[waits.len() / 2];
-            assert!((1..=k).contains(&median), "k = {k}: {median} waits a frame");
+            let most = if paced { k } else { k + 1 };
+            assert!(
+                (1..=most).contains(&median),
+                "k = {k}, paced {paced}: {median} waits a frame"
+            );
         }
     }
 }

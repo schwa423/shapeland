@@ -277,7 +277,6 @@ macro_rules! selection {
 
             /// The goldens of scenes with images.
             #[test]
-            #[ignore = "i5"]
             fn image_goldens() {
                 run_in_child(concat!($selection, "/image_goldens"), CHECK_SMALL);
             }

@@ -43,6 +43,10 @@
 //! - **Pool**: the rasters' entries, row words and headers in persistent
 //!   GPU buffers, a header per slot; rasterize writes at its end, and a
 //!   compaction moves the held rasters to the front.
+//! - **Image pool**: the images' texels in one GPU buffer, written by the
+//!   CPU in place, by an upload dispatch at the head of a command buffer
+//!   that names the image, or by a render into the image (`images`,
+//!   design/024).
 //! - **Queue and flush**: a fill is queued when it is given and
 //!   rasterized at the next flush (made by a render, `raster_value()`
 //!   or an explicit `flush()`; a `release()` drops it), which cuts the

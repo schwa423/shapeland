@@ -64,7 +64,6 @@ fn goldens_match_at_4_threads() {
 /// golden with 1
 /// worker thread.
 #[test]
-#[ignore = "i5"]
 fn image_goldens_match_at_1_thread() {
     let report = goldens::check_goldens_images(&mut SimdRenderer::with_threads(1));
     assert_conforms(&report);
@@ -77,7 +76,6 @@ fn image_goldens_match_at_1_thread() {
 /// golden with 4
 /// worker threads.
 #[test]
-#[ignore = "i5"]
 fn image_goldens_match_at_4_threads() {
     let report = goldens::check_goldens_images(&mut SimdRenderer::with_threads(4));
     assert_conforms(&report);

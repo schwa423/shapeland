@@ -79,7 +79,6 @@ fn goldens_match_on_model() {
 /// golden on
 /// the model.
 #[test]
-#[ignore = "i5"]
 fn image_goldens_match_on_model() {
     let report = goldens::check_goldens_images(&mut ModelRenderer::new());
     assert_conforms(&report);

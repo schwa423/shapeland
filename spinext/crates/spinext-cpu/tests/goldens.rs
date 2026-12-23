@@ -301,7 +301,6 @@ fn regenerate_goldens() {
 /// Every golden scene with images, at tile sizes 4, 8 and 16, matches its
 /// golden.
 #[test]
-#[ignore = "i5"]
 fn image_goldens_match() {
     let report = goldens::check_goldens_images(&mut CpuRenderer::new());
     assert_conforms(&report);
