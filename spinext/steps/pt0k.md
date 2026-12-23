@@ -47,3 +47,54 @@ words.
 Rules: reading only (section "Rules" of `steps/d025.md`); no cargo, no
 GPU, no edit; a timing run may be in progress. Report under 600 words,
 most likely first.
+
+## Result (2026-12-23, by reading; nothing run)
+
+**No fault found in our kernels or in how the renderer encodes them.**
+- The noinline build changes one pipeline only: `pt_div_wide` is
+  compiled only into the coverage pipeline of rules 1 and 2, which has
+  its own library.
+- That pipeline's only input that may differ between two draws of a view
+  is the order of the records in a slot (an atomic rank). Its sum over
+  records does not depend on order, which is why the committed build
+  repeats.
+
+Candidates, most likely first:
+1. State held across the real call in the inlined callers (compiler or
+   driver): a wrong register that is itself repeatable turns into varying
+   pixels because the record order varies. The `mulhi` and floor forms
+   differ only on a branch that never calls, and their counts of varying
+   pixels differ by 20 times, which points at the code around the call
+   and not at the function's arithmetic.
+2. Call stack depth: pipelines are made without a descriptor, so the
+   default depth holds; an overflow should give an error, and none was
+   seen.
+3. Ordering of the staged form's second command buffer over shared
+   scratch: judged sound.
+4. Preconditions not asserted (d at most 2^21 in `pt_div_wide`; `dy` and
+   `b.w` passed unchecked): would explain a difference from the CPU, not
+   a frame that differs from itself.
+
+Ruled out: words read and never written, threadgroup memory and its
+barriers, SIMD-width assumptions, undefined shifts, divisions and float
+conversions, untracked buffers.
+
+## Experiments (pt0b's builder; outside the tree, never committed there)
+
+Smallest input first, one command at a time under the lock, kernel safety
+rules of `steps/g3.md`. Written now, run when the main session says so.
+- **A.** The coverage dispatch encoded twice over the same scratch into
+  two ranges, bytes compared, noinline build: one fill with one long
+  shallow edge (band width at least 8,192 subpixels, or m·t at least
+  2^32) and a short edge in the same slot. Equal: the result depends on
+  record order. Unequal: the pipeline is not repeatable on equal input.
+- **B.** As A with the records of the slot written in a fixed order, both
+  orders tried, against the CPU's bytes.
+- **C.** noinline, with the remainder returned by value in a struct.
+- **D.** noinline, pipeline from a descriptor with a call stack depth
+  of 4; and once under Metal's shader validation.
+- **E.** On the CPU: how many segments of Tiger's and Paris's zoom views
+  break the preconditions of candidate 4.
+Each also with the committed inlined build, which must repeat and equal
+the CPU. Stop at the first experiment that explains it, except that E is
+always run. Report under 300 words.
