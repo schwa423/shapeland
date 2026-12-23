@@ -17,6 +17,7 @@
 //!
 //! - [`mapping`], the recorder's clock on Mach host time.
 //! - [`file`], the trace file, its writer and its reader.
+//! - [`gpu`], a frame's GPU work as slices.
 //! - [`session`], a traced run's session and blocks, on the measuring
 //!   thread; the run's `trace` item and the directory's refusal.
 //! - [`summary`], `trace-summary`.
@@ -35,6 +36,7 @@ use crate::checksum::{Checksum, checksum_reader};
 pub mod cost;
 pub mod diff;
 pub mod file;
+pub mod gpu;
 pub mod mapping;
 pub mod names;
 pub mod session;

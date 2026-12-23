@@ -99,10 +99,14 @@ fn harness(args: &[&str]) -> (Option<i32>, String, String) {
 /// One frame's slices, each with its path, in order.
 type FrameSlices<'a> = Vec<(String, &'a Slice)>;
 
-/// The frames of `b`'s one track, every slice wholly inside its parent and
+/// The frames of the measuring thread's track, every slice inside its parent and
 /// none outside a frame.
 fn frames(b: &Block) -> Vec<FrameSlices<'_>> {
-    assert_eq!(b.tracks.len(), 1, "{}: the measuring thread alone", b.name);
+    assert_eq!(
+        b.tracks[0].name, MEASURE,
+        "{}: the measuring thread",
+        b.name
+    );
     let mut out: Vec<FrameSlices<'_>> = Vec::new();
     let mut open: Vec<(String, u64)> = Vec::new();
     for s in &b.tracks[0].slices {

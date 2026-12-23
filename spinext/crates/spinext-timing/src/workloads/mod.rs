@@ -96,6 +96,8 @@ mod prepare;
 mod stages;
 #[cfg(all(test, target_os = "macos"))]
 mod trace_glyph;
+#[cfg(all(test, target_os = "macos"))]
+mod trace_gpu;
 #[cfg(target_os = "macos")]
 mod xform;
 
