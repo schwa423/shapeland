@@ -13,6 +13,13 @@ An **indirect** dispatch takes its size from a GPU buffer. **F** is the
 fixed cost of one dispatch, the figure part F is measuring; every saving
 below is written as a count times F so that its number can be put in.
 
+## Outcome (2026-12-23)
+
+F inside a real frame is about 1.65 us, the low column below; an encoder
+boundary costs nothing; an indirect dispatch costs 3.7 us more than a
+direct one ([dispatch-cost.md](../spinext/reports/dispatch-cost.md)). So
+J1 is not built, J4 saves nothing, and J7 (direct sizes) comes first.
+
 ## Summary
 
 - **More than half of a frame's dispatches are the two radix sorts**

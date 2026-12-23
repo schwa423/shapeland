@@ -1,0 +1,49 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: 58b68be26cb21c4ce83de3e4ae672214d744f4fc
+# a_binary_sha256: ade4ea7c6ae4f674e6c24aa1f784cebcaa0e1eed46ad3a845af8212365882179
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1 bench_only zoom
+# a_flags: command-line
+# b_runs: 16
+# b_build: 58b68be26cb21c4ce83de3e4ae672214d744f4fc
+# b_binary_sha256: ade4ea7c6ae4f674e6c24aa1f784cebcaa0e1eed46ad3a845af8212365882179
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1 bench_only zoom pad Appended(40)
+# b_flags: command-line
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# a_samples_sha256: df109e9bf212a60e1f18a4642d95240400077e6c1830f84ac694d6fd81662982
+# a_samples_bytes: 915401
+# b_samples_sha256: d6dfb35222acbdc9d220a4610863e79a8faadcd60f0d6ab2caed52ab97b0b912
+# b_samples_bytes: 915607
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	16	1078.3327743411064	1071.4996606111526	1084.5838114619255	1144.5004492998123	1131.6658928990364	1146.7505246400833	1.0613610905030095	1.0488379211484986	1.0680704021453775	1.0183369428288966	established	0.0625	0.0625	0.7580645161290362	0.7580645161290362	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	frame_wall	16	16	2377.917	2371.5	2394.209	2448.292	2413.4590000000003	2455.4590000000003	1.0295952297746305	1.015516394756674	1.0331888261424074	1.0174024087419757	established	0.0625	0.0625	0.7580645161290362	0.7580645161290362	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	frame_cpu	16	16	1038.375	1032.834	1044.875	1039.209	1031.333	1052.458	1.0008031780426148	0.991546357219763	1.0128665862484922	1.021501999249445	not established	0	0.0625	0.5000000000000027	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	prepare_wall	16	16	936.459	931.7909999999999	945.4580000000001	934.25	929.166	938.5	0.9976411140263483	0.9902547789064978	1.0047344039067139	1.0146221208002706	not established	0	0.0625	0.5000000000000027	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	early_cpu	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	gpu_flush	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	gpu_frame	16	16	1078.3327743411064	1071.4996606111526	1084.5838114619255	1144.5004492998123	1131.6658928990364	1146.7505246400833	1.0613610905030095	1.0488379211484986	1.0680704021453775	1.0183369428288966	established	0.0625	0.0625	0.7580645161290362	0.7580645161290362	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	early_bubble	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	early_window	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	gpu_gap	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	16	96	95.917	96.042	95.959	94.875	96.083	0.9995729166666667	0.98828125	1.0008653314845126	1.0127332998420364	probe	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	16	848.0837568640709	845.5412462353706	848.2914417982101	845.1249450445175	412.24993765354156	848.124735057354	0.9965111797088367	0.48612033908170316	1.0002943764217667	2.05770936947702	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	16	2332.5	2322.916	2368.125	2316.458	1881.208	2366.25	0.9931224008574491	0.8081658253678445	1.015233714802725	1.2562195565998246	probe	0	0	1	1	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	16	94	93.958	94.125	94.042	94.041	94.208	1.0004468085106384	0.9995429616087751	1.0022243981353371	1.0026826626063639	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	16	254.875048995018	254.83407080173492	255.12464344501495	254.875048995018	254.75025177001953	254.99984622001648	1	0.9990211976450307	1.0004896408082726	1.0014698818870946	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
+bench/tiger-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	16	608.291	595.75	625.75	608.208	588.166	625.875	0.9998635521485604	0.9509697593087841	1.0367067606802156	1.090157442476141	probe	0.0625	0	1	0.5000000000000027	-	-	-	-
