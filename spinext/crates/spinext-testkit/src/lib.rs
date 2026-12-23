@@ -13,7 +13,8 @@
 //! [`scene`] describes scenes independently of any renderer, naming fills
 //! where frames name rasters; [`generate`] makes seeded fills, frames and
 //! frame sequences; [`play`] renders a sequence with or without raster
-//! reuse and with full or minimal damage.
+//! reuse and with full or minimal damage. [`image_scene`] describes
+//! scenes with images and paints.
 //!
 //! [`multiapp`] makes plausible desktop content (a system UI, a launcher
 //! and app windows with text) and sequences of typical interactions on
@@ -41,12 +42,14 @@ pub mod flat_renderer;
 pub mod generate;
 pub mod goldens;
 pub mod hash;
+pub mod image_scene;
 pub mod intermediates;
 pub mod multiapp;
 pub mod play;
 pub mod prepare_reference;
 pub mod rng;
 pub mod scene;
+pub mod textpage;
 pub mod workload;
 
 pub use prepare_reference::prepare_reference;

@@ -51,3 +51,18 @@ pub const MAX_DAMAGE_RECTS: usize = 1 << 16;
 /// 0..=255 and no check is needed; the constant exists so that every row
 /// of R7's table has one here.
 pub const MAX_OPACITY: u8 = 255;
+
+/// R7, R49: smallest image width or height, in texels.
+pub const MIN_IMAGE_DIMENSION: u32 = 1;
+
+/// R7, R49: largest image width or height, in texels.
+pub const MAX_IMAGE_DIMENSION: u32 = 8192;
+
+/// R7, R49: largest number of texels in one image.
+pub const MAX_IMAGE_TEXELS: u32 = 1 << 25;
+
+/// R7, R50: largest enlargement m of a paint.
+pub const MAX_PAINT_ENLARGEMENT: u8 = 8;
+
+/// R7, R50: largest |ax| or |ay| of a paint's origin, in pixels.
+pub const MAX_PAINT_ORIGIN: i32 = 1 << 20;

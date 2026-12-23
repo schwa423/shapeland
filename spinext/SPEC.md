@@ -66,6 +66,11 @@ produce output, for any input that exceeds one of these limits:
 | group nesting depth | ≤ 32 |
 | damage rectangles per frame | ≤ 2^16 |
 | opacity | 0..255 |
+| image width W_I and height H_I | 1 ≤ W_I, H_I ≤ 8192 |
+| image texels | W_I·H_I ≤ 2^25 |
+| paint enlargement m | 0..8 |
+| paint origin (pixels) | \|ax\|, \|ay\| ≤ 2^20 |
+| paints per frame | ≤ the frame's instances |
 
 Every other malformed input named in sections 2 and 3 (non-finite
 numbers, invalid colours, invalid group structure, path grammar errors)
@@ -73,12 +78,30 @@ is also an error. An error in preparing a fill fails that fill; an error
 in a frame fails the whole frame, and the target must then be left
 unchanged.
 
+A surface may have 2^26 pixels and an image 2^25 texels, so not every
+render fits in an image. Making an image beyond a limit is an error and
+makes none. A renderer may hold no images; making one is then an error.
+Writing to or releasing an image that is not held, writing a rectangle
+that is empty or not inside the image, or bytes that are not the
+rectangle's size, or a rectangle of a coverage image whose u0 is not a
+multiple of 4 or whose u1 is neither a multiple of 4 nor W_I (chosen so
+that every implementation may store four coverage texels a word), is an
+error and changes nothing. A frame's paints are checked last, after its
+instances, groups, R15's contiguity and its damage rectangles, in list
+order, each in this order: its instance exists and is above the previous
+paint's; its image is held; its source rectangle is not empty and lies
+inside the image; m; the origin. A render into an image must have that
+image's size as its surface, the image must be a colour image, and no
+paint of the frame may name it.
+
 **R8 (integer ranges, informative consequence of R7).** Within the
 limits, every quantity in sections 4 and 5 fits as follows: crossing
 numerators |2n + d| < 2^44 (i64); per-pixel cover |c| ≤ 2^25 and area
 |a| ≤ 2016·2^20 < 2^31 (i32); the coverage accumulator V of section 5
 satisfies |V| < 2^32 (i64). Section 6, including the factor of R48,
-needs only values ≤ 65025 + 255.
+needs only values ≤ 65025 + 255, except R50, whose largest intermediate
+is 255·4S² + 2S² = 66,977,792 at m = 8 and whose |nx|, |ny| are below
+2^23: unsigned and signed 32 bits.
 
 ## 2. Scene model
 
@@ -107,12 +130,24 @@ raster value (R30) together with its fill rule. A raster lives in its own
 pixel grid, the grid in which its prepared vertices are expressed.
 Placing it in a frame never changes it.
 
+**R49 (image).** An image is a grid of W_I × H_I texels (limits in R7)
+of one kind: *colour*, a texel being four bytes r, g, b, a read as a
+colour of R5, or *coverage*, a texel being one byte 0..255. An image may
+be marked *opaque*: a colour image is then drawn with alpha 255
+everywhere (R50); on a coverage image the mark has no effect. Texel
+(u, v) has 0 ≤ u < W_I and 0 ≤ v < H_I. Every texel of a new image is
+zero. A texel's bytes need not satisfy R5; R50 says what is drawn.
+
 **R12 (instance).** An instance has: a raster; an offset (dx, dy) of
 whole pixels; a colour (R5); an opacity 0..255; a clip rectangle
 [cx0, cx1) × [cy0, cy1) of whole pixels in surface coordinates; and a
 group (0 for the root, or a group index). Raster pixel (i, j) lands on
 surface pixel (i + dx, j + dy). The clip may extend past the surface or
 be empty (cx0 ≥ cx1 or cy0 ≥ cy1).
+
+An instance may have a paint (R50). Its colour is then still required
+and must pass R5; it is used only when the paint's image is a coverage
+image.
 
 **R13 (groups).** A frame has groups numbered 1..G. Group g has a parent
 p(g) with 0 ≤ p(g) < g (0 is the root), an opacity 0..255, and
@@ -128,15 +163,16 @@ effect are defined in R48.
 **R14 (frame).** A frame has: a surface size W × H; a background colour
 (R5); a z-ordered list of instances, first is bottom-most; the groups;
 and a list of damage rectangles [x0, x1) × [y0, y1) of whole pixels in
-surface coordinates.
+surface coordinates; and a list of paints, each naming one instance, in
+increasing instance order, at most one an instance.
 
 **R15 (contiguity).** For every group g, the instances whose chain
 contains g must occupy consecutive positions in the instance list (or
 none). A frame that breaks this is invalid. A group with no instances is
 allowed and has no effect.
 
-**R16 (scene).** A scene is a set of rasters and one frame whose
-instances and group clips refer to them.
+**R16 (scene).** A scene is a set of rasters, a set of images and one
+frame whose instances, group clips and paints refer to them.
 
 ## 3. Preparation
 
@@ -610,6 +646,9 @@ otherwise. It depends on the raster's covers anywhere to the left in
 that raster row, including pixels outside the surface, the clip or the
 damage.
 
+For an instance painted with an image (R50), the coverage is also 0 at
+every pixel outside the paint's footprint.
+
 **R48 (group clip coverage and factor).** For a group g with a clip, the
 clip coverage c_g at surface pixel (x, y) is the coverage (section 5,
 with the clip raster's fill rule) of clip raster pixel (x − dx, y − dy).
@@ -634,6 +673,28 @@ is eroded there; content inside a clipped group should extend past the
 clip's edge, so that the clip alone supplies the edge. A clip whose
 coverage is 0 or 255 everywhere has no such pixel (P5).
 
+**R50 (paint).** A paint is: an instance of the frame; an image; a
+source rectangle [u0, u1) × [v0, v1) of its texels, not empty and inside
+the image; an origin (ax, ay) of whole pixels in surface coordinates;
+and an enlargement m, with S = 2^m. This rule defines the paint of an
+enlargement by 2^m at a whole-pixel origin. Its *footprint* is the
+surface pixels [ax, ax + S·(u1 − u0)) × [ay, ay + S·(v1 − v0)); the cut
+of R37 belongs to this kind of paint. At surface pixel (x, y):
+nx = 2·(x − ax) + 1 − S, i = ⌊nx / 2S⌋, wx = nx − 2S·i;
+ny = 2·(y − ay) + 1 − S, j = ⌊ny / 2S⌋, wy = ny − 2S·j. With clamp(k,
+n) = min(max(k, 0), n − 1): U0 = u0 + clamp(i, u1 − u0),
+U1 = u0 + clamp(i + 1, u1 − u0), V0 = v0 + clamp(j, v1 − v0),
+V1 = v0 + clamp(j + 1, v1 − v0). For each byte c of a texel t, the
+paint's value is
+
+    p_c = ⌊((2S − wx)·(2S − wy)·t_c(U0, V0) + wx·(2S − wy)·t_c(U1, V0)
+          + (2S − wx)·wy·t_c(U0, V1) + wx·wy·t_c(U1, V1) + 2S²) / 4S²⌋
+
+computed exactly. For a colour image marked opaque, p_a is then set to
+255. For a colour image, p_r, p_g and p_b are then each replaced by
+min(p_c, p_a). At m = 0, wx = wy = 0 and p is t(U0, V0) before those two
+steps.
+
 **R38 (source colour).** With coverage cov, instance opacity o and
 instance colour (r, g, b, a):
 
@@ -642,6 +703,12 @@ instance colour (r, g, b, a):
 
 src is premultiplied: each colour byte is ≤ its alpha, since div255 is
 monotone.
+
+For an instance with a paint, p its value at the pixel (R50). Colour
+image: s = div255(cov·o) and src = (div255(p_r·s), div255(p_g·s),
+div255(p_b·s), div255(p_a·s)). Coverage image, p its one byte:
+s = div255(div255(cov·p)·o), and src as above from the instance's
+colour.
 
 **R39 (source-over).** Compositing src onto dst gives, for each of the
 four channels c:
@@ -687,6 +754,9 @@ way that gives the same bytes. Examples that do (each is exact):
 - Stopping the search downward (front-to-back) below an instance whose
   src_a is 255, within the same stack level: R39 gives out = src
   regardless of dst.
+- Stopping the search downward, within the same stack level, below an
+  instance whose paint's image is marked opaque, where cov = 255 and
+  o = 255: src_a is 255 by the mark, with no texel read.
 - Skipping a group that no instance covers at that pixel: if it is
   opened its buffer stays (0, 0, 0, 0) and closing it changes nothing,
   and if it is passed through nothing is composited.
@@ -728,6 +798,29 @@ at every pixel (R48), which is R40 run on that frame. The frame stays
 valid: every chain that contained g is one shorter, and each remaining
 group's instances stay consecutive (R15).
 
+**P7 (texel copy).** At m = 0, at a pixel of the footprint, the paint's
+value is the texel's bytes after R50's last two steps. Reason:
+wx = wy = 0, so p_c = ⌊(4·t_c + 2) / 4⌋ = t_c.
+
+**P8 (an image is a group's buffer).** Let group g hold instances k..l,
+its subgroups' included, and nothing else. Let a colour image I, not
+marked opaque, hold at each texel the colour R40 has on top of the stack
+when it closes g at the pixel that texel lands on, under a paint at
+m = 0 whose footprint contains every surface pixel where f_g ≠ 0; its
+texels at pixels where f_g = 255, where R40 gives g no buffer, may be
+anything. Replace g, its subgroups and those instances by one instance
+in p(g) with that paint, opacity o_g, a clip rectangle that holds the
+surface, and as its raster g's clip raster at the clip's offset, or with
+no clip a raster of coverage 255 on the footprint. Then F is unchanged
+at every pixel where f_g ≠ 255. Reason: there the instance's
+s = div255(cov·o) is f_g (R48), its src is t′ of R40 step 4, and both
+are composited onto the same level. Where f_g = 255 the group is passed
+through and F may differ (example 9.7).
+
+**P9 (whole-pixel move).** Adding (k, l) to a paint's origin gives new
+p(x + k, y + l) = old p(x, y): nx and ny depend on x − ax and y − ay
+only.
+
 ## 7. Damage
 
 **R42 (tile size).** A render uses a tile size T ∈ {4, 8, 16}.
@@ -755,20 +848,29 @@ tile sizes must agree on every pixel of D_4, and every pixel any of them writes 
 differ on pixels written by one and not another; there they hold F in
 one and the previous bytes in the other.
 
-*Informative.* Group clips (R48) need no rule here: a pixel's value
-depends on the scene at that pixel only, so R43 to R45 hold for frames
-with clipped groups as written.
+*Informative.* Group clips (R48) and paints (R50) need no rule here: a
+pixel's value depends on the scene at that pixel and, for each paint
+there, on at most four of its image's texels, so R43 to R45 hold as
+written. For m ≥ 1, texel (u, v) of a paint's source rectangle has a
+weight above 0 only at pixels (x, y) with
+2S·(u − u0) − S ≤ 2·(x − ax) < 2S·(u − u0) + 3S and the same in y; at
+m = 0 only at x − ax = u − u0, y − ay = v − v0.
 
 ## 8. Invariances and conformance
 
 **R46 (invariance).** For a given scene, previous target and tile size,
-the output bytes must not depend on: block or storage layout of
-rasters; thread count or scheduling; the order in which memory blocks
-are allocated; whether a raster was retained from an earlier frame or
+the output bytes must not depend on: block or storage layout of rasters;
+thread count or scheduling; the order in which memory blocks are
+allocated; whether a raster was retained from an earlier frame or
 rebuilt; whether instances refer to the same or to equal rasters;
-whether a clip raster is also used by an instance; the order of
-segments within a fill; or the implementation (`cpu`, `simd`,
-`metal`). Across tile sizes they may differ only as R45 allows.
+whether a clip raster is also used by an instance; the order of segments
+within a fill; how an image's texels were written (an upload, several
+uploads, a render, any other means) and when; where and how an image is
+stored; whether two paints name one image or two that draw alike (equal
+texels in their source rectangles, both colour or both coverage, and for
+colour both marked opaque or neither, R49); whether an image was kept
+from an earlier frame or made again; or the implementation (`cpu`,
+`simd`, `metal`). Across tile sizes they may differ only as R45 allows.
 
 **R47 (conformance properties).** Implementations will be tested for:
 
@@ -804,6 +906,12 @@ segments within a fill; or the implementation (`cpu`, `simd`,
     group of opacity 255 without a clip against the frame P6 names,
     nested inside an isolated group and around one; and items 9 and 10
     on such frames.
+12. R49, R50, R38, P7 to P9: frames with paints
+    byte-identical to `cpu`, at every m, both kinds, marked and
+    unmarked, with texels that break R5, source rectangles inside an
+    atlas and footprints partly off the surface; a new image reads zero;
+    every error of R7's image rows and text; and items 9 and 10 on such
+    frames.
 
 ## 9. Worked examples
 
@@ -1041,3 +1149,15 @@ e = −28; stored points (−2^28, −2^27), (2^28, −2^27), (2^28, 2^27),
 S_x = 2^38, a tie, X = 1; segments (1, 0) → (65, 0) → (65, 32) →
 (1, 32) → (1, 0), as R19 gives for the path moved by 1/64 (R20's
 example).
+
+### 9.11 An enlarged image
+
+A colour image 2 × 1, texels (200, 0, 0, 200) and (0, 0, 100, 255); the
+whole image as source; origin (0, 0); m = 1; footprint [0, 4) × [0, 2).
+In row 0, ny = −1, j = −1, wy = 3, and V0 = V1 = 0. Pixels 0 to 3: (nx,
+i, wx) = (−1, −1, 3), (1, 0, 1), (3, 0, 3), (5, 1, 1); p = (200, 0, 0,
+200), (150, 0, 25, 214), (50, 0, 75, 241), (0, 0, 100, 255). For pixel
+1, alpha is (3·200 + 255)·4 / 16 = 213.75, so 214. Pixel 1 with coverage
+255 and opacity 128 over white: s = 128, src = (75, 0, 13, 107),
+F = (223, 148, 161, 255). A coverage paint of value 96 with colour (0,
+0, 0, 128), coverage and opacity 255: s = 96, src = (0, 0, 0, 48).

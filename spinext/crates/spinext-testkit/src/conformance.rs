@@ -8,9 +8,9 @@
 //! a [`Report`]: the number of cases it ran and its failures, each naming
 //! the rule it tests, the case, and expected versus actual. A check never
 //! panics on a wrong answer. [`run_all`] runs the conformance checks
-//! ([`Check::ALL`]: checks 1 to 12 and 14), not the goldens check (13),
-//! which [`crate::goldens::check_goldens`] runs;
-//! [`assert_conforms`] panics with a readable summary if a report has
+//! ([`Check::ALL`]: checks 1 to 12, 14 and 15), not the goldens check (13),
+//! which [`crate::goldens::check_goldens`] runs; [`assert_conforms`]
+//! panics with a readable summary if a report has
 //! failures, for implementation crates to call from their tests:
 //!
 //! ```ignore
@@ -45,6 +45,7 @@ mod clips;
 mod corpus;
 mod frames;
 mod geometry;
+mod images;
 mod preparation;
 mod rasters;
 mod sequences;
@@ -60,6 +61,9 @@ pub use clips::check_clipped_frames;
 pub use corpus::check_corpus;
 pub(crate) use corpus::corpus_absent;
 pub use frames::{check_damage, check_frames, check_reuse, check_reuse_seeded};
+pub use images::{
+    RendersIntoImages, check_images, check_images_against, check_renders_into_images,
+};
 pub use preparation::check_preparation;
 pub use rasters::{
     check_p1_order, check_p2_translation, check_p3_r35_coverage, check_p4_shared_edges,
@@ -110,13 +114,19 @@ pub enum Check {
     /// 14. Frames with group clips (R47 item 11): clip fixtures, damage,
     ///     P5, P6 and the clip errors.
     ClippedFrames,
+    /// 15. Frames with images (R47 item 12): image fixtures, damage, P7 to
+    ///     P9, images made, written and released, and R7's image errors.
+    ///     [`run_all`] runs [`check_images`]; [`check_images_against`]
+    ///     compares with `cpu`'s frames too, and
+    ///     [`check_renders_into_images`] is for a renderer that can.
+    Images,
 }
 
 impl Check {
-    /// The conformance checks, 1 to 12 and 14, in that order: the checks
+    /// The conformance checks, 1 to 12, 14 and 15, in that order: the checks
     /// [`run_all`] runs. Not the goldens check (13); see
     /// [`crate::goldens::check_goldens`].
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Preparation,
         Self::RasterValues,
         Self::P1Order,
@@ -130,14 +140,16 @@ impl Check {
         Self::Sequences,
         Self::Corpus,
         Self::ClippedFrames,
+        Self::Images,
     ];
 
     /// The check's number: its place in R47's list, or 11 and 12, or 13
-    /// for the goldens, or 14 for clipped frames.
+    /// for the goldens, or 14 for clipped frames, or 15 for images.
     pub fn number(self) -> usize {
         match self {
             Self::Goldens => 13,
             Self::ClippedFrames => 14,
+            Self::Images => 15,
             _ => Self::ALL.iter().position(|&c| c == self).unwrap_or(0) + 1,
         }
     }
@@ -159,6 +171,7 @@ impl Check {
             Self::Corpus => "corpus",
             Self::ClippedFrames => "clipped frames",
             Self::Goldens => "goldens",
+            Self::Images => "images",
         }
     }
 }
@@ -277,7 +290,7 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs the conformance checks of [`Check::ALL`], 1 to 12 and 14. The
+/// Runs the conformance checks of [`Check::ALL`], 1 to 12, 14 and 15. The
 /// goldens check (13) is run separately, by [`crate::goldens::check_goldens`].
 pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     let mut report = Report::default();
@@ -294,6 +307,7 @@ pub fn run_all(prepare: PrepareFn, renderer: &mut dyn Renderer) -> Report {
     report.merge(check_sequences(prepare, renderer));
     report.merge(check_corpus(prepare, renderer));
     report.merge(check_clipped_frames(prepare, renderer));
+    report.merge(check_images(prepare, renderer));
     report
 }
 

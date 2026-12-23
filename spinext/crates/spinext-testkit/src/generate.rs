@@ -25,15 +25,23 @@
 //! every generated scene and sequence that tests pin. A group
 //! clip in a scene description names a fill, as `FrameDesc::groups`
 //! describes ([`clip_of`], [`clip_fill`]).
+//!
+//! [`image_scene`] and [`image_sequence`] make scenes with images and
+//! paints (R49, R50), of types of their own; they add nothing to what the
+//! generators above give.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use spinext_core::{
-    Color, Fill, FillRule, Group, GroupClip, Path, PathCommand, Point, Rect, SurfaceSize, Transform,
+    Color, Fill, FillRule, Group, GroupClip, ImageDesc, ImageId, ImageKind, Paint, Path,
+    PathCommand, Point, Rect, SurfaceSize, TexelRect, Transform,
 };
 
+use crate::image_scene::{
+    ImageContent, ImageSceneDesc, footprint, pixels_reading, random_write_rect,
+};
 use crate::multiapp::text::KAPPA;
 use crate::rng::Rng;
 use crate::scene::{
@@ -1486,5 +1494,355 @@ pub fn sequence_with(seed: u64, size: SurfaceSize, steps: usize, options: Option
     Sequence {
         initial,
         steps: out,
+    }
+}
+
+// ------------------------------------------------------------------- images
+
+/// The largest enlargement R7 allows.
+const MAX_M: i64 = spinext_core::limits::MAX_PAINT_ENLARGEMENT as i64;
+
+/// Random texels of `desc`. A colour image's break R5 in half of the
+/// images; every image has some texels of 0 and of 255.
+fn image_texels(rng: &mut Rng, desc: ImageDesc) -> ImageContent {
+    let n = desc.width as usize * desc.height as usize;
+    let any_bytes = one_in(rng, 2);
+    let mut texels = Vec::with_capacity(n * desc.kind.texel_bytes());
+    for _ in 0..n {
+        match desc.kind {
+            ImageKind::Color if any_bytes => {
+                texels.extend(rng.next_u64().to_le_bytes()[..4].iter().copied());
+            }
+            ImageKind::Color => texels.extend(color(rng).to_bytes()),
+            ImageKind::Coverage => texels.push(opacity(rng)),
+        }
+    }
+    ImageContent::new(desc, texels)
+}
+
+/// A random image: 1 to 12 texels a side, colour (marked opaque or not)
+/// or coverage.
+fn image(rng: &mut Rng) -> ImageContent {
+    let mut side = || match rng.below(6) {
+        0 => 1,
+        _ => rng.range(2, 12) as u32,
+    };
+    let (width, height) = (side(), side());
+    let kind = if one_in(rng, 3) {
+        ImageKind::Coverage
+    } else {
+        ImageKind::Color
+    };
+    let opaque = kind == ImageKind::Color && one_in(rng, 3);
+    image_texels(
+        rng,
+        ImageDesc {
+            width,
+            height,
+            kind,
+            opaque,
+        },
+    )
+}
+
+/// A random source rectangle of an image: often the whole of it, else a
+/// part, as an atlas has.
+fn image_source(rng: &mut Rng, desc: ImageDesc) -> TexelRect {
+    let mut span = |n: u32| {
+        if one_in(rng, 3) {
+            return (0, n);
+        }
+        let a = rng.below(n as usize) as u32;
+        (a, a + 1 + rng.below((n - a) as usize) as u32)
+    };
+    let (u0, u1) = span(desc.width);
+    let (v0, v1) = span(desc.height);
+    TexelRect::new(u0, v0, u1, v1)
+}
+
+/// An origin that puts a footprint `length` pixels long somewhere over
+/// [0, extent), at any place of it and so past either edge, or sometimes
+/// just off the surface.
+fn paint_origin(rng: &mut Rng, extent: u32, length: i64) -> i32 {
+    let e = i64::from(extent);
+    (match rng.below(16) {
+        0 => -length - rng.range(0, 2),
+        1 => e + rng.range(0, 2),
+        2 => 0,
+        _ => rng.range(0, e - 1) - rng.range(0, length - 1),
+    }) as i32
+}
+
+/// A random paint of instance `k` with one of `images`.
+fn image_paint(rng: &mut Rng, size: SurfaceSize, k: usize, images: &[ImageContent]) -> Paint {
+    let image = rng.below(images.len());
+    let source = image_source(rng, images[image].desc);
+    let m = rng.range(0, MAX_M);
+    let length = |a: u32, b: u32| i64::from(b - a) << m;
+    Paint {
+        instance: k as u32,
+        image: ImageId(image as u32),
+        source,
+        ax: paint_origin(rng, size.width, length(source.u0, source.u1)),
+        ay: paint_origin(rng, size.height, length(source.v0, source.v1)),
+        m: m as u8,
+    }
+}
+
+/// A random valid scene with images: [`scene_with`], with group clips in
+/// half of the scenes, to which two to five instances of a rectangle over
+/// the whole surface are added, each beside another instance and in its
+/// group; one to four images, of both kinds, marked and unmarked, with
+/// texels that break R5; and paints, on most of the added instances and
+/// some of the others, with any m, sources that are part of an image,
+/// and footprints past every edge of the surface. There is at least one
+/// paint. Damage is the whole surface.
+pub fn image_scene(seed: u64, size: SurfaceSize) -> ImageSceneDesc {
+    let mut rng = Rng::new(seed ^ 0x1AA_6E00);
+    let options = Options {
+        clips: one_in(&mut rng, 2),
+    };
+    let mut scene = scene_with(seed, size, options);
+    let cover = FillId(scene.fills.keys().last().map_or(0, |f| f.0 + 1));
+    let (w, h) = (f64::from(size.width), f64::from(size.height));
+    let mut path = Path::new();
+    path.move_to(-2.0, -2.0)
+        .line_to(w + 2.0, -2.0)
+        .line_to(w + 2.0, h + 2.0)
+        .line_to(-2.0, h + 2.0)
+        .close();
+    scene.fills.insert(
+        cover,
+        Arc::new(Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        }),
+    );
+    for _ in 0..rng.range(2, 5) {
+        let k = rng.below(scene.frame.instances.len());
+        let mut inst = instance(&mut rng, size, cover, scene.frame.instances[k].group);
+        (inst.dx, inst.dy) = (rng.range(-2, 2) as i32, rng.range(-2, 2) as i32);
+        if inst.opacity == 0 {
+            inst.opacity = 255;
+        }
+        scene
+            .frame
+            .instances
+            .insert(k + usize::from(one_in(&mut rng, 2)), inst);
+    }
+    let images: Vec<ImageContent> = (0..rng.range(1, 4)).map(|_| image(&mut rng)).collect();
+    let mut paints = Vec::new();
+    for (k, inst) in scene.frame.instances.iter().enumerate() {
+        let painted = if inst.fill == cover {
+            !one_in(&mut rng, 8)
+        } else {
+            one_in(&mut rng, 3)
+        };
+        if painted {
+            paints.push(image_paint(&mut rng, size, k, &images));
+        }
+    }
+    if paints.is_empty() {
+        paints.push(image_paint(&mut rng, size, 0, &images));
+    }
+    ImageSceneDesc {
+        scene,
+        images,
+        paints,
+    }
+}
+
+/// What an [`ImageStep`] changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ImageStepKind {
+    /// A paint's origin moves by a few pixels.
+    MoveOrigin,
+    /// A paint's m changes, and its origin where the footprint would
+    /// else be off the surface.
+    Enlarge,
+    /// A paint gets another image or another source rectangle.
+    Reimage,
+    /// An instance gets a paint, or loses the one it has.
+    Toggle,
+    /// A rectangle of an image's texels is written.
+    WriteTexels,
+    /// An image is made again with other texels and, a colour image, the
+    /// other mark.
+    Remake,
+    /// An image is made again as it was; nothing on the surface changes.
+    MakeAgain,
+    /// A painted instance's opacity and colour change.
+    Restyle,
+    /// A painted instance moves under its paint.
+    MoveInstance,
+}
+
+impl ImageStepKind {
+    /// Every kind.
+    pub const ALL: [Self; 9] = [
+        Self::MoveOrigin,
+        Self::Enlarge,
+        Self::Reimage,
+        Self::Toggle,
+        Self::WriteTexels,
+        Self::Remake,
+        Self::MakeAgain,
+        Self::Restyle,
+        Self::MoveInstance,
+    ];
+}
+
+/// One step of an [`ImageSequence`]: the scene after it and what a
+/// renderer that keeps its images does to get there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageStep {
+    /// What changed.
+    pub kind: ImageStepKind,
+    /// The scene after the step. Its damage covers every pixel the step
+    /// changed and little else. Its fills are the initial scene's.
+    pub scene: ImageSceneDesc,
+    /// Images, by index, made anew: released, created and written whole.
+    pub made: Vec<usize>,
+    /// Rectangles of kept images whose texels were written.
+    pub written: Vec<(usize, TexelRect)>,
+}
+
+/// A scene with images and steps that change it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageSequence {
+    /// The seed.
+    pub seed: u64,
+    /// The first scene; its damage is the whole surface.
+    pub initial: ImageSceneDesc,
+    /// The steps, in order.
+    pub steps: Vec<ImageStep>,
+}
+
+/// A random sequence: [`image_scene`] and `steps` steps, each of a kind
+/// drawn from [`ImageStepKind::ALL`].
+pub fn image_sequence(seed: u64, size: SurfaceSize, steps: usize) -> ImageSequence {
+    let mut rng = Rng::new(seed ^ 0x1AA_6E5E);
+    let initial = image_scene(seed, size);
+    let mut scene = initial.clone();
+    let steps = (0..steps)
+        .map(|_| {
+            let kind = pick(&mut rng, &ImageStepKind::ALL);
+            image_step(&mut rng, &mut scene, kind)
+        })
+        .collect();
+    ImageSequence {
+        seed,
+        initial,
+        steps,
+    }
+}
+
+/// Applies a step of `kind` to `desc`, damage included.
+fn image_step(rng: &mut Rng, desc: &mut ImageSceneDesc, kind: ImageStepKind) -> ImageStep {
+    let size = desc.scene.frame.size;
+    let mut damage: Vec<Rect> = Vec::new();
+    let mut made = Vec::new();
+    let mut written = Vec::new();
+    let k = rng.below(desc.paints.len());
+    match kind {
+        ImageStepKind::MoveOrigin | ImageStepKind::Enlarge | ImageStepKind::Reimage => {
+            damage.push(desc.paint_bounds(k));
+            let old = desc.paints[k];
+            let p = &mut desc.paints[k];
+            match kind {
+                ImageStepKind::MoveOrigin => {
+                    p.ax += rng.range(-5, 5) as i32;
+                    p.ay += rng.range(-5, 5) as i32;
+                }
+                ImageStepKind::Enlarge => {
+                    p.m = ((i64::from(p.m) + rng.range(1, MAX_M)) % (MAX_M + 1)) as u8;
+                    let at = intersect(footprint(p), Rect::of_surface(size));
+                    if at.is_empty() {
+                        let length = |a: u32, b: u32| i64::from(b - a) << p.m;
+                        let (s, w, h) = (p.source, size.width, size.height);
+                        (p.ax, p.ay) = (
+                            paint_origin(rng, w, length(s.u0, s.u1)),
+                            paint_origin(rng, h, length(s.v0, s.v1)),
+                        );
+                    }
+                }
+                _ => {
+                    let other = image_paint(rng, size, old.instance as usize, &desc.images);
+                    (p.image, p.source) = (other.image, other.source);
+                }
+            }
+            damage.push(desc.paint_bounds(k));
+        }
+        ImageStepKind::Toggle => {
+            let i = rng.below(desc.scene.frame.instances.len());
+            match desc
+                .paints
+                .binary_search_by_key(&(i as u32), |p| p.instance)
+            {
+                Ok(at) if desc.paints.len() > 1 => {
+                    desc.paints.remove(at);
+                }
+                Ok(_) => {}
+                Err(at) => desc
+                    .paints
+                    .insert(at, image_paint(rng, size, i, &desc.images)),
+            }
+            damage.push(desc.scene.instance_bounds(i));
+        }
+        ImageStepKind::WriteTexels => {
+            let image = desc.paints[k].image;
+            let i = image.0 as usize;
+            let rect = random_write_rect(rng, desc.images[i].desc);
+            let fresh = image_texels(rng, desc.images[i].desc);
+            desc.images[i].write(rect, &fresh.rows(rect));
+            for (j, p) in desc.paints.iter().enumerate() {
+                if p.image == image {
+                    damage.push(intersect(pixels_reading(p, rect), desc.paint_bounds(j)));
+                }
+            }
+            written.push((i, rect));
+        }
+        ImageStepKind::Remake | ImageStepKind::MakeAgain => {
+            let image = desc.paints[k].image;
+            let i = image.0 as usize;
+            if kind == ImageStepKind::Remake {
+                let mut d = desc.images[i].desc;
+                d.opaque = d.kind == ImageKind::Color && !d.opaque;
+                desc.images[i] = image_texels(rng, d);
+                for (j, p) in desc.paints.iter().enumerate() {
+                    if p.image == image {
+                        damage.push(desc.paint_bounds(j));
+                    }
+                }
+            } else {
+                let (x, y) = (
+                    rng.below(size.width as usize) as i32,
+                    rng.below(size.height as usize) as i32,
+                );
+                damage.push(Rect::new(x, y, x + 6, y + 3));
+            }
+            made.push(i);
+        }
+        ImageStepKind::Restyle => {
+            damage.push(desc.paint_bounds(k));
+            let (o, c) = (opacity(rng), color(rng));
+            let inst = &mut desc.scene.frame.instances[desc.paints[k].instance as usize];
+            (inst.opacity, inst.color) = (o, c);
+        }
+        ImageStepKind::MoveInstance => {
+            damage.push(desc.paint_bounds(k));
+            let inst = &mut desc.scene.frame.instances[desc.paints[k].instance as usize];
+            inst.dx += rng.range(-3, 3) as i32;
+            inst.dy += rng.range(-3, 3) as i32;
+            damage.push(desc.paint_bounds(k));
+        }
+    }
+    desc.scene.frame.damage = damage;
+    ImageStep {
+        kind,
+        scene: desc.clone(),
+        made,
+        written,
     }
 }

@@ -119,6 +119,7 @@ impl Frames for PrepareAll {
                 ),
             ],
             gpu: None,
+            traced: None,
         })
     }
 }

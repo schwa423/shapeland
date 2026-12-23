@@ -1794,3 +1794,148 @@ Read narrowly, as exceptions of D-118's kind:
   `SPEC.md` or `COUNTERS.md`, approval of a design, merging work whose
   design he has not approved, downloads, installs.
 - Each one is entered in `plan/walkthrough.md` when it is made.
+
+## D-120 — Per-tile: the cause of its slow crossings is measured before anything is rebuilt (2026-12-23)
+
+Josh: "Yes, do the per-tile measurement". Covered: experiments 1 and 2
+of `research/spinext-per-tile-slots.md` section 6, on the per-tile side
+branch only: the records stage's by-slot and by-segment dispatches timed
+apart, and empty and solid slots counted; one short GPU run; no kernel
+changes; nothing merged. If the by-slot part is under 80% of the stage on
+Paris 2048 x 2048 `crossing-back-in`, the rebuild (form F1) is dropped
+and per-tile stays an option for pans and shapes drawn once. If not, the
+rebuild comes back to him as a question of its own.
+
+## D-121 — design/027 is timed as built; its automatic form is what may be merged (2026-12-23)
+
+design/027 shares straight-edged paths across detail levels. As built, the
+caller sorts the paths: it finds the curve-free ones at load and asks for
+them through a second call. Josh asked for the sorting to happen by
+itself, at a path's first flattening. "Yes, time it as built, then draft
+the automatic version and make sure that's no slower than as built before
+accepting it."
+
+- The judged run of design/027's step s3 goes ahead, unchanged. If it
+  misses its targets, the design ends and its code is not merged.
+- If it meets them, an amendment is drafted: flattening marks a path
+  without curves, such a path is valid at every level, and the layer
+  chooses the map, so the caller keeps its one call. It goes to Josh
+  before it is built.
+- **The automatic form is accepted only if it is no slower than the form
+  as built**, by a judged comparison of the two on the same blocks
+  (`shared-levels` and `bench-second`), any slower verdict repeated
+  (D-66).
+- design/027 is not approved for merging as written; the form in which
+  the caller sorts does not enter `spinext`.
+
+## D-122 — design/025, one slot a frame, is approved with its seven picks (2026-12-23)
+
+"For now, approved with 7 picks, building only CPU model first."
+
+- Built now: f1, the CPU model, which already stands on a side branch;
+  it is merged when the full check passes.
+- f2 to f4, the renderer's part, wait until a trace or `Blur` shows the
+  wait (design/025, Q7), **and Josh is asked again before f2**.
+- The alternatives carry fuller reasons for and against, as he asked,
+  with a note on which parts callers will come to lean on.
+- He wants to understand this one better some day: it is a design that
+  could be accepted, never looked at again, and still shape later ones.
+  It is therefore gone over with him before f2, and before a Vulkan port
+  (design/026) or an effects API builds on `begin_frame` or on the rule
+  that fills come first.
+
+## D-123 — The full check runs the renderer's GPU tests with debug checks on (2026-12-23)
+
+When `spinext-metal` differs from what is pushed on `spinext`, the full
+tier of `spinext/scripts/check.sh` runs that crate's tests a second time:
+optimized, with debug assertions and overflow checks on. Reason: the check
+that would have named the compaction fault of 12-18 was there, but only in
+debug builds, and the full tier runs release builds. The checks of rules
+I2 and I3 are now on in every build; this run covers the others.
+
+## D-124 — The two compiler faults are reported to Apple, by Josh (2026-12-23)
+
+The report's text and the example programs are prepared
+(`spinext/reports/pt0k2/standalone/REPORT.md`); Josh reviews and submits
+them under his own account. Nothing in them names this project. The
+examples are run again after each macOS update, since Apple may not say
+when it is fixed.
+
+## D-125 — Flattening on extra CPU threads is dropped (2026-12-23)
+
+"Yes, drop the multithreaded flattening." design/018's step h3 and its
+amendment (D-96) are not merged: Paris's crossings to a new level come
+out about 10% shorter, but steady zooming on Paris 3 to 5% slower, twice
+(`h3c-bench`), against D-96's condition. The branch `spinext-h3` stays
+until the timing of design/027 is in.
+
+`plan/branches.md` lists every unmerged branch with its status, as he
+asked in the same message; it is kept current with each branch made,
+merged, parked or dropped.
+
+## D-126 — Three sentences on images in SPEC.md, and design/022's P6, say what they mean (2026-12-23)
+
+No pixel changes. Josh approved the changes and asked that the first not
+lean on words a reader has to look up ("kind", "marking").
+
+- **R46**: two paints draw alike when their images have equal texels, are
+  both colour or both coverage, and, if colour, are both marked opaque or
+  neither. The old text was false for the other cases.
+- **R49**: an opaque mark on a coverage image has no effect. That is what
+  every renderer does; one new test pins it.
+- **R37**: the cut to the footprint is said of an instance painted with
+  an image, so that it will not cut a gradient, which has no footprint.
+- **design/022, P6**: both sides are averaged over the pixel's area; at a
+  single point the 32 × 32 reference is itself off by about 4/255.
+
+design/024's Appendix A keeps the first wording; SPEC.md is what holds.
+
+## D-127 — Per-tile: boxes trimmed to the guard are tried; the rebuild is dropped (2026-12-23)
+
+pt0m's repeat on mains power puts 76.8% of the worst frame's records
+stage on slots, under the 80% agreed in D-120: form F1 (about 480 lines)
+is not built. "Approve trying that trimming experiment on the per-tile
+side branch, with nothing merged": form (d) of the study, step pt0t. If
+the crossing is still not level with the present renderer, per-tile stays
+an option for pans and shapes drawn once.
+
+## D-128 — design/026, a Vulkan backend: only m1 starts now (2026-12-23)
+
+"design/026 with only the side-by-side experiment on Metal started now
+and everything else waiting for the per-tile decision." m1 asks whether
+independent dispatches run side by side beat a barrier after each, on
+Metal; it needs no download and changes nothing in `spinext-metal`, and
+its answer serves today's renderer too. v0 and v1 wait for the per-tile
+decision. The SDK (393 MB, its licence for Josh to accept) and v2 to v5
+are asked for again. The other picks (Q2 to Q7) stand as written.
+
+## D-129 — Tracer and blur choices gone over; GPU stages placed by a paired clock reading (2026-12-23)
+
+Kept as they are: the cut GPU stage, the arrow's start, the blur's scale
+rule (D-114). Josh asked for the lasting fix of the first: a `testing`
+hook reads the CPU's and the GPU's clocks together
+(`MTLDevice sampleTimestamps:gpuTimestamp:`, OQ-48), and the trace places
+stages by it instead of counting back from the command buffer's end. The
+cut stays for what the reading's own error leaves. If the call does not
+return a usable pair, the present placing stays and he is told. All of
+the blur's design is looked at again before a product (OQ-67).
+
+## D-130 — "Opaque" is said at each use of an image, not at its creation (2026-12-23)
+
+Josh, on OQ-65 (1): Flatland1 set the blend mode on the image and it was
+a mistake; today it is set, and stays set, on the layer, while the image
+attached to the layer can change every frame. "For us, moving to 'draw
+this image' command seems right."
+
+- `opaque` moves from `ImageDesc` to `Paint`, in the spec (R46, R49, R50
+  and the reasons that name the mark), design/024, all renderers and the
+  tests that set it. Expected: every golden image stays as it is; if one
+  changes, the step stops. Done after the GPU image merge and before
+  images are exposed outside Spinext (step i6).
+- **What the word means here, and does not.** It is not a blend mode. A
+  blend mode says how a pixel is combined with what is below; REPLACE
+  writes even translucent pixels as they are. Opaque is a statement about
+  the texels. Spinext does not trust it: it *reads* alpha as 255 (R50),
+  so a wrong statement gives a defined picture on every renderer, and
+  coverage and opacity still blend. A REPLACE mode does not exist in
+  Spinext and is not added by this; OQ-68.

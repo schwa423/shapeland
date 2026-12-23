@@ -75,6 +75,8 @@ spinext-sort = { path = "spinext/crates/spinext-sort" }
 # Test oracles and the conformance suite: a dev-dependency only, never
 # published, so it carries no version.
 spinext-testkit = { path = "spinext/crates/spinext-testkit" }
+# The trace recorder (design/021): `std` only, no dependency.
+spinext-trace = { path = "spinext/crates/spinext-trace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

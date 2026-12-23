@@ -30,6 +30,10 @@
 #         (default: every Spinext crate that builds for android), every
 #         test once. The GPU crates' tests run with Metal required, under
 #         the lock; the other crates' tests run without it.
+#         When spinext-metal differs from CHECKED_BASE, its tests run once
+#         more, optimized but with debug assertions and overflow checks on
+#         (stage gpu-checked; D-123). The 200-repeat soak, which refuses
+#         debug assertions, is left out of that run.
 #
 # Environment:
 #   FEATURES=baselines   also clippy and test spinext-timing with that
@@ -42,6 +46,8 @@
 #   TIMING_DEFAULT=1     fast tier with FEATURES: see above
 #   GPU_LOCK=DIR         the lock directory shared by every job that uses
 #                        the GPU or times anything (required)
+#   CHECKED_BASE=REV     what spinext-metal is compared with to decide on
+#                        the gpu-checked stage (default origin/spinext)
 #   SPINEXT_CORPUS, SPINEXT_BENCH_SCENES: default to this worktree's
 #                        spinext/corpus and target/bench-scenes
 #
@@ -76,7 +82,7 @@ for d in $SPINEXT_CORPUS $SPINEXT_BENCH_SCENES; do
 done
 
 GPU_CRATES=(spinext-metal spinext-retain spinext-timing)
-ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing)
+ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-metal spinext-retain spinext-timing spinext-trace)
 NAMED=($@)
 if [[ $TIER == fast && ${#NAMED} -eq 0 ]]; then
     echo "check: the fast tier needs at least one crate" >&2
@@ -91,6 +97,14 @@ locked() {
     rmdir $GPU_LOCK
 }
 metal() { SPINEXT_REQUIRE_METAL=1 "$@"; }
+# Optimized code with the checks of a debug build (D-123).
+checked() { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true "$@"; }
+# Whether the renderer crate differs from what is on $CHECKED_BASE, in a
+# commit or in the working tree. A base git does not know counts as changed.
+renderer_changed() {
+    ! git --no-pager diff --no-ext-diff --quiet ${CHECKED_BASE:-origin/spinext} -- spinext/crates/spinext-metal 2>/dev/null ||
+        [[ -n "$(git status --porcelain -- spinext/crates/spinext-metal)" ]]
+}
 pkgs() { for c in $@; do print -n -- "-p $c "; done; }
 
 step fmt cargo fmt --check
@@ -119,6 +133,12 @@ else
     EXCLUDE=(); for c in $GPU_CRATES; do EXCLUDE+=(--exclude $c); done
     step test cargo test --offline --release --workspace $EXCLUDE --no-fail-fast
     locked step gpu metal cargo test --offline --release $(pkgs $GPU_CRATES) --no-fail-fast
+    if renderer_changed; then
+        step build-checked checked cargo test --offline --release -p spinext-metal --no-run
+        locked step gpu-checked metal checked cargo test --offline --release -p spinext-metal --no-fail-fast -- --skip two_hundred_under_api_validation_in_release
+    else
+        echo "gpu-checked not-needed" >> $D/status
+    fi
 fi
 
 if [[ -n "${FEATURES:-}" ]]; then

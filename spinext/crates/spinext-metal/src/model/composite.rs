@@ -38,6 +38,35 @@ pub fn coverage(v: i64, rule: u32) -> u8 {
     ((255 * v + 1024) / 2048) as u8
 }
 
+/// [`coverage`] of V = 64·`p` − `a` under `rule`, computed with every
+/// quantity a 32-bit integer: equal to `coverage(64 * p - a, rule)` for
+/// every `p` and `a`, so that composite needs no 64-bit value (`p` is a
+/// row's carry or an entry's `prefix`, `a` the entry's `area` or 0).
+///
+/// With a = 64·⌊a / 64⌋ + ρ, 0 ≤ ρ < 64, V = 64·q − ρ where
+/// q = p − ⌊a / 64⌋. Under `RULE_EVEN_ODD` only V mod 4096 matters, since
+/// folding |V| mod 4096 and V mod 4096 give the same value, and V mod 4096
+/// is (64·(q mod 64) − ρ) mod 4096. Under `RULE_NON_ZERO` |V| ≥ 2048
+/// whenever q ≥ 33 or q ≤ −32, so q may be clamped to [−32, 33] first.
+/// Since |⌊a / 64⌋| ≤ 2^25, q formed in wrapping i32 arithmetic is
+/// either exact or, for |p| near 2^31, at least 2^31 − 2^25 from 0 on the
+/// wrong side, which the clamp saturates as it should.
+pub fn coverage_32(p: i32, a: i32, rule: u32) -> u8 {
+    // ⌊a / 64⌋ (an arithmetic shift) and ρ = a mod 64 in [0, 64).
+    let fa = a >> 6;
+    let rho = a & 63;
+    let q = p.wrapping_sub(fa);
+    let v = if rule == RULE_EVEN_ODD {
+        // 64·(q mod 64) − ρ lies in [−63, 4032]; reduce mod 4096, fold.
+        let m = ((q & 63) * 64 - rho) & 4095;
+        if m > 2048 { 4096 - m } else { m }
+    } else {
+        debug_assert_eq!(rule, RULE_NON_ZERO);
+        (64 * q.clamp(-32, 33) - rho).abs().min(2048)
+    };
+    ((255 * v + 1024) / 2048) as u8
+}
+
 /// The element type of a stack level, with the operations R38 to R40
 /// apply to it. Today [`Rgba8`], as SPEC requires; OQ-28 would change
 /// this type and these operations, not the pipeline.
@@ -257,6 +286,20 @@ pub(crate) fn composite_with<L: Level>(
     counts: &mut [u32],
     slot_record: impl Fn(u64) -> (u32, u32),
 ) {
+    composite_sources::<L>(inp, target, counts, slot_record, |ins, _, _, cov| {
+        L::source(cov, ins.opacity as u8, ins.color)
+    });
+}
+
+/// [`composite_with`] with R38's source colour of an instance at a surface
+/// pixel (x, y) with coverage above 0 given by `source`.
+pub(crate) fn composite_sources<L: Level>(
+    inp: &CompositeInputs<'_>,
+    target: &mut [u32],
+    counts: &mut [u32],
+    slot_record: impl Fn(u64) -> (u32, u32),
+    source: impl Fn(&InstanceRow, i32, i32, u8) -> L,
+) {
     if counts[COUNT_TOTAL as usize] as usize > inp.sorted_keys.len() {
         return;
     }
@@ -266,7 +309,7 @@ pub(crate) fn composite_with<L: Level>(
         let tx = TILE.field("tx").get(word.into()) as u32;
         let ty = TILE.field("ty").get(word.into()) as u32;
         let range = inp.tile_ranges[inp.damage.index(tx, ty)];
-        if composite_tile(inp, &mut state, tx, ty, range, &slot_record).is_err() {
+        if composite_tile(inp, &mut state, tx, ty, range, &slot_record, &source).is_err() {
             counts[COUNT_ERROR as usize] = 1;
             return;
         }
@@ -299,6 +342,7 @@ fn composite_tile<L: Level>(
     ty: u32,
     range: TileRange,
     slot_record: &impl Fn(u64) -> (u32, u32),
+    source: &impl Fn(&InstanceRow, i32, i32, u8) -> L,
 ) -> Result<(), StackOverflow> {
     let t = inp.tile.pixels() as usize;
     let words = record_words(t as u32) as usize;
@@ -384,7 +428,7 @@ fn composite_tile<L: Level>(
                 if cov == 0 || x < ins.clip_x0.into() || x >= ins.clip_x1.into() {
                     continue;
                 }
-                let src = L::source(cov, ins.opacity as u8, ins.color);
+                let src = source(ins, x as i32, y as i32, cov);
                 let top = &mut state.levels[p * m + state.len[p] - 1];
                 *top = src.over(*top);
             }

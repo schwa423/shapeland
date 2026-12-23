@@ -16,5 +16,5 @@ echo "== cargo clippy"      && cargo clippy --workspace --all-targets -- -D warn
 # a skip line and pass (decision D-21). Set it to 1 when a change touches
 # a GPU crate and at each milestone's closing check; the sort's GPU tests
 # then take about 7 minutes in release and 37 in debug on the M1 Max.
-echo "== cargo test"        && cargo test --workspace
+echo "== cargo test"        && cargo test --workspace --no-fail-fast
 echo "presubmit OK"

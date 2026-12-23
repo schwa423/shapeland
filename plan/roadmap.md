@@ -78,7 +78,8 @@ detail):
   (`spinext/reports/flush-overlap.md`) and doc amendments are written;
   two timing runs of step f4 remain.
 - Application-shaped measurements (damage, text, first heavy frame, a
-  game-shaped frame): design/020 (D-98), its CPU-only steps built.
+  game-shaped frame): design/020 (D-98), every group built and
+  merged; the committed runs and the report (a10) remain.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
@@ -130,9 +131,9 @@ Goal: make "near-optimal" quantitative.
   - Brought forward for the Spinext frame loop: design/021 (approved
     2026-12-22, D-104): nested slices, GPU times on the same timeline,
     `trace-diff` between two builds. Steps t1a to t6 (t4 not approved).
-    - [ ] t1a + t1b (recorder, harness slices, `trace-diff`)
-    - [ ] t2 (renderer's CPU-side slices; the replay as acceptance)
-    - [ ] t3 (GPU tracks and flows)
+    - [x] t1a + t1b (recorder, harness slices, `trace-diff`)
+    - [x] t2 (renderer's CPU-side slices; the replay as acceptance)
+    - [x] t3 (GPU tracks and flows)
     - [ ] t5 (`spinext-simd` slices, lent threads)
     - [ ] t6 (overhead comparisons, report)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
@@ -153,8 +154,10 @@ Goal: make "near-optimal" quantitative.
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
   Design: design/022 (approved, D-111, amended by D-114); its probes e1
-  and e2 are done. The image item (e3): design/024 (approved, D-116),
-  next its probe i0.
+  and e2 are done. The image item (e3): design/024 (approved, D-116);
+  steps i0 to i5 are merged: images on all renderers, the GPU's
+  included. Next: opaque per use (D-130), then the shared layer above the
+  renderer (i6) and the report (i7). The effects crate (e4) is merged.
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).
 - Self-documenting shapeland: active-essay-style interactive docs rendered

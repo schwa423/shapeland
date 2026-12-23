@@ -123,18 +123,32 @@ static inline uint div255(uint v) {
     return (v + 128u + ((v + 128u) >> 8)) >> 8;
 }
 
-// R32, R33: the coverage of accumulated value `v` under fill rule `rule`.
-static inline uint coverage(long v, uint rule) {
-    ulong a = ulong(v < 0 ? -v : v);
+// R32, R33: the coverage, under fill rule `rule`, of the accumulated value
+// V = 64·p − a (p a row's carry or an entry's prefix, a the entry's area or
+// 0), with every quantity 32 bits wide, as the model's `coverage_32`.
+// V itself may exceed 32 bits and is never formed. With ρ = a mod 64 and
+// q = p − ⌊a / 64⌋, V = 64·q − ρ. EvenOdd needs only V mod 4096, which is
+// (64·(q mod 64) − ρ) mod 4096. NonZero saturates at |V| ≥ 2048, which
+// holds whenever q ≥ 33 or q ≤ −32, so q is clamped to [−32, 33] first; q
+// is formed in wrapping (uint) arithmetic, and a wrap, possible only for
+// |p| near 2^31 as |⌊a / 64⌋| ≤ 2^25, lands at least 2^31 − 2^25 from 0,
+// where the clamp saturates on the side that gives the same coverage.
+static inline uint coverage(int p, int a, uint rule) {
+    // ⌊a / 64⌋: an arithmetic shift; ρ in [0, 64).
+    int fa = a >> 6;
+    uint rho = uint(a) & 63u;
+    uint q = uint(p) - uint(fa);
+    uint v;
     if (rule == RULE_EVEN_ODD) {
-        a = a % 4096ul;
-        if (a > 2048ul) {
-            a = 4096ul - a;
+        v = ((q & 63u) * 64u - rho) & 4095u;
+        if (v > 2048u) {
+            v = 4096u - v;
         }
     } else {
-        a = min(a, 2048ul);
+        int s = clamp(int(q), -32, 33) * 64 - int(rho);
+        v = min(uint(abs(s)), 2048u);
     }
-    return uint((255ul * a + 1024ul) / 2048ul);
+    return (255u * v + 1024u) / 2048u;
 }
 
 // The element type of a stack level, with the operations R38 to R40
@@ -271,28 +285,29 @@ static inline uint record_coverage(device const uint* records,
                                    uint r,
                                    device const Entry* entries,
                                    uint rule,
-                                   long i,
+                                   int i,
                                    uint t) {
     uint row = rec + RECORD_HEAD_WORDS + RECORD_ROW_WORDS * r;
     uint first = records[row];
     uint n = min(records[row + 1u], t);
-    long left = long(int(records[row + 2u]));
+    int p = int(records[row + 2u]);
+    int a = 0;
     uint e = 0u;
     for (; e < n; ++e) {
         Entry entry = entries[first + e];
-        if (long(entry.i) >= i) {
+        if (entry.i >= i) {
             break;
         }
-        left = long(entry.prefix);
+        p = entry.prefix;
     }
-    long v = long(64) * left;
     if (e < n) {
         Entry entry = entries[first + e];
-        if (long(entry.i) == i) {
-            v = long(64) * long(entry.prefix) - long(entry.area);
+        if (entry.i == i) {
+            p = entry.prefix;
+            a = entry.area;
         }
     }
-    return coverage(v, rule);
+    return coverage(p, a, rule);
 }
 
 // Sets the counts buffer's error word: a push beyond MAX_LEVELS levels or a
@@ -336,6 +351,10 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
                       constant CompositeParams& p [[buffer(8)]],
                       device atomic_uint* counts [[buffer(9)]],
                       device uint* target [[buffer(10)]],
+                      // <images>
+                      device const ImageHead* image_rows [[buffer(11)]],
+                      device const uint* image_pool [[buffer(12)]],
+                      // </images>
                       uint tile_index [[threadgroup_position_in_grid]],
                       uint pixel [[thread_position_in_threadgroup]]) {
     if (atomic_load_explicit(&counts[COUNT_TOTAL], memory_order_relaxed) > p.keys) {
@@ -414,7 +433,7 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
             uint cg = 255u;
             if (row.clip_header != NO_CLIP) {
                 if (d < MAX_LEVELS && clip_group[d] == next) {
-                    long i = long(x) - long(row.clip_dx);
+                    int i = int(uint(x) - uint(row.clip_dx));
                     cg = record_coverage(records, clip_record[d], r, entries,
                                          headers[row.clip_header].rule, i, t);
                 } else {
@@ -439,11 +458,26 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
         if (y < ins.clip_y0 || y >= ins.clip_y1 || x < ins.clip_x0 || x >= ins.clip_x1) {
             continue;
         }
-        long i = long(x) - long(ins.dx);
+        int i = int(uint(x) - uint(ins.dx));
         uint cov = record_coverage(records, rec, r, entries, headers[ins.header].rule, i, t);
         if (cov == 0u) {
             continue;
         }
+        // <images>
+        if (ins.reserved0 != 0u) {
+            // R38 for an instance with a paint: a colour image's value takes
+            // the place of the instance's colour, a coverage image's scales
+            // the coverage. The instance's own colour is in the paint's row.
+            PaintRow paint = paint_row(image_rows, ins.reserved0 - 1u);
+            uint4 value = paint_value(image_rows, image_pool, paint, x, y);
+            if ((paint.form & PAINT_COVERAGE) != 0u) {
+                cov = div255(cov * value.x);
+                ins.color = paint.color;
+            } else {
+                ins.color = as_type<uint>(uchar4(value));
+            }
+        }
+        // </images>
         level_t src = level_source(cov, ins.opacity, ins.color);
         levels[len - 1u] = level_over(src, levels[len - 1u]);
     }

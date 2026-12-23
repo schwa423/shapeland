@@ -48,6 +48,7 @@ use spinext_testkit::corpus::{self, ClipPaths};
 use spinext_testkit::flat_reference::frobenius;
 use spinext_testkit::multiapp::{Config, Granularity, MultiApp};
 use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_points};
+use spinext_trace::{counter, scope, span};
 
 use super::clip::{self, OVERSIZED_PX, Region};
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
@@ -700,9 +701,13 @@ fn build_second<R: Intermediates + FlatRenderer + ?Sized>(
         true,
         Some(refuse),
         |layer| {
-            let (committed, flats) = layer
-                .commit_flat(renderer)
-                .map_err(|e| format!("rasterize: {e:?}"))?;
+            let (committed, flats) = {
+                scope!("layer_commit");
+                layer
+                    .commit_flat(renderer)
+                    .map_err(|e| format!("rasterize: {e:?}"))?
+            };
+            scope!("release_due");
             let stale = layer.take_retired();
             // The demo never calls `issued`: every retiree is due, and a
             // release never waits. The rasters were taken above, so this
@@ -757,9 +762,12 @@ fn build<R: Renderer + ?Sized>(
         guarded,
         None,
         |layer| {
-            let committed = layer
-                .commit(renderer)
-                .map_err(|e| format!("rasterize: {e:?}"))?;
+            let committed = {
+                scope!("layer_commit");
+                layer
+                    .commit(renderer)
+                    .map_err(|e| format!("rasterize: {e:?}"))?
+            };
             let stale = layer.take_retired();
             Ok((committed, stale, None))
         },
@@ -808,10 +816,15 @@ fn build_with(
     // is none to shift, and the frame's requests are dropped from the
     // layer, so it holds what it held before.
     cache.last = None;
+    // To the end: with the copy kept for a move to shift.
+    let mut slice = span!("full");
     let built = full(
         scene, view, size, background, cache, guarded, second, commit,
     )
     .inspect_err(|_| cache.rasters.abandon())?;
+    slice.arg("instances", built.0.frame.instances.len());
+    slice.arg("culled", built.0.culled);
+    slice.arg("clipped", built.0.clipped);
     if !cache.full_only {
         let sources = match scene.clips {
             Clips::Surface => Vec::new(),
@@ -871,6 +884,7 @@ fn shift(
     let (px, py) = (pan(0)?, pan(1)?);
     // From here the last frame is changed in place: on a failure it is
     // dropped, and the full pass runs.
+    scope!("shift", items = last.frame.instances.len());
     let moved = (|| -> Option<()> {
         let frame = &mut last.frame;
         for (i, inst) in frame.instances.iter_mut().enumerate() {
@@ -955,10 +969,15 @@ fn full(
     let mut culled = 0;
     // Each instance's anchor, fill and control box: the cache's when they
     // still match the scene, else found again.
-    let mut resolved = std::mem::take(&mut cache.resolved);
-    if !resolved.holds(scene) {
-        resolved = Resolved::of(scene);
-    }
+    let resolved = {
+        scope!("resolve");
+        let held = std::mem::take(&mut cache.resolved);
+        if held.holds(scene) {
+            held
+        } else {
+            Resolved::of(scene)
+        }
+    };
     // The second preparation: the frame's level, begun before the first
     // request from ‖L‖_F (every fill has M = L), and the misses not
     // clipped that fall back to R19.
@@ -1131,6 +1150,7 @@ fn full(
     let surface = Rect::of_surface(size);
     let mut instances = Vec::with_capacity(scene.desc.frame.instances.len());
     let mut sources = Vec::new();
+    let slice = span!("place_instances", items = scene.desc.frame.instances.len());
     for (n, (inst, ((_, a, f), &control))) in scene
         .desc
         .frame
@@ -1167,7 +1187,9 @@ fn full(
         };
         instances.push((k, inst, dx, dy, clip));
     }
+    drop(slice);
     let mut groups = Vec::with_capacity(scene.desc.frame.groups.len());
+    let slice = span!("place_groups", items = scene.desc.frame.groups.len());
     for (n, g) in scene.desc.frame.groups.iter().enumerate() {
         let clip = match g.clip {
             Some(c) => {
@@ -1185,8 +1207,17 @@ fn full(
         };
         groups.push((g, clip));
     }
+    drop(slice);
+    let mut slice = span!("commit");
     let (committed, stale, counts) = commit(&mut cache.rasters)?;
+    slice.arg("prepared", committed.prepared);
+    slice.arg("segments", committed.segments);
+    let flats = counts.unwrap_or_default();
+    slice.arg("placed", flats.placed);
+    slice.arg("uploaded", flats.uploaded);
+    drop(slice);
     let counts = counts.map(|c| SecondBuilt { refused, ..c });
+    scope!("assemble", items = instances.len());
     let (mut clipped, mut shortened) = (0, 0);
     for (_, held) in &committed.rasters {
         if held.clipped {
@@ -1231,6 +1262,7 @@ fn full(
             })
             .collect(),
         damage: vec![surface],
+        paints: Vec::new(),
     };
     Ok((
         Built {
@@ -1505,16 +1537,23 @@ impl Stage {
                 }
             }?;
             self.second = Some(second);
+            counter("rasters_held", self.cache.len() as u64);
+            counter("flats_held", second.flats_held as u64);
+            counter("flat_bytes_held", second.flat_bytes_held);
             return Ok(built);
         }
-        build_frame_guarded(
+        let built = build_frame_guarded(
             scene,
             view,
             size,
             background,
             self.renderer.renderer(),
             &mut self.cache,
-        )
+        )?;
+        counter("rasters_held", self.cache.len() as u64);
+        counter("flats_held", 0);
+        counter("flat_bytes_held", 0);
+        Ok(built)
     }
 
     /// The frame of `scene` under `view` drawn by `cpu` or `simd` into
