@@ -58,6 +58,12 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- [ ] **Two unclear sentences in design/024's approved spec text**
+      (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
+      equal texels" should say "of one kind and mark"; and nothing says
+      what an opaque mark on a coverage image means (proposal: it cannot
+      be written). Left as approved until he answers; blocks nothing.
+
 - [ ] **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
