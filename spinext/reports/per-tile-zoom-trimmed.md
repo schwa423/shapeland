@@ -53,8 +53,24 @@ Paris 2048 `crossing-back-in` 1.365 to 0.802, Tiger's 1.287 to 0.905.
 - **CPU time** rises on Paris `bench-second`: 1.027 and 1.013 (0.3 to
   0.5 ms); it falls on the other ten rows.
 - **GPU time** on Paris 1280 `bench-second` is 1.030.
-- **Memory** (prediction 6: kept bytes at most 1.25 of the pool's at the
-  peak) failed on three rows without trimming and is not yet counted with
-  it. The design asks for the rule only if it holds.
+- **Memory: prediction 6 is still false, on two rows of twelve** (three
+  before trimming). It allows per-tile's buffers 1.25 of the present
+  pool's capacity at the peak. Counts, not timings:
+
+  | Row | Present pool, MB | Per-tile, trimmed, MB | Ratio | In use, MB |
+  |---|---|---|---|---|
+  | Paris 1280 `bench` | 146.8 | 203.5 | 1.39 | 56.0 |
+  | Tiger 2048 `crossing-back-in` | 68.3 | 187.3 | 2.74 | 14.3 |
+  | Paris 1280 `crossing-back-in` (was 1.65) | 281.0 | 222.7 | 0.79 | 39.1 |
+  | Paris 2048 `crossing-back-in` | 555.7 | 496.9 | 0.89 | 68.8 |
+
+  The other eight read 0.51 to 1.14. What is over is room kept in
+  reserve, not coverage: the buffers double when they grow, and each
+  chain reserves a loose upper bound of blocks. By calculation from the
+  logged requests, growing by 1.25 instead of 2 gives 1.02 on Paris 1280
+  `bench` and 1.71 on Tiger 2048's crossing, so that row also needs a
+  tighter bound per chain. Neither is built. While a buffer is replaced
+  both copies exist: up to 983 MB on Paris 2048's crossing, 1.77 of the
+  pool's capacity.
 - **Pans** were judged before the faster drawing stage and without
   trimming; a long pan that remakes the guard was never timed.
