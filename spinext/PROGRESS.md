@@ -1210,3 +1210,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:37 PST: i6 reviewed: no wrong pixel found; staging memory grows when images are written and nothing is submitted, a circle of infinite radius never ends, four mutations no test sees. Tests being written, then a fix.
 - 2026-12-23 12:39 PST: study of GPU failures in mid-frame done (OQ-71; pick: reset in place, one retry); questions in the walkthrough.
 - 2026-12-23 12:40 PST: i6b: tests for the review's faults written; the builder writes the fixes now and compiles after the timing run.
+- 2026-12-23 12:40 PST: drafting design/030 (GPU failure) and i7's report beside the timing run.
