@@ -4,9 +4,10 @@
 //! Which effects are drawn: design/022, section 1, "Depth", "Allowances"
 //! and "The fallback is the server's".
 //!
-//! Where the design does not say which of two effects of one session goes
-//! first (an inner effect of a front node or an outer one of a back node),
-//! or how a mix of named and unnamed shares passes slack, no test asks.
+//! Where the design is open, the rulings in `spinext/steps/e4-t.md` decide.
+//! No test asks which of two effects of one session goes first, an inner
+//! effect of a front node or an outer one of a back node, nor which of two
+//! named shares is cut when both do not fit.
 
 mod common;
 
@@ -97,7 +98,6 @@ fn verdict(d: &Decisions, node: u64) -> Verdict {
 /// Mutations: `<` for `<=`; the count started again at a viewport; shadows
 /// counted; the outermost refused in place of the innermost.
 #[test]
-#[ignore = "e4"]
 fn depth_is_counted_across_sessions() {
     let deep = |inner: Vec<Entry>| {
         vec![effect(
@@ -133,7 +133,6 @@ fn depth_is_counted_across_sessions() {
 /// Mutations: any one of the three conditions not read; a transform not
 /// honoured that takes what is inside with it.
 #[test]
-#[ignore = "e4"]
 fn transform_capture_and_renderer_fall_back() {
     let turned = Entry::Effect(EffectEntry {
         node: NodeId(1),
@@ -171,7 +170,6 @@ fn transform_capture_and_renderer_fall_back() {
 /// Mutations: entries served back to front; 16 as 15 or 17; the display
 /// area at one byte a pixel.
 #[test]
-#[ignore = "e4"]
 fn the_front_most_are_kept() {
     let d = run(&effects(1, 20, 1));
     assert_eq!(drawn(&d), (5..=20).collect::<Vec<_>>());
@@ -186,7 +184,6 @@ fn the_front_most_are_kept() {
 ///
 /// Mutations: a shadow counted as an effect; a shadow's bytes not counted.
 #[test]
-#[ignore = "e4"]
 fn shadows_spend_bytes_only() {
     let mut scene: Vec<Entry> = (1..=30).map(|n| shadow(n, 1)).collect();
     scene.extend(effects(31, 16, 1));
@@ -200,7 +197,6 @@ fn shadows_spend_bytes_only() {
 ///
 /// Mutation: the innermost first.
 #[test]
-#[ignore = "e4"]
 fn bytes_go_from_the_outside_in() {
     let scene = [effect(1, 4000, effects(2, 1, 3000))];
     assert_eq!(drawn(&run(&scene)), [1]);
@@ -210,7 +206,6 @@ fn bytes_go_from_the_outside_in() {
 ///
 /// Mutation: children served in z-order with the session's own.
 #[test]
-#[ignore = "e4"]
 fn the_embedder_is_served_first() {
     let mut scene = effects(1, 10, 1);
     scene.push(app(1, Share::default(), effects(100, 16, 1)));
@@ -224,7 +219,6 @@ fn the_embedder_is_served_first() {
 /// Mutation: a fixed part a child (Q5 (b)); sessions without effects
 /// counted among the children.
 #[test]
-#[ignore = "e4"]
 fn one_app_has_all_of_it() {
     let scene = [
         app(1, Share::default(), Vec::new()),
@@ -240,7 +234,6 @@ fn one_app_has_all_of_it() {
 /// Mutations: slack kept; slack to the back-most; slack split; the first
 /// child served in full before the second.
 #[test]
-#[ignore = "e4"]
 fn an_equal_split_with_slack_to_the_front_most() {
     let scene = |counts: [u64; 3]| -> Vec<Entry> {
         let children = counts.iter().enumerate();
@@ -272,7 +265,6 @@ fn an_equal_split_with_slack_to_the_front_most() {
 ///
 /// Mutation: only counts divided.
 #[test]
-#[ignore = "e4"]
 fn bytes_are_split_too() {
     let scene = [
         app(1, Share::default(), effects(1, 2, 1500)),
@@ -286,7 +278,6 @@ fn bytes_are_split_too() {
 ///
 /// Mutation: shares by demand.
 #[test]
-#[ignore = "e4"]
 fn a_greedy_session_loses_only_its_own() {
     let scene = [
         effect(1, 1000, Vec::new()),
@@ -303,7 +294,6 @@ fn a_greedy_session_loses_only_its_own() {
 /// Mutations: a name read as a least and not a most; a name that is not cut
 /// to what its embedder holds.
 #[test]
-#[ignore = "e4"]
 fn named_shares() {
     let named = |effects| Share {
         effects: Some(effects),
@@ -337,7 +327,6 @@ fn named_shares() {
 /// Mutations: backdrops split equally like the rest; a name in an inner
 /// viewport that needs none in the outer one; 4 as 5.
 #[test]
-#[ignore = "e4"]
 fn backdrop_regions_pass_by_name() {
     let named = Share {
         backdrops: Some(1),
@@ -352,6 +341,165 @@ fn backdrop_regions_pass_by_name() {
     let nested = |outer| [app(1, outer, vec![app(2, named, glass(1))])];
     assert!(drawn(&run(&nested(Share::default()))).is_empty());
     assert_eq!(drawn(&run(&nested(named))), [3]);
+}
+
+/// A named share is a most and not a reserve: what its session does not use
+/// goes to the children without a name, of effects as of bytes.
+///
+/// Mutation: the whole name taken from what is left.
+#[test]
+fn what_a_name_does_not_use_goes_to_the_others() {
+    let named = Share {
+        effects: Some(10),
+        bytes: Some(4000),
+        ..Share::default()
+    };
+    // Wherever the named one is in z-order.
+    let unnamed = |bytes| app(2, Share::default(), effects(100, 20, bytes));
+    for scene in [
+        [app(1, named, effects(1, 2, 0)), unnamed(0)],
+        [unnamed(0), app(1, named, effects(1, 2, 0))],
+    ] {
+        // 16 less the 2 used; as a reserve, 6.
+        let expected: Vec<u64> = [1, 2].into_iter().chain(106..120).collect();
+        assert_eq!(drawn(&run(&scene)), expected);
+    }
+    // 6000 bytes less the 1000 used hold ten of 500; as a reserve, four.
+    let scene = [app(1, named, effects(1, 1, 1000)), unnamed(500)];
+    let expected: Vec<u64> = [1].into_iter().chain(110..120).collect();
+    assert_eq!(drawn(&run(&scene)), expected);
+}
+
+/// Names and equal parts of one resource, against the division done by hand:
+/// each named child what it wants up to its name, then the others an equal
+/// part of the rest or less, then what is over from the front.
+///
+/// Mutations: as above; the named children counted in the equal split.
+#[test]
+fn named_counts_divide_as_by_hand() {
+    let mut rng = Rng::new(0xe4_04);
+    let mut mixed = 0;
+    for _ in 0..4_000 {
+        let children: Vec<(u32, Option<u32>)> = (0..rng.int(2, 6))
+            .map(|_| {
+                let want = rng.int(0, 13) as u32;
+                (want, rng.one_in(2).then(|| rng.int(0, 13) as u32))
+            })
+            .collect();
+        let mut gets: Vec<u32> = children
+            .iter()
+            .map(|(want, name)| name.map_or(0, |n| n.min(*want)))
+            .collect();
+        // Which of the named is cut when they do not all fit is not said.
+        let Some(left) = 16u32.checked_sub(gets.iter().sum()) else {
+            continue;
+        };
+        let sharing = |c: &(u32, Option<u32>)| c.1.is_none() && c.0 > 0;
+        let count = children.iter().filter(|c| sharing(c)).count() as u32;
+        let part = left.checked_div(count).unwrap_or(0);
+        let mut over = left;
+        for (get, c) in gets.iter_mut().zip(&children).filter(|(_, c)| sharing(c)) {
+            *get = part.min(c.0);
+            over -= *get;
+        }
+        for (get, c) in (gets.iter_mut().zip(&children).rev()).filter(|(_, c)| sharing(c)) {
+            let more = over.min(c.0 - *get);
+            *get += more;
+            over -= more;
+        }
+        mixed += u32::from(count > 0 && children.iter().any(|c| c.1 > Some(c.0)));
+
+        let scene: Vec<Entry> = (1..)
+            .zip(&children)
+            .map(|(i, (want, name))| {
+                let share = Share {
+                    effects: *name,
+                    ..Share::default()
+                };
+                app(i, share, effects(100 * i, u64::from(*want), 0))
+            })
+            .collect();
+        let nodes = drawn(&run(&scene));
+        for (i, get) in (1..).zip(&gets) {
+            let of = nodes.iter().filter(|n| **n / 100 == i).count();
+            assert_eq!(of, *get as usize, "child {i} of {children:?}");
+        }
+    }
+    assert!(mixed > 500, "only {mixed} cases have a name with slack");
+}
+
+/// A backdrop blur is an effect: it takes a place among the 16 as well as
+/// among the 4, in a session's own count, in its need and under its name.
+///
+/// Mutation: a backdrop spends a backdrop region only.
+#[test]
+fn a_backdrop_counts_as_an_effect() {
+    let mut scene = effects(1, 16, 0);
+    scene.extend([backdrop(17), backdrop(18)]);
+    let d = run(&scene);
+    assert_eq!(drawn(&d), (3..=18).collect::<Vec<_>>());
+    let own = d.sessions[0].own;
+    assert_eq!((own.effects, own.backdrops), (16, 2));
+
+    // The child with three backdrops needs three effects: 13 are left.
+    let three = Share {
+        backdrops: Some(3),
+        ..Share::default()
+    };
+    let scene = [
+        app(1, Share::default(), effects(100, 20, 0)),
+        app(2, three, (1..=3).map(backdrop).collect()),
+    ];
+    let expected: Vec<u64> = (1..=3).chain(107..120).collect();
+    assert_eq!(drawn(&run(&scene)), expected);
+
+    // A region without an effect to spend is of no use.
+    let bare = Share {
+        effects: Some(0),
+        ..three
+    };
+    let scene = [app(1, bare, vec![backdrop(1)])];
+    assert!(drawn(&run(&scene)).is_empty());
+}
+
+/// A `ShapeShadow` is content: a capture that omits effects still draws it,
+/// also where it is inside one of them.
+///
+/// Mutation: a shadow left out with the effects.
+#[test]
+fn a_capture_without_effects_has_its_shadows() {
+    let scene = [
+        shadow(1, 10),
+        effect(2, 10, vec![shadow(3, 10)]),
+        app(1, Share::default(), vec![shadow(4, 10), backdrop(5)]),
+    ];
+    let capture = Conditions {
+        omits_effects: true,
+        ..NORMAL
+    };
+    let d = decide(ROOT, &scene, DISPLAY, capture, &Limits::DEFAULT);
+    assert_eq!(drawn(&d), [1, 3, 4]);
+    for node in [2, 5] {
+        assert_eq!(verdict(&d, node), Verdict::FallsBack(Reason::Capture));
+    }
+}
+
+/// Charges as large as a charge can be do not wrap when they are added up:
+/// they fall back, and the rest is served.
+///
+/// Mutation: needs or uses added in wrapping integers.
+#[test]
+fn a_charge_past_all_bytes_falls_back() {
+    let huge = |first| effects(first, 3, u64::MAX);
+    let mut scene = huge(1);
+    scene.extend(effects(4, 1, 1000));
+    let mut inside = effects(10, 2, 1000);
+    inside.extend(huge(12));
+    scene.push(app(1, Share::default(), inside));
+    scene.push(app(2, Share::default(), effects(20, 1, 1000)));
+    let d = run(&scene);
+    assert_eq!(drawn(&d), [4, 10, 11, 20]);
+    check_shares(&scene, &d, &Limits::DEFAULT);
 }
 
 /// The scene as the tests read it: every effect's and shadow's session,
@@ -378,7 +526,7 @@ impl Reading {
             match entry {
                 Entry::Effect(e) => {
                     let cost = Allowance {
-                        effects: u32::from(!e.backdrop),
+                        effects: 1,
                         backdrops: u32::from(e.backdrop),
                         bytes: e.bytes,
                     };
@@ -444,16 +592,8 @@ fn check_shares(scene: &[Entry], d: &Decisions, limits: &Limits) {
     for (session, children) in &r.children {
         let held = uses[session].held;
         let own = spent.get(session).copied().unwrap_or_default();
-        // Whether a backdrop region also counts as an effect is not said.
-        let reported = uses[session].own;
-        assert_eq!(reported.bytes, own.bytes, "session {session}");
-        assert_eq!(reported.backdrops, own.backdrops, "session {session}");
-        assert!(reported.effects >= own.effects, "session {session}");
-        let sum = children
-            .iter()
-            .fold(plus(Allowance::default(), reported), |sum, c| {
-                plus(sum, uses[c].held)
-            });
+        assert_eq!(uses[session].own, own, "session {session}");
+        let sum = children.iter().fold(own, |sum, c| plus(sum, uses[c].held));
         assert!(within(sum, held), "session {session}: {sum:?} of {held:?}");
         if let Some(share) = r.named.get(session) {
             let most = Allowance {
@@ -547,7 +687,6 @@ fn random_scene(rng: &mut Rng, size: i32, making: &Making) -> Vec<Entry> {
 /// the odd part of a division rounded up for every child; own use not taken
 /// from what is split.
 #[test]
-#[ignore = "e4"]
 fn shares_never_sum_past_an_allowance() {
     let mut rng = Rng::new(0xe4_01);
     for case in 0..3_000 {
@@ -586,7 +725,6 @@ fn shares_never_sum_past_an_allowance() {
 /// is not passed on; a session's part fixed before its embedder's use is
 /// known.
 #[test]
-#[ignore = "e4"]
 fn a_scene_that_fits_is_drawn_whole() {
     let mut rng = Rng::new(0xe4_02);
     let making = Making {
@@ -621,7 +759,6 @@ fn a_scene_that_fits_is_drawn_whole() {
 ///
 /// Mutation: any of those of the example tests above.
 #[test]
-#[ignore = "e4"]
 fn counts_divide_as_by_hand() {
     let mut rng = Rng::new(0xe4_03);
     for _ in 0..2_000 {

@@ -281,18 +281,16 @@ impl Policy for Model {
             pending.clear();
             step.output = cells(r.output.0).filter(|c| !texels.contains(c)).collect();
             // Of the input, what the missing texels read.
-            let n = 1 << f.kernel.level;
-            let by = reach_texels(&f.kernel).map(|v| v * n);
-            let mut read = HashSet::new();
-            for &(x, y) in &step.output {
-                let (x, y) = (x * n, y * n);
-                read.extend(cells(rect(
-                    x - by[0],
-                    y - by[1],
-                    x + n + by[0],
-                    y + n + by[1],
-                )));
-            }
+            let by = reach_texels(&f.kernel);
+            let wide: HashSet<Cell> = (step.output.iter())
+                .flat_map(|t| (t.0 - by[0]..=t.0 + by[0]).map(|x| (x, t.1)))
+                .collect();
+            let all: HashSet<Cell> = (wide.iter())
+                .flat_map(|t| (t.1 - by[1]..=t.1 + by[1]).map(|y| (t.0, y)))
+                .collect();
+            let mut read: HashSet<Cell> = (all.iter())
+                .flat_map(|t| cells(covered(rect(t.0, t.1, t.0 + 1, t.1 + 1), f.kernel.level)))
+                .collect();
             read.retain(|c| !pixels.contains(c));
             step.input = read
                 .iter()
@@ -454,18 +452,36 @@ impl Layer {
         }
     }
 
-    /// The value of a texel of the output, from the kept input.
-    fn blur(&self, t: Cell) -> u64 {
+    /// The values of texels of the output, from the kept input: each a hash
+    /// of every pixel it reads, texel by texel, along x and then along y.
+    fn blur(&self, texels: &BTreeSet<Cell>) -> Vec<(Cell, u64)> {
         let k = &self.frame.kernel;
         let by = reach_texels(k);
-        let mut h = hash(k.sigma[0].to_bits(), k.sigma[1].to_bits());
+        let mut key = hash(k.sigma[0].to_bits(), k.sigma[1].to_bits());
         if let Reads::Backdrop(b) = &self.frame.reads {
-            h = hash(h, hash(b.clip.0, b.clip.1));
+            key = hash(key, hash(b.clip.0, b.clip.1));
         }
-        let read = rect(t.0 - by[0], t.1 - by[1], t.0 + by[0] + 1, t.1 + by[1] + 1);
-        cells(covered(read, k.level)).fold(h, |h, c| {
-            hash(h, self.pixels.get(&c).copied().unwrap_or(UNMADE))
-        })
+        let mut halved: HashMap<Cell, u64> = HashMap::new();
+        let mut rows: HashMap<Cell, u64> = HashMap::new();
+        let mut one = |t: Cell| {
+            *halved.entry(t).or_insert_with(|| {
+                cells(covered(rect(t.0, t.1, t.0 + 1, t.1 + 1), k.level)).fold(0, |h, c| {
+                    hash(h, self.pixels.get(&c).copied().unwrap_or(UNMADE))
+                })
+            })
+        };
+        let mut row = |t: Cell| {
+            *rows.entry(t).or_insert_with(|| {
+                (t.0 - by[0]..=t.0 + by[0]).fold(key, |h, x| hash(h, one((x, t.1))))
+            })
+        };
+        texels
+            .iter()
+            .map(|&t| {
+                let all = (t.1 - by[1]..=t.1 + by[1]).fold(key, |h, y| hash(h, row((t.0, y))));
+                (t, all)
+            })
+            .collect()
     }
 
     /// The value drawn at a pixel of the target; 0 where nothing is.
@@ -509,7 +525,7 @@ impl Layer {
             .map(|c| (c, self.read(c, inner)))
             .collect();
         self.pixels.extend(input);
-        let output: Vec<_> = step.output.iter().map(|t| (*t, self.blur(*t))).collect();
+        let output = self.blur(&step.output);
         self.texels.extend(output);
     }
 

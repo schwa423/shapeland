@@ -39,6 +39,9 @@ pub struct Ancestor {
 /// else the first of the list. `None` if the list is empty. A clip does not
 /// make a root.
 pub fn backdrop_root(above: &[Ancestor]) -> Option<NodeId> {
-    let _ = above;
-    todo!("e4")
+    let ends_here = |a: &&Ancestor| {
+        a.effect || a.opacity < 1.0 || a.lifted || a.edge == SessionEdge::Root { granted: false }
+    };
+    let nearest = above.iter().rev().find(ends_here);
+    nearest.or(above.first()).map(|a| a.node)
 }

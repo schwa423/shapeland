@@ -46,7 +46,6 @@ fn random_planes(rng: &mut Rng) -> Planes {
 ///
 /// Mutations: (L − h_c) / (L − h_r); s − 1 for 1 − s; the heights exchanged.
 #[test]
-#[ignore = "e4"]
 fn a_shadow_by_hand() {
     let light = Light {
         at: [10.0, 20.0],
@@ -70,7 +69,6 @@ fn a_shadow_by_hand() {
 ///
 /// Mutation: any one comparison left out, or `<=` for `<`.
 #[test]
-#[ignore = "e4"]
 fn planes_out_of_order_have_no_shadow() {
     let light = Light {
         at: [0.0, 0.0],
@@ -88,7 +86,6 @@ fn planes_out_of_order_have_no_shadow() {
 ///
 /// Mutations: as in `a_shadow_by_hand`; the moves exchanged.
 #[test]
-#[ignore = "e4"]
 fn p5_projection_is_ray_casting() {
     let mut rng = Rng::new(0x3b);
     for _ in 0..20_000 {
@@ -124,7 +121,6 @@ fn p5_projection_is_ray_casting() {
 ///
 /// Mutations: q − k·a; k = s.
 #[test]
-#[ignore = "e4"]
 fn hiding_is_a_look_at_the_sharp_shadow() {
     let mut rng = Rng::new(0x3c);
     for _ in 0..20_000 {
@@ -197,7 +193,6 @@ fn rounded_out(b: [f64; 4]) -> PixelRect {
 /// Mutations: the old landing left out; a receiver above the caster
 /// damaged; the caster damaged by its light; the landing not cut.
 #[test]
-#[ignore = "e4"]
 fn a_moving_light_or_caster_damages_both_landings() {
     let mut rng = Rng::new(0x3d);
     for case in 0..300 {
@@ -240,7 +235,6 @@ fn a_moving_light_or_caster_damages_both_landings() {
 ///
 /// Mutation: a limit put on s; the landing in integers before it is cut.
 #[test]
-#[ignore = "e4"]
 fn a_caster_just_under_the_light() {
     let old = Cast {
         light: Light {
@@ -415,7 +409,6 @@ const LEVEL: f64 = 1.0 / 255.0;
 /// Mutations: `hides` with k = s; its sign; `penumbra` likewise;
 /// `Projection::scale` inverted.
 #[test]
-#[ignore = "e4"]
 fn p6_one_caster_plane_is_exact() {
     let mut rng = Rng::new(0x36);
     for case in 0..24 {
@@ -444,7 +437,6 @@ fn p6_one_caster_plane_is_exact() {
 ///
 /// Mutations: as for P6.
 #[test]
-#[ignore = "e4"]
 fn p7_two_caster_planes_are_a_product() {
     let mut rng = Rng::new(0x37);
     let mut worst: f64 = 0.0;

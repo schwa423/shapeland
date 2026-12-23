@@ -3,6 +3,10 @@
 
 //! The thresholds of design/022, in one place.
 
+/// The most rects a kept level's pending damage is held as. Over it, one
+/// rect that holds them all takes their place.
+pub(crate) const PENDING_RECTS: usize = 64;
+
 /// The thresholds design/022 sets and may move.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {

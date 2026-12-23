@@ -141,7 +141,6 @@ fn assert_cells(found: &[(i32, i32)], expected: PixelRect, what: &str) {
 /// toward zero; no half texel for the filter; a half texel at m = 0; the
 /// reach in texels rounded down; the axes exchanged; the origin left out.
 #[test]
-#[ignore = "e4"]
 fn one_rect_changes_exactly_what_the_rule_says() {
     let mut rng = Rng::new(0xe4_05);
     for (level, count) in [(0, 40), (1, 40), (2, 30), (3, 16), (4, 6), (5, 3)] {
@@ -179,7 +178,6 @@ fn one_rect_changes_exactly_what_the_rule_says() {
 /// Mutation: the rule applied to the first rect only (in a caller), or any
 /// of the growths above made smaller.
 #[test]
-#[ignore = "e4"]
 fn random_pictures_change_nowhere_else() {
     let mut rng = Rng::new(0xe4_06);
     for level in 0..=5 {
@@ -229,7 +227,6 @@ fn random_pictures_change_nowhere_else() {
 /// landing; the two applied as one blur of the summed reach; the clip
 /// applied before the growth.
 #[test]
-#[ignore = "e4"]
 fn nested_blurs_apply_the_rule_once_a_level() {
     let mut rng = Rng::new(0xe4_07);
     for (outer_level, inner_level) in [(0, 0), (0, 1), (1, 0), (1, 1), (2, 1), (1, 2), (3, 2)] {
@@ -280,7 +277,6 @@ fn nested_blurs_apply_the_rule_once_a_level() {
 ///
 /// Mutation: "d grown by the reach".
 #[test]
-#[ignore = "e4"]
 fn one_pixel_at_sigma_20() {
     let kernel = Kernel {
         sigma: [20.0; 2],
@@ -300,7 +296,6 @@ fn one_pixel_at_sigma_20() {
 ///
 /// Mutations: the clip applied to the output; an empty rect grown.
 #[test]
-#[ignore = "e4"]
 fn clip_and_empty_damage() {
     let kernel = Kernel {
         sigma: [5.0; 2],

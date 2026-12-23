@@ -9,8 +9,9 @@ mod common;
 use common::{Rng, rect};
 use shapeland_damage::PixelRect;
 use shapeland_effects::{
-    Ancestor, Backdrop, Draw, EffectFrame, Grid, Kernel, Limits, NodeId, Reads, SessionEdge,
-    TexelRect, backdrop_root, blur_charge, draws_input, reach, shadow_bounds, working_level,
+    Ancestor, Backdrop, Draw, EffectFrame, Grid, Kernel, Limits, NodeId, Reads, Retention,
+    SessionEdge, Slot, Surface, TexelRect, backdrop_root, blur_charge, draws_input, grow_damage,
+    reach, shadow_bounds, working_level,
 };
 
 const FAR: PixelRect = PixelRect::new(-10_000, -10_000, 10_000, 10_000);
@@ -37,7 +38,6 @@ fn frame(bounds: PixelRect, origin: [i32; 2], sigma: [f64; 2], level: u32) -> Ef
 /// Mutations: 2.5 as 2 (the rule before D-114); the floor as a ceiling or a
 /// rounding; `<` for `<=` at a doubling.
 #[test]
-#[ignore = "e4"]
 fn level_keeps_sigma_between_two_and_a_half_and_five_texels() {
     for (sigma, level) in [
         (0.1, 0),
@@ -69,7 +69,6 @@ fn level_keeps_sigma_between_two_and_a_half_and_five_texels() {
 /// Mutations: the reach rounded down; ⌈3 sigma / 2^m⌉ rounded down; the two
 /// axes exchanged.
 #[test]
-#[ignore = "e4"]
 fn reach_is_three_sigma_rounded_up_and_so_is_its_count_of_texels() {
     for (sigma, pixels) in [(0.2, 1), (4.0, 12), (4.1, 13), (8.0, 24), (20.0, 60)] {
         assert_eq!(reach(sigma), pixels, "sigma {sigma}");
@@ -86,7 +85,6 @@ fn reach_is_three_sigma_rounded_up_and_so_is_its_count_of_texels() {
 /// Mutations: `<=` for `<`; the threshold written as a number in place of
 /// the limit.
 #[test]
-#[ignore = "e4"]
 fn a_very_small_sigma_draws_the_input() {
     let limits = Limits::DEFAULT;
     assert!(draws_input(0.0, &limits));
@@ -105,7 +103,6 @@ fn a_very_small_sigma_draws_the_input() {
 /// Mutations: division toward zero in place of the floor; the origin left
 /// out; the half texel added at m = 0.
 #[test]
-#[ignore = "e4"]
 fn a_grid_starts_at_the_effects_origin() {
     let grid = Grid {
         origin: [10, 20],
@@ -133,7 +130,6 @@ fn a_grid_starts_at_the_effects_origin() {
 /// Mutations: any one of the three growths left out; the reach in pixels
 /// taken for texels; the visible output not cut.
 #[test]
-#[ignore = "e4"]
 fn a_blurs_regions() {
     // Sigma 5: m = 1, reach 15 pixels, 8 texels.
     let mut f = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1);
@@ -158,7 +154,6 @@ fn a_blurs_regions() {
 ///
 /// Mutation: one reach for both axes.
 #[test]
-#[ignore = "e4"]
 fn a_blurs_axes_are_apart() {
     let r = frame(rect(0, 0, 8, 8), [0, 0], [4.0, 0.0], 0).regions();
     assert_eq!(r.visible, rect(-12, 0, 20, 8));
@@ -170,7 +165,6 @@ fn a_blurs_axes_are_apart() {
 ///
 /// Mutation: grow an empty rect.
 #[test]
-#[ignore = "e4"]
 fn an_effect_out_of_view_needs_nothing() {
     let mut f = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1);
     f.target = rect(100, 0, 200, 100);
@@ -188,7 +182,6 @@ fn an_effect_out_of_view_needs_nothing() {
 ///
 /// Mutation: empty regions for `Draw::Input` or at opacity zero.
 #[test]
-#[ignore = "e4"]
 fn regions_do_not_depend_on_how_the_effect_is_drawn() {
     let f = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1);
     for draw in [Draw::Effect, Draw::Input, Draw::Nothing] {
@@ -208,7 +201,6 @@ fn regions_do_not_depend_on_how_the_effect_is_drawn() {
 ///
 /// Mutation: grow a backdrop's visible output by the reach.
 #[test]
-#[ignore = "e4"]
 fn a_backdrops_regions() {
     let mut f = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1);
     f.reads = Reads::Backdrop(Backdrop {
@@ -228,7 +220,6 @@ fn a_backdrops_regions() {
 /// Mutations: scratch at four bytes (the rule before D-114); the halvings
 /// left out, or one too many; the output at full size.
 #[test]
-#[ignore = "e4"]
 fn a_blurs_charge() {
     let r = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1).regions();
     // Input 108 × 108 pixels, output 38 × 38 texels, one halving 54 × 54.
@@ -255,7 +246,6 @@ fn a_blurs_charge() {
 /// Mutations: no texel; a texel of one pixel at every scale; rounding to
 /// nearest; the offset left out.
 #[test]
-#[ignore = "e4"]
 fn a_shape_shadows_bounds() {
     // Sigma 8: reach 24, texels of 2 pixels.
     let at = |x: f64| shadow_bounds([x, 20.0, x + 400.0, 320.0], [0.0, 4.0], 8.0);
@@ -284,7 +274,6 @@ fn ancestor(node: u64) -> Ancestor {
 /// Mutations: any one of the four conditions left out; the outermost taken
 /// in place of the nearest; a grant that skips the embedder's own root.
 #[test]
-#[ignore = "e4"]
 fn a_backdrop_reads_up_to_the_nearest_root() {
     let session = |node, granted| Ancestor {
         edge: SessionEdge::Root { granted },
@@ -321,4 +310,79 @@ fn a_backdrop_reads_up_to_the_nearest_root() {
         ];
         assert_eq!(backdrop_root(&path), Some(NodeId(root)));
     }
+}
+
+/// Sigmas far past any use: nothing overflows, and what is needed or changed
+/// covers all there is. Run it with overflow checks too (the dev profile).
+///
+/// Mutations: a reach or a texel's side in wrapping integers; edges that
+/// wrap in place of stopping at the ends of `i32`.
+#[test]
+fn a_very_large_sigma_covers_everything() {
+    let view = rect(-50, -40, 200, 100);
+    let edge = i32::MAX - 10;
+    let mut levels = Vec::new();
+    for sigma in [1e3, 1e5, 1e8, 7e8, 1.5e9, 1e10, 1e15, 1e40, 1e300, f64::MAX] {
+        let level = working_level(sigma);
+        levels.push(level);
+        assert!(reach(sigma) >= 3_000, "sigma {sigma}");
+        for (sigma, level) in [
+            ([sigma, sigma], level),
+            ([sigma, 1.0], 0),
+            ([3.0, sigma], 0),
+        ] {
+            for origin in [[10, 20], [-edge, edge]] {
+                let what = format!("sigma {sigma:?}, m {level}, at {origin:?}");
+                let kernel = Kernel { sigma, level };
+                let at = |r: PixelRect| {
+                    // Near the ends of i32, the parts of a rect that exist.
+                    let [x, y] = origin.map(i64::from);
+                    let to = |v: i32, by: i64| {
+                        (i64::from(v) + by).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+                    };
+                    rect(to(r.x0, x), to(r.y0, y), to(r.x1, x), to(r.y1, y))
+                };
+                let content = at(rect(0, 0, 9, 9));
+                let mut f = frame(content, origin, sigma, level);
+                f.clip = at(view);
+                f.target = at(view);
+                let r = f.regions();
+                // Of the wide axes, all of the view.
+                let wide = |axis: usize, r: PixelRect| match axis {
+                    0 => (r.x0, r.x1),
+                    _ => (r.y0, r.y1),
+                };
+                let changed = grow_damage(content, origin, &kernel, f.clip);
+                for axis in (0..2).filter(|a| sigma[*a] > 100.0) {
+                    assert_eq!(wide(axis, r.visible), wide(axis, f.clip), "{what}");
+                    assert_eq!(wide(axis, changed.landing), wide(axis, f.clip), "{what}");
+                }
+                assert!(!r.output.0.is_empty(), "{what}");
+                assert!(r.input.contains(r.visible), "{what}: {:?}", r.input);
+                assert!(!changed.output.0.is_empty(), "{what}");
+                // A charge that wrapped would pass for a small one.
+                let least = r.input.area().saturating_mul(4);
+                assert!(blur_charge(&r, level) >= least, "{what}");
+
+                let slot = Slot {
+                    effect: NodeId(1),
+                    surface: Surface::Display(0),
+                };
+                let mut kept = Retention::new();
+                assert!(!kept.frame(slot, &f).output.is_empty(), "{what}");
+                f.damage = vec![content];
+                assert!(!kept.frame(slot, &f).output.is_empty(), "{what}");
+                f.damage.clear();
+                assert!(kept.frame(slot, &f).output.is_empty(), "{what}: at rest");
+                assert!(kept.kept(slot).bytes() > 0, "{what}");
+                f.draw = Draw::Nothing;
+                kept.frame(slot, &f);
+                kept.trim(0);
+                assert_eq!(kept.kept(slot).bytes(), 0, "{what}");
+            }
+        }
+        let shadow = shadow_bounds([0.0, 0.0, 9.0, 9.0], [1.0, 1.0], sigma);
+        assert!(shadow.contains(rect(-2_900, -2_900, 2_900, 2_900)));
+    }
+    assert!(levels.is_sorted(), "{levels:?}");
 }

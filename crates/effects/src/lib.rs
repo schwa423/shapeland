@@ -28,6 +28,7 @@ mod backdrop;
 mod grid;
 mod limits;
 mod projected;
+mod rects;
 mod regions;
 mod retention;
 

@@ -51,18 +51,24 @@ impl Policy for Crate {
     }
 }
 
-/// A blur along x at the scale the design gives it.
-fn along_x(sigma: f64) -> Kernel {
-    let level = match sigma {
+/// A blur at the scale the design gives it: m is that of the smaller sigma
+/// (the ruling on unequal sigmas in `spinext/steps/e4-t.md`).
+fn blur(x: f64, y: f64) -> Kernel {
+    let level = match x.min(y) {
         s if s < 5.0 => 0,
         s if s < 10.0 => 1,
         s if s < 20.0 => 2,
-        _ => 3,
+        s if s < 40.0 => 3,
+        s => unimplemented!("no test uses sigma {s}"),
     };
     Kernel {
-        sigma: [sigma, 0.0],
+        sigma: [x, y],
         level,
     }
+}
+
+fn even(sigma: f64) -> Kernel {
+    blur(sigma, sigma)
 }
 
 /// A sequence of frames.
@@ -101,7 +107,7 @@ impl Sequence {
 const DISPLAY: PixelRect = PixelRect::new(0, 0, 200, 8);
 
 fn one_blur() -> World {
-    let blur = blur_layer(1, rect(0, 0, 120, 8), [40, 0], along_x(20.0));
+    let blur = blur_layer(1, rect(0, 0, 120, 8), [40, 0], even(20.0));
     World::new(DISPLAY, blur, None)
 }
 
@@ -112,12 +118,12 @@ const A_PARAMETER_THAT_RETURNS: Sequence = Sequence {
     change: |i, w, _| match i {
         1 => {
             w.outer.frame.draw = Draw::Nothing;
-            w.outer.frame.kernel = along_x(5.0);
+            w.outer.frame.kernel = even(5.0);
         }
         2 => w.outer.edit(rect(60, 0, 61, 8), 99),
         3 => {
             w.outer.frame.draw = Draw::Effect;
-            w.outer.frame.kernel = along_x(20.0);
+            w.outer.frame.kernel = even(20.0);
         }
         _ => {}
     },
@@ -192,9 +198,9 @@ const DROPPED_AFTER_A_CHANGE: Sequence = Sequence {
 };
 
 fn nested() -> World {
-    let mut outer = blur_layer(1, rect(0, 0, 160, 8), [0, 0], along_x(5.0));
+    let mut outer = blur_layer(1, rect(0, 0, 160, 8), [0, 0], even(5.0));
     outer.frame.clip = rect(0, 0, 60, 8);
-    let mut inner = blur_layer(2, rect(0, 0, 80, 8), [40, 0], along_x(5.0));
+    let mut inner = blur_layer(2, rect(0, 0, 80, 8), [40, 0], even(5.0));
     inner.frame.clip = rect(0, 0, 160, 8);
     World::new(DISPLAY, outer, Some(inner))
 }
@@ -252,7 +258,7 @@ fn glass() -> World {
     };
     let items = vec![item(10, 0, 200), item(11, 60, 110), item(12, 90, 140)];
     let region = rect(70, 0, 130, 8);
-    let layer = backdrop_layer(1, region, along_x(5.0), items, 1);
+    let layer = backdrop_layer(1, region, even(5.0), items, 1);
     World::new(DISPLAY, layer, None)
 }
 
@@ -354,7 +360,6 @@ fn every_sequence_is_stale_without_its_rule() {
 /// Mutations: `Retention` grows damage with the frame's kernel; damage
 /// forgotten when the kernel differs from the output's.
 #[test]
-#[ignore = "e4"]
 fn a_parameter_that_returns() {
     A_PARAMETER_THAT_RETURNS.assert_never_stale();
 }
@@ -363,7 +368,6 @@ fn a_parameter_that_returns() {
 /// effect is not drawn, for each of the four ways; an input that takes its
 /// output's pending damage with it when dropped.
 #[test]
-#[ignore = "e4"]
 fn hidden_and_changed() {
     for s in UNDRAWN_AND_CHANGED {
         s.assert_never_stale();
@@ -374,14 +378,12 @@ fn hidden_and_changed() {
 /// Mutations: `Regions::input` not grown by the reach; a level's region
 /// recorded as the union with what was not made.
 #[test]
-#[ignore = "e4"]
 fn nested_cut_then_scrolled() {
     NESTED_CUT_THEN_SCROLLED.assert_never_stale();
 }
 
 /// Mutations: no landing when `draw` changes; the landing cut to `target`.
 #[test]
-#[ignore = "e4"]
 fn fallback_toggling() {
     FALLBACK_TOGGLES.assert_never_stale();
     FALLBACK_TOGGLES_INSIDE.assert_never_stale();
@@ -390,7 +392,6 @@ fn fallback_toggling() {
 /// Mutations: any one of a backdrop's root and beneath, clip, or place left
 /// out of what a level records.
 #[test]
-#[ignore = "e4"]
 fn a_backdrops_root_grant_clip_or_order_changing() {
     for s in BACKDROP_CHANGES {
         s.assert_never_stale();
@@ -409,11 +410,15 @@ fn turned(turn: bool, r: PixelRect) -> PixelRect {
 }
 
 fn random_kernel(rng: &mut Rng, turn: bool) -> Kernel {
-    let mut kernel = along_x(rng.pick(&[1.0, 2.0, 5.0, 6.0, 9.0, 12.0]));
-    if turn {
-        kernel.sigma.reverse();
-    }
-    kernel
+    let [x, y] = rng.pick(&[
+        [1.0, 0.0],
+        [6.0, 0.0],
+        [2.0, 1.0],
+        [5.0, 5.0],
+        [9.0, 6.0],
+        [12.0, 10.0],
+    ]);
+    if turn { blur(y, x) } else { blur(x, y) }
 }
 
 /// Changes what any effect may: how it is drawn, its parameters, its place.
@@ -475,54 +480,99 @@ fn random_change(rng: &mut Rng, w: &mut World, policy: &mut dyn Policy, turn: bo
     }
 }
 
-/// Runs seeded sequences and returns the seeds of those that go stale.
-fn stale_seeds(policy: impl Fn() -> Box<dyn Policy>, seeds: std::ops::Range<u64>) -> Vec<u64> {
-    seeds
-        .filter(|&seed| {
-            let mut rng = Rng::new(seed);
-            let glass = seed % 3 == 2;
-            let turn = !glass && rng.one_in(3);
-            let display = turned(turn, rect(0, 0, 72, 8));
-            let mut world = if glass {
-                let mut world = self::glass();
-                world.display = display;
-                world.outer.move_by([-50, 0]);
-                world
-            } else {
-                let outer_kernel = random_kernel(&mut rng, turn);
-                let inner_kernel = random_kernel(&mut rng, turn);
-                let own = turned(turn, rect(0, 0, 64, 8));
-                let outer = blur_layer(1, own, [0, 0], outer_kernel);
-                let inner = (seed % 3 == 1).then(|| {
-                    let part = turned(turn, rect(0, 0, 24, 8));
-                    let at = if turn { [0, 20] } else { [20, 0] };
-                    let mut inner = blur_layer(2, part, at, inner_kernel);
-                    inner.frame.clip = own;
-                    inner
-                });
-                World::new(display, outer, inner)
-            };
-            let mut policy = policy();
-            (0..14).any(|i| {
-                if i > 0 {
-                    for _ in 0..rng.int(0, 4) {
-                        random_change(&mut rng, &mut world, policy.as_mut(), turn);
-                    }
-                }
-                world.step(policy.as_mut()).is_err()
-            })
-        })
-        .collect()
+/// Changes one place in what a layer reads.
+fn random_edit(rng: &mut Rng, layer: &mut Layer, at: PixelRect) {
+    match &layer.source {
+        Source::Subtree(_) => layer.edit(at, rng.bits()),
+        Source::Beneath { items, .. } => {
+            let index = rng.int(0, items.len() as i32) as usize;
+            layer.recolour(index, rng.bits());
+        }
+    }
 }
 
-const SEEDS: std::ops::Range<u64> = 0..90;
+/// Three steps that chance alone almost never puts in a row: an effect
+/// ceases to be drawn and takes other parameters, changes in one small
+/// place, and returns to the parameters it had. They come on top of a
+/// sequence's other changes, which may undo them.
+struct Visit {
+    first: usize,
+    had: Option<Kernel>,
+}
+
+impl Visit {
+    fn step(&mut self, i: usize, rng: &mut Rng, layer: &mut Layer, turn: bool) {
+        if i == self.first {
+            self.had = Some(layer.frame.kernel);
+            layer.frame.kernel = random_kernel(rng, turn);
+            layer.frame.draw = rng.pick(&[Draw::Input, Draw::Nothing]);
+        } else if i == self.first + 1 {
+            let x = rng.int(0, 60);
+            random_edit(rng, layer, turned(turn, rect(x, 0, x + 4, 8)));
+        } else if i == self.first + 2 {
+            layer.frame.kernel = self.had.expect("the visit has begun");
+            layer.frame.draw = Draw::Effect;
+        }
+    }
+}
+
+/// Runs seeded sequences and gives the seeds of those that go stale.
+fn stale_seeds(
+    policy: impl Fn() -> Box<dyn Policy>,
+    seeds: std::ops::Range<u64>,
+) -> impl Iterator<Item = u64> {
+    seeds.filter(move |&seed| {
+        let mut rng = Rng::new(seed);
+        let glass = seed % 3 == 2;
+        let turn = !glass && rng.one_in(3);
+        let display = turned(turn, rect(0, 0, 72, 8));
+        let mut world = if glass {
+            let mut world = self::glass();
+            world.display = display;
+            world.outer.move_by([-50, 0]);
+            world
+        } else {
+            let outer_kernel = random_kernel(&mut rng, turn);
+            let inner_kernel = random_kernel(&mut rng, turn);
+            let own = turned(turn, rect(0, 0, 64, 8));
+            let outer = blur_layer(1, own, [0, 0], outer_kernel);
+            let inner = (seed % 3 == 1).then(|| {
+                let part = turned(turn, rect(0, 0, 24, 8));
+                let at = if turn { [0, 20] } else { [20, 0] };
+                let mut inner = blur_layer(2, part, at, inner_kernel);
+                inner.frame.clip = own;
+                inner
+            });
+            World::new(display, outer, inner)
+        };
+        let mut policy = policy();
+        // One sequence in four has a visit; the others are chance alone.
+        let mut visit = (seed % 4 == 3).then(|| Visit {
+            first: rng.int(1, 11) as usize,
+            had: None,
+        });
+        (0..14).any(|i| {
+            if i > 0 {
+                for _ in 0..rng.int(0, 4) {
+                    random_change(&mut rng, &mut world, policy.as_mut(), turn);
+                }
+            }
+            if let Some(visit) = &mut visit {
+                visit.step(i, &mut rng, &mut world.outer, turn);
+            }
+            world.step(policy.as_mut()).is_err()
+        })
+    })
+}
+
+const SEEDS: std::ops::Range<u64> = 0..120;
 
 /// The world and its model agree, and random sequences find most of what
 /// the five cases are for.
 #[test]
 fn random_sequences_find_a_missing_rule() {
     let with = |naive| stale_seeds(move || Box::new(Model::new(naive)), SEEDS);
-    let wrong = with(Naive::No);
+    let wrong: Vec<u64> = with(Naive::No).collect();
     assert!(wrong.is_empty(), "the model is stale: {wrong:?}");
     for naive in [
         Naive::GrowsWithCurrent,
@@ -531,7 +581,7 @@ fn random_sequences_find_a_missing_rule() {
         Naive::SilentToggle,
         Naive::BackdropAsSubtree,
     ] {
-        assert!(!with(naive).is_empty(), "{naive:?} is never found");
+        assert!(with(naive).next().is_some(), "{naive:?} is never found");
     }
 }
 
@@ -539,8 +589,13 @@ fn random_sequences_find_a_missing_rule() {
 /// landing cut to `target`; the landing of a move without the old place;
 /// the first rect of the damage only.
 #[test]
-#[ignore = "e4"]
 fn random_sequences_are_never_stale() {
-    let stale = stale_seeds(|| Box::new(Crate(Retention::new())), 0..400);
+    // An unoptimized build takes about nine times as long a seed.
+    let seeds = if cfg!(debug_assertions) {
+        0..80
+    } else {
+        0..400
+    };
+    let stale: Vec<u64> = stale_seeds(|| Box::new(Crate(Retention::new())), seeds).collect();
     assert!(stale.is_empty(), "stale for seeds {stale:?}");
 }

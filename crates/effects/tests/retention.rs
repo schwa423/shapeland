@@ -6,10 +6,8 @@
 //! nothing is stale is tested in `stale.rs`; here, that nothing is done
 //! for nothing.
 //!
-//! Where the design does not say, no test asks: whether an input that is
-//! missing or damaged is made again while the output is a hit; how much
-//! more than it needs a level keeps; which level of an effect goes first
-//! when bytes run out.
+//! Where the design is open, the rulings in `spinext/steps/e4-t.md` decide.
+//! No test asks which level of an effect goes first when bytes run out.
 
 mod common;
 
@@ -106,7 +104,6 @@ fn assert_whole_miss(w: &Work, f: &EffectFrame, what: &str) {
 /// Mutations: the pending damage of a level not cleared when it is made; a
 /// level made and not recorded.
 #[test]
-#[ignore = "e4"]
 fn a_miss_then_rest() {
     let f = blur();
     let mut kept = Retention::new();
@@ -127,7 +124,6 @@ fn a_miss_then_rest() {
 /// Mutations: the opacity or the origin in a key; the old place left out
 /// of the damage; the new one.
 #[test]
-#[ignore = "e4"]
 fn opacity_moves_and_clips_are_free() {
     let f = blur();
     let visible = |f: &EffectFrame| f.regions().visible;
@@ -159,7 +155,6 @@ fn opacity_moves_and_clips_are_free() {
 /// Mutations: a region that is not covered counted as a whole miss; the
 /// strip of the output without its reach in the input.
 #[test]
-#[ignore = "e4"]
 fn a_scroll_makes_a_strip() {
     let f = EffectFrame {
         bounds: rect(0, 0, 1000, 40),
@@ -185,7 +180,6 @@ fn a_scroll_makes_a_strip() {
 /// Mutations: the kernel in the input's key; the kernel not in the
 /// output's; sigma compared on one axis.
 #[test]
-#[ignore = "e4"]
 fn a_change_of_sigma_keeps_the_input() {
     let f = blur();
     for kernel in [
@@ -212,7 +206,6 @@ fn a_change_of_sigma_keeps_the_input() {
 /// Mutations: any one part left out of the key; one record for a display
 /// and a capture.
 #[test]
-#[ignore = "e4"]
 fn a_change_of_what_is_read_is_a_miss() {
     let f = blur();
     let change = |change: fn(&mut EffectFrame)| {
@@ -252,7 +245,6 @@ fn a_change_of_what_is_read_is_a_miss() {
 /// Mutations: the input rendered over the grown damage; the output over the
 /// damage alone; the landing not grown.
 #[test]
-#[ignore = "e4"]
 fn content_damage_is_grown_once() {
     let f = blur();
     let change = rect(71, 40, 74, 42);
@@ -274,7 +266,6 @@ fn content_damage_is_grown_once() {
 ///
 /// Mutation: the landing cut to `target`.
 #[test]
-#[ignore = "e4"]
 fn a_landing_goes_past_the_needed_region() {
     let f = EffectFrame {
         target: rect(0, 0, 60, 100),
@@ -299,7 +290,6 @@ fn a_landing_goes_past_the_needed_region() {
 ///
 /// Mutations: no damage on a toggle; damage grown while fallen back.
 #[test]
-#[ignore = "e4"]
 fn a_fallback_lands_as_its_input() {
     let f = blur();
     let visible = f.regions().visible;
@@ -340,7 +330,6 @@ fn a_fallback_lands_as_its_input() {
 /// Mutations: the areas of damage summed; the region's half compared the
 /// other way; the output's grown damage compared with the input's region.
 #[test]
-#[ignore = "e4"]
 fn a_level_mostly_damaged_is_dropped() {
     let f = blur();
     let region = f.regions().input;
@@ -384,7 +373,6 @@ fn a_level_mostly_damaged_is_dropped() {
 /// Mutations: the most recently drawn first; drawn effects dropped; the
 /// order in which effects were made.
 #[test]
-#[ignore = "e4"]
 fn undrawn_levels_go_least_recently_drawn_first() {
     let f = blur();
     let hidden = EffectFrame {
@@ -430,7 +418,6 @@ fn undrawn_levels_go_least_recently_drawn_first() {
 ///
 /// Mutation: `drop_level` drops both.
 #[test]
-#[ignore = "e4"]
 fn levels_are_dropped_apart() {
     let f = blur();
     let mut kept = having(&f);
@@ -453,7 +440,6 @@ fn levels_are_dropped_apart() {
 ///
 /// Mutations: any one of root, grant, clip, order or place left out.
 #[test]
-#[ignore = "e4"]
 fn a_backdrop_misses_when_what_it_read_changes() {
     let read = Backdrop {
         root: NodeId(100),
@@ -515,5 +501,191 @@ fn a_backdrop_misses_when_what_it_read_changes() {
         assert_whole_miss(&w, &other, what);
         let (old, new) = (f.regions().visible, other.regions().visible);
         assert_eq!(landing(&w), both(old, new), "{what}");
+    }
+}
+
+/// While the output is a hit nothing reads the input: one that is missing,
+/// or damaged where the output is not needed, is not made again.
+///
+/// Mutation: the input made over its whole needed region in every frame.
+#[test]
+fn an_output_hit_does_not_remake_the_input() {
+    let f = blur();
+    let mut kept = having(&f);
+    kept.drop_level(slot(1), Level::Input);
+    for _ in 0..2 {
+        assert_hit(&kept.frame(slot(1), &f), "without an input");
+        assert!(kept.kept(slot(1)).input.is_none(), "nothing was made");
+    }
+    let faded = EffectFrame {
+        opacity: 0.5,
+        ..f.clone()
+    };
+    assert_hit(&kept.frame(slot(1), &faded), "faded, without an input");
+
+    // The next change needs again what the changed texels read, and that is
+    // more than what changed.
+    let change = rect(71, 40, 74, 42);
+    let edited = EffectFrame {
+        damage: vec![change],
+        ..faded
+    };
+    let w = kept.frame(slot(1), &edited);
+    let changed = grow_damage(change, f.origin, &f.kernel, FAR).output.0;
+    let changed = changed.intersection(f.regions().output.0);
+    assert_eq!(output(&w), cells_of([changed]));
+    // 12 texels of reach, texels of 2 pixels.
+    let read = rect(
+        2 * (changed.x0 - 12),
+        2 * (changed.y0 - 12),
+        2 * (changed.x1 + 12),
+        2 * (changed.y1 + 12),
+    );
+    let read = cells_of([moved(read, f.origin)]);
+    assert!(read.is_subset(&input(&w)), "{:?}", w.input);
+
+    // Damage that only reaches texels cut away: a hit, then a miss when they
+    // are needed again.
+    let mut kept = having(&f);
+    let cut = EffectFrame {
+        clip: rect(0, 0, 40, 100),
+        ..f.clone()
+    };
+    assert_hit(&kept.frame(slot(1), &cut), "a tighter clip");
+    let far = EffectFrame {
+        damage: vec![rect(96, 40, 98, 42)],
+        ..cut
+    };
+    assert_hit(&kept.frame(slot(1), &far), "damage out of reach");
+}
+
+/// Forgetting an effect gives the damage of its going: where it was last
+/// shown, however it was drawn, and nothing if it was not.
+///
+/// Mutations: nothing returned; the place of an earlier frame; the visible
+/// output for an effect that was drawn as its input or not at all.
+#[test]
+fn forgetting_returns_where_it_was() {
+    let f = blur();
+    let slid = at(&f, [7, -3]);
+    let mut kept = having(&f);
+    kept.frame(slot(1), &slid);
+    assert_eq!(kept.forget(slot(1)), slid.regions().visible);
+    assert_eq!(kept.kept(slot(1)).bytes(), 0);
+    assert!(kept.forget(slot(1)).is_empty(), "forgotten twice");
+
+    let after = |draw| {
+        let mut kept = having(&f);
+        kept.frame(slot(1), &EffectFrame { draw, ..f.clone() });
+        kept.forget(slot(1))
+    };
+    assert_eq!(after(Draw::Input), f.bounds);
+    assert!(after(Draw::Nothing).is_empty());
+
+    // As a landing, it is cut by the clips and not by what is needed.
+    let inside = EffectFrame {
+        target: rect(0, 0, 60, 100),
+        clip: rect(0, 0, 90, 100),
+        ..f.clone()
+    };
+    let whole = EffectFrame {
+        target: FAR,
+        ..inside.clone()
+    };
+    assert_eq!(having(&inside).forget(slot(1)), whole.regions().visible);
+}
+
+/// What is held after `f` was drawn and then hidden through one frame for
+/// each list of damage, in pixels from the origin.
+fn hidden_through(f: &EffectFrame, damage: &[Vec<PixelRect>]) -> Retention {
+    let mut kept = having(f);
+    for d in damage {
+        let hidden = EffectFrame {
+            draw: Draw::Nothing,
+            damage: d.iter().map(|r| moved(*r, f.origin)).collect(),
+            ..f.clone()
+        };
+        kept.frame(slot(1), &hidden);
+    }
+    kept
+}
+
+/// Damage that partly overlaps counts once where it does: under half of the
+/// region as a set, over half as a sum, the level stays.
+///
+/// Mutation: the areas of the rects summed.
+#[test]
+fn overlapping_damage_is_counted_once() {
+    let f = blur();
+    let all = having(&f).kept(slot(1)).input.expect("the input is held");
+    let part = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        let x = |n: i64| all.x0 + (n * all.width() / 20) as i32;
+        let y = |n: i64| all.y0 + (n * all.height() / 20) as i32;
+        rect(x(x0), y(y0), x(x1), y(y1))
+    };
+    let half = all.area() / 2;
+    for (what, rects) in [
+        // Rows 0 to 9, 7 of them twice.
+        ("bands", vec![part(0, 0, 20, 8), part(0, 1, 20, 9)]),
+        // Corners that share a square; 0.36 + 0.36 - 0.25 of the region.
+        ("corners", vec![part(0, 0, 12, 12), part(2, 2, 14, 14)]),
+        // Three across one another.
+        (
+            "a star",
+            vec![part(0, 8, 20, 12), part(8, 0, 12, 20), part(6, 6, 14, 14)],
+        ),
+    ] {
+        let sum: u64 = rects.iter().map(|r| r.area()).sum();
+        let set = cells_of(rects.iter().copied()).len() as u64;
+        assert!(set < half, "{what}: {set} of {half}");
+        assert!(sum > half, "{what}: {sum} of {half}");
+        let apart: Vec<Vec<PixelRect>> = rects.iter().map(|r| vec![*r]).collect();
+        for (how, damage) in [("in one frame", vec![rects]), ("in turn", apart)] {
+            let kept = hidden_through(&f, &damage).kept(slot(1));
+            assert!(kept.input.is_some(), "{what} {how}");
+        }
+    }
+}
+
+/// Damage in many small places, more than are held apart: whatever is held
+/// in their place, no pixel and no texel is lost. Few places are exact.
+///
+/// Mutation: rects past the limit dropped.
+#[test]
+fn damage_in_many_places_is_not_lost() {
+    // m = 0 and a reach of 3: places 9 apart change texels apart.
+    let f = EffectFrame {
+        kernel: even(1.0, 0),
+        origin: [0, 0],
+        bounds: rect(0, 0, 200, 200),
+        target: FAR,
+        ..blur()
+    };
+    let r = f.regions();
+    let place = |i: i32| {
+        // Far from the one before, so that no few rects hold them.
+        let i = (i * 181) % 400;
+        let (x, y) = (5 + 9 * (i % 20), 5 + 9 * (i / 20));
+        rect(x, y, x + 1, y + 1)
+    };
+    for count in [1, 8, 63, 64, 65, 66, 129, 400] {
+        let places: Vec<PixelRect> = (0..count).map(place).collect();
+        let texels = |p: &PixelRect| grow_damage(*p, f.origin, &f.kernel, FAR).output.0;
+        let changed = cells_of(places.iter().map(texels));
+        assert_eq!(changed.len(), count as usize * 49, "places are apart");
+        let pixels = cells_of(places.iter().copied());
+
+        let in_turn: Vec<Vec<PixelRect>> = places.iter().map(|p| vec![*p]).collect();
+        for damage in [vec![places], in_turn] {
+            let w = hidden_through(&f, &damage).frame(slot(1), &f);
+            let (input, output) = (input(&w), output(&w));
+            assert!(pixels.is_subset(&input), "{count}: a pixel is lost");
+            assert!(changed.is_subset(&output), "{count}: a texel is lost");
+            assert!(input.is_subset(&cells_of([r.input])), "{count}");
+            assert!(output.is_subset(&cells_of([r.output.0])), "{count}");
+            if count <= 8 {
+                assert_eq!((input, output), (pixels.clone(), changed.clone()));
+            }
+        }
     }
 }
