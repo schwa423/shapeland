@@ -78,7 +78,8 @@ detail):
   (`spinext/reports/flush-overlap.md`) and doc amendments are written;
   two timing runs of step f4 remain.
 - Application-shaped measurements (damage, text, first heavy frame, a
-  game-shaped frame): design/020 (D-98), its CPU-only steps built.
+  game-shaped frame): design/020 (D-98), every group built and
+  merged; the committed runs and the report (a10) remain.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
