@@ -112,6 +112,13 @@ item when he has gone over it. He may undo any of them.
       limited, cannot be rewritten in place and panics when full. What the
       renderer promises is as the design says.
 
+- [ ] **Shapes that are not finite, and huge circles** (i6, 2026-12-23): a
+      scene holding a shape with an infinite or undefined number is now
+      refused, for plain fills too; a circle beyond about 1.7 million
+      pixels in radius is drawn with a coarser curve, since Vello's
+      numbers could not place it to a tenth of a pixel. Before, both used
+      memory without end.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
