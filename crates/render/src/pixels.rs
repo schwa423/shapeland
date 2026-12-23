@@ -65,7 +65,7 @@ pub(crate) fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Pixels {
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
 
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();

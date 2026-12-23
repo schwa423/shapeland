@@ -148,7 +148,8 @@ impl Engine {
         scene: &SceneSpec,
         frame_damage: Damage,
     ) -> FrameReport {
-        // Solid fills only, which every renderer draws: nothing to check.
+        // Solid fills only, which every renderer draws. They are not
+        // checked: a shape that is not finite is handed on.
         self.draw(fl, &scene.into(), frame_damage)
     }
 
@@ -282,7 +283,7 @@ impl Engine {
                 depth_or_array_layers: 1,
             },
         );
-        self.gpu.queue.submit([encoder.finish()]);
+        self.gpu.submit([encoder.finish()]);
         surface_texture.present();
         self.counters.pixels_copied_out +=
             u64::from(self.images.width) * u64::from(self.images.height);
@@ -335,7 +336,7 @@ impl EngineOps<'_> {
     /// Submits any pending work; the encoder restarts lazily on next use.
     fn submit(&mut self) {
         if let Some(encoder) = self.encoder.take() {
-            self.gpu.queue.submit([encoder.finish()]);
+            self.gpu.submit([encoder.finish()]);
         }
     }
 }

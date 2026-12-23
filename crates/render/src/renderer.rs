@@ -154,7 +154,7 @@ impl VelloRenderer {
                 }
                 Shape::Circle { cx, cy, radius } => {
                     self.scene
-                        .fill_path(&Circle::new((cx, cy), radius).to_path(CURVE_TOLERANCE));
+                        .fill_path(&Circle::new((cx, cy), radius).to_path(curve_tolerance(radius)));
                 }
             }
         }
@@ -190,8 +190,9 @@ impl VelloRenderer {
                 true
             }
             Some(Shape::Circle { cx, cy, radius }) => {
-                self.scene
-                    .push_clip_path(&Circle::new((cx, cy), radius).to_path(CURVE_TOLERANCE));
+                self.scene.push_clip_path(
+                    &Circle::new((cx, cy), radius).to_path(curve_tolerance(radius)),
+                );
                 true
             }
         };
@@ -212,8 +213,13 @@ impl VelloRenderer {
     }
 }
 
-/// How far a curve handed to Vello may stray from the true one, in pixels.
-const CURVE_TOLERANCE: f64 = 0.1;
+/// How far the curves handed to Vello for a circle may stray from it, in
+/// pixels: a tenth, or more for a huge circle. The number of curves grows
+/// with the ratio of the radius to this, which 2^24 bounds; Vello's `f32`
+/// coordinates place a circle that large no better.
+pub(crate) fn curve_tolerance(radius: f64) -> f64 {
+    (radius.abs() / f64::from(1 << 24)).max(0.1)
+}
 
 /// The name Vello knows an image's texture by.
 fn texture_id(id: SceneImageId) -> TextureId {
@@ -231,19 +237,23 @@ fn within_memory<T>(gpu: &Gpu, work: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
-/// Writes all of a colour image's texels. The queue orders the write after
-/// the frames submitted so far and before the next one.
-fn write_texels(gpu: &Gpu, texture: &wgpu::Texture, bytes: &[u8]) {
-    gpu.queue.write_texture(
-        texture.as_image_copy(),
-        bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * texture.width()),
-            rows_per_image: None,
-        },
-        texture.size(),
-    );
+/// The most bytes that may wait for a submit, unless a write alone is large.
+const MAX_WAITING: u64 = 4 << 20;
+
+/// Gives an image's texture all its texels, or `None` without the memory.
+///
+/// A frame submits what was written before it. With no frame, or none that
+/// changes a pixel, the bytes would wait without end, so they are submitted
+/// here once [`MAX_WAITING`] or four writes of this size would be passed.
+/// A frame that writes less than that gets no submit but its own.
+fn write_image(gpu: &Gpu, texture: &wgpu::Texture, bytes: &[u8]) -> Option<()> {
+    within_memory(gpu, || {
+        let size = bytes.len() as u64;
+        if gpu.unsubmitted_bytes() + size > MAX_WAITING.max(4 * size) {
+            gpu.submit([]);
+        }
+        gpu.write_texels(texture, bytes);
+    })
 }
 
 fn to_vello_color(c: Color) -> AlphaColor<vello_common::color::Srgb> {
@@ -328,7 +338,7 @@ impl Renderer for VelloRenderer {
         let ImageDesc { width, height, .. } = desc;
         let no_room = ImageError::Size { width, height };
         if let Some(texture) = self.images.get(&id) {
-            return within_memory(gpu, || write_texels(gpu, texture, bytes)).ok_or(no_room);
+            return write_image(gpu, texture, bytes).ok_or(no_room);
         }
 
         if width.max(height) > gpu.device.limits().max_texture_dimension_2d {
@@ -352,7 +362,7 @@ impl Renderer for VelloRenderer {
             })
         })
         .ok_or(no_room)?;
-        within_memory(gpu, || write_texels(gpu, &texture, bytes)).ok_or(no_room)?;
+        write_image(gpu, &texture, bytes).ok_or(no_room)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.bindings.insert(texture_id(id), view);
         self.images.insert(id, texture);

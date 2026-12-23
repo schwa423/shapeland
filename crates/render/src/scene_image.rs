@@ -238,6 +238,9 @@ impl ImageItem {
         if x.unsigned_abs().max(y.unsigned_abs()) > MAX_IMAGE_ORIGIN.unsigned_abs() {
             return Err(Refusal::Origin);
         }
+        if self.shape.is_some_and(|shape| !shape.is_finite()) {
+            return Err(Refusal::Shape);
+        }
         // Not a number is in no range.
         if !(0.0..=1.0).contains(&self.opacity) {
             return Err(Refusal::Opacity);
@@ -320,7 +323,7 @@ impl std::fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-/// Why a scene was refused: its first image item that cannot be drawn.
+/// Why a scene was refused: its first item that cannot be drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneError {
     /// The item's index in [`Scene::items`](crate::Scene::items).
@@ -329,7 +332,8 @@ pub struct SceneError {
     pub refusal: Refusal,
 }
 
-/// Why an [`ImageItem`] was refused. The checks are made in this order.
+/// Why an item was refused. The checks are made in this order; a fill can
+/// only be refused for its [`Shape`](Self::Shape).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The engine does not hold the image.
@@ -340,6 +344,8 @@ pub enum Refusal {
     Enlargement(u8),
     /// The origin is beyond [`MAX_IMAGE_ORIGIN`].
     Origin,
+    /// A coordinate or the radius of the shape is not finite.
+    Shape,
     /// The opacity is not a number in `[0, 1]`.
     Opacity,
     /// A coverage image without a colour, or a colour image with one.
@@ -361,6 +367,7 @@ impl std::fmt::Display for SceneError {
             Refusal::SourceOutsideImage => write!(f, "the source rectangle leaves the image"),
             Refusal::Enlargement(m) => write!(f, "m = {m} is above {MAX_IMAGE_M}"),
             Refusal::Origin => write!(f, "the origin is beyond {MAX_IMAGE_ORIGIN}"),
+            Refusal::Shape => write!(f, "the shape is not finite"),
             Refusal::Opacity => write!(f, "the opacity is not in [0, 1]"),
             Refusal::Color => write!(f, "a colour goes with a coverage image, and only with it"),
             Refusal::Unsupported { needs, support } => {

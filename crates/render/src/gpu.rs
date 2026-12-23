@@ -8,6 +8,7 @@
 //! private to this crate.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
@@ -17,6 +18,9 @@ pub struct Gpu {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: wgpu::Adapter,
+    /// Bytes written since the last submit. An atomic only to be changed
+    /// through a shared reference.
+    unsubmitted: AtomicU64,
     /// Kept so the instance outlives everything created from it.
     _instance: wgpu::Instance,
 }
@@ -108,8 +112,52 @@ impl Gpu {
             device,
             queue,
             adapter,
+            unsubmitted: AtomicU64::new(0),
             _instance: instance,
         })
+    }
+
+    /// Writes all texels of a four-byte texture, tightly packed rows. The
+    /// queue orders the write after the work submitted so far and before the
+    /// next. wgpu keeps a copy of the bytes until then, so they are counted
+    /// ([`unsubmitted_bytes`](Self::unsubmitted_bytes)). Never submits by
+    /// itself: the caller decides when enough is waiting.
+    pub(crate) fn write_texels(&self, texture: &wgpu::Texture, bytes: &[u8]) {
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * texture.width()),
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        self.unsubmitted
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    }
+
+    /// Submits work, and with it everything written so far. An empty list
+    /// submits the writes alone.
+    pub(crate) fn submit(&self, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
+        self.queue.submit(commands);
+        self.unsubmitted.store(0, Ordering::Relaxed);
+    }
+
+    /// The bytes written with [`write_texels`](Self::write_texels) since the
+    /// last [`submit`](Self::submit).
+    pub(crate) fn unsubmitted_bytes(&self) -> u64 {
+        self.unsubmitted.load(Ordering::Relaxed)
+    }
+
+    /// The textures and the texture views that exist on this GPU.
+    #[cfg(test)]
+    pub(crate) fn live_textures(&self) -> (usize, usize) {
+        let report = self._instance.generate_report().expect("a native backend");
+        (
+            report.hub.textures.num_kept_from_user,
+            report.hub.texture_views.num_kept_from_user,
+        )
     }
 
     /// A short human-readable description of the adapter, for logs.

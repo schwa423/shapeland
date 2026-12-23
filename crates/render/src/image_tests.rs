@@ -310,6 +310,76 @@ fn check_takes_an_empty_source_rectangle() {
     }
 }
 
+/// Shapes with one number that is not finite, for each number of each.
+fn endless_shapes() -> Vec<Shape> {
+    let mut shapes = Vec::new();
+    for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        for i in 0..4 {
+            let mut n = [2.0, 3.0, 20.0, 15.0];
+            n[i] = bad;
+            let [x0, y0, x1, y1] = n;
+            shapes.push(Shape::Rect { x0, y0, x1, y1 });
+        }
+        for i in 0..3 {
+            let mut n = [14.0, 12.0, 5.5];
+            n[i] = bad;
+            let [cx, cy, radius] = n;
+            shapes.push(Shape::Circle { cx, cy, radius });
+        }
+    }
+    shapes
+}
+
+/// A curve of endless radius is cut into endlessly many pieces, so the
+/// check stops it, in a fill as in an image, on every renderer.
+#[test]
+fn check_refuses_a_shape_that_is_not_finite() {
+    let refusal = Refusal::Shape;
+    for shape in endless_shapes() {
+        for support in ALL_SUPPORT {
+            let filled = Scene {
+                background: INK,
+                items: vec![fill().into(), Item { shape, ..fill() }.into()],
+            };
+            assert_eq!(
+                filled.check(support, desc_of),
+                Err(SceneError { item: 1, refusal }),
+                "a fill of {shape:?} on {support:?}"
+            );
+            let cut = ImageItem {
+                shape: Some(shape),
+                ..photo()
+            };
+            assert_eq!(
+                scene_of(&[cut]).check(support, desc_of),
+                Err(SceneError { item: 0, refusal }),
+                "an image cut to {shape:?} on {support:?}"
+            );
+        }
+    }
+    // Reversed edges and a negative radius are finite, and pass as before.
+    for shape in [
+        Shape::Rect {
+            x0: 20.0,
+            y0: 15.0,
+            x1: 2.0,
+            y1: 3.0,
+        },
+        Shape::Circle {
+            cx: -14.0,
+            cy: 12.0,
+            radius: -5.5,
+        },
+    ] {
+        let mut scene = scene_of(&[ImageItem {
+            shape: Some(shape),
+            ..photo()
+        }]);
+        scene.items.push(Item { shape, ..fill() }.into());
+        assert_eq!(scene.check(ImageSupport::Plain, desc_of), Ok(()));
+    }
+}
+
 // ---- What an item damages ----
 
 /// Whether some one rect of `damage` holds each pixel of `r`.
@@ -693,6 +763,58 @@ fn good_item(scene: &Scene) -> ImageItem {
     }
 }
 
+/// A circle is cut into pieces by the ratio of its radius to the error
+/// allowed, so the error grows with a radius that Vello's coordinates could
+/// not place to a tenth of a pixel anyway. Ordinary circles keep a tenth.
+#[test]
+fn a_huge_circle_is_cut_into_few_pieces() {
+    use crate::renderer::curve_tolerance;
+    for radius in [0.0, 1.0, 5.5, 2048.0, 1e6, -1e6] {
+        assert_eq!(curve_tolerance(radius), 0.1, "radius {radius}");
+    }
+    for radius in [1e7, 1e12, 1e50, f64::MAX, -1e50, f64::MIN] {
+        let tolerance = curve_tolerance(radius);
+        assert!(tolerance.is_finite(), "radius {radius}");
+        let ratio = radius.abs() / tolerance;
+        assert!(ratio <= f64::from(1 << 24), "radius {radius}: {ratio}");
+    }
+}
+
+/// `run_scene` stops such a fill before the renderer; `run_frame` hands its
+/// fills on unchecked, as it always has.
+#[test]
+fn a_fill_that_is_not_finite_stops_run_scene_and_not_run_frame() {
+    let Some((mut engine, log)) = recorder(ImageSupport::None) else {
+        return;
+    };
+    let endless = Item {
+        shape: Shape::Circle {
+            cx: 14.0,
+            cy: 12.0,
+            radius: f64::INFINITY,
+        },
+        color: INK,
+    };
+    let spec = SceneSpec {
+        background: INK,
+        items: vec![endless],
+    };
+    let mut fl = FrameLoop::<2>::new();
+    assert_eq!(
+        engine
+            .run_scene(&mut fl, &Scene::from(&spec), Damage::Full)
+            .map(|_| ()),
+        Err(SceneError {
+            item: 0,
+            refusal: Refusal::Shape
+        })
+    );
+    assert!(log.renders.borrow().is_empty());
+    assert_eq!(fl.frames_produced(), 0, "the loop advanced");
+    engine.run_frame(&mut fl, &spec, Damage::Full);
+    assert_eq!(*log.renders.borrow(), [Scene::from(&spec)]);
+}
+
 /// On a renderer that can do it, an item arrives with every field as given.
 #[test]
 fn a_scaled_renderer_gets_each_item_unchanged() {
@@ -878,6 +1000,142 @@ fn an_image_keeps_its_channels_on_a_bgra_target() {
     assert_eq!(got.data[at..at + 4], texel);
 }
 
+fn vello_engine() -> Option<Engine> {
+    let gpu = gpu()?;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    Some(Engine::with_format(gpu, format, 64, 48))
+}
+
+/// A released image leaves no texture behind and no view that would keep
+/// one, on the real renderer, and a resize before the release changes
+/// nothing about it.
+#[test]
+fn a_released_image_is_freed_on_vello() {
+    let Some(mut engine) = vello_engine() else {
+        return;
+    };
+    for resized in [false, true] {
+        let before = engine.gpu().live_textures();
+        let ids: Vec<SceneImageId> = (0..5)
+            .map(|_| {
+                engine
+                    .create_image(PHOTO_DESC, &bytes_of(PHOTO_DESC))
+                    .expect("in order")
+            })
+            .collect();
+        let held = engine.gpu().live_textures();
+        assert!(
+            held.0 > before.0,
+            "images take textures: {before:?}, {held:?}"
+        );
+        if resized {
+            engine.resize(&mut FrameLoop::<2>::new(), 64, 48);
+        }
+        for id in ids {
+            engine.release_image(id).expect("held");
+        }
+        assert_eq!(engine.gpu().live_textures(), before, "resized: {resized}");
+    }
+}
+
+/// The count that the next tests rest on: bytes go in with a write, and
+/// out with a submit, of nothing too.
+#[test]
+fn bytes_wait_from_a_write_to_a_submit() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test texture"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 3,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    assert_eq!(gpu.unsubmitted_bytes(), 0);
+    gpu.write_texels(&texture, &[0; 48]);
+    gpu.write_texels(&texture, &[1; 48]);
+    assert_eq!(gpu.unsubmitted_bytes(), 96);
+    gpu.submit([]);
+    assert_eq!(gpu.unsubmitted_bytes(), 0);
+    gpu.write_texels(&texture, &[2; 48]);
+    assert_eq!(gpu.unsubmitted_bytes(), 48);
+}
+
+/// No other file reaches the queue past the count.
+#[test]
+fn only_gpu_rs_writes_to_the_queue_and_submits() {
+    for (name, text) in sources() {
+        if name == "gpu.rs" {
+            continue;
+        }
+        // A call may be broken over lines.
+        let joined: String = text.split_whitespace().collect();
+        for call in ["queue.submit(", "queue.write_"] {
+            assert!(!joined.contains(call), "{name}: {call}");
+        }
+    }
+}
+
+/// wgpu keeps every written byte until the next submit. An image may be
+/// written many times with no frame to submit anything: none is run, or
+/// the frames have no damage because the image is out of sight. Never more
+/// than four images' bytes wait, at 1 MiB an image.
+#[test]
+fn writes_without_a_frame_do_not_pile_up() {
+    const SIDE: u32 = 512;
+    let desc = ImageDesc {
+        width: SIDE,
+        height: SIDE,
+        kind: ImageKind::Color,
+    };
+    let of = |red: u8| [red, 0, 0, 255].repeat((SIDE * SIDE) as usize);
+    let most = 4 * u64::from(SIDE * SIDE) * 4;
+    let Some(mut engine) = vello_engine() else {
+        return;
+    };
+    let id = engine.create_image(desc, &of(0)).expect("in order");
+    let empty = scene_of(&[]);
+    let mut fl = FrameLoop::<2>::new();
+    engine
+        .run_scene(&mut fl, &empty, Damage::Full)
+        .expect("nothing in it");
+
+    for (what, frames) in [("no frames", false), ("frames without damage", true)] {
+        for red in 0..24 {
+            engine.write_image(id, &of(red)).expect("held");
+            if frames {
+                engine
+                    .run_scene(&mut fl, &empty, Damage::EMPTY)
+                    .expect("nothing in it");
+            }
+            let waiting = engine.gpu().unsubmitted_bytes();
+            assert!(waiting <= most, "{what}: {waiting} bytes after {red} more");
+        }
+    }
+    for red in 0..24 {
+        let other = engine.create_image(desc, &of(red)).expect("in order");
+        engine.release_image(other).expect("held");
+        let waiting = engine.gpu().unsubmitted_bytes();
+        assert!(waiting <= most, "made and released: {waiting} bytes");
+    }
+
+    // The last write is what shows, however the writes were submitted.
+    engine.write_image(id, &of(77)).expect("held");
+    let shown = scene_of(&[ImageItem::new(id, desc, (0, 0))]);
+    let report = engine
+        .run_scene(&mut fl, &shown, Damage::Full)
+        .expect("a plain item");
+    assert_eq!(engine.read_image(report.current).data[..4], [77, 0, 0, 255]);
+}
+
 /// Vello, as the design read it (section 8). If one of these fails after a
 /// change of the Vello revision, what Vello reports may change with it.
 mod vello_facts {
@@ -921,28 +1179,145 @@ mod vello_facts {
     }
 }
 
-/// CLAUDE.md: nothing outside the renderer may depend on Vello's types.
-/// Only the adapter's file names them, and none of its public lines does.
-#[test]
-fn no_vello_type_leaves_the_crate() {
+/// The crate's source files, name and text, without this one.
+fn sources() -> Vec<(String, String)> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = 0;
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(src).expect("the sources") {
         let path = entry.expect("an entry").path();
         let name = path.file_name().expect("a name").to_string_lossy();
-        if name == "image_tests.rs" {
-            continue;
-        }
-        files += 1;
-        let text = std::fs::read_to_string(&path).expect("a source file");
-        for line in text.lines().map(str::trim_start) {
-            let names_vello = line.contains("vello_common") || line.contains("vello_hybrid");
-            if line.starts_with("//") || !names_vello {
-                continue;
-            }
-            assert!(name == "renderer.rs", "{name}: {line}");
-            assert!(!line.starts_with("pub "), "{name}: {line}");
+        if name != "image_tests.rs" {
+            let text = std::fs::read_to_string(&path).expect("a source file");
+            files.push((name.into_owned(), text));
         }
     }
-    assert!(files >= 7, "{files} files read");
+    assert!(files.len() >= 7, "{} files read", files.len());
+    files
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+}
+
+/// The names of Vello that the public parts of a source file use: what its
+/// `use` lines and type aliases bring in from Vello, and Vello's crates
+/// themselves. Public are the bodies of public traits, whose methods carry
+/// no `pub`, the heads of other public items, and public fields.
+fn vello_names_in_public(text: &str) -> Vec<String> {
+    let code: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let code = code.join("\n");
+
+    let is_crate = |word: &str| word.starts_with("vello_") || word == "vello";
+    let mut names: Vec<String> = Vec::new();
+    for statement in code.split_inclusive(';') {
+        let Some(start) = statement.rfind("\nuse ") else {
+            continue;
+        };
+        let import = &statement[start..];
+        if !words(import).any(is_crate) {
+            continue;
+        }
+        // Of `A as B`, B is the name here.
+        for part in import.split([',', '{', '}', ';']) {
+            names.extend(words(part).last().map(str::to_owned));
+        }
+    }
+    for statement in code.split_inclusive(';') {
+        let Some((_, alias)) = statement.rsplit_once("\ntype ") else {
+            continue;
+        };
+        if words(alias).any(|word| is_crate(word) || names.iter().any(|name| name == word)) {
+            names.extend(words(alias).next().map(str::to_owned));
+        }
+    }
+
+    let mut public = String::new();
+    for (at, _) in code.match_indices("pub ") {
+        let item = &code[at..];
+        let end = if item.starts_with("pub trait ") {
+            item.find("\n}")
+        } else if [
+            "pub fn ",
+            "pub const ",
+            "pub struct ",
+            "pub enum ",
+            "pub type ",
+            "pub use ",
+        ]
+        .iter()
+        .any(|head| item.starts_with(head))
+        {
+            item.find(['{', ';'])
+        } else {
+            item.find('\n')
+        };
+        public.push_str(&item[..end.unwrap_or(item.len())]);
+        public.push('\n');
+    }
+    words(&public)
+        .filter(|word| is_crate(word) || names.iter().any(|name| name == word))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// CLAUDE.md: nothing outside the renderer may depend on Vello's types.
+/// Only the adapter's file names them, and nothing public in it does, the
+/// methods of `Renderer` included.
+#[test]
+fn no_vello_type_leaves_the_crate() {
+    for (name, text) in sources() {
+        if name == "renderer.rs" {
+            assert_eq!(vello_names_in_public(&text), [""; 0], "{name}");
+            continue;
+        }
+        for line in text.lines().map(str::trim_start) {
+            let names_vello = line.contains("vello_common") || line.contains("vello_hybrid");
+            assert!(line.starts_with("//") || !names_vello, "{name}: {line}");
+        }
+    }
+}
+
+/// The check above sees a leak: a method of the trait, by the type's bare
+/// name, by its path and by an alias, and a public function's argument.
+#[test]
+fn the_vello_check_sees_a_leak() {
+    let (_, text) = sources()
+        .into_iter()
+        .find(|(name, _)| name == "renderer.rs")
+        .expect("the adapter");
+    let head = "pub trait Renderer {\n";
+    assert_eq!(text.matches(head).count(), 1);
+    let in_trait = |line: &str| text.replace(head, &format!("{head}    {line}\n"));
+    for (leak, name) in [
+        (
+            in_trait("fn texture_of(&self, id: SceneImageId) -> TextureId;"),
+            "TextureId",
+        ),
+        (
+            in_trait("fn texture_of(&self) -> vello_common::TextureId;"),
+            "vello_common",
+        ),
+        (
+            in_trait("fn part(\n        &self,\n        rect: RectU16,\n    );"),
+            "RectU16",
+        ),
+        (
+            in_trait("fn name(&self) -> Name;") + "\ntype Name = TextureId;\n",
+            "Name",
+        ),
+        (
+            format!("{text}\npub fn place(\n    at: Affine,\n) {{}}\n"),
+            "Affine",
+        ),
+    ] {
+        let found = vello_names_in_public(&leak);
+        assert!(
+            found.iter().any(|word| word == name),
+            "{name} not in {found:?}"
+        );
+    }
 }

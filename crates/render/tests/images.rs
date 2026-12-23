@@ -664,6 +664,181 @@ fn a_shape_cuts_the_footprint_and_never_widens_it() {
     assert_shows(&got, &same, &photo, &empty);
 }
 
+/// The part of the pixel `(x, y)` a shape covers, sampled 16 × 16.
+fn coverage(shape: Shape, x: i32, y: i32) -> f64 {
+    let at = |origin: i32, i: u32| f64::from(origin) + (f64::from(i) + 0.5) / 16.0;
+    let mut inside = 0;
+    for j in 0..16 {
+        for i in 0..16 {
+            let (px, py) = (at(x, i), at(y, j));
+            let hit = match shape {
+                Shape::Rect { x0, y0, x1, y1 } => px >= x0 && px < x1 && py >= y0 && py < y1,
+                Shape::Circle { cx, cy, radius } => (px - cx).hypot(py - cy) < radius,
+            };
+            inside += u32::from(hit);
+        }
+    }
+    f64::from(inside) / 256.0
+}
+
+/// An image cut to a shape shows the shape itself, not the box around it:
+/// its texel where the shape covers a pixel, nothing where it does not, and
+/// a mixture by the part covered at the shape's edge.
+#[test]
+fn a_shaped_image_shows_its_shape_and_not_the_box_around_it() {
+    let Some(mut e) = engine(W, H) else {
+        return;
+    };
+    // One colour, far from the background in every channel.
+    let texel: [u8; 4] = [250, 200, 150, 255];
+    let desc = ImageDesc {
+        width: 67,
+        height: 45,
+        kind: ImageKind::Color,
+    };
+    let id = e
+        .create_image(desc, &texel.repeat(67 * 45))
+        .expect("in order");
+    let empty = draw(&mut e, &scene(vec![]));
+    let circle = |cx, cy, radius| Shape::Circle { cx, cy, radius };
+    for shape in [
+        circle(90.0, 70.0, 10.0),
+        circle(95.3, 68.6, 17.4),
+        Shape::Rect {
+            x0: 65.5,
+            y0: 50.25,
+            x1: 80.75,
+            y1: 64.0,
+        },
+    ] {
+        let item = ImageItem {
+            shape: Some(shape),
+            ..ImageItem::new(id, desc, (61, 47))
+        };
+        let got = draw(&mut e, &scene(vec![item.into()]));
+        let (mut whole, mut none, mut edge) = (0, 0, 0);
+        for y in 47..92 {
+            for x in 61..128 {
+                let covered = coverage(shape, x, y);
+                let (got, below) = (pixel(&got, x, y), pixel(&empty, x, y));
+                if covered == 1.0 {
+                    whole += 1;
+                } else if covered == 0.0 {
+                    none += 1;
+                } else {
+                    edge += 1;
+                }
+                // Exact where no edge is near. At a rectangle's edge, coverage
+                // and blend each round; a curve is flattened, which strays
+                // from it by up to a quarter of a pixel.
+                let slack = match shape {
+                    // A curve may graze a pixel between the samples.
+                    Shape::Circle { .. } if covered == 0.0 => 4.0,
+                    Shape::Rect { .. } if covered == 0.0 || covered == 1.0 => 0.0,
+                    Shape::Rect { .. } => 3.0,
+                    Shape::Circle { cx, cy, radius } => {
+                        let (dx, dy) = (f64::from(x) + 0.5 - cx, f64::from(y) + 0.5 - cy);
+                        if dx.hypot(dy) < radius - 1.25 {
+                            0.0
+                        } else {
+                            80.0
+                        }
+                    }
+                };
+                for c in 0..4 {
+                    let (below, above) = (f64::from(below[c]), f64::from(texel[c]));
+                    let expected = below + covered * (above - below);
+                    assert!(
+                        (f64::from(got[c]) - expected).abs() <= slack,
+                        "({x}, {y}) channel {c} of {shape:?}: {} for {expected}",
+                        got[c]
+                    );
+                }
+            }
+        }
+        assert!(whole > 100 && none > 100 && edge > 20, "{shape:?}");
+    }
+
+    // The same in exact words, away from every tolerance.
+    let item = ImageItem {
+        shape: Some(circle(90.0, 70.0, 10.0)),
+        ..ImageItem::new(id, desc, (61, 47))
+    };
+    let got = draw(&mut e, &scene(vec![item.into()]));
+    assert_eq!(pixel(&got, 90, 70), texel, "the middle");
+    assert_eq!(pixel(&got, 81, 61), pixel(&empty, 81, 61), "the corner");
+}
+
+/// What follows a shaped image in the list is not cut to its shape.
+#[test]
+fn a_shape_cuts_its_own_image_and_nothing_after_it() {
+    let Some(mut e) = engine(W, H) else {
+        return;
+    };
+    let photo = picture(67, 45, 6, Alpha::Opaque);
+    let id = e.create_image(photo.0, &photo.1).expect("in order");
+    let fill = SceneItem::Fill(Item {
+        shape: Shape::Rect {
+            x0: 200.0,
+            y0: 150.0,
+            x1: 230.0,
+            y1: 170.0,
+        },
+        color: Color::rgb(1.0, 0.0, 0.0),
+    });
+    let later = ImageItem::new(id, photo.0, (150, 20));
+    for shape in [
+        Shape::Circle {
+            cx: 90.3,
+            cy: 70.8,
+            radius: 12.0,
+        },
+        Shape::Rect {
+            x0: 65.5,
+            y0: 50.25,
+            x1: 80.75,
+            y1: 64.0,
+        },
+        Shape::Rect {
+            x0: 65.0,
+            y0: 50.0,
+            x1: 80.0,
+            y1: 64.0,
+        },
+        // Beside its image, which then draws nothing.
+        Shape::Circle {
+            cx: 300.0,
+            cy: 200.0,
+            radius: 5.0,
+        },
+    ] {
+        let shaped = ImageItem {
+            shape: Some(shape),
+            ..ImageItem::new(id, photo.0, (61, 47))
+        };
+        let got = draw(&mut e, &scene(vec![shaped.into(), fill, later.into()]));
+        for y in 150..170 {
+            for x in 200..230 {
+                assert_eq!(
+                    pixel(&got, x, y),
+                    [255, 0, 0, 255],
+                    "({x}, {y}) of the fill after {shape:?}"
+                );
+            }
+        }
+        for (y, v) in (20..65).zip(0_usize..) {
+            for (x, u) in (150..217).zip(0_usize..) {
+                let at = (v * 67 + u) * 4;
+                assert_eq!(
+                    pixel(&got, x, y),
+                    photo.1[at..at + 4],
+                    "({x}, {y}) of the image after {shape:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn an_empty_source_rectangle_draws_nothing() {
     let Some(mut pair) = Pair::new() else {

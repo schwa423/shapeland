@@ -11,7 +11,7 @@
 //! [`SceneSpec`] is that list. [`Scene`] is the same with images among its
 //! items ([`ImageItem`], design/024), and is what a renderer is given.
 
-use crate::scene_image::{ImageDesc, ImageItem, ImageSupport, SceneError, SceneImageId};
+use crate::scene_image::{ImageDesc, ImageItem, ImageSupport, Refusal, SceneError, SceneImageId};
 
 /// An sRGB color with straight (unpremultiplied) alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +57,16 @@ pub enum Shape {
         /// Radius.
         radius: f64,
     },
+}
+
+impl Shape {
+    /// Whether every coordinate, and the radius, is a finite number.
+    pub(crate) fn is_finite(self) -> bool {
+        match self {
+            Self::Rect { x0, y0, x1, y1 } => [x0, y0, x1, y1].into_iter().all(f64::is_finite),
+            Self::Circle { cx, cy, radius } => [cx, cy, radius].into_iter().all(f64::is_finite),
+        }
+    }
 }
 
 /// One draw: a shape filled with a solid color.
@@ -131,25 +141,26 @@ impl From<&SceneSpec> for Scene {
 
 impl Scene {
     /// Whether a renderer that reports `support` can draw the scene: the
-    /// first image item it cannot, in list order, with the first of
+    /// first item it cannot, in list order, with the first of
     /// [`Refusal`](crate::Refusal)'s reasons that holds. `desc_of` gives
-    /// what a held image is, and `None` for any other. Fills always pass,
-    /// and so does an image item whose source rectangle is empty but which
-    /// is otherwise in order: it draws nothing.
+    /// what a held image is, and `None` for any other. A fill passes if
+    /// its shape is finite. An image item whose source rectangle is empty
+    /// but which is otherwise in order passes too: it draws nothing.
     pub fn check(
         &self,
         support: ImageSupport,
         desc_of: impl Fn(SceneImageId) -> Option<ImageDesc>,
     ) -> Result<(), SceneError> {
         for (index, item) in self.items.iter().enumerate() {
-            if let SceneItem::Image(image) = item {
-                image
-                    .check(support, desc_of(image.image))
-                    .map_err(|refusal| SceneError {
-                        item: index,
-                        refusal,
-                    })?;
-            }
+            let checked = match item {
+                SceneItem::Fill(fill) if !fill.shape.is_finite() => Err(Refusal::Shape),
+                SceneItem::Fill(_) => Ok(()),
+                SceneItem::Image(image) => image.check(support, desc_of(image.image)),
+            };
+            checked.map_err(|refusal| SceneError {
+                item: index,
+                refusal,
+            })?;
         }
         Ok(())
     }
