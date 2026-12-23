@@ -45,8 +45,9 @@
 //! check frame. The characters' rasters are released after their frame;
 //! `remade`'s other rasters after the next frame's render, so that after a
 //! frame a block holds the sky's, and the layers' and the playfield's that
-//! the frame placed. The rasters made at set-up are flushed there, so no
-//! frame's flush holds them.
+//! the frame placed. The rasters made at set-up, every set of `phase`'s
+//! among them, are flushed there, so no frame's flush holds them, and are
+//! held from then on; `rasters_held` and `raster_bytes` count them.
 //!
 //! READING: a fill is flattened at the smallest power of two at or above
 //! ‖M‖_F, its matrix's Frobenius norm, √2 times its scale ([`level`]):
@@ -213,10 +214,13 @@ impl GameBlock {
     /// READING: `Params::period_ns` does not apply, as in `first-heavy`: a
     /// block's name gives its period.
     pub(super) fn plan(&self, p: &Params) -> (Pace, usize) {
-        match self.pace {
-            GamePace::B2b => (Pace::B2b, p.b2b_samples),
-            GamePace::Paced16 | GamePace::Paced8 => todo!("a9: a paced block's plan"),
-        }
+        let period_ns = match self.pace {
+            GamePace::B2b => return (Pace::B2b, p.b2b_samples),
+            GamePace::Paced16 => SLOW,
+            GamePace::Paced8 => FAST,
+        };
+        let warmup = p.paced_warmup;
+        (Pace::Paced { period_ns, warmup }, p.paced_frames)
     }
 }
 
@@ -278,8 +282,19 @@ pub(super) fn hills_over_tigers() -> Vec<RatioPair> {
 /// READING: every unit's; the rows are [`hills_over_tigers`]' and for its
 /// reason. `snap` has no paced block.
 pub(super) fn phase_over_snap() -> Vec<RatioPair> {
-    // Not `todo!`: tests walk `ratio_pairs()`.
-    Vec::new()
+    let of = |policy, unit| {
+        let pace = GamePace::B2b;
+        GameBlock { policy, pace }.name(unit)
+    };
+    ["1920x1080", "3840x2160", "hills-1920x1080"]
+        .map(|unit| RatioPair {
+            num: of(Policy::Phase, unit),
+            den: of(Policy::Snap, unit),
+            rows: ["frame_wall", "frame_cpu", "gpu_frame"]
+                .map(String::from)
+                .into(),
+        })
+        .into()
 }
 
 // ---------------------------------------------------------------- the scene
@@ -316,8 +331,7 @@ const COLUMNS: usize = 50;
 pub fn camera(policy: Policy, f: u64) -> f64 {
     let step = match policy {
         Policy::Whole => 10.0,
-        Policy::Remade => 2.5,
-        Policy::Snap | Policy::Phase => todo!("a9: the camera"),
+        Policy::Snap | Policy::Phase | Policy::Remade => 2.5,
     };
     step * tri(f, STEPS) as f64
 }
@@ -328,22 +342,33 @@ pub fn camera(policy: Policy, f: u64) -> f64 {
 /// READING: section 6 says "rounded to whole pixels". What is rounded is
 /// each x of [`layer_copies`], [`playfield_at`] and [`hill_x`], after the
 /// playfield's modulo: an instance at W - 0.5 goes to W, off the surface.
-#[expect(unused_variables, reason = "a9: a skeleton")]
 pub fn snapped(x: f64) -> i32 {
-    todo!("a9: the nearest whole pixel")
+    (x + 0.5).floor() as i32
+}
+
+/// The fractions of a pixel `x` comes to over the wave of the camera on
+/// 2.5 px a step, ascending, each once.
+fn phases(x: impl Fn(f64) -> f64) -> Vec<f64> {
+    let mut out: Vec<f64> = (0..=STEPS)
+        .map(|f| split(x(camera(Policy::Phase, f))).1)
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
 }
 
 /// The fractions of a pixel layer `k`, or the hill in its place, comes to
 /// with the camera on 2.5 px a step, ascending: the sets `phase` holds.
 /// Layer 2 moves by half pixels, so by two; the others by odd quarters.
-#[expect(unused_variables, reason = "a9: a skeleton")]
 pub fn layer_phases(k: usize) -> Vec<f64> {
-    todo!("a9: a layer's fractions")
+    // A layer starts on a whole pixel, as a hill does at 0.
+    phases(|camera| hill_x(k, camera))
 }
 
 /// [`layer_phases`] of the playfield, which moves by the camera's 2.5 px.
 pub fn playfield_phases() -> Vec<f64> {
-    todo!("a9: the playfield's fractions")
+    // The columns and W are whole pixels.
+    phases(|camera| -camera)
 }
 
 /// The level a fill of the picture at `scale` px a unit is flattened at:
@@ -739,6 +764,10 @@ fn split(x: f64) -> (i32, f64) {
     (whole as i32, x - whole)
 }
 
+/// The parts of a scene that the camera moves: the layers, then the
+/// playfield.
+const SCROLLED: usize = LAYERS + 1;
+
 /// The parts of a [`Scene`], back to front.
 struct Parts {
     sky: Part,
@@ -778,9 +807,17 @@ impl Parts {
         })
     }
 
-    /// The fills of the layers and the playfield.
+    /// Scrolled part `p`, below [`SCROLLED`]: layer p + 1, or after the
+    /// layers the playfield.
+    fn scrolled_part(&self, p: usize) -> &Part {
+        self.layers.get(p).unwrap_or(&self.playfield)
+    }
+
+    /// The fills of the scrolled parts.
     fn scrolled(&self) -> usize {
-        self.layers.iter().map(|l| l.fills.len()).sum::<usize>() + self.playfield.fills.len()
+        (0..SCROLLED)
+            .map(|p| self.scrolled_part(p).fills.len())
+            .sum()
     }
 }
 
@@ -793,8 +830,12 @@ pub struct GameFrames {
     r: MetalRenderer,
     paths: Paths,
     parts: Parts,
-    /// The rasters made at set-up, held from then on: the sky's, and with
-    /// `whole` the layers' and the playfield's.
+    /// The fractions of a pixel at which the rasters made at set-up stand,
+    /// of each scrolled part (`Parts::scrolled_part`): one with `whole` and
+    /// `snap`, those it comes to with `phase`, none with `remade`.
+    sets: Vec<Vec<f64>>,
+    /// The rasters made at set-up, held from then on: the sky's, then of
+    /// each scrolled part a set for each of its `sets`.
     still: Batch,
     /// The rasters the last frame made: with `remade` the layers' and the
     /// playfield's, held until the next frame's render; then the
@@ -825,9 +866,16 @@ impl GameFrames {
         let mut paths = Paths::default();
         let parts = Parts::new(&mut r, &mut paths, scene).map_err(|e| format!("a path: {e:?}"))?;
         let kept = match policy {
-            Policy::Whole => 0,
-            Policy::Snap | Policy::Phase => todo!("a9: the set-up"),
+            Policy::Whole | Policy::Snap | Policy::Phase => 0,
             Policy::Remade => parts.scrolled(),
+        };
+        let sets = match policy {
+            Policy::Whole | Policy::Snap => vec![vec![0.0]; SCROLLED],
+            Policy::Phase => (1..=LAYERS)
+                .map(layer_phases)
+                .chain([playfield_phases()])
+                .collect(),
+            Policy::Remade => vec![Vec::new(); SCROLLED],
         };
         let mut w = GameFrames {
             policy,
@@ -837,6 +885,7 @@ impl GameFrames {
             r,
             paths,
             parts,
+            sets,
             still: Batch::default(),
             moving: Batch::default(),
             kept,
@@ -847,8 +896,10 @@ impl GameFrames {
         };
         let mut still = Batch::default();
         w.parts.sky.make(0.0, [0.0; 2], &mut still.makes);
-        if policy == Policy::Whole {
-            w.scroll(camera(policy, 0), &mut still.makes);
+        for (p, set) in w.sets.iter().enumerate() {
+            for &fraction in set {
+                w.make_scrolled(p, fraction, &mut still.makes);
+            }
         }
         still.place(&w.paths)?;
         still.rasterize(&mut w.r)?;
@@ -869,20 +920,52 @@ impl GameFrames {
         }
     }
 
-    /// The layers' and the playfield's fills to make with the camera at
-    /// `camera`, each at its fraction of a pixel, pushed onto `out`.
-    fn scroll(&self, camera: f64, out: &mut Vec<Make>) {
-        for (k, layer) in (1..).zip(&self.parts.layers) {
-            let y = if self.hills {
-                0.0
+    /// The fraction of a pixel scrolled part `p` stands at with the camera
+    /// at `camera`: its offset's, which is to the left, not the camera's.
+    fn fraction(&self, p: usize, camera: f64) -> f64 {
+        let x = if p < LAYERS {
+            self.layer_x(p + 1, camera)
+        } else {
+            // The columns are whole pixels apart: one fraction serves them all.
+            playfield_at(0, self.size, camera)[0]
+        };
+        split(x).1
+    }
+
+    /// The fills of scrolled part `p` to make at `fraction` of a pixel,
+    /// pushed onto `out`.
+    fn make_scrolled(&self, p: usize, fraction: f64, out: &mut Vec<Make>) {
+        let y = if p < LAYERS && !self.hills {
+            f64::from(self.size.height) - layer_height(p + 1, self.size)
+        } else {
+            0.0
+        };
+        self.parts.scrolled_part(p).make(0.0, [fraction, y], out);
+    }
+
+    /// The set-up's rasters a frame with the camera at `camera` draws, in
+    /// paint order: the sky's, and of each scrolled part made there one set:
+    /// with `phase` the one at the part's fraction.
+    fn still_ids(&self, camera: f64) -> Result<Vec<RasterId>, String> {
+        let mut at = self.parts.sky.fills.len();
+        let mut out = self.still.ids[..at].to_vec();
+        for (p, set) in self.sets.iter().enumerate() {
+            if set.is_empty() {
+                continue;
+            }
+            let n = if self.policy == Policy::Phase {
+                let x = self.fraction(p, camera);
+                set.iter()
+                    .position(|&s| s == x)
+                    .ok_or_else(|| format!("scrolled part {p}: no raster set at {x} px"))?
             } else {
-                f64::from(self.size.height) - layer_height(k, self.size)
+                0
             };
-            layer.make(0.0, [split(self.layer_x(k, camera)).1, y], out);
+            let fills = self.parts.scrolled_part(p).fills.len();
+            out.extend(&self.still.ids[at + n * fills..][..fills]);
+            at += set.len() * fills;
         }
-        // The columns are whole pixels apart: one fraction serves them all.
-        let [x, _] = playfield_at(0, self.size, camera);
-        self.parts.playfield.make(0.0, [split(x).1, 0.0], out);
+        Ok(out)
     }
 
     /// The characters' fills of frame `f` to make, pushed onto `out`.
@@ -899,10 +982,18 @@ impl GameFrames {
         }
     }
 
-    /// The instances with the camera at `camera`, from the rasters of
-    /// `still` and `moving`, which together are the parts' in paint order.
-    fn compose(&mut self, camera: f64) {
-        let ids: Vec<RasterId> = [&self.still.ids[..], &self.moving.ids].concat();
+    /// The instances with the camera at `camera`, from the rasters
+    /// [`Self::still_ids`] names and `moving`'s, which together are the
+    /// parts' in paint order.
+    fn compose(&mut self, camera: f64) -> Result<(), String> {
+        let mut ids = self.still_ids(camera)?;
+        ids.extend(&self.moving.ids);
+        // An offset's whole pixels: the raster stands at its fraction, except
+        // with `snap`, whose one set stands at 0.
+        let pixel: fn(f64) -> i32 = match self.policy {
+            Policy::Snap => snapped,
+            _ => |x| split(x).0,
+        };
         let clip = Rect::of_surface(self.size);
         let out = &mut self.frame.instances;
         out.clear();
@@ -935,7 +1026,7 @@ impl GameFrames {
                 layer_copies(k, self.size, camera)
             };
             for x in copies {
-                let dx = split(x).0;
+                let dx = pixel(x);
                 for (fill, &id) in layer.fills.iter().zip(ids) {
                     put(fill, id, dx, 0);
                 }
@@ -945,7 +1036,7 @@ impl GameFrames {
         for i in 0..PLAYFIELD {
             let [x, y] = playfield_at(i, self.size, camera);
             let n = i % PLAYED;
-            put(&parts.playfield.fills[n], ids[n], split(x).0, y as i32);
+            put(&parts.playfield.fills[n], ids[n], pixel(x), y as i32);
         }
         for _ in 0..CHARACTERS {
             let ids = next(&parts.character);
@@ -953,6 +1044,7 @@ impl GameFrames {
                 put(fill, id, 0, 0);
             }
         }
+        Ok(())
     }
 
     /// The last frame, its rasters named.
@@ -1016,9 +1108,8 @@ impl GameFrames {
             chains,
             rasters_held: self.held().count() as u64,
             raster_bytes,
-            // Neither `whole` nor `remade` holds a layer at two fractions of a
-            // pixel.
-            phases_held: 1,
+            // `remade` holds the one set its frame placed, in `moving`.
+            phases_held: self.sets[..LAYERS].iter().map(Vec::len).fold(1, usize::max) as u64,
         })
     }
 
@@ -1027,9 +1118,11 @@ impl GameFrames {
     fn simd_pixels(&self) -> Result<Vec<u8>, String> {
         let fail = |e: Error| format!("simd: {e:?}");
         let mut simd = SimdRenderer::new();
+        let named: BTreeSet<RasterId> = self.frame.instances.iter().map(|i| i.raster).collect();
         let mut of = BTreeMap::new();
         for batch in [&self.still, &self.moving] {
-            for (&id, make) in batch.ids.iter().zip(&batch.makes) {
+            let made = batch.ids.iter().zip(&batch.makes);
+            for (&id, make) in made.filter(|(id, _)| named.contains(id)) {
                 let flat = &self.paths.flats[make.path];
                 let placed = place(flat, make.m, make.t).map_err(fail)?;
                 let raster = simd
@@ -1074,7 +1167,9 @@ impl Frames for GameFrames {
         let mut moving = std::mem::take(&mut self.moving);
         moving.makes.clear();
         if self.policy == Policy::Remade {
-            self.scroll(camera, &mut moving.makes);
+            for p in 0..SCROLLED {
+                self.make_scrolled(p, self.fraction(p, camera), &mut moving.makes);
+            }
         }
         self.turn(f, &mut moving.makes);
         moving.place(&self.paths)?;
@@ -1085,7 +1180,7 @@ impl Frames for GameFrames {
         stale.truncate(self.kept);
         moving.rasterize(&mut self.r)?;
         self.moving = moving;
-        self.compose(camera);
+        self.compose(camera)?;
         let token = self
             .r
             .render_in_place(&self.frame, self.tile, &self.frame.damage)
@@ -1124,17 +1219,23 @@ impl Frames for GameFrames {
     }
 }
 
-/// Ok if `got` and `want` are the same bytes, else an error with the number
-/// of pixels that differ.
-fn same_pixels(got: &[u8], want: &[u8]) -> Result<(), String> {
-    if got == want {
-        return Ok(());
-    }
+/// The pixels in which `got` differs from `want`, the frame of `whose`; an
+/// error if they are not of one size.
+fn differing(got: &[u8], want: &[u8], whose: &str) -> Result<usize, String> {
     if got.len() != want.len() {
-        return Err(format!("{} bytes, simd's {}", got.len(), want.len()));
+        return Err(format!("{} bytes, {whose}'s {}", got.len(), want.len()));
     }
-    let differ = got.chunks(4).zip(want.chunks(4)).filter(|(a, b)| a != b);
-    Err(format!("differs from simd at {} pixels", differ.count()))
+    let pixels = got.chunks(4).zip(want.chunks(4));
+    Ok(pixels.filter(|(a, b)| a != b).count())
+}
+
+/// Ok if `got` and `want`, the frame of `whose`, are the same bytes, else an
+/// error with the number of pixels that differ.
+fn same_pixels(got: &[u8], want: &[u8], whose: &str) -> Result<(), String> {
+    match differing(got, want, whose)? {
+        0 => Ok(()),
+        n => Err(format!("differs from {whose} at {n} pixels")),
+    }
 }
 
 /// The items of `counts`, a value a frame, joined by a comma.
@@ -1158,7 +1259,9 @@ fn count_items(counts: &[GameCounts]) -> Vec<(String, String)> {
 
 /// `block` (named `name` in errors) on `scene` after its check: frames 0
 /// and 1 equal to `simd`'s of the same fills (`place`, `transform_flat`),
-/// byte for byte; its frames, frame 2 next, and its items.
+/// byte for byte, and `phase`'s to `remade`'s too, since `simd` draws a
+/// frame's rasters where the frame placed them, right or wrong; its frames,
+/// frame 2 next, and its items.
 pub fn game_checked(
     block: GameBlock,
     name: &str,
@@ -1167,19 +1270,45 @@ pub fn game_checked(
 ) -> Result<(GameFrames, Vec<(String, String)>), String> {
     let fail = |e: String| format!("{name}: {e}");
     let mut w = GameFrames::new(block.policy, scene, tile).map_err(fail)?;
+    // The frames that `snap` and `phase` are read against.
+    let mut remade = match block.policy {
+        Policy::Snap | Policy::Phase => {
+            Some(GameFrames::new(Policy::Remade, scene, tile).map_err(fail)?)
+        }
+        Policy::Whole | Policy::Remade => None,
+    };
     let mut counts = Vec::new();
+    let mut snap_diff = Vec::new();
     for f in 0..2 {
         let fail = |e: String| format!("{name}: frame {f}: {e}");
         w.setup().map_err(fail)?;
         w.frame().map_err(fail)?;
+        let got = w.pixels();
         let want = w.simd_pixels().map_err(fail)?;
-        same_pixels(&w.pixels(), &want).map_err(fail)?;
+        same_pixels(&got, &want, "simd").map_err(fail)?;
+        if let Some(r) = &mut remade {
+            r.setup().map_err(fail)?;
+            r.frame().map_err(fail)?;
+            if block.policy == Policy::Phase {
+                same_pixels(&got, &r.pixels(), "remade").map_err(fail)?;
+            } else {
+                let n = differing(&got, &r.pixels(), "remade").map_err(fail)?;
+                snap_diff.push(n.to_string());
+            }
+        }
         counts.push(w.counts().map_err(fail)?);
     }
-    let mut items = pixels_item(
-        "frames 0 and 1 equal to simd from place and transform_flat on the same flattened paths",
-    );
+    let mut pixels =
+        "frames 0 and 1 equal to simd from place and transform_flat on the same flattened paths"
+            .to_string();
+    if block.policy == Policy::Phase {
+        pixels += ", and to remade's";
+    }
+    let mut items = pixels_item(&pixels);
     items.extend(count_items(&counts));
+    if block.policy == Policy::Snap {
+        items.push(("snap_diff_px".to_string(), snap_diff.join(",")));
+    }
     Ok((w, items))
 }
 

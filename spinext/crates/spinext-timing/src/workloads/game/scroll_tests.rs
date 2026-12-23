@@ -164,7 +164,6 @@ fn ten_blocks_a_unit_and_snap_back_to_back_only() {
 /// Catches: the parameters' period for the block's own; the samples of the
 /// other pace; the warm-up counted in the frames.
 #[test]
-#[ignore = "a9"]
 fn a_paced_block_keeps_its_own_period() {
     let p = Params {
         b2b_samples: 5,
@@ -199,7 +198,6 @@ fn a_paced_block_keeps_its_own_period() {
 /// Catches: `snap` over `phase`; `phase` over `remade`; a unit left out; a
 /// paced `phase`, which has no `snap` beside it.
 #[test]
-#[ignore = "a9"]
 fn phase_is_read_over_snap() {
     let got: Vec<RatioPair> = ratio_pairs()
         .into_iter()
@@ -229,7 +227,6 @@ fn phase_is_read_over_snap() {
 /// (four for layer 2); fractions of the camera's way in place of the
 /// offset's, which is to the left.
 #[test]
-#[ignore = "a9"]
 fn the_offsets_are_the_quarters_that_are_held() {
     for f in 0..=128 {
         let want = 2.5 * if f <= 64 { f as f64 } else { (128 - f) as f64 };
@@ -276,7 +273,6 @@ fn the_offsets_are_the_quarters_that_are_held() {
 /// Catches: `f64::round`, whose halves go away from 0; halves to even;
 /// `floor`; a cast, which goes toward 0.
 #[test]
-#[ignore = "a9"]
 fn a_half_is_snapped_to_the_right() {
     for (x, want) in [
         (0.0, 0),
@@ -318,7 +314,6 @@ fn a_half_is_snapped_to_the_right() {
 /// no frame draws; the characters' rasters kept; set-up's rasters left for
 /// frame 0's flush.
 #[test]
-#[ignore = "a9"]
 fn phase_equals_remade_and_makes_the_characters_only() {
     if !gpu("phase_equals_remade_and_makes_the_characters_only") {
         return;
@@ -369,7 +364,6 @@ fn phase_equals_remade_and_makes_the_characters_only() {
 /// in place of the offsets; an instance rounded before the modulo; `whole`'s
 /// step; the layers rasterized again, or at a fraction.
 #[test]
-#[ignore = "a9"]
 fn snap_moves_remades_instances_by_whole_pixels() {
     if !gpu("snap_moves_remades_instances_by_whole_pixels") {
         return;
@@ -462,7 +456,6 @@ fn snap_moves_remades_instances_by_whole_pixels() {
 /// `whole`'s frame, or from the frame before; `rasters_held` of one set for
 /// `phase`; a check that leaves the wave at frame 0.
 #[test]
-#[ignore = "a9"]
 fn the_items_of_snap_and_phase() {
     if !gpu("the_items_of_snap_and_phase") {
         return;
@@ -516,7 +509,6 @@ fn the_items_of_snap_and_phase() {
 /// back-to-back sample count; the item `compactions` left out where the
 /// block is paced.
 #[test]
-#[ignore = "a9"]
 fn a_paced_block_through_the_host() {
     if !gpu("a_paced_block_through_the_host") {
         return;
