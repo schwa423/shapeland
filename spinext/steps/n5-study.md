@@ -44,3 +44,12 @@ no GPU at all); `steps/o1.md` "Rules". Worktree: read
 it, with a target directory of your own in the scratch folder. Write
 `research/spinext-hidden-keys.md` (under 200 lines) in the main worktree.
 Report under 300 words.
+
+## Result (2026-12-23)
+
+`research/spinext-hidden-keys.md`: **not worth building now**. Hidden
+keys are many but cost 2 to 7 ns each (inferred). This brief was wrong on
+one point: `segment`, not `composite`, skips them, so the largest stage
+gains nothing. Next, inside design/020's committed runs: stage times for
+eight windows at 4K and the side-scroller; go on only if hidden keys are
+over 5% of GPU time there.
