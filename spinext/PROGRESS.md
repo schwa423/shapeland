@@ -1181,3 +1181,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 09:51 PST: **Overlap study done** (`research/spinext-overlap.md`, on paper): little to gain on measured frames; Tiger and pans nothing, Paris retained zoom and crossings likely 2 to 4%, at most 8.5%. Apple's counters show how full the GPU was (`spinext/reports/independent-dispatches.md`).
 - 2026-12-23 09:54 PST: Josh kept design/024's choices 3 to 5 (D-131), approved the occupancy script (D-132, brief `steps/occ.md`, after the per-tile timing) and raised HDR (OQ-70).
 - 2026-12-23 10:06 PST: op1 written on `spinext-opaque` (`cca3a37`); one GPU case without images was killed once ("Impacting Interactivity") and then passed when its file was rerun (see STATE).
+- 2026-12-23 10:09 PST: **The meadow scene is drawn** (`spinext-cute`): demo scene and two `game` units, 1080p and 4K. Full check and merge after the per-tile timing.

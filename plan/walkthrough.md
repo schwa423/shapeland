@@ -79,6 +79,11 @@ item when he has gone over it. He may undo any of them.
 - [x] (kept, 2026-12-23) **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
       repaired to know that file.
 
+- [ ] **The list of side-scroller timing units grew by two** (2026-12-23,
+      `spinext-cute`): the test `game_units_are_in_no_default_set` names
+      the units, so it names the new scene's two as well. No check is
+      loosened.
+
 ## Waiting for him
 
 - (Gone over 2026-12-23: D-124, drafted for him to submit.)
