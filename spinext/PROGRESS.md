@@ -1199,3 +1199,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:14 PST: Part C in: design/028 (images from outside) drafted, in review (`steps/r028.md`).
 - 2026-12-23 12:17 PST: Josh: demo title relabelled `frame X ms (gpu Y ms)` on `spinext-demo` (it was `cpu`, though it held the GPU's time). He reads under about 7.6 ms at 3456 x 1944 with checks running.
 - 2026-12-23 12:19 PST: design/029 reviewed (6 must-fix; its 64-bit arithmetic is not needed), writer revises. i6's interface and tests committed on its branch; builder starts, writing only until the timing run is over. Combined check: GPU stage failed only in `compare_against_itself_with_busy_loop` (Josh's demo and builds were running); to be rerun alone.
+- 2026-12-23 12:19 PST: design/028 reviewed: 6 must-fix (order of pending contents, releases that never come, a late resize failing a frame); its writer revises.
