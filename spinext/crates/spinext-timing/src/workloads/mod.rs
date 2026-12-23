@@ -90,6 +90,8 @@ mod flat_frame;
 mod flat_metal;
 #[cfg(target_os = "macos")]
 mod flush_overlap;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod game;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -297,6 +299,14 @@ pub enum Unit {
     /// scene and the surface size its name gives, not the parameters'. With
     /// the feature `app-blocks` only, else the run is refused.
     FirstHeavy(&'static str),
+    /// A side-scrolling scene, `metal` in place, driven on `FlatRenderer`
+    /// (the `game` group, design/020 sections 1 and 6): five layers that
+    /// scroll at fractions of the camera's speed, 500 shared instances and
+    /// eight turning characters, a block a layer policy. The surface size
+    /// its name gives, not the parameters'; `hills-` before it draws five
+    /// opaque hills for the layers. With the feature `app-blocks` only, else
+    /// the run is refused.
+    Game(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -351,6 +361,7 @@ impl Unit {
             Unit::Text(s) => format!("text:{s}"),
             Unit::TextBaselines(s) => format!("text-baselines:{s}"),
             Unit::FirstHeavy(s) => format!("first-heavy:{s}"),
+            Unit::Game(s) => format!("game:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
@@ -424,6 +435,19 @@ pub const FIRST_HEAVY_UNITS: [Unit; 3] = [
 /// `app-blocks`.
 pub const FIRST_HEAVY_NEEDS_FEATURE: &str =
     "the first-heavy blocks need spinext-timing built with --features app-blocks";
+
+/// The `game` units (design/020 section 1). Not in the default set, not in
+/// [`PACED_UNITS`]; run only in a build with the feature `app-blocks`.
+pub const GAME_UNITS: [Unit; 3] = [
+    Unit::Game("1920x1080"),
+    Unit::Game("3840x2160"),
+    Unit::Game("hills-1920x1080"),
+];
+
+/// Why a `game` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const GAME_NEEDS_FEATURE: &str =
+    "the game blocks need spinext-timing built with --features app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.
