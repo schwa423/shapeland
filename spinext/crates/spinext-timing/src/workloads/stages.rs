@@ -23,7 +23,7 @@ use spinext_metal::model::pool::{PoolBuffers, RasterPool};
 use spinext_metal::model::rasterize::{rasterize, rule_word, segments_of};
 use spinext_metal::model::solid::{is_marked, place_solid, segment_solid};
 use spinext_metal::renderer::MetalRenderer;
-use spinext_metal::renderer::testing::{Hooks, MARKS, RenderTimes};
+use spinext_metal::renderer::testing::{Hooks, ImageHooks, MARKS, RenderTimes};
 use spinext_testkit::multiapp::{Config, Granularity, MultiApp, WINDOW_RADIUS};
 use spinext_testkit::scene::{FillId, SceneDesc};
 
@@ -130,6 +130,47 @@ pub(super) fn check_equal(block: &str, got: &[u8], cpu: &[u8]) -> Result<(), Str
 /// The pixel check's item.
 pub(super) fn pixels_item(what: &str) -> Vec<(String, String)> {
     vec![("pixels".to_string(), what.to_string())]
+}
+
+/// The form of composite, `plain` or `image`, that `r` draws its frames
+/// with, read after a frame. A renderer that holds no image makes its image
+/// pool for the first frame drawn with the image form and for no other, and
+/// one that holds an image is taken to draw it.
+pub(super) fn composite_form(r: &MetalRenderer) -> &'static str {
+    if r.image_log().pool_words > 0 {
+        "image"
+    } else {
+        "plain"
+    }
+}
+
+/// The items of `block` that say its renderer `r` drew the frame of the
+/// pixel check with the image form (`--image-form`): `composite_form`, or an
+/// error if it did not. None when `asked` is false.
+pub(super) fn image_form_items(
+    block: &str,
+    r: &MetalRenderer,
+    asked: bool,
+) -> Result<Vec<(String, String)>, String> {
+    if !asked {
+        return Ok(Vec::new());
+    }
+    match composite_form(r) {
+        "image" => Ok(vec![("composite_form".to_string(), "image".to_string())]),
+        form => Err(format!("{block}: drawn with the {form} form of composite")),
+    }
+}
+
+/// The items of a checked block of the stage set: [`pixels_item`] of
+/// `equal to cpu`, then [`image_form_items`].
+fn checked_items(
+    block: &str,
+    r: &MetalRenderer,
+    image_form: bool,
+) -> Result<Vec<(String, String)>, String> {
+    let mut items = pixels_item("equal to cpu");
+    items.extend(image_form_items(block, r, image_form)?);
+    Ok(items)
 }
 
 /// GPU start and end over `times`: the earliest start and the latest end;
@@ -372,10 +413,14 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
     let cpu = cpu_bytes(&whole, tile)?;
     let (ids, list) = prepared(&desc)?;
     let sc = (&whole, &ids[..], &list[..]);
+    let image_form = h.params.image_form;
     let mut sampled = metal(scene)?;
     sampled.set_probe(true)?;
     let mut plain = metal(scene)?;
     plain.set_probe(false)?;
+    for r in [&mut sampled, &mut plain] {
+        r.force_image_form(image_form);
+    }
     let (d_sampled, d_plain) = (sampled.device().retain(), plain.device().retain());
     let mut rs: [BTreeMap<FillId, RasterId>; 2] = [BTreeMap::new(), BTreeMap::new()];
     let mut target = Target::new(size);
@@ -387,6 +432,8 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
     check_equal(&b_full, target.as_bytes(), &cpu)?;
     full(&mut plain, &mut rs[1], &mut target, sc, tile)?;
     check_equal(&b_full_plain, target.as_bytes(), &cpu)?;
+    let sampled_items = checked_items(&b_full, &sampled, image_form)?;
+    let plain_items = checked_items(&b_full_plain, &plain, image_form)?;
     h.block(
         b_full,
         Pace::B2b,
@@ -396,7 +443,7 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
             full(&mut sampled, &mut rs[0], &mut target, sc, tile)?;
             render_measures(&mut sampled)
         }),
-        pixels_item("equal to cpu"),
+        sampled_items.clone(),
     )?;
     h.block(
         b_full_plain,
@@ -407,7 +454,7 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
             full(&mut plain, &mut rs[1], &mut target, sc, tile)?;
             Ok(plain_measures(&mut plain))
         }),
-        pixels_item("equal to cpu"),
+        plain_items.clone(),
     )?;
 
     // Retained, whole surface.
@@ -442,7 +489,7 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
                 .map_err(|e| format!("{e:?}"))?;
             render_measures(&mut sampled)
         }),
-        pixels_item("equal to cpu"),
+        sampled_items,
     )?;
     h.block(
         b_ret_plain,
@@ -455,7 +502,7 @@ pub(super) fn render_part(h: &mut Host<'_>, scene: &str) -> Result<(), String> {
                 .map_err(|e| format!("{e:?}"))?;
             Ok(plain_measures(&mut plain))
         }),
-        pixels_item("equal to cpu"),
+        plain_items,
     )?;
     let keys = sampled.key_log();
     let note = format!(
@@ -576,6 +623,7 @@ fn composite_part(
         r.render(&frame, tile, target)
             .map_err(|e| format!("{block}: {e:?}"))?;
         check_equal(&block, target.as_bytes(), &cpu)?;
+        let items = checked_items(&block, r, h.params.image_form)?;
         r.take_render_times();
         h.block(
             block,
@@ -594,7 +642,7 @@ fn composite_part(
                 });
                 Ok(m)
             }),
-            pixels_item("equal to cpu"),
+            items,
         )?;
     }
     Ok(())
@@ -629,8 +677,10 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
     let cpu = cpu_bytes(&whole, tile)?;
     let (ids, list) = prepared(&desc)?;
     let head = "paced/glyph retained whole surface/16.7ms; 30 paced frames first";
+    let image_form = h.params.image_form;
     let mut r = metal(head)?;
     r.set_probe(false)?;
+    r.force_image_form(image_form);
     let device = r.device().retain();
     let rasters = rasterize_scene(&mut r, &ids, &list)?;
     let frame = whole
@@ -646,6 +696,7 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
     r.render(&frame, tile, &mut target)
         .map_err(|e| format!("{block}: {e:?}"))?;
     check_equal(&block, target.as_bytes(), &cpu)?;
+    let items = checked_items(&block, &r, image_form)?;
     r.take_render_times();
     h.block(
         block,
@@ -663,7 +714,7 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
                 traced: None,
             })
         }),
-        pixels_item("equal to cpu"),
+        items.clone(),
     )?;
 
     let block = format!("{head}/in_place");
@@ -700,7 +751,7 @@ pub(super) fn stage_paced_part(h: &mut Host<'_>) -> Result<(), String> {
                 traced: None,
             })
         }),
-        pixels_item("equal to cpu"),
+        items,
     )?;
 
     let (w, hgt, t) = (

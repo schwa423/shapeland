@@ -38,7 +38,10 @@
 //! zoom frame of Tiger at 2048 × 2048 with its flush joined to the render
 //! and apart from it, and the `bench` and `bench-second` zoom frame of
 //! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
-//! `bench-paced` blocks, design/019 section 8); [`run_units`] runs them.
+//! `bench-paced` blocks, design/019 section 8), and the `bench` move frame
+//! of Paris under one instance that covers the surface, a fill or an image
+//! (the `image-cover` blocks, design/024 prediction 9); [`run_units`] runs
+//! them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -98,6 +101,8 @@ pub mod gpu_probe;
 pub mod grid;
 #[cfg(target_os = "macos")]
 mod host;
+#[cfg(target_os = "macos")]
+mod image_cover;
 #[cfg(target_os = "macos")]
 mod paced;
 #[cfg(target_os = "macos")]
@@ -327,6 +332,12 @@ pub enum Unit {
     /// blocks: `bench`'s builder and `bench-second`'s (`second`).
     /// [`BENCH_PACED_UNITS`]; the group `bench-paced`.
     BenchPaced(&'static str),
+    /// design/024 prediction 9: `bench`'s move frame of a bench unit
+    /// (`paris-1280x800`, `paris-2048x2048`), with stage markers, under one
+    /// last instance that covers the surface ([`Params::cover`]): one block
+    /// ([`bench::image_cover_block`]), whose name does not say which cover.
+    /// [`IMAGE_COVER_UNITS`]; the group `image-cover`.
+    ImageCover(&'static str),
 }
 
 impl Unit {
@@ -372,7 +383,23 @@ impl Unit {
             Unit::Game(s) => format!("game:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
+            Unit::ImageCover(s) => format!("image-cover:{s}"),
         }
+    }
+
+    /// Whether the unit's blocks obey [`Params::image_form`]: the stage
+    /// set's (`flush` draws no frame) and `bench`'s.
+    ///
+    /// ```
+    /// use spinext_timing::workloads::Unit;
+    /// assert!(Unit::Bench("paris-1280x800").takes_image_form());
+    /// assert!(!Unit::Damage("glyph").takes_image_form());
+    /// ```
+    pub fn takes_image_form(self) -> bool {
+        matches!(
+            self,
+            Unit::Flush | Unit::Render(_) | Unit::StagePaced | Unit::Bench(_)
+        )
     }
 }
 
@@ -469,6 +496,13 @@ pub const FLUSH_APART_UNITS: [Unit; 1] = [Unit::FlushApart("tiger-2048x2048")];
 /// design/019 section 8: the `bench-paced` unit, Paris at 1280 × 800.
 /// Not in the default set, not in [`PACED_UNITS`].
 pub const BENCH_PACED_UNITS: [Unit; 1] = [Unit::BenchPaced("paris-1280x800")];
+
+/// The `image-cover` units (design/024 prediction 9): Paris at both sizes.
+/// Not in the default set.
+pub const IMAGE_COVER_UNITS: [Unit; 2] = [
+    Unit::ImageCover("paris-1280x800"),
+    Unit::ImageCover("paris-2048x2048"),
+];
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.
@@ -1143,6 +1177,17 @@ pub struct Params {
     /// `bench` units run only this kind's block without markers. `None`
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
+    /// With `bench_only`, the `bench` units run the kind's block with
+    /// markers too (`run --bench-markers`). Default false.
+    pub bench_markers: bool,
+    /// The units that take it ([`Unit::takes_image_form`]) draw every frame
+    /// with the image form of `metal`'s composite, as a frame with an image
+    /// is drawn (`run --image-form`, design/024 prediction 4). Default
+    /// false.
+    pub image_form: bool,
+    /// What covers the surface in the `image-cover` blocks
+    /// (`run --cover`). `None` (default): [`bench::Cover::Fill`].
+    pub cover: Option<bench::Cover>,
     /// The runs already in the output directory: the value [`rotated`]
     /// takes for the run (design/020 sections 1 and 7). Read by the
     /// groups of design/020 only, through [`ordered_blocks`]; not written
@@ -1170,6 +1215,9 @@ impl Default for Params {
             probe_factor: 1,
             busy_fraction: 0.0,
             bench_only: None,
+            bench_markers: false,
+            image_form: false,
+            cover: None,
             rotation: 0,
             trace: TraceMode::Off,
             trace_events: TRACE_EVENTS,
@@ -1334,6 +1382,14 @@ pub struct BlockResult {
     ///   `flat_bytes_held_{v}`; then `bound_overflows`, the renderer's
     ///   counter after a `flush()` that follows the check, before the
     ///   timed frames;
+    /// - with [`Params::image_form`], the blocks of the units that take it
+    ///   and draw frames: `composite_form`, `image`, read from the renderer
+    ///   after the pixel check;
+    /// - the `image-cover` blocks: `pixels`, `note`, `cover`
+    ///   ([`bench::Cover::name`]), `composite_form` (`plain` or `image`), and
+    ///   for each steady frame `fills_in_view` (without the cover),
+    ///   `candidates`, `keys` (the render's keys) and `keys_skipped` (those
+    ///   under the cover, all but one a tile);
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
