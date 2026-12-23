@@ -45,11 +45,13 @@ impl fmt::Display for FontError {
 impl std::error::Error for FontError {}
 
 /// One glyph: its outline in em units (y down, baseline at y = 0, pen at
-/// x = 0) and its advance in em units.
+/// x = 0), its advance in em units and its glyph id in the font's face (0
+/// when synthetic).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Glyph {
     pub path: Path,
     pub advance: f64,
+    pub id: u16,
 }
 
 /// The glyphs of [`CHARSET`] from one source. Glyph indices are positions
@@ -124,6 +126,7 @@ impl GlyphSet {
                 Glyph {
                     path: b.path,
                     advance: advance(id),
+                    id: id.0,
                 }
             })
             .collect();
@@ -320,7 +323,11 @@ fn synthetic_glyph(i: usize, c: char) -> Glyph {
             }
         }
     }
-    Glyph { path, advance }
+    Glyph {
+        path,
+        advance,
+        id: 0,
+    }
 }
 
 // ------------------------------------------------------------------ layout

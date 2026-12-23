@@ -57,6 +57,12 @@ use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_s
 use crate::trace::{TRACE_EVENTS, TraceMode};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod app_counts;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod app_text;
+#[cfg(all(target_os = "macos", feature = "app-blocks", feature = "baselines"))]
+pub mod app_text_baselines;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
@@ -72,6 +78,8 @@ pub mod crossing;
 #[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod first_heavy;
 #[cfg(target_os = "macos")]
 mod flat;
 #[cfg(target_os = "macos")]
@@ -83,6 +91,8 @@ mod flat_frame;
 mod flat_metal;
 #[cfg(target_os = "macos")]
 mod flush_overlap;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod game;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
@@ -270,6 +280,38 @@ pub enum Unit {
     /// `baselines` only, else the run is refused
     /// ([`BASELINES_NEEDS_FEATURE`]).
     Baselines(&'static str),
+    /// T tiles of a seeded order copied between two 1280 × 800 targets on
+    /// the CPU, for each T of 8, 64, 512 and 4,000 (the `tile-copy` group,
+    /// design/020 sections 1 and 2): with the feature `app-blocks` only,
+    /// else the run is refused.
+    TileCopy,
+    /// Frames of a page of body text on `metal` in place and `simd`, back
+    /// to back (the `text` group, design/020 sections 1 and 3): the page
+    /// and surface its name gives (`2k-1280x800`: 2,000 glyphs at 14 px;
+    /// `8k@28-3840x2160`: 8,000 at 28 px). Its own surface size, not the
+    /// parameters'. With the feature `app-blocks` only, else the run is
+    /// refused.
+    Text(&'static str),
+    /// The pages of [`Unit::Text`] drawn by Vello's renderers from their
+    /// glyph runs, back to back (the `text-baselines` group, design/020
+    /// sections 1 and 4): the page and surface its name gives, as
+    /// [`Unit::Text`]'s. With the features `app-blocks` and `baselines`
+    /// only, else the run is refused.
+    TextBaselines(&'static str),
+    /// A heavy frame after a run of light ones, `metal` in place (the
+    /// `first-heavy` group, design/020 sections 1 and 5): the heavy frame
+    /// back to back, and paced in cycles after 1, 10 and 30 light ones. The
+    /// scene and the surface size its name gives, not the parameters'. With
+    /// the feature `app-blocks` only, else the run is refused.
+    FirstHeavy(&'static str),
+    /// A side-scrolling scene, `metal` in place, driven on `FlatRenderer`
+    /// (the `game` group, design/020 sections 1 and 6): five layers that
+    /// scroll at fractions of the camera's speed, 500 shared instances and
+    /// eight turning characters, a block a layer policy. The surface size
+    /// its name gives, not the parameters'; `hills-` before it draws five
+    /// opaque hills for the layers. With the feature `app-blocks` only, else
+    /// the run is refused.
+    Game(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -320,6 +362,11 @@ impl Unit {
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
+            Unit::TileCopy => "tile-copy".into(),
+            Unit::Text(s) => format!("text:{s}"),
+            Unit::TextBaselines(s) => format!("text-baselines:{s}"),
+            Unit::FirstHeavy(s) => format!("first-heavy:{s}"),
+            Unit::Game(s) => format!("game:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
         }
@@ -340,6 +387,72 @@ pub const BASELINES_UNITS: [Unit; 4] = [
 /// without the feature `baselines`.
 pub const BASELINES_NEEDS_FEATURE: &str =
     "the baselines blocks need spinext-timing built with --features baselines";
+
+/// The `tile-copy` units (design/020 section 1): the one unit
+/// `tile-copy`. Not in the default set; run only in a build with the
+/// feature `app-blocks`.
+pub const TILE_COPY_UNITS: [Unit; 1] = [Unit::TileCopy];
+
+/// Why a `tile-copy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TILE_COPY_NEEDS_FEATURE: &str =
+    "the tile-copy blocks need spinext-timing built with --features app-blocks";
+
+/// The `text` units (design/020 section 1). Not in the default set; run
+/// only in a build with the feature `app-blocks`.
+pub const TEXT_UNITS: [Unit; 4] = [
+    Unit::Text("2k-1280x800"),
+    Unit::Text("8k-1920x1080"),
+    Unit::Text("32k-3840x2160"),
+    Unit::Text("8k@28-3840x2160"),
+];
+
+/// Why a `text` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TEXT_NEEDS_FEATURE: &str =
+    "the text blocks need spinext-timing built with --features app-blocks";
+
+/// The `text-baselines` units (design/020 section 1), over [`TEXT_UNITS`]'
+/// four pages. Not in the default set; run only in a build with the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_UNITS: [Unit; 4] = [
+    Unit::TextBaselines("2k-1280x800"),
+    Unit::TextBaselines("8k-1920x1080"),
+    Unit::TextBaselines("32k-3840x2160"),
+    Unit::TextBaselines("8k@28-3840x2160"),
+];
+
+/// Why a `text-baselines` unit is refused in a build without both of the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_NEEDS_FEATURES: &str =
+    "the text-baselines blocks need spinext-timing built with --features baselines,app-blocks";
+
+/// The `first-heavy` units (design/020 section 1). Not in the default set,
+/// not in [`PACED_UNITS`]; run only in a build with the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_UNITS: [Unit; 3] = [
+    Unit::FirstHeavy("glyph-1280x800"),
+    Unit::FirstHeavy("tiger-2048x2048"),
+    Unit::FirstHeavy("paris-move-1280x800"),
+];
+
+/// Why a `first-heavy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_NEEDS_FEATURE: &str =
+    "the first-heavy blocks need spinext-timing built with --features app-blocks";
+
+/// The `game` units (design/020 section 1). Not in the default set, not in
+/// [`PACED_UNITS`]; run only in a build with the feature `app-blocks`.
+pub const GAME_UNITS: [Unit; 3] = [
+    Unit::Game("1920x1080"),
+    Unit::Game("3840x2160"),
+    Unit::Game("hills-1920x1080"),
+];
+
+/// Why a `game` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const GAME_NEEDS_FEATURE: &str =
+    "the game blocks need spinext-timing built with --features app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.
@@ -761,6 +874,35 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
     flat_bench::counts::run_counts(&parsed).map_err(|e| (1, e))
 }
 
+/// The subcommand `spinext-timing app-counts <damage|text|ratios> --out
+/// DIR ...` (design/020 sections 1 and 2, CPU only), with the feature
+/// `app-blocks`. `damage [--s2 FILE]`: `DIR/damage.tsv`,
+/// `DIR/depth.tsv` and `DIR/damage-summary.tsv` over S2's nine
+/// recordings at Glyph, Line and Paragraph. `text`: `DIR/quality.tsv` and
+/// `DIR/concat.tsv` on the text page at sixteen ems. `ratios --data DIR`:
+/// `DIR/ratios.tsv` from a comparison's two `samples.tsv` (section 7).
+/// Returns the lines to print;
+/// an error for bad arguments (`Err((2, ...))`) or a failed check
+/// (`Err((1, ...))`: with `--s2 FILE`, a frame's instances, damaged
+/// pixels or `own_tiles` not the file's).
+///
+/// READING: the entry point and its result as [`flat_counts`]'s (design/020
+/// section 1: "CPU only as `flat-counts`"); the design names the command,
+/// not the function.
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
+    if args.first().map(String::as_str) == Some("text") {
+        let parsed = app_counts::parse_text_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_text(&parsed);
+    }
+    if args.first().map(String::as_str) == Some("ratios") {
+        let parsed = app_counts::parse_ratios_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_ratios(&parsed);
+    }
+    let parsed = app_counts::parse_args(args).map_err(|e| (2, e))?;
+    app_counts::run(&parsed)
+}
+
 /// The name of the block of the unit `flatten:{scene}`.
 ///
 /// ```
@@ -947,6 +1089,20 @@ pub fn rotated(units: &[Unit], rotation: usize) -> Vec<Unit> {
     units[k..].iter().chain(&units[..k]).copied().collect()
 }
 
+/// `blocks` in the order a unit of design/020's groups runs them
+/// (section 7): as listed when `rotation` ([`Params::rotation`]) is
+/// even, reversed when it is odd.
+///
+/// READING: one helper for every such group; the design states the rule,
+/// not where it lives.
+pub fn ordered_blocks<T>(blocks: Vec<T>, rotation: usize) -> Vec<T> {
+    let mut blocks = blocks;
+    if rotation % 2 == 1 {
+        blocks.reverse();
+    }
+    blocks
+}
+
 /// The workloads' parameters (design/009's defaults).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
@@ -979,6 +1135,11 @@ pub struct Params {
     /// `bench` units run only this kind's block without markers. `None`
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
+    /// The runs already in the output directory: the value [`rotated`]
+    /// takes for the run (design/020 sections 1 and 7). Read by the
+    /// groups of design/020 only, through [`ordered_blocks`]; not written
+    /// into the run's `params` item. Default 0.
+    pub rotation: usize,
     /// What the run does with a trace (`run --trace`, `--trace-discard`;
     /// design/021). Default [`TraceMode::Off`].
     pub trace: TraceMode,
@@ -1001,6 +1162,7 @@ impl Default for Params {
             probe_factor: 1,
             busy_fraction: 0.0,
             bench_only: None,
+            rotation: 0,
             trace: TraceMode::Off,
             trace_events: TRACE_EVENTS,
         }
@@ -1410,4 +1572,32 @@ pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<Summary
         });
     }
     out
+}
+
+/// The block order of design/020's groups (section 7).
+#[cfg(test)]
+mod ordered_blocks_tests {
+    use super::ordered_blocks;
+
+    /// As listed for an even rotation, reversed for an odd one; one
+    /// block or none unchanged.
+    ///
+    /// Catches: a rotation left by `rotation` (as `rotated` does with
+    /// units) in place of a reversal (3 blocks at rotation 1: b c a, not
+    /// c b a); the parity inverted (run 0 reversed); the list reversed
+    /// at every rotation.
+    #[test]
+    fn reversed_on_odd_rotations() {
+        let listed = vec!["a", "b", "c"];
+        for (rotation, want) in [
+            (0, ["a", "b", "c"]),
+            (1, ["c", "b", "a"]),
+            (2, ["a", "b", "c"]),
+            (7, ["c", "b", "a"]),
+        ] {
+            assert_eq!(ordered_blocks(listed.clone(), rotation), want, "{rotation}");
+        }
+        assert_eq!(ordered_blocks(vec![1], 1), vec![1]);
+        assert_eq!(ordered_blocks(Vec::<u8>::new(), 3), Vec::<u8>::new());
+    }
 }

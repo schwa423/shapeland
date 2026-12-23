@@ -361,7 +361,7 @@ fn bez_into(path: &Path, out: &mut BezPath) {
     }
 }
 
-fn surface_rect(size: SurfaceSize) -> kurbo::Rect {
+pub(super) fn surface_rect(size: SurfaceSize) -> kurbo::Rect {
     kurbo::Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height))
 }
 
@@ -406,7 +406,7 @@ macro_rules! draw_sparse {
 }
 
 /// A baseline renderer with its surface, made before timing.
-trait Baseline {
+pub(super) trait Baseline {
     /// The frame of `entries`: the renderer's scene built and rendered,
     /// to completion, without read-back.
     fn draw(&mut self, entries: &[Entry<'_>]) -> Result<(), String>;
@@ -415,17 +415,21 @@ trait Baseline {
 }
 
 /// `vello_cpu` on its own pixmap.
-struct CpuBaseline {
-    ctx: vello_cpu::RenderContext,
-    resources: vello_cpu::Resources,
-    pixmap: vello_cpu::Pixmap,
+pub(super) struct CpuBaseline {
+    pub(super) ctx: vello_cpu::RenderContext,
+    pub(super) resources: vello_cpu::Resources,
+    pub(super) pixmap: vello_cpu::Pixmap,
     background: Color,
     size: SurfaceSize,
     scratch: BezPath,
 }
 
 impl CpuBaseline {
-    fn new(background: Color, size: SurfaceSize, threads: u16) -> Result<CpuBaseline, String> {
+    pub(super) fn new(
+        background: Color,
+        size: SurfaceSize,
+        threads: u16,
+    ) -> Result<CpuBaseline, String> {
         if threads == 0 {
             return Err("vello_cpu: 0 threads".to_string());
         }
@@ -570,20 +574,20 @@ impl Gpu {
 }
 
 /// `vello_hybrid` on its own `wgpu` device, rendering into a texture.
-struct HybridBaseline {
+pub(super) struct HybridBaseline {
     gpu: Gpu,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     renderer: vello_hybrid::Renderer,
-    resources: vello_hybrid::Resources,
-    scene: vello_hybrid::Scene,
+    pub(super) resources: vello_hybrid::Resources,
+    pub(super) scene: vello_hybrid::Scene,
     background: Color,
     size: SurfaceSize,
     scratch: BezPath,
 }
 
 impl HybridBaseline {
-    fn new(background: Color, size: SurfaceSize) -> Result<HybridBaseline, String> {
+    pub(super) fn new(background: Color, size: SurfaceSize) -> Result<HybridBaseline, String> {
         let (w, h) = sides(size)?;
         let gpu = Gpu::new()?;
         let texture = gpu.texture(size, wgpu::TextureUsages::RENDER_ATTACHMENT);
@@ -608,18 +612,9 @@ impl HybridBaseline {
             scratch: BezPath::new(),
         })
     }
-}
 
-impl Baseline for HybridBaseline {
-    fn draw(&mut self, entries: &[Entry<'_>]) -> Result<(), String> {
-        self.scene.reset();
-        draw_sparse!(
-            &mut self.scene,
-            entries,
-            self.background,
-            self.size,
-            &mut self.scratch
-        );
+    /// Renders the scene to completion.
+    pub(super) fn render(&mut self) -> Result<(), String> {
         let mut encoder = self
             .gpu
             .device
@@ -644,6 +639,20 @@ impl Baseline for HybridBaseline {
         self.gpu.queue.submit([encoder.finish()]);
         self.gpu.wait()
     }
+}
+
+impl Baseline for HybridBaseline {
+    fn draw(&mut self, entries: &[Entry<'_>]) -> Result<(), String> {
+        self.scene.reset();
+        draw_sparse!(
+            &mut self.scene,
+            entries,
+            self.background,
+            self.size,
+            &mut self.scratch
+        );
+        self.render()
+    }
 
     fn read(&mut self) -> Result<Vec<u8>, String> {
         self.gpu.read_back(&self.texture, self.size)
@@ -652,12 +661,12 @@ impl Baseline for HybridBaseline {
 
 /// The compute `vello` on its own `wgpu` device, rendering into a
 /// storage texture.
-struct ComputeBaseline {
+pub(super) struct ComputeBaseline {
     gpu: Gpu,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     renderer: vello::Renderer,
-    scene: vello::Scene,
+    pub(super) scene: vello::Scene,
     params: vello::RenderParams,
     background: Color,
     size: SurfaceSize,
@@ -712,7 +721,7 @@ fn premultiply(bytes: &mut [u8]) {
 }
 
 impl ComputeBaseline {
-    fn new(background: Color, size: SurfaceSize) -> Result<ComputeBaseline, String> {
+    pub(super) fn new(background: Color, size: SurfaceSize) -> Result<ComputeBaseline, String> {
         let gpu = Gpu::new()?;
         let texture = gpu.texture(size, wgpu::TextureUsages::STORAGE_BINDING);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -747,7 +756,7 @@ impl ComputeBaseline {
     }
 
     /// Starts the frame's scene: reset, the background.
-    fn begin(&mut self) {
+    pub(super) fn begin(&mut self) {
         self.scene.reset();
         self.scene.fill(
             vello::peniko::Fill::NonZero,
@@ -759,7 +768,7 @@ impl ComputeBaseline {
     }
 
     /// Renders the scene to completion.
-    fn render(&mut self) -> Result<(), String> {
+    pub(super) fn render(&mut self) -> Result<(), String> {
         self.renderer
             .render_to_texture(
                 &self.gpu.device,
@@ -970,7 +979,7 @@ fn check_items(
 }
 
 /// The rows of a frame timed from `t0` and the thread CPU time `c0`.
-fn rows(t0: Instant, c0: u64) -> FrameOut {
+pub(super) fn rows(t0: Instant, c0: u64) -> FrameOut {
     // The test aid's spin (`--busy-loop`), inside the timed region.
     super::busy::spin("frame", t0);
     let wall = t0.elapsed().as_secs_f64() * 1e6;

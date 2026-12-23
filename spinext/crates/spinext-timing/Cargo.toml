@@ -93,7 +93,9 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 # timed against Spinext's renderers on the bench scenes. Optional: without
 # the feature the crate's dependency graph holds no Vello crate
 # (CLAUDE.md's timing-baseline exception, D-18, D-37 item 8).
-vello_cpu = { workspace = true, optional = true }
+# `text`: `RenderContext::glyph_run` for the `text-baselines` blocks
+# (design/020 section 4); it adds `glifo`, already in the lock file.
+vello_cpu = { workspace = true, optional = true, features = ["text"] }
 vello_hybrid = { workspace = true, optional = true }
 vello_common = { workspace = true, optional = true }
 vello = { workspace = true, optional = true }
@@ -112,6 +114,10 @@ baselines = [
     "dep:wgpu",
     "dep:pollster",
 ]
+# The application blocks of design/020 (its section 8): their workload
+# modules and `app-counts`. Off by default; `text-baselines` needs both
+# this and `baselines`.
+app-blocks = []
 
 [lints]
 workspace = true

@@ -573,6 +573,19 @@ pub(super) fn timed_frame_as(
     tile: TileSize,
     (sampled, apart): (bool, bool),
 ) -> Result<FrameOut, String> {
+    timed_frame_built(stage, demo, view, size, tile, (sampled, apart)).map(|(out, _)| out)
+}
+
+/// [`timed_frame_as`], also returning what it built: the rasters of its
+/// frame are held until the stage's next build and release.
+pub(super) fn timed_frame_built(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    (sampled, apart): (bool, bool),
+) -> Result<(FrameOut, Built), String> {
     if let DemoRenderer::Metal(r) = stage.renderer() {
         r.take_flush_times();
     }
@@ -643,7 +656,7 @@ pub(super) fn timed_frame_as(
         (built_wall + release_wall).as_secs_f64() * 1e6,
     ));
     out.rows.extend(overlap);
-    Ok(out)
+    Ok((out, built))
 }
 
 /// The GPU work of a traced frame: its render of timeline value `value`

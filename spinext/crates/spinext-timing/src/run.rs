@@ -146,9 +146,10 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
-    BlockResult, CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
-    FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_APART_UNITS,
-    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
+    BlockResult, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
+    FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
+    FLAT_UNITS, FLUSH_APART_UNITS, GAME_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS,
+    Params, Profile, STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS, TYPING_UNITS,
     Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
@@ -190,6 +191,11 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLAT_FRAME_GPU_UNITS)
         .chain(&BENCH_SECOND_UNITS)
         .chain(&BASELINES_UNITS)
+        .chain(&TILE_COPY_UNITS)
+        .chain(&TEXT_UNITS)
+        .chain(&TEXT_BASELINES_UNITS)
+        .chain(&FIRST_HEAVY_UNITS)
+        .chain(&GAME_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
         .copied()
@@ -203,6 +209,59 @@ fn baselines_units() -> Result<[Unit; 4], String> {
         Ok(BASELINES_UNITS)
     } else {
         Err(workloads::BASELINES_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// The `tile-copy` units in a build with the feature `app-blocks`; in one
+/// without, an error that says to build with `--features app-blocks`
+/// (design/020 section 1).
+fn tile_copy_units() -> Result<[Unit; 1], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(TILE_COPY_UNITS)
+    } else {
+        Err(workloads::TILE_COPY_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// The `text` units in a build with the feature `app-blocks`; in one
+/// without, [`workloads::TEXT_NEEDS_FEATURE`] (design/020 section 1).
+fn text_units() -> Result<[Unit; 4], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(TEXT_UNITS)
+    } else {
+        Err(workloads::TEXT_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// The `text-baselines` units in a build with the features `app-blocks`
+/// and `baselines`; in one without both,
+/// [`workloads::TEXT_BASELINES_NEEDS_FEATURES`] (design/020 section 1).
+fn text_baselines_units() -> Result<[Unit; 4], String> {
+    if cfg!(all(feature = "app-blocks", feature = "baselines")) {
+        Ok(TEXT_BASELINES_UNITS)
+    } else {
+        Err(workloads::TEXT_BASELINES_NEEDS_FEATURES.to_string())
+    }
+}
+
+/// The `first-heavy` units in a build with the feature `app-blocks`; in
+/// one without, [`workloads::FIRST_HEAVY_NEEDS_FEATURE`] (design/020
+/// section 1).
+fn first_heavy_units() -> Result<[Unit; 3], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(FIRST_HEAVY_UNITS)
+    } else {
+        Err(workloads::FIRST_HEAVY_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// The `game` units in a build with the feature `app-blocks`; in one
+/// without, [`workloads::GAME_NEEDS_FEATURE`] (design/020 section 1).
+fn game_units() -> Result<[Unit; 3], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(GAME_UNITS)
+    } else {
+        Err(workloads::GAME_NEEDS_FEATURE.to_string())
     }
 }
 
@@ -288,6 +347,28 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flush-apart" => units.extend(FLUSH_APART_UNITS),
                         "bench-paced" => units.extend(BENCH_PACED_UNITS),
                         "baselines" => units.extend(baselines_units()?),
+                        // The group's name is its one unit's name too.
+                        "tile-copy" => units.extend(tile_copy_units()?),
+                        "text" => units.extend(text_units()?),
+                        "text-baselines" => units.extend(text_baselines_units()?),
+                        "first-heavy" => units.extend(first_heavy_units()?),
+                        n if n.starts_with("first-heavy:") => {
+                            first_heavy_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
+                        "game" => units.extend(game_units()?),
+                        n if n.starts_with("game:") => {
+                            game_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
+                        n if n.starts_with("text-baselines:") => {
+                            text_baselines_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
+                        n if n.starts_with("text:") => {
+                            text_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
                         n if n.starts_with("baselines:") => {
                             baselines_units()?;
                             units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
@@ -735,6 +816,46 @@ pub fn gap_lines(summary: &SummaryFile) -> Vec<String> {
     lines
 }
 
+/// The run's `params` item in `runs.tsv`: the surface, tile, period,
+/// sample counts and probe settings, then `busy_loop F` and
+/// `bench_only KIND` when set. [`Params::rotation`] is not in it
+/// (design/020 section 1), so no existing table's header changes.
+pub fn params_item(p: &Params) -> String {
+    let mut params = format!(
+        "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
+         probe_factor {}",
+        p.width,
+        p.height,
+        p.tile,
+        p.period_ns,
+        p.b2b_samples,
+        p.paced_frames,
+        p.paced_warmup,
+        p.probe_every,
+        p.probe_factor
+    );
+    if p.busy_fraction > 0.0 {
+        params.push_str(&format!(" busy_loop {}", p.busy_fraction));
+    }
+    if let Some(k) = p.bench_only {
+        params.push_str(&format!(" bench_only {}", k.name()));
+    }
+    params
+}
+
+/// The parameters a run's units are given: `params` with
+/// [`Params::rotation`] set to `earlier_runs`, the runs already in the
+/// output directory's `runs.tsv` (the value [`workloads::rotated`]
+/// takes; design/020 section 1). Every other field is `params`'.
+///
+/// READING: the design names the field and its value, not this helper.
+pub fn run_params(params: &Params, earlier_runs: usize) -> Params {
+    Params {
+        rotation: earlier_runs,
+        ..*params
+    }
+}
+
 /// Runs one run as `args` says and writes its files. Stops at the first
 /// error (a frame whose pixels differ from `cpu`'s names its block),
 /// writing nothing.
@@ -810,7 +931,12 @@ fn execute_on(
         Profile::V2 => Some(Activity::begin(ACTIVITY_USER_INTERACTIVE, &reason)),
         Profile::V1 => None,
     };
-    let measured = measure(units.clone(), args.params, args.profile, display_period_ns);
+    let measured = measure(
+        units.clone(),
+        run_params(&args.params, earlier_runs),
+        args.profile,
+        display_period_ns,
+    );
     let mut run_items: Vec<(String, String)> = Vec::new();
     if let Some(a) = activity {
         let found = profile::activity_assertions();
@@ -857,32 +983,13 @@ fn execute_on(
             .filter(|(k, _)| END_ITEMS.contains(&k.as_str()))
             .map(|(k, v)| (format!("end_{k}"), v)),
     );
-    let p = &args.params;
     items.push(("host".into(), host.into()));
     items.push(("profile".into(), args.profile.name().into()));
     items.push((
         "units".into(),
         units.iter().map(|u| u.name()).collect::<Vec<_>>().join(" "),
     ));
-    let mut params = format!(
-        "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
-         probe_factor {}",
-        p.width,
-        p.height,
-        p.tile,
-        p.period_ns,
-        p.b2b_samples,
-        p.paced_frames,
-        p.paced_warmup,
-        p.probe_every,
-        p.probe_factor
-    );
-    if p.busy_fraction > 0.0 {
-        params.push_str(&format!(" busy_loop {}", p.busy_fraction));
-    }
-    if let Some(k) = p.bench_only {
-        params.push_str(&format!(" bench_only {}", k.name()));
-    }
+    let params = params_item(&args.params);
     items.push(("params".into(), params.clone()));
     items.push((
         "corpus".into(),
@@ -945,7 +1052,7 @@ fn execute_on(
         .as_ref()
         .map_or_else(|_| "unknown".to_string(), |b| b.commit.clone());
     if let Some(t) = output.trace {
-        let item = t.finish(&args.out, run, &build, params, p.trace)?;
+        let item = t.finish(&args.out, run, &build, params, args.params.trace)?;
         items.push((session::TRACE_ITEM.into(), item));
     }
     let record = RunRecord {
@@ -990,4 +1097,539 @@ pub fn execute(_args: &RunArgs) -> Result<Report, String> {
 #[cfg(not(target_os = "macos"))]
 pub fn execute_app(_args: &AppArgs) -> Result<Report, String> {
     Err("spinext-timing app needs macOS and a Metal device".into())
+}
+
+/// The `tile-copy` group's selection (design/020 section 1): its unit is
+/// in no default set, is selected by `--blocks tile-copy` only in a build
+/// with the feature `app-blocks`, and is refused without it.
+#[cfg(test)]
+mod tile_copy_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The unit's name is `tile-copy`, its constant holds it alone, and
+    /// neither the default `--blocks` nor any default set
+    /// (`PACED_UNITS` included) names it. Compiled with and without the
+    /// feature (design/020 section 8: the test that no default set names
+    /// a new unit).
+    ///
+    /// Catches: `Unit::TileCopy` added to a default set or to the default
+    /// selection; a unit named other than the design's.
+    #[test]
+    fn tile_copy_is_in_no_default_set() {
+        assert_eq!(TILE_COPY_UNITS, [Unit::TileCopy]);
+        assert_eq!(Unit::TileCopy.name(), "tile-copy");
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        assert!(!d.units.contains(&Unit::TileCopy), "{:?}", d.units);
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        assert!(!app.run.units.contains(&Unit::TileCopy));
+        for set in [
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(!set.contains(&Unit::TileCopy), "{set:?}");
+        }
+    }
+
+    /// With the feature: `--blocks tile-copy` gives the one unit, for
+    /// `run` and `app`; next to another group it keeps the order asked.
+    ///
+    /// Catches: the arm left out (`no block "tile-copy"`); the unit
+    /// refused although the feature is on; a group of several units.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_group_selects_its_unit() {
+        let a = parse_run_args(&args(&["--out", "d", "--blocks", "tile-copy"])).unwrap();
+        assert_eq!(a.units, TILE_COPY_UNITS.to_vec());
+        let app = parse_app_args(&args(&["--out", "d", "--blocks", "tile-copy"])).unwrap();
+        assert_eq!(app.run.units, TILE_COPY_UNITS.to_vec());
+        let both = parse_run_args(&args(&["--out", "d", "--blocks", "flush,tile-copy"])).unwrap();
+        assert_eq!(both.units, vec![Unit::Flush, Unit::TileCopy]);
+    }
+
+    /// Without the feature: `--blocks tile-copy`, alone or after another
+    /// group, is refused for `run` and `app` with an error naming the
+    /// feature, as a `baselines` unit is without `baselines`.
+    ///
+    /// READING: refused at the arguments, as `baselines` is
+    /// (`baselines_units`), besides the host's arm (design/020 section 1
+    /// cites `workloads/host.rs` 787-790, the host's refusal).
+    ///
+    /// Catches: the unit selected in a build that cannot run it; an error
+    /// that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_group_needs_the_feature() {
+        for ask in ["tile-copy", "flush,tile-copy"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+            let e = parse_app_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "app {ask}: {e:?}");
+        }
+    }
+}
+
+/// The `text` group's selection (design/020 section 1): its four units are
+/// in no default set, are selected by `--blocks text` or by name only in a
+/// build with the feature `app-blocks`, and are refused without it.
+#[cfg(test)]
+mod text_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The four units are section 1's, in its order and by its names, and
+    /// neither the default `--blocks` nor any default set (`PACED_UNITS`
+    /// included) names one. Compiled with and without the feature.
+    ///
+    /// Catches: a `text` unit added to a default set or to the default
+    /// selection; a unit left out, or named other than the design's.
+    #[test]
+    fn text_units_are_in_no_default_set() {
+        assert_eq!(
+            TEXT_UNITS.map(Unit::name),
+            [
+                "text:2k-1280x800",
+                "text:8k-1920x1080",
+                "text:32k-3840x2160",
+                "text:8k@28-3840x2160",
+            ]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(!set.iter().any(|u| matches!(u, Unit::Text(_))), "{set:?}");
+        }
+    }
+
+    /// With the feature: `--blocks text` gives the four units in order,
+    /// each is also selected by its name, a name of no unit is refused,
+    /// and next to another group they keep the order asked.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; a `text:`
+    /// name that selects the whole group.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_text_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(units("text").unwrap(), TEXT_UNITS.to_vec());
+        for u in TEXT_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        assert!(units("text:2k").is_err());
+        assert_eq!(
+            units("flush,text:8k@28-3840x2160").unwrap(),
+            vec![Unit::Flush, TEXT_UNITS[3]]
+        );
+    }
+
+    /// Without the feature: the group and each unit's name are refused
+    /// with an error naming the feature.
+    ///
+    /// READING: refused at the arguments, as `tile-copy` and `baselines`
+    /// are, besides the host's arm.
+    ///
+    /// Catches: `--blocks text:2k-1280x800` let through where `text` is
+    /// refused; an error that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_text_group_needs_the_feature() {
+        for ask in ["text", "text:2k-1280x800", "flush,text"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+        }
+    }
+}
+
+/// The `text-baselines` group's selection (design/020 section 1): its four
+/// units are in no default set, are selected by `--blocks text-baselines`
+/// or by name only in a build with both of the features `app-blocks` and
+/// `baselines`, and are refused without either.
+#[cfg(test)]
+mod text_baselines_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The four units are `text-baselines:` and the `text` units' four
+    /// pages, in their order, and neither the default `--blocks` nor any
+    /// default set names one. Compiled with and without the features.
+    ///
+    /// Catches: a unit added to a default set or to the default selection;
+    /// a unit left out, named other than the design's, or in another order
+    /// than the `text` unit it stands beside.
+    #[test]
+    fn text_baselines_units_are_in_no_default_set() {
+        assert_eq!(
+            TEXT_BASELINES_UNITS.map(Unit::name),
+            [
+                "text-baselines:2k-1280x800",
+                "text-baselines:8k-1920x1080",
+                "text-baselines:32k-3840x2160",
+                "text-baselines:8k@28-3840x2160",
+            ]
+        );
+        assert_eq!(
+            TEXT_BASELINES_UNITS.map(|u| u.name().replace("text-baselines:", "text:")),
+            TEXT_UNITS.map(Unit::name)
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(
+                !set.iter().any(|u| matches!(u, Unit::TextBaselines(_))),
+                "{set:?}"
+            );
+        }
+    }
+
+    /// With both features: `--blocks text-baselines` gives the four units
+    /// in order, each is also selected by its name, `text,text-baselines`
+    /// (the comparison of design/020 section 7) gives both groups in that
+    /// order, `text` and `baselines` give none of them, and a name of no
+    /// unit is refused.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; the name taken
+    /// by the arm of `text:` or of `baselines`; a unit's name that selects
+    /// the whole group.
+    #[cfg(all(feature = "app-blocks", feature = "baselines"))]
+    #[test]
+    fn the_text_baselines_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(
+            units("text-baselines").unwrap(),
+            TEXT_BASELINES_UNITS.to_vec()
+        );
+        for u in TEXT_BASELINES_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        assert_eq!(
+            units("text,text-baselines").unwrap(),
+            [TEXT_UNITS, TEXT_BASELINES_UNITS].concat()
+        );
+        assert_eq!(units("text").unwrap(), TEXT_UNITS.to_vec());
+        assert_eq!(units("baselines").unwrap(), BASELINES_UNITS.to_vec());
+        for no in ["text-baselines:", "text-baselines:2k", "text-baselines:x"] {
+            assert!(units(no).is_err(), "{no}");
+        }
+    }
+
+    /// Without both features (with one of them, or neither): the group and
+    /// each unit's name are refused with an error naming both features.
+    ///
+    /// READING: refused at the arguments, as `text` and `baselines` are,
+    /// besides the host's arm.
+    ///
+    /// Catches: a unit let through with one feature only; an error that
+    /// names only one of the features to build with.
+    #[cfg(not(all(feature = "app-blocks", feature = "baselines")))]
+    #[test]
+    fn the_text_baselines_group_needs_both_features() {
+        for ask in [
+            "text-baselines",
+            "text-baselines:2k-1280x800",
+            "flush,text-baselines",
+        ] {
+            let a = args(&["--out", "d", "--blocks", ask]);
+            for e in [
+                parse_run_args(&a).unwrap_err(),
+                parse_app_args(&a).unwrap_err(),
+            ] {
+                assert!(
+                    e.contains("--features baselines,app-blocks"),
+                    "{ask}: {e:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The `first-heavy` group's selection (design/020 section 1): its three
+/// units are in no default set, are selected by `--blocks first-heavy` or by
+/// name only in a build with the feature `app-blocks`, and are refused
+/// without it.
+#[cfg(test)]
+mod first_heavy_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The three units are section 1's, in its order and by its names, and
+    /// neither the default `--blocks` nor any default set (`PACED_UNITS`
+    /// included) names one. Compiled with and without the feature.
+    ///
+    /// Catches: a unit added to a default set, `PACED_UNITS` first of all;
+    /// a unit left out, or named other than the design's.
+    #[test]
+    fn first_heavy_units_are_in_no_default_set() {
+        assert_eq!(
+            FIRST_HEAVY_UNITS.map(Unit::name),
+            [
+                "first-heavy:glyph-1280x800",
+                "first-heavy:tiger-2048x2048",
+                "first-heavy:paris-move-1280x800",
+            ]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(
+                !set.iter().any(|u| matches!(u, Unit::FirstHeavy(_))),
+                "{set:?}"
+            );
+        }
+    }
+
+    /// With the feature: `--blocks first-heavy` gives the three units in
+    /// order, each is also selected by its name, a name of no unit is
+    /// refused, `paced` gives none of them, and next to another group they
+    /// keep the order asked.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; a unit's name
+    /// that selects the whole group.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_first_heavy_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(units("first-heavy").unwrap(), FIRST_HEAVY_UNITS.to_vec());
+        for u in FIRST_HEAVY_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        for no in [
+            "first-heavy:",
+            "first-heavy:glyph",
+            "first-heavy:paris-1280x800",
+        ] {
+            assert!(units(no).is_err(), "{no}");
+        }
+        assert_eq!(units("paced").unwrap(), PACED_UNITS.to_vec());
+        assert_eq!(
+            units("flush,first-heavy:tiger-2048x2048").unwrap(),
+            vec![Unit::Flush, FIRST_HEAVY_UNITS[1]]
+        );
+    }
+
+    /// Without the feature: the group and each unit's name are refused with
+    /// an error naming the feature.
+    ///
+    /// READING: refused at the arguments, as `text` is, besides the host's
+    /// arm.
+    ///
+    /// Catches: a unit's name let through where the group is refused; an
+    /// error that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_first_heavy_group_needs_the_feature() {
+        for ask in [
+            "first-heavy",
+            "first-heavy:glyph-1280x800",
+            "flush,first-heavy",
+        ] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+        }
+    }
+}
+
+/// The `game` group's selection (design/020 section 1): its three units are
+/// in no default set, are selected by `--blocks game` or by name only in a
+/// build with the feature `app-blocks`, and are refused without it.
+#[cfg(test)]
+mod game_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The three units are section 1's, in its order and by its names, and
+    /// neither the default `--blocks` nor any default set (`PACED_UNITS`
+    /// included) names one. Compiled with and without the feature.
+    ///
+    /// Catches: a unit added to a default set, `PACED_UNITS` first of all;
+    /// a unit left out, or named other than the design's.
+    #[test]
+    fn game_units_are_in_no_default_set() {
+        assert_eq!(
+            GAME_UNITS.map(Unit::name),
+            ["game:1920x1080", "game:3840x2160", "game:hills-1920x1080",]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        for set in [
+            &d.units[..],
+            &app.run.units[..],
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ] {
+            assert!(!set.iter().any(|u| matches!(u, Unit::Game(_))), "{set:?}");
+        }
+    }
+
+    /// With the feature: `--blocks game` gives the three units in order, each
+    /// is also selected by its name, a name of no unit is refused, `paced`
+    /// gives none of them, and next to another group they keep the order
+    /// asked.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; a unit's name
+    /// that selects the whole group.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_game_group_selects_its_units() {
+        let units =
+            |b: &str| parse_run_args(&args(&["--out", "d", "--blocks", b])).map(|a| a.units);
+        assert_eq!(units("game").unwrap(), GAME_UNITS.to_vec());
+        for u in GAME_UNITS {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        for no in ["game:", "game:1920", "game:hills-3840x2160"] {
+            assert!(units(no).is_err(), "{no}");
+        }
+        assert_eq!(units("paced").unwrap(), PACED_UNITS.to_vec());
+        assert_eq!(
+            units("flush,game:3840x2160").unwrap(),
+            vec![Unit::Flush, GAME_UNITS[1]]
+        );
+    }
+
+    /// Without the feature: the group and each unit's name are refused with
+    /// an error naming the feature.
+    ///
+    /// READING: refused at the arguments, as `text` is, besides the host's
+    /// arm.
+    ///
+    /// Catches: a unit's name let through where the group is refused; an
+    /// error that does not say which feature to build with.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_game_group_needs_the_feature() {
+        for ask in ["game", "game:1920x1080", "flush,game"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+        }
+    }
+}
+
+/// `Params::rotation` (design/020 sections 1 and 7): the runs already in
+/// the output directory, given to the units and kept out of the run's
+/// `params` item.
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The Steps row's third test: `rotation` is absent from the
+    /// `params` item. The default parameters' item is today's string,
+    /// whatever the rotation (0, 1, 7), and with `busy_loop` and
+    /// `bench_only` set it still names no rotation.
+    ///
+    /// Catches: `rotation N` appended to the item (every existing
+    /// table's header would change between runs of one comparison).
+    #[test]
+    fn rotation_is_absent_from_the_params_item() {
+        let today = "size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup \
+                     120 probe_every 30 probe_factor 1";
+        for rotation in [0, 1, 7] {
+            let p = Params {
+                rotation,
+                ..Params::default()
+            };
+            assert_eq!(params_item(&p), today, "rotation {rotation}");
+            let q = Params {
+                rotation,
+                busy_fraction: 0.25,
+                bench_only: Some(workloads::bench::BenchKind::parse("move").unwrap()),
+                ..Params::default()
+            };
+            let item = params_item(&q);
+            assert_eq!(
+                item,
+                format!("{today} busy_loop 0.25 bench_only move"),
+                "rotation {rotation}"
+            );
+            assert!(!item.contains("rotation"), "{item}");
+        }
+    }
+
+    /// `rotation` is 0 by default and in every parsed `run` and `app`;
+    /// no argument sets it.
+    ///
+    /// Catches: a default other than 0 (the new groups' first run
+    /// reversed); a flag that sets it apart from the output directory.
+    #[test]
+    fn rotation_defaults_to_0() {
+        assert_eq!(Params::default().rotation, 0);
+        let r = parse_run_args(&args(&["--out", "d", "--samples", "3"])).unwrap();
+        assert_eq!(r.params.rotation, 0);
+        let a = parse_app_args(&args(&["--out", "d"])).unwrap();
+        assert_eq!(a.run.params.rotation, 0);
+        assert!(parse_run_args(&args(&["--out", "d", "--rotation", "1"])).is_err());
+    }
+
+    /// A run's units get `rotation` = the runs already in `runs.tsv`
+    /// (the value `rotated` takes), every other parameter unchanged.
+    ///
+    /// Catches: `rotation` left at 0 (every run's blocks in one order,
+    /// the bias section 7 removes kept); the run's own number (one
+    /// more) given; another field changed with it.
+    #[test]
+    fn a_run_takes_the_earlier_runs_as_rotation() {
+        let p = Params {
+            width: 640,
+            b2b_samples: 3,
+            busy_fraction: 0.1,
+            ..Params::default()
+        };
+        for earlier in [0, 1, 2, 15] {
+            let got = run_params(&p, earlier);
+            assert_eq!(got.rotation, earlier);
+            assert_eq!(
+                Params {
+                    rotation: p.rotation,
+                    ..got
+                },
+                p
+            );
+        }
+    }
 }
