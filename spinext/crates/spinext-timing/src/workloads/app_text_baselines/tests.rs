@@ -322,7 +322,11 @@ fn app_counts_ratios_takes_the_pairs() {
     run_ratios(&args).expect("ratios");
     let f = std::fs::File::open(args.out.join("ratios.tsv")).expect("ratios.tsv");
     let table = read_table(std::io::BufReader::new(f)).expect("a table");
-    let before: usize = ratio_pairs().iter().map(|p| p.rows.len()).sum();
+    let before: usize = ratio_pairs()
+        .iter()
+        .filter(|p| p.num.starts_with("text/"))
+        .map(|p| p.rows.len())
+        .sum();
     let mut got: Vec<Vec<String>> = table.rows;
     let ours = got.split_off(before);
     assert!(
