@@ -69,6 +69,9 @@ item when he has gone over it. He may undo any of them.
       reported first (the specification does not say; ruled: the frame's
       own errors, then the image's).
 
+- [ ] **CI was red for four days unnoticed** (12-19 to 12-23), and CI's
+      file now posts the name of a failed test publicly on the run.
+
 ## Waiting for him
 
 - **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
