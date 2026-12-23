@@ -30,6 +30,8 @@ it with a proposal. Report under 350 words.
    and left to f2.
 4. A closing render with no damage closes without waiting for its images
    and returns no token.
-5. `waits` counts a blocked reuse under `set_waits` and a waited
-   render's own wait in the rest.
+5. `set_waits` counts waits for a staging set only. A blocked reuse of
+   a table set counts in `waits` and in `set_reuses`, not in
+   `set_waits`; a waited render's own wait counts in `waits`. The tests
+   as written hold.
 6. As tested. 7. `abandon_frame` with no frame open does nothing.

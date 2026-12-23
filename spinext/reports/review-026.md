@@ -305,3 +305,80 @@ fetched its `robots.txt`, which disallows it. The file was deleted and nothing h
 - S9: GLSL specification, `chapters/builtinfunctions.adoc`
 - S10: GLSL specification, `chapters/variables.adoc`
 - S11: Vulkan-Docs `main`, `chapters/limits.adoc`, required limits
+
+# Second pass
+
+Reviewed: the changed parts of `design/026-spinext-vulkan.md` at `0260fc6` (487 lines). Bare line
+numbers are that revision's. Added sources: Metal's own headers in the installed SDK
+(`MTLCommandBuffer.h`, `MTLComputeCommandEncoder.h`) and `objc2-metal` 0.3.2 in the local cache
+[R]. No web page was read.
+
+**Verdict: ready after 2 must-fix and 5 should-fix, all text.** M1 to M7 are otherwise taken
+correctly; the planner, the descriptor sets, the rules kernel and the download are right.
+
+## Must fix
+
+**N1. The first page sells Q1's pick with what the pick does not buy (36-41, 53, 438-441).** "What
+starting now buys" names the byte comparison, the table of integer rules and the layer's barrier
+cost. All three need the SDK (v2 to v5). Q1's pick starts only v0, v1 and m1, which give a small
+access table, a planner tested on the CPU, GLSL that nothing has compiled, and a figure from Metal.
+It is also unclear whether approval covers v2 to v5 ("asks approval only for steps that are kept",
+15-16) or not ("the SDK is asked for again", 53).
+Text for 37-41: "Approval now covers v0, v1 and m1. They give a tested ordering plan, uncompiled
+GLSL for the scan and the rules, and on Metal the gain from overlapping independent work. **They say
+nothing yet about Vulkan.** The first byte comparison, the table of rules a driver keeps and the
+layer's barrier cost come from v2 to v5, which are asked for with the SDK." With that, the pick is
+sound, and so is "if builders are short, put this off".
+
+**N2. m1's result decides nothing, and it is not the cost of Vulkan's barriers (29, 53, 389, 401).**
+- *Does the encoder allow it?* Yes; the "(memory)" at 389 and 469 can go. Metal has a concurrent
+  dispatch type and `memoryBarrierWithScope`, after which all earlier dispatches of the encoder have
+  completed and their effects are visible to later ones, since macOS 10.14 [R, the headers]. On a
+  serial encoder a barrier is ignored. `objc2-metal` binds both.
+- *What does it price?* (b) against (a) is explicit barriers against Metal's own ordering, at equal
+  overlap. (c) against (b) is the gain from overlap. Neither is Vulkan's cost: KosmicKrisp maps
+  barriers its own way on Metal 4, and only v5 measures that.
+- *What follows?* Nothing is written, yet the SDK waits for it. One thing should: a barrier after
+  every dispatch is correct for all three hazards within the queue with **no access table and no
+  planner**. That alternative is not in the design.
+
+Text for 389: "Order: the four reduces, the four sums, the four blocks. Barriers have buffer scope,
+as the planner's are global. Reported: b/a, explicit ordering against Metal's; c/b, the gain from
+overlap; neither is a cost on Vulkan. **Decides:** if c is not established faster than b, the port
+puts a barrier after every dispatch and the planner stays a checker in tests; v5 asks the same of
+the layer." P3's "false if" becomes "c not established faster than b", since "no longer than" also
+passes when the planner gains nothing.
+To the alternatives add: "**A barrier after every dispatch.** Correct with no table; what it costs is
+m1's and v5's question."
+
+## Should fix
+
+**N3. The scan row is kept in part (31, 116, 387).** I wrote in the first pass that the probe uses
+these kernels. That was too loose. The probe has its own three (`rx_scan_local`, `rx_scan_blocks`,
+`rx_scan_add`): the same prefix sum over 256 threads and blocks of 1024, but other bindings, and the
+block starts added in a third pass [R, `d2.patch` 2266-2331]. Under per-tile only, the functions of
+`scan.metal` carry over and the six wrappers do not. Text for 31: "kept: the rules kernel and the
+scan's functions; the wrappers' bindings lost". Port the three `raster_scan_*` wrappers only:
+`place`'s differ in where the length comes from and test nothing more. The other rows of the table
+hold; v1's shared-scratch chain is a present-path case, but a test case only.
+
+**N4. The stop figure at later stages has no input or scope (349-353).** The lengths 2^14 and 2^21
+are the scan's. Text: "over 2.0 at either length. For a later stage, its own design names the scene,
+the size and the chain, and the figure is read on that stage alone and on the whole chain ported so
+far." Without the second reading, each stage may pass at 1.9.
+
+**N5. m1 and v5 need Metal calls in the new crate (104-105, 389, 418).** `spinext-metal`'s public
+`compute_encoder` is serial only [R], so the test calls `computeCommandEncoderWithDispatchType`
+itself. Say the file is in `spinext-vulkan/tests/` and that the crate gains a macOS-only
+dev-dependency on `objc2-metal` at the version in the lock file. Line 418: "its own code names no
+Apple API outside macOS-only tests".
+
+**N6. The loud failure works; say what it asks of the check script (242-246, 406-410).** With the
+variable set and the path wrong the tests fail, and v2 tests that. But the `vulkan` stage always sets
+it, so after a merge the full tier fails wherever the SDK is not installed. Add: "from then on the
+full tier needs the SDK on this Mac; the fast tier runs the stage only when the crate is named".
+Also require the device's reported driver name to be KosmicKrisp's, so that another installed
+driver cannot stand in.
+
+**N7. P5 (403).** "The planner's tests are then the only check of ordering" is right for the planner.
+Add that the host barrier (269-272) then has no check at all: this Mac's memory hides its omission.

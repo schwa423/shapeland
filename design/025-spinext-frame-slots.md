@@ -195,7 +195,8 @@ busy-until; each set carries its own error-word state.**
 - **Counters.** `FrameLog` is reset by every render call and keeps
   its meaning. A log of the begun frame holds `waits` (all that
   blocked), `slot_waits`, `set_waits` and `set_reuses`; the rest of
-  `waits` is a compaction's, a chunked fill's or a waited render's own. It is zeroed by
+  `waits` is a compaction's, a chunked fill's, a blocked set reuse's
+  or a waited render's own. It is zeroed by
   `begin_frame`, readable after the close until the next one, and
   covers render calls only. A slot's reclaim makes one wait, on its
   busy-until, then checks each set.
