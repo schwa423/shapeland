@@ -212,16 +212,13 @@ item when he has gone over it. He may undo any of them.
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
-- [ ] (saved as OQ-71) **What should a product show when a batch of shapes fails on the
-      GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
-      probe makes every later frame an error while anything of that
-      batch is still in use. **Now studied**
-      (`research/spinext-gpu-failure.md`): today's renderer panics, and
-      may panic again while shutting down, which ends the program (read
-      in the code, not seen). Pick: keep the picture on screen, drop and
-      remake what the GPU held, once, then an error. Seven questions; the
-      main ones are the course itself, and whether a Fuchsia product must
-      survive a lost GPU at this layer.
+- [ ] **design/030, surviving a GPU failure** (OQ-71; reviewed twice).
+      Today's renderer panics when a batch of GPU work fails, and may end
+      the program while shutting down. Proposed: calls report the failure;
+      one call resets the renderer; the app redraws everything once, and
+      decides itself when to give up. Three questions: the course; how a
+      failure reaches the caller; what a reset releases (all). Whether a
+      Fuchsia product must survive a lost GPU at this layer is OQ-77.
 - [x] (gone over 2026-12-23: D-121, timed as built, then an automatic
       form drafted) **design/027**, paths without curves kept across zoom levels: four
       questions; reviewed twice (the reviewer would build it). Softens
