@@ -24,4 +24,5 @@ mod hasher;
 mod layer;
 
 pub use hasher::{WordBuild, WordHasher};
+pub use layer::SHARED_LEVEL;
 pub use layer::{Committed, CommittedFlats, FlatRef, Flats, Layer, Make, Want};

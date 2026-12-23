@@ -47,6 +47,15 @@ pub enum Make {
 /// The flat paths a layer holds, keyed by (path, the level's bits).
 type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
 
+/// design/027: the shared level S, the level a path without curves is
+/// flattened at when it is requested by [`Flats::request_flat_shared`].
+/// Finite, so R19b's F1 accepts it, and never a frame's level, which is
+/// a power of two.
+pub const SHARED_LEVEL: f64 = f64::MAX;
+
+/// design/027: the shared flats a layer holds, keyed by the path alone.
+type SharedMap = BTreeMap<u64, (FlatId, FlatFigures)>;
+
 /// design/017: the layer's flat map and the frame's pending uploads,
 /// lent to a miss closure of [`Layer::request_with`].
 pub struct Flats<'a> {
@@ -63,6 +72,9 @@ pub struct Flats<'a> {
     /// The last [`FlatRef`] `request_flat` gave and its n, so that
     /// [`Layer::request_with`] finds a placed miss's n without a search.
     given: Option<(FlatRef, u32)>,
+    /// design/027: the shared flats the layer holds; `None` when the
+    /// setting is off.
+    shared: Option<&'a SharedMap>,
 }
 
 impl Flats<'_> {
@@ -111,6 +123,33 @@ impl Flats<'_> {
             return Err(Error::InvalidFlatPath.into());
         }
         Ok(self.push(path, checked))
+    }
+
+    /// design/027: the flat of a path without curves at [`SHARED_LEVEL`],
+    /// which serves every level: a hit in the layer's shared map, else in
+    /// the frame's pending uploads, else `make()`, kept as the frame's
+    /// next pending upload. A witness whose `figures().level` is not
+    /// [`SHARED_LEVEL`], bit for bit, is refused with
+    /// [`Error::InvalidFlatPath`] and nothing is held.
+    ///
+    /// The figures' level is [`SHARED_LEVEL`], so `place_figures` on them
+    /// does not refuse a norm above the frame's level (R19b G2): once it
+    /// succeeds, the caller refuses a fill that is not `empty` and whose
+    /// norm exceeds [`Flats::level`].
+    ///
+    /// A pending upload is a hit only for the entry that made it: a path
+    /// pending from [`Flats::request_flat`] or
+    /// [`Flats::request_flat_checked`] panics here, and one pending from
+    /// here panics there. Panics with the setting off
+    /// ([`Layer::set_shared_levels`]) and in a frame without
+    /// [`Layer::begin_frame`].
+    pub fn request_flat_shared<E: From<Error>>(
+        &mut self,
+        path: u64,
+        make: impl FnOnce() -> Result<CheckedFlat, E>,
+    ) -> Result<(FlatRef, FlatFigures), E> {
+        let _ = (path, make, self.shared);
+        todo!("sl0")
     }
 
     /// A hit on `path` at the frame's level, held or pending, given.
@@ -280,6 +319,16 @@ pub struct Layer<K, V = (), S = WordBuild> {
     level: Option<f64>,
     /// The last value given to [`Layer::issued`]; the default before any.
     issued: TimelineValue,
+    /// design/027: the cap in bytes on the shared flats; `None` when the
+    /// setting is off.
+    shared_cap: Option<u64>,
+    /// The shared flats held, owned by no level.
+    shared_flats: SharedMap,
+    /// Each shared flat's n and its `flat_bytes`, the renderer's value
+    /// when it became held, by handle.
+    shared_segments: BTreeMap<FlatId, (u32, u64)>,
+    /// Σ `flat_bytes` over `shared_flats`, as `flat_bytes` over `flats`.
+    shared_bytes: Result<u64, Error>,
     /// Lent to every miss closure.
     preparer: Preparer,
 }
@@ -313,6 +362,10 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             level: None,
             issued: TimelineValue::default(),
             preparer: Preparer::new(),
+            shared_cap: None,
+            shared_flats: BTreeMap::new(),
+            shared_segments: BTreeMap::new(),
+            shared_bytes: Ok(0),
         }
     }
 
@@ -499,6 +552,43 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.levels_kept
     }
 
+    /// design/027 section 2: sets, between frames, whether paths without
+    /// curves may be held once for every level
+    /// ([`Flats::request_flat_shared`]): `Some(cap)` is on, with a cap in
+    /// bytes on the shared flats; `None`, the default, is off.
+    ///
+    /// Going off retires every shared flat, tagged with the last issued
+    /// value, for [`Layer::release_due_flat`]. Going on, or changing the
+    /// cap, changes nothing held. The cap acts at a successful commit
+    /// that changes the level, a return to the kept level included: if
+    /// the bytes of the shared flats, that commit's uploads counted,
+    /// exceed it, the shared flats that none of the commit's placed
+    /// misses names are retired. A setting, not held state:
+    /// [`Layer::forget_all`] and [`Layer::take_all_flats`] leave it.
+    /// Panics inside a frame (after [`Layer::begin_frame`], before its
+    /// commit or [`Layer::abandon`]).
+    pub fn set_shared_levels(&mut self, cap: Option<u64>) {
+        let _ = cap;
+        todo!("sl0")
+    }
+
+    /// design/027: the cap in bytes when the setting is on, else `None`.
+    pub fn shared_levels(&self) -> Option<u64> {
+        let _ = self.shared_cap;
+        todo!("sl0")
+    }
+
+    /// design/027: the shared flats held (not counting retirees), which
+    /// [`Layer::flats_held`] includes.
+    pub fn flats_shared(&self) -> usize {
+        let _ = (
+            &self.shared_flats,
+            &self.shared_segments,
+            &self.shared_bytes,
+        );
+        todo!("sl0")
+    }
+
     /// design/017: the current level; `None` until a commit makes one
     /// current.
     pub fn level(&self) -> Option<f64> {
@@ -563,6 +653,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                             upload_index: &mut self.upload_index,
                             level: self.pending_level,
                             given: None,
+                            shared: self.shared_cap.map(|_| &self.shared_flats),
                         };
                         let made = make(&mut self.preparer, &mut flats);
                         let given = flats.given;
