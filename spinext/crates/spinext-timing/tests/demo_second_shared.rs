@@ -84,7 +84,6 @@ fn desc_of(paths: &[Path]) -> SceneDesc {
 /// place of "has no curve"; empty paths left out; flat curves counted as
 /// lines.
 #[test]
-#[ignore = "sl1"]
 fn a_path_is_curve_free_without_quad_or_cubic() {
     use PathCommand::{Close, CubicTo, LineTo, MoveTo, QuadTo};
     let p = Point::new;
@@ -163,7 +162,6 @@ fn a_path_is_curve_free_without_quad_or_cubic() {
 /// Mutations caught: a loader that leaves the set empty; group clips'
 /// fills, which no instance names, left out.
 #[test]
-#[ignore = "sl1"]
 fn the_loaders_mark_every_fill() {
     let scene = snippet();
     assert_eq!(scene.curve_free, without_curves(&scene));
@@ -194,7 +192,6 @@ fn the_loaders_mark_every_fill() {
 ///
 /// Mutations caught: as above, on scenes with every kind of path.
 #[test]
-#[ignore = "sl1"]
 fn bench_scenes_are_marked() {
     for scene in [&TIGER, &PARIS] {
         let Some((loaded, _)) = bench(scene, BENCH, "bench_scenes_are_marked") else {
@@ -241,7 +238,6 @@ fn checked(path: &Path, level: f64) -> CheckedFlat {
 /// refusal; the largest entry, or ‖M‖_F squared, in place of ‖M‖_F; the
 /// figures' level in place of the frame's.
 #[test]
-#[ignore = "sl1"]
 fn place_shared_by_hand() {
     let diag = |v: f64| Transform::new(v, 0.0, 0.0, 0.0);
     let all = |v: f64| Transform::new(v, v, v, -v);
@@ -317,7 +313,6 @@ impl Rng {
 /// Mutations caught: as `place_shared_by_hand`, and a norm that sums the
 /// entries in another order than G2 (the last bit, at the boundary).
 #[test]
-#[ignore = "sl1"]
 fn place_shared_is_placing_at_the_level() {
     let mut rng = Rng(27);
     let (mut placed, mut by_level, mut by_other) = (0, 0, 0);
@@ -402,7 +397,6 @@ fn on_both(
 /// frame's level (`stale` changes); a shared fill counted as refused; a
 /// clipped fill requested as a flat.
 #[test]
-#[ignore = "sl1"]
 fn frames_equal_with_and_without() {
     let scene = snippet();
     let all: u64 = sizes(&scene, &without_curves(&scene), SHARED_LEVEL)
@@ -426,7 +420,6 @@ fn frames_equal_with_and_without() {
 /// clear or switch; going off leaving shared flats on the renderer, or a
 /// raster or placement of one; a clear that leaks the shared flats.
 #[test]
-#[ignore = "sl1"]
 fn frames_equal_across_changes_of_the_setting() {
     let scene = snippet();
     for kept in [1, 2] {
@@ -443,7 +436,6 @@ fn frames_equal_across_changes_of_the_setting() {
 /// Mutations caught: a frame that fails with the setting on leaving
 /// pending shared uploads for the next one.
 #[test]
-#[ignore = "sl1"]
 fn multiapp_frames_equal_with_and_without() {
     let scene = glyphs();
     for kept in [1, 2] {
@@ -468,7 +460,6 @@ fn multiapp_frames_equal_with_and_without() {
 /// Mutations caught: `refuse` read for one kind of request only; a flat
 /// with no segment not held, so uploaded at each crossing.
 #[test]
-#[ignore = "sl1"]
 fn refused_and_degenerate_fills_draw_alike() {
     let scene = snippet();
     let free = without_curves(&scene);
@@ -524,7 +515,6 @@ fn refused_and_degenerate_fills_draw_alike() {
 ///
 /// Mutations caught: a curved fill requested as shared.
 #[test]
-#[ignore = "sl1"]
 fn tiger_frames_equal_with_and_without() {
     let Some((scene, home)) = bench(&TIGER, BENCH, "tiger_frames_equal_with_and_without") else {
         return;
@@ -557,7 +547,6 @@ fn paris(kind: RendererKind, size: SurfaceSize, steps: usize, test: &str) {
 /// Mutations caught: as `frames_equal_with_and_without`, over 50,620
 /// paths; shared flats lost at a crossing.
 #[test]
-#[ignore = "sl1"]
 fn paris_frames_equal_on_simd() {
     paris(RendererKind::Simd, BENCH, 5, "paris_frames_equal_on_simd");
 }
@@ -568,7 +557,6 @@ fn paris_frames_equal_on_simd() {
 ///
 /// Mutations caught: as `paris_frames_equal_on_simd`.
 #[test]
-#[ignore = "sl1"]
 fn paris_frames_equal_on_cpu() {
     let size = SurfaceSize::new(160, 100);
     paris(RendererKind::Cpu, size, 3, "paris_frames_equal_on_cpu");
@@ -579,7 +567,6 @@ fn paris_frames_equal_on_cpu() {
 ///
 /// Mutations caught: the setting reaching the first preparation's path.
 #[test]
-#[ignore = "sl1"]
 fn first_preparation_is_unchanged() {
     let scene = snippet();
     let mut on = Stage::new(RendererKind::Cpu).unwrap();
@@ -635,7 +622,6 @@ const NEAR: At = At(3.0, [-100.0, -60.0]);
 /// shared flats released with their level; the setting read as on when it
 /// is off; the clip triangle's fill requested at the level.
 #[test]
-#[ignore = "sl1"]
 fn counts_by_hand() {
     let scene = snippet();
     // (uploaded, released, held), shared.
@@ -831,7 +817,6 @@ impl Model {
 /// as a flat; a shared fill's raster missing at a frame that keeps its
 /// key.
 #[test]
-#[ignore = "sl1"]
 fn counts_follow_the_model() {
     let scene = snippet();
     let free = without_curves(&scene);
@@ -970,7 +955,6 @@ fn off_by_default() {
 /// the cap lost; the setting kept beside the layer and dropped by
 /// `clear`; `set_preparation` resetting it.
 #[test]
-#[ignore = "sl1"]
 fn the_setting_outlives_the_renderer() {
     let scene = snippet();
     type Act = fn(&mut Stage);

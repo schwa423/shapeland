@@ -74,7 +74,6 @@ fn on_metal(
 /// released while a queued fill still reads it; an arena slot of a
 /// released shared flat reused under a held one.
 #[test]
-#[ignore = "sl1"]
 fn gpu_frames_equal_with_and_without() {
     if !gate("gpu_frames_equal_with_and_without") {
         return;
@@ -95,7 +94,6 @@ fn gpu_frames_equal_with_and_without() {
 ///
 /// Mutations caught: as `frames_equal_across_changes_of_the_setting`.
 #[test]
-#[ignore = "sl1"]
 fn gpu_frames_equal_across_changes_of_the_setting() {
     if !gate("gpu_frames_equal_across_changes_of_the_setting") {
         return;
@@ -112,7 +110,6 @@ fn gpu_frames_equal_across_changes_of_the_setting() {
 ///
 /// Mutations caught: as `multiapp_frames_equal_with_and_without`.
 #[test]
-#[ignore = "sl1"]
 fn gpu_multiapp_frames_equal_with_and_without() {
     if !gate("gpu_multiapp_frames_equal_with_and_without") {
         return;
@@ -143,7 +140,6 @@ fn bench_case(case: &str, scene: &BenchScene, stride: usize) {
 ///
 /// Mutations caught: as `gpu_frames_equal_with_and_without`.
 #[test]
-#[ignore = "sl1"]
 fn gpu_tiger_frames_equal_with_and_without() {
     bench_case("gpu_tiger_frames_equal_with_and_without", &TIGER, 1);
 }
@@ -153,7 +149,6 @@ fn gpu_tiger_frames_equal_with_and_without() {
 /// Mutations caught: as `gpu_frames_equal_with_and_without`, with the
 /// arena compacting around 35,876 shared flats.
 #[test]
-#[ignore = "sl1"]
 fn gpu_paris_frames_equal_with_and_without() {
     bench_case("gpu_paris_frames_equal_with_and_without", &PARIS, 256);
 }

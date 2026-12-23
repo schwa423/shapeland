@@ -36,13 +36,13 @@ use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures, place_figures}
 use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
     Color, Error, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand,
-    Placed as FlatPlaced, Point, PreparedFill, Preparer, RasterId, Rect, Renderer, SurfaceSize,
-    Target, TileSize, Transform, flatten,
+    Placed as FlatPlaced, Point, PreparedFill, Preparer, RasterId, Rect, Refusal, Renderer,
+    SurfaceSize, Target, TileSize, Transform, flatten,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
 use spinext_metal::renderer::testing::Hooks;
-use spinext_retain::{Committed, Layer, Make, Want, WordBuild};
+use spinext_retain::{Committed, Layer, Make, SHARED_LEVEL, Want, WordBuild};
 use spinext_simd::SimdRenderer;
 use spinext_testkit::corpus::{self, ClipPaths};
 use spinext_testkit::flat_reference::frobenius;
@@ -116,6 +116,7 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         Home::Rect(r) => r,
     };
     let control_boxes = control_boxes(&desc);
+    let curve_free = curve_free_fills(&desc);
     Ok(DemoScene {
         name: name.to_string(),
         desc,
@@ -125,8 +126,7 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         clips: Clips::Surface,
         background: Color::WHITE,
         control_boxes,
-        // sl1: `curve_free_fills` of `desc`.
-        curve_free: BTreeSet::new(),
+        curve_free,
     })
 }
 
@@ -158,6 +158,7 @@ pub fn multiapp_scene(
         .collect();
     let background = desc.frame.background;
     let control_boxes = control_boxes(&desc);
+    let curve_free = curve_free_fills(&desc);
     Ok(DemoScene {
         name: name.to_string(),
         desc,
@@ -167,8 +168,7 @@ pub fn multiapp_scene(
         clips: Clips::Windows,
         background,
         control_boxes,
-        // sl1: `curve_free_fills` of `desc`.
-        curve_free: BTreeSet::new(),
+        curve_free,
     })
 }
 
@@ -187,8 +187,12 @@ fn control_boxes(desc: &SceneDesc) -> BTreeMap<FillId, [f64; 4]> {
 /// of moves only, or closed without a line is one; a curve whose points
 /// are on one line is a curve.
 pub fn curve_free_fills(desc: &SceneDesc) -> BTreeSet<FillId> {
-    let _ = desc;
-    todo!("sl1")
+    let curved = |c: &PathCommand| matches!(c, PathCommand::QuadTo(..) | PathCommand::CubicTo(..));
+    desc.fills
+        .iter()
+        .filter(|(_, f)| !f.path.commands.iter().any(curved))
+        .map(|(&id, _)| id)
+        .collect()
 }
 
 /// design/027 section 1, "G2 under S": the placement at (`m`, `t`) of a
@@ -200,14 +204,20 @@ pub fn curve_free_fills(desc: &SceneDesc) -> BTreeSet<FillId> {
 /// exactly when placing the same path flattened at `level` does, with the
 /// same placement. The demo's frames never take the refusal: M = L, and
 /// the level is at least ‖L‖_F.
+// Not inlined: its floats would have the layer's request, inlined around
+// the miss, save more registers on every request, hits included.
+#[inline(never)]
 pub fn place_shared(
     figures: &FlatFigures,
     m: Transform,
     t: [f64; 2],
     level: f64,
 ) -> Result<FlatPlaced, Error> {
-    let _ = (figures, m, t, level);
-    todo!("sl1")
+    let placed = place_figures(figures, m, t)?;
+    if !figures.empty && frobenius([m.m00, m.m01, m.m10, m.m11]) > level {
+        return Err(Error::Refused(Refusal::Level));
+    }
+    Ok(placed)
 }
 
 /// F3's box of `path`'s points, (x0, y0, x1, y1); `None` with no point.
@@ -387,6 +397,10 @@ struct Resolved {
     /// Per instance, its fill's entry in `control_boxes` (F3's box, path
     /// units); `None` for a fill without one.
     controls: Vec<Option<[f64; 4]>>,
+    /// design/027: per instance, whether its fill is in
+    /// [`DemoScene::curve_free`]. Empty until a frame with the setting on
+    /// needs it ([`Resolved::mark`]), and never read with it off.
+    curve_free: Vec<bool>,
 }
 
 /// An instance's fill, with its anchor and fill where the scene has them.
@@ -427,6 +441,20 @@ impl Resolved {
                 .iter()
                 .map(|i| scene.control_boxes.get(&i.fill).copied())
                 .collect(),
+            curve_free: Vec::new(),
+        }
+    }
+
+    /// design/027: each instance's mark, found in `scene.curve_free` by
+    /// one search an instance, unless they were found already since it
+    /// was resolved.
+    fn mark(&mut self, scene: &DemoScene) {
+        if self.curve_free.len() != self.instances.len() {
+            self.curve_free = self
+                .instances
+                .iter()
+                .map(|(id, _, _)| scene.curve_free.contains(id))
+                .collect();
         }
     }
 
@@ -547,11 +575,12 @@ impl RasterCache {
 
     /// Empties it, returning every raster, for the caller to release
     /// (when the scene's fills are replaced); the guard rectangle, the
-    /// boxes and the last frame go too.
+    /// boxes, the last frame and the instances' curve-free marks go too.
     pub fn take_all(&mut self) -> Vec<RasterId> {
         self.guard = None;
         self.boxes = Boxes::default();
         self.last = None;
+        self.resolved.curve_free = Vec::new();
         self.rasters.take_all()
     }
 
@@ -587,8 +616,10 @@ pub struct Built {
     pub reguarded: bool,
 }
 
-/// What an error names: an instance or a group of the scene's frame. Made
-/// into text only on the error path.
+/// What an error names: an instance (by its index) or a group (by its
+/// number, from 1) of the scene's frame. Made into text only on the error
+/// path. The second preparation also finds an instance's curve-free mark
+/// by it.
 #[derive(Clone, Copy, Debug)]
 enum Who {
     Instance(usize),
@@ -600,6 +631,28 @@ impl fmt::Display for Who {
         match self {
             Who::Instance(n) => write!(f, "instance {n}"),
             Who::Group(n) => write!(f, "group {n}"),
+        }
+    }
+}
+
+/// What the second preparation's misses read, the same for every miss of
+/// a frame.
+struct Misses<'a> {
+    /// The fills to treat as refused.
+    refuse: &'a [FillId],
+    /// design/027: with shared levels on, each instance's curve-free mark
+    /// ([`Resolved::curve_free`]) and the scene's set, for group clips.
+    curve_free: Option<(&'a [bool], &'a BTreeSet<FillId>)>,
+}
+
+impl Misses<'_> {
+    /// Whether the miss of `fill`, named by `what`, asks for its path at
+    /// the shared level.
+    fn shared(&self, what: Who, fill: FillId) -> bool {
+        match (self.curve_free, what) {
+            (None, _) => false,
+            (Some((marks, _)), Who::Instance(n)) => marks[n],
+            (Some((_, fills)), Who::Group(_)) => fills.contains(&fill),
         }
     }
 }
@@ -701,8 +754,11 @@ pub struct SecondBuilt {
 /// clipper (R19); any other fill requested with its flattened path at the
 /// frame's level, placed at (L, its phase) when `place_figures` and
 /// `validate_placed` accept it, else prepared by R19 as
-/// [`build_frame_guarded`] prepares it (counted as refused). Then one
-/// `commit_flat`; the rasters of other keys (the old level's included)
+/// [`build_frame_guarded`] prepares it (counted as refused). With the
+/// layer's shared levels on (design/027), a fill of
+/// [`DemoScene::curve_free`] is requested flattened at the shared level
+/// and placed by [`place_shared`]. Then one `commit_flat`; the rasters of
+/// other keys (the old level's included)
 /// are [`Built::stale`], released by the caller after the render; the
 /// retired flats (the old level's) are released here. A move within G
 /// shifts the last frame, with no layer call: its [`SecondBuilt`]
@@ -1006,7 +1062,16 @@ fn full(
             .rasters
             .begin_frame(frobenius([m[0][0], m[0][1], m[1][0], m[1][1]]))
     });
-    let refuse = second.unwrap_or(&[]);
+    let sharing = second.is_some() && cache.rasters.shared_levels().is_some();
+    if sharing {
+        resolved.mark(scene);
+    }
+    // One reference, so that each request lends its miss closure no more
+    // with shared levels than without.
+    let misses = &Misses {
+        refuse: second.unwrap_or(&[]),
+        curve_free: sharing.then_some((&resolved.curve_free, &scene.curve_free)),
+    };
     let mut refused = 0usize;
     // Places `fill`, whose anchor is `a`, whose fill is `f` and whose
     // control box is `control` (`None` where the scene lacks it), at its
@@ -1097,19 +1162,33 @@ fn full(
         // with its flattened path at the frame's level and placed, each
         // validated once into its witness (design/018 section 3); refused
         // (by `place_figures`, `validate_placed`, its flattening or
-        // `refuse`), it is prepared by R19 as under the first.
+        // `misses`), it is prepared by R19 as under the first. With shared
+        // levels on, a miss of a curve-free fill asks for its path at the
+        // shared level.
         if let (Some(_), None) = (level, clip_at) {
             let refused = &mut refused;
             let want = cache.rasters.request_with(
                 key,
                 |preparer, flats| -> Result<(Make, Held), String> {
-                    let flat = flats.request_flat_checked(u64::from(fill.0), |level| {
-                        CheckedFlat::new(flatten(&f.path, f.rule, level)?)
-                    });
+                    let shared = misses.shared(what, fill);
+                    let flat = if shared {
+                        flats.request_flat_shared(u64::from(fill.0), || {
+                            CheckedFlat::new(flatten(&f.path, f.rule, SHARED_LEVEL)?)
+                        })
+                    } else {
+                        flats.request_flat_checked(u64::from(fill.0), |level| {
+                            CheckedFlat::new(flatten(&f.path, f.rule, level)?)
+                        })
+                    };
                     let lm = Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]);
                     let placement = match flat {
-                        Ok((r, fig)) if !refuse.contains(&fill) => {
-                            match place_figures(&fig, lm, p.phase) {
+                        Ok((r, fig)) if !misses.refuse.contains(&fill) => {
+                            let pl = if shared {
+                                place_shared(&fig, lm, p.phase, flats.level())
+                            } else {
+                                place_figures(&fig, lm, p.phase)
+                            };
+                            match pl {
                                 Ok(pl) => CheckedPlaced::new(&fig, pl).ok().map(|c| (r, c)),
                                 Err(_) => None,
                             }
@@ -1448,8 +1527,7 @@ impl Stage {
     /// flat counts of [`Stage::second`]. Going off retires the shared
     /// flats, which the next frame that is not a move releases.
     pub fn set_shared_levels(&mut self, cap: Option<u64>) {
-        let _ = cap;
-        todo!("sl1")
+        self.cache.rasters.set_shared_levels(cap);
     }
 
     /// design/027: the cap in bytes when the setting is on, else `None`.
@@ -2664,6 +2742,27 @@ mod resolved_tests {
             assert_resolves(&Resolved::of(&renamed), &renamed);
         }
         assert!(no_anchor > 0 && no_fill > 0, "{no_anchor} {no_fill}");
+    }
+
+    /// design/027: a clear makes the next frame find the instances' marks
+    /// again, though no fill was replaced: with the marks taken out of the
+    /// scene nothing is shared; with them back, after a clear, the
+    /// snippet's curve-free fills are.
+    #[test]
+    fn a_clear_finds_the_curve_free_marks_again() {
+        let mut scene = snippet();
+        let home = View::home(scene.home, (SIZE.width, SIZE.height)).unwrap();
+        let marks = std::mem::take(&mut scene.curve_free);
+        assert!(!marks.is_empty());
+        let mut stage = Stage::with_preparation(RendererKind::Cpu, Preparation::Second).unwrap();
+        stage.set_shared_levels(Some(u64::MAX));
+        let built = stage.build(&scene, &home, SIZE, Color::WHITE).unwrap();
+        assert_eq!(stage.flats_shared(), 0);
+        stage.release(&built.stale).unwrap();
+        scene.curve_free = marks;
+        stage.clear().unwrap();
+        stage.build(&scene, &home, SIZE, Color::WHITE).unwrap();
+        assert_eq!(stage.flats_shared(), scene.curve_free.len());
     }
 
     /// The first instance naming `fill`.
