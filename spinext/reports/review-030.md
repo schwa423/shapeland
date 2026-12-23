@@ -234,3 +234,74 @@ Worth keeping although it looks like extra: hook 2. Without it every recovery te
 Yes, revised: M1's `Result`s first, with S3's tests, since they alone turn a panic into an error the
 app can handle; then the reset. The order of value is: no panic and an honest error; `recover()`; and
 only if an app asks for it, any rule about when to give up.
+
+# Second reading
+
+Read: the design and the study as revised at `9460f84`, the changed parts against the same source.
+Reading only, nothing built or run. "Line n" is the revised design's.
+
+**Verdict: M1 to M3 are closed in the design's rules. Four places still need a sentence or a row
+(R1 to R4); none touches the course or the owner's three questions. With them it is ready.**
+
+## Still wrong
+
+- **R1. Changing `poll` and `wait_until` to return `Result` breaks more tests than the two named
+  (lines 82-84, 225, 256-258).** `Timeline` is public, and `tests/timeline_model.rs` calls it directly
+  (1282-1299: `assert_eq!(t.poll(), tv(0))`, `assert!(t.wait_until(tv(3)))`), as does a unit test in
+  `model/timeline.rs` (2027 on). They would not compile. Nor would the many `m.poll()` and
+  `m.wait_until()` calls in `timeline_model.rs`, `timeline_early.rs` and `timeline_frames.rs`, if
+  `Model`'s change too. *Fix:* the new forms are `try_poll` and `try_wait_until`; the old names stay
+  as wrappers that panic with today's text, as section 2 already does for the renderer. Then
+  `a_failed_command_buffer_panics_where_first_seen` need not change either [I]. The same for the
+  helper `wait_each`: `wait_flushes` needs a form that returns the error, the tokens' `wait` keeps
+  the old one. (My first report said its two unit tests can stay "if the helper does"; that needs
+  this split.)
+- **R2. No check looks at a token after the reset (lines 203-206).** M2's own fault, an `ImageRender`
+  that says it is complete after `recover()`, passes both checks: check 1 is about the failing call,
+  check 2 about pixels and old ids. F4 covers the model's values, not `metal`'s two tokens. *Add check
+  3:* every token outstanding is lost before and after the reset: `is_complete` false, `try_` calls
+  `Err`, `wait` and `in_place_buffer` panic. Also, check 1 cannot hold where the first call to meet
+  the failure is `release`, `is_complete`, `completed`, a panicking call or drop: say "does what
+  column (b) says". And hook 1 lets the GPU finish, so the `Target` must hold a pattern first, or a
+  wrong copy of the right pixels could go unseen.
+- **R3. `begin_frame` and `abandon_frame` give `Err` in column (a) (line 116), but design/025 approved
+  them with no result**, and line 124 says such calls keep their signatures. *Fix:* they are
+  bookkeeping; the next render reports. They are also not in the renderer yet (only in the model), so
+  the "open frame" case is model-only until design/025's step f2.
+- **R4. Two things a call left half way holds are not covered.**
+  - `ready_at` (line 120, "the CPU's record"). Raster A is queued; both frame slots are busy;
+    `render_in_place` encodes A's flush (`GpuPool::flushed` marks it held, its ready-at not yet
+    given), then the slot's wait fails. `ready_at(A)` is now `Some` of an old value, at or below
+    completed: "readable", for a raster no command buffer will ever write. Nothing is shown, since
+    `raster_value` gives `Err`, but the answer is false. *Fix:* it returns a `Result`; while failed
+    it gives `Err(GpuFailed)`.
+  - The probe's log. `Probe::take` stops at the first open entry whose status is not completed
+    [R, `renderer.rs`]. A truly failed render's never is, so after a reset `take_render_times` gives
+    nothing for ever. The demo calls it each frame. Hook 1 cannot show this, since its command buffer
+    did complete. *Fix:* the reset drops the probe's open entries.
+
+## Checked, by the brief's questions
+
+- **The table, three columns.** (a) and (b) are right for `rasterize*`, uploads, `raster_value`,
+  `release*`, the renders, `image_pass`, `flush`, the waits, both tokens' `is_complete`, and drop.
+  `release` in (a) must also skip the poll and the learning, not only the reads: `GpuPool::learn`
+  asserts that no flush is left without a value. "Bookkeeping only" says that. An `ImagePass` can meet
+  a latch while open, through a token's poll; its commit then gets a value above completed, so lost.
+  (c) is right but for R4.
+- **"Every value above the frozen completed value is lost": right.** An early flush at 4 and renders at
+  5 and 6 in flight: if 5 fails, a poll first moves completed to 4, then freezes; the early flush's
+  rasters are not lost until the reset, 5 and 6 are. If a chunked fill's inner command buffer fails
+  before anybody has polled 4 to 6, completed is frozen at 3 and three good values count as lost. That
+  errs on the safe side and costs nothing, since the reset drops all. A render that reads a lost
+  render's image has a higher value, so it is lost too. S1's sequence is closed.
+- **Only the old calls: no path to a half frame** for a caller that keeps `in_place_buffer`'s contract
+  (wait first). `wait_until` panics; `completed()` stays below the value; after a reset
+  `in_place_buffer` panics for a lost token. It must poll to do so, which today it does not. A caller
+  that takes the buffer *before* the render is complete, and presents it by a GPU copy, can still show
+  a half frame; the hook's text already forbids that, and no caller in the tree does it.
+- **The reset order** (refuse, record, raise completed, pattern, release) is right. Hook 2 no longer
+  hides a missing wait, and its non-zero words catch unread rows that were not dropped.
+- **Hook 1 by commit order** reaches the chunked fill's inner command buffers.
+- **The study's corrections** are right: five failures, the image's value, the tokens after a reset,
+  g0 folded into g2. It still differs from the design on kernel-reported faults, image ids and the
+  retry limit; it is the basis, not the design, so that can stand.
