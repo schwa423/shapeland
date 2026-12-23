@@ -919,3 +919,12 @@ section.
   pixels in a row show and ten scattered ones do not; who may raise a
   budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
   Status: **Open**.
+- **OQ-63 — Should a path carry the fact that it has no curves?** Josh,
+  2026-12-23, on design/027: if the API lets a path say so, an on-disk
+  form can record it, an import can skip work, and the file can be more
+  compact (no command kinds to store). It fits D-121's automatic form,
+  where flattening finds the same fact: a path could arrive with it, or
+  have it found once. To settle in that amendment: where the fact lives
+  (the source path, the flattened path, or both), and whether a claim
+  from a file is trusted or checked. Status: **Open**; belongs to the
+  amendment of design/027 that D-121 asks for.
