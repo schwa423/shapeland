@@ -135,7 +135,6 @@ fn check_14_clipped_frames() {
 
 /// Check 15: frames with images (R47 item 12). Outside `run_all()`.
 #[test]
-#[ignore = "i3"]
 fn check_15_images() {
     let mut r = CpuRenderer::new();
     let report = conformance::check_images(spinext_core::prepare, &mut r);

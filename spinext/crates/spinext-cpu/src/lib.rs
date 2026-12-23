@@ -12,6 +12,7 @@
 mod arith;
 pub mod counters;
 mod coverage;
+mod image;
 mod rasterize;
 
 use std::collections::BTreeMap;
@@ -19,14 +20,16 @@ use std::collections::BTreeMap;
 use spinext_core::flat::validate_placed;
 use spinext_core::flat_renderer::{FlatId, FlatRenderer, FlatStore};
 use spinext_core::{
-    Error, FillRule, FlatPath, Frame, Instance, Intermediates, Placed, PreparedFill, RasterBytes,
-    RasterId, RasterValue, Rect, Renderer, Target, TileSize, TimelineValue, grow_damage,
-    transform_flat, validate_frame, validate_prepared_fill, validate_render,
+    Error, FillRule, FlatPath, Frame, ImageDesc, ImageId, Instance, Intermediates, Placed,
+    PreparedFill, RasterBytes, RasterId, RasterValue, Rect, Renderer, Target, TexelRect, TileSize,
+    TimelineValue, grow_damage, transform_flat, validate_frame, validate_frame_with_images,
+    validate_prepared_fill, validate_render_with_images,
 };
 
 use crate::arith::{div255, group_factor_at};
 use crate::counters::{FrameCounts, RasterCounts, TileCounts};
 use crate::coverage::Row;
+use crate::image::{Image, painted, painted_clip};
 
 /// R11: a retained raster, its raster value with its fill rule, and the
 /// value's rows as R31 reads them, built once when the raster is made.
@@ -44,8 +47,8 @@ struct Raster {
 }
 
 /// The `cpu` renderer. It rasterizes prepared fills (section 4), retains
-/// their rasters, and composites frames (sections 5 to 7). Raster ids are
-/// never reused within one renderer.
+/// their rasters, holds images (R49), and composites frames (sections 5 to
+/// 7). Raster and image ids are never reused within one renderer.
 #[derive(Debug)]
 pub struct CpuRenderer {
     /// The id the next raster gets. Ids are handed out in increasing
@@ -53,6 +56,9 @@ pub struct CpuRenderer {
     /// again.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
+    /// The id the next image gets, as `next_id` for rasters.
+    next_image_id: u32,
+    images: BTreeMap<ImageId, Image>,
     /// The flattened paths uploaded (design/017).
     flats: FlatStore,
     /// The pixels of compositing buffer (the background's and each
@@ -62,11 +68,13 @@ pub struct CpuRenderer {
 }
 
 impl CpuRenderer {
-    /// A renderer holding no rasters.
+    /// A renderer holding no rasters and no images.
     pub fn new() -> Self {
         Self {
             next_id: 0,
             rasters: BTreeMap::new(),
+            next_image_id: 0,
+            images: BTreeMap::new(),
             flats: FlatStore::new(),
             #[cfg(test)]
             buffer_pixels: 0,
@@ -107,7 +115,7 @@ impl CpuRenderer {
     /// `COUNTERS.md` "Per frame" and "Render-time translation": the counts
     /// of `frame` for tile size `tile` and the damage list `damage`, which
     /// is used in place of `frame.damage`. Checks the frame as
-    /// [`Renderer::render`] does ([`spinext_core::validate_frame`]) and
+    /// [`Renderer::render`] does ([`validate_frame_with_images`]) and
     /// fails with the same errors. Both damage lists are checked:
     /// `frame.damage` first, as part of the frame, though it is otherwise
     /// unused, then `damage`, with the same error variants, so that an
@@ -119,7 +127,11 @@ impl CpuRenderer {
         damage: &[Rect],
         tile: TileSize,
     ) -> Result<FrameCounts, Error> {
-        validate_frame(frame, |id| self.rasters.contains_key(&id))?;
+        validate_frame_with_images(
+            frame,
+            |id| self.rasters.contains_key(&id),
+            |id| self.image_desc(id),
+        )?;
         // The damage list used in place of the frame's is checked as the
         // frame's own is (R7).
         let mut checked = Frame::new(frame.size, frame.background);
@@ -133,6 +145,15 @@ impl CpuRenderer {
             raster,
             instance: None,
         }
+    }
+
+    fn unknown_image(image: ImageId) -> Error {
+        Error::UnknownImage { image, paint: None }
+    }
+
+    /// What a held image is, or `None` if the id is not held.
+    fn image_desc(&self, image: ImageId) -> Option<ImageDesc> {
+        self.images.get(&image).map(|i| i.desc)
     }
 }
 
@@ -183,11 +204,16 @@ impl Renderer for CpuRenderer {
             .ok_or(Self::unknown(raster))
     }
 
-    /// Renders a frame (R40, R44, R48) after checking it (R7). On error
-    /// the target is unchanged.
+    /// Renders a frame (R40, R44, R48, R50) after checking it (R7). On
+    /// error the target is unchanged.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
-        let allocated = render_frame(&self.rasters, frame, tile, target);
+        validate_render_with_images(
+            frame,
+            target,
+            |id| self.rasters.contains_key(&id),
+            |id| self.image_desc(id),
+        )?;
+        let allocated = render_frame(&self.rasters, &self.images, frame, tile, target);
         #[cfg(test)]
         {
             self.buffer_pixels = allocated;
@@ -195,6 +221,34 @@ impl Renderer for CpuRenderer {
         #[cfg(not(test))]
         let _ = allocated;
         Ok(())
+    }
+
+    fn create_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
+        desc.validate()?;
+        let id = ImageId(self.next_image_id);
+        self.next_image_id = self
+            .next_image_id
+            .checked_add(1)
+            .expect("image ids exhausted: ids are never reused");
+        self.images.insert(id, Image::new(desc));
+        Ok(id)
+    }
+
+    fn write_image(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
+        let held = self
+            .images
+            .get_mut(&image)
+            .ok_or(Self::unknown_image(image))?;
+        held.desc.validate_write(rect, bytes.len())?;
+        held.write(rect, bytes);
+        Ok(())
+    }
+
+    fn release_image(&mut self, image: ImageId) -> Result<(), Error> {
+        self.images
+            .remove(&image)
+            .map(|_| ())
+            .ok_or(Self::unknown_image(image))
     }
 }
 
@@ -433,6 +487,7 @@ fn uniform_base(levels: &[Level]) -> usize {
 /// of pixels of compositing buffer allocated.
 fn render_frame(
     rasters: &BTreeMap<RasterId, Raster>,
+    images: &BTreeMap<ImageId, Image>,
     frame: &Frame,
     tile: TileSize,
     target: &mut Target,
@@ -460,8 +515,10 @@ fn render_frame(
     // Instance k's chain C_k, and one row of R31's values; both reused.
     let mut c: Vec<u32> = Vec::new();
     let mut values: Vec<i64> = Vec::new();
+    // R14: the paints are in increasing instance order.
+    let mut paints = frame.paints.iter().peekable();
 
-    for k in &frame.instances {
+    for (index, k) in frame.instances.iter().enumerate() {
         // R40 step 2, chain C_k (R13).
         frame.chain_into(k.group, &mut c);
         // R40 step 2a: while the open groups are not a prefix of C_k,
@@ -508,14 +565,25 @@ fn render_frame(
         }
         // R40 step 2c: composite instance k's src onto the top of the
         // stack, at each pixel the innermost level isolated there.
-        composite_instance(
-            &rasters[&k.raster],
-            k,
-            &b,
-            &mut levels,
-            &written,
-            &mut values,
-        );
+        let paint = paints.next_if(|p| p.instance as usize == index);
+        let color = k.color.to_bytes();
+        let raster = &rasters[&k.raster];
+        let clip = painted_clip(k, paint);
+        let pixels = (&b, &written[..]);
+        match paint {
+            None => {
+                let src = |_, _, cov| source_color(cov, k.opacity, color);
+                composite_instance(raster, k, clip, src, pixels, &mut levels, &mut values);
+            }
+            Some(paint) => {
+                let image = &images[&paint.image];
+                let src = |x, y, cov| {
+                    let (cov, color) = painted(paint, image, x, y, cov, color);
+                    source_color(cov, k.opacity, color)
+                };
+                composite_instance(raster, k, clip, src, pixels, &mut levels, &mut values);
+            }
+        }
     }
     // R40 step 3: close all open groups, innermost first.
     while let Some((_, has_level)) = open.pop() {
@@ -668,31 +736,32 @@ fn scale(t: [u8; 4], f: u8) -> [u8; 4] {
     t.map(|c| div255(u32::from(c) * u32::from(f)) as u8)
 }
 
-/// R37 to R39, R40 step 2c: composites instance `k`'s src, at every
-/// written pixel of the box `b`, onto the innermost level of `levels`
-/// isolated at that pixel, or the root's. Pixels where the instance's
-/// coverage is 0 are skipped, which R41 allows: src is then (0, 0, 0, 0)
-/// and leaves the level unchanged. `values` is scratch space for one row
-/// of R31's values.
+/// R37 to R39, R40 step 2c: composites the src of instance `k` at every
+/// written pixel of the box, onto the innermost level of `levels` isolated
+/// at that pixel, or the root's. `clip` is the instance's
+/// [`painted_clip`]; `src` gives R38's src from a surface pixel's x and y
+/// and its coverage; `pixels` is the box and its [`written_set`]. Pixels
+/// where the instance's coverage is 0 are skipped, which R41 allows: src
+/// is then (0, 0, 0, 0) and leaves the level unchanged. `values` is
+/// scratch space for one row of R31's values.
 fn composite_instance(
     raster: &Raster,
     k: &Instance,
-    b: &Bounds,
+    clip: (i64, i64, i64, i64),
+    src: impl Fn(i64, i64, u8) -> [u8; 4],
+    (b, written): (&Bounds, &[bool]),
     levels: &mut [Level],
-    written: &[bool],
     values: &mut Vec<i64>,
 ) {
     let (dx, dy) = (i64::from(k.dx), i64::from(k.dy));
-    // R37: surface pixels inside both the clip and the box, which lies
-    // inside the surface; R41 allows skipping the rest.
-    let x0 = i64::from(k.clip.x0).max(b.x0);
-    let x1 = i64::from(k.clip.x1).min(b.x1);
-    let y0 = i64::from(k.clip.y0).max(b.y0);
-    let y1 = i64::from(k.clip.y1).min(b.y1);
+    // R37: surface pixels inside the clip, the paint's footprint and the
+    // box, which lies inside the surface; R41 allows skipping the rest.
+    let (cx0, cy0, cx1, cy1) = clip;
+    let (x0, x1) = (cx0.max(b.x0), cx1.min(b.x1));
+    let (y0, y1) = (cy0.max(b.y0), cy1.min(b.y1));
     if x0 >= x1 || y0 >= y1 {
         return;
     }
-    let color = k.color.to_bytes();
     // When the top level is isolated at every pixel it receives every
     // pixel; otherwise each pixel looks up its level.
     let base = uniform_base(levels);
@@ -726,7 +795,7 @@ fn composite_instance(
             if cov == 0 {
                 continue;
             }
-            let src = source_color(cov, k.opacity, color);
+            let src = src(x, y, cov);
             let l = if uniform {
                 base
             } else {
@@ -739,7 +808,8 @@ fn composite_instance(
 }
 
 /// R38: the source colour of an instance with coverage `cov`, opacity
-/// `o` and colour `color`.
+/// `o` and colour `color`; for an instance with a paint, both as
+/// [`painted`] gives them.
 fn source_color(cov: u8, o: u8, color: [u8; 4]) -> [u8; 4] {
     // R38: s = div255(cov·o).
     let s = div255(u32::from(cov) * u32::from(o));
