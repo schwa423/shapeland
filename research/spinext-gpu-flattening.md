@@ -1,6 +1,6 @@
 # Flattening on the GPU: study charter
 
-Status: Charter (2026-12-22). Findings go to
+Status: Run (2026-12-22). Findings:
 `spinext-gpu-flattening-findings.md`. Basis: design/012 topic 2 (B),
 design/017, design/018, SPEC R19, D-103.
 

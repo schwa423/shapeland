@@ -147,6 +147,10 @@ section.
   Status: **Open**.
   Images are answered by design/024 (D-116), for whole-pixel placement
   and enlargement by powers of two; gradients stay open.
+  Gradients: `research/spinext-gradients-findings.md` (2026-12-22) finds
+  that every kind can be exact in integers, that nothing approved closes
+  a door, and that a linear gradient is a ramp image drawn by the wide
+  image item, so the two should be one design. Speed is not measured.
 - **OQ-26 — Experimental paint stages in Spinext (lighting, materials).**
   Spinext's stages before compositing produce, per pixel, an ordered
   list of layers with coverage; everything about colour happens after.
@@ -883,3 +887,29 @@ section.
   scale and halving the rest; (B) only for content without crossing or
   abutting edges; a bound judged by eye in place of 4/255. Status:
   **Open**; revisit once `Blur` works in the demo (design/022 step e6).
+- **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
+  The per-tile path (design/023) turns every instance into coverage
+  bytes, tile by tile, before a blend that does not ask where they came
+  from. Could other generators write them: signed distance fields
+  (rounded rects, soft shadows, glows, smooth unions), noise or other
+  animated procedural shapes such as an aurora? To settle: evaluated
+  into bytes, or in the blend with nothing kept; whether 8 bits are
+  enough for wide soft ramps; exactness across backends (square roots,
+  floats) or a tolerance; one dispatch a kind, never one an item; a
+  distance bound that finds a tile's empty and solid cases cheaply; what
+  a raster on the present path would be. Near OQ-26 and OQ-52. Status:
+  **Open**.
+- **OQ-62 — Relaxing pixel identity gradually (Josh, 2026-12-22).**
+  Byte equality between backends may have to give way in places. Josh's
+  idea: a budget a scene, stated as a histogram of how many pixels may
+  differ by each amount (thousands by 1, but ten by 6), and a budget a
+  pipeline part, since some parts can be looser than others: a distance
+  field front end might approximate the CPU's for a large gain, while
+  everything after it stays deterministic. To settle: the seams where a
+  part's output is captured and fed to the exact version of the next
+  (coverage bytes are the natural one); what stays exact whatever the
+  budget (one backend against itself: kept against redrawn, damage
+  against full); whether a count needs a rule on clusters, since ten
+  pixels in a row show and ten scattered ones do not; who may raise a
+  budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
+  Status: **Open**.
