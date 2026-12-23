@@ -1195,3 +1195,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:07 PST: **`gpu-occupancy.sh`** (D-132) built: occupancy per command buffer and encoder from the command line, other processes only counted; 12 reader tests pass. A recording costs 45 to 60 s; samples sometimes stop early, and the script says how many buffers were missed.
 - 2026-12-23 12:08 PST: Josh asked for a larger demo window: `--size` up to 4096 a side (`spinext-demo`), merged with the next full check.
 - 2026-12-23 12:12 PST: Parts D (design/029, draft, in review) and E (graded pixel identity: exact except where no common rule exists; a budget only judges a new pinned result) are in.
+- 2026-12-23 12:14 PST: Part B in: over half of a frame's dispatches are the two sorts. Its deciding measurement is being built on `probe-pad` (`steps/pad.md`); design/010's sp2 stays unbuilt until Josh approves it.

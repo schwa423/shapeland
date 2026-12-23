@@ -96,6 +96,13 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- [ ] **Fewer GPU dispatches a frame** (`research/spinext-fewer-dispatches.md`).
+      Over half of Tiger's 71 dispatches are the two sorts. Three
+      questions, to be put with the padding measurement's result: take up
+      design/010's step sp2, never approved (pick: yes, if the
+      measurement confirms a fixed cost); keep look-back excluded (pick:
+      yes); drop the theme below 2 microseconds a dispatch (pick: yes).
+
 - [ ] **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
       OQ-62). Four questions: keep path coverage exact (pick: yes); the
       first budget on distance-field coverage (pick: yes); accept that a
