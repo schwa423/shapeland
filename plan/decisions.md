@@ -1843,3 +1843,12 @@ accepting it."
   It is therefore gone over with him before f2, and before a Vulkan port
   (design/026) or an effects API builds on `begin_frame` or on the rule
   that fills come first.
+
+## D-123 — The full check runs the renderer's GPU tests with debug checks on (2026-12-23)
+
+When `spinext-metal` differs from what is pushed on `spinext`, the full
+tier of `spinext/scripts/check.sh` runs that crate's tests a second time:
+optimized, with debug assertions and overflow checks on. Reason: the check
+that would have named the compaction fault of 12-18 was there, but only in
+debug builds, and the full tier runs release builds. The checks of rules
+I2 and I3 are now on in every build; this run covers the others.

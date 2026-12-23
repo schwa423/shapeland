@@ -135,7 +135,8 @@ item when he has gone over it. He may undo any of them.
       Paris's zoom hitches 10 to 11% shorter, but every steady Paris
       zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
       otherwise. The pick: leave it, and try design/027 for the hitches.
-- [ ] **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
+- [x] (gone over 2026-12-23; D-123 answers its question)
+      **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
       when memory was compacted twice in quick succession, a stored shape
       could come out wrong, because the second pass overwrote a table the
       first had yet to read. design/014 asked for the wait; the code left
