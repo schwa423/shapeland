@@ -1220,3 +1220,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:59 PST: design/030 ready for Josh (three questions, in the walkthrough).
 - 2026-12-23 13:00 PST: j7's tests written (not compiled); its builder writes.
 - 2026-12-23 13:05 PST: **Per-tile pans judged** (trimmed, rule I): ordinary pans 9 to 20% faster on all four; the one frame in a long pan that makes the guard rectangle again is up to 24% slower (Paris 1280, CPU preparation). `spinext/reports/per-tile-pan-trimmed.md`.
+- 2026-12-23 13:46 PST: **Quiet run 5 ended 13:45:57.** Side scrollers judged once (`spinext/reports/side-scrollers.md`): meadow 2.6 ms at 1080p and 6.8 at 4K back to back, 6.7 and 12.9 paced at 120 Hz. Regular runs now time the meadow only. i6b, e5, i7 and j7 compile.
