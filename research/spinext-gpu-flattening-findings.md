@@ -499,7 +499,7 @@ miss rows over 50,620 paths]; all of it reproduces bytes already held.
   `spinext/reports/review-027.md`]): 73.2 to about 59 to 62 ms.
   `crossing-in` (clear, A, B timed) finds the same 14,752: 41.7 to
   about 25 to 31 ms. A crossing outward to a view whose paths were
-  shown since the last clear, which no block times: about 42 to 49 ms.
+  shown since the last clear, which no block times: about 42 to 50 ms.
   At 2048 × 2048 about the same milliseconds. Tiger: nothing expected. Steady, returning and
   pan frames: unchanged. The first frame: unchanged.
 - **Memory** [C, the review's count]: all of Paris's curve-free paths
@@ -521,9 +521,10 @@ miss rows over 50,620 paths]; all of it reproduces bytes already held.
   rectangle) change only where sharing is switched on; design/027
   makes it a setting, so the layer's own tests stand.
 - **With lent threads (h3c).** They add: threads then flatten the
-  14,744 paths with curves, still far over h3b's floor of 256. Their
-  gain shrinks with the work left, to roughly half of h3's 4.7 ms
-  [I]. One conflict: h3b's estimate assumes that on a fresh level
+  14,744 paths with curves where the view was shown before (about
+  35,860 on `crossing-out`), still far over h3b's floor of 256. Their
+  gain shrinks with the work left, to roughly half of h3's 4.7 ms on
+  a view shown before [I]. One conflict: h3b's estimate assumes that on a fresh level
   every requested path misses [R, `spinext/steps/h3b.md`]; with (3)
   the collection must ask the shared map first. If h3c is not merged,
   (3) stands alone and needs no second loop.

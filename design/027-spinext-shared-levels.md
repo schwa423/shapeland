@@ -1,5 +1,5 @@
 # 027 — Spinext: paths without curves shared across detail levels
-Status: Draft
+Status: In review
 Answers: none; amends design/017 ("Levels in the layer", "The API") and
 design/018 (section 2 (a), section 3) where "Amendments" says; no
 `SPEC.md` rule.
@@ -10,7 +10,8 @@ design/018 (section 2 (a), section 3) where "Amendments" says; no
 detail level, yet the retention layer flattens, checks and uploads it
 again whenever the level changes. This design lets the layer hold such
 a path once, at one fixed level that serves every frame, until the
-layer is cleared. It is a setting, off by default; no kernel, no
+layer is cleared or a cap in bytes is passed. It is a setting, off by
+default; no kernel, no
 `SPEC.md` rule, no renderer and no pixel changes, and no existing test
 or `bench-second` table changes.**
 
@@ -22,17 +23,19 @@ or `bench-second` table changes.**
   |---|---|---|---|
   | inward | 41.7 ms | about 25 to 31 | the existing kind of block |
   | outward, to paths not shown before | 73.2 | about 59 to 62 | the existing kind of block |
-  | outward, to a view shown before | 73.2 | about 42 to 49 | a new block |
+  | outward, to a view shown before, after a zoom in past about 7.5 times home | 73.2 | about 42 to 50 | a new block |
 
   Tiger gains nothing. Steady, returning and first frames do not
   change. A crossing stays a long frame in every row.
-- **Why "until cleared".** Retiring shared paths with their level
-  would leave only the first two rows. Keeping them is what serves a
-  user who zooms in and comes back out: at most 5.92 MB on Paris.
-- **How sure.** That a path shown before is found is certain; the
-  milliseconds are not, and how often a real session zooms out to
-  what it has shown is a judgement (the common case for a map opened
-  at its home view), not a measurement.
+- **Why they are kept.** Retiring shared paths with their level
+  would leave only the first two rows. Kept, they serve a zoom out to
+  what was shown: at most 5.92 MB on Paris, under a cap of 16 MB (an
+  assumption, to be measured) that bounds a client which mints paths.
+- **When the third row applies.** It needs a zoom in past about 7.5
+  times home (norm 8 from Paris's 1.065); a shallower return is
+  already served by the kept level [C, section 3]. That a path shown
+  before is found is certain; the milliseconds are not; how often a
+  session zooms that deep and comes back is not measured.
 - **The cost.** About 150 lines in `spinext-retain`, a setting on the
   demo's `Stage`, a small opt-in timing group, their tests.
 - **What ends it:** under 12 ms gained on the third row; any steady
@@ -41,7 +44,7 @@ or `bench-second` table changes.**
 | Question | Pick |
 |---|---|
 | Q1. What counts as without curves | no `QuadTo` and no `CubicTo` command |
-| Q2. When a shared path is released | at `clear`, or when the setting goes off; no cap now (OQ below) |
+| Q2. When a shared path is released | at `clear`, when the setting goes off, or out of view over a cap of 16 MB (the figure is assumed) |
 | Q3. Where it is on | the new group, for the judged run; then the window; `bench-second` stays off |
 | Q4. Paths with some curves | out of scope: 1 to 2 ms |
 | Q5. The fixed level | `f64::MAX`, a constant of `spinext-retain` |
@@ -54,13 +57,11 @@ design/017's and design/018's terms are used as defined there. Added:
 **curve-free path**, one with no `QuadTo` or `CubicTo` command;
 **shared level** S, the f64 `f64::MAX`; **shared flat**, a curve-free
 path flattened at S and held in the **shared map**, keyed by the path
-alone. Marks: [M] measured, with its table; [R] read, with file and
-lines in `spinext/crates/` or a section; [C] computed or counted; [I]
-inferred. "Findings 9" is section 9 of
-`research/spinext-gpu-flattening-findings.md`; "the review" is
-`spinext/reports/review-027.md`, whose counts of Paris's views are
-used; PF3 is `spinext/reports/second-loop-profile-2.md` (one-run
-profile shares).
+alone. Marks: [M] measured; [R] read, with file and lines in
+`spinext/crates/`; [C] computed or counted; [I] inferred. "Findings
+9" is section 9 of `research/spinext-gpu-flattening-findings.md`;
+"the review" is `spinext/reports/review-027.md`, whose counts are
+used; PF3 is `spinext/reports/second-loop-profile-2.md` (one run).
 
 ## Context
 
@@ -72,20 +73,18 @@ profile shares).
   14,752 of 20,588 [C, Findings 9; the review].
 - The cold blocks of `bench-second` clear the layer first: `crossing-in`
   is clear, A, timed B; `crossing-out` is clear, B, timed A [R,
-  `spinext-timing/src/workloads/crossing.rs` 18-26, 55-75;
-  `demo/frame.rs` 1447-1465]. Either can find held only what view B
-  shows.
+  `spinext-timing/src/workloads/crossing.rs` 18-26, 55-75]. Either
+  can find held only what view B shows.
 - Lent threads (h3c) are being timed; flattening on the GPU was
-  studied and put off (the findings, section 7).
+  put off (the findings, section 7).
 
 ## Goals / Non-goals
 
 Goals: cold crossings shorter on line-heavy scenes, most where a
 session returns to what it has shown; every frame's bytes unchanged
 for a given level sequence (R46); no existing test edited; memory
-stated. Non-goals: paths with some curves (Q4); flattening ahead of a
-crossing; budgets for flats; the first preparation; any kernel or any
-rule of `spinext-core`.
+bounded. Non-goals: paths with some curves (Q4); flattening ahead of
+a crossing; the first preparation; any rule of `spinext-core`.
 
 ## Design
 
@@ -113,37 +112,33 @@ Against R19b [R, `SPEC.md` 241-349; `spinext-core/src/flat.rs`
   So, after `place_figures` succeeds, the caller refuses a shared fill
   that is not empty and whose ‖M‖_F exceeds the frame's level. (An
   empty path passes after G1 alone, today and here.)
-- **Scales, translations, the grid, caps on levels.** Placing reads
-  the level in G2 alone. Every frame level is a finite power of two
-  [R, `layer.rs` 517-535, 946], so none equals S. A curve-free path
-  cannot fail F2 at any level.
-- **Degenerate paths** (empty, one `MoveTo`, h = 0, single-vertex
-  subpaths, zero-length segments) are settled by rules that do not
-  read the level. **Strokes:** `SPEC.md` has none; a loader's outline
-  is a path and qualifies when it has no curve. **Clipped fills** take
-  R19 and never reach the flat map.
+- **Scales, translations, the grid.** Placing reads the level in G2
+  alone. Every frame level is a finite power of two [R, `layer.rs`
+  517-535, 946], so none equals S.
+- **Degenerate paths** are settled by rules that do not read the
+  level. **Strokes:** `SPEC.md` has none; a loader's outline is a
+  path like any other. **Clipped fills** take R19, not the flat map.
 - **A curve flat enough for one segment does not count** (Q1): its n
-  is 1 at this level and more at a higher one unless m is exactly 0.
-  Paris has 60 such curves in 146,725 [C, the review], so leaving
-  them out costs nothing.
-- **A wrong claim cannot break conformance.** The layer knows a shared
-  flat by its witness's level, S. Any path flattened at S is an R19b
-  flattening at a level G2 accepts; a curved one fails F2 or is
-  conformant with more segments. Equality with today's frames is the
-  caller's side: it asks for S only for curve-free paths.
+  grows with the level unless m is exactly 0, which 60 of Paris's
+  146,725 curves have [C, the review].
+- **A wrong claim cannot break conformance.** Any path flattened at S
+  is an R19b flattening at a level G2 accepts; a curved one fails F2.
+  Equality with today's frames is the caller's side: it asks for S
+  only for curve-free paths.
 
 ### 2. The shared map
 
 **Conclusion: keyed by the path alone, owned by no level, filled at
-commit, emptied only by `take_all_flats`, `forget_all` or switching
-the setting off.**
+commit, emptied by `take_all_flats`, `forget_all` or switching the
+setting off, and thinned to what is in view when over its cap.**
 
-- **The setting.** `Layer::set_shared_levels(&mut self, on: bool)`,
-  between frames, default off; `shared_levels(&self) -> bool`. Off,
+- **The setting.** `Layer::set_shared_levels(&mut self, cap:
+  Option<u64>)`, between frames, default `None` (off); `Some` is on,
+  with a cap in bytes; `shared_levels(&self) -> Option<u64>`. Off,
   the layer is today's in every count and byte. Going off retires
   every shared flat with the issued value. Going on leaves curve-free
   flats already in a level's map there until that level goes, so such
-  a path may be held twice for a while. A setting, not held state.
+  a path may be held twice for a while.
 - **The request.** `Flats::request_flat_shared(path, make: impl
   FnOnce() -> Result<CheckedFlat, E>)`: a hit in the shared map, else
   in the frame's uploads, else `make()`; a witness whose level is not
@@ -155,32 +150,39 @@ the setting off.**
   level maps are (hash maps there made the zoom frame 14% slower [M,
   `second-loop-speedups.md` q4]). The layer keeps a third sum of
   `flat_bytes` over it, each term the renderer's value at upload [R,
-  `layer.rs` 265-270, 793-800]. Shared flats' counts live in
-  `flat_segments` with the others; a level change at levels kept 1
-  removes only the retired level's entries, where today it clears the
-  map [R, 449].
+  `layer.rs` 265-270, 793-800]. Shared flats' counts live in a map of
+  their own, `shared_segments`; `flat_segments` and its clear at a
+  level change [R, 449] stay as they are. A held ref not last given
+  is looked up in both.
 - **Release.** `take_all_flats` returns current, kept, shared, then
   retirees; `Stage::clear` calls it, and the window clears on a scene
   reload [R, `demo/frame.rs` 1447-1465; the review].
+- **The cap.** At a commit that changes the level, a swap included,
+  if the shared sum exceeds the cap, the shared flats that no placed
+  miss of that commit names are retired. Every raster misses at such
+  a commit, so its placed misses name every path in view: no stamp
+  per request. A client that mints paths is bounded as today, within
+  one level, plus the cap (or one view, if that is more). A commit under the cap pays one
+  comparison; one over it a set of the named flats and a removal per
+  flat retired, a few ms at Paris's counts [I, PF3's 6.6 ms for
+  50,620 inserts], and those paths are flattened again when next
+  shown. **16 MB is an assumption**: it leaves Paris (5.92 MB) whole;
+  s3 reports the largest shared sum, and the figure is settled before
+  any client but the demo has the setting. **A path's id must name
+  one content until `clear`**: today a level change hides a stale one.
 - **What is held** [C, the review's counts]: each curve-free path a
   layer has been asked for since its last clear, once. Paris: at most
   5.92 MB. With the bench's two views at levels kept 2, 16.65 MB
   becomes 13.69 (B's 2.95 MB held once, not twice). At levels kept 1
-  after A then B: 6.01 MB today, 8.98 with sharing. A client that
-  mints new curve-free paths without end grows without bound; today
-  that holds within one level and a level change drops them (Q2).
+  after A then B: 6.01 MB today, 8.98 with sharing.
 - **Counters.** `paths_uploaded` stays the number of `upload_flat`
   calls; `flats_held` and `flat_bytes_held` include shared flats. New:
   `Layer::flats_shared(&self) -> usize`. No new field of `SecondBuilt`
   and no new item of `bench-second`.
-- **Kept and fresh** mean what they did. At a fresh level the misses
-  are the paths with a curve and the curve-free ones not yet shared.
-- **Lent threads.** h3c is timed without sharing and nothing here
-  touches its table. If both are built, a decision amending D-96
-  makes the estimate for a fresh level the number of curved fills
-  (counted at load), and the first loop asks a new
-  `Layer::shared_held(path)`. Threads then have 29% of Paris's paths
-  to flatten where a view was shown before, 71% where it was not.
+- **Lent threads.** h3c is timed without sharing. If both are built,
+  a decision amending D-96 makes the estimate for a fresh level the
+  number of curved fills (counted at load), and the first loop asks a
+  new `Layer::shared_held(path)`.
 
 ### 3. What the crossing frame still pays
 
@@ -202,30 +204,34 @@ the curve-free share by points and by commands:
 | not in a row | 4.7 | not claimed | not claimed |
 | **Sum** | 48.9 | **23.6 to 31.5** | **11.3 to 14.4** |
 
-- The inserts' low end counts only `flat_segments`' 6.6 ms; the rest
-  of that row is partly rasters' and stays. `flatten` split by points
-  charges a line's point what a curve's costs, so its figures may be
-  high. PF3's shares are one run's.
+- The inserts' low end counts only the segment counts' 6.6 ms; the
+  rest is partly rasters' and stays. `flatten` split by points may
+  be high (a line's point costs less than a curve's). One run's shares.
 - `crossing-in` avoids the same 14,752 paths: 11 to 14 ms by these
-  rows, up to 17 by its own miss of 26.6 ms.
+  rows, up to 17 by its own miss of 26.6 ms. Today its timed frame
+  also compacts the arena (10.6 MB of holes over 6.0 live); with
+  sharing it does not (4.7 over 9.0) [C, the review], so the gain may
+  pass 17 ms; s3 reports `arena_log`.
+- **When the middle column applies.** The window keeps two levels. By
+  `begin_frame`'s rule [R, `layer.rs` 511-535] a zoom in from Paris's
+  home (norm 1.065, level 2) and back meets no cold crossing until
+  the norm passes 8: from level 8 the kept level 4 serves home [C].
+  Past that, a jump home and a smooth zoom out can both cross cold;
+  how many paths are then in view depends on the levels passed.
 - What stays in every case: the curved paths' miss, and the 22 ms of a
-  frame at that view (rasters, placing, tables, the flush), since
-  every raster misses at a crossing.
+  frame at that view, since every raster misses at a crossing.
 
 ### 4. Paths with some curves, first frames, steady frames
 
-- **Paths with some curves: out of scope.** Paris's 14,744 hold
-  258,422 end points equal at every level [C, Findings 9]; reusing
-  them saves under 1 to 2 ms and needs a held `FlatPath` as an input
-  of `flatten`.
-- **First frame:** unchanged; every path is flattened once.
-- **Steady, returning and pan frames:** no flattening today or after.
-  A zoom frame requests every flat once: a search of a smaller tree,
-  nothing written. Expected no measurable change.
+- **Paths with some curves: out of scope.** Reusing their end points
+  saves 1 to 2 ms [C, Findings 9] and needs a held `FlatPath` as an
+  input of `flatten`.
+- **First, steady, returning and pan frames:** no change; a zoom frame
+  requests every flat once, a search and nothing written.
 
 ### 5. The demo and the timing group
 
-- `Stage::set_shared_levels(on)`, set on the layer of every renderer
+- `Stage::set_shared_levels(cap)`, set on the layer of every renderer
   the stage switches to, as `set_levels_kept` is. With it on,
   `build_frame_second` requests a curve-free fill by
   `request_flat_shared` with `CheckedFlat::new(flatten(path, rule,
@@ -236,18 +242,17 @@ the curve-free share by points and by commands:
   levels kept 1, its own module and kinds (no new `SecondKind`):
   `in-cold` (clear, A; timed B), `out-cold` (clear, B; timed A),
   `out-seen` (clear, A, B; timed A) and `zoom`. Its stages take the
-  setting from one constant of the module: false in step s2, true in
-  step s3, so `compare` judges the two builds on the same blocks.
-  Each block's check compares `metal` with `simd` under the same
-  setting, as `bench-second` does.
+  setting from one constant of the module: `None` in step s2,
+  `Some(16 MB)` in s3, so `compare` judges the two builds on the same
+  blocks. Checks compare `metal` with `simd`, as in `bench-second`.
 - `bench-second` and every other stage keep the setting off. The
   window turns it on after s3 passes.
 
 ### Amendments
 
 - design/017 "Levels in the layer", "Paths stay while current": add
-  "a shared path (design/027) stays until the layer is cleared".
-  "The API": the flat map's key and `take_all_flats`' order.
+  "a shared path (design/027) stays until the layer is cleared or
+  its cap retires it". "The API": `take_all_flats`' order.
 - design/018 section 2 (a), "The layer": the shared map beside the two
   level maps. Section 3: a witness at S has its own entry.
 - design/012 and design/015: nothing.
@@ -259,10 +264,10 @@ every stage 0; one mutation of the builder's own caught and restored.
 
 | Step | Does | Must pass |
 |---|---|---|
-| s0 | `spinext-retain`: the setting, the map, `request_flat_shared`, the third sum, `flats_shared` | new `flat_layer_shared.rs`; every existing test of the crate unedited |
+| s0 | `spinext-retain`: the setting, the two maps, `request_flat_shared`, the third sum, the cap, `flats_shared` | new `flat_layer_shared.rs`, with: under a small cap, a client that mints new curve-free paths at each of many level changes never holds, after a commit, more shared bytes than the cap or one level's minting, whichever is more; every existing test of the crate unedited |
 | s1 | The demo: the setting, the request by command kind, the refusal | frames, raster hashes and `SecondBuilt` less the flat counts equal with the setting on and off, on `cpu`, `simd` and `metal`, on the snippet and on Tiger and Paris where present; every existing test unedited |
-| s2 | Group `shared-levels`, constant false | its checks pass; its items equal `bench-second`'s for the kinds they share |
-| s3 | Constant true; `compare s2 s3 --blocks shared-levels,bench-second`, 16 a side; the window; report | "Predictions"; `paths_uploaded` of the timed frames equal to counts from the loaded scene (Paris: `out-seen` 14,744, `in-cold` about 5,840, `out-cold` about 35,860 [C]) |
+| s2 | Group `shared-levels`, constant `None` | its checks pass; its items equal `bench-second`'s for the kinds they share |
+| s3 | Constant `Some(16 MB)`; `compare s2 s3 --blocks shared-levels,bench-second`, 16 a side; the window; report | "Predictions"; `paths_uploaded` of the timed frames equal to counts from the loaded scene (Paris: `out-seen` 14,744, `in-cold` about 5,840, `out-cold` about 35,860 [C]) |
 
 ## Predictions
 
@@ -274,6 +279,7 @@ every stage 0; one mutation of the builder's own caught and restored.
 | `zoom`; every `bench-second` block; Tiger | no verdict | slower, established and repeated (D-66) |
 | Bytes of every check frame | equal | any difference |
 | `flat_bytes_held` after `out-seen`'s B frame | 8.98 MB | off by more than 1% |
+| Flats retired by the cap in the group | none | any |
 
 A failed first row ends the design: the setting is removed. A failed
 second or third row with the first held stops for the owner.
@@ -286,7 +292,9 @@ second or third row with the first held stops for the owner.
   renderer's own sum); a closure that requests two shared paths, held
   over a level change, and places the first; the two entries in one
   frame; going off retires all; `take_all_flats`' order; a scene of
-  lines only.
+  lines only; the cap (over it at a level change and at a swap, only
+  the flats placed in that commit stay; under it, or with no level
+  change, none goes; the minting client of s0's row).
 - **New, s1:** equality across the setting (above); the refusal, by a
   unit test of the closure's helper (in the demo M = L, so the branch
   is never taken there); a model of the flat counts on the snippet's
@@ -294,12 +302,9 @@ second or third row with the first held stops for the owner.
 - **Existing tests that must change: none.** The setting is off in
   every layer and stage they build and in `bench-second`;
   `SecondBuilt` and the items of `bench-second` gain nothing;
-  `request_flat_checked` is untouched. The one changed line of old
-  behaviour (`flat_segments` at a level change) removes the same
-  entries while the shared map is empty, and `flat_layer.rs` and
-  `flat_layer_kept.rs` hold it.
-- **Protected files:** none touched. No kernel, model or `SPEC.md`
-  line; `spinext-core` is not edited.
+  `request_flat_checked` is untouched. No line of old behaviour
+  changes: shared counts and bytes live beside the old ones.
+- **Protected files:** none touched; `spinext-core` is not edited.
 
 ## Portability notes
 
@@ -310,52 +315,46 @@ uploads and nothing else. Forma is untouched.
 ## Alternatives considered
 
 - **Not building it.** The cold blocks alone (11 to 14 ms) would not
-  earn the change; the case for it is the session that returns, which
-  no committed table shows. Close: Q7's stop is the guard.
+  earn it; the case is the deep zoom that returns. Q7 is the guard.
 - **Retire shared paths with their level, or one change later:** only
-  the cold rows' gain; nothing for a zoom out after a zoom in of more
-  than two levels.
+  the cold rows' gain; nothing for a zoom out from deep.
+- **No cap:** right for the demo only (fixed scenes, a clear on a
+  scene change); edited text and animated outlines mint paths.
 - **Sharing on in `bench-second`:** its tables would stop being
   comparable with those before, and four test sites would change.
-- **Copy end points from the held level, or patch the arena on the
-  GPU:** 1 to 2 ms (Findings 9).
-- **Trust a flag from the caller** in place of the witness's level: a
-  wrong flag would give bytes no rule describes.
+- **Copy end points from the held level:** 1 to 2 ms (Findings 9).
 
 ## Open questions introduced
 
-- **A bound on shared flats for clients that mint paths.** The demo's
-  scenes are fixed, so the bound is the scene. A real client needs a
-  cap or a rule of use before the setting is on for it.
+None. (The cap answers the bound for clients that mint paths.)
 
 ## Questions for the owner
 
 The table of the Summary, with what each pick gives up:
 
-- **Q2.** Never released but by `clear`: up to 5.92 MB on Paris held
-  for good, and no bound for a client that mints paths (the OQ). A cap
-  now would be a policy flats do not have.
-- **Q3.** With `bench-second` off, the gain is seen only in the new
-  group; the window gets it after the judged run, not before.
-- **Q6.** Building before h3c's verdict is safe for bytes; the judged
-  gain of either would then be measured beside the other.
-- **Q7.** 12 ms is half the low figure of the row the design is built
-  for. A stop on the cold rows alone would be 5 ms.
+- **Q2.** Up to 5.92 MB on Paris held until `clear`. The cap's 16 MB
+  is assumed, not measured; a scene with more than that in curve-free
+  paths pays the cap's commit at deep crossings.
+- **Q3.** The gain is seen only in the new group; the window gets it
+  after the judged run, not before.
+- **Q6.** Building before h3c's verdict is safe for bytes, but each
+  gain would then be measured beside the other.
+- **Q7.** 12 ms is half the low figure of the row it is built for.
 
 ## What approval covers
 
 Steps s0 to s3 as written; the amendments' wording; the predictions
-and what ends the design. Not: the setting's default elsewhere, any
-change to `SPEC.md`, any cap on flats.
+and what ends the design; the cap's rule, with its figure open. Not:
+the setting's default elsewhere, any change to `SPEC.md`, any cap on
+flats that are not shared.
 
 ## Not known
 
 - How each miss row splits between per-path and per-point cost, and so
   where in its range each gain falls.
-- How often a session crosses outward to what it has shown.
-- Whether Tiger's scene, strokes outlined, has a curve-free fill (its
-  file has none).
-- What the arena's compaction does with 5.9 MB always live: it runs
-  when holes exceed live words [R, `spinext-metal/src/flat.rs`
-  374-378], so less often, moving more each time.
+- How often a session zooms in past 7.5 times home and comes back.
+- What cap suits a scene larger than Paris.
+- Whether Tiger, strokes outlined, has a curve-free fill.
+- What the arena's compaction does with 5.9 MB always live [R,
+  `spinext-metal/src/flat.rs` 374-378]: less often, more moved.
 - h3c's verdict.

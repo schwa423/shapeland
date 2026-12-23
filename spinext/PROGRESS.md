@@ -1116,3 +1116,4 @@ them are in the log below (search for "S2").
 - **pt0b written**, wip committed on `spinext-pt0`, its loops and indexes audited, not compiled. It found by reading that pt0a's 32-bit form could overflow for very large edges; the limit is lowered.
 - 2026-12-22 21:11 PST: **design/027 rewritten after its review**: shared paths are never released except on a clear; cold crossings gain 11 to 17 ms, zooming out to a view already shown 24 to 31 (inferred). The writer calls it a close call. Second review pass running.
 - 2026-12-22 21:13 PST: **review-027, second pass:** the figures hold; build it, with a cap on what is kept and separate counts (P1, P2), after h3c's verdict. The writer folds in P1 to P3.
+- 2026-12-22 21:17 PST: **design/027 is In review with Josh** (four questions, in `plan/walkthrough.md`).
