@@ -119,6 +119,13 @@ item when he has gone over it. He may undo any of them.
       numbers could not place it to a tenth of a pixel. Before, both used
       memory without end.
 
+- [ ] **Soft shadows in the demo are computed on the CPU** (e5,
+      2026-12-23; `spinext/steps/e5.md`, "Rulings"), where design/022 has
+      a GPU pass: the approval covers no change to a renderer, and only a
+      renderer can write into its images. Its cost will be reported. Also:
+      a position's fraction is kept to 1/256 pixel; a blur under 0.3 pixel
+      counts as 0.3; only rounded rectangles cast them so far.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
