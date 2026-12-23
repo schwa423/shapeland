@@ -45,6 +45,11 @@ item when he has gone over it. He may undo any of them.
       viewer drops the arrow (7 of 604 in smoke runs). It now starts at
       the earlier of that middle and the GPU slice's start.
 
+- [ ] **Small readings for the side scroller's timing blocks**
+      (2026-12-23; `spinext/steps/a9.md`): for example half a pixel
+      rounds to the right everywhere, and the order of the blocks. No
+      check is loosened.
+
 ## Waiting for him
 
 - [ ] **design/025**, frames that draw several images first: seven
