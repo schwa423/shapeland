@@ -1889,3 +1889,22 @@ lean on words a reader has to look up ("kind", "marking").
   single point the 32 × 32 reference is itself off by about 4/255.
 
 design/024's Appendix A keeps the first wording; SPEC.md is what holds.
+
+## D-127 — Per-tile: boxes trimmed to the guard are tried; the rebuild is dropped (2026-12-23)
+
+pt0m's repeat on mains power puts 76.8% of the worst frame's records
+stage on slots, under the 80% agreed in D-120: form F1 (about 480 lines)
+is not built. "Approve trying that trimming experiment on the per-tile
+side branch, with nothing merged": form (d) of the study, step pt0t. If
+the crossing is still not level with the present renderer, per-tile stays
+an option for pans and shapes drawn once.
+
+## D-128 — design/026, a Vulkan backend: only m1 starts now (2026-12-23)
+
+"design/026 with only the side-by-side experiment on Metal started now
+and everything else waiting for the per-tile decision." m1 asks whether
+independent dispatches run side by side beat a barrier after each, on
+Metal; it needs no download and changes nothing in `spinext-metal`, and
+its answer serves today's renderer too. v0 and v1 wait for the per-tile
+decision. The SDK (393 MB, its licence for Josh to accept) and v2 to v5
+are asked for again. The other picks (Q2 to Q7) stand as written.

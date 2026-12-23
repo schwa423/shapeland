@@ -114,7 +114,7 @@ item when he has gone over it. He may undo any of them.
       paint of R50's kind"), the paint kind as a switch with spare
       values, the kernel form as an index. The first changes approved
       spec text, so it waits for him; needed before step i1.
-- [ ] **design/026**, a Vulkan port: seven questions; reviewed twice. The
+- [x] (gone over 2026-12-23, D-128) **design/026**, a Vulkan port: seven questions; reviewed twice. The
       pick is to **wait for the per-tile decision**, then measure
       explicit ordering on Metal, then two steps without a download. The
       SDK (393 MB, a licence only he can accept) is a later request.

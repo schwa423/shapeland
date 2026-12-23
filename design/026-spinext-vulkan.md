@@ -1,11 +1,12 @@
 # 026 — Spinext: a Vulkan backend, started on the parts every path shares
-Status: In review
+Status: Approved (2026-12-23) for step m1 only (D-128)
 Answers: none yet. Bears on OQ-38 (a Vulkan port), OQ-56 (a pool in
 pages under a 128 MiB binding), OQ-62 (relaxing pixel identity). Basis:
 D-103; `research/spinext-vulkan-feasibility-findings.md` (VF) and its
 notes (KN: `kernel-needs.md`); design/006, 007, 014, 019, 023, 025.
-Amends nothing approved. **Nothing here is approved to be built,
-installed or downloaded.**
+Amends nothing approved. **Only step m1 is approved to be built, at once;
+v0 and v1 wait for the per-tile decision, v2 to v5 for a second word.
+Nothing is approved to be installed or downloaded.**
 
 ## Summary
 

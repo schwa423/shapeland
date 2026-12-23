@@ -18,7 +18,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-img5` | Images on the GPU renderer (design/024, step i5) | merging | Its full check is running; then into `spinext` |
 | `spinext-fs` | The CPU model of one slot a frame (design/025, f1) | merging | Its full check, after images. The renderer part is not built (D-122) |
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
-| `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | The measurement of its slow stage is repeated on mains power, then Josh decides (D-120) |
+| `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimming off-screen tiles is being tried (D-127); then a judged comparison, then Josh decides |
+| `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | A short judged run; the rest of the port waits for the per-tile decision (D-128) |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
