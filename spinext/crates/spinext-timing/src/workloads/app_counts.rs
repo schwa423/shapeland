@@ -1648,14 +1648,25 @@ pub fn every_ratio_pair() -> Vec<RatioPair> {
 /// How the names of the `text-baselines` group's blocks begin.
 const TEXT_BASELINES_PREFIX: &str = "text-baselines/";
 
+/// The group and the unit in the name of a block of design/020's groups,
+/// `{group}/{unit}/...`; `None` for another name.
+fn group_and_unit(block: &str) -> Option<(&str, &str)> {
+    let mut parts = block.splitn(3, '/');
+    let unit = (parts.next()?, parts.next()?);
+    parts.next().map(|_| unit)
+}
+
 /// The rows of `ratios.tsv` from side A's samples `a` and side B's `b`:
 /// for each pair of `pairs` and each of its rows, in order, a
 /// [`RatioRow`] over the runs (of either side) that hold both blocks'
 /// row. A pair whose blocks neither side holds gives no row, and nor does a
 /// pair of the `text-baselines` group whose numerator's block neither side
 /// holds in any row: its denominator may be a `text` block, and a comparison
-/// of `text` alone is whole. A difference of rows is held by a run that
-/// holds a sample with a value in each of them.
+/// of `text` alone is whole. A pair of two units of one group gives no row
+/// where neither side holds any block of one of them: a comparison of the
+/// other unit alone is whole too (`game`'s hills over its Tigers). A block
+/// missing from a unit that is there stays an error. A difference of rows is
+/// held by a run that holds a sample with a value in each of them.
 ///
 /// Errors (READING: the design says nothing of a missing run or row):
 /// a run that holds one of a pair's two rows and not the other (the
@@ -1670,9 +1681,16 @@ pub fn ratio_rows(
 ) -> Result<Vec<RatioRow>, String> {
     let sides = [("a", side_index(a)), ("b", side_index(b))];
     let blocks: BTreeSet<&str> = a.iter().chain(b).map(|s| s.block.as_str()).collect();
+    let units: BTreeSet<_> = blocks.iter().filter_map(|b| group_and_unit(b)).collect();
     let mut out = Vec::new();
     for pair in pairs {
         if pair.num.starts_with(TEXT_BASELINES_PREFIX) && !blocks.contains(pair.num.as_str()) {
+            continue;
+        }
+        if let (Some(num), Some(den)) = (group_and_unit(&pair.num), group_and_unit(&pair.den))
+            && num.0 == den.0
+            && !(units.contains(&num) && units.contains(&den))
+        {
             continue;
         }
         for row in &pair.rows {
@@ -3925,5 +3943,68 @@ mod ratios_less_building_tests {
             ..pair("frame_wall")
         };
         assert!(ratio_rows(&den, &den, &[line]).is_err());
+    }
+}
+
+/// A pair of two units of one group, as `game`'s hills over its Tigers.
+#[cfg(test)]
+mod ratios_of_two_units_tests {
+    use super::{RatioPair, ratio_rows};
+    use crate::tsv::SampleRecord;
+
+    const NUM: &str = "game/hills-1920x1080/whole; metal in place; b2b warm";
+    const DEN: &str = "game/1920x1080/whole; metal in place; b2b warm";
+    const DEN_OTHER: &str = "game/1920x1080/remade; metal in place; b2b warm";
+    const NUM_OTHER: &str = "game/hills-1920x1080/remade; metal in place; b2b warm";
+
+    fn of(blocks: &[(&str, f64)]) -> Vec<SampleRecord> {
+        blocks
+            .iter()
+            .map(|&(block, v)| SampleRecord {
+                run: 1,
+                block: block.into(),
+                row: "frame_wall".into(),
+                value_us: Some(v),
+                ..SampleRecord::default()
+            })
+            .collect()
+    }
+
+    /// A comparison of either unit alone gives no row; one of both gives
+    /// the ratio. The skip is for a whole unit neither side holds: a block
+    /// missing from a unit that is there, or a unit one side alone holds,
+    /// stays an error.
+    ///
+    /// Catches: the skip left out for the numerator's unit, or for the
+    /// denominator's; the skip taken for a missing block; the skip taken
+    /// for each side alone.
+    #[test]
+    fn a_comparison_of_one_unit_gives_no_row_of_two() {
+        let pair = [RatioPair {
+            num: NUM.into(),
+            den: DEN.into(),
+            rows: vec!["frame_wall".into()],
+        }];
+        let (num, den) = (of(&[(NUM, 3.0)]), of(&[(DEN, 4.0)]));
+        let both = [num.clone(), den.clone()].concat();
+        assert_eq!(ratio_rows(&num, &num, &pair), Ok(Vec::new()));
+        assert_eq!(ratio_rows(&den, &den, &pair), Ok(Vec::new()));
+        let rows = ratio_rows(&both, &both, &pair).unwrap();
+        assert_eq!((rows.len(), rows[0].median), (1, 0.75));
+        let no_den = of(&[(NUM, 3.0), (DEN_OTHER, 4.0)]);
+        assert!(
+            ratio_rows(&no_den, &no_den, &pair)
+                .unwrap_err()
+                .contains(DEN)
+        );
+        let no_num = of(&[(NUM_OTHER, 3.0), (DEN, 4.0)]);
+        assert!(
+            ratio_rows(&no_num, &no_num, &pair)
+                .unwrap_err()
+                .contains(NUM)
+        );
+        for (a, b, side) in [(&both, &den, "b/"), (&num, &both, "a/")] {
+            assert!(ratio_rows(a, b, &pair).unwrap_err().contains(side));
+        }
     }
 }

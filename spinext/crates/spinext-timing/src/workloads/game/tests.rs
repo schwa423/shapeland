@@ -342,7 +342,6 @@ fn the_units_scenes() {
 /// of `ratio_pairs()`; `gpu_flush`, which is 0 over 0 where no flush is
 /// early.
 #[test]
-#[ignore = "a8"]
 fn the_hills_pair() {
     let num = "game/hills-1920x1080/whole; metal in place; b2b warm";
     let den = "game/1920x1080/whole; metal in place; b2b warm";
@@ -379,7 +378,6 @@ fn the_hills_pair() {
 /// Catches: a step of the other policy; a wave of another length, or one
 /// that jumps back to 0.
 #[test]
-#[ignore = "a8"]
 fn the_camera() {
     for (f, whole, remade) in [
         (0, 0.0, 0.0),
@@ -403,7 +401,6 @@ fn the_camera() {
 /// Catches: a start rounded to nearest or not at all; a speed of another
 /// layer; a pitch rounded down (at 1081 px high).
 #[test]
-#[ignore = "a8"]
 fn the_layers_places() {
     let of = |size: SurfaceSize, camera: f64| -> Vec<f64> {
         (1..=LAYERS).map(|k| layer_x(k, size, camera)).collect()
@@ -448,7 +445,6 @@ fn the_layers_places() {
 /// edge bare; one copy too many at either side; a pitch other than
 /// [`layer_pitch`].
 #[test]
-#[ignore = "a8"]
 fn the_layers_copies() {
     let counts = |camera| [1, 2, 3, 4, 5].map(|k| layer_copies(k, HD, camera).len());
     // Layer 1 from −86: 5 slots of 432 reach 2074. Layer 5 from −648: the
@@ -480,7 +476,6 @@ fn the_layers_copies() {
 /// Catches: a column of 38.4 px; a remainder with the sign of the
 /// dividend, or modulo the columns' span of 1900; rows that move.
 #[test]
-#[ignore = "a8"]
 fn the_playfield() {
     let at = |i, camera| playfield_at(i, HD, camera);
     assert_eq!(at(0, 0.0), [0.0, 0.0]);
@@ -499,7 +494,6 @@ fn the_playfield() {
 ///
 /// Catches: a phase of c instead of 2c; degrees; a centre on W/8's lines.
 #[test]
-#[ignore = "a8"]
 fn the_characters_places() {
     assert_eq!(character_centre(0, HD), [120.0, 810.0]);
     assert_eq!(character_centre(7, HD), [1800.0, 810.0]);
@@ -533,7 +527,6 @@ fn the_characters_places() {
 /// Catches: the power of two at or above the scale alone; a level twice
 /// what is needed.
 #[test]
-#[ignore = "a8"]
 fn the_levels() {
     for (size, layers, rest) in [(HD, [4.0, 4.0, 4.0, 8.0, 8.0], 2.0), {
         (UHD, [8.0, 8.0, 8.0, 16.0, 16.0], 4.0)
@@ -568,7 +561,6 @@ fn the_levels() {
 /// weight; samples over W alone; a hill that ends above the bottom edge;
 /// 0.7 · 90 as an f64 product, 62.99999999999999.
 #[test]
-#[ignore = "a8"]
 fn the_hills() {
     // 1080 · (b − 0.08 · (1 + 0.5 · sin(1.35π))), sin(1.35π) =
     // −0.891006524188368.
@@ -632,7 +624,6 @@ fn the_hills() {
 /// Catches: the fills by id, or the anchors left out; a group's opacity
 /// lost.
 #[test]
-#[ignore = "a8"]
 fn the_picture_of_a_scene() {
     let load = |body: &str, side: u32| {
         let text = format!(
@@ -725,7 +716,6 @@ fn made(policy: Policy, hills: bool) -> u64 {
 /// flush; rasters that are not released, or the sky's released; paths
 /// flattened and uploaded a frame; fills prepared on the CPU.
 #[test]
-#[ignore = "a8"]
 fn frames_equal_simds() {
     if !gpu("frames_equal_simds") {
         return;
@@ -791,7 +781,6 @@ fn frames_equal_simds() {
 /// `gpu_cb_plain` for `gpu_frame`; a flush of an earlier frame counted; the
 /// layers and the characters rasterized by two calls.
 #[test]
-#[ignore = "a8"]
 fn the_rows() {
     if !gpu("the_rows") {
         return;
@@ -841,7 +830,6 @@ fn the_rows() {
 /// bytes of released rasters; chains of the last flush only; a check that
 /// leaves the wave at frame 0.
 #[test]
-#[ignore = "a8"]
 fn the_check_gives_the_items() {
     if !gpu("the_check_gives_the_items") {
         return;
@@ -999,7 +987,6 @@ fn bounds(scene: &Scene, policy: Policy, f: u64) -> (u64, u64) {
 /// Catches: a level that `place` refuses at the real scales; a count that
 /// holds on the tests' picture only.
 #[test]
-#[ignore = "a8"]
 fn the_tigers_frames() {
     if !gpu("the_tigers_frames") {
         return;
