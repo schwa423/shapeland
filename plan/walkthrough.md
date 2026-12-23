@@ -1,0 +1,72 @@
+# To walk through with Josh
+
+What Josh approved without going through it, and what was decided for him
+under D-119. One item at a time, in plain words, smallest first; tick an
+item when he has gone over it. He may undo any of them.
+
+## Approved by Josh, to be gone over
+
+- [ ] **D-118**: a tracer test looks at the measuring thread's track only.
+- [ ] **D-117**: helpers of the side scroller's tests gain a field and
+      match arms; no check changes.
+- [ ] **D-115**: five compiled functions differ in the tracer build, none
+      because of a marker.
+- [ ] **D-114**: blurs shrink less (design/022); four times the texels at
+      some sizes; the blur's input is drawn full size (drawing it small
+      is pinned as OQ-59).
+- [ ] **D-116**: design/024, the image item: ten picks, new `SPEC.md`
+      text (Appendix A), protected files (Appendix C). The largest.
+
+## Decided for him (D-119)
+
+- [ ] **A GPU stage that seems to start before its command buffer is cut**
+      in the trace, the cut time kept in `clamped` (2026-12-22;
+      `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
+      contradicts its own must-pass there.
+
+- [ ] **Small gaps in design/022 filled for the effects crate**
+      (2026-12-22; `spinext/steps/e4-t.md`, "Rulings"): for example a blur
+      with two different widths takes its scale from the smaller; slack
+      goes to the front-most child first; when one effect does not fit,
+      smaller ones are still tried; a share an app is given by name is a
+      most, not a reserve, so what it does not use goes to the others
+      (`spinext/steps/e4.md`, "Rulings").
+
+- [ ] **The same edit as `frames` in a second helper** (2026-12-22,
+      tracer branch, `src/workloads/trace_glyph.rs`): the line that a
+      block has exactly one track is gone, since GPU tracks now join it;
+      the next line still checks that the first is the measuring
+      thread's.
+
+## Waiting for him
+
+- [ ] **design/025**, frames that draw several images first: seven
+      questions; the pick is to approve, build only the CPU model now,
+      and wait for blur to show the need. Reviewed twice; ready for
+      him. Its CPU model is built ahead on a side branch (D-83 item 3).
+- [ ] **Three small openings for gradients in design/024** (approved):
+      one word of its `SPEC.md` text (R37's footprint cut said of "a
+      paint of R50's kind"), the paint kind as a switch with spare
+      values, the kernel form as an index. The first changes approved
+      spec text, so it waits for him; needed before step i1.
+- [ ] **design/026**, a Vulkan port: seven questions; reviewed twice. The
+      pick is to **wait for the per-tile decision**, then measure
+      explicit ordering on Metal, then two steps without a download. The
+      SDK (393 MB, a licence only he can accept) is a later request.
+- [ ] **design/022's prediction P6 as worded can fail** for a reason that
+      is not a fault: 32 sample lights in a row show steps of about 4/255
+      at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
+      a pixel".
+- [ ] **What should a product show when a batch of shapes fails on the
+      GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
+      probe makes every later frame an error while anything of that
+      batch is still in use.
+- [ ] **design/027**, paths without curves kept across zoom levels: four
+      questions; reviewed twice (the reviewer would build it). Softens
+      Paris's zoom hitches by 11 to 17 ms, and by about 23 to 31 ms when
+      zooming back out from past 7.5 times; no pixel changes; off by
+      default; at most 16 MB kept. A close call.
+- [ ] **CPU threads for flattening are not merged** (h3c, 2026-12-22):
+      Paris's zoom hitches 10 to 11% shorter, but every steady Paris
+      zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
+      otherwise. The pick: leave it, and try design/027 for the hitches.

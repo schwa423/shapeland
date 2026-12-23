@@ -1,7 +1,7 @@
 # Effects taxonomy: charter
 
-Status: charter (2026-12-22); findings in
-`research/effects-taxonomy-findings.md` when run. Gatherers' notes, one
+Status: run (2026-12-22); findings in
+`research/effects-taxonomy-findings.md`. Gatherers' notes, one
 file an area, in `research/effects-taxonomy-notes/`.
 Feeds: OQ-8 (effects in Vello), `plan/background.md` "Effects attached
 to scene-graph nodes".

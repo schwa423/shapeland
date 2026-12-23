@@ -74,7 +74,9 @@ detail):
   D-96) is built on a side branch and not merged: its steady frames
   timed slower.
 - Early commit of a frame's rasterize chains: design/019 (D-95), merged
-  (D-105); its report and doc amendments (step f4) remain.
+  (D-105); its report
+  (`spinext/reports/flush-overlap.md`) and doc amendments are written;
+  two timing runs of step f4 remain.
 - Application-shaped measurements (damage, text, first heavy frame, a
   game-shaped frame): design/020 (D-98), its CPU-only steps built.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
@@ -150,6 +152,9 @@ Goal: make "near-optimal" quantitative.
   (OQ-10). Must compose around the renderer, not inside it (Forma
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
+  Design: design/022 (approved, D-111, amended by D-114); its probes e1
+  and e2 are done. The image item (e3): design/024 (approved, D-116),
+  next its probe i0.
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).
 - Self-documenting shapeland: active-essay-style interactive docs rendered

@@ -71,6 +71,9 @@ section.
   frame, with nothing retained across frames. Filters/blur status not
   re-researched; see [research/renderer-damage-findings.md](../research/renderer-damage-findings.md). Status: **Open — research
   task**.
+  The effects study is done: `research/effects-taxonomy-findings.md`
+  (what Vello offers in its section 3.1; options and picks in 1.3 and 6).
+  Answered in part by design/022 (D-111), section 2.
 - **OQ-9 — Double vs. triple buffering.** Does presentation timing on macOS
   force a third image, and how does that interact with the damage-history
   scheme? Status: **Resolved** (2026-08-17) — own the A/B textures outright
@@ -142,7 +145,12 @@ section.
   same kind of object as the blur pyramids cached by Flatland's effects
   work (fxr/2025542), so one cache of derived images could serve both.
   Status: **Open**.
-
+  Images are answered by design/024 (D-116), for whole-pixel placement
+  and enlargement by powers of two; gradients stay open.
+  Gradients: `research/spinext-gradients-findings.md` (2026-12-22) finds
+  that every kind can be exact in integers, that nothing approved closes
+  a door, and that a linear gradient is a ramp image drawn by the wide
+  image item, so the two should be one design. Speed is not measured.
 - **OQ-26 — Experimental paint stages in Spinext (lighting, materials).**
   Spinext's stages before compositing produce, per pixel, an ordered
   list of layers with coverage; everything about colour happens after.
@@ -474,6 +482,8 @@ section.
 - **OQ-11 — Effects taxonomy.** Classify candidate effects (blur, group
   opacity, ...) by locality and sub-composition requirements to find the
   minimal general mechanism. Status: **Open**.
+  **Resolved** by design/022 (D-111): four sorts of effect, each with
+  its own mechanism.
 - **OQ-21 — Self-documenting shapeland.** Track Josh's per-crate
   understanding in a ledger, `private/understanding.md` (private repo,
   per OQ-22/D-7; context vs.
@@ -843,3 +853,63 @@ section.
   Effects API in review is (`research/effects-taxonomy-notes/fuchsia-ca-css.md`
   section 1.5). What are its objects, what do clients retain, and how do
   effects apply to vector content under a transform? Status: **Open**.
+  The effects study's options for such an API, for the owner to pick:
+  `research/effects-taxonomy-findings.md` sections 1.3 and 6.
+  Answered in part by design/022 (D-111), section 7: which tier each
+  effect falls in.
+- **OQ-51 — An image item in the abstraction and in Spinext:** exact
+  or to a tolerance; SPEC R12 and R40; atlases; whether e7 widens it.
+  Status: **Resolved** by design/024 (D-116): exact, in integers, at
+  whole pixels and enlarged by powers of two. Whether e7 widens it stays
+  with that step.
+- **OQ-52 — May a closed-form coverage function be a paint,** like a
+  gradient? It would give tier 0 back "no target".
+- **OQ-53 — A renderer's capabilities:** groups, clips, image item.
+  The image item's part is answered by design/024 (D-116).
+- **OQ-54 — What an effect's owner may learn:** frame timing against
+  kept targets; whether a fallback is reported.
+- **OQ-55 — What a per-tile raster's conformance is:** its coverage
+  bytes, or a raster value recomputed for the test.
+- **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
+  size, how the blend selects a binding, what it costs.
+- **OQ-57 — Slots when a frame issues several renders:** design/024
+  section 2 proposes one slot a frame, as design/025.
+- **OQ-58 — How a pass outside the renderer works on pool images:**
+  compute over the buffer, or textures with a copy each way; decided
+  with i0's figures, design/022's e1 and e2, and the first tiler run.
+- **OQ-59 — Drawing a blur's input small (pinned by Josh, 2026-12-22).**
+  design/022's Q7 fell to (A), the full-size render then halved, because
+  (B), rasterizing at the working scale, fails the 4/255 bound: up to 21
+  where strokes cross and 71 at abutting tiles (D-114). (A) is accepted
+  for the first build; drawing small is the obvious optimization, since
+  it saves the full-size render, the halving passes and most of the kept
+  memory. To try: rendering one or two levels finer than the working
+  scale and halving the rest; (B) only for content without crossing or
+  abutting edges; a bound judged by eye in place of 4/255. Status:
+  **Open**; revisit once `Blur` works in the demo (design/022 step e6).
+- **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
+  The per-tile path (design/023) turns every instance into coverage
+  bytes, tile by tile, before a blend that does not ask where they came
+  from. Could other generators write them: signed distance fields
+  (rounded rects, soft shadows, glows, smooth unions), noise or other
+  animated procedural shapes such as an aurora? To settle: evaluated
+  into bytes, or in the blend with nothing kept; whether 8 bits are
+  enough for wide soft ramps; exactness across backends (square roots,
+  floats) or a tolerance; one dispatch a kind, never one an item; a
+  distance bound that finds a tile's empty and solid cases cheaply; what
+  a raster on the present path would be. Near OQ-26 and OQ-52. Status:
+  **Open**.
+- **OQ-62 — Relaxing pixel identity gradually (Josh, 2026-12-22).**
+  Byte equality between backends may have to give way in places. Josh's
+  idea: a budget a scene, stated as a histogram of how many pixels may
+  differ by each amount (thousands by 1, but ten by 6), and a budget a
+  pipeline part, since some parts can be looser than others: a distance
+  field front end might approximate the CPU's for a large gain, while
+  everything after it stays deterministic. To settle: the seams where a
+  part's output is captured and fed to the exact version of the next
+  (coverage bytes are the natural one); what stays exact whatever the
+  budget (one backend against itself: kept against redrawn, damage
+  against full); whether a count needs a rule on clusters, since ten
+  pixels in a row show and ten scattered ones do not; who may raise a
+  budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
+  Status: **Open**.

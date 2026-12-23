@@ -287,3 +287,7 @@ on the Glyph scene. Rulings, for it and for tr1's builder:
 6. Not pinned by a test: the size of an event in memory. The builder
    reports it if 64 bytes do not hold the design's arguments.
 7. `--trace-discard` goes through `--b-arg`, as `compare` parses today.
+8. **The seconds of `gpu_trace`**: accepted at about 10 s. One child run
+   of `render:glyph` alone takes 8 to 11 s, nearly all of it the
+   harness's own set-up and probes, so the test's three runs side by
+   side cost no more than one. Design/021 section 9 estimated 2 s.

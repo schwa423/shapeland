@@ -1593,3 +1593,204 @@ Paris deep zooms and up to 10 µs on Tiger; the last two repeat step
 f3's own table, so D-66 would have allowed a revert. The cost is
 accepted for the frame time. The merge waits for the full check on the
 merged tree.
+
+*Correction, 2026-12-22, after the merge.* What Josh was told left out:
+on `bench` at 2048 × 2048 the zoom's `frame_cpu` also rises, by 1.7 ms
+(1.033, `drift`); the Paris level-crossing return frames rise by 0.5 to
+1.0 ms (4 to 6%); and the design's prediction of at most 1.03 for
+`frame_cpu` failed on `bench-second` at 2048 × 2048 (1.060). The full
+list is in `spinext/reports/flush-overlap.md`.
+
+## D-106 — Timing binaries are built as one codegen unit a crate; the tracer's default buffer is 2^16 events (2026-12-22)
+
+Josh approved both, on two findings of design/021's step t1a.
+
+- **One codegen unit.** With cargo's default, code added anywhere in a
+  crate can change how the compiler splits it and so what is inlined
+  elsewhere: that is what made design/019's first step look slower than
+  it was. Built as one unit, the binary that misled then has the cache
+  key's hash inlined, and the tracer's unexplained symbol differences
+  fall from 80 to 11. `spinext/scripts/build-rev.sh` builds this way
+  into `target/timing-bin/REV-c1`, from the gate of 2026-12-22 on.
+  Figures of the two kinds of binary are not compared with each other.
+- **This amends design/021's symbol check** (its Predictions and Steps
+  ask for an empty `symbol-diff`): both binaries are built as one unit,
+  every line outside the tracer's own code is explained in the step's
+  report, and the judged comparison decides.
+- **`--trace-events` defaults to 2^16 a thread**, in place of the
+  design's 2^18: an event is 248 bytes, not 64, so this keeps the
+  design's 16 MB. The design expects at most 300 slices a frame over 31
+  frames, about 9,300.
+
+## D-107 — A design for effects on nodes is drafted from the study's five picks (2026-12-22)
+
+Josh approved drafting an effects design on the picks of
+`research/effects-taxonomy-findings.md` section 1.3: closed kinds, one
+a node, nested to a depth; groups with opacity and clip only across the
+renderer boundary; shape-based shadows first; backdrop blur specified
+early, gated and built late; an effect's input and output retained
+separately and never stale. Nothing is built before the design itself
+is approved (D-1).
+
+His correction on shadows: those of the 2.5D plan are sharp-edged
+"unless we have a smart idea how to do better", and are cast across an
+arbitrary distance that depends on height, possibly entirely apart from
+the caster on screen. The design treats the projected shadow and the
+soft drop shadow as two mechanisms.
+
+## D-108 — design/020: two rules are read without page-building; three a4 tests gain an arm (2026-12-22)
+
+Josh approved both.
+
+- **Two decision rules of design/020** ("What the results decide":
+  joining glyph rasters into lines, and the bitmap glyph cache) are
+  read on `frame_wall` less `build_wall`, a sample at a time, in place
+  of `frame_wall`. The report gives the total beside it. Reason: at
+  32,000 glyphs about 1.0 of 1.8 ms of a frame's CPU time (smoke
+  figures) is the harness assembling its page. Most of it is
+  `SceneDesc::to_frame`, which a real client has a cheaper form of, so
+  neither figure alone is a client's. No row and no timed span changes.
+- **Three tests of step a4** in `spinext-timing`'s
+  `workloads/app_text.rs` (`counts_as_the_table`, `rows_of`,
+  `rows_of_every_kind`) each gain one unreachable arm for the scrolling
+  kinds of step a5, and their module gains the line `mod scroll;`. No
+  assertion changes.
+
+## D-109 — A per-tile design is drafted on the integer rule; n4's kernels may run again to find a hang (2026-12-22)
+
+Josh approved both.
+
+- **The per-tile design.** After steps n1 and n2 the per-tile path
+  under today's coverage rule no longer leads the present pipeline
+  (`research/spinext-gpu-scaling-followup.md` section 9), so D-100's
+  intermediate step has lost its case on speed. A design is drafted on
+  the integer rule (rule I of section 7 there): one rule for every
+  backend, results equal byte for byte. It covers what is kept between
+  frames and whether the sort-based path stays. This approves a draft:
+  neither the rule's change in `SPEC.md` nor any build is approved.
+- **The hang of step n4.** The kernels that failed twice on 2026-12-22
+  (`spinext/reports/n4-hang/` on `spinext-n4`) may run again in the
+  night of 2026-12-22, after the timing gate, in the runs needed to
+  isolate the cause.
+
+## D-110 — design/021 amended: the renderer's trace markers (2026-12-22)
+
+Josh approved three changes for step t2 of design/021:
+
+- **The renderer's CPU leaf `commit` is named `submit`**, under `flush`
+  and under `render_call`, since a name may not repeat along a path and
+  the harness's `commit` stands above it. The flow from a commit to its
+  GPU slice starts at `submit`.
+- **Three tests of step t1 look at the harness's own slices only**
+  (category `timing`), as strictly as before, and let the renderer's
+  be: `a_traced_block_of_zooms` and `a_traced_block_of_moves` in
+  `spinext-timing`'s `workloads/trace_glyph.rs`, and
+  `a_traced_runs_files` in its `tests/gpu_trace.rs`.
+- **Markers are added for parts of the renderer the design does not
+  name** and that take time on a Paris zoom: settling before a
+  compaction, clearing the queues after a flush, placing items from
+  bounds, and validating the frame. `write_tables` also covers the flat
+  fills' tables.
+
+## D-111 — design/022 (effects on scene nodes) approved (2026-12-22)
+
+Josh approved the design with its eight picks. On Q1, how an effect's
+output enters the z-order, he took the narrow image item (whole-pixel
+offset, enlarged by a power of two), **with the possibility of growing
+into the wide one** (any position, scale and rotation) later: the
+separate design for the image item (step e3) keeps that way open.
+
+What it covers is the design's section "What approval covers": the
+design as the contract, probes e1 and e2, and the writing of e3's
+design. No change to `SPEC.md`, a renderer or the `Renderer` traits.
+OQ-11 is answered; OQ-8 and OQ-50 in part; OQ-51 to OQ-54 are added.
+
+## D-112 — design/023: the per-tile probe and CPU study approved (2026-12-22)
+
+Josh approved the design's six picks as the basis of a probe, and
+steps pt0a to pt2 on branches that are never merged, with about 80
+minutes of GPU time at timing gates. Not approved: any change to
+`SPEC.md`, `COUNTERS.md`, a golden, a fixture, a protected test or a
+kernel on `spinext`. The design's stop figures hold: the work ends by
+itself only if Paris's pan is no faster at both sizes in two
+comparisons; every other bad figure stops for him. OQ-55 and OQ-56 are
+added.
+
+## D-113 — One line of an a6 test counts text pairs only (2026-12-22)
+
+Josh approved it on the `spinext-020` branch:
+`app_text_baselines::tests::app_counts_ratios_takes_the_pairs` counts
+the pairs of `ratio_pairs()` whose numerator starts with `text/`,
+since later groups of design/020 add their own pairs to that list. No
+other assertion changes.
+
+## D-114 — design/022 amended after probes e1 and e2 (2026-12-22)
+
+Josh approved the change **and asked to go over it with him later**.
+The probes (branch `spinext-e1`) found the design's scale rule over
+its own bound of 4/255 near sigma 8, 16, 32 and 64.
+
+- m = max(0, ⌊log2(sigma / 2.5)⌋) in place of sigma / 2, so a sigma is
+  at least 2.5 texels: at most 2.76/255 for a closed form and 3.72 for
+  a path caster over sigma 1 to 80.
+- The variance taken from sigma_t² is 1/6 + 1/(12·4^m) texel² for a
+  closed form and 1/12 more for a path caster, in place of 1/4.
+- A path caster at sigma under 2.5 px is rendered in half-pixel texels.
+- Scratch between passes holds 16-bit floats, at twice the bytes.
+
+Following from it: where m drops, an image has four times the texels
+(a 400 × 300 caster at sigma 8: at most 39,375 bytes, not 9,944), and
+prediction P3 is restated so. Q7 is answered by the design's own rule:
+**(A), full size then halved**, since (B), rasterized small, fails the
+bound (up to 21/255 where strokes cross, 71 at abutting tiles).
+
+## D-115 — Step t2's five compiled differences accepted (2026-12-22)
+
+Josh accepted the five lines of `symbol-diff` between `34cb92d` and
+`a488645`, **and asked to go over them with him later**: four are a
+renumbered closure in `trace::diff::run`; one is
+`RawVec<FillRule>::grow_one`, from the dependency line of `df7ceea`.
+None comes from a marker. Step t3 may start; the merge still needs the
+judged comparison.
+
+## D-116 — design/024 (the image item) approved (2026-12-22)
+
+Josh approved the design with its ten picks, **and asked to go over it
+with him later**. It covers what its section "What approval covers"
+says: Appendix A as the amendment to `SPEC.md`, the one sentence of
+`COUNTERS.md`, the protected files of Appendix C and no other, probe i0
+and steps i1 to i7 each on its must-pass, about 30 minutes of GPU time
+at gates, and the writing of design/025. OQ-51 is answered; OQ-25 and
+OQ-53 in part; OQ-57 and OQ-58 are added.
+
+## D-117 — Helpers of the side scroller's tests edited (2026-12-22)
+
+Josh approved it on the `spinext-020` branch, **and asked to go over it
+with him later**: in `game/tests.rs`, `GameBlock { policy }` gains
+`pace: GamePace::B2b`, and four matches gain an arm for the policies
+that step a9 adds, unreachable in step a8's tests. No assertion
+changes.
+
+## D-118 — One assertion of a tracer test looks at the measuring thread only (2026-12-22)
+
+Josh approved it on the `spinext-trace` branch: `frames` in
+`spinext-timing`'s `tests/gpu_trace_renderer.rs` asserts that the first
+track is the measuring thread's, in place of asserting that it is the
+only one, since step t3 of design/021 adds GPU tracks. Every other check
+stays.
+
+## D-119 — Small exceptions may be made without asking, and are gone over later (2026-12-22)
+
+Josh, after approving D-118: "Please make any other such exceptions to
+keep yourself unblocked, and walk me through them with everything else".
+Read narrowly, as exceptions of D-118's kind:
+
+- **Covered:** on a side branch, the smallest edit of an existing,
+  unprotected test that an approved step makes necessary, with no check
+  loosened beyond what the step changes; and a ruling where an approved
+  design contradicts itself or leaves a small detail open.
+- **Not covered, still asked:** protected files beyond what a design
+  names, goldens, fixtures, corpus exceptions, the meaning of a rule in
+  `SPEC.md` or `COUNTERS.md`, approval of a design, merging work whose
+  design he has not approved, downloads, installs.
+- Each one is entered in `plan/walkthrough.md` when it is made.

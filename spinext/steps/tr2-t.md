@@ -155,3 +155,45 @@ their sources); what the base lacks; every open point and question
 with file and line; files added; tests by name, what each pins,
 whether it passes today; the check's status lines and totals; seconds
 added to the fast tier; the line of the `#[inline(always)]`.
+
+## Added 2026-12-22 (after tr1; D-106)
+
+- The branch holds t1a and t1b at `34cb92d`. Read the rulings at the
+  end of `tr1.md` (both sets).
+- The symbol check is as D-106 has it: both binaries built as one
+  codegen unit a crate; lines are explained, not absent.
+- One more test: `trace-diff --judged` refuses a comparison whose
+  verdict is `traced`, with a message that says so.
+
+## Rulings on the audit (main session, 2026-12-22; D-110)
+
+1. The renderer's leaf is **`submit`**, under `flush` and `render_call`.
+   `TRACE.md` and design/021's flows read `submit` for it.
+2. You edit the three tests D-110 names, and nothing else in them:
+   what they assert today, they assert of slices whose category is
+   `timing`. In `a_traced_runs_files` the summary's line for a block is
+   compared with the count of slices in its own file.
+3. **New names**, all children of the function that runs them:
+   `settle` (`settle_for_compaction`), `clear` (the queues' clearing
+   after `encode_and_commit`), `place_items` (`place_items_from_bounds`
+   and its candidates), `validate` (`validate_frame`). `write_tables`
+   covers `write_flat_tables` too, `bytes` summed.
+4. **Renderer slices directly under `frame`** (`render:glyph`,
+   `churn:glyph`, `flush_no_wait`) get rows in `TRACE.md` under that
+   parent; no `render_call` is added to those blocks.
+5. Your readings are confirmed: `passes` on `render_call/encode`;
+   `early` 0 or 1 a flush; `plan` covers `plan_flush` and `plan_flat`.
+   `TRACE.md` says that `items` is 0 on a flat flush and that a chunked
+   fill has no `submit` slice.
+6. `trace-diff --judged` refuses a traced comparison: its test is still
+   yours.
+
+## Rulings on Part 2 (main session, 2026-12-22)
+
+1. `validate` also covers `validate_render` in `render()`: confirmed.
+2. `place_items` is one slice a render, the per-band calls inside it:
+   confirmed.
+3. `frame/rasterize_checked_all` gets no row: confirmed; no block
+   makes that call outside the layer.
+4. `render_call/flush/submit` keeps its row, and `TRACE.md` says that
+   no block of the harness reaches it.

@@ -31,25 +31,24 @@ How to read this document:
 ## 1. Summary
 
 1. **Are some variations more amenable? Yes, though not where
-   guessed.** Subgroup operations are nearly universal (99.8% of
-   recent Android database reports). What Android lacks is the sort's
-   width of 32: it lies inside a device's range in a tenth of reports,
-   so pinning rarely rescues it. The wider gap is 64-bit integers,
-   which every variation touches, today's keys most: 53% of reports,
-   79% at Vulkan 1.3 and up, 98% at 1.4. The per-tile form needs
-   neither subgroups nor 64-bit keys. On macOS both layers meet every
-   need checked, which hides the difference. Confidence: high for
-   kernels (code); medium for layers (driver source) and fleet shares
-   (reports, not devices); low per vendor.
+   guessed.** Subgroup operations are in 99.8% of recent Android
+   reports. What Android lacks is the sort's width of 32: it can be
+   pinned in a tenth of reports (on a Pixel 11, not a Pixel 9). 64-bit
+   integers, which every variation touches, are in 53% of reports, 79%
+   from Vulkan 1.3, 98% from 1.4. The per-tile form needs neither
+   subgroups nor 64-bit keys. A 128 MiB limit on one storage binding
+   (Pixel 11) catches each form's largest buffer at 2048 × 2048 as
+   allocated today. On macOS both layers meet every need checked, which
+   hides all of this. Confidence: high for kernels (code); medium for
+   layers and fleet shares; low per vendor.
 2. **Start while byte-identical? The evidence supports it.** Exact
    integer results are the only oracle that works stage by stage and
-   tells a port's fault from a driver's; wrong compute output is
-   reported on some drivers. Confidence: medium (language rules; one
-   sort exact on two phone GPUs).
+   tells a port's fault from a driver's; drivers are reported computing
+   wrongly. Confidence: medium (language rules; one sort exact on two
+   phones).
 3. **Would matching GPU time mean something? Yes, about translation on
-   one Apple GPU; nothing about Android.** No published figure exists;
-   one field report has the layers at 55% to 95% of Metal. Confidence:
-   high for the limits.
+   one Apple GPU; nothing about Android.** One field report has the
+   layers at 55% to 95% of Metal. Confidence: high for the limits.
 
 ## 2. Requirement by variation by target
 
@@ -60,23 +59,27 @@ sort, stored rasters, the sorter's ranking path with the threadgroup
 count, blocks of 1024). The three per-tile columns are the probe's
 kernels with today's coverage rule, with integer rule I, and with float
 coverage. Target cells say whether the need is met. Mali is Valhall and
-later; PowerVR is the D-Series; Adreno, Mali, Xclipse and PowerVR mean
-the vendor's own Android driver.
+later; PowerVR is the D-Series and the Pixel 11's CXTP; Adreno, Mali,
+Xclipse and PowerVR mean the vendor's own Android driver. [DR9] is one
+device report of a Pixel 9 (Mali-G715) and [DR11] two agreeing reports
+of a Pixel 11 and 11 Pro (PowerVR CXTP-48-1536): what a driver
+advertises, not a test that it works or how fast it is.
 
 | Need | Today | Per-tile, today's rule | Per-tile, integer rule | Per-tile, float | MoltenVK 1.4.2 | KosmicKrisp | Adreno | Mali | Xclipse | PowerVR | Fuchsia |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Subgroup ballot, broadcast, all in compute | E for the sort's scatter, O for its count (C) | none (C) | none (C) | none (C) | yes (P: D4) | yes (P: MK2) | yes (R: Q1, one driver on a 740) | yes (P: AR1) | yes (R: X2) | yes (R: P1); an earlier driver crashed on reductions (R: P2) | ? (N) |
-| Subgroups of exactly 32, full and in order | E for the sort's scatter (C) | none (C) | none (C) | none (C) | 32 reported, range 4 to 32, cannot be pinned (P: D4) | 32 only; a request to pin is invalid (P: MK2) | no: 64 or 128 (R: Q3, Q1) | no: 16 (P: AR1); can probably pin 16, not 32 (gatherer's inference from G1) | 64 by default; 32 can be pinned (R: X2) | no: 128 (R: P1); pinning by vendor ? (N) | ? (N) |
+| Subgroups of exactly 32, full and in order | E for the sort's scatter (C) | none (C) | none (C) | none (C) | 32 reported, range 4 to 32, cannot be pinned (P: D4) | 32 only; a request to pin is invalid (P: MK2) | no: 64 or 128 (R: Q3, Q1) | no: 16 (P: AR1); 16 is the only width on a Pixel 9, so 32 cannot be pinned (R: DR9) | 64 by default; 32 can be pinned (R: X2) | 128 by default; 32 to 128 on a Pixel 11 and 11 Pro, so 32 can be pinned (R: DR11); 128 on a Pixel 10 (R: P1) | ? (N) |
 | 32-bit atomic add, load, store, on buffers and shared memory | O: the count's shared atomics; device loads and stores are atomic only by declared type (C) | E: record counts, signed row carries, ranks (C) | E, the same (C) | E, the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: F1) |
 | 32-bit atomic min, max, or on buffers | E in form: `batch_prefix` and the oversized-fill twins (C) | none on fills; or on an error word, I (C) | the same (C) | the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: V4) | yes (P†: F1) |
-| 64-bit integers as data (keys: shift, mask, compare) | E as data in every stage; two words would do (C) | none: the z keys are two words (C) | none (C) | none (C) | yes (P: D4) | yes (P: MK2) | absent on 720, 740 and a 2023 laptop driver (R: Q1 and Q2 independently, Q4, Q3); 8xx ? (N) | ? for Arm's driver (N) | yes (R: X1, one dump) | ? for the vendor's driver (N) | ? (N) |
+| 64-bit integers as data (keys: shift, mask, compare) | E as data in every stage; two words would do (C) | none: the z keys are two words (C) | none (C) | none (C) | yes (P: D4) | yes (P: MK2) | absent on 720, 740 and a 2023 laptop driver (R: Q1 and Q2 independently, Q4, Q3); 8xx ? (N) | yes on a Pixel 9 (R: DR9); other parts and drivers ? (N) | yes (R: X1, one dump) | yes on a Pixel 11 and 11 Pro (R: DR11); other parts ? (N) | ? (N) |
 | 64-bit arithmetic (wide product, division, shift) | E: the walk's fallback for large segments, `flat_transform`. O: place's guards; composite's coverage until n3 (C) | fallback for large segments, with division; `rx_x_at`, O (C) | the same, and comparisons on every record, O (C) | `rx_x_at` in count and write only, O (C) | as the row above | as above | as above | as above | as above | as above | as above |
 | High word of a 32-bit product (`mulhi`) | none (C) | none (C) | E (C) | none (C) | ? (N) | ? (N) | ? (N) | ? (N) | ? (N) | ? (N) | ? (N) |
-| Shared memory with barriers | E: scans 1 KB, sort 10 KB, groups of 256 (C) | E: scans 1 KB; z scan 4 KB at 1,024 threads (a probe shortcut); z sort 16 KB, a barrier a step (C) | the same (C) | the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V2) | yes, as ordinary memory behind a cache; the vendor advises keeping it small (P: AR1) | yes (P†: V2) | yes (P†: V2) | yes (P†: F1) |
+| Shared memory with barriers | E: scans 1 KB, sort 10 KB, groups of 256 (C) | E: scans 1 KB; z scan 4 KB at 1,024 threads (a probe shortcut); z sort 16 KB, a barrier a step (C) | the same (C) | the same (C) | yes (P: S1) | yes (P: MK3) | yes (P†: V2) | yes, as ordinary memory behind a cache; the vendor advises keeping it small (P: AR1); 32,768 bytes and 1,024 invocations on a Pixel 9 (R: DR9) | yes (P†: V2) | yes; 32,768 bytes and 1,024 invocations on a Pixel 11 and 11 Pro (R: DR11) | yes (P†: F1) |
+| One storage binding as large as the largest buffer | the pool's entries and the records can pass 128 MiB (C; section 3.8) | the probe's coverage buffer passes 128 MiB at 2048 × 2048 (C; section 3.8) | the same (C) | the same (C) | ? (N) | ? (N) | ? (N) | 2 GiB on a Pixel 9 (R: DR9) | ? (N) | 128 MiB on a Pixel 11 and 11 Pro (R: DR11) | ? (N) |
 | Indirect dispatch from a count a kernel wrote | O: the sorter only (C) | O: coverage over the slot list (C) | O (C) | O (C) | yes (P†) | yes; a Metal bug on M1 and M2 is worked around (P: MK4) | yes (P†) | yes (P†) | yes (P†) | yes (P†) | yes (P†: F1) |
 | Ordering between dispatches | implicit: one serial queue and Metal's hazard tracking; no dependency is stated in the code (C) | the same (C) | the same (C) | the same (C) | the application's barriers (memory; R1 shows the pattern) | the same | the same | the same | the same | the same | the same |
-| Buffers the CPU reads after the GPU wrote them | error word, pool headers and state, target pixels; an ordinary in-place frame needs no read to finish (C) | not covered by the probe (C) | not covered (C) | not covered (C) | yes (P†) | yes: one memory type, host-visible, coherent, cached (P: MK2) | yes (P†) | yes (P†) | yes (P†) | yes: coherent and uncached at about 1.3 GB/s of CPU read, or cached and not coherent (R: P1) | yes (P†: F1) |
-| GPU timestamps at stage boundaries | I: tests and timings (C) | not inventoried (N) | not inventoried (N) | not inventoried (N) | yes, taken at the end of the Metal encoder, not per dispatch (P: D6) | yes; each adds a one-thread dispatch and a resolve (P: MK6), about 27 µs each on an M5 Max (R: B2) | yes (the notes cite no source: N) | on new parts: required by Vulkan 1.4 and of Android 16 chipsets (P: V2, A2) | the same (P: V2, A2) | the same (P: V2, A2) | ? (N) |
+| Buffers the CPU reads after the GPU wrote them | error word, pool headers and state, target pixels; an ordinary in-place frame needs no read to finish (C) | not covered by the probe (C) | not covered (C) | not covered (C) | yes (P†) | yes: one memory type, host-visible, coherent, cached (P: MK2) | yes (P†) | yes: host-visible types coherent or cached on a Pixel 9 (R: DR9) | yes (P†) | yes: coherent and uncached at about 1.3 GB/s of CPU read, or cached and not coherent, on a Pixel 10 (R: P1) | yes (P†: F1) |
+| GPU timestamps at stage boundaries | I: tests and timings (C) | not inventoried (N) | not inventoried (N) | not inventoried (N) | yes, taken at the end of the Metal encoder, not per dispatch (P: D6) | yes; each adds a one-thread dispatch and a resolve (P: MK6), about 27 µs each on an M5 Max (R: B2) | yes (the notes cite no source: N) | yes on a Pixel 9, period 40.69 ns (R: DR9); required by Vulkan 1.4 and of Android 16 chipsets (P: V2, A2) | on new parts, by the same requirement (P: V2, A2) | yes on a Pixel 11 and 11 Pro, period 26.04 ns (R: DR11) | ? (N) |
 | Integer results equal to the CPU backends' | E: the spec's requirement (C) | E; holds for results, not for buffers whose order atomics decide (C) | the same, under a new rule in the spec (C) | coverage: no; count, write and blend stay integer (C) | expected, not measured (gatherer's inference) | expected, not measured (gatherer's inference) | expected; wrong integer dot products reported on 750, 830, 840 (R: Q6), an operation the inventory lists no use of | expected; one radix sort exact at width 16 (R: X2) | expected; the same sort exact at 32 and 64 (R: X2) | in doubt: two reports of wrong compute output (R: P4, P2) | ? (N) |
 | Float results equal to the CPU's, or between devices | none (C) | none (C) | none (C) | needed for byte equality; already differs run to run on one GPU (C; follow-up, section 5) | no by default: Metal's fast math (P: D5) | no by default (P: MK3) | ? (N) | ? (N) | ? (N) | ? (N) | ? (N) |
 
@@ -92,15 +95,16 @@ Notes to the table:
 - **Mesa is not the vendor.** Mesa's open-source drivers report
   `shaderInt64` true for Mali [M3] and for Adreno hardware [M2, Q1],
   and false for PowerVR Rogue [M4]. None of that says what the vendor's
-  driver does, which is why those cells are N.
+  driver does, so no cell is graded from it; the Mali and PowerVR cells
+  rest on the three device reports and are N beyond them.
 - **The public device database** (vulkan.gpuinfo.org, Android, "Recent
   (1y)", read 2026-12-22 [G1]) grades as P for what it is: counts of
   submitted reports, or of distinct devices among them, not of phones
   in use. Its summary pages offer no split by GPU vendor, so it grades
   no vendor cell above except where an inference is marked. The site's
   `robots.txt` disallows automated reading; the summary pages were
-  read on the owner's behalf, eighteen page loads in all, listed in the
-  notes. Bases differ between pages, so shares from different pages
+  read on the owner's behalf, eighteen page loads in all, and the three
+  device reports in six more; every load is listed in the notes. Bases differ between pages, so shares from different pages
   are not multiplied or subtracted here. What it gives for the rows
   above:
   - *Subgroup operations:* compute is a supported stage in 1,528 of
@@ -156,9 +160,12 @@ still disqualifies the kernel. It is reported absent on Adreno 740 with
 Qualcomm's driver 512.676 on Android 13 (two independent reports,
 2026-12-07 and 2026-12-09 [Q1, Q2]), on Adreno 720 (2026-12-17 [Q4])
 and on a 2023 laptop driver [Q3]; the driver rejects any module that
-declares the capability [Q1]. Nothing was found for the 8xx generation,
-for Arm's own driver or for Imagination's. It is required only of
-chipsets that launch with Android 17 [A3].
+declares the capability [Q1]. Nothing was found for the 8xx generation.
+It is present on the three devices read in detail: a Pixel 9 with Arm's
+driver r54p3 and a Pixel 11 and 11 Pro with Imagination's drivers 25.3
+and 26.1, all reporting Vulkan 1.4 [DR9, DR11]; at what speed is
+unknown. Nothing was found for older Arm or Imagination drivers. It is
+required only of chipsets that launch with Android 17 [A3].
 
 **How much of Android, by Vulkan version** (the public database, recent
 Android entries [G1]; submitted reports, not devices in use, no split
@@ -223,9 +230,12 @@ out in order; Rust refuses other widths (C). Widths found: 32 on both
 macOS layers [D4, MK2]; 16 on Mali Valhall (Arm's guide of 2025-01-31
 [AR1]; Mesa agrees [M5]); 64 or 128 on Adreno (one laptop dump [Q3]; a
 report pins 64 on a 740 [Q1]); 64 by default and 32 to 64 on an Xclipse
-940 [X2]; 128 on a Pixel 10's PowerVR [P1]. Skia's Vulkan code comments
-that the reported size alone is not a reliable width where it varies
-[G2].
+940 [X2]; 128 on a Pixel 10's PowerVR [P1]. Two devices read in detail
+stand at the two ends: a Pixel 9 (Mali-G715) has a minimum and a
+maximum of 16, and a Pixel 11 and 11 Pro (PowerVR CXTP-48-1536) run at
+128 by default with a range of 32 to 128 [DR9, DR11]. Skia's Vulkan
+code comments that the reported size alone is not a reliable width
+where it varies [G2].
 
 **Across recent Android reports** (the public database [G1]; no split by
 vendor):
@@ -242,18 +252,21 @@ vendor):
 only where the driver lists the compute stage for it. That is nearly
 universal on Android: 1,494 of the 1,504 reports that give
 size-control properties (99.3%), with the extension listed by 87.32%
-of devices [G1]. It is reported on Adreno [Q3, Q1] and Xclipse [X2],
-and 447 reports have a
-maximum of 16, Valhall Mali's width, so most of those must be able to
-pin (gatherer's inference; the page names no vendor). It is not
-possible on either macOS layer [D4, MK2]. But a pinned width has to lie
+of devices [G1]. It is reported on Adreno [Q3, Q1], Xclipse [X2], the
+Pixel 9 and the Pixel 11 [DR9, DR11], and 447 reports have a maximum
+of 16, Valhall Mali's width, so most of those must be able to pin
+(gatherer's inference; the page names no vendor). It is not possible
+on either macOS layer [D4, MK2]. But a pinned width has to lie
 between the device's minimum and maximum. For 32 that fails where the
 minimum is 64 (835 reports) and where the maximum is 16 or less (518),
 which leaves 151 of 1,504 reports, 10.0%, where 32 can be had at all
 (synthesis's arithmetic from the two pages' counts; it assumes they
-cover the same reports). So size control gives a kernel a known width
-and full groups on nearly every device; it does not give today's sort
-its 32.
+cover the same reports). The two devices show both cases: on the Pixel
+11 the sort's 32 can be asked for, and with groups of 256 threads that
+makes 8 subgroups against the 32 a work group may hold there; on the
+Pixel 9 it cannot be had, because 16 is the only width [DR11, DR9]. So
+size control gives a kernel a known width and full groups on nearly
+every device; it gives today's sort its 32 on a tenth of reports.
 
 **Ways to do without, and what is known of each:**
 
@@ -294,8 +307,9 @@ its 32.
    so a width of 128 never has to be run (synthesis's arithmetic, same
    assumption as above).
 3. *Pin 32 where the driver allows.* A tenth of reports, as above.
-   Covers the Xclipse 940 on the evidence [X2]; not Mali (16 is its
-   width) and not Adreno or PowerVR as reported.
+   Covers the Xclipse 940 [X2] and the Pixel 11 and 11 Pro [DR11] on
+   the evidence; not Mali (16 is its width, and the only one on the
+   Pixel 9 [DR9]) and not Adreno as reported.
 4. *No such sort.* The per-tile form drops the piece sort and the
    frame's radix sort. What it keeps is a sort of each tile's z list in
    shared memory (bitonic, 16 KB, a barrier a step, at most 2,048
@@ -317,9 +331,15 @@ for buffers and shared memory, are core GLSL [V4]. SPIRV-Cross emits
 them for Metal, choosing signed or unsigned min and max from the SPIR-V
 opcode [S1], and KosmicKrisp maps all of them [MK3]. Both layers emit
 every atomic as relaxed and take ordering from barriers [S1, MK3];
-the pipeline relies on no atomic order (C). What is missing on both
-layers is 64-bit atomics [D4, MK2, S1], which no pipeline kernel uses
-(C).
+the pipeline relies on no atomic order (C).
+
+**64-bit atomics are missing in places and used nowhere.** Both macOS
+layers lack them [D4, MK2, S1]; the Pixel 11 and 11 Pro have them on
+buffers and not on shared memory; the Pixel 9 has both [DR11, DR9]. No
+kernel uses a 64-bit atomic in either form: the inventory lists none on
+the pipeline (C), and no kernel file or the probe's patch declares a
+64-bit atomic type (a text search for this document). The shared
+atomics that exist, the sort count's, are 32-bit.
 
 **Doing without anyway** would mean reducing a fill's rows by scan in
 `batch_prefix` and its twins (C); the cost is not measured. The reason
@@ -353,7 +373,9 @@ owner's third question.
   7.5% give 0, which presumably means no support (gatherer's
   inference). Calibrated timestamps, which relate the GPU's clock to
   the CPU's, are listed by 57.48% of devices in the EXT form and 23.74%
-  in the KHR form [G1].
+  in the KHR form [G1]. The Pixel 9 reports compute timestamps at
+  40.69 ns and the Pixel 11 and 11 Pro at 26.04 ns, all with calibrated
+  timestamps [DR9, DR11].
 - wgpu notes that timestamps inside a pass are not available on Apple
   GPUs [R3].
 
@@ -424,6 +446,90 @@ system memory, which cost Vello a lost device on a Pixel 9 Pro and a
 Pixel 10a (2026-08-13 [AR2]). The reporter says hardware with dedicated
 shared memory hides the same bug.
 
+### 3.8 The size of one storage binding
+
+**The gap.** The Pixel 11 and 11 Pro report a storage buffer range of
+128 MiB for one binding; the Pixel 9 reports 2 GiB [DR11, DR9]. 128 MiB
+is also the least a driver may report (memory), so a port that means to
+run anywhere has to live inside it. A single buffer above it must be
+split or reached by device address (gatherer's reading). How the limit
+is distributed over the database was not read. Metal has put no such
+limit on the buffers below.
+
+**Each large buffer against 128 MiB (134.2 MB).** Sizes marked
+[estimate] are arithmetic for this document from an element size in
+the code and a count measured elsewhere; nothing was run. Paris's
+counts are from `research/spinext-gpu-scaling-findings.md` (section 2
+and its measured `entry_capacity`) and the follow-up (sections 6, 10
+and 11). The two columns are Paris at 1280 × 800 and at 2048 × 2048.
+
+| Buffer | Element | 1280 × 800 | 2048 × 2048 | Under 128 MiB? |
+|---|---|---|---|---|
+| Today: piece keys, each of two buffers | 8 bytes a piece; capacity 2^21 (C) | 16 MiB | 16 MiB | yes at any size: the capacity is fixed and larger fills go in chunks |
+| Today: a chain's scratch, largest buffer | 8 bytes a piece (C) | 16 MiB | 16 MiB | yes |
+| Today: the sorter's tables | 2^19 words (C) | 2 MiB | 2 MiB | yes |
+| Today: frame keys, each of two buffers | 8 bytes a key; at most 2^21 keys (C; design/006) | at most 16 MiB | at most 16 MiB | yes |
+| Today: records | 4 + 12·T bytes a key (C) | at most 36 MB at T = 16 [estimate: every one of 185,739 candidates a key] | at most 126 MB at T = 16 [estimate: 640,656 candidates] | yes on Paris if the capacity is not rounded up (not checked). At the full 2^21 keys: 109 MB at T = 4, 210 MB at T = 8 [estimates], about 410 MB at T = 16 (design/006): no at T = 8 and 16. The limit is about 685 thousand keys at T = 16 and 1.34 million at T = 8 [estimates] |
+| Today: the raster pool's entries | 16 bytes an entry (C) | 27.7 MB of content (1,734,159 entries); capacity 2^23 entries, exactly 128 MiB [estimate] | 72.2 MB of content (4,514,799 entries); capacity 2^24 entries, 256 MiB [estimate] | at the limit, then no: the capacity passes it, the content does not |
+| Today: staging, a set | 16 bytes a segment and a 4-byte fill word (design/014) | about 22 MB before items and doubling [estimate: 1,096,346 segments] | about 24 MB [estimate: 1,224,006 segments] | yes |
+| Today: the target | 4 bytes a pixel (C) | 4.1 MB | 16.8 MB | yes, up to about 33.5 megapixels [estimate] |
+| Per-tile probe: coverage, a byte a pixel of every slot of each placement's box | 256 bytes a slot at tile 16 | 47.0 MB (follow-up, section 10) | 162.9 MB, which is 155 MiB (follow-up, section 10) | yes, then no |
+| Per-tile: coverage only for slots with a record or a carry | the same | 29.1 MB (follow-up, section 10) | 65.8 MB | yes; not built: the probe allocates the row above |
+| Per-tile: the same with one shared solid tile | the same | 27.3 MB (follow-up, section 10) | 53.9 MB | yes; not built |
+| Per-tile: records | 16 bytes a record | about 17 MB [estimate: 106,493 edge slots at 10.2 records each] | about 22 MB [estimate: 209,673 at 6.6] | yes |
+
+What the table says:
+
+- **At 1280 × 800 every buffer fits**, the pool's entries only just, by
+  the capacity it had been grown to.
+- **At 2048 × 2048 each form's largest buffer does not fit as it is
+  allocated today**: the pool's entries (256 MiB of capacity) and the
+  probe's coverage (155 MiB). Both fit by content (72 MB of entries, 66
+  MB of coverage written), so at this size the cause is how the buffer
+  is sized: doubling for the pool, whole bounding boxes for the probe.
+- **Allocation by need, which the follow-up already proposes for the
+  per-tile form, clears 2048 × 2048 with a factor of two to spare**;
+  the shared solid tile adds little on Paris (65.8 to 53.9 MB) and
+  more on scenes with interiors (follow-up, sections 10 and 11).
+- **Beyond that size content itself would pass the limit.** Nothing was
+  measured above 2048 × 2048. If one more doubling of each side grew
+  Paris as the last did (entries 2.60 times, written coverage 2.26
+  times), the entries would be near 188 MB and the coverage near 149 MB
+  [estimate: one measured ratio carried one step further].
+- **Coverage kept across frames** for move frames, as the follow-up's
+  section 6 reasons it, is the first per-tile row: it has the same
+  sizes and the same answer.
+- **The records' full capacity** is over the limit at tile sizes 8 and
+  16, which design/006 calls a case for adversarial frames only.
+
+**What the code would change.** For buffers over the limit by capacity:
+grow in steps smaller than a doubling, or size by a count first. For
+buffers over it by content: several buffers in place of one, with the
+kernels that read across the whole pool in one dispatch (composite
+today, the blend in the per-tile form) selecting a binding by index; or
+device addresses, a further optional feature the notes did not look up.
+A split pool also changes the pool's own kernels (grow, compact, copy)
+(synthesis). Cost: not established.
+
+### 3.9 Reading the destination inside a pass
+
+Not a need of today's pipeline or of the probe: both write the surface
+as a 32-bit storage buffer from a compute kernel, with no texture or
+image write and no render pass (C). It bears on blending done in a
+render pass and on effects, so on later designs.
+
+All three devices advertise it: rasterization-order attachment access
+and `VK_EXT_shader_tile_image` on the Pixel 9; `VK_EXT_shader_tile_image`
+and dynamic rendering local read on the Pixel 11 and 11 Pro [DR9,
+DR11]. What is advertised is not what one shipping renderer trusts:
+Flutter's Impeller marks input attachments that read the pass's own
+target as broken on every PowerVR GPU and turns its framebuffer fetch
+off there, matching GPUs by "CXT" and "DXT" in the device name, which
+covers the Pixel 10 and the Pixel 11 [IM]. Its source gives no reason
+and does not say whether the tile-image extension or local read has the
+same trouble. Impeller does run on Vulkan on those GPUs; it refuses
+PowerVR series before CXT and Pixel 10 drivers before 25.1 [IM].
+
 ## 4. Which variation is most portable, and does the order of work change
 
 ### 4.1 The ranking, by features needed
@@ -443,7 +549,8 @@ target notes do not contradict):
    atomic min, max and or, and pays the sort's cost of section 3.2.
 4. **Today's pipeline as it runs** needs a width of 32 as well, which
    the notes find on Apple GPUs and, by pinning, in a tenth of recent
-   Android reports (section 3.2), the Xclipse 940 among them.
+   Android reports (section 3.2): the Xclipse 940 and the Pixel 11 are
+   among them, the Pixel 9 is not.
 
 So the owner's guess holds in direction: the sort is the least portable
 part and tile-based coverage does not share its problem. Two
@@ -451,7 +558,10 @@ corrections. The operations are nearly everywhere; the width is not,
 though a scatter written for 16, 32 and 64 would have a width to run
 at on 95% of reports. And 64-bit integers, not subgroups, are the gap
 that reaches every variation, unless a Vulkan version floor removes it
-(section 3.1).
+(sections 3.1 and 4.4). The limit of 128 MiB a storage binding (section
+3.8) does not separate the variations: each form's largest buffer
+passes it at 2048 × 2048 as allocated today, and neither does by
+content.
 
 **If "portable" includes "checkable on another driver", the most
 portable variation is the per-tile form with an integer rule.** That is
@@ -518,6 +628,29 @@ terms): the per-tile form's assumptions that are Apple's are the cost
 of contended atomic adds and of shared memory, both unmeasured on a
 mobile GPU; today's pipeline has those and adds the width of 32 and
 64-bit keys.
+
+### 4.4 What a Vulkan 1.4 floor would and would not guarantee
+
+- **Would, by the version's own rules:** 256 invocations a group and
+  compute timestamps [V2]; subgroup size control, core since 1.3 [V1].
+- **Would in practice, not by rule:** 64-bit integers. They are on
+  98.16% of entries at 1.4 and up [G1] and on all three devices read
+  in detail [DR9, DR11]; what requires them is the Android 17 chipset
+  profile [A3], not the version as far as the notes show.
+- **Would not:** a width of 32 (the Pixel 9 reports Vulkan 1.4 and has
+  16 only); more than 128 MiB a storage binding, or 64-bit atomics on
+  shared memory (the Pixel 11 reports 1.4 and has neither); results
+  that are right (section 5.4); or the cost of anything. It also leaves
+  a tenth of today's entries, against three fifths at 1.3 [G1].
+
+So the floor decides one piece of work, the 64-bit rework of section
+3.1, and nothing else in this document: the sort's width, the binding
+limit, explicit ordering and driver defects are the same at 1.3 and at
+1.4. The evidence therefore does not pick a floor. A floor of 1.3 keeps
+about six times the entries and makes the two-word rework necessary for a
+fifth of them, at a cost nobody has measured (option 1 of section 8
+would measure it on Metal). A floor of 1.4 avoids that rework and
+little else.
 
 ## 5. Byte-equality as a port's oracle
 
@@ -621,7 +754,10 @@ All are single reports unless said otherwise; none was reproduced.
   believes it a driver defect (2026-10-06 [P4]). Wrong bit-field
   results and a crash with subgroup reductions on an earlier driver
   (2026-07-17 [P2]). Spinext reuses scratch buffers between stages (C),
-  so the first is a direct risk (gatherer's inference).
+  so the first is a direct risk (gatherer's inference), and the Pixel
+  11 and 11 Pro are PowerVR parts. A shipping renderer's own list of
+  PowerVR exclusions is in section 3.9 [IM]; it concerns attachment
+  reads, not compute.
 - **Adreno.** Integer dot-product shaders give wrong results or aborts
   on 750, 830 and 840 as of 2026-12-22 [Q6]. Compute shaders fail to
   build when one struct type is both the element of a shared array and
@@ -834,9 +970,13 @@ deletes. Leaves unknown: everything in section 6.4.
 
 **(d) Any of (a) to (c) on an Android device.** The first step that
 says anything about Android. Would prove what the layer cannot: a real
-width, a real driver, real memory. Needs: a device and its toolchain.
-The check script's Android clippy stage already holds the Spinext
-crates to building for `aarch64-linux-android` (D-103); nothing has run
+width, a real driver, real memory. It waits for a device: this
+project can measure no Android device now. The three devices read in
+detail say what such a run would meet: a Pixel 9 would force a width
+of 16 on the sort; a Pixel 11 would allow its 32 and would bring the
+128 MiB binding limit and the PowerVR reports of section 5.4. The
+check script's Android clippy stage already holds the Spinext crates
+to building for `aarch64-linux-android` (D-103); nothing has run
 there.
 
 ## 9. Not established, and what to check first
@@ -845,17 +985,23 @@ there.
 
 About the targets:
 
-- `shaderInt64` on Adreno 8xx with Qualcomm's driver, on Arm's own
-  driver and on Imagination's own driver.
+- `shaderInt64` on Adreno 8xx with Qualcomm's driver, and on Arm's and
+  Imagination's drivers other than the three devices read in detail.
+- Anything measured on an Android device: every Android fact here is
+  what a driver advertises or what someone else reported.
+- The storage binding limit over the database (only two devices' values
+  were read), and on the two macOS layers.
+- Why Impeller distrusts PowerVR's attachment reads, and whether the
+  tile-image extension or local read shares the trouble.
 - `shaderInt64` and subgroup widths by GPU vendor or family. No summary
   page of the public device database offers such a split or a vendor
   filter, and it was not approximated from device lists. So how much
   of the missing fifth at Vulkan 1.3 is Qualcomm's is not known.
 - Shares of devices in use, as against reports submitted.
-- Whether a width can be pinned on Mali and on PowerVR, vendor by
-  vendor (99.3% of reports can, of whatever vendor); exactness of any
-  subgroup sort at 128, which the database's minimums suggest never
-  has to be run.
+- Whether a width can be pinned on every Mali and PowerVR part (it can
+  on the Pixel 9 and the Pixel 11, and on 99.3% of reports of whatever
+  vendor); exactness of any subgroup sort at 128, which the database's
+  minimums suggest never has to be run.
 - Qualcomm's compute guidance (the page returned only its title) and
   any Samsung document on Xclipse compute.
 - Fuchsia: any required compute feature beyond a conformant Vulkan 1.1
@@ -891,6 +1037,9 @@ About the code (kernel-needs, section 6):
 - The per-tile form on clips, on its 64-bit paths and past 2,048 keys
   in a tile.
 - What the barriers a port must insert would cost.
+- Whether the records' capacity is rounded up, how the pool's capacity
+  grows past 2^24 entries, and any buffer's size above 2048 × 2048
+  (section 3.8's estimates rest on these).
 
 ### 9.2 What to check first, if the owner wants to go on
 
@@ -905,15 +1054,17 @@ About the code (kernel-needs, section 6):
    subgroup picture moves with the floor is not known: widths by
    Vulkan version were not read. Over all versions the operations and
    size control are nearly universal and a width of 32 is available in
-   a tenth of reports.
+   a tenth of reports. What a floor of 1.4 does and does not settle is
+   in section 4.4.
 2. **A split by vendor, if the decision turns on one.** The fleet
    figures above needed no person: the database's summary pages were
    read on the owner's behalf (its `robots.txt` disallows automated
-   reading; eighteen page loads in all, each listed in the notes). What
-   those pages cannot give is `shaderInt64` or widths by GPU vendor or
-   driver generation: no summary page has a vendor filter. That needs a
-   person going through device lists, or dumps from the devices that
-   matter.
+   reading; eighteen page loads in all, each listed in the notes), and
+   three devices' reports were read the same way. What the summary
+   pages cannot give is `shaderInt64` or widths by GPU vendor or driver
+   generation: no summary page has a vendor filter. That needs a person
+   going through device lists, or more single reports of the devices
+   that matter, as for the Pixel 9 and the Pixel 11.
 3. **The Metal bugs against the native kernels.** Reading the driver's
    workaround page (entries 3 and 19) against the sorter's count and
    its indirectly dispatched kernels needs no download and concerns the
@@ -925,6 +1076,10 @@ About the code (kernel-needs, section 6):
    and loader are bundled), before asking for the download.
 6. **The per-tile decision's timing**, since options (a) and (c) carry
    code that decision may delete (section 4.3).
+7. **Buffer sizes against 128 MiB**, in whichever design comes next:
+   the limit is the least Vulkan allows (memory) and is the Pixel 11's
+   value, so a buffer that grows with the surface needs a stated answer
+   (section 3.8). No Vulkan is needed to settle it.
 
 ## Sources cited
 
@@ -973,6 +1128,16 @@ it has one. Files named `main` or `trunk` are that day's copy.
 - P1: Pathansan/pixel10-tensor-g5-powervr-dxt-guide, hardware and
   driver profile (last commit 2026-12-18). P2, P4: Imagination forum
   topics 4291 (2026-07-17) and 4303 (2026-10-06)
+- DR9: vulkan.gpuinfo.org device report 51222, Pixel 9 (Mali-G715),
+  Arm driver r54p3, Vulkan 1.4.343, Android 17 (submitted 2026-08-22)
+- DR11: vulkan.gpuinfo.org device reports 51646, Pixel 11 (submitted
+  2026-09-09, driver 25.3, Vulkan 1.4.317) and 54199, Pixel 11 Pro
+  (2026-12-14, driver 26.1, Vulkan 1.4.344), both PowerVR
+  CXTP-48-1536; the two agree on every row used here
+- IM: Flutter engine source, Impeller's Vulkan backend:
+  `workarounds_vk.cc` (the `powervr_gpu` branch), `capabilities_vk.cc`
+  and `driver_info_vk.cc` (`IsKnownBadDriver`); the notes give no
+  revision or date
 - F1, F2: Fuchsia's Magma porting guide and RFC-0198
 - R1, R4: jaesung-cs/vulkan_radix_sort README (2026-11-23) and issue 25
 - R2: linebender/vello README and `research/` READMEs (2026-12-21)
