@@ -7,6 +7,11 @@
 //! demo needs: a background color and a list of solid-colored shapes. It
 //! deliberately contains no Vello, kurbo, or wgpu types, so the crates above
 //! the render boundary can build scenes without seeing renderer internals.
+//!
+//! [`SceneSpec`] is that list. [`Scene`] is the same with images among its
+//! items ([`ImageItem`], design/024), and is what a renderer is given.
+
+use crate::scene_image::{ImageDesc, ImageItem, ImageSupport, SceneError, SceneImageId};
 
 /// An sRGB color with straight (unpremultiplied) alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,5 +87,61 @@ impl SceneSpec {
             background,
             items: Vec::new(),
         }
+    }
+}
+
+/// One draw of a [`Scene`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SceneItem {
+    /// A shape filled with a solid color.
+    Fill(Item),
+    /// An image.
+    Image(ImageItem),
+}
+
+impl From<Item> for SceneItem {
+    fn from(item: Item) -> Self {
+        Self::Fill(item)
+    }
+}
+
+impl From<ImageItem> for SceneItem {
+    fn from(item: ImageItem) -> Self {
+        Self::Image(item)
+    }
+}
+
+/// A whole frame's scene, as [`SceneSpec`], with images among the items.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    /// The color of every pixel no item covers.
+    pub background: Color,
+    /// The shapes and images, back to front.
+    pub items: Vec<SceneItem>,
+}
+
+impl From<&SceneSpec> for Scene {
+    fn from(spec: &SceneSpec) -> Self {
+        Self {
+            background: spec.background,
+            items: spec.items.iter().map(|&item| item.into()).collect(),
+        }
+    }
+}
+
+impl Scene {
+    /// Whether a renderer that reports `support` can draw the scene: the
+    /// first image item it cannot, in list order, with the first of
+    /// [`Refusal`](crate::Refusal)'s reasons that holds. `desc_of` gives
+    /// what a held image is, and `None` for any other. Fills always pass,
+    /// and so does an image item whose source rectangle is empty but which
+    /// is otherwise in order: it draws nothing.
+    pub fn check(
+        &self,
+        support: ImageSupport,
+        desc_of: impl Fn(SceneImageId) -> Option<ImageDesc>,
+    ) -> Result<(), SceneError> {
+        let _ = (support, &desc_of);
+        todo!("i6")
     }
 }

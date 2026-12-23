@@ -16,7 +16,8 @@ use vello_common::geometry::RectU16;
 use vello_common::kurbo::{Circle, Rect, Shape as KurboShape};
 
 use crate::gpu::Gpu;
-use crate::scene::{Color, SceneSpec, Shape};
+use crate::scene::{Color, Scene, SceneItem, Shape};
+use crate::scene_image::{ImageDesc, ImageError, ImageSupport, SceneImageId};
 
 /// Everything a backend needs to draw one frame into one target. Opaque
 /// outside this crate: constructed by the engine, never by callers.
@@ -28,16 +29,59 @@ pub struct RenderTarget<'a> {
     pub(crate) height: u32,
 }
 
-/// The renderer seam. Implementations translate [`SceneSpec`] into their own
+/// The renderer seam. Implementations translate [`Scene`] into their own
 /// scene representation and draw `damage`'s region into the target.
+///
+/// The image methods have defaults, so a renderer without images implements
+/// only [`render`](Self::render) and [`resize`](Self::resize). One with
+/// images says how much of them it can do; it is never given an item, or an
+/// image, beyond that word.
 pub trait Renderer {
     /// Draws `scene`'s damaged region into `target`, leaving the target
     /// containing the result. `damage` may extend beyond the target; the
-    /// implementation clamps. Never called with empty damage.
-    fn render(&mut self, scene: &SceneSpec, target: &mut RenderTarget<'_>, damage: &Damage);
+    /// implementation clamps. Never called with empty damage. The scene has
+    /// passed [`Scene::check`] with this renderer's
+    /// [`image_support`](Self::image_support), and its images were put.
+    fn render(&mut self, scene: &Scene, target: &mut RenderTarget<'_>, damage: &Damage);
 
-    /// Adapts to a new target size (target format never changes).
+    /// Adapts to a new target size (target format never changes). Images
+    /// put before are kept.
     fn resize(&mut self, gpu: &Gpu, width: u32, height: u32);
+
+    /// What the renderer can do with an image. The answer never changes.
+    fn image_support(&self) -> ImageSupport {
+        ImageSupport::None
+    }
+
+    /// Takes in an image of `desc` with the texels `bytes`, tightly packed
+    /// rows, or gives an image it has under `id` new texels; `desc` is then
+    /// the same. Every later [`render`](Self::render) draws these texels,
+    /// every earlier one the texels before them.
+    ///
+    /// The caller has checked `desc` against the limits and
+    /// [`image_support`](Self::image_support), and the bytes' length. An
+    /// image the renderer has no room for is an error, not a panic, and
+    /// changes nothing.
+    fn put_image(
+        &mut self,
+        gpu: &Gpu,
+        id: SceneImageId,
+        desc: ImageDesc,
+        bytes: &[u8],
+    ) -> Result<(), ImageError> {
+        let _ = (gpu, id, bytes);
+        Err(ImageError::Unsupported {
+            kind: desc.kind,
+            support: self.image_support(),
+        })
+    }
+
+    /// Lets go of an image it was given with
+    /// [`put_image`](Self::put_image). No later scene names it; frames
+    /// already rendered keep their pixels.
+    fn drop_image(&mut self, gpu: &Gpu, id: SceneImageId) {
+        let _ = (gpu, id);
+    }
 }
 
 /// The vendored vello_hybrid backend (upstream PR #1737 stack; design/002).
@@ -78,9 +122,13 @@ impl VelloRenderer {
     /// Replays `spec` into the retained vello scene. Whole-scene, every
     /// frame: cross-frame reuse of the strip representation is the known
     /// residual cost (design/002, "Rendering only the damage").
-    fn build_scene(&mut self, spec: &SceneSpec) {
+    fn build_scene(&mut self, scene: &Scene) {
         self.scene.reset();
-        for item in &spec.items {
+        for item in &scene.items {
+            let item = match item {
+                SceneItem::Fill(item) => item,
+                SceneItem::Image(_) => todo!("i6"),
+            };
             self.scene.set_paint(to_vello_color(item.color));
             match item.shape {
                 Shape::Rect { x0, y0, x1, y1 } => {
@@ -100,7 +148,7 @@ fn to_vello_color(c: Color) -> AlphaColor<vello_common::color::Srgb> {
 }
 
 impl Renderer for VelloRenderer {
-    fn render(&mut self, scene: &SceneSpec, target: &mut RenderTarget<'_>, damage: &Damage) {
+    fn render(&mut self, scene: &Scene, target: &mut RenderTarget<'_>, damage: &Damage) {
         self.build_scene(scene);
         let background = to_vello_color(scene.background);
         let render_size = vello_hybrid::RenderSize {
@@ -154,5 +202,25 @@ impl Renderer for VelloRenderer {
 
     fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) {
         *self = Self::new(gpu, self.format, width, height);
+    }
+
+    fn image_support(&self) -> ImageSupport {
+        todo!("i6")
+    }
+
+    fn put_image(
+        &mut self,
+        gpu: &Gpu,
+        id: SceneImageId,
+        desc: ImageDesc,
+        bytes: &[u8],
+    ) -> Result<(), ImageError> {
+        let _ = (gpu, id, desc, bytes);
+        todo!("i6")
+    }
+
+    fn drop_image(&mut self, gpu: &Gpu, id: SceneImageId) {
+        let _ = (gpu, id);
+        todo!("i6")
     }
 }
