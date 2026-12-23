@@ -30,6 +30,12 @@ item when he has gone over it. He may undo any of them.
       goes to the front-most child first; when one effect does not fit,
       smaller ones are still tried.
 
+- [ ] **The same edit as `frames` in a second helper** (2026-12-22,
+      tracer branch, `src/workloads/trace_glyph.rs`): the line that a
+      block has exactly one track is gone, since GPU tracks now join it;
+      the next line still checks that the first is the measuring
+      thread's.
+
 ## Waiting for him
 
 - [ ] **design/025**, frames that draw several images first: seven

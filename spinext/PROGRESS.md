@@ -1110,3 +1110,4 @@ them are in the log below (search for "S2").
 - 2026-12-22 21:01 PST: **fs1-t written, ready to build** (15 tests); one gap it found in design/025 is fixed in the text (only a frame's first render call may compact). Builder fs1 starts writing. design/026 revised (start only with what is kept either way; no download asked yet), second review pass running.
 - 2026-12-22 21:03 PST: **design/026 is In review with Josh**; its own pick is to wait for the per-tile decision. Nothing is started on it.
 - 2026-12-22 21:03 PST: **fs1 written, ready to build.** Its builder found that my ruling 5 contradicted the design and two tests (`set_waits` is the staging set's); the ruling is corrected, the tests stand.
+- 2026-12-22 21:04 PST: **tr3 and fs1 written, ready to build.** One more test helper on the tracer branch loses its one-track line (D-119, in `plan/walkthrough.md`).
