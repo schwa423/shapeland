@@ -152,7 +152,11 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do; to be checked with
-      Apple's recorder, no root needed. Then: whether the line that ends
+      Apple's recorder, no root needed. (2026-12-23: two of three pairs of
+      recordings showed it, so not confirmed; three more pairs, their rule
+      fixed beforehand, follow. Ordinary pans were judged 9 to 20% faster;
+      the frame that rebuilds the margin up to 24% slower:
+      `spinext/reports/per-tile-pan-trimmed.md`.) Then: whether the line that ends
       the rule is judged at an equal clock; growth 1.25 for the pool
       (eleven rows of twelve under the line) with an exception for Tiger
       2048 crossing back in; trimming only shapes larger than the guard
