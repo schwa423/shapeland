@@ -1205,3 +1205,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:25 PST: Part F built on `spinext-vk` (`a7b3264`); how the quiet run is judged is written down beforehand in `steps/day-1223.md`.
 - 2026-12-23 12:26 PST: design/029 ready for Josh (five questions; in the walkthrough).
 - 2026-12-23 12:28 PST: design/028 ready for Josh (four questions; in the walkthrough). i6 built and passing on its branch.
+- 2026-12-23 12:30 PST: second set of work beside the timing run (`steps/day-1223b.md`): GPU failure study, review of i6, walkthrough cards, e5's tests (written now, compiled after).

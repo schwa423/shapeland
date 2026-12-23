@@ -22,6 +22,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `spinext-demo` | The demo's window up to 4096 pixels a side | merging | One constant and its test; goes in with the next full check |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
+| `spinext-e5` | Soft shadows of known shapes in the demo (design/022, step e5) | being built | Tests, then the builder, then a full check |
 | `spinext-i6` | Images in Shapeland's own renderer interface (design/024, i6) | being built | Its tests, then its builder, then a full check |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
