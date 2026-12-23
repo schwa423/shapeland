@@ -286,3 +286,138 @@ fences, so the document can lean on that. Proposed, to about 3,500 words:
 4. **Say early that o1 and o2 alone are asked for now**, and that they use no GPU.
 
 After the revision only M1 to M3 need a second reading. Nothing found overturns a pick of the design.
+
+---
+
+# Second reading (design/028 at `2fe06f9`, 449 lines, 4,247 words)
+
+Read: the revised design whole, against M1 to M6 above and design/029 as revised. Reading and one small
+CPU model; same marks. A bare line number is now the revised design's.
+
+## Verdict
+
+**Not yet ready for the owner: three points remain, each a paragraph.** The structure, the length and
+the four questions are right. M4 and M5 are closed. M1 to M3 are closed for one image in frames that
+all get drawn; the walk below finds what is left with several images, a refused frame, and the new
+event. M6 is nearly closed. No pick is overturned.
+
+## What remains
+
+### R1. A producer may write what the GPU still reads: the event has no prefix rule (113-118, 119-121)
+
+A done value v is now "the point (event, v)". That holds only if the event cannot reach v while an
+earlier command buffer still runs. Command buffer v (a frame reading texture A) and v + 1 (an upload, a
+flush, a copy, anything sharing no tracked write with v): if v + 1's signal lands first, the event
+reads v + 1, the point v is "reached", and A's producer writes under frame v.
+
+- `Timeline` guards against exactly this: completed advances only over a prefix [R, design/014, "The
+  counter"; `model/timeline.rs` 233-245]. design/019 section 3 states that nothing "needs command buffers
+  to complete in commit order". The event would be the first thing that does.
+- Whether two command buffers of one queue ever overlap on this GPU is listed as not established [R,
+  `research/spinext-overlap.md` 199]. `MTLCommandBuffer.h` says nothing of other command buffers. Only
+  Metal 4's queue-level `signalEvent` promises "after all GPU work prior to this point" [R,
+  `MTL4CommandQueue.h` 261]. A Vulkan timeline semaphore's signal does cover all earlier submissions
+  (memory).
+- I do not say it happens. I say the safety of every release now rests on it, and "Not known" (445-447)
+  does not list it.
+
+Proposed: state the assumption in section 1 and "Not known". Close it in one of two ways: a source for
+Metal's order; or a guard, for instance a chain of `MTLFence`s, or a wait at the head of a command
+buffer on this same event at the value before its own. That wait is on the renderer's own work, not on a
+producer; but it ends any overlap and hangs behind a failed command buffer, so it has a price. o0 tests
+for it: a long command buffer, then a short one that shares nothing, the event read from the CPU. A test
+that finds none is evidence, not proof; say so.
+
+Also, `Timeline::commit` gives the value *after* `commit()` [R, `images.rs`, `ImagePass::commit`]; the
+signal must be encoded before it. The value has to be reserved first, at every commit site. "Inside the
+renderer nothing changes" (119) should say that.
+
+### R2. A refused or dropped frame loses damage (153-156)
+
+The caller keeps the rectangles "since the content it last *took*, and copies and damages that union".
+Taken is not drawn. Latch 5 takes content 3 (copied, or C borrowed); the frame is refused, perhaps for
+another session's error; latch 6 finds nothing new, or content 4 changed elsewhere. Content 3's
+rectangles are gone and the old pixels stay. The first draft's sentence on a frame that failed or was
+dropped is no longer in the text.
+
+A model of one image, random contents and refusals (12 steps, 1 frame in 4 refused): wrong pixels in
+13,220 of 20,000 sequences by the text's rule, 0 when the damage is kept since the content last *drawn*
+[C]. Proposed: "Two unions are kept. What is *copied* is the union since the content last copied. What
+is *damaged* is the union since the content that was in the last frame committed to that target; a frame
+refused or abandoned clears nothing." Add a refused frame to prediction 4 and to the latch in o2.
+
+### R3. Order is ruled per image, but updates are applied whole (147-150, 162-163, 166-167)
+
+Update 1 holds contents X1 and Y1; update 2 holds X2. X1 and X2 are ready, Y1 is late or dead.
+
+- By 147-150 the caller takes X2 and skips X1. When Y1 becomes ready, update 1 applies: X1 is already
+  given back, and update 1's paint fields for X come back after update 2's.
+- By 162-163 X1 waits for Y1, so a dead point *does* hold another image, against 166-167.
+
+Proposed: "Order is an update's, within a session. At a latch the caller applies the longest run of
+updates, from the oldest, whose contents are all ready. Of each image it takes the newest content in
+that run and skips the rest; paint fields end at their last value in the run. A point that never fires
+holds its own session's later updates, and no other session's." The latch type of o2 should take updates,
+not contents.
+
+## Every order walked again
+
+| Order | Producer writes under a read? | Release never comes? |
+|---|---|---|
+| Copied: hand over, copy, frames in flight | no, but for R1 | no: the point is on the event |
+| In place: borrow, frames, replaced, give back | no, but for R1: later frames naming it are refused, and v is the last that did | no |
+| Skipped content, done value zero | no: nothing named it. If its texture is also on an earlier loan, that loan's own value still binds the producer (172-173) | no |
+| Late, then ready out of order | no | no; R3 for several images |
+| Never ready | no | later contents of the session wait; closing it gives them back at zero |
+| Frame refused, or `abandon_frame` after an image render | no: a refused render commits nothing; a committed image render raised the value | no; the picture is wrong (R2) |
+| Idle screen | no | no for a release. The acquire side still needs a loop (169-171) |
+| Failed command buffer | no more reads | **yes, until OQ-71**: see below |
+| Copy or import *refused* (format, size) | no | **yes as written**: the content is neither taken nor skipped. Say: given back at zero |
+| Renderer closed while images are lent | no | **yes as written**: nobody gives the value. Say: give back all loans first |
+
+**Does refusing `release_image` while lent leave a caller stuck? No.** `give_back_image` cannot fail for a
+borrowed image, and needs no wait; `release_image` then succeeds at once, though frames still read the
+texture, because command buffers retain it. One line is worth adding: `release_image` is on
+`spinext-core`'s trait and `give_back_image` on `MetalRenderer` only, so code that holds images through
+the trait must leave outside images to whoever lent them.
+
+**The failed command buffer (130-133).** "Ends the process today, and every loan with it" is not so for a
+producer in another process, which goes on waiting for an event nobody will signal; and a Rust panic ends
+a thread, where the toy platform gives each component its own (`plan/background.md`). Say that a producer
+waits with a limit or watches the session's end. Leaving the rest to OQ-71 is right, and the condition
+set on it is the right one.
+
+## The six items
+
+| Item | State |
+|---|---|
+| M1 order, skipping | closed for one image; R2, R3 |
+| M2 releases | closed for the idle screen and for `release_image`; R1 opened by the fix |
+| M3 content and paint together | closed (157-163, 236-240) |
+| M4 the copy | closed: one command buffer, ⌈textures / 8⌉ |
+| M5 SPEC | closed: 274-279 is enough; no rule changes |
+| M6 design/029 | version and damage closed. Forms differ still: 4 here (outside holds every block, compiled by `enable_outside_images`), "up to five", compiled "at first use", in 029 section 4 |
+
+## The exception to design/024's prediction 5
+
+**Stated plainly in section 3 (199-202) and named in the header, but not where the owner decides.** Q4 (a)
+and "What approval covers" give it by number only, and the Summary's table leaves it out. Put the meaning
+into Q4 (a): "a frame gets one more dispatch for every 8 outside textures that changed, or part of 8,
+where design/024 promised that dispatches do not grow with images".
+
+## Smaller points
+
+- **A resize must copy everything.** Content 3 larger than content 2 needs a new pool image, which is
+  zero; the union alone would leave the rest black. Say: the first content into an image is copied whole.
+- **"One id a texture" (265-266)** does not see a second texture object over the same IOSurface, or a
+  view. Compare those too, or make it the caller's duty in words. Otherwise the double loan of S6 is open.
+- **Row 4 of the table** (29) has C borrowed, then A given back; 284-285 says give back, then borrow.
+  Pick the second. It is the caller that swaps, not the producer.
+- **One call copies for many producers**, and any bad copy refuses all of them (188-196): the error must
+  name the copy's index, so that the caller drops one and not all.
+- **1.10 (303-306)** counts two steps. With design/029 built there are three below the outside form or a
+  fifth form: up to 1.16 [C]. Give one bound against the plain form.
+- **Q3 (b)** counts "a loop that must run on an idle screen" against polling. Under (a) one still runs
+  while a content is pending (169-171). Say so; (a) stands without it.
+- The version (220-226) is "a count an image", but a producer in place alternates two ids: say it counts
+  the contents of the image as `crates/render` knows it.
