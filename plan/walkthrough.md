@@ -131,3 +131,15 @@ item when he has gone over it. He may undo any of them.
       Paris's zoom hitches 10 to 11% shorter, but every steady Paris
       zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
       otherwise. The pick: leave it, and try design/027 for the hitches.
+- [ ] **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
+      when memory was compacted twice in quick succession, a stored shape
+      could come out wrong, because the second pass overwrote a table the
+      first had yet to read. design/014 asked for the wait; the code left
+      it out. Fixed, with a test that shows the wrong shape. The check
+      that would have told us runs only in debug builds, and the full
+      check runs in release: that check is now always on. To discuss:
+      whether part of the GPU suite should also run in debug.
+- [ ] **GPU images' small readings** (step i5's tests; `steps/i5.md`
+      lists them): the order of errors for a render into an image, when a
+      growth's copy runs, alignment, and what happens to words and reads
+      outside the pool.
