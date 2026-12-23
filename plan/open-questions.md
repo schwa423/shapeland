@@ -590,6 +590,11 @@ section.
   Instruments, and the trace format on Android and Fuchsia (D-103).
   Update 2026-12-23: the tracer is on `spinext` and passed its replay
   (design/021); its overhead report (t6) is still to run.
+  Tried 2026-12-23 at Josh's suggestion: `xctrace` records Metal System
+  Trace and GPU counters from the command line, and exports "Compute
+  Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
+  built: a script for it, and the counter as a track in our own trace
+  (needs the paired clocks of OQ-48).
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
