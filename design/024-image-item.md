@@ -1,9 +1,8 @@
 # 024 — An image item for the renderer abstraction and for Spinext
-Status: In review
+Status: Approved (2026-12-22)
 Answers: OQ-51. Answers in part OQ-25 (images; gradients stay open)
 and OQ-53 (the image word of a renderer's capabilities). Basis: D-111,
-design/022 section 2 (call B), step e3. Would amend, in steps this
-draft asks approval for: `spinext/SPEC.md` (R7, R8, R12, R14, R16,
+design/022 section 2 (call B), step e3. Amends, in its steps: `spinext/SPEC.md` (R7, R8, R12, R14, R16,
 R37, R38, R41, the note after R45, R46, R47; new R49, R50, P7 to P9,
 example 9.11; all written out in Appendix A) and one sentence of
 `spinext/COUNTERS.md`. Raises OQ-57, OQ-58.
@@ -141,7 +140,7 @@ The full text is Appendix A; its core is R50:**
   reading texels only the GPU has seen. The clamp makes every image
   valid input; R39 stays within 255 [C].
 - **Limits (Q6).** m ≤ 8 covers sigma up to 1,023 px (design/022's
-  m = ⌊log2(sigma / 2)⌋). 2^25 texels is 128 MiB at four bytes, the
+  m = ⌊log2(sigma / 2.5)⌋). 2^25 texels is 128 MiB at four bytes, the
   least a Vulkan driver may allow one binding (VF 3.8). A surface may
   have 2^26 pixels, so not every render fits in an image.
 - **Properties.** P7: at m = 0 the paint is the texel. P8: an image

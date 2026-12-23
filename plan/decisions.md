@@ -1723,3 +1723,50 @@ Josh approved it on the `spinext-020` branch:
 the pairs of `ratio_pairs()` whose numerator starts with `text/`,
 since later groups of design/020 add their own pairs to that list. No
 other assertion changes.
+
+## D-114 — design/022 amended after probes e1 and e2 (2026-12-22)
+
+Josh approved the change **and asked to go over it with him later**.
+The probes (branch `spinext-e1`) found the design's scale rule over
+its own bound of 4/255 near sigma 8, 16, 32 and 64.
+
+- m = max(0, ⌊log2(sigma / 2.5)⌋) in place of sigma / 2, so a sigma is
+  at least 2.5 texels: at most 2.76/255 for a closed form and 3.72 for
+  a path caster over sigma 1 to 80.
+- The variance taken from sigma_t² is 1/6 + 1/(12·4^m) texel² for a
+  closed form and 1/12 more for a path caster, in place of 1/4.
+- A path caster at sigma under 2.5 px is rendered in half-pixel texels.
+- Scratch between passes holds 16-bit floats, at twice the bytes.
+
+Following from it: where m drops, an image has four times the texels
+(a 400 × 300 caster at sigma 8: at most 39,375 bytes, not 9,944), and
+prediction P3 is restated so. Q7 is answered by the design's own rule:
+**(A), full size then halved**, since (B), rasterized small, fails the
+bound (up to 21/255 where strokes cross, 71 at abutting tiles).
+
+## D-115 — Step t2's five compiled differences accepted (2026-12-22)
+
+Josh accepted the five lines of `symbol-diff` between `34cb92d` and
+`a488645`, **and asked to go over them with him later**: four are a
+renumbered closure in `trace::diff::run`; one is
+`RawVec<FillRule>::grow_one`, from the dependency line of `df7ceea`.
+None comes from a marker. Step t3 may start; the merge still needs the
+judged comparison.
+
+## D-116 — design/024 (the image item) approved (2026-12-22)
+
+Josh approved the design with its ten picks, **and asked to go over it
+with him later**. It covers what its section "What approval covers"
+says: Appendix A as the amendment to `SPEC.md`, the one sentence of
+`COUNTERS.md`, the protected files of Appendix C and no other, probe i0
+and steps i1 to i7 each on its must-pass, about 30 minutes of GPU time
+at gates, and the writing of design/025. OQ-51 is answered; OQ-25 and
+OQ-53 in part; OQ-57 and OQ-58 are added.
+
+## D-117 — Helpers of the side scroller's tests edited (2026-12-22)
+
+Josh approved it on the `spinext-020` branch, **and asked to go over it
+with him later**: in `game/tests.rs`, `GameBlock { policy }` gains
+`pace: GamePace::B2b`, and four matches gain an arm for the policies
+that step a9 adds, unreachable in step a8's tests. No assertion
+changes.
