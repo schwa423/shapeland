@@ -1183,3 +1183,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 10:06 PST: op1 written on `spinext-opaque` (`cca3a37`); one GPU case without images was killed once ("Impacting Interactivity") and then passed when its file was rerun (see STATE).
 - 2026-12-23 10:09 PST: **The meadow scene is drawn** (`spinext-cute`): demo scene and two `game` units, 1080p and 4K. Full check and merge after the per-tile timing.
 - 2026-12-23 10:17 PST: D-135 (Vulkan 1.3 floor). Josh likes the meadow; proposed to him: time the Tigers' side scroller once more tonight for design/020's questions, then only the meadow as routine.
+- 2026-12-23 10:18 PST: **design/025's CPU model (f1) merged** into `spinext` (`f149616`; full tier 09:41 to 10:18, 3,699 passed, 0 failed; crates equal to the checked tree). The renderer part f2 is not built (D-122).
