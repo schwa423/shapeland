@@ -873,3 +873,13 @@ section.
 - **OQ-58 — How a pass outside the renderer works on pool images:**
   compute over the buffer, or textures with a copy each way; decided
   with i0's figures, design/022's e1 and e2, and the first tiler run.
+- **OQ-59 — Drawing a blur's input small (pinned by Josh, 2026-12-22).**
+  design/022's Q7 fell to (A), the full-size render then halved, because
+  (B), rasterizing at the working scale, fails the 4/255 bound: up to 21
+  where strokes cross and 71 at abutting tiles (D-114). (A) is accepted
+  for the first build; drawing small is the obvious optimization, since
+  it saves the full-size render, the halving passes and most of the kept
+  memory. To try: rendering one or two levels finer than the working
+  scale and halving the rest; (B) only for content without crossing or
+  abutting edges; a bound judged by eye in place of 4/255. Status:
+  **Open**; revisit once `Blur` works in the demo (design/022 step e6).
