@@ -1794,3 +1794,14 @@ Read narrowly, as exceptions of D-118's kind:
   `SPEC.md` or `COUNTERS.md`, approval of a design, merging work whose
   design he has not approved, downloads, installs.
 - Each one is entered in `plan/walkthrough.md` when it is made.
+
+## D-120 — Per-tile: the cause of its slow crossings is measured before anything is rebuilt (2026-12-23)
+
+Josh: "Yes, do the per-tile measurement". Covered: experiments 1 and 2
+of `research/spinext-per-tile-slots.md` section 6, on the per-tile side
+branch only: the records stage's by-slot and by-segment dispatches timed
+apart, and empty and solid slots counted; one short GPU run; no kernel
+changes; nothing merged. If the by-slot part is under 80% of the stage on
+Paris 2048 x 2048 `crossing-back-in`, the rebuild (form F1) is dropped
+and per-tile stays an option for pans and shapes drawn once. If not, the
+rebuild comes back to him as a question of its own.
