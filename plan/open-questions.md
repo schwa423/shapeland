@@ -953,7 +953,10 @@ section.
   The client needs to know when Spinext is done reading, so that it is
   safe to render into again, as Flatland's release fence. OQ-64 is the
   mechanism of (2) and (3). Blocks nothing now; needed for a product.
-  Before a public API is settled, (1) is the cheap one to change.
+  An image another renderer writes is
+  usually a texture in the GPU's own layout, often compressed; design/024
+  keeps images in a plain buffer, so such an image needs a copy into it or
+  a second form of the drawing kernel that reads textures. Before a public API is settled, (1) is the cheap one to change.
   Status: (1) **decided** (D-130: on the paint); (2) and (3) **Open**.
 - **OQ-66 — What design/026 leaves open on Vulkan:** storage buffers a
   stage above core's 4, or joined tables; one build or two for devices
