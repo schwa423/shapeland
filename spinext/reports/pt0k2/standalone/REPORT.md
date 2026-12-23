@@ -65,6 +65,13 @@ example `0/67 2/65 2/66 1/66`; `./quotient_call` prints `0/3712`; `NEGATIVE=1 ./
 **Configuration:** Apple M1 Max, macOS 26.6.2 (25G83). Not tried on another
 GPU or another version of macOS.
 
-**Impact:** a kernel can be wrong without an error, and validation reports
-nothing. We work round it by having no `noinline` functions in kernels and
-by not writing a reciprocal as `mulhi`.
+**With validation:** the Metal API validation layer
+(`MTL_DEBUG_LAYER=1`) reports nothing and changes nothing. With shader
+validation (`MTL_SHADER_VALIDATION=1`), which reports nothing either,
+`repeat` and `quotient_call` give right results; `NEGATIVE=1 ./inlined`
+is still wrong, in 187 words in place of 182.
+
+**Impact:** a kernel can be wrong without any error, and a test run under
+shader validation can pass while the same kernel is wrong without it. We
+work round it by having no `noinline` functions in kernels and by not
+writing a reciprocal as `mulhi`.
