@@ -88,6 +88,11 @@ item when he has gone over it. He may undo any of them.
       `sample()` in `src/trace/tests/file.rs` builds the trace's header
       record, which gains a field for the clock reading's error, so the
       helper names it. No check changes.
+- [ ] **The clock reading for traces is finished although it moves little
+      here** (2026-12-23, D-129's step t7): on this Mac the stages were
+      already placed right to about 42 ns. It was built all the same: the
+      tests were done, a trace now states its own error, and other
+      machines need not have one clock for both.
 
 ## Waiting for him
 
