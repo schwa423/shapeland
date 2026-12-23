@@ -123,12 +123,16 @@ item when he has gone over it. He may undo any of them.
       their memory until 4 MB of updates wait.
 
 - [ ] **Soft shadows in the demo are computed on the CPU** (e5,
-      2026-12-23; `spinext/steps/e5.md`, "Rulings"), where design/022 has
-      a GPU pass: the approval covers no change to a renderer, and only a
-      renderer can write into its images. Its cost will be reported. Also:
-      a position's fraction is kept to 1/256 pixel; a blur under 0.3 pixel
-      counts as 0.3; only rounded rectangles cast them so far.
-
+      2026-12-23), where design/022 has a GPU pass. **The reason given at
+      first was wrong:** the main session said that nothing outside a
+      renderer can write into its images on the GPU, but design/024's
+      `image_pass`, merged since, is made for that. The pixels are within
+      the bound either way. A 400 x 300 shadow takes 4 to 90 microseconds
+      of CPU when it is remade (rough). The GPU form is added with step e6
+      and the two are compared; the CPU form stays for the renderers that
+      run on the CPU. Also: a position's fraction is kept to 1/256 pixel; a
+      blur under 0.3 pixel counts as 0.3; only rounded rectangles cast them
+      so far.
 - [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
       `spinext/reports/dispatch-cost.md`): the test saved 99.5
       microseconds a round where the line, set before, was 100. A real
