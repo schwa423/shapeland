@@ -235,3 +235,81 @@ be known only after a pass" for kinds not yet designed.
 Not checked: any behaviour on a GPU, the 150 lines, the 15 minutes, and how much CPU a real closing
 render takes before its slot, which decides M1. An existing trace or profile of `render_call` split at
 `issue` would answer that before f3.
+
+# Second pass
+
+Reviewed: the revised text at `8dde3fb` (408 lines), only where it changed, against the code, design/019
+and the tracer's branch `spinext-trace`. Reading only. Line numbers are the revised design's.
+
+**Verdict: ready after three fixes (P1 to P3); P4 to P7 are smaller.** M1, M2, M4 to M6 and S1 to S3,
+S5, S7 and S8 are carried in correctly. What is left of M3 is P3, of S4 is P2, of S6 is P4.
+
+## Must fix
+
+**P1. Q7's second trigger cannot be read before f2, and would fire on harmless waits (297-298, 387).**
+"Blocked slot waits in its frame log" needs `slot_waits`, which f2 builds. Until then there is only
+`FrameLog::waits`, one render at a time, with set and compaction waits in the same number. And at k = 1
+a GPU-bound stream shows a blocked wait every frame and loses nothing (the design's own table, 32).
+Measure the loss: the GPU idle between a frame's last image render and its closing render, from
+`RenderTimes::gpu_start` and `gpu_end`, which exist [R, `renderer.rs` 5453].
+Text: "or e6's first animated run, with two or more images rendered a frame and frames in flight,
+shows the GPU idle for 0.5 ms° or more in the median frame between its last image command buffer
+(render or pass) and its closing render."
+
+**P2. The tracer's two arguments contradict "no existing test changes" (8-9, 252-255, 283, 302).**
+`render_call` is a slice of the harness, which does not know a slot [R, `spinext-trace`,
+`bench_blocks.rs` 592]. The renderer's own slice after the slot is taken is `encode`, and
+`gpu_trace_sites.rs` 74 pins its arguments to `passes` alone; `render_paths` (534) pins the slices, so a
+new one breaks it too. `TRACE.md` is also not on `spinext` yet.
+Text for 252-255: "**The tracer (design/021)** is not changed here. The frame's log and f1's model show
+which render waited; a `slot` and `set` on the renderer's `encode` slice need an edit of
+`gpu_trace_sites.rs` and are asked for apart." Drop `TRACE.md` from 8-9 and from f2 (283).
+
+**P3. "Only the first render's group may compact" needs a sharper boundary (185-189, 282).** The rule
+itself holds, see below. Two gaps:
+- "First render" is defined at 137 as the first *with a damaged tile*. A render without one still
+  flushes and closes its group [R, `render_stages`: the flush precedes the damage test]. Keyed on the
+  slot's sets, the next render could compact and wait for that flush.
+- An early flush with k = 0 in a later group also compacts (`early_flush` passes `k == 0`), and the
+  guard refuses the whole group when a due compaction would wait (`renderer.rs` 1839-1841) [R].
+
+Text: "In a begun frame only the first group closed by a render call that flushes may compact, whether
+or not that render has a damaged tile; a render refused by validation closes none. In a later group
+neither an early flush nor the render compacts, and the early guard ignores a due compaction."
+Add both cases to f1.
+
+## Should fix
+
+**P4. The image stream does not fix what decides prediction 2 (287-293, 318).** "An existing ordinary
+block's frame" is not named. Prediction 2 needs a frame that is bound by the GPU *and* has 1 ms of
+CPU before the closing render's slot; if the chosen one has not, the prediction says nothing. And
+`frame_wall` in the harness ends after the token's wait [R, `paced.rs`], which this stream does not make.
+Text: "two named blocks, one whose closing render takes at least 1 ms before its slot and one under
+it, both with more GPU than CPU time a frame; if no block qualifies, f3 says so and prediction 2's second
+part is reported as not tested. `frame_wall` is here the time from one frame's start to the next's."
+
+**P5. Two predictions fail f4 or flicker as written (319, 321).** `waits` counts waits that blocked, so on
+a stream with frames in flight it follows the GPU's speed. Text for 3: "`waits` on blocks whose caller
+waits, `waits_made` on the image stream". Prediction 5 has no row: no step draws nested fragments or
+backdrop regions, and f4 fails without one. Text: "checked by e6's counters, not at f4", or drop it.
+
+**P6. The frame's log has no stated life (193-197).** Say: "It is zeroed by `begin_frame`, readable after
+the close until the next one, and covers render calls only." Also say at 161-165 that a slot's reclaim
+makes one wait, on its busy-until, and then checks each set; a wait a set would raise `waits_made`.
+
+**P7. Small.** 40: the CPU before the slot is `frame_tables` *and* `place_items`, two slices [R,
+`spinext-trace`]; name both at 296, and leave the flush out. 395: "the two amendments" are three at the
+top, two once P2 is done.
+
+## Checked and found right
+
+- **The compaction rule against design/019, and the pool's growth.** Its invariant I11 (a compaction only
+  in a group's first flush) still holds; the new rule only narrows it. Holes do not grow without bound: a
+  compaction due when a frame starts is always taken by that frame's first group, by its first early flush
+  if that need not wait, else by the render, since a refused guard leaves the group with no early flush. So
+  it is late by at most one frame that renders, and "by a frame's entries" (189) is fair. It keeps
+  today's cost: with frames in flight that first render waits for the frame before.
+- **`hold_frame_slot`.** With one slot held, a slot a render would reclaim the other at every render, so
+  "no reclaim after the frame's first" can fail. The counts 0, 1 and 2 at k = 63, 64 and 65 are right.
+- **Busy-until at every commit** makes the closing token's `earlier` right without new code.
+- **Q7's pick** is sound: `Blur` is correct on a slot a render, and f1 costs no GPU time.
