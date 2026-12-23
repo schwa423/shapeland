@@ -86,7 +86,6 @@ fn present(case: &str, scene: &BenchScene) -> bool {
 /// would be in a timed row; a set-up frame not waited for or its rasters
 /// not released before the next; a retired shared flat still read.
 #[test]
-#[ignore = "sl2"]
 fn gpu_setup_leaves_no_render_time() {
     if !gate("gpu_setup_leaves_no_render_time") {
         return;
@@ -288,7 +287,6 @@ fn check_items(ran: &Ran, scene: &BenchScene, case: &str) {
 /// otherwise; a block timed with markers, or paced; a timed frame's rows
 /// other than `bench-second`'s; `bench-second` with the group's items.
 #[test]
-#[ignore = "sl2"]
 fn gpu_tiger_blocks_beside_bench_second() {
     let case = "gpu_tiger_blocks_beside_bench_second";
     if !gate(case) || !present(case, &TIGER) {
@@ -345,7 +343,6 @@ fn gpu_tiger_blocks_beside_bench_second() {
 /// Mutations caught: as `rehearsals_by_hand`, in the blocks as run; a
 /// constant that the blocks do not read, once step s3 sets it.
 #[test]
-#[ignore = "sl2"]
 fn gpu_paris_blocks() {
     let case = "gpu_paris_blocks";
     if !gate(case) || !present(case, &PARIS) {

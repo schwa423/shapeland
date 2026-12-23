@@ -114,7 +114,6 @@ fn names(items: &[(String, String)]) -> Vec<&str> {
 /// its frames' order; the timed view drawn by the set-up; the wrong timed
 /// view.
 #[test]
-#[ignore = "sl2"]
 fn the_timed_frame_is_the_timed_view_alone() {
     let u = unit();
     for kind in CROSSINGS {
@@ -198,7 +197,6 @@ impl Frames for Recorder<'_> {
 /// Mutations caught: on `metal` too, those of the case above; state that
 /// grows from one timed frame to the next.
 #[test]
-#[ignore = "sl2"]
 fn gpu_the_set_up_runs_before_every_frame() {
     if !gate("gpu_the_set_up_runs_before_every_frame") {
         return;
@@ -275,7 +273,6 @@ fn bench_seconds(u: &BenchUnit, kind: SharedKind) -> Vec<(String, String)> {
 /// another frame; levels kept 2; the rehearsal not run, or run before the
 /// check's frames; `_T` items on `zoom`; a set-up's render times left.
 #[test]
-#[ignore = "sl2"]
 fn gpu_items_are_bench_seconds_then_the_new_ones() {
     if !gate("gpu_items_are_bench_seconds_then_the_new_ones") {
         return;
@@ -334,7 +331,6 @@ fn gpu_items_are_bench_seconds_then_the_new_ones() {
 /// made without the setting; a retired flat of the level left counted as
 /// the cap's, or the other way round.
 #[test]
-#[ignore = "sl2"]
 fn gpu_check_frames_equal_with_and_without() {
     if !gate("gpu_check_frames_equal_with_and_without") {
         return;
@@ -421,7 +417,6 @@ fn gpu_check_frames_equal_with_and_without() {
 /// order; `bench-second`'s name on a block. Not caught: the `simd`
 /// reference at another setting, which shows in no byte and no item.
 #[test]
-#[ignore = "sl2"]
 fn gpu_every_block_takes_the_one_setting() {
     if !gate("gpu_every_block_takes_the_one_setting") {
         return;
@@ -466,7 +461,6 @@ fn gpu_every_block_takes_the_one_setting() {
 /// Mutations caught: levels kept 2, the cap dropped or another; the first
 /// preparation.
 #[test]
-#[ignore = "sl2"]
 fn a_stage_of_the_group() {
     for kind in [RendererKind::Cpu, RendererKind::Simd] {
         for cap in [None, Some(CAP), Some(0), SHARED_LEVELS_CAP] {

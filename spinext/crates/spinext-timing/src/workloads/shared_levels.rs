@@ -14,6 +14,7 @@
 //!
 //! This file is plain Rust on every host; `blocks` (macOS) draws.
 
+use super::bench::{BenchKind, crossing_views, scripted_views};
 use crate::demo::view::View;
 
 #[cfg(target_os = "macos")]
@@ -55,14 +56,24 @@ impl SharedKind {
 
     /// `in-cold`, `out-cold`, `out-seen`, `zoom`.
     pub fn name(self) -> &'static str {
-        todo!("sl2")
+        match self {
+            SharedKind::InCold => "in-cold",
+            SharedKind::OutCold => "out-cold",
+            SharedKind::OutSeen => "out-seen",
+            SharedKind::Zoom => "zoom",
+        }
     }
 
     /// The indices into the block's views of the set-up's frames, drawn
     /// in order after a `Stage::clear`, and of the timed frame; `None`
     /// for `zoom`, which has no set-up.
     pub fn plan(self) -> Option<(&'static [usize], usize)> {
-        todo!("sl2")
+        match self {
+            SharedKind::InCold => Some((&[0], 1)),
+            SharedKind::OutCold => Some((&[1], 0)),
+            SharedKind::OutSeen => Some((&[0, 1], 0)),
+            SharedKind::Zoom => None,
+        }
     }
 }
 
@@ -71,13 +82,21 @@ impl SharedKind {
 /// `zoom` [`super::bench::scripted_views`]' of
 /// [`super::bench::BenchKind::Zoom`]; `None` where those are.
 pub fn shared_views(kind: SharedKind, home: View, size: (u32, u32)) -> Option<[View; 2]> {
-    let _ = (kind, home, size);
-    todo!("sl2")
+    match kind {
+        SharedKind::InCold | SharedKind::OutCold | SharedKind::OutSeen => {
+            crossing_views(home, size)
+        }
+        SharedKind::Zoom => scripted_views(BenchKind::Zoom, home, size),
+    }
 }
 
 /// A `shared-levels` block's name: `shared-levels/{scene}-{W}x{H}/{kind};
 /// metal in place; b2b warm; no markers`.
 pub fn shared_levels_block(scene: &str, size: (u32, u32), kind: SharedKind) -> String {
-    let _ = (scene, size, kind);
-    todo!("sl2")
+    format!(
+        "shared-levels/{scene}-{}x{}/{}; metal in place; b2b warm; no markers",
+        size.0,
+        size.1,
+        kind.name()
+    )
 }

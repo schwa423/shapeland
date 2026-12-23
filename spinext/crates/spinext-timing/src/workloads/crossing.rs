@@ -29,7 +29,7 @@ fn plan(kind: SecondKind) -> Option<(bool, &'static [usize])> {
 /// One untimed frame of `view` on `stage`: on `metal` by
 /// [`draw`] (in place, waited for, stale rasters released), on `cpu` and
 /// `simd` by `Stage::draw_into` into a scratch target.
-fn draw_one(
+pub(super) fn draw_one(
     stage: &mut Stage,
     scene: &DemoScene,
     view: &View,

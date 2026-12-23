@@ -147,7 +147,7 @@ pub(super) fn levels_kept(kind: SecondKind) -> u8 {
 }
 
 /// The frame names of the check's three frames, as item suffixes.
-const FRAMES: [&str; 3] = ["A", "B", "A2"];
+pub(super) const FRAMES: [&str; 3] = ["A", "B", "A2"];
 
 /// A `bench-second` block's stage after its pixel check on views A, B,
 /// A, the device, and its items, as the module says.
@@ -222,14 +222,6 @@ pub(super) fn second_check(
     }
     r.take_render_times();
     r.take_flush_times();
-    let steady = &frames[1..];
-    let pair = |f: &dyn Fn(&Built, &KeyLog) -> String| -> String {
-        steady
-            .iter()
-            .map(|(b, k, _)| f(b, k))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
     let mut items: Vec<(String, String)> = vec![
         (
             "pixels".into(),
@@ -256,6 +248,35 @@ pub(super) fn second_check(
                 )
             },
         ),
+    ];
+    let steady: Vec<(&Built, &KeyLog)> = frames[1..].iter().map(|(b, k, _)| (b, k)).collect();
+    items.extend(steady_items(&steady, &logs[1..]));
+    for (v, (_, _, s)) in FRAMES.iter().zip(&frames) {
+        items.extend(second_items(v, s));
+    }
+    items.push(("bound_overflows".into(), overflows.to_string()));
+    if let Some(t) = &rehearsal {
+        items.extend(second_items("T", t));
+    }
+    Ok((stage, device, items))
+}
+
+/// The items over a check's steady frames (B after A, A after B), in the
+/// document's order, each frame's value joined by a comma: what each
+/// build did and each render's candidates, then [`flush_items`] of their
+/// `logs`.
+pub(super) fn steady_items(
+    steady: &[(&Built, &KeyLog)],
+    logs: &[FlushLog],
+) -> Vec<(String, String)> {
+    let pair = |f: &dyn Fn(&Built, &KeyLog) -> String| -> String {
+        steady
+            .iter()
+            .map(|(b, k)| f(b, k))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut items: Vec<(String, String)> = vec![
         (
             "fills_in_view".into(),
             pair(&|b, _| b.frame.instances.len().to_string()),
@@ -272,25 +293,18 @@ pub(super) fn second_check(
         ),
         ("candidates".into(), pair(&|_, k| k.candidates.to_string())),
     ];
-    items.extend(flush_items(&logs[1..]));
-    if steady.iter().any(|(b, _, _)| b.shortened > 0) {
+    items.extend(flush_items(logs));
+    if steady.iter().any(|(b, _)| b.shortened > 0) {
         items.push((
             "segments_shortened".into(),
             pair(&|b, _| b.shortened.to_string()),
         ));
     }
-    for (v, (_, _, s)) in FRAMES.iter().zip(&frames) {
-        items.extend(second_items(v, s));
-    }
-    items.push(("bound_overflows".into(), overflows.to_string()));
-    if let Some(t) = &rehearsal {
-        items.extend(second_items("T", t));
-    }
-    Ok((stage, device, items))
+    items
 }
 
 /// A check frame's [`SecondBuilt`] as items, their names ending `_{v}`.
-fn second_items(v: &str, s: &SecondBuilt) -> Vec<(String, String)> {
+pub(super) fn second_items(v: &str, s: &SecondBuilt) -> Vec<(String, String)> {
     [
         ("level", s.level.to_string()),
         ("fills_placed", s.placed.to_string()),

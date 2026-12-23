@@ -87,7 +87,6 @@ fn figures() {
 /// the set-up; the clear left out or made between the views;
 /// `cap_retired` counting the left level's flats, or always 0.
 #[test]
-#[ignore = "sl2"]
 fn rehearsals_by_hand() {
     type Row = [usize; 5];
     let cases: [(Option<u64>, SharedKind, &[Row]); 9] = [
@@ -173,7 +172,6 @@ fn rehearsals_by_hand() {
 /// Mutations caught: a set-up of the rehearsal's own, other than the timed
 /// loop's; a set-up that draws the timed view, or leaves a frame out.
 #[test]
-#[ignore = "sl2"]
 fn rehearsals_equal_frames_drawn_by_hand() {
     let scene = snippet();
     let views = views(&scene);
@@ -211,7 +209,6 @@ fn rehearsals_equal_frames_drawn_by_hand() {
 /// curve-free path would be held already); a count of what was held before
 /// a frame kept across the clear.
 #[test]
-#[ignore = "sl2"]
 fn a_set_up_forgets_what_came_before() {
     let scene = snippet();
     let views = views(&scene);
@@ -243,7 +240,6 @@ fn a_set_up_forgets_what_came_before() {
 /// Mutations caught: `zoom` given a set-up, and so a clear before each of
 /// its frames.
 #[test]
-#[ignore = "sl2"]
 fn zoom_has_no_set_up() {
     let scene = snippet();
     let home = View::home(scene.home, DIMS).unwrap();
@@ -286,7 +282,6 @@ fn rehearsals(scene: &BenchScene, test: &str) -> Option<(DemoScene, [View; 2])> 
 ///
 /// Mutations caught: as `rehearsals_by_hand`; a path with a curve shared.
 #[test]
-#[ignore = "sl2"]
 fn tiger_rehearsals() {
     let Some((scene, _)) = rehearsals(&TIGER, "tiger_rehearsals") else {
         return;
@@ -300,7 +295,6 @@ fn tiger_rehearsals() {
 ///
 /// Mutations caught: as `rehearsals_by_hand`, at 50,620 paths.
 #[test]
-#[ignore = "sl2"]
 fn paris_rehearsals() {
     if let Some((scene, views)) = rehearsals(&PARIS, "paris_rehearsals") {
         paris_figures(&scene, &views, (BENCH.width, BENCH.height));

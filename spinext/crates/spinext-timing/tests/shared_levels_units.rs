@@ -100,7 +100,6 @@ fn the_setting_is_off() {
 /// Mutations caught: another order, a kind left out, a name that is
 /// `bench-second`'s or lacks the size, two blocks of one name.
 #[test]
-#[ignore = "sl2"]
 fn blocks() {
     let names = SharedKind::ALL.map(SharedKind::name);
     assert_eq!(names, ["in-cold", "out-cold", "out-seen", "zoom"]);
@@ -133,7 +132,6 @@ fn blocks() {
 /// Mutations caught: `out-seen` set up as `out-cold` (B alone) or as
 /// `in-cold`; a kind timing its set-up's last view; a set-up on `zoom`.
 #[test]
-#[ignore = "sl2"]
 fn plans() {
     assert_eq!(SharedKind::InCold.plan(), Some((&[0][..], 1)));
     assert_eq!(SharedKind::OutCold.plan(), Some((&[1][..], 0)));
@@ -144,7 +142,6 @@ fn plans() {
 /// Mutations caught: `zoom` on the crossing's views, or a crossing kind on
 /// `zoom`'s.
 #[test]
-#[ignore = "sl2"]
 fn views() {
     for rect in [[0.0, 0.0, 200.0, 200.0], [0.0, 0.0, 1100.0, 1062.0]] {
         let home = View::home(rect, DIMS).unwrap();
