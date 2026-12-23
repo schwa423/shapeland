@@ -434,15 +434,19 @@ paths have no curve at all. Costed in section 9.
 ## 9. A CPU-only alternative: reuse a held level's end points
 
 Added 2026-12-22 at the coordinator's request. No rule changes.
+*Corrected the same day (review of design/027): the `crossing-out`
+block clears the layer before its frames, so its gain is 11 to 14 ms,
+not 26 to 31; the larger figure holds only where the view's paths
+were shown before.*
 
-**Conclusion: the form worth building is the third: a path with no
+**Conclusion: the form worth weighing is the third: a path with no
 curve is flattened once and shared by every level, with no copy. On
-Paris 71% of the paths are such. It would take about 26 to 31 ms off
-the dearer cold crossing (73 to about 42 to 47 ms) and about 14 to
-17 ms off the cheaper one, which is most of what GPU flattening
-promised, with no change to `SPEC.md`, to any kernel or to any pixel.
-Copying end points or patching the arena gain 1 to 2 ms and are not
-worth their change.**
+Paris 71% of the paths are such. It takes about 11 to 14 ms off each
+cold crossing block (73.2 to about 59 to 62 ms; 41.7 to about 25 to
+31 ms), and about 24 to 31 ms off a crossing outward to a view shown
+before, if shared paths are kept that long. No change to `SPEC.md`,
+to any kernel or to any pixel. Copying end points or patching the
+arena gain 1 to 2 ms and are not worth their change.**
 
 **Counts** [M here: the Paris scene file's path data, counted by a
 script; its total equals the committed 1,060,964 commands]:
@@ -485,17 +489,22 @@ miss rows over 50,620 paths]; all of it reproduces bytes already held.
 |---|---|---|
 | (1) Copy end points from the held level; recompute interiors (all of them: a level change of 2 or 4 changes most counts) | the float rounding of 258,422 end points in curve paths: under 1 to 2 ms (rounding and range check are 4% of `prepare` [M, `flattener-profile.md`]) | `flatten`'s interface (a held `FlatPath` as input); the layer or the renderer must keep the old points for the CPU: design/017 "The API" |
 | (2) Patch the old arena range on the GPU; upload only new points | part of `upload_flat`'s copy, at most 75% of 10.2 MB; q5's direct arena write gained nothing on that row [M, `second-loop-speedups.md`], so little | design/017 (the arena is "a buffer the GPU only reads"), design/014's timeline, a new kernel and its tests |
-| (3) Share paths without curves across levels, no copy (pick) | their whole miss: `flatten` 11.2 to 15.1 (by points, by commands); `upload_flat` 5.9 to 7.7; `validate_flat` 1.8; inserts 6.9 of 9.7: **25.8 to 31.5 ms of 48.9** | the layer only: design/017 "Levels in the layer", design/018 section 2 (a) and section 3's witness check |
+| (3) Share paths without curves across levels, no copy (pick) | their whole miss: `flatten` 11.2 to 15.1 (by points, by commands); `upload_flat` 5.9 to 7.7; `validate_flat` 1.8; inserts 4.7 to 6.9 of 9.7: **23.6 to 31.5 ms of 48.9 for all 35,876; 11 to 14 ms for the 14,752 that view B shows**, which is all either cold block can find held | the layer only: design/017 "Levels in the layer", design/018 section 2 (a) and section 3's witness check |
 
 - **Frames, form (3)** [I, PF3's shares split by the counts above;
   the split of each row between per-path and per-point cost is not
-  measured]: Paris `crossing-out` 73.2 to about 42 to 47 ms;
-  `crossing-in` 41.7 to about 25 to 28 ms, if view B (20,592 paths)
-  has the scene's mix, which no table says. At 2048 × 2048 about the
-  same milliseconds. Tiger: nothing expected. Steady, returning and
+  measured]. The blocks: `crossing-out` is clear, B, then A timed
+  [R, `spinext-timing/src/workloads/crossing.rs` 18-26, 55-75], so A
+  finds only B's 14,752 curve-free paths (71.7% of B's 20,588 [C,
+  `spinext/reports/review-027.md`]): 73.2 to about 59 to 62 ms.
+  `crossing-in` (clear, A, B timed) finds the same 14,752: 41.7 to
+  about 25 to 31 ms. A crossing outward to a view whose paths were
+  shown since the last clear, which no block times: about 42 to 49 ms.
+  At 2048 × 2048 about the same milliseconds. Tiger: nothing expected. Steady, returning and
   pan frames: unchanged. The first frame: unchanged.
-- **Memory** [C]: with two levels held, 700,462 points are held once,
-  not twice: 5.6 MB less arena on Paris.
+- **Memory** [C, the review's count]: all of Paris's curve-free paths
+  take 5.92 MB of arena; with the bench's two views held, 2.95 MB is
+  held once in place of twice.
 - **How (3) is done** [I]: the layer flattens a path without a curve at
   one fixed large level (any finite s passes F1, and G2 then never
   refuses), holds it in a map of its own that no level change retires,
@@ -507,12 +516,10 @@ miss rows over 50,620 paths]; all of it reproduces bytes already held.
 - **Designs and tests.** design/012: nothing (which levels exist is
   the layer's, topic 2). design/015: nothing (flats and levels are its
   non-goals). design/017 and design/018 (both Approved): an
-  amendment each, the owner's. Protected tests that pin today's
-  behaviour and would need edits: `flat_layer_checked.rs` (a witness
-  at another level is refused), `flat_layer_kept.rs` (what a third
-  level retires), `gpu_crossing_kinds.rs` (`paths_uploaded_T` equals
-  the fills in view at a cold crossing; `flats_released`), and any
-  demo test whose scene has a rectangle. Not counted further.
+  amendment each, the owner's. Tests that pin today's counts
+  (`gpu_crossing_kinds.rs`, and any demo test whose scene has a
+  rectangle) change only where sharing is switched on; design/027
+  makes it a setting, so the layer's own tests stand.
 - **With lent threads (h3c).** They add: threads then flatten the
   14,744 paths with curves, still far over h3b's floor of 256. Their
   gain shrinks with the work left, to roughly half of h3's 4.7 ms
@@ -520,20 +527,22 @@ miss rows over 50,620 paths]; all of it reproduces bytes already held.
   every requested path misses [R, `spinext/steps/h3b.md`]; with (3)
   the collection must ask the shared map first. If h3c is not merged,
   (3) stands alone and needs no second loop.
-- **Against GPU flattening.** (3) takes most of the same frame for a
-  layer change; what would be left for the GPU on Paris is the 14,744
-  curve paths: 17 to 23 ms of miss, of which 10 to 16 is `flatten`,
-  upload and check [C from I], less what threads take. That
-  strengthens section 7's "later".
+- **Against GPU flattening.** On the cold blocks (3) removes 9 to
+  12 ms of the 34.5 ms of `flatten`, upload and check, so 23 to 25 ms
+  is left for the GPU there; on a view shown before, 10 to 16 ms [C
+  from I]; each less what threads take. Section 7's "later" stands,
+  for its other reasons.
 
 **The smallest step worth building: form (3) in `spinext-retain`
 only**, after a design/018 amendment is approved (D-1).
 
 - *Must pass:* every frame hash and pixel test unchanged, `metal`
-  equal to `simd` on the crossing blocks' check frames; on Paris
-  `crossing-out` at 1280 × 800 `paths_uploaded_T` is 14,744 [C]; no
-  kernel and no `spinext-core` rule edited.
+  equal to `simd` on the crossing blocks' check frames; on Paris at
+  1280 × 800 `paths_uploaded_T` is about 35,860 on `crossing-out` and
+  about 5,840 on `crossing-in` [C, the review]; no kernel and no
+  `spinext-core` rule edited.
 - *Predicted:* Paris `crossing-out` and `crossing-in` established
-  faster by 26 to 31 and 14 to 17 ms at 1280 × 800.
-- *False if:* `crossing-out` gains under 15 ms; or any steady,
-  returning or pan block is established slower; or any hash changes.
+  faster by 11 to 14 and 11 to 17 ms at 1280 × 800.
+- *False if:* either cold block gains under half its low figure; or
+  any steady, returning or pan block is established slower; or any
+  hash changes. design/027 sets the figures that stand.
