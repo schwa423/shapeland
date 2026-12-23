@@ -1827,3 +1827,19 @@ accepting it."
   (D-66).
 - design/027 is not approved for merging as written; the form in which
   the caller sorts does not enter `spinext`.
+
+## D-122 — design/025, one slot a frame, is approved with its seven picks (2026-12-23)
+
+"For now, approved with 7 picks, building only CPU model first."
+
+- Built now: f1, the CPU model, which already stands on a side branch;
+  it is merged when the full check passes.
+- f2 to f4, the renderer's part, wait until a trace or `Blur` shows the
+  wait (design/025, Q7), **and Josh is asked again before f2**.
+- The alternatives carry fuller reasons for and against, as he asked,
+  with a note on which parts callers will come to lean on.
+- He wants to understand this one better some day: it is a design that
+  could be accepted, never looked at again, and still shape later ones.
+  It is therefore gone over with him before f2, and before a Vulkan port
+  (design/026) or an effects API builds on `begin_frame` or on the rule
+  that fills come first.

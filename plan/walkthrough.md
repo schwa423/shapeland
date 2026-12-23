@@ -102,7 +102,9 @@ item when he has gone over it. He may undo any of them.
       what an opaque mark on a coverage image means (proposal: it cannot
       be written). Left as approved until he answers; blocks nothing.
 
-- [ ] **design/025**, frames that draw several images first: seven
+- [ ] (approved 2026-12-23, D-122; **to be understood better with him**
+      before the renderer part f2, a Vulkan port or an effects API leans
+      on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
       him. Its CPU model is built ahead on a side branch (D-83 item 3).
