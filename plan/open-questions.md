@@ -590,6 +590,11 @@ section.
   Instruments, and the trace format on Android and Fuchsia (D-103).
   Update 2026-12-23: the tracer is on `spinext` and passed its replay
   (design/021); its overhead report (t6) is still to run.
+  Tried 2026-12-23 at Josh's suggestion: `xctrace` records Metal System
+  Trace and GPU counters from the command line, and exports "Compute
+  Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
+  built: a script for it, and the counter as a track in our own trace
+  (needs the paired clocks of OQ-48).
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
@@ -953,7 +958,10 @@ section.
   The client needs to know when Spinext is done reading, so that it is
   safe to render into again, as Flatland's release fence. OQ-64 is the
   mechanism of (2) and (3). Blocks nothing now; needed for a product.
-  Before a public API is settled, (1) is the cheap one to change.
+  An image another renderer writes is
+  usually a texture in the GPU's own layout, often compressed; design/024
+  keeps images in a plain buffer, so such an image needs a copy into it or
+  a second form of the drawing kernel that reads textures. Before a public API is settled, (1) is the cheap one to change.
   Status: (1) **decided** (D-130: on the paint); (2) and (3) **Open**.
 - **OQ-66 — What design/026 leaves open on Vulkan:** storage buffers a
   stage above core's 4, or joined tables; one build or two for devices
@@ -982,5 +990,41 @@ section.
   for one placed in screen coordinates, which may be how paints should be
   given anyway, a higher layer tying them to the shape if wanted. (An
   image paint's origin is already in surface coordinates, independent of
-  the instance's offset: R50.) Being counted first:
-  [charter](../research/spinext-same-pixels-damage.md). Status: **Open**.
+  the instance's offset: R50.) What a paint shows can also change in
+  place (Josh): an image drawn into again, or a gradient whose stops
+  move, keeps its origin and still damages every tile it reaches. So a
+  paint's part of the comparison is its content's version as well as its
+  place, and the API must say when, and where, an image's content
+  changed; that belongs with OQ-65. Counted 2026-12-23
+  ([findings](../research/spinext-same-pixels-damage-findings.md)): 38 to
+  51% of the damaged tiles of the scroll, drag and fade recordings keep
+  their pixels, and comparing what is drawn into a tile finds nearly all;
+  89% for a one-colour circle. Worth an estimated 0.1 to 0.2 ms of GPU
+  time a frame here, more to a compositor or display that redraws less.
+  Parked by Josh the same day (D-133) until something downstream can
+  redraw part of the screen (the damage swapchain, or a compositor such as
+  Flatland). The part to try first then is the scene layer cutting
+  damage by the opaque windows above it, which needs no coverage and
+  addresses most of what those recordings could save (inferred, not
+  counted). Josh's note for that time: the API may want a *visible region*
+  as well, so that a compositor that will clip or cover our output can say
+  so. It is not damage: damage says what changed, the region what will be
+  seen. A caller can already pass less damage (`Frame::damage`), but what
+  is skipped is then stale, and somebody must remember to draw it when it
+  is uncovered, for each swapchain image. Status: **Parked**.
+- **OQ-70 — HDR and wide colour (Josh, 2026-12-23).** Raised on design/024's
+  clamping rule. Three things in the spec assume ordinary range: texels
+  and the target hold 8 bits a channel; blending is done on sRGB-encoded
+  bytes with no conversion to linear (`SPEC.md`, colour); and a texel's
+  colour is clamped to its alpha, where HDR content needs colour above
+  the ordinary white. To settle before a public image API: the formats
+  accepted, the space blending happens in, and who maps to the display's
+  range. Blocks nothing now. Status: **Open**.
+- **OQ-71 — When the GPU fails in the middle of a frame.** A command
+  buffer that does not complete makes today's renderer panic
+  (`spinext-metal`; macOS stopped a test's that way on 2026-12-23,
+  "Impacting Interactivity"); the per-tile probe makes every later frame
+  an error while a failed batch's shapes are in use. A product needs
+  neither. Proposed to Josh, not decided: show the last good frame, make
+  the failed work again once, then give the app an error. To design
+  before any real use; blocks nothing now. Status: **Open**.

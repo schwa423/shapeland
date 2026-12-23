@@ -12,7 +12,8 @@ those tiles; one fixed to the screen does not.
 **Idea to test.** A tile is unchanged if the ordered list of what is drawn
 into it is the same in both frames, where an instance that covers the
 whole tile contributes only its paint (colour and opacity, or image and
-its origin on the surface), not its position; and everything below the
+its origin on the surface and the version of its content: an image can be
+drawn into again in place), not its position; and everything below the
 front-most opaque instance that covers the tile is left out.
 
 **Questions**

@@ -8,6 +8,7 @@ Build and run (in this directory):
   done
   ./repeat                  # two equal dispatches differ in 0 to 4 words
   ./repeat INLINED          # 0 differ, 0 from the CPU
+  ONE=963 ./repeat          # one failing group alone: wrong 100 times of 100
   ./quotient_call           # 3,712 words differ from the CPU, every run alike
   ./quotient_call INLINED   # 0
   NEGATIVE=1 ./inlined      # 182 words differ from the CPU, every run alike

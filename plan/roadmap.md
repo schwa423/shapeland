@@ -155,8 +155,9 @@ Goal: make "near-optimal" quantitative.
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
   Design: design/022 (approved, D-111, amended by D-114); its probes e1
   and e2 are done. The image item (e3): design/024 (approved, D-116);
-  its probe i0 is done and its steps are being built. The effects crate
-  (e4) is merged.
+  steps i0 to i5 are merged: images on all renderers, the GPU's
+  included. Next: opaque per use (D-130), then the shared layer above the
+  renderer (i6) and the report (i7). The effects crate (e4) is merged.
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).
 - Self-documenting shapeland: active-essay-style interactive docs rendered

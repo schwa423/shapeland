@@ -15,13 +15,13 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-img5` | Images on the GPU renderer (design/024, step i5) | merging | Its full check is running; then into `spinext` |
-| `spinext-fs` | The CPU model of one slot a frame (design/025, f1) | merging | Its full check, after images. The renderer part is not built (D-122) |
+| `spinext-opaque` | "Opaque" said at each use of an image (D-130) | merge when done | Being built |
+| `spinext-clock` | One paired reading of the CPU and GPU clocks for traces (design/021, t7) | being built | Its tests, then its builder, then a full check |
 | `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimming off-screen tiles is being tried (D-127); then a judged comparison, then Josh decides |
-| `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | A short judged run; the rest of the port waits for the per-tile decision (D-128) |
+| `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `spinext-cute` | A side-scroller scene with drawn art: clouds, hills, a hero | merge when done | Being drawn |
-| `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Being counted; only its findings are merged |
+| `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |

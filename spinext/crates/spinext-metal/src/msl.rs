@@ -618,6 +618,195 @@ pub const KERNEL_STRUCTS: &[StructLayout] = &[
     LinkParams::LAYOUT,
 ];
 
+/// An image as the image form of composite and the CPU's tables know it
+/// (design/024, section 3): where its texels lie in the image pool, in
+/// 32-bit words. A colour texel is one word, bytes r, g, b, a; a coverage
+/// texel is a byte, four to a word, the first in the low byte, each row
+/// padded to a word.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ImageRow {
+    /// The pool's word that holds texel (0, 0).
+    pub base: u32,
+    /// The words of one row.
+    pub stride: u32,
+    /// The words of the image: the stride times the height.
+    pub words: u32,
+    /// The page the image is in: 0 on Metal, which has one buffer.
+    pub page: u32,
+}
+
+kernel_layout!(ImageRow, [base, stride, words, page]);
+
+/// A paint (R50) as the image form of composite reads it (design/024,
+/// section 3). [`spinext_core::layout::InstanceRow`]'s `reserved0` holds
+/// its index plus one.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PaintRow {
+    /// Its image's row.
+    pub image: u32,
+    /// The source rectangle's first texel: u0 in the low 16 bits, v0 above.
+    pub first: u32,
+    /// The source rectangle's end: u1 in the low 16 bits, v1 above.
+    pub end: u32,
+    /// The origin's x, an `i32`'s bits.
+    pub ax: u32,
+    /// The origin's y, an `i32`'s bits.
+    pub ay: u32,
+    /// m, plus [`PAINT_COVERAGE`] for a coverage image and
+    /// [`PAINT_OPAQUE`] for a colour image marked opaque.
+    pub form: u32,
+    /// The instance's colour, `RGBA8`, which a coverage image is drawn in;
+    /// the instance row's own colour word is the opaque skip's.
+    pub color: u32,
+    /// 0.
+    pub pad: u32,
+}
+
+kernel_layout!(PaintRow, [image, first, end, ax, ay, form, color, pad]);
+
+/// [`PaintRow::form`]'s bit of a coverage image.
+pub const PAINT_COVERAGE: u32 = 1 << 8;
+/// [`PaintRow::form`]'s bit of a colour image marked opaque.
+pub const PAINT_OPAQUE: u32 = 1 << 9;
+
+/// What the rows' buffer of the image form of composite starts with:
+/// the counts that its reads are clamped to. The image rows follow it,
+/// then the paint rows.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageHead {
+    /// The image rows.
+    pub images: u32,
+    /// The paint rows.
+    pub paints: u32,
+    /// The image pool's words.
+    pub pool_words: u32,
+    /// 0.
+    pub pad: u32,
+}
+
+kernel_layout!(ImageHead, [images, paints, pool_words, pad]);
+
+/// A staged word of an upload: one thread of the upload kernel writes
+/// `value` to the image pool's word `at`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UploadWord {
+    /// The destination.
+    pub at: u32,
+    /// The texels.
+    pub value: u32,
+}
+
+kernel_layout!(UploadWord, [at, value]);
+
+/// The upload kernel's parameters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UploadParams {
+    /// The staged words.
+    pub words: u32,
+    /// The image pool's words; a staged word whose `at` is not below it is
+    /// not written.
+    pub pool_words: u32,
+}
+
+kernel_layout!(UploadParams, [words, pool_words]);
+
+/// A row of the growth copy's table: a range of the image pool that a live
+/// image held when the growth was decided. Its words are the copy's from
+/// `first` to the next row's `first`, or to [`CopyParams::words`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyRow {
+    /// The words of the rows before it.
+    pub first: u32,
+    /// The range's first word, in the old pool and in the new one.
+    pub base: u32,
+}
+
+kernel_layout!(CopyRow, [first, base]);
+
+/// The growth copy's parameters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyParams {
+    /// The table's rows.
+    pub rows: u32,
+    /// The words copied: the rows' lengths, summed.
+    pub words: u32,
+    /// The old pool's words; no word at or past it is read or written.
+    /// The new pool is longer.
+    pub old_words: u32,
+    /// 0.
+    pub pad: u32,
+}
+
+kernel_layout!(CopyParams, [rows, words, old_words, pad]);
+
+/// The structs of images, declared only in image blocks
+/// ([`image_declarations()`]), so that every other kernel's source stays
+/// what it was without them.
+pub const IMAGE_STRUCTS: &[StructLayout] = &[
+    ImageRow::LAYOUT,
+    PaintRow::LAYOUT,
+    ImageHead::LAYOUT,
+    UploadWord::LAYOUT,
+    UploadParams::LAYOUT,
+    CopyRow::LAYOUT,
+    CopyParams::LAYOUT,
+];
+
+/// The line that starts an image block of a kernel source. The plain form
+/// of the source is the source without its image blocks
+/// ([`without_images()`]).
+pub const IMAGES_BEGIN: &str = "// <images>";
+/// The line that ends an image block.
+pub const IMAGES_END: &str = "// </images>";
+
+/// `source` without its image blocks: the lines from an [`IMAGES_BEGIN`]
+/// to the next [`IMAGES_END`], both included, each alone on its line but
+/// for spaces.
+///
+/// # Panics
+///
+/// If a block is not closed, or a marker is met out of turn.
+pub fn without_images(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut inside = false;
+    for line in source.split_inclusive('\n') {
+        match line.trim() {
+            IMAGES_BEGIN => {
+                assert!(!inside, "an image block inside another");
+                inside = true;
+            }
+            IMAGES_END => {
+                assert!(inside, "the end of no image block");
+                inside = false;
+            }
+            _ if inside => {}
+            _ => out.push_str(line),
+        }
+    }
+    assert!(!inside, "an image block that is not closed");
+    out
+}
+
+/// The MSL structs of [`IMAGE_STRUCTS`], generated as [`header()`]
+/// generates its structs, as one image block.
+pub fn image_declarations() -> String {
+    let mut out = format!("{IMAGES_BEGIN}\n");
+    for s in IMAGE_STRUCTS {
+        write_struct(&mut out, s);
+    }
+    let _ = writeln!(out, "constant uint PAINT_COVERAGE = {PAINT_COVERAGE:#x}u;");
+    let _ = writeln!(out, "constant uint PAINT_OPAQUE = {PAINT_OPAQUE:#x}u;");
+    let _ = writeln!(out, "{IMAGES_END}");
+    out
+}
+
 /// The first line of the generated header.
 pub const BANNER: &str =
     "// Generated from spinext_core::layout by spinext_metal::msl::header(). Do not edit.";

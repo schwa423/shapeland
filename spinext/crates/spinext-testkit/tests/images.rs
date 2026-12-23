@@ -80,10 +80,10 @@ fn rules(report: &Report) -> BTreeSet<&'static str> {
 }
 
 #[test]
-fn check_15_is_outside_the_list() {
+fn check_15_is_in_the_list() {
     assert_eq!(Check::Images.number(), 15);
     assert_eq!(Check::Images.title(), "images");
-    assert!(!Check::ALL.contains(&Check::Images));
+    assert_eq!(Check::ALL.last(), Some(&Check::Images));
 }
 
 /// A renderer that accepts everything and draws nothing fails under every

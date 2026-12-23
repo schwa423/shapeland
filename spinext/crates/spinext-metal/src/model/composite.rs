@@ -286,6 +286,20 @@ pub(crate) fn composite_with<L: Level>(
     counts: &mut [u32],
     slot_record: impl Fn(u64) -> (u32, u32),
 ) {
+    composite_sources::<L>(inp, target, counts, slot_record, |ins, _, _, cov| {
+        L::source(cov, ins.opacity as u8, ins.color)
+    });
+}
+
+/// [`composite_with`] with R38's source colour of an instance at a surface
+/// pixel (x, y) with coverage above 0 given by `source`.
+pub(crate) fn composite_sources<L: Level>(
+    inp: &CompositeInputs<'_>,
+    target: &mut [u32],
+    counts: &mut [u32],
+    slot_record: impl Fn(u64) -> (u32, u32),
+    source: impl Fn(&InstanceRow, i32, i32, u8) -> L,
+) {
     if counts[COUNT_TOTAL as usize] as usize > inp.sorted_keys.len() {
         return;
     }
@@ -295,7 +309,7 @@ pub(crate) fn composite_with<L: Level>(
         let tx = TILE.field("tx").get(word.into()) as u32;
         let ty = TILE.field("ty").get(word.into()) as u32;
         let range = inp.tile_ranges[inp.damage.index(tx, ty)];
-        if composite_tile(inp, &mut state, tx, ty, range, &slot_record).is_err() {
+        if composite_tile(inp, &mut state, tx, ty, range, &slot_record, &source).is_err() {
             counts[COUNT_ERROR as usize] = 1;
             return;
         }
@@ -328,6 +342,7 @@ fn composite_tile<L: Level>(
     ty: u32,
     range: TileRange,
     slot_record: &impl Fn(u64) -> (u32, u32),
+    source: &impl Fn(&InstanceRow, i32, i32, u8) -> L,
 ) -> Result<(), StackOverflow> {
     let t = inp.tile.pixels() as usize;
     let words = record_words(t as u32) as usize;
@@ -413,7 +428,7 @@ fn composite_tile<L: Level>(
                 if cov == 0 || x < ins.clip_x0.into() || x >= ins.clip_x1.into() {
                     continue;
                 }
-                let src = L::source(cov, ins.opacity as u8, ins.color);
+                let src = source(ins, x as i32, y as i32, cov);
                 let top = &mut state.levels[p * m + state.len[p] - 1];
                 *top = src.over(*top);
             }

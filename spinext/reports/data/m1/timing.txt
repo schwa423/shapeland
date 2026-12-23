@@ -1,0 +1,91 @@
+== timing 1 09:39:27
+Apple M1 Max: 4 chains, 100 repeats a command buffer, 16 runs an order
+before: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.89 4.75 3.90 }
+length 16384 (not a frame's: design/026 section 7's short length)
+    us a repeat: a serial 55.79, b barrier a dispatch 58.60, c barrier a group 19.76
+    b/a 1.050 [0.964, 1.100], not established
+    c/b 0.337 [0.324, 0.359], established
+    c/a 0.354 [0.332, 0.371], established
+length 66230 (Tiger 1280x800, cell runs)
+    us a repeat: a serial 65.14, b barrier a dispatch 70.90, c barrier a group 27.86
+    b/a 1.089 [1.046, 1.115], established
+    c/b 0.393 [0.388, 0.408], established
+    c/a 0.428 [0.421, 0.438], established
+length 198835 (Tiger 1280x800, pieces)
+    us a repeat: a serial 90.98, b barrier a dispatch 93.32, c barrier a group 47.80
+    b/a 1.026 [0.935, 1.072], not established
+    c/b 0.512 [0.502, 0.566], established
+    c/a 0.525 [0.507, 0.549], established
+length 439393 (Tiger 2048x2048, pieces)
+    us a repeat: a serial 123.14, b barrier a dispatch 128.27, c barrier a group 79.98
+    b/a 1.042 [0.996, 1.095], not established
+    c/b 0.624 [0.597, 0.651], established
+    c/a 0.649 [0.632, 0.665], established
+length 2017796 (Paris 2048x2048, pieces of one of its three chains (their mean))
+    us a repeat: a serial 337.30, b barrier a dispatch 341.72, c barrier a group 281.38
+    b/a 1.013 [1.002, 1.022], not established
+    c/b 0.823 [0.816, 0.830], established
+    c/a 0.834 [0.828, 0.840], established
+after: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.89 4.75 3.90 }
+3.3 s
+== timing 2 09:39:31
+Apple M1 Max: 4 chains, 100 repeats a command buffer, 16 runs an order
+before: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.89 4.75 3.90 }
+length 16384 (not a frame's: design/026 section 7's short length)
+    us a repeat: a serial 58.37, b barrier a dispatch 60.04, c barrier a group 20.06
+    b/a 1.029 [1.002, 1.058], established
+    c/b 0.334 [0.317, 0.343], established
+    c/a 0.344 [0.326, 0.354], established
+length 66230 (Tiger 1280x800, cell runs)
+    us a repeat: a serial 65.90, b barrier a dispatch 70.57, c barrier a group 27.57
+    b/a 1.071 [1.045, 1.085], established
+    c/b 0.391 [0.383, 0.399], established
+    c/a 0.418 [0.408, 0.424], established
+length 198835 (Tiger 1280x800, pieces)
+    us a repeat: a serial 92.24, b barrier a dispatch 95.55, c barrier a group 48.04
+    b/a 1.036 [1.002, 1.069], established
+    c/b 0.503 [0.494, 0.518], established
+    c/a 0.521 [0.509, 0.535], established
+length 439393 (Tiger 2048x2048, pieces)
+    us a repeat: a serial 126.18, b barrier a dispatch 131.32, c barrier a group 78.05
+    b/a 1.041 [1.000, 1.103], not established
+    c/b 0.594 [0.589, 0.623], established
+    c/a 0.619 [0.610, 0.664], established
+length 2017796 (Paris 2048x2048, pieces of one of its three chains (their mean))
+    us a repeat: a serial 337.33, b barrier a dispatch 345.85, c barrier a group 280.86
+    b/a 1.025 [0.998, 1.040], not established
+    c/b 0.812 [0.800, 0.834], established
+    c/a 0.833 [0.823, 0.843], established
+after: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.49 4.69 3.89 }
+3.4 s
+== timing 3 09:39:34
+Apple M1 Max: 4 chains, 100 repeats a command buffer, 16 runs an order
+before: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.49 4.69 3.89 }
+length 16384 (not a frame's: design/026 section 7's short length)
+    us a repeat: a serial 59.61, b barrier a dispatch 60.12, c barrier a group 20.27
+    b/a 1.009 [0.978, 1.056], not established
+    c/b 0.337 [0.324, 0.352], established
+    c/a 0.340 [0.332, 0.355], established
+length 66230 (Tiger 1280x800, cell runs)
+    us a repeat: a serial 66.71, b barrier a dispatch 71.35, c barrier a group 27.80
+    b/a 1.069 [1.055, 1.083], established
+    c/b 0.390 [0.387, 0.396], established
+    c/a 0.417 [0.415, 0.422], established
+length 198835 (Tiger 1280x800, pieces)
+    us a repeat: a serial 92.85, b barrier a dispatch 96.51, c barrier a group 48.64
+    b/a 1.039 [1.023, 1.064], established
+    c/b 0.504 [0.498, 0.507], established
+    c/a 0.524 [0.514, 0.536], established
+length 439393 (Tiger 2048x2048, pieces)
+    us a repeat: a serial 126.06, b barrier a dispatch 133.79, c barrier a group 80.09
+    b/a 1.061 [1.029, 1.096], established
+    c/b 0.599 [0.586, 0.615], established
+    c/a 0.635 [0.619, 0.655], established
+length 2017796 (Paris 2048x2048, pieces of one of its three chains (their mean))
+    us a repeat: a serial 342.40, b barrier a dispatch 348.93, c barrier a group 283.42
+    b/a 1.019 [0.991, 1.037], not established
+    c/b 0.812 [0.799, 0.836], established
+    c/a 0.828 [0.821, 0.834], established
+after: Now drawing from 'AC Power'; power mode 2 (0 automatic, 1 low, 2 high); thermal state 0 (0 nominal, 1 fair, 2 serious, 3 critical); load averages { 5.13 4.63 3.87 }
+3.4 s
+

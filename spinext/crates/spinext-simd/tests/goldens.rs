@@ -59,3 +59,27 @@ fn goldens_match_at_4_threads() {
     let report = goldens::check_goldens(spinext_core::prepare, &mut r);
     assert_clean(&report);
 }
+
+/// Every golden scene with images, at tile sizes 4, 8 and 16, matches its
+/// golden with 1
+/// worker thread.
+#[test]
+fn image_goldens_match_at_1_thread() {
+    let report = goldens::check_goldens_images(&mut SimdRenderer::with_threads(1));
+    assert_conforms(&report);
+    let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+    let list = goldens::load_image_list().expect("goldens-images.txt");
+    assert_eq!(cases, list.len(), "every golden compared\n{report}");
+}
+
+/// Every golden scene with images, at tile sizes 4, 8 and 16, matches its
+/// golden with 4
+/// worker threads.
+#[test]
+fn image_goldens_match_at_4_threads() {
+    let report = goldens::check_goldens_images(&mut SimdRenderer::with_threads(4));
+    assert_conforms(&report);
+    let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+    let list = goldens::load_image_list().expect("goldens-images.txt");
+    assert_eq!(cases, list.len(), "every golden compared\n{report}");
+}

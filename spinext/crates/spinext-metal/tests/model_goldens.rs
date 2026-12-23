@@ -74,3 +74,15 @@ fn builtin_goldens_pass_on_cpu() {
 fn goldens_match_on_model() {
     goldens_match(&mut ModelRenderer::new());
 }
+
+/// Every golden scene with images, at tile sizes 4, 8 and 16, matches its
+/// golden on
+/// the model.
+#[test]
+fn image_goldens_match_on_model() {
+    let report = goldens::check_goldens_images(&mut ModelRenderer::new());
+    assert_conforms(&report);
+    let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+    let list = goldens::load_image_list().expect("goldens-images.txt");
+    assert_eq!(cases, list.len(), "every golden compared\n{report}");
+}

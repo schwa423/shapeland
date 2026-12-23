@@ -1939,3 +1939,64 @@ this image' command seems right."
   so a wrong statement gives a defined picture on every renderer, and
   coverage and opacity still blend. A REPLACE mode does not exist in
   Spinext and is not added by this; OQ-68.
+
+## D-131 — The image design's choices 3 to 5 stand; HDR to be thought about (2026-12-23)
+
+Going through D-116 with Josh. Kept: images live in a plain buffer (3),
+with a second form of the drawing kernel that reads textures to be added
+later for images from outside (OQ-65); an image Spinext draws is ready by
+queue order (4); a texel whose colour exceeds its alpha is clamped after
+filtering, and opaque reads alpha as 255 (5, as changed by D-130). Josh on
+5: HDR should be thought about at some point; OQ-70.
+
+## D-132 — A script that measures how full the GPU is (2026-12-23)
+
+Josh approved a script built on Apple's `xctrace` that records a short run
+and prints how full the GPU was. It is built after the per-tile timing
+run. The counter as a track in our own traces is not part of this
+approval; it is raised again once the script has been used.
+
+## D-133 — The damage idea is parked; the image design's choices 6 and 8 stand (2026-12-23)
+
+OQ-69 waits until something downstream can redraw part of the screen; a
+visible region given by a compositor is noted with it. Of D-116's last
+choices Josh kept 6 (limits) and 8 (the text now in `SPEC.md`); 7, 9 and
+10 are being explained.
+
+## D-134 — The image design's last choices stand (2026-12-23)
+
+7: a frame's image draws are a list of their own on `Frame`; a field on
+every shape is ruled out because plain text would pay for it. It can be
+revisited, and a public API may present it differently. 9: enlargement by
+powers of two only, for now. 10: a frame with images uses the larger form
+of the drawing kernel throughout, and its tiles are split if measurement
+shows that costs more than 5% of the drawing step. All ten choices of
+D-116 have now been gone over with Josh.
+
+## D-135 — Vulkan 1.3 is the floor of a future port (2026-12-23)
+
+Josh agreed, on condition that the case is not overstated. Of recent
+Android report entries, 59.5% are Vulkan 1.3 or later and 10.1% are 1.4 or
+later. 64-bit integers in shaders are in 79.16% and 98.16% of those. So
+devices with both are about 47% and 10% of entries: 4.8 times as many, not
+6, while the coverage rule needs 64-bit integers; 6 times if per-tile with
+the new integer rule, which needs none, is what is ported. These count
+submitted reports, not devices in use. No port is started by this (D-128).
+
+## D-136 — The side scroller of Tigers is timed once more, then retired (2026-12-23)
+
+Both side scrollers get one judged timing. After it only the drawn one
+(`meadow`) is part of regular timing runs. The old units and their code
+stay, to be run by hand for questions about how scrolling is done, which
+the new scene does not ask (it scrolls by whole pixels only).
+
+## D-137 — Decisions that keep the work going are made without asking, and gone over later (2026-12-23)
+
+Josh: "same policy as before: make decisions to keep yourself unblocked,
+and we'll go through everything later." D-119 again, with its limits: the
+picks and rulings inside steps already approved are made and entered in
+`plan/walkthrough.md`. Still asked: approval of a design, merging work
+whose design he has not approved, the per-tile and coverage-rule decision,
+protected files beyond what a design names, goldens and fixtures, the
+meaning of a rule in `SPEC.md` or `COUNTERS.md`, downloads, installs, and
+anything sent outside this repository.

@@ -351,6 +351,10 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
                       constant CompositeParams& p [[buffer(8)]],
                       device atomic_uint* counts [[buffer(9)]],
                       device uint* target [[buffer(10)]],
+                      // <images>
+                      device const ImageHead* image_rows [[buffer(11)]],
+                      device const uint* image_pool [[buffer(12)]],
+                      // </images>
                       uint tile_index [[threadgroup_position_in_grid]],
                       uint pixel [[thread_position_in_threadgroup]]) {
     if (atomic_load_explicit(&counts[COUNT_TOTAL], memory_order_relaxed) > p.keys) {
@@ -459,6 +463,21 @@ kernel void composite(device const ulong* keys [[buffer(0)]],
         if (cov == 0u) {
             continue;
         }
+        // <images>
+        if (ins.reserved0 != 0u) {
+            // R38 for an instance with a paint: a colour image's value takes
+            // the place of the instance's colour, a coverage image's scales
+            // the coverage. The instance's own colour is in the paint's row.
+            PaintRow paint = paint_row(image_rows, ins.reserved0 - 1u);
+            uint4 value = paint_value(image_rows, image_pool, paint, x, y);
+            if ((paint.form & PAINT_COVERAGE) != 0u) {
+                cov = div255(cov * value.x);
+                ins.color = paint.color;
+            } else {
+                ins.color = as_type<uint>(uchar4(value));
+            }
+        }
+        // </images>
         level_t src = level_source(cov, ins.opacity, ins.color);
         levels[len - 1u] = level_over(src, levels[len - 1u]);
     }
