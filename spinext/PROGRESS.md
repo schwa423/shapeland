@@ -1224,3 +1224,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 13:49 PST: i6b passes (52 tests, two mutations caught), committed on `spinext-i6`; binaries e066ee6-c1 and 1b94dbe-c1 built for the owed image timing.
 - 2026-12-23 14:03 PST: e5 built (soft shadows in the demo, `--scene cards`): 685 tests pass, one of its own new tests asks for more than its walk reaches and goes back to its author. Rough CPU time for a 400 x 300 shadow image: 90, 45, 9, 4 us at sigma 4, 8, 20, 80. Code reviewed. Worst pixel 2.25 levels of 255 off.
 - 2026-12-23 14:18 PST: e5's tests fixed by their author (six mutations caught), committed on its branch; i6, demo and e5 merged as `spinext-next`, full check started.
+- 2026-12-23 14:46 PST: i7 done (7327b3a on its branch): 595 tests, 14 of 14 mutations caught; image comparisons ready (about 48, 5 and 5 minutes).
