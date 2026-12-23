@@ -69,8 +69,15 @@ item when he has gone over it. He may undo any of them.
       reported first (the specification does not say; ruled: the frame's
       own errors, then the image's).
 
-- [ ] **CI was red for four days unnoticed** (12-19 to 12-23), and CI's
-      file now posts the name of a failed test publicly on the run.
+- [ ] **CI was red for four days unnoticed** (12-19 to 12-23). One test
+      demanded that seeded inputs come out bit for bit alike on every
+      machine; their sine, cosine and `exp2` come from the system. The
+      test (`flatten_fixture_is_reproducible`) now recomputes the results
+      from the stored inputs, exactly, and allows the generator's inputs
+      their last bits. The stored file is unchanged. CI also names a
+      failed test publicly on the run, and runs all tests after a failure.
+- [ ] **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
+      repaired to know that file.
 
 ## Waiting for him
 
