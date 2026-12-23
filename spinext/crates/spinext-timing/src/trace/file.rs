@@ -13,12 +13,13 @@
 //! {"ph":"C","pid":1,"ts":33555.042,"cat":"timing","name":"rasters_held","args":{"value":12}}
 //! {"ph":"s","pid":1,"tid":1,"ts":1500.000,"cat":"flow","name":"commit","id":4294967303}
 //! {"ph":"f","pid":1,"tid":101,"ts":9000.000,"cat":"flow","name":"commit","id":4294967303,"bp":"e"}
-//! ],"metadata":{"format":1,"build":"cd5aab8","level":"stage","clock_slack_ns":42,"dropped":0,"params":"size 1280x800"}}
+//! ],"metadata":{"format":1,"build":"cd5aab8","level":"stage","clock_slack_ns":42,"gpu_clock_error_ns":84,"dropped":0,"params":"size 1280x800"}}
 //! ```
 //!
 //! - The first line is `{"traceEvents":[`, the last `],"metadata":{...}}`
 //!   and a line feed; every line between holds one event, all but the last
-//!   of them ending in a comma. The keys are in the order shown.
+//!   of them ending in a comma. The keys are in the order shown;
+//!   `gpu_clock_error_ns` is there only when every block had a GPU clock.
 //! - Block `k` (from 0) is the process `pid` `k + 1`, its events after
 //!   those of the block before: `process_name`, then for each track its
 //!   `thread_name` and its slices (`X`) in the track's order, then the
@@ -280,6 +281,10 @@ pub struct Meta {
     pub build: String,
     /// [`crate::trace::mapping::Mapping::slack_ns`].
     pub clock_slack_ns: u64,
+    /// The largest [`crate::trace::clocks::GpuClock::error_ns`] a block's
+    /// stages were placed with; `None`, and no key in the file, when a
+    /// block's were placed without a clock.
+    pub gpu_clock_error_ns: Option<u64>,
     /// Events dropped over the run.
     pub dropped: u64,
     /// The run's `params` item.
@@ -352,8 +357,11 @@ impl TraceFile {
             text.push('\n');
         }
         let m = &self.meta;
+        let gpu_clock_error = m
+            .gpu_clock_error_ns
+            .map_or_else(String::new, |ns| format!(r#""gpu_clock_error_ns":{ns},"#));
         text.push_str(&format!(
-            r#"],"metadata":{{"format":{FORMAT},"build":{},"level":"{LEVEL}","clock_slack_ns":{},"dropped":{},"params":{}}}}}"#,
+            r#"],"metadata":{{"format":{FORMAT},"build":{},"level":"{LEVEL}","clock_slack_ns":{},{gpu_clock_error}"dropped":{},"params":{}}}}}"#,
             quoted(&m.build),
             m.clock_slack_ns,
             m.dropped,
@@ -379,6 +387,10 @@ impl TraceFile {
             meta: Meta {
                 build: string(m, "build")?,
                 clock_slack_ns: count(m, "clock_slack_ns")?,
+                gpu_clock_error_ns: m
+                    .get("gpu_clock_error_ns")
+                    .map(|_| count(m, "gpu_clock_error_ns"))
+                    .transpose()?,
                 dropped: count(m, "dropped")?,
                 params: string(m, "params")?,
             },
