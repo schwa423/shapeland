@@ -1206,3 +1206,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:26 PST: design/029 ready for Josh (five questions; in the walkthrough).
 - 2026-12-23 12:28 PST: design/028 ready for Josh (four questions; in the walkthrough). i6 built and passing on its branch.
 - 2026-12-23 12:30 PST: second set of work beside the timing run (`steps/day-1223b.md`): GPU failure study, review of i6, walkthrough cards, e5's tests (written now, compiled after).
+- 2026-12-23 12:33 PST: **`spinext-opaque` and `spinext-clock` merged** (D-130; D-129's t7). Full tier 11:53:52 to 12:32:18: 3,794 passed, 1 failed, 7 ignored; the failure, `compare_against_itself_with_busy_loop`, came while Josh's demo and builds ran, and the same test passed on the same code later in the same tier. Crates equal to the checked tree. i6 committed on its branch (`0d87b8a`).
