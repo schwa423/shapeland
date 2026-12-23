@@ -107,6 +107,11 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
+      linear and radial gradients, and images at any position, scale and
+      rotation. Five questions, each with a pick, at its end. Nothing is
+      built before he approves; speed is not measured.
+
 - [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do; to be checked with

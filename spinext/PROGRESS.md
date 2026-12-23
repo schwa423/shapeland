@@ -1203,3 +1203,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:24 PST: Part A in: the new rule's 4% sits in the frame's closing command buffer, and the harness's fixed GPU probe slows by the same third after it (checked in the table): read as the GPU's clock. Repeating the comparison would not settle it (two nights agree), so the quiet run records the GPU's performance state instead. design/029 revised, second reading.
 - 2026-12-23 12:24 PST: design/028 revised (order of contents, releases signalled by the GPU, late resizes); second reading.
 - 2026-12-23 12:25 PST: Part F built on `spinext-vk` (`a7b3264`); how the quiet run is judged is written down beforehand in `steps/day-1223.md`.
+- 2026-12-23 12:26 PST: design/029 ready for Josh (five questions; in the walkthrough).

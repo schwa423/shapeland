@@ -32,7 +32,8 @@ In plain words:
   for two stops, 1 KB at 256, uploaded when the stops change; 64 bytes
   of rows a frame. Sweep is left to a later design (section 2).
 - **Exact.** Today's image item keeps every byte [C]. Two stops are
-  within 0.6 level of the ideal gradient [C]; longer ramps about one.
+  within 0.6 level of the ideal [C]; stops on a grid about one; a
+  hard stop stays one pixel wide.
 - **A frame without a map runs today's kernels**, shown by a hash of
   their source.
 - **Speed is not known.** Nothing here is timed; costs are counts [C]
@@ -94,9 +95,11 @@ affine kind:**
 
 - **Limits and errors (R7).** |A|, |B|, |D|, |E| < 2^31; |C|, |F| <
   2^47. A is texels a half pixel times 2^28, so a map shrinks to 16
-  texels a pixel at most and enlarges without limit. A paint with a
-  map must have m = 0. After R50's checks of a paint, in order: the
-  kind is known; the paint's m is 0; the six limits.
+  texels a pixel at most and enlarges without limit. A frame's maps
+  are checked after its paints, in list order, each in this order: its
+  instance exists and is above the previous map's (so none is out of
+  order or named twice); that instance has a paint; the kind is known;
+  the paint's m is 0; the six limits. R14 gains the list.
 - **R37 and R50.** R37's cut is said of "a paint that has no map".
   R50's opening says a paint may have one.
 - **design/024's rule widened.** The map (2^(27−m), 0, −2^27, 0,
@@ -113,7 +116,9 @@ affine kind:**
 
   The low sum is at most 2,147,385,345 and |Ah·n + Bh·k| at most 2^30
   [C]. Where P lies wholly outside the source over the whole surface,
-  the CPU moves Ch so that it still does and |P| < 2^31. On 360,000
+  the CPU moves Ch so that it still does and |P| < 2^31. Ch itself may
+  pass 32 bits before the sum does, so the kernel's additions wrap
+  (`uint`), as `composite`'s do elsewhere. On 360,000
   values with every number at and between its limits, what the colour
   step and the radial clamp see never differs [C]. So: 8 products of
   32-bit words a pixel for an image, 4 for a linear gradient; no
@@ -161,13 +166,22 @@ with a cache, makes them. No rule of Spinext names a stop.**
 
 - **K.** The smallest K whose grid of 1/(K − 1) holds the stops; two
   stops are always K = 2, whose bands on a long shallow gradient are
-  even [I]. Capped at 257, then K − 1 halved while it exceeds 8 times
-  the drawn length in pixels: finer texels cannot be seen, and the map
-  stays inside its limit. K so changes only at octaves of a zoom.
-- **Error.** Stops on the grid: within about one level (0.5 for a
-  texel's rounding, 0.5 for the pixel's, 0.06 for P's step). Off it
-  they are resampled: stops 0, 0.3, 1 give 0.91 at K = 11 and 2.0 at
-  K = 256 [C]. How common uneven stops are is not known [N].
+  even [I]. Where two stops share an offset (a hard stop), or no grid
+  up to 257 holds them, K − 1 is the least power of two not below the
+  drawn length in pixels, at most 4,096 (16 KB). Otherwise K − 1 is
+  halved, rounded up, while it exceeds 8 times that length. K so
+  changes only at octaves of a zoom and the map stays in its limits.
+- **Error.** Stops on a grid: within about one level (0.5 for a
+  texel's rounding, 0.5 for the pixel's, 0.06 for P's step). A hard
+  stop stays one pixel wide at lengths of 40 to 6,000 px; a fixed K
+  of 257 would spread it over 8 pixels of 2,000 [C]. Nine uneven
+  stops with a smallest gap of 0.0012: within 1.1 levels at 2,000 px
+  and 2.0 at 6,000, where a fixed 257 gives 23 to 50 [C; GF section 3
+  has 33, 11 and 2.1 at K = 256, 1,024 and 4,096]. **What remains:**
+  stops closer than a pixel, or than a texel past 4,096 px, are off
+  by tens of levels (41 seen at 200 px) on the one or two pixels they
+  fall in [C]. A stop table would not sharpen those pixels either;
+  how common uneven stops are is not known [N].
 - **The cache** is keyed by stops and K. Ramps are rows of an atlas
   image; the source rectangle keeps neighbours unread. A row is not
   rewritten while an item drawn in the last frame names it, so that
@@ -191,19 +205,22 @@ map runs today's kernel source.**
   names [R, `msl.rs`]: four free bits of `form` hold the kind;
   `PaintRow.pad` holds the index plus one of a 32-byte map row (Ah,
   Al and the like, restated); `ImageHead.pad` their count.
-- **Kernel blocks.** The map's code lies in marked blocks inside the
-  image blocks. design/028 owns a second set, for texels in bound
-  textures. The two are independent: position (this design) and the
-  texel load (one function, design/028's to vary) meet only at "four
-  texels at these indices". So `composite` has up to five forms:
-  plain; image; image with maps; image with outside textures; both.
-  The first two compile at start as now, the others at first use.
+- **Kernel forms**, one ladder with design/028: plain, image, paints,
+  outside. A frame runs the lowest that covers it. This design owns
+  the map blocks and the paints form (the image form plus them);
+  design/028 owns the outside blocks and the outside form, which
+  holds every block. Position (here) and the texel load (one
+  function, design/028's to vary) meet only at "four texels at these
+  indices", so an outside image under a map needs no text of its own.
+  The paints form is compiled by an explicit call, `enable_maps`,
+  never inside a frame; a frame with a map before it is refused.
 - **Shown unchanged:** the image form's hash is stored first (only the
   plain form's is today [R, `tests/image_sources/`]), after D-130's
   step; then both stripped hashes hold and `compare` finds no row
-  slower. A frame with one map runs the map form on every tile, its
-  plain images included; above 1.05 of today's kernel on p0's frames,
-  tiles are split (design/024 Q10).
+  slower. A frame with one map runs the paints form on every tile,
+  its plain images included; above 1.05 of the plain form, the
+  stricter of the two designs' bounds, tiles are split (design/024
+  Q10).
 - **Who cuts to a footprint today** [R]: `painted_clip` (`spinext-cpu`
   and its counters), `Painted::footprint` (`spinext-simd`),
   `footprint` (`spinext-metal`'s model). Each asks one new method of
@@ -233,7 +250,9 @@ is the layer's: each frame it makes the map from the shape's
 transform, by one pure function in `spinext-core`.**
 
 - **That function never fails a frame.** It rounds to nearest; keeps
-  the origin on the surface, putting the difference in C and F; and
+  the origin on the surface, putting the difference in C and F (so a
+  whole-pixel move is exact only while the origin itself moves: C
+  rounded afresh can change a byte); and
   where no valid map exists (a transform with no inverse, a shape
   below one sixteenth of its image, a number past a limit) returns
   the constant map of the source's centre texel: one colour. A shape
@@ -280,7 +299,7 @@ D-130's step.
 
 | Step | Does | Must pass |
 |---|---|---|
-| p0 | Probe: both kinds in a copy of `composite`, in 32-bit words. Full-screen opaque frames at 1280 × 800 and 2048 × 2048: a fill; an image at m = 0 in the image form and in the map form; that image under the identity, at 30° and 1.37 times, and shrunk to 2 texels a pixel; linear at K = 2 and 257; radial. Plain, image and map forms on Paris and Tiger without paints. 16 runs, alternated | bytes equal a Python reference; the kernel rule; each ratio with its interval |
+| p0 | Probe: both kinds in a copy of `composite`, in 32-bit words. Full-screen opaque frames at 1280 × 800 and 2048 × 2048: a fill; an image at m = 0 in the image form and in the paints form; that image under the identity, at 30° and 1.37 times, and shrunk to 2 texels a pixel; linear at K = 2 and 257; radial. Plain, image and paints forms on Paris and Tiger without paints. 16 runs, alternated | bytes equal a Python reference; the kernel rule; each ratio with its interval |
 | p1 | The `SPEC.md` text; the prototype; a new fixture | the narrow map gives R50's bytes; existing fixtures identical; the text goes to the owner (Q5) |
 | p2 | `spinext-core`: the map, `Frame::maps`, errors, the method of section 4, the function of section 5; a conformance check with its own entry point | existing tests unchanged but for seven `Frame` literals; a scale animated through zero and an origin far away give valid maps |
 | p3 | `cpu`; `COUNTERS.md` | the check clean; no golden changes |
@@ -291,7 +310,7 @@ D-130's step.
 
 **p0 returns to the owner** before p5 if, against the fill, a linear
 gradient pixel is above 1.5; if the mapped image is above 1.5 of the
-same image at m = 0; or if the map form on frames without paints is
+same image at m = 0; or if the paints form on frames without paints is
 above 1.05 of the plain form. The figures are yardsticks [I]. GPU time
 at a timing gate [I]: p0 about 20 minutes, p5 about 15.
 
@@ -302,7 +321,7 @@ at a timing gate [I]: p0 about 20 minutes, p5 about 15.
 | 1 | `cpu`, `simd`, `metal` and the model give equal bytes on frames with maps, both kinds, both image kinds, tiles 4, 8, 16, full and damaged | a byte differs |
 | 2 | The narrow map gives R50's bytes at every m | a byte differs |
 | 3 | No existing golden, fixture or counter changes; both stripped hashes hold; no row of a frame without maps is established slower | a hash differs, or a row is slower in two comparisons (D-66) |
-| 4 | The map form on frames without maps: composite within 1.05 of the plain form [I] | above: tiles are split |
+| 4 | The paints form on frames without maps: composite within 1.05 of the plain form [I] | above: tiles are split |
 | 5 | A frame's dispatch count does not depend on its maps or ramps, beyond the uploads' one | a counter shows one more |
 | 6 | Two stops, origin on the surface, surfaces to 8192: within 0.6 level of the ideal | a pixel is further |
 
@@ -385,7 +404,7 @@ bytes or any recorded golden.
 
 ## Not known
 
-Any time on any GPU; whether the map form stays within 1.05; how
+Any time on any GPU; whether the paints form stays within 1.05; how
 common uneven stops are; how uneven bands look on long shallow ramps
 of many texels; Forma's gradient code. Not checked: a frame, a kernel,
 a map on a coverage image.
@@ -397,5 +416,7 @@ Narrow against the map: 48,000 pixels, m = 0 to 8. The 32-bit form:
 60,000 maps with A, B, C, ax, ay at and between their limits, 6
 pixels each, every intermediate asserted to fit. Position: 3,000
 maps, 24,000 pixels, against rationals. Stops 0, 0.3, 1 at K = 11,
-64, 101, 256: 0.91, 1.66, 0.97, 2.0 levels. Radial: 300 gradients,
+64, 101, 256: 0.91, 1.66, 0.97, 2.0 levels. A hard stop at one half,
+lengths 40 to 6,000 px, and three sets of nine uneven stops at 200,
+2,000 and 6,000 px, under section 3's K and under 257. Radial: 300 gradients,
 18,000 pixels, K = 2.
