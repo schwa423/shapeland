@@ -111,6 +111,31 @@ valid pairs rule I spends at least 10 points more of its buffers' time (5.8
 to 8 ms) below "Maximum" than today's rule. If it fails, the 4% counts
 against rule I as measured, and the owner is told so.
 
+### The repeat (2026-12-23, 15:06 to 15:10): confirmed by the rule above
+
+Nine recordings, three void (all in pair 1: 2,422, 2,649 and 2,629 rows
+of other programs); the valid ones had 586 to 632. Share of time below
+"Maximum":
+
+| Pair | Buffers of 5.8 to 8 ms: today's rule | rule I | Points | All recorded time: today's rule | rule I |
+|---|---|---|---|---|---|
+| 1 | 36% | 51% | 15 | 27% | 55% |
+| 2 | 34% | 53% | 19 | 27% | 56% |
+| 3 | 34% | 51% | 17 | 28% | 56% |
+
+**The reading stands: the GPU runs at a lower clock under rule I** on this
+block. The three void recordings fit it too: with other programs keeping
+the GPU busy, both rules spent 98 to 100% of those buffers' time at
+"Maximum" [M].
+
+What this does not show. The recorder gives three coarse states, not a
+frequency, and the size class is a stand-in for the closing buffer: under
+today's rule that buffer takes about 5.2 ms and lies outside the class. So
+the recordings say that the clock is lower, and the probe says by how much
+(section 1); that the lower clock makes up all of the 4% stays an
+inference [I]. The row itself is unchanged: 1.038 as measured, over the
+line of 1.02.
+
 ## 1. Rule I on Paris 2048 `bench`: where the 4% is
 
 The frame: the CPU prepares for 49 ms; chains are committed early, in

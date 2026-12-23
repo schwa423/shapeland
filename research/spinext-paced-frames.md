@@ -88,6 +88,23 @@ efficiency core are at most 5% and `frame_cpu` at most 3 times b2b. The
 one earlier look had Glyph at 97% under v2 and Paragraph at 0 [R], so
 the outcome is open.
 
+**Outcome (2026-12-23, 15:10 to 15:16; `data/paced-profile`): v2 does not
+answer it.** The policy was set and the workgroup joined, without interval
+errors, in every run. Side by side, 4 runs each:
+
+| Meadow, paced | Starts on an efficiency core: v1 | v2 | `frame_cpu` over back to back: v1 | v2 |
+|---|---|---|---|---|
+| 1080p, 16.7 ms | 88% | 100% | 6.4 | 6.7 |
+| 1080p, 8.33 ms | 90% | 78% | 5.9 | 6.2 |
+| 4K, 16.7 ms | 97% | 94% | 6.2 | 5.9 |
+| 4K, 8.33 ms | 91% | 96% | 5.9 | 5.0 |
+
+The rule asked for at most 5% and 3. Frame times did not differ steadily
+either (0.96 to 1.03). So paced rows stay under v1, and nothing found so
+far keeps a paced frame's thread on a performance core. Not tried: a fixed
+priority (`SCHED_RR`, section 3), and spinning up to the slot, which tells
+whether the harness's own sleep is the cause.
+
 ### 3. What a program could do
 
 - **Quality of service** is already set. It "influences" placement and
