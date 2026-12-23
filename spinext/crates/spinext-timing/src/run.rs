@@ -68,7 +68,11 @@
 //!   Tiger at 2048 × 2048 with the flush joined to the render and apart
 //!   from it: `flush-apart:tiger-2048x2048`), `bench-paced` (design/019
 //!   section 8: `bench`'s and `bench-second`'s zoom frame of Paris at
-//!   1280 × 800 paced at 100 ms: `bench-paced:paris-1280x800`)
+//!   1280 × 800 paced at 100 ms: `bench-paced:paris-1280x800`),
+//!   `shared-levels` (design/027 section 5: level crossings and the zoom
+//!   frame of Tiger and Paris at 1280 × 800, their stages at the one
+//!   setting of shared levels, `shared-levels:tiger-1280x800`,
+//!   `shared-levels:paris-1280x800`)
 //!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
@@ -89,8 +93,8 @@
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
 //!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
 //!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu`,
-//!   `bench-second`, `baselines`, `flush-apart` and `bench-paced` only
-//!   when named). The units
+//!   `bench-second`, `baselines`, `flush-apart`, `bench-paced` and
+//!   `shared-levels` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -138,8 +142,8 @@ use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
     BlockResult, CHURN_UNITS, DAMAGE_UNITS, FLAT_BENCH_UNITS, FLAT_FRAME_CHAINS_UNITS,
     FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS, FLAT_UNITS, FLUSH_APART_UNITS,
-    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, STAGE_UNITS, TYPING_UNITS,
-    Unit, XFORM_UNITS,
+    PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS, Params, Profile, SHARED_LEVELS_UNITS,
+    STAGE_UNITS, TYPING_UNITS, Unit, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
 };
 
@@ -182,6 +186,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&BASELINES_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
+        .chain(&SHARED_LEVELS_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -277,6 +282,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
                         "flush-apart" => units.extend(FLUSH_APART_UNITS),
                         "bench-paced" => units.extend(BENCH_PACED_UNITS),
+                        "shared-levels" => units.extend(SHARED_LEVELS_UNITS),
                         "baselines" => units.extend(baselines_units()?),
                         n if n.starts_with("baselines:") => {
                             baselines_units()?;

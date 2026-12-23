@@ -38,7 +38,10 @@
 //! zoom frame of Tiger at 2048 × 2048 with its flush joined to the render
 //! and apart from it, and the `bench` and `bench-second` zoom frame of
 //! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
-//! `bench-paced` blocks, design/019 section 8); [`run_units`] runs them.
+//! `bench-paced` blocks, design/019 section 8), and level crossings of
+//! Tiger and Paris with the paths without curves held once for all levels
+//! or not (the `shared-levels` blocks, design/027 section 5,
+//! [`shared_levels`]); [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -91,6 +94,7 @@ mod host;
 mod paced;
 #[cfg(target_os = "macos")]
 mod prepare;
+pub mod shared_levels;
 #[cfg(target_os = "macos")]
 mod stages;
 #[cfg(target_os = "macos")]
@@ -277,6 +281,12 @@ pub enum Unit {
     /// blocks: `bench`'s builder and `bench-second`'s (`second`).
     /// [`BENCH_PACED_UNITS`]; the group `bench-paced`.
     BenchPaced(&'static str),
+    /// design/027 section 5 (step s2): level crossings of a bench unit
+    /// and its zoom frame, every stage's shared levels at
+    /// [`shared_levels::SHARED_LEVELS_CAP`], one block for each of
+    /// [`shared_levels::SharedKind::ALL`]. [`SHARED_LEVELS_UNITS`]; the
+    /// group `shared-levels`.
+    SharedLevels(&'static str),
 }
 
 impl Unit {
@@ -317,6 +327,7 @@ impl Unit {
             Unit::Baselines(s) => format!("baselines:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
+            Unit::SharedLevels(s) => format!("shared-levels:{s}"),
         }
     }
 }
@@ -343,6 +354,13 @@ pub const FLUSH_APART_UNITS: [Unit; 1] = [Unit::FlushApart("tiger-2048x2048")];
 /// design/019 section 8: the `bench-paced` unit, Paris at 1280 × 800.
 /// Not in the default set, not in [`PACED_UNITS`].
 pub const BENCH_PACED_UNITS: [Unit; 1] = [Unit::BenchPaced("paris-1280x800")];
+
+/// design/027 section 5: the `shared-levels` units, Tiger and Paris at
+/// 1280 × 800. Not in the default set.
+pub const SHARED_LEVELS_UNITS: [Unit; 2] = [
+    Unit::SharedLevels("tiger-1280x800"),
+    Unit::SharedLevels("paris-1280x800"),
+];
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
 /// (`bench-second:tiger-1280x800`, ...). Not in the default set.

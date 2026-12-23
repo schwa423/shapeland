@@ -21,7 +21,7 @@ use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, prob
 use super::{
     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
     churn, damage, flat, flat_bench, flat_frame, flat_metal, flush_overlap, is_flat_bench, paced,
-    prepare, stages, ticks_to_seconds, xform,
+    prepare, shared_levels, stages, ticks_to_seconds, xform,
 };
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
@@ -786,6 +786,7 @@ pub(crate) fn run_units_in(
             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
             Unit::FlushApart(u) => flush_overlap::flush_apart_part(&mut host, u)?,
             Unit::BenchPaced(u) => flush_overlap::bench_paced_part(&mut host, u)?,
+            Unit::SharedLevels(u) => shared_levels::blocks::shared_levels_part(&mut host, u)?,
             #[cfg(feature = "baselines")]
             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
             #[cfg(not(feature = "baselines"))]
