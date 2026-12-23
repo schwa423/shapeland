@@ -34,3 +34,20 @@ cargo, no GPU until told "build now". No existing test is edited; no
 other group changes. Phase 2 as in `spinext/steps/night-rules.md`: your
 own reference outside the tree, a mutation list for the builder. Open
 points with a proposal each. Report under 350 words.
+
+## Rulings (2026-12-23, D-119)
+
+1. The brief's "with the setting off" was wrong: s3's three Paris figures
+   are with it **on**, as the design says. Both states are tested.
+2. `simd` is the reference for both scenes; `pixels` and `note` stay out
+   of the item equality.
+3. 16 MB is 16,000,000 bytes, as the design's other figures.
+4. Flats retired by the cap are derived per frame from the release
+   counts (`flats_cap_retired_*`).
+5. `frame_fnv_{A,B,A2}` is added: s3 needs it to show equal bytes between
+   two builds.
+6. `arena_log` is added in s3.
+7. `zoom` alternates its views as `bench-second` does.
+8. The check's pixel comparison is shown by a fault of the builder's own
+   (a frame altered in one stage), since no test can make the stages
+   differ.

@@ -50,6 +50,12 @@ item when he has gone over it. He may undo any of them.
       rounds to the right everywhere, and the order of the blocks. No
       check is loosened.
 
+- [ ] **Small readings for the shared-paths timing group** (2026-12-23;
+      `spinext/steps/sl2-t.md`, "Rulings"): for example 16 MB means
+      16,000,000 bytes, and each check frame gets a hash so that two
+      builds can be compared. Side branch only; design/027 itself still
+      waits for him.
+
 ## Waiting for him
 
 - [ ] **design/025**, frames that draw several images first: seven
