@@ -21,6 +21,9 @@
 //! | playfield | 500 instances of 20 fills, 0, 9, ..., 171, the picture 0.25 H high | [`playfield_at`]: 50 a row, less the camera, modulo W |
 //! | characters | 8, each the 91 even-numbered fills, the picture 200 s high | centred at [`character_centre`], turned by [`character_angle`] |
 //!
+//! The units `meadow-...` are another scene, a drawn one, with blocks of its
+//! own: [`meadow`].
+//!
 //! In a unit `hills-...` five opaque hills ([`hill_path`], [`GREENS`]) stand
 //! for the layers, from [`hill_x`].
 //!
@@ -173,6 +176,28 @@ pub enum GamePace {
     Paced8,
 }
 
+impl GamePace {
+    /// What a block's name says of it.
+    fn name(self) -> &'static str {
+        match self {
+            GamePace::B2b => "b2b warm",
+            GamePace::Paced16 => "paced 16.7 ms",
+            GamePace::Paced8 => "paced 8.33 ms",
+        }
+    }
+
+    /// [`GameBlock::plan`] of a block of this pace.
+    fn plan(self, p: &Params) -> (Pace, usize) {
+        let period_ns = match self {
+            GamePace::B2b => return (Pace::B2b, p.b2b_samples),
+            GamePace::Paced16 => SLOW,
+            GamePace::Paced8 => FAST,
+        };
+        let warmup = p.paced_warmup;
+        (Pace::Paced { period_ns, warmup }, p.paced_frames)
+    }
+}
+
 /// The period of `paced 16.7 ms`, nanoseconds.
 pub const SLOW: u64 = 16_666_667;
 
@@ -199,11 +224,7 @@ impl GameBlock {
             Policy::Phase => "phase",
             Policy::Remade => "remade",
         };
-        let pace = match self.pace {
-            GamePace::B2b => "b2b warm",
-            GamePace::Paced16 => "paced 16.7 ms",
-            GamePace::Paced8 => "paced 8.33 ms",
-        };
+        let pace = self.pace.name();
         format!("game/{unit}/{policy}; metal in place; {pace}")
     }
 
@@ -214,13 +235,7 @@ impl GameBlock {
     /// READING: `Params::period_ns` does not apply, as in `first-heavy`: a
     /// block's name gives its period.
     pub(super) fn plan(&self, p: &Params) -> (Pace, usize) {
-        let period_ns = match self.pace {
-            GamePace::B2b => return (Pace::B2b, p.b2b_samples),
-            GamePace::Paced16 => SLOW,
-            GamePace::Paced8 => FAST,
-        };
-        let warmup = p.paced_warmup;
-        (Pace::Paced { period_ns, warmup }, p.paced_frames)
+        self.pace.plan(p)
     }
 }
 
@@ -1335,13 +1350,20 @@ pub(super) fn game_block(
 
 /// The unit `game:{unit}`: its blocks in the order [`ordered_blocks`] gives
 /// for the run's rotation.
+///
+/// A unit `meadow-...` is the drawn side scroller's ([`meadow`]).
 pub(super) fn game_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
+    if let Some(size) = meadow::meadow_unit(unit) {
+        return meadow::meadow_part(h, unit, size);
+    }
     let scene = game_scene(unit)?;
     for block in ordered_blocks(game_blocks(), h.params.rotation) {
         game_block(h, unit, &scene, block)?;
     }
     Ok(())
 }
+
+pub mod meadow;
 
 #[cfg(test)]
 mod scroll_tests;
