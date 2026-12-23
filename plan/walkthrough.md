@@ -29,3 +29,9 @@ item when he has gone over it. He may undo any of them.
 - [ ] **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. In its second review.
+- [ ] **Three small openings for gradients in design/024** (approved):
+      one word of its `SPEC.md` text (R37's footprint cut said of "a
+      paint of R50's kind"), the paint kind as a switch with spare
+      values, the kernel form as an index. The first changes approved
+      spec text, so it waits for him; needed before step i1.
+- [ ] **design/026**, a Vulkan port: nine questions; in review.

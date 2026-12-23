@@ -147,6 +147,10 @@ section.
   Status: **Open**.
   Images are answered by design/024 (D-116), for whole-pixel placement
   and enlargement by powers of two; gradients stay open.
+  Gradients: `research/spinext-gradients-findings.md` (2026-12-22) finds
+  that every kind can be exact in integers, that nothing approved closes
+  a door, and that a linear gradient is a ramp image drawn by the wide
+  image item, so the two should be one design. Speed is not measured.
 - **OQ-26 — Experimental paint stages in Spinext (lighting, materials).**
   Spinext's stages before compositing produce, per pixel, an ordered
   list of layers with coverage; everything about colour happens after.
