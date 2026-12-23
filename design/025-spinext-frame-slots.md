@@ -3,51 +3,67 @@ Status: Draft
 Answers: OQ-57. Bears on OQ-54 (what an effect's owner may learn from
 frame timing). Basis: D-116; design/024 section 2; design/014 (the
 timeline); design/019 (early chains); design/022 as amended by D-114.
-Amends nothing approved: design/024's `render_to_image` keeps its
-signature and gains a cheaper way to be called.
+Amends: design/014's per-buffer table (a slot's busy-until is set by
+every render of its frame, not by one render); design/019's rule on
+compaction (section 2, narrowed inside a begun frame); and
+`spinext/TRACE.md` (two arguments). design/024's calls are unchanged.
 
 ## Summary
 
 **`metal` keeps the tables the CPU writes for a render in one of two
 slots, and a third render in flight waits for the oldest. A frame
-that renders k images issues k + 1 renders, so it waits for the GPU
-inside itself. This design makes a slot belong to a frame: between
-`begin_frame` and the frame's own render, every render writes its
-tables into a set of its own inside the frame's slot and commits its
-own command buffer at once. Two frames are in flight as now; the only
-slot wait left is the one an ordinary stream already has, at
-`begin_frame`. A render outside a begun frame is a frame of one
-render and takes exactly today's path, with today's buffers. No
-kernel, no `SPEC.md` rule, no trait of `spinext-core`, and no existing
-test changes.**
+that renders k images issues k + 1 renders, so with the frame before
+still on the GPU it stops at its second. This design makes a slot
+belong to a frame: after `begin_frame`, each render up to the frame's
+own writes its tables into a set of its own inside one slot and
+commits its own command buffer at once. The frame's first render
+takes the slot where a render takes it today, the one slot wait a
+frame can have. A render outside a begun frame is a frame of one
+render on today's path and buffers. No kernel, no `SPEC.md` rule, no
+trait of `spinext-core` and no existing test changes.**
 
-What it is worth [C, a model, `spinext/reports/review-024.md` M1 and
-N8; not a measurement]: with 3 ms of CPU a frame, 4 ms of GPU and 0.3
-an image, a steady stream runs 5.5 and 6.0 ms a frame at k = 1 and 2
-on two slots a render, against 4.4 and 4.7 on two slots a frame (4.1
-with no image). design/022's allowance is 16 effects a display; under
-D-114's (A) each blur that misses is one render and m + 2 passes, so
-a frame may issue 17 renders and wait 15 times or more today [C].
+**The case for it is two or more images a frame, or uneven frames.
+It is not a gain at one image on a steady stream.** In a model [C,
+`spinext/reports/review-025.md` M1 and M2; a model, not a
+measurement; 4 ms of GPU a frame, 0.3 an image]:
 
-What it costs: about 150 lines in `renderer.rs` and its model [I];
-table memory for each render of a frame, kept between frames; two
-calls for a caller that makes images by renders, none for any other.
+| Stream | Slot a render | Slot a frame |
+|---|---|---|
+| k = 1, steady | 4.3 ms | 4.3 |
+| k = 2, closing render's CPU before its slot 0.3 / 1.0 / 1.5 ms | 4.6 / 5.2 / 5.7 | 4.6 |
+| k = 1, GPU time varied ±60% | 4.64 | 4.32 |
 
-Not solved here, and said plainly: **a second wait remains if a
-caller queues fills between the renders of one frame.** Each render
-flushes the fills queued before it, a flush takes one of two staging
-sets, and a flush that finds both read by running flushes waits [R,
-`renderer.rs`, the module's comment]. A caller that queues the whole
-frame's fills before its first render flushes once (Q5).
+- At k = 1 the GPU draws the image while the CPU prepares the frame's
+  own render; nothing is lost. At k = 2 the loss is the CPU time the
+  frame's own render spends before its slot, beyond the images' GPU
+  time. How long that is on a real frame is not measured [N]; the
+  tracer's `frame_tables` slice would show it.
+- A caller that waits for each frame before starting the next has no
+  frame in flight behind it, so it gains little at any k [I].
+- At many images (design/022 allows 16 effects a display; under
+  D-114's (A) a blur that misses is one render and m + 2 passes) the
+  CPU is held through all but the last render: 16 waits or more a
+  frame, each short [C, the same report, N2].
+
+Cost: about 150 lines in `renderer.rs` and its model [I]; a set of
+table buffers for each render of a frame, kept; two calls for a
+caller that makes images by renders.
+
+**Two other waits inside a frame are not slot waits.** A flush that
+finds both staging sets read by running flushes waits; so does a due
+compaction. Section 2 keeps both out of a begun frame's later
+renders: by a rule for callers (all fills queued before the first
+render), and by letting only the first render's group compact.
 
 | Question for the owner | Pick | Section |
 |---|---|---|
 | Q1 The calls | state on the renderer: `begin_frame`, renders, the closing render | 2 |
 | Q2 Where a render's tables go | a set of buffers a render, kept in the slot | 3 |
 | Q3 Commits | each render commits its own command buffer at once | 2 |
-| Q4 More renders in a frame than sets | 64° sets; beyond, a render waits for one of the frame's own and reuses its set | 3 |
-| Q5 The staging-set wait | a rule for callers now; more staging sets only if a measurement asks | 2 |
-| Q6 A render to an image outside a begun frame | allowed, as a frame of one render, as design/024 built it | 2 |
+| Q4 More renders in a frame than sets | 64° sets; beyond, a render waits for one of the frame's own and reuses it | 3 |
+| Q5 The staging-set wait | a rule for callers, counted apart | 2 |
+| Q6 An image render outside a begun frame | allowed, as a frame of one render | 2 |
+| Q7 When to build | approve now; f1 now; f2 when a trace or `Blur` shows the wait | Steps |
 
 ## Terms
 
@@ -57,26 +73,22 @@ frame's fills before its first render flushes once (Q5).
   or `render_in_place`. **Image render**: `render_to_image`
   (design/024). **Begun frame**: from `begin_frame` to its closing
   render or to `abandon_frame`.
-- **Value, busy-until, reclaim**: design/014's. **Waiting caller**:
-  design/019's.
+- **Value, busy-until, reclaim**: design/014's. **Group, early
+  flush, waiting caller**: design/019's.
 - Marks: [R] read in the source named; [C] computed; [I] inferred;
   [N] not known; ° a threshold this design sets. VF:
-  `research/spinext-vulkan-feasibility-findings.md`.
-
-## Context
-
-- design/024 section 2 names the wait and proposes this design; its
-  prediction 7 measures the wait this design removes. design/022's
-  step e6 (`Blur`) is not to animate before this is approved.
-- Uploads and passes (`image_pass`) take no slot; only renders do.
+  `research/spinext-vulkan-feasibility-findings.md`. RV:
+  `spinext/reports/review-025.md`.
 
 ## Goals / Non-goals
 
-Goals: no slot wait inside a frame; nothing measurable for a frame
-of one render; one rule for the per-tile path too. Non-goals: more
-than two frames in flight; the staging sets (design/014); overlap of
-a frame's renders on the GPU (they share the GPU-written buffers and
-run in order); anything in `cpu`, `simd` or the trait.
+Goals: no slot wait after a frame's first render; nothing measurable
+for a frame of one render or a begun frame with no image; one rule
+for the per-tile path too. Non-goals: more than two frames in
+flight; more staging sets; overlap of a frame's renders on the GPU
+(they share the GPU-written buffers and run in order); anything in
+`cpu`, `simd` or the trait. Uploads and passes (`image_pass`) take
+no slot and are untouched.
 
 ## Design
 
@@ -91,210 +103,232 @@ render. What is counted a render, and waited for, is the slot.**
 | `passes`: a `PassBuffers` a pass (one, or one a band): items, bitmask, the place, segment and composite parameters, counts, the given count, the damaged tiles | once a pass | `issue` |
 | `busy_until`, `reclaimed`, `issued`, `unread`, `generation` | at commit and at reclaim | the renderer |
 
-[R, `renderer.rs`, `FrameSlot`, `PassBuffers`.] Each buffer is a
-`Persistent`: kept between renders, replaced only to grow, by
-doubling. Buffers only the GPU writes (keys, records, the sort's
-tables, the target) are shared by every render and ordered by Metal's
-hazard tracking.
+[R, `renderer.rs`.] Each buffer is a `Persistent`: kept, replaced
+only to grow, by doubling. Buffers only the GPU writes (keys,
+records, the target) are shared and ordered by hazard tracking.
 
-- **A render** picks the first slot whose last render has completed,
-  else the oldest, and reclaims it: `wait_until(busy_until)`, one in
-  `FrameLog::waits` if it blocked; then the error words of a render
-  whose token was dropped unread are checked [R, `free_frame_slot`,
-  `FrameSlot::reclaim`]. In debug builds a write of a slot asserts
-  that its last render has completed (design/014's I2).
-- **What waits.** The third render in flight. For a frame of k image
-  renders and its own, that is the frame's second render whenever the
-  frame before is still running, and one more for each further image
-  whose render the CPU issues faster than the GPU runs it.
+- **A render does its CPU work first.** The flush of queued fills,
+  `frame_tables` and the place items come before the slot is taken,
+  in `issue`; after it only the tables are written and the passes
+  encoded [R, `render_stages`, `issue`]. A render with no damaged
+  tile takes no slot and issues nothing.
+- **Taking a slot**: the first whose last render has completed, else
+  the oldest, reclaimed: `wait_until(busy_until)`, one in
+  `FrameLog::waits` if it blocked; the error words of a render whose
+  token was dropped unread are checked; the slot's generation rises,
+  which stops an old token reading the counts [R, `free_frame_slot`,
+  `FrameSlot::reclaim`, `InPlace`]. A reclaim of a slot with no
+  busy-until returns at once.
+- **What waits.** With frame N's closing render in one slot, frame
+  N + 1's first image takes the other and its second render waits
+  for frame N to finish.
 
 ### 2. A slot a frame
 
-**Conclusion: three states of the renderer, two new calls, and the
-slot's busy-until becomes the last value the frame committed.**
-
-On `MetalRenderer`:
+**Conclusion: two new calls; a slot stays one frame's from its first
+render to its closing render; every commit sets the slot's
+busy-until; each set carries its own error-word state.**
 
     pub fn begin_frame(&mut self);
     pub fn abandon_frame(&mut self);
 
-- **`begin_frame`** reclaims a slot as a render does today (the one
-  possible slot wait of the frame) and marks it open. With a frame
-  already open it abandons that one first, counted in the frame log.
-- **An image render in a begun frame** takes the slot's next set,
-  writes its tables there, encodes its passes and commits its own
-  command buffer, with a value, as design/024 says (Q3). It reclaims
-  nothing and so cannot wait for a slot.
-- **The closing render** (`render` or `render_in_place`) takes the
-  next set likewise, commits, and closes the frame: the slot's
-  `busy_until` is its value, which is the largest the frame issued,
-  since values rise with commits (design/014's I1).
-- **Outside a begun frame** every render is a frame of one render:
-  it reclaims a slot, uses set 0 and closes it, which is today's
-  code path. An image render there behaves as design/024 built it
-  and may wait (Q6).
-- **Order of commits** is call order on the renderer's one queue:
-  image renders, the passes between them (each `image_pass` its own
-  command buffer, design/024 O1), the closing render. Nothing here
-  reorders them, and nothing joins two renders into one command
-  buffer: a pass that blurs render 1's image must lie between render
-  1 and the render that draws its output.
-- **Two frames in flight.** Frame N + 1's `begin_frame` finds the
-  other slot free or waits for frame N − 1's closing value. Frame N's
-  sets are not written until its closing value completes, so I2
-  holds with "the frame's last value" for "the render's value".
-- **Early chains (design/019)** are per render call and write early
-  staging sets, not slots: unchanged. Each render call still closes
-  its group of early flushes.
+- **`begin_frame`** opens a frame and never waits. With a frame
+  already open it abandons that one first.
+- **The frame's first render with a damaged tile** takes the slot,
+  in `issue`, where a render takes it today: the one possible slot
+  wait of the frame, after that render's CPU work as now. An open
+  slot is never chosen for another frame.
+- **Each later render** takes the slot's next set, writes its
+  tables, encodes and commits its own command buffer with a value
+  (Q3). It reclaims no slot. **Each render sets the slot's
+  `busy_until` to its value at commit**, so anything that waits for
+  the slot (`wait_all`, the stages below `Stages::Place`, a token's
+  `earlier`) waits for every render issued so far.
+- **The closing render** closes the frame. With a damaged tile its
+  value is the slot's last. With none it takes no set and commits no
+  render; the frame closes at the last value committed, and its
+  token's `earlier` holds that value, so a waiting caller's one wait
+  still covers the frame's images.
+- **`wait_all` on an open slot** waits for its busy-until, checks
+  the sets' error words and leaves the frame open.
+- **Outside a begun frame** a render is a frame of one: slot, set 0,
+  close. That is today's path; an image render there may wait (Q6).
+- **Order of commits** is call order on the one queue: image
+  renders, the passes between them (design/024 O1), the closing
+  render. Nothing joins two renders in one command buffer: a pass
+  that blurs render 1's image lies between render 1 and the render
+  that draws its output.
+- **The error word and the token's guard are a set's.**
+  `unread` and `generation` move from the slot to the set. A set is
+  reclaimed as a slot is today, at the slot's reclaim or at its
+  reuse inside a frame (section 3): wait for its value, check its
+  words if unread, raise its generation. A `render` that closes a
+  frame reads its own set's words as now and leaves the others to
+  their tokens or to reclaim.
 - **Flushes and the staging sets (Q5).** A render joins the flush of
-  the fills queued before it into its command buffer [R,
-  `render_stages`]. If the caller queues every fill of the frame
-  (the fragments' and its own) before the first render, that render
-  carries the one flush and the others none. If it queues fills
-  between renders, each render flushes, and the third flush in
-  flight waits for a staging set. This design states the rule for
-  callers and counts the waits apart (`slot_waits`, `set_waits` in
-  the frame log) so that a report shows which one a frame met.
-- **The error word.** Each set has its own counts buffers. An image
-  render's are checked by its token's `wait`, or, if the token is
-  dropped, at the slot's reclaim with the others, as an in-place
-  render's are today.
-- **An error part-way.** A render refused by validation (R7) has
-  taken no set and encoded nothing; the frame stays open. Renders
-  already committed stay committed and their images are written;
-  design/024's rule for a refused render tells the caller what its
-  image holds. The caller goes on, or abandons.
-- **A frame begun and dropped.** `abandon_frame` closes the slot
-  with the last value committed in the frame, or frees it at once if
-  there was none. A caller that forgets is caught by the next
-  `begin_frame`. A closing render is not required: a frame of image
-  renders alone is closed by `abandon_frame`.
-- **The last render and the caller's wait.** A waiting caller waits
-  on the closing render's token as now; that value covers every
-  image render of the frame, so one wait a frame is enough.
+  the fills queued before it. With every fill of the frame queued
+  before its first render, that render carries the one flush; two
+  staging sets are then enough, since the frame's slot is free only
+  once the frame two before is complete, its flush included [RV
+  (e)]. Fills queued between renders make each render flush: the
+  third flush in flight waits for a set, and design/019's overlap is
+  lost from the second group on, because that group's first early
+  flush finds early set 0 still read and is deferred whole [R,
+  `renderer.rs`, the early guard]. No byte differs. Under D-114's
+  (A) a fragment's fills are the frame's own, and a path caster's
+  shadow is a fill at another scale: both are known before any
+  render [R, design/022 section 4]. Kinds not yet designed may not
+  be.
+- **Compaction.** A due compaction makes a flush with no fill
+  queued and first waits for every raster not yet complete, the
+  frame's own first render's included [R, `flush_queue_as`,
+  `settle_for_compaction`]. In a begun frame only the first render's
+  group may compact. One that falls due later (a release between
+  two renders; or design/019's "next group", which is now the same
+  frame's next render) stays due for the next frame's first group.
+  The pool's peak may rise by a frame's entries.
+- **A fill over the piece capacity** still waits for its own command
+  buffers inside the render; in a begun frame that wait also spans
+  the images before it.
+- **Counters.** `FrameLog` is reset by every render call and keeps
+  its meaning. A log of the begun frame, not reset by a render,
+  holds `waits` (all that blocked), `slot_waits`, `set_waits` and
+  `set_reuses`; the rest of `waits` is neither (a compaction's, a
+  chunked fill's).
+- **An error part-way.** A render refused by validation has taken no
+  set; the frame stays open. Renders committed stay committed;
+  design/024's rule says what a refused render's image holds.
+- **A frame begun and dropped.** `abandon_frame` closes the slot at
+  its busy-until, or leaves it free if nothing was committed. A
+  frame of image renders alone is closed this way.
 
 ### 3. The memory of the tables
 
 **Conclusion: a set a render, each its own buffers, kept and grown
-as every buffer is. A frame of one render uses set 0, which is
-today's buffers under today's names (Q2).**
+as every buffer is. Set 0 exists from the start and is today's
+buffers (Q2).**
 
-    struct FrameSlot { ..., sets: Vec<RenderSet>, used: usize }
+    struct FrameSlot { busy_until, reclaimed, issued,
+                       sets: Vec<RenderSet>, used: usize }
     struct RenderSet { instances, groups, passes: Vec<PassBuffers>,
-                       used_passes: usize, value }
+                       used_passes, value, unread, generation }
 
-- **Growth inside a frame** is only ever of the set being written:
-  no set of an earlier render of the frame is touched, so no buffer
-  a committed command buffer reads is replaced or rewritten. A new
-  set is ten small buffers a pass and two a render, made once.
+- **Growth inside a frame** is only of the set being written. A
+  `Persistent` is replaced, never resized, and a command buffer
+  retains what it uses, so no buffer a committed render reads is
+  touched. A new set is eight small buffers a pass and two a render
+  on the default path, made once.
 - **Why not one buffer with the tables end to end.** A table that
-  outgrows the buffer mid-frame would need the buffer replaced while
-  earlier renders of the frame read it, and every kernel that reads
-  a table would need a base offset or a binding at an offset. Sets
-  need neither and change no kernel.
-- **The bound (Q4).** `FRAME_SETS` = 64° sets a slot: design/022
-  allows 16 effects and 4 backdrop regions a display, each at most
-  one render a frame, and shadow pages beside them [C]. A render
-  beyond it waits for the value of the frame's own oldest set and
-  reuses it: one wait a render over the bound, counted, never a
-  failure.
-- **Bytes.** A set holds what its render's tables would be alone:
-  48 bytes an instance, 32 a group [R, `spinext-core/src/layout.rs`]
-  and the pass buffers. Fragments nested to design/022's depth of 4
-  name an instance in at most 5 renders, so a frame's sets hold at
-  most 5 times its own tables [I]. Sets beyond the first that no
-  frame has used for 64° frames are dropped; set 0 never is.
+  outgrows it mid-frame needs it replaced while earlier renders read
+  it, and every kernel that reads a table needs an offset. Sets need
+  neither.
+- **The bound (Q4).** `FRAME_SETS` = 64° a slot covers design/022's
+  16 effects and 4 backdrop regions a display, with shadows a render
+  a page [C]. A render beyond it reclaims the frame's own oldest set
+  (one wait made, blocked or not) and reuses it; never a failure.
+- **Bytes.** 48 bytes an instance, 32 a group [R,
+  `spinext-core/src/layout.rs`]. Against the same scene drawn
+  without effects, a frame's sets hold at most 5 times its tables
+  (nesting to depth 4), and 4 more where backdrop regions overlap,
+  before doubling [I]. Each set keeps the largest table it ever
+  held. Sets are not dropped; bytes held are reported at f3.
 - **The frame of one render** indexes `sets[0]` where it indexed the
-  slot's fields. No buffer is made, moved or resized by this design
-  on that path, and no byte more is uploaded.
+  slot. No buffer is made, moved or resized, no byte more uploaded,
+  and its wait is where it was.
 
 ### 4. What callers do
 
 | Caller | Change |
 |---|---|
-| The demo, the timing harness, conformance, every test | none: no caller in the tree renders to an image |
-| design/022's GPU crate (steps e5, e6) | `begin_frame`; all fills queued; fragment renders and passes; the frame's render |
-| design/024's step i5 tests of `render_to_image` | none required; this design's tests run them inside a begun frame too and compare bytes |
-| A caller with several displays or captures | one begun frame at a time on a renderer; a capture's render is an image render of that frame or a frame of its own |
-
-`spinext-core`'s `Renderer` trait is untouched: `cpu` and `simd`
-finish each call before returning and have no slot.
+| The demo, the timing harness, conformance, every existing test | none: none renders to an image |
+| design/022's GPU crate (e5, e6) | `begin_frame`; all fills queued; fragment renders and passes; the frame's render. Without `begin_frame` it runs correctly on a slot a render |
+| design/024's step i5 tests | none; f2 runs them inside a begun frame too and compares bytes |
+| A caller with several displays | one begun frame at a time on a renderer |
 
 ### 5. Other paths, the tracer, and other platforms
 
-- **The per-tile path (design/023)** keeps "lists a frame slot". A
-  set is "what the CPU writes for one render" whatever the stages
-  are, so its lists go in the set as the sort-based path's tables
-  do. Nothing here depends on which path a render takes.
-- **The tracer (design/021).** `render_call` slices gain the
-  arguments `slot` and `set`. `begin_frame` is a slice whose child
-  `wait` appears only when it blocked, so a trace of a frame of 17
-  renders shows one possible slot wait at its head, where today it
-  shows up to 16 inside `render_call`s.
-- **OQ-54.** Today one session's effect miss can make the whole
-  frame wait for the GPU, a step in frame time any other session
-  can see. With a slot a frame the step goes; what remains is the
-  GPU time of the miss itself. The question stays open.
-- **OQ-58** is not touched: a pass takes no slot under either
-  answer.
+- **The per-tile path (design/023)** keeps "lists a frame slot"; a
+  set holds those lists as it holds tables.
+- **The tracer (design/021).** `render_call` gains the arguments
+  `slot` and `set`; `begin_frame` is not a slice, since it does no
+  work. `spinext/TRACE.md` and the test that holds the code to it
+  change in f2.
+- **The test probe** has one sample buffer and one open entry a
+  slot. Image renders in a begun frame are recorded without stage
+  marks, and an entry names slot and set; the closing render's
+  entry is as now.
+- **OQ-54.** One session's effect miss can today stall a frame that
+  has another in flight, a step any session can see. A slot a frame
+  removes that step, not the GPU time of the miss. Stays open.
+  **OQ-58** is untouched: a pass takes no slot.
 
 | Assumed of Metal (D-103) | On Vulkan |
 |---|---|
-| A command buffer retains the buffers it reads, so replacing a grown buffer is safe | the port keeps a replaced buffer alive until the last value that read it completes, as it must for every `Persistent` already |
-| Completion learned by polling a command buffer's status | a timeline semaphore signalled with each submit's value (VF 3.5 names it from memory); busy-until is a wait on that value. One semaphore serves slots and sets |
-| Hazard tracking orders the renders of a frame on the shared GPU-written buffers | a barrier between consecutive renders' dispatches on those buffers, as between a render's own passes today |
-| Shared memory the CPU writes without a flush | a flush of each set after it is written where memory is not coherent (VF: a Pixel 10's cached memory is not) |
+| A command buffer retains the buffers it reads | a replaced buffer is kept until the last value that read it completes, as for every `Persistent` |
+| Completion learned by polling | a timeline semaphore signalled with each submit's value (VF 3.5, from memory); one serves slots and sets |
+| Hazard tracking orders a frame's renders on shared buffers | a barrier between consecutive renders' dispatches, as between a render's passes |
+| The CPU writes shared memory without a flush | tables are only written by the CPU, so coherent uncached memory serves; a flush only where cached memory is used (VF 3.6) |
 
-Nothing asks for a feature the findings mark as absent on a Pixel 9
-or 11. Whether many small command buffers a frame are cheap on a
-tile-based phone GPU is not known [N].
+The cost of many small command buffers a frame on a phone GPU is
+not known [N].
 
 ## Steps
 
-Tests first; each step waits for the one before; a failed must-pass
-stops for the owner. f2 needs design/024's step i5 on `spinext`.
+Tests first; each waits for the one before; a failed must-pass stops
+for the owner. f2 needs design/024's step i5 merged.
 
 | Step | Does | Must pass |
 |---|---|---|
-| f1 | The timeline's model (`spinext-metal/src/model/timeline.rs`): a slot with several values, busy-until the last; new tests in a new file `tests/timeline_frames.rs`, on the CPU | the model gives 0 slot waits a frame inside a begun frame at k = 1, 2, 16 where a slot a render gives 1 or more; every test of `tests/timeline_model.rs` and `tests/timeline_early.rs` passes unchanged |
-| f2 | `renderer.rs`: sets, `begin_frame`, `abandon_frame`, `slot_waits` and `set_waits`; `tests/gpu_frames.rs` | every existing test passes unchanged; in a begun frame with the other slot held by a hook, k = 1, 2 and 65 image renders count 0, 0 and 1 slot waits; bytes equal with and without a begun frame; an image render's error word is reported at reclaim; a refused render and an abandoned frame leave what section 2 says |
-| f3 | Timing: `compare`, base against step, 16 runs alternated, on the ordinary blocks; then a steady stream at k = 1 and 2, images by renders, with and without a begun frame | no ordinary row established slower; predictions 1 to 4 |
-| f4 | The report: each prediction against its row | fails if a prediction has no row |
+| f1 | The model (`src/model/timeline.rs`): a slot of sets, busy-until at every commit, compaction only in the first group; new tests in `tests/timeline_frames.rs`, on the CPU. A set's write is logged as `Guarded::Frame(slot)`; no variant is added to `Event` or `Guarded`; `Model::frames` keeps its type; set reuse has records of its own | with completions delivered by the test: 0 slot waits after a begun frame's first render at k = 1, 2, 16 where a slot a render waits; a release between two renders that makes a compaction due adds no wait; fills between renders defer the second group's early flush and wait for a staging set at the third flush; I2 on every write of a set; `tests/timeline_model.rs` and `tests/timeline_early.rs` pass unchanged |
+| f2 | `renderer.rs`: sets, the two calls, the frame's log, `hold_frame_slot(i, held)` (a held slot is passed over as busy); `tests/gpu_frames.rs`; `TRACE.md` | every existing test unchanged; with one slot held, k = 1, 2 and 63 make 0 set reuses and no reclaim after the frame's first; k = 64 and 65 make 1 and 2 reuses, each one wait made; bytes equal with and without a begun frame; a dropped token's error word is read at reclaim and at reuse; a closing render with no damage closes at the images' value; a refused render and an abandoned frame leave what section 2 says; `wait_all` in an open frame waits for its images |
+| f3 | Timing: `compare`, 16 runs alternated, on the ordinary blocks; then the image stream below, begun against not | no ordinary row established slower; predictions 1 to 5 |
+| f4 | The report: each prediction against its row; bytes held | fails if a prediction has no row |
 
-GPU time at a timing gate [I]: f3 about 15 minutes.
+**The image stream** is a new opt-in workload in `spinext-timing`
+(no block list changes): an existing ordinary block's frame, plus k
+= 0, 1, 2 and 8° images of 256 × 256° each rendered from a fragment
+of 64° instances and drawn by an image item; all fills queued first;
+the caller not waiting, so two frames are in flight. It reports the
+closing render's CPU time before its slot. GPU time [I]: ordinary
+blocks about 15 minutes, the stream about 10.
 
-**Existing tests and protected files.** None changes. Files that
-name slots today and are expected to pass as they stand, because a
-frame of one render keeps its path [I, by search, not each read in
-full]: `tests/gpu_error_word.rs`, `gpu_frame_cost.rs`,
+**When (Q7).** f1 follows approval. f2 is built when either an
+existing trace shows a closing render spending 1 ms° or more of CPU
+before its slot on a demo frame, or e6's first animated run shows
+blocked slot waits in its frame log. Until then `Blur` (e6) runs on
+a slot a render, which is correct; it needs f2's calls only to stop
+the wait.
+
+**Existing tests and protected files.** None changes. Files of
+`spinext-metal` that name slots and pass as they stand [RV (e), and
+by search here]: `tests/gpu_error_word.rs`, `gpu_frame_cost.rs`,
 `gpu_packed.rs`, `gpu_render_times.rs`, `gpu_solid.rs`,
-`gpu_staging.rs`, `timeline_early.rs`, `timeline_model.rs` in
-`spinext-metal`, and `workloads/host.rs` and `workloads/mod.rs` in
-`spinext-timing`. The test probe keeps its entries a slot for the
-closing render and gains a method for a set, so `gpu_render_times.rs`
-needs no edit. `FrameLog::waits` keeps its meaning (waits that
-blocked); the two new counters are beside it. If f2 finds a test
-that must change, it stops and names it.
+`gpu_staging.rs`, `timeline_early.rs`, `timeline_model.rs`. A
+"mutation checked" comment in `gpu_error_word.rs` names
+`frame_slot.unread`, which moves to a set: the test stands, the
+comment is reworded only with the owner's leave. `FrameLog` is built
+by no literal, so new fields are safe. If f2 finds a test that must
+change, it stops and names it.
 
 ## Predictions
 
 | # | Prediction | False if |
 |---|---|---|
-| 1 | A steady stream whose frames each make k = 1 or 2 images by renders inside a begun frame, fills queued first: slot waits a frame equal those of the same stream with the images made by passes | more |
-| 2 | That stream's `frame_wall`, begun frame over none, is established below 1.00 at k = 1 and at k = 2 (the model gives 0.80 and 0.78) [I] | not below 1.00 at either, in two comparisons (D-66) |
-| 3 | A frame of one render: `buffers_created`, `bytes_uploaded`, `command_buffers` and `waits` equal the base's on every ordinary block, and no `frame_wall` or `frame_cpu` row is established slower | a counter differs, or a row is slower in two comparisons |
-| 4 | A frame that queues fills between its renders meets `set_waits` and no `slot_waits`; one that queues them first meets neither | a slot wait inside a begun frame, or a set wait with fills queued first |
-| 5 | A slot's table bytes, with every set counted, are at most 5 times the closing render's tables on design/022's deepest allowed nesting [I] | more |
+| 1 | In a begun frame, fills queued first: no slot wait and no set wait after the frame's first render, at k = 1, 2, 8 | either is counted |
+| 2 | `frame_wall`, begun over not: not established above 1.00 at k = 1; established below 1.00 at k = 2 on a stream whose closing render takes at least 1 ms of CPU before its slot | either part fails in two comparisons (D-66) |
+| 3 | A frame of one render, and a begun frame with k = 0: `buffers_created`, `bytes_uploaded`, `command_buffers` and `waits` equal the base's, and no `frame_wall` or `frame_cpu` row is established slower | a counter differs, or a row is slower in two comparisons |
+| 4 | Fills queued between renders: `set_waits` and deferred early flushes, no slot wait after the first render | a slot wait |
+| 5 | Table bytes written a frame are at most 5 times those of the same scene without effects (9 with overlapping backdrop regions) on design/022's deepest nesting [I] | more |
 | 6 | Pixels do not depend on whether a frame was begun | a byte differs |
 
 ## Testing plan
 
 - **The model first** (f1): slots as frames against slots as
-  renders, over generated streams; I2 on every write of a set.
-- **`metal`** (f2): a hook that holds a slot, as `hold_early_set`
-  holds an early set in `tests/timeline_early.rs`; the bound;
-  abandon after zero, one and several renders; a refused render
-  mid-frame; two begun frames in flight rewriting one image.
+  renders over generated streams, the test delivering completions,
+  so that a wait is a fact of the model and not of a GPU's speed.
+- **`metal`** (f2): counts of reclaims and reuses, which do not
+  depend on speed; the bound; abandon after zero, one and several
+  renders; two begun frames in flight rewriting one image.
 - No new tooling. Mutations on the model only.
 
 ## Portability notes
@@ -304,72 +338,71 @@ boundary and Forma are untouched; `spinext-core` gains nothing.
 
 ## Alternatives considered
 
-- **More slots.** `SLOTS` = 17 would cover design/022's allowance
-  and nothing beyond it; every slot keeps a whole frame's tables for
-  the largest render it ever held; and "two frames in flight" stops
-  being what the number means.
-- **One command buffer a frame.** Fewer commits; the GPU starts
-  nothing until the frame's own render is encoded, and a pass
-  between two renders has nowhere to go (Q3 (b)).
+- **More slots.** 17 would cover design/022's allowance and nothing
+  beyond; each keeps a whole frame's largest tables; "two frames in
+  flight" stops being what the number means.
+- **`begin_frame` takes the slot.** The wait then comes before the
+  fills' CPU work: a begun frame with no image runs 4.47 ms against
+  4.08 in the model [C, RV M2].
+- **One command buffer a frame.** The GPU starts nothing until the
+  closing render is encoded; a pass between renders has no place.
 - **Tables end to end in one buffer:** section 3.
-- **Image renders that write no tables** (a fragment drawn from the
-  frame's own tables with a mask): a change to `place` and
-  `composite`, and a fragment at another scale has other tables.
 
 ## Open questions introduced
 
 - **OQ-60 — More staging sets, or a flush shared by a frame's
-  renders:** asked only if prediction 4's rule proves hard for a
-  caller to keep.
+  renders:** asked only if Q5's rule proves hard for a caller to
+  keep. Entered in `plan/open-questions.md` on approval.
 
 ## Questions for the owner
 
-**Q1. The calls.** (a) State on the renderer: `begin_frame`, then
-renders as today, the closing render ends it; `abandon_frame` or the
-next `begin_frame` ends a forgotten one (pick): batch calls, uploads
-and passes need no new form. (b) A guard that borrows the renderer
-and carries the renders as methods: a forgotten frame cannot
-happen; every call made during a frame needs a twin on the guard.
+**Q1. The calls.** (a) State on the renderer (pick): batch calls,
+uploads and passes need no new form; a forgotten frame is closed by
+the next `begin_frame`. (b) A guard that borrows the renderer: a
+forgotten frame cannot happen; every call made in a frame needs a
+twin on it.
 
-**Q2. The tables.** (a) A set of buffers a render (pick): no kernel
-changes; the first set is today's buffers. (b) End to end in one
-buffer: fewer buffers; offsets in every kernel that reads a table,
-and growth in mid-frame to solve.
+**Q2. The tables.** (a) A set of buffers a render (pick). (b) End to
+end in one buffer: fewer buffers; offsets in every kernel and
+mid-frame growth to solve.
 
-**Q3. Commits.** (a) Each render at once (pick): the GPU works while
-the CPU encodes the next; a pass may sit between renders. (b) One a
-frame: k fewer commits; nothing runs early.
+**Q3. Commits.** (a) Each render at once (pick). (b) One a frame: k
+fewer commits; nothing runs early.
 
-**Q4. The bound.** (a) 64° sets, then wait and reuse (pick): a
-frame never fails, and the wait is counted. (b) No bound: memory
-follows the worst frame ever seen. (c) A refusal: a failure outside
-`SPEC.md`'s errors, which the renderer otherwise answers only by a
-panic.
+**Q4. The bound.** (a) 64° sets, then wait and reuse (pick). (b) No
+bound: memory follows the worst frame seen. (c) A refusal: a failure
+outside `SPEC.md`'s errors.
 
-**Q5. The staging-set wait.** (a) A caller's rule, with the two
-waits counted apart (pick): no code, and the effects crate is the
-only caller. (b) Solve it here: design/014's staging sets reopened
-for a wait no measurement has shown.
+**Q5. The staging-set wait.** (a) A caller's rule, counted apart
+(pick): design/022's kinds can all keep it. (b) Solve it here:
+design/014's staging sets reopened for a wait nothing has shown.
 
-**Q6. An image render outside a begun frame.** (a) Allowed, as a
-frame of one render (pick): design/024's tests and step i5 stand.
-(b) An error: one way only; i5's tests change.
+**Q6. An image render outside a begun frame.** (a) Allowed (pick):
+design/024's step i5 stands. (b) An error: i5's tests change.
+
+**Q7. When to build.** The gain is unproven at one image and rests
+on a CPU time not yet measured. (a) Build f1 and f2 before e6: the
+effects crate is written once; about 150 lines in the renderer's
+most guarded code for a gain that may be small. (b) Approve the
+design, build f1 now, f2 when a trace or `Blur` shows the wait
+(pick): the rules are settled and checked in the model at no GPU
+cost; `Blur` adds two calls later. (c) Do not approve until `Blur`
+shows the wait: nothing spent; `Blur`'s author has no settled rule
+on fills and compaction to write against.
 
 ## What approval covers
 
-This design with its picks; steps f1 to f4 in order, each on its
-must-pass, after design/024's step i5; about 15 minutes of GPU time
-at a timing gate; no existing test or protected file. Not covered:
-`SLOTS`; the staging sets; any kernel; any change to design/024's
-calls or to `spinext-core`.
+This design with its picks; the two amendments named at the top;
+f1; then f2 to f4 on Q7's condition, each on its must-pass, with
+about 25 minutes of GPU time at f3. No existing test or protected
+file. Not covered: `SLOTS`; the staging sets; any kernel; any change
+to design/024's calls or to `spinext-core`.
 
 ## Not known
 
-- Every time: the figures in the Summary are a model's.
-- How large a frame's fragment tables are beside its own in a real
-  scene; prediction 5's 5 is a bound from nesting, not a count.
-- Whether design/019's early flushes behave as section 2 infers
-  when one frame issues many render calls; f2's tests run it.
-- Whether the effects crate can always queue its fills first: a
-  fragment's fills may be known only after an earlier pass.
+- Every time: the table in the Summary is a model's.
+- How much CPU a real closing render spends before its slot, which
+  decides the gain at k = 2.
+- How large a frame's fragment tables are in a real scene.
+- Whether a later effect kind can queue its fills first.
 - The cost of 17 small command buffers a frame on any GPU.
