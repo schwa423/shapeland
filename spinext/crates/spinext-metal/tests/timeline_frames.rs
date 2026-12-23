@@ -198,7 +198,6 @@ fn log(waits: u32, slot_waits: u32, set_waits: u32, set_reuses: u32) -> FrameWai
 ///
 /// Wrong model caught: a later render reclaiming a slot.
 #[test]
-#[ignore = "fs1"]
 fn no_slot_wait_after_the_first_render() {
     for k in [1u64, 2, 16] {
         let mut m = Model::new();
@@ -256,7 +255,6 @@ fn no_slot_wait_after_the_first_render() {
 /// Wrong model caught: `begin_frame`, or a render that draws nothing,
 /// taking the slot.
 #[test]
-#[ignore = "fs1"]
 fn begin_frame_never_waits() {
     let mut m = Model::new();
     m.render(true, false);
@@ -295,7 +293,6 @@ fn begin_frame_never_waits() {
 /// Wrong models caught: the busy-until set at the close; `wait_all`
 /// closing the frame or restarting its sets.
 #[test]
-#[ignore = "fs1"]
 fn every_commit_sets_the_slots_busy_until() {
     let mut m = Model::new();
     m.begin_frame();
@@ -341,7 +338,6 @@ fn every_commit_sets_the_slots_busy_until() {
 /// Wrong models caught: the slot freed at the close (the images' tables
 /// rewritten while read); the frame left open.
 #[test]
-#[ignore = "fs1"]
 fn a_closing_render_without_damage_closes_at_the_last_value() {
     let mut m = Model::new();
     m.begin_frame();
@@ -397,7 +393,6 @@ fn a_closing_render_without_damage_closes_at_the_last_value() {
 /// Wrong models caught: an abandoned slot freed at once; the next frame
 /// writing the sets after the abandoned frame's in the same slot.
 #[test]
-#[ignore = "fs1"]
 fn abandoned_frames_keep_their_slot_until_complete() {
     let mut m = Model::new();
     m.begin_frame();
@@ -439,7 +434,6 @@ fn abandoned_frames_keep_their_slot_until_complete() {
 /// Wrong models caught: no wait at a reuse (I2); a wait for the slot's
 /// busy-until; the bound off by one; a reuse counted as a slot wait.
 #[test]
-#[ignore = "fs1"]
 fn past_the_bound_a_render_reuses_the_oldest_set() {
     assert_eq!(FRAME_SETS, 64);
     for delivered in [0u64, 1, 129] {
@@ -492,7 +486,6 @@ fn past_the_bound_a_render_reuses_the_oldest_set() {
 /// of a render in place, set 0 of its slot, a wait at the third; but the
 /// target's ready-at does not move, and no frame opens or is logged.
 #[test]
-#[ignore = "fs1"]
 fn an_image_render_outside_a_frame_is_a_frame_of_one() {
     let (mut a, mut b) = (Model::new(), Model::new());
     for n in 1..=5u64 {
@@ -552,7 +545,6 @@ fn next_frame_compacts(m: &mut Model, settle: u64, value: u64) {
 ///
 /// Wrong model caught: every group allowed to compact.
 #[test]
-#[ignore = "fs1"]
 fn a_release_between_two_renders_adds_no_wait() {
     let (mut m, a) = one_held();
     m.begin_frame();
@@ -590,7 +582,6 @@ fn a_release_between_two_renders_adds_no_wait() {
 /// Wrong model caught: the first group found by the slot's sets (the
 /// second render would compact and wait for value 2).
 #[test]
-#[ignore = "fs1"]
 fn a_first_render_without_damage_ends_the_turn() {
     let (mut m, a) = one_held();
     m.begin_frame();
@@ -625,7 +616,6 @@ fn a_first_render_without_damage_ends_the_turn() {
 /// Wrong models caught: the guard refusing for the due compaction; the
 /// early flush encoding it.
 #[test]
-#[ignore = "fs1"]
 fn an_early_flush_in_a_later_group_ignores_a_due_compaction() {
     for settled in [false, true] {
         let (mut m, a) = one_held();
@@ -669,7 +659,6 @@ fn an_early_flush_in_a_later_group_ignores_a_due_compaction() {
 /// Wrong models caught: no compaction in any begun frame; the turn not
 /// given back by `begin_frame`.
 #[test]
-#[ignore = "fs1"]
 fn a_compaction_due_at_the_start_goes_with_the_first_render() {
     for damaged in [true, false] {
         let (mut m, a) = one_held();
@@ -698,7 +687,6 @@ fn a_compaction_due_at_the_start_goes_with_the_first_render() {
 /// Wrong models caught: the wait logged as a slot's; the log reset by
 /// each render.
 #[test]
-#[ignore = "fs1"]
 fn fills_between_renders_wait_for_a_staging_set() {
     let mut m = Model::new();
     m.begin_frame();
@@ -753,7 +741,6 @@ fn fills_between_renders_wait_for_a_staging_set() {
 /// Wrong models caught: a later render reclaiming a slot; a reuse waiting
 /// for more than its set's render.
 #[test]
-#[ignore = "fs1"]
 fn streams_frames_against_renders() {
     let (mut blocked, mut later_waits, mut reuses) = ([0u64; 2], 0u64, 0u64);
     for seed in 0x0f50_0000..0x0f50_0000 + 400u64 {
@@ -868,7 +855,6 @@ fn state(m: &Model) -> String {
 /// Wrong models caught: a wait or a poll made by `begin_frame`; a begun
 /// frame's first group not compacting; the slot chosen otherwise.
 #[test]
-#[ignore = "fs1"]
 fn a_begun_frame_with_no_image_is_a_render() {
     let mut begun = 0;
     for seed in 0x0f60_0000..0x0f60_0000 + 1_000u64 {
@@ -1476,7 +1462,6 @@ fn run(seed: u64, st: &mut Stats) {
 /// group compacts, early flushes included; `begin_frame` and
 /// `abandon_frame` do nothing but open and close; the frame's log.
 #[test]
-#[ignore = "fs1"]
 fn seeded_runs() {
     let mut st = Stats::default();
     for seed in 0x0f70_0000..0x0f70_0000 + 3_000u64 {

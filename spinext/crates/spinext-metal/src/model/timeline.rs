@@ -33,6 +33,12 @@
 //! first flush made may encode a compaction, so the closing flush of a
 //! group with an early flush leaves a due compaction to the next group.
 //!
+//! And design/025's slot a frame ([`Model::begin_frame`],
+//! [`Model::render_as`]): the renders of a begun frame share one frame
+//! slot, each writing a set of tables of its own in it, and only the
+//! group its first render call closes may compact, early flushes
+//! included. A render outside a begun frame is a frame of one.
+//!
 //! The invariants I1 to I8 of design/014 ("Per-buffer state") are
 //! functions on [`Model`] ([`Model::check_i1`] to [`Model::check_i8`],
 //! all of them [`Model::check`]), for a test to call after every
@@ -637,6 +643,14 @@ pub struct Model {
     group_deferred: bool,
     early_records: Vec<EarlyRecord>,
     compaction_records: Vec<CompactionRecord>,
+    /// The begun frame, while it is open (design/025, section 2).
+    open: Option<OpenFrame>,
+    /// For each frame slot, the last render that wrote each of its sets,
+    /// kept across reclaims. A set is made at its first write, in order.
+    sets: [Vec<TimelineValue>; FRAME_SLOTS],
+    set_writes: Vec<SetWrite>,
+    set_reuses: Vec<SetReuse>,
+    frame_waits: FrameWaits,
 }
 
 impl Default for Model {
@@ -679,6 +693,11 @@ impl Model {
             group_deferred: false,
             early_records: Vec::new(),
             compaction_records: Vec::new(),
+            open: None,
+            sets: Default::default(),
+            set_writes: Vec::new(),
+            set_reuses: Vec::new(),
+            frame_waits: FrameWaits::default(),
         }
     }
 
@@ -870,37 +889,21 @@ impl Model {
     /// after waiting for it), the queue flushed into the render's command
     /// buffer (growing the pool if `grow` and fills are queued), and,
     /// unless `in_place`, every frame slot reclaimed after it. Returns
-    /// the render's value.
+    /// the render's value. In a begun frame it is the closing render (see
+    /// [`Self::render_as`]).
     ///
     /// # Panics
     ///
     /// At a command buffer that finished in error.
     pub fn render(&mut self, in_place: bool, grow: bool) -> TimelineValue {
-        self.begin();
-        let completed = self.poll_logged();
-        let i = (0..FRAME_SLOTS)
-            .find(|&i| self.frames[i].is_none_or(|b| b <= completed))
-            .unwrap_or_else(|| {
-                (0..FRAME_SLOTS)
-                    .min_by_key(|&i| self.frames[i])
-                    .expect("at least one frame slot")
-            });
-        self.reclaim(i);
-        let encoded = self.encode_flush(grow);
-        let value = self.commit(encoded);
-        self.close_group();
-        self.frames[i] = Some(value);
-        self.target = value;
-        if !in_place {
-            let mut order: Vec<usize> = (0..FRAME_SLOTS).collect();
-            order.sort_by_key(|&i| self.frames[i]);
-            for i in order {
-                if let Some(b) = self.frames[i].take() {
-                    self.wait_logged(b);
-                }
-            }
-        }
-        value
+        let kind = if in_place {
+            RenderKind::InPlace
+        } else {
+            RenderKind::Waited
+        };
+        self.render_as(kind, true, grow)
+            .value
+            .expect("internal error: a render with a damaged tile has a value")
     }
 
     /// `flush()`: the queue (or a pending compaction alone, when the
@@ -1046,20 +1049,29 @@ impl Model {
         blocked
     }
 
-    /// Frees frame slot `i` for the CPU: a wait until its busy-until, if
-    /// it holds one (one `Tally` wait, as `reclaim` makes), then the
-    /// write.
-    fn reclaim(&mut self, i: usize) {
-        let busy_until = self.frames[i];
-        if let Some(b) = busy_until {
-            self.wait_logged(b);
-        }
-        self.frames[i] = None;
+    /// Frees a set of frame slot `slot` for the CPU: a wait until
+    /// `busy_until`, if there is one (one `Tally` wait, as `reclaim`
+    /// makes), then the write. Returns whether it blocked.
+    fn reclaim(&mut self, slot: usize, busy_until: Option<TimelineValue>) -> bool {
+        let blocked = busy_until.is_some_and(|b| self.wait_logged(b));
         self.events.push(Event::Write {
-            what: Guarded::Frame(i),
+            what: Guarded::Frame(slot),
             busy_until,
             completed: self.timeline.completed(),
         });
+        blocked
+    }
+
+    /// Waits for every frame slot that holds a busy-until, oldest first,
+    /// and frees it.
+    fn wait_slots(&mut self) {
+        let mut order: Vec<usize> = (0..FRAME_SLOTS).collect();
+        order.sort_by_key(|&i| self.frames[i]);
+        for i in order {
+            if let Some(b) = self.frames[i].take() {
+                self.wait_logged(b);
+            }
+        }
     }
 
     /// Commits the next command buffer and applies what was encoded into
@@ -1105,25 +1117,40 @@ impl Model {
         value
     }
 
+    /// The flush of `flush()` and `raster_value`: [`Self::flush_alone`],
+    /// which may compact in any group of a begun frame.
+    fn flush_apart(&mut self, grow: bool) -> Option<TimelineValue> {
+        self.flush_alone(grow, self.may_compact())
+    }
+
     /// A flush in a command buffer of its own, committed and not waited
     /// for; its value, if anything was flushed. It closes the group, also
     /// when it commits nothing (design/019, section 7).
-    fn flush_apart(&mut self, grow: bool) -> Option<TimelineValue> {
-        let value = if self.queue.is_empty() && !self.may_compact() {
+    fn flush_alone(&mut self, grow: bool, compact: bool) -> Option<TimelineValue> {
+        let value = if self.queue.is_empty() && !compact {
             None
         } else {
-            let encoded = self.encode_flush(grow);
+            let encoded = self.encode_flush(grow, compact);
             Some(self.commit(encoded))
         };
         self.close_group();
         value
     }
 
-    /// Whether this flush, which is not early, is to compact: one is due
-    /// and the group has made no early flush (design/019, section 2: only
-    /// a group's first flush made may start one).
+    /// Whether this flush, if a compaction is allowed in its group, is to
+    /// compact: one is due and the group has made no early flush
+    /// (design/019, section 2: only a group's first flush made may start
+    /// one).
     fn may_compact(&self) -> bool {
         self.compact_pending && self.group_made == 0
+    }
+
+    /// As [`Self::may_compact`], for a render's flush or an early one: in
+    /// a begun frame only the group closed by the first render call may
+    /// compact (design/025, section 2), whether or not that call flushed
+    /// or had a damaged tile. A later group leaves the compaction due.
+    fn render_may_compact(&self) -> bool {
+        self.may_compact() && !self.open.is_some_and(|f| f.rendered)
     }
 
     /// Ends the open group: the next early flush is a new group's first.
@@ -1132,12 +1159,12 @@ impl Model {
         self.group_deferred = false;
     }
 
-    /// Encodes a flush that is not early: the compaction if one is due
-    /// and the group has made no early flush (Q2 (a) as design/019
-    /// amends it), then the queued fills into a staging set (Q3 (a)).
-    fn encode_flush(&mut self, grow: bool) -> Encoded {
+    /// Encodes a flush that is not early: the due compaction if `compact`
+    /// (Q2 (a) as design/019 and design/025 amend it), then the queued
+    /// fills into a staging set (Q3 (a)).
+    fn encode_flush(&mut self, grow: bool, compact: bool) -> Encoded {
         let mut encoded = Encoded::default();
-        if self.may_compact() {
+        if compact {
             encoded.compacts = self.encode_compaction();
         }
         if !self.queue.is_empty() {
@@ -1580,7 +1607,9 @@ impl Model {
     /// The guard, after one poll (never a wait): the group has not
     /// deferred, k < [`EARLY_SETS`], set k is neither held nor busy past
     /// completed, and, for k = 0 only, a compaction due would wait for
-    /// nothing. "Would wait" covers both of `encode_compaction`'s waits:
+    /// nothing; in a group of a begun frame that may not compact
+    /// (design/025, section 2) a compaction due neither defers the flush
+    /// nor is encoded by it. "Would wait" covers both of `encode_compaction`'s waits:
     /// the settling (the unlearned held rasters' and the pending
     /// releases' values) and the compaction's table. When made, the
     /// first flush of a group encodes the due compaction (settled or
@@ -1604,7 +1633,8 @@ impl Model {
         let set_free = k < EARLY_SETS
             && !self.early_held[k]
             && self.early_sets[k].is_none_or(|b| b <= completed);
-        if self.group_deferred || !set_free || (k == 0 && self.compaction_would_wait(completed)) {
+        let compact = self.render_may_compact();
+        if self.group_deferred || !set_free || (compact && self.compaction_would_wait(completed)) {
             self.group_deferred = true;
             return Early::Deferred;
         }
@@ -1612,7 +1642,7 @@ impl Model {
             early: Some(k),
             ..Encoded::default()
         };
-        if k == 0 && self.compact_pending {
+        if compact {
             encoded.compacts = self.encode_compaction();
         }
         self.events.push(Event::Write {
@@ -1746,7 +1776,8 @@ pub struct SetReuse {
 /// its render calls only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameWaits {
-    /// The waits that blocked, of any cause.
+    /// The waits that blocked, of any cause: the slot's, a staging set's,
+    /// a reused set's, a compaction's and a waited render's own.
     pub waits: u32,
     /// Of those, the ones to take the frame's slot: at most 1.
     pub slot_waits: u32,
@@ -1756,23 +1787,51 @@ pub struct FrameWaits {
     pub set_reuses: u32,
 }
 
+/// A begun frame, from [`Model::begin_frame`] to its close.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpenFrame {
+    /// Its slot, once a render with a damaged tile has taken one.
+    slot: Option<usize>,
+    /// Its renders with a damaged tile.
+    renders: usize,
+    /// Whether it has made a render call, of any kind: the frame's later
+    /// groups may not compact.
+    rendered: bool,
+}
+
+/// The set a render writes, freed for the CPU.
+#[derive(Clone, Copy, Debug)]
+struct TakenSet {
+    slot: usize,
+    set: usize,
+    /// For a set reused inside the frame, the value waited for.
+    reused: Option<TimelineValue>,
+    /// Whether the wait for the slot, or for the reused set, blocked.
+    blocked: bool,
+    /// Completed when written.
+    completed: TimelineValue,
+}
+
 impl Model {
     /// Opens a frame, abandoning one still open; never waits, commits
     /// nothing and takes no slot. Zeroes [`Self::frame_waits`].
     pub fn begin_frame(&mut self) {
-        todo!("fs1: Model::begin_frame")
+        self.abandon_frame();
+        self.open = Some(OpenFrame::default());
+        self.frame_waits = FrameWaits::default();
     }
 
     /// Closes the open frame without a closing render: its slot stays
     /// busy until its last render, and is untouched if it committed none.
     /// With no frame open it does nothing. Never waits.
     pub fn abandon_frame(&mut self) {
-        todo!("fs1: Model::abandon_frame")
+        self.begin();
+        self.open = None;
     }
 
     /// Whether a frame is open.
     pub fn frame_open(&self) -> bool {
-        todo!("fs1: Model::frame_open")
+        self.open.is_some()
     }
 
     /// A render call of `kind`, with a damaged tile or without. It polls
@@ -1786,14 +1845,142 @@ impl Model {
     /// slot; each sets the slot's busy-until at commit; a kind that is
     /// not `Image` closes the frame. Outside one it is a frame of one
     /// render. Without a damaged tile it takes no slot and no set, and
-    /// its flush, if any, is a command buffer of its own.
+    /// its flush, if any, is a command buffer of its own; a closing one
+    /// waits for nothing, [`RenderKind::Waited`] included.
+    ///
+    /// The set is taken before the flush, so a first render that waits
+    /// both for its slot and in its flush has the slot's wait first. The
+    /// renderer flushes first (design/025, section 1): which of the two
+    /// waits blocks there, and is counted, this model does not show.
     ///
     /// # Panics
     ///
     /// At a command buffer that finished in error.
     pub fn render_as(&mut self, kind: RenderKind, damaged: bool, grow: bool) -> Rendered {
-        let _ = (kind, damaged, grow);
-        todo!("fs1: Model::render_as")
+        self.begin();
+        let blocking = self.timeline.blocking_waits();
+        let completed = self.poll_logged();
+        let compact = self.render_may_compact();
+        let taken = damaged.then(|| self.take_set(completed));
+        let value = if let Some(taken) = taken {
+            let encoded = self.encode_flush(grow, compact);
+            let value = self.commit(encoded);
+            self.close_group();
+            self.record_set(taken, value);
+            self.frames[taken.slot] = Some(value);
+            if kind != RenderKind::Image {
+                self.target = value;
+            }
+            if kind == RenderKind::Waited {
+                self.wait_slots();
+            }
+            Some(value)
+        } else {
+            self.flush_alone(grow, compact);
+            None
+        };
+
+        if let Some(frame) = &mut self.open {
+            frame.rendered = true;
+            if let Some(taken) = taken {
+                frame.slot = Some(taken.slot);
+                frame.renders += 1;
+            }
+            let staging: u64 = self
+                .events
+                .iter()
+                .map(|e| match e {
+                    Event::SetChoice { blocking_waits, .. } => *blocking_waits,
+                    _ => 0,
+                })
+                .sum();
+            let log = &mut self.frame_waits;
+            log.waits += (self.timeline.blocking_waits() - blocking) as u32;
+            log.slot_waits += u32::from(taken.is_some_and(|t| t.blocked && t.reused.is_none()));
+            log.set_waits += staging as u32;
+            log.set_reuses += u32::from(taken.is_some_and(|t| t.reused.is_some()));
+            if kind != RenderKind::Image {
+                self.open = None;
+            }
+        }
+
+        let completed = self.timeline.completed();
+        let mut earlier: Vec<TimelineValue> = (0..FRAME_SLOTS)
+            .filter(|&i| taken.is_none_or(|t| t.slot != i))
+            .filter_map(|i| self.frames[i])
+            .filter(|&b| b > completed)
+            .collect();
+        earlier.sort_unstable();
+        Rendered { value, earlier }
+    }
+
+    /// Frees the set the next render with a damaged tile writes, at
+    /// `completed`. The first render of a frame, or one outside a frame,
+    /// takes set 0 of the first free slot, else of the oldest after
+    /// waiting for it. A later one takes the next set of the frame's
+    /// slot, which that reclaim freed, or past [`FRAME_SETS`] renders the
+    /// frame's own oldest set, after waiting for the render that wrote it.
+    fn take_set(&mut self, completed: TimelineValue) -> TakenSet {
+        let open = self.open.unwrap_or_default();
+        let (slot, set, reused, blocked) = match open.slot {
+            Some(slot) => {
+                let set = open.renders % FRAME_SETS;
+                let reused = (open.renders >= FRAME_SETS).then(|| self.sets[slot][set]);
+                (slot, set, reused, self.reclaim(slot, reused))
+            }
+            None => {
+                let slot = (0..FRAME_SLOTS)
+                    .find(|&i| self.frames[i].is_none_or(|b| b <= completed))
+                    .unwrap_or_else(|| {
+                        (0..FRAME_SLOTS)
+                            .min_by_key(|&i| self.frames[i])
+                            .expect("at least one frame slot")
+                    });
+                let busy_until = self.frames[slot].take();
+                (slot, 0, None, self.reclaim(slot, busy_until))
+            }
+        };
+        TakenSet {
+            slot,
+            set,
+            reused,
+            blocked,
+            completed: self.timeline.completed(),
+        }
+    }
+
+    /// Records the write of `taken` by the render of `value`, and its
+    /// reuse if it is one.
+    fn record_set(&mut self, taken: TakenSet, value: TimelineValue) {
+        let TakenSet {
+            slot,
+            set,
+            reused,
+            blocked,
+            completed,
+        } = taken;
+        let sets = &mut self.sets[slot];
+        let before = sets.get(set).copied();
+        match before {
+            Some(_) => sets[set] = value,
+            None => sets.push(value),
+        }
+        self.set_writes.push(SetWrite {
+            slot,
+            set,
+            value,
+            before,
+            completed,
+        });
+        if let Some(held) = reused {
+            self.set_reuses.push(SetReuse {
+                slot,
+                set,
+                held,
+                value,
+                blocked,
+            });
+        }
     }
 
     /// The renderer's `wait_all`: every frame slot waited for (one wait
@@ -1804,23 +1991,24 @@ impl Model {
     ///
     /// At a command buffer that finished in error.
     pub fn wait_all(&mut self) {
-        todo!("fs1: Model::wait_all")
+        self.begin();
+        self.wait_slots();
     }
 
     /// The log of the last frame begun: readable after its close, until
     /// the next [`Self::begin_frame`].
     pub fn frame_waits(&self) -> FrameWaits {
-        todo!("fs1: Model::frame_waits")
+        self.frame_waits
     }
 
     /// The writes of a frame slot's sets, oldest first.
     pub fn set_writes(&self) -> &[SetWrite] {
-        todo!("fs1: Model::set_writes")
+        &self.set_writes
     }
 
     /// The sets reused inside a begun frame, oldest first.
     pub fn set_reuses(&self) -> &[SetReuse] {
-        todo!("fs1: Model::set_reuses")
+        &self.set_reuses
     }
 }
 
@@ -1924,5 +2112,99 @@ mod tests {
         m.check().unwrap();
         assert_eq!(m.staging()[0], Some(fourth));
         assert_eq!(m.staging_grown(), [true, true]);
+    }
+
+    /// A model with raster 0 (size 10) held and learned, value 1 complete.
+    fn one_held() -> (Model, RasterId) {
+        let mut m = Model::new();
+        let a = m.queue(10);
+        assert_eq!(m.flush(false), Some(v(1)));
+        (m, a)
+    }
+
+    /// The first render call of a begun frame ends its turn to compact
+    /// also when it flushes nothing, with a damaged tile or without: a
+    /// compaction due after it goes with the next frame's first render.
+    ///
+    /// Wrong model caught: the turn ended by the first render call that
+    /// flushes.
+    #[test]
+    fn a_first_render_that_flushes_nothing_ends_the_turn() {
+        for damaged in [true, false] {
+            let (mut m, a) = one_held();
+            m.begin_frame();
+            m.render_as(RenderKind::Image, damaged, false);
+            m.release(a).unwrap();
+            assert!(m.compact_pending());
+            m.render_as(RenderKind::Image, true, false);
+            m.render(true, false);
+            assert!(m.compact_pending() && m.compactions() == 0);
+            assert_eq!(m.timeline().blocking_waits(), 1, "the flush's own");
+            m.check().unwrap();
+            m.begin_frame();
+            m.render_as(RenderKind::Image, true, false);
+            assert!(!m.compact_pending() && m.compactions() == 1);
+            m.check().unwrap();
+        }
+    }
+
+    /// `flush()`, and `raster_value` of a queued raster, in a begun frame:
+    /// before its first render call they leave the frame its turn to
+    /// compact; after it they still compact.
+    ///
+    /// Wrong models caught: the turn ended by a flush that is not a
+    /// render's; such a flush held to the renders' rule.
+    #[test]
+    fn a_flush_in_a_begun_frame_compacts_and_keeps_the_turn() {
+        for by_value in [false, true] {
+            let flush = |m: &mut Model| {
+                let b = m.queue(2);
+                if by_value {
+                    m.raster_value(b).unwrap();
+                } else {
+                    m.flush(false);
+                }
+            };
+            let (mut m, a) = one_held();
+            m.begin_frame();
+            flush(&mut m);
+            m.release(a).unwrap();
+            assert!(m.compact_pending());
+            m.render_as(RenderKind::Image, true, false);
+            assert_eq!(m.compactions(), 1);
+            m.check().unwrap();
+
+            let (mut m, a) = one_held();
+            m.begin_frame();
+            m.render_as(RenderKind::Image, true, false);
+            m.release(a).unwrap();
+            assert!(m.compact_pending());
+            flush(&mut m);
+            assert_eq!(m.compactions(), 1);
+            assert!(m.frame_open());
+            m.check().unwrap();
+        }
+    }
+
+    /// A waited closing render with no damaged tile closes the frame and
+    /// waits for none of its images; `abandon_frame` with no frame open
+    /// changes nothing.
+    ///
+    /// Wrong model caught: the images waited for at such a close.
+    #[test]
+    fn a_waited_close_without_damage_does_not_wait() {
+        let mut m = Model::new();
+        m.begin_frame();
+        for _ in 0..2 {
+            m.render_as(RenderKind::Image, true, false);
+        }
+        let closed = m.render_as(RenderKind::Waited, false, false);
+        assert_eq!((closed.value, closed.earlier), (None, vec![v(2)]));
+        assert!(!m.frame_open());
+        m.abandon_frame();
+        assert!(!m.frame_open());
+        assert_eq!((m.issued(), m.timeline().waits()), (v(2), 0));
+        assert_eq!(m.frames(), [Some(v(2)), None]);
+        m.check().unwrap();
     }
 }
