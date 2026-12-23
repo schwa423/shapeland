@@ -169,6 +169,39 @@ fn an_opaque_image_hides_its_level_only() {
     assert_eq!(visible(&simd, &frame, 0, 16), all);
 }
 
+/// One image under two paints of one frame: the stop begins at the paint
+/// that is opaque, whichever of the two it is, and with neither opaque
+/// nothing is left out.
+///
+/// Mutation checked: the flag of an image's first paint taken for all its
+/// paints fails this test.
+#[test]
+fn the_stop_follows_the_paint_not_the_image() {
+    let mut simd = SimdRenderer::with_threads(1);
+    setup(&mut simd);
+    let mut frame = Frame::new(SIZE, Color::WHITE);
+    frame.instances = vec![instance(COVER, 0); 5];
+    let cases: [([bool; 2], &[u32]); 4] = [
+        ([true, false], &[1, 2, 3, 4]),
+        ([false, true], &[3, 4]),
+        ([false, false], &[0, 1, 2, 3, 4]),
+        ([true, true], &[3, 4]),
+    ];
+    for image in [OPAQUE, PLAIN, COVERAGE] {
+        for ([first, second], want) in cases {
+            let with = |k, opaque| Paint {
+                opaque,
+                ..paint(k, image, 0, 0)
+            };
+            frame.paints = vec![with(1, first), with(3, second)];
+            // A coverage image hides nothing, whatever its paints say.
+            let want = if image == COVERAGE { cases[2].1 } else { want };
+            let got = visible(&simd, &frame, 0, 37);
+            assert_eq!(got, want, "{image:?}, opaque {first} and {second}");
+        }
+    }
+}
+
 /// Adds two to four instances or groups to group `g`, at depth `depth`.
 fn fill_group(frame: &mut Frame, g: u32, depth: u32, rng: &mut Rng) {
     for _ in 0..rng.range(2, 4) {
