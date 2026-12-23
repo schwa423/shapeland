@@ -8,6 +8,7 @@ use core::fmt;
 use crate::color::Color;
 use crate::flat_renderer::FlatId;
 use crate::frame::{RasterId, Rect, SurfaceSize};
+use crate::image::{ImageId, TexelRect};
 
 /// Where a colour that failed R5 came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,7 +59,7 @@ pub enum Refusal {
 ///
 /// Indices name positions in the input: `command` in a path's command
 /// list, `instance` in a frame's instance list, `index` in its damage
-/// list. Groups are numbered from 1 (R13).
+/// list, `paint` in its paint list. Groups are numbered from 1 (R13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Error {
     /// R7: surface width or height outside 1..=8192.
@@ -231,6 +232,109 @@ pub enum Error {
     PlacedOutOfRange,
     /// design/017: the renderer has no flat handle left to issue.
     FlatIdsExhausted,
+    /// R7: the renderer holds no images.
+    NoImages,
+    /// R7, R49: an image width or height outside 1..=8192, or more than
+    /// 2^25 texels.
+    ImageSize {
+        /// The width asked for.
+        width: u32,
+        /// The height asked for.
+        height: u32,
+    },
+    /// R7: an image handle the renderer does not hold (released, or never
+    /// returned by it).
+    UnknownImage {
+        /// The handle.
+        image: ImageId,
+        /// The paint that refers to it, when the handle came from a
+        /// frame.
+        paint: Option<usize>,
+    },
+    /// R7: a rectangle to write that is empty or not inside the image.
+    TexelRectOutOfImage {
+        /// The rectangle.
+        rect: TexelRect,
+        /// The image's width.
+        width: u32,
+        /// The image's height.
+        height: u32,
+    },
+    /// R7: the bytes given for a rectangle to write are not its size.
+    TexelBytes {
+        /// The rectangle's size in bytes.
+        expected: usize,
+        /// The number of bytes given.
+        actual: usize,
+    },
+    /// R7: a rectangle of a coverage image to write whose u0 is not a
+    /// multiple of 4, or whose u1 is neither a multiple of 4 nor W_I.
+    TexelRectUnaligned {
+        /// The rectangle.
+        rect: TexelRect,
+    },
+    /// R7, R14: a paint names an instance that the frame does not have.
+    PaintUnknownInstance {
+        /// The paint's index.
+        paint: usize,
+        /// The instance it names.
+        instance: u32,
+    },
+    /// R7, R14: a paint's instance is not above the previous paint's.
+    PaintsOutOfOrder {
+        /// The paint's index.
+        paint: usize,
+        /// The instance it names.
+        instance: u32,
+    },
+    /// R7, R50: a paint's source rectangle is empty or not inside its
+    /// image.
+    PaintSourceOutOfImage {
+        /// The paint's index.
+        paint: usize,
+        /// The source rectangle.
+        source: TexelRect,
+    },
+    /// R7, R50: a paint's enlargement m greater than 8.
+    PaintEnlargement {
+        /// The paint's index.
+        paint: usize,
+        /// The enlargement.
+        m: u8,
+    },
+    /// R7, R50: a paint's origin with |ax| or |ay| greater than 2^20.
+    PaintOriginOutOfRange {
+        /// The paint's index.
+        paint: usize,
+        /// The origin's x.
+        ax: i32,
+        /// The origin's y.
+        ay: i32,
+    },
+    /// R7: a render into an image whose size is not the frame's surface
+    /// size.
+    ImageSizeMismatch {
+        /// The image rendered into.
+        image: ImageId,
+        /// The image's width.
+        width: u32,
+        /// The image's height.
+        height: u32,
+        /// The frame's surface size.
+        frame: SurfaceSize,
+    },
+    /// R7: a render into a coverage image.
+    RenderIntoCoverage {
+        /// The image.
+        image: ImageId,
+    },
+    /// R7: a render into an image that a paint of the frame names.
+    PaintReadsTarget {
+        /// The paint's index.
+        paint: usize,
+        /// The image.
+        image: ImageId,
+    },
 }
 
 impl fmt::Display for PathGrammarError {
@@ -339,6 +443,66 @@ impl fmt::Display for Error {
             Self::FlatIdsExhausted => {
                 write!(f, "flat path ids exhausted: ids are never reused")
             }
+            Self::NoImages => f.write_str("the renderer holds no images (R7)"),
+            Self::ImageSize { width, height } => write!(
+                f,
+                "image size {width}×{height} outside 1..=8192, or more than 2^25 texels (R7)"
+            ),
+            Self::UnknownImage { image, paint } => match paint {
+                Some(k) => write!(f, "paint {k} refers to unknown image {}", image.0),
+                None => write!(f, "unknown image {}", image.0),
+            },
+            Self::TexelRectOutOfImage {
+                rect,
+                width,
+                height,
+            } => write!(
+                f,
+                "{rect:?} is empty or not inside the {width}×{height} image (R7)"
+            ),
+            Self::TexelBytes { expected, actual } => {
+                write!(f, "{actual} bytes for a rectangle of {expected} (R7)")
+            }
+            Self::TexelRectUnaligned { rect } => write!(
+                f,
+                "{rect:?} of a coverage image does not begin and end on a multiple of 4 texels (R7)"
+            ),
+            Self::PaintUnknownInstance { paint, instance } => {
+                write!(f, "paint {paint} names unknown instance {instance} (R7)")
+            }
+            Self::PaintsOutOfOrder { paint, instance } => write!(
+                f,
+                "paint {paint} names instance {instance}, which is not above the previous paint's (R7)"
+            ),
+            Self::PaintSourceOutOfImage { paint, source } => write!(
+                f,
+                "paint {paint} source {source:?} is empty or not inside its image (R7)"
+            ),
+            Self::PaintEnlargement { paint, m } => {
+                write!(f, "paint {paint} enlargement m = {m}, more than 8 (R7)")
+            }
+            Self::PaintOriginOutOfRange { paint, ax, ay } => write!(
+                f,
+                "paint {paint} origin ({ax}, {ay}) beyond 2^20 pixels (R7)"
+            ),
+            Self::ImageSizeMismatch {
+                image,
+                width,
+                height,
+                frame,
+            } => write!(
+                f,
+                "image {} is {width}×{height} but the frame surface is {}×{} (R7)",
+                image.0, frame.width, frame.height
+            ),
+            Self::RenderIntoCoverage { image } => {
+                write!(f, "render into image {}, a coverage image (R7)", image.0)
+            }
+            Self::PaintReadsTarget { paint, image } => write!(
+                f,
+                "paint {paint} refers to image {}, which the render writes (R7)",
+                image.0
+            ),
         }
     }
 }

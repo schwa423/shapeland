@@ -28,6 +28,7 @@ pub mod flat;
 pub mod flat_renderer;
 mod float;
 pub mod frame;
+pub mod image;
 pub mod layout;
 pub mod limits;
 pub mod path;
@@ -42,11 +43,17 @@ pub use color::{Color, validate_color};
 pub use damage::{TileSize, grow_damage, in_written_set};
 pub use error::{ColorSite, Error, PathGrammarError, Refusal};
 pub use flat::{FlatPath, Placed, flatten, place, transform_flat, transform_point};
-pub use frame::{Frame, Group, GroupClip, Instance, RasterId, Rect, SurfaceSize, validate_frame};
+pub use frame::{
+    Frame, Group, GroupClip, Instance, RasterId, Rect, SurfaceSize, validate_frame,
+    validate_frame_with_images,
+};
+pub use image::{ImageDesc, ImageId, ImageKind, Paint, TexelRect};
 pub use path::{Fill, FillRule, Path, PathCommand, Point, Transform, validate_path};
 pub use prepare::{Preparer, prepare};
 pub use prepared::{PreparedFill, Segment, validate_prepared_fill};
 pub use raster::RasterValue;
-pub use renderer::{Intermediates, RasterBytes, Renderer, validate_render};
+pub use renderer::{
+    Intermediates, RasterBytes, Renderer, validate_render, validate_render_with_images,
+};
 pub use target::Target;
 pub use timeline::TimelineValue;

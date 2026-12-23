@@ -6,7 +6,8 @@
 
 use crate::damage::TileSize;
 use crate::error::Error;
-use crate::frame::{Frame, RasterId, validate_frame};
+use crate::frame::{Frame, RasterId, validate_frame_with_images};
+use crate::image::{ImageDesc, ImageId, TexelRect};
 use crate::prepared::PreparedFill;
 use crate::raster::RasterValue;
 use crate::target::Target;
@@ -72,8 +73,38 @@ pub trait Renderer {
     /// Renders `frame` into `target` with tile size `tile` (R44): writes
     /// exactly the pixels of D_T with their full-frame values and leaves
     /// every other pixel unchanged. On error the target is unchanged (R7).
-    /// Errors are those of [`validate_render`], in its order.
+    /// Errors are those of [`validate_render`], in its order; for a
+    /// renderer that holds images, of [`validate_render_with_images`].
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error>;
+
+    /// Makes an image, every texel zero (R49), and returns its id, which
+    /// no earlier call returned. Fails with [`Error::ImageSize`] beyond
+    /// R7's limits and then makes none.
+    ///
+    /// The default is for a renderer that holds no images: it fails with
+    /// [`Error::NoImages`] whatever `desc` is.
+    fn create_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
+        let _ = desc;
+        Err(Error::NoImages)
+    }
+
+    /// Writes the texels of `rect`: `bytes` is its rows from the top, with
+    /// no padding, each texel four bytes r, g, b, a of a colour image or
+    /// one byte of a coverage image. Every later render that draws the
+    /// image sees them, and no earlier one.
+    ///
+    /// Fails with [`Error::UnknownImage`] if the image is not held, then
+    /// as [`ImageDesc::validate_write`]; the image is then unchanged.
+    fn write_image(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
+        let _ = (rect, bytes);
+        Err(Error::UnknownImage { image, paint: None })
+    }
+
+    /// Releases an image. Its id becomes unknown. Fails with
+    /// [`Error::UnknownImage`] if the id is not held.
+    fn release_image(&mut self, image: ImageId) -> Result<(), Error> {
+        Err(Error::UnknownImage { image, paint: None })
+    }
 }
 
 /// A raster's size as its renderer stores it, counted in the canonical
@@ -140,14 +171,27 @@ pub trait Intermediates: Renderer {
 }
 
 /// Checks a render's inputs before any pixel is written: first
-/// [`validate_frame`] with `is_known` resolving raster ids, then that the
-/// target's size equals the frame's surface size.
+/// [`crate::validate_frame`] with `is_known` resolving raster ids, then
+/// that the target's size equals the frame's surface size. Every image is
+/// unknown.
 pub fn validate_render(
     frame: &Frame,
     target: &Target,
     is_known: impl FnMut(RasterId) -> bool,
 ) -> Result<(), Error> {
-    validate_frame(frame, is_known)?;
+    validate_render_with_images(frame, target, is_known, |_| None)
+}
+
+/// [`validate_render`] for a renderer that holds images: first
+/// [`validate_frame_with_images`], then that the target's size equals the
+/// frame's surface size.
+pub fn validate_render_with_images(
+    frame: &Frame,
+    target: &Target,
+    is_known: impl FnMut(RasterId) -> bool,
+    image_of: impl FnMut(ImageId) -> Option<ImageDesc>,
+) -> Result<(), Error> {
+    validate_frame_with_images(frame, is_known, image_of)?;
     if target.size() != frame.size {
         return Err(Error::TargetSizeMismatch {
             target: target.size(),

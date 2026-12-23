@@ -583,6 +583,7 @@ mod oracle {
                 })
                 .collect(),
             damage: vec![surface],
+            paints: Vec::new(),
         };
         Ok((
             Built {
@@ -1472,6 +1473,7 @@ fn gpu_gap2_releases_across_a_compaction() {
                 .collect(),
             groups: Vec::new(),
             damage: vec![Rect::of_surface(size)],
+            paints: Vec::new(),
         }
     };
     let mut metal = MetalRenderer::new().expect("a Metal device");
