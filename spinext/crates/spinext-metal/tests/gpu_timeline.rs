@@ -44,6 +44,9 @@
 //! `raster_value` still waits for a later flush in flight, with or
 //! without a compaction of the pool in it.
 //!
+//! A case of a fault found later: a second compaction due while the
+//! first runs waits for the compaction's table.
+//!
 //! Mutations checked (each applied to `spinext-metal/src/` alone, then
 //! restored):
 //! - `GpuPool::ready_at` returning `Some` for a queued fill fails
@@ -176,6 +179,15 @@ fn raster_value_after_a_compaction() {
     run_in_child("timeline/compaction", SMALL);
 }
 
+/// A second compaction due while the frame that carries the first still
+/// runs waits for it before the CPU writes the compaction's table again
+/// (design/014, I2), though every raster is learned and no release is
+/// pending. The kept rasters' values are `cpu`'s.
+#[test]
+fn a_second_compaction_waits_for_the_table() {
+    run_in_child("timeline/two_compactions", SMALL);
+}
+
 #[cfg(target_os = "macos")]
 mod cases {
     use std::collections::BTreeMap;
@@ -218,6 +230,7 @@ mod cases {
             "timeline/pixels" => pixels(),
             "timeline/later_flush" => raster_value_probe(false),
             "timeline/compaction" => raster_value_probe(true),
+            "timeline/two_compactions" => two_compactions(),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -821,6 +834,79 @@ mod cases {
 
     /// Repetitions of [`raster_value_probe`], each on a fresh renderer.
     const PROBE_REPS: usize = 4;
+
+    /// 64 rectangles, flushed and waited for; a long frame in place, not
+    /// waited for; three of four released, so that a second frame, behind
+    /// the first on the queue, carries a compaction; then all but
+    /// four released, all learned, so that `flush()` compacts again
+    /// while the first compaction has not begun.
+    ///
+    /// Mutations caught: the wait for the table left out of
+    /// `settle_for_compaction`.
+    fn two_compactions() {
+        const REPS: usize = 5;
+        let size = SurfaceSize::new(1024, 1024);
+        let list: Vec<PreparedFill> = (0..64)
+            .map(|i| {
+                let (x, y) = ((1024 - i) * 32, (1024 - 8 * i) * 32);
+                let sides = vec![Segment::new(0, 0, 0, y), Segment::new(x, y, x, 0)];
+                fill(sides, FillRule::NonZero)
+            })
+            .collect();
+        let mut cpu = CpuRenderer::new();
+        let want: Vec<_> = list
+            .iter()
+            .map(|f| {
+                let id = cpu.rasterize(f).expect("cpu rasterize");
+                cpu.raster_value(id).expect("cpu value")
+            })
+            .collect();
+        let mut in_flight = 0;
+        for rep in 0..REPS {
+            let mut r = fresh();
+            let ids = r.rasterize_all(&list).expect("the fills rasterize");
+            r.flush();
+            let release = |r: &mut MetalRenderer, which: &dyn Fn(usize) -> bool| {
+                for (_, id) in ids.iter().enumerate().filter(|(i, _)| which(*i)) {
+                    r.release(*id).expect("release");
+                }
+            };
+            // The sizes are learned, so the releases fold at once.
+            r.wait_until(ready("two compactions", &r, ids[0]).expect("flushed"));
+            let mut long = frame_of(&[ids[0]; 400], size);
+            long.instances[0].color = Color::new(200, 0, 0, 255);
+            let long = r
+                .render_in_place(&long, T16, &long.damage.clone())
+                .expect("in place");
+            release(&mut r, &|i| i % 4 != 0);
+            assert_eq!(r.pool_log().compactions, 0, "compacted early");
+            let short = frame_of(&[ids[0]], size);
+            let token = r
+                .render_in_place(&short, T16, &short.damage.clone())
+                .expect("in place");
+            assert_eq!(r.pool_log().compactions, 1, "the frame compacts");
+            // The four kept are the first four rows of the first table,
+            // which the second's four rows would overwrite.
+            release(&mut r, &|i| i % 4 == 0 && i >= 16);
+            let c0 = r.completed();
+            in_flight += usize::from(c0 < long.value());
+            r.flush();
+            assert_eq!(r.pool_log().compactions, 2, "the flush compacts again");
+            println!(
+                "rep {rep}: the long frame {:?}, the compacting one {:?}, completed before \
+                 the flush {c0:?}",
+                long.value(),
+                token.value()
+            );
+            for (i, id) in ids.iter().enumerate().take(16).step_by(4) {
+                let got = r.raster_value(*id).expect("raster_value");
+                assert!(got == want[i], "rep {rep}: fill {i} differs from cpu's");
+            }
+            long.wait();
+            token.wait();
+        }
+        assert!(in_flight > 0, "the long frame never ran at the flush");
+    }
 
     /// R, one fill of the Glyph scene, flushed and waited for; with
     /// `compact`, every other raster released, so that the next flush
